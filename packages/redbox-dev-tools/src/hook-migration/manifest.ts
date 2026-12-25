@@ -30,7 +30,7 @@ export const examples = [
 
 export function managed(file: string) {
   return (
-    file === 'src/migrations/branding.ts' || resource(file) || file === 'Dockerfile' || registryFiles.includes(file) ||
+    file === 'src/migrations/records.ts' || file === 'src/migrations/branding.ts' || resource(file) || file === 'Dockerfile' || registryFiles.includes(file) ||
     examples.includes(file) ||
     /^src\/(?:api\/services|(?:lib|helpers)(?:\/[\w-]+)*)\/[\w-]+\.ts$/.test(file) ||
     /^src\/(config|form-config)\/[a-zA-Z0-9_-][\w.-]*\.ts$/.test(file)

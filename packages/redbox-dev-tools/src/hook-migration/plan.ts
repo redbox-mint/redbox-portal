@@ -1,3 +1,5 @@
+import { safeFieldKey } from './legacy-fields';
+import { upgradeFile, upgradeSchema } from './upgrade';
 import { inventoryScript, liveEvidence } from './live-inventory';
 import { resources } from './presentation';
 import { appDefaults } from './app-defaults';
@@ -40,7 +42,8 @@ const decision = z.strictObject({
     z.strictObject({ action: z.literal('exclude'), reason: z.string().trim().min(1) }),
   ]),
 });
-const schema = z.strictObject({ version: z.literal(1), decisions: z.array(decision),
+const schema = z.strictObject({ version: z.literal(1), decisions: z.array(decision), upgrade: upgradeSchema.optional(),
+  readOnlyFields: z.array(z.strictObject({ form: z.string().refine(safeFieldKey), field: z.string().refine(safeFieldKey) })).optional(),
   records: z.array(z.strictObject({ evidence: z.string().regex(/^[a-f0-9]{64}$/), action: z.enum(['move','validate','manual']) })).optional() });
 const empty = { version: 1, decisions: [] };
 
@@ -541,7 +544,8 @@ export function planMigration(options: PlanOptions) {
   // binds the original destination state and the external ownership manifest.
   const destinationHash = hash(json(destinations));
   const live = livePath ? liveEvidence(livePath, baseVersion || image || undefined) : undefined;
-  const fingerprint = hash(json({ liveDigest: live?.digest, versions, registryVersion, seeds, stockArrays, stockRegistries, inputs, ...(ports.length ? {ports} : {}), overrides, baseHash, baseVersion, envNames, imageHash }));
+  const readOnlyFields = parsed.data.readOnlyFields;
+  const fingerprint = hash(json({ readOnlyFields, liveDigest: live?.digest, versions, registryVersion, seeds, stockArrays, stockRegistries, inputs, ...(ports.length ? {ports} : {}), overrides, baseHash, baseVersion, envNames, imageHash }));
   // Missing references are not evidence that an inherited form is unused.
   // Keep a separate, fingerprinted decision for each inherited ID and the
   // starter placeholder, independent of source contribution exclusions.
@@ -745,6 +749,8 @@ export function planMigration(options: PlanOptions) {
     }
   }
   const targets = new Set(data.contributions.map(c => c.target).filter((t): t is string => !!t));
+  const upgrade = parsed.data.upgrade;
+  if (upgrade || records.some(d=>d.action==='move')) targets.add(upgradeFile);
   for (const file of presentation.files.keys()) targets.add(file);
   for (const port of ports) targets.delete(port.file);
   for (const key of new Set([...registryRoots, ...Object.keys(deployment)]))
@@ -1009,7 +1015,7 @@ export function planMigration(options: PlanOptions) {
   const manifestHash = hash(json(manifest ? { ...manifest, planHash: undefined } : null));
   const plan = { version: 2, destinationHash, decisionPath, envPath, livePath, live, snapshot: options.v4BaseVersion, overrides,
     manifestHash, registryVersion, identity: { name: source.name, hookName }, ...versions, from, to, out, base, baseHash, baseVersion, envNames, imageSettings, fingerprint,
-    recordDecisions: records, providers: code.providers, decisionHash: hash(json(parsed.data)), decisions, inputs, destinations, contributions, operations,
+    readOnlyFields, upgrade, recordDecisions: records, providers: code.providers, decisionHash: hash(json(parsed.data)), decisions, inputs, destinations, contributions, operations,
     findings, fields, retention, registrations, configRegistrations, unresolvedRegistrations, dependencies: data.dependencies, mergeOrder: data.order, configDependencies: data.configDependencies,
     knownConfig: comparison(effective), status: { hook: 'untested', data: 'untested', readiness: 'untested' } };
   const markdown = ['# Static hook migration plan', live ? 'Live inventory ' + live.capturedAt + ' ' + live.issues.join(' ') : 'Live inventory untested.', '', 'Hook, data and readiness checks remain untested.',
@@ -1037,6 +1043,7 @@ export function planMigration(options: PlanOptions) {
     'For CODE_PORT_REQUIRED, create a reviewed default export under src/ports/, re-plan and use the new contribution id and evidence with a manual choice. See the README for supported exports.',
     'For RXJS_PROMISE_REVIEW, review firstValueFrom versus lastValueFrom. For WATERLINE_REVIEW, port query completion and mutation results explicitly.',
     'Other mapping, collision and exclusion decisions require a reviewed static replacement.',
+    'Optional upgrade requires fingerprint, contexts with from/to [type, step, form] and consumers with before/after SHA-256. See the migration guide.',
     'For changed fields, add a top-level records array. Copy evidence from the shape report and choose action move, validate or manual.',
     'Only proven scalar moves and validation of narrowed fields run offline. Manual work remains blocked.',
     'Decisions cannot waive verification. Recheck stale evidence before resubmitting.',

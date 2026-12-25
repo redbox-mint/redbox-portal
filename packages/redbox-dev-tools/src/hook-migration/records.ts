@@ -1,7 +1,8 @@
+import type { RuntimeSamples } from './record-runtime';
 import { domainOf } from './value-domain';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
-import type { ContractNode, RecordContract } from '@researchdatabox/redbox-core';
+import type { UpgradeRule, ContractNode, RecordContract } from '@researchdatabox/redbox-core';
 import { nothingLogger } from '@researchdatabox/sails-ng-common';
 import type { convert, Review, Runtime } from './convert';
 import { Blocked } from './bootstrap';
@@ -189,7 +190,9 @@ export async function recordEvidence(
   summary: Summary,
   forms: Record<string, any>,
   merged: Record<string, any>,
-  directory?: string
+  directory?: string,
+  preparing = false,
+  runtime?: RuntimeSamples
 ) {
   const registry = new core.RecordContractContributorRegistry(
     core.createCoreRecordContractContributors().map(contributor => ({ contributor, source: 'core' as const }))
@@ -212,6 +215,10 @@ export async function recordEvidence(
     );
   }
   const contexts = [];
+  const rules: UpgradeRule[] = [];
+  const mappings = new Set(plan.upgrade?.contexts ?? []);
+  if (plan.upgrade && plan.upgrade.fingerprint !== plan.fingerprint) throw new Blocked('STALE_UPGRADE');
+  const structuralChecks = new Map<string, (metadata: Record<string, unknown>) => boolean>();
   const checks = new Map<string, (metadata: Record<string, unknown>) => Promise<void>>();
   const decisions = new Map(plan.recordDecisions.map(d => [d.evidence, d]));
   let unresolved = 0;
@@ -257,6 +264,7 @@ export async function recordEvidence(
         maxDocumentBytes: limits.maxDocumentBytes,
         maxValidationErrors: limits.maxDiagnostics,
       });
+      structuralChecks.set(json([type, step]), metadata => artifact.validator.validate(metadata).valid);
       const rows: Row[] = legacy.fields
         .filter(f => !f.presentation)
         .map(field => {
@@ -315,8 +323,14 @@ export async function recordEvidence(
         diagnostics: contract.diagnostics.map(d => ({ path: d.pointer, rule: d.code })),
         validators: contract.validatorSummaries.map(v => ({ paths: v.pointers, rule: v.code })),
       });
-      checks.set(json([type, step]), async metadata => {
-        const candidate = transform(metadata, rows);
+      const to: UpgradeRule['to'] = [type, step, id];
+      const mapping = [...mappings].find(m => json(m.to) === json(to));
+      if (mapping) mappings.delete(mapping);
+      const moves = rows
+        .filter(r => r.reviewed && r.change === 'moved')
+        .map(r => ({ source: r.source[0], target: r.target[0], shape: r.shape }));
+      rules.push({ from: mapping?.from ?? to, to, moves, known: Object.keys(contract.root.properties) });
+      checks.set(json([type, step]), async candidate => {
         unresolved += unchecked(contract.root, candidate);
         const result = artifact.validator.validate(candidate);
         if (result.valid) structural.passed++;
@@ -360,8 +374,9 @@ export async function recordEvidence(
       unresolved++;
       contexts.push({ id: legacy.id, rows: unresolvedFields(legacy), unresolved: true, rule: 'missing-workflow' });
     }
-  unresolved += decisions.size;
+  unresolved += decisions.size + mappings.size;
   if (!checks.size) unresolved++;
+  const transformIssues: Record<string, number> = {};
   const fingerprints: string[] = [];
   let malformed = 0,
     unmapped = 0;
@@ -380,16 +395,38 @@ export async function recordEvidence(
         try {
           const bytes = fs.readFileSync(safePath(path.join(root, file.name)));
           fingerprints.push(hash(bytes));
-          const record = JSON.parse(bytes.toString());
+          const payload = JSON.parse(bytes.toString());
+          const record = payload?.deletedRecordMetadata ?? payload;
           if (typeof record?.metaMetadata?.type !== 'string' || typeof record?.workflow?.stage !== 'string')
             throw Error();
-          const check = checks.get(json([record.metaMetadata.type, record.workflow.stage]));
-          if (!check) {
+          const rule = rules.find(
+            r =>
+              r.from[0] === record.metaMetadata.type &&
+              r.from[1] === record.workflow.stage &&
+              (r.from[2] === record.metaMetadata.form || (!plan.upgrade && record.metaMetadata.form === undefined))
+          );
+          const check = rule && checks.get(json(rule.to.slice(0, 2)));
+          if (!rule || !check) {
             unmapped++;
             continue;
           }
           if (!record.metadata || typeof record.metadata !== 'object' || Array.isArray(record.metadata)) throw Error();
-          await check(record.metadata);
+          const [type, step, form] = rule.to;
+          let candidate = record.metadata;
+          if (rule.moves.length || plan.upgrade || runtime) {
+            const original = { ...record, metaMetadata: { ...record.metaMetadata, form: rule.from[2] } };
+            try {
+              candidate = core.transformReviewedRecord(original, [rule]).metadata;
+            } catch (error) {
+              const ruleName = error instanceof Error && ['UNKNOWN_POPULATED_FIELD', 'RECORD_MOVE_REVIEW'].includes(error.message)
+                ? error.message : 'TRANSFORM_REVIEW';
+              transformIssues[ruleName] = (transformIssues[ruleName] ?? 0) + 1;
+              unresolved++;
+              continue;
+            }
+          }
+          await check(candidate);
+          runtime?.records.push({ type, step, form, deleted: !!payload.deletedRecordMetadata, metadata: candidate });
         } catch {
           malformed++;
         }
@@ -398,23 +435,62 @@ export async function recordEvidence(
       throw new Blocked('RECORD_INPUT_REVIEW');
     }
   }
+  if (runtime) {
+    for (const rule of rules) {
+      const [type, step] = rule.to;
+      if (!runtime.cases.some(c => c.type === type) || !runtime.records.some(r => r.type === type && r.step === step))
+        unresolved++;
+    }
+    for (const test of runtime.cases) {
+      const samples = runtime.records.filter(r => r.type === test.type && r.step === test.from);
+      const validate = structuralChecks.get(json([test.type, test.to]));
+      if (
+        !samples.some(r => r.deleted) ||
+        !samples.some(r => !r.deleted) ||
+        !validate ||
+        test.allowed === test.denied ||
+        test.from === test.to ||
+        test.invalid === test.locked ||
+        samples.some(
+          r =>
+            typeof r.metadata[test.invalid] !== 'string' ||
+            !r.metadata[test.invalid] ||
+            !validate({ ...r.metadata, [test.invalid]: '' })
+        )
+      )
+        unresolved++;
+    }
+  }
   const report = {
     version: 1,
     fingerprint: plan.fingerprint,
     decisionHash: plan.decisionHash,
     contexts,
+    ...(runtime ? { scenarioHash: hash(json(runtime.cases)) } : {}),
+    downstream: rules.flatMap(r =>
+      r.moves.map(m => ({
+        context: r.from,
+        from: 'metadata.' + m.source,
+        to: 'metadata.' + m.target,
+        consumers: ['reports', 'exports', 'integrations', 'API clients'],
+      }))
+    ),
     unresolved,
     ...(directory
-      ? { structural, business, malformed, unmapped, runtime: 'untested', inventoryIssues: plan.live?.issues }
+      ? { structural, business, transformIssues, malformed, unmapped, runtime: 'untested', inventoryIssues: plan.live?.issues }
       : {}),
   };
   const body = json(report);
   const name = 'shapes-' + hash(body + json(fingerprints.sort())) + '.json';
   const file = safePath(path.join(plan.out, name));
-  if (!fs.existsSync(file)) fs.writeFileSync(file, body, { flag: 'wx', mode: 0o600 });
-  else if (fs.readFileSync(file, 'utf8') !== body) throw new Blocked('EDITED_SHAPE_REPORT');
+  if (!preparing) {
+    if (!fs.existsSync(file)) fs.writeFileSync(file, body, { flag: 'wx', mode: 0o600 });
+    else if (fs.readFileSync(file, 'utf8') !== body) throw new Blocked('EDITED_SHAPE_REPORT');
+  }
   return {
     name,
+    rules,
+    runtimeRequested: !!runtime,
     unresolved,
     structural,
     business,

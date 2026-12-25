@@ -52,7 +52,7 @@ export const MigrationExports: RedboxMigration[] = [{
     if (!pending) await history.create({ ...next, ...key, typeface: brand.typeface, images: active?.images ?? { logo: brand.logo ?? null, favicon: brand.favicon ?? null } });
     else if (pending.hash !== hash || !isDeepStrictEqual(pending.variables, variables))
       throw Error('Conflicting branding history');
-    const updated = await brands.updateOne({ id: brand.id, version, draftRevision: brand.draftRevision })
+    const updated = await brands.updateOne({ id: brand.id, version: brand.version ?? null, draftRevision: brand.draftRevision ?? null })
       .set({ ...next, draftRevision: (brand.draftRevision ?? 0) + 1 });
     if (!updated) throw Error('Concurrent branding edit');
   }
@@ -69,13 +69,21 @@ export async function checkTheme(
   hook: any,
   enabled: boolean,
   theme: ReturnType<typeof themeMigration> | undefined,
-  core: typeof import('@researchdatabox/redbox-core')
+  core: typeof import('@researchdatabox/redbox-core'),
+  upgradeName?: string
 ) {
   const migrations = hook.registerRedboxMigrations?.();
-  if (!!enabled !== !!theme || !!migrations !== !!theme) throw new Blocked('THEME_REGISTRATION');
-  if (!theme) return;
-  if (!Array.isArray(migrations) || migrations.length !== 1 || migrations[0].name !== theme.name)
+  const names = [theme?.name, upgradeName].filter(Boolean);
+  if (
+    !!enabled !== !!names.length ||
+    (names.length
+      ? !Array.isArray(migrations) ||
+        migrations.length !== names.length ||
+        names.some((name, i) => migrations[i]?.name !== name || typeof migrations[i]?.up !== 'function')
+      : migrations !== undefined)
+  )
     throw new Blocked('THEME_REGISTRATION');
+  if (!theme) return;
   for (const fresh of [true, false]) {
     let brand: Record<string, any> | undefined = fresh
       ? undefined

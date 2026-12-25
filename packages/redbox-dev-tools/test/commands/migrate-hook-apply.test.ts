@@ -44,6 +44,73 @@ describe('migrate-hook publication', function () {
     fs.rmSync(root, { recursive: true, force: true });
   });
 
+  it('publishes only fingerprint-bound context upgrades and preserves edited migrations', async () => {
+    plan();
+    fs.writeFileSync(
+      file('review/decisions.json'),
+      json({
+        version: 1,
+        decisions: [],
+        readOnlyFields: ['draft', 'review'].map(form => ({ form, field: 'reserved' })),
+      })
+    );
+    const first = plan();
+    await apply(planFile(), false, false);
+    const { review } = reviewed(planFile());
+    const core = require('@researchdatabox/redbox-core');
+    const { summary, emitted, config } = await convert(review);
+    assert.deepEqual(emitted.draft.metadataWritePolicy, { reserved: { readOnly: true } });
+    const result = await recordEvidence(core, first, summary, emitted, verifyConfig(core, review, config));
+    const decisions = readJson(file('review/decisions.json'));
+    decisions.records = readJson(file('review/' + result.name)).contexts.flatMap((c: any) =>
+      c.rows.map((r: any) => ({ evidence: r.evidence, action: 'validate' }))
+    );
+    decisions.upgrade = {
+      fingerprint: first.fingerprint,
+      contexts: [
+        { from: ['legacy', 'start', 'oldDraft'], to: ['rdmp', 'draft', 'draft'] },
+        { from: ['legacy', 'end', 'oldReview'], to: ['rdmp', 'review', 'review'] },
+      ],
+      consumers: [],
+    };
+    fs.writeFileSync(file('review/decisions.json'), json(decisions));
+    const reviewedPlan = plan();
+    assert(reviewedPlan.operations.some(o => o.file === 'src/migrations/records.ts' && o.action === 'create'));
+    await apply(planFile(), false, false);
+    const migration = file('new/src/migrations/records.ts');
+    const source = fs.readFileSync(migration, 'utf8');
+    assert(source.includes('transform0') && !source.includes('transform1'));
+    assert.equal(readJson(file('new/package.json')).sails.hasMigrations, true);
+    assert.deepEqual(await apply(planFile(), false, false), []);
+    fs.mkdirSync(file('private'));
+    fs.writeFileSync(
+      file('private/deleted.json'),
+      json({
+        deletedRecordMetadata: {
+          metaMetadata: { type: 'legacy', form: 'oldDraft' },
+          workflow: { stage: 'start' },
+          metadata: { title: 'private' },
+        },
+      })
+    );
+    const evidence = await recordEvidence(
+      core,
+      reviewedPlan,
+      summary,
+      emitted,
+      verifyConfig(core, review, config),
+      file('private')
+    );
+    assert.equal(evidence.blocked, false);
+    decisions.upgrade.fingerprint = '0'.repeat(64);
+    fs.writeFileSync(file('review/decisions.json'), json(decisions));
+    plan();
+    await assert.rejects(apply(planFile(), false, false), /STALE_UPGRADE/);
+    fs.appendFileSync(migration, '// manual');
+    assert(plan().findings.some(f => f.code === 'EDITED_OUTPUT'));
+    assert(fs.readFileSync(migration, 'utf8').endsWith('// manual'));
+  });
+
   it('keeps optional standalone links unresolved even without a stored value', async () => {
     const layout = readJson(path.join(__dirname, '../resources/hook-migration/v4.6.1-layout.json'));
     fs.writeFileSync(
@@ -1690,6 +1757,24 @@ describe('migrate-hook publication', function () {
     assert.equal(checked.runtime, 'untested');
     assert(checked.issues.includes('RUNTIME_RECORD_VALIDATION_UNTESTED'));
     assert(fs.existsSync(file('review/' + checked.shapes)));
+    assert(fs.existsSync(file('package/templates/record-runtime.cjs')));
+    const records = readJson(file('review/' + checked.shapes)).contexts.flatMap((c: any) =>
+      c.rows.map((r: any) => ({ evidence: r.evidence, action: 'validate' }))
+    );
+    fs.writeFileSync(file('review/decisions.json'), json({
+      version: 1, decisions: [], records,
+      upgrade: { fingerprint: planned.fingerprint, consumers: [], contexts: [
+        { from: ['rdmp', 'start', 'initial'], to: ['rdmp', 'draft', 'draft'] },
+      ] },
+    }));
+    jsonCommand(['plan', '--from', file('old'), '--to', file('new'), '--out', file('review'), '--v4-base', file('base')]);
+    jsonCommand(['apply', '--plan', planFile()]);
+    fs.writeFileSync(file('samples/private.json'), json({
+      metaMetadata: { type: 'rdmp', form: 'initial' }, workflow: { stage: 'start' }, metadata: { title: 'sample' },
+    }));
+    const upgraded = jsonCommand(['verify', '--plan', planFile(), '--records', file('samples')]);
+    assert.equal(upgraded.structural.passed, 1);
+    assert.equal(upgraded.business.passed, 1);
     assert.match(fs.readFileSync(file('new/src/config/storage.ts'), 'utf8'), /mongostorageservice/);
   });
 

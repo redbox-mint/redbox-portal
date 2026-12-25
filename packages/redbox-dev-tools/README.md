@@ -502,9 +502,46 @@ Use one UTF-8 JSON record per file in a separate directory. Include
 applies reviewed moves to a copy and reports structural schema checks separately
 from the core edit-form validator pass. Undeclared data needs review even when
 the schema permits extra properties. This checks default-brand update forms.
-It does not exercise authoritative group selection, transitions, related records,
-permissions or save/restore. Combining `--integration` and `--records` exits 2
-until the runtime record harness is available. Run hook integration separately.
+For the authoritative check use `--integration --records samples
+--record-scenarios probes.json`. Supply exported tombstones as
+`{"deletedRecordMetadata":{…}}`. Omit the probes flag to use `record-scenarios.json` beside the plan. Without probes runtime verification stays
+untested and exits 2. The CLI builds the hook first, then sends transformed
+metadata on stdin to a disposable production portal on an internal Compose
+network. Docker needs the pinned MongoDB and Solr images and a compatible
+portal image. Keep samples outside the build context. The shape report records
+offline results only. Use the CLI runtime result for that invocation.
+
+#### Reviewed upgrades
+
+A reviewed move causes apply to generate a synchronous hook migration and
+synthetic before/after fixtures in `src/migrations/records.ts`. Install a core
+release exporting `reviewedUpgrade` and `transformReviewedRecord`. To rename a
+workflow context add a top-level `upgrade` to decisions. Copy the plan
+fingerprint and list exact triples in type, step, form order. Each destination
+must match a compiled workflow. An omitted mapping retains the v5 triple.
+Changes apply across brands sharing these definitions. Review every secondary
+brand separately and provision its forms, rules and workflow before use.
+The disposable runtime check exercises the default brand only.
+
+The shape report's `downstream` table lists path changes for reports, exports,
+integrations and API clients. Review consumers separately. For existing rows,
+add an entry to `upgrade.consumers` per changed column with `model` (report or
+namedquery), the exact persisted `key` (brand ID, underscore, name), `field`
+(columns for reports, mongoQuery or resultObjectMapping for named queries),
+`source` and `target` (bare keys of an approved move), and `before` and `after`
+(lowercase SHA-256 of UTF-8 `JSON.stringify(row[field])` before and after
+substituting the complete metadata path). Only exact digest matches update.
+Missing rows rely on fresh bootstrap seeds. The variables-file migration fills
+missing default-brand palette entries and preserves administrator changes.
+Review custom CSS, unpublished drafts and unsupported query rewrites manually.
+
+Rehearse on a **restored target** with a backup, outbound traffic blocked,
+one instance and jobs and users stopped. Migrations run before bootstrap.
+Measure lift time and extend health-check limits if needed. A restart rescans
+100-row cursor batches, skips unchanged rows and completes pending audit writes.
+Keep the identical migration installed until it finishes. Reindex afterward.
+Use shadow mode for diagnosis, then repeat with enforce on every required
+operation. Restore the backup for rollback.
 
 **GridFS reuse is blocked pending metadata reconciliation.** On MongoDB 9.0.4,
 a primary disk with `driver: 'gridfs'`, `config: { datastore: 'redboxStorage',
@@ -522,6 +559,12 @@ npm pack @researchdatabox/sails-hook-redbox-storage-mongo@1.4.10 --ignore-script
 tar -xzf "$SCRATCH"/researchdatabox-sails-hook-redbox-storage-mongo-1.4.10.tgz -C "$SCRATCH"
 node test/commands/gridfs-proof.cjs "$SCRATCH"
 ```
+
+The proof also dumps and restores the synthetic portal and storage databases.
+It runs generated migrations against the restored collections, interrupts before
+and after the audit upsert, restarts MongoDB and compares the second run with
+the first. It checks the tombstone payload directly. Use the portal probes
+separately to exercise the actual restore and save services.
 
 #### Worked example
 
@@ -590,6 +633,41 @@ redbox-dev-tools migrate-hook verify --plan review/plan.json --records samples -
 Expect exit 2. Inspect the business failure separately from the schema count.
 Review any narrowed title rule, add its `validate` decision, correct the
 synthetic title and repeat plan, apply and verify.
+
+For example, if existing rows use `legacy/start/oldDraft` and
+`legacy/end/oldReview`, merge this object into the reviewed decisions,
+substituting the actual fingerprint. Re-plan and apply.
+
+```json
+{"upgrade":{"fingerprint":"<plan fingerprint>","contexts":[
+  {"from":["legacy","start","oldDraft"],"to":["rdmp","draft","draft"]},
+  {"from":["legacy","end","oldReview"],"to":["rdmp","review","review"]}
+],"consumers":[]}}
+```
+
+For a two-step workflow with a required string title, enable
+`enforceFormWritePolicy: true` and `recordValidation.mode: "enforce"` on the
+type. Before comparing shapes, add the top-level decision
+`"readOnlyFields":[{"form":"draft","field":"reserved"},{"form":"review","field":"reserved"}]`.
+This adds a read-only rule to each form. Re-plan and collect fresh evidence.
+Supply valid draft and review samples plus a deleted draft, including each old
+form in `metaMetadata.form`. In `probes.json` put the following array.
+
+```json
+[{"type":"rdmp","from":"draft","to":"review","operation":"submit-review",
+  "allowed":"Researcher","denied":"Guest","locked":"reserved","invalid":"title"}]
+```
+
+```sh
+redbox-dev-tools migrate-hook verify --plan review/plan.json --integration --records samples --record-scenarios probes.json --json
+```
+
+The probe requires an active starting-step sample. It checks creation, no-edit saves, locked-field preservation, restore and transition
+outcomes. Successful transitions include the configured destination JSON-LD
+context when enabled. No-edit saves require exact equality. The probe first checks that clearing the selected text field passes the
+target schema. The server must then return a blocking validation error.
+Use one probe per transition. A workflow requiring another kind of negative
+test needs a hand-written integration test.
 
 Each field in the shape report has a `sampleCount` and `rejectedSamples`.
 Verification checks representative v4.6.1 values against the compiled JSON
@@ -762,6 +840,15 @@ do not test filesystem permissions or migrate existing attachments.
 
 #### Troubleshooting and history
 
+* For `STALE_UPGRADE` compare the new fingerprint and review mappings again.
+  For `AMBIGUOUS_CONTEXT` remove chains, cycles or duplicate source contexts.
+  For `CONSUMER_REVIEW` compare the restored row with both reviewed digests.
+  For `UNKNOWN_POPULATED_FIELD` inspect the private export locally. The
+  migration leaves that document unchanged. Resume after resolving the rule.
+* For `RECORD_PORTAL_BUILD_FAILED` check the image and package versions.
+  For `RECORD_PORTAL_RUN_FAILED` check each role, form policy, operation and
+  validation mode on a synthetic fixture. Container output is suppressed to
+  protect record values. Missing probes and incomplete coverage block sign-off.
 * For `RECORD_REVIEW`, inspect the named shape report. Match the type and stage
   against the registered workflow. Resolve every partial field and recapture a
   stale inventory. Keep the sample directory outside the review and hook trees.

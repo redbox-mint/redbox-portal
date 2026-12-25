@@ -1,0 +1,146 @@
+// Runs inside the disposable portal. Never echo exceptions or record values.
+'use strict';
+const assert = require('node:assert/strict');
+const { text } = require('node:stream/consumers');
+const { firstValueFrom } = require('rxjs');
+const sails = require('sails');
+const { generateAllShims, createRecordSaveContext } = require('@researchdatabox/redbox-core');
+
+async function run() {
+  const { records, cases } = JSON.parse(await text(process.stdin));
+  const { recordContractContributorState } = await generateAllShims(process.cwd());
+  const options = {
+    recordContractContributorState,
+    hooks: { grunt: false },
+    log: { level: 'silent' },
+    datastores: {
+      mongodb: { url: 'mongodb://mongodb:27017/redbox-portal' },
+      redboxStorage: { url: 'mongodb://mongodb:27017/redbox-storage' },
+    },
+    vocab: { bootstrapRvaImports: false },
+    bootstrapTimeout: 120000,
+    session: { secret: 'disposable-record-rehearsal' },
+    sockets: { onlyAllowOrigins: ['http://localhost:1337'] },
+    security: { csrf: false },
+  };
+  await new Promise((resolve, reject) => sails.lift(options, e => (e ? reject(e) : resolve())));
+  const brand = BrandingService.getDefault();
+  const actor = role => ({ username: 'rehearsal-' + role, roles: [RolesService.getRole(brand, role)] });
+  for (const scenario of cases) {
+    const { type, from, to, allowed, denied, operation, locked, invalid } = scenario;
+    const definition = await firstValueFrom(RecordTypesService.get(brand, type));
+    assert.equal(definition.definitionSettings.enforceFormWritePolicy, true);
+    const target = await firstValueFrom(WorkflowStepsService.get(definition, to));
+    const user = actor(allowed);
+    assert(user.roles[0] && actor(denied).roles[0]);
+    const samples = records.filter(r => r.type === type);
+    const starting = samples.find(r => !r.deleted && sails.config.workflow[type][r.step]?.starting === true);
+    assert(starting);
+    const fresh = {
+      metadata: structuredClone(starting.metadata),
+      metaMetadata: { type, brandId: brand.id, form: starting.form, attachmentFields: [] },
+    };
+    const createCheck = await RecordValidationService.resolve({
+      candidate: { ...fresh, workflow: { stage: starting.step } },
+      writeKind: 'create', targetStep: starting.step, actor: { authenticated: true, roles: [allowed] },
+    });
+    assert.equal(createCheck.mode, 'enforce');
+    assert.equal(createCheck.shouldBlock, false);
+    assert.equal((await RecordsService.create(brand, fresh, definition, user, false, false)).outcome, 'saved');
+    for (const sample of samples) {
+      const initial = {
+        metadata: structuredClone(sample.metadata),
+        metaMetadata: { type, brandId: brand.id, form: sample.form, attachmentFields: [] },
+      };
+      const step = await firstValueFrom(WorkflowStepsService.get(definition, sample.step));
+      assert.equal(step.config.form, sample.form);
+      const form = await firstValueFrom(FormsService.getFormByName(sample.form, true, brand.id));
+      const rule = form.configuration.metadataWritePolicy?.[locked];
+      assert(rule?.readOnly || (rule?.editRoles && !rule.editRoles.includes(allowed)));
+      const oid = require('node:crypto').randomUUID();
+      const snapshot = {
+        ...initial,
+        redboxOid: oid,
+        workflow: step.config.workflow,
+        authorization: step.config.authorization,
+      };
+      const model = sample.deleted ? sails.models.deletedrecord : sails.models.record;
+      if (sample.deleted) {
+        await model.create({ redboxOid: oid, brandId: brand.id, deletedRecordMetadata: snapshot });
+        assert.equal((await RecordsService.restoreRecord(oid, user, brand)).outcome, 'saved');
+      } else await model.create(snapshot);
+      const read = () => RecordsService.getMeta(oid);
+      const check = async stage => {
+        const stored = await read();
+        assert.equal(stored.workflow.stage, stage);
+        const expected = { ...sample.metadata };
+        // Only an actual transition sets the destination JSON-LD context.
+        // Mongo stores the absent context mapping as null.
+        if (stage !== sample.step && sails.config.jsonld.addJsonLdContext)
+          expected['@context'] = sails.config.jsonld.contexts[target.config.form] ?? null;
+        assert.deepEqual(stored.metadata, expected);
+      };
+      await check(sample.step);
+      const resolve = async (role, transition, bad = false) => {
+        const candidate = await read();
+        if (transition) {
+          candidate.workflow.stage = to;
+          candidate.metaMetadata.form = target.config.form;
+        }
+        if (bad) candidate.metadata[invalid] = '';
+        const result = await RecordValidationService.resolve({
+          candidate,
+          writeKind: transition ? 'transition' : 'update',
+          currentStep: sample.step,
+          ...(transition ? { targetStep: to, validationOperation: operation } : {}),
+          actor: { authenticated: true, roles: [role] },
+        });
+        assert.equal(result.mode, 'enforce');
+        assert.equal(result.shouldBlock, bad || role === denied);
+        if (bad) assert(result.blockingErrors.length);
+      };
+      await resolve(allowed, false);
+      const save = async (record, who) => RecordsService.updateMeta(brand, oid, record, who, false, false);
+      assert.equal((await save(await read(), user)).outcome, 'saved');
+      await check(sample.step);
+      const changed = await read();
+      changed.metadata[locked] = 'rehearsal-' + oid;
+      assert.equal((await save(changed, user)).outcome, 'saved');
+      await check(sample.step);
+      if (sample.step !== from) continue;
+      for (const [role, bad] of [
+        [denied, false],
+        [allowed, true],
+        [allowed, false],
+      ]) {
+        await resolve(role, true, bad);
+        const candidate = await read();
+        if (bad) candidate.metadata[invalid] = '';
+        const ctx = createRecordSaveContext({
+          operation: 'transition',
+          routeFamily: 'internal',
+          targetStep: to,
+          validationOperation: operation,
+        });
+        const result = await RecordsService.updateMeta(
+          brand,
+          oid,
+          candidate,
+          actor(role),
+          false,
+          false,
+          target,
+          undefined,
+          ctx
+        );
+        const accepted = role === allowed && !bad;
+        assert.equal(result.outcome, accepted ? 'saved' : 'not-saved');
+        await check(accepted ? to : from);
+      }
+    }
+  }
+}
+run().then(
+  () => process.exit(0),
+  () => process.exit(1)
+);

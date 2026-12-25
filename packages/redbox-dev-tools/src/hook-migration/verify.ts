@@ -1,3 +1,5 @@
+import { readScenarios, runRecordPortal, type RuntimeSamples } from './record-runtime';
+import { upgradeFile } from './upgrade';
 import { recordEvidence } from './records';
 import { checkTheme, themeFile } from './theme';
 import { checkStyle, checkLanguage, resourceCredential } from './presentation';
@@ -179,7 +181,7 @@ export function verifyPackage(to: string, build: string, modules: string[] = [],
     throw new Blocked('STALE_DIST');
 }
 
-export async function verify(file: string, scoped: boolean | 'presentation', integration: boolean, records?: string) {
+export async function verify(file: string, scoped: boolean | 'presentation', integration: boolean, records?: string, scenarios?: string) {
   let evidence;
   const { review, manifest, applied } = reviewed(file);
   const { plan } = review;
@@ -268,7 +270,7 @@ export async function verify(file: string, scoped: boolean | 'presentation', int
     for (const [id, form] of Object.entries(expected.emitted))
       if (!isEqual(forms[id], form)) throw new Blocked('FORM_MISMATCH ' + id);
     const core = withProviders(require('@researchdatabox/redbox-core'), plan.providers, hook, pkg);
-    await checkTheme(hook, pkg.sails.hasMigrations, review.presentation.theme, core);
+    await checkTheme(hook, pkg.sails.hasMigrations, review.presentation.theme, core, expected.upgradeName);
     const merged = verifyConfig(core, review, config);
     await verifyServiceRuntime(build, plan.providers, config);
     await verifyForms(core, forms, merged, review.bootstrapSeeds);
@@ -276,12 +278,16 @@ export async function verify(file: string, scoped: boolean | 'presentation', int
     verifyPackage(
       to,
       build,
-      [...plan.providers.map(p => p.target), ...(review.presentation.theme ? [themeFile] : [])],
+      [...plan.providers.map(p => p.target), ...(review.presentation.theme ? [themeFile] : []), ...(expected.upgradeName ? [upgradeFile] : [])],
       [...review.presentation.files.keys()]
     );
     const summary = readJson(path.join(out, 'summary.json'));
     if (!isEqual(summary.forms, JSON.parse(JSON.stringify(expected.summary)))) throw new Blocked('STALE_SUMMARY');
-    evidence = await recordEvidence(core, plan, expected.summary, forms, merged, records);
+    const probes = scenarios ?? path.join(out, 'record-scenarios.json');
+    const runtime: RuntimeSamples | undefined = integration && records && (scenarios || fs.existsSync(probes))
+      ? { cases: readScenarios(probes), records: [] } : undefined;
+    evidence = await recordEvidence(core, plan, expected.summary, forms, merged, records, false, runtime);
+    if (runtime && !evidence.blocked) runRecordPortal(build, runtime);
     if (integration && !records) {
       const project = 'migration-' + randomUUID();
       try {
@@ -298,5 +304,5 @@ export async function verify(file: string, scoped: boolean | 'presentation', int
     fs.rmSync(build, { recursive: true, force: true });
   }
   if (!reviewed(file).applied) throw new Blocked('STALE_RESULT');
-  return evidence;
+  return { ...evidence, runtimeChecked: evidence.runtimeRequested && !evidence.blocked };
 }

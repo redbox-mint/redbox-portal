@@ -1,0 +1,104 @@
+import { spawnSync } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
+import * as fs from 'node:fs';
+import * as path from 'node:path';
+import { z } from 'zod';
+import { Blocked } from './bootstrap';
+import { safePath } from './files';
+import { safeFieldKey } from './legacy-fields';
+
+const key = z.string().refine(safeFieldKey);
+const scenarios = z
+  .array(
+    z.strictObject({
+      type: key,
+      from: key,
+      to: key,
+      operation: key,
+      allowed: key,
+      denied: key,
+      locked: key,
+      invalid: key,
+    })
+  )
+  .min(1);
+
+export function readScenarios(file: string) {
+  try {
+    return scenarios.parse(JSON.parse(fs.readFileSync(safePath(file), 'utf8')));
+  } catch {
+    throw new Blocked('RECORD_SCENARIOS_REVIEW');
+  }
+}
+
+export type RuntimeSamples = {
+  cases: ReturnType<typeof readScenarios>;
+  records: { type: string; step: string; form: string; deleted: boolean; metadata: Record<string, unknown> }[];
+};
+
+// Build before sending private samples. No host ports, customer volumes,
+// credentials, Compose overrides or outbound network in the lifted project.
+export function runRecordPortal(build: string, samples: RuntimeSamples) {
+  const project = 'records-' + randomUUID();
+  const compose = path.join(build, '.' + project + '.json');
+  const portal = '/opt/redbox-portal';
+  const script = path.resolve(__dirname, '../../templates/record-runtime.cjs');
+  const spec = {
+    networks: { default: { internal: true } },
+    services: {
+      mongodb: {
+        image: 'mongo:9.0.4@sha256:452bdaf2127b8ff851e31410a267809b9829eded219979f2210e7c7efb85a058',
+        healthcheck: {
+          test: ['CMD', 'mongosh', '--eval', 'db.runCommand({ping:1})'],
+          interval: '5s',
+          timeout: '10s',
+          retries: 15,
+        },
+      },
+      solr: {
+        image: 'solr:latest@sha256:8a731ef4d81455d17f3770966999a6bde4da7f294db5d5b40c3dec16d4cbbb69',
+        command: ['solr-precreate', 'redbox'],
+        environment: { SOLR_HEAP: '384m' },
+        healthcheck: {
+          test: ['CMD', 'curl', '-f', 'http://localhost:8983'],
+          interval: '5s',
+          timeout: '10s',
+          retries: 15,
+        },
+      },
+      portal: {
+        build: '.',
+        depends_on: { mongodb: { condition: 'service_healthy' }, solr: { condition: 'service_healthy' } },
+        working_dir: portal,
+        entrypoint: ['node', 'record-runtime.cjs'],
+        volumes: [{ type: 'bind', source: script, target: portal + '/record-runtime.cjs', read_only: true }],
+        logging: { driver: 'none' },
+        environment: {
+          NODE_ENV: 'production',
+          LOAD_DEFAULT_FORMS: 'false',
+          NODE_PATH: portal + '/node_modules:' + portal + '/node_modules/@researchdatabox/redbox-core/node_modules',
+          sails_redbox__apiKey: 'disposable',
+          sails_brandingConfigurationDefaults__auth__local__default__token: 'disposable',
+          sails_datastores__mongodb__url: 'mongodb://mongodb:27017/redbox-portal',
+          sails_datastores__redboxStorage__url: 'mongodb://mongodb:27017/redbox-storage',
+        },
+      },
+    },
+  };
+  fs.writeFileSync(compose, JSON.stringify(spec), { flag: 'wx', mode: 0o600 });
+  function docker(args: string[], input?: string) {
+    const result = spawnSync('docker', ['compose', '-p', project, '-f', compose, ...args], {
+      cwd: build,
+      input,
+      timeout: args[0] === 'build' ? 600000 : 240000,
+      stdio: ['pipe', 'ignore', 'ignore'],
+    });
+    if (result.status !== 0) throw new Blocked('RECORD_PORTAL_' + args[0].toUpperCase() + '_FAILED');
+  }
+  try {
+    docker(['build', 'portal']);
+    docker(['run', '--rm', '-T', 'portal'], JSON.stringify(samples));
+  } finally {
+    docker(['down', '-v', '--remove-orphans', '--rmi', 'local']);
+  }
+}

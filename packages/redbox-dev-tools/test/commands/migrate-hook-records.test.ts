@@ -1,3 +1,5 @@
+import { readScenarios } from '../../src/hook-migration/record-runtime';
+import { migrationSource } from '../../src/hook-migration/upgrade';
 import { LegacyFormGraph } from '@researchdatabox/redbox-core/dist/visitor/migration-contracts';
 import { summaryFields } from '../../src/hook-migration/legacy-fields';
 import { domainOf } from '../../src/hook-migration/value-domain';
@@ -231,6 +233,43 @@ describe('compatibility evidence', () => {
     } finally {
       unlinkSync(file);
       rmdirSync(root);
+    }
+  });
+});
+
+describe('reviewed upgrade constraints', () => {
+  const rule: import('@researchdatabox/redbox-core').UpgradeRule = {
+    from: ['legacy', 'draft', 'draft'],
+    to: ['rdmp', 'draft', 'draft'],
+    moves: [{ source: 'old', target: 'title', shape: 'string' }],
+    known: ['title'],
+  };
+
+  it('rejects chained contexts, ambiguous moves and unrelated consumer patches', () => {
+    const plan = { identity: { name: 'demo' }, upgrade: { consumers: [] } } as any;
+    assert.throws(() => migrationSource(plan, [rule, { ...rule, from: rule.to }]), /AMBIGUOUS_CONTEXT/);
+    assert.throws(() => migrationSource(plan, [{ ...rule, moves: [...rule.moves, ...rule.moves] }]), /AMBIGUOUS_MOVE/);
+    plan.upgrade.consumers.push({ model: 'report', key: 'test', field: 'columns', source: 'other', target: 'title' });
+    assert.throws(() => migrationSource(plan, [rule]), /CONSUMER_REVIEW/);
+  });
+
+  it('accepts only data-only role probes and redacts malformed input', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'roles-'));
+    const file = join(dir, 'scenarios.json');
+    const probe = {
+      type: 'rdmp', from: 'draft', to: 'review', operation: 'submit-review',
+      allowed: 'Researcher', denied: 'Guest', locked: 'reserved', invalid: 'title',
+    };
+    try {
+      writeFileSync(file, JSON.stringify([probe]));
+      assert.deepEqual(readScenarios(file), [probe]);
+      for (const extra of [{ locked: '__proto__' }, { url: 'PRIVATE_SENTINEL' }, { invalid: 'token' }]) {
+        writeFileSync(file, JSON.stringify([{ ...probe, ...extra }]));
+        assert.throws(() => readScenarios(file), e => e instanceof Error && e.message === 'RECORD_SCENARIOS_REVIEW');
+      }
+    } finally {
+      unlinkSync(file);
+      rmdirSync(dir);
     }
   });
 });

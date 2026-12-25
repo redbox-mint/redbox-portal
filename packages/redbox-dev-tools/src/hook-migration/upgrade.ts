@@ -1,0 +1,79 @@
+import { z } from 'zod';
+import type { UpgradeRule } from '@researchdatabox/redbox-core';
+import { Blocked } from './bootstrap';
+import { hash, json } from './files';
+import type { Review } from './convert';
+
+const identifier = z.string().regex(/^[a-zA-Z0-9_-]+$/);
+const context = z.tuple([identifier, identifier, identifier]);
+const digest = z.string().regex(/^[a-f0-9]{64}$/);
+export const upgradeSchema = z.strictObject({
+  fingerprint: digest,
+  contexts: z.array(z.strictObject({ from: context, to: context })),
+  consumers: z.array(
+    z.strictObject({
+      model: z.enum(['report', 'namedquery']),
+      key: identifier,
+      field: z.enum(['columns', 'resultObjectMapping', 'mongoQuery']),
+      source: identifier,
+      target: identifier,
+      before: digest,
+      after: digest,
+    })
+  ),
+});
+export const upgradeFile = 'src/migrations/records.ts';
+
+export function migrationSource(plan: Review['plan'], rules: UpgradeRule[]) {
+  const patches = plan.upgrade?.consumers ?? [];
+  const sources = new Set<string>();
+  for (const rule of rules) {
+    const id = json(rule.from);
+    if (sources.has(id) || rules.some(r => r !== rule && json(r.to) === id)) throw new Blocked('AMBIGUOUS_CONTEXT');
+    sources.add(id);
+    const keys = rule.moves.flatMap(m => [m.source, m.target]);
+    if (new Set(keys).size !== keys.length) throw new Blocked('AMBIGUOUS_MOVE');
+  }
+  const fields = new Set<string>();
+  for (const patch of patches) {
+    const field = json([patch.model, patch.key, patch.field]);
+    if (
+      fields.has(field) ||
+      (patch.model === 'report') !== (patch.field === 'columns') ||
+      !rules.some(r => r.moves.some(m => m.source === patch.source && m.target === patch.target))
+    )
+      throw new Blocked('CONSUMER_REVIEW');
+    fields.add(field);
+  }
+  const name = plan.identity.name + ':20261226T000000-records-' + hash(json([rules, patches])).slice(0, 16);
+  const types = [...new Set(rules.map(r => r.from[0]))];
+  const functions = types.map((type, i) => {
+    const group = rules.filter(r => r.from[0] === type);
+    return (
+      'export function transform' +
+      i +
+      '(record: Record<string, unknown>): Record<string, unknown> { return transformReviewedRecord(record, ' +
+      JSON.stringify(group) +
+      '); }'
+    );
+  });
+  const fixtures = rules.map(({ from, to, moves }) => {
+    function fixture([type, stage, form]: string[], key: 'source' | 'target') {
+      return {
+        metaMetadata: { type, form },
+        workflow: { stage },
+        metadata: Object.fromEntries(moves.map(m => [m[key], m.shape === 'boolean' ? true : 'sample'])),
+      };
+    }
+    return { before: fixture(from, 'source'), after: fixture(to, 'target') };
+  });
+  return {
+    name,
+    source: `import { reviewedUpgrade, transformReviewedRecord, type RedboxMigration } from '@researchdatabox/redbox-core';
+${functions.join('\n')}
+export const transforms = new Map([${types.map((t, i) => '[' + JSON.stringify(t) + ',transform' + i + ']').join(',')}]);
+export const fixtures = ${JSON.stringify(fixtures)};
+export const recordMigration: RedboxMigration = reviewedUpgrade(${JSON.stringify(name)}, transforms, ${JSON.stringify(patches)});
+`,
+  };
+}

@@ -46,7 +46,8 @@ export function registerHookMigration(program: Command) {
       );
     if (operation === 'verify')
       command
-        .option('--records <dir>', 'Validate private record JSON files in memory')
+        .option('--records <dir>', 'Check private records and deleted snapshots against reviewed transforms')
+        .option('--record-scenarios <file>', 'Role and transition probes (default review/record-scenarios.json)')
         .option('--integration', 'Run the generated disposable Docker Compose integration suite');
     command
       .requiredOption('--plan <path>', 'Private plan.json from migrate-hook plan')
@@ -56,7 +57,7 @@ export function registerHookMigration(program: Command) {
       )
       .option('--json', 'Print machine-readable check status')
       .action(
-        async (options: { plan: string; only?: string[]; json?: boolean; integration?: boolean; records?: string }) => {
+        async (options: { plan: string; only?: string[]; json?: boolean; integration?: boolean; records?: string; recordScenarios?: string }) => {
           const write = resultWriter(options.json);
           const { Blocked }: typeof import('../hook-migration/convert') = require('../hook-migration/convert');
           const dryRun = !!program.opts().dryRun;
@@ -95,7 +96,8 @@ export function registerHookMigration(program: Command) {
             } else {
               if (dryRun) throw new Error('verify does not support --dry-run');
               const { verify }: typeof import('../hook-migration/verify') = require('../hook-migration/verify');
-              const evidence = await verify(options.plan, scope, !!options.integration, options.records);
+              if (options.recordScenarios && !(options.records && options.integration)) throw Error('Use --record-scenarios with --integration --records');
+              const evidence = await verify(options.plan, scope, !!options.integration, options.records, options.recordScenarios);
               result.shapes = evidence.name;
               if (options.records) {
                 result.data = evidence.blocked ? 'blocked' : 'offline checks passed';
@@ -106,10 +108,13 @@ export function registerHookMigration(program: Command) {
                   malformed: evidence.malformed,
                   unmapped: evidence.unmapped,
                 });
-                if (evidence.blocked || options.integration) {
+                if (evidence.blocked || (options.integration && !evidence.runtimeChecked)) {
                   process.exitCode = 2;
                   if (evidence.blocked) result.issues.push('RECORD_REVIEW');
                   if (options.integration) result.issues.push('RUNTIME_RECORD_VALIDATION_UNTESTED');
+                } else if (options.integration) {
+                  result.runtime = 'enforced record checks passed';
+                  result.data = 'sample round trips passed';
                 }
               }
               result.hook = 'verified (config)';

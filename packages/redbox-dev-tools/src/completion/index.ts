@@ -17,7 +17,7 @@ function getCompletionSpec(): CompletionSpec {
     'check': [],
     'completion': [],
     'init': ['--core-version', '--directory', '--hook-name'],
-    'migrate-hook': ['plan', 'apply', 'verify', '--plan', '--only', 'config', 'presentation', '--integration', '--from', '--to', '--out', '--env-names', '--live-inventory', '--records', '--decisions', '--v4-base', '--v4-base-version', '--json', '--dry-run'],
+    'migrate-hook': ['plan', 'apply', 'verify', '--plan', '--only', 'config', 'presentation', '--integration', '--from', '--to', '--out', '--env-names', '--live-inventory', '--records', '--record-scenarios', '--decisions', '--v4-base', '--v4-base-version', '--json', '--dry-run'],
     'install-skills': [],
     'migrate-hook-dependencies': [],
     'skills': [],
@@ -32,7 +32,7 @@ function getCompletionSpec(): CompletionSpec {
     'generate model': ['--identity', '--attrs', '--belongs-to', '--has-many']
   };
 
-  const fileValueOptions = ['--directory', '--from', '--to', '--out', '--decisions', '--env-names', '--live-inventory', '--records', '--v4-base', '--root', '--core-types-root', '--angular-root', '--input', '--output', '--output-json', '--output-md', '--report-json', '--report-md', '--overrides', '--file'];
+  const fileValueOptions = ['--directory', '--from', '--to', '--out', '--decisions', '--env-names', '--live-inventory', '--records', '--record-scenarios', '--v4-base', '--root', '--core-types-root', '--angular-root', '--input', '--output', '--output-json', '--output-md', '--report-json', '--report-md', '--overrides', '--file'];
   return { globalOptions, topLevelCommands, generateCommands, commandOptions, fileValueOptions };
 }
 

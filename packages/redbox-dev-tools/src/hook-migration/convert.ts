@@ -1,3 +1,5 @@
+import { migrationSource, upgradeFile } from './upgrade';
+import { recordEvidence } from './records';
 import { summaryFields } from './legacy-fields';
 import { themeFile } from './theme';
 import { presentationConfig } from './renderers';
@@ -1009,6 +1011,12 @@ export async function convert(review: Review) {
     entries.push(JSON.stringify(id) + ': ' + variable);
     forms.set(id, { form, graph: visitor.graph, overrides });
   }
+  for (const { form: id, field } of plan.readOnlyFields ?? []) {
+    const entry = forms.get(id);
+    if (!entry || Object.hasOwn(entry.form.metadataWritePolicy ?? {}, field))
+      throw new Blocked('WRITE_POLICY_REVIEW');
+    entry.form.metadataWritePolicy = { ...entry.form.metadataWritePolicy, [field]: { readOnly: true } };
+  }
   // Linking mutates both the source button and the destination operations.
   // Start each workflow with pristine forms and retain every graph for review.
   const linked = new Map<string, (MigratedWorkflowForm & { overrides: MigrationOverrides })[]>();
@@ -1105,12 +1113,34 @@ export async function convert(review: Review) {
     return 'import config' + i + " from './config/" + key + "';";
   });
   const code = registrations(plan.providers, plan.identity.name);
+  let upgradeName: string | undefined;
+  if (plan.upgrade || plan.recordDecisions.some(d => d.action === 'move')) {
+    const evidence = await recordEvidence(core, plan, summary, registry, merged, undefined, true);
+    if (evidence.unresolved) throw new Blocked('RECORD_REVIEW');
+    const upgrade = migrationSource(plan, evidence.rules);
+    upgradeName = upgrade.name;
+    files.set(upgradeFile, upgrade.source);
+    header.push("import { recordMigration } from './migrations/records';");
+  }
   if (review.presentation.theme) {
     files.set(themeFile, review.presentation.theme.source);
-    header.push("import { MigrationExports, registerRedboxMigrations } from './migrations/branding';");
+    header.push("import { MigrationExports as branding } from './migrations/branding';");
+    code.tests.push(
+      '    assert.equal(hook.registerRedboxMigrations()[0].name, ' +
+        JSON.stringify(review.presentation.theme.name) +
+        ');'
+    );
+  }
+  if (review.presentation.theme || upgradeName) {
     code.flags.hasMigrations = true;
+    code.declarations.push(
+      'const MigrationExports = [' +
+        (review.presentation.theme ? '...branding,' : '') +
+        (upgradeName ? 'recordMigration' : '') +
+        '];',
+      'const registerRedboxMigrations = () => MigrationExports;'
+    );
     code.extra.push('MigrationExports', 'registerRedboxMigrations');
-    code.tests.push('    assert.equal(hook.registerRedboxMigrations()[0].name, ' + JSON.stringify(review.presentation.theme.name) + ');');
   }
   const apiRoutes = routeContracts(core, config, plan.providers);
   if (apiRoutes.length) {
@@ -1165,6 +1195,10 @@ export async function convert(review: Review) {
           JSON.stringify(plan.registrations.map(r => r.id)) +
           ');',
         ...code.tests,
+        ...(!integration && upgradeName ? [
+          "    const upgrade = require('../../dist/migrations/records.js');",
+          "    for (const {before,after} of upgrade.fixtures) assert.deepEqual(upgrade.transforms.get(before.metaMetadata.type)(before),after);",
+        ] : []),
         ...(integration
           ? [
               ...[...review.presentation.files.keys()].filter(file => !file.startsWith('support/')).flatMap(file =>
@@ -1189,5 +1223,5 @@ export async function convert(review: Review) {
       ].join('\n')
     );
   }
-  return { files, summary, config, emitted: registry, apiRoutes };
+  return { files, summary, config, emitted: registry, apiRoutes, upgradeName };
 }
