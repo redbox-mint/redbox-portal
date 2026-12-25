@@ -1,3 +1,4 @@
+import { environmentInputs } from './environment';
 import { registryGraph } from './registry-graph';
 import { projectTargets } from './targets';
 import { Blocked } from './bootstrap';
@@ -239,6 +240,9 @@ export function planMigration(options: PlanOptions) {
   const registrySources: Contribution[] = [];
   let baseHash: string | undefined;
   let baseVersion: string | undefined;
+  const { assignments: imageEnv, composeFiles } = environmentInputs(from, inputs, report);
+  const imageSettings = imageEnv.map(({ file, name, arg }) => ({ file, name, arg }));
+  const imageHash = hash(json(imageEnv));
   const docker = inputs.find(i => i.file === 'Dockerfile' && i.hash);
   const image = docker && portalImage(fs.readFileSync(path.join(from, docker.file), 'utf8'));
   if (base) {
@@ -512,7 +516,7 @@ export function planMigration(options: PlanOptions) {
   // Contribution evidence survives publication. The reviewed plan separately
   // binds the original destination state and the external ownership manifest.
   const destinationHash = hash(json(destinations));
-  const fingerprint = hash(json({ versions, registryVersion, seeds, stockArrays, stockRegistries, inputs, overrides, baseHash, baseVersion, envNames }));
+  const fingerprint = hash(json({ versions, registryVersion, seeds, stockArrays, stockRegistries, inputs, overrides, baseHash, baseVersion, envNames, imageHash }));
   const exists = fs.existsSync(decisionPath);
   if (!exists && options.decisions) throw Error('Missing decisions file');
   const parsed = schema.safeParse(exists ? readJson(decisionPath) : empty);
@@ -729,6 +733,7 @@ export function planMigration(options: PlanOptions) {
   targets.add(registryFile);
   if (required.has(stockDraft) || registeredIds.has(stockDraft)) targets.add(draftFile);
   const generated = manifest?.files ?? {};
+  if (imageEnv.length || generated.Dockerfile) targets.add('Dockerfile');
   for (const file of registryFiles) targets.add(file);
   for (const { id, core } of registrations) {
     if (!/^[a-zA-Z0-9_-][\w.-]*$/.test(id) ||
@@ -964,7 +969,7 @@ export function planMigration(options: PlanOptions) {
   // Hash ownership, excluding the back-reference to the preceding plan.
   const manifestHash = hash(json(manifest ? { ...manifest, planHash: undefined } : null));
   const plan = { version: 2, destinationHash, decisionPath, envPath, snapshot: options.v4BaseVersion, overrides,
-    manifestHash, registryVersion, identity: { name: source.name, hookName }, ...versions, from, to, out, base, baseHash, baseVersion, envNames, fingerprint,
+    manifestHash, registryVersion, identity: { name: source.name, hookName }, ...versions, from, to, out, base, baseHash, baseVersion, envNames, imageSettings, fingerprint,
     decisionHash: hash(json(parsed.data)), decisions, inputs, destinations, contributions, operations,
     findings, fields, retention, registrations, configRegistrations, unresolvedRegistrations, dependencies: data.dependencies, mergeOrder: data.order, configDependencies: data.configDependencies,
     knownConfig: comparison(effective), status: { hook: 'untested', data: 'untested', readiness: 'untested' } };
@@ -973,6 +978,7 @@ export function planMigration(options: PlanOptions) {
     'The config group publishes configuration, forms, package metadata, registrations and their tests together.',
     'Custom code, runtime comparisons, existing records and operational readiness remain unverified.',
     ...findings.map(f => '- ' + (f.informational ? '[stock only] ' : '') + f.code + ' ' + f.file + ':' + f.line + ' ' + (f.subject ?? '')),
+    '## Image settings', ...imageSettings.map(item => '- ' + item.file + ' ' + item.name),
     '## Proposed files', ...operations.map(o => '- ' + o.group + ' ' + o.action + ' ' + o.file),
     '## Contributions', ...contributions.map(c => '- ' + c.id + ' ' + c.file + ':' + c.line + ' ' + c.subject + ' ' + c.action + ' ' + (c.registration ?? '')),
     '## Configuration registrations', ...configRegistrations.map(r =>
@@ -1004,6 +1010,6 @@ export function planMigration(options: PlanOptions) {
     'Example decision with a manual target', json({ id: contributions[0].id, evidence: contributions[0].evidence,
       choice: { action: 'manual', target: 'src/index.ts' } }),
     'Available config keys', registry.join(', '), ''].join('\n');
-  return { plan, markdown, hookConfig: data.config, production: data.production, bootstrapSeeds, touchedArrays, baseSolr, baseJobs, baseRules, ineffectiveDirectives, effective, owned, choices: parsed.data.decisions, reports: { 'plan.json': json(plan), 'plan.md': markdown,
+  return { plan, markdown, imageEnv, composeFiles, dockerStarter: scaffold.get('Dockerfile')!.toString(), hookConfig: data.config, production: data.production, bootstrapSeeds, touchedArrays, baseSolr, baseJobs, baseRules, ineffectiveDirectives, effective, owned, choices: parsed.data.decisions, reports: { 'plan.json': json(plan), 'plan.md': markdown,
     'decisions.schema.json': json(z.toJSONSchema(schema)), 'decisions.md': guide, ...(!exists ? { 'decisions.json': json(empty) } : {}) } };
 }

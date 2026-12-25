@@ -77,6 +77,67 @@ describe('migrate-hook publication', function () {
     await assert.rejects(apply(planFile(), false, false), /CORE_DEFAULT_REVIEW agendaQueue.jobs/);
   });
 
+  it('blocks required query parameters supplied by a nullable user field', async () => {
+    fs.writeFileSync(file('old/config/query.js'), `exports.namedQuery={byOwner:{
+      collectionName:'record',brandIdFieldPath:'metaMetadata.brandId',mongoQuery:{},resultObjectMapping:{},
+      queryParams:{search:{path:'redboxOid',type:'string',whenUndefined:'ignore'},owner:{path:'harvestId',type:'string',required:true}}
+    }};
+    exports.vocab={queries:{ownerLookup:{querySource:'database',databaseQuery:{queryName:'byOwner'},
+      queryField:{type:'text',property:'search'},userQueryFields:[{property:'owner',userValueProperty:'email'}]}}};`);
+    plan();
+    await assert.rejects(apply(planFile(), false, false), /NAMED_QUERY_PARAMETER_REVIEW Required user field/);
+  });
+
+  it('preserves mapped and unchanged image settings in the final Dockerfile stage', async () => {
+    const source = file('old/Dockerfile');
+    const starter = fs.readFileSync(file('new/Dockerfile'), 'utf8');
+    const base = fs.readFileSync(source, 'utf8');
+    fs.appendFileSync(source, 'ENV sails_record__maxUploadSize=2097152\nARG sails_views__engine=ejs\n');
+    const result = plan();
+    assert.equal(result.imageSettings.length, 2);
+    assert(!JSON.stringify(result).includes('2097152'));
+    await apply(planFile(), false, false);
+    const image = fs.readFileSync(file('new/Dockerfile'), 'utf8');
+    assert(image.startsWith(starter.trimEnd()));
+    assert(image.includes('ENV sails_record__maxUploadSize=2097152'));
+    assert(image.includes('ARG sails_views__engine=ejs\nENV sails_views__extension=${sails_views__engine}'));
+    assert.deepEqual(await apply(planFile(), false, false), []);
+    fs.writeFileSync(source, base);
+    plan();
+    await apply(planFile(), false, false);
+    assert.equal(fs.readFileSync(file('new/Dockerfile'), 'utf8'), starter);
+  });
+
+  it('inventories Compose and private env image settings and rejects drift', async () => {
+    fs.writeFileSync(file('old/docker-compose.yml'), 'services:\n  portal:\n    environment:\n      sails_record__maxUploadSize: 2097152\n');
+    fs.writeFileSync(file('old/.env'), 'sails_record__diskSpaceThreshold=3456789\n');
+    plan();
+    fs.writeFileSync(file('old/.env'), 'sails_record__diskSpaceThreshold=3456790\n');
+    await assert.rejects(apply(planFile(), false, false), /Stale/);
+    const result = plan();
+    assert(!JSON.stringify(result).includes('3456790'));
+    await apply(planFile(), false, false);
+    const image = fs.readFileSync(file('new/Dockerfile'), 'utf8');
+    assert(image.includes('ENV sails_record__diskSpaceThreshold=3456790'));
+    assert(image.includes('ENV sails_record__maxUploadSize=2097152'));
+  });
+
+  it('blocks unknown, removed, unresolved and secret image settings', async () => {
+    const source = file('old/Dockerfile');
+    const base = fs.readFileSync(source, 'utf8');
+    for (const [line, issue] of [
+      ['ENV sails_record__unknown=123', /ENV_REVIEW/],
+      ['ENV sails_record__helpEmail=abc', /NO_V5_READER/],
+      ['ARG sails_record__maxUploadSize', /ENV_REVIEW/],
+      ['ENV sails_record__maxUploadSize=$LIMIT', /ENV_REVIEW/],
+      ['ENV sails_redboxSession__secret=privateValue', /SECRET_REVIEW/],
+    ] as const) {
+      fs.writeFileSync(source, base + line + '\n');
+      assert(!JSON.stringify(plan()).includes('privateValue'));
+      await assert.rejects(apply(planFile(), true, false), issue);
+    }
+  });
+
   it('blocks legacy brand filters that the v5 collection scope replaces', async () => {
     const source = file('old/config/query.js');
     for (const [collectionName, brandIdFieldPath] of [

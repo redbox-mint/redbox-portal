@@ -1,3 +1,4 @@
+import { imageSettings } from './environment';
 import { normalizeQuery } from './named-query-subset';
 import { checkQueryPredicates } from './named-query-predicates';
 import { verifySmtp } from './smtp';
@@ -33,7 +34,7 @@ export type Review = ReturnType<typeof planMigration>;
 export type Runtime = typeof import('@researchdatabox/redbox-core');
 export { Blocked };
 
-export function blockers({ plan, choices, production }: Review, scoped: boolean) {
+export function blockers({ plan, choices, production, composeFiles }: Review, scoped: boolean) {
   const independent = new Set(
     plan.contributions
       .filter(
@@ -55,6 +56,8 @@ export function blockers({ plan, choices, production }: Review, scoped: boolean)
       f.code === 'FORM_SUBSTITUTION_REVIEW' ? substitutionReview(f.subject ?? f.file) : f.code + ' ' + f.file
     );
   const covered = new Set([
+    ...plan.imageSettings.map(item => item.file),
+    ...composeFiles,
     ...plan.mergeOrder,
     ...plan.configDependencies,
     ...plan.registrations.flatMap(r => r.dependencies),
@@ -832,6 +835,15 @@ export function verifyConfig(core: Runtime, review: Review, config: Config) {
               // always scopes the query, including role-based user queries.
               if (scope.type !== 'field' || scope.fieldPath !== value.brandIdFieldPath)
                 throw new Blocked('NAMED_QUERY_PARAMETER_REVIEW Legacy brand filter differs from the v5 collection scope');
+              // FormVocabularyService supplies null for absent user properties.
+              // v4 rejected null for required parameters. v5 only rejects undefined.
+              for (const alias of Object.values(merged.vocab?.queries ?? {}) as Config[]) {
+                if (lookup(alias, ['databaseQuery', 'queryName']) !== name || !Array.isArray(alias.userQueryFields)) continue;
+                for (const binding of alias.userQueryFields) {
+                  if (object(binding) && typeof binding.property === 'string' && actual.queryParams?.[binding.property]?.required)
+                    throw new Blocked('NAMED_QUERY_PARAMETER_REVIEW Required user field can resolve to null');
+                }
+              }
               if (object(legacy)) checkQueryPredicates(service, legacy, actual);
               for (const filter of actual.relatedRecordFilters ?? [])
                 if (filter.collectionName !== undefined) service.resolveBrandScope(filter.collectionName);
@@ -904,6 +916,8 @@ export async function convert(review: Review) {
   );
   const { config, merged } = configOf(review, core);
   const files = new Map<string, string>();
+  if (plan.operations.some(op => op.file === 'Dockerfile' && op.action === 'replace'))
+    files.set('Dockerfile', imageSettings(review.dockerStarter, review.imageEnv, merged));
   const forms = new Map<string, MigratedWorkflowForm & { overrides: MigrationOverrides }>();
   const imports: string[] = [],
     entries: string[] = [];

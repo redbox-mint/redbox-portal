@@ -399,6 +399,14 @@ also checks `record.attachments.file.directory` and the selected staging
 disk's root. Resolve `OVERRIDE_FLIPPED` findings before applying the plan.
 Use `--dry-run --json` for stdout only.
 
+The plan lists `sails_*` assignments from the runtime Dockerfile stage, Compose
+environment sections and env files by name and source. Apply writes resolved,
+non-secret scalar defaults to the final image stage, maps moved paths and checks
+the result through the portal's `rc` environment parser. Build arguments need a
+literal default. Review `ENV_REVIEW` or `ENV_CONFLICT` before publishing.
+Values from env files become visible in the generated Dockerfile and image.
+Keep secrets and deployment-specific substitutions outside the hook.
+
 Read the private review directory's plan.md and decisions.md. Copy a contribution's
 id and evidence into decisions.json with its choice, then rerun the same command.
 Use `--decisions <path>` to read a separate file. A successful plan exits 0 even
@@ -528,7 +536,8 @@ do not test filesystem permissions or migrate existing attachments.
   Unscoped queries and user queries that gain role-based scoping need manual review.
   Record operands must match the v4 storage model. For example, `harvestId`
   requires a string while `metadata.year` can hold a number. Optional parameters require
-  `whenUndefined: 'ignore'`. Use stored paths such as `record.redboxOid` or
+  `whenUndefined: 'ignore'`. Required parameters cannot use `userQueryFields`
+  because a missing user property supplies null. Use stored paths such as `record.redboxOid` or
   `record.metadata.title` in result templates. Review Waterline identifiers,
   array shorthand, relation filters and default values manually. The CLI
   normalizes simple sorts such as `lastSaveDate DESC` and verifies the numeric

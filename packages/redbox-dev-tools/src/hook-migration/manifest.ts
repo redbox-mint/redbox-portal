@@ -29,7 +29,7 @@ export const examples = [
 
 export function managed(file: string) {
   return (
-    registryFiles.includes(file) ||
+    file === 'Dockerfile' || registryFiles.includes(file) ||
     examples.includes(file) ||
     /^src\/(config|form-config)\/[a-zA-Z0-9_-][\w.-]*\.ts$/.test(file)
   );
