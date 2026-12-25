@@ -590,7 +590,7 @@ export function planMigration(options: PlanOptions) {
   const owned = graph.definitions();
   for (const key of unsupportedVocab(owned, replacements))
     report('config', 'NO_V5_READER', 1, 'vocab.' + key, ['vocab', key]);
-  if (overridesToCheck.length) {
+  if (overridesToCheck.length || findings.some(f => f.file.startsWith('base/') && f.code === 'DYNAMIC_VALUE')) {
     // Use the same projection as conversion. Containers do not claim
     // unrelated siblings. Explicit replacements still own their subtree.
     let projected: Config = {};
@@ -921,6 +921,15 @@ export function planMigration(options: PlanOptions) {
   }
   for (const finding of findings) {
     if (finding.code === 'OVERRIDE_FLIPPED') continue;
+    // A snapshot file can supply both a selected setting and unrelated
+    // dynamic defaults. Check the replay and projection at path granularity.
+    if (finding.file.startsWith('base/') && finding.code === 'DYNAMIC_VALUE' && finding.scope) {
+      const scope = finding.scope;
+      if (!relevant(scope) && !directives.some(path => overlaps(path, scope)) &&
+          !movedPaths.some(({ source, destination }) => overlaps(source, scope) || overlaps(destination, scope)))
+        finding.informational = true;
+      continue;
+    }
     if (finding.scope && (finding.file === 'config' || finding.file.startsWith('base/'))) {
       const entry = entryScope(finding.scope);
       const parent = entry && lookup(snapshot?.config, entry.slice(0, -1));

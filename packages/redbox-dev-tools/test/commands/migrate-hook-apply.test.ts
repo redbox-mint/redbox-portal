@@ -1065,6 +1065,32 @@ describe('migrate-hook publication', function () {
     await assert.rejects(apply(planFile(), false, false), /DYNAMIC_WRITE|DYNAMIC_VALUE/);
   });
 
+  it('publishes session and email settings independently of dynamic snapshot credentials', async () => {
+    fs.writeFileSync(file('base/config/redboxSession.js'),
+      'exports.redboxSession={secret:process.env.SECRET,adapter:adapter(),mongoUrl:process.env.MONGO,cookie:{maxAge:1}};');
+    fs.writeFileSync(file('base/config/emailnotification.js'),
+      'exports.emailnotification={settings:{serverOptions:{auth:{user:process.env.USER,pass:process.env.PASS}}}};');
+    fs.writeFileSync(file('old/config/site.js'),
+      "exports.redboxSession={cookie:{maxAge:7200}};exports.emailnotification={settings:{from:'site@example.org'}};");
+    const dynamic = plan().findings.filter(f => f.code === 'DYNAMIC_VALUE');
+    assert.equal(dynamic.length, 5);
+    assert(dynamic.every(f => f.informational));
+    await apply(planFile(), false, false);
+    for (const [key, value] of [['redboxSession', '7200'], ['emailnotification', 'site@example.org']]) {
+      const output = fs.readFileSync(file('new/src/config/' + key + '.ts'), 'utf8');
+      assert(output.includes(value));
+      assert.doesNotMatch(output, /secret|adapter|mongoUrl|serverOptions/);
+    }
+  });
+
+  it('blocks dynamic snapshot values overlapping a session deletion at any depth', () => {
+    fs.writeFileSync(file('old/config/site.js'), "exports.redboxSession={_delete:['cookie.maxAge']};");
+    for (const cookie of ['resolve()', '{maxAge:resolve()}', '{maxAge:{nested:resolve()}}']) {
+      fs.writeFileSync(file('base/config/redboxSession.js'), 'exports.redboxSession={cookie:' + cookie + '};');
+      assert(plan().findings.some(f => f.code === 'DYNAMIC_VALUE' && !f.informational), cookie);
+    }
+  });
+
   it('keeps a dynamic sibling informational when patching a different named query in the same file', async () => {
     fs.writeFileSync(
       file('base/config/shared.js'),
