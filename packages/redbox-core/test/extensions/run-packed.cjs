@@ -108,7 +108,7 @@ assert.equal(new Set(artifacts.map(item => item.name)).size, artifacts.length);
 if (maintenance) {
   const proof = summary.result;
   assert.equal(proof.commands, 17);
-  assert.equal(proof.agendaScopes, 3);
+  assert.equal(proof.agendaScopes, 5);
   assert(proof.scopes > proof.agendaScopes);
   assert.equal(proof.explicitBackfill, '1 then 0');
   for (const name of ['poolCount', 'pending', 'failures']) assert.equal(proof[name], 0);

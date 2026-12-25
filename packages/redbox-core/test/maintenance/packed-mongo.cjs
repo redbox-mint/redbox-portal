@@ -11,6 +11,46 @@ function execute(...args) {
   commands++;
   return executeFile(...args);
 }
+// Pin the expected contract independently of the installed package under test.
+const agendaIndexes = [
+  { name: 'findAndLockNextJobIndex', keys: { name: 1, nextRunAt: 1, priority: -1, lockedAt: 1, disabled: 1 } },
+  { name: 'name_1_disabled_1_lockedAt_1_nextRunAt_1', keys: { name: 1, disabled: 1, lockedAt: 1, nextRunAt: 1 } },
+  {
+    name: 'name_-1_disabled_-1_lockedAt_-1_nextRunAt_-1',
+    keys: { name: -1, disabled: -1, lockedAt: -1, nextRunAt: -1 },
+  },
+  {
+    name: 'agenda_pending_delivery',
+    keys: { name: 1, 'data.deliveryKey': 1 },
+    partialFilterExpression: { 'data.deliveryKey': { $type: 'string' }, nextRunAt: { $type: 'date' } },
+  },
+  {
+    name: 'agenda_registered_single',
+    keys: { name: 1, type: 1 },
+    partialFilterExpression: { type: 'single', redboxRegistered: true },
+  },
+];
+
+async function checkAgendaIndexes(report, database) {
+  const scopes = report.groups.filter(row => row.group === 'agenda');
+  const expectedNames = agendaIndexes.map(index => index.name).sort();
+  assert.deepEqual(scopes.map(row => row.name).sort(), expectedNames);
+  const indexes = await database.collection('qualifiedJobs').listIndexes().toArray();
+  assert.deepEqual(indexes.map(index => index.name).sort(), ['_id_', ...expectedNames].sort());
+  for (const { name, keys, partialFilterExpression } of agendaIndexes) {
+    const row = scopes.find(item => item.name === name);
+    assert.equal(row.collection, 'qualifiedJobs');
+    assert.equal(row.index, 'ready');
+    assert.equal(row.physicalName, name);
+    const index = indexes.find(item => item.name === name);
+    // Compound keys are ordered. Plain object equality would miss a field permutation.
+    assert.deepEqual(Object.entries(index.key), Object.entries(keys), name);
+    assert.equal(Boolean(index.unique), Boolean(partialFilterExpression), name);
+    assert.deepEqual(index.partialFilterExpression, partialFilterExpression, name);
+  }
+  return scopes.length;
+}
+
 const originalLoad = Module._load;
 Module._load = function (name, ...args) {
   assert.notEqual(name, 'sails');
@@ -158,7 +198,7 @@ process.on('beforeExit', () => {
     const ensured = await cli(['--ensure'], 0);
     assert.equal(ensured.mode, 'ensure');
     assert.equal(ensured.ready, true);
-    assert.equal(ensured.groups.filter(report => report.group === 'agenda').length, 3);
+    const agendaScopes = await checkAgendaIndexes(ensured, databases[2]);
     const inspected = await cli([], 0);
     assert.deepEqual(inspected.groups, ensured.groups);
     const sqsConfig = path.join(__dirname, 'sqs-config.cjs');
@@ -170,7 +210,16 @@ process.on('beforeExit', () => {
       })};`
     );
     const sqs = await cli([], 0, sqsConfig);
-    assert.equal(sqs.groups.filter(report => report.group === 'agenda').length, 3);
+    assert.equal(await checkAgendaIndexes(sqs, databases[2]), agendaScopes);
+    // portalDefaults excludes installed declarations. PDF dispatch explicitly pins Mongo.
+    assert(sqs.providers.includes('@researchdatabox/sails-hook-redbox-pdfgen'));
+    assert(sqs.providers.includes('sr-maintenance-probe'));
+    const sqsOnlyJobs = [
+      ...Object.keys(portalDefaults().values.agendaQueue.jobs),
+      'PDFService-ProcessSavedRenditions',
+      'PDFService-CreatePDF',
+      'probe',
+    ];
     const sqsOnlyConfig = path.join(__dirname, 'sqs-only-config.cjs');
     fs.writeFileSync(
       sqsOnlyConfig,
@@ -178,13 +227,12 @@ process.on('beforeExit', () => {
         datastores: { mongodb: { url: urls[0] }, redboxStorage: { url: urls[1] } },
         agendaQueue: {
           options: { backend: 'sqs', db: 'mongodb://127.0.0.1:1/must-not-connect' },
-          jobs: Object.fromEntries(
-            Object.keys(portalDefaults().values.agendaQueue.jobs).map(name => [name, { backend: 'sqs' }])
-          ),
+          jobs: Object.fromEntries(sqsOnlyJobs.map(name => [name, { backend: 'sqs' }])),
         },
       })};`
     );
     const sqsOnly = await cli([], 0, sqsOnlyConfig);
+    assert.deepEqual(sqsOnly.providers, sqs.providers);
     assert.equal(sqsOnly.groups.filter(report => report.group === 'agenda').length, 0);
     // This failure occurs after real pools are acquired. The subprocess must
     // close them and exit naturally, without jobs, listeners or signal handlers.
@@ -238,7 +286,7 @@ process.on('beforeExit', () => {
     console.log(
       JSON.stringify({
         scopes: ensured.groups.length,
-        agendaScopes: 3,
+        agendaScopes,
         commands,
         pending: 0,
         failures: 0,
