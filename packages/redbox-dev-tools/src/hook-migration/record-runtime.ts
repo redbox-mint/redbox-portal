@@ -177,19 +177,15 @@ export function missingOperations(
     for (const policy of policies)
       for (const [operation, rule] of Object.entries<any>(policy ?? {})) {
         declared.add(operation);
-        if (rule.allowedTargetSteps?.length) {
-          for (const target of rule.allowedTargetSteps) requireProbe(undefined, operation, target);
-        } else {
-          // A workflow override can refine the destination form's transition.
-          if (form?.validationOperations?.[operation]?.allowedTargetSteps?.length) continue;
-          requireProbe(step, operation);
-        }
+        // Target restrictions only apply when the caller supplies a target.
+        requireProbe(step, operation);
+        for (const target of rule.allowedTargetSteps ?? []) requireProbe(undefined, operation, target);
       }
   }
   for (const [operation, rule] of Object.entries(typeOperations ?? {})) {
     if (rule.allowedTargetSteps?.length)
       for (const target of rule.allowedTargetSteps) requireProbe(undefined, operation, target);
-    else if (!declared.has(operation)) for (const step of Object.keys(steps)) requireProbe(step, operation);
+    if (!declared.has(operation)) for (const step of Object.keys(steps)) requireProbe(step, operation);
   }
   return [...missing];
 }

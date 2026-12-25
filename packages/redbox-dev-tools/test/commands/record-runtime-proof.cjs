@@ -160,9 +160,11 @@ async function inside() {
   for (const r of shared.filter(r => r.type === 'single'))
     r.snapshot.authorization = { editRoles: ['Researcher', 'Admin'], viewRoles: ['Researcher', 'Admin'] };
   await assert.rejects(exercise({ records: shared, cases: [...cases, approve] }));
+  const inReview = { ...probe, from: 'review', to: undefined };
+  const inFinal = { ...cases[1], from: 'final', to: undefined };
   const all = {
     records: shared,
-    cases: [...cases, approve, create, { ...probe, to: undefined, operation: 'save-draft' }],
+    cases: [...cases, approve, create, inReview, inFinal, { ...probe, to: undefined, operation: 'save-draft' }],
   };
   const transitions = { draft: { review: true }, review: { final: true } };
   await RecordType.update({ name: 'rdmp' }).set({
@@ -170,6 +172,10 @@ async function inside() {
     recordValidation: { mode: 'enforce', operations: { 'save-draft': { enabledValidationGroups: ['none'] } } },
   });
   await RecordType.update({ name: 'single' }).set({ concurrentModification: { mode: 'strict' } });
+  await assert.rejects(
+    exercise({ ...all, cases: all.cases.filter(c => c !== inReview) }),
+    /Missing in-place operation probe/
+  );
   await exercise(all);
   // The named draft override accepts empty titles on create, live update
   // and restored update. Ordinary writes must still reject the same input.
@@ -336,7 +342,7 @@ if (process.argv[2] === 'prepare') {
   t.enforceFormWritePolicy = true;
   for (const form of [draft, review]) form.metadataWritePolicy = { reserved: { readOnly: true } };
   for (const form of [draft, review]) for (const op of Object.values(form.validationOperations ?? {})) delete op.roles;
-  draft.validationOperations = { 'save-draft': { enabledValidationGroups: ['all'] } };
+  draft.validationOperations = { 'save-draft': { allowedTargetSteps: [], enabledValidationGroups: ['all'] } };
   for (const form of [draft, review])
     form.componentDefinitions.push(
       JSON.parse(JSON.stringify(form.componentDefinitions[0]).replaceAll('title', 'ready'))

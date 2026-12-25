@@ -776,6 +776,8 @@ form in `metaMetadata.form`. In `probes.json` put the following array.
 ```json
 [{"type":"rdmp","from":"draft","to":"review","operation":"submit-review",
   "allowed":"Researcher","denied":"Guest","locked":"reserved","invalid":"title"},
+ {"type":"rdmp","from":"review","operation":"submit-review",
+  "allowed":"Researcher","denied":"Guest","locked":"reserved","invalid":"title"},
  {"type":"rdmp","from":"review","allowed":"Admin","denied":"Guest",
   "locked":"reserved","invalid":"title"}]
 ```
@@ -791,6 +793,8 @@ target schema. Core resolves the effective validation groups for each operation.
 The controller must accept or reject the empty field accordingly. At least one
 probe must demonstrate a blocking validator in enforce mode.
 Include each source and destination pair declared in `workflowGuards.transitions`.
+For each operation available on the current form, include a separate probe
+without `to`. Core applies `allowedTargetSteps` only when a target is supplied.
 Omit `operation` for an unnamed transition. Save guards apply independently
 of edit access on ordinary saves. If the transition actor cannot save in
 place, include an authorized editor among the roles for that source step.

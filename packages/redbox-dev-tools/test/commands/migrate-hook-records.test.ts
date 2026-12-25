@@ -304,6 +304,7 @@ describe('runtime operation coverage', () => {
     invalid: 'title',
   };
   const review = { ...draft, from: 'review', to: 'final', operation: 'submit-final' };
+  const finalSave = { ...review, from: 'final', to: undefined };
   const button = ({ operation, to }: typeof draft) => ({
     class: 'SaveButtonComponent',
     config: { operation, targetStep: to },
@@ -316,7 +317,12 @@ describe('runtime operation coverage', () => {
   };
   it('requires the final transition even with a probe for the same record type', () => {
     assert.match(JSON.stringify(missingOperations('rdmp', steps, forms, {}, [draft])), /submit-final/);
-    assert.deepEqual(missingOperations('rdmp', steps, forms, {}, [draft, review]), []);
+    assert.deepEqual(missingOperations('rdmp', steps, forms, {}, [draft, review, finalSave]), []);
+  });
+  it('requires an in-place save even when the operation restricts targets', () => {
+    assert.deepEqual(missingOperations('rdmp', steps, forms, {}, [draft, review]), [
+      JSON.stringify(['rdmp', 'final', 'submit-final', null]),
+    ]);
     assert.match(JSON.stringify(missingOperations('rdmp', steps, forms, { publish: {} }, [draft, review])), /publish/);
   });
   it('requires explicit create coverage independently of a named update', () => {
@@ -343,8 +349,8 @@ describe('runtime operation coverage', () => {
   it('requires guarded pairs even without a button or named operation', () => {
     const guards = { draft: { review: true }, review: { draft: { roles: ['Admin'] } } };
     const reverse = { ...review, to: 'draft', operation: undefined };
-    assert.equal(missingOperations('rdmp', steps, forms, {}, [draft, review], guards).length, 1);
-    assert.deepEqual(missingOperations('rdmp', steps, forms, {}, [draft, review, reverse], guards), []);
+    assert.equal(missingOperations('rdmp', steps, forms, {}, [draft, review, finalSave], guards).length, 1);
+    assert.deepEqual(missingOperations('rdmp', steps, forms, {}, [draft, review, finalSave, reverse], guards), []);
   });
   it('accepts an update-only probe and stock dotted form IDs', () => {
     const update = { ...draft, to: undefined, operation: 'update' };

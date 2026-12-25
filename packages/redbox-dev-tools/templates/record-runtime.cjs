@@ -70,9 +70,10 @@ async function coverage({ records, cases }) {
         ...new Set([...probes.map(c => c.allowed), ...Object.values(declared).flatMap(p => p.roles ?? [])]),
       ];
       const candidate = isolated(sample, brand, step);
-      const discover = (writeKind, targetStep) =>
+      const discover = (writeKind, targetStep, currentStep = from) =>
         RecordValidationService.discoverOperations({
           candidate,
+          currentStep: writeKind === 'create' ? undefined : currentStep,
           writeKind,
           targetStep,
           canEdit: true,
@@ -86,22 +87,21 @@ async function coverage({ records, cases }) {
         const names = new Set(base.map(op => op.name));
         for (const name of Object.keys(declared)) assert(names.has(name));
         for (const name of names) {
-          if (!declared[name]?.allowedTargetSteps?.length) assert(sources.some(p => p.operation === name && !p.to));
+          assert(
+            sources.some(p => p.operation === name && !p.to),
+            'Missing in-place operation probe'
+          );
         }
       }
-      // Core discovery checks target policies, but has no source guard map.
-      // A base save with unrestricted targets does not declare a reverse edge.
-      if (!steps.some(source => source.name !== from && (!guards || guards[source.name]?.[from]))) continue;
-      const transitions = await discover('transition', from);
-      const incoming = probes.filter(p => p.to === from);
-      for (const op of transitions)
-        if (declared[op.name]?.allowedTargetSteps?.includes(from)) assert(incoming.some(p => p.operation === op.name));
-      for (const p of incoming) {
-        if (!p.operation) continue;
-        assert(transitions.some(op => op.name === p.operation));
-        if (sails.config.workflow[type][p.from].starting) {
-          const firstSaves = await discover('create', from);
-          assert(firstSaves.some(op => op.name === p.operation));
+      // The candidate uses the destination form. Supply the source separately
+      // and ask core about each reachable pair, including first saves.
+      for (const source of steps) {
+        if (source.name === from || (guards && !guards[source.name]?.[from])) continue;
+        const incoming = probes.filter(p => p.from === source.name && p.to === from);
+        for (const kind of source.starting ? ['transition', 'create'] : ['transition']) {
+          const operations = await discover(kind, from, source.name);
+          for (const op of operations) assert(incoming.some(p => p.operation === op.name));
+          for (const p of incoming) if (p.operation) assert(operations.some(op => op.name === p.operation));
         }
       }
     }
