@@ -567,8 +567,11 @@ queries too, using an old enough sample to meet their date filter.
 
 Before writing these columns, the migration runs the proposed database query
 on each matching context in the restored brand, including unchanged steps.
-It compares the complete ordered record IDs and counts for default parameters
-against the original v4 records. The baseline runs the pinned v4.6.1 named
+It compares the complete ordered record IDs and counts against the original
+v4 records, with default and populated parameters. Each distinct populated
+`contains` term in the affected contexts triggers a full paginated check,
+so allow additional time for large fixtures. Other scalar parameters use
+representative values from the restored records. The baseline runs the pinned v4.6.1 named
 query methods through Waterline 0.15.2 and sails-mongo 2.1.2 on a read-only
 adapter. This preserves v4 filter semantics and the original Waterline `id`.
 Unsupported parameter templates or mappings block review. It pages through every
@@ -932,6 +935,9 @@ do not test filesystem permissions or migrate existing attachments.
 * For `STALE_UPGRADE` compare the new fingerprint and review mappings again.
   For `AMBIGUOUS_CONTEXT` remove chains, cycles or duplicate source contexts.
   For `CONSUMER_REVIEW` compare the restored row with both reviewed digests.
+  A case-sensitivity difference on a `contains` path means the v5 search can
+  include additional matches. Compare the reported counts locally and review
+  the search contract before retrying. Search values stay out of diagnostics.
   Inspect omitted reports for `${...}` or `<%= ... %>` and review the query's
   type, package, form and stage together. Confirm a populated record matches
   each affected brand and context with the query's default parameters.

@@ -1,5 +1,5 @@
 import { consumerSnapshot, type ConsumerSnapshot } from './ConsumerSnapshot';
-import { verifyResults } from './ConsumerResults';
+import { ConsumerDifference, verifyResults } from './ConsumerResults';
 import { consumerImpact } from './ConsumerImpact';
 import { auditPaths, moveSort } from './ConsumerPaths';
 import { parsed, reportPath, reportTemplate, verifyConsumerOutput } from './ConsumerOutput';
@@ -225,7 +225,7 @@ async function patchConsumers(
           if ([column.template, column.exportTemplate].some(t => t && /<%|\$\{/.test(t))) throw Error();
         }
       }
-      await verifyResults(
+      const compare = await verifyResults(
         storage,
         table,
         query,
@@ -235,14 +235,15 @@ async function patchConsumers(
         snapshot.records
       );
       for (const rule of affected) {
-        await verifyConsumerOutput(storage, table, query, baseline, staged, rule, snapshot.records);
+        await verifyConsumerOutput(storage, table, query, baseline, staged, rule, snapshot.records, compare);
       }
     }
     for (const reports of linked.values()) {
       if (reports.some(row => parsed(row.databaseQuery).queryName)) throw Error();
       skippedReports += reports.length;
     }
-  } catch {
+  } catch (error) {
+    if (error instanceof ConsumerDifference) throw error;
     throw Error('CONSUMER_REVIEW');
   }
   for (const { row, patch, value } of changes) {
@@ -344,6 +345,7 @@ export function reviewedUpgrade(
         );
         if (skipped) params?.context.log?.info('Record migration skipped unrelated consumers', skipped);
       } catch (error) {
+        if (error instanceof ConsumerDifference) throw error;
         // Database exceptions may contain the entire document.
         const message = error instanceof Error ? error.message : '';
         const safe = [

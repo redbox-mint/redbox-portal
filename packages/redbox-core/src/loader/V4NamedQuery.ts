@@ -357,12 +357,6 @@ export async function legacyQuery(records: Collection, originals: Collection, qu
     if (!safeField(key) || typeof value !== 'string' || (!value.includes('<%') && !safeField(value))) throw Error();
     if (value.includes('<%')) lookup(value);
   }
-  return (params: Document, brand: Document, start: number, size: number, sort = config.sort, oid?: string) =>
-    service.performNamedQueryFromConfig(
-      { ...config, sort, mongoQuery: { ...config.mongoQuery, ...(oid ? { redboxOid: oid } : {}) } },
-      params,
-      brand,
-      start,
-      size
-    );
+  return (params: Document, brand: Document, start: number, size: number, sort = config.sort) =>
+    service.performNamedQueryFromConfig({ ...config, sort }, params, brand, start, size);
 }

@@ -339,6 +339,7 @@ module.exports = async function proof(client, docker, id, checksum) {
       [true, true],
     ])
       await stockConsumers(resumed, move, rename);
+    await stockConsumers(resumed, true, false, 'populated');
     for (const mode of ['status', 'contains', 'identity']) await stockConsumers(resumed, false, true, mode);
     const edited = portal.collection('report');
     await edited.updateOne({ key: consumers[0].key }, { $set: { columns: [{ property: 'custom' }] } });
@@ -521,6 +522,18 @@ async function stockConsumers(client, move, rename, status = false) {
   const { _id: seedId, ...seed } = await db.collection('record').findOne({});
   for (const title of ['Zebra', 'Apple', status === 'contains' ? 'river' : 'Mango'])
     await db.collection('record').insertOne({ ...seed, redboxOid: title, metadata: { ...contacts, title } });
+  if (status === 'populated') {
+    // The case-sensitive counterexample is beyond both the first sample
+    // and the first page. Defaults alone produce identical results.
+    const titles = [...Array(100).fill('Unrelated'), 'PrivateNeedle', 'privateneedle draft'];
+    await db.collection('record').insertMany(
+      titles.map((title, i) => ({
+        ...seed,
+        redboxOid: 'later' + i,
+        metadata: { ...contacts, title },
+      }))
+    );
+  }
   const models = Object.fromEntries(
     ['record', 'deletedrecord', 'recordaudit', 'brandingconfig'].map(tableName => [
       tableName,
@@ -544,6 +557,18 @@ async function stockConsumers(client, move, rename, status = false) {
       /CONSUMER_REVIEW/
     );
   if (move) await assert.rejects(run(consumers.filter(p => p.field !== 'titleMetadataKey')), /CONSUMER_REVIEW/);
+  if (status === 'populated') {
+    const definitions = async () =>
+      Promise.all(['namedquery', 'report'].map(model => db.collection(model).find().sort({ _id: 1 }).toArray()));
+    const prior = await definitions();
+    for (let i = 0; i < 2; i++) {
+      await assert.rejects(run(consumers), {
+        message: 'CONSUMER_REVIEW case sensitivity of contains on metadata.title (v4 1, v5 2)',
+      });
+      assert.deepEqual(await definitions(), prior);
+    }
+    return;
+  }
   if (status) {
     for (let i = 0; i < 2; i++) await assert.rejects(run(consumers), /CONSUMER_REVIEW/);
     assert.equal(await db.collection('record').countDocuments({ 'workflow.stage': 'editing' }), 4);

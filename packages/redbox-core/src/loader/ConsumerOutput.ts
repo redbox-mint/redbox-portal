@@ -1,4 +1,4 @@
-import { legacyQuery } from './V4NamedQuery';
+import { verifyResults } from './ConsumerResults';
 import domPurify = require('dompurify');
 import { auditPaths, moveSort } from './ConsumerPaths';
 import { get, isEqual, template as lodashTemplate } from 'lodash';
@@ -105,7 +105,8 @@ export async function verifyConsumerOutput(
   original: Document,
   reports: { before: Document; after: Document }[],
   rule: UpgradeRule,
-  originals: Collection
+  originals: Collection,
+  compare?: Awaited<ReturnType<typeof verifyResults>>
 ) {
   check(
     query.source !== 'graphql' &&
@@ -157,7 +158,18 @@ export async function verifyConsumerOutput(
     })
     .sort({ _id: 1 })
     .batchSize(100);
-  let bound: Document = {};
+  const verifySet =
+    compare ??
+    (await verifyResults(
+      storage,
+      table,
+      query,
+      original,
+      reports.map(r => r.after),
+      [rule],
+      originals
+    ));
+  let before: Document | undefined;
   let sample: Document | undefined;
   let row: Document | undefined;
   for await (const candidate of candidates) {
@@ -167,22 +179,18 @@ export async function verifyConsumerOutput(
         .filter(([, param]) => param.path === 'metadata.' + target)
         .map(([key]) => [key, candidate.metadata[target]])
     );
-    const mongoQuery = { ...config.mongoQuery, redboxOid: candidate.redboxOid };
-    const result = await service.performNamedQueryFromConfig({ ...config, mongoQuery }, params, brand, 0, 1);
-    row = result.records.find((r: Document) => r.oid === candidate.redboxOid);
-    if (row) {
-      bound = params;
+    // The OID selects a display sample only after full ordered comparison.
+    const pair = await verifySet(params, candidate.redboxOid);
+    if (pair) {
+      ({ before, row } = pair);
       sample = candidate;
       break;
     }
   }
-  check(sample && row);
+  check(sample && row && before);
   const unchanged = !rule.moves.length && rule.from.every((v, i) => rule.to[i] === v);
   const record = unchanged ? sample : await originals.findOne({ _id: sample._id });
   check(record && record.redboxOid === sample.redboxOid);
-  const legacy = await legacyQuery(records, originals, original);
-  const result = await legacy(bound, brand, 0, 1, undefined, sample.redboxOid);
-  const before = result.records[0];
   check(before && before.oid === row.oid);
   check(
     isEqual(row.metadata, Object.keys(parsed(original.resultObjectMapping)).length ? before.metadata : sample.metadata)
