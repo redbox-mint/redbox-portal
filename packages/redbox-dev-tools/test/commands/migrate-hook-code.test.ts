@@ -323,6 +323,62 @@ describe('migrate-hook code and lifecycle', function () {
     );
   });
 
+  it('replays the initial exports object, replacements and constructor changes before comparing ports', async () => {
+    const read = (text: string) => publicMethods(ts.createSourceFile('service.ts', text, ts.ScriptTarget.Latest, true));
+    const alias = 'const service=module.exports; module.exports.available=()=>true; service.lookup=doi=>doi;';
+    const sibling =
+      'const service={lookup(doi){return doi}}; service.available=doi=>!!service.lookup(doi); module.exports=service;';
+    const ctor = `export module Services {export class Research {
+      protected _exportedMethods=['available'];
+      constructor(){this._exportedMethods.push('lookup')}
+      available(){return true}
+      lookup(doi:string){return doi}
+    }} module.exports=new Services.Research().exports();`;
+    assert.deepEqual(read(alias), ['available', 'lookup']);
+    assert.deepEqual(read(sibling), ['lookup', 'available']);
+    assert.deepEqual(read(alias + 'module.exports={fresh(){}};service.stale=()=>true'), ['fresh']);
+    assert.deepEqual(read(ctor), ['available', 'lookup']);
+    assert.equal(read(ctor.replace("push('lookup')", 'push(dynamicName)')), undefined);
+    const source = 'typescript/api/services/ResearchService.ts',
+      target = 'src/ports/research.ts';
+    for (const body of [alias, ctor, sibling]) {
+      write('old/' + source, body);
+      write('new/' + target, 'export default {available(){return true}}');
+      reviewPorts({ [source]: target });
+      await assert.rejects(apply(saved(), false, false), /PORT_METHOD_REVIEW/);
+    }
+    write(
+      'new/' + target,
+      'export default {lookup(doi:string){return doi},available(doi:string){return !!this.lookup(doi)}}'
+    );
+    reviewPorts({ [source]: target });
+    await apply(saved(), false, false);
+  });
+
+  it('uses the explicit Sails identity for jobs and qualified triggers and the global for bare triggers', async () => {
+    const source = 'api/services/DirectoryService.js',
+      target = 'src/ports/directory.ts';
+    const body = "{identity:'directory',globalId:'Directory',lookup(){return true}}";
+    write('old/' + source, 'module.exports=' + body);
+    write('new/' + target, 'export default ' + body);
+    const config = {
+      jobs: { fnName: 'directory.lookup' },
+      bare: { function: 'Directory.lookup' },
+      explicit: { function: 'sails.services.directory.lookup' },
+    };
+    write('old/config/extra.js', 'exports.record={triggerConfiguration:' + json(config) + '};');
+    const result = reviewPorts({ [source]: target });
+    await apply(saved(), false, false);
+    write('build/package.json', json({ name: 'sample', main: 'dist/index.js' }));
+    write('build/dist/index.js', 'exports.ServiceExports={DirectoryService:' + body + '};');
+    await verifyServiceRuntime(file('build'), result.providers, config);
+    for (const ref of [{ fnName: 'directoryservice.lookup' }, { function: 'DirectoryService.lookup' }]) {
+      write('old/config/extra.js', 'exports.record={triggerConfiguration:' + json(ref) + '};');
+      reviewPorts({ [source]: target });
+      await assert.rejects(apply(saved(), false, false), /MISSING_JOB|MISSING_TRIGGER/);
+    }
+  });
+
   it('checks the final CommonJS service object, including alias writes and literal identity', async () => {
     const source = 'api/services/DirectoryService.js',
       target = 'src/ports/directory.ts';
@@ -740,8 +796,7 @@ describe('migrate-hook code and lifecycle', function () {
     const legacy = `export namespace Services {
       @PopulateExportedMethods export class Client {
         protected _exportedMethods=['read'];
-        constructor(){throw Error('never execute legacy constructors')}
-        read(){return true}
+        read(){throw Error('never execute legacy methods')}
         save(){return true}
         private _normalize(){return true}
       }

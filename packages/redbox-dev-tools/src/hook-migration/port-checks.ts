@@ -452,16 +452,21 @@ function boundFunction(call: ts.CallExpression) {
 // Require an explicit public surface. Never infer that an opaque factory
 // or dynamic export list contributed no methods.
 export function publicMethods(ast: ts.SourceFile, identity: ServiceIdentity = {}) {
-  for (const statement of ast.statements) {
-    if (!ts.isExpressionStatement(statement) || !ts.isBinaryExpression(statement.expression)) continue;
-    const { left, right } = statement.expression;
-    if (left.getText() !== 'module.exports') continue;
-    const target = resolveLiteral(right);
-    if (ts.isObjectLiteralExpression(target)) {
-      const names = commonJsExports(ast, target, boundFunction, identity);
-      return names?.length ? names : undefined;
-    }
+  function commonJs(node: ts.Node): boolean {
+    if (ts.isFunctionLike(node)) return false;
+    if (
+      ts.isIdentifier(node) &&
+      node.text === 'exports' &&
+      !(
+        ts.isPropertyAccessExpression(node.parent) &&
+        node.parent.name === node &&
+        node.parent.expression.getText() !== 'module'
+      )
+    )
+      return true;
+    return !!ts.forEachChild(node, commonJs);
   }
+  if (commonJs(ast)) return commonJsExports(ast, boundFunction, factory, identity);
   const methods = new Set<string>();
   let uncertain = false;
   function visit(node: ts.Node) {
@@ -525,8 +530,14 @@ export function publicMethods(ast: ts.SourceFile, identity: ServiceIdentity = {}
     const target = resolveLiteral(value);
     if (ts.isObjectLiteralExpression(target)) target.properties.forEach(visit);
     else if (ts.isClassExpression(target)) target.members.forEach(visit);
-    else if (
-      ts.isCallExpression(target) &&
+    else if (ts.isCallExpression(target)) {
+      const names = factory(target);
+      if (!names?.length) uncertain = true;
+      else names.forEach(name => methods.add(name));
+    } else uncertain = true;
+  }
+  function factory(target: ts.CallExpression) {
+    if (
       !target.arguments.length &&
       ts.isPropertyAccessExpression(target.expression) &&
       target.expression.name.text === 'exports' &&
@@ -535,7 +546,6 @@ export function publicMethods(ast: ts.SourceFile, identity: ServiceIdentity = {}
       // Resolve only the constructed class and its v4 export mechanism.
       const constructor = target.expression.expression.expression;
       if (!ts.isPropertyAccessExpression(constructor) || !ts.isIdentifier(constructor.expression)) {
-        uncertain = true;
         return;
       }
       const namespace = constructor.expression.text;
@@ -555,21 +565,13 @@ export function publicMethods(ast: ts.SourceFile, identity: ServiceIdentity = {}
               )
           : []
       );
-      const names = classes.length === 1 ? v4Exports(classes[0]) : undefined;
-      if (!names?.length) uncertain = true;
-      else names.forEach(name => methods.add(name));
-    } else uncertain = true;
+      return classes.length === 1 ? v4Exports(classes[0]) : undefined;
+    }
   }
   for (const statement of ast.statements) {
     if (ts.isExportAssignment(statement)) exported(statement.expression);
     if (ts.isClassDeclaration(statement) && statement.modifiers?.some(m => m.kind === ts.SyntaxKind.ExportKeyword))
       statement.members.forEach(visit);
-    if (ts.isExpressionStatement(statement) && ts.isBinaryExpression(statement.expression)) {
-      const assignment = statement.expression;
-      const left = assignment.left.getText();
-      if (left === 'module.exports') exported(assignment.right);
-      else if (/^(?:module\.)?exports[.\[]/.test(left)) visit(assignment);
-    }
   }
   return uncertain || !methods.size ? undefined : [...methods];
 }

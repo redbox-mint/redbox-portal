@@ -1,106 +1,148 @@
 import { Script } from 'node:vm';
 import * as ts from 'typescript';
-import { localFunction, resolveLiteral } from './bindings';
 
 export interface ServiceIdentity {
   identity?: string;
   globalId?: string;
 }
 
-// Compile just the export operations. Only JSON-quoted keys and inert values
-// enter the sandbox. No module initializers, dependency code or method bodies
-// run during planning. Unsupported operations on an exported alias fail closed.
+// Compile module-level declarations and writes in order. The VM handles object
+// identity, aliases, replacements and overwrites. Only generated operations
+// and JSON-quoted names enter it, never hook bodies, imports or shared globals.
 export function commonJsExports(
   ast: ts.SourceFile,
-  target: ts.ObjectLiteralExpression,
   bound: (call: ts.CallExpression) => boolean,
+  factory: (expr: ts.CallExpression) => string[] | undefined,
   identity: ServiceIdentity
 ): string[] | undefined {
-  const code = ['const module={exports:{}}, exports=module.exports, service=Object.create(null);'];
-  const allowed = new Set<ts.Node>();
-  const alias = (expr: ts.Expression) => resolveLiteral(expr) === target;
-  function put(owner: string, key: string | undefined, expr: ts.Expression | ts.MethodDeclaration) {
-    if (!key || key === '__proto__') return false;
-    const value = ts.isMethodDeclaration(expr) ? expr : resolveLiteral(expr);
-    let stub: string;
-    if (
-      ts.isMethodDeclaration(value) ||
-      ts.isArrowFunction(value) ||
-      ts.isFunctionExpression(value) ||
-      (ts.isIdentifier(value) && localFunction(value)) ||
-      (ts.isCallExpression(value) && bound(value))
-    )
-      stub = 'function(){}';
-    else if (
-      (key === 'identity' || key === 'globalId') &&
-      ts.isStringLiteralLike(value) &&
-      /^[a-zA-Z_]\w*$/.test(value.text)
-    )
-      stub = JSON.stringify(value.text);
-    else if (
-      (key === 'sails' || key === '_config') &&
-      (ts.isObjectLiteralExpression(value) ||
-        ts.isStringLiteralLike(value) ||
-        value.kind === ts.SyntaxKind.FalseKeyword ||
-        value.kind === ts.SyntaxKind.TrueKeyword ||
-        value.kind === ts.SyntaxKind.NullKeyword)
-    )
-      stub = 'null';
-    else return false;
-    code.push(owner + '[' + JSON.stringify(key) + ']=' + stub + ';');
-    return true;
+  const code = [
+    `"use strict";const module={exports:Object.create(null)},locals=Object.create(null);
+    let exports=module.exports;const unknown=Symbol(),fn=()=>{};`,
+  ];
+  const local = (name: string) => (name === 'exports' ? 'exports' : 'locals[' + JSON.stringify(name) + ']');
+  function key(name: ts.PropertyName) {
+    if (ts.isIdentifier(name) || ts.isStringLiteralLike(name)) return name.text;
+    if (ts.isComputedPropertyName(name) && ts.isStringLiteralLike(name.expression)) return name.expression.text;
   }
-  for (const prop of target.properties) {
-    if (!prop.name || (!ts.isIdentifier(prop.name) && !ts.isStringLiteralLike(prop.name))) return;
-    const value = ts.isMethodDeclaration(prop)
-      ? prop
-      : ts.isPropertyAssignment(prop)
-        ? prop.initializer
-        : ts.isShorthandPropertyAssignment(prop) && !prop.objectAssignmentInitializer
-          ? prop.name
-          : undefined;
-    if (!value || !put('service', prop.name.text, value)) return;
-  }
-  let exported = false;
-  for (const stmt of ast.statements) {
-    if (ts.isVariableStatement(stmt)) {
-      for (const decl of stmt.declarationList.declarations)
-        if (ts.isIdentifier(decl.name) && decl.initializer && alias(decl.initializer)) allowed.add(decl.initializer);
+  function value(expr: ts.Expression | ts.MethodDeclaration, field?: string): string {
+    if (ts.isMethodDeclaration(expr) || ts.isFunctionExpression(expr) || ts.isArrowFunction(expr)) return 'fn';
+    if (ts.isParenthesizedExpression(expr) || ts.isAsExpression(expr)) return value(expr.expression, field);
+    if (ts.isIdentifier(expr)) return local(expr.text);
+    if (expr.getText() === 'module.exports') return 'module.exports';
+    if (ts.isCallExpression(expr)) {
+      if (bound(expr)) return 'fn';
+      const names = factory(expr);
+      if (names) return 'Object.fromEntries(' + JSON.stringify(names) + '.map(k=>[k,fn]))';
+      if (['require', 'util.promisify', 'promisify'].includes(expr.expression.getText())) return 'unknown';
+      throw Error();
     }
-    if (!ts.isExpressionStatement(stmt) || !ts.isBinaryExpression(stmt.expression)) continue;
-    const { left, right, operatorToken } = stmt.expression;
-    if (operatorToken.kind !== ts.SyntaxKind.EqualsToken) continue;
-    if (left.getText() === 'module.exports') {
-      if (exported || !alias(right)) return;
-      exported = true;
-      allowed.add(right);
-      allowed.add(left);
-      code.push('module.exports=service;');
-    } else if (ts.isPropertyAccessExpression(left) || ts.isElementAccessExpression(left)) {
-      const receiver = left.expression;
-      const owner = alias(receiver)
-        ? 'service'
-        : ['exports', 'module.exports'].find(name => name === receiver.getText());
-      if (!owner) continue;
+    if (ts.isObjectLiteralExpression(expr)) {
+      const entries = expr.properties.map(prop => {
+        const name = prop.name && key(prop.name);
+        if (!name) throw Error();
+        const item = ts.isMethodDeclaration(prop)
+          ? prop
+          : ts.isPropertyAssignment(prop)
+            ? prop.initializer
+            : ts.isShorthandPropertyAssignment(prop) && !prop.objectAssignmentInitializer
+              ? prop.name
+              : undefined;
+        if (!item) throw Error();
+        return '[' + JSON.stringify(name) + ',' + value(item, name) + ']';
+      });
+      return 'Object.fromEntries([' + entries.join(',') + '])';
+    }
+    if (ts.isStringLiteralLike(expr)) return JSON.stringify(expr.text);
+    if (ts.isArrayLiteralExpression(expr) && expr.elements.every(ts.isStringLiteralLike)) return 'unknown';
+    if (
+      (field === 'sails' || field === '_config') &&
+      [ts.SyntaxKind.FalseKeyword, ts.SyntaxKind.TrueKeyword, ts.SyntaxKind.NullKeyword].includes(expr.kind)
+    )
+      return 'null';
+    if (ts.isPropertyAccessExpression(expr) || ts.isElementAccessExpression(expr)) return 'unknown';
+    if (
+      ts.isLiteralExpression(expr) ||
+      [ts.SyntaxKind.FalseKeyword, ts.SyntaxKind.TrueKeyword, ts.SyntaxKind.NullKeyword].includes(expr.kind)
+    )
+      return 'unknown';
+    throw Error();
+  }
+  try {
+    for (const stmt of ast.statements)
+      if (ts.isFunctionDeclaration(stmt) && stmt.name && stmt.body) code.push(local(stmt.name.text) + '=fn;');
+    for (const stmt of ast.statements) {
+      if (ts.isVariableStatement(stmt)) {
+        for (const decl of stmt.declarationList.declarations) {
+          if (!ts.isIdentifier(decl.name)) {
+            if (
+              decl.initializer &&
+              ts.isCallExpression(decl.initializer) &&
+              decl.initializer.expression.getText() === 'require'
+            )
+              continue;
+            return;
+          }
+          const init = decl.initializer;
+          // Data templates have no callable surface. Never invoke interpolations.
+          const rhs = !init || ts.isTemplateExpression(init) ? 'unknown' : value(init);
+          code.push(local(decl.name.text) + '=' + rhs + ';');
+        }
+        continue;
+      }
+      if (
+        ts.isImportDeclaration(stmt) ||
+        ts.isModuleDeclaration(stmt) ||
+        ts.isFunctionDeclaration(stmt) ||
+        ts.isInterfaceDeclaration(stmt) ||
+        ts.isEnumDeclaration(stmt) ||
+        ts.isTypeAliasDeclaration(stmt) ||
+        ts.isClassDeclaration(stmt) ||
+        ts.isEmptyStatement(stmt)
+      )
+        continue;
+      if (!ts.isExpressionStatement(stmt)) return;
+      const expr = stmt.expression;
+      if (ts.isStringLiteralLike(expr)) continue;
+      if (ts.isCallExpression(expr) && expr.expression.getText() === 'require') continue;
+      if (
+        ts.isNewExpression(expr) &&
+        expr.expression.getText() === 'URLSearchParams' &&
+        expr.arguments?.every(arg => ts.isTemplateExpression(arg) || ts.isStringLiteralLike(arg))
+      )
+        continue;
+      if (!ts.isBinaryExpression(expr) || expr.operatorToken.kind !== ts.SyntaxKind.EqualsToken) return;
+      const { left, right } = expr;
+      if (ts.isIdentifier(left) || left.getText() === 'module.exports') {
+        code.push((ts.isIdentifier(left) ? local(left.text) : 'module.exports') + '=' + value(right) + ';');
+        continue;
+      }
+      if (!ts.isPropertyAccessExpression(left) && !ts.isElementAccessExpression(left)) return;
+      const owner = value(left.expression);
       const name = ts.isPropertyAccessExpression(left)
         ? left.name.text
         : ts.isStringLiteralLike(left.argumentExpression)
           ? left.argumentExpression.text
           : undefined;
-      if (!put(owner, name, right)) return;
-      allowed.add(receiver);
+      if (!name || name === '__proto__') return;
+      if (
+        name === 'Services' &&
+        ts.isIdentifier(right) &&
+        right.text === name &&
+        ast.statements.some(s => ts.isModuleDeclaration(s) && s.name.text === name)
+      )
+        continue;
+      code.push(owner + '[' + JSON.stringify(name) + ']=' + value(right, name) + ';');
     }
-  }
-  function unsupported(node: ts.Node): boolean {
-    if (allowed.has(node)) return false;
-    if (ts.isIdentifier(node) && alias(node)) return true;
-    if (ts.isPropertyAccessExpression(node) && node.getText() === 'module.exports') return true;
-    return !!ts.forEachChild(node, unsupported);
-  }
-  if (!exported || unsupported(ast)) return;
-  code.push(`JSON.stringify({methods:Object.keys(module.exports).filter(k=>typeof module.exports[k]==='function'),
-    identity:module.exports.identity,globalId:module.exports.globalId})`);
-  try {
+    code.push(`const out=module.exports;
+      if (!out || typeof out!=='object')throw Error();
+      const methods=[];
+      for(const [key,item] of Object.entries(out)){
+        if(typeof item==='function')methods.push(key);
+        else if(key==='identity'||key==='globalId'){
+          if(typeof item!=='string'||!/^[a-zA-Z_]\\w*$/.test(item))throw Error();
+        } else if(!['sails','_config'].includes(key)||item===unknown||item===undefined)throw Error();
+      }
+      JSON.stringify({methods,identity:out.identity,globalId:out.globalId})`);
     const output = new Script(code.join('\n')).runInNewContext(Object.create(null), {
       timeout: 250,
       contextCodeGeneration: { strings: false, wasm: false },
@@ -108,7 +150,7 @@ export function commonJsExports(
     const result = JSON.parse(output);
     if (result.identity) identity.identity = result.identity;
     if (result.globalId) identity.globalId = result.globalId;
-    return result.methods;
+    return result.methods.length ? result.methods : undefined;
   } catch {
     return;
   }

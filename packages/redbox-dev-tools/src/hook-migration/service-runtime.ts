@@ -1,3 +1,4 @@
+import { serviceProvider, serviceNames } from './service-names';
 import { createRequire } from 'node:module';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
@@ -43,13 +44,14 @@ export async function verifyServiceRuntime(build: string, providers: Provider[],
     // reviewed names, never arbitrary global keys supplied by a module.
     expose('sails', app);
     const ids = new Set<string>();
-    for (const name of names) {
-      const service = app.services[name.toLowerCase()];
-      const expected = providers.find(p => p.kind === 'Services' && p.name === name)?.serviceIdentity;
+    for (const provider of providers.filter(p => p.kind === 'Services')) {
+      const name = provider.name;
+      const expected = serviceNames(provider);
+      const service = app.services[expected.identity];
       if (
         !service ||
-        (expected?.identity && service.identity !== expected.identity.toLowerCase()) ||
-        (expected?.globalId && service.globalId !== expected.globalId) ||
+        service.identity !== expected.identity ||
+        (provider.serviceIdentity && service.globalId !== expected.globalId) ||
         service !== require(build).ServiceExports[name] ||
         typeof service.globalId !== 'string' ||
         ids.has(service.globalId) ||
@@ -65,9 +67,10 @@ export async function verifyServiceRuntime(build: string, providers: Provider[],
       // access forms already checked by verifyConfig.
       const match = /^(sails\.services\.)?([A-Za-z_]\w*)\.([A-Za-z_$][\w$]*)$/.exec(value);
       if (!match) throw new Blocked('DYNAMIC_REFERENCE');
-      const name = names.find(n => n.toLowerCase() === match[2].toLowerCase());
-      if (!name) return;
-      const service = app.services[name.toLowerCase()];
+      const provider = serviceProvider(providers, match[2], key === 'function' && !match[1]);
+      if (!provider) return;
+      const { identity, globalId: name } = serviceNames(provider);
+      const service = app.services[identity];
       const method = service[match[3]];
       if (key === 'fnName') {
         if (typeof method !== 'function' || app.services[match[2]] !== service) throw new Blocked('MISSING_JOB');

@@ -1,3 +1,4 @@
+import { serviceProvider } from './service-names';
 import { policyLookup, routeContracts } from './routes';
 import { registrations, withProviders } from './registrations';
 import { imageSettings, omitImageLeaves } from './environment';
@@ -691,12 +692,16 @@ export function verifyConfig(core: Runtime, review: Review, config: Config) {
     if (key !== 'function' && key !== 'fnName') return;
     const match = typeof value === 'string' && /^(?:sails\.services\.)?([\w$]+)\.([\w$]+)$/.exec(value);
     if (!match) throw new Blocked('DYNAMIC_REFERENCE');
-    const name = Object.keys(core.ServiceExports).find(n => n.toLowerCase() === match[1].toLowerCase());
+    const bare = key === 'function' && !String(value).startsWith('sails.services.');
+    const providers = review.plan.providers;
+    const local = serviceProvider(providers, match[1], bare);
+    const name = local?.name ?? Object.keys(core.ServiceExports).find(n =>
+      n.toLowerCase() === match[1].toLowerCase() && !providers.some(p => p.kind === 'Services' && p.name === n));
     try {
       if (!name) throw Error();
       // RecordsService evaluates bare globals verbatim. Agenda and explicit
       // sails.services references instead use the lowercase Sails identity.
-      const owner = key === 'fnName' ? name.toLowerCase()
+      const owner = local ? (bare || key === 'fnName' ? match[1] : 'sails.services.' + match[1]) : key === 'fnName' ? name.toLowerCase()
         : String(value).startsWith('sails.services.') ? 'sails.services.' + name.toLowerCase() : name;
       if (value !== owner + '.' + match[2]) throw Error();
       const service = Reflect.get(core.ServiceExports, name);

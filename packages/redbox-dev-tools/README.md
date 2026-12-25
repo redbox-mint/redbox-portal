@@ -549,8 +549,14 @@ you trust. The compiled hook and tests execute during verification.
   Helpers can have their own manual decisions and default function exports.
   Trigger globals are case-sensitive. Use `ClientService.score` or
   `sails.services.clientservice.score`. Agenda uses `clientservice.score`.
-  If you set a lowercase service identity, preserve the original `globalId`
-  for bare triggers. Verification loads the service shims through Sails.
+  The registry key follows the filename. With `identity: 'directory'` and
+  `globalId: 'Directory'`, use `Directory.score` for bare triggers,
+  `sails.services.directory.score` for qualified triggers and `directory.score`
+  for Agenda. Sails defaults the global to the original identity before
+  lowercasing it. Verification loads the service shims through Sails.
+  Planning replays supported CommonJS export assignments and literal
+  constructor updates to `_exportedMethods` with inert functions. Dynamic
+  initialization that prevents resolving the final methods requires review.
 * A single `initialize` containing only a literal `sails.after` wait on
   supported built-in hooks (orm, http, policies, views or services) accepts
   a default async function receiving only Sails and returning `Promise<void>`. Nested waits remain blocked. Port the work inside

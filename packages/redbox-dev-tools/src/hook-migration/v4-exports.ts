@@ -149,14 +149,45 @@ export function v4Exports(cls: ts.ClassDeclaration) {
       }
     }
   }
-  const base = inheritedMethods(cls);
-  const inherited = decorated ? [] : (explicit?.filter(name => base.includes(name)) ?? []);
-  if (
-    !decorated &&
-    (!explicit ||
-      explicit.some(name => !prototype.includes(name) && !fields.includes(name) && !inherited.includes(name)))
-  )
-    return;
+  // Replay list mutations on the instance, after field initialization. Only
+  // literal data enters the VM; lifecycle callbacks are registered but not run.
+  const init: string[] = [];
+  for (const ctor of cls.members.filter(ts.isConstructorDeclaration)) {
+    for (const stmt of ctor.body?.statements ?? []) {
+      if (
+        ts.isVariableStatement(stmt) &&
+        stmt.declarationList.declarations.every(d => d.initializer?.kind === ts.SyntaxKind.ThisKeyword)
+      )
+        continue;
+      if (!ts.isExpressionStatement(stmt)) return;
+      const expr = stmt.expression;
+      if (ts.isCallExpression(expr)) {
+        if (
+          expr.expression.kind === ts.SyntaxKind.SuperKeyword ||
+          /^sails\.(on|after|log\.\w+)$/.test(expr.expression.getText())
+        )
+          continue;
+        if (!/^this\._exportedMethods\.(push|unshift)$/.test(expr.expression.getText())) return;
+        const args = [];
+        for (const arg of expr.arguments) {
+          if (!ts.isStringLiteralLike(arg)) return;
+          args.push(arg.text);
+        }
+        init.push(expr.expression.getText() + '(...' + JSON.stringify(args) + ');');
+      } else if (ts.isBinaryExpression(expr) && expr.operatorToken.kind === ts.SyntaxKind.EqualsToken) {
+        if (expr.left.getText() === 'this._exportedMethods') {
+          if (!ts.isArrayLiteralExpression(expr.right)) return;
+          const names = [];
+          for (const item of expr.right.elements) {
+            if (!ts.isStringLiteralLike(item)) return;
+            names.push(item.text);
+          }
+          init.push('this._exportedMethods=' + JSON.stringify(names) + ';');
+        } else if (!ts.isStringLiteralLike(expr.right) || expr.left.getText() !== 'this.logHeader') return;
+      } else return;
+    }
+  }
+  const inherited = inheritedMethods(cls).filter(name => name !== 'exports');
   const source =
     runtime +
     `
@@ -164,12 +195,15 @@ export function v4Exports(cls: ts.ClassDeclaration) {
       ${inherited.map(name => '[' + JSON.stringify(name) + ']() {}').join('\n')}
     }
     class Hook extends Base {
+      constructor(){super(); ${init.join('\n')} }
       _exportedMethods = ${JSON.stringify(explicit ?? [])};
       ${fields.map(name => '[' + JSON.stringify(name) + '] = () => {};').join('\n')}
       ${prototype.map(name => '[' + JSON.stringify(name) + ']() {}').join('\n')}
     }
     const Selected = ${decorated ? 'PopulateExportedMethods(Hook)' : 'Hook'};
-    JSON.stringify(Object.keys(Core.prototype.exports.call(new Selected())));
+    const instance=new Selected();
+    if(!instance._exportedMethods.every(name=>typeof instance[name]==='function'))throw Error();
+    JSON.stringify(Object.keys(Core.prototype.exports.call(instance)).filter(name=>instance._exportedMethods.includes(name)));
   `;
   const js = ts.transpileModule(source, {
     compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.None },

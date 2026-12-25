@@ -1,3 +1,4 @@
+import { serviceProvider } from './service-names';
 import { credentialComment, credentialSink, publicMethods } from './port-checks';
 import { exportScopes } from './export-scopes';
 import { resolveLocal } from './local-module';
@@ -721,10 +722,14 @@ export function checkReferences(config: Config, target: string, destinations: In
       return;
     }
     const bare = !job && !value.startsWith('sails.services.');
-    const provider = providers.find(p => p.kind === 'Services' && p.name.toLowerCase() === identity);
+    const provider = serviceProvider(providers, service, bare);
     if (provider) {
-      if ((bare && value !== provider.name + '.' + method) || !provider.methods.includes(method))
+      if ((bare && value !== service + '.' + method) || !provider.methods.includes(method))
         report('config', key === 'function' ? 'MISSING_TRIGGER' : 'MISSING_JOB', 1, service + '.' + method, keys);
+      return;
+    }
+    if (providers.some(p => p.kind === 'Services' && p.name.toLowerCase() === identity)) {
+      report('config', key === 'function' ? 'MISSING_TRIGGER' : 'MISSING_JOB', 1, service + '.' + method, keys);
       return;
     }
     const local = destinations.find(i => i.hash && i.file.toLowerCase() === 'src/api/services/' + identity + '.ts');
