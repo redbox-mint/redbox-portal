@@ -329,6 +329,9 @@ describe('migrate-hook code and lifecycle', function () {
     for (const body of [
       "new URLSearchParams([['client_secret','fixture']]);",
       "new URLSearchParams('grant_type=password&client%5Fsecret=fixture');",
+      'fetch(url,{method:"POST",body:`grant_type=client_credentials&client_id=${process.env.ID}&client_secret=fixture`});',
+      'axios.post(url,"client%5Fsecret=fixture&grant_type=password");',
+      'const body=`password=${process.env.KEY ?? "fixture"}&scope=read`;request({body});',
       'new URLSearchParams(`client_id=${id}&client_secret=fixture`);',
       "new URLSearchParams(`client_secret=${process.env.KEY || 'fixture'}&client_id=${id}`);",
       "new Headers({authorization:'fixture'});",
@@ -362,7 +365,7 @@ describe('migrate-hook code and lifecycle', function () {
     const projection = mongo.match(/const keyProjection = \{[^}]+\};/)?.[0];
     assert(projection?.includes('authorization: 1'));
     const safe =
-      'const labels=["Basic project details","Basic information","Bearer of the letter"];new URLSearchParams(`client_secret=${process.env.KEY}&client_id=${id}`);function request(){' +
+      'const body=`grant_type=password&client_secret=${process.env.KEY}`;const labels=["Basic project details","Basic information","Bearer of the letter"];new URLSearchParams(`client_secret=${process.env.KEY}&client_id=${id}`);function request(){' +
       fig +
       projection +
       'return figHeaders}';
@@ -451,6 +454,31 @@ describe('migrate-hook code and lifecycle', function () {
     await apply(saved(), false, false);
     for (const dir of ['clean', 'actual']) write(dir + '/dist/index.js', body);
     verifyPackage(file('actual'), file('clean'));
+  });
+
+  it('exposes listed function fields from v4.6.1 services and keeps decorator selection prototype-only', () => {
+    const read = (source: string) =>
+      publicMethods(ts.createSourceFile('service.ts', source, ts.ScriptTarget.Latest, true));
+    for (const name of ['AppConfig', 'PathRules', 'Reports']) {
+      const source = fs.readFileSync(
+        path.join(__dirname, '../resources/hook-migration/v4.6.1-' + name + 'Service.ts.txt'),
+        'utf8'
+      );
+      const list = source.match(/_exportedMethods: any = \[([^\]]+)\]/)![1];
+      const expected = Array.from(list.matchAll(/'([^']+)'/g), m => m[1]);
+      assert(expected.includes('bootstrap'));
+      assert.deepEqual(read(source), expected, name);
+    }
+    const source = `export namespace Services {
+      export class Client {
+        protected _exportedMethods=['read','bootstrap'];
+        bootstrap=function(){throw Error('never execute')};
+        read(){return true}
+      }
+    } module.exports=new Services.Client().exports();`;
+    assert.deepEqual(read(source), ['read', 'bootstrap']);
+    assert.deepEqual(read(source.replace('export class', '@PopulateExportedMethods export class')), ['read']);
+    assert.equal(read(source.replace("function(){throw Error('never execute')}", 'dynamic()')), undefined);
   });
 
   it('checks the v4 runtime surface when the decorator replaces an explicit list', async () => {

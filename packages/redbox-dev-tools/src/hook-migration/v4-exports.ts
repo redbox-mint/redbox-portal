@@ -60,6 +60,7 @@ export function v4Exports(cls: ts.ClassDeclaration) {
     .getDecorators(cls)
     ?.some(d => ts.isIdentifier(d.expression) && d.expression.text === 'PopulateExportedMethods');
   const prototype: string[] = [];
+  const fields: string[] = [];
   let explicit: string[] | undefined;
   for (const member of cls.members) {
     if (!ts.isMethodDeclaration(member) && !ts.isPropertyDeclaration(member)) continue;
@@ -68,6 +69,12 @@ export function v4Exports(cls: ts.ClassDeclaration) {
     if (!ts.isIdentifier(member.name) && !ts.isStringLiteralLike(member.name)) return;
     const name = member.name.text;
     if (ts.isMethodDeclaration(member) && member.body) prototype.push(name);
+    if (
+      ts.isPropertyDeclaration(member) &&
+      member.initializer &&
+      (ts.isArrowFunction(member.initializer) || ts.isFunctionExpression(member.initializer))
+    )
+      fields.push(name);
     if (ts.isPropertyDeclaration(member) && name === '_exportedMethods') {
       const list = member.initializer && resolveLiteral(member.initializer);
       if (explicit || !list || !ts.isArrayLiteralExpression(list)) return;
@@ -78,12 +85,13 @@ export function v4Exports(cls: ts.ClassDeclaration) {
       }
     }
   }
-  if (!decorated && (!explicit || explicit.some(name => !prototype.includes(name)))) return;
+  if (!decorated && (!explicit || explicit.some(name => !prototype.includes(name) && !fields.includes(name)))) return;
   const source =
     runtime +
     `
     class Hook extends Core {
       _exportedMethods = ${JSON.stringify(explicit ?? [])};
+      ${fields.map(name => '[' + JSON.stringify(name) + '] = () => {};').join('\n')}
       ${prototype.map(name => '[' + JSON.stringify(name) + ']() {}').join('\n')}
     }
     const Selected = ${decorated ? 'PopulateExportedMethods(Hook)' : 'Hook'};

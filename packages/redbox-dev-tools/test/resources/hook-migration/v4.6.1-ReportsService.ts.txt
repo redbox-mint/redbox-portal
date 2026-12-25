@@ -1,0 +1,41 @@
+// v4.6.1 typescript/api/services/ReportsService.ts with imports, data fields and function bodies omitted.
+export namespace Services {
+  export class Reports extends services.Core.Service {
+    protected _exportedMethods: any = [
+      'bootstrap',
+      'create',
+      'findAllReportsForBrand',
+      'get',
+      'getResults',
+      'getCSVResult',
+      'getReportDto',
+      //exported only for unit testing
+      'getDataRows',
+      'getCSVHeaderRow'
+    ];
+    public bootstrap = (defBrand) => {}
+    public findAllReportsForBrand(brand) {}
+    public async get(brand, name) {}
+    public create(brand, name, config: ReportConfig): Observable<ReportModel> {}
+    private buildSolrParams(brand, req, report: ReportConfig, start, rows, format = 'json') {}
+    public async getResults(brand, name = '', req, start = 0, rows = 10) {}
+    getTranslateDatabaseResultToReportResult(dbResult: ListAPIResponse<NamedQueryResponseRecord>, report: ReportConfig) {}
+    buildNamedQueryParamMap(req: any, report: ReportConfig) {}
+    getTranslateSolrResultToReportResult(results: any, noItems) {}
+    private getSearchService(): SearchService{}
+    private convertLegacyReport(report) {}
+    public async getCSVResult(brand, name = '', req, start = 0, rows = 1000000000) {}
+    buildOptTemplateData(req: any) {}
+    public getDataRows(report: any, data: any[], optTemplateData: any): string[][] {}
+    getDataRow(row: any, columns: any, optTemplateData: any): string[] {}
+    getColValue(row: any, col: any, optTemplateData: any): string {}
+    getEntryValue(row: any, col: any, val: any = undefined, optTemplateData: any = {}) {}
+    getExportTemplate(col: any) {}
+    runTemplate(data: any, config: any, additionalImports: any = {}, field: any = undefined) {}
+    public getCSVHeaderRow(report: any): string[] {}
+    protected getQueryValue(report: ReportConfig) {}
+    protected addPaginationParams(params, start = 0, rows) {}
+    public getReportDto(reportModel: Model): ReportDto {}
+  }
+}
+module.exports = new Services.Reports().exports();

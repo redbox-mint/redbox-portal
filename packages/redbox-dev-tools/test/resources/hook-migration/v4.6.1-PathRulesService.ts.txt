@@ -1,0 +1,17 @@
+// v4.6.1 typescript/api/services/PathRulesService.ts with imports, data fields and function bodies omitted.
+export namespace Services {
+  export class PathRules extends services.Core.Service {
+    protected _exportedMethods: any = [
+      'bootstrap',
+      'getRulesFromPath',
+      'canRead',
+      'canWrite'
+    ]
+    public bootstrap = (defUser, defRoles) => {}
+    public loadRules = () => {}
+    public getRulesFromPath = (path, brand) => {}
+    public canRead = (rules, roles, brandName) => {}
+    public canWrite = (rules, roles, brandName) => {}
+  }
+}
+module.exports = new Services.PathRules().exports();

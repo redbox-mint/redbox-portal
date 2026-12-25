@@ -167,35 +167,37 @@ export function asyncLifecycle(node: ts.Node, arity: 0 | 1) {
 
 const httpContainers = new Set(['URLSearchParams', 'Headers', 'FormData']);
 
+function formCredentials(value: ts.StringLiteralLike | ts.TemplateExpression) {
+  // Keep interpolation boundaries through form decoding. A runtime value
+  // is safe only if its own contributing expressions are also safe.
+  const spans = ts.isTemplateExpression(value) ? value.templateSpans : [];
+  // Reserve NUL for interpolation boundaries, including after percent decoding.
+  if (
+    ts.isTemplateExpression(value) &&
+    [value.head, ...spans.map(span => span.literal)].some(part => /%00|\x00/.test(part.text))
+  )
+    return true;
+  const text = ts.isTemplateExpression(value)
+    ? value.head.text + spans.map((span, i) => '\x00' + i + '\x00' + span.literal.text).join('')
+    : value.text;
+  for (const [key, part] of new URLSearchParams(text)) {
+    const keys = ['headers', key];
+    if (!spans.length) {
+      if (credentialPath(keys, part)) return true;
+      continue;
+    }
+    for (const match of part.matchAll(/\x00(\d+)\x00/g)) {
+      const span = spans[Number(match[1])];
+      if (!span || credentialExpression(keys, span.expression)) return true;
+    }
+    if (credentialPath(keys, part.replace(/\x00\d+\x00/g, ''))) return true;
+  }
+  return false;
+}
+
 function constructorCredentials(input: ts.Expression) {
   const value = resolveLiteral(input);
-  if (ts.isStringLiteralLike(value) || ts.isTemplateExpression(value)) {
-    // Keep interpolation boundaries through form decoding. A runtime value
-    // is safe only if its own contributing expressions are also safe.
-    const spans = ts.isTemplateExpression(value) ? value.templateSpans : [];
-    // Reserve NUL for interpolation boundaries, including after percent decoding.
-    if (
-      ts.isTemplateExpression(value) &&
-      [value.head, ...spans.map(span => span.literal)].some(part => /%00|\x00/.test(part.text))
-    )
-      return true;
-    const text = ts.isTemplateExpression(value)
-      ? value.head.text + spans.map((span, i) => '\x00' + i + '\x00' + span.literal.text).join('')
-      : value.text;
-    for (const [key, part] of new URLSearchParams(text)) {
-      const keys = ['headers', key];
-      if (!spans.length) {
-        if (credentialPath(keys, part)) return true;
-        continue;
-      }
-      for (const match of part.matchAll(/\x00(\d+)\x00/g)) {
-        const span = spans[Number(match[1])];
-        if (!span || credentialExpression(keys, span.expression)) return true;
-      }
-      if (credentialPath(keys, part.replace(/\x00\d+\x00/g, ''))) return true;
-    }
-    return false;
-  }
+  if (ts.isStringLiteralLike(value) || ts.isTemplateExpression(value)) return formCredentials(value);
   if (ts.isArrayLiteralExpression(value))
     return value.elements.some(element => {
       const pair = resolveLiteral(element);
@@ -214,6 +216,17 @@ function headerWriter(receiver: ts.Expression) {
 }
 
 export function credentialSink(node: ts.Node): boolean {
+  // Form bodies can be posted directly or stored independently of the HTTP client.
+  if (ts.isStringLiteralLike(node) || ts.isTemplateExpression(node)) {
+    const first = ts.isTemplateExpression(node) ? node.head.text : node.text;
+    const form = /(?:^\??|&)[^?&=\s]+=/u;
+    if (
+      (form.test(first) ||
+        (ts.isTemplateExpression(node) && node.templateSpans.some(span => form.test(span.literal.text)))) &&
+      formCredentials(node)
+    )
+      return true;
+  }
   if (ts.isStringLiteralLike(node)) {
     const basic = /^Basic\s+([a-z0-9+/]+={0,2})$/i.exec(node.text.trim());
     if (basic && Buffer.from(basic[1], 'base64').includes(58)) return true;

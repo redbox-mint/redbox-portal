@@ -1,0 +1,30 @@
+// v4.6.1 typescript/api/services/AppConfigService.ts with imports, data fields and function bodies omitted.
+export namespace Services {
+  export class AppConfigs extends services.Core.Service {
+    protected _exportedMethods: any = [
+      'bootstrap',
+      'getAllConfigurationForBrand',
+      'loadAppConfigurationModel',
+      'getAppConfigurationForBrand',
+      'createOrUpdateConfig',
+      'getAppConfigForm',
+      'getAppConfigByBrandAndKey',
+      'createConfig',
+      'registerConfigModel'
+    ];
+    public bootstrap = (): Promise<void> => {}
+    private async bootstrapAsync() {}
+    async initAllConfigFormSchemas(): Promise<any> {}
+    private async refreshBrandingAppConfigMap(branding: BrandingModel) {}
+    public getAppConfigurationForBrand(brandName: string): any {}
+    public getAllConfigurationForBrand = (brandId: string): Promise<any> => {}
+    public async loadAppConfigurationModel(brandId: string): Promise<any> {}
+    public async getAppConfigByBrandAndKey(brandId: string, configKey: string): Promise<any> {}
+    public async createOrUpdateConfig(branding: BrandingModel, configKey: string, configData: string): Promise<any> {}
+    public async createConfig(brandName: string, configKey: string, configData: string): Promise<any> {}
+    public async getAppConfigForm(branding: BrandingModel, configForm: string): Promise<any> {}
+    private getJsonSchema(modelDefinition: any): any {}
+    public registerConfigModel(info: { key: string; modelName: string; class: any; schema?: any; tsGlob?: string | string[] }): void {}
+  }
+}
+module.exports = new Services.AppConfigs().exports();
