@@ -1,6 +1,7 @@
+import { legacyQuery } from './V4NamedQuery';
 import domPurify = require('dompurify');
 import { auditPaths, moveSort } from './ConsumerPaths';
-import { get, isEqual, set, template as lodashTemplate } from 'lodash';
+import { get, isEqual, template as lodashTemplate } from 'lodash';
 import { DateTime } from 'luxon';
 import type { Collection, Db, Document } from 'mongodb';
 import { renderTemplate, safeField } from './LegacyTemplate';
@@ -156,6 +157,7 @@ export async function verifyConsumerOutput(
     })
     .sort({ _id: 1 })
     .batchSize(100);
+  let bound: Document = {};
   let sample: Document | undefined;
   let row: Document | undefined;
   for await (const candidate of candidates) {
@@ -169,6 +171,7 @@ export async function verifyConsumerOutput(
     const result = await service.performNamedQueryFromConfig({ ...config, mongoQuery }, params, brand, 0, 1);
     row = result.records.find((r: Document) => r.oid === candidate.redboxOid);
     if (row) {
+      bound = params;
       sample = candidate;
       break;
     }
@@ -177,28 +180,13 @@ export async function verifyConsumerOutput(
   const unchanged = !rule.moves.length && rule.from.every((v, i) => rule.to[i] === v);
   const record = unchanged ? sample : await originals.findOne({ _id: sample._id });
   check(record && record.redboxOid === sample.redboxOid);
-  const metadata = record.metadata;
-  const mapping = parsed(original.resultObjectMapping);
-  const mapped: Document = {};
-  for (const [key, template] of Object.entries(mapping)) {
-    check(safeField(key) && typeof template === 'string');
-    renderTemplate(template, { plain: true });
-    set(
-      mapped,
-      key,
-      template.startsWith('record.')
-        ? get({ record }, template)
-        : interpolate(template, field => String(get({ record }, field) ?? ''))
-    );
-  }
-  const before = {
-    oid: record.redboxOid,
-    dateCreated: record.dateCreated,
-    lastSaveDate: record.lastSaveDate,
-    title: metadata.title ?? record.name ?? record.title ?? '',
-    metadata: Object.keys(mapping).length ? mapped : metadata,
-  };
-  check(isEqual(row.metadata, Object.keys(mapping).length ? mapped : sample.metadata));
+  const legacy = await legacyQuery(records, originals, original);
+  const result = await legacy(bound, brand, 0, 1, undefined, sample.redboxOid);
+  const before = result.records[0];
+  check(before && before.oid === row.oid);
+  check(
+    isEqual(row.metadata, Object.keys(parsed(original.resultObjectMapping)).length ? before.metadata : sample.metadata)
+  );
   check(before.title === row.title);
   const options = { brandingAndPortalUrl: 'https://example.invalid' };
   const titleReport = { columns: [{ property: 'title' }] };

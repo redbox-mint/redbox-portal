@@ -568,7 +568,10 @@ queries too, using an old enough sample to meet their date filter.
 Before writing these columns, the migration runs the proposed database query
 on each matching context in the restored brand, including unchanged steps.
 It compares the complete ordered record IDs and counts for default parameters
-against the original v4 records. It pages through every
+against the original v4 records. The baseline runs the pinned v4.6.1 named
+query methods through Waterline 0.15.2 and sails-mongo 2.1.2 on a read-only
+adapter. This preserves v4 filter semantics and the original Waterline `id`.
+Unsupported parameter templates or mappings block review. It pages through every
 linked report with ascending and descending title requests. Equal sort keys
 use the record ID as a tie breaker. Interactive title sorting follows the
 reviewed title key and otherwise uses `metadata.title`. Mapping a title alias

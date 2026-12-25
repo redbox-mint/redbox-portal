@@ -5,6 +5,7 @@ const { buffer } = require('node:stream/consumers');
 const { GridFSBucket, MongoClient } = require('mongodb');
 const { migrationSource, upgradeSchema } = require('../../dist/hook-migration/upgrade');
 const ts = require('typescript');
+const contacts = { contributor_ci: { text_full_name: 'C' }, contributor_data_manager: { text_full_name: 'D' } };
 const digest = value => createHash('sha256').update(value).digest('hex');
 
 function compile(source) {
@@ -26,7 +27,7 @@ module.exports = async function proof(client, docker, id, checksum) {
     to: stage === 'review' ? ['rdmp', stage, stage] : ['rdmp', 'draftStep', 'draftForm'],
     destination:
       stage === 'draft' ? { packageType: 'rdmp', workflow: { stage: 'draftStep', stageLabel: 'Draft' } } : undefined,
-    known: ['planTitle', 'files'],
+    known: ['planTitle', 'files', ...Object.keys(contacts)],
     moves: [{ source: 'title', target: 'planTitle', shape: 'string' }],
   }));
   const seed = (i, brandId, stage) => ({
@@ -39,6 +40,7 @@ module.exports = async function proof(client, docker, id, checksum) {
     },
     workflow: { stage, stageLabel: 'Initial' },
     metadata: {
+      ...(i === 'deleted' ? {} : contacts),
       title: i === 0 ? "O'Brien" : i === 1 ? 'Water & Land' : i === 4 ? 'Zebra' : i === 5 ? 'Apple' : 'synthetic',
       '@context': { title: 'dc:title' },
     },
@@ -51,6 +53,8 @@ module.exports = async function proof(client, docker, id, checksum) {
         redboxOid: 'fixture',
         // An empty draft precedes the populated draft and review records.
         'metadata.title': '',
+        'metadata.contributor_ci': contacts.contributor_ci,
+        'metadata.contributor_data_manager': contacts.contributor_data_manager,
         'metaMetadata.type': 'legacy',
         'metaMetadata.packageType': 'rdmp',
         'metaMetadata.form': 'draft',
@@ -226,10 +230,15 @@ module.exports = async function proof(client, docker, id, checksum) {
         db,
         'record',
         { ...saved, mongoQuery: JSON.stringify({ ...JSON.parse(saved.mongoQuery), 'workflow.stage': stage }) },
-        { ...saved, resultObjectMapping: legacyQuery.resultObjectMapping },
+        {
+          ...saved,
+          ...legacyQuery,
+          sort: JSON.stringify(legacyQuery.sort),
+          mongoQuery: { ...legacyQuery.mongoQuery, 'workflow.stage': stage },
+        },
         [{ before: { columns }, after: reportRow }],
         rules[1],
-        resumed.db('redbox-storage').collection('record')
+        require('@researchdatabox/redbox-core/dist/loader/ConsumerSnapshot').consumerSnapshot(db, rules).records
       );
     assert.deepEqual(JSON.parse(saved.sort), [{ 'metadata.planTitle': 'ASC' }]);
     assert(!JSON.stringify(saved).includes('metadata.title'));
@@ -323,13 +332,14 @@ module.exports = async function proof(client, docker, id, checksum) {
     assert.equal(await original.collection('record').countDocuments({ 'metaMetadata.type': 'legacy' }), 53);
     assert.equal(await original.collection('recordaudit').countDocuments(), 0);
     await dataRecordReport(db, portal, brand._id, models);
+    await stockBaseline(resumed);
     for (const [move, rename] of [
       [true, false],
       [false, true],
       [true, true],
     ])
       await stockConsumers(resumed, move, rename);
-    await stockConsumers(resumed, false, true, true);
+    for (const mode of ['status', 'contains', 'identity']) await stockConsumers(resumed, false, true, mode);
     const edited = portal.collection('report');
     await edited.updateOne({ key: consumers[0].key }, { $set: { columns: [{ property: 'custom' }] } });
     await assert.rejects(run, /CONSUMER_REVIEW/);
@@ -430,7 +440,9 @@ async function dataRecordReport(db, portal, branding, models) {
 // Stock definitions from v4.6.1 config/namedQuery.js and config/report.js.
 async function stockConsumers(client, move, rename, status = false) {
   const { queries, reports } = structuredClone(require('./stock-consumers-v4.json'));
-  if (status) {
+  if (status === 'contains') queries.listRDMPRecords.queryParams.title.defaultValue = 'River';
+  if (status === 'identity') queries.listRDMPRecords.resultObjectMapping.identity = '<%= record.id %>';
+  if (status === 'status') {
     Object.assign(queries.listRDMPRecords.resultObjectMapping, {
       status: '<%= record.workflow.stage %>',
       statusLabel: '<%= record.workflow.stageLabel %>',
@@ -450,7 +462,7 @@ async function stockConsumers(client, move, rename, status = false) {
     to,
     sourcePackageType: 'rdmp',
     destination: rename ? { packageType: 'plan', workflow: { stage: to[1], stageLabel: 'Editing' } } : undefined,
-    known: [move ? 'planTitle' : 'title'],
+    known: [move ? 'planTitle' : 'title', ...Object.keys(contacts)],
     moves: move ? [{ source: 'title', target: 'planTitle', shape: 'string' }] : [],
   };
   const consumers = [];
@@ -502,13 +514,13 @@ async function stockConsumers(client, move, rename, status = false) {
     redboxOid: '1',
     metaMetadata: { type: 'rdmp', packageType: 'rdmp', form: from[2], brandId: branding },
     workflow: { stage: 'draft' },
-    metadata: { title: 'River sample' },
+    metadata: { ...contacts, title: 'River sample' },
     dateCreated: '2020-01-01T00:00:00.000Z',
     lastSaveDate: '2020-01-01T00:00:00.000Z',
   });
   const { _id: seedId, ...seed } = await db.collection('record').findOne({});
-  for (const title of ['Zebra', 'Apple', 'Mango'])
-    await db.collection('record').insertOne({ ...seed, redboxOid: title, metadata: { title } });
+  for (const title of ['Zebra', 'Apple', status === 'contains' ? 'river' : 'Mango'])
+    await db.collection('record').insertOne({ ...seed, redboxOid: title, metadata: { ...contacts, title } });
   const models = Object.fromEntries(
     ['record', 'deletedrecord', 'recordaudit', 'brandingconfig'].map(tableName => [
       tableName,
@@ -627,5 +639,73 @@ async function stockConsumers(client, move, rename, status = false) {
     const { consumerSnapshot } = require('@researchdatabox/redbox-core/dist/loader/ConsumerSnapshot');
     await consumerSnapshot(db, [rule]).records.deleteOne({ redboxOid: '1' });
     await assert.rejects(run(consumers), /CONSUMER_REVIEW/);
+  }
+}
+
+// Known v4.6.1 results. Each stock query gets two matches, then a filter
+// retaining only the first. Lowercase "river" must not match "River".
+async function stockBaseline(client) {
+  const { legacyQuery } = require('@researchdatabox/redbox-core/dist/loader/V4NamedQuery');
+  const { queries } = require('./stock-consumers-v4.json');
+  const db = client.db('v4-baseline');
+  const brand = { id: '012345678901234567890123' };
+  for (const [name, q] of Object.entries(queries)) {
+    const rows = db.collection(name);
+    const user = q.collectionName === 'user';
+    const date = '2020-01-01T00:00:00.000Z';
+    for (const i of [1, 2])
+      await rows.insertOne(
+        user
+          ? {
+              username: 'user' + i,
+              name: 'User' + i,
+              email: 'example' + i + '@example.invalid',
+              type: i === 1 ? 'local' : 'oidc',
+              createdAt: date,
+              updatedAt: date,
+              lastLogin: date,
+            }
+          : {
+              redboxOid: 'record' + i,
+              metaMetadata: {
+                brandId: brand.id,
+                type: q.mongoQuery['metaMetadata.type'] ?? 'workspace',
+                packageType: 'workspace',
+              },
+              workflow: { stage: q.mongoQuery['workflow.stage'] ?? 'draft' },
+              metadata: { ...contacts, title: i === 1 ? 'River' : 'river', embargoUntil: date },
+              dateCreated: date,
+              lastSaveDate: name === 'listDraftInactiveRDMPRecords' && i === 2 ? '2022-01-01T00:00:00.000Z' : date,
+            }
+      );
+    const run = await legacyQuery(rows, db.collection('originals'), q);
+    if (name === 'listRDMPRecords') {
+      const identity = await legacyQuery(rows, db.collection('originals'), {
+        ...q,
+        resultObjectMapping: { identity: '<%= record.id %>' },
+      });
+      const original = await rows.findOne({ redboxOid: 'record1' });
+      assert.equal(
+        (await identity({ title: 'River' }, brand, 0, 1)).records[0].metadata.identity,
+        String(original._id)
+      );
+    }
+    const params = user
+      ? { userType: 'local' }
+      : name === 'listDraftInactiveRDMPRecords'
+        ? { lastSaveDateToCheck: String(-Math.floor((Date.now() - Date.parse('2021-01-01')) / 86400000)) }
+        : { title: 'River' };
+    for (const [filter, expected] of [
+      [{}, [1, 2]],
+      [params, [1]],
+    ]) {
+      const page = await run(filter, brand, 0, 10);
+      assert.equal(page.summary.numFound, expected.length, name);
+      assert.deepEqual(
+        Array.from(page.records, r => (user ? r.metadata.username : r.oid)),
+        expected.map(i => (user ? 'user' : 'record') + i),
+        name
+      );
+    }
   }
 }

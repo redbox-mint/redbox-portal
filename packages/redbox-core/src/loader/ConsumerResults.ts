@@ -1,4 +1,5 @@
-import { cloneDeep } from 'lodash';
+import { legacyQuery } from './V4NamedQuery';
+import { cloneDeep, isEqual } from 'lodash';
 import type { Collection, Db, Document } from 'mongodb';
 import type { UpgradeRule } from './ReviewedUpgrade';
 import { auditPaths } from './ConsumerPaths';
@@ -21,7 +22,8 @@ export async function verifyResults(
   service.getModel = () => ({ native: (cb: Function) => cb(null, records) });
   service.updateChronicle = () => {};
   const config = readNamedQueryConfig(query);
-  const prior = readNamedQueryConfig(original);
+  const legacy = await legacyQuery(records, originals, original);
+  const priorSort = typeof original.sort === 'string' ? JSON.parse(original.sort || '[]') : original.sort;
   const brand = { id: String(query.branding) };
 
   for (const { moves } of rules)
@@ -48,50 +50,25 @@ export async function verifyResults(
       param: (key: string) => (key === 'sortField' ? 'title' : key === 'sortDirection' ? direction : undefined),
     };
     const params = report ? renderer.buildNamedQueryParamMap(req, cloneDeep(report)) : {};
-    const oldParams = cloneDeep(prior.queryParams);
-    const oldCriteria = cloneDeep(prior.mongoQuery);
-    service.setParamsInQuery(oldCriteria, oldParams, params);
-    oldCriteria['metaMetadata.brandId'] = brand.id;
-    const filter = service.toNativeMongoCriteria(service.flattenDeepTargetCriteria(oldCriteria), oldParams);
     const title = report?.columns.some((c: Document) => c.property === 'title' && !c.hide && !c.multivalue);
-    const order = title ? [{ 'metadata.title': direction!.toUpperCase() }] : prior.sort;
-    const sort = Object.fromEntries(
-      stable(order).flatMap(entry => Object.entries(entry).map(([k, v]) => [k, v === 'DESC' ? -1 : 1]))
-    );
-    const baseline = records.aggregate(
-      [
-        { $match: { 'metaMetadata.brandId': brand.id } },
-
-        // Preserve the entire live document for untouched rows. Every changed
-        // row was checked for a before image during the record scan.
-        { $replaceWith: { current: '$$ROOT' } },
-        { $lookup: { from: originals.collectionName, localField: 'current._id', foreignField: '_id', as: 'prior' } },
-        { $replaceWith: { $ifNull: [{ $first: '$prior' }, '$current'] } },
-        { $match: filter },
-        { $sort: sort },
-        { $project: { redboxOid: 1 } },
-      ],
-      { allowDiskUse: true }
-    );
-    try {
-      let offset = 0;
-      do {
-        const page = report
-          ? await renderer.getResults(brand, report.name, req, offset, 100)
-          : await perform(config, {}, brand, offset, 100);
-        const total = report ? page.total : page.summary.numFound;
-        for (const row of page.records) {
-          const expected = await baseline.next();
-          if (!expected || !row.oid || expected.redboxOid !== row.oid) throw Error();
-          offset++;
-        }
-        if (offset === total) break;
-        if (!page.records.length || offset > total) throw Error();
-      } while (true);
-      if (await baseline.hasNext()) throw Error();
-    } finally {
-      await baseline.close();
-    }
+    const order = title ? [{ 'metadata.title': direction!.toUpperCase() }] : priorSort;
+    let offset = 0;
+    do {
+      const baseline = await legacy(params, brand, offset, 100, stable(order));
+      const page = report
+        ? await renderer.getResults(brand, report.name, req, offset, 100)
+        : await perform(config, {}, brand, offset, 100);
+      const total = report ? page.total : page.summary.numFound;
+      if (total !== baseline.summary.numFound || page.records.length !== baseline.records.length) throw Error();
+      for (const [i, row] of page.records.entries()) {
+        const before = baseline.records[i];
+        if (!row.oid || before.oid !== row.oid || before.title !== row.title) throw Error();
+        if (Object.keys(config.resultObjectMapping).length && !isEqual(before.metadata, row.metadata)) throw Error();
+        offset++;
+      }
+      if (offset === total) break;
+      if (!page.records.length || offset > total) throw Error();
+    } while (true);
   }
   await compare();
   for (const report of reports) for (const direction of ['asc', 'desc']) await compare(report, direction);
