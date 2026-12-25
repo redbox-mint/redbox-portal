@@ -355,6 +355,82 @@ describe('migrate-hook code and lifecycle', function () {
     await apply(saved(), false, false);
   });
 
+  it('rejects a cached manual port shared by API and webservice controllers', async () => {
+    const target = 'src/ports/Local.ts';
+    const files = ['api/controllers/LocalController.js', 'api/controllers/webservice/LocalController.js'];
+    for (const file of files) write('old/' + file, 'module.exports={read(){return true}}');
+    write('new/' + target, 'export default {read(){return true}}');
+    const result = reviewPorts(Object.fromEntries(files.map(file => [file, target])));
+    assert.deepEqual(
+      result.findings
+        .filter(f => f.code === 'SHARED_PROVIDER_PORT')
+        .map(f => f.file)
+        .sort(),
+      files
+    );
+    await assert.rejects(apply(saved(), false, false), /SHARED_PROVIDER_PORT/);
+    const core = require('@researchdatabox/redbox-core');
+    const local = {
+      read() {
+        return true;
+      },
+    };
+    const hook = {
+      registerRedboxControllers: () => ({ LocalController: local }),
+      registerRedboxWebserviceControllers: () => ({ LocalController: local }),
+    };
+    const pkg = { sails: { hasControllers: true } };
+    assert.throws(() => withProviders(core, result.providers, hook, pkg), /SHARED_PROVIDER_EXPORT/);
+    hook.registerRedboxWebserviceControllers = () => ({ LocalController: { ...local } });
+    assert.doesNotThrow(() => withProviders(core, result.providers, hook, pkg));
+  });
+
+  it('checks shared ports across service and model registries and compiled policy aliases', () => {
+    const target = 'src/ports/Shared.ts';
+    const files = ['api/services/LocalService.js', 'api/models/LocalModel.js'];
+    for (const file of files) write('old/' + file, 'module.exports={run(){return true}}');
+    write('new/' + target, 'export default {run(){return true}}');
+    const result = reviewPorts(Object.fromEntries(files.map(file => [file, target])));
+    assert.equal(result.findings.filter(f => f.code === 'SHARED_PROVIDER_PORT').length, 2);
+    const core = require('@researchdatabox/redbox-core');
+    const value = {
+      run() {
+        return true;
+      },
+    };
+    const ServiceExports = { LocalService: value };
+    assert.throws(
+      () =>
+        withProviders(
+          core,
+          result.providers,
+          {
+            ServiceExports,
+            registerRedboxServices: () => ServiceExports,
+            registerRedboxModels: () => ({ LocalModel: value }),
+          },
+          { sails: { hasModels: true, hasServices: true } }
+        ),
+      /SHARED_PROVIDER_EXPORT/
+    );
+    const policy = () => true;
+    const names = ['localOne', 'localTwo'];
+    assert.throws(
+      () =>
+        withProviders(
+          core,
+          names.map(name => ({ name, kind: 'Policies', file: name + '.js', target: name + '.ts', methods: [] })),
+          {
+            Policies: { localOne: policy, localTwo: policy },
+            registerRedboxPolicies: () =>
+              Object.fromEntries(names.map(exportName => [exportName, { module: 'client', exportName }])),
+          },
+          { name: 'client', sails: { hasPolicies: true } }
+        ),
+      /SHARED_PROVIDER_EXPORT/
+    );
+  });
+
   it('blocks the v4 Report model against the actual RBReport identity in plan, apply and compiled exports', async () => {
     const source = 'api/models/Report.js',
       target = 'src/ports/Report.ts';

@@ -65,6 +65,7 @@ export function withProviders(core: Runtime, providers: Provider[], hook?: any, 
   if (!providers.length && !hook) return core;
   const result = Object.create(core);
   const compiled: Provider[] = [];
+  const owners = new Map<object, string>();
   for (const kind of Object.keys(maps) as (keyof typeof maps)[]) {
     const key = maps[kind];
     const entries = providers.filter(p => p.kind === kind);
@@ -105,7 +106,13 @@ export function withProviders(core: Runtime, providers: Provider[], hook?: any, 
         )
           throw new Blocked('PROVIDER_MISMATCH ' + p.name);
       }
-      if (hook) compiled.push({ ...p, serviceIdentity: value });
+      if (hook) {
+        // Different ports can still re-export the same object or policy function.
+        const previous = owners.get(value);
+        if (previous) throw new Blocked('SHARED_PROVIDER_EXPORT ' + previous + ' ' + p.file);
+        owners.set(value, p.file);
+        compiled.push({ ...p, serviceIdentity: value });
+      }
       Object.defineProperty(registry, p.name, { value, enumerable: true });
     }
   }

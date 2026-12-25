@@ -301,6 +301,16 @@ export function planCode(
     if (kind !== 'Helper') item.registration = 'registerRedbox' + kind;
     providers.push(provider);
   }
+  // Each shim needs a distinct module instance. Node caches a manual port
+  // by path, and include-all writes identity and globalId onto its export.
+  const targets = new Map<string, Provider>();
+  const shared = new Set<Provider>();
+  for (const p of ports) {
+    const previous = targets.get(p.target);
+    if (previous) shared.add(previous).add(p);
+    else targets.set(p.target, p);
+  }
+  for (const p of shared) report(p.file, 'SHARED_PROVIDER_PORT');
   const conflicts = providerCollisions(registered);
   if (ports.length)
     for (const p of providerCollisions([...registered.filter(p => !p.manual), ...ports]))
