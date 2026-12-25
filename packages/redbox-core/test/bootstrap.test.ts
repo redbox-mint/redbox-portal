@@ -1,6 +1,5 @@
 import { createSinonStubLogger } from './logger.test';
-let expect: Chai.ExpectStatic;
-import('chai').then(mod => (expect = mod.expect));
+import { expect } from 'chai';
 import * as sinon from 'sinon';
 import { ApplicationRuntime } from '../src/application';
 
@@ -74,7 +73,6 @@ describe('owned bootstrap ordering', function () {
 });
 
 describe('record schema bootstrap lifecycle', function () {
-  before(async () => { expect = (await import('chai')).expect; });
   afterEach(() => sinon.restore());
 
   function enabledRecordSchemaConfig(overrides: Record<string, unknown> = {}): Record<string, unknown> {
@@ -101,7 +99,7 @@ describe('record schema bootstrap lifecycle', function () {
       operation: 'strict-all',
       owner: 'integration-owner',
       purpose: 'Retain the integration contract.',
-      expiresAt: '2027-01-01T00:00:00.000Z',
+      expiresAt: new Date(Date.now() + 86_400_000).toISOString(),
     };
   }
 
@@ -133,7 +131,15 @@ describe('record schema bootstrap lifecycle', function () {
     overrides: Partial<RecordSchemaServiceDependencies> = {}
   ): RecordSchemaServices.RecordSchema {
     const registry = coreContributorRegistry();
+    const unexpected = async (): Promise<never> => {
+      throw new Error('Record operations must not run during startup');
+    };
     return new RecordSchemaServices.RecordSchema({
+      resolveContractContext: unexpected,
+      buildContractFormConfig: unexpected,
+      authorizeCreate: unexpected,
+      authorizeUpdate: unexpected,
+      clock: Date.now,
       getConfig: () => enabledRecordSchemaConfig(),
       getStorageProvider: () => completeRecordSchemaStorage(),
       getContributorRegistry: () => registry,

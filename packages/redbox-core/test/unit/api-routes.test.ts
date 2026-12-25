@@ -1,17 +1,25 @@
+import type {} from '../../src/http/express/sessionData';
+import { queryReadRoutes } from '../../src/http/express/queryReads';
+import { httpRouteFixture } from '../helpers/httpRouteFixture';
 import SwaggerParser from '@apidevtools/swagger-parser';
 import { promises as fs } from 'fs';
 import os from 'os';
 import path from 'path';
 import { z } from 'zod';
 import {
+  type ApiRequestInput,
   ApiRouteDefinition,
-  ApiRequestInput,
-  ApiRouteConfiguration,
+  cancelExportJobRoute,
+  bulkDeletedRecordsRoute,
+  deletedRecordSessionListRoute,
   buildApiBlueprint,
+  buildCoreApiRouteConfig,
   buildCoreApiOpenApiDocument,
+  buildMergedApiRouteConfig,
   buildMergedApiBlueprint,
   buildMergedApiOpenApiDocument,
   buildOpenApiDocument,
+  buildSailsRouteConfig,
   extractApiRequest,
   getMergedApiRoutes,
   registerCoreApiRoutes,
@@ -71,6 +79,7 @@ import {
   getDeletedRecordRoute,
   getMetaRoute,
   getPermissionsRoute,
+  getDataStreamRoute,
   listRecordsRoute,
   restoreRecordRoute,
   transitionWorkflowRoute,
@@ -83,7 +92,7 @@ import {
   resolveCreateRecordSchemaRoute,
   resolveUpdateRecordSchemaRoute,
 } from '../../src/api-routes/groups/record-schemas';
-import { objectField, stringField } from '../../src/api-routes/schemas/common';
+import { booleanField, integerField, objectField, stringField } from '../../src/api-routes/schemas/common';
 import {
   buildContractApiPolicies,
   mergeContractApiPolicies,
@@ -166,6 +175,124 @@ function responseStatuses(route: { responses?: Record<number, unknown> }): numbe
 
 describe('API routes contract layer', function () {
   this.timeout(10_000);
+  it('registers cancellation as an Admin-scoped CSRF-protected session contract', async function () {
+    expect(cancelExportJobRoute.csrf).to.equal(true);
+    expect(cancelExportJobRoute.extensions?.['x-redbox-roles']).to.deep.equal(['Admin']);
+    expect(buildCoreApiRouteConfig()['post /:branding/:portal/export/jobs/:id/cancel']).to.deep.equal({
+      controller: 'ExportController', action: 'cancelJob', csrf: true,
+    });
+    expect(cancelExportJobRoute.request?.params?.safeParse({ id: 'not-a-uuid' }).success).to.equal(false);
+    const document = buildCoreApiOpenApiDocument();
+    const operation = document.paths['/{branding}/{portal}/export/jobs/{id}/cancel'].post;
+    expect(operation).to.have.property('responses');
+    expect(JSON.stringify(operation)).to.include('cancelled');
+    await SwaggerParser.validate(document as never);
+  });
+
+  it('routes datastream filenames with extensions to the protected download action', function () {
+    const routes = buildSailsRouteConfig([getDataStreamRoute]);
+    expect(routes['get /:branding/:portal/api/records/datastreams/:oid/:datastreamId']).to.include({
+      controller: 'webservice/RecordController',
+      action: 'getDataStream',
+      skipAssets: false,
+    });
+  });
+  it('preserves named-query string filters and rejects structured filter values', function () {
+    const request = (query: Record<string, unknown>) =>
+      ({ params: {}, query, headers: {}, body: {} }) satisfies ApiRequestInput;
+    const query = {
+      queryName: 'listRecordNotificationLogs',
+      start: '0',
+      rows: '10',
+      oid: 'synthetic-log',
+      dateFrom: '2026-10-01',
+      empty: '',
+      numeric: '123',
+      boolean: 'true',
+      json: '{"$ne":null}',
+    };
+    const result = validateApiRouteRequest(request(query), executeNamedQueryRoute);
+    expect(result.valid).to.equal(true);
+    if (!result.valid) throw new Error('Expected named-query filters to pass validation');
+    expect(result.query).to.deep.equal(query);
+    for (const value of [{ $ne: null }, ['a', 'b'], null, 123, true]) {
+      const invalid = validateApiRouteRequest(
+        request({ queryName: query.queryName, oid: value }),
+        executeNamedQueryRoute
+      );
+      expect(invalid.valid, JSON.stringify(value)).to.equal(false);
+      if (invalid.valid) throw new Error('Expected structured or non-string filters to fail validation');
+      expect(invalid.issues.some(issue => issue.path === 'query.oid')).to.equal(true);
+    }
+  });
+
+  for (const [name, field, raw, expected, type] of [
+    ['integer', integerField(), '42', 42, 'integer'],
+    ['boolean', booleanField(), 'true', true, 'boolean'],
+    ['nested', objectField({ count: integerField() }, ['count']), { count: '3' }, { count: 3 }, 'object'],
+    [
+      'nested catchall',
+      objectField({}, [], undefined, booleanField()),
+      { enabled: 'false' },
+      { enabled: false },
+      'object',
+    ],
+  ] as const) {
+    it(`coerces typed ${name} additional properties like declared fields and documents their schema`, function () {
+      const schema = objectField({ declared: field }, ['declared'], 'Typed values', field);
+      const route = apiRoute('post', '/typed-values', 'TestController', 'typedValues', {
+        query: schema,
+        body: { content: { 'application/json': { schema } } },
+      });
+      const req = {
+        query: { declared: raw, configured: raw },
+        body: { declared: raw, configured: raw },
+      } satisfies ApiRequestInput;
+      const validated = validateApiRouteRequest(req, route);
+      expect(validated.valid).to.equal(true);
+      if (!validated.valid) throw new Error(JSON.stringify(validated.issues));
+      expect(validated.body).to.deep.equal({ declared: expected, configured: expected });
+      expect(validated.query).to.deep.equal({ declared: expected, configured: expected });
+
+      const document = buildOpenApiDocument([route], { title: 'Typed values', version: '1.0.0' });
+      const operation = asOpenApiOperation(document.paths['/typed-values'].post);
+      const body = operation.requestBody?.content?.['application/json']?.schema;
+      expect(body?.additionalProperties).to.deep.equal(body?.properties?.declared);
+      expect(body?.additionalProperties).to.have.property('type', type);
+      expect(
+        operation.parameters?.find(parameter => parameter.name === 'additionalQueryParams')?.schema?.additionalProperties
+      ).to.deep.equal(body?.additionalProperties);
+    });
+  }
+
+  it('preserves unknown passthrough values without coercion and strips disallowed extras', function () {
+    const configured = { count: '3', enabled: 'true', values: [1, 'two'] };
+    for (const additionalProperties of [true, false] as const) {
+      const schema = objectField({ count: integerField() }, ['count'], undefined, additionalProperties);
+      const req = { query: { count: '3', configured } } satisfies ApiRequestInput;
+      const validated = validateApiRouteRequest(
+        req,
+        apiRoute('get', '/values', 'TestController', 'values', { query: schema })
+      );
+      expect(validated.valid).to.equal(true);
+      if (!validated.valid) throw new Error(JSON.stringify(validated.issues));
+      expect(validated.query).to.deep.equal(additionalProperties ? { count: 3, configured } : { count: 3 });
+    }
+  });
+
+  it('documents configured named-query filters as exploded top-level string parameters', async function () {
+    const document = buildOpenApiDocument([executeNamedQueryRoute], { title: 'Reports', version: '1.0.0' });
+    const operation = asOpenApiOperation(document.paths['/{branding}/{portal}/api/report/namedQuery'].get);
+    const extras = operation.parameters?.find(parameter => parameter.name === 'additionalQueryParams');
+    expect(extras).to.include({ in: 'query', style: 'form', explode: true, required: false });
+    expect(extras?.schema).to.include({ type: 'object' });
+    expect(extras?.schema?.additionalProperties).to.include({ type: 'string' });
+    expect(operation.parameters?.find(parameter => parameter.name === 'queryName')).to.include({ required: true });
+    expect(buildApiBlueprint([executeNamedQueryRoute])).to.include('Each filter value must be a scalar string');
+    expect(buildApiBlueprint([executeNamedQueryRoute])).to.include('Objects and arrays are rejected');
+    await SwaggerParser.validate(JSON.parse(JSON.stringify(document)));
+  });
+
   it('should specialize the OpenAPI paths for the requested branding and portal', async function () {
     const document = buildCoreApiOpenApiDocument({ branding: 'default', portal: 'rdmp' });
 
@@ -186,30 +313,31 @@ describe('API routes contract layer', function () {
     expect(operation['x-redbox-roles']).to.deep.equal(['Admin']);
   });
 
+  it('documents the default and effective session cookie names', function () {
+    expect(buildOpenApiDocument([], { title: 'test', version: '1' }).components.securitySchemes.sessionAuth.name)
+      .to.equal('redbox.sid');
+    const configuration = { redboxSession: { name: 'custom.sid' } };
+    expect(buildOpenApiDocument([], { title: 'test', version: '1' }, {}, configuration).components.securitySchemes.sessionAuth.name)
+      .to.equal('custom.sid');
+  });
+
   it('should derive x-redbox-roles from runtime auth rules', function () {
-    const rules = [
-      { path: '/:branding/:portal/api/custom', role: 'Readers', can_read: true },
-      { path: '/:branding/:portal/api/custom', role: 'Editors', can_update: true },
-    ];
+    const configuration = {
+      auth: {
+        rules: [
+          { path: '/:branding/:portal/api/custom', role: 'Readers', can_read: true },
+          { path: '/:branding/:portal/api/custom', role: 'Editors', can_update: true },
+        ],
+      },
+    };
+    const customRoute = apiRoute('get', '/:branding/:portal/api/custom', 'webservice/CustomController', 'show', undefined, {}, configuration.auth.rules);
 
-    {
-      const customRoute = apiRoute(
-        'get',
-        '/:branding/:portal/api/custom',
-        'webservice/CustomController',
-        'show',
-        undefined,
-        {},
-        rules
-      );
+    expect(customRoute.extensions?.['x-redbox-roles']).to.deep.equal(['Readers', 'Editors']);
 
-      expect(customRoute.extensions?.['x-redbox-roles']).to.deep.equal(['Readers', 'Editors']);
+    const document = buildOpenApiDocument([customRoute], { title: 'Custom API', version: '1.0.0' });
+    const operation = document.paths['/{branding}/{portal}/api/custom']?.get as Record<string, unknown>;
 
-      const document = buildOpenApiDocument([customRoute], { title: 'Custom API', version: '1.0.0' });
-      const operation = document.paths['/{branding}/{portal}/api/custom']?.get as Record<string, unknown>;
-
-      expect(operation['x-redbox-roles']).to.deep.equal(['Readers', 'Editors']);
-    }
+    expect(operation['x-redbox-roles']).to.deep.equal(['Readers', 'Editors']);
   });
 
   it('should document bearer auth only in OpenAPI', function () {
@@ -233,24 +361,45 @@ describe('API routes contract layer', function () {
       summary: 'Hook example route',
     };
 
-    const configuration = {
+    const configuration: Record<string, unknown> = {
       apiRoutesHooks: [() => [hookRoute]],
     };
+    const mergedRouteConfig = buildMergedApiRouteConfig(configuration);
+    configuration.routes = mergedRouteConfig;
 
-    {
-      const mergedDocument = buildMergedApiOpenApiDocument({ branding: 'default', portal: 'rdmp' }, configuration);
-      expect(mergedDocument.paths).to.have.property('/default/rdmp/api/hooks/example');
-      expect(
-        (mergedDocument.paths['/default/rdmp/api/hooks/example']?.get as Record<string, unknown>)?.summary
-      ).to.equal('Hook example route');
+    const mergedDocument = buildMergedApiOpenApiDocument({ branding: 'default', portal: 'rdmp' }, configuration);
+    expect(mergedDocument.paths).to.have.property('/default/rdmp/api/hooks/example');
+    expect(
+      (mergedDocument.paths['/default/rdmp/api/hooks/example']?.get as Record<string, unknown>)?.summary
+    ).to.equal('Hook example route');
 
-      const coreDocument = buildCoreApiOpenApiDocument({ branding: 'default', portal: 'rdmp' });
-      expect(coreDocument.paths).to.not.have.property('/default/rdmp/api/hooks/example');
+    const coreDocument = buildCoreApiOpenApiDocument({ branding: 'default', portal: 'rdmp' });
+    expect(coreDocument.paths).to.not.have.property('/default/rdmp/api/hooks/example');
 
-      const blueprint = buildMergedApiBlueprint({ branding: 'default', portal: 'rdmp' }, configuration);
-      expect(blueprint).to.include('GET /default/rdmp/api/hooks/example');
-      expect(blueprint).to.include('+ Summary: Hook example route');
-    }
+    const blueprint = buildMergedApiBlueprint({ branding: 'default', portal: 'rdmp' }, configuration);
+    expect(blueprint).to.include('GET /default/rdmp/api/hooks/example');
+    expect(blueprint).to.include('+ Summary: Hook example route');
+  });
+
+  it('should fail when the merged runtime route table includes an uncontracted legacy API route', function () {
+    const runtimeRoutes: Record<string, unknown> = {
+      ...buildCoreApiRouteConfig(),
+      '/:branding/:portal/api/hooks/legacy': {
+        controller: 'hook/LegacyController',
+        action: 'show',
+      },
+    };
+
+    const configuration = {
+      apiRoutesHooks: [],
+      routes: runtimeRoutes,
+    };
+    expect(() => getMergedApiRoutes(configuration)).to.throw(
+      'Legacy API route in merged runtime route table must declare an HTTP method'
+    );
+    expect(() => buildMergedApiRouteConfig(configuration)).to.throw(
+      'Legacy API route in merged runtime route table must declare an HTTP method'
+    );
   });
 
   it('should fail fast when duplicate method/path routes are built', function () {
@@ -270,16 +419,86 @@ describe('API routes contract layer', function () {
     ];
 
     expect(() => toRouteMap(duplicateRoutes)).to.throw('Duplicate API route detected');
+    expect(() => buildSailsRouteConfig(duplicateRoutes)).to.throw('Duplicate API route detected');
     expect(() => buildOpenApiDocument(duplicateRoutes, { title: 'Duplicate routes', version: '1.0.0' })).to.throw(
       'Duplicate API route detected'
     );
     expect(() => buildApiBlueprint(duplicateRoutes)).to.throw('Duplicate API route detected');
   });
 
+  it('should order Sails routes by specificity', function () {
+    const routeConfig = buildSailsRouteConfig([
+      {
+        method: 'get',
+        path: '/api/widgets/:id*',
+        controller: 'widgets/WildcardController',
+        action: 'show',
+      },
+      {
+        method: 'get',
+        path: '/api/widgets/:id',
+        controller: 'widgets/ParamController',
+        action: 'show',
+      },
+      {
+        method: 'get',
+        path: '/api/widgets/static',
+        controller: 'widgets/StaticController',
+        action: 'show',
+      },
+    ]);
+
+    expect(Object.keys(routeConfig)).to.deep.equal([
+      'get /api/widgets/static',
+      'get /api/widgets/:id',
+      'get /api/widgets/:id*',
+    ]);
+  });
+
+  it('should leave contract-first route auth to controller policies', function () {
+    const routeConfig = buildSailsRouteConfig([apiRoute('get', '/api/widgets', 'webservice/WidgetController', 'list')]);
+
+    expect(routeConfig['get /api/widgets']).to.deep.equal({
+      controller: 'webservice/WidgetController',
+      action: 'list',
+      csrf: false,
+    });
+  });
+
+  it('should resolve admin report config routes against the API contract', async function () {
+    const request = {
+      method: 'post',
+      route: 'post /:branding/:portal/admin/report-config/preview',
+      path: '/default/rdmp/admin/report-config/preview',
+    };
+    const fixture = await httpRouteFixture(router => {
+      for (const declaration of queryReadRoutes) {
+        if (declaration.method !== 'post') continue;
+        router.post(declaration.path, (req, res) => {
+          res.json({ method: req.method.toLowerCase(), path: req.route.path, action: declaration.action });
+        });
+      }
+    });
+    try {
+      const response = await fixture.request(request.path, { method: request.method });
+      expect(response.status).to.equal(200);
+      expect(response.body.method + ' ' + response.body.path).to.equal(request.route);
+      const route = getMergedApiRoutes({}).find(candidate =>
+        candidate.method === response.body.method &&
+        candidate.action === response.body.action &&
+        candidate.path.replace('/api/', '/admin/') === response.body.path
+      );
+      expect(route?.path).to.equal('/:branding/:portal/api/report-config/preview');
+      expect(route?.action).to.equal('previewConfig');
+    } finally {
+      await fixture.close();
+    }
+  });
+
   it('should include the legacy integration audit endpoint in generated routes', function () {
-    expect(toRouteMap(registerCoreApiRoutes()))
+    expect(buildCoreApiRouteConfig())
       .to.have.property('get /:branding/:portal/api/integration-audit/:oid')
-      .that.includes({
+      .that.deep.equals({
         controller: 'webservice/IntegrationAuditController',
         action: 'getAuditLog',
         csrf: false,
@@ -302,9 +521,9 @@ describe('API routes contract layer', function () {
       'get /:branding/:portal/api/records/schemas/:digest',
     ]);
 
-    const routeConfig = toRouteMap(registerCoreApiRoutes());
+    const routeConfig = buildCoreApiRouteConfig();
     for (const route of recordSchemaApiRoutes) {
-      expect(routeConfig[`${route.method} ${route.path}`]).to.include({
+      expect(routeConfig[`${route.method} ${route.path}`]).to.deep.equal({
         controller: 'webservice/RecordSchemaController',
         action: route.action,
         csrf: false,
@@ -497,7 +716,7 @@ describe('API routes contract layer', function () {
     });
   });
 
-  it('should keep every non-schema contract API action on the exact no-store validation policy chain', function () {
+  it('should retain the default validation chain outside schema and GraphQL routes', function () {
     const expectedPolicies = [
       'noCache',
       'brandingAndPortal',
@@ -513,11 +732,45 @@ describe('API routes contract layer', function () {
     ];
 
     for (const route of registerCoreApiRoutes()) {
-      if (route.controller === 'webservice/RecordSchemaController') continue;
+      if (['webservice/RecordSchemaController', 'webservice/RecordGraphqlController'].includes(route.controller)) continue;
 
       const controllerPolicies = policies[route.controller] as Record<string, unknown>;
-      expect(controllerPolicies[route.action], `${route.controller}.${route.action}`).to.deep.equal(expectedPolicies);
+      const expected =
+        route.controller === 'webservice/FigshareAdminController'
+          ? ['noCache', 'figshareAdminSession', ...expectedPolicies.filter(policy =>
+              !['noCache', 'isWebServiceAuthenticated'].includes(policy))]
+          : ['GenerationModelAdminController', 'GenerationProfileAdminController'].includes(route.controller)
+          ? ['noCache', 'generationModelAdmin', ...expectedPolicies.filter(policy =>
+              !['noCache', 'isWebServiceAuthenticated', 'validateApiContractRequest'].includes(policy))]
+          : route.controller === 'webservice/NamedQueryController' && ['preparePromotion', 'prepareSavedExploration', 'savedExplorations'].includes(route.action)
+          ? [...(route.method === 'get' ? [] : ['namedQueryMutationCsrf']), ...expectedPolicies.filter(policy => policy !== 'isWebServiceAuthenticated')]
+          :
+        (route.controller === 'webservice/NamedQueryController' &&
+        ['createQuery', 'updateQuery', 'deleteQuery'].includes(route.action)) ||
+        (route.controller === 'webservice/ReportController' && ['createConfig', 'updateConfig', 'deleteConfig'].includes(route.action))
+          ? expectedPolicies.flatMap(policy =>
+              policy === 'isWebServiceAuthenticated' ? ['namedQueryMutationCsrf', policy] : [policy]
+            )
+          : expectedPolicies;
+      expect(controllerPolicies[route.action], `${route.controller}.${route.action}`).to.deep.equal(expected);
     }
+  });
+
+  it('should retain attachment authentication when browser record contracts are registered', function () {
+    const recordPolicies = policies.RecordController as Record<string, string[]>;
+    const defaultPolicies = recordPolicies['*'];
+
+    expect(recordPolicies.doAttachment).to.deep.equal(
+      defaultPolicies.flatMap(policy => policy === 'checkAuth' ? ['companionAttachmentUploadAuth', policy] : [policy])
+    );
+    expect(recordPolicies.resolveRelatedMetadata).to.deep.equal([...defaultPolicies, 'validateApiContractRequest']);
+  });
+
+  it('should retain Companion attachment authorization when record contracts are registered', function () {
+    const recordPolicies = policies.RecordController as Record<string, string[]>;
+    expect(recordPolicies.doAttachment).to.include('companionAttachmentUploadAuth');
+    expect(recordPolicies.doAttachment.indexOf('companionAttachmentUploadAuth')).to.be.lessThan(recordPolicies.doAttachment.indexOf('checkAuth'));
+    expect(recordPolicies.bulkDeletedRecords).to.include('validateApiContractRequest');
   });
 
   it('should build and merge contract validation policies for hook API routes', function () {
@@ -587,17 +840,17 @@ describe('API routes contract layer', function () {
       action: 'create',
     };
 
-    const configuration = { apiRoutesHooks: [() => [hookRoute]] };
-
-    {
-      expect(() => getMergedApiRoutes(configuration)).to.throw('Duplicate API route detected');
-      expect(() => buildMergedApiOpenApiDocument({ branding: 'default', portal: 'rdmp' }, configuration)).to.throw(
-        'Duplicate API route detected'
-      );
-      expect(() => buildMergedApiBlueprint({ branding: 'default', portal: 'rdmp' }, configuration)).to.throw(
-        'Duplicate API route detected'
-      );
-    }
+    const configuration = {
+      apiRoutesHooks: [() => [hookRoute]],
+    };
+    expect(() => getMergedApiRoutes(configuration)).to.throw('Duplicate API route detected');
+    expect(() => buildMergedApiRouteConfig(configuration)).to.throw('Duplicate API route detected');
+    expect(() => buildMergedApiOpenApiDocument({ branding: 'default', portal: 'rdmp' }, configuration)).to.throw(
+      'Duplicate API route detected'
+    );
+    expect(() => buildMergedApiBlueprint({ branding: 'default', portal: 'rdmp' }, configuration)).to.throw(
+      'Duplicate API route detected'
+    );
   });
 
   it('should keep OpenAPI output standards-safe and exclude app-only translation routes', async function () {
@@ -687,7 +940,7 @@ describe('API routes contract layer', function () {
           query: {},
           headers: {},
           body: {},
-        } as unknown as ApiRequestInput,
+        } satisfies ApiRequestInput,
         route
       );
       expect(missing.valid).to.equal(true);
@@ -703,7 +956,7 @@ describe('API routes contract layer', function () {
           query: { operation: ' Submit.v2 ' },
           headers: {},
           body: {},
-        } as unknown as ApiRequestInput,
+        } satisfies ApiRequestInput,
         route
       );
       expect(supplied.valid).to.equal(true);
@@ -720,7 +973,7 @@ describe('API routes contract layer', function () {
           query: { operation: 'bad operation with spaces' },
           headers: {},
           body: {},
-        } as unknown as ApiRequestInput,
+        } satisfies ApiRequestInput,
         route
       );
       expect(malformed.valid).to.equal(false);
@@ -782,7 +1035,7 @@ describe('API routes contract layer', function () {
       query: {},
       headers: { 'if-match': formatRecordEntityTag('record-1', 3) },
       body: {},
-    } as unknown as ApiRequestInput;
+    } satisfies ApiRequestInput;
     const extracted = extractApiRequest(lowercaseRequest, updateMetaRoute.request);
     expect(extracted.headers).to.deep.include({ 'If-Match': formatRecordEntityTag('record-1', 3) });
 
@@ -840,7 +1093,7 @@ describe('API routes contract layer', function () {
         query: {},
         headers: { [RECORD_SCHEMA_WRITE_PRECONDITION_HEADER.toLowerCase()]: schemaIfMatch },
         body: {},
-      } as unknown as ApiRequestInput;
+      } satisfies ApiRequestInput;
       const result = validateApiRouteRequest(request, route);
 
       expect(result.valid).to.equal(true);
@@ -867,7 +1120,7 @@ describe('API routes contract layer', function () {
       query: {},
       headers: {},
       body: { title: 'Compatible update' },
-    } as unknown as ApiRequestInput;
+    } satisfies ApiRequestInput;
     const result = validateApiRouteRequest(request, updateMetaRoute);
 
     expect(result.valid).to.equal(true);
@@ -885,7 +1138,7 @@ describe('API routes contract layer', function () {
           query: {},
           headers: { [RECORD_SCHEMA_WRITE_PRECONDITION_HEADER.toLowerCase()]: [ifMatch, ifMatch] },
           body: {},
-        } as unknown as ApiRequestInput,
+        } satisfies ApiRequestInput,
         route
       );
 
@@ -953,23 +1206,21 @@ describe('API routes contract layer', function () {
       ])
     );
 
-    {
-      Reflect.set(configuration, 'form', { defaultForm: 'default', forms: {} });
-      const withoutConfiguredForms = buildCoreApiOpenApiDocument();
-      const withoutConfiguredFormsJson = JSON.stringify(withoutConfiguredForms);
+    Reflect.set(configuration, 'form', { defaultForm: 'default', forms: {} });
+    const withoutConfiguredForms = buildMergedApiOpenApiDocument({}, configuration);
+    const withoutConfiguredFormsJson = JSON.stringify(withoutConfiguredForms);
 
-      Reflect.set(configuration, 'form', { defaultForm: 'default', forms: configuredForms });
-      const withConfiguredForms = buildCoreApiOpenApiDocument();
-      const withConfiguredFormsJson = JSON.stringify(withConfiguredForms);
+    Reflect.set(configuration, 'form', { defaultForm: 'default', forms: configuredForms });
+    const withConfiguredForms = buildMergedApiOpenApiDocument({}, configuration);
+    const withConfiguredFormsJson = JSON.stringify(withConfiguredForms);
 
-      expect(withConfiguredForms.openapi).to.equal('3.0.3');
-      expect(withConfiguredForms).to.deep.equal(withoutConfiguredForms);
-      expect(withConfiguredFormsJson.length).to.equal(withoutConfiguredFormsJson.length);
-      expect(withConfiguredFormsJson).not.to.include(privateFormMarker);
-      expect(
-        withConfiguredFormsJson.match(new RegExp(RECORD_SCHEMA_RESOLVER_OPENAPI_EXTENSION, 'g')) ?? []
-      ).to.have.length(2);
-    }
+    expect(withConfiguredForms.openapi).to.equal('3.0.3');
+    expect(withConfiguredForms).to.deep.equal(withoutConfiguredForms);
+    expect(withConfiguredFormsJson.length).to.equal(withoutConfiguredFormsJson.length);
+    expect(withConfiguredFormsJson).not.to.include(privateFormMarker);
+    expect(
+      withConfiguredFormsJson.match(new RegExp(RECORD_SCHEMA_RESOLVER_OPENAPI_EXTENSION, 'g')) ?? []
+    ).to.have.length(2);
   });
 
   it('should model the legacy response envelopes', function () {
@@ -1099,7 +1350,9 @@ describe('API routes contract layer', function () {
           duplicateChunks: 0,
         },
         chunks: [],
+        chunksTotal: 0,
         events: [],
+        eventsTotal: 0,
         aggregateCounts: {
           totalProcessed: 1,
           created: 1,
@@ -1283,7 +1536,10 @@ describe('API routes contract layer', function () {
 
     const reportRoute = asOpenApiOperation(document.paths['/{branding}/{portal}/api/report/namedQuery']?.get);
     const reportSchema = asOpenApiSchema(reportRoute.responses?.['200']?.content?.['application/json']?.schema);
-    expect(asOpenApiSchema(reportSchema.properties?.records).items?.properties).to.have.property('metadata');
+    const namedQueryVariants = (reportSchema.anyOf ?? reportSchema.oneOf ?? []) as OpenApiSchema[];
+    expect(namedQueryVariants).to.have.length(2);
+    for (const variant of namedQueryVariants)
+      expect(asOpenApiSchema(variant.properties?.records).items?.properties).to.have.property('metadata');
 
     const integrationAuditRoute = asOpenApiOperation(
       document.paths['/{branding}/{portal}/api/integration-audit/{oid}']?.get
@@ -1303,6 +1559,11 @@ describe('API routes contract layer', function () {
     expect(asOpenApiSchema(legacyVariant?.items).properties).to.have.property('harvestId');
     expect(trackedVariant?.properties).to.have.property('run');
 
+    const statisticsRoute = asOpenApiOperation(document.paths['/{branding}/{portal}/api/harvest-runs/summary']?.get);
+    expect((statisticsRoute as Record<string, unknown>)['x-redbox-roles']).to.deep.equal(['Admin']);
+    const statisticsSchema = asOpenApiSchema(statisticsRoute.responses?.['200']?.content?.['application/json']?.schema);
+    expect(statisticsSchema.properties).to.have.keys('runsLast7Days', 'failedLast7Days', 'runningNow', 'lastSuccessfulRun');
+
     const harvestRunsRoute = asOpenApiOperation(document.paths['/{branding}/{portal}/api/harvest-runs']?.get);
     const harvestRunsSchema = asOpenApiSchema(
       harvestRunsRoute.responses?.['200']?.content?.['application/json']?.schema
@@ -1315,6 +1576,13 @@ describe('API routes contract layer', function () {
     );
     expect(harvestRunDetailSchema.properties).to.have.property('run');
     expect(harvestRunDetailSchema.properties).to.have.property('chunks');
+    expect(harvestRunDetailSchema.properties).to.have.property('chunksTotal');
+    expect(harvestRunDetailSchema.properties).to.have.property('eventsTotal');
+
+    const chunksRoute = asOpenApiOperation(document.paths['/{branding}/{portal}/api/harvest-runs/{id}/chunks']?.get);
+    const chunksSchema = asOpenApiSchema(chunksRoute.responses?.['200']?.content?.['application/json']?.schema);
+    expect(asOpenApiSchema(chunksSchema.properties?.records).items?.properties).to.have.property('chunkIndex');
+    expect(chunksRoute.responses).to.have.property('404');
 
     const harvestRunEventsRoute = asOpenApiOperation(
       document.paths['/{branding}/{portal}/api/harvest-runs/{id}/events']?.get
@@ -1467,8 +1735,7 @@ describe('API routes contract layer', function () {
     for (const { path, method } of routeSpecs) {
       const operation = document.paths[path]?.[method] as globalThis.Record<string, unknown> | undefined;
       const responses = operation?.responses as
-        | globalThis.Record<string, globalThis.Record<string, unknown>>
-        | undefined;
+        globalThis.Record<string, globalThis.Record<string, unknown>> | undefined;
 
       expect(responses, `${method.toUpperCase()} ${path}`).to.exist;
       expect(responses, `${method.toUpperCase()} ${path}`).to.not.deep.equal({ 200: { description: 'Success' } });
@@ -1483,7 +1750,7 @@ describe('API routes contract layer', function () {
     expect(responseStatuses(getFormRoute)).to.deep.equal([200, 400, 404, 500]);
     expect(responseStatuses(listFormsRoute)).to.deep.equal([200, 400, 500]);
     expect(responseStatuses(sendNotificationRoute)).to.deep.equal([200, 400, 500]);
-    expect(responseStatuses(executeNamedQueryRoute)).to.deep.equal([200, 400, 500]);
+    expect(responseStatuses(executeNamedQueryRoute)).to.deep.equal([200, 400, 401, 413, 422, 500, 503]);
     expect(responseStatuses(downloadRecsRoute)).to.deep.equal([200, 400, 500]);
     expect(responseStatuses(getRecordTypeRoute)).to.deep.equal([200, 400, 500]);
     expect(responseStatuses(listRecordTypesRoute)).to.deep.equal([200, 400, 500]);
@@ -1503,7 +1770,7 @@ describe('API routes contract layer', function () {
         query: {},
         headers: {},
         body: { to: 'to@example.test', data: {} },
-      } as unknown as ApiRequestInput,
+      } satisfies ApiRequestInput,
       sendNotificationRoute
     );
     expect(missingTemplateResult.valid).to.equal(true);
@@ -1537,7 +1804,7 @@ describe('API routes contract layer', function () {
         query: { name: 'dataset-draft', oid: 'oid-1', recordType: 'dataset', targetStep: 'review' },
         headers: {},
         body: {},
-      } as unknown as ApiRequestInput,
+      } satisfies ApiRequestInput,
       getFormRoute
     );
     expect(valid.valid).to.equal(true);
@@ -1548,7 +1815,7 @@ describe('API routes contract layer', function () {
         query: { name: 'dataset-draft', oid: 42 },
         headers: {},
         body: {},
-      } as unknown as ApiRequestInput,
+      } satisfies ApiRequestInput,
       getFormRoute
     );
     expect(invalid.valid).to.equal(false);
@@ -1595,6 +1862,16 @@ describe('API routes contract layer', function () {
         meta: { outcome: 'not-saved' },
       }).success
     ).to.equal(false);
+  });
+
+  it('keeps deleted-record bulk actions on session Admin/CSRF contracts with bounded item input', () => {
+    expect(bulkDeletedRecordsRoute.csrf).to.equal(true);
+    expect(bulkDeletedRecordsRoute.extensions?.['x-redbox-roles']).to.deep.equal(['Admin']);
+    expect(deletedRecordSessionListRoute.csrf).to.equal(true);
+    const request: any = { params: {}, query: {}, headers: { 'content-type': 'application/json' }, body: { action: 'restore', items: [] } };
+    expect(validateApiRouteRequest(request, bulkDeletedRecordsRoute).valid).to.equal(false);
+    expect(validateApiRouteRequest({ ...request, query: { deletedWithin: ['7', '30'] } }, deletedRecordSessionListRoute).valid).to.equal(false);
+    expect(validateApiRouteRequest({ ...request, query: { deletedWithin: '7', deletedBy: 'alice', start: '0', rows: '10' } }, deletedRecordSessionListRoute).valid).to.equal(true);
   });
 
   it('should document vocabulary creation as a 201 response', function () {
@@ -1695,7 +1972,7 @@ describe('API routes contract layer', function () {
       query: { id: 'query-id' },
       headers: {},
       body: { id: 'body-id' },
-    } as unknown as ApiRequestInput;
+    } satisfies ApiRequestInput;
 
     const extracted = extractApiRequest(request, {
       params: objectField({ id: stringField() }, ['id']),
@@ -1728,7 +2005,7 @@ describe('API routes contract layer', function () {
       },
       headers: {},
       body: {},
-    } as unknown as ApiRequestInput;
+    } satisfies ApiRequestInput;
 
     const result = validateApiRouteRequest(request, searchRecordsRoute);
 
@@ -1747,7 +2024,7 @@ describe('API routes contract layer', function () {
       query: { merge: 'false' },
       headers: {},
       body: { merge: 'true', datastreams: 'true' },
-    } as unknown as ApiRequestInput;
+    } satisfies ApiRequestInput;
 
     const result = validateApiRequest(request, updateMetaRoute.request);
     const extracted = extractApiRequest(request, updateMetaRoute.request);
@@ -1767,7 +2044,7 @@ describe('API routes contract layer', function () {
       body: {
         multipartOnly: 'yes',
       },
-    } as unknown as ApiRequestInput;
+    } satisfies ApiRequestInput;
 
     const apiRequest = {
       body: {
@@ -1805,7 +2082,7 @@ describe('API routes contract layer', function () {
         filterFields: 'title,creator',
         filter: 'alpha,beta',
       },
-    } as unknown as ApiRequestInput;
+    } satisfies ApiRequestInput;
 
     const result = validateApiRequest(request, listRecordsRoute.request);
     const extracted = extractApiRequest(request, listRecordsRoute.request);
@@ -1824,13 +2101,17 @@ describe('API routes contract layer', function () {
       query: {},
       headers: {},
       body: {},
-    } as unknown as ApiRequestInput;
+    } satisfies ApiRequestInput;
 
-    const result = validateApiRouteRequest(request, brandingApiRoutes.find(route => route.action === 'logo')!, {
-      files: {
-        logo: [{ size: 1024 * 1024, type: 'image/gif' }],
-      },
-    });
+    const result = validateApiRouteRequest(
+      request,
+      brandingApiRoutes.find(route => route.action === 'logo')!,
+      {
+        files: {
+          logo: [{ size: 1024 * 1024, type: 'image/gif' }],
+        },
+      }
+    );
 
     expect(result.valid).to.equal(false);
     if (result.valid) {
@@ -1842,5 +2123,194 @@ describe('API routes contract layer', function () {
     expect(
       result.issues.some(issue => issue.path === 'files.logo[0]' && issue.message === 'Unsupported mime type image/gif')
     ).to.equal(true);
+  });
+  it('should include hook-contributed routes in merged docs', function () {
+    // This assertion intentionally generates three complete API artifacts; slower CI hosts need a scoped budget.
+    this.timeout(30_000);
+    const hookRoute: ApiRouteDefinition = {
+      method: 'get',
+      path: '/:branding/:portal/api/hooks/example',
+      controller: 'hook/ExampleController',
+      action: 'show',
+      summary: 'Hook example route',
+    };
+
+    const configuration = {
+      apiRoutesHooks: [() => [hookRoute]],
+    };
+
+    {
+      const mergedDocument = buildMergedApiOpenApiDocument({ branding: 'default', portal: 'rdmp' }, configuration);
+      expect(mergedDocument.paths).to.have.property('/default/rdmp/api/hooks/example');
+      expect(
+        (mergedDocument.paths['/default/rdmp/api/hooks/example']?.get as Record<string, unknown>)?.summary
+      ).to.equal('Hook example route');
+
+      const coreDocument = buildCoreApiOpenApiDocument({ branding: 'default', portal: 'rdmp' });
+      expect(coreDocument.paths).to.not.have.property('/default/rdmp/api/hooks/example');
+
+      const blueprint = buildMergedApiBlueprint({ branding: 'default', portal: 'rdmp' }, configuration);
+      expect(blueprint).to.include('GET /default/rdmp/api/hooks/example');
+      expect(blueprint).to.include('+ Summary: Hook example route');
+    }
+  });
+
+  it('should fail fast when a hook duplicates a core route', function () {
+    const hookRoute: ApiRouteDefinition = {
+      method: 'put',
+      path: '/:branding/:portal/api/users',
+      controller: 'hooks/DuplicateUsersController',
+      action: 'create',
+    };
+
+    const configuration = { apiRoutesHooks: [() => [hookRoute]] };
+
+    {
+      expect(() => getMergedApiRoutes(configuration)).to.throw('Duplicate API route detected');
+      expect(() => buildMergedApiOpenApiDocument({ branding: 'default', portal: 'rdmp' }, configuration)).to.throw(
+        'Duplicate API route detected'
+      );
+      expect(() => buildMergedApiBlueprint({ branding: 'default', portal: 'rdmp' }, configuration)).to.throw(
+        'Duplicate API route detected'
+      );
+    }
+  });
+
+
+  it('applies explicit role rules at route construction', function () {
+    const rules = [
+      { path: '/:branding/:portal/api/custom', role: 'Readers', can_read: true },
+      { path: '/:branding/:portal/api/custom', role: 'Editors', can_update: true },
+    ];
+
+    {
+      const customRoute = apiRoute(
+        'get',
+        '/:branding/:portal/api/custom',
+        'webservice/CustomController',
+        'show',
+        undefined,
+        {},
+        rules
+      );
+
+      expect(customRoute.extensions?.['x-redbox-roles']).to.deep.equal(['Readers', 'Editors']);
+
+      const document = buildOpenApiDocument([customRoute], { title: 'Custom API', version: '1.0.0' });
+      const operation = document.paths['/{branding}/{portal}/api/custom']?.get as Record<string, unknown>;
+
+      expect(operation['x-redbox-roles']).to.deep.equal(['Readers', 'Editors']);
+    }
+  });
+
+  it('keeps controller, action and CSRF metadata on the transport-neutral route map', function () {
+    expect(toRouteMap(registerCoreApiRoutes()))
+      .to.have.property('get /:branding/:portal/api/integration-audit/:oid')
+      .that.includes({
+        controller: 'webservice/IntegrationAuditController',
+        action: 'getAuditLog',
+        csrf: false,
+      });
+    const routeConfig = toRouteMap(registerCoreApiRoutes());
+    for (const route of recordSchemaApiRoutes) {
+      expect(routeConfig[`${route.method} ${route.path}`]).to.include({
+        controller: 'webservice/RecordSchemaController',
+        action: route.action,
+        csrf: false,
+      });
+    }
+  });
+
+  it('isolates explicit session documentation from the running host', function () {
+    this.timeout(30000);
+    const name = (configuration?: Parameters<typeof buildMergedApiOpenApiDocument>[1]) =>
+      buildMergedApiOpenApiDocument({}, configuration).components.securitySchemes.sessionAuth.name;
+    const original = name();
+    const defaults = name({});
+    expect(name({ redboxSession: { name: 'first-session' } })).to.equal('first-session');
+    expect(name({ redboxSession: { name: 'second-session' } })).to.equal('second-session');
+    expect(name({})).to.equal(defaults);
+    expect(name()).to.equal(original);
+  });
+
+  it('replaces role metadata independently for each explicit factory and documentation call', function () {
+    const path = '/api/factory-projection';
+    const extensions = Object.freeze({ 'x-redbox-roles': ['original'], 'x-extra': 'kept' });
+    const metadata = { extensions };
+    const make = (rules?: Parameters<typeof apiRoute>[6]) =>
+      apiRoute('get', path, 'Projection', 'read', undefined, metadata, rules);
+    const matching = { path, role: 'replacement', can_read: true };
+    expect(apiRoute('get', path, 'Projection', 'read', undefined, undefined, []).extensions).to.equal(undefined);
+    const original = make();
+    expect(original.extensions).to.deep.equal(extensions);
+    const matched = make([matching]);
+    expect(matched.extensions).to.deep.equal({ 'x-redbox-roles': ['replacement'], 'x-extra': 'kept' });
+    for (const rules of [[], [{ ...matching, path: '/api/elsewhere' }]]) {
+      const cleared = make(rules);
+      expect(cleared.extensions).to.deep.equal({ 'x-extra': 'kept' });
+      const document = buildOpenApiDocument([cleared], { title: 'Projection', version: '1' });
+      expect(document.paths[path].get).to.include({ 'x-extra': 'kept' });
+      expect(document.paths[path].get).not.to.have.property('x-redbox-roles');
+    }
+    expect(make([matching]).extensions).to.deep.equal(matched.extensions);
+    expect(make().extensions).to.deep.equal(extensions);
+    expect(extensions['x-redbox-roles']).to.deep.equal(['original']);
+  });
+
+
+  it('isolates registered routes, authorization and emitted session names across applications', function () {
+    this.timeout(30000);
+    const application = (id: string) => {
+      const path = '/api/hook-projection' + '-' + id;
+      const route = apiRoute('get', path, 'ExampleController', 'read');
+      const configuration = {
+        apiRoutesHooks: [() => [route]],
+        auth: { rules: [{ path, role: id, can_read: true }] },
+        redboxSession: { name: 'session-' + id },
+      };
+      return { id, path, configuration };
+    };
+    const first = application('first');
+    const second = application('second');
+    for (const [selected, other] of [[first, second], [second, first], [first, second]] as const) {
+      const { id, path, configuration } = selected;
+      const routes = buildMergedApiRouteConfig(configuration);
+      expect(Object.keys(routes).some(key => key.endsWith(' ' + path))).to.equal(true);
+      expect(Object.keys(routes).some(key => key.endsWith(' ' + other.path))).to.equal(false);
+      const owned = { ...configuration, routes };
+      const registered = getMergedApiRoutes(owned).find(route => route.path === path);
+      expect(registered?.extensions?.['x-redbox-roles']).to.deep.equal([id]);
+      const document = buildMergedApiOpenApiDocument({}, owned);
+      expect(document.paths[path].get).to.have.property('x-redbox-roles').that.deep.equals([id]);
+      expect(document.paths).not.to.have.property(other.path);
+      expect(document.components.securitySchemes.sessionAuth.name).to.equal('session-' + id);
+    }
+  });
+
+  it('checks host rule arrays and items before projecting hook metadata into documents', function () {
+    this.timeout(30000);
+    const path = '/api/hook-projection';
+    const hook = apiRoute('get', path, 'Projection', 'read', undefined, {
+      extensions: { 'x-extra': true, 'x-redbox-roles': ['original'] }
+    });
+    const config: Record<string, unknown> = { apiRoutesHooks: [() => [hook]] };
+    const operation = () => buildMergedApiOpenApiDocument({}, config).paths[path].get;
+    expect(getMergedApiRoutes(config)).to.include(hook);
+    expect(operation()).to.have.property('x-redbox-roles').that.deep.equals(hook.extensions?.['x-redbox-roles']);
+    config.auth = {};
+    expect(getMergedApiRoutes(config)).to.include(hook);
+    expect(operation()).to.have.property('x-redbox-roles').that.deep.equals(hook.extensions?.['x-redbox-roles']);
+    config.auth = { rules: { invalid: true } };
+    expect(getMergedApiRoutes(config)).to.include(hook);
+    expect(operation()).to.have.property('x-redbox-roles').that.deep.equals(['original']);
+    config.auth = { rules: [null, false, {}, { path, role: 7, can_read: true }, { path, role: 'valid', can_update: true }] };
+    expect(operation()).to.have.property('x-redbox-roles').that.deep.equals(['valid']);
+    for (const rules of [[], [{ path: '/other', role: 'other', can_read: true }]]) {
+      config.auth = { rules };
+      const cleared = operation();
+      expect(cleared).to.have.property('x-extra', true);
+      expect(cleared).not.to.have.property('x-redbox-roles');
+    }
+    expect(hook.extensions).to.deep.equal({ 'x-extra': true, 'x-redbox-roles': ['original'] });
   });
 });

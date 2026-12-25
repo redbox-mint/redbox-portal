@@ -1,5 +1,8 @@
-import type { PersistenceOwner } from '../../src/persistence/owner';
 import assert from 'node:assert/strict';
+import { ApplicationRuntime } from '../../src/application/Application';
+import type { PersistenceOwner } from '../../src/persistence/owner';
+import { composeHttpSession } from '../../src/http/express/session';
+import MongoStore from 'connect-mongo';
 import { createSecureContext } from 'node:tls';
 import { definePersistenceGroup } from '../../src/persistence/groupRuntime';
 import * as sinon from 'sinon';
@@ -153,27 +156,37 @@ describe('driver persistence foundation', function () {
       require.cache[modulePath] = saved;
     }
   });
-  it('retains failed resources for retry and preserves the original drain cause', async () => {
+  it('retains failed resources for retry and preserves prior shutdown errors', async () => {
     const original = new Error('prior');
-    const application = app();
-    await initializePersistence(application);
-    let fail = true;
-    let closes = 0;
-    registerPersistenceResource(application, 'retry', {
-      drain: async () => {
-        if (fail) throw original;
+    const owner = app();
+    const drain = sinon.stub().rejects(new Error('drain'));
+    const close = sinon.stub().resolves();
+    const application = new ApplicationRuntime(owner, [
+      {
+        name: 'retry',
+        create: () => ({
+          initialize: async () => { throw original; },
+          drain,
+          close,
+        }),
       },
-      close: async () => {
-        closes++;
-      },
-    });
-    await assert.rejects(cleanupPersistence(application), /drain failed/);
-    assert.equal(closes, 0);
-    fail = false;
-    await cleanupPersistence(application);
-    assert.equal(closes, 1);
-    await cleanupPersistence(application);
-    assert.equal(closes, 1);
+    ]);
+    await assert.rejects(application.initialize(), error => error === original);
+    assert.deepEqual(application.status().failure, { phase: 'initialize', module: 'retry' });
+    assert.equal(application.status().cleanupPending, true);
+    sinon.assert.calledOnce(drain);
+    sinon.assert.notCalled(close);
+    await assert.rejects(application.stop(), /drain failed/);
+    sinon.assert.calledTwice(drain);
+    sinon.assert.notCalled(close);
+    drain.resolves();
+    await application.stop();
+    assert.equal(application.status().cleanupPending, false);
+    assert.deepEqual(application.status().failure, { phase: 'initialize', module: 'retry' });
+    sinon.assert.calledThrice(drain);
+    sinon.assert.calledOnce(close);
+    await application.stop();
+    sinon.assert.calledOnce(close);
   });
 
   it('starts bounded resource drains before waiting for a pending database acquisition', async () => {
@@ -264,9 +277,7 @@ describe('driver persistence foundation', function () {
 });
 
 describe('app-scoped non-model resource ownership', function () {
-  afterEach(() => {
-    sinon.restore();
-  });
+  afterEach(() => sinon.restore());
   it('disposes only the captured application GridFS clients and survives module reload', async () => {
     const { GridFSDriver } =
       require('../../src/storage/GridFSDriver') as typeof import('../../src/storage/GridFSDriver');
@@ -278,9 +289,8 @@ describe('app-scoped non-model resource ownership', function () {
     const close = sinon.stub(MongoClient.prototype, 'close').resolves();
     const bucket = () => ({
       find: () => ({ toArray: async () => [] }),
-      openUploadStream: sinon.stub(),
+      openUploadStreamWithId: sinon.stub(),
       openDownloadStreamByName: sinon.stub(),
-      delete: async () => {},
     });
     await new GridFSDriver({}, bucket, undefined, a).exists('missing');
     const modulePath = require.resolve('../../src/storage/GridFSDriver');
@@ -327,9 +337,8 @@ describe('app-scoped non-model resource ownership', function () {
             return [];
           },
         }),
-        openUploadStream: sinon.stub(),
+        openUploadStreamWithId: sinon.stub(),
         openDownloadStreamByName: sinon.stub(),
-        delete: async () => {},
       }),
       undefined,
       application
@@ -360,9 +369,8 @@ describe('app-scoped non-model resource ownership', function () {
     const connect = sinon.stub(MongoClient.prototype, 'connect').resolvesThis();
     const bucket = () => ({
       find: () => ({ toArray: async () => [] }),
-      openUploadStream: sinon.stub(),
+      openUploadStreamWithId: sinon.stub(),
       openDownloadStreamByName: sinon.stub(),
-      delete: async () => {},
     });
     await new GridFSDriver({}, bucket, undefined, application).exists('missing');
     connect.firstCall.thisValue.emit('error', new Error('injected client error'));
@@ -374,20 +382,31 @@ describe('app-scoped non-model resource ownership', function () {
   });
 
   it('closes the connect-mongo store created by middleware exactly once', async () => {
-    const { composeHttpSession } =
-      require('../../src/http/express/session') as typeof import('../../src/http/express/session');
-    const MongoStore = require('connect-mongo').default as typeof import('connect-mongo').default;
-    const store = { close: sinon.stub().resolves(), on: sinon.stub().returnsThis() };
-    sinon.stub(MongoStore, 'create').returns(store as unknown as import('connect-mongo').default);
-    const application = app();
-    await initializePersistence(application);
-    sinon
-      .stub(require('../../src/persistence/runtime'), 'mongoSessionDatabase')
-      .resolves({ client: {}, databaseName: 'fixture' });
-    await composeHttpSession({ adapter: 'mongo', secret: 'fixture-only', mongoUrl: 'mongodb://localhost/fixture' }, application).ready;
-    await cleanupPersistence(application);
-    await cleanupPersistence(application);
-    assert.equal(store.close.callCount, 1);
+    const owner = app();
+    const application = new ApplicationRuntime(owner);
+    const create = sinon.spy(MongoStore, 'create');
+    sinon.stub(MongoClient.prototype, 'connect').resolvesThis();
+    const closePool = sinon.stub(MongoClient.prototype, 'close').resolves();
+    await application.initialize();
+    try {
+      const session = composeHttpSession({
+        adapter: 'mongo',
+        secret: 'fixture-only',
+        mongoUrl: 'mongodb://localhost/fixture',
+        autoRemove: 'disabled',
+      }, owner);
+      await session.ready;
+      sinon.assert.calledOnce(create);
+      const closeStore = sinon.spy(create.firstCall.returnValue, 'close');
+      sinon.assert.notCalled(closeStore);
+      await application.stop();
+      await application.stop();
+      sinon.assert.calledOnce(closeStore);
+      sinon.assert.calledOnce(closePool);
+      sinon.assert.callOrder(closeStore, closePool);
+    } finally {
+      await application.stop();
+    }
   });
 });
 

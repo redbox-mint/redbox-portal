@@ -1,6 +1,4 @@
 import assert from 'node:assert/strict';
-import { execFile } from 'node:child_process';
-import { promisify } from 'node:util';
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { JSDOM } from 'jsdom';
@@ -117,7 +115,7 @@ describe('owned OIDC with real Keycloak and Mongo sessions', function () {
     await f.identities.update('user', { username: 'test-exception' }, { loginDisabled: false });
     const collection = path.resolve('../../test/bruno');
     const folder = '6 - OpenID Connect Allowed/';
-    const { stdout } = await promisify(execFile)(
+    const { stdout } = await require('./nativeBruno.cjs').run(
       process.execPath,
       [
         path.join(collection, 'node_modules/@usebruno/cli/bin/bru.js'),
@@ -134,8 +132,8 @@ describe('owned OIDC with real Keycloak and Mongo sessions', function () {
         'host=http://localhost:1500',
         '--reporter-skip-all-headers',
       ],
-      { cwd: collection, timeout: 30000, maxBuffer: 1024 * 1024 }
+      { env: { OIDC_TEST_ISSUER: process.env.OIDC_TEST_ISSUER }, cwd: collection, timeout: 30000, maxBuffer: 1024 * 1024 }
     );
-    console.log(stdout.split('\n').slice(-23).join('\n'));
+    if (!stdout.trim()) throw new Error('Missing Bruno output');
   });
 });

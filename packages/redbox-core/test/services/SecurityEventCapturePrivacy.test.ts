@@ -1,5 +1,6 @@
+import { rejects } from 'node:assert/strict';
 const collaborators: any = {};
-import { repositoryFixtures } from '../helpers/repositoryFixtures';
+import { repositoryFixtures, scopeRepositoryFixtures } from '../helpers/repositoryFixtures';
 import { installIdentityRepositoryMock } from '../helpers/identityMock';
 import { expect } from 'chai';
 import * as lodash from 'lodash';
@@ -20,6 +21,7 @@ import { limitPayloadSize, redactForSiem } from '../../src/services/siem/SiemPay
 import { createDomainFixture, createQueryObject } from './testHelper';
 
 describe('SIEM capture and privacy regression boundaries', () => {
+  scopeRepositoryFixtures('UserAudit');
   const globals = [
     '_',
     'environment',
@@ -38,12 +40,14 @@ describe('SIEM capture and privacy regression boundaries', () => {
   let queued: Array<{ event: Record<string, unknown> }>;
   let enabled: boolean;
   let maxPayloadBytes: number;
+  let denylistedPaths: string[];
   beforeEach(() => {
     installIdentityRepositoryMock();
     for (const key of globals) originals.set(key, Reflect.get(collaborators, key));
     queued = [];
     enabled = true;
     maxPayloadBytes = DEFAULT_SIEM_REDACTION.maxPayloadBytes;
+    denylistedPaths = [...DEFAULT_SIEM_REDACTION.denylistedPaths];
     service = new SecurityServices.SecurityEventService({
       repository: {} as any,
       get log() {
@@ -76,7 +80,7 @@ describe('SIEM capture and privacy regression boundaries', () => {
           getAppConfigurationForBrand: () => ({
             siem: {
               enabled,
-              redaction: { maxPayloadBytes },
+              redaction: { maxPayloadBytes, denylistedPaths },
               events: { severity: { 'integration.failure': 'critical' } },
             },
           }),
@@ -112,7 +116,10 @@ describe('SIEM capture and privacy regression boundaries', () => {
       ip: 'PRIVATE-IP',
       body: { username: 'alice', password: 'PRIVATE-PASSWORD' },
       cookies: { session: 'PRIVATE-COOKIE' },
-      get: name => fixture.headers?.[name.toLowerCase()],
+      get: ((name: string) => {
+        const value = fixture.headers?.[name.toLowerCase()];
+        return name.toLowerCase() === 'set-cookie' && typeof value === 'string' ? [value] : value;
+      }) as Request['get'],
     };
     return fixture as Request;
   };
@@ -159,7 +166,7 @@ describe('SIEM capture and privacy regression boundaries', () => {
       roles: [{ id: 'role', brandId: `${brand}-id` }],
     };
     const users = new UserServices.Users({
-      repository: getIdentityRepositories(),
+      repository: getIdentityRepositories(collaborators.environment),
       accounts: {} as any,
       log: collaborators.environment.log,
       defaultBrand: () => ({ id: `${brand}-id`, name: brand }) as any,
@@ -169,17 +176,17 @@ describe('SIEM capture and privacy regression boundaries', () => {
       req.session = {
         branding: brand,
         portal: 'rdmp',
-        save: done => done(mode === 'save-failure' ? new Error('session write failed') : undefined),
-        destroy: done => done(),
+        save: (done: (error?: Error) => void) => done(mode === 'save-failure' ? new Error('session write failed') : undefined),
+        destroy: (done: () => void) => done(),
       } as any;
-      req.logIn = ((_user, done) => done(mode === 'session-failure' ? new Error('session failed') : undefined)) as any;
+      req.logIn = ((_user: unknown, done: (error?: Error) => void) => done(mode === 'session-failure' ? new Error('session failed') : undefined)) as any;
       req.logout = ((done: () => void) => done()) as any;
       req.user = actor;
       next();
     });
     mountAuthenticationRoutes(app, {
       passport: {
-        authenticate: (_strategy, callback) => (_req, _res, _next) => callback(null, mode === 'denied' ? false : actor),
+        authenticate: (_strategy: string, callback: (error: unknown, user: unknown) => void) => () => callback(null, mode === 'denied' ? false : actor),
       } as any,
       identity: { session: async () => actor, profile: async () => actor } as any,
       defaultBrand: 'default',
@@ -195,6 +202,7 @@ describe('SIEM capture and privacy regression boundaries', () => {
           new RequestDetails(req, { brandId: `${brand}-id`, portalId: 'rdmp' })
         );
       },
+      recordSuccessfulLogin: async result => { expect(result).to.equal(actor); },
       loginFailure: req =>
         service.emitSecurityEvent(authenticationFailureEvent(req, { brandId: `${brand}-id`, portalId: 'rdmp' })),
     });
@@ -220,7 +228,7 @@ describe('SIEM capture and privacy regression boundaries', () => {
         return collaborators.environment.config;
       },
       storageService: {} as any,
-      emitSecurityEvent: entry => collaborators.SecurityEventService.emitFromRecordAudit(entry),
+      emitSecurityEvent: (entry: Record<string, unknown>) => collaborators.SecurityEventService.emitFromRecordAudit(entry),
     } as any);
     const persist = sinon.stub().resolves({ isSuccessful: () => true });
     Reflect.set(records, 'storageService', { createRecordAudit: persist });
@@ -232,7 +240,7 @@ describe('SIEM capture and privacy regression boundaries', () => {
     expect(queued).to.have.length(1);
     expect(queued[0].event.brandId).to.equal('other-id');
     persist.resolves({ isSuccessful: () => false });
-    await records.storeRecordAudit({ attrs: { data: { action: 'updated' } } });
+    await rejects(records.storeRecordAudit({ attrs: { data: { action: 'updated' } } }), /unsuccessful record audit/);
     expect(queued).to.have.length(1);
   });
 
@@ -243,7 +251,7 @@ describe('SIEM capture and privacy regression boundaries', () => {
         return collaborators.environment.config;
       },
       storageService: {} as any,
-      emitSecurityEvent: entry => collaborators.SecurityEventService.emitFromRecordAudit(entry),
+      emitSecurityEvent: (entry: Record<string, unknown>) => collaborators.SecurityEventService.emitFromRecordAudit(entry),
     } as any);
     Reflect.set(records, 'storageService', { createRecordAudit: async () => ({ isSuccessful: () => true }) });
     Reflect.set(collaborators.environment.config, 'environment', 'integrationtest');
@@ -268,7 +276,7 @@ describe('SIEM capture and privacy regression boundaries', () => {
         return collaborators.environment.config;
       },
       storageService: {} as any,
-      emitSecurityEvent: entry => collaborators.SecurityEventService.emitFromRecordAudit(entry),
+      emitSecurityEvent: (entry: Record<string, unknown>) => collaborators.SecurityEventService.emitFromRecordAudit(entry),
     } as any);
     const persist = sinon.stub().resolves({ isSuccessful: () => true });
     Reflect.set(records, 'storageService', { createRecordAudit: persist });
@@ -319,19 +327,21 @@ describe('SIEM capture and privacy regression boundaries', () => {
 
   it('preserves request branding for real user login/logout audit and sanitizes attributes before serialization', async () => {
     const users = new UserServices.Users({
-      repository: getIdentityRepositories(),
+      repository: getIdentityRepositories(collaborators.environment),
       log: collaborators.environment.log,
       accounts: {} as any,
       defaultBrand: () => ({ id: 'default-id', name: 'default' }) as any,
       emitSecurityEvent: (...args) => service.emitFromUserAudit(...args),
     });
+    // Audit strips tokens before SIEM sees them. Exercise the SIEM policy on a separate profile field.
+    denylistedPaths.push('actor.additionalAttributes.nested.private');
     for (const [brand, action] of [
       ['other', 'login'],
       ['default', 'logout'],
     ]) {
       const details = new RequestDetails(request(brand), { brandId: `${brand}-id`, portalId: 'rdmp' });
       await users.addUserAuditEvent(
-        { id: 'u1', email: 'PRIVATE-EMAIL', additionalAttributes: { nested: { token: 'PRIVATE-TOKEN', safe: true } } },
+        { id: 'u1', email: 'PRIVATE-EMAIL', additionalAttributes: { nested: { token: 'PRIVATE-TOKEN', private: 'profile-field-sentinel', safe: true } } },
         action,
         details
       );
@@ -353,6 +363,11 @@ describe('SIEM capture and privacy regression boundaries', () => {
       'PRIVATE-COOKIE',
     ])
       expect(serialized).not.to.include(secret);
+    expect(serialized).not.to.include('profile-field-sentinel');
+    for (const { event } of queued) {
+      expect(event.actor).to.have.nested.property('additionalAttributes.nested')
+        .that.deep.equals({ private: '[REDACTED]', safe: true });
+    }
     expect(serialized).to.include('[REDACTED]');
     expect(serialized).to.include('safe');
   });
@@ -536,7 +551,7 @@ describe('SIEM capture and privacy regression boundaries', () => {
         return collaborators.environment.config;
       },
       storageService: {} as any,
-      emitSecurityEvent: entry => collaborators.SecurityEventService.emitFromRecordAudit(entry),
+      emitSecurityEvent: (entry: Record<string, unknown>) => collaborators.SecurityEventService.emitFromRecordAudit(entry),
     } as any);
     Reflect.set(records, 'storageService', { createRecordAudit: async () => ({ isSuccessful: () => true }) });
     await records.storeRecordAudit({

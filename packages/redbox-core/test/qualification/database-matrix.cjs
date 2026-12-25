@@ -8,6 +8,8 @@ const { ApplicationRuntime } = require('../../dist/application');
 const { ExpressHost } = require('../../dist/http/express');
 const { RecordTypes } = require('../../dist/recordTypes');
 const runtime = require('../../dist/extensions/storage');
+const { PersistenceError } = runtime;
+const isLifecycleError = error => error instanceof PersistenceError && error.code === 'lifecycle';
 const { prepareSelectedPersistenceIndexes } = require('../../dist/persistence/maintenance');
 const { runApplicationMigrations } = require('../../dist/application/migrations');
 const hook = require('@researchdatabox/sails-hook-redbox-storage-mongo/extension');
@@ -16,7 +18,7 @@ test(
   'separate servers: maintenance, ledger, HTTP, failover, GridFS, drain and restart',
   { timeout: 180000 },
   async () => {
-    assert.equal(process.version, 'v26.12.1');
+    assert.equal(process.version, 'v26.14.0');
     assert.equal(global.sails, undefined);
     const coreUrl = process.env.SR_MATRIX_CORE_URL;
     const storageUrl = process.env.SR_MATRIX_STORAGE_URL;
@@ -201,7 +203,9 @@ test(
       await host.stop({ deadlineMs: 10000 });
       assert.equal(runtime.persistenceStatus(owner).pools, 0);
       assert.equal(runtime.persistenceStatus(owner).prismaClients, 0);
+      await assert.rejects(storage.getMeta(created.oid), isLifecycleError);
       const fresh = { config, log: console };
+      assert.notEqual(fresh, owner);
       let reopened;
       restart = new ApplicationRuntime(fresh, [
         {
@@ -215,8 +219,9 @@ test(
       ]);
       await restart.initialize();
       await restart.activate();
+      assert.notEqual(reopened, storage);
       assert.equal((await reopened.getMeta(created.oid)).metadata.title, 'before failover');
-      await assert.rejects(storage.getMeta(created.oid), /unavailable|drain/i);
+      await assert.rejects(storage.getMeta(created.oid), isLifecycleError);
       await restart.stop();
       assert.equal(await bytes.db().collection('record').countDocuments({ 'metadata.title': 'drained completion' }), 1);
       assert.equal(runtime.persistenceStatus(fresh).pools, 0);

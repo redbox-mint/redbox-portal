@@ -2,13 +2,10 @@ import assert from 'node:assert/strict';
 import { mkdtemp, writeFile, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { createRequire } from 'node:module';
 import type { Compiler } from 'webpack';
 import { webpack as configuration } from '../../src/config/webpack.config';
 const { runWebpack } = require('../../../redbox-dev-tools/bin/wrapper-webpack.js');
-const webpack: typeof import('webpack') = createRequire(
-  require.resolve('../../../redbox-dev-tools/bin/wrapper-webpack.js')
-)('webpack');
+const webpack: typeof import('webpack') = require('webpack');
 
 describe('production asset ownership', () => {
   it('preserves Angular HTML while minifying shared JavaScript and CSS', async () => {

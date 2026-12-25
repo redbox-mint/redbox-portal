@@ -1,5 +1,7 @@
 # v6 upgrade and recovery runbook
 
+> Qualification reports, revisions, local images and rehearsal commands below describe historical artifacts only. Requalify the assembled release independently before rollout.
+
 This runbook accompanies SR-048/SR-049. The production Express entrypoint is
 `app.express.cjs`; it composes the installed selected domains and bundled hooks.
 The final Sails-free P8 artifact passes installed fresh/restart/stop and complete
@@ -251,10 +253,11 @@ then restores the entire checkpoint and restarts the released source. It never
 connects to an institution database. Keep at least 6 GiB free in the scratch root:
 
 ```sh
-export PATH="$PWD/.tmp/sails-retirement/toolchain/node-v26.12.1-linux-x64/bin:$PATH"
+nvm use 26.14.0
 export SR_P7_SCRATCH_ROOT=/path/to/disposable/scratch
-# Immutable Sails-free P8 rehearsal image recorded in the archived P8 artifact manifest (853f21caa).
-export SR_P7_CANDIDATE_IMAGE=sha256:581f7c6d5fe880e3c6daff909079635ee34d7cf75c93adc35b9bad90ef8806a1
+# Supply the immutable local image ID of the candidate under review.
+: "${SR_P7_CANDIDATE_IMAGE:?Set the qualified candidate image ID with bundled hooks}"
+export SR_P7_CANDIDATE_IMAGE
 bash support/integration-testing/rehearse-sails-retirement-recovery.sh
 ```
 

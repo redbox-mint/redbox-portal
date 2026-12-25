@@ -124,6 +124,22 @@ describe('Owned datastream HTTP contracts', function () {
       expect(records.getAttachments.called).to.equal(false);
       expect(datastream.getDatastream.called).to.equal(false);
     });
+  for (const action of ['getDataStream', 'listDatastreams']) {
+    for (const foreign of [true, false]) {
+      it('keeps v2 denial codes specific to downloads for ' + action + ' foreign=' + foreign, async () => {
+        if (foreign) records.getMeta.resolves({ ...activeRecord(), metaMetadata: { brandId: 'other' } });
+        records.hasViewAccess.returns(false);
+        const response = await f.request(routePath(action), { headers: { 'X-ReDBox-Api-Version': '2.0' } });
+        expect(response.status).to.equal(foreign ? 404 : 403);
+        const code = foreign ? 'error-404-heading' : 'edit-error-no-permissions';
+        const detail = foreign ? 'Record not found' : 'Access Denied';
+        expect(response.body.errors).to.deep.equal([{ detail, ...(action === 'getDataStream' ? { code } : {}) }]);
+        expect(records.hasViewAccess.callCount).to.equal(foreign ? 0 : 1);
+        sinon.assert.notCalled(records.getAttachments);
+        sinon.assert.notCalled(datastream.getDatastream);
+      });
+    }
+  }
   it('lists attachments only after current active-brand authorization', async function () {
     const response = await f.request(routePath('listDatastreams'), { headers: { 'X-ReDBox-Api-Version': '2.0' } });
     expect(response.status).to.equal(200);

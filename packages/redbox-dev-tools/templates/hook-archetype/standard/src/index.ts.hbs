@@ -1,0 +1,23 @@
+import type { RedboxExtension } from '@researchdatabox/redbox-core/extensions';
+import { ExampleService } from './api/services';
+import { createStatus } from './api/controllers';
+import { brandingConfigurationDefaults } from './config/brandingConfigurationDefaults';
+import { reusableFormDefinitions } from './config/reusableFormDefinitions';
+import { FormConfigExports } from './form-config';
+import { migrateExample, bootstrapExample } from './migrations';
+
+export function registerRedboxExtension(): RedboxExtension {
+  const name = 'Example{{hookPascalName}}';
+  const handler = 'Status{{hookPascalName}}';
+  return {
+    apiVersion: 1,
+    config: { brandingConfigurationDefaults, reusableFormDefinitions },
+    forms: FormConfigExports,
+    modules: [{ name, create: () => new ExampleService() }],
+    handlers: [{ name: handler, requires: [name], create: createStatus }],
+    routes: [{ name: handler, method: 'get', path: '/hooks/{{hookShortName}}/status', handler, access: 'public' }],
+    migrations: [{ name: '20261023-{{hookShortName}}-named-query', requires: [name], run: migrateExample }],
+    bootstrap: [{ name: '{{hookPascalName}}Dashboard', requires: [name], run: bootstrapExample }],
+    views: ['views'], assets: ['assets'],
+  };
+}

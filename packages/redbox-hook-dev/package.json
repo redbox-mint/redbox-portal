@@ -1,19 +1,17 @@
 {
   "name": "redbox-hook-dev",
   "version": "1.0.0",
-  "description": "ReDBox development hook. Supplies the demo record types, workflows, dashboards and forms that ship with the core repo for development and testing only. Not installed into client or published production images.",
+  "description": "ReDBox development extension. Supplies the demo record types, workflows, dashboards and forms that ship with the core repo for development and testing only. Not installed into client or published production images.",
   "main": "dist/index.js",
+  "redbox": { "extension": "./extension" },
   "types": "dist/index.d.ts",
   "exports": {
+    "./extension": {"types": "./dist/extension.d.ts", "default": "./dist/extension.js"},
     ".": {
       "types": "./dist/index.d.ts",
       "default": "./dist/index.js"
     },
     "./package.json": "./package.json",
-    "./extension": {
-      "types": "./dist/extension.d.ts",
-      "default": "./dist/extension.js"
-    },
     "./playwright": {
       "types": "./dist/playwright/index.d.ts",
       "default": "./dist/playwright/index.js"
@@ -23,9 +21,6 @@
     "dist",
     "README.md"
   ],
-  "redbox": {
-    "extension": "./extension"
-  },
   "scripts": {
     "compile": "npm run build",
     "build": "tsc -p tsconfig.json"
@@ -44,7 +39,7 @@
   },
   "devDependencies": {
     "@researchdatabox/redbox-dev-tools": "file:../redbox-dev-tools",
-    "@types/node": "24.12.4",
+    "@types/node": "26.6.6",
     "typescript": "5.9.3"
   }
 }

@@ -191,12 +191,9 @@ initialization and removes its temporary tree at close; package directories stay
 read-only. Static lookup checks each brand/portal candidate in specificity order. For the same path, explicit application asset roots (the compiled `.tmp/public` tree by default) precede hook roots; hooks retain their resolved priority, followed by source assets. This preserves application overrides. Convert legacy `mergeHookConfig` asset-copy effects into the packaged application tree when they intentionally replaced those bytes. Dotfiles, traversal and
 symlinks outside declared roots are refused.
 
-Build the application assets first (`npm run webpack`), then run
-`npm run package:pages` to assemble `.tmp/page-artifacts/{views,assets}`. Install
-that directory in the deployment artifact and supply its absolute path to
-`PageArtifacts.installed(...)`; runtime lookup does not depend on the working
-directory or the source checkout. Extension view/asset directories remain
-package-relative declarations in the extension's `files` list.
+Run `npm run webpack` after the Angular build. Ship `views` and `.tmp/public`
+with the application, as in the runtime Dockerfile. Keep extension view and
+asset directories package-relative and include them in the extension's files.
 
 EJS templates receive a request-scoped `page` value: `root` (deployment prefix),
 `base` (prefix plus brand and portal), `brand`, `settings`, `config`, `typeface`,

@@ -1,10 +1,13 @@
+import { createSinonStubLogger } from '../logger.test';
+import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import assert from 'node:assert/strict';
 import sinon from 'sinon';
 import NodeCache from 'node-cache';
 import { firstValueFrom, Observable } from 'rxjs';
 import { stubCacheEntryRepository } from '../helpers/cacheRepository';
 import { Services } from '../../src/services/CacheService';
-import { createDomainFixture, installRepositoryFixtures } from './testHelper';
 import { MongoNetworkError } from 'mongodb';
 
 class CharacterizedCache extends Services.Cache {
@@ -19,29 +22,30 @@ class CharacterizedCache extends Services.Cache {
 
 const settled = () => new Promise<void>(resolve => setImmediate(resolve));
 
-describe('CacheService persistence characterization (P0)', function () {
+describe('Injected CacheService persistence characterization without ambient globals', () => {
   let cache: CharacterizedCache;
   let find: sinon.SinonStub;
   let create: sinon.SinonStub;
   let update: sinon.SinonStub;
   let errors: sinon.SinonStub;
-  let savedGlobals: PropertyDescriptorMap;
   const now = 1_792_339_200;
 
   beforeEach(function () {
-
     sinon.useFakeTimers({ now: now * 1000, toFake: ['Date'] });
-    const fixture = createDomainFixture({ config: { custom_cache: { cacheExpiry: 60 } } });
-    errors = fixture.log.error;
-    installRepositoryFixtures();
     const repo = stubCacheEntryRepository();
     find = repo.findByName;
     create = repo.create;
     update = repo.updateByName;
-    cache = new CharacterizedCache({ entries: () => repo, config: { ...fixture.config, appPath: '/app' }, log: fixture.log });
+    const log = createSinonStubLogger(sinon);
+    errors = log.error;
+    cache = new CharacterizedCache({
+      entries: () => repo,
+      config: { appPath: '/app', custom_cache: { cacheExpiry: 60 } },
+      log,
+    });
   });
 
-  afterEach(async function () {
+  afterEach(function () {
     cache.memory().close();
     sinon.restore();
   });
@@ -258,5 +262,39 @@ describe('CacheService persistence characterization (P0)', function () {
     await settled();
     assert.deepEqual(errors.secondCall.args, [{ name: 'Error', message: 'Cache persistence operation failed.' }]);
     assert.doesNotMatch(JSON.stringify(errors.args), /synthetic-private-cache-payload/);
+  });
+
+  it('defers repository resolution and discovers admin styles and both Angular hash variants', async () => {
+    const appPath = mkdtempSync(join(tmpdir(), 'cache-assets-'));
+    const entries = sinon.spy(() => {
+      throw new Error('repository unavailable');
+    });
+    const service = new CharacterizedCache({
+      entries,
+      config: { appPath, custom_cache: { cacheExpiry: 60 } },
+      log: createSinonStubLogger(sinon),
+    });
+    try {
+      const angular = join(appPath, 'assets/angular/form/browser');
+      const styles = join(appPath, '.tmp/public/default/default/styles');
+      mkdirSync(angular, { recursive: true });
+      mkdirSync(styles, { recursive: true });
+      writeFileSync(join(angular, 'main-ASDF.js'), '');
+      writeFileSync(join(angular, 'styles.987654.css'), '');
+      const stylesheet = 'admin-initial.012345abcdef.min.css';
+      writeFileSync(join(styles, stylesheet), '');
+      service.memory().close();
+      await service.bootstrap();
+      assert.equal(service.getAdminInitialStylesheet(), stylesheet);
+      assert.equal(service.getNgAppFileHash('form', 'main', '-', '.js'), '-ASDF.js');
+      assert.equal(service.getNgAppFileHash('form', 'styles'), '987654');
+      const read = service.get('missing');
+      sinon.assert.notCalled(entries);
+      await assert.rejects(firstValueFrom(read), /repository unavailable/);
+      sinon.assert.calledOnce(entries);
+    } finally {
+      service.memory().close();
+      rmSync(appPath, { recursive: true, force: true });
+    }
   });
 });

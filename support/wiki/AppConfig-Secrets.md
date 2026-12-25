@@ -91,7 +91,7 @@ Resolved secrets live in the existing in-memory branding cache. External AWS edi
 
 ## Regression verification
 
-`test/integration/services/AppConfigService.test.ts` includes a real Prisma insert/update reference round trip with the Secrets Manager SDK mocked. Run it through the repository Mocha Docker workflow (see [ReDBox Automated Tests](ReDBox-Automated-Tests.md)). Package tests cover request counts for cached/unchanged saves, shared bundle updates, cross-process write coordination, per-field migration, repeated hook submissions, masked responses, wildcard lifecycles, sanitized AWS failures and roll-forward recovery. These tests do not verify live AWS access.
+`test/express/services/AppConfigService.test.ts` includes a real Prisma insert/update reference round trip with the Secrets Manager SDK mocked. Run it through the repository Mocha Docker workflow (see [ReDBox Automated Tests](ReDBox-Automated-Tests.md)). Package tests cover request counts for cached/unchanged saves, shared bundle updates, cross-process write coordination, per-field migration, repeated hook submissions, masked responses, wildcard lifecycles, sanitized AWS failures and roll-forward recovery. These tests do not verify live AWS access.
 
 AppConfig write keys must be single safe names: dots, brackets, and prototype-related names are rejected before storage or cache updates. V6 configuration models are named explicit declarations; filenames do not register models.
 

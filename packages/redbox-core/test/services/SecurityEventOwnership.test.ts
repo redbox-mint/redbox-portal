@@ -1,6 +1,6 @@
 import { securityCaptureInput, siemForwardingInput } from '../helpers/siemInputs';
 const collaborators: any = {};
-import { repositoryFixtures } from '../helpers/repositoryFixtures';
+import { repositoryFixtures, scopeRepositoryFixtures } from '../helpers/repositoryFixtures';
 import { installSiemRepositoryStub } from './siemRepositoryStub';
 import { ObjectId } from 'mongodb';
 import { expect } from 'chai';
@@ -15,10 +15,10 @@ import type { SecurityEventAttributes } from '../../src/persistence/rows';
 import { createDomainFixture } from './testHelper';
 
 describe('SIEM ownership and primitive privacy boundaries', () => {
+  scopeRepositoryFixtures('siem');
   const originals = new Map<string, unknown>();
   const keys = [
     '_',
-    'sails',
     'BrandingService',
     'AppConfigService',
     'AgendaQueueService',
@@ -53,7 +53,6 @@ describe('SIEM ownership and primitive privacy boundaries', () => {
     originals.forEach((value, key) =>
       value === undefined ? Reflect.deleteProperty(collaborators, key) : Reflect.set(collaborators, key, value)
     );
-    delete repositoryFixtures.siem;
     sinon.restore();
   });
   it('rejects unresolved ownership at every public capture entry before default config lookup', async () => {

@@ -1,5 +1,6 @@
 import { createHttpCsrf, mountCsrfTokenRoute } from '../../src/http/express/csrf';
-import { createPilotPolicies, PathRules } from '../../src/http/express';
+import { PathRules } from '../../src/authorization/PathRules';
+import { createPilotPolicies } from '../../src/http/express/policies';
 import { nothingLogger } from '@researchdatabox/sails-ng-common';
 import type { Router, RequestHandler } from 'express';
 import {
@@ -157,6 +158,7 @@ export async function authenticationFixture(
       }
       mountAuthenticationRoutes(router, {
         passport: auth.passport,
+        recordSuccessfulLogin: result => accounts.recordSuccessfulLogin(result),
         identity: f.identity,
         rootContext: root,
         postLogoutPath: options.postLogoutPath,

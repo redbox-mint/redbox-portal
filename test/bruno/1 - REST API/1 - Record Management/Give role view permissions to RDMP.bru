@@ -33,3 +33,7 @@ tests {
       expect(jsonData.viewRoles).to.include("Chief Investigator");
   });
 }
+
+script:pre-request {
+  require("./bruno-helpers.js").guard(bru, req);
+}

@@ -6,6 +6,6 @@ module.exports = {
     redboxStorage: { url: 'mongodb://mongodb:27017/redbox-storage' },
   },
   agendaQueue: { options: { db: 'mongodb://mongodb:27017/redbox-agenda' } },
-  redboxSession: { mongoUrl: 'mongodb://mongodb:27017/redbox-sessions' },
+  redboxSession: { mongoUrl: 'mongodb://mongodb:27017/sessions-v6' },
   solr: { cores: { default: { options: { host: 'solr', port: 8983, core: 'redbox' } } } },
 };

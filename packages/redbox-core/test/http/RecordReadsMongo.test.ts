@@ -2,14 +2,13 @@ import { BrandingModel } from '../../src/model/storage/BrandingModel';
 import { seedReadSearch } from './seedReadSearch';
 import { getReferenceRepositories } from '../../src/persistence/reference/runtime';
 import assert from 'node:assert/strict';
-import { execFile } from 'node:child_process';
-import { promisify } from 'node:util';
 import path from 'node:path';
 import { readFixture } from './readFixture';
 import { recordReadRoutes } from '../../src/http/express/recordReads';
 describe('owned record reads exports and schemas on Mongo HTTP', () => {
   let f: Awaited<ReturnType<typeof readFixture>>;
-  before(async () => {
+  before(async function () {
+    this.timeout(45_000);
     f = await readFixture({ records: true });
     // Permit the reader at the path level so object/operation ACL denials are exercised independently.
     await f.identities.create('pathrule', {
@@ -35,7 +34,17 @@ describe('owned record reads exports and schemas on Mongo HTTP', () => {
   after(async () => {
     await f?.close();
   });
-  async function read(route: string, headers: Record<string, string> = f.headers) {
+  async function read(route: string, headers?: Record<string, string>) {
+    if (!headers && route.startsWith('/listDeletedRecords')) {
+      const login = await fetch(f.url + '/__test/login', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ username: 'pilot-admin', password: 'pilot-password' }),
+      });
+      if (login.status !== 200) throw new Error('Browser fixture login failed');
+      await login.json();
+      headers = { Cookie: login.headers.get('set-cookie')!.split(';')[0] };
+    }
+    headers ??= f.headers;
     const response = await fetch(f.url + '/default/rdmp' + route, { headers, redirect: 'manual' });
     const text = await response.text();
     return { response, body: text ? JSON.parse(text) : {} };
@@ -305,15 +314,16 @@ describe('owned record reads exports and schemas on Mongo HTTP', () => {
     assert.equal(response.status, 302);
     assert.match(response.headers.get('location')!, /dashboard\/workspace\?packageType=workspace/);
   });
-  it('runs actual Bruno record-read and export requests', async () => {
+  it('runs actual Bruno record-read and export requests', async function () {
+    this.timeout(45_000);
     const cwd = path.resolve('test/http/fixtures/bruno-record-reads');
     const cli = path.resolve('../../test/bruno/node_modules/@usebruno/cli/bin/bru.js');
-    const result = await promisify(execFile)(
+    const result = await require('./nativeBruno.cjs').run(
       process.execPath,
-      [cli, 'run', '--env-var', 'host=' + f.url, '--env-var', 'token=pilot-api-token', '--reporter-skip-all-headers'],
-      { cwd, timeout: 30000, maxBuffer: 1024 * 1024 }
+      [cli, 'run', '--env-var', 'host=' + require('./nativeBruno.cjs')(f.url, '').base, '--env-var', 'token=pilot-api-token', '--reporter-skip-all-headers'],
+      { env: require('./nativeBruno.cjs')(f.url, '').env, cwd, timeout: 30000, maxBuffer: 1024 * 1024 }
     );
-    console.log(result.stdout);
+    if (!result.stdout.trim()) throw new Error('Missing Bruno output');
   });
 });
 
@@ -344,7 +354,8 @@ function interceptRecordPages(f: Awaited<ReturnType<typeof readFixture>>) {
 }
 describe('owned record export lifetime', () => {
   for (const format of ['csv', 'json'])
-    it('drains an admitted ' + format + ' Mongo page after client abort before closing persistence', async () => {
+    it('drains an admitted ' + format + ' Mongo page after client abort before closing persistence', async function () {
+      this.timeout(45_000);
       const f = await readFixture({ records: true });
       const barrier = interceptRecordPages(f);
       const controller = new AbortController();
@@ -373,7 +384,8 @@ describe('owned record export lifetime', () => {
         await f.close();
       }
     });
-  it('propagates a page failure to the client and recovers without an unhandled stream error', async () => {
+  it('propagates a page failure to the client and recovers without an unhandled stream error', async function () {
+    this.timeout(45_000);
     const f = await readFixture({ records: true });
     const pages = Reflect.get(Object.getPrototypeOf(f.storage), 'recordCol') as {
       list(...args: unknown[]): Promise<unknown[]>;

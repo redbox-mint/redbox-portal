@@ -1,0 +1,12 @@
+import assert from 'node:assert/strict';
+describe('{{packageName}} native integration', () => {
+  it('serves the installed handler and persists both named queries', async () => {
+    const host = require('/opt/redbox-portal/support/integration-testing/host.cjs');
+    const response = await fetch('http://127.0.0.1:1500/hooks/{{hookShortName}}/status');
+    assert.equal(response.status, 200);
+    assert.deepEqual(await response.json(), { hook: '{{packageName}}', status: 'ok' });
+    const names = await host.queries();
+    assert.ok(names.includes('{{hookShortName}}-records'));
+    assert.ok(names.includes('{{hookShortName}}-dashboard'));
+  });
+});

@@ -2,6 +2,7 @@ export interface IntegrationAuditsInput {
   readonly storage: Pick<StorageService, 'getIntegrationAudit' | 'countIntegrationAudit' | 'createIntegrationAudit'>;
   readonly log: ILogger;
   readonly environment: string;
+  storageRejected?(response: StorageServiceResponse): void;
   enqueue(name: string, entry: IntegrationAuditModel): unknown;
   emitSecurityEvent?(entry: Record<string, unknown>): Promise<unknown>;
 }
@@ -87,6 +88,8 @@ export type IntegrationStatusRecordContext = {
 };
 
 export type IntegrationStatusSummary = {
+  updatedAt?: string;
+  startedBy?: string;
   integrationName: string;
   status: string;
   integrationAction?: string;
@@ -278,6 +281,7 @@ export namespace Services {
           (typeof response.isSuccessful === 'function' ? response.isSuccessful() === true : response.success === true);
         if (!persisted) {
           this.input.log.error(`${this.logHeader} Failed to persist integration audit.`);
+          this.input.storageRejected?.(response);
           return;
         }
         await this.enqueueNotification(entry);
@@ -660,7 +664,7 @@ export namespace Services {
             queryParams.integrationName = params.integrationName;
           }
           queryParams.page = page;
-          queryParams.pageSize = Math.min(MAX_BATCH, totalRows - rows.length);
+          queryParams.pageSize = MAX_BATCH;
 
           const pageRows = (await this.input.storage.getIntegrationAudit(queryParams)) as Record<string, unknown>[];
           if (pageRows.length === 0) {
@@ -811,7 +815,16 @@ export namespace Services {
         queryParams.integrationName = params.integrationName;
       }
 
-      const allRows = await this.getAllIntegrationAuditRows(queryParams);
+      const rawRows = await this.getAllIntegrationAuditRows(queryParams);
+      const allRows = rawRows.filter(row => {
+        if (params.brandId && this.getString(row['brandId']) !== params.brandId) {
+          return false;
+        }
+        if (params.integrationAction && this.getString(row['integrationAction']) !== params.integrationAction) {
+          return false;
+        }
+        return true;
+      });
       if (allRows.length === 0) {
         return [];
       }
@@ -820,9 +833,7 @@ export namespace Services {
       allRows.forEach((row, index) => {
         const integrationName = this.getString(row['integrationName']) ?? 'unknown';
         const fallbackTs = this.getTimestampValue(row as Record<string, unknown>, 'dateCreated', 'createdAt');
-        const traceId =
-          this.getString(row['traceId']) ??
-          `${params.oid}:${integrationName}:missing-trace:${fallbackTs}:${this.getTraceFallbackIdentity(row, index)}`;
+        const traceId = this.getString(row['traceId']) ?? `${params.oid}:${integrationName}:missing-trace:${fallbackTs}:${this.getTraceFallbackIdentity(row, index)}`;
         const existing = rowsByTrace.get(traceId) ?? [];
         existing.push(row);
         rowsByTrace.set(traceId, existing);
@@ -830,17 +841,20 @@ export namespace Services {
 
       const traces = Array.from(rowsByTrace.entries()).map(([traceId, rows]) => {
         const built = this.buildTraceRecord(traceId, rows);
-        const newestRow =
-          [...rows].sort((left, right) => {
-            const tsDiff = this.getRowSortTimestamp(right) - this.getRowSortTimestamp(left);
-            if (tsDiff !== 0) return tsDiff;
-            const statusDiff = this.getStatusRank(right['status']) - this.getStatusRank(left['status']);
-            if (statusDiff !== 0) return statusDiff;
-            return (
-              this.getTimestampValue(right, 'completedAt', 'updatedAt', 'dateCreated', 'createdAt') -
-              this.getTimestampValue(left, 'completedAt', 'updatedAt', 'dateCreated', 'createdAt')
-            );
-          })[0] ?? {};
+        const newestRow = [...rows].sort((left, right) => {
+          const tsDiff = this.getRowSortTimestamp(right) - this.getRowSortTimestamp(left);
+          if (tsDiff !== 0) return tsDiff;
+          const statusDiff = this.getStatusRank(right['status']) - this.getStatusRank(left['status']);
+          if (statusDiff !== 0) return statusDiff;
+          return this.getTimestampValue(right, 'completedAt', 'updatedAt', 'dateCreated', 'createdAt')
+            - this.getTimestampValue(left, 'completedAt', 'updatedAt', 'dateCreated', 'createdAt');
+        })[0] ?? {};
+        const startedBy = params.integrationAction
+          ? rows.map(row => this.getString(_.get(row, 'requestSummary.startedBy'))).find(Boolean)
+          : undefined;
+        const updatedAt = params.integrationAction
+          ? this.getString(newestRow['updatedAt']) ?? this.getString(newestRow['dateCreated']) ?? built.completedAt ?? built.startedAt
+          : undefined;
         return {
           traceId,
           integrationName: built.integrationName ?? this.getString(newestRow['integrationName']) ?? '',
@@ -848,6 +862,8 @@ export namespace Services {
           integrationAction: this.getString(newestRow['integrationAction']),
           startedAt: built.startedAt,
           completedAt: built.completedAt,
+          ...(updatedAt ? { updatedAt } : {}),
+          ...(startedBy ? { startedBy } : {}),
           durationMs: built.durationMs,
           message: this.getString(newestRow['message']),
           keyResult: this.extractKeyResult(newestRow),
@@ -857,24 +873,31 @@ export namespace Services {
       let filteredTraces = traces;
       if (!_.isEmpty(params.integrationName)) {
         const rawFilter = String(params.integrationName).trim();
-        const names = rawFilter
-          .split(',')
-          .map(n => n.trim().toLowerCase())
-          .filter(Boolean);
+        const names = rawFilter.split(',').map(n => n.trim().toLowerCase()).filter(Boolean);
         if (names.length > 0) {
           filteredTraces = traces.filter(trace => names.includes((trace.integrationName ?? '').toLowerCase()));
         }
+      }
+
+      if (params.integrationAction) {
+        // The form uses the first trace per integration as current. Keep the
+        // ten most recent attempts without dropping a less active integration.
+        const seen = new Set<string>();
+        return filteredTraces
+          .sort((left, right) => this.getRowSortTimestamp(right) - this.getRowSortTimestamp(left))
+          .filter((trace, index) => {
+            const name = trace.integrationName.toLowerCase();
+            const current = !seen.has(name);
+            seen.add(name);
+            return current || index < 10;
+          });
       }
 
       const grouped = new Map<string, IntegrationStatusSummary>();
       filteredTraces.forEach(trace => {
         const name = trace.integrationName;
         const existing = grouped.get(name);
-        if (
-          !existing ||
-          this.getRowSortTimestamp(trace as unknown as Record<string, unknown>) >
-            this.getRowSortTimestamp(existing as unknown as Record<string, unknown>)
-        ) {
+        if (!existing || (this.getRowSortTimestamp(trace as unknown as Record<string, unknown>) > this.getRowSortTimestamp(existing as unknown as Record<string, unknown>))) {
           grouped.set(name, trace);
         }
       });
@@ -985,10 +1008,13 @@ export namespace Services {
       return undefined;
     }
 
-    private readonly outcomeMappers: Record<string, IntegrationOutcomeMapper> = {
-      doi: (s, ctx) => this.mapDoiOutcome(s, ctx),
-      figshare: (s, ctx) => this.mapFigshareOutcome(s, ctx),
-    };
+    private registeredMappers?: Record<string, IntegrationOutcomeMapper>;
+    private get outcomeMappers(): Record<string, IntegrationOutcomeMapper> {
+      return this.registeredMappers ??= {
+        doi: (s, ctx) => this.mapDoiOutcome(s, ctx),
+        figshare: (s, ctx) => this.mapFigshareOutcome(s, ctx),
+      };
+    }
 
     /**
      * Registers an outcome mapper for a custom integration name so the
@@ -1038,7 +1064,7 @@ export namespace Services {
       });
 
       // Synthesis: add rows for requested integration names with zero audit rows
-      if (requestedNames.length > 0) {
+      if (!params.integrationAction && requestedNames.length > 0) {
         const existingNames = new Set(summaries.map(s => s.integrationName.toLowerCase()));
         for (const name of requestedNames) {
           if (!existingNames.has(name) && this.outcomeMappers[name]) {

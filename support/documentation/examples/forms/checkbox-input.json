@@ -1,6 +1,7 @@
 {
   "name": "checkbox-input-example",
   "debugValue": false,
+  "serverSyncOnSave": "preserveLocalEdits",
   "validators": [],
   "componentDefinitions": [
     {

@@ -1,15 +1,22 @@
 import { manualRecordTypes } from '../form-config/pw-remaining-manual';
 import type { RecordTypeConfig } from '@researchdatabox/redbox-core';
+import { relatedPlanEmail, relatedPlanDoi } from './related-record-examples';
 
 /**
  * Demo record type definitions.
  *
  * Moved out of @researchdatabox/redbox-core so the core ships pristine (no
  * opinionated record types). Supplied to the portal for development and testing
- * via redbox-hook-dev's registerRedboxConfig().
+ * via the development extension.
  */
 export const recordtype: RecordTypeConfig = {
   ...manualRecordTypes,
+  'checkbox-details-demo': {
+    packageType: 'checkbox-details-demo',
+    labels: { name: 'Checkbox details demo', namePlural: 'Checkbox details demos' },
+    recordValidation: { mode: 'enforce' },
+  },
+
 
   'pw-12-conflict-resolution': {
     packageType: 'pw-12-conflict-resolution',
@@ -119,6 +126,51 @@ export const recordtype: RecordTypeConfig = {
       name: 'PW-01 chained calculated fields',
       namePlural: 'PW-01 chained calculated field records',
     },
+  },
+  researchActivity: {
+    packageType: 'researchActivity',
+    labels: { name: 'Research Activity', namePlural: 'Research Activities' },
+    relatedTo: [{ recordType: 'demoRdmp', foreignField: 'metadata.researchActivity.oid' }],
+    searchFilters: [],
+  },
+  demoRdmp: {
+    packageType: 'demoRdmp',
+    labels: { name: 'AI-assisted RDMP', namePlural: 'AI-assisted RDMPs' },
+    relatedTo: [
+      { recordType: 'researchActivity', localField: 'metadata.researchActivity.oid', foreignField: 'redboxOid' },
+    ],
+    searchFilters: [],
+  },
+  'related-activity': {
+    packageType: 'related-activity',
+    labels: { name: 'Related activity', namePlural: 'Related activities' },
+  },
+  'related-plan': {
+    packageType: 'related-plan',
+    labels: { name: 'Related plan', namePlural: 'Related plans' },
+    relatedTo: [
+      {
+        id: 'primaryActivity',
+        recordType: 'related-activity',
+        localField: 'metadata.primaryActivity',
+        foreignField: 'redboxOid',
+        cardinality: 'one',
+        direction: 'outbound',
+        resolution: { metadataFields: ['/title', '/startDate', '/endDate'] },
+      },
+      {
+        id: 'activities',
+        recordType: 'related-activity',
+        localField: 'metadata.activities',
+        foreignField: 'redboxOid',
+        oidProperty: 'oid',
+        cardinality: 'many',
+        direction: 'outbound',
+        resolution: { metadataFields: ['/title', '/startDate', '/endDate'] },
+      },
+    ],
+    // Explicit root operations only; no source-change hooks. Outputs are off by default.
+    hooks: { onUpdate: { post: [relatedPlanEmail, relatedPlanDoi] } },
   },
   rdmp: {
     packageType: 'rdmp',

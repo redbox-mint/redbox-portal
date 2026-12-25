@@ -2,15 +2,13 @@ networks:
   main:
 
 x-playwright-service: &playwright-service
-  image: redbox-portal:playwright-node26
-  build:
-    context: .
-    dockerfile: Dockerfile.playwright
+  image: mcr.microsoft.com/playwright:v1.66.0-noble@sha256:34fd38488e4367bb217f88795119f8f07eb2822ee8684d7f24d3430945319bbe
   pull_policy: missing
   working_dir: /opt/redbox-portal
   stop_grace_period: 30m
   environment:
     PLAYWRIGHT_BASE_URL: http://localhost:${RBPORTAL_PLAYWRIGHT_PORT:-1500}
+    SCHEMA_ASSIST_MONGO_URL: mongodb://mongodb:27017
     PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: '1'
     PLAYWRIGHT_BROWSERS_PATH: /ms-playwright
     PLAYWRIGHT_STUB_URL: http://playwright-stubs:${RBPORTAL_PLAYWRIGHT_STUB_PORT:-8787}
@@ -34,6 +32,9 @@ x-playwright-service: &playwright-service
 
 x-rbportal-env: &rbportal-env
   - NODE_ENV=integrationtest
+  # playwright-mcp.js supplies the typed brand MCP opt-in.
+  - RBPORTAL_MCP_ENABLED=true
+  - PLAYWRIGHT_GENERATION_KEY=0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
   - RBPORTAL_EXPRESS_TEST_PROFILE=general
   - REDBOX_APPLICATION_CONFIG=/opt/redbox-portal/support/integration-testing/express-integration.config.cjs
   - REDBOX_SESSION_SECRET=integrationtest-only-v6-session-secret-at-least-32
@@ -81,12 +82,13 @@ x-rbportal-service: &rbportal-service
   pull_policy: never
   user: root
   volumes:
-    - '../../test:/opt/redbox-portal/test'
-    - '../../support:/opt/redbox-portal/support'
-    - '../../app.integrationtest.js:/opt/redbox-portal/app.integrationtest.js'
+    - '../../test:/opt/redbox-portal/test:ro'
+    - '../../support:/opt/redbox-portal/support:ro'
+    - '../../app.integrationtest.js:/opt/redbox-portal/app.integrationtest.js:ro'
     - '../../.tmp/playwright/attachments:/attachments'
     - '../resources/development/bootstrap-data:/opt/redbox-portal/bootstrap-data:ro'
     - '../../coverage/playwright:/tmp/coverage/playwright'
+    - '../../.tmp/playwright/logs:/opt/redbox-portal/.tmp/playwright/logs'
     - '../../.tmp/playwright/application-bundles.json:/opt/redbox-portal/playwright-application-bundles.json:ro'
   stop_grace_period: 30m
   healthcheck:
@@ -138,11 +140,36 @@ services:
     ports:
       - '${RBPORTAL_PLAYWRIGHT_PORT:-1500}:${RBPORTAL_PLAYWRIGHT_PORT:-1500}'
     image: ${RBPORTAL_IMAGE:-qcifengineering/redbox-portal:develop}
+    entrypoint: ['bash', '/mnt/source/support/integration-testing/run-playwright-redbox.sh']
+    working_dir: /mnt/source
     volumes:
-      - '../../:/opt/redbox-portal:delegated'
+      - '../../packages:/mnt/source/packages:ro'
+      - '../../angular:/mnt/source/angular:ro'
+      - '../../config:/mnt/source/config:ro'
+      - '../../api:/mnt/source/api:ro'
+      - '../../scripts:/mnt/source/scripts:ro'
+      - '../../views:/mnt/source/views:ro'
+      - '../../assets:/mnt/source/assets:ro'
+      - '../../typescript:/mnt/source/typescript:ro'
+      - '../../language-defaults:/mnt/source/language-defaults:ro'
+      - '../../support/integration-testing:/mnt/source/support/integration-testing:ro'
+      - '../../support/build:/mnt/source/support/build:ro'
+      - '../../support/resources/development/bootstrap-data:/mnt/source/support/resources/development/bootstrap-data:ro'
+      - '../../package.json:/mnt/source/package.json:ro'
+      - '../../package-lock.json:/mnt/source/package-lock.json:ro'
+      - '../../.nvmrc:/mnt/source/.nvmrc:ro'
+      - '../../.npmrc:/mnt/source/.npmrc:ro'
+      - '../../Dockerfile:/mnt/source/Dockerfile:ro'
+      - '../../.dockerignore:/mnt/source/.dockerignore:ro'
+      - '../../app.js:/mnt/source/app.js:ro'
+      - '../../app.integrationtest.js:/mnt/source/app.integrationtest.js:ro'
+      - '../../app.express.cjs:/mnt/source/app.express.cjs:ro'
+      - '../../tsconfig.json:/mnt/source/tsconfig.json:ro'
+      - '../../test/resources/config:/mnt/source/test/resources/config:ro'
       - '../../.tmp/playwright/attachments:/attachments'
-      - '../../.tmp/playwright/application-bundles.json:/opt/redbox-portal/playwright-application-bundles.json:ro'
-      - '../resources/development/bootstrap-data:/opt/redbox-portal/bootstrap-data:ro'
+      - '../../.tmp/playwright/application-bundles.json:/mnt/bundles.json:ro'
+      - '../../.tmp/playwright:/mnt/results'
+      - '../../coverage/playwright:/tmp/coverage/playwright'
     healthcheck:
       test: ['CMD-SHELL', 'curl -fsS http://localhost:$${PORT}/default/rdmp/home']
       interval: '10s'
@@ -155,20 +182,20 @@ services:
   mongodb:
     volumes:
       - '../resources/mongodb-persistence-indexes.js:/docker-entrypoint-initdb.d/20-persistence-indexes.js:ro'
-    image: mongo:9.0.4@sha256:dc28ed5a9d0fc616903c3f463bb1e53b92b49f441721b91926e87d90bf957ce8
+    image: mongo:9.0.8@sha256:b0c835c26e5997413e985000f1013c275377cd9607761c1784d486f6dd620b7f
     pull_policy: missing
     networks:
       main:
         aliases:
           - mongodb
     healthcheck:
-      test: ['CMD-SHELL', 'echo ''db.runCommand("ping").ok'' | mongosh']
+      test: ['CMD', 'mongosh', '--quiet', '--host', 'mongodb', '--eval', 'quit(db.adminCommand({ping:1}).ok === 1 ? 0 : 1)']
       interval: '10s'
       timeout: '5s'
       retries: 10
       start_period: '30s'
   solr:
-    image: solr:10.0.0
+    image: solr:10.1.0
     pull_policy: missing
     expose:
       - '8983'
@@ -187,7 +214,7 @@ services:
       - solr-precreate
       - redbox
   keycloak:
-    image: quay.io/keycloak/keycloak:26.8.1-0
+    image: quay.io/keycloak/keycloak:26.8.3-0
     pull_policy: missing
     expose:
       - '8080'
@@ -209,7 +236,7 @@ services:
       - start-dev
       - --import-realm
   email:
-    image: axllent/mailpit:latest@sha256:23fe39e81bde596a918000b3135c0f85dc8bb4c9ea6be274b051143f3e300387
+    image: axllent/mailpit:latest@sha256:0790692be935ea4420d085694f7985b1f692ca6a8771ab0e0bd8ba75ac180498
     pull_policy: missing
     expose:
       - '1025'
@@ -233,7 +260,7 @@ services:
       retries: 10
       start_period: '10s'
   playwright-stubs:
-    image: node:26.12.1-bookworm@sha256:5c4012d11d9857c42713ba511fbc19645cac1706bb710d51d42b0d301dff7f88
+    image: node:26.14.0-bookworm@sha256:9f86aa4ebc43c4d83c6c53ed61ec5b969a5204c6c59af9ff36a1d566b9b6218f
     pull_policy: missing
     working_dir: /opt/playwright-stubs
     command: ['node', 'server.cjs']

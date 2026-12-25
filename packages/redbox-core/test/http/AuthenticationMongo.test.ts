@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { spy } from 'sinon';
 import { request } from 'node:http';
 import { persistenceStatus } from '../../src/persistence/runtime';
 import { createHmac } from 'node:crypto';
@@ -19,6 +20,25 @@ describe('owned local/AAF authentication and Mongo session migration', function 
   afterEach(async () => {
     await f?.close();
   });
+  for (const method of ['bearer', 'session']) {
+    it(`does not record interactive sign-in for an existing ${method} identity`, async () => {
+      f = await authenticationFixture();
+      const headers: Record<string, string> = {};
+      if (method === 'session') {
+        const login = await localLogin(f.url);
+        assert.equal(login.status, 200);
+        headers.Cookie = responseCookie(login);
+        await login.arrayBuffer();
+      } else headers.Authorization = 'Bearer pilot-api-token';
+      const marker = '2001-01-01T00:00:00.000Z';
+      await f.identities.update('user', { id: f.user.id }, { lastLogin: marker });
+      const response = await fetch(f.url + '/__test/actor', { headers });
+      assert.equal(response.status, 200);
+      assert.equal(((await response.json()) as { id: string }).id, f.user.id);
+      assert.equal((await f.identities.one('user', { id: f.user.id }))?.lastLogin, marker);
+      assert.equal((await f.identities.list('useraudit', { action: 'login' })).length, method === 'session' ? 1 : 0);
+    });
+  }
   it('rotates anonymous sessions, returns safe users, persists audits, refreshes roles and invalidates logout', async () => {
     f = await authenticationFixture();
     const anonymous = await fetch(f.url + '/__test/session');
@@ -43,7 +63,10 @@ describe('owned local/AAF authentication and Mongo session migration', function 
     assert.notEqual(rotated, cookie);
     assert.equal(await f.native.db().collection<{ _id: string }>('authSessions').countDocuments({ _id: id }), 0);
     assert.equal((await f.identities.list('useraudit', { action: 'login' })).length, 1);
-    assert.equal((await f.identities.one('user', { id: f.user.id }))?.lastLogin != null, true);
+    const signedIn = await f.identities.one('user', { id: f.user.id });
+    assert(signedIn);
+    assert.equal(typeof signedIn.lastLogin, 'string');
+    assert.equal(new Date(String(signedIn.lastLogin)).toISOString(), signedIn.lastLogin);
     assert.equal((await fetch(f.url + '/user/info', { headers: { Cookie: cookie } })).status, 403);
     await f.identities.replaceMemberships('user', f.user.id, [f.reader.id]);
     const info = (await (await fetch(f.url + '/user/info', { headers: { Cookie: rotated } })).json()) as {
@@ -132,8 +155,13 @@ describe('owned local/AAF authentication and Mongo session migration', function 
       linkedPrimaryUserId: f.user.id,
       accountLinkState: 'linked-alias',
     });
+    const before = (await f.identities.one('user', { id: f.user.id }))?.lastLogin;
     const success = await localLogin(f.url, '', { username: 'alias', password: 'alias-password' });
     assert.equal(((await success.json()) as { user: { id: string } }).user.id, f.user.id);
+    const recorded = (await f.identities.one('user', { id: alias.id }))?.lastLogin;
+    assert.equal(typeof recorded, 'string');
+    assert.equal(new Date(String(recorded)).toISOString(), recorded);
+    assert.equal((await f.identities.one('user', { id: f.user.id }))?.lastLogin, before);
     await f.identities.update('user', { id: f.user.id }, { loginDisabled: true });
     assert.equal(
       (
@@ -184,15 +212,44 @@ describe('owned local/AAF authentication and Mongo session migration', function 
     );
   });
   it('does not publish a partly saved login when required auditing fails', async () => {
+    let auditAttempts = 0;
     f = await authenticationFixture({
       audit: async () => {
+        auditAttempts++;
         throw new Error('private-audit-details');
       },
     });
-    const res = await localLogin(f.url);
-    assert.equal(res.status, 500);
-    assert(!(await res.text()).includes('private-audit-details'));
-    assert.equal(await f.native.db().collection('authSessions').countDocuments(), 0);
+    const key = { id: f.user.id };
+    const initial = await f.identities.one('user', key);
+    assert(initial);
+    // Creation normalizes an omitted, non-nullable string to the empty string.
+    assert.equal(initial.lastLogin, '');
+    const marker = '2001-01-01T00:00:00.000Z';
+    await f.identities.update('user', key, { lastLogin: marker });
+    const seeded = await f.identities.one('user', key);
+    assert(seeded);
+    assert.equal(seeded.lastLogin, marker);
+
+    const record = spy(f.accounts, 'recordSuccessfulLogin');
+    try {
+      const res = await localLogin(f.url);
+      assert.equal(res.status, 500);
+      assert(!(await res.text()).includes('private-audit-details'));
+      assert.equal(auditAttempts, 1);
+      assert.equal(record.callCount, 0);
+      const persisted = await f.identities.one('user', key);
+      assert(persisted);
+      assert.equal(persisted.lastLogin, marker);
+      assert.equal((await f.identities.list('useraudit', { action: 'login' })).length, 0);
+      assert.equal(await f.native.db().collection('authSessions').countDocuments(), 0);
+      const cleared = responseCookie(res);
+      assert(cleared === 'redbox.v6.sid=', 'Failed login must clear the session cookie');
+      const info = await fetch(f.url + '/user/info', { headers: { Cookie: cleared }, redirect: 'manual' });
+      assert.equal(info.status, 403);
+      assert.equal(((await info.json()) as { message: string }).message, 'error-please-login');
+    } finally {
+      record.restore();
+    }
   });
   it('awaits login hooks and rejects authenticated identity replacement', async () => {
     let completed = false;

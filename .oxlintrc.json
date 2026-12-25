@@ -78,7 +78,6 @@
     {
       "files": [
         "packages/redbox-core/src/CoreService.ts",
-        "packages/redbox-core/src/controllers/webservice/*.ts",
         "packages/redbox-core/src/services/RecordsService.ts"
       ],
       "rules": {

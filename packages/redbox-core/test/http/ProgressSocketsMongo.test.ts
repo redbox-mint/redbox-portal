@@ -6,7 +6,7 @@ import { recordWriteFixture } from './recordWriteFixture';
 import { ProgressSockets } from '../../src/http/express/progressSockets';
 import { mountProgressOperationRoutes } from '../../src/http/express/progressOperations';
 import { Services } from '../../src/progress/Asynchs';
-import { initializeProgressPersistence, getProgressRepositories } from '../../src/persistence/progress/runtime';
+import { initializeOwnedProgressPersistence, getProgressRepositories } from '../../src/persistence/progress/runtime';
 import { ensureProgressPersistenceIndexes } from '../../src/persistence/progress/preflight';
 import { registerPersistenceResource, runAcceptedPersistenceWork } from '../../src/persistence/runtime';
 import { nothingLogger } from '@researchdatabox/sails-ng-common';
@@ -21,7 +21,7 @@ describe('direct owned progress sockets on real HTTP Mongo sessions', function (
   before(async () => {
     f = await recordWriteFixture(async (router, fixture, input) => {
       await ensureProgressPersistenceIndexes(fixture.owner);
-      await initializeProgressPersistence(fixture.owner);
+      await initializeOwnedProgressPersistence(fixture.owner);
       const progress = new Services.Asynchs(getProgressRepositories(fixture.owner).progress);
       sockets = new ProgressSockets({
         owner: fixture.owner,

@@ -1,3 +1,5 @@
+import { hasEditAccess } from '../../src/records/access';
+import { FormProjection } from '../../src/forms/FormProjection';
 import type { Router, RequestHandler } from 'express';
 import { AuthenticationAccounts } from '../../src/authentication/Accounts';
 import { Services as Users } from '../../src/identity/Users';
@@ -12,7 +14,7 @@ import { pilotFixture } from './pilotFixture';
 import { prepareRecordReads } from './prepareRecordReads';
 import { Services as Harvests } from '../../src/records/HarvestRuns';
 import { ensureHarvestPersistenceIndexes } from '../../src/persistence/harvest/preflight';
-import { getHarvestRepositories, initializeHarvestPersistence } from '../../src/persistence/harvest/runtime';
+import { getHarvestRepositories, initializeOwnedHarvestPersistence } from '../../src/persistence/harvest/runtime';
 import { mountHarvestMutationRoutes } from '../../src/http/express/harvestMutations';
 import { Services as Records } from '../../src/records/Records';
 import { FigshareSourceIntents } from '../../src/records/FigshareSourceIntents';
@@ -21,7 +23,7 @@ import { Services as Datastream } from '../../src/storage/StandardDatastream';
 import { Services as Solr } from '../../src/queries/Solr';
 import { RecordAuditReader } from '../../src/queries/RecordAuditReader';
 import { BrandingModel } from '../../src/model/storage/BrandingModel';
-import { getStorageRepositories, initializeStoragePersistence } from '../../src/persistence/storage/runtime';
+import { getStorageRepositories, initializeOwnedStoragePersistence } from '../../src/persistence/storage/runtime';
 import { ensureStoragePersistenceIndexes } from '../../src/persistence/storage/preflight';
 import { registerPersistenceResource } from '../../src/persistence/runtime';
 import { AgendaQueue, prepareAgendaIndexes } from '../../src/queues';
@@ -37,24 +39,7 @@ import type { StorageService } from '../../src/StorageService';
 import type { PersistenceOwner } from '../../src/persistence/owner';
 import type { RecordTypes } from '../../src/recordTypes';
 import type { Forms } from '../../src/forms/Forms';
-const {
-  createMongoStorageModule,
-  ensurePrismaStagedStorageIndexes,
-}: {
-  createMongoStorageModule(input: {
-    owner: PersistenceOwner;
-    collaborators: {
-      log: typeof nothingLogger;
-      recordTypes: Pick<RecordTypes, 'get'>;
-      forms: Pick<Forms, 'getFormByName'>;
-      disks: Pick<Disks.StorageManager, 'disk' | 'stagingDisk'>;
-      translate(key: string): string;
-      exportMaxRecords(): number;
-    };
-  }): { storage: StorageService; initialize(): Promise<void> };
-  ensurePrismaStagedStorageIndexes(owner: PersistenceOwner): Promise<unknown>;
-} = require('@researchdatabox/sails-hook-redbox-storage-mongo/extension');
-
+import { createPrismaStorage, ensurePrismaStagedStorageIndexes } from './mongoStorage';
 export async function recordWriteFixture(
   prepareAdditional?: (
     router: Router,
@@ -64,6 +49,7 @@ export async function recordWriteFixture(
       domains: Awaited<ReturnType<typeof prepareRecordReads>>;
       types: RecordTypes;
       writer: Records.Records;
+      recordPorts: ConstructorParameters<typeof Records.Records>[0];
       users: Users.Users;
       storage: StorageService;
       disks: Disks.StorageManager;
@@ -107,7 +93,7 @@ export async function recordWriteFixture(
       rootContext: '/portal',
       prepareRoutes: async (router, f, policies, types, realtime) => {
         await ensureStoragePersistenceIndexes(f.owner);
-        await initializeStoragePersistence(f.owner);
+        await initializeOwnedStoragePersistence(f.owner);
         disks = new Disks.StorageManager({
           config: {
             ...diskConfig,
@@ -127,19 +113,14 @@ export async function recordWriteFixture(
         });
         await disks.initialize();
         await ensurePrismaStagedStorageIndexes(f.owner);
-        const module = createMongoStorageModule({
-          owner: f.owner,
-          collaborators: {
+        storage = await createPrismaStorage(f.owner, {
             log: nothingLogger,
             recordTypes: types,
             forms: { getFormByName: (...args) => (domains ? domains.forms.getFormByName(...args) : of(null!)) },
             disks,
             translate: key => key,
-            exportMaxRecords: () => 1000,
-          },
-        });
-        await module.initialize();
-        storage = module.storage;
+            exportMaxRecords: 1000,
+      });
         const cfg = structuredClone(solr);
         cfg.cores.default.options = {
           host: '127.0.0.1',
@@ -147,7 +128,7 @@ export async function recordWriteFixture(
           core: 'redbox',
         };
         cfg.clientSleepTimeMillis = 0;
-        search = new Solr.SolrSearchService({ config: cfg, log: nothingLogger, retainFollowup });
+        search = new Solr.SolrSearchService({ config: cfg, log: nothingLogger, hasEditAccess, retainFollowup });
         await search.initialize();
         const audit = new RecordAuditReader({
           storage,
@@ -181,7 +162,7 @@ export async function recordWriteFixture(
           log: nothingLogger,
         });
         const intents = new FigshareSourceIntents({ config: () => null, log: nothingLogger });
-        writer = new Records.Records({
+        const recordPorts: ConstructorParameters<typeof Records.Records>[0] = {
           config: {
             record,
             recordSchema: domains.config,
@@ -190,7 +171,9 @@ export async function recordWriteFixture(
             auth: { defaultPortal: 'rdmp' },
           },
           log: nothingLogger,
-          storageService: storage,
+          consistency: new FormProjection(nothingLogger, record),
+        evaluateContextVariables: (request, record) => new ContextVariables({}, nothingLogger).evaluateContextVariables(request, record),
+        storageService: storage,
           datastreamService: datastream,
           searchService: search,
           queueService: queue,
@@ -222,7 +205,8 @@ export async function recordWriteFixture(
           wakeFigshareRecord: async () => {
             throw new Error('No configured Figshare provider');
           },
-        });
+        };
+        writer = new Records.Records(recordPorts);
         registerPersistenceResource(f.owner, 'record-write-followups', {
           drain: async () => {
             while (followups.size) await Promise.allSettled(followups);
@@ -239,7 +223,7 @@ export async function recordWriteFixture(
         const policyConfiguration = { '*': [...pilotPolicyChain] };
         mountCsrfTokenRoute(router, csrf);
         await ensureHarvestPersistenceIndexes(f.owner);
-        await initializeHarvestPersistence(f.owner);
+        await initializeOwnedHarvestPersistence(f.owner);
         const harvest = new Harvests.HarvestRunService({
           records: writer,
           storage,
@@ -293,6 +277,7 @@ export async function recordWriteFixture(
           domains,
           types,
           writer,
+        recordPorts,
           users,
           storage,
           disks,

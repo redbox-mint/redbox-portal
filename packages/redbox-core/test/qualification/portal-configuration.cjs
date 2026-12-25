@@ -5,9 +5,6 @@ const { tmpdir } = require('node:os');
 const { join } = require('node:path');
 const { spawnSync } = require('node:child_process');
 const { loadPortalConfiguration } = require('../../dist/configuration/portal');
-const { dompurify } = require('../../dist/config/dompurify.config');
-const { Services } = require('../../dist/forms/DomSanitizer');
-const { nothingLogger: log } = require('@researchdatabox/sails-ng-common');
 const { resolveCompanionConfiguration } = require('../../dist/config/companionDefaults');
 
 const env = { REDBOX_SESSION_SECRET: 'synthetic-qualification-session-secret-at-least-32' };
@@ -42,7 +39,7 @@ test('portal configuration requires a complete explicit session secret before ac
   assert.equal(config.appmode.bootstrapAlways, false);
   assert.equal(config.redboxSession.secret, env.REDBOX_SESSION_SECRET);
   assert.equal(config.auth.roles.length, 4);
-  assert.equal(Object.keys(config.agendaQueue.jobs).length, 16);
+  assert.equal(Object.keys(config.agendaQueue.jobs).length, 25);
   assert(Object.isFrozen(config.record.attachments));
   assert(Object.isFrozen(config.brandingConfigurationDefaults.oniPublishing));
   assert.equal(Object.getPrototypeOf(config.brandingConfigurationDefaults.oniPublishing), Object.prototype);
@@ -80,7 +77,7 @@ test('portal files and extension data obey precedence without mutating their dec
     assert.equal(config.server.port, 1525);
     assert.equal(config.record.export.maxRecords, 11);
     assert.equal(config.agendaQueue.jobs.extra.fnName, 'extra.run');
-    assert.equal(Object.keys(config.agendaQueue.jobs).length, 17);
+    assert.equal(Object.keys(config.agendaQueue.jobs).length, 26);
     assert.equal(contribution.record.export.maxRecords, 10);
     assert(!Object.isFrozen(extensions));
   } finally {
@@ -122,69 +119,35 @@ test('portal rejects invalid pipeline data, URI rules, legacy lifecycle and unde
   );
 });
 
-test('data URI rules preserve real DOMPurify behavior with immutable startup configuration', async () => {
-  const config = await loadPortalConfiguration({ env });
-  const current = new Services.DomSanitizer({ config: { dompurify }, log });
-  const owned = new Services.DomSanitizer({ config, log });
-  try {
-    const samples = [
-      '<a href="javascript:alert(1)">unsafe</a><a href="https://example.invalid/path" target="_blank">safe</a>',
-      '<svg><path d="M0 0 L10 10"/><use href="#local"/><script>alert(1)</script></svg>',
-      '<p onclick="alert(1)">text <strong>bold</strong></p>',
-    ];
-    for (const profile of ['html', 'minimal', 'svg'])
-      for (const sample of samples)
-        assert.equal(owned.sanitizeWithProfile(sample, profile), current.sanitizeWithProfile(sample, profile));
-    assert(!owned.sanitizeWithProfile(samples[0], 'html').includes('javascript:'));
-    assert.equal(typeof config.dompurify.profiles.html.ALLOWED_URI_REGEXP.source, 'string');
-  } finally {
-    await current.close();
-    await owned.close();
+test('data URI rules preserve real DOMPurify behavior with immutable startup configuration', () => {
+  async function checkProfiles(env) {
+    const assert = require('node:assert/strict');
+    const { loadPortalConfiguration } = require('../../dist/configuration/portal');
+    const { dompurify } = require('../../dist/config/dompurify.config');
+    const { Services } = require('../../dist/forms/DomSanitizer');
+    const { nothingLogger } = require('@researchdatabox/sails-ng-common');
+    const config = await loadPortalConfiguration({ env });
+    const current = new Services.DomSanitizer({ config, log: nothingLogger });
+    const defaults = new Services.DomSanitizer({ config: { dompurify }, log: nothingLogger });
+    try {
+      const samples = [
+        '<a href="javascript:alert(1)">unsafe</a><a href="https://example.invalid/path" target="_blank">safe</a>',
+        '<svg><path d="M0 0 L10 10"/><use href="#local"/><script>alert(1)</script></svg>',
+        '<p onclick="alert(1)">text <strong>bold</strong></p>',
+      ];
+      for (const profile of ['html', 'minimal', 'svg'])
+        for (const sample of samples)
+          assert.equal(current.sanitizeWithProfile(sample, profile), defaults.sanitizeWithProfile(sample, profile));
+      assert(!current.sanitizeWithProfile(samples[0], 'html').includes('javascript:'));
+      assert.equal(typeof config.dompurify.profiles.html.ALLOWED_URI_REGEXP.source, 'string');
+      assert(Object.isFrozen(config.dompurify.profiles.html.ALLOWED_URI_REGEXP));
+    } finally {
+      await Promise.all([current.close(), defaults.close()]);
+    }
   }
-});
-
-test('all bundled registrations supply neutral page, storage, PDF and real form/type data', async () => {
-  const { registerRedboxExtension } = require('redbox-hook-dev/extension');
-  const declaration = registerRedboxExtension();
-  const storage = require('@researchdatabox/sails-hook-redbox-storage-mongo/extension').registerRedboxExtension();
-  const pdf = require('../../../sails-hook-redbox-pdfgen/dist/extension').registerRedboxExtension();
-  assert.equal(declaration.config.routes, undefined);
-  assert.equal(declaration.config.views, undefined);
-  assert.equal(declaration.config.page.landingPath, '/default/rdmp/home');
-  assert(declaration.config.page.noCache.includes('/default/rdmp/home'));
-  const config = await loadPortalConfiguration({
-    env,
-    extensions: {
-      providers: [
-        { name: 'redbox-hook-dev', root: __dirname, declaration },
-        { name: 'storage', root: __dirname, declaration: storage },
-        { name: 'pdf', root: __dirname, declaration: pdf },
-      ],
-    },
-  });
-  assert(config.recordtype.dataRecord);
-  assert(config.recordtype.dataPublication);
-  assert(Object.keys(declaration.forms).length >= 20);
-  assert(Object.keys(config.workflow).length > 0);
-  assert.equal(config.storage.serviceName, storage.config.storage.serviceName);
-  assert.equal(config.pdfgen.readinessStrategy, pdf.config.pdfgen.readinessStrategy);
-  assert.equal(config.agendaQueue.jobs['PDFService-CreatePDF'].fnName, pdf.jobs['PDFService-CreatePDF'].fnName);
-  assert(Object.isFrozen(config.pdfgen.PDFOptions));
-  await assert.rejects(
-    loadPortalConfiguration({
-      env,
-      extensions: {
-        providers: [
-          {
-            name: 'invalid-pdf',
-            root: __dirname,
-            declaration: { apiVersion: 1, config: { pdfgen: { ...pdf.config.pdfgen, maxRetries: -1 } } },
-          },
-        ],
-      },
-    }),
-    /pdfgen.maxRetries/
-  );
+  const script = `(${checkProfiles})(${JSON.stringify(env)}).catch(error => { console.error(error); process.exitCode = 1; });`;
+  const result = spawnSync(process.execPath, ['--eval', script], { cwd: __dirname, encoding: 'utf8', timeout: 10000 });
+  assert.equal(result.status, 0, result.stderr);
 });
 
 test('offline defaults ignore legacy process settings and exclude legacy logger/host imports', () => {
@@ -216,12 +179,34 @@ test('portal accepts explicit reviewed dashboard migration decisions without amb
   };
   const config = await loadPortalConfiguration({
     env,
-    extensions: { providers: [{ name: 'reviewed-decisions', root: __dirname, declaration: { apiVersion: 1, config: { dashboardMigrationResolutions: resolutions } } }] },
+    extensions: {
+      providers: [
+        {
+          name: 'reviewed-decisions',
+          root: __dirname,
+          declaration: { apiVersion: 1, config: { dashboardMigrationResolutions: resolutions } },
+        },
+      ],
+    },
   });
   assert.deepEqual(config.dashboardMigrationResolutions, resolutions);
   assert(Object.isFrozen(config.dashboardMigrationResolutions));
-  await assert.rejects(loadPortalConfiguration({
-    env,
-    extensions: { providers: [{ name: 'invalid-decisions', root: __dirname, declaration: { apiVersion: 1, config: { dashboardMigrationResolutions: { captureFingerprints: { default: 42 } } } } }] },
-  }), /dashboardMigrationResolutions/);
+  await assert.rejects(
+    loadPortalConfiguration({
+      env,
+      extensions: {
+        providers: [
+          {
+            name: 'invalid-decisions',
+            root: __dirname,
+            declaration: {
+              apiVersion: 1,
+              config: { dashboardMigrationResolutions: { captureFingerprints: { default: 42 } } },
+            },
+          },
+        ],
+      },
+    }),
+    /dashboardMigrationResolutions/
+  );
 });

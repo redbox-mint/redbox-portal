@@ -2,10 +2,20 @@ let expect: Chai.ExpectStatic;
 
 import { normalizeSource, normalizeCategory, normalizeCrosswalk, normalizeMapping, normalizeSyncRun, isAllowedSyncRunTransition } from '../../src/persistence/vocabulary/normalization';
 const normalize = { figsharevocabularysource: normalizeSource, figsharevocabularycategory: normalizeCategory, figsharevocabularycrosswalk: normalizeCrosswalk, figsharevocabularycrosswalkmapping: normalizeMapping, figsharevocabularysyncrun: normalizeSyncRun };
-function runHook(collection: any, hook: string, record: Record<string, unknown>) {
-  try { normalize[collection](record, hook === 'beforeCreate'); return { record, error: undefined }; }
-  catch(error) { return { record, error: error as Error }; }
+function runHook(
+  collection: keyof typeof normalize,
+  hook: 'beforeCreate' | 'beforeUpdate',
+  record: Record<string, unknown>
+) {
+  try {
+    normalize[collection](record, hook === 'beforeCreate');
+    return { record, error: undefined };
+  } catch (error) {
+    if (!(error instanceof Error)) throw error;
+    return { record, error };
+  }
 }
+
 function expectOk(result: { error?: Error }): void {
   expect(result.error, result.error?.message).to.be.undefined;
 }

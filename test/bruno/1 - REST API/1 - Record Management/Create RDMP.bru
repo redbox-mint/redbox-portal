@@ -79,3 +79,7 @@ tests {
       bru.setEnvVar("researcherEmail", "researcheruser" + randomNumber + "@email.edu.au");
   });
 }
+
+script:pre-request {
+  require("./bruno-helpers.js").guard(bru, req);
+}

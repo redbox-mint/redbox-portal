@@ -7,9 +7,6 @@ x-rbportal-env: &rbportal-env
   - NODE_ENV=production
   - REDBOX_PORT=1500
   - REDBOX_APPLICATION_CONFIG=/pdf-fixtures/deployment.cjs
-  - REDBOX_SESSION_SECRET=pdf-fixture-only-session-secret-at-least-32
-  - CI=${CI:-false}
-  - RBPORTAL_COVERAGE_DIR=/tmp/coverage/mocha
 
 x-rbportal-depends: &rbportal-depends
   mongodb:
@@ -19,11 +16,11 @@ x-rbportal-depends: &rbportal-depends
 
 services:
   bruno:
-    image: node:26.12.1-bookworm@sha256:5c4012d11d9857c42713ba511fbc19645cac1706bb710d51d42b0d301dff7f88
+    image: node:26.14.0-bookworm@sha256:9f86aa4ebc43c4d83c6c53ed61ec5b969a5204c6c59af9ff36a1d566b9b6218f
     pull_policy: "missing"
     volumes:
       - "../../.tmp/junit/backend-bruno:/opt/junit/backend-bruno"
-      - "../../test/bruno:/opt/bruno-tests"
+      - "../../test/bruno:/opt/bruno-tests:ro"
     working_dir: /opt/bruno-tests
     depends_on:
       redboxportal:
@@ -33,7 +30,7 @@ services:
         aliases:
           - bruno
     entrypoint: >-
-      /bin/sh -lc "cd /opt/bruno-tests &&
+      /bin/sh -lc "cp -R /opt/bruno-tests /tmp/pdf-bruno && cd /tmp/pdf-bruno &&
       npm ci --ignore-scripts &&
       node_modules/.bin/bru run
       --env test
@@ -47,7 +44,7 @@ services:
       dockerfile: Dockerfile
       target: rehearsal
     ports:
-      - "1500:1500"
+      - "127.0.0.1:1500:1500"
     volumes:
       - "./:/pdf-fixtures:ro"
       - "pdf-attachments:/attachments"
@@ -55,23 +52,40 @@ services:
     expose:
       - "1500"
     healthcheck:
-      test: ["CMD-SHELL", "curl --fail http://localhost:1500/default/rdmp/home"]
-      interval: "10s"
-      timeout: "5s"
-      retries: 10
-      start_period: "60s"
+      test: ["CMD", "curl", "-fsS", "http://localhost:1500/readyz"]
+      interval: 10s
+      timeout: 5s
+      retries: 18
+      start_period: 60s
     environment: *rbportal-env
     networks:
       main:
         aliases:
           - redboxportal
           - rbportal
+    # Only the empty volume needs root. Drop privileges before reading fixture or application code.
+    user: "0:0"
     init: true
-    entrypoint: >-
-      /bin/bash -c "set -eu;
-      cd /opt/redbox-portal &&
-      node app.express.cjs --maintenance=indexes:ensure &&
-      exec node --enable-source-maps app.express.cjs;"
+    entrypoint:
+      - /usr/local/bin/node
+      - -e
+      - |
+        const fs = require('node:fs');
+        fs.chownSync('/attachments', 1000, 1000);
+        process.setgroups([]);
+        process.setgid('node');
+        process.setuid('node');
+        if (process.getuid() !== 1000 || process.getgid() !== 1000) throw Error('Unexpected node account');
+        for (const path of ['staging', 'primary', 'figshare']) {
+          const dir = '/attachments/' + path;
+          fs.mkdirSync(dir, {recursive: true, mode: 0o700});
+          fs.accessSync(dir, fs.constants.W_OK | fs.constants.X_OK);
+        }
+        process.env.HOME = '/home/node';
+        process.env.REDBOX_SESSION_SECRET = require('node:crypto').randomBytes(48).toString('hex');
+        process.execve('/bin/sh', ['sh', '-ec',
+          'node app.express.cjs --maintenance=indexes:ensure && exec node --enable-source-maps app.express.cjs'
+        ], process.env);
 
   mongodb:
     volumes:
@@ -83,35 +97,28 @@ services:
       main:
         aliases:
           - mongodb
-    ports:
-      - "27017:27017"
     healthcheck:
-      test: ["CMD-SHELL", 'echo ''db.runCommand("ping").ok'' | mongosh']
-      interval: "10s"
-      timeout: "5s"
+      test: ['CMD', 'mongosh', '--quiet', '--host', 'mongodb', '--eval', 'quit(db.adminCommand({ping:1}).ok === 1 ? 0 : 1)']
+      interval: 10s
+      timeout: 5s
       retries: 10
-      start_period: "30s"
+      start_period: 30s
 
   solr:
     image: solr:10.0.0@sha256:c2a983cd9a5759c3b802b7b47f48b5cfae2b34d63a9444d62730fdbdb1b5308b
     expose:
       - "8983"
-    ports:
-      - "8983:8983"
     healthcheck:
-      test: ["CMD-SHELL", "curl --fail http://localhost:8983"]
-      interval: "10s"
-      timeout: "5s"
-      retries: 10
-      start_period: "30s"
+      test: ["CMD", "curl", "-fsS", "http://localhost:8983/solr/redbox/select?q=*:*&rows=0"]
+      interval: 10s
+      timeout: 5s
+      retries: 15
+      start_period: 30s
     networks:
       main:
         aliases:
           - solr
-    entrypoint:
-      - docker-entrypoint.sh
-      - solr-precreate
-      - redbox
+    command: [solr-precreate, redbox]
 
 volumes:
   pdf-attachments:

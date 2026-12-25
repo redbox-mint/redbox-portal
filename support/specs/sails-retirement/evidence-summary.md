@@ -1,13 +1,15 @@
 # Sails retirement evidence summary
 
-This stack integrates the finished Express 5 retirement with Prisma base
+> Qualification reports, revisions, local images and rehearsal commands below describe historical artifacts only. Requalify the assembled release independently before rollout.
+
+The historical stack integrated the finished Express 5 retirement with Prisma base
 `54218bde4`. The complete historical evidence is archived on local branch
 `stack/sails-retirement` at **`853f21caa`**, under
 `support/specs/sails-retirement/evidence/`. That immutable source remains the
 reference for individual reports, probes, inventories, artifact identities,
 negative controls and rejected attempts. The evidence directory is deliberately
 absent from the review stack. Historical artifacts qualify their recorded
-revisions; the current source qualification below does not replace them.
+revisions; the archived source qualification below does not replace them.
 
 ## Phase outcomes
 

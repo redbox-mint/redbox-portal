@@ -1,79 +1,41 @@
+import { FigsharePublishing } from '../../src/configmodels/FigsharePublishing';
+import { publishingFor } from './publishingFor';
 import { nothingLogger } from '@researchdatabox/sails-ng-common';
+import { Services as Storage } from '../../src/services/StorageManagerService';
 import assert from 'node:assert/strict';
 import { firstValueFrom } from 'rxjs';
 import { ConstructFormConfigVisitor } from '../../src/visitor/construct.visitor';
 import { createQuestionTreeDiagram } from '../../src/visitor/visitor-helpers';
-import { loadPortalConfiguration } from '../../src/configuration/portal';
-import { FigsharePublishing } from '../../src/configmodels/FigsharePublishing';
-import { resolveFigsharePublishingConfigData } from '../../src/queries/FigshareStatus';
-import { Services as Navigation } from '../../src/navigation/Navigation';
-import { Services as Solr } from '../../src/queries/Solr';
-import { Services as Dashboards } from '../../src/dashboards/DashboardTypes';
-import { Services as WorkspaceTypes } from '../../src/workspaces/WorkspaceTypes';
-import { convertLegacyDashboardConfiguration } from '../../src/dashboards/DashboardLegacyConversion';
-import { getTargetSettings } from '../../src/configmodels/DashboardSettings';
-import { Services as Storage } from '../../src/storage/StorageManager';
-import { pdfgen } from '../../../sails-hook-redbox-pdfgen/src/config/pdfgen';
 import { createSinonStubLogger } from '../logger.test';
 import * as sinon from 'sinon';
+import { SOLR_EXACT_ACL_FIELDS, type SolrCoreSchema } from '../../src/config/solr.config';
+import { loadPortalConfiguration } from '../../src/configuration/portal';
+import { BrandingModel } from '../../src/model/storage/BrandingModel';
+import { Services as Dashboards } from '../../src/services/DashboardTypesService';
+import { convertLegacyDashboardConfiguration } from '../../src/services/DashboardLegacyConversion';
+import { getTargetSettings } from '../../src/configmodels/DashboardSettings';
+import { Services as Navigation } from '../../src/services/NavigationService';
+import { Services as Solr } from '../../src/services/SolrSearchService';
+import { Services as WorkspaceTypes } from '../../src/services/WorkspaceTypesService';
+
+// Load the hook source under ts-node without extending the core test project's rootDir.
+const { pdfgen } = require('../../../sails-hook-redbox-pdfgen/src/config/pdfgen');
 
 const load = (config: Record<string, unknown>) =>
   loadPortalConfiguration({
     env: { REDBOX_SESSION_SECRET: 'validation-defaults-disposable-session-secret' },
     extensions: { providers: [{ name: 'institution', root: '.', declaration: { apiVersion: 1, config } }] },
   });
-const json = <T>(value: T): T => JSON.parse(JSON.stringify(value));
 
 describe('runtime-supplied startup defaults', () => {
-  it('accepts the S3 region provider chain through the actual disk driver', async () => {
-    const previous = process.env.AWS_REGION;
-    process.env.AWS_REGION = 'ap-southeast-2';
-    try {
-      for (const region of [undefined, 'us-west-2']) {
-        const config = await load({
-          storage: {
-            primaryDisk: 'objects',
-            stagingDisk: 'objects',
-            disks: {
-              objects: {
-                driver: 's3',
-                config: { bucket: 'fixture-bucket', ...(region === undefined ? {} : { region }) },
-              },
-            },
-          },
-        });
-        const service = new Storage.StorageManager({ config: config.storage, log: nothingLogger });
-        await service.initialize();
-        const disk = service.disk('objects');
-        const driver = Reflect.get(disk, 'driver');
-        const stop = new Error('stop before network');
-        let selected: { config: { region(): Promise<string> }; destroy(): void } | undefined;
-        driver.createHeadObjectCommand = (client: NonNullable<typeof selected>) => {
-          selected = client;
-          throw stop;
-        };
-        await assert.rejects(driver.exists('probe'), error => error === stop);
-        assert(selected);
-        assert.equal(await selected.config.region(), region || process.env.AWS_REGION);
-        selected.destroy();
-      }
-      await assert.rejects(
-        load({ storage: { disks: { objects: { driver: 's3', config: { bucket: 'fixture', region: '' } } } } }),
-        /region/
-      );
-    } finally {
-      if (previous === undefined) delete process.env.AWS_REGION;
-      else process.env.AWS_REGION = previous;
-    }
-  });
-
+  const json = <T>(value: T): T => JSON.parse(JSON.stringify(value));
+  const resolvePublishing = (config: Awaited<ReturnType<typeof load>>, requireToken = true) => {
+    return publishingFor(config).resolveFigsharePublishingConfig(undefined, { requireToken });
+  };
   it('accepts Figshare model defaults without filling or mutating the supplied startup object', async () => {
     const disabled = await load({ brandingConfigurationDefaults: { figsharePublishing: { enabled: false } } });
     assert.deepEqual(disabled.brandingConfigurationDefaults.figsharePublishing, { enabled: false });
-    assert.equal(
-      resolveFigsharePublishingConfigData(disabled.brandingConfigurationDefaults, disabled.figshareDev, 'production'),
-      null
-    );
+    assert.equal(resolvePublishing(disabled), null);
   });
 
   const defaults = json(new FigsharePublishing());
@@ -93,18 +55,18 @@ describe('runtime-supplied startup defaults', () => {
       const key = path.at(-1);
       assert(key !== undefined);
       Reflect.deleteProperty(parent, key);
+      const before = structuredClone(supplied);
       const config = await load({ brandingConfigurationDefaults: { figsharePublishing: supplied } });
       assert.deepEqual(config.brandingConfigurationDefaults.figsharePublishing, supplied);
-      const resolved = resolveFigsharePublishingConfigData(
-        config.brandingConfigurationDefaults,
-        config.figshareDev,
-        'production',
-        { requireToken: false }
-      );
+      assert(Object.isFrozen(config.brandingConfigurationDefaults.figsharePublishing));
+      const resolved = resolvePublishing(config, false);
+      assert.deepEqual(supplied, before);
+      assert(!Object.isFrozen(supplied));
       if (path.join('.') === 'enabled') assert.equal(resolved, null);
       else {
         assert(resolved);
         const { runtime, ...actual } = resolved;
+        assert.equal(runtime.mode, 'live');
         assert.deepEqual(json(actual), { ...defaults, enabled: true }, path.join('.'));
       }
     });
@@ -133,21 +95,23 @@ describe('runtime-supplied startup defaults', () => {
         adminSidebar: { sections: [{ id: 'research', titleKey: 'section', items: [link] }], footerLinks: [link] },
       },
     });
+    const req = { isAuthenticated: () => true, user: {}, path: '/' };
     const navigation = new Navigation.Navigation({
-      configuration: config.brandingConfigurationDefaults,
-      context: { isAuthenticated: true, user: {}, brand: null, brandPortalPath: '/default/rdmp', currentPath: '/' },
-      appmode: config.appmode,
-      log: createSinonStubLogger(sinon),
-      translate: key => key,
-      hasRole: () => true,
+      context: { request: req, isAuthenticated: true, user: req.user, currentPath: req.path,
+        brand: null, brandPortalPath: '/default/rdmp' },
+      configuration: config.brandingConfigurationDefaults, appmode: config.appmode,
+      log: { ...nothingLogger, error: () => assert.fail('navigation error'), warn: () => assert.fail('navigation warning') },
+      translate: key => key, hasRole: () => false,
     });
-    const menuItem = (await navigation.resolveMenu()).items[0]?.children?.[0];
-    assert(menuItem);
-    assert.equal(menuItem.href, '/default/rdmp/research');
-    assert.equal((await navigation.resolveHomePanels()).panels[0].columnClass, 'col-md-3 homepanel');
-    const sidebar = await navigation.resolveAdminSidebar();
-    assert.equal(sidebar.sections[0].defaultExpanded, true);
-    assert.equal(sidebar.footerLinks[0].label, 'link');
+    const menu = await navigation.resolveMenu(req);
+    assert.equal(menu.showSearch, true);
+    assert.equal(menu.items[0]?.children?.[0]?.href, '/default/rdmp/research');
+    const home = await navigation.resolveHomePanels(req);
+    assert.equal(home.panels[0]?.columnClass, 'col-md-3 homepanel');
+    assert.equal(home.panels[0]?.items[0]?.href, '/default/rdmp/research');
+    const sidebar = await navigation.resolveAdminSidebar(req);
+    assert.equal(sidebar.sections[0]?.defaultExpanded, true);
+    assert.equal(sidebar.footerLinks[0]?.label, 'link');
     for (const settings of [
       { menu: { items: [{ href: '/' }] } },
       { homePanels: { panels: [{ titleKey: 'panel', iconClass: 'book', columnClass: 1, items: [link] }] } },
@@ -157,115 +121,119 @@ describe('runtime-supplied startup defaults', () => {
   });
 
   it('accepts omitted Solr schema lists and field-type flags in the real reconciliation consumer', async () => {
-    for (const schema of [{}, { 'add-field': [{ name: 'institution', type: 'string' }] }]) {
-      const config = await load({
-        solr: { cores: { institution: { options: { host: 'solr', port: 8983, core: 'institution' }, schema } } },
+    const field = { name: 'institution', type: 'string' };
+    const options = { host: 'solr.invalid', port: 8983, core: 'institution' };
+    const loadSchema = (schema: unknown) => load({ solr: { cores: { institution: { options, schema } } } });
+    const service = new Solr.SolrSearchService({
+      config: (await loadSchema({})).solr, log: nothingLogger,
+      hasEditAccess: sinon.stub(), retainFollowup: () => assert.fail('Unexpected follow-up'),
+    });
+    const empty = { 'add-field': [], 'add-dynamic-field': [], 'add-copy-field': [] };
+    const schemas: SolrCoreSchema[] = [{}, empty, { 'add-field': [field] }];
+    for (const schema of schemas) {
+      const config = await loadSchema(schema);
+      const core = config.solr.cores.institution;
+      assert.deepEqual(core.schema, schema);
+      const fields = [...(schema['add-field'] ?? []), ...SOLR_EXACT_ACL_FIELDS];
+      assert.deepEqual(service['getMissingSchemaDefinitions']('institution', core, {}), {
+        ...empty,
+        'add-field': fields,
       });
-      const service = new Solr.SolrSearchService({
-        config: config.solr,
-        log: createSinonStubLogger(sinon),
-        retainFollowup: work => work,
-      });
-      const missing = Reflect.get(service, 'getMissingSchemaDefinitions').call(
-        service,
-        'institution',
-        config.solr.cores.institution,
-        {}
-      );
-      assert.deepEqual(missing, {
-        'add-field': schema['add-field'] || [],
-        'add-dynamic-field': [],
-        'add-copy-field': [],
-      });
-      assert.equal(
-        Reflect.get(service, 'schemaFieldsMatch').call(
-          service,
-          { name: 'institution', type: 'string' },
-          { name: 'institution', type: 'string', indexed: true, stored: true }
-        ),
-        true
-      );
+      assert.deepEqual(service['getMissingSchemaDefinitions']('institution', core, { fields }), empty);
     }
-    await assert.rejects(
-      load({
-        solr: {
-          cores: { default: { schema: { 'add-field': [{ name: 'institution', type: 'string', indexed: 'false' }] } } },
+    const live = { ...field, indexed: true, stored: true };
+    assert.equal(service['schemaFieldsMatch'](field, live), true);
+    assert.equal(service['schemaFieldsMatch']({ ...field, stored: false }, live), false);
+    assert.equal(service['schemaFieldsMatch']({ ...field, indexed: false }, live), false);
+    for (const schema of [
+      { 'add-field': [{ ...field, indexed: 'false' }] },
+      { 'add-dynamic-field': [{ ...field, stored: 1 }] },
+      { 'add-copy-field': [{ source: 'title' }] },
+      { 'add-field': false },
+    ])
+      await assert.rejects(loadSchema(schema), /invalid domain data/);
+  });
+
+  it('accepts omitted workspace display fields that the service and UI treat as optional', async () => {
+    const workspace = { name: 'institution', label: 'Institution workspace' };
+    const loadWorkspace = (institution: unknown) => load({ workspacetype: { institution } });
+    const createDefinition = sinon.stub().resolves({ id: 'created' });
+    const service = new WorkspaceTypes.WorkspaceTypes({
+      references: { workspaceTypes: { createDefinition, listForBrand: sinon.stub(), findByName: sinon.stub(),
+        setLogo: sinon.stub(), removeForBrand: sinon.stub() } },
+      config: { workspacetype: {} }, log: nothingLogger, bootstrapProviders: [],
+    });
+    for (const input of [workspace, { ...workspace, externallyProvisioned: false }]) {
+      const config = await loadWorkspace(input);
+      assert.deepEqual(config.workspacetype.institution, input);
+      await firstValueFrom(service.create({ id: 'brand' }, config.workspacetype.institution));
+      assert.deepEqual(createDefinition.lastCall.args, [
+        {
+          branding: 'brand',
+          subtitle: undefined,
+          description: undefined,
+          logo: undefined,
+          externallyProvisioned: undefined,
+          ...input,
         },
-      }),
-      /invalid domain data/
-    );
+      ]);
+    }
+    sinon.assert.calledTwice(createDefinition);
+    for (const input of [
+      { ...workspace, logo: false },
+      { ...workspace, description: 1 },
+      { ...workspace, subtitle: [] },
+      { ...workspace, externallyProvisioned: 'false' },
+      { name: workspace.name },
+      { label: workspace.label },
+    ])
+      await assert.rejects(loadWorkspace(input), /invalid domain data/);
   });
 
   it('accepts empty or omitted dashboard profile formatting before its normalizer supplies defaults', async () => {
+    const createDefinition = sinon.stub().returnsArg(0);
+    const service = new Dashboards.DashboardTypes({
+      references: { dashboardTypes: {
+        findByName: async () => null, createDefinition, listForBrand: sinon.stub(),
+        reviseDefinition: sinon.stub(), removeForBrand: sinon.stub(),
+      } },
+      configuration: { appConfigs: {
+        listForBrand: sinon.stub(), findForBrandAndKey: sinon.stub(), createConfiguration: sinon.stub(),
+        replaceForBrandAndKey: sinon.stub(), removeForBrandAndKey: sinon.stub(),
+      } },
+      config: await load({}), log: nothingLogger, recordTypes: { get: sinon.stub() },
+      dashboardConfig: { getRuntimeTargetSettings: sinon.stub() },
+    });
+    const brand = Object.assign(new BrandingModel(), { id: 'brand', name: 'default' });
+    const custom = { title: 'Custom', variable: 'metadata.custom', template: '{{metadata.custom}}' };
     for (const declaration of [
       { description: 'Institution profile' },
       { formatRules: {} },
       { tableConfig: {} },
       { tableConfig: { noDataMsg: 'No institution records' } },
       { tableConfig: { rowConfig: [] } },
+      { tableConfig: { rowConfig: [custom] } },
     ]) {
       const config = await load({ dashboardtype: { institution: declaration } });
-      let stored:
-        | { formatRules: unknown; tableConfig: { rowConfig: Array<{ variable: string }>; noDataMsg?: unknown } }
-        | undefined;
-      const service = new Dashboards.DashboardTypes({
-        config,
-        references: {
-          dashboardTypes: {
-            findByName: async () => null,
-            createDefinition: async (value: NonNullable<typeof stored>) => {
-              stored = value;
-              return value;
-            },
-          },
-        },
-        log: createSinonStubLogger(sinon),
-      } as unknown as ConstructorParameters<typeof Dashboards.DashboardTypes>[0]);
-      await firstValueFrom(
-        service.create(
-          { id: 'brand', name: 'default' } as Parameters<Dashboards.DashboardTypes['create']>[0],
-          'institution',
-          config.dashboardtype.institution as unknown as Parameters<Dashboards.DashboardTypes['create']>[2]
-        )
-      );
-      assert(stored);
+      const profile = config.dashboardtype.institution;
+      const before = structuredClone(profile);
+      const created = await firstValueFrom(service.create(brand, 'institution', profile));
+      const stored = createDefinition.lastCall.firstArg;
+      assert.deepEqual(profile, before);
       assert.deepEqual(stored.formatRules, {});
-      if ('tableConfig' in declaration && declaration.tableConfig && 'rowConfig' in declaration.tableConfig)
-        assert.deepEqual(stored.tableConfig.rowConfig, []);
-      else assert.equal(stored.tableConfig.rowConfig[0]!.variable, 'metadata.title');
-      if ('tableConfig' in declaration && declaration.tableConfig && 'noDataMsg' in declaration.tableConfig)
+      assert.deepEqual(created.tableConfig, stored.tableConfig);
+      assert.notEqual(created.tableConfig.rowConfig, stored.tableConfig.rowConfig);
+      const rows = profile.tableConfig?.rowConfig;
+      if (rows) {
+        assert.deepEqual(stored.tableConfig.rowConfig, rows);
+        assert.notEqual(stored.tableConfig.rowConfig, rows);
+        if (rows.length) assert.notEqual(stored.tableConfig.rowConfig[0], rows[0]);
+      } else assert.equal(stored.tableConfig.rowConfig[0]?.variable, 'metadata.title');
+      if (declaration.tableConfig && 'noDataMsg' in declaration.tableConfig)
         assert.equal(stored.tableConfig.noDataMsg, declaration.tableConfig.noDataMsg);
     }
     await assert.rejects(
       load({ dashboardtype: { institution: { formatRules: { filterBy: { filterMode: 'invalid' } } } } }),
-      /invalid domain data/
-    );
-  });
-
-  it('accepts omitted workspace display fields that the service and UI treat as optional', async () => {
-    const config = await load({
-      workspacetype: { institution: { name: 'institution', label: 'Institution workspace' } },
-    });
-    let stored: Record<string, unknown> | undefined;
-    const service = new WorkspaceTypes.WorkspaceTypes({
-      config,
-      log: createSinonStubLogger(sinon),
-      bootstrapProviders: [],
-      references: {
-        workspaceTypes: {
-          createDefinition: async (values: Record<string, unknown>) => {
-            stored = values;
-            return values;
-          },
-        },
-      } as unknown as ConstructorParameters<typeof WorkspaceTypes.WorkspaceTypes>[0]['references'],
-    });
-    await firstValueFrom(service.create({ id: 'brand' }, config.workspacetype.institution));
-    assert(stored);
-    assert.equal(stored.name, 'institution');
-    for (const key of ['subtitle', 'description', 'logo']) assert.equal(stored[key], undefined);
-    await assert.rejects(
-      load({ workspacetype: { institution: { name: 'institution', label: 'Workspace', logo: false } } }),
       /invalid domain data/
     );
   });
@@ -322,6 +290,54 @@ describe('runtime-supplied startup defaults', () => {
       load({ dashboardtype: { institution: { tableConfig: { rowConfig: false } } } }),
       /invalid domain data/
     );
+  });
+
+  it('accepts the S3 region provider chain through the actual disk driver', async () => {
+    const previous = process.env.AWS_REGION;
+    process.env.AWS_REGION = 'ap-southeast-2';
+    try {
+      for (const region of [undefined, 'us-west-2']) {
+        const config = await load({
+          storage: {
+            primaryDisk: 'objects',
+            stagingDisk: 'objects',
+            disks: {
+              objects: {
+                driver: 's3',
+                config: { bucket: 'fixture-bucket', ...(region === undefined ? {} : { region }) },
+              },
+            },
+          },
+        });
+        assert(config.storage.disks?.objects);
+        const storage = { ...config.storage, disks: { objects: config.storage.disks.objects } };
+        const service = new Storage.StorageManager({ config: storage, log: nothingLogger });
+        await Reflect.get(service, 'processDynamicImports').call(service);
+        await service.bootstrap();
+        const disk = service.disk('objects');
+        const driver = Reflect.get(disk, 'driver');
+        const stop = new Error('stop before network');
+        let selected: { config: { region(): Promise<string> }; destroy(): void } | undefined;
+        driver.createHeadObjectCommand = (client: NonNullable<typeof selected>) => {
+          selected = client;
+          throw stop;
+        };
+        try {
+          await assert.rejects(driver.exists('probe'), error => error === stop);
+          assert(selected);
+          assert.equal(await selected.config.region(), region || process.env.AWS_REGION);
+        } finally {
+          selected?.destroy();
+        }
+      }
+      await assert.rejects(
+        load({ storage: { disks: { objects: { driver: 's3', config: { bucket: 'fixture', region: '' } } } } }),
+        /region/
+      );
+    } finally {
+      if (previous === undefined) delete process.env.AWS_REGION;
+      else process.env.AWS_REGION = previous;
+    }
   });
 
   it('accepts the same job names in arrays as in named maps', async () => {
@@ -389,8 +405,21 @@ describe('runtime-supplied startup defaults', () => {
     );
   });
 
+  it('preserves explicit question arrays and rejects malformed reusable form lists', async () => {
+    const loadTree = (questions: unknown) =>
+      load({
+        reusableFormDefinitions: {
+          institution: [{ name: 'tree', component: { class: 'QuestionTreeComponent', config: { questions } } }],
+        },
+      });
+    const config = await loadTree([]);
+    assert.deepEqual(config.reusableFormDefinitions.institution[0].component.config, { questions: [] });
+    for (const questions of [null, {}, [false]]) await assert.rejects(loadTree(questions), /invalid domain data/);
+  });
+
   it('accepts an empty PDF filename prefix without coercion', async () => {
     const config = await load({ pdfgen: { ...pdfgen, pdfPrefix: '' } });
+    assert(config.pdfgen);
     assert.equal(config.pdfgen.pdfPrefix, '');
     await assert.rejects(load({ pdfgen: { ...pdfgen, pdfPrefix: false } }), /pdfPrefix/);
   });
@@ -407,9 +436,27 @@ describe('runtime-supplied startup defaults', () => {
       assert.deepEqual(config.pdfgen.PDFOptions, options);
     }
     const zeroTimeout = await load({ pdfgen: { ...pdfgen, readinessTimeout: 0 } });
+    assert(zeroTimeout.pdfgen);
     assert.equal(zeroTimeout.pdfgen.readinessTimeout, 0);
     await assert.rejects(load({ pdfgen: { ...pdfgen, readinessTimeout: -1 } }), /readinessTimeout/);
     for (const PDFOptions of [{ format: 'not-paper' }, { width: {} }, { margin: { top: false } }])
       await assert.rejects(load({ pdfgen: { ...pdfgen, PDFOptions } }), /PDFOptions/);
+  });
+
+  it('preserves omitted, disabled and enabled PDF related-data waits', async () => {
+    const { waitForRelatedData, ...legacy } = pdfgen;
+    assert.equal(waitForRelatedData, false);
+    for (const settings of [legacy, pdfgen, { ...pdfgen, waitForRelatedData: true }]) {
+      const expected = structuredClone(settings);
+      const config = await load({ pdfgen: settings });
+      assert.deepEqual(config.pdfgen, expected);
+      assert.deepEqual(settings, expected);
+    }
+  });
+
+  it('rejects malformed and unknown PDF related-data settings', async () => {
+    for (const waitForRelatedData of ['true', 0, null])
+      await assert.rejects(load({ pdfgen: { ...pdfgen, waitForRelatedData } }), /waitForRelatedData/);
+    await assert.rejects(load({ pdfgen: { ...pdfgen, waitForRelatedDataX: false } }), /waitForRelatedDataX/);
   });
 });

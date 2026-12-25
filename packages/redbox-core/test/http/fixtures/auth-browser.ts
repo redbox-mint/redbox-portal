@@ -5,7 +5,7 @@ import ejs from 'ejs';
 import { authenticationFixture } from '../authenticationFixture';
 
 async function main() {
-  const template = await readFile(path.resolve('../../views/default/default/layout.ejs'), 'utf8');
+  const template = await readFile(path.resolve(__dirname, '../../../../../views/default/default/layout.ejs'), 'utf8');
   const form = template.match(/<form class="redbox-logout"[\s\S]*?<\/form>/)?.[0];
   if (!form) throw new Error('Missing production logout form');
   const f = await authenticationFixture({

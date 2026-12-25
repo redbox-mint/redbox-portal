@@ -25,3 +25,7 @@ tests {
     expect(normalized).to.deep.equal(JSON.parse(bru.getEnvVar("recordSchemaInaccessibleProblem")));
   });
 }
+
+script:pre-request {
+  require("./bruno-helpers.js").guard(bru, req);
+}

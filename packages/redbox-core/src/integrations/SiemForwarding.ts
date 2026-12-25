@@ -42,6 +42,10 @@ export namespace Services {
       this.draining = true;
       await Promise.allSettled(this.active);
     }
+    public close(): Promise<void> {
+      return this.drain();
+    }
+
     private accept<T>(operation: () => Promise<T>): Promise<T> {
       if (this.draining) return Promise.reject(new Error('SIEM workers are draining.'));
       const pending = Promise.resolve().then(operation);

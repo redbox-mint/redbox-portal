@@ -1,55 +1,91 @@
-import * as _ from 'lodash';
 import {createSinonStubLogger} from "../logger.test";
 
 let expect: Chai.ExpectStatic;
-import("chai").then(mod => expect = mod.expect);
+
 import * as sinon from 'sinon';
-import { stubCacheEntryRepository } from '../helpers/cacheRepository';
-import { createDomainFixture } from './testHelper';
+import type { CacheEntryRepository } from '../../src/persistence/cache/CacheEntryRepository';
+import { firstValueFrom } from 'rxjs';
+import * as fs from 'node:fs';
+import * as os from 'node:os';
+import * as path from 'node:path';
+import { isEmpty } from 'lodash';
+import { Services } from '../../src/services/CacheService';
+
+function repository() {
+  return {
+    expirePreviews: sinon.stub().resolves(),
+    consumePartyTicket: sinon.stub().resolves(false),
+    releaseSourceClaim: sinon.stub().resolves(),
+    findByName: sinon.stub().resolves(null),
+    create: sinon.stub().resolves(),
+    updateByName: sinon.stub().resolves(),
+    deleteById: sinon.stub().resolves(),
+  } satisfies CacheEntryRepository;
+}
 
 describe('CacheService', function() {
-  let CacheService: any;
-  let fixture: any;
-  let mockRepository: ReturnType<typeof stubCacheEntryRepository>;
+  let mockRepository: ReturnType<typeof repository>;
+  let log: ReturnType<typeof createSinonStubLogger>;
+  let config: { appPath: string; custom_cache: { cacheExpiry: number; checkPeriod: number } };
+  let cacheService: any;
+
+  before(async function() {
+    expect = (await import('chai')).expect;
+  });
 
   beforeEach(function() {
-    fixture = createDomainFixture({
-      config: {
-        appPath: '/app',
-        custom_cache: {
-          cacheExpiry: 3600,
-          checkPeriod: 600
-        },
-        angularDev: 'true' // Disable NG file hash building for tests
-      },
-      log: createSinonStubLogger(sinon),
-    });
-
-    mockRepository = stubCacheEntryRepository();
-
+    mockRepository = repository();
+    log = createSinonStubLogger(sinon);
+    config = { appPath: '/app', custom_cache: { cacheExpiry: 3600, checkPeriod: 600 } };
+    cacheService = new Services.Cache({ config, log, entries: () => mockRepository });
   });
 
   afterEach(function() {
-    sinon.restore();
+    try {
+      cacheService.cache?.close?.();
+    } finally {
+      sinon.restore();
+    }
   });
 
   describe('bootstrap', function() {
     it('should initialize the cache with config options', async function() {
-      const { Services } = require('../../src/services/CacheService');
-      const cacheService = new Services.Cache({ config: fixture.config, log: fixture.log, entries: () => mockRepository });
-
-      await cacheService.bootstrap();
+      const root = fs.mkdtempSync(path.join(os.tmpdir(), 'cache-bootstrap-'));
+      config.appPath = root;
+      try {
+        await cacheService.bootstrap();
+      } finally {
+        fs.rmSync(root, { recursive: true, force: true });
+      }
 
       // Should have called log.verbose with cache options
-      expect(fixture.log.verbose.called).to.be.true;
+      expect(log.verbose.called).to.be.true;
     });
+  });
+
+  it('resolves the hashed initial stylesheet once and falls back when absent', async function() {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'admin-initial-'));
+    config.appPath = root;
+    config.custom_cache.checkPeriod = 0;
+    try {
+      await cacheService.bootstrap();
+      expect(cacheService.getAdminInitialStylesheet()).to.equal('');
+      const styles = path.join(root, '.tmp/public/default/default/styles');
+      fs.mkdirSync(styles, { recursive: true });
+      fs.writeFileSync(path.join(styles, 'admin-initial.min.css'), 'stable');
+      const versioned = 'admin-initial.012345abcdef.min.css';
+      fs.writeFileSync(path.join(styles, versioned), 'versioned');
+      await cacheService.bootstrap();
+      expect(cacheService.exports().getAdminInitialStylesheet()).to.equal(versioned);
+      fs.rmSync(styles, { recursive: true });
+      expect(cacheService.getAdminInitialStylesheet()).to.equal(versioned);
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
   });
 
   describe('get', function() {
     it('should return cached data from local cache when available', function(done) {
-      const { Services } = require('../../src/services/CacheService');
-      const cacheService = new Services.Cache({ config: fixture.config, log: fixture.log, entries: () => mockRepository });
-
       // Set up the cache first
       cacheService.cache = {
         get: sinon.stub().returns({ data: 'cached-value' }),
@@ -66,9 +102,6 @@ describe('CacheService', function() {
     });
 
     it('should query database when local cache misses', function(done) {
-      const { Services } = require('../../src/services/CacheService');
-      const cacheService = new Services.Cache({ config: fixture.config, log: fixture.log, entries: () => mockRepository });
-
       const mockDbData = {
         id: 'test-id',
         name: 'test-key',
@@ -92,8 +125,7 @@ describe('CacheService', function() {
       });
     });
 
-    it('should return null when database entry is expired', function() {
-      // Test the logic directly without relying on observable chain
+    it('should return null when database entry is expired', async function() {
       const expiredDbData = {
         id: 'test-id',
         name: 'test-key',
@@ -106,22 +138,28 @@ describe('CacheService', function() {
       const isExpired = (now - expiredDbData.ts_added) > cacheExpiry;
 
       expect(isExpired).to.be.true;
+      mockRepository.findByName.resolves(expiredDbData);
+      cacheService.cache = { get: sinon.stub(), set: sinon.stub() };
+      expect(await firstValueFrom(cacheService.get('test-key'))).to.equal(null);
+      sinon.assert.calledOnceWithExactly(mockRepository.findByName, 'test-key');
+      sinon.assert.notCalled(cacheService.cache.set);
     });
 
-    it('should return null when no database entry exists', function() {
+    it('should return null when no database entry exists', async function() {
       // Test that empty data is handled correctly
       const emptyDbData = null;
-      const isEmpty = _.isEmpty(emptyDbData);
+      mockRepository.findByName.resolves(emptyDbData);
 
-      expect(isEmpty).to.be.true;
+      expect(isEmpty(emptyDbData)).to.be.true;
+      cacheService.cache = { get: sinon.stub(), set: sinon.stub() };
+      expect(await firstValueFrom(cacheService.get('test-key'))).to.equal(null);
+      sinon.assert.calledOnceWithExactly(mockRepository.findByName, 'test-key');
+      sinon.assert.notCalled(cacheService.cache.set);
     });
   });
 
   describe('set', function() {
-    it('should update local cache', function() {
-      const { Services } = require('../../src/services/CacheService');
-      const cacheService = new Services.Cache({ config: fixture.config, log: fixture.log, entries: () => mockRepository });
-
+    it('should update local cache', async function() {
       const mockLocalCache = {
         get: sinon.stub().returns(undefined),
         set: sinon.stub()
@@ -134,13 +172,13 @@ describe('CacheService', function() {
       cacheService.set('test-key', { value: 'test-data' });
 
       expect(mockLocalCache.set.calledWith('test-key', { value: 'test-data' })).to.be.true;
+      await new Promise<void>(resolve => setImmediate(resolve));
+      sinon.assert.calledOnce(mockRepository.create);
     });
   });
 
   describe('getNgAppFileHash', function() {
     it('should return empty hash when app not in hash map', function() {
-      const { Services } = require('../../src/services/CacheService');
-      const cacheService = new Services.Cache({ config: fixture.config, log: fixture.log, entries: () => mockRepository });
       cacheService.ngFileAppHash = {};
 
       const result = cacheService.getNgAppFileHash('unknown-app', 'main');
@@ -149,8 +187,6 @@ describe('CacheService', function() {
     });
 
     it('should return hash with prefix and suffix when available', function() {
-      const { Services } = require('../../src/services/CacheService');
-      const cacheService = new Services.Cache({ config: fixture.config, log: fixture.log, entries: () => mockRepository });
       cacheService.ngFileAppHash = {
         'my-app': {
           main: 'abc123'
@@ -163,8 +199,6 @@ describe('CacheService', function() {
     });
 
     it('should return hash with prefix/suffix when insertEvenOnEmpty is true and hash is empty', function() {
-      const { Services } = require('../../src/services/CacheService');
-      const cacheService = new Services.Cache({ config: fixture.config, log: fixture.log, entries: () => mockRepository });
       cacheService.ngFileAppHash = {
         'my-app': {
           main: ''
@@ -179,8 +213,6 @@ describe('CacheService', function() {
 
   describe('exports', function() {
     it('should export bootstrap, get, set, and getNgAppFileHash methods', function() {
-      const { Services } = require('../../src/services/CacheService');
-      const cacheService = new Services.Cache({ config: fixture.config, log: fixture.log, entries: () => mockRepository });
       const exported = cacheService.exports();
 
       expect(exported).to.have.property('bootstrap');

@@ -1,81 +1,143 @@
-import { expect } from 'chai';
-import fs from 'node:fs';
-import os from 'node:os';
+import assert from 'node:assert/strict';
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { PageArtifacts } from '../../src/pages/Artifacts';
 import { pageLocals } from '../../src/pages/locals';
 
-const input = { root: '', origin: 'http://localhost', brand: { name: 'default' }, portal: 'portal',
-  typeface: null, faviconUrl: '/default/portal/images/favicon', settings: {}, config: {},
-  t: (key: string) => key, param: () => undefined, bundleHash: () => '', hasRole: () => false };
+describe('Rendering with request locals and declared view roots', () => {
+  const brand = 'mybrand';
+  const portal = 'myportal';
+  const scope = brand + '/' + portal;
+  let directory: string;
+  let core: string;
+  let extension: string;
+  let artifacts: PageArtifacts;
 
-describe('Explicit page locals and installed partial artifacts', () => {
-  describe('displayValue', () => {
-    it('returns the default when a key path is absent', () => {
-      expect(pageLocals(input, {}).displayValue('user.name', 'defaultName')).to.equal('defaultName');
-    });
-    it('returns a simple local value', () => {
-      expect(pageLocals(input, { username: 'testuser' }).displayValue('username', 'default')).to.equal('testuser');
-    });
-    it('returns the default when an intermediate key is null', () => {
-      expect(pageLocals(input, { user: null }).displayValue('user.name', 'defaultName')).to.equal('defaultName');
-    });
-    it('defaults to an empty string', () => {
-      expect(pageLocals(input, {}).displayValue('nonexistent')).to.equal('');
-    });
+  function locals(values: Record<string, unknown> = {}) {
+    return pageLocals({
+      root: '/repository', origin: 'https://example.invalid', brand: { name: brand }, portal,
+      typeface: null, faviconUrl: '', settings: {}, config: {}, t: key => key,
+      param: () => undefined, bundleHash: () => '', hasRole: () => false,
+    }, values);
+  }
+
+  function write(root: string, name: string, source: string) {
+    const file = path.join(root, name);
+    mkdirSync(path.dirname(file), { recursive: true });
+    writeFileSync(file, source);
+    return file;
+  }
+
+  beforeEach(() => {
+    directory = realpathSync(mkdtempSync(path.join(tmpdir(), 'redbox-view-render-')));
+    core = path.join(directory, 'core');
+    extension = path.join(directory, 'extension');
+    const assets = path.join(directory, 'assets');
+    for (const root of [core, extension, assets]) mkdirSync(root);
+    artifacts = new PageArtifacts([extension, core], [assets]);
   });
-  describe('declared partial roots', () => {
-    let directory: string;
-    let views: string;
-    let assets: string;
-    const write = (name: string, content = 'partial') => {
-      const file = path.join(views, name);
-      fs.mkdirSync(path.dirname(file), { recursive: true });
-      fs.writeFileSync(file, content);
-      return file;
-    };
-    beforeEach(() => {
-      directory = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'redbox-page-artifacts-')));
-      views = path.join(directory, 'views'); assets = path.join(directory, 'assets');
-      fs.mkdirSync(views); fs.mkdirSync(assets);
-    });
-    afterEach(() => fs.rmSync(directory, { recursive: true, force: true }));
-    it('reports a missing partial instead of fabricating an installed path', () => {
-      expect(new PageArtifacts([views], [assets]).view('partial.ejs', 'default', 'portal')).to.equal(undefined);
-    });
-    it('checks the brand and portal path first', () => {
-      const expected = write('mybrand/myportal/partial.ejs');
-      write('default/myportal/partial.ejs'); write('default/default/partial.ejs');
-      expect(new PageArtifacts([views], [assets]).view('partial.ejs', 'mybrand', 'myportal')).to.equal(expected);
-    });
-    it('falls back to the default brand for the requested portal', () => {
-      const expected = write('default/myportal/partial.ejs'); write('default/default/partial.ejs');
-      expect(new PageArtifacts([views], [assets]).view('partial.ejs', 'mybrand', 'myportal')).to.equal(expected);
-    });
-    it('falls back to the default brand and portal', () => {
-      const expected = write('default/default/partial.ejs');
-      expect(new PageArtifacts([views], [assets]).view('partial.ejs', 'mybrand', 'myportal')).to.equal(expected);
-    });
-    it('renders relative includes from the actual template directory', async () => {
-      write('mybrand/myportal/partial.ejs', 'resolved partial');
-      const template = write('mybrand/myportal/pages/sub/template.ejs', '<%- include("../../partial.ejs") %>');
-      const artifacts = new PageArtifacts([views], [assets]);
-      try { await artifacts.initialize(); expect(artifacts.render(template, {})).to.equal('resolved partial'); }
-      finally { await artifacts.close(); }
-    });
-    it('resolves explicitly selected hook partials from a core layout', async () => {
-      const hookViews = path.join(directory, 'hook-views');
-      fs.mkdirSync(path.join(hookViews, 'default/default/layout'), { recursive: true });
-      fs.writeFileSync(path.join(hookViews, 'default/default/layout/footer.ejs'), 'hook footer');
-      const layout = write('default/default/layout.ejs', '<%- include("layout/footer.ejs") %>');
-      const artifacts = new PageArtifacts([hookViews, views], [assets]);
-      try { await artifacts.initialize(); expect(artifacts.render(layout, {})).to.equal('hook footer'); }
-      finally { await artifacts.close(); }
-    });
+
+  afterEach(async () => {
+    try {
+      await artifacts.close();
+    } finally {
+      rmSync(directory, { recursive: true, force: true });
+    }
   });
-  it('exposes plain page operations without a generated service instance', () => {
-    expect(pageLocals(input, {}).displayValue).to.be.a('function');
-    expect(PageArtifacts.prototype.view).to.be.a('function');
-    expect(PageArtifacts.prototype.render).to.be.a('function');
+
+  async function renderValue(expression: string, values: Record<string, unknown>) {
+    const file = write(core, scope + '/value.ejs', '<%= ' + expression + ' %>');
+    await artifacts.initialize();
+    return artifacts.render(file, locals(values));
+  }
+
+  it('renders a fallback for an absent nested key', async () => {
+    assert.equal(await renderValue("displayValue('user.name', 'defaultName')", {}), 'defaultName');
+  });
+
+  it('reads a simple local and escapes it independently for each render', async () => {
+    const expression = "displayValue('username', 'default')";
+    assert.equal(await renderValue(expression, { username: 'testuser' }), 'testuser');
+    const file = artifacts.view('value', brand, portal);
+    assert.ok(file);
+    assert.equal(artifacts.render(file, locals({ username: '<reader>' })), '&lt;reader&gt;');
+    assert.equal(artifacts.render(file, locals()), 'default');
+  });
+
+  it('renders a fallback for a null intermediate key', async () => {
+    assert.equal(await renderValue("displayValue('user.name', 'defaultName')", { user: null }), 'defaultName');
+  });
+
+  it('renders an empty string without an explicit fallback', async () => {
+    assert.equal(await renderValue("displayValue('nonexistent')", {}), '');
+  });
+
+  it('leaves an unmatched partial available by its original relative name', async () => {
+    const template = write(core, scope + '/pages/template.ejs', '<%- include("partial.ejs") %>');
+    write(core, scope + '/pages/partial.ejs', 'local partial');
+    await artifacts.initialize();
+    assert.equal(artifacts.view('partial.ejs', brand, portal), undefined);
+    assert.equal(artifacts.render(template, locals()), 'local partial');
+  });
+
+  async function checkPartial(expected: string, text: string) {
+    await artifacts.initialize();
+    const selected = artifacts.view('partial.ejs', brand, portal);
+    assert.equal(selected, expected);
+    assert.equal(artifacts.render(expected, locals()), text);
+  }
+
+  it('selects the exact brand and portal before extension defaults', async () => {
+    const file = write(core, scope + '/partial.ejs', 'exact');
+    write(extension, 'default/myportal/partial.ejs', 'portal');
+    write(extension, 'default/default/partial.ejs', 'default');
+    await checkPartial(file, 'exact');
+  });
+
+  it('selects the default brand for the requested portal', async () => {
+    const file = write(core, 'default/myportal/partial.ejs', 'portal');
+    write(extension, 'default/default/partial.ejs', 'default');
+    await checkPartial(file, 'portal');
+  });
+
+  it('selects the default brand and portal before the root partial', async () => {
+    const file = write(core, 'default/default/partial.ejs', 'default');
+    write(extension, 'partial.ejs', 'root');
+    await checkPartial(file, 'default');
+  });
+
+  it('renders a relative include from the nested template directory', async () => {
+    const file = write(core, scope + '/partial.ejs', '<%= page.base %>');
+    const template = write(core, scope + '/pages/sub/template.ejs', '<%- include("../../partial.ejs") %>');
+    await artifacts.initialize();
+    const selected = artifacts.view('partial.ejs', brand, portal);
+    assert.ok(selected);
+    const relative = path.relative(path.dirname(template), selected).split(path.sep).join('/');
+    assert.equal(relative, '../../partial.ejs');
+    assert.equal(path.resolve(path.dirname(template), relative), file);
+    assert.equal(artifacts.render(template, locals()), '/repository/mybrand/myportal');
+  });
+
+  it('renders the extension footer from the selected core layout', async () => {
+    const layout = write(core, 'default/default/layout.ejs', '<main><%- include("layout/footer.ejs") %></main>');
+    write(core, 'default/default/layout/footer.ejs', 'core footer');
+    const footer = write(extension, 'default/default/layout/footer.ejs', 'hook <%= displayValue("label") %>');
+    await artifacts.initialize();
+    assert.equal(artifacts.layout(brand, portal), layout);
+    assert.equal(artifacts.view('layout/footer.ejs', brand, portal), footer);
+    assert.equal(artifacts.render(layout, locals({ label: 'footer' })), '<main>hook footer</main>');
+  });
+
+  it('exposes display, lookup and rendering operations on their native owners', async () => {
+    const context = locals({ label: 'ready' });
+    assert.equal(typeof context.displayValue, 'function');
+    assert.equal(typeof artifacts.view, 'function');
+    assert.equal(typeof artifacts.render, 'function');
+    write(core, scope + '/status.ejs', '<%= displayValue("label") %>');
+    await artifacts.initialize();
+    const file = artifacts.view('status', brand, portal);
+    assert.ok(file);
+    assert.equal(artifacts.render(file, context), 'ready');
   });
 });

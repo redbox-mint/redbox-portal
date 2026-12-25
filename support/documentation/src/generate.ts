@@ -1,3 +1,4 @@
+import { expressRoutes } from './routes';
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -9,7 +10,7 @@ import {
   DocumentationHealth,
   SurfaceContract,
 } from './catalogue';
-import { extractCatalogue } from './extract';
+import { extractCatalogue, recordReferences } from './extract';
 import { catalogueMarkdown, healthMarkdown, renderSite } from './render';
 import { createProgram, repositoryRoot, sourceCommit } from './source';
 
@@ -176,9 +177,7 @@ async function validateExamples(
     [
       'hook-protocol:RedboxExtension',
       'hook-protocol:ExtensionFactory',
-      'hook-protocol:ApplicationModule',
-      'base-service:Service',
-      'service:RecordsService',
+      'hook-protocol:ExtensionRoute',
     ].includes(candidate.id)
   )) {
     surface.example = hookExample;
@@ -242,6 +241,9 @@ async function main(): Promise<void> {
 
   const program = createProgram();
   const extracted = extractCatalogue(program);
+  const route = extracted.surfaces.find(surface => surface.id === 'hook-protocol:ExtensionRoute');
+  if (!route) throw new Error('Missing Express route contract');
+  route.routes = expressRoutes();
   const schema = generateSchema();
   const exampleDiagnostics = await validateExamples(schema, extracted.surfaces);
   const diagnostics = [...extracted.diagnostics, ...exampleDiagnostics, ...validateLinks(extracted.surfaces)].sort(
@@ -260,6 +262,7 @@ async function main(): Promise<void> {
     generatedAt,
     sourceCommit: commit,
     surfaces: publishedSurfaces,
+    recordReferences: recordReferences(extracted.surfaces),
     diagnostics,
   };
   const health: DocumentationHealth = {

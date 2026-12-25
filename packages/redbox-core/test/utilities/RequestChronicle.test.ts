@@ -39,7 +39,7 @@ describe('RequestChronicleHelper', () => {
       generateRequestId: () => 'request-1',
       ...options,
     });
-    return { rc, req: request as unknown as Request };
+    return { rc, req: request as unknown as Request & { options?: Record<string, unknown> } };
   }
 
   function startedHelper(options: RequestChronicleOptions = {}, req: Record<string, unknown> = {}) {
@@ -86,7 +86,7 @@ describe('RequestChronicleHelper', () => {
     });
 
     it('does not create a helper when looking up an existing helper', () => {
-      const req = {} as Request;
+      const req = {} as Request & { options?: Record<string, unknown> };
       expect(RequestChronicleHelper.existing(req)).to.equal(undefined);
       expect(req.options).to.equal(undefined);
     });
@@ -261,6 +261,14 @@ describe('RequestChronicleHelper', () => {
       }).settings;
       expect(settings.successSampleRate).to.equal(1);
       expect(settings.slowThresholdMs).to.equal(2000);
+    });
+
+    it('uses defaults and explicit settings without consulting an ambient application', () => {
+      expect(createHelper().rc.settings).to.include({ successSampleRate: 0.1, slowThresholdMs: 2000 });
+      expect(createHelper({ settings: { successSampleRate: '0.7' } }).rc.settings).to.include({
+        successSampleRate: 0.7,
+        slowThresholdMs: 2000,
+      });
     });
 
     it('can retain every request', () => {

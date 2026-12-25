@@ -1,4 +1,5 @@
 import { expect, type Locator, type Page } from '@playwright/test';
+import { ResponseGate } from './response-gate';
 
 export function field(page: Page | Locator, label: string): Locator {
   const labelled = page.getByLabel(label, { exact: true }).first();
@@ -24,8 +25,54 @@ export async function fillField(page: Page, label: string, value: string): Promi
 export async function saveForm(page: Page): Promise<void> {
   const save = page.getByRole('button', { name: /save/i }).first();
   await expect(save).toBeEnabled();
+  const saved = page.waitForResponse(response =>
+    ['POST', 'PUT'].includes(response.request().method()) &&
+    new URL(response.url()).pathname.includes('/recordmeta/')
+  );
   await save.click();
+  const response = await saved;
+  expect(response.ok()).toBeTruthy();
+  expect(await response.finished()).toBeNull();
   await expect(page.locator('redbox-form-save-status [role="status"]')).toContainText(/saved|success/i);
+}
+
+export async function preloadSaveFeedbackFont(page: Page): Promise<void> {
+  // A save can briefly render semibold feedback just before leaving the editor.
+  // Load the face before clicking so the browser can finish that request.
+  await page.evaluate(async () => {
+    const family = getComputedStyle(document.body).fontFamily;
+    await document.fonts.load(`600 1em ${family}`);
+  });
+}
+
+export async function waitForFormReload(page: Page, ready: Locator): Promise<void> {
+  await page.waitForEvent('domcontentloaded');
+  await page.waitForLoadState('load');
+  await expect(ready).toBeVisible();
+  await page.evaluate(() => document.fonts.ready.then(() => undefined));
+}
+
+export async function saveAndReload(
+  page: Page,
+  button: Locator,
+  method: 'POST' | 'PUT',
+  url: RegExp,
+  ready: Locator,
+) {
+  await preloadSaveFeedbackFont(page);
+  const gate = new ResponseGate(page, { method, url });
+  await gate.install();
+  try {
+    await button.click();
+    const response = await gate.waitForCapture();
+    expect(response.ok()).toBeTruthy();
+    // Capture the body before the browser processes the response and reloads.
+    const body = await response.json();
+    await Promise.all([waitForFormReload(page, ready), gate.release()]);
+    return body;
+  } finally {
+    await gate.dispose();
+  }
 }
 
 /** Legacy component values may intentionally disagree with the inferred schema.
@@ -42,6 +89,7 @@ export async function saveFormWithSchemaWarnings(
   await save.click();
   const saved = await response;
   expect(saved.ok()).toBeTruthy();
+  expect(await saved.finished()).toBeNull();
   const { meta } = await saved.json();
   expect(meta.success).toBe(true);
   expect(meta.outcome).toBe('saved-with-warnings');

@@ -1,7 +1,6 @@
-import './sessionData';
 import { finished } from 'node:stream';
 import type { PersistenceOwner } from '../../persistence/owner';
-import { initializePersistence, registerPersistenceResource, mongoSessionDatabase } from '../../persistence/runtime';
+import { initializeOwnedPersistence, registerPersistenceResource, mongoSessionDatabase } from '../../persistence/runtime';
 import {
   beginHttpRequest,
   hasActiveHttpRequest,
@@ -46,7 +45,12 @@ export function composeHttpSession(
   sessionConfig: session.SessionOptions & { [key: string]: unknown },
   app?: PersistenceOwner,
   hostOwnsRequests = false
-) {
+): {
+  middleware: RequestHandler;
+  ready: Promise<unknown>;
+  drain(): Promise<void>;
+  read(id: string): Promise<session.SessionData | null | undefined>;
+} {
   let ready: Promise<unknown> = Promise.resolve();
   sessionConfig = buildRedboxSessionOptions(sessionConfig);
   const configured = sessionConfig.cookie;
@@ -75,7 +79,8 @@ export function composeHttpSession(
         },
       });
     if (!app) throw new Error('Initialize application persistence before creating MongoDB sessions.');
-    const database = initializePersistence(app).then(() => mongoSessionDatabase(app, sessionConfig));
+    initializeOwnedPersistence(app);
+    const database = mongoSessionDatabase(app, sessionConfig);
     // connect-mongo closes even borrowed clients. Give it a close-only facade;
     // every database operation still uses the real runtime-owned client.
     const clientPromise = database.then(
@@ -154,7 +159,16 @@ export function composeHttpSession(
       finish();
     };
     pending.add(active);
-    beginHttpRequest(req, res, done, app);
+    try {
+      beginHttpRequest(req, res, done, app);
+    } catch (error) {
+      // A rejected join (for example, a foreign app) owns no session work.
+      done();
+      throw error;
+    }
+    // A late join calls done synchronously. The released request can no
+    // longer own a store lookup or dispatch downstream middleware.
+    if (!pending.has(active)) return;
     // The initial store lookup can outlive an aborted transport before any
     // controller exists to own the request.
     const { promise: loading, resolve: loaded } = Promise.withResolvers<void>();

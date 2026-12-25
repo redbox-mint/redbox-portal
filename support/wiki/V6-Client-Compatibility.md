@@ -1,5 +1,7 @@
 # V6 operator and API-client compatibility changes
 
+> Qualification reports, revisions, local images and rehearsal commands below describe historical artifacts only. Requalify the assembled release independently before rollout.
+
 Review this list before the maintenance window. It records the intentional public
 breaks in the [design, section 1.3](../specs/sails-retirement/design.md#13-recorded-http-compatibility-breaks)
 and the subsequent production-composition regressions/decisions. The usual URLs
@@ -197,8 +199,10 @@ v6 binds named operations explicitly. The service methods themselves remain:
 - `StandardDatastreamService.datastreamExportedMethods`, `StorageManagerService.storageManagerExportedMethods` and `SolrSearchService.solrExportedMethods`.
 
 Neutral service classes no longer carry unused protected `_exportedMethods`
-metadata. The active `CoreService` exporter and `brandingExportedMethods` smoke-test
-list remain. Hooks must not infer callable registrations from neutral class metadata.
+metadata. The core package re-exports `Services.Core.Service` from
+`CoreService.ts`. Its `exports()` utility binds selected methods on an instance.
+`branding/Branding.ts` still exports `brandingExportedMethods`. Neither the list
+nor the utility establishes a callable host registration. Use the selected application's explicit bindings.
 
 The Mongo hook's unused protected `PrismaStorage._exportedMethods` field is also
 intentionally removed from its public/deep exports. `storageOperations` and its

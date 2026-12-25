@@ -136,3 +136,14 @@ with actionable guidance. See
 fixed model ownership, session pooling, index preparation and upgrade errors.
 
 `custom.cacheControl.noCache` is retired; configure `page.noCache` in v6.
+
+## Generation and background work
+
+Use `loadPortalConfiguration` for portal sections. It additionally supports
+`REDBOX_GENERATION_ENABLED` (true or false),
+`REDBOX_GENERATION_ARTIFACTS_ENCRYPTION_KEY_REF`,
+`REDBOX_GENERATION_QUEUE_CONCURRENCY` and
+`REDBOX_GENERATION_QUEUE_LOCK_LIFETIME_MS`. Review [generation recovery](Installation-Guide.md#generation-runs-and-encrypted-artifacts)
+before changing keys. See [background admin CSV exports](Admin-CSV-Exports.md)
+for disk, retention, generation deadline and cleanup settings.
+See [authorization rules](Redbox-Loader.md#extending-authorization-rules) before replacing a rule list.

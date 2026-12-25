@@ -13,11 +13,12 @@ the resulting client document, see
 
 ## Registration
 
-Export a synchronous `registerRecordContractContributors()` function from the
-installed hook package's main module. The recommended `defineRedboxHook()`
-helper exposes that function on the CommonJS hook export. The registration
-function must return an array immediately; contributor `compile()` functions
-may return a value or a Promise.
+Declare `contributors: [{ name: 'example.value', module: 'example-owner' }]`
+in the apiVersion 1 result of `registerRedboxExtension()`. Include the owning
+module in the extension's modules. Supply the concrete compiler under
+`bindings.contributors['example.value']` in the selected portal composition.
+The stock executable cannot infer a custom binding. The compiler may return a
+value or a Promise.
 
 Every contributor has these common fields:
 
@@ -29,9 +30,7 @@ Every contributor has these common fields:
 | `nullability` | One of `non-null`, `nullable`, or `configuration` |
 | `compile` | Deterministic dialect-neutral compiler returning the appropriate contribution type |
 
-The loader discovers contributors on every process start, including when
-generated shims are reused. Registry order and hook precedence do not provide
-an override mechanism: keys and targets must remain unique.
+The selected application resolves contributors before initialization. Keys and targets must remain unique.
 
 ### Component registration
 
@@ -191,13 +190,13 @@ cannot pre-empt a synchronous callback, so contributor code must avoid blocking
 work even though elapsed synchronous time is charged to the timeout.
 
 When `recordSchema.enabled` is `true`, invalid discovery and registration are
-fatal lift findings. Duplicate keys, component types, or namespaces map to
+fatal startup findings. Duplicate keys, component types, or namespaces map to
 `record-schema.contributor-duplicate`; malformed exports, names, pointers,
 overlapping roots, and form-path overwrites map to
 `record-schema.contributor-invalid`. The startup gate also fails for missing
 core contributor coverage or when a configured form triggers a contributor,
 contract, renderer, or limit failure. Findings are aggregated and sorted in
-`RecordSchemaLifecycleError`; fix all findings before retrying the lift.
+`RecordSchemaLifecycleError`; fix all findings before retrying initialization.
 
 An unregistered custom hook component is different: it produces a permissive
 partial contract and an `x-redbox-unsupported-component` diagnostic. It is not
@@ -210,3 +209,7 @@ persisted core component is a fatal coverage defect.
 - [Record Schema Contract API](Record-Schema-Contract-API)
 - [Customising ReDBox with a v6 extension](Using-a-Sails-Hook-to-customise-ReDBox)
 - [Redbox Loader](Redbox-Loader)
+
+## Read-only GraphQL exposure
+
+Contributors can mark a contract node with `annotations: { writeOnly: true }` to exclude it from read metadata and field discovery. This is an explicit storage-read restriction, separate from UI edit/view modes or role-dependent form variants. A private declaration in any conditional or UI variant takes precedence recursively before read fields are exposed. A private descendant in incompatible variants restricts the opaque region as a whole. The JSON Schema renderer preserves the standard `writeOnly` annotation. See [Record GraphQL Grids](Record-GraphQL-Grids) for scalar catalogue capabilities and opaque/repeating-field restrictions.

@@ -13,11 +13,13 @@ This repository uses a mix of testing strategies including unit, integration, an
 | `npm run test:angular` | Frontend Unit | Runs Angular unit tests using `testDevAngular.sh`. |
 | `npm run test:sails-ng-common` | Package Unit | Runs tests for the `sails-ng-common` package. |
 | `cd packages/redbox-core && npm test` | Package Unit | Runs core domain, HTTP, contract and tooling tests. |
-| `cd packages/redbox-core && npm run test:http-notifications:mongo` | Mongo Integration | Verifies released-v5 notification conversion and delivery against a disposable Mongo fixture; requires `HTTP_PILOT_TEST_MONGO_URL` ending in `/sr_p4_http`. |
+| `node --test packages/redbox-core/test/qualification/integration-notifications.cjs` | Mongo Integration | Use only a disposable loopback MongoDB with `SR_NOTIFICATIONS_MONGO_URL=mongodb://127.0.0.1:27017/sr_p7_notifications`. Do not supply URL options. |
 
 ## Running Tests
 
-Note on `:mount` variants: Commands with a `:mount` suffix (for example, `test:mocha:mount`) bind your local source into the container for fast development iterations. The non-mount commands are what CircleCI runs and use a locally built Docker image.
+For Mocha, both `test:mocha` and `test:mocha:mount` use a staged copy of the
+mounted source. The launcher scopes Compose by project prefix and checkout path.
+Use disposable test resources. Bruno cleanup can remove volumes.
 
 ### 1. Preparation: Compile All Packages
 
@@ -25,7 +27,7 @@ Before running any tests, ensure all local packages and the TypeScript backend a
 
 ```bash
 # Installs dependencies and compiles all local packages + backend typescript
-npm ci
+npm ci --ignore-scripts --strict-peer-deps
 npm run compile:all
 ```
 
@@ -37,18 +39,13 @@ These tests initialize the actual selected Express application in Docker with re
 
 - **Command**: `npm run test:mocha`
 - **Details**:
-    - Spins up a `redboxportal` container defined in `support/integration-testing/docker-compose.mocha.yml`.
-    - Always includes the bootstrap test (`test/express.bootstrap.test.cjs`).
-    - Runs Mocha tests directly from `test/integration` using `ts-node` (no separate test compilation step).
-    - Live external-network integration tests are disabled by default. Enable them with `RUN_LIVE_INTEGRATION_TESTS=true` when you want to verify real downstream services from a dev environment.
-    - DOI live tests use `datacite_username`, `datacite_password`, `datacite_doiPrefix`, and optional `datacite_baseUrl` when you need to point at a different Datacite host.
-    - **Fast Mode**: Use `npm run test:mocha:mount` to mount your local source into the container for dev and avoid image rebuilds.
-    - **CI Mode**: `npm run test:mocha` runs against the locally built image (the CircleCI path).
-    - **Custom Paths**: Provide additional test globs via CLI args or the `RBPORTAL_MOCHA_TEST_PATHS` env var (newline-delimited). Both are combined.
-      - Example (Bash/Zsh): `RBPORTAL_MOCHA_TEST_PATHS=$'test/integration/services/CacheService.test.ts\ntest/integration/services/BrandingService.test.ts' npm run test:mocha`
-      - Example live run: `RUN_LIVE_INTEGRATION_TESTS=true RBPORTAL_MOCHA_TEST_PATHS="test/integration/services/FormVocabularyService.test.ts" npm run test:mocha:mount`
+    - `support/integration-testing/mocha-compose.cjs` selects `docker-compose.mocha.express.yml` and the mount service `redboxportal-mount`. The runner loads `test/express.bootstrap.test.cjs` before the TypeScript suites.
+    - For a full image run use `npm run test:mocha:ci` with the built test image. Leave filters unset for CI and qualification.
+    - For a local selection set `RBPORTAL_MOCHA_TEST_PATHS` to space- or newline-separated `test/express/...test.ts` paths or globs. The npm launcher rejects positional test arguments.
+    - Example in Bash or Zsh: `RBPORTAL_MOCHA_TEST_PATHS=$'test/express/services/CacheService.test.ts\ntest/express/services/BrandingService.test.ts' npm run test:mocha:mount`
+    - Live network tests are opt-in. Use `RUN_LIVE_INTEGRATION_TESTS=true RBPORTAL_MOCHA_TEST_PATHS=test/express/services/FormVocabularyService.test.ts npm run test:mocha:mount` only with approved endpoints. Supply disposable DOI credentials through `datacite_username`, `datacite_password` and `datacite_doiPrefix`.
 
-Relevant current coverage includes `test/integration/services/AdminUserManagementAjax.test.ts`, which verifies the CSRF-backed admin user-management AJAX routes for link-candidate search, linking, linked-account retrieval, disable/enable, and user-audit retrieval.
+Relevant current coverage includes `test/express/services/AdminUserManagementAjax.test.ts`, which verifies the CSRF-backed admin user-management AJAX routes for link-candidate search, linking, linked-account retrieval, disable/enable, and user-audit retrieval.
 
 ### 3. API Integration Tests (`test:bruno`)
 
@@ -148,31 +145,20 @@ When a test fails, inspect the generated `browser-diagnostics.json` and use
 `node_modules/.bin/playwright show-trace <trace.zip>` or
 `node_modules/.bin/playwright show-report .tmp/playwright/report`.
 
-## Historical P8 and subsequent retirement qualification
+## Qualification safeguards
 
-P8 reran every existing core/root Mocha suite, full Playwright, general/OIDC/S3
-and native PDF Bruno, packed consumers and MongoDB 8/9 standalone and independent
-replica-set matrix against clean application commit `5088f4a7a`. All local final
-gates pass, including runtime-default fresh/restart/stop and complete released-v5
-stand-in recovery. Institution acceptance remains undesignated under SR-005/045/049
-and SR-055's inherited institution criterion. Baseline pending cases remain visible;
-missing-provider skips never qualify a path. Mongo containers require the recorded
-`nofile=64000:64000` limit. The attachment staging filesystem must have more
-free space than the upload length plus `record.diskSpaceThreshold` (default
-10 GiB). Use a sufficiently sized disposable volume; a low-space refusal is not
-a passing upload check. Qualification scripts are under
-`support/integration-testing/qualify-sails-retirement-*.sh`; commands, exact image
-IDs, counts and failures belong in [P8 evidence](../specs/sails-retirement/evidence-summary.md).
-Historical P7 results are not proof of the P8 artifact. Subsequent runtime/test
-fixes and the latest completed source/compiled-tree qualification are recorded in
-[R16](../specs/sails-retirement/evidence-summary.md), at runtime/test
-revision `4bf60062fd2a9d1cf387d3ac993cf531c1b6032b`. Those results include 5,631 core
-passes with seven unchanged pending cases, 224 real-service core passes, and 135
-focused Angular passes. They do not claim replacement immutable images or a newly
-repeated topology matrix; see [current task status](../specs/sails-retirement/tasks.md).
-[R17 confirmation](../specs/sails-retirement/evidence-summary.md) found
-zero class-(A) P1/P2 issues with no runtime/test change. R16 remains the latest
-full qualification; R17 records fresh focused regression and recovery checks.
+Check [historical evidence](../specs/sails-retirement/evidence-summary.md) separately.
+Repeat release gates on the exact artifact. Missing-provider skips cannot qualify
+a path. Set MongoDB nofile to 64000:64000. Keep staging capacity above the upload
+length plus `record.diskSpaceThreshold` (default 10 GiB). A low-space refusal
+does not demonstrate a successful upload.
+
+## Documentation checks
+
+From the root run `node --test test/tooling/retirement-docs.test.cjs` before compilation.
+After building core and Mongo storage, run `node --test test/docs/retirement-docs.compiled.cjs`.
+The latter uses installed local packages, TypeScript and Docker Compose config
+validation. No running services or registry access are needed by these examples.
 
 The old `support/acceptance-testing` DLCF/Selenium deployment predates v5. Its
 Compose entry now includes the maintained Playwright stack; the old deployment
@@ -198,7 +184,11 @@ production-host qualifiers because the accepted Companion cleanup cron has proce
 lifetime; owned stop assertions still run and must pass. It uses a synthetic
 institution application and does not fill the representative-institution gap.
 
-The development `test` Docker target reuses the builder's complete toolchain and
-dependency layers and runs the existing mounted CI workflows as root. It is not a
-release target. The `runtime` target retains its separate strict production graph
-and node user; final startup/health/restart/stop checks exercise that artifact.
+The Docker `test` stage extends `runtime` with test fixtures and tools.
+Qualify startup, health, restart and stop separately on the exact production image.
+
+## Email template tests
+
+The Express session tests in `test/express/services/EmailTemplateService.test.ts` fetch and send CSRF tokens.
+
+The Bruno general runner accepts optional positional request/folder paths (passed to `bru run`), for example `bash support/integration-testing/run-bruno-general.sh "2 - AJAX calls/5 - Email Template Admin"` from the repository root in a prepared container with the collection at `/opt/bruno-tests`. Omit arguments to run the existing full collection.

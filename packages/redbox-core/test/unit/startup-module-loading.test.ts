@@ -4,11 +4,8 @@ import path from 'node:path';
 
 describe('startup module loading', function () {
   it('loads core without a browser DOM or the full Effect barrel, then sanitizes on first use', function () {
-    // This child transpiles the source barrel (615 TS modules on the qualified
-    // Node 26 toolchain). Profiling attributes ~7.2s to transpilation alone;
-    // compiled import plus the first sanitize is ~2.6s. Allow source-loader
-    // headroom without changing the production host's separate startup bound.
-    this.timeout(30000);
+    // Allow cold ts-node compilation and coverage instrumentation in the child.
+    this.timeout(90000);
     const packagePath = path.resolve(__dirname, '../..');
     const result = spawnSync(
       process.execPath,
@@ -19,28 +16,40 @@ describe('startup module loading', function () {
         '-e',
         `
         const assert = require('node:assert/strict');
+        const assertPrivate = () => assert.equal(Object.hasOwn(globalThis, 'DOMPurify'), false);
+        assertPrivate();
+        const factory = require('dompurify');
+        const entry = require.cache[require.resolve('dompurify')];
+        let creations = 0;
+        entry.exports = new Proxy(factory, {
+          apply(target, receiver, args) {
+            creations++;
+            return Reflect.apply(target, receiver, args);
+          },
+        });
         const core = require('./src');
         assert.equal(Object.keys(require.cache).some(file => file.includes('/@prisma/orm-mongo/')), false);
         assert.equal(Object.keys(require.cache).some(file => file.includes('/jsdom/')), false);
         assert.equal(Boolean(require.cache[require.resolve('effect')]), false);
         assert.equal(Object.keys(require.cache).some(file => /\\/persistence\\/(migration|reference|configuration|progress|harvest|siem|figshare|vocabulary|branding|identity|storage)\\/(Prisma|physical|preflight|validation)/.test(file)), false);
         const html = require('./src/utilities/TranslationHtml');
+        assertPrivate();
+        assert.equal(creations, 0);
+        assert.equal(Object.keys(require.cache).some(file => file.includes('/jsdom/')), false);
         assert.equal(html.sanitizeTranslationHtml('<p onclick="bad()">Hello</p>'), '<p>Hello</p>');
-        assert.equal(Reflect.get(globalThis, 'DOMPurify'), undefined);
-        assert.equal(html.sanitizeTranslationHtml('<p>Hello<script>bad()</script></p>'), '<p>Hello</p>');
-        const owner = { config: {}, log: require('@researchdatabox/sails-ng-common').nothingLogger };
-        const runtime = require('./src/persistence/runtime');
-        runtime.initializePersistence(owner).then(() => runtime.cleanupPersistence(owner)).then(() => {
-          assert.equal(runtime.persistenceStatus(owner).resources.length, 0);
-          assert.equal(Reflect.get(globalThis, 'sails'), undefined);
-        }).catch(error => { console.error(error); process.exitCode = 1; });
+        assert.equal(creations, 1);
+        assertPrivate();
+        assert.equal(html.sanitizeTranslationHtml('<p onclick="bad()">Hello<script>bad()</script></p>'), '<p>Hello</p>');
+        assert.equal(creations, 1);
+        assertPrivate();
+        entry.exports = factory;
       `,
       ],
       {
         cwd: packagePath,
         encoding: 'utf8',
         env: { ...process.env, TS_NODE_PROJECT: path.join(packagePath, 'test/tsconfig.json') },
-        timeout: 25000,
+        timeout: 60000,
       }
     );
     assert.equal(result.status, 0, result.error?.message ?? result.stderr);

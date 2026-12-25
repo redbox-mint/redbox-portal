@@ -2,6 +2,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import Handlebars from 'handlebars';
 
+
 export interface HookArchetypeOptions {
   cwd: string;
   packageName: string;
@@ -20,6 +21,7 @@ type HookTemplateContext = {
   hookShortName: string;
   hookPascalName: string;
   description: string;
+  integrationDirName: string;
   redboxCoreVersion: string;
   redboxDevToolsVersion: string;
 };
@@ -44,10 +46,7 @@ function toPascalCase(value: string): string {
 }
 
 function normalizePackageName(value: string): string {
-  const cleaned = value
-    .trim()
-    .toLowerCase()
-    .replace(/[^a-z0-9-_]/g, '-');
+  const cleaned = value.trim().toLowerCase().replace(/[^a-z0-9-_]/g, '-');
   return cleaned.startsWith('redbox-hook-') ? cleaned : `redbox-hook-${cleaned}`;
 }
 
@@ -83,7 +82,13 @@ function renderTemplate(sourcePath: string, context: HookTemplateContext): strin
 
 function toOutputRelativePath(templateRoot: string, filePath: string): string {
   const relativePath = path.relative(templateRoot, filePath);
-  return relativePath.endsWith('.hbs') ? relativePath.slice(0, -4) : relativePath;
+  return relativePath.endsWith('.hbs')
+    ? relativePath.slice(0, -4)
+    : relativePath;
+}
+
+function shouldMarkExecutable(relativePath: string): boolean {
+  return relativePath.endsWith('.sh');
 }
 
 function readPackageJson(packageJsonPath: string): PackageJson {
@@ -91,7 +96,9 @@ function readPackageJson(packageJsonPath: string): PackageJson {
 }
 
 function tryReadPackageJson(packageJsonPath: string): PackageJson | undefined {
-  return fs.existsSync(packageJsonPath) ? readPackageJson(packageJsonPath) : undefined;
+  return fs.existsSync(packageJsonPath)
+    ? readPackageJson(packageJsonPath)
+    : undefined;
 }
 
 function getScopedPackageName(packageName: string): string {
@@ -109,12 +116,7 @@ function readOwnPackageVersion(packageRoot: string): string {
 }
 
 function tryReadInstalledPackageVersion(packageRoot: string, packageName: string): string | undefined {
-  const packageJsonPath = path.join(
-    packageRoot,
-    'node_modules',
-    ...getScopedPackageName(packageName).split('/'),
-    'package.json'
-  );
+  const packageJsonPath = path.join(packageRoot, 'node_modules', ...getScopedPackageName(packageName).split('/'), 'package.json');
   return tryReadPackageJson(packageJsonPath)?.version;
 }
 
@@ -125,12 +127,13 @@ function isReusableDependencySpecifier(versionSpecifier: string): boolean {
 function readDeclaredDependencyVersion(packageRoot: string, packageName: string): string | undefined {
   const packageJson = tryReadPackageJson(path.join(packageRoot, 'package.json'));
   const dependencyName = getScopedPackageName(packageName);
-  const versionSpecifier =
-    packageJson?.dependencies?.[dependencyName] ??
-    packageJson?.peerDependencies?.[dependencyName] ??
-    packageJson?.devDependencies?.[dependencyName];
+  const versionSpecifier = packageJson?.dependencies?.[dependencyName]
+    ?? packageJson?.peerDependencies?.[dependencyName]
+    ?? packageJson?.devDependencies?.[dependencyName];
 
-  return versionSpecifier && isReusableDependencySpecifier(versionSpecifier) ? versionSpecifier : undefined;
+  return versionSpecifier && isReusableDependencySpecifier(versionSpecifier)
+    ? versionSpecifier
+    : undefined;
 }
 
 function readDependencyPackageVersion(packageRoot: string, packageName: string): string {
@@ -166,6 +169,7 @@ function buildTemplateContext(options: HookArchetypeOptions): HookTemplateContex
     hookShortName,
     hookPascalName,
     description: options.description ?? `ReDBox hook for ${hookPascalName}`,
+    integrationDirName: `hook-${hookShortName}`,
     redboxCoreVersion: readDependencyPackageVersion(packageRoot, 'redbox-core'),
     redboxDevToolsVersion: readOwnPackageVersion(packageRoot),
   };
@@ -173,9 +177,8 @@ function buildTemplateContext(options: HookArchetypeOptions): HookTemplateContex
 
 export function generateHookArchetype(options: HookArchetypeOptions): HookArchetypeResult {
   const force = options.force ?? false;
-  const templateName = options.templateName ?? 'v6';
-  if (templateName !== 'v6')
-    throw new Error('The only supported hook template is v6; convert existing v5 hooks before use.');
+  const templateName = options.templateName ?? 'standard';
+  if (templateName !== 'standard' && templateName !== 'v6') throw new Error(`Unknown hook archetype template: ${templateName}`);
   const templateRoot = getTemplateRoot(templateName);
 
   if (!fs.existsSync(templateRoot)) {
@@ -183,6 +186,10 @@ export function generateHookArchetype(options: HookArchetypeOptions): HookArchet
   }
 
   const context = buildTemplateContext(options);
+  for (const version of [context.redboxCoreVersion, context.redboxDevToolsVersion]) {
+    if (!/^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/.test(version))
+      throw new Error('The scaffold requires exact installed core and dev-tools versions.');
+  }
   const templateFiles = walkTemplateFiles(templateRoot);
   const created: string[] = [];
   const skipped: string[] = [];
@@ -199,7 +206,15 @@ export function generateHookArchetype(options: HookArchetypeOptions): HookArchet
 
     fs.mkdirSync(path.dirname(outputPath), { recursive: true });
 
-    fs.writeFileSync(outputPath, renderTemplate(templateFile, context));
+    if (templateFile.endsWith('.hbs')) {
+      fs.writeFileSync(outputPath, renderTemplate(templateFile, context));
+    } else {
+      fs.copyFileSync(templateFile, outputPath);
+    }
+
+    if (shouldMarkExecutable(relativePath)) {
+      fs.chmodSync(outputPath, 0o755);
+    }
 
     created.push(relativePath);
   }

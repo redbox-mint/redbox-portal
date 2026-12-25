@@ -204,8 +204,6 @@ flatten: {
 }
 ```
 
-## See Also
+## GraphQL collections
 
-- [Configuration Guide](Configuration-Guide)
-- [Configuring the search page for a record type](Configuring-the-search-page-for-a-record-type)
-- [ReDBox Portal API](ReDBox-Portal-API)
+GraphQL `records(...)` collections query Mongo through the bounded storage capability. They derive filter/sort paths from readable contracts and require no Solr mappings, companion fields, schema checks or reindexing. Existing `recordGraphqlFields` and `recordGraphqlCaseInsensitivePrefixFields` configuration is obsolete. Solr remains responsible for full-text search outside GraphQL. See [Record GraphQL Grids](Record-GraphQL-Grids) for migration and pagination behavior.

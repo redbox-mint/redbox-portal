@@ -16,7 +16,6 @@ headers {
   Cache-Control: no-cache
   Connection: keep-alive
   Pragma: no-cache
-  Referer: {{host}}/default/rdmp/user/login
   Sec-Fetch-Dest: document
   Sec-Fetch-Mode: navigate
   Sec-Fetch-Site: same-origin
@@ -37,15 +36,10 @@ script:pre-request {
 tests {
   test("Status code is 302", function () {
     expect(res.getStatus()).to.equal(302);
-    let loc = (res.getHeader && res.getHeader('location')) || res.headers['location'];
-    try { console.log('Begin OIDC login (allowed) raw headers:', JSON.stringify(res.headers)); } catch(e) {}
-    if (Array.isArray(loc)) {
-      loc = loc[0];
-    }
-    if (typeof loc !== 'string') {
-      throw new Error("Location header not found or invalid: " + JSON.stringify(loc));
-    }
-    bru.setVar("kc_redir_url", loc);
-    console.log("kc_redir_url:", bru.getVar("kc_redir_url"));
+    bru.setVar("kc_redir_url", require("./bruno-helpers.js").destination(bru, res.headers.location, true));
   });
+}
+
+script:post-response {
+  require("./bruno-helpers.js").capture(bru, req, res, "cookie", "rotate");
 }

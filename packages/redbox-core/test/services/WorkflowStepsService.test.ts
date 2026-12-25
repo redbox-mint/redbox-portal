@@ -1,10 +1,10 @@
-import { referenceFixtures } from '../helpers/serviceRepositories';
 import { repositoryFixtures } from '../helpers/repositoryFixtures';
 let expect: Chai.ExpectStatic;
 import("chai").then(mod => expect = mod.expect);
 import * as sinon from 'sinon';
 import { Services } from '../../src/services/WorkflowStepsService';
-import { installRepositoryFixtures, restoreRepositoryFixtures, createDomainFixture } from './testHelper';
+import { referenceFixtures } from '../helpers/serviceRepositories';
+import { createSinonStubLogger } from '../logger.test';
 import { of } from 'rxjs';
 
 describe('WorkflowStepsService', function() {
@@ -12,7 +12,7 @@ describe('WorkflowStepsService', function() {
   let fixture: any;
 
   beforeEach(function() {
-    fixture = createDomainFixture();
+    fixture = { config: { recordtype: {} } };
     fixture.config.workflow = {
       'dataset': {
         'draft': {
@@ -24,7 +24,6 @@ describe('WorkflowStepsService', function() {
     };
     fixture.config.appmode = { bootstrapAlways: false };
 
-    installRepositoryFixtures();
 
     const mockDeferred = (result: unknown) => ({
       exec: sinon.stub().yields(null, result)
@@ -37,11 +36,13 @@ describe('WorkflowStepsService', function() {
       findOne: sinon.stub().returns(mockDeferred({}))
     };
 
-    service = new Services.WorkflowSteps({ references: referenceFixtures(), config: fixture.config, log: fixture.log });
+    service = new Services.WorkflowSteps({
+      config: fixture.config, references: referenceFixtures(), log: createSinonStubLogger(sinon),
+      initialiseDashboardSettings: sinon.stub().resolves(),
+    });
   });
 
   afterEach(function() {
-    restoreRepositoryFixtures();
     delete repositoryFixtures.WorkflowStep;
     sinon.restore();
   });
@@ -59,6 +60,17 @@ describe('WorkflowStepsService', function() {
       expect(result).to.deep.equal(existingSteps);
     });
 
+    it('loads only the supplied record types\' steps on an ordinary lift', async function() {
+      // Another brand's steps must not reach this brand's form reconciliation.
+      fixture.config.appmode = { bootstrapAlways: false, refreshConfiguredDefinitions: false };
+      const findStub = sinon.stub().resolves([{ name: 'draft', recordType: 'rt1' }]);
+      repositoryFixtures.WorkflowStep.find = findStub;
+
+      await service.bootstrap([{ name: 'dataset', id: 'rt1' }]);
+
+      expect(findStub.calledOnceWithExactly({ recordType: { in: ['rt1'] } })).to.equal(true);
+    });
+
     it('should create steps from config if missing', async function() {
       const recordTypes = [{ name: 'dataset', id: 'rt1' }];
 
@@ -74,6 +86,26 @@ describe('WorkflowStepsService', function() {
 
       expect(result).to.have.length(1);
       expect(repositoryFixtures.WorkflowStep.create.called).to.be.true;
+    });
+
+    it('updates the configured stage and retains a removed stage and its form link', async function () {
+      const steps = repositoryFixtures.WorkflowStep;
+      const draft = { id: 'step-1', recordType: 'rt1', name: 'draft', config: { form: 'old' }, starting: false, form: 'form-id' };
+      const removed = { id: 'step-2', recordType: 'rt1', name: 'removed', starting: true, form: 'old-form-id' };
+      steps.find.resolves([draft, removed]);
+      const set = sinon.stub().callsFake(values => Promise.resolve({ ...draft, ...values }));
+      steps.updateOne = sinon.stub().returns({ set });
+      steps.destroy.resolves([]);
+      fixture.config.appmode = { bootstrapAlways: true, refreshConfiguredDefinitions: true };
+      fixture.config.recordtype = { dataset: {} };
+
+      const result = await service.bootstrap([{ name: 'dataset', id: 'rt1' }]);
+      expect(result).to.deep.equal([{ ...draft, config: { form: 'form1' }, starting: true, hidden: false }, { ...removed, starting: false }]);
+      expect(steps.find.calledWithExactly({ recordType: { in: ['rt1'] } })).to.equal(true);
+      expect(steps.updateOne.calledWithExactly({ id: draft.id })).to.equal(true);
+      expect(steps.updateOne.calledWithExactly({ id: removed.id })).to.equal(true);
+      expect(steps.destroy.notCalled).to.equal(true);
+      expect(steps.create.called).to.equal(false);
     });
 
     it('should preserve workflow-stage validation operation restrictions', async function() {

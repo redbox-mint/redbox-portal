@@ -1,0 +1,8 @@
+import type { RequestHandler } from '@researchdatabox/redbox-core/extensions';
+import type { ExampleService } from '../services';
+
+export function createStatus(input: { example: ExampleService }): RequestHandler {
+  return async (_req, res) => {
+    res.json({ hook: input.example.describe().hook, status: 'ok' });
+  };
+}

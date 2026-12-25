@@ -55,3 +55,16 @@ preserved; reconcile their customizations into v6 declarations/configuration.
 The repository baseline manifest describes this checkout only. Application-owned
 migrations and deployment files are preserved. No cleanup command runs startup,
 imports the portal, or generates replacement shims.
+
+## Extending authorization rules
+
+Build the complete `auth.rules` array in the selected configuration. Ordinary
+arrays replace earlier values. Preserve needed core and extension grants,
+including differences in brand and permission flags. Review the effective
+policy against existing database grants before rollout. Do not assume the old
+shim's automatic append, deduplication or `_dontMerge` behavior.
+
+## Replacing hook configuration sections
+
+Use explicit v6 layers and validate the resulting object. Review every inherited
+key when converting an old replacement list. See [configuration conversion](../specs/sails-retirement/configuration-v6.md).

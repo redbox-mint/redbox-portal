@@ -6,7 +6,7 @@ them in a neutral extension declaration's `config`. See the [Configuration Guide
 Section fragments below are merged into that object; files are never discovered
 by their name or directory.
 
-For the runtime behaviour of record relationships, including default expansion depth and supported `relatedTo` semantics, see [Improved Related Record Handling](Improved-Related-Record-Handling.md).
+For the runtime behaviour of record relationships, including default expansion depth and supported `relatedTo` semantics, see [Improved Related Record Handling](Configuring-Related-Records.md).
 
 ## Overview of Record Types
 

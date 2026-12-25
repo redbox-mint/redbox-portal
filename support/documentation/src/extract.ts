@@ -5,7 +5,6 @@ import {
   DocumentationDiagnostic,
   Lifecycle,
   MemberContract,
-  RouteContract,
   SurfaceContract,
   SurfaceKind,
 } from './catalogue';
@@ -44,12 +43,12 @@ function namedDeclaration(file: ts.SourceFile, name: string): ts.Declaration | u
   )[0];
 }
 
-function parameterContracts(checker: ts.TypeChecker, method: ts.MethodDeclaration): MemberContract['parameters'] {
+function parameterContracts(checker: ts.TypeChecker, method: ts.MethodDeclaration | ts.MethodSignature | ts.FunctionDeclaration): MemberContract['parameters'] {
   return method.parameters.map(parameter => {
     const symbol = checker.getSymbolAtLocation(parameter.name);
     return {
       name: parameter.name.getText(),
-      type: checker.typeToString(checker.getTypeAtLocation(parameter)),
+      type: normalizeType(checker.typeToString(checker.getTypeAtLocation(parameter), parameter, ts.TypeFormatFlags.NoTruncation)),
       description: symbol ? ts.displayPartsToString(symbol.getDocumentationComment(checker)) || undefined : undefined,
     };
   });
@@ -58,7 +57,7 @@ function parameterContracts(checker: ts.TypeChecker, method: ts.MethodDeclaratio
 function methodContract(
   checker: ts.TypeChecker,
   containerId: string,
-  method: ts.MethodDeclaration,
+  method: ts.MethodDeclaration | ts.MethodSignature | ts.FunctionDeclaration,
   inherited: Lifecycle
 ): MemberContract {
   const docs = parseDocumentation(method, inherited);
@@ -93,27 +92,16 @@ function surfaceFromClass(
   declaration: ts.ClassDeclaration,
   id: string,
   name: string,
-  kind: SurfaceKind,
-  routes?: RouteContract[]
+  kind: SurfaceKind
 ): SurfaceContract {
   const docs = parseDocumentation(declaration);
-  const methods = declaration.members.filter(
-    (member): member is ts.MethodDeclaration => ts.isMethodDeclaration(member) && Boolean(nodeName(member))
+  const selected = declaration.members.filter(
+    (member): member is ts.MethodDeclaration =>
+      ts.isMethodDeclaration(member) && Boolean(nodeName(member)) &&
+      !(ts.getCombinedModifierFlags(member) & (ts.ModifierFlags.Private | ts.ModifierFlags.Static)) &&
+      (kind === 'base-service' || !(ts.getCombinedModifierFlags(member) & ts.ModifierFlags.Protected)) &&
+      parseDocumentation(member, docs.lifecycle).lifecycle !== 'internal'
   );
-  const selected =
-    kind === 'base-service' || kind === 'base-controller'
-      ? methods.filter(method =>
-          ['exports', 'init', 'sendResp', 'getObservable', 'convertToType'].includes(nodeName(method) ?? '')
-        )
-      : methods.filter(
-          method =>
-            !ts
-              .getModifiers(method)
-              ?.some(
-                modifier =>
-                  modifier.kind === ts.SyntaxKind.PrivateKeyword || modifier.kind === ts.SyntaxKind.ProtectedKeyword
-              )
-        );
   return {
     id,
     name,
@@ -127,7 +115,6 @@ function surfaceFromClass(
     },
     source: sourceLocation(declaration),
     members: selected.map(method => methodContract(checker, id, method, docs.lifecycle)),
-    routes,
   };
 }
 
@@ -334,25 +321,37 @@ function basicSurface(
   id: string,
   kind: SurfaceKind,
   displayName = declarationName
-): SurfaceContract | undefined {
+): SurfaceContract {
   const declaration = namedDeclaration(sourceFile(program, relativePath), declarationName);
-  if (!declaration) return undefined;
+  if (!declaration) throw new Error(`Missing documentation declaration ${relativePath}#${declarationName}`);
   if (ts.isClassDeclaration(declaration)) return surfaceFromClass(checker, declaration, id, displayName, kind);
   const docs = parseDocumentation(declaration);
   const members: MemberContract[] = [];
-  if (
+  if (ts.isFunctionDeclaration(declaration)) {
+    members.push(methodContract(checker, id, declaration, docs.lifecycle));
+  } else if (ts.isTypeAliasDeclaration(declaration)) {
+    members.push({
+      id: `${id}.type`, name: declarationName, lifecycle: docs.lifecycle,
+      type: declaration.type.getText(), source: sourceLocation(declaration),
+    });
+  } else if (
     ts.isInterfaceDeclaration(declaration) ||
-    ts.isTypeAliasDeclaration(declaration) ||
     ts.isTypeLiteralNode(declaration)
   ) {
     const type = checker.getTypeAtLocation(declaration);
     for (const property of checker.getPropertiesOfType(type)) {
       const member = property.valueDeclaration ?? property.declarations?.[0] ?? declaration;
+      const lifecycle = parseDocumentation(member, docs.lifecycle).lifecycle;
+      if (lifecycle === 'internal') continue;
+      if (ts.isMethodSignature(member)) {
+        members.push({ ...methodContract(checker, id, member, lifecycle), optional: Boolean(member.questionToken) });
+        continue;
+      }
       members.push({
         id: `${id}.${property.name}`,
         name: property.name,
-        lifecycle: docs.lifecycle,
-        type: normalizeType(checker.typeToString(checker.getTypeOfSymbolAtLocation(property, member))),
+        lifecycle,
+        type: normalizeType(checker.typeToString(checker.getTypeOfSymbolAtLocation(property, member), member, ts.TypeFormatFlags.NoTruncation)),
         optional: Boolean(property.flags & ts.SymbolFlags.Optional),
         description: ts.displayPartsToString(property.getDocumentationComment(checker)) || undefined,
         source: sourceLocation(member),
@@ -455,24 +454,33 @@ function diagnosticsFor(surfaces: SurfaceContract[]): DocumentationDiagnostic[] 
 
 export function extractCatalogue(program: ts.Program): ExtractionResult {
   const checker = program.getTypeChecker();
-  const surfaces: SurfaceContract[] = [];
-  // v6 publishes classified declarations, not removed singleton/shim registries.
-  const contracts = [
-    ['extensions/contract.ts', 'RedboxExtension', 'hook-protocol', 'hook-protocol:RedboxExtension'],
-    ['extensions/contract.ts', 'ExtensionFactory', 'hook-protocol', 'hook-protocol:ExtensionFactory'],
-    ['extensions/contract.ts', 'ExtensionRoute', 'hook-protocol', 'hook-protocol:ExtensionRoute'],
-    ['extensions/contract.ts', 'ExtensionWork', 'hook-protocol', 'hook-protocol:ExtensionWork'],
-    ['extensions/contract.ts', 'ExtensionHostIntegration', 'hook-protocol', 'hook-protocol:ExtensionHostIntegration'],
-    ['application/Application.ts', 'ApplicationModule', 'hook-protocol', 'hook-protocol:ApplicationModule'],
-    ['CoreService.ts', 'Service', 'base-service', 'base-service:Service'],
-    ['records/Records.ts', 'Records', 'service', 'service:RecordsService'],
-    ['forms/RecordValidation.ts', 'RecordValidation', 'service', 'service:RecordValidationService'],
-  ] as const;
-  for (const [file, name, kind, id] of contracts) {
-    const surface = basicSurface(checker, program, `packages/redbox-core/src/${file}`, name, id, kind);
-    if (surface) surfaces.push(surface);
+  const core = 'packages/redbox-core/src/';
+  const contract = (file: string, name: string, kind: SurfaceKind, label = name) =>
+    basicSurface(checker, program, core + file, name, `${kind}:${label}`, kind, label);
+  const protocol = 'extensions/contract.ts';
+  const surfaces = sourceFile(program, core + protocol).statements
+    .filter(ts.isInterfaceDeclaration)
+    .filter(node => ts.getCombinedModifierFlags(node) & ts.ModifierFlags.Export)
+    .map(node => contract(protocol, node.name.text, 'hook-protocol'));
+  for (const name of ['RedboxExtension', 'ExtensionFactory', 'ExtensionRoute', 'ExtensionWork', 'ExtensionHostIntegration']) {
+    if (!surfaces.some(surface => surface.name === name)) throw new Error(`Missing extension protocol: ${name}`);
   }
-  surfaces.push(...extractForms(program, checker));
+  surfaces.push(
+    contract('application/Application.ts', 'ApplicationModule', 'hook-protocol'),
+    contract('CoreService.ts', 'Service', 'base-service'),
+    contract('forms/RecordValidation.ts', 'RecordValidation', 'service', 'RecordValidationService'),
+    contract('RecordsService.ts', 'RecordsService', 'service'),
+    contract('forms/RecordValidation.ts', 'RecordValidationResolutionMetric', 'service'),
+    ...['RecordConcurrencyEvent', 'RecordConcurrencyEventKind', 'RecordConcurrencyPreconditionResult',
+      'emitRecordConcurrencyEvent', 'recordConcurrencyMetricLabels'].map(name =>
+      contract('RecordConcurrencyObservability.ts', name, 'service')),
+    ...extractForms(program, checker)
+  );
   surfaces.sort((left, right) => left.id.localeCompare(right.id));
   return { surfaces, diagnostics: diagnosticsFor(surfaces) };
+}
+
+// Keep untagged record API signatures available for readers without granting extension status.
+export function recordReferences(surfaces: SurfaceContract[]): SurfaceContract[] {
+  return surfaces.filter(surface => surface.kind === 'service' && surface.lifecycle === 'unclassified');
 }

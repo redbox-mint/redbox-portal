@@ -1,14 +1,27 @@
 import assert from 'node:assert/strict';
 import { loadPortalConfiguration } from '../../src/configuration/portal';
-import { resolveFigsharePublishingConfigData } from '../../src/queries/FigshareStatus';
-import { resolveFigshareVocabularyConfigData } from '../../src/vocabulary/FigshareConfiguration';
+import { publishingFor } from './publishingFor';
 
 describe('portal Figshare development configuration', () => {
   const env = { REDBOX_SESSION_SECRET: 'fixture-configuration-secret-at-least-32-characters' };
   const fixtures = { article: { id: 'fixture-123' }, categories: [{ id: 1, title: 'Fixture category' }] };
   const development = { enabled: true, mode: 'fixture', fixtures };
   const extensions = (figshareDev: unknown) => ({
-    providers: [{ name: 'fixture', root: __dirname, declaration: { apiVersion: 1 as const, config: { figshareDev } } }],
+    providers: [
+      {
+        name: 'fixture',
+        root: __dirname,
+        declaration: {
+          apiVersion: 1 as const,
+          config: {
+            figshareDev,
+            brandingConfigurationDefaults: {
+              figsharePublishing: { enabled: true, connection: { token: 'fixture-token' } },
+            },
+          },
+        },
+      },
+    ],
   });
 
   it('retains fixture data and the production guard for publishing and vocabulary', async () => {
@@ -16,11 +29,18 @@ describe('portal Figshare development configuration', () => {
       const config = await loadPortalConfiguration({ environment, env, extensions: extensions(development) });
       assert.deepEqual(config.figshareDev, development);
       assert(Object.isFrozen(config.figshareDev.fixtures?.article));
-      const brand = { figsharePublishing: { enabled: true, connection: { token: 'fixture-token' } } };
       const expected =
         environment === 'production' ? { mode: 'live', fixtures: undefined } : { mode: 'fixture', fixtures };
-      assert.deepEqual(resolveFigsharePublishingConfigData(brand, config.figshareDev, environment)?.runtime, expected);
-      assert.deepEqual(resolveFigshareVocabularyConfigData(brand, config.figshareDev, environment)?.runtime, expected);
+      const owner = publishingFor(config, environment);
+      for (const resolved of [owner.resolveFigsharePublishingConfig(), owner.resolveFigshareVocabularyConfig('default')]) {
+        assert.deepEqual(resolved?.runtime, expected);
+        const article = resolved?.runtime.fixtures?.article;
+        if (article) {
+          assert(Reflect.set(article, 'id', 'changed'));
+          assert.equal(config.figshareDev.fixtures?.article?.id, 'fixture-123');
+          assert.equal(fixtures.article.id, 'fixture-123');
+        }
+      }
     }
     assert.equal(Object.isFrozen(fixtures.article), false);
     const defaults = await loadPortalConfiguration({ env });

@@ -103,6 +103,7 @@ export interface Catalogue {
   schemaVersion: typeof CATALOGUE_SCHEMA_VERSION;
   generatedAt: string;
   sourceCommit: string;
+  recordReferences?: SurfaceContract[];
   surfaces: SurfaceContract[];
   diagnostics: DocumentationDiagnostic[];
 }

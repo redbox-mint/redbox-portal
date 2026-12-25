@@ -1,4 +1,4 @@
-import type { PersistenceOwner } from '@researchdatabox/redbox-core/extensions/storage';
+import type { StorageOwner } from './StorageProtocol';
 import { storage } from '../config/storage';
 import {
   inspectPersistenceIndex,
@@ -6,15 +6,8 @@ import {
   requirePersistenceIndex,
   PersistenceError,
 } from '@researchdatabox/redbox-core/extensions/storage';
-import type {
-  PersistenceIndex,
-  PersistenceIndexInspection,
-} from '@researchdatabox/redbox-core/extensions/storage';
-import {
-  mongoDatabase,
-  persistenceCollections,
-  persistenceCollectionIndexes,
-} from '@researchdatabox/redbox-core/extensions/storage';
+import type { PersistenceIndex, PersistenceIndexInspection } from '@researchdatabox/redbox-core/extensions/storage';
+import { mongoDatabase, persistenceCollections, persistenceCollectionIndexes } from '@researchdatabox/redbox-core/extensions/storage';
 import {
   RECORD_SCHEMA_ARTIFACT_INDEXES,
   RECORD_SCHEMA_REFERENCE_INDEXES,
@@ -47,7 +40,7 @@ export const prismaStagedStorageIndexes: readonly PersistenceIndex[] = [
     keys: { redboxOid: 1, createdAt: 1 },
   },
 ];
-export async function inspectPrismaStagedStorage(app: PersistenceOwner): Promise<PersistenceIndexInspection[]> {
+export async function inspectPrismaStagedStorage(app: StorageOwner): Promise<PersistenceIndexInspection[]> {
   try {
     const db = await mongoDatabase(app, 'redboxStorage');
     const build = await db.command({ buildInfo: 1 });
@@ -57,6 +50,7 @@ export async function inspectPrismaStagedStorage(app: PersistenceOwner): Promise
       'record',
       'deletedrecord',
       'recordidentity',
+      'figshareadminpreview',
       'recordschemaartifact',
       'recordschemareference',
       'recordaudit',
@@ -95,7 +89,7 @@ export async function inspectPrismaStagedStorage(app: PersistenceOwner): Promise
     );
   }
 }
-export async function ensurePrismaStagedStorageIndexes(app: PersistenceOwner): Promise<PersistenceIndexInspection[]> {
+export async function ensurePrismaStagedStorageIndexes(app: StorageOwner): Promise<PersistenceIndexInspection[]> {
   const reports = await inspectPrismaStagedStorage(app);
   for (const report of reports)
     if (report.index === 'conflicting' || report.duplicateKeyGroups) requirePersistenceIndex(report);
@@ -106,15 +100,33 @@ export async function ensurePrismaStagedStorageIndexes(app: PersistenceOwner): P
 }
 
 /** Effective configured native indexes for explicit maintenance and readiness. @internal */
-export function storageIndexes(app: PersistenceOwner): readonly PersistenceIndex[] {
-  const config = (app.config.storage as { mongodb?: typeof storage.mongodb })?.mongodb ?? storage.mongodb;
+export function storageIndexes(app: StorageOwner): readonly PersistenceIndex[] {
+  const config = (app.config.storage as typeof storage | undefined)?.mongodb ?? storage.mongodb;
+  const scope = { key: { 'metaMetadata.brandId': 1, redboxOid: 1 } } as const;
   const groups: [string, import('mongodb').IndexDescription[]][] = [
     ['record', config.indices ?? []],
+    ['record', config.indices?.some(index => indexKeysEqual(scope, index) && indexOptionsEqual(scope, index)) ? [] : [scope]],
+    [
+      'figshareadminpreview',
+      [
+        { key: { expiresAt: 1 }, expireAfterSeconds: 0, partialFilterExpression: { state: 'ready' } },
+        { key: { claimedAt: 1 }, expireAfterSeconds: 86400, partialFilterExpression: { state: 'applying' } },
+        {
+          key: { retainUntil: 1 },
+          expireAfterSeconds: 0,
+          partialFilterExpression: { state: { $in: ['applied', 'rejected', 'cancelled', 'expired'] } },
+        },
+      ],
+    ],
     ['deletedrecord', config.deletedRecordIndices ?? []],
     ['recordidentity', config.recordIdentityIndices ?? [{ key: { redboxOid: 1 }, unique: true }]],
     [
       'record',
       [
+        {
+          key: { redboxOid: 1, 'savedRevisionHookIntent.token': 1 },
+          partialFilterExpression: { 'savedRevisionHookIntent.token': { $exists: true } },
+        },
         {
           key: {
             'figshareSyncIntent.pending': 1,

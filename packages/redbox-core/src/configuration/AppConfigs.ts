@@ -1,8 +1,3 @@
-import type { ConfigurationRepositories } from '../persistence/configuration/ConfigurationRepositories';
-import type { ILogger } from '@researchdatabox/sails-ng-common';
-import _ from 'lodash';
-import { AppConfigAlreadyExistsError } from '../configuration/brand';
-import { siemSecretPaths, existingSiemSecretPath } from '../services/siem/SiemConfigSecrets';
 // Copyright (c) 2017 Queensland Cyber Infrastructure Foundation (http://www.qcif.edu.au/)
 //
 // GNU GENERAL PUBLIC LICENSE
@@ -22,26 +17,38 @@ import { siemSecretPaths, existingSiemSecretPath } from '../services/siem/SiemCo
 // with this program; if not, write to the Free Software Foundation, Inc.,
 // 51 Franklin Street, Fifth Floor, Boston, MA 02110-1301 USA.
 
-import { BrandingModel } from '../model/storage/BrandingModel';
+import type { ConfigurationRepositories } from '../persistence/configuration/ConfigurationRepositories';
+import type { ILogger } from '@researchdatabox/sails-ng-common';
+import _ from 'lodash';
+import { AppConfigAlreadyExistsError } from './brand';
+import { siemSecretPaths, existingSiemSecretPath } from './SiemConfigSecrets';
+import { normalizeAuthorizedRule } from '../utilities/AuthorizedEmailAccess';
+import { validateIntegrationConfig } from '../configmodels/IntegrationConfigValidation';
+import type { BrandingModel } from '../model/storage/BrandingModel';
 import type { AppConfiguration as AppConfigAttributes } from '../persistence/configuration/ConfigurationRepositories';
-import { ConfigModelRegistry, type ConfigModelInfo, type ConfigModelFormAdapter } from './ConfigModelRegistry';
+
+import type { ConfigModelRegistry, ConfigModelInfo } from './ConfigModelRegistry';
 import type { BrandingConfigurationDefaultsConfig } from '../config/brandingConfigurationDefaults.config';
 import { RESERVED_DASHBOARD_APP_CONFIG_KEYS } from './dashboardKeys';
 import type { AuthorizedDomainsEmails } from '../configmodels/AuthorizedDomainsEmails';
-import * as TJS from 'typescript-json-schema';
-import { globSync } from 'glob';
 import { AppConfigSecrets, isAppConfigSecretReference, type AppConfigBundleLease } from './AppConfigSecrets';
+import {
+  integrationKeySchema,
+  type IntegrationKey,
+  type IntegrationConnectionResult,
+} from '../api-routes/groups/appconfig';
+
 import { appConfigSecrets } from '../config/appConfigSecrets.config';
 
 export const APP_CONFIG_SECRET_MASK = '__REDACTED__';
 export const APP_CONFIG_SECRET_CLEAR = '__CLEAR_SECRET__';
+export const APP_CONFIG_SECRET_RETAIN_PREFIX = '__REDACTED_FROM__:';
 
 type AppConfigData = Record<string, unknown>;
-type AppConfigRecordLike = AppConfigAttributes & Record<string, unknown>;
 const APP_CONFIG_PRESENT_KEYS_SYMBOL = Symbol.for('redbox.appConfig.presentKeys');
 
 export interface AppConfigsInput {
-  readonly repository: ConfigurationRepositories;
+  readonly repository: Pick<ConfigurationRepositories, 'appConfigs' | 'secretLeases'>;
   readonly models: Pick<ConfigModelRegistry, 'getConfigKeys' | 'getModelInfo' | 'register'>;
   readonly config: {
     readonly brandingConfigurationDefaults?: BrandingConfigurationDefaultsConfig;
@@ -50,25 +57,55 @@ export interface AppConfigsInput {
   readonly log: ILogger;
   availableBrands(): readonly string[];
   getBrand(name: string): BrandingModel;
+  getBrandById?(id: string): BrandingModel | undefined;
+  testIntegrationConnection?(key: IntegrationKey, config: AppConfigData): Promise<IntegrationConnectionResult>;
+  allowIntegrationProbe?(key: IntegrationKey, saved: unknown, draft: AppConfigData, merged: AppConfigData): boolean;
 }
 
-/**
- * AppConfig related functions...
- *
- *
- */
+// Internal reads must still dispatch through overrides on a Sails service.
+type ReadHooks = Pick<
+  AppConfigs,
+  | 'initAllConfigFormSchemas'
+  | 'loadAppConfigurationModel'
+  | 'getAllConfigurationForBrand'
+  | 'getAppConfigurationForBrand'
+  | 'getAppConfigByBrandAndKey'
+>;
+
 export class AppConfigs {
-  public constructor(private readonly input: AppConfigsInput) {}
+  constructor(
+    private readonly input: AppConfigsInput,
+    private readonly reads: ReadHooks = this
+  ) {}
+
   protected get logger(): ILogger {
     return this.input.log;
   }
-  public initialize(): Promise<void> {
+
+  initialize(): Promise<void> {
     return this.bootstrap();
   }
-  public async close(): Promise<void> {
+
+  /** The owner drains requests before closing this instance. */
+  async close(): Promise<void> {
     this.secretStore?.close();
+    this.secretStore = undefined;
     this.brandingAppConfigMap = {};
     this.modelSchemaMap = {};
+    this.extraTsGlobs.clear();
+    this.connectionAttempts.clear();
+    this.configWriteGates.clear();
+  }
+
+  private brandById(id: string): BrandingModel {
+    const brand = this.input.getBrandById
+      ? this.input.getBrandById(id)
+      : this.input
+          .availableBrands()
+          .map(name => this.input.getBrand(name))
+          .find(candidate => candidate.id === id);
+    if (!brand || brand.id !== id) throw new Error('Unknown brand');
+    return brand;
   }
 
   brandingAppConfigMap: Record<
@@ -78,6 +115,7 @@ export class AppConfigs {
   modelSchemaMap: Record<string, unknown> = {};
   private extraTsGlobs: Set<string> = new Set();
   private secretStore?: AppConfigSecrets;
+  private connectionAttempts = new Map<string, number>();
   private configWriteGates = new Map<string, Promise<void>>();
 
   public bootstrap = (): Promise<void> => {
@@ -86,16 +124,12 @@ export class AppConfigs {
   };
 
   private async bootstrapAsync() {
-    // Schema readiness is part of the application's awaited bootstrap.
-    await this.initAllConfigFormSchemas();
-    this.input.log.info('Config Form Schemas Loaded');
+    await this.reads.initAllConfigFormSchemas();
+    this.logger.info('Config Form Schemas Loaded');
     const availableBrandings = this.input.availableBrands();
     for (const availableBranding of availableBrandings) {
       const branding: BrandingModel = this.input.getBrand(availableBranding);
-      const appConfigObject = await this.loadAppConfigurationModel(branding.id);
-      this.brandingAppConfigMap[availableBranding] = appConfigObject as BrandingConfigurationDefaultsConfig & {
-        authorizedDomainsEmails?: AuthorizedDomainsEmails;
-      };
+      this.brandingAppConfigMap[availableBranding] = await this.reads.loadAppConfigurationModel(branding.id);
     }
   }
 
@@ -116,7 +150,7 @@ export class AppConfigs {
       const modelDefinition: ConfigModelInfo | undefined = this.input.models.getModelInfo(configKey);
       // Init schema and put it in the cache
       if (modelDefinition) {
-        this.getJsonSchema(modelDefinition);
+        await this.getJsonSchema(modelDefinition);
       }
     }
   }
@@ -124,7 +158,7 @@ export class AppConfigs {
   private prepareBrandingCache(
     branding: BrandingModel,
     configKey: string,
-    hydrated: AppConfigData,
+    hydrated: unknown,
     fallback?: BrandingConfigurationDefaultsConfig
   ): BrandingConfigurationDefaultsConfig & { authorizedDomainsEmails?: AuthorizedDomainsEmails } {
     const current = this.brandingAppConfigMap[branding.name] ?? fallback;
@@ -192,7 +226,7 @@ export class AppConfigs {
   private getSecretStore(): AppConfigSecrets {
     return (this.secretStore ??= new AppConfigSecrets(
       { ...appConfigSecrets, ...this.input.config.appConfigSecrets },
-      { leases: () => this.input.repository.secretLeases, log: this.input.log }
+      { leases: () => this.input.repository.secretLeases, log: this.logger }
     ));
   }
 
@@ -247,7 +281,7 @@ export class AppConfigs {
     for (const field of this.getSecretPaths(configKey, stored, true)) {
       const value: unknown = _.get(stored, field);
       if (isAppConfigSecretReference(value)) {
-        if (bundle && value.$appConfigSecret.key === undefined) {
+        if (bundle && value.$appConfigSecret.key !== JSON.stringify([configKey, ...field])) {
           const key = JSON.stringify([configKey, ...field]);
           changes.set(key, await this.getSecretStore().resolve(value));
           bundledFields.push({ field, key });
@@ -345,7 +379,28 @@ export class AppConfigs {
     const merged = _.cloneDeep(incomingConfig);
     this.getSecretPaths(configKey, merged, true).forEach((fieldPath: string[]) => {
       const incomingValue = _.get(merged, fieldPath);
-      if (this.isMaskedSecretPlaceholder(incomingValue)) {
+      if (typeof incomingValue === 'string' && incomingValue.startsWith(APP_CONFIG_SECRET_RETAIN_PREFIX)) {
+        let source: unknown;
+        try {
+          source = JSON.parse(incomingValue.slice(APP_CONFIG_SECRET_RETAIN_PREFIX.length));
+        } catch {
+          /* Reject below. */
+        }
+        const allowed = this.getSecretPaths(configKey, existingConfig).some(
+          path => JSON.stringify(path) === JSON.stringify(source)
+        );
+        if (!allowed || !Array.isArray(source) || !source.every(part => typeof part === 'string')) {
+          throw Object.assign(new Error('Invalid retained secret source'), { status: 400 });
+        }
+        if (
+          configKey === 'siem' &&
+          JSON.stringify(existingSiemSecretPath(merged, existingConfig, fieldPath)) !== JSON.stringify(source)
+        ) {
+          throw Object.assign(new Error('Invalid retained SIEM secret source'), { status: 400 });
+        }
+        // Only registered secret leaves from this brand/config's locked stored document are eligible.
+        this.setExistingSecretPath(merged as object, fieldPath, _.get(existingConfig, source));
+      } else if (this.isMaskedSecretPlaceholder(incomingValue)) {
         // A SIEM destination ID cannot authorize moving credentials to a different target.
         const existingPath =
           configKey === 'siem' ? existingSiemSecretPath(merged, existingConfig, fieldPath) : fieldPath;
@@ -370,6 +425,21 @@ export class AppConfigs {
   private prepareConfigModelForSave(configKey: string, model: unknown): AppConfigData {
     const formAdapter = this.input.models.getModelInfo(configKey)?.formAdapter?.fromForm;
     const transformed = typeof formAdapter === 'function' ? formAdapter(_.cloneDeep(model)) : _.cloneDeep(model);
+    if (configKey === 'authorizedDomainsEmails') {
+      if (!transformed || typeof transformed !== 'object' || Array.isArray(transformed)) {
+        throw Object.assign(new Error('Invalid authorized domains and emails configuration'), { status: 400 });
+      }
+      for (const key of ['domainsAaf', 'emailsAaf', 'domainsOidc', 'emailsOidc']) {
+        const rules = (transformed as AppConfigData)[key];
+        if (rules === undefined) continue;
+        if (!Array.isArray(rules) || rules.some(rule => typeof rule !== 'string')) {
+          throw Object.assign(new Error('Authorized rules must be lists of strings'), { status: 400 });
+        }
+        (transformed as AppConfigData)[key] = [
+          ...new Set(rules.map(rule => normalizeAuthorizedRule(rule, key.startsWith('domains')))),
+        ];
+      }
+    }
     return transformed as AppConfigData;
   }
 
@@ -387,8 +457,8 @@ export class AppConfigs {
 
   /** Safe admin view; backend consumers continue to use the hydrated cache. */
   public getMaskedAppConfigurationForBrand(brandName: string, configKey?: string): unknown {
-    const configuration = this.getAppConfigurationForBrand(brandName);
-    const masked = _.cloneDeep(configuration) as unknown as Record<string, unknown>;
+    const configuration = this.reads.getAppConfigurationForBrand(brandName);
+    const masked = _.cloneDeep(configuration);
     for (const key of new Set([...this.input.models.getConfigKeys(), ...Object.keys(masked)])) {
       if (_.has(masked, key)) _.set(masked, key, this.maskSecretFields(key, _.get(masked, key)));
     }
@@ -396,10 +466,10 @@ export class AppConfigs {
   }
 
   public getAllConfigurationForBrand = (brandId: string): Promise<AppConfigAttributes[]> => {
-    return this.input.repository.appConfigs.listForBrand(brandId) as unknown as Promise<AppConfigAttributes[]>;
+    return this.input.repository.appConfigs.listForBrand(brandId);
   };
 
-  private getConfigRecordTimestamp(record: AppConfigRecordLike | undefined): number {
+  private getConfigRecordTimestamp(record: AppConfigAttributes | undefined): number {
     const updatedAt = Date.parse(String(record?.updatedAt ?? ''));
     if (!Number.isNaN(updatedAt)) {
       return updatedAt;
@@ -416,10 +486,7 @@ export class AppConfigs {
       if (latest == null) {
         return current;
       }
-      return this.getConfigRecordTimestamp(current as AppConfigRecordLike) >=
-        this.getConfigRecordTimestamp(latest as AppConfigRecordLike)
-        ? current
-        : latest;
+      return this.getConfigRecordTimestamp(current) >= this.getConfigRecordTimestamp(latest) ? current : latest;
     }, undefined);
   }
 
@@ -433,10 +500,7 @@ export class AppConfigs {
         latestByKey.set(key, record);
         continue;
       }
-      if (
-        this.getConfigRecordTimestamp(record as AppConfigRecordLike) >=
-        this.getConfigRecordTimestamp(currentLatest as AppConfigRecordLike)
-      ) {
+      if (this.getConfigRecordTimestamp(record) >= this.getConfigRecordTimestamp(currentLatest)) {
         latestByKey.set(key, record);
       }
     }
@@ -445,11 +509,9 @@ export class AppConfigs {
   }
 
   private async findLatestConfigRecord(brandId: string, configKey: string): Promise<AppConfigAttributes | undefined> {
-    const records = await (this.input.repository.appConfigs.listForBrand(brandId, configKey) as unknown as Promise<
-      AppConfigAttributes[]
-    >);
+    const records = await this.input.repository.appConfigs.listForBrand(brandId, configKey);
     if (records.length > 1) {
-      this.input.log.warn(
+      this.logger.warn(
         `Multiple appconfig records found for branding '${brandId}' and key '${configKey}'. Using the most recently updated record.`
       );
     }
@@ -479,16 +541,16 @@ export class AppConfigs {
     brandId: string
   ): Promise<BrandingConfigurationDefaultsConfig & { authorizedDomainsEmails?: AuthorizedDomainsEmails }> {
     const appConfiguration = this.createDefaultConfiguration();
-    const appConfigItems: AppConfigAttributes[] = await this.getAllConfigurationForBrand(brandId);
+    const appConfigItems: AppConfigAttributes[] = await this.reads.getAllConfigurationForBrand(brandId);
     const latestAppConfigItems = this.reduceToLatestConfigRecords(appConfigItems).filter(item => {
       if (this.isSafeConfigKey(item.configKey)) return true;
-      this.input.log.warn(
+      this.logger.warn(
         `Skipping legacy AppConfig row with an unsafe configuration key for branding '${brandId}'. Review hook filenames and migrate the row explicitly.`
       );
       return false;
     });
     if (this.reduceToLatestConfigRecords(appConfigItems).length !== appConfigItems.length) {
-      this.input.log.warn(
+      this.logger.warn(
         `Duplicate appconfig records detected for branding '${brandId}'. Using the most recently updated record for each config key.`
       );
     }
@@ -551,9 +613,26 @@ export class AppConfigs {
 
   /** Remove this brand's stored override and immediately reload its defaults. */
   public async resetConfigOverride(branding: BrandingModel, configKey: string): Promise<unknown> {
-    await this.input.repository.appConfigs.removeForBrandAndKey(String(branding.id), configKey);
-    this.brandingAppConfigMap[branding.name] = await this.loadAppConfigurationModel(String(branding.id));
-    return this.getAppConfigByBrandAndKey(branding.id, configKey);
+    this.assertWritableConfigKey(configKey);
+    const brandId = String(branding.id);
+    return this.withConfigWriteLock(brandId, configKey, async (_existing, lease) => {
+      const before = this.brandingAppConfigMap[branding.name];
+      if (lease) await this.getSecretStore().checkBundleSave(lease);
+      await this.input.repository.appConfigs.removeForBrandAndKey(brandId, configKey);
+      const refreshed = await this.reads.loadAppConfigurationModel(brandId);
+      if (this.brandingAppConfigMap[branding.name] === before) {
+        this.brandingAppConfigMap[branding.name] = refreshed;
+      } else {
+        // Another key published during the reload. Only this key is protected by our gate.
+        const next = this.prepareBrandingCache(branding, configKey, Reflect.get(refreshed, configKey));
+        if (!Object.hasOwn(refreshed, configKey)) Reflect.deleteProperty(next, configKey);
+        const refreshedKeys: Set<string> | undefined = Reflect.get(refreshed, APP_CONFIG_PRESENT_KEYS_SYMBOL);
+        const presentKeys: Set<string> = Reflect.get(next, APP_CONFIG_PRESENT_KEYS_SYMBOL);
+        if (!refreshedKeys?.has(configKey)) presentKeys.delete(configKey);
+        this.brandingAppConfigMap[branding.name] = next;
+      }
+      return this.reads.getAppConfigByBrandAndKey(brandId, configKey);
+    });
   }
 
   /**
@@ -630,12 +709,56 @@ export class AppConfigs {
     }
   }
 
+  public getGenerationProviderKey(brandId: string, key: string): string {
+    const brand = this.brandById(brandId);
+    return _.get(
+      this.reads.getAppConfigurationForBrand(brand.name),
+      ['generationProviderSecrets', 'keys', key],
+      ''
+    ) as string;
+  }
+
+  public async setGenerationProviderKey(brandId: string, key: string, value: string): Promise<void> {
+    if (!/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(key)) throw new Error('Invalid provider key');
+    const configKey = 'generationProviderSecrets';
+    const brand = this.brandById(brandId);
+    await this.withConfigWriteLock(brandId, configKey, async (existing, lease) => {
+      const incoming = this.maskSecretFields(configKey, existing?.configData ?? { keys: {} }) as {
+        keys: Record<string, string>;
+      };
+      incoming.keys ??= {};
+      incoming.keys[key] = value || APP_CONFIG_SECRET_CLEAR;
+      const stored = await this.storeSecretFields(brandId, configKey, incoming, existing?.configData, lease);
+      const hydrated = await this.hydrateSecretFields(configKey, stored);
+      if (lease) await this.getSecretStore().checkBundleSave(lease);
+      if (existing) {
+        const updated = await this.input.repository.appConfigs.replaceForBrandAndKey(brandId, configKey, stored);
+        if (!updated) throw new Error('AppConfig update failed');
+      } else {
+        await this.input.repository.appConfigs.createConfiguration({
+          branding: brandId,
+          configKey,
+          configData: stored,
+        });
+      }
+      this.brandingAppConfigMap[brand.name] = this.prepareBrandingCache(brand, configKey, hydrated!);
+    });
+  }
+
   public async createOrUpdateConfig(
     branding: BrandingModel,
     configKey: string,
     configData: AppConfigData
   ): Promise<unknown> {
     this.assertWritableConfigKey(configKey);
+    validateIntegrationConfig(configKey, configData);
+    if (
+      configKey === 'systemMessage' &&
+      configData.style !== undefined &&
+      !['info', 'warning', 'critical'].includes(configData.style as string)
+    ) {
+      throw Object.assign(new Error('Invalid system message style'), { status: 400 });
+    }
     return this.withConfigWriteLock(String(branding.id), configKey, async (dbConfig, lease) => {
       const preparedConfigData = this.prepareConfigModelForSave(configKey, configData);
       const mergedConfigData = await this.storeSecretFields(
@@ -644,7 +767,7 @@ export class AppConfigs {
         preparedConfigData,
         dbConfig?.configData ??
           (configKey === 'siem'
-            ? _.get(this.getAppConfigurationForBrand(branding.name), 'siem')
+            ? _.get(this.reads.getAppConfigurationForBrand(branding.name), 'siem')
             : _.get(this.createDefaultConfiguration(), [configKey])),
         lease
       );
@@ -668,14 +791,23 @@ export class AppConfigs {
         );
       }
 
+      if (!record) throw new Error('AppConfig update failed');
       // Rebase on the current cache in case a different key was saved while the DB write awaited.
       this.brandingAppConfigMap[branding.name] = this.prepareBrandingCache(branding, configKey, hydrated!, nextCache);
-      return this.maskSecretFields(configKey, (record as unknown as AppConfigAttributes).configData);
+      return this.maskSecretFields(configKey, record.configData);
     });
   }
 
   public async createConfig(brandName: string, configKey: string, configData: AppConfigData): Promise<unknown> {
     this.assertWritableConfigKey(configKey);
+    validateIntegrationConfig(configKey, configData);
+    if (
+      configKey === 'systemMessage' &&
+      configData.style !== undefined &&
+      !['info', 'warning', 'critical'].includes(configData.style as string)
+    ) {
+      throw Object.assign(new Error('Invalid system message style'), { status: 400 });
+    }
     const branding: BrandingModel = this.input.getBrand(brandName);
     return this.withConfigWriteLock(String(branding.id), configKey, async (dbConfig, lease) => {
       const preparedConfigData = this.prepareConfigModelForSave(configKey, configData);
@@ -687,7 +819,7 @@ export class AppConfigs {
           configKey,
           preparedConfigData,
           configKey === 'siem'
-            ? _.get(this.getAppConfigurationForBrand(branding.name), 'siem')
+            ? _.get(this.reads.getAppConfigurationForBrand(branding.name), 'siem')
             : _.get(this.createDefaultConfiguration(), [configKey]),
           lease
         );
@@ -700,18 +832,117 @@ export class AppConfigs {
           configData: stored,
         });
         this.brandingAppConfigMap[branding.name] = this.prepareBrandingCache(branding, configKey, hydrated!, nextCache);
-        return this.maskSecretFields(configKey, (createdRecord as unknown as AppConfigAttributes).configData);
+        return this.maskSecretFields(configKey, createdRecord.configData);
       }
 
       throw new AppConfigAlreadyExistsError(configKey, brandName);
     });
   }
 
+  /** Consult this application's live registry, including models registered by hooks. */
+  public hasConfigModel(key: string): boolean {
+    return !!this.input.models.getModelInfo(key);
+  }
+
+  /** Delete only this brand's override, including legacy duplicate rows. */
+  public async resetConfig(branding: BrandingModel, configKey: string): Promise<{ reset: boolean }> {
+    this.assertWritableConfigKey(configKey);
+    if (!this.input.models.getModelInfo(configKey)) {
+      throw Object.assign(new Error('Unknown app config'), { status: 400 });
+    }
+    return this.withConfigWriteLock(String(branding.id), configKey, async (existing, lease) => {
+      const defaults = _.get(this.createDefaultConfiguration(), [configKey]) as AppConfigData;
+      const hydrated = await this.hydrateSecretFields(configKey, defaults);
+      if (lease) await this.getSecretStore().checkBundleSave(lease);
+      await this.input.repository.appConfigs.removeForBrandAndKey(String(branding.id), configKey);
+      // Publish after persistence; rebase so concurrent writes to other keys survive.
+      const next = this.prepareBrandingCache(branding, configKey, hydrated!);
+      const presentKeys: Set<string> = Reflect.get(next, APP_CONFIG_PRESENT_KEYS_SYMBOL);
+      presentKeys.delete(configKey);
+      this.brandingAppConfigMap[branding.name] = next;
+      return { reset: existing != null };
+    });
+  }
+
+  /** Tests only the hydrated runtime config shown in the form, without changing its cache or storage. */
+  public async testConnection(
+    brandName: string,
+    userId: string,
+    key: IntegrationKey,
+    draft: Record<string, unknown> = {}
+  ): Promise<{ result: IntegrationConnectionResult; retryAfter?: number }> {
+    const started = Date.now();
+    if (!integrationKeySchema.safeParse(key).success || !userId || !brandName)
+      throw new Error('Invalid connection test scope');
+    // Bound idle entries, and reserve synchronously before any asynchronous work.
+    for (const [scope, at] of this.connectionAttempts) if (started - at >= 5000) this.connectionAttempts.delete(scope);
+    const scope = JSON.stringify([brandName, userId]);
+    const previous = this.connectionAttempts.get(scope);
+    if (previous !== undefined)
+      return {
+        retryAfter: Math.max(1, Math.ceil((5000 - (started - previous)) / 1000)),
+        result: {
+          ok: false,
+          status: 'misconfigured',
+          latencyMs: 0,
+          message: 'Please wait five seconds between connection tests.',
+        },
+      };
+    this.connectionAttempts.set(scope, started);
+    const info = this.input.models.getModelInfo(key)!;
+    const ctor = info.class as { new (): object };
+    const saved = _.get(this.reads.getAppConfigurationForBrand(brandName), [key], new ctor());
+    const merged = _.mergeWith({}, saved, draft, (_value, source) =>
+      Array.isArray(source) ? _.cloneDeep(source) : undefined
+    );
+    for (const path of this.getSecretPaths(key, merged, true)) {
+      const value = _.get(merged, path);
+      if (value != null && typeof value !== 'string')
+        return {
+          result: {
+            ok: false,
+            status: 'misconfigured',
+            latencyMs: Date.now() - started,
+            message: 'Secret fields must contain text values.',
+          },
+        };
+      // Blank inputs in the editor mean keep the current stored secret.
+      if (value === '' || value === APP_CONFIG_SECRET_MASK) _.set(merged, path, _.get(saved, path));
+      if (value === APP_CONFIG_SECRET_CLEAR) _.unset(merged, path);
+    }
+    if (!this.input.testIntegrationConnection) throw new Error('Connection testing is unavailable');
+    if (this.input.allowIntegrationProbe && !this.input.allowIntegrationProbe(key, saved, draft, merged)) {
+      return {
+        result: {
+          ok: false,
+          status: 'misconfigured',
+          latencyMs: Date.now() - started,
+          message: 'Check the connection settings and credentials.',
+        },
+      };
+    }
+    try {
+      return { result: await this.input.testIntegrationConnection(key, merged) };
+    } catch {
+      throw new Error('Connection test failed');
+    }
+  }
+
   public async getAppConfigForm(
     branding: BrandingModel,
     configForm: string
-  ): Promise<{ model: object; schema: unknown; fieldOrder: string[] }> {
-    const appConfig = this.getAppConfigurationForBrand(branding.name);
+  ): Promise<{
+    model: object;
+    schema: unknown;
+    fieldOrder: string[];
+    title?: string;
+    descriptionKey?: string;
+    secretFields: string[];
+    sections?: ConfigModelInfo['sections'];
+    requiresSetup?: boolean;
+    hasOverride: boolean;
+  }> {
+    const appConfig = this.reads.getAppConfigurationForBrand(branding.name);
 
     const modelDefinition: ConfigModelInfo | undefined = this.input.models.getModelInfo(configForm);
     if (!modelDefinition) {
@@ -719,25 +950,35 @@ export class AppConfigs {
     }
     const modelCtor = modelDefinition.class as { new (...args: never[]): object; getFieldOrder?: () => string[] };
     const model = _.get(appConfig, configForm, new modelCtor()) as object;
-    const jsonSchema = this.getJsonSchema(modelDefinition);
-    const fieldOrder = typeof modelCtor.getFieldOrder === 'function' ? modelCtor.getFieldOrder() : [];
+    const jsonSchema = await this.getJsonSchema(modelDefinition);
+    const properties = (jsonSchema as { properties?: Record<string, unknown> }).properties || {};
+    const configuredOrder = typeof modelCtor.getFieldOrder === 'function' ? modelCtor.getFieldOrder() : [];
+    const fieldOrder = [...new Set([...(configuredOrder || []), ...Object.keys(properties)])].filter(field =>
+      Object.prototype.hasOwnProperty.call(properties, field)
+    );
     const preparedModel = this.prepareConfigModelForForm(configForm, model);
     const configData = {
       model: this.maskSecretFields(configForm, preparedModel),
       schema: jsonSchema,
       fieldOrder: fieldOrder,
+      title: modelDefinition.title,
+      descriptionKey: modelDefinition.descriptionKey,
+      secretFields: modelDefinition.secretFields ?? [],
+      sections: modelDefinition.sections,
+      requiresSetup: modelDefinition.requiresSetup,
+      hasOverride: (await this.findLatestConfigRecord(String(branding.id), configForm)) != null,
     };
     return configData;
   }
 
-  private getJsonSchema(modelDefinition: ConfigModelInfo): unknown {
+  private async getJsonSchema(modelDefinition: ConfigModelInfo): Promise<unknown> {
     // Check if schema is already cached
     if (this.modelSchemaMap[modelDefinition.modelName] != undefined) {
       return this.modelSchemaMap[modelDefinition.modelName];
     }
 
     if (modelDefinition.schema) {
-      this.input.log.verbose(
+      this.logger.verbose(
         'A schema was provided for model, using it instead of generating it from the typescript model. Model name:',
         modelDefinition.modelName
       );
@@ -745,34 +986,22 @@ export class AppConfigs {
       return modelDefinition.schema;
     }
 
-    this.input.log.verbose(
+    this.logger.verbose(
       'No schema was provided for model, generating it from the typescript model. Model name:',
       modelDefinition.modelName
     );
-    // const wildcardPath = `${this.input.config.appPath}/typescript/api/configmodels/*.ts`;
+    // Built-in forms ship their schemas. Only extension fallback needs the compiler.
+    const [TJS, { globSync }] = await Promise.all([import('typescript-json-schema'), import('glob')]);
     const extraGlobs = Array.from(this.extraTsGlobs.values());
-    const filePaths = Array.from(
-      new Set([
-        // ...globSync(wildcardPath),
-        ...extraGlobs.flatMap(g => globSync(g)),
-      ])
-    );
+    const filePaths = Array.from(new Set([...extraGlobs.flatMap(g => globSync(g))]));
     if (filePaths.length === 0) {
-      this.input.log.warn(`No source files found for schema generation for model ${modelDefinition.modelName}`);
+      this.logger.warn(`No source files found for schema generation for model ${modelDefinition.modelName}`);
     }
     const typeName = modelDefinition.modelName;
 
-    const program = TJS.getProgramFromFiles(filePaths);
-    const settings: TJS.PartialArgs = {
-      // TODO: enabling the 'titles' setting seems to mean that
-      //  the generated titles cannot be overridden.
-      //  This is a problem when the generated title (field name) is not clear.
-      //  Fixed for now by declaring titles for all the model fields and turning this setting off.
-      // titles: true,
-    };
-
-    // Generate the schema and cache it
-    const schema = TJS.generateSchema(program, typeName, settings);
+    const program = TJS.getProgramFromFiles(filePaths, { skipLibCheck: true });
+    const schema = TJS.generateSchema(program, typeName, {});
+    if (!schema) throw new Error(`Could not generate AppConfig schema for ${typeName}`);
     this.modelSchemaMap[modelDefinition.modelName] = schema;
     return schema;
   }
@@ -782,24 +1011,10 @@ export class AppConfigs {
    * - If a prebuilt JSON schema is provided, it will be cached and preferred.
    * - If a TS glob is provided, it will be used to find model types for schema generation.
    */
-  public registerConfigModel(info: {
-    key: string;
-    modelName: string;
-    class: { new (...args: never[]): object; getFieldOrder?: () => string[] };
-    schema?: unknown;
-    tsGlob?: string | string[];
-    secretFields?: string[];
-    formAdapter?: ConfigModelFormAdapter;
-  }): void {
+  public registerConfigModel(info: ConfigModelInfo & { key: string }): void {
     // persist in ConfigModels registry
-    this.input.models.register(info.key, {
-      modelName: info.modelName,
-      class: info.class,
-      schema: info.schema,
-      tsGlob: info.tsGlob,
-      secretFields: info.secretFields,
-      formAdapter: info.formAdapter,
-    });
+    const { key, ...modelInfo } = info;
+    this.input.models.register(key, modelInfo);
     // cache schema if provided
     if (info.schema) {
       this.modelSchemaMap[info.modelName] = info.schema;
@@ -809,19 +1024,13 @@ export class AppConfigs {
       const globs = Array.isArray(info.tsGlob) ? info.tsGlob : [info.tsGlob];
       globs.filter(g => g && typeof g === 'string' && g.trim().length > 0).forEach(g => this.extraTsGlobs.add(g));
     }
-    // ensure existing branding app configs get a default instance if not present
-    if (this.brandingAppConfigMap) {
+    // Mutable defaults belong to one brand. A failing constructor can include secrets in its error.
+    for (const brandConfig of Object.values(this.brandingAppConfigMap ?? {})) {
+      if (_.get(brandConfig, key) !== undefined) continue;
       try {
-        const defaultInstance = new info.class();
-        Object.keys(this.brandingAppConfigMap).forEach(brandName => {
-          const brandConfig = this.brandingAppConfigMap[brandName] || {};
-          if (_.get(brandConfig, info.key) === undefined) {
-            _.set(brandConfig, info.key, defaultInstance);
-          }
-          this.brandingAppConfigMap[brandName] = brandConfig;
-        });
+        _.set(brandConfig, key, new info.class());
       } catch {
-        this.input.log.warn(`registerConfigModel: could not instantiate default for ${info.key}.`);
+        this.logger.warn(`registerConfigModel: could not instantiate default for ${key}.`);
       }
     }
   }

@@ -1,3 +1,10 @@
+import { portalReporting } from './reporting';
+import { portalHarvestRetention } from './maintenanceJobs';
+import { assertRelatedDisplayBatchAllowed } from '../../related-records/normalize-display-writes';
+import { FormProjection } from '../../forms/FormProjection';
+import { ContextVariables } from '../../forms/ContextVariables';
+import { hasEditAccess } from '../../records/access';
+import { inspectGraphqlNamedQuery } from '../../services/named-query/owned-validation';
 import { firstValueFrom } from 'rxjs';
 import { get } from 'lodash';
 import type { ILogger } from '@researchdatabox/sails-ng-common';
@@ -27,7 +34,7 @@ import { Services as Harvest } from '../../records/HarvestRuns';
 import { Services as Lookups } from '../../vocabulary/FormVocabulary';
 import { FigshareSourceIntents } from '../../records/FigshareSourceIntents';
 import { AgendaQueue, type AgendaJobHandler } from '../../queues/AgendaQueue';
-import { getStorageRepositories } from '../../persistence/storage/runtime';
+import { getStorageRepositories } from '../../persistence/storage/owned';
 import {
   getIdentityRepositories,
   getVocabularyRepositories,
@@ -43,8 +50,11 @@ export interface PortalStorageInput {
   readonly owner: PersistenceOwner;
   readonly collaborators: {
     readonly log: ILogger;
+    readonly reportingRegistry: ReturnType<typeof portalReporting>['registry'];
+    readonly queueAccess: import('../../services/figshare-v2/owned-queue-mongo').QueueAccess;
     readonly recordTypes: Pick<RecordTypes, 'get'>;
     readonly forms: Pick<Forms, 'getFormByName'>;
+    preflightRelatedBatch(type: string, rows: readonly unknown[]): Promise<void>;
     readonly disks: Pick<Disks.StorageManager, 'disk' | 'stagingDisk'>;
     translate(key: string): string;
     exportMaxRecords(): number;
@@ -80,6 +90,7 @@ export function portalDataPlan(
     return storage;
   };
   const reference: ReturnType<typeof portalReferencePlan> = portalReferencePlan(owner, config, log, {
+    formVocabulary: () => lookups.get(),
     storage: getStorage,
     disks: () => disks.get(),
     records: () => records.get(),
@@ -146,13 +157,14 @@ export function portalDataPlan(
   );
   const users = portalDomain(
     'users',
-    ['accounts'],
+    ['accounts', 'roles'],
     (input: ConstructorParameters<typeof Users.Users>[0]) => new Users.Users(input),
     noDomainResources,
     (value): value is Users.Users => value instanceof Users.Users,
     () => ({
       repository: getIdentityRepositories(owner),
       accounts: accounts.get(),
+      roles: reference.roles.get(),
       log,
       defaultBrand: () => reference.branding.get().getDefault(),
       recordAccess: {
@@ -186,7 +198,7 @@ export function portalDataPlan(
     (input: ConstructorParameters<typeof Search.SolrSearchService>[0]) => new Search.SolrSearchService(input),
     value => ({ initialize: () => value.initialize(), close: async () => {} }),
     (value): value is Search.SolrSearchService => value instanceof Search.SolrSearchService,
-    () => ({ config: config.solr, queue: queue.get(), log, retainFollowup: work => input.retainFollowup(work) })
+    () => ({ config: config.solr, hasEditAccess, queue: queue.get(), log, retainFollowup: work => input.retainFollowup(work) })
   );
   const intents = new FigshareSourceIntents({
     config: record => {
@@ -197,6 +209,19 @@ export function portalDataPlan(
     },
     log,
   });
+  // Storage is constructed before records. Resolve the same selected form providers only on use.
+  const relatedForms = (): Pick<RecordPipelineInput,
+    'config' | 'branding' | 'recordTypes' | 'workflows' | 'forms' | 'consistency' | 'evaluateContextVariables'
+  > => ({
+    config,
+    branding: reference.branding.get(),
+    recordTypes: reference.types.get(),
+    workflows: reference.workflows.get(),
+    forms: reference.forms.get(),
+    consistency: new FormProjection(log, config.record),
+    evaluateContextVariables: (request, record) =>
+      new ContextVariables(config.record.contextVariables, log).evaluateContextVariables(request, record),
+  });
   const records: PortalDomainPlan<RecordPipelineInput, Records.Records> = portalDomain(
     'records',
     ['storage', 'datastream', 'search', 'users', 'recordSchema'],
@@ -204,17 +229,13 @@ export function portalDataPlan(
     value => ({ initialize: async () => {}, drain: () => value.drain(), close: () => value.close() }),
     (value): value is Records.Records => value instanceof Records.Records,
     () => ({
-      config,
+      ...relatedForms(),
       log,
       storageService: getStorage(),
       datastreamService: datastream.get(),
       searchService: search.get(),
       queueService: queue.get(),
       repository: getStorageRepositories(owner),
-      branding: reference.branding.get(),
-      recordTypes: reference.types.get(),
-      workflows: reference.workflows.get(),
-      forms: reference.forms.get(),
       users: users.get(),
       roles: reference.roles.get(),
       schema: reference.schema.get(),
@@ -323,6 +344,7 @@ export function portalDataPlan(
       storage: getStorage(),
       workflows: reference.workflows.get(),
       repository: getHarvestRepositories(owner),
+      pruneHistory: portalHarvestRetention(owner),
       config,
       log,
     })
@@ -338,13 +360,24 @@ export function portalDataPlan(
       log,
       queries: reference.queries.get(),
       search: search.get(),
+      inspectGraphql: (definition, caller, brandId) =>
+        inspectGraphqlNamedQuery(definition, caller, brandId, reference.graphql),
+      bootstrapSchema: (brand, portal) => reference.graphql.getBootstrapReadSchema(brand, portal),
       resolveLookup: input.resolveVocabularyLookup,
     })
   );
+  const reporting = portalReporting({
+    config, log, storage: getStorage, users: () => users.get(), records: () => records.get(),
+    brand: name => reference.branding.get().getBrand(name),
+    forms: () => reference.forms.get(), types: () => reference.types.get(), workflows: () => reference.workflows.get(),
+    contributors: () => reference.registry,
+    search: (...args) => search.get().searchReportingText(...args),
+  });
   const modules = [
+    reference.sanitizer,
     disks,
     queue,
-    ...reference.modules,
+    ...reference.modules.filter(plan => plan !== reference.sanitizer),
     accounts,
     users,
     datastream,
@@ -361,6 +394,7 @@ export function portalDataPlan(
   ];
   return {
     modules,
+    reporting,
     reference,
     disks,
     queue,
@@ -387,12 +421,18 @@ export function portalDataPlan(
           owner,
           collaborators: {
             log,
+            reportingRegistry: reporting.registry,
+            queueAccess: {
+              hasViewAccess: (...args) => records.get().hasViewAccess(...args),
+              hasEditAccess: (...args) => records.get().hasEditAccess(...args),
+            },
             disks: {
               disk: (...args) => disks.get().disk(...args),
               stagingDisk: () => disks.get().stagingDisk(),
             },
             recordTypes: { get: (...args) => reference.types.get().get(...args) },
             forms: { getFormByName: (...args) => reference.forms.get().getFormByName(...args) },
+            preflightRelatedBatch: (type, rows) => assertRelatedDisplayBatchAllowed(type, rows, relatedForms()),
             translate: key => reference.translation.get().t(key),
             exportMaxRecords: () => config.record.export.maxRecords,
           },

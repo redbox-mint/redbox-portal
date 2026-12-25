@@ -40,3 +40,7 @@ tests {
     bru.setEnvVar("vocabularyId", vocabularyId);
   });
 }
+
+script:pre-request {
+  require("./bruno-helpers.js").guard(bru, req);
+}

@@ -1,7 +1,8 @@
+import { RecordHookConfigurationError } from '../../src/services/record-hooks/coordinator';
 const collaborators: any = {};
 const hooks = new Map<string, (...args: any[]) => unknown>();
-import { repositoryFixtures } from '../helpers/repositoryFixtures';
-import { createQueryObject } from './testHelper';
+import { repositoryFixtures, scopeRepositoryFixtures } from '../helpers/repositoryFixtures';
+import { createDomainFixture, createQueryObject } from './testHelper';
 import { installIdentityRepositoryMock } from '../helpers/identityMock';
 import assert from 'node:assert/strict';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -9,7 +10,9 @@ import { inspect } from 'node:util';
 import * as sinon from 'sinon';
 import { defer, firstValueFrom, from, map, of } from 'rxjs';
 import { portalDataPlan } from '../../src/application/portal/data';
-import { portalDefaults, type PortalConfiguration } from '../../src/configuration/portal';
+import { randomBytes } from 'node:crypto';
+import { BrandingModel } from '../../src/model/storage/BrandingModel';
+import { loadPortalConfiguration } from '../../src/configuration/portal';
 import { ConfigModelRegistry } from '../../src/configuration/ConfigModelRegistry';
 import { recordServiceChronicle } from '../../src/utilities/serviceChronicle';
 import { AuthenticationAccounts, AuthenticationRejected } from '../../src/authentication/Accounts';
@@ -38,6 +41,7 @@ class TestService {
 describe('Request chronicles in services', () => {
   let logger: ReturnType<typeof createSinonStubLogger>;
   let service: TestService;
+  scopeRepositoryFixtures('User');
 
   beforeEach(async () => {
     installIdentityRepositoryMock();
@@ -46,6 +50,7 @@ describe('Request chronicles in services', () => {
     collaborators.RecordsService = {};
     collaborators.BrandingService = {};
     hooks.clear();
+    delete collaborators.authConfig;
     service = new TestService(logger);
     await delay(0);
     logger.verbose.resetHistory();
@@ -56,8 +61,12 @@ describe('Request chronicles in services', () => {
   });
 
   it('bounds account hook failures through the production data composition', async () => {
-    const owner = { config: {}, log: logger };
-    const plan = portalDataPlan(owner, portalDefaults().values as PortalConfiguration, logger, {
+    const owner = createDomainFixture({ log: logger });
+    const config = await loadPortalConfiguration({
+      env: { REDBOX_SESSION_SECRET: randomBytes(32).toString('hex') },
+      argv: [],
+    });
+    const plan = portalDataPlan(owner, config, logger, {
       models: new ConfigModelRegistry(),
       forms: {},
       localesDirectory: '',
@@ -68,7 +77,7 @@ describe('Request chronicles in services', () => {
       job: () => undefined,
       securityEvent: async () => {},
       userAudit: async () => {},
-      retainFollowup: async work => work,
+      retainFollowup: async <T>(work: Promise<T>) => work,
     } as any);
     let event!: (info: Record<string, unknown>, errors: unknown[]) => void;
     const declaration = plan.accounts.declaration;
@@ -96,7 +105,7 @@ describe('Request chronicles in services', () => {
 
   function createAccounts() {
     return new AuthenticationAccounts({
-      repository: getIdentityRepositories(),
+      repository: getIdentityRepositories(createDomainFixture()),
       log: logger,
       defaultBrand: () => ({ id: 'brand', name: 'default', roles: [] }) as any,
       getBrand: name => ({ id: 'brand', name, roles: [] }) as any,
@@ -113,13 +122,56 @@ describe('Request chronicles in services', () => {
     });
   }
   function helper(id: string, options: RequestChronicleOptions = {}): RequestChronicleHelper {
-    const item = RequestChronicleHelper.fromReq(logger, { options: {} } as Request, {
+    const item = RequestChronicleHelper.fromReq(logger, {} as Request, {
       generateRequestId: () => id,
+      settings: { successSampleRate: 1 },
       ...options,
     });
     item.start();
     return item;
   }
+  it('sanitizes standalone summaries and keeps reporting errors after a failed transport', () => {
+    recordServiceChronicle(logger, { operation: 'read', password: 'private' }, [], 'info');
+    sinon.assert.calledOnceWithMatch(logger.info, { info: { operation: 'read', password: 'REDACTED' } });
+    logger.error.onFirstCall().throws(new Error('transport failed'));
+    recordServiceChronicle(logger, { token: 'private' }, [new Error('first'), new Error('Bearer private')]);
+    sinon.assert.calledTwice(logger.error);
+    assert.ok(!JSON.stringify(logger.error.args).includes('private'));
+    assert.equal(currentRequestChronicle(), undefined);
+  });
+
+  it('isolates concurrent standalone calls and correlates late warnings and failures', async () => {
+    const first = helper('first');
+    const second = helper('second');
+    const late = runWithRequestChronicle(first, async () => {
+      recordServiceChronicle(logger, { owner: 'first' });
+      await delay(1);
+      recordServiceChronicle(logger, { late: true }, [], 'warn');
+      recordServiceChronicle(logger, { password: 'private' }, [new Error('Bearer private')]);
+    });
+    first.finish();
+    await runWithRequestChronicle(second, async () => {
+      recordServiceChronicle(logger, { owner: 'second' });
+      await late;
+      recordServiceChronicle(
+        logger,
+        {
+          get broken() {
+            throw new Error('details');
+          },
+        },
+        [new Error('retained')]
+      );
+    });
+    assert.equal(first.data.owner, 'first');
+    assert.equal(second.data.owner, 'second');
+    assert.equal(second.data.errors?.length, 1);
+    assert.equal(second.data.errors[0].message, 'retained');
+    sinon.assert.calledWithMatch(logger.warn, { requestId: 'first', info: { late: true } });
+    sinon.assert.calledOnceWithMatch(logger.error, { requestId: 'first' });
+    assert.ok(!JSON.stringify(logger.error.args).includes('private'));
+  });
+
 
   it('isolates interleaved promises, timers, nested calls, and RxJS subscriptions on one service instance', async () => {
     const first = helper('first');
@@ -287,8 +339,16 @@ describe('Request chronicles in services', () => {
     const email = new EmailServices.Email({
       config: collaborators.environment.config.emailnotification,
       log: logger,
-      templateContext: {} as any,
-      resolveHook: name => hooks.get(name),
+      templateContext: {},
+      brand: () => undefined,
+      resolveTemplate: async () => { throw new Error('Unexpected template lookup'); },
+      enrich: () => { throw new Error('Unexpected enrichment'); },
+      sanitize: () => { throw new Error('Unexpected delivery'); },
+      resolveHook: name => {
+        const operation = hooks.get(name);
+        if (!operation) throw new Error('Unexpected hook');
+        return operation;
+      },
       retainFollowup: () => {},
     });
     const item = helper('email');
@@ -337,8 +397,16 @@ describe('Request chronicles in services', () => {
     const email = new EmailServices.Email({
       config: collaborators.environment.config.emailnotification ?? { defaults: {}, templates: {} },
       log: logger,
-      templateContext: {} as any,
-      resolveHook: name => hooks.get(name),
+      templateContext: {},
+      brand: () => undefined,
+      resolveTemplate: async () => { throw new Error('Unexpected template lookup'); },
+      enrich: () => { throw new Error('Unexpected enrichment'); },
+      sanitize: () => { throw new Error('Unexpected delivery'); },
+      resolveHook: name => {
+        const operation = hooks.get(name);
+        if (!operation) throw new Error('Unexpected hook');
+        return operation;
+      },
       retainFollowup: () => {},
     });
     const item = helper('notification');
@@ -351,55 +419,64 @@ describe('Request chronicles in services', () => {
     assert.equal(item.data.result?.classification, 'error');
   });
 
-  it('keeps invalid trigger behavior while capturing safe configuration failures', async () => {
-    const trigger = new TriggerServices.Trigger({
-      log: logger,
-      get records() {
-        return collaborators.RecordsService;
+
+  function hookTrigger(invoke: () => unknown, unavailable = false) {
+    return new TriggerServices.Trigger({
+      get log() {
+        if (unavailable) throw new Error('unavailable');
+        return logger;
       },
+      records: collaborators.RecordsService,
       translation: { t: key => key, tInter: key => key },
       brand: id => collaborators.BrandingService.getBrandById(id),
-      resolveHook: name => hooks.get(name),
+      resolveHook: name => name === 'fixture.run' ? invoke : undefined,
     });
-    const item = helper('trigger');
-    const record = { metadata: { title: 'PRIVATE TITLE' } };
+  }
+
+  for (const [reason, declarations] of [
+    ['missing declaration', [{ options: { secret: 'private-marker' } }]],
+    ['missing and unresolved hooks', [{ options: { secret: 'private-marker' } }, { function: 'fixture.run' }, { function: 'unknown' }]],
+    ['null list', null],
+  ] as const) {
+    it(`rejects a ${reason} before dispatch without exposing options`, () => {
+      const invoke = sinon.stub();
+      const trigger = hookTrigger(invoke);
+      const item = helper('invalid-hooks');
+      assert.throws(() => runWithRequestChronicle(item, () =>
+        trigger.runHooksSync('record', {}, { hooks: declarations }, {})
+      ), error => error instanceof RecordHookConfigurationError && !error.message.includes('private-marker'));
+      sinon.assert.notCalled(invoke);
+      assert(!JSON.stringify(item.data).includes('private-marker'));
+      assert(!inspect(logger.error.args).includes('private-marker'));
+    });
+  }
+
+  it('returns the original record for an absent hook list', async () => {
+    const item = helper('absent-hooks');
+    const record = {};
+    const invoke = sinon.stub();
     const result = await runWithRequestChronicle(item, () =>
-      firstValueFrom(
-        trigger.runHooksSync(
-          'oid',
-          record,
-          {
-            hooks: [{ options: { secret: 'PRIVATE OPTION' } }],
-          },
-          {}
-        )
-      )
-    );
+      firstValueFrom(hookTrigger(invoke).runHooksSync('record', record, {}, {})));
     assert.equal(result, record);
-    assert.equal(item.data.triggerHookCount, 1);
-    assert.equal(item.data.triggerHookOutcome, 'missing-function');
-    assert.equal(item.data.errors?.length, 1);
-    assert.ok(!JSON.stringify(item.data).includes('PRIVATE'));
+    assert.equal(item.data.errors, undefined);
+    sinon.assert.notCalled(invoke);
   });
 
-  it('keeps a null synchronous hook list as a no-op and records a zero count', async () => {
-    const trigger = new TriggerServices.Trigger({
-      log: logger,
-      get records() {
-        return collaborators.RecordsService;
-      },
-      translation: { t: key => key, tInter: key => key },
-      brand: id => collaborators.BrandingService.getBrandById(id),
-      resolveHook: name => hooks.get(name),
-    });
-    const item = helper('null-hooks');
-    const record = { metadata: { title: 'PRIVATE TITLE' } };
+  it('counts and runs valid hooks when the injected logger is unavailable', async () => {
+    const item = helper('valid-hooks');
+    const record = {};
+    const invoke = sinon.stub().returns(of(record));
+    const trigger = hookTrigger(invoke);
+    const standalone = sinon.stub().returns(of(record));
+    assert.equal(await firstValueFrom(hookTrigger(standalone, true).runHooksSync(
+      'record', record, { hooks: [{ function: 'fixture.run' }] }, {}
+    )), record);
+    sinon.assert.calledOnce(standalone);
     const result = await runWithRequestChronicle(item, () =>
-      firstValueFrom(trigger.runHooksSync('oid', record, { hooks: null }, {}))
-    );
+      firstValueFrom(trigger.runHooksSync('record', record, { hooks: [{ function: 'fixture.run' }] }, {})));
     assert.equal(result, record);
-    assert.equal(item.data.triggerHookCount, 0);
-    assert.equal(item.data.errors, undefined);
+    assert.equal(item.data.triggerHookCount, 1);
+    sinon.assert.calledOnce(invoke);
   });
 
   it('keeps a null related-record template list unchanged and records a zero count', async () => {
@@ -449,6 +526,7 @@ describe('Request chronicles in services', () => {
       const original = Reflect.get(collaborators, 'RecordsService');
       const marker = 'PRIVATE RELATED TEMPLATE CONTENT';
       const update = sinon.stub();
+      const brand = Object.assign(new BrandingModel(), { id: 'brand' });
       Reflect.set(collaborators, 'RecordsService', {
         getMeta: async () => ({ metaMetadata: { brandId: 'brand' }, metadata: {} }),
         updateMetaInternal: update,
@@ -460,7 +538,7 @@ describe('Request chronicles in services', () => {
             return collaborators.RecordsService;
           },
           translation: { t: key => key, tInter: key => key },
-          brand: id => collaborators.BrandingService.getBrandById(id),
+          brand: () => brand,
           resolveHook: name => hooks.get(name),
         });
         const item = context === 'http' ? helper('related-template-failure') : undefined;
@@ -496,7 +574,12 @@ describe('Request chronicles in services', () => {
           assert.equal(item.data.triggerTemplatePhase, 'template');
           assert.equal(item.data.triggerTemplateIndex, 0);
           assert.equal(item.data.triggerTemplateErrorType, 'SyntaxError');
-        } else sinon.assert.calledOnceWithMatch(logger.error, { info: { triggerRelatedRecordOid: 'target-oid' } });
+        } else {
+            sinon.assert.calledOnceWithMatch(logger.error, { info: { triggerRelatedRecordOid: 'target-oid' } });
+          sinon.assert.calledOnceWithMatch(logger.error, {
+            info: { triggerTemplatePhase: 'template', triggerTemplateIndex: 0, triggerTemplateErrorType: 'SyntaxError' },
+          });
+        }
       } finally {
         Reflect.set(collaborators, 'RecordsService', original);
       }
@@ -617,7 +700,7 @@ describe('Request chronicles in services', () => {
     const solr = new SolrServices.SolrSearchService({
       config: collaborators.environment.config.solr,
       log: logger,
-      queue: {} as any,
+      hasEditAccess: () => { throw new Error('Unexpected permission lookup'); },
       retainFollowup: work => work,
     });
     const item = helper('solr');
@@ -647,9 +730,16 @@ describe('Request chronicles in services', () => {
         )
       );
       assert.ok(result instanceof Promise);
+      let completed = false;
+      void result.then(() => {
+        completed = true;
+      });
+      await delay(0);
+      assert.equal(completed, false);
       item.finish();
-      rejectWork(new Error('detached hook failed'));
-      await result;
+      const error = new Error('detached hook failed');
+      rejectWork(error);
+      assert.deepEqual(await result, [{ status: 'rejected', reason: error }]);
       sinon.assert.calledWithMatch(logger.error, {
         requestId: 'detached-user-hook',
         info: { usersOperation: 'triggerPostSaveTriggers', usersOutcome: 'failed' },

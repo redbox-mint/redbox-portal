@@ -7,8 +7,9 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import * as sinon from 'sinon';
 import { ILogger, isLogger, logAtLevel, nothingLogger } from '@researchdatabox/sails-ng-common';
-import { bindExtensionFactory } from '../../src/extensions/composition';
-import { isPinoLogger, log, logfmtTransportOptions } from '../../src/config/log.config';
+import { CoreBase } from '../../src/CoreBase';
+import { applicationLogging } from '../../src/utilities/applicationLogging';
+import { createServiceLogger, isPinoLogger, log, logfmtTransportOptions } from '../../src/config/log.config';
 import { createSinonStubLogger } from '../logger.test';
 import assert from 'node:assert/strict';
 import { InvalidCacheEntryError } from '../../src/persistence/cache/validation';
@@ -28,8 +29,24 @@ function createSink() {
   return { lines, stream };
 }
 
+class Probe extends CoreBase {
+  protected _loggerNamespaceSuffix = 'Service';
+  public get publicLogger(): ILogger {
+    return this.logger;
+  }
+}
+
+class Other extends CoreBase {
+  protected _loggerNamespaceSuffix = 'Service';
+  public get publicLogger(): ILogger {
+    return this.logger;
+  }
+}
+
 describe('log config', function () {
-  afterEach(() => sinon.restore());
+  afterEach(function () {
+    sinon.restore();
+  });
 
   it('only accepts a parent logger that can create child loggers', function () {
     const { stream } = createSink();
@@ -45,16 +62,18 @@ describe('log config', function () {
     const { lines, stream } = createSink();
     const parent = log.createPinoLogger('info', stream);
     const fallback = createSinonStubLogger(sinon);
-    const probe = log.createNamespaceLogger('ProbeService', parent, undefined, 'warn');
-    const other = log.createNamespaceLogger('OtherService', parent);
-    probe.info('probe info');
-    probe.warn({ structured: { value: 1 } }, 'probe warn');
-    other.verbose('other verbose');
+    const config = applicationLogging(() => ({ ProbeService: 'warn' }));
+    config.customLogger = parent;
+    const probe = new Probe(createServiceLogger('ProbeService', config, fallback));
+    const other = new Other(createServiceLogger('OtherService', config, fallback));
+    probe.publicLogger.info('probe info');
+    probe.publicLogger.warn({ structured: { value: 1 } }, 'probe warn');
+    other.publicLogger.verbose('other verbose');
     // Namespace loggers without a configured level follow later changes to the parent level.
     parent.level = 'verbose';
-    other.verbose('other verbose after');
+    other.publicLogger.verbose('other verbose after');
 
-    expect(probe).to.not.equal(fallback);
+    expect(probe.publicLogger).to.not.equal(fallback);
     expect(fallback.warn.called).to.equal(false);
     expect(lines.map(line => [line.level, line.name, line.msg])).to.deep.equal([
       ['warn', 'ProbeService', 'probe warn'],
@@ -63,19 +82,29 @@ describe('log config', function () {
     expect(lines[0].structured).to.deep.equal({ value: 1 });
   });
 
-  it('binds the explicitly supplied logger without invoking a namespace factory', function () {
+  it('falls back to the injected logger when the namespace logger cannot be created', function () {
+    const { stream } = createSink();
     const fallback = createSinonStubLogger(sinon);
-    const factory = sinon.stub(log, 'createNamespaceLogger').throws(new Error('broken factory'));
-    const create = bindExtensionFactory(
-      {
-        name: 'probe',
-        create: (input: { log: ILogger }) => ({ write: () => input.log.warn('fallback remains usable') }),
-      },
-      { log: fallback }
-    );
-    create().write();
-    expect(factory.callCount).to.equal(0);
-    expect(fallback.warn.calledOnceWithExactly('fallback remains usable')).to.equal(true);
+    const factory = sinon.stub().throws(new Error('broken factory'));
+    const config = { createNamespaceLogger: factory, customLogger: log.createPinoLogger('info', stream) };
+    const probe = new Probe(createServiceLogger('ProbeService', config, fallback));
+    expect(probe.publicLogger).to.equal(fallback);
+    expect(probe.publicLogger).to.equal(fallback);
+    expect(factory.callCount).to.equal(1);
+    expect(fallback.warn.callCount).to.equal(1);
+  });
+
+  it('returns the fallback even when level lookup and warning delivery fail', function () {
+    const { stream } = createSink();
+    const fallback = createSinonStubLogger(sinon);
+    fallback.warn.throws(new Error('transport'));
+    const config = applicationLogging(() => { throw new Error('levels'); });
+    config.customLogger = log.createPinoLogger('info', stream);
+    assert.equal(createServiceLogger('ProbeService', config, fallback), fallback);
+    assert.equal(fallback.warn.callCount, 1);
+    config.customLogger = nothingLogger;
+    assert.equal(createServiceLogger('ProbeService', config, fallback), fallback);
+    assert.equal(fallback.warn.callCount, 1);
   });
 
   it('keeps the established logger contract for hook implementations', function () {
@@ -105,15 +134,14 @@ describe('log config', function () {
     expect(logger.warn.calledOnce).to.equal(true);
   });
 
-  it('keeps blank calls silent for parent, namespace, and injected service loggers', function () {
+  it('keeps blank calls silent for parent, namespace, and injected loggers', function () {
     const { lines, stream } = createSink();
     const parent = log.createPinoLogger('info', stream);
     const child = log.createNamespaceLogger('Example', parent);
-    const service = child;
-
+    const service = new Probe(child);
     parent.blank();
     child.blank('ignored payload');
-    service.blank();
+    service.publicLogger.blank();
     parent.info('still logs messages');
 
     expect(lines.map(line => [line.level, line.msg])).to.deep.equal([['info', 'still logs messages']]);
@@ -150,10 +178,11 @@ describe('log config', function () {
     }
   });
 
-  it('keeps structured objects through the injected application logger', function () {
+  it('keeps structured objects through an injected service logger', function () {
     const { lines, stream } = createSink();
-    const service = log.createPinoLogger('info', stream);
-    service.error({ errors: [{ message: 'failed' }], res: { statusCode: 500 } }, 'Request chronicle');
+    const service = new Probe(log.createPinoLogger('info', stream));
+    service.publicLogger.error({ errors: [{ message: 'failed' }], res: { statusCode: 500 } }, 'Request chronicle');
+
     expect(lines).to.have.length(1);
     expect(lines[0]).to.deep.include({
       level: 'error',

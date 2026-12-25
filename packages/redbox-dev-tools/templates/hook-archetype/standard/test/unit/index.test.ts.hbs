@@ -1,0 +1,30 @@
+import assert from 'node:assert/strict';
+const { registerRedboxExtension } = require('../../dist/index.js');
+
+describe('native registration', () => {
+  it('declares forms and config without starting the module', () => {
+    const extension = registerRedboxExtension();
+    assert.equal(extension.apiVersion, 1);
+    assert.deepEqual(extension.config.brandingConfigurationDefaults.menu, { items: [], showSearch: true });
+    assert.deepEqual(extension.config.brandingConfigurationDefaults.homePanels, { panels: [] });
+    assert.ok(extension.config.reusableFormDefinitions);
+    assert.ok(extension.forms['generated-view-only']);
+    assert.ok(extension.forms['default-1.0-draft']);
+    assert.equal(extension.routes[0].handler, extension.handlers[0].name);
+    assert.deepEqual(extension.handlers[0].requires, [extension.modules[0].name]);
+  });
+
+  it('binds a fresh service and idempotent named-query work', async () => {
+    const extension = registerRedboxExtension();
+    const example = extension.modules[0].create();
+    assert.notEqual(example, extension.modules[0].create());
+    await example.initialize();
+    try {
+      assert.deepEqual(example.describe(), { hook: '{{packageName}}', status: 'ready' });
+      const queries = new Map();
+      for (const work of [...extension.migrations, ...extension.bootstrap])
+        await work.run({ ensureNamedQuery: async (name: string, query: object) => { queries.set(name, query); } });
+      assert.deepEqual([...queries.keys()], ['{{hookShortName}}-records', '{{hookShortName}}-dashboard']);
+    } finally { await example.close(); }
+  });
+});

@@ -101,10 +101,10 @@ function memberTable(surface: SurfaceContract): string {
 
 function routeTable(surface: SurfaceContract): string {
   if (!surface.routes?.length) return '';
-  return `<section><h2>Routes and permissions</h2><p class="section-note">Each route below connects a request to an action. The permissions column shows the roles that can use the route.</p><div class="table-wrap"><table class="data-table"><thead><tr><th scope="col">Method</th><th scope="col">Path</th><th scope="col">Action</th><th scope="col">Permissions</th></tr></thead><tbody>${surface.routes
+  return `<section><h2>Express host routes</h2><p class="section-note">Reserved routes at the root context with companion disabled, including implicit HEAD. Manifest actions show the default policy chain where a controller and action are declared. A blank policy leaves access unspecified here. Check the host configuration before relying on access.</p><div class="table-wrap"><table class="data-table"><thead><tr><th scope="col">Method</th><th scope="col">Path</th><th scope="col">Action</th><th scope="col">Route policies</th></tr></thead><tbody>${surface.routes
     .map(
       route =>
-        `<tr><td data-label="Method"><code class="method">${route.method}</code></td><td data-label="Path"><code>${escapeHtml(route.path)}</code></td><td data-label="Action"><code>${escapeHtml(route.action)}</code></td><td data-label="Permissions">${escapeHtml(route.authorization.join('; '))}</td></tr>`
+        `<tr><td data-label="Method"><code class="method">${route.method}</code></td><td data-label="Path"><code>${escapeHtml(route.path)}</code></td><td data-label="Action"><code>${escapeHtml(route.action)}</code></td><td data-label="Route policies">${escapeHtml(route.authorization.join('; '))}</td></tr>`
     )
     .join('')}</tbody></table></div></section>`;
 }
@@ -128,6 +128,11 @@ function surfacePage(surface: SurfaceContract): string {
   const example = surface.example
     ? `<section><h2>Example</h2><p class="section-note">The build tools test this example each time they make this page.</p><pre><code>${escapeHtml(surface.example)}</code></pre></section>`
     : '';
+  const links = surface.documentation.see
+    .filter(link => link.startsWith(WIKI_URL + '/'))
+    .map(link => `<p><a href="${escapeHtml(link)}">${escapeHtml(link.slice(WIKI_URL.length + 1))}</a></p>`)
+    .join('');
+  const remarks = surface.documentation.caveats.map(text => `<p>${prose(text)}</p>`).join('');
   return layout(
     surface.name,
     `<nav class="breadcrumb" aria-label="Breadcrumb"><a href="../index.html">Start</a><span aria-hidden="true">/</span><a href="index.html">${parent}</a><span aria-hidden="true">/</span><span>${escapeHtml(surface.name)}</span></nav>
@@ -139,7 +144,7 @@ function surfacePage(surface: SurfaceContract): string {
   <p class="action-row"><a class="button" href="${surface.source.url}">Open the source file</a><span class="source-path"><code>${escapeHtml(surface.source.file)}:${surface.source.line}</code></span></p>
 </div>
 ${surface.documentation.extensionSemantics ? `<aside class="callout"><p class="callout-title">How to change this contract</p><p>${prose(surface.documentation.extensionSemantics)}</p></aside>` : ''}
-<section><h2>Members</h2>${memberTable(surface)}</section>${routeTable(surface)}${relationshipList(surface)}${example}`,
+${remarks}${links}<section><h2>Members</h2>${memberTable(surface)}</section>${routeTable(surface)}${relationshipList(surface)}${example}`,
     '..',
     section
   );
@@ -181,7 +186,7 @@ function markdownSurface(surface: SurfaceContract): string {
 }
 
 export function catalogueMarkdown(catalogue: Catalogue): string {
-  return `# ReDBox extension contracts and form contracts\n\nSchema version: ${catalogue.schemaVersion}  \nSource commit: ${catalogue.sourceCommit}  \nBuild time: ${catalogue.generatedAt}\n\n${catalogue.surfaces.map(markdownSurface).join('\n')}`;
+  return `# ReDBox extension contracts and form contracts\n\nSchema version: ${catalogue.schemaVersion}  \nSource commit: ${catalogue.sourceCommit}  \nBuild time: ${catalogue.generatedAt}\n\n${catalogue.surfaces.map(markdownSurface).join('\n')}${catalogue.recordReferences?.length ? '\n[Unclassified record API signatures](../extensions/records.html)\n' : ''}`;
 }
 
 export function healthMarkdown(health: DocumentationHealth): string {
@@ -520,15 +525,27 @@ export function renderSite(outputDirectory: string, catalogue: Catalogue): void 
     fs.copyFileSync(BRAND_LOGO, path.join(outputDirectory, 'assets/redbox-logo.png'));
   }
 
+  const records = catalogue.recordReferences ?? [];
+  if (records.length) {
+    const sections = records.map(surface =>
+      `<section><h2>${escapeHtml(surface.name)}</h2><a href="${surface.source.url}">Open the source</a>${memberTable(surface)}</section>`
+    );
+    fs.writeFileSync(path.join(outputDirectory, 'extensions/records.html'), layout(
+      'Record API signatures',
+      `<h1>Record API signatures</h1><p>These declarations have no extension lifecycle classification.</p>${sections.join('')}`,
+      '..', 'extensions'
+    ));
+  }
   const extensions = catalogue.surfaces.filter(surface => surfaceDirectory(surface) === 'extensions');
   const forms = catalogue.surfaces.filter(surface => surfaceDirectory(surface) === 'forms');
   fs.writeFileSync(
     path.join(outputDirectory, 'extensions/index.html'),
     indexPage(
       'Extensions',
-      'A hook uses these contracts to add functions to ReDBox, or to replace them. The list shows the hook protocol, the base contracts, the services, the controllers and their routes.',
+      'A hook uses these contracts to add functions to ReDBox, or to replace them. The list shows extension factories, lifecycle work, Express routes and service contracts.',
       'extensions',
-      extensions
+      extensions,
+      records.length ? '<p><a href="records.html">Record API signatures and concurrency events</a> (unclassified)</p>' : ''
     )
   );
   fs.writeFileSync(
@@ -577,7 +594,7 @@ export function renderSite(outputDirectory: string, catalogue: Catalogue): void 
   <p class="lede">This site shows the contracts that you use to extend ReDBox. The build tools make each page from the source code. Select a section to start.</p>
 </div>
 <div class="cards">
-  <article class="card"><h2><a href="extensions/index.html">Extensions</a></h2><p>Read the hook protocol, the base contracts, the services, the controllers and the routes.</p></article>
+  <article class="card"><h2><a href="extensions/index.html">Extensions</a></h2><p>Read about extension factories, lifecycle work, Express routes and service contracts.</p></article>
   <article class="card"><h2><a href="forms/index.html">Form configuration</a></h2><p>Read the FormConfig contract and each form component. Each page has an example that the build tools test.</p></article>
   <article class="card"><h2><a href="api/index.html">REST API</a></h2><p>Open the REST API reference. A different tool makes this reference from the OpenAPI description.</p></article>
   <article class="card"><h2>Machine-readable data</h2><ul class="card-links">

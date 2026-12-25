@@ -1,1395 +1,899 @@
+import { createHash } from 'node:crypto';
+import { hash } from 'bcryptjs';
 import _ from 'lodash';
-import { Observable, of, from, throwError, firstValueFrom, defer } from 'rxjs';
-import { mergeMap as flatMap, map } from 'rxjs/operators';
-import * as crypto from 'node:crypto';
+import { defer, firstValueFrom, from, map, Observable, of } from 'rxjs';
 import type { ILogger } from '@researchdatabox/sails-ng-common';
-import type { AuthenticationAccounts, AuthBrandConfig } from '../authentication/Accounts';
-import type { IdentityRepositories } from '../persistence/identity/IdentityRepositories';
+import type { AuthenticationAccounts } from '../authentication/Accounts';
+import type { BrandingModel } from '../model/storage/BrandingModel';
+import type { IdentityRepositories, IdentityRows, Values } from '../persistence/identity/IdentityRepositories';
 import type { StorageRepositories } from '../persistence/storage/StorageRepositories';
 import type { RecordsService } from '../RecordsService';
+import type { RecordSaveResponse } from '../RecordSaveResponse';
 import { safeIdentityValue } from '../persistence/identity/safety';
-import type { UserAttributes } from '../persistence/rows';
-import type { BrandingModel } from '../model/storage/BrandingModel';
-import type { RoleModel } from '../model/storage/RoleModel';
-import type { UserModel } from '../model/storage/UserModel';
+import type { RoleAttributes, UserAttributes, UserLinkAttributes } from '../persistence/rows';
 import { recordServiceChronicle } from '../utilities/serviceChronicle';
-export class UserAccountLinkError extends Error {}
+import { prepareLinkedRecords } from './linkedRecords';
+import { auditHistory, auditSnapshot } from './userAudit';
+import type { Services as RoleServices } from './Roles';
+
+type User = IdentityRows['user'];
+type SafeUser = Omit<UserAttributes, 'password' | 'token'> & { hasApiKey?: boolean };
+type WithLinkMetadata = SafeUser &
+  Required<Pick<UserAttributes, 'accountLinkState' | 'linkedAccountCount' | 'effectivePrimaryUsername'>>;
+type WithDisabledState = SafeUser & { effectiveLoginDisabled: boolean };
+type Primary = Pick<UserAttributes, 'id' | 'username' | 'loginDisabled'>;
+type ModelId = string | number;
+type Membership = Pick<UserAttributes, 'roles'>;
 
 export interface UserAdministrationInput {
-  readonly repository: IdentityRepositories;
+  readonly repository: Pick<IdentityRepositories, 'list' | 'one' | 'memberships' | 'create' | 'update'> &
+    Partial<
+      Pick<
+        IdentityRepositories,
+        'markLinkedAlias' | 'replaceMemberships' | 'removeMemberships' | 'addMemberships' | 'changeMembership'
+      >
+    >;
+  readonly roles?: Pick<RoleServices.Roles, 'getRolesWithBrand' | 'getDefUnathenticatedRole'>;
   readonly accounts: AuthenticationAccounts;
-  readonly log: ILogger;
-  defaultBrand(): BrandingModel;
   readonly recordAccess?: {
-    readonly storage: Pick<StorageRepositories, 'records'>;
-    readonly records: Pick<RecordsService, 'mutateMetaInternal' | 'provideUserAccessAndRemovePendingAccess'>;
+    readonly storage: { readonly records: Pick<StorageRepositories['records'], 'find'> };
+    readonly records: Pick<RecordsService, 'mutateMetaInternal'> & {
+      provideUserAccessAndRemovePendingAccess(
+        oid: string,
+        userid: unknown,
+        pendingValue: unknown
+      ): Promise<Pick<RecordSaveResponse, 'requestId' | 'wasPersisted'>>;
+    };
   };
-  emitSecurityEvent?(
-    actor: Record<string, unknown>,
-    action: string,
-    context: Record<string, unknown>
-  ): Promise<unknown>;
+  readonly log: ILogger;
+  emitSecurityEvent?(actor: Values, action: string, context: Values): Promise<unknown>;
+  defaultBrand(): BrandingModel;
+}
+
+export class UserAccountLinkError extends Error {}
+
+export function unlinked(user: Pick<UserAttributes, 'accountLinkState' | 'linkedPrimaryUserId'>) {
+  const state: unknown = user.accountLinkState;
+  return (
+    (state == null || state === '' || state === 'active') &&
+    (user.linkedPrimaryUserId == null || user.linkedPrimaryUserId === '')
+  );
+}
+
+function linkGrants(user: User, brandId: string, side: 'Primary' | 'Secondary') {
+  if (!Array.isArray(user.roles)) throw new Error('Missing populated memberships');
+  for (const role of user.roles) {
+    const brand = field(role, 'branding');
+    const id = isRecord(brand) ? brand.id : brand;
+    if (!validId(id) || String(id) !== brandId)
+      throw new UserAccountLinkError(side + ' user belongs to a different brand and cannot be linked here');
+    if (!validId(field(role, 'id'))) throw new Error('Invalid role membership');
+  }
+  return brandMembershipIds(user, brandId);
+}
+
+function nonblank(value: unknown): value is string {
+  return typeof value === 'string' && !!value.trim();
+}
+
+function validId(value: unknown): value is ModelId {
+  return typeof value === 'string' ? !!value.trim() : typeof value === 'number' && Number.isFinite(value);
+}
+
+function field(value: unknown, key: string): unknown {
+  return isRecord(value) ? value[key] : undefined;
+}
+
+function inBrand(role: unknown, brandId: string): boolean {
+  const brand = field(role, 'branding');
+  return !!brandId && String((typeof brand === 'object' ? field(brand, 'id') : brand) ?? '') === brandId;
+}
+
+function brandMembershipIds(user: Membership, brandId: string): ModelId[] {
+  return ids(
+    (user.roles ?? [])
+      .filter(role => inBrand(role, brandId))
+      .map(role => field(role, 'id'))
+      .filter(validId)
+  );
+}
+
+function checkCurrentGrants(current: ModelId[], allowed: Set<string>) {
+  if (!current.every(id => allowed.has(String(id)))) throw new Error('Membership changed; reload before retrying');
+}
+
+function active(link: UserLinkAttributes, brandId?: string): boolean {
+  return link.status === 'active' && (!brandId || String(link.brandId) === brandId);
 }
 
 export async function requireUserInBrand(
   userId: string,
   brandId: string,
   input: {
-    getUserWithId(id: string): Observable<UserModel | null>;
+    getUserWithId(id: string): Observable<UserAttributes | null>;
     repository: Pick<IdentityRepositories, 'one'>;
   }
-): Promise<UserAttributes | null> {
+): Promise<SafeUser | null> {
+  if (!brandId || !userId) return null;
   const user = await firstValueFrom(input.getUserWithId(userId));
-  if (!user) {
-    return null;
-  }
-  const roles = (user.roles ?? []) as unknown as Array<Record<string, unknown>>;
-  const hasBrandRole = _.some(roles, (role: Record<string, unknown>) => {
-    const branding = role.branding as string | Record<string, unknown> | undefined;
-    const roleBrandId = _.isObject(branding)
-      ? String((branding as Record<string, unknown>).id ?? '')
-      : String(branding ?? '');
-    return roleBrandId === brandId;
-  });
-  if (hasBrandRole) {
-    return user;
-  }
-  const isLinked = await input.repository.one('userlink', {
-    brandId: brandId,
+  if (!user) return null;
+  if (user.roles?.some(role => inBrand(role, brandId))) return copyUser(user);
+  // Unlike listing, a targeted read permits either endpoint of an active link.
+  const link = await input.repository.one('userlink', {
+    brandId,
     status: 'active',
     or: [{ primaryUserId: userId }, { secondaryUserId: userId }],
-  } as Record<string, unknown>);
-  if (isLinked) {
-    return user;
-  }
-  return null;
-}
-
-export function mergeBrandRoleIds(
-  user: UserModel | UserAttributes,
-  brandId: string,
-  brandRoleIds: Array<string | number>
-): Array<string | number> {
-  const foreignRoleIds = ((user.roles ?? []) as unknown as Array<Record<string, unknown>>)
-    .filter((role: Record<string, unknown>) => {
-      const branding = role.branding as string | Record<string, unknown> | undefined;
-      const roleBrandId = _.isObject(branding)
-        ? String((branding as Record<string, unknown>).id ?? '')
-        : String(branding ?? '');
-      return roleBrandId !== brandId;
-    })
-    .map((role: Record<string, unknown>) => role.id as string | number)
-    .filter((roleId: string | number | undefined) => roleId != null);
-  return _.uniq([...foreignRoleIds, ...brandRoleIds]);
-}
-
-/** Global account changes require authority over every membership, not just one brand. */
-export function hasForeignBrandRoles(user: UserModel | UserAttributes, brandId: string): boolean {
-  return ((user.roles ?? []) as unknown[]).some(role => {
-    if (!role || typeof role !== 'object') return true;
-    const branding = Reflect.get(role, 'branding');
-    const id = branding && typeof branding === 'object' ? Reflect.get(branding, 'id') : branding;
-    return String(id ?? '') !== brandId;
   });
+  return link &&
+    active(link, brandId) &&
+    (String(link.primaryUserId) === userId || String(link.secondaryUserId) === userId)
+    ? copyUser(user)
+    : null;
+}
+
+function ids(values: readonly unknown[]): ModelId[] {
+  const unique = new Map<string, ModelId>();
+  for (const id of values) {
+    if ((typeof id === 'string' && id !== '') || (typeof id === 'number' && Number.isFinite(id))) {
+      if (!unique.has(String(id))) unique.set(String(id), id);
+    }
+  }
+  return [...unique.values()];
+}
+
+async function batches<T>(values: readonly unknown[], read: (batch: ModelId[]) => Promise<T[]>): Promise<T[]> {
+  const result: T[] = [];
+  for (const batch of _.chunk(ids(values), 5000)) {
+    for (const row of await read(batch)) result.push(row);
+  }
+  return result;
+}
+
+export function mergeBrandRoleIds(user: Membership, brandId: string, brandRoleIds: readonly ModelId[]): ModelId[] {
+  const foreign = (user.roles ?? []).filter(role => !inBrand(role, brandId));
+  return ids([...foreign.map(role => field(role, 'id')), ...brandRoleIds]);
+}
+
+export function hasForeignBrandRoles(user: Membership, brandId: string): boolean {
+  return !!user.roles?.some(role => !inBrand(role, brandId));
+}
+
+// These historical list queries start on first subscription and share the pending read.
+function readOnce<T>(read: () => Promise<T>): Observable<T> {
+  let pending: Promise<T> | undefined;
+  return defer(() => (pending ??= Promise.resolve().then(read)));
+}
+
+function isRecord(value: unknown): value is Values {
+  return value !== null && typeof value === 'object' && !Array.isArray(value);
+}
+
+// The shared redactor serializes dates for storage. Restore only surviving values
+// on its fresh copy so that callers still receive dates in populated associations.
+function restoreDates(source: unknown, safe: unknown): unknown {
+  if (source instanceof Date && safe === source.toISOString()) return new Date(source.getTime());
+  if (Array.isArray(safe) && Array.isArray(source)) {
+    return safe.map((item, index) => restoreDates(source[index], item));
+  }
+  if (isRecord(safe) && isRecord(source)) {
+    for (const key of Object.keys(safe)) safe[key] = restoreDates(source[key], safe[key]);
+  }
+  return safe;
+}
+
+function safeAccount(user: unknown): Values | null {
+  const safe = restoreDates(user, safeIdentityValue(user));
+  return isRecord(safe) ? safe : null;
+}
+
+function copyUser(user: UserAttributes): SafeUser {
+  const { id, username, name, email, type } = user;
+  return { id, username, name, email, type, ...safeAccount(user) };
+}
+
+function summary(user: Values, linkedAt?: string | Date) {
+  return {
+    id: String(user.id ?? ''),
+    username: String(user.username ?? ''),
+    name: String(user.name ?? ''),
+    email: String(user.email ?? ''),
+    type: String(user.type ?? ''),
+    accountLinkState: String(user.accountLinkState || 'active'),
+    linkedAt,
+  };
 }
 
 export namespace Services {
-  type AnyRecord = Record<string, unknown>;
-  type BcryptLike = {
-    compare: (password: string, hash: string, cb: (err: unknown, res: boolean) => void) => void;
-    hash: (password: string, saltRounds: number, cb: (err: unknown, hash: string) => void) => void;
-    genSaltSync: (rounds: number) => string;
-    hashSync: (password: string, salt: string) => string;
-  };
-
-  interface LinkedUserSummary {
-    id: string;
-    username: string;
-    name: string;
-    email: string;
-    type: string;
-    accountLinkState: string;
-    linkedAt?: string | Date;
-  }
-
-  interface UserLinkResponse {
-    primary: LinkedUserSummary;
-    linkedAccounts: LinkedUserSummary[];
-    impact?: {
-      recordsRewritten: number;
-      rolesMerged: number;
-    };
-  }
-
-  interface UserAuditActor {
-    username: string;
-    name?: string;
-    email?: string;
-  }
-
-  interface UserAuditRecord {
-    id: string;
-    timestamp: string | null;
-    action: string;
-    actor: UserAuditActor;
-    details: string;
-    parsedAdditionalContext: unknown;
-    rawAdditionalContext: string | null;
-    parseError: boolean;
-  }
-
-  interface UserAuditSummary {
-    returnedCount: number;
-    truncated: boolean;
-  }
-
-  interface ParsedUserAuditContext {
-    parsedAdditionalContext: unknown;
-    rawAdditionalContext: string | null;
-    parseError: boolean;
-  }
-
-  interface UserAuditResponse {
-    records: UserAuditRecord[];
-    summary: UserAuditSummary;
-  }
-
-  interface UserAuditRow extends AnyRecord {
-    id?: string;
-    action?: string;
-    createdAt?: string | Date;
-    updatedAt?: string | Date;
-    user?: AnyRecord;
-    additionalContext?: unknown;
-    auditContext?: ParsedUserAuditContext;
-  }
-
   export class Users {
     public constructor(protected readonly input: UserAdministrationInput) {}
-    protected updateChronicle(
-      info: Record<string, unknown>,
-      errors: unknown[] = [],
-      level: 'debug' | 'info' | 'warn' = 'debug'
-    ): void {
-      recordServiceChronicle(this.input.log, info, errors, level);
-    }
-    protected getObservable<T>(q: () => Promise<unknown>, _method?: string, _type?: string): Observable<T> {
-      let pending: Promise<T> | undefined;
-      return defer(() => (pending ??= Promise.resolve().then(q) as Promise<T>));
-    }
-    private recordAccess(): NonNullable<UserAdministrationInput['recordAccess']> {
-      if (!this.input.recordAccess)
-        throw new Error('Account linking requires the owned record mutation provider (SR-035).');
-      return this.input.recordAccess;
-    }
 
-    protected authenticationAccounts(): AuthenticationAccounts {
-      return this.input.accounts;
-    }
-
-    protected getAuthConfig(brandName: string): AuthBrandConfig {
-      return this.authenticationAccounts().getAuthConfig(brandName);
-    }
-
-    private normalizeAccountLinkState(user: UserAttributes | null | undefined): void {
-      return this.authenticationAccounts().normalizeAccountLinkState(user);
-    }
-
-    public requireUserInBrand(userId: string, brandId: string): Promise<UserAttributes | null> {
-      return requireUserInBrand(userId, brandId, {
-        getUserWithId: id => this.getUserWithId(id),
-        repository: this.input.repository,
-      });
-    }
-    public mergeBrandRoleIds(
-      user: UserModel | UserAttributes,
-      brandId: string,
-      brandRoleIds: Array<string | number>
-    ): Array<string | number> {
-      return mergeBrandRoleIds(user, brandId, brandRoleIds);
-    }
-
-    private hasRoleInBrand(user: UserAttributes | null | undefined, brandId: string): boolean {
-      if (user == null || _.isEmpty(brandId)) {
-        return false;
-      }
-      return _.some((user.roles as AnyRecord[]) ?? [], (role: unknown) => {
-        const roleObj = role as AnyRecord;
-        const branding = roleObj.branding as string | AnyRecord | undefined;
-        const roleBrandId = _.isObject(branding) ? String((branding as AnyRecord).id ?? '') : String(branding ?? '');
-        return roleBrandId === brandId;
-      });
-    }
-
-    private getRolesForBrand(user: UserAttributes | null | undefined, brandId: string): AnyRecord[] {
-      if (user == null || _.isEmpty(brandId)) {
-        return [];
-      }
-      return _.filter((user.roles as AnyRecord[]) ?? [], (role: unknown) => {
-        const roleObj = role as AnyRecord;
-        const branding = roleObj.branding as string | AnyRecord | undefined;
-        const roleBrandId = _.isObject(branding) ? String((branding as AnyRecord).id ?? '') : String(branding ?? '');
-        return roleBrandId === brandId;
-      }) as AnyRecord[];
-    }
-
-    private toLinkedUserSummary(user: UserAttributes, linkedAt?: string | Date): LinkedUserSummary {
-      this.normalizeAccountLinkState(user);
-      return {
-        id: String(user.id ?? ''),
-        username: String(user.username ?? ''),
-        name: String(user.name ?? ''),
-        email: String(user.email ?? ''),
-        type: String(user.type ?? ''),
-        accountLinkState: String(user.accountLinkState ?? 'active'),
-        linkedAt,
-      };
-    }
-
-    private rewriteLinkedAuthorization(
-      current: AnyRecord,
-      primaryUsername: string,
-      secondaryUsername: string,
-      secondaryEmail: string
-    ): AnyRecord {
-      const editPending = ((current.editPending ?? []) as string[]).map(email => String(email).toLowerCase());
-      const viewPending = ((current.viewPending ?? []) as string[]).map(email => String(email).toLowerCase());
-      const replaceUsername = (username: string) => (username === secondaryUsername ? primaryUsername : username);
-      return {
-        ...current,
-        edit: _.uniq([
-          ..._.uniq((current.edit ?? []) as string[]).map(replaceUsername),
-          ...(editPending.includes(secondaryEmail) ? [primaryUsername] : []),
-        ]),
-        view: _.uniq([
-          ..._.uniq((current.view ?? []) as string[]).map(replaceUsername),
-          ...(viewPending.includes(secondaryEmail) ? [primaryUsername] : []),
-        ]),
-        editPending: editPending.filter(email => email !== secondaryEmail),
-        viewPending: viewPending.filter(email => email !== secondaryEmail),
-      };
-    }
-
-    private async rewriteLinkedRecordAuthorizations(
-      primaryUser: AnyRecord,
-      secondaryUser: AnyRecord,
-      actor: string,
-      brandId: string
-    ): Promise<number> {
-      const secondaryUsername = String(secondaryUser.username ?? '');
-      const secondaryEmail = String(secondaryUser.email ?? '').toLowerCase();
-      const primaryUsername = String(primaryUser.username ?? '');
-      const records = await this.recordAccess().storage.records.find({
-        'metaMetadata.brandId': brandId,
-        $or: [
-          { 'authorization.edit': secondaryUsername },
-          { 'authorization.view': secondaryUsername },
-          { 'authorization.editPending': secondaryEmail },
-          { 'authorization.viewPending': secondaryEmail },
-        ],
-      });
-
-      let rewrittenCount = 0;
-      for (const record of records as unknown[]) {
-        const recordObj = record as AnyRecord;
-        const currentAuthorization = (recordObj.authorization ?? {}) as AnyRecord;
-        if (
-          !_.isEqual(
-            this.rewriteLinkedAuthorization(currentAuthorization, primaryUsername, secondaryUsername, secondaryEmail),
-            currentAuthorization
-          )
-        ) {
-          const oid = String(recordObj.redboxOid ?? '');
-          const response = await this.recordAccess().records.mutateMetaInternal({
-            actor: { kind: 'service', id: 'UsersService.rewriteLinkedRecordAuthorizations' },
-            authorization: { kind: 'service' },
-            oid,
-            user: { username: actor },
-            triggerPreSaveTriggers: false,
-            triggerPostSaveTriggers: false,
-            mutate: snapshot => {
-              const candidate = snapshot as unknown as AnyRecord;
-              if (_.get(candidate, 'metaMetadata.brandId') !== brandId)
-                throw new Error('Record brand changed during account linking');
-              const current = (candidate.authorization ?? {}) as AnyRecord;
-              candidate.authorization = this.rewriteLinkedAuthorization(
-                current,
-                primaryUsername,
-                secondaryUsername,
-                secondaryEmail
-              );
-              return candidate;
-            },
-            retry: { idempotent: true, recomputable: true, maxAttempts: 3 },
-          });
-          if (!response.wasPersisted()) {
-            throw new Error(String(response.message ?? response.outcome));
-          }
-          if (response.outcome === 'saved-with-warnings') {
-            this.input.log.warn(
-              `User permission rewrite persisted with warnings for ${String(recordObj.redboxOid ?? '')}`,
-              {
-                requestId: response.requestId,
-              }
-            );
-          }
-          rewrittenCount++;
-        }
-      }
-
-      return rewrittenCount;
-    }
-
-    private async resolveEffectiveDisabledState(user: UserAttributes): Promise<{
-      effectiveLoginDisabled: boolean;
-      disabledByPrimaryUserId?: string;
-      disabledByPrimaryUsername?: string;
-    }> {
-      return this.authenticationAccounts().resolveEffectiveDisabledState(user);
-    }
-
-    public async enrichUsersWithLinkMetadata(users: UserAttributes[], brandId?: string): Promise<UserAttributes[]> {
-      const links = await this.input.repository.list(
-        'userlink',
-        _.isEmpty(brandId) ? { status: 'active' } : { brandId: brandId, status: 'active' }
-      );
-      const linkCountByPrimary = _.countBy(links as Record<string, unknown>[], (link: Record<string, unknown>) =>
-        String(link.primaryUserId ?? '')
-      );
-      const primaryIds = _.uniq(
-        _.map(links as Record<string, unknown>[], (link: Record<string, unknown>) => String(link.primaryUserId ?? ''))
-      );
-      const primaryUsers = _.isEmpty(primaryIds) ? [] : await this.input.repository.list('user', { id: primaryIds });
-      const primaryUsernamesById = _.reduce(
-        primaryUsers as Record<string, unknown>[],
-        (acc, user) => {
-          acc[String(user.id ?? '')] = String(user.username ?? '');
-          return acc;
-        },
-        {} as Record<string, string>
-      );
-
-      return _.map(users, (user: UserAttributes) => {
-        const enrichedUser = user as UserAttributes & Record<string, unknown>;
-        enrichedUser.accountLinkState = enrichedUser.accountLinkState || 'active';
-        enrichedUser.linkedAccountCount = linkCountByPrimary[String(enrichedUser.id ?? '')] || 0;
-        enrichedUser.effectivePrimaryUsername = _.isEmpty(enrichedUser.linkedPrimaryUserId)
-          ? enrichedUser.username
-          : primaryUsernamesById[String(enrichedUser.linkedPrimaryUserId ?? '')] || enrichedUser.username;
-        return enrichedUser;
-      });
-    }
-
-    public async enrichUsersWithEffectiveDisabledState<T extends UserAttributes>(users: T[]): Promise<T[]> {
-      const primaryIds = _.uniq(
-        _.compact(_.map(users, (u: T) => (!_.isEmpty(u.linkedPrimaryUserId) ? String(u.linkedPrimaryUserId) : null)))
-      );
-      const primaryUsers = _.isEmpty(primaryIds) ? [] : await this.input.repository.list('user', { id: primaryIds });
-      const primaryUsersById = _.keyBy(primaryUsers as AnyRecord[], (u: AnyRecord) => String(u.id ?? ''));
-
-      return _.map(users, (user: T) => {
-        if (user.loginDisabled === true) {
-          user.effectiveLoginDisabled = true;
-        } else if (!_.isEmpty(user.linkedPrimaryUserId)) {
-          const primary = primaryUsersById[String(user.linkedPrimaryUserId)];
-          if (primary != null && primary.loginDisabled === true) {
-            user.effectiveLoginDisabled = true;
-            user.disabledByPrimaryUserId = String(primary.id ?? '');
-            user.disabledByPrimaryUsername = String(primary.username ?? '');
-          } else {
-            user.effectiveLoginDisabled = false;
-          }
-        } else {
-          user.effectiveLoginDisabled = false;
-        }
-        return user;
-      });
-    }
-
-    public async disableUser(userId: string, actor: string, brandId: string): Promise<void> {
-      const user = await this.input.repository.one('user', { id: userId });
-      if (user == null) {
-        throw new Error('User not found');
-      }
-      if (String((user as unknown as AnyRecord).accountLinkState ?? 'active') === 'linked-alias') {
-        throw new Error('Cannot disable a linked alias user. Disable the primary account instead.');
-      }
-      await this.input.repository.update('user', { id: userId }, { loginDisabled: true });
-      await this.addUserAuditEvent({ username: actor }, 'disable-user', { userId, brandId });
-    }
-
-    public async enableUser(userId: string, actor: string, brandId: string): Promise<void> {
-      const user = await this.input.repository.one('user', { id: userId });
-      if (user == null) {
-        throw new Error('User not found');
-      }
-      if (String((user as unknown as AnyRecord).accountLinkState ?? 'active') === 'linked-alias') {
-        throw new Error('Cannot enable a linked alias user. Enable the primary account instead.');
-      }
-      await this.input.repository.update('user', { id: userId }, { loginDisabled: false });
-      await this.addUserAuditEvent({ username: actor }, 'enable-user', { userId, brandId });
-    }
-
-    private toAuditActor(user: unknown): UserAuditActor {
-      const userObj = _.isObject(user) ? (user as AnyRecord) : {};
-      const actor: UserAuditActor = {
-        username: String(userObj.username ?? ''),
-      };
-
-      if (!_.isEmpty(userObj.name)) {
-        actor.name = String(userObj.name);
-      }
-      if (!_.isEmpty(userObj.email)) {
-        actor.email = String(userObj.email);
-      }
-
-      return actor;
-    }
-
-    private toAuditContextString(additionalContext: unknown): string | null {
-      if (_.isNil(additionalContext)) {
+    public addUserAuditEvent = async (user: unknown, action: string, additionalContext: unknown) => {
+      const { repository, log } = this.input;
+      if (!isRecord(user) || !Object.keys(user).length) {
+        recordServiceChronicle(log, { usersAuditAction: action, usersAuditOutcome: 'no-user' });
         return null;
       }
-      if (_.isString(additionalContext)) {
-        return additionalContext;
-      }
-
-      const stringified = this.stringifyObject(safeIdentityValue(additionalContext, true));
-      return _.isString(stringified) ? stringified : null;
-    }
-
-    private shouldRedactAuditKey(key: string): boolean {
-      const normalizedKey = _.toLower(key);
-      return (
-        normalizedKey === 'cookie' ||
-        normalizedKey === 'authorization' ||
-        normalizedKey.startsWith('x-forwarded-') ||
-        normalizedKey.includes('password')
-      );
-    }
-
-    private redactHeaderPairs(value: unknown[]): unknown[] {
-      const redactedPairs = [...value];
-      for (let index = 0; index < redactedPairs.length - 1; index += 2) {
-        const headerName = redactedPairs[index];
-        if (_.isString(headerName) && this.shouldRedactAuditKey(headerName)) {
-          redactedPairs[index + 1] = '[REDACTED]';
-        }
-      }
-      return redactedPairs;
-    }
-
-    private redactAuditValue(value: unknown, contextKey?: string): unknown {
-      if (_.isArray(value)) {
-        if (_.toLower(contextKey ?? '') === 'rawheaders') {
-          return this.redactHeaderPairs(value);
-        }
-        return _.map(value, (item: unknown) => this.redactAuditValue(item));
-      }
-      if (_.isPlainObject(value)) {
-        if (_.toLower(contextKey ?? '') === 'cookies') {
-          return _.mapValues(value as Record<string, unknown>, () => '[REDACTED]');
-        }
-        return _.reduce(
-          value as Record<string, unknown>,
-          (acc, nestedValue, nestedKey) => {
-            acc[nestedKey] = this.shouldRedactAuditKey(nestedKey)
-              ? '[REDACTED]'
-              : this.redactAuditValue(nestedValue, nestedKey);
-            return acc;
-          },
-          {} as Record<string, unknown>
-        );
-      }
-      return value;
-    }
-
-    private sanitizeAuditDebugContext(
-      action: string,
-      parsedAdditionalContext: unknown,
-      rawAdditionalContext: string | null,
-      parseError: boolean
-    ): {
-      parsedAdditionalContext: unknown;
-      rawAdditionalContext: string | null;
-    } {
-      if (!_.includes(['login', 'logout'], action)) {
-        return { parsedAdditionalContext, rawAdditionalContext };
-      }
-
-      const redactedParsed = this.redactAuditValue(parsedAdditionalContext);
-      if (parseError) {
-        return {
-          parsedAdditionalContext: null,
-          rawAdditionalContext: rawAdditionalContext == null ? null : '[REDACTED_UNPARSEABLE_AUDIT_CONTEXT]',
-        };
-      }
-
-      return {
-        parsedAdditionalContext: redactedParsed,
-        rawAdditionalContext: redactedParsed == null ? null : JSON.stringify(redactedParsed),
-      };
-    }
-
-    private parseUserAuditContext(action: string, additionalContext: unknown): ParsedUserAuditContext {
-      const rawAdditionalContext = this.toAuditContextString(additionalContext);
-      if (_.isNil(rawAdditionalContext)) {
-        return {
-          parsedAdditionalContext: null,
-          rawAdditionalContext: null,
-          parseError: false,
-        };
-      }
-
+      const { actor, event, ...snapshot } = auditSnapshot(user, additionalContext);
+      recordServiceChronicle(log, {
+        usersAuditAction: action,
+        usersAuditUserId: validId(actor.id) ? actor.id : undefined,
+        usersAuditOutcome: 'submitted',
+      });
+      const result = await repository.create('useraudit', { ...snapshot, action });
       try {
-        const parsedAdditionalContext = JSON.parse(rawAdditionalContext);
-        const sanitized = this.sanitizeAuditDebugContext(action, parsedAdditionalContext, rawAdditionalContext, false);
-        return {
-          parsedAdditionalContext: sanitized.parsedAdditionalContext,
-          rawAdditionalContext: sanitized.rawAdditionalContext,
-          parseError: false,
-        };
-      } catch (_error) {
-        const sanitized = this.sanitizeAuditDebugContext(action, null, rawAdditionalContext, true);
-        return {
-          parsedAdditionalContext: sanitized.parsedAdditionalContext,
-          rawAdditionalContext: sanitized.rawAdditionalContext,
-          parseError: true,
-        };
-      }
-    }
-
-    private normalizeAuditTimestamp(value: unknown): string | null {
-      if (value instanceof Date) {
-        return value.toISOString();
-      }
-      if (_.isString(value)) {
-        const parsed = new Date(value);
-        return Number.isNaN(parsed.getTime()) ? null : parsed.toISOString();
-      }
-      return null;
-    }
-
-    private timestampSortValue(row: UserAuditRow): number {
-      const timestamp = this.normalizeAuditTimestamp(row.createdAt) ?? this.normalizeAuditTimestamp(row.updatedAt);
-      if (timestamp == null) {
-        return 0;
-      }
-      return new Date(timestamp).getTime();
-    }
-
-    private matchesSelectedUserForDirectAudit(selectedUser: AnyRecord, row: UserAuditRow): boolean {
-      const rowUser = _.isObject(row.user) ? (row.user as AnyRecord) : {};
-      const selectedUserId = String(selectedUser.id ?? '');
-      const selectedUsername = _.toLower(String(selectedUser.username ?? ''));
-      return (
-        String(rowUser.id ?? '') === selectedUserId || _.toLower(String(rowUser.username ?? '')) === selectedUsername
-      );
-    }
-
-    private matchesSelectedUserForAdminAudit(
-      selectedUser: AnyRecord,
-      action: string,
-      parsedAdditionalContext: unknown
-    ): boolean {
-      if (!_.isPlainObject(parsedAdditionalContext)) {
-        return false;
-      }
-
-      const context = parsedAdditionalContext as AnyRecord;
-      const selectedUserId = String(selectedUser.id ?? '');
-      if (_.includes(['disable-user', 'enable-user'], action)) {
-        return String(context.userId ?? '') === selectedUserId;
-      }
-      if (action === 'link-accounts') {
-        return (
-          String(context.primaryUserId ?? '') === selectedUserId ||
-          String(context.secondaryUserId ?? '') === selectedUserId
-        );
-      }
-      return false;
-    }
-
-    private getUserAuditDetails(selectedUser: AnyRecord, action: string, parsedAdditionalContext: unknown): string {
-      switch (action) {
-        case 'login':
-          return 'User logged in';
-        case 'logout':
-          return 'User logged out';
-        case 'disable-user':
-          return 'Admin disabled this account';
-        case 'enable-user':
-          return 'Admin enabled this account';
-        case 'link-accounts': {
-          if (!_.isPlainObject(parsedAdditionalContext)) {
-            return 'Account linking event';
-          }
-          const context = parsedAdditionalContext as AnyRecord;
-          if (String(context.primaryUserId ?? '') === String(selectedUser.id ?? '')) {
-            return 'This account was chosen as the primary account during account linking';
-          }
-          if (String(context.secondaryUserId ?? '') === String(selectedUser.id ?? '')) {
-            return 'This account was linked as a secondary alias to another account';
-          }
-          return 'Account linking event';
-        }
-        default:
-          return String(action ?? '');
-      }
-    }
-
-    private normalizeUserAuditRecord(selectedUser: AnyRecord, row: UserAuditRow): UserAuditRecord {
-      const action = String(row.action ?? '');
-      const parsedContext = row.auditContext ?? this.parseUserAuditContext(action, row.additionalContext);
-      return {
-        id: String(row.id ?? ''),
-        timestamp: this.normalizeAuditTimestamp(row.createdAt) ?? this.normalizeAuditTimestamp(row.updatedAt),
-        action,
-        actor: this.toAuditActor(row.user),
-        details: this.getUserAuditDetails(selectedUser, action, parsedContext.parsedAdditionalContext),
-        parsedAdditionalContext: parsedContext.parsedAdditionalContext,
-        rawAdditionalContext: parsedContext.rawAdditionalContext,
-        parseError: parsedContext.parseError,
-      };
-    }
-
-    private async fetchDirectUserAuditRows(selectedUser: AnyRecord): Promise<UserAuditRow[]> {
-      const directAuditActions = ['login', 'logout'];
-      try {
-        const rows = await this.input.repository.list('useraudit', {
-          action: directAuditActions,
-          or: [{ 'user.id': String(selectedUser.id ?? '') }, { 'user.username': String(selectedUser.username ?? '') }],
-        });
-        return rows as unknown as UserAuditRow[];
-      } catch (error) {
-        this.updateChronicle({ usersOperation: 'fetchDirectUserAuditRows', usersOutcome: 'failed' }, [error]);
-        throw new Error(
-          `Unable to fetch direct audit records for user ${String(selectedUser.id ?? '')} without an unbounded fallback query.`
-        );
-      }
-    }
-
-    public async getUserAudit(userId: string, brandId?: string): Promise<UserAuditResponse> {
-      const selectedUser = await this.input.repository.one('user', { id: userId });
-      if (selectedUser == null) {
-        throw new Error('User not found');
-      }
-      const selectedUserRecord = selectedUser as unknown as AnyRecord;
-      const selectedUserId = String(selectedUserRecord.id ?? '');
-      const adminAuditContextFilters = [
-        `"userId":${JSON.stringify(selectedUserId)}`,
-        `"primaryUserId":${JSON.stringify(selectedUserId)}`,
-        `"secondaryUserId":${JSON.stringify(selectedUserId)}`,
-      ];
-
-      const directRows = await this.fetchDirectUserAuditRows(selectedUserRecord);
-      const adminRows = (await this.input.repository.list('useraudit', {
-        action: ['disable-user', 'enable-user', 'link-accounts'],
-        or: _.map(adminAuditContextFilters, (contextFilter: string) => ({
-          additionalContext: { contains: contextFilter },
-        })),
-      })) as unknown as UserAuditRow[];
-
-      const matchingDirectRows = _.filter(directRows, (row: UserAuditRow) =>
-        this.matchesSelectedUserForDirectAudit(selectedUserRecord, row)
-      );
-      const matchingAdminRows = _.chain(adminRows)
-        .map((row: UserAuditRow) => {
-          const auditContext = this.parseUserAuditContext(String(row.action ?? ''), row.additionalContext);
-          return {
-            ...row,
-            auditContext,
-          } as UserAuditRow;
-        })
-        .filter((row: UserAuditRow) => {
-          return this.matchesSelectedUserForAdminAudit(
-            selectedUserRecord,
-            String(row.action ?? ''),
-            row.auditContext?.parsedAdditionalContext
-          );
-        })
-        .value();
-
-      const mergedRows = _.values(
-        _.keyBy([...matchingDirectRows, ...matchingAdminRows], (row: UserAuditRow) => String(row.id ?? ''))
-      );
-      // Shared accounts do not grant one brand access to another brand's history.
-      // Old or malformed rows without a trusted brand remain unavailable over HTTP.
-      const scopedRows =
-        brandId === undefined
-          ? mergedRows
-          : mergedRows.filter(row => {
-              const context =
-                row.auditContext ?? this.parseUserAuditContext(String(row.action ?? ''), row.additionalContext);
-              return (
-                _.isPlainObject(context.parsedAdditionalContext) &&
-                (context.parsedAdditionalContext as AnyRecord).brandId === brandId
-              );
-            });
-      const sortedRows = _.orderBy(scopedRows, (row: UserAuditRow) => this.timestampSortValue(row), 'desc');
-      const maxRows = 100;
-      const truncated = sortedRows.length > maxRows;
-      const limitedRows = sortedRows.slice(0, maxRows);
-
-      return {
-        records: _.map(limitedRows, (row: UserAuditRow) => this.normalizeUserAuditRecord(selectedUserRecord, row)),
-        summary: {
-          returnedCount: limitedRows.length,
-          truncated,
-        },
-      };
-    }
-
-    /**
-     * Creates a user audit record
-     *
-     */
-    public addUserAuditEvent = (user: unknown, action: string, additionalContext: unknown) => {
-      // ignore audit events for users with no user, which had crashed the app when user has already logged out
-      if (_.isEmpty(user)) {
-        this.updateChronicle({ usersAuditAction: action, usersAuditOutcome: 'no-user' });
-        return firstValueFrom(of(null));
-      }
-      const auditEvent: Record<string, unknown> = {};
-      const userObj: Record<string, unknown> =
-        typeof user === 'object' && user !== null ? Object.fromEntries(Object.entries(user)) : {};
-      const securityActor: Record<string, unknown> = {
-        id: userObj.id,
-        username: userObj.username,
-        email: userObj.email,
-        additionalAttributes: userObj.additionalAttributes,
-      };
-      if (!_.isEmpty(userObj.password)) {
-        delete userObj.password;
-        _.unset(user, 'password');
-      }
-      userObj.additionalAttributes = this.stringifyObject(safeIdentityValue(userObj.additionalAttributes));
-      auditEvent['user'] = safeIdentityValue(userObj);
-      auditEvent['action'] = action;
-      auditEvent['additionalContext'] = this.stringifyObject(safeIdentityValue(additionalContext, true));
-      this.updateChronicle({ usersAuditAction: action, usersAuditUserId: userObj.id, usersAuditOutcome: 'submitted' });
-      return firstValueFrom(
-        this.getObservable<Record<string, unknown>>(() => this.input.repository.create('useraudit', auditEvent))
-      ).then(async result => {
-        // Capture structured attributes before the legacy audit JSON serialization.
-        // Class instances (RequestDetails) are valid context, but only selected fields leave the portal.
+        await this.input.emitSecurityEvent?.(actor, action, event);
+      } catch {
         try {
-          if (this.input.emitSecurityEvent) {
-            const context: Record<string, unknown> = {};
-            for (const key of [
-              'brandId',
-              'portalId',
-              'branding',
-              'method',
-              'path',
-              'ip',
-              'userAgent',
-              'userId',
-              'primaryUserId',
-              'primaryUsername',
-              'secondaryUserId',
-              'secondaryUsername',
-              'rolesMerged',
-              'recordsRewritten',
-            ]) {
-              const value: unknown = _.get(additionalContext, key);
-              if (typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean')
-                context[key] = value;
-            }
-            await this.input.emitSecurityEvent(securityActor, action, context).catch(() => {
-              this.input.log.error('Failed to emit user audit security event');
-            });
-          }
+          await log.error('Failed to emit user audit security event');
         } catch {
-          this.input.log.error('Failed to emit user audit security event');
+          // A failed diagnostic cannot undo the persisted audit event.
         }
-        return result;
-      });
-    };
-
-    stringifyObject(object: unknown): unknown {
-      return JSON.stringify(object, function (key, value) {
-        if (typeof value === 'function') {
-          return 'function-property-not-exported';
-        } else {
-          return value;
-        }
-      });
-    }
-
-    /**
-     * @return User: the newly created user
-     *
-     */
-    public addLocalUser = (username: string, name: string, email: string, password: string): Observable<UserModel> => {
-      const authConfig = this.getAuthConfig(this.input.defaultBrand().name);
-      const usernameField = authConfig.local?.usernameField ?? 'username';
-      const passwordField = authConfig.local?.passwordField ?? 'password';
-
-      return this.getUserWithUsername(username).pipe(
-        flatMap(user => {
-          if (user) {
-            return throwError(new Error(`Username already exists`));
-          } else {
-            return this.findUsersWithEmail(email, null, null).pipe(
-              flatMap(emailCheck => {
-                if (_.size(emailCheck) > 0) {
-                  return throwError(new Error(`Email already exists, it must be unique`));
-                } else {
-                  const newUser: Record<string, unknown> = {
-                    type: 'local',
-                    name: name,
-                  };
-                  if (!_.isEmpty(email)) {
-                    newUser['email'] = email;
-                  }
-                  newUser[usernameField] = username;
-                  newUser[passwordField] = password;
-                  return this.getObservable<UserModel>(() => this.input.repository.create('user', newUser));
-                }
-              })
-            );
-          }
-        })
-      );
-    };
-
-    public getUserWithUsername = (username: string): Observable<UserModel | null> => {
-      return this.authenticationAccounts().getUserWithUsername(username);
-    };
-
-    public getUserWithId = (userid: string | number): Observable<UserModel | null> => {
-      return this.authenticationAccounts().getUserWithId(userid);
-    };
-
-    /**
-     * @return Collection of all users (local and AAF)
-     */
-    public getUsers = (): Observable<UserModel[]> => {
-      return this.getObservable<UserModel[]>(() => this.input.repository.list('user', {}, { populate: ['roles'] }));
-    };
-
-    /**
-     * Retrieve all users that hold at least one role for the supplied brand.
-     * @param brand The brand or brand id to scope the search to.
-     */
-    public getUsersForBrand = (brand: BrandingModel | string): Observable<UserModel[]> => {
-      const brandId = typeof brand === 'string' ? brand : _.get(brand, 'id');
-      if (_.isEmpty(brandId)) {
-        return of([]);
       }
-
-      return this.getObservable<UserModel[]>(() =>
-        this.input.repository.list('user', {}, { populate: ['roles'] })
-      ).pipe(
-        flatMap(async (users: UserModel[]) => {
-          const activeLinks = await this.input.repository.list('userlink', {
-            brandId: brandId,
-            status: 'active',
-          });
-          const linkedSecondaryIds = new Set(
-            _.map(activeLinks as AnyRecord[], (link: unknown) => String((link as AnyRecord).secondaryUserId ?? ''))
-          );
-          return _.filter(users, (user: UserModel) => {
-            return this.hasRoleInBrand(user, String(brandId)) || linkedSecondaryIds.has(String(user.id ?? ''));
-          });
-        })
-      );
+      return result;
     };
 
-    public getEffectiveUser = (userOrId: unknown): Observable<UserModel | null> => {
-      return this.authenticationAccounts().getEffectiveUser(userOrId);
-    };
+    private async pendingAccessUsername(userid: string): Promise<string> {
+      // Portal callbacks supply Mongo IDs. A missing ID must never fall back to a same-named account.
+      const key = /^[a-f\d]{24}$/i.test(userid) ? 'id' : 'username';
+      const { repository } = this.input;
+      const user = await repository.one('user', { [key]: userid });
+      if (!user || user[key] !== userid || !nonblank(user.username)) throw new Error('User not found');
 
-    public getLinkedAccounts = (primaryUserId: string | UserModel, brandId?: string): Observable<UserLinkResponse> => {
-      return from(
-        (async () => {
-          const primaryUser = await firstValueFrom(this.getEffectiveUser(primaryUserId));
-          if (_.isEmpty(primaryUser)) {
-            throw new Error(`No such user with id:${primaryUserId}`);
-          }
-
-          const primaryUserObj = primaryUser as UserModel;
-          const links = await this.input.repository.list('userlink', {
-            primaryUserId: String(primaryUserObj.id ?? ''),
-            ...(brandId ? { brandId } : {}),
-            status: 'active',
-          });
-          const secondaryIds = _.map(links as AnyRecord[], (link: unknown) =>
-            String((link as AnyRecord).secondaryUserId ?? '')
-          );
-          const secondaryUsers = _.isEmpty(secondaryIds)
-            ? []
-            : await this.input.repository.list('user', { id: secondaryIds }, { populate: ['roles'] });
-          const secondaryUsersById = _.keyBy(secondaryUsers as UserModel[], (user: UserModel) => String(user.id ?? ''));
-          const linkedAccounts = _.compact(
-            _.map(links as AnyRecord[], (link: unknown) => {
-              const linkObj = link as AnyRecord;
-              const secondary = secondaryUsersById[String(linkObj.secondaryUserId ?? '')];
-              if (_.isEmpty(secondary)) {
-                return null;
-              }
-              this.normalizeAccountLinkState(secondary);
-              return this.toLinkedUserSummary(secondary, linkObj.createdAt as string | Date | undefined);
-            })
-          );
-
-          return {
-            primary: this.toLinkedUserSummary(primaryUserObj),
-            linkedAccounts: linkedAccounts,
-          };
-        })()
-      );
-    };
-
-    public searchLinkCandidates = (
-      query: string,
-      brandId: string,
-      excludeUserId?: string
-    ): Observable<LinkedUserSummary[]> => {
-      const queryText = _.trim(query);
-      return from(
-        (async () => {
-          const userWhere: AnyRecord = {
-            accountLinkState: 'active',
-            loginDisabled: { '!=': true },
-          };
-
-          if (!_.isEmpty(excludeUserId)) {
-            userWhere.id = { '!=': String(excludeUserId) };
-          }
-
-          if (!_.isEmpty(queryText)) {
-            userWhere.or = [
-              { username: { contains: queryText } },
-              { name: { contains: queryText } },
-              { email: { contains: queryText } },
-            ];
-          }
-
-          const users = await this.input.repository.list('user', userWhere, { populate: ['roles'] });
-          const enrichedUsers = await this.enrichUsersWithEffectiveDisabledState(users as UserAttributes[]);
-          let primaryUserIdsWithLinkedAccounts = new Set<string>();
-          if (!_.isEmpty(enrichedUsers)) {
-            const candidateUserIds = _.map(enrichedUsers, (user: UserAttributes) => String(user.id ?? ''));
-            const activeLinks = await this.input.repository.list('userlink', {
-              status: 'active',
-              primaryUserId: candidateUserIds,
-            });
-            primaryUserIdsWithLinkedAccounts = new Set(
-              _.map(activeLinks as AnyRecord[], (link: unknown) => String((link as AnyRecord).primaryUserId ?? ''))
-            );
-          }
-
-          return _.chain(enrichedUsers)
-            .map(user => {
-              this.normalizeAccountLinkState(user);
-              return user;
-            })
-            .filter(user => {
-              if (user.effectiveLoginDisabled === true) {
-                return false;
-              }
-              if (String(user.id ?? '') === String(excludeUserId ?? '')) {
-                return false;
-              }
-              if (String(user.accountLinkState ?? 'active') !== 'active') {
-                return false;
-              }
-              if (primaryUserIdsWithLinkedAccounts.has(String(user.id ?? ''))) {
-                return false;
-              }
-              const hasBrandRole = this.hasRoleInBrand(user, brandId);
-              const hasNoRoles = _.isEmpty(user.roles);
-              if (!hasBrandRole && !hasNoRoles) {
-                return false;
-              }
-              return true;
-            })
-            .map(user => this.toLinkedUserSummary(user))
-            .sortBy(['name', 'username'])
-            .value();
-        })()
-      );
-    };
-
-    public linkAccounts = (
-      primaryUserId: string,
-      secondaryUserId: string,
-      actor: string,
-      brandId: string
-    ): Observable<UserLinkResponse> => {
-      return from(
-        (async () => {
-          this.recordAccess();
-          if (_.isEmpty(primaryUserId) || _.isEmpty(secondaryUserId)) {
-            throw new UserAccountLinkError('Both primary and secondary users are required');
-          }
-
-          const primaryEffective = await firstValueFrom(this.getEffectiveUser(primaryUserId));
-          const secondaryUser = await firstValueFrom(this.getUserWithId(secondaryUserId));
-          if (_.isEmpty(primaryEffective) || _.isEmpty(secondaryUser)) {
-            throw new UserAccountLinkError('Both users must exist before linking');
-          }
-
-          const primaryUser = primaryEffective as UserModel;
-          const secondaryUserObj = secondaryUser as UserModel;
-          this.normalizeAccountLinkState(primaryUser);
-          this.normalizeAccountLinkState(secondaryUserObj);
-
-          const primaryDisabledState = await this.resolveEffectiveDisabledState(primaryUser);
-          if (primaryDisabledState.effectiveLoginDisabled) {
-            throw new UserAccountLinkError('Cannot link accounts: primary user is disabled');
-          }
-
-          if (String(primaryUser.id ?? '') === String(secondaryUserObj.id ?? '')) {
-            throw new UserAccountLinkError('Cannot link a user to itself');
-          }
-          if (String(primaryUser.accountLinkState ?? 'active') === 'linked-alias') {
-            throw new UserAccountLinkError('Primary user cannot be a linked alias');
-          }
-          if (
-            !_.isEmpty(secondaryUserObj.linkedPrimaryUserId) &&
-            String(secondaryUserObj.linkedPrimaryUserId) !== String(primaryUser.id ?? '')
-          ) {
-            throw new UserAccountLinkError('Secondary user is already linked to another primary account');
-          }
-          if (!this.hasRoleInBrand(primaryUser, brandId)) {
-            throw new UserAccountLinkError('Primary user must already belong to the current brand');
-          }
-
-          if (hasForeignBrandRoles(primaryUser, brandId)) {
-            throw new UserAccountLinkError('Primary user belongs to a different brand and cannot be linked here');
-          }
-          const secondaryBrandRoles = this.getRolesForBrand(secondaryUserObj, brandId);
-          const secondaryForeignRoles = _.filter((secondaryUserObj.roles as unknown[]) ?? [], (role: unknown) => {
-            const roleObj = role as AnyRecord;
-            const branding = roleObj.branding as string | AnyRecord | undefined;
-            const roleBrandId = _.isObject(branding)
-              ? String((branding as AnyRecord).id ?? '')
-              : String(branding ?? '');
-            return roleBrandId !== brandId;
-          });
-          if (!_.isEmpty(secondaryForeignRoles)) {
-            throw new UserAccountLinkError('Secondary user belongs to a different brand and cannot be linked here');
-          }
-
-          const existingLink = await this.input.repository.one('userlink', {
-            secondaryUserId: String(secondaryUserObj.id ?? ''),
-            status: 'active',
-          });
-          if (!_.isEmpty(existingLink)) {
-            throw new UserAccountLinkError('Secondary user is already linked');
-          }
-
-          const secondaryOwnLinks = await this.input.repository.one('userlink', {
-            primaryUserId: String(secondaryUserObj.id ?? ''),
-            status: 'active',
-          });
-          if (!_.isEmpty(secondaryOwnLinks)) {
-            throw new UserAccountLinkError('Secondary user already has linked accounts');
-          }
-
-          await this.input.repository.create('userlink', {
-            primaryUserId: String(primaryUser.id ?? ''),
-            primaryUsername: String(primaryUser.username ?? ''),
-            secondaryUserId: String(secondaryUserObj.id ?? ''),
-            secondaryUsername: String(secondaryUserObj.username ?? ''),
-            brandId: brandId,
-            status: 'active',
-            createdBy: actor,
-          });
-
-          const primaryBrandRoleIds = new Set(
-            _.map(this.getRolesForBrand(primaryUser, brandId), (role: unknown) => String((role as AnyRecord).id ?? ''))
-          );
-          const secondaryBrandRoleIds = _.map(secondaryBrandRoles, (role: unknown) =>
-            String((role as AnyRecord).id ?? '')
-          );
-          const roleIdsToMerge = _.filter(secondaryBrandRoleIds, roleId => !primaryBrandRoleIds.has(roleId));
-          if (!_.isEmpty(roleIdsToMerge)) {
-            const addRoleQuery = () =>
-              this.input.repository.addMemberships('user', String(primaryUser.id ?? ''), roleIdsToMerge);
-            await firstValueFrom(this.getObservable(addRoleQuery, 'exec', 'simplecb'));
-          }
-
-          const retainedSecondaryRoleIds = _.map(
-            _.filter((secondaryUserObj.roles as unknown[]) ?? [], (role: unknown) => {
-              const roleObj = role as AnyRecord;
-              const branding = roleObj.branding as string | AnyRecord | undefined;
-              const roleBrandId = _.isObject(branding)
-                ? String((branding as AnyRecord).id ?? '')
-                : String(branding ?? '');
-              return roleBrandId !== brandId;
-            }),
-            (role: unknown) => String((role as AnyRecord).id ?? '')
-          );
-          const replaceRoleQuery = () =>
-            this.input.repository.replaceMemberships(
-              'user',
-              String(secondaryUserObj.id ?? ''),
-              retainedSecondaryRoleIds
-            );
-          await firstValueFrom(this.getObservable(replaceRoleQuery, 'exec', 'simplecb'));
-
-          await this.input.repository.update(
-            'user',
-            { id: String(secondaryUserObj.id ?? '') },
-            {
-              token: '',
-              accountLinkState: 'linked-alias',
-              linkedPrimaryUserId: String(primaryUser.id ?? ''),
-            }
-          );
-
-          const recordsRewritten = await this.rewriteLinkedRecordAuthorizations(
-            primaryUser,
-            secondaryUserObj,
-            actor,
-            brandId
-          );
-
-          await this.addUserAuditEvent({ username: actor }, 'link-accounts', {
-            primaryUserId: primaryUser.id,
-            primaryUsername: primaryUser.username,
-            secondaryUserId: secondaryUserObj.id,
-            secondaryUsername: secondaryUserObj.username,
-            brandId: brandId,
-            rolesMerged: roleIdsToMerge.length,
-            recordsRewritten: recordsRewritten,
-          });
-
-          const linkedAccounts = await firstValueFrom(this.getLinkedAccounts(primaryUser as UserModel, brandId));
-          return {
-            ...linkedAccounts,
-            impact: {
-              recordsRewritten: recordsRewritten,
-              rolesMerged: roleIdsToMerge.length,
-            },
-          };
-        })()
-      );
-    };
-
-    public setUserKey = (userid: string | number, uuid: string | null): Observable<UserModel> => {
-      const uuidHash = _.isEmpty(uuid)
-        ? null
-        : crypto
-            .createHash('sha256')
-            .update(uuid as string)
-            .digest('base64');
-      return this.getUserWithId(userid).pipe(
-        flatMap(user => {
-          if (user) {
-            return from(
-              this.input.repository.update(
-                'user',
-                {
-                  id: userid,
-                },
-                {
-                  token: uuidHash,
-                }
-              )
-            ).pipe(
-              map(updatedUsers => {
-                if (!updatedUsers[0]) throw new Error('No such user with id:' + userid);
-                return updatedUsers[0] as UserModel;
-              })
-            );
-          } else {
-            return throwError(new Error('No such user with id:' + userid));
-          }
-        })
-      );
-    };
-
-    public updateUserDetails = (
-      userid: string | number,
-      name: string,
-      email: string,
-      password: string
-    ): Observable<UserModel[]> => {
-      const authConfig = this.getAuthConfig(this.input.defaultBrand().name);
-      const passwordField = authConfig.local?.passwordField ?? 'password';
-      return this.getUserWithId(userid).pipe(
-        flatMap(user => {
-          if (user) {
-            const update: Record<string, unknown> = {
-              name: name,
-            };
-
-            if (!_.isEmpty(email)) {
-              update['email'] = email;
-            }
-
-            if (!_.isEmpty(password)) {
-              let bcrypt: BcryptLike;
-              try {
-                bcrypt = require('bcrypt') as BcryptLike;
-              } catch (_err) {
-                bcrypt = require('bcryptjs') as BcryptLike;
-              }
-              const salt = bcrypt.genSaltSync(10);
-              update[passwordField] = bcrypt.hashSync(password, salt);
-            }
-            const q = () =>
-              this.input.repository.update(
-                'user',
-                {
-                  id: userid,
-                },
-                update
-              );
-            return this.getObservable<UserModel[]>(q, 'exec', 'simplecb');
-          } else {
-            return throwError(new Error('No such user with id:' + userid));
-          }
-        })
-      );
-    };
-
-    /** When brandId is supplied, writes only that brand's membership edges. */
-    public updateUserRoles = (
-      userid: string | number,
-      newRoleIds: Array<string | number>,
-      brandId?: string
-    ): Observable<UserModel> => {
-      return this.getUserWithId(userid).pipe(
-        flatMap(user => {
-          if (user) {
-            if (_.isEmpty(newRoleIds) || newRoleIds.length == 0) {
-              return throwError(new Error('Please assign at least one role'));
-            }
-            const q = async () => {
-              if (brandId === undefined)
-                return this.input.repository.replaceMemberships('user', user.id, newRoleIds);
-              const brandRoles = await this.input.repository.list('role', { branding: brandId });
-              const brandRoleIds = brandRoles.map(role => role.id);
-              const allowed = new Set(brandRoleIds.map(String));
-              if (newRoleIds.some(roleId => !allowed.has(String(roleId))))
-                throw new Error('Unknown role for brand');
-              // Never replay foreign memberships from a request's earlier snapshot.
-              await this.input.repository.removeMemberships('user', user.id, brandRoleIds);
-              await this.input.repository.addMemberships('user', user.id, newRoleIds);
-            };
-            return this.getObservable<void>(q).pipe(
-              flatMap(() => this.getUserWithId(userid)),
-              map(updated => {
-                if (!updated) throw new Error('No such user with id:' + userid);
-                return updated;
-              })
-            );
-          } else {
-            return throwError(new Error('No such user with id:' + userid));
-          }
-        })
-      );
-    };
-
-    public hasRole(user: unknown, targetRole: unknown): RoleModel {
-      const userObj = user as AnyRecord;
-      const targetRoleObj = targetRole as AnyRecord;
-      return _.find(userObj.roles as AnyRecord[], (role: unknown) => {
-        return (role as AnyRecord).id == targetRoleObj.id;
-      }) as unknown as RoleModel;
+      const primaryId = user.linkedPrimaryUserId;
+      // Active rows can store an empty string for an unset primary.
+      if ((primaryId == null || primaryId === '') && user.accountLinkState !== 'linked-alias') return user.username;
+      if (!nonblank(primaryId) || primaryId === user.id) throw new Error('Invalid linked account');
+      const primary = await repository.one('user', { id: primaryId });
+      if (
+        primary?.id !== primaryId ||
+        primary.accountLinkState === 'linked-alias' ||
+        (primary.linkedPrimaryUserId != null && primary.linkedPrimaryUserId !== '') ||
+        !nonblank(primary.username)
+      )
+        throw new Error('Invalid linked account');
+      return primary.username;
     }
 
-    public findUsersWithName(name: string, brandId: string, source: unknown = null) {
-      const query = {
-        name: {
-          contains: name,
-        },
-      };
-      // S2TEST-21
-      return this.findUsersWithQuery(query, brandId, source);
-    }
-
-    // S2TEST-21
-    public findUsersWithEmail(email: string, brandId: string | null, source: unknown = null) {
-      const query = {
-        email: {
-          contains: email,
-        },
-      };
-      return this.findUsersWithQuery(query, brandId, source);
-    }
-
-    // S2TEST-21
-    public findUsersWithQuery(query: unknown, brandId: string | null, source: unknown = null): Observable<UserModel[]> {
-      const queryObj = (query ?? {}) as AnyRecord;
-      if (!_.isEmpty(source) && !_.isUndefined(source) && !_.isNull(source)) {
-        queryObj['type'] = source;
-      }
-      return this.getObservable<UserModel[]>(() =>
-        this.input.repository.list('user', queryObj, { populate: ['roles'] })
-      ).pipe(
-        flatMap(users => {
-          if (brandId) {
-            _.remove(users, (user: unknown) => {
-              const userObj = user as AnyRecord;
-              const isInBrand = _.find(userObj.roles as AnyRecord[], (role: unknown) => {
-                return (role as AnyRecord).branding == brandId;
-              });
-              return !isInBrand;
-            });
-          }
-          return of(users);
-        })
-      );
-    }
-
-    /**
-     *
-     * Find all records that the user is intended to have access to and assign actual access using their userId.
-     * This is used as users or services may want to provide access for a user to a record but due to single sign-on solutions,
-     * we're not able to reliably determine the username before they login to the system for the first time.
-     *
-     **/
     public async findAndAssignAccessToRecords(pendingValue: string, userid: string): Promise<number> {
-      const effectiveUser = await firstValueFrom(this.getEffectiveUser(userid));
-      const effectiveUsername = _.get(effectiveUser, 'username', userid) as string;
-      const records = await this.recordAccess().storage.records.find({
-        $or: [
-          {
-            'authorization.editPending': pendingValue,
-          },
-          {
-            'authorization.viewPending': pendingValue,
-          },
-        ],
-      });
-      const recordsArr = records as unknown[];
-      if (_.isEmpty(recordsArr)) {
-        return 0;
-      }
+      if (!nonblank(pendingValue) || !nonblank(userid)) throw new Error('Invalid pending access input');
+      const access = this.input.recordAccess;
+      if (
+        typeof access?.storage?.records?.find !== 'function' ||
+        typeof access.records?.provideUserAccessAndRemovePendingAccess !== 'function'
+      )
+        throw new Error('Pending record access requires record storage and a mutation provider.');
 
-      let updated = 0;
-      for (const record of recordsArr) {
-        const recordObj = record as AnyRecord;
-        const response = await this.recordAccess().records.provideUserAccessAndRemovePendingAccess(
-          recordObj.redboxOid as string,
-          effectiveUsername,
-          pendingValue
-        );
+      const username = await this.pendingAccessUsername(userid);
+      const records = await access.storage.records.find({
+        $or: [{ 'authorization.editPending': pendingValue }, { 'authorization.viewPending': pendingValue }],
+      });
+      if (!records.length) return 0;
+      // The writer trims usernames, which could grant access to a different account.
+      if (username !== username.trim()) throw new Error('Invalid pending access username');
+
+      // Array.from visits sparse slots too. Validate and snapshot the whole batch before writing.
+      const oids = Array.from(records, record => {
+        const oid = record?.redboxOid;
+        if (!nonblank(oid)) throw new Error('Invalid pending record oid');
+        return oid;
+      });
+      for (const oid of oids) {
+        const response = await access.records.provideUserAccessAndRemovePendingAccess(oid, username, pendingValue);
         if (!response.wasPersisted()) {
           throw new Error(`Pending record access mutation failed (request ${response.requestId}).`);
         }
-        updated += 1;
       }
-      return updated;
+      return oids.length;
     }
 
-    /**
-     * Check whether an email is authorized.
-     * @param email The email to check.
-     * @param branding The branding name.
-     * @param authType The auth type ('aaf' or 'oidc').
-     * @returns True if email is authorized or authorization check is disabled, otherwise false if email is not allowed.
-     * @private
-     */
+    public disableUser(userId: string, actor: string, brandId: string): Promise<void> {
+      return this.setLoginDisabled(userId, actor, brandId, true);
+    }
+
+    public enableUser(userId: string, actor: string, brandId: string): Promise<void> {
+      return this.setLoginDisabled(userId, actor, brandId, false);
+    }
+
+    private async setLoginDisabled(userId: string, actor: string, brandId: string, loginDisabled: boolean) {
+      if (typeof userId !== 'string' || !userId.trim()) throw new Error('User not found');
+      if (typeof actor !== 'string' || !actor.trim()) throw new Error('Invalid audit actor');
+      if (typeof brandId !== 'string' || !brandId.trim()) throw new Error('Invalid audit brand');
+
+      const { repository } = this.input;
+      const user = await repository.one('user', { id: userId });
+      if (!user || user.id !== userId) throw new Error('User not found');
+      if (user.accountLinkState === 'linked-alias') {
+        throw new Error(
+          loginDisabled
+            ? 'Cannot disable a linked alias user. Disable the primary account instead.'
+            : 'Cannot enable a linked alias user. Enable the primary account instead.'
+        );
+      }
+
+      // Recheck at write time while allowing legacy accounts without a link state.
+      const updated = await repository.update(
+        'user',
+        { id: userId, accountLinkState: { '!=': 'linked-alias' } },
+        { loginDisabled }
+      );
+      const [target] = updated;
+      if (
+        updated.length !== 1 ||
+        target?.id !== userId ||
+        target.accountLinkState === 'linked-alias' ||
+        target.loginDisabled !== loginDisabled
+      ) {
+        throw new Error('User not found');
+      }
+      await this.addUserAuditEvent({ username: actor }, loginDisabled ? 'disable-user' : 'enable-user', {
+        userId,
+        brandId,
+      });
+    }
+
+    public async getUserAudit(userId: string, brandId?: string) {
+      if (typeof userId !== 'string' || !userId.trim()) throw new Error('User not found');
+      if (brandId !== undefined && (typeof brandId !== 'string' || !brandId.trim()))
+        throw new Error('Invalid audit brand');
+      const { repository, log } = this.input;
+      const selected = await repository.one('user', { id: userId });
+      if (!selected || selected.id !== userId) throw new Error('User not found');
+      const username = typeof selected.username === 'string' ? selected.username : '';
+      const or: Values[] = [{ 'user.id': userId }];
+      if (username.trim()) or.push({ 'user.username': username });
+      const direct = await repository.list('useraudit', { action: ['login', 'logout'], or }).catch(() => {
+        recordServiceChronicle(log, { usersOperation: 'fetchDirectUserAuditRows', usersOutcome: 'failed' });
+        throw new Error('Unable to fetch direct audit records without an unbounded fallback query.');
+      });
+      const keys = ['userId', 'primaryUserId', 'secondaryUserId'];
+      const admin = await repository.list('useraudit', {
+        action: ['disable-user', 'enable-user', 'link-accounts'],
+        or: [
+          ...keys.map(key => ({ additionalContext: { contains: JSON.stringify(key) + ':' + JSON.stringify(userId) } })),
+          ...keys.map(key => ({ ['additionalContext.' + key]: userId })),
+        ],
+      });
+      return auditHistory(direct, admin, userId, username, brandId);
+    }
+
+    public getUserWithUsername = (username: string) => this.input.accounts.getUserWithUsername(username);
+    public getUserWithId = (id: ModelId) => this.input.accounts.getUserWithId(id);
+    public getEffectiveUser = (userOrId: unknown) =>
+      this.input.accounts.getEffectiveUser(userOrId).pipe(map(safeAccount));
+
+    public addLocalUser = (username: string, name: string, email: string, password: string): Observable<SafeUser> =>
+      defer(async () => {
+        if (await firstValueFrom(this.getUserWithUsername(username))) throw new Error('Username already exists');
+        if (email && (await firstValueFrom(this.findUsersWithEmail(email, null))).length) {
+          throw new Error('Email already exists, it must be unique');
+        }
+        // The repository hashes new passwords. Form field aliases never select storage fields.
+        const created = await this.input.repository.create('user', {
+          type: 'local',
+          username,
+          name,
+          ...(email ? { email } : {}),
+          password,
+        });
+        return copyUser(created);
+      });
+
+    private async requireExistingUser(id: ModelId): Promise<void> {
+      // An omitted or multi-value predicate can select more than one account.
+      if (typeof id === 'string' ? !id.trim() : !Number.isFinite(id)) {
+        throw new Error('No such user with id: invalid');
+      }
+      if (!(await firstValueFrom(this.getUserWithId(id)))) throw new Error('No such user with id:' + id);
+    }
+
+    public updateUserDetails = (id: ModelId, name: string, email: string, password: string): Observable<SafeUser[]> =>
+      defer(async () => {
+        await this.requireExistingUser(id);
+        const patch: Values = { name };
+        if (email) patch.email = email;
+        if (password) patch.password = await hash(password, 10);
+        const users = await this.input.repository.update('user', { id }, patch);
+        return users.map(copyUser);
+      });
+
+    public setUserKey = (id: ModelId, uuid: string | null): Observable<SafeUser> =>
+      defer(async () => {
+        await this.requireExistingUser(id);
+        const token = uuid ? createHash('sha256').update(uuid).digest('base64') : null;
+        const [user] = await this.input.repository.update('user', { id }, { token });
+        if (!user) throw new Error('No such user with id:' + id);
+        return copyUser(user);
+      });
+
+    private async roleTarget(id: ModelId) {
+      if (!validId(id)) throw new Error('No such user with id: invalid');
+      const user = await firstValueFrom(this.getUserWithId(id));
+      if (!user || !validId(user.id) || String(user.id) !== String(id)) throw new Error('No such user with id:' + id);
+      return user;
+    }
+
+    private async assertAdminRoleRetained(
+      user: User,
+      selected: ModelId[],
+      scope?: string,
+      Failure: ErrorConstructor | typeof UserAccountLinkError = Error
+    ) {
+      const retained = new Set(selected.map(String));
+      for (const role of user.roles ?? []) {
+        if (field(role, 'name') !== 'Admin' || (scope !== undefined && !inBrand(role, scope))) continue;
+        const id = field(role, 'id');
+        const brand = field(role, 'branding');
+        const brandId = isRecord(brand) ? brand.id : brand;
+        if (!validId(id) || !validId(brandId)) throw new Error('Invalid Admin membership');
+        if (retained.has(String(id))) continue;
+        const members = await firstValueFrom(this.getUsersForBrand(String(brandId)));
+        const enriched = await this.enrichUsersWithEffectiveDisabledState(members);
+        if (
+          !enriched.some(
+            member =>
+              validId(member.id) &&
+              String(member.id) !== String(user.id) &&
+              unlinked(member) &&
+              !member.effectiveLoginDisabled &&
+              member.roles?.some(item => inBrand(item, String(brandId)) && String(field(item, 'id')) === String(id))
+          )
+        ) {
+          throw new Failure('The last active Admin cannot be removed');
+        }
+      }
+    }
+
+    public updateUserRoles = (
+      userId: ModelId,
+      newRoleIds: readonly ModelId[],
+      brandId?: ModelId
+    ): Observable<SafeUser> =>
+      defer(async () => {
+        const user = await this.roleTarget(userId);
+        if (!Array.isArray(newRoleIds) || !newRoleIds.length || !Array.from(newRoleIds).every(validId)) {
+          throw new Error('Please assign at least one role');
+        }
+        const selected = ids(newRoleIds);
+        const { repository } = this.input;
+        if (brandId === undefined) {
+          if (!repository.replaceMemberships) throw new Error('Missing replaceMemberships');
+          await this.assertAdminRoleRetained(user, selected);
+          await repository.replaceMemberships('user', user.id, selected);
+        } else {
+          await this.replaceBrandRoles(user, selected, brandId);
+        }
+        return copyUser(await this.roleTarget(userId));
+      });
+
+    private async replaceBrandRoles(user: User, selected: ModelId[], brandId: ModelId) {
+      const { repository } = this.input;
+      if (!validId(brandId)) throw new Error('Invalid brand');
+      if (!repository.removeMemberships || !repository.addMemberships)
+        throw new Error('Missing removeMemberships or addMemberships');
+      const roles = await repository.list('role', { branding: brandId });
+      const scope = String(brandId);
+      const allowed = new Set(
+        roles.filter(role => inBrand(role, scope) && validId(role.id)).map(role => String(role.id))
+      );
+      if (!selected.every(id => allowed.has(String(id)))) throw new Error('Unknown role for brand');
+      const current = brandMembershipIds(user, scope);
+      checkCurrentGrants(current, allowed);
+      const held = new Set(current.map(String));
+      const requested = new Set(selected.map(String));
+      const additions = selected.filter(id => !held.has(String(id)));
+      const removals = current.filter(id => !requested.has(String(id)));
+      await this.assertAdminRoleRetained(user, selected, scope);
+      // Keep retained grants in place. These writes can race other editors and partially
+      // succeed, but a failed addition must never trigger removal of an existing grant.
+      if (additions.length) await repository.addMemberships('user', user.id, additions);
+      if (removals.length) await repository.removeMemberships('user', user.id, removals);
+    }
+
+    private async brandMembership(brand: BrandingModel, userId: ModelId, message: string) {
+      if (!validId(brand?.id)) throw new Error('Invalid brand');
+      if (!validId(userId)) throw new Error(message);
+      const user = await firstValueFrom(this.getUserWithId(userId));
+      const current = user ? brandMembershipIds(user, String(brand.id)) : [];
+      if (
+        !user ||
+        !validId(user.id) ||
+        String(user.id) !== String(userId) ||
+        !unlinked(user) ||
+        !current.length
+      ) {
+        throw new Error(message);
+      }
+      return { user, current };
+    }
+
+    private async brandRoles(brand: BrandingModel) {
+      if (!this.input.roles?.getRolesWithBrand) throw new Error('Missing getRolesWithBrand');
+      const roles = await firstValueFrom(this.input.roles.getRolesWithBrand(brand));
+      return roles.filter(role => inBrand(role, String(brand.id)) && validId(role.id));
+    }
+
+    public async updateUserRolesForBrand(
+      brand: BrandingModel,
+      userId: ModelId,
+      names: readonly string[]
+    ): Promise<void> {
+      const { user } = await this.brandMembership(brand, userId, 'User not found in this brand or is a linked account');
+      const roles = await this.brandRoles(brand);
+      const invalid = 'Please assign at least one valid role for this brand';
+      if (!Array.isArray(names) || !names.length) throw new Error(invalid);
+      const selected = Array.from(names, name => {
+        const matches = roles.filter(role => role.name === name);
+        if (typeof name !== 'string' || !name.trim() || matches.length !== 1) throw new Error(invalid);
+        return matches[0].id;
+      });
+      await this.replaceBrandRoles(user, ids(selected), brand.id);
+    }
+
+    public async removeRoleForBrand(brand: BrandingModel, userId: ModelId, roleId: ModelId): Promise<RoleAttributes[]> {
+      const missing = 'User membership not found in this brand';
+      const { user, current } = await this.brandMembership(brand, userId, missing);
+      if (!validId(roleId) || !current.some(id => String(id) === String(roleId))) throw new Error(missing);
+      const roles = await this.brandRoles(brand);
+      checkCurrentGrants(current, new Set(roles.map(role => String(role.id))));
+      const remaining = current.filter(id => String(id) !== String(roleId));
+      const { repository, roles: operations } = this.input;
+      if (!repository.changeMembership) throw new Error('Missing changeMembership');
+      if (!remaining.length) {
+        if (!operations?.getDefUnathenticatedRole) throw new Error('Missing getDefUnathenticatedRole');
+        const fallback = operations.getDefUnathenticatedRole({ ...brand, roles });
+        if (
+          !fallback ||
+          !validId(fallback.id) ||
+          String(fallback.id) === String(roleId) ||
+          !roles.some(role => String(role.id) === String(fallback.id))
+        ) {
+          throw new Error(
+            'Assign another role first; the only role is already the default role or the default is unavailable'
+          );
+        }
+        remaining.push(fallback.id);
+      }
+      await this.assertAdminRoleRetained(user, remaining, String(brand.id));
+      const changed = await repository.changeMembership(
+        String(user.id),
+        String(roleId),
+        current.length === 1 ? String(remaining[0]) : undefined
+      );
+      if (!changed) throw new Error('Membership changed; reload before retrying');
+      return roles
+        .filter(role => remaining.some(id => String(id) === String(role.id)))
+        .map(role => ({ id: role.id, name: role.name, ...safeAccount(role) }));
+    }
+
     public checkAuthorizedEmail(email: string, branding: string, authType: string): boolean {
-      return this.authenticationAccounts().checkAuthorizedEmail(email, branding, authType);
+      return this.input.accounts.checkAuthorizedEmail(email, branding, authType);
+    }
+
+    public requireUserInBrand(userId: string, brandId: string) {
+      return requireUserInBrand(userId, brandId, {
+        getUserWithId: this.getUserWithId,
+        repository: this.input.repository,
+      });
+    }
+
+    public mergeBrandRoleIds(user: Membership, brandId: string, brandRoleIds: readonly ModelId[]) {
+      return mergeBrandRoleIds(user, brandId, brandRoleIds);
+    }
+
+    public getUsers = () => readOnce(() => this.input.repository.list('user', {}, { populate: ['roles'] }));
+
+    private async hydrate(users: User[]): Promise<User[]> {
+      const repository = this.input.repository;
+      const byId = new Map<string, User>();
+      for (const user of users) {
+        const key = String(user.id ?? '');
+        if (key && !byId.has(key)) byId.set(key, { ...user, roles: [] });
+      }
+      const rows = [...byId.values()];
+      const memberships = await batches(
+        rows.map(user => user.id),
+        batch => repository.memberships('user_roles', batch)
+      );
+      const members = new Map<string, Set<User>>();
+      const roleIds: ModelId[] = [];
+      for (const { user_roles, role_users } of memberships) {
+        const user = byId.get(String(user_roles));
+        const key = String(role_users ?? '');
+        if (!user || !key) continue;
+        if (!members.has(key)) roleIds.push(role_users);
+        const group = members.get(key) ?? new Set<User>();
+        group.add(user);
+        members.set(key, group);
+      }
+      const roles = await batches(roleIds, id => repository.list('role', { id }));
+      roles.sort((a, b) => String(a.id).localeCompare(String(b.id)));
+      for (const role of roles) {
+        for (const user of members.get(String(role.id)) ?? []) user.roles?.push(role);
+      }
+      return rows;
+    }
+
+    public getUsersForBrand = (
+      brand: Pick<BrandingModel, 'id'> | string,
+      signIn?: string,
+      activeLinks?: readonly UserLinkAttributes[]
+    ): Observable<User[]> => {
+      const brandId = typeof brand === 'string' ? brand : String(brand?.id ?? '');
+      if (!brandId) return of([]);
+      const repository = this.input.repository;
+      return defer(async () => {
+        const [matching, roles, links] = await Promise.all([
+          signIn ? repository.list('user', { type: signIn }) : null,
+          signIn ? [] : repository.list('role', { branding: brandId }),
+          activeLinks ?? repository.list('userlink', { brandId, status: 'active' }),
+        ]);
+        const aliases = ids(links.filter(link => active(link, brandId)).map(link => link.secondaryUserId));
+        const secondary = new Set(aliases.map(String));
+        let users = matching;
+        if (!users) {
+          const memberships = await batches(
+            roles.map(role => role.id),
+            batch => repository.memberships('role_users', batch)
+          );
+          // An IN query need not return rows in request order. Keep the first grant
+          // for each member, followed by link-only aliases, before pagination.
+          const ordered = ids([...memberships.map(row => row.user_roles), ...aliases]);
+          const rows = await batches(ordered, id => repository.list('user', { id }));
+          const byId = new Map<string, User>();
+          for (const row of rows) if (!byId.has(String(row.id))) byId.set(String(row.id), row);
+          users = [];
+          for (const id of ordered) {
+            const row = byId.get(String(id));
+            if (row) users.push(row);
+          }
+        }
+        // A role or association can disappear between the two membership reads.
+        return (await this.hydrate(users)).filter(
+          user => secondary.has(String(user.id)) || user.roles?.some(role => inBrand(role, brandId))
+        );
+      });
+    };
+
+    private async primaries(keys: readonly unknown[]): Promise<ReadonlyMap<string, Primary>> {
+      const rows = await batches(keys, id => this.input.repository.list('user', { id }));
+      return new Map(rows.map(row => [String(row.id), row]));
+    }
+
+    public async enrichUsersWithLinkMetadata(
+      users: readonly UserAttributes[],
+      brandId?: string,
+      activeLinks?: readonly UserLinkAttributes[],
+      primaryUsersById?: ReadonlyMap<string, Primary>
+    ): Promise<WithLinkMetadata[]> {
+      const links =
+        activeLinks ??
+        (await this.input.repository.list('userlink', {
+          status: 'active',
+          ...(brandId ? { brandId } : {}),
+        }));
+      const counts = new Map<string, number>();
+      for (const link of links) {
+        const key = String(link.primaryUserId ?? '');
+        if (key && active(link, brandId)) counts.set(key, (counts.get(key) ?? 0) + 1);
+      }
+      const primaries = primaryUsersById ?? (await this.primaries([...counts.keys()]));
+      return users.map(user => {
+        const key = String(user.linkedPrimaryUserId ?? '');
+        return {
+          ...copyUser(user),
+          accountLinkState: user.accountLinkState || 'active',
+          linkedAccountCount: counts.get(String(user.id)) ?? 0,
+          effectivePrimaryUsername: (counts.has(key) && primaries.get(key)?.username) || user.username,
+        };
+      });
+    }
+
+    public async enrichUsersWithEffectiveDisabledState(
+      users: readonly UserAttributes[],
+      primaryUsersById?: ReadonlyMap<string, Primary>
+    ): Promise<WithDisabledState[]> {
+      const primaries = primaryUsersById ?? (await this.primaries(users.map(user => user.linkedPrimaryUserId)));
+      return users.map(user => {
+        const row = { ...copyUser(user), effectiveLoginDisabled: user.loginDisabled === true };
+        delete row.disabledByPrimaryUserId;
+        delete row.disabledByPrimaryUsername;
+        const key = String(user.linkedPrimaryUserId ?? '');
+        const primary = key ? primaries.get(key) : undefined;
+        if (!row.effectiveLoginDisabled && primary?.loginDisabled === true) {
+          row.effectiveLoginDisabled = true;
+          row.disabledByPrimaryUserId = String(primary.id);
+          row.disabledByPrimaryUsername = primary.username;
+        }
+        return row;
+      });
+    }
+
+    public linkAccounts = (primaryUserId: string, secondaryUserId: string, actor: string, brandId: string) =>
+      readOnce(async () => {
+        const { repository } = this.input;
+        if (!nonblank(primaryUserId) || !nonblank(secondaryUserId))
+          throw new UserAccountLinkError('Both primary and secondary users are required');
+        if (!nonblank(actor) || !nonblank(brandId)) throw new UserAccountLinkError('Invalid account link scope');
+        if (primaryUserId === secondaryUserId) throw new UserAccountLinkError('Cannot link a user to itself');
+        const primary = await repository.one('user', { id: primaryUserId }, { populate: ['roles'] });
+        const secondary = await repository.one('user', { id: secondaryUserId }, { populate: ['roles'] });
+        if (primary?.id !== primaryUserId || secondary?.id !== secondaryUserId)
+          throw new UserAccountLinkError('Both users must exist before linking');
+        if (!unlinked(primary)) throw new UserAccountLinkError('Primary user cannot be a linked alias');
+        if (primary.loginDisabled != null && primary.loginDisabled !== false)
+          throw new UserAccountLinkError('Cannot link accounts: primary user is disabled');
+        if (secondary.loginDisabled != null && secondary.loginDisabled !== false)
+          throw new UserAccountLinkError('Cannot link accounts: secondary user is disabled');
+        if (!unlinked(secondary)) {
+          if (secondary.linkedPrimaryUserId && secondary.linkedPrimaryUserId !== primaryUserId)
+            throw new UserAccountLinkError('Secondary user is already linked to another primary account');
+          throw new UserAccountLinkError('Secondary user is already linked');
+        }
+        const local = linkGrants(primary, brandId, 'Primary');
+        if (!local.length) throw new UserAccountLinkError('Primary user must already belong to the current brand');
+        const transfer = linkGrants(secondary, brandId, 'Secondary');
+        if (await repository.one('userlink', { secondaryUserId, status: 'active' }))
+          throw new UserAccountLinkError('Secondary user is already linked');
+        // Effective identity follows the user reference even if the alias claim outlived a failed history write.
+        if (
+          (await repository.one('userlink', { primaryUserId: secondaryUserId, status: 'active' })) ||
+          (await repository.one('user', { linkedPrimaryUserId: secondaryUserId }))
+        )
+          throw new UserAccountLinkError('Secondary user already has linked accounts');
+        if (await repository.one('userlink', { secondaryUserId: primaryUserId, status: 'active' }))
+          throw new UserAccountLinkError('Primary user cannot be a linked alias');
+        const { username: primaryUsername } = primary;
+        const { username: secondaryUsername, email } = secondary;
+        if (
+          !nonblank(primaryUsername) ||
+          !nonblank(secondaryUsername) ||
+          !nonblank(email) ||
+          primaryUsername === secondaryUsername
+        )
+          throw new UserAccountLinkError('Invalid account identity');
+        const catalogue = await repository.list('role', { branding: brandId });
+        const allowed = catalogue.filter(role => {
+          const brand = isRecord(role.branding) ? role.branding.id : role.branding;
+          return validId(brand) && String(brand) === brandId && validId(role.id);
+        });
+        checkCurrentGrants([...local, ...transfer], new Set(allowed.map(role => String(role.id))));
+        const retained = new Set(local.map(String));
+        const missing = transfer.filter(id => !retained.has(String(id)));
+        if (
+          typeof this.input.accounts?.getEffectiveUser !== 'function' ||
+          typeof repository.markLinkedAlias !== 'function' ||
+          typeof repository.create !== 'function' ||
+          typeof repository.addMemberships !== 'function' ||
+          typeof repository.removeMemberships !== 'function'
+        )
+          throw new Error('Missing account linking repository operations');
+        // Claiming the alias immediately disables independent Admin access, even if the next write fails.
+        const moving = new Set(transfer.map(String));
+        await this.assertAdminRoleRetained(
+          { ...secondary, roles: allowed.filter(role => moving.has(String(role.id))) },
+          [],
+          brandId,
+          UserAccountLinkError
+        );
+        const rewrite = await prepareLinkedRecords(
+          this.input,
+          brandId,
+          actor,
+          primaryUsername,
+          secondaryUsername,
+          email
+        );
+
+        // Only the secondary transition is atomic. Concurrent edits to the primary or grants can race
+        // these reads. Later failures leave partial effects and must not replay the whole operation.
+        const alias = await repository.markLinkedAlias(
+          { id: secondaryUserId, username: secondaryUsername, email },
+          primaryUserId
+        );
+        if (
+          alias?.id !== secondaryUserId ||
+          alias.username !== secondaryUsername ||
+          alias.email !== email ||
+          (alias.loginDisabled != null && alias.loginDisabled !== false) ||
+          alias.accountLinkState !== 'linked-alias' ||
+          alias.linkedPrimaryUserId !== primaryUserId ||
+          (alias.hasApiKey !== undefined && alias.hasApiKey !== false)
+        )
+          throw new Error('Secondary account changed during linking');
+        const link = { primaryUserId, primaryUsername, secondaryUserId, secondaryUsername, brandId };
+        await repository.create('userlink', { ...link, status: 'active', createdBy: actor });
+        if (missing.length) await repository.addMemberships('user', primaryUserId, missing);
+        if (transfer.length) await repository.removeMemberships('user', secondaryUserId, transfer);
+        const impact = { rolesMerged: missing.length, recordsRewritten: await rewrite() };
+        await this.addUserAuditEvent({ username: actor }, 'link-accounts', { ...link, ...impact });
+        const summary = await firstValueFrom(this.getLinkedAccounts(primary, brandId));
+        return { ...summary, impact };
+      });
+
+    public getLinkedAccounts = (primaryUserId: string | UserAttributes, brandId?: string) =>
+      from(
+        (async () => {
+          const primary = await firstValueFrom(this.getEffectiveUser(primaryUserId));
+          if (!primary)
+            throw new Error(
+              `No such user with id:${typeof primaryUserId === 'string' ? primaryUserId : primaryUserId.id}`
+            );
+          const primaryId = String(primary.id ?? '');
+          const links = (
+            await this.input.repository.list('userlink', {
+              primaryUserId: primaryId,
+              ...(brandId ? { brandId } : {}),
+              status: 'active',
+            })
+          ).filter(link => active(link, brandId) && String(link.primaryUserId) === primaryId);
+          const users = await batches(
+            links.map(link => link.secondaryUserId),
+            id => this.input.repository.list('user', { id })
+          );
+          const byId = new Map(users.map(user => [String(user.id), user]));
+          return {
+            primary: summary(primary),
+            linkedAccounts: links.flatMap(link => {
+              const user = byId.get(String(link.secondaryUserId));
+              return user ? [summary(user, link.createdAt)] : [];
+            }),
+          };
+        })()
+      );
+
+    public searchLinkCandidates = (query: string, brandId: string, excludeUserId?: string) =>
+      from(
+        (async () => {
+          const contains = _.trim(query);
+          const where: Values = { accountLinkState: 'active', loginDisabled: { '!=': true } };
+          if (excludeUserId) where.id = { '!=': excludeUserId };
+          if (contains) where.or = [{ username: { contains } }, { name: { contains } }, { email: { contains } }];
+          const repository = this.input.repository;
+          const users = await this.hydrate(await repository.list('user', where));
+          const enriched = await this.enrichUsersWithEffectiveDisabledState(users);
+          // A primary in any brand cannot become a secondary.
+          const links = await batches(
+            users.map(user => user.id),
+            primaryUserId => repository.list('userlink', { status: 'active', primaryUserId })
+          );
+          const primaries = new Set(links.filter(link => active(link)).map(link => String(link.primaryUserId)));
+          const candidates = enriched.filter(
+            user =>
+              !user.effectiveLoginDisabled &&
+              String(user.id) !== excludeUserId &&
+              (!user.accountLinkState || user.accountLinkState === 'active') &&
+              !primaries.has(String(user.id)) &&
+              (!user.roles?.length || user.roles.some(role => inBrand(role, brandId)))
+          );
+          return _.sortBy(
+            candidates.map(user => summary(user)),
+            ['name', 'username']
+          );
+        })()
+      );
+
+    public hasRole(user: unknown, targetRole: unknown): unknown {
+      const roles = field(user, 'roles');
+      const id = field(targetRole, 'id');
+      if (Array.isArray(roles) && id != null) return roles.find(role => String(field(role, 'id')) === String(id));
+      return undefined;
+    }
+
+    public findUsersWithName(name: string, brandId: string, source: unknown = null) {
+      return this.findUsersWithQuery({ name: { contains: name } }, brandId, source);
+    }
+
+    public findUsersWithEmail(email: string, brandId: string | null, source: unknown = null) {
+      return this.findUsersWithQuery({ email: { contains: email } }, brandId, source);
+    }
+
+    public findUsersWithQuery(query: unknown, brandId: string | null, source: unknown = null) {
+      const where: Values = query && typeof query === 'object' ? { ...query } : {};
+      if (!_.isEmpty(source)) where.type = source;
+      return readOnce(async () => {
+        const users = await this.input.repository.list('user', where, { populate: ['roles'] });
+        return brandId ? users.filter(user => user.roles?.some(role => inBrand(role, brandId))) : users;
+      });
     }
   }
 }

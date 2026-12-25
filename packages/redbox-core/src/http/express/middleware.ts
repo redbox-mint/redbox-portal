@@ -1,3 +1,4 @@
+import { PARTY_CSV_MAX_BYTES } from '../../records/PartyImport';
 import express, { type ErrorRequestHandler, type RequestHandler, type Request, type Router } from 'express';
 import type session from 'express-session';
 import { isObservable, lastValueFrom, single, type Observable } from 'rxjs';
@@ -8,7 +9,7 @@ import { composeHttpSession } from './session';
 import { createHttpAuthentication } from './authentication';
 import type { HttpIdentity } from './identity';
 import { sendApiErrors } from './responses';
-import { trackHttpRequestWork } from '../../middleware/requestLifetime';
+import { httpAction } from './action';
 import {
   RequestChronicleHelper,
   defaultRequestChronicleSettings,
@@ -21,24 +22,21 @@ export async function singleHttpResult<T>(result: Observable<T> | Promise<T> | T
   return isObservable(result) ? lastValueFrom(result.pipe(single())) : result;
 }
 
-/** Retain returned work independently from response finish/abort. Express 5 owns error dispatch. */
-export function httpAction(
-  action: (req: express.Request, res: express.Response, next: express.NextFunction) => Promise<void>
-): RequestHandler {
-  return (req, res, next) => {
-    const work = Promise.resolve().then(() => action(req, res, next));
-    trackHttpRequestWork(req, work);
-    void work.catch(next);
-  };
-}
+export { httpAction };
+
 export interface HttpMiddlewareInput {
   readonly owner: PersistenceOwner;
   readonly identity: HttpIdentity;
+  /** Session is loaded but Passport has not deserialized the account yet. */
+  readonly beforePassportSession?: RequestHandler;
   configureAuthentication?(passport: ReturnType<typeof createHttpAuthentication>['passport']): Promise<void>;
   readonly session: session.SessionOptions & { [key: string]: unknown };
   readonly log: ILogger;
   readonly logSettings?: Partial<RequestChronicleSettings> | (() => Partial<RequestChronicleSettings> | undefined);
   /** Explicit raw/upload mounts excluded from these parsers; pilot mounts none. */
+  privateRequest?(req: Request): boolean;
+  /** Omit the request chronicle without bypassing parsing or session middleware. */
+  redactRequest?(req: Request): boolean;
   readonly parserExclusions?: readonly string[];
 }
 
@@ -89,7 +87,9 @@ class HttpBodyParserError extends Error {
 }
 
 /** Parser errors cross the extension boundary without raw body fragments or nested causes. */
-export function httpBodyParser(parserExclusions?: readonly string[], extended = true): RequestHandler {
+export function httpBodyParser(parserExclusions?: readonly string[], extended = true, portalImports = false): RequestHandler {
+  // Each ASCII byte can occupy six JSON bytes as a Unicode escape.
+  const importJson = express.json({ limit: 6 * PARTY_CSV_MAX_BYTES + 4096 });
   const parsers = [express.json({ limit: '1mb' }), express.urlencoded({ extended, limit: '1mb' })];
   const exclusions = parserExclusions?.map(path => path.toLowerCase());
   return (req, res, next) => {
@@ -112,13 +112,19 @@ export function httpBodyParser(parserExclusions?: readonly string[], extended = 
         )
       );
     };
-    parsers[0](req, res, error => (error ? complete(error) : parsers[1](req, res, complete)));
+    const isImport = portalImports && req.method === 'POST' &&
+      /^\/[_a-z0-9-]{1,100}\/[^/]+\/admin\/parties\/import\/(inspect|preview|apply)\/?$/.test(requestPath);
+    const json = isImport ? importJson : parsers[0];
+    json(req, res, error => (error ? complete(error) : parsers[1](req, res, complete)));
   };
 }
 
 export async function prepareHttpMiddleware(router: Router, input: HttpMiddlewareInput) {
-  router.use(httpRequestChronicle(input.log, input.logSettings));
-  router.use(httpBodyParser(input.parserExclusions));
+  const ordinary = (handler: RequestHandler): RequestHandler => (req, res, next) =>
+    input.privateRequest?.(req) ? next() : handler(req, res, next);
+  const chronicle = ordinary(httpRequestChronicle(input.log, input.logSettings));
+  router.use((req, res, next) => input.redactRequest?.(req) ? next() : chronicle(req, res, next));
+  router.use(ordinary(httpBodyParser(input.parserExclusions, true, true)));
   if (input.session.adapter === 'mongo') {
     const reports = await prepareSessionIndexes(input.owner, input.session, 'inspect');
     if (reports.some(report => report.index !== 'ready'))
@@ -152,6 +158,7 @@ export async function prepareHttpMiddleware(router: Router, input: HttpMiddlewar
       next();
     }),
     authentication.initialize,
+    ...(input.beforePassportSession ? [input.beforePassportSession] : []),
     authentication.session
   );
   return {

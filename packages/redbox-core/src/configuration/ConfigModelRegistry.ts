@@ -32,6 +32,11 @@ export interface ConfigModelFormAdapter {
 export interface ConfigModelInfo {
   modelName: string;
   title?: string;
+  /** Translation key for the admin page introduction; never stored in config data. */
+  descriptionKey?: string;
+  /** Optional presentation-only groups of top-level fields. Unlisted fields remain visible. */
+  sections?: { titleKey: string; fields: string[] }[];
+  requiresSetup?: boolean;
   class: new (...args: never[]) => object;
   schema?: unknown;
   tsGlob?: string | string[];
@@ -39,165 +44,166 @@ export interface ConfigModelInfo {
   formAdapter?: ConfigModelFormAdapter;
 }
 
-export type ConfigModelKey =
-  | 'systemMessage'
-  | 'authorizedDomainsEmails'
-  | 'menu'
-  | 'homePanels'
-  | 'adminSidebar'
-  | 'figsharePublishing'
-  | 'oniPublishing'
-  | 'doiPublishing'
-  | 'integrationNotification'
-  | 'raidPublishing'
-  | 'webAnalytics'
-  | 'siem';
+class GenerationProviderSecrets {
+  keys: Record<string, string> = {};
+}
+
+// Retain the literal keys without exposing every schema in the public declaration.
+function defineModels<K extends string>(models: Record<K, ConfigModelInfo>): Record<K, ConfigModelInfo> {
+  return models;
+}
+
+// Allocate mutable presentation metadata and schemas independently for each application.
+function builtInModels() {
+  return defineModels({
+    generationProviderSecrets: {
+      modelName: 'GenerationProviderSecrets',
+      class: GenerationProviderSecrets,
+      schema: { type: 'object', properties: { keys: { type: 'object', additionalProperties: { type: 'string' } } } },
+      secretFields: ['keys.*'],
+    },
+    systemMessage: {
+      descriptionKey: 'admin-config-description-systemMessage',
+      modelName: 'SystemMessage',
+      title: 'admin-nav-system-msg',
+      class: SystemMessage,
+      schema: structuredClone(SYSTEM_MESSAGE_SCHEMA),
+      tsGlob: path.join(__dirname, '../../src/configmodels/SystemMessage.ts'),
+    },
+    authorizedDomainsEmails: {
+      descriptionKey: 'admin-config-description-authorizedDomainsEmails',
+      modelName: 'AuthorizedDomainsEmails',
+      title: 'admin-nav-domains',
+      class: AuthorizedDomainsEmails,
+      sections: [
+        { titleKey: 'admin-config-aaf', fields: ['domainsAaf', 'emailsAaf'] },
+        { titleKey: 'admin-config-oidc', fields: ['domainsOidc', 'emailsOidc'] },
+      ],
+      schema: structuredClone(AUTHORIZED_DOMAINS_EMAILS_SCHEMA),
+      tsGlob: path.join(__dirname, '../../src/configmodels/AuthorizedDomainsEmails.ts'),
+    },
+    menu: {
+      descriptionKey: 'admin-config-description-menu',
+      modelName: 'MenuConfig',
+      title: 'admin-nav-menu',
+      class: MenuConfig,
+      schema: structuredClone(MENU_CONFIG_SCHEMA),
+      tsGlob: path.join(__dirname, '../../src/configmodels/MenuConfig.ts'),
+    },
+    homePanels: {
+      descriptionKey: 'admin-config-description-homePanels',
+      modelName: 'HomePanelConfig',
+      title: 'admin-nav-homepanels',
+      class: HomePanelConfig,
+      schema: structuredClone(HOME_PANEL_CONFIG_SCHEMA),
+      tsGlob: path.join(__dirname, '../../src/configmodels/HomePanelConfig.ts'),
+    },
+    adminSidebar: {
+      descriptionKey: 'admin-config-description-adminSidebar',
+      modelName: 'AdminSidebarConfig',
+      title: 'admin-nav-adminsidebar',
+      class: AdminSidebarConfig,
+      schema: structuredClone(ADMIN_SIDEBAR_CONFIG_SCHEMA),
+      tsGlob: path.join(__dirname, '../../src/configmodels/AdminSidebarConfig.ts'),
+    },
+    figsharePublishing: {
+      descriptionKey: 'admin-config-description-figsharePublishing',
+      modelName: 'FigsharePublishing',
+      title: 'admin-nav-figsharepublishing',
+      class: FigsharePublishing,
+      sections: [
+        { titleKey: 'admin-config-connection', fields: ['connection'] },
+        { titleKey: 'admin-config-ownership', fields: ['impersonation'] },
+        { titleKey: 'admin-config-processing', fields: ['processing'] },
+        { titleKey: 'admin-config-article-record', fields: ['article', 'record'] },
+        { titleKey: 'admin-config-authors', fields: ['authors'] },
+        { titleKey: 'admin-config-metadata', fields: ['metadata'] },
+        { titleKey: 'admin-config-categories', fields: ['categories'] },
+        { titleKey: 'admin-config-files', fields: ['selection', 'assets'] },
+        { titleKey: 'admin-config-embargo', fields: ['embargo'] },
+        { titleKey: 'admin-config-queue', fields: ['queue'] },
+        { titleKey: 'admin-config-workflow', fields: ['workflow'] },
+        { titleKey: 'admin-config-writeback', fields: ['writeBack'] },
+      ],
+      schema: structuredClone(FIGSHARE_PUBLISHING_SCHEMA),
+      tsGlob: path.join(__dirname, '../../src/configmodels/FigsharePublishing.ts'),
+      secretFields: ['connection.token'],
+    },
+    oniPublishing: {
+      descriptionKey: 'admin-config-description-oniPublishing',
+      modelName: 'OniPublishing',
+      title: 'admin-nav-onipublishing',
+      class: OniPublishing,
+      schema: structuredClone(ONI_PUBLISHING_SCHEMA),
+      tsGlob: path.join(__dirname, '../../src/configmodels/OniPublishing.ts'),
+      secretFields: ['sites.*.ingestion.adminToken'],
+    },
+    doiPublishing: {
+      descriptionKey: 'admin-config-description-doiPublishing',
+      modelName: 'DoiPublishing',
+      title: 'admin-nav-doipublishing',
+      class: DoiPublishing,
+      schema: structuredClone(DOI_PUBLISHING_SCHEMA),
+      tsGlob: path.join(__dirname, '../../src/configmodels/DoiPublishing.ts'),
+      secretFields: ['connection.password'],
+      formAdapter: {
+        toForm: toDoiPublishingFormModel,
+        fromForm: fromDoiPublishingFormModel,
+      },
+    },
+    siem: {
+      modelName: 'SiemConfiguration',
+      title: 'SIEM Configuration',
+      class: SiemConfiguration,
+      schema: structuredClone(SIEM_CONFIGURATION_SCHEMA),
+      formAdapter: {
+        fromForm: (model: unknown) => {
+          const config = normalizeSiemConfiguration(model);
+          // Preserve Waterline's physical omission of absent optional credentials.
+          // The repository boundary continues to require plain JSON.
+          for (const destination of config.destinations) {
+            if (destination.token === undefined) delete destination.token;
+            if (destination.username === undefined) delete destination.username;
+            if (destination.password === undefined) delete destination.password;
+          }
+          return config;
+        },
+      },
+      tsGlob: path.join(__dirname, '../../src/configmodels/SiemConfiguration.ts'),
+      secretFields: ['destinations[].token', 'destinations[].password'],
+    },
+    integrationNotification: {
+      descriptionKey: 'admin-config-description-integrationNotification',
+      modelName: 'IntegrationNotificationConfig',
+      title: 'admin-nav-notifications',
+      class: IntegrationNotificationConfig,
+      schema: structuredClone(INTEGRATION_NOTIFICATION_SCHEMA),
+      tsGlob: path.join(__dirname, '../../src/configmodels/IntegrationNotificationConfig.ts'),
+    },
+    raidPublishing: {
+      descriptionKey: 'admin-config-description-raidPublishing',
+      modelName: 'RaidPublishing',
+      title: 'admin-nav-raidpublishing',
+      class: RaidPublishing,
+      schema: structuredClone(RAID_PUBLISHING_SCHEMA),
+      tsGlob: path.join(__dirname, '../../src/configmodels/RaidPublishing.ts'),
+      secretFields: ['connection.token', 'connection.oauth.password'],
+    },
+    webAnalytics: {
+      descriptionKey: 'admin-config-description-webAnalytics',
+      modelName: 'WebAnalytics',
+      title: 'admin-nav-web-analytics',
+      class: WebAnalytics,
+      schema: structuredClone(WEB_ANALYTICS_SCHEMA),
+      tsGlob: path.join(__dirname, '../../src/configmodels/WebAnalytics.ts'),
+    },
+  });
+}
+
+export type ConfigModelKey = keyof ReturnType<typeof builtInModels>;
 
 export class ConfigModelRegistry {
-  private modelsMap: Map<string, ConfigModelInfo> = new Map([
-    [
-      'systemMessage',
-      {
-        modelName: 'SystemMessage',
-        title: 'System Messages',
-        class: SystemMessage,
-        schema: SYSTEM_MESSAGE_SCHEMA,
-        tsGlob: path.join(__dirname, '../../src/configmodels/SystemMessage.ts'),
-      },
-    ],
-    [
-      'authorizedDomainsEmails',
-      {
-        modelName: 'AuthorizedDomainsEmails',
-        title: 'Authorized Domains and Emails',
-        class: AuthorizedDomainsEmails,
-        schema: AUTHORIZED_DOMAINS_EMAILS_SCHEMA,
-        tsGlob: path.join(__dirname, '../../src/configmodels/AuthorizedDomainsEmails.ts'),
-      },
-    ],
-    [
-      'menu',
-      {
-        modelName: 'MenuConfig',
-        title: 'Menu Configuration',
-        class: MenuConfig,
-        schema: MENU_CONFIG_SCHEMA,
-        tsGlob: path.join(__dirname, '../../src/configmodels/MenuConfig.ts'),
-      },
-    ],
-    [
-      'homePanels',
-      {
-        modelName: 'HomePanelConfig',
-        title: 'Home Panels Configuration',
-        class: HomePanelConfig,
-        schema: HOME_PANEL_CONFIG_SCHEMA,
-        tsGlob: path.join(__dirname, '../../src/configmodels/HomePanelConfig.ts'),
-      },
-    ],
-    [
-      'adminSidebar',
-      {
-        modelName: 'AdminSidebarConfig',
-        title: 'Admin Sidebar Configuration',
-        class: AdminSidebarConfig,
-        schema: ADMIN_SIDEBAR_CONFIG_SCHEMA,
-        tsGlob: path.join(__dirname, '../../src/configmodels/AdminSidebarConfig.ts'),
-      },
-    ],
-    [
-      'figsharePublishing',
-      {
-        modelName: 'FigsharePublishing',
-        title: 'Figshare Publishing',
-        class: FigsharePublishing,
-        schema: FIGSHARE_PUBLISHING_SCHEMA,
-        tsGlob: path.join(__dirname, '../../src/configmodels/FigsharePublishing.ts'),
-        secretFields: ['connection.token'],
-      },
-    ],
-    [
-      'oniPublishing',
-      {
-        modelName: 'OniPublishing',
-        title: 'Oni Publishing',
-        class: OniPublishing,
-        schema: ONI_PUBLISHING_SCHEMA,
-        tsGlob: path.join(__dirname, '../../src/configmodels/OniPublishing.ts'),
-        secretFields: ['sites.*.ingestion.adminToken'],
-      },
-    ],
-    [
-      'doiPublishing',
-      {
-        modelName: 'DoiPublishing',
-        title: 'DOI Publishing',
-        class: DoiPublishing,
-        schema: DOI_PUBLISHING_SCHEMA,
-        tsGlob: path.join(__dirname, '../../src/configmodels/DoiPublishing.ts'),
-        secretFields: ['connection.password'],
-        formAdapter: {
-          toForm: toDoiPublishingFormModel,
-          fromForm: fromDoiPublishingFormModel,
-        },
-      },
-    ],
-    [
-      'siem',
-      {
-        modelName: 'SiemConfiguration',
-        title: 'SIEM Configuration',
-        class: SiemConfiguration,
-        schema: SIEM_CONFIGURATION_SCHEMA,
-        formAdapter: {
-          fromForm: (model: unknown) => {
-            const config = normalizeSiemConfiguration(model);
-            // Preserve Waterline's physical omission of absent optional credentials.
-            // The repository boundary continues to require plain JSON.
-            for (const destination of config.destinations) {
-              if (destination.token === undefined) delete destination.token;
-              if (destination.username === undefined) delete destination.username;
-              if (destination.password === undefined) delete destination.password;
-            }
-            return config;
-          },
-        },
-        tsGlob: path.join(__dirname, '../../src/configmodels/SiemConfiguration.ts'),
-        secretFields: ['destinations[].token', 'destinations[].password'],
-      },
-    ],
-    [
-      'integrationNotification',
-      {
-        modelName: 'IntegrationNotificationConfig',
-        title: 'Integration Notification',
-        class: IntegrationNotificationConfig,
-        schema: INTEGRATION_NOTIFICATION_SCHEMA,
-        tsGlob: path.join(__dirname, '../../src/configmodels/IntegrationNotificationConfig.ts'),
-      },
-    ],
-    [
-      'raidPublishing',
-      {
-        modelName: 'RaidPublishing',
-        title: 'RAiD Publishing',
-        class: RaidPublishing,
-        schema: RAID_PUBLISHING_SCHEMA,
-        tsGlob: path.join(__dirname, '../../src/configmodels/RaidPublishing.ts'),
-        secretFields: ['connection.token', 'connection.oauth.password'],
-      },
-    ],
-    [
-      'webAnalytics',
-      {
-        modelName: 'WebAnalytics',
-        title: 'Web Analytics',
-        class: WebAnalytics,
-        schema: WEB_ANALYTICS_SCHEMA,
-        tsGlob: path.join(__dirname, '../../src/configmodels/WebAnalytics.ts'),
-      },
-    ],
-  ]);
+  private readonly modelsMap = new Map<string, ConfigModelInfo>(Object.entries(builtInModels()));
 
   public getModelInfo(key: ConfigModelKey): ConfigModelInfo;
   public getModelInfo(key: string): ConfigModelInfo | undefined;
@@ -205,8 +211,8 @@ export class ConfigModelRegistry {
     return this.modelsMap.get(key);
   }
 
-  public getConfigKeys(): ConfigModelKey[] {
-    return Array.from(this.modelsMap.keys()) as ConfigModelKey[];
+  public getConfigKeys(): string[] {
+    return Array.from(this.modelsMap.keys());
   }
 
   /**

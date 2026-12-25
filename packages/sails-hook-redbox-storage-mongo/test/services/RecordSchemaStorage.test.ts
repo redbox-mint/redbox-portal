@@ -1,4 +1,4 @@
-import { storageFixture } from '../helpers/storageFixture';
+import { storagePorts } from '../helpers/storagePorts';
 const { expect } = require('chai');
 const sinon = require('sinon');
 const { RECORD_CONTRACT_FORMAT_V1, RECORD_SCHEMA_PROBLEM_CODES } = require('@researchdatabox/redbox-core');
@@ -256,6 +256,58 @@ function commonReference(referenceKey: string, digest = DIGEST_A) {
 }
 
 describe('MongoStorageService record-schema persistence', function () {
+  it('declares stable unique and query indexes for repeated initialization', function () {
+    expect(RECORD_SCHEMA_ARTIFACT_INDEXES).to.deep.equal([
+      {
+        key: { digest: 1 },
+        name: 'digest_1',
+        unique: true,
+      },
+    ]);
+    expect(RECORD_SCHEMA_REFERENCE_INDEXES).to.deep.equal([
+      {
+        key: { referenceKey: 1 },
+        name: 'referenceKey_1',
+        unique: true,
+      },
+      {
+        key: { digest: 1, kind: 1 },
+        name: 'record_schema_reference_digest_kind',
+      },
+      {
+        key: { digest: 1, kind: 1, brand: 1, portal: 1, referenceKey: 1 },
+        name: 'record_schema_reference_grant_lookup',
+      },
+      {
+        key: { digest: 1, kind: 1, brand: 1, portal: 1, schemaKind: 1, recordType: 1, operation: 1, oid: 1 },
+        name: 'record_schema_reference_authorization_lookup',
+      },
+      {
+        key: {
+          digest: 1,
+          kind: 1,
+          brand: 1,
+          portal: 1,
+          schemaKind: 1,
+          recordType: 1,
+          operation: 1,
+          referenceKey: 1,
+        },
+        name: 'record_schema_reference_authorization_cursor_lookup',
+      },
+      {
+        key: { oid: 1, kind: 1 },
+        name: 'record_schema_reference_oid_kind',
+        sparse: true,
+      },
+      {
+        key: { kind: 1, expiresAt: 1 },
+        name: 'record_schema_reference_pin_expiry',
+        partialFilterExpression: { kind: 'pin' },
+      },
+    ]);
+  });
+
   let service: MongoStorageService;
   let artifacts: FakeCollection;
   let references: FakeCollection;
@@ -269,12 +321,20 @@ describe('MongoStorageService record-schema persistence', function () {
       error: sinon.stub(),
       trace: sinon.stub(),
     };
+    const owner = {
+      log: logger,
+      on: sinon.stub(),
+      emit: sinon.stub(),
+      config: {
+        log: {
+          createNamespaceLogger: () => logger,
+          customLogger: logger,
+        },
+      },
+    };
     artifacts = new FakeCollection([], 'digest');
     references = new FakeCollection([], 'referenceKey');
-    service = new (require('../../src/persistence/PrismaStorage').PrismaStorage)(
-      { config: {}, log: logger },
-      { ...storageFixture(), log: logger }
-    );
+    service = new (require('../../src/persistence/PrismaStorage').PrismaStorage)(owner, storagePorts(owner));
     Reflect.set(service, 'schemaArtifactRepository', () => artifacts);
     Reflect.set(service, 'schemaReferenceRepository', () => references);
     Reflect.set(service, 'recordSchemaArtifactCol', artifacts);

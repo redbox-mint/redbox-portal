@@ -30,8 +30,13 @@ export class ServiceGenerator extends Generator {
 
   public async generate(): Promise<void> {
     const serviceName = this.name.endsWith('Service') ? this.name : `${this.name}Service`;
-    const className = this.name.endsWith('Service') ? this.name.replace(/Service$/, '') : this.name;
+    const className = this.name.endsWith('Service')
+      ? this.name.replace(/Service$/, '')
+      : this.name;
 
+    if (![serviceName, ...this.methods].every(name => /^[A-Za-z_][A-Za-z0-9_]*$/.test(name)) ||
+        this.methods.some(name => ['initialize', 'close', 'constructor'].includes(name)))
+      throw new Error('Invalid service identifier or reserved lifecycle method.');
     const serviceDir = path.join(this.paths.coreTypes, 'src', 'services');
     const servicePath = path.join(serviceDir, `${serviceName}.ts`);
 
@@ -42,29 +47,28 @@ export class ServiceGenerator extends Generator {
       await updateServiceIndex({
         project: this.project,
         paths: this.paths,
+        root: this.root,
         serviceName: serviceName,
-        dryRun: this.dryRun,
+        className: className,
+        dryRun: this.dryRun
       });
     }
   }
 
   private generateServiceContent(className: string, serviceName: string): string {
-    const methodsCode = this.methods
-      .map(
-        method => `
+    const methods = this.methods.map(method => `
   public async ${method}(..._args: unknown[]): Promise<Record<string, unknown>> {
-    this.log.debug('${serviceName}.${method} called');
     return { message: 'Method ${method} in ${serviceName}' };
-  }`
-      )
-      .join('\n');
-    return `import type { ILogger } from '@researchdatabox/sails-ng-common';
+  }`).join('\n');
+    return `import type { ApplicationModule } from '@researchdatabox/redbox-core/application';
 
-/** Construct in the application's selected factory; inject each collaborator explicitly. */
-export class ${className}Service {
-  constructor(private readonly log: ILogger) {}
-${methodsCode}
+export class ${className}Service implements ApplicationModule {
+  async initialize(): Promise<void> {}
+  async close(): Promise<void> {}
+${methods}
 }
+
+export const registration = { name: '${serviceName}', create: () => new ${className}Service() };
 `;
   }
 }

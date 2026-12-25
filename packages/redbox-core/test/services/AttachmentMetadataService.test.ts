@@ -4,7 +4,7 @@ let expect: Chai.ExpectStatic;
 import('chai').then(mod => (expect = mod.expect));
 import * as sinon from 'sinon';
 import { inspect } from 'node:util';
-import { createDomainFixture, installRepositoryFixtures, restoreRepositoryFixtures } from './testHelper';
+import { installRepositoryFixtures, restoreRepositoryFixtures } from './testHelper';
 
 describe('AttachmentMetadataService mutation journal', function () {
   let model: any;
@@ -428,6 +428,85 @@ describe('AttachmentMetadataService mutation journal', function () {
     });
   });
 
+  for (const state of ['cancelled', 'cleanup-pending', 'cleanup-checking', 'cleanup-removing']) {
+    const row = {
+      id: '0915b0773a08030bc1713d7e',
+      oid: 'doc',
+      attachmentId: 'attachment',
+      mutationFileId: 'staged:a.1',
+      generation: 'gen',
+      storageKey: '/private/path',
+      uploadedBy: 'unrelated',
+      mutationState: state,
+      coordinationToken: 'old',
+      coordinationLeaseExpiresAt: '2001-01-01T00:00:00.000Z',
+    };
+
+    for (const change of ['replaced', 'cleared']) {
+      it(`uses the updated row when ownership is ${change} during a ${state} claim`, async function () {
+        const scanned = { ...row, stagingActorId: 'old_actor', stagingBrandId: 'old_brand' };
+        const updated =
+          change === 'replaced'
+            ? { ...row, stagingActorId: 'new_actor', stagingBrandId: 'new_brand' }
+            : { ...row, stagingActorId: null, stagingBrandId: null };
+        model.find.returns({ sort: () => [] });
+        model.find.onCall(state === 'cancelled' ? 0 : 1).returns({ sort: () => [scanned] });
+        const set = sinon.stub().resolves(updated);
+        model.updateOne.returns({ set });
+
+        const claims = await service.claimExpiredStagingCleanup('2026-01-01');
+        expect(claims).to.deep.equal([
+          {
+            oid: row.oid,
+            attachmentId: row.attachmentId,
+            fileId: row.mutationFileId,
+            generation: row.generation,
+            token: set.firstCall.args[0].coordinationToken,
+            phase: state === 'cleanup-removing' ? 'removing' : 'checking',
+            ...(change === 'replaced' ? { actorId: 'new_actor', brandId: 'new_brand' } : {}),
+          },
+        ]);
+      });
+    }
+
+    it(`projects only valid staging ownership after winning a ${state} claim`, async function () {
+      const set = sinon.stub();
+      model.updateOne.returns({ set });
+      for (const [ownership, expected] of [
+        [
+          { stagingActorId: ' actor_1 ', stagingBrandId: 'brand-1' },
+          { actorId: 'actor_1', brandId: 'brand-1' },
+        ],
+        [{ stagingActorId: '../private', stagingBrandId: 'brand' }, { brandId: 'brand' }],
+        [{ stagingActorId: 'actor', stagingBrandId: 'x'.repeat(129) }, { actorId: 'actor' }],
+        [{ stagingActorId: '', stagingBrandId: null }, {}],
+        [{}, {}],
+      ]) {
+        const candidate = { ...row, ...ownership };
+        model.find.callsFake(({ mutationState }: { mutationState: unknown }) => ({
+          sort: () => ((typeof mutationState === 'string') === (state === 'cancelled') ? [candidate] : []),
+        }));
+        set.resolves(candidate);
+        const claims = await service.claimExpiredStagingCleanup('2026-01-01');
+        expect(claims).to.deep.equal([
+          {
+            oid: row.oid,
+            attachmentId: row.attachmentId,
+            fileId: row.mutationFileId,
+            generation: row.generation,
+            token: set.lastCall.args[0].coordinationToken,
+            phase: state === 'cleanup-removing' ? 'removing' : 'checking',
+            ...expected,
+          },
+        ]);
+      }
+      model.find.resetBehavior();
+      model.find.returns({ sort: () => [{ ...row, stagingActorId: 'actor', stagingBrandId: 'brand' }] });
+      set.resolves(null);
+      expect(await service.claimExpiredStagingCleanup('2026-01-01')).to.deep.equal([]);
+    });
+  }
+
   it('claims only bounded expired cancelled rows and exposes no storage path', async function () {
     const limit = sinon.stub().resolves([
       {
@@ -435,7 +514,6 @@ describe('AttachmentMetadataService mutation journal', function () {
         oid: 'oid-1',
         attachmentId: 'a',
         mutationFileId: 'file-1',
-        stagingActorId: 'saved-actor', stagingBrandId: 'saved-brand',
         generation: 'generation-1',
         mutationState: 'cancelled',
         storageKey: '/private/staging/path',
@@ -451,7 +529,11 @@ describe('AttachmentMetadataService mutation journal', function () {
     ]);
     const sort = sinon.stub().returns({ limit });
     model.find.returns({ sort });
-    const set = sinon.stub().resolves({ id: '0915b0773a08030bc1713d7e' });
+    const set = sinon.stub().resolves({
+      id: '0915b0773a08030bc1713d7e',
+      stagingActorId: 'saved-actor',
+      stagingBrandId: 'saved-brand',
+    });
     model.updateOne.returns({ set });
 
     const claims = await service.claimExpiredStagingCleanup('2026-08-01T00:00:00.000Z', 5_000);
@@ -475,10 +557,11 @@ describe('AttachmentMetadataService mutation journal', function () {
         oid: 'oid-1',
         attachmentId: 'a',
         fileId: 'file-1',
-        actorId: 'saved-actor', brandId: 'saved-brand',
         generation: 'generation-1',
         token: set.firstCall.args[0].coordinationToken,
         phase: 'checking',
+        actorId: 'saved-actor',
+        brandId: 'saved-brand',
       },
     ]);
     expect(JSON.stringify(claims)).not.to.contain('private/staging');
@@ -515,7 +598,8 @@ describe('AttachmentMetadataService mutation journal', function () {
         storageKey: 'journal/oid-1/a/generation-1',
         attachmentId: 'a',
         operation: 'delete',
-        stagingActorId: 'saved-actor', stagingBrandId: 'saved-brand',
+        stagingActorId: 'saved-actor',
+        stagingBrandId: 'saved-brand',
         generation: 'generation-1',
       },
     ]);
@@ -528,7 +612,8 @@ describe('AttachmentMetadataService mutation journal', function () {
       mutationFileId: 'file-1',
       isJournal: true,
       mutationState: 'prepared',
-      stagingActorId: 'saved-actor', stagingBrandId: 'saved-brand',
+      stagingActorId: 'saved-actor',
+      stagingBrandId: 'saved-brand',
     });
     expect(model.create.secondCall.args[0].fileId).to.match(/^journal-a-generation-1-/);
   });

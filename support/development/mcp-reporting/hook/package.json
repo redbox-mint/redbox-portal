@@ -1,0 +1,16 @@
+{
+  "name": "redbox-hook-reporting-demo",
+  "version": "1.0.0",
+  "private": true,
+  "main": "index.js",
+  "redbox": { "extension": "./extension" },
+  "exports": {
+    ".": "./index.js",
+    "./extension": "./extension.cjs",
+    "./package.json": "./package.json",
+    "./seed": "./seed.js",
+    "./seed.js": "./seed.js",
+    "./data.cjs": "./data.cjs",
+    "./index.js": "./index.js"
+  }
+}

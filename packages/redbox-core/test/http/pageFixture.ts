@@ -1,3 +1,5 @@
+import { emailAdminAccess } from '../../src/http/express/emailTemplates';
+import { queryPorts, reportPorts, queryErrors } from '../helpers/pageQueryPorts';
 import path from 'node:path';
 import { AddressInfo } from 'node:net';
 import { firstValueFrom } from 'rxjs';
@@ -28,7 +30,7 @@ import { Services as Queries } from '../../src/queries/NamedQueries';
 import { namedQueryTarget, executeNamedQuery } from '../../src/persistence/reference/NamedQueryExecution';
 import { ensureConfigurationPersistenceIndexes } from '../../src/persistence/configuration/preflight';
 import {
-  initializeConfigurationPersistence,
+  initializeOwnedConfigurationPersistence,
   getConfigurationRepositories,
 } from '../../src/persistence/configuration/runtime';
 import { ConfigModelRegistry } from '../../src/configuration/ConfigModelRegistry';
@@ -38,7 +40,7 @@ import { Services as Logos } from '../../src/branding/BrandingLogo';
 import { Services as Branding } from '../../src/branding/Branding';
 import { Services as Sanitizer } from '../../src/forms/DomSanitizer';
 import { dompurify } from '../../src/config/dompurify.config';
-import { getCacheEntryRepository, initializeCachePersistence } from '../../src/persistence/cache/runtime';
+import { getCacheEntryRepository, initializeOwnedCachePersistence } from '../../src/persistence/cache/runtime';
 import { ensureCachePersistenceIndex } from '../../src/persistence/cache/preflight';
 import { Services as Theme } from '../../src/branding/BrandingThemeCss';
 import { hasEditAccess, hasViewAccess } from '../../src/records/access';
@@ -80,7 +82,7 @@ export async function pageFixture(
       };
       const refs = getReferenceRepositories(f.owner);
       await ensureConfigurationPersistenceIndexes(f.owner);
-      await initializeConfigurationPersistence(f.owner);
+      await initializeOwnedConfigurationPersistence(f.owner);
       const repository = getConfigurationRepositories(f.owner);
       const brands = [f.brand, f.otherBrand].map(value => Object.assign(new BrandingModel(), value));
       const translations = new Translation.Translation({
@@ -134,7 +136,6 @@ export async function pageFixture(
       });
       await dashboardConfig.migrateLegacyConfiguration();
       await dashboardConfig.initialiseAfterBootstrap();
-      registerPersistenceResource(f.owner, 'page-dashboard-config', dashboardConfig);
       const dashboards = new Dashboards.DashboardTypes({
         references: refs,
         configuration: repository,
@@ -143,11 +144,10 @@ export async function pageFixture(
         recordTypes: input.types,
         dashboardConfig,
       });
-      registerPersistenceResource(f.owner, 'page-dashboards', dashboards);
       const queries = new Queries.NamedQueryService({
+        ...queryPorts(f.owner),
         queries: refs.namedQueries,
         log: nothingLogger,
-        config: {},
         target: name => namedQueryTarget(f.owner, name),
         execute: (request, count) => executeNamedQuery(f.owner, request, count),
       });
@@ -155,13 +155,19 @@ export async function pageFixture(
         reports: refs.reports,
         namedQueries: queries,
         search: input.search,
-        config: {},
+        ...reportPorts,
         log: nothingLogger,
         portalUrl: () => '/portal/default/rdmp',
       });
-      registerPersistenceResource(f.owner, 'page-reports', reports);
       const models = new ConfigModelRegistry();
       pages = {
+        emailAdmin: emailAdminAccess((id, name) =>
+          id === f.brand.id && name === f.brand.name && f.role.name === 'Admin' ? f.role.id : undefined),
+        routeForms: {
+          providers: input.recordPorts,
+          canTransition: (step, { actor, brand }) =>
+            input.writer.hasTransitionRoleAuthorization(step, actor ? { ...actor } : undefined, Object.assign(new BrandingModel(), brand)),
+        },
         artifacts,
         rootContext: '/portal',
         origin,
@@ -174,6 +180,8 @@ export async function pageFixture(
         forms: input.domains.forms,
         recordTypes: input.types,
         dashboards,
+        pathRules: input.realtime.pathRules,
+        dashboardContext: (brand, mode) => dashboardConfig.getDashboardContext(brand, mode),
         reports,
         loadRecord: oid => input.storage.getMeta(oid),
         canCreate: async context =>
@@ -193,6 +201,7 @@ export async function pageFixture(
       };
       mountPageRoot(router, '/portal', '/default/rdmp/home');
       mountAuthenticationRoutes(router, {
+        recordSuccessfulLogin: async () => {},
         passport: input.realtime.auth.passport,
         identity: f.identity,
         rootContext: '/portal',
@@ -218,7 +227,7 @@ export async function pageFixture(
         reports,
       });
       await ensureCachePersistenceIndex(f.owner);
-      await initializeCachePersistence(f.owner);
+      await initializeOwnedCachePersistence(f.owner);
       const theme = new Theme.BrandingThemeCss();
       typeface = new Typeface.BrandingTypeface({
         repository: f.branding,
@@ -227,7 +236,18 @@ export async function pageFixture(
         rootContext: 'portal',
         positiveInt: (_key, fallback) => fallback,
       });
+      const sanitizer = new Sanitizer.DomSanitizer({ config: { dompurify }, log: nothingLogger });
+      logos = new Logos.BrandingLogo({
+        uploadImage: input => branding.uploadImage(input),
+        repository: f.branding,
+        disk: () => input.disks.primaryDisk(),
+        legacyDatabase: async () => f.native.db(),
+        sanitize: sanitizer.sanitize.bind(sanitizer),
+        config: {},
+        log: nothingLogger,
+      });
       branding = new Branding.Branding({
+        logo: logos, disk: () => input.disks.primaryDisk(),
         repository: f.branding,
         cacheEntries: () => getCacheEntryRepository(f.owner),
         log: nothingLogger,
@@ -237,15 +257,6 @@ export async function pageFixture(
         rootContext: 'portal',
       });
       await firstValueFrom(branding.loadAvailableBrands(null));
-      const sanitizer = new Sanitizer.DomSanitizer({ config: { dompurify }, log: nothingLogger });
-      logos = new Logos.BrandingLogo({
-        repository: f.branding,
-        disk: () => input.disks.primaryDisk(),
-        legacyDatabase: async () => f.native.db(),
-        sanitize: sanitizer.sanitize.bind(sanitizer),
-        config: {},
-        log: nothingLogger,
-      });
       registerPersistenceResource(f.owner, 'page-logos', logos);
       mountBrandingDeliveryRoutes(router, {
         artifacts,
@@ -253,6 +264,7 @@ export async function pageFixture(
         policies: input.policies,
         policyConfiguration: { '*': true },
         delivery: {
+          apiConfiguration: {},
           repository: () => f.branding,
           theme,
           typeface,
@@ -268,6 +280,10 @@ export async function pageFixture(
         },
       });
       mountFormDeliveryRoutes(router, {
+        translateFormError: (brand, language, key) => pages.translate(brand, language ?? 'en', key),
+        routeForms: pages.routeForms,
+        figshare: { settings: pages.settings, getRole: input.recordPorts.roles.getRole.bind(input.recordPorts.roles) },
+        log: nothingLogger,
         policies: input.policies,
         policyConfiguration: input.policyConfiguration,
         contextVariables: new ContextVariables({}, nothingLogger),

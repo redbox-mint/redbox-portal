@@ -1,3 +1,4 @@
+const { cleanup, listen, closeServer } = require('./provider-cleanup.cjs');
 const assert = require('node:assert/strict');
 const { test } = require('node:test');
 const { createServer } = require('node:http');
@@ -9,7 +10,7 @@ const { nothingLogger: log } = require('@researchdatabox/sails-ng-common');
 const { ApplicationRuntime } = require('../../dist/application');
 const { createFigshareProvider } = require('../../dist/integrations/figshare/provider');
 const { FigshareSourceIntents } = require('../../dist/records/FigshareSourceIntents');
-const { hasEditAccess } = require('../../dist/records/access');
+const { hasEditAccess, hasViewAccess } = require('../../dist/records/access');
 const { FigsharePublishing } = require('../../dist/configmodels/FigsharePublishing');
 const { Services: Disks } = require('../../dist/storage/StorageManager');
 const { Services: Audits } = require('../../dist/queries/IntegrationAudits');
@@ -17,23 +18,26 @@ const { AgendaQueue } = require('../../dist/queues');
 const { prepareAgendaIndexes } = require('../../dist/queues/indexes');
 const { agendaQueueDefaultJobs } = require('../../dist/config/agendaQueueJobs');
 const runtime = require('../../dist/persistence/runtime');
-const hook = require('@researchdatabox/sails-hook-redbox-storage-mongo/extension');
+const { openStorage } = require('./provider-storage.cjs');
 
 test(
   'selected Figshare provider executes durable Agenda work through actual storage and drains held HTTP',
   { timeout: 45000 },
   async () => {
-    assert.equal(process.version, 'v26.12.1');
+    assert.equal(process.version, 'v26.14.0');
     assert.equal(global.sails, undefined);
     const url = process.env.SR_FIGSHARE_MONGO_URL;
     assert(url, 'SR_FIGSHARE_MONGO_URL is required; qualification cannot skip');
     assert.equal(new URL(url).pathname, '/sr_p7_figshare_provider');
-    const native = await new MongoClient(url).connect();
-    const directory = await mkdtemp(join(tmpdir(), 'sr-p7-figshare-provider-'));
+    assert(['127.0.0.1', '[::1]', 'localhost'].includes(new URL(url).hostname));
+    let storage, audits, empty = false;
+    const native = new MongoClient(url);
+    let directory;
     const owner = { config: { datastores: { mongodb: { url }, redboxStorage: { url } } }, log };
     const entered = Promise.withResolvers(),
       release = Promise.withResolvers(),
       completed = Promise.withResolvers();
+    void completed.promise.catch(() => {});
     let app, provider, article;
     let creates = 0,
       metadataWrites = 0,
@@ -74,35 +78,33 @@ test(
         }
         if (request.pathname === '/account/licenses') return send([]);
         throw new Error('Unexpected Figshare qualification route: ' + request.pathname);
-      } catch (error) {
-        providerErrors.push(String(error));
-        res.writeHead(500);
-        res.end(String(error));
+      } catch {
+        providerErrors.push(500);
+        res.writeHead(500, { 'Content-Type': 'text/plain; charset=utf-8' });
+        res.end('Provider request failed');
       }
     });
-    await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+    let stopping;
     try {
+      await native.connect();
+      directory = await mkdtemp(join(tmpdir(), 'sr-p7-figshare-provider-'));
+      await listen(server);
+      const failure = await fetch('http://127.0.0.1:' + server.address().port + '/unexpected-route');
+      assert.equal(failure.status, 500);
+      assert.equal(failure.headers.get('content-type'), 'text/plain; charset=utf-8');
+      assert.equal(await failure.text(), 'Provider request failed');
+      assert.deepEqual(providerErrors.splice(0), [500]);
       assert.equal((await native.db().listCollections().toArray()).length, 0);
-      await runtime.initializePersistence(owner);
+      empty = true;
+      storage = await openStorage(url);
+      runtime.initializeOwnedPersistence(owner);
+      assert.equal(owner.config.beforeShutdown, undefined);
       await runtime.ensureFigsharePersistenceIndexes(owner);
-      await runtime.initializeFigsharePersistence(owner);
-      await hook.ensurePrismaStagedStorageIndexes(owner);
+      await require('../../dist/persistence/figshare/runtime').initializeOwnedFigsharePersistence(owner);
+      assert.equal(owner.config.beforeShutdown, undefined);
       const unexpected = () => {
         throw new Error('Unexpected unused collaborator');
       };
-      const storageModule = hook.createMongoStorageModule({
-        owner,
-        collaborators: {
-          log,
-          recordTypes: { get: unexpected },
-          forms: { getFormByName: unexpected },
-          disks: {},
-          translate: key => key,
-          exportMaxRecords: () => 100,
-        },
-      });
-      await storageModule.initialize();
-      const storage = storageModule.storage;
       const disks = new Disks.StorageManager({
         owner,
         log,
@@ -128,7 +130,7 @@ test(
         serviceUserType: 'local',
       });
       const brand = { id: 'qualified-brand', name: 'qualified', roles: [{ id: 'qualified-admin', name: 'Admin' }] };
-      const actor = { username: 'qualified-service', type: 'local', roles: brand.roles };
+      const actor = { id: 'operator', username: 'qualified-service', type: 'local', roles: brand.roles };
       const recordType = {
         id: 'qualified-type',
         name: 'publication',
@@ -155,7 +157,7 @@ test(
       assert(intent, 'named bundled-style hook must prepare durable intent');
       const created = await storage.create(brand, record, recordType, actor, { figshareIntent: intent });
       assert.equal(created.success, true, created.message);
-      const audits = new Audits.IntegrationAuditService({
+      audits = new Audits.IntegrationAuditService({
         storage,
         log,
         environment: 'integrationtest',
@@ -196,7 +198,7 @@ test(
         records: {
           getMeta: oid => storage.getMeta(oid),
           getFigshareIntentStorage: () => storage,
-          hasEditAccess,
+          hasEditAccess, hasViewAccess,
           setRecordFields: (...args) => storage.setRecordFields(...args),
           updateMetaInternal: unexpected,
         },
@@ -210,6 +212,7 @@ test(
         crosswalk: {},
         audit: audits,
         queue,
+        availableBrands: () => [brand.name],
         administrator: roles => roles.find(role => role.name === 'Admin'),
         log,
         translate: key => key,
@@ -249,14 +252,16 @@ test(
       assert.equal(stateBefore.work.sync.processed, 0);
       assert.equal((await storage.getMeta(record.redboxOid)).figshareSyncIntent.pending, false);
       let stopped = false;
-      const stopping = app.stop().then(() => {
+      stopping = app.stop().then(() => {
         stopped = true;
       });
+      void stopping.catch(() => {});
       await new Promise(resolve => setImmediate(resolve));
       assert.equal(stopped, false);
       release.resolve();
       await completed.promise;
       await stopping;
+      await storage.close();
       assert.equal(creates, 1);
       assert.equal(metadataWrites, 1);
       assert.equal(publishes, 1);
@@ -293,15 +298,24 @@ test(
           drainWaited: true,
         })
       );
+    } catch {
+      throw new Error('Provider qualification failed');
     } finally {
-      release.resolve();
-      await app?.stop();
-      await runtime.cleanupPersistence(owner);
-      server.closeAllConnections();
-      await new Promise(resolve => server.close(resolve));
-      await native.db().dropDatabase();
-      await native.close();
-      await rm(directory, { recursive: true, force: true });
+      await cleanup(
+        () => release.resolve(),
+        () => stopping ?? app?.stop(),
+        () => audits?.drain(),
+        () => audits?.close(),
+        () => assert.equal(owner.config.beforeShutdown, undefined),
+        () => runtime.cleanupPersistence(owner),
+        () => assert.equal(runtime.persistenceStatus(owner).pools, 0),
+        () => storage?.close(),
+        () => server.closeAllConnections(),
+        () => closeServer(server),
+        () => empty && native.db().dropDatabase(),
+        () => native.close(),
+        () => directory && rm(directory, { recursive: true, force: true }),
+      );
     }
   }
 );

@@ -1,63 +1,141 @@
 'use strict';
 
-// Git-dependent generation only. The permanent test consumes the retained JSON
-// and never needs this helper, Git history, infrastructure, or a .git directory.
+// Offline generation reads a separate, verified Sails source tree. Neither mode uses Git.
+const { createHash } = require('node:crypto');
+const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
-const { execFileSync } = require('node:child_process');
 const { createRequire } = require('node:module');
 const root = path.resolve(__dirname, '../../../..');
 const core = path.join(root, 'packages/redbox-core');
 const fromCore = createRequire(path.join(core, 'package.json'));
 const ts = fromCore('typescript');
-const baseline = 'a49366803164429f9d8bdd249dadcdf856c9d13e';
+const baseline = '68c076c07b7fd91408505f2b26882462c2e56d67';
+const baselineDigest = '7d44c19338fb2d10aca8f0a579ed6387cfabfa7a0fa99ea58b043847bf1868b6';
 const prefix = 'packages/redbox-core/src/';
-let cached;
+const current = file => require(path.join(core, 'src', file));
+const hash = bytes => createHash('sha256').update(bytes).digest('hex');
 
-function collectInventory() {
-  if (cached) return cached;
-  const names = execFileSync('git', ['ls-tree', '-r', '--name-only', baseline], { cwd: root, encoding: 'utf8' })
-    .trim()
-    .split('\n');
-  const files = new Set(names),
-    sources = new Map(),
-    modules = new Map();
-  const read = file => {
-    if (!sources.has(file))
-      sources.set(file, execFileSync('git', ['show', baseline + ':' + file], { cwd: root, encoding: 'utf8' }));
-    return sources.get(file);
-  };
-  function load(file) {
-    if (modules.has(file)) return modules.get(file).exports;
-    const module = { exports: {} };
-    modules.set(file, module);
-    const code = ts.transpileModule(read(file), {
-      compilerOptions: {
-        target: ts.ScriptTarget.ES2022,
-        module: ts.ModuleKind.CommonJS,
-        esModuleInterop: true,
-      },
-      fileName: file,
-    }).outputText;
-    const localRequire = specifier => {
-      if (!specifier.startsWith('.')) return fromCore(specifier);
-      const stem = path.posix.normalize(path.posix.join(path.posix.dirname(file), specifier));
-      const selected = [stem + '.ts', stem + '/index.ts', stem].find(candidate => files.has(candidate));
-      if (!selected) throw new Error('Missing baseline dependency ' + file + ' -> ' + specifier);
-      return load(selected);
-    };
-    new Function('require', 'module', 'exports', '__filename', '__dirname', code)(
-      localRequire,
-      module,
-      module.exports,
-      path.join(root, file),
-      path.dirname(path.join(root, file))
-    );
-    return module.exports;
+function sourceTree(directory) {
+  const names = [];
+  function visit(folder) {
+    for (const entry of fs.readdirSync(path.join(directory, folder), { withFileTypes: true })) {
+      const file = path.posix.join(folder, entry.name);
+      if (entry.isDirectory()) visit(file);
+      else if (entry.isFile()) names.push(file);
+      else throw new Error('Unexpected source entry ' + file);
+    }
   }
-  const current = file => require(path.join(core, 'src', file));
+  visit(prefix);
+  const digest = createHash('sha256');
+  for (const file of names.sort()) digest.update(file + ' ' + hash(fs.readFileSync(path.join(directory, file))) + '\n');
+  return { names, digest: digest.digest('hex') };
+}
+
+function provenance() {
+  return {
+    baseline, baselineDigest, candidateDigest: sourceTree(root).digest,
+    generator: hash(fs.readFileSync(__filename)),
+    lock: hash(fs.readFileSync(path.join(root, 'package-lock.json'))),
+    routes: hash(fs.readFileSync(archivePath)),
+    historical: hash(fs.readFileSync(path.join(root, 'test/fixtures/sails-retirement/http-acceptance.json'))),
+  };
+}
+
+const archivePath = path.join(root, 'test/fixtures/sails-retirement/http-routes.5077.json');
+function archivedRoutes() {
+  const bytes = fs.readFileSync(archivePath);
+  assert.equal(hash(bytes), '28825b20e2262f252cc3b197ab6029df86389af1766f8fd16b6c5658cb9335cd');
+  const entries = JSON.parse(bytes.toString('utf8'));
+  const routes = Object.fromEntries(entries.map(({ pattern, target }) => [pattern, target]));
+  assert.equal(Object.keys(routes).length, 446);
+  assert.equal(entries.length, 446);
+  return routes;
+}
+
+function ownerInputs(owner) {
+  const ast = ts.createSourceFile(
+    owner,
+    fs.readFileSync(path.join(root, owner), 'utf8'),
+    ts.ScriptTarget.Latest,
+    true
+  );
+  const nativeSites = [];
+  function walk(node) {
+    const text = node.getText(ast);
+    if (
+      (ts.isPropertyAccessExpression(node) || ts.isElementAccessExpression(node)) &&
+      /^(?:req\.(?:body|query|params|headers)|(?:body|query|q|params|details)\.)/.test(text) &&
+      !nativeSites.some(s => s.expression === text)
+    )
+      nativeSites.push({ expression: text, line: ast.getLineAndCharacterOfPosition(node.getStart(ast)).line + 1 });
+    ts.forEachChild(node, walk);
+  }
+  walk(ast);
+  return nativeSites;
+}
+
+function nativeDeclarations() {
+  // Only the selected exports participate. Verify their order and object identity against the manifest.
+  const owners = [
+    ['../../api-routes/groups/recordtypes', 'recordTypeApiRoutes'],
+    ['metadata', 'metadataReadRoutes'],
+    ['translationAdmin', 'translationAdminRoutes'],
+    ['configuration', 'configurationReadRoutes'],
+    ['configurationWrites', 'configurationWriteRoutes'],
+    ['formDelivery', 'formDeliveryRoutes'],
+    ['queryExplorer', 'queryExplorerRoutes'],
+    ['queryAssistance', 'queryAssistanceRoutes'],
+    ['queryReads', 'queryReadRoutes'],
+    ['queryWrites', 'queryWriteRoutes'],
+    ['recordReads', 'recordReadRoutes'],
+    ['exportJobs', 'exportJobRoutes'],
+    ['generationLaunch', 'generationLaunchRoutes'],
+    ['generationModels', 'generationModelAdminRoutes'],
+    ['generationModels', 'generationProfileAdminRoutes'],
+    ['recordMutations', 'recordMutationRoutes'],
+    ['bulkDeletedRecords', 'bulkDeletedRecordsRoute'],
+    ['harvestMutations', 'harvestMutationRoutes'],
+    ['reporting', 'reportingRoutes'],
+    ['adminUsers', 'adminUserRoutes'],
+    ['identityAdministration', 'portalIdentityAdministrationRoutes'],
+    ['identityLinks', 'portalIdentityLinkRoutes'],
+    ['vocabularyIntegrations', 'vocabularyIntegrationRoutes'],
+    ['vocabularyAdministration', 'vocabularyAdministrationRoutes'],
+    ['siemWrites', 'siemWriteRoutes'],
+    ['adminOperations', 'adminOperationRoutes'],
+    ['brandingOperations', 'brandingOperationRoutes'],
+    ['brandingUploads', 'brandingUploadRoutes'],
+    ['figshareAdministration', 'figshareAdministrationRoutes'],
+    ['figshareRecords', 'figshareRecordRoutes'],
+    ['integrationOperations', 'integrationOperationRoutes'],
+    ['datastreamReads', 'datastreamReadRoutes'],
+    ['datastreamWrites', 'datastreamWriteRoutes'],
+    ['recordGraphql', 'recordGraphqlRoutes'],
+    ['recordActions', 'partyImportRoutes'],
+    ['recordActions', 'relatedRoutes'],
+  ];
+  const manifest = current('http/express/apiManifest.ts').ownedHttpDeclarations;
+  const schemaReads = current('http/express/recordSchemaReads.ts').recordSchemaReadRoutes;
+  const api = [];
+  for (const [moduleName, exported] of owners) {
+    const file = path.posix.join('http/express', moduleName + '.ts');
+    const value = current(file)[exported];
+    for (const route of Array.isArray(value) ? value : [value]) {
+      assert.equal(route, manifest[api.length], 'Manifest owner mismatch ' + exported);
+      // Retain the manifest binding even when a different module dispatches the route.
+      let dispatch;
+      if (exported === 'recordTypeApiRoutes')
+        dispatch = { file: prefix + 'http/express/recordTypes.ts', export: 'mountRecordTypeRoutes' };
+      else if (schemaReads.includes(route))
+        dispatch = { file: prefix + 'http/express/recordSchemaReads.ts', export: 'mountRecordSchemaReadRoutes' };
+      api.push({ ...route, declaration: prefix + file, exported, dispatch });
+    }
+  }
+  assert.equal(api.length, manifest.length);
   const groups = [
-    ['http/express/apiManifest.ts', 'ownedHttpDeclarations'],
+    ['http/express/savedGrids.ts', 'savedGridRoutes'],
+    ['http/express/emailTemplates.ts', 'emailTemplateRoutes'],
     ['http/express/login.ts', 'authenticationRoutes'],
     ['http/express/csrf.ts', 'csrfTokenRoute'],
     ['http/express/configuration.ts', 'appConfigFormReadRoute'],
@@ -76,37 +154,65 @@ function collectInventory() {
     const value = current(file)[exported];
     return (Array.isArray(value) ? value : [value]).map(route => ({ ...route, declaration: prefix + file, exported }));
   });
-  // Find the actual owning export behind the aggregate API manifest by identity.
-  for (const file of fs.readdirSync(path.join(core, 'src/http/express')).filter(f => f.endsWith('.ts'))) {
-    if (['apiManifest.ts', 'index.ts', 'ownedRoutes.ts'].includes(file)) continue;
-    const source = fs.readFileSync(path.join(core, 'src/http/express', file), 'utf8');
-    if (!/export const \w+Routes\b/.test(source)) continue;
-    const exports = current('http/express/' + file);
-    for (const [name, value] of Object.entries(exports)) {
-      if (!name.endsWith('Routes') || !Array.isArray(value)) continue;
-      for (const route of declarations.filter(r => r.exported === 'ownedHttpDeclarations')) {
-        if (value.some(r => r.method === route.method && r.path === route.path && r.action === route.action)) {
-          route.declaration = prefix + 'http/express/' + file;
-          route.exported = name;
-        }
+  return [...api, ...declarations];
+}
+
+function collectInventory(directory) {
+  const { names, digest } = sourceTree(directory);
+  assert.equal(digest, baselineDigest, 'Unexpected Sails source tree');
+  const files = new Set(names);
+  const modules = new Map();
+  const read = file => {
+    assert(files.has(file), 'Outside verified source tree ' + file);
+    return fs.readFileSync(path.join(directory, file), 'utf8');
+  };
+  function load(file) {
+    if (modules.has(file)) return modules.get(file).exports;
+    const module = { exports: {} };
+    modules.set(file, module);
+    const code = ts.transpileModule(read(file), {
+      compilerOptions: {
+        target: ts.ScriptTarget.ES2022,
+        module: ts.ModuleKind.CommonJS,
+        esModuleInterop: true,
+      },
+      fileName: file,
+    }).outputText;
+    const localRequire = specifier => {
+      if (!specifier.startsWith('.')) {
+        assert(!path.isAbsolute(specifier) && !specifier.startsWith('@researchdatabox/redbox-core'));
+        return fromCore(specifier);
       }
-    }
+      const stem = path.posix.normalize(path.posix.join(path.posix.dirname(file), specifier));
+      const selected = [stem + '.ts', stem + '/index.ts', stem].find(candidate => files.has(candidate));
+      if (!selected) throw new Error('Missing baseline dependency ' + file + ' -> ' + specifier);
+      return load(selected);
+    };
+    new Function('require', 'module', 'exports', '__filename', '__dirname', code)(
+      localRequire,
+      module,
+      module.exports,
+      path.join(directory, file),
+      path.dirname(path.join(directory, file))
+    );
+    return module.exports;
   }
-  // This owner imports its declarations rather than re-exporting a route array.
-  for (const route of declarations.filter(r => r.controller === 'webservice/RecordTypeController')) {
-    route.declaration = prefix + 'http/express/recordTypes.ts';
-    route.exported = 'mountRecordTypeRoutes';
-  }
+  const declarations = nativeDeclarations();
   const baselineApi = load(prefix + 'api-routes/route-registry.ts').registerCoreApiRoutes();
-  const baselineRoutes = load(prefix + 'config/routes.config.ts').routes;
+  const baselineRoutes = archivedRoutes();
   const baselineMethods = new Map();
   const controllers = names.filter(f => f.startsWith(prefix + 'controllers/') && f.endsWith('.ts'));
+  controllers.push(prefix + 'CoreController.ts', prefix + 'CoreBase.ts');
   for (const file of controllers) {
     const source = read(file),
       ast = ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true);
     const methods = new Map();
     function visit(node) {
-      if (ts.isMethodDeclaration(node)) methods.set(node.name.getText(ast), node);
+      if (ts.isMethodDeclaration(node) && node.body && ts.isClassDeclaration(node.parent)) {
+        const name = node.name.getText(ast);
+        assert(!methods.has(name), 'Ambiguous controller method ' + file + ' ' + name);
+        methods.set(name, node);
+      }
       ts.forEachChild(node, visit);
     }
     visit(ast);
@@ -114,21 +220,25 @@ function collectInventory() {
   }
   function methodInputs(controller, action) {
     const file = prefix + 'controllers/' + controller + '.ts';
-    const parsed = baselineMethods.get(file);
-    const method =
-      parsed?.methods.get(action) ??
-      [...(parsed?.methods.values() ?? [])].find(
-        node => node.name.getText(parsed.ast).toLowerCase() === action?.toLowerCase()
-      );
-    if (!method) {
-      if (controller === 'DashboardConfigController')
-        return { ...methodInputs('webservice/DashboardConfigController', action), inheritedVia: file };
-      return { file, action, resolved: false, inputs: [], helpers: [] };
+    const hierarchy = [file];
+    if (controller === 'DashboardConfigController') hierarchy.push(prefix + 'controllers/webservice/DashboardConfigController.ts');
+    hierarchy.push(prefix + 'CoreController.ts', prefix + 'CoreBase.ts');
+    function lookup(name) {
+      for (const owner of hierarchy) {
+        const parsed = baselineMethods.get(owner);
+        if (!parsed) continue;
+        const matches = [...parsed.methods].filter(([key]) => key.toLowerCase() === name.toLowerCase());
+        assert(matches.length <= 1, 'Ambiguous method ' + owner + ' ' + name);
+        if (matches.length) return { owner, parsed, method: matches[0][1] };
+      }
     }
+    const found = baselineMethods.has(file) && lookup(action);
+    if (!found) return { file, action, resolved: false, inputs: [], helpers: [] };
+    const { owner, method, parsed } = found;
     const inputs = [],
       helpers = [],
       visited = new Set();
-    function walkMethod(node, name) {
+    function walkMethod({ method: node, parsed, owner }, name) {
       if (visited.has(name)) return;
       visited.add(name);
       function walk(child) {
@@ -145,6 +255,7 @@ function collectInventory() {
           if (!inputs.some(input => input.expression === text))
             inputs.push({
               expression: text,
+              file: owner,
               context: statement.getText(parsed.ast).slice(0, 2000),
               line: parsed.ast.getLineAndCharacterOfPosition(child.getStart(parsed.ast)).line + 1,
               method: name,
@@ -156,18 +267,20 @@ function collectInventory() {
           child.expression.expression.kind === ts.SyntaxKind.ThisKeyword
         ) {
           const called = child.expression.name.text;
-          if (parsed.methods.has(called)) {
+          const helper = lookup(called);
+          if (helper) {
             helpers.push(called);
-            walkMethod(parsed.methods.get(called), called);
+            walkMethod(helper, called);
           }
         }
         ts.forEachChild(child, walk);
       }
       walk(node.body);
     }
-    walkMethod(method, action);
+    walkMethod(found, action);
     return {
-      file,
+      file: owner,
+      inheritedVia: owner === file ? undefined : file,
       action,
       resolved: true,
       line: parsed.ast.getLineAndCharacterOfPosition(method.getStart(parsed.ast)).line + 1,
@@ -182,48 +295,66 @@ function collectInventory() {
       .replace(':token([a-z0-9]+)', ':token')
       .replace(/\/:([A-Za-z_]\w*)\?/g, '{/:$1}');
   const key = r => r.method + ' ' + normalize(r.path);
-  const oldApi = new Map(baselineApi.map(r => [key(r), r]));
+  function unique(routes) {
+    const map = new Map();
+    for (const route of routes) {
+      assert(!map.has(key(route)), 'Ambiguous declaration ' + key(route));
+      map.set(key(route), route);
+    }
+    return map;
+  }
+  const oldApi = unique(baselineApi);
+
+  // The archived policy wrote req.apiRequest without replacing req.body.
+  // These actions subsequently parsed req.body directly, before service access.
+  const controllerFile = prefix + 'controllers/AppConfigController.ts';
+  assert.equal(hash(read(controllerFile)), '00066258ba8f23a3235b07a44f822644491c2cffad4717bd8813287ae87b1ff9');
+  const bodies = load(prefix + 'api-routes/groups/appconfig.ts');
+  const rawBodies = new Map([
+    ['resetAppConfig', bodies.resetAppConfigBody],
+    ['testConnection', bodies.integrationConnectionBody],
+    ['testAuthorizedEmail', bodies.authorizedEmailTestBody],
+  ]);
   const oldExtract = load(prefix + 'api-routes/request-extraction.ts');
   const newExtract = current('api-routes/request-extraction.ts');
   const oldHelpers = load(prefix + 'api-routes/helpers.ts');
   const newHelpers = current('api-routes/helpers.ts');
-  const routeMap = new Map();
-  for (const route of declarations) routeMap.set(key(route), route);
-  const rows = [...routeMap.values()].map((route, i) => {
+  const routeMap = unique(declarations);
+  for (const [name, contract] of oldApi) {
+    const route = routeMap.get(name);
+    assert(route && route.controller === contract.controller && route.action === contract.action, 'Contract mismatch ' + name);
+  }
+  const historical = JSON.parse(fs.readFileSync(path.join(root, 'test/fixtures/sails-retirement/http-acceptance.json'), 'utf8'));
+  const identities = new Map(historical.rows.map(row => [key(row), row.id]));
+  if (identities.size !== historical.rows.length) throw new Error('Ambiguous historical declaration');
+  for (const name of identities.keys()) {
+    if (!routeMap.has(name)) throw new Error('Missing historical route ' + name);
+  }
+  let nextId = historical.rows.length;
+  for (const name of [...routeMap.keys()].sort()) {
+    if (!identities.has(name)) identities.set(name, 'HTTP-' + String(++nextId).padStart(3, '0'));
+  }
+  const rows = [...routeMap.values()].map(route => {
     let target = route.controller && route.action ? { controller: route.controller, action: route.action } : undefined;
     // Follow the original route target, including native action aliases.
-    const oldTarget = Object.entries(baselineRoutes).find(([pattern]) => {
+    const targets = Object.entries(baselineRoutes).filter(([pattern]) => {
       const match = /^(?:(GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS|ALL)\s+)?(\/.*)$/i.exec(pattern);
       return (
         match &&
         normalize(match[2]) === normalize(route.path) &&
-        (!match[1] || match[1].toLowerCase() === route.method || route.method === 'all')
+        (!match[1] || match[1].toLowerCase() === 'all' || match[1].toLowerCase() === route.method || route.method === 'all')
       );
     });
-    if (oldTarget && typeof oldTarget[1] === 'object' && oldTarget[1].controller) target = oldTarget[1];
+    const oldTarget = targets[0];
+    for (const [, alternative] of targets.slice(1)) assert.deepEqual(alternative, oldTarget[1], 'Ambiguous ' + key(route));
+    if (oldTarget?.[1]?.controller) target = oldTarget[1];
     if (oldTarget && typeof oldTarget[1] === 'string' && oldTarget[1].includes('.')) {
       const split = oldTarget[1].lastIndexOf('.');
       target = { controller: oldTarget[1].slice(0, split), action: oldTarget[1].slice(split + 1) };
     }
-    const old = target ? methodInputs(target.controller, target.action) : undefined;
-    const ast = ts.createSourceFile(
-      route.declaration,
-      fs.readFileSync(path.join(root, route.declaration), 'utf8'),
-      ts.ScriptTarget.Latest,
-      true
-    );
-    const nativeSites = [];
-    function walk(node) {
-      const text = node.getText(ast);
-      if (
-        (ts.isPropertyAccessExpression(node) || ts.isElementAccessExpression(node)) &&
-        /^(?:req\.(?:body|query|params|headers)|(?:body|query|q|params|details)\.)/.test(text) &&
-        !nativeSites.some(s => s.expression === text)
-      )
-        nativeSites.push({ expression: text, line: ast.getLineAndCharacterOfPosition(node.getStart(ast)).line + 1 });
-      ts.forEachChild(node, walk);
-    }
-    walk(ast);
+    const old = target?.action && target.controller ? methodInputs(target.controller, target.action) : undefined;
+    const owner = route.dispatch?.file ?? route.declaration;
+    const nativeSites = ownerInputs(owner);
     const auth = route.declaration.endsWith('/login.ts');
     const disposition = auth
       ? 'parent-authentication-matrix'
@@ -244,109 +375,18 @@ function collectInventory() {
                     ? 'native-owner-or-explicit-migration-see-notes'
                     : 'source-reviewed-plus-contract-cases';
     const oldContract = oldApi.get(key(route));
-    const contractCases = [];
-    const fields = [];
-    if (route.request) {
-      const sourcesToRead = ['params', 'query', 'headers', 'body'];
-      for (const source of sourcesToRead) {
-        const schema =
-          source === 'body' ? Object.values(route.request.body?.content ?? {})[0]?.schema : route.request[source];
-        const oldSchema =
-          source === 'body'
-            ? Object.values(oldContract?.request?.body?.content ?? {})[0]?.schema
-            : oldContract?.request?.[source];
-        const shape = schema && newHelpers.getObjectSchemaShape(schema);
-        const oldShape = oldSchema && oldHelpers.getObjectSchemaShape(oldSchema);
-        for (const [name, field] of Object.entries(shape ?? {})) {
-          const oldField = oldShape?.[name];
-          fields.push({
-            source,
-            name,
-            required: !field.safeParse(undefined).success,
-            currentType: field._def?.type ?? field._def?.typeName,
-            baselineType: oldField?._def?.type ?? oldField?._def?.typeName,
-            precedence: [source, ...(route.request.legacyParamFallbacks?.[name] ?? []).filter(s => s !== source)],
-          });
-          for (const [label, value] of [
-            ['absent', undefined],
-            ['null', null],
-            ['empty', ''],
-            ['text', 'sample'],
-            ['numeric-string', '12'],
-            ['integer', 12],
-            ['zero-string', '0'],
-            ['true-string', 'true'],
-            ['false-string', 'false'],
-            ['boolean', true],
-            ['array', ['sample']],
-            ['object', { nested: 'sample' }],
-          ]) {
-            const input = { params: {}, query: {}, headers: {}, body: {} };
-            if (value !== undefined) input[source][name] = value;
-            const nowValue = newExtract.buildRequestSourceInput(input, route.request, source, schema)?.[name];
-            const now = field.safeParse(nowValue).success;
-            const oldValue = oldField
-              ? oldExtract.buildRequestSourceInput(input, oldContract.request, source, oldSchema)?.[name]
-              : undefined;
-            const before = oldField ? oldField.safeParse(oldValue).success : null;
-            contractCases.push({
-              source,
-              name,
-              case: label,
-              mode: 'field',
-              before,
-              after: now,
-              baselineExtracted: { defined: oldValue !== undefined, value: oldValue },
-              extractionChanged: oldField ? JSON.stringify(nowValue) !== JSON.stringify(oldValue) : null,
-              disposition:
-                before === null
-                  ? 'new-field-or-browser-schema-alias'
-                  : before === now && JSON.stringify(nowValue) === JSON.stringify(oldValue)
-                    ? 'equivalent'
-                    : 'review-difference',
-            });
-          }
-          if (oldField)
-            for (const fallback of route.request.legacyParamFallbacks?.[name] ?? []) {
-              if (fallback === source) continue;
-              const input = { params: {}, query: {}, headers: {}, body: {} };
-              input[fallback][name] = '12';
-              const now = newExtract.buildRequestSourceInput(input, route.request, source, schema)?.[name];
-              const before = oldExtract.buildRequestSourceInput(input, oldContract.request, source, oldSchema)?.[name];
-              contractCases.push({
-                source,
-                name,
-                case: 'fallback-' + fallback,
-                mode: 'extraction',
-                before,
-                after: now,
-                disposition: JSON.stringify(before) === JSON.stringify(now) ? 'equivalent' : 'review-difference',
-              });
-            }
-          if (oldField) {
-            const input = {
-              params: { [name]: '31' },
-              query: { [name]: '32' },
-              headers: { [name]: '33' },
-              body: { [name]: '34' },
-            };
-            const now = newExtract.buildRequestSourceInput(input, route.request, source, schema)?.[name];
-            const before = oldExtract.buildRequestSourceInput(input, oldContract.request, source, oldSchema)?.[name];
-            contractCases.push({
-              source,
-              name,
-              case: 'primary-precedence',
-              mode: 'extraction',
-              before,
-              after: now,
-              disposition: JSON.stringify(before) === JSON.stringify(now) ? 'equivalent' : 'review-difference',
-            });
-          }
-        }
-      }
+    const bodySchema = old?.file === controllerFile ? rawBodies.get(old.action) : undefined;
+    const bodyProjection = bodySchema ? [] : undefined;
+    if (bodySchema) {
+      assert(old.resolved && old.action === oldContract?.action);
+      assert.equal(oldContract.request.body.content['application/json'].schema, bodySchema);
+      assert.equal(route.request.strictInput, true);
     }
+    const { contractCases, fields, schemaGaps } = compareSchemas(
+      route, oldContract, newHelpers, oldHelpers, newExtract, oldExtract, bodyProjection
+    );
     return {
-      id: 'HTTP-' + String(i + 1).padStart(3, '0'),
+      id: identities.get(key(route)),
       method: route.method,
       path: normalize(route.path),
       controller: route.controller,
@@ -354,12 +394,16 @@ function collectInventory() {
       current: {
         file: route.declaration,
         export: route.exported,
+        dispatch: route.dispatch,
         // These are owner-level input sites, not a claim that every action consumes every site.
         ownerInputSites: nativeSites,
       },
-      baseline: old ? { ...old, routePattern: oldTarget?.[0] } : { resolved: false, routePattern: oldTarget?.[0] },
+      patterns: targets.map(([pattern]) => pattern),
+      baseline: old ? { ...old, bodyProjection, routePattern: oldTarget?.[0] } : { resolved: false, routePattern: oldTarget?.[0] },
       disposition,
       fields,
+      schemaGaps,
+      registered: Boolean(oldContract),
       contractCases,
       bodyRequired: route.request?.body?.required ?? false,
       coverageKind: auth
@@ -387,7 +431,7 @@ function collectInventory() {
               ? ['source comparison', 'test/http/recordReadLimits.test.ts', '2d7516aaa']
               : [
                   'source comparison',
-                  ...(contractCases.length ? ['differential baseline/current extraction and field validation'] : []),
+                  ...(contractCases.length ? ['schema acceptance and extraction cells'] : []),
                 ],
     };
   });
@@ -399,8 +443,8 @@ function collectInventory() {
       'companion.ts',
       'Conditional configured subtree; provider owns OAuth/upload inputs',
     ],
-    ['get', '/healthz', 'ExpressHost.ts', 'Public boolean health; no business input'],
-    ['get', '/readyz', 'ExpressHost.ts', 'Public boolean readiness; no business input'],
+    ['get/head', '/healthz', 'ExpressHost.ts', 'Public boolean health; no business input'],
+    ['get/head', '/readyz', 'ExpressHost.ts', 'Public boolean readiness; no business input'],
     ['get/head', 'artifact-manifest-path', 'pageAssets.ts', 'Manifest-contained static fallback; pathname only'],
     ['all', '/:branding/:portal{/*pageNotFound}', 'pages.ts', 'Final page fallback; explicit 404 behavior'],
     [
@@ -418,21 +462,18 @@ function collectInventory() {
     [
       'all',
       'registered-extension-routes',
-      '../../extensions/composition.ts',
-      'Open extension contract; no dynamic routes in three bundled registrations',
+      '../../application/portal/application.ts',
+      'Before/after middleware and named routes require deployment bindings',
     ],
     ['all', 'unmatched', 'ExpressHost.ts', 'Final bounded 404'],
   ].map(([method, route, owner, disposition]) => ({ method, path: route, owner, disposition }));
-  const bundled = ['redbox-hook-dev', 'sails-hook-redbox-pdfgen', 'sails-hook-redbox-storage-mongo'].map(name => ({
-    package: name,
-    source: 'packages/' + name + '/src/extension.ts',
+  const bundled = [{
+    package: 'sails-hook-redbox-storage-mongo',
+    source: 'packages/sails-hook-redbox-storage-mongo/src/extension.ts',
     routeDeclarations: 0,
-    disposition:
-      name === 'redbox-hook-dev'
-        ? 'Configuration-owned root landing path; native page routes'
-        : 'Modules/jobs/migrations only; no HTTP declarations',
-  }));
-  const owners = Object.fromEntries(rows.map(row => [row.current.file, row.current.ownerInputSites]));
+    disposition: 'Storage module, configuration and revision migration',
+  }];
+  const owners = Object.fromEntries(rows.map(row => [row.current.dispatch?.file ?? row.current.file, row.current.ownerInputSites]));
   for (const row of rows) delete row.current.ownerInputSites;
   const cells = rows.flatMap(row => row.contractCases);
   const baselineCoverage = Object.entries(baselineRoutes).map(([pattern]) => {
@@ -441,7 +482,7 @@ function collectInventory() {
       row =>
         match &&
         normalize(match[2]) === row.path &&
-        (!match[1] || match[1].toLowerCase() === row.method || row.method === 'all')
+        (!match[1] || match[1].toLowerCase() === 'all' || match[1].toLowerCase() === row.method || row.method === 'all')
     );
     return {
       pattern,
@@ -449,148 +490,14 @@ function collectInventory() {
       disposition: mapped.length ? 'mapped-to-native-route' : 'unresolved',
     };
   });
-  cached = {
+  return {
     baseline,
     rows,
     supplemental,
     bundled,
     owners,
-    inputScope: {
-      compatibilityDocument: 'support/wiki/V6-Client-Compatibility.md#http-request-input-scope',
-      recordListLimitOwnership: {
-        restApi: {
-          routes: ['HTTP-099', 'HTTP-100'],
-          baseline: 'controllers/webservice/RecordController.ts:1686,2342',
-          policy: 'api.max_requests applies to REST record/deleted-record lists only (default 20)',
-        },
-        browser: {
-          routes: ['HTTP-106', 'HTTP-107'],
-          baseline: 'controllers/RecordController.ts:99,2541,2627,2723,2798',
-          policy:
-            'Own browser controller/helpers never reference api.max_requests. Preserve the incoming native maxSearchRows policy (default 1000000) for browser lists/deleted lists; do not introduce the REST API cap.',
-        },
-        disposition:
-          'Supporting correction to the existing API-limit fix, not a separate incoming defect; parent fix f1da6196e.',
-        parentVerification: {
-          baselineProbe: 'browser-list-baseline.cjs',
-          baselinePasses: 4,
-          nativeTest: 'test/http/recordReadLimits.test.ts',
-          currentPasses: 15,
-          previousPasses: 10,
-          previousFailures: 5,
-        },
-      },
-      supported:
-        'Declared path/query inputs and route-owned write bodies, with explicit supported legacy aliases and precedence. Parent local-login cases retain body/query/nested passport-local lookup.',
-      notUniversalReqParam:
-        'Arbitrary GET request bodies and every theoretical Sails req.param source are not a compatibility promise. Send read inputs through the declared path/query transport.',
-      intentionalBreaks: [
-        {
-          kind: 'structured-scalars',
-          disposition: '400 for arrays/objects where a scalar is declared; declared list/JSON fields remain supported',
-        },
-        {
-          kind: 'unknown-fields',
-          disposition:
-            'Per-route schema projection, passthrough or rejection; arbitrary record metadata remains domain data, not a globally stripped query field',
-        },
-        {
-          kind: 'pagination-and-limits',
-          disposition:
-            'Declared integer/range limits, positive page/row sizes and nonnegative offsets; reject numeric prefixes and malformed scalar transports',
-        },
-        {
-          kind: 'generic-actions',
-          disposition:
-            'Registered named operations replace evaluated service expressions; unknown operations are not compatibility regressions',
-        },
-        {
-          kind: 'socket-protocols',
-          disposition:
-            'Legacy virtual HTTP subscribe/unsubscribe is retired (410); direct Socket.IO grants and separate Companion WebSocket protocol are explicit contracts',
-        },
-      ],
-    },
-    nativeCaseGroups: [
-      {
-        family: 'browser-administration-target',
-        routes: ['HTTP-153', 'HTTP-154', 'HTTP-156', 'HTTP-157'],
-        supported: 'body.userid; unrelated query.id must not redirect the write',
-        acceptedCases: 4,
-        malformedOrUnsupported: 'missing userid with only query.id/body.id/both',
-        controlCases: 12,
-        baselineExecutableProbes: 8,
-        severity: 'P1',
-        fix: 'afaf6ef01',
-      },
-      {
-        family: 'optional-translation-filters',
-        routes: ['HTTP-016'],
-        supported: 'omitted or empty locale/namespace; namespace defaults to translation',
-        acceptedCases: 4,
-        malformedOrUnsupported: 'structured locale/namespace/keyPrefix',
-        controlCases: 3,
-        baselineExecutableProbes: 4,
-        severity: 'P2',
-        fix: 'afaf6ef01',
-      },
-      {
-        family: 'historical-values-and-notation',
-        routes: ['HTTP-302', 'HTTP-304'],
-        supported: '13 existing toBoolean spellings and 4 split/deduplicated notation lists',
-        acceptedCases: 17,
-        malformedOrUnsupported: 'structured scalar/mixed notation, empty list, over 100 unique values',
-        controlCases: 5,
-        baselineExecutableProbes: 17,
-        severity: 'P2',
-        fix: 'afaf6ef01',
-      },
-      {
-        family: 'optional-browser-vocabulary-sync',
-        routes: ['HTTP-177'],
-        supported: 'omitted browser body selects latest version',
-        acceptedCases: 1,
-        malformedOrUnsupported: 'same test asserts REST missing-body rejection',
-        controlCases: 0,
-        baselineExecutableProbes: 1,
-        severity: 'P2',
-        fix: 'afaf6ef01',
-      },
-      {
-        family: 'query-oid-selection',
-        routes: ['HTTP-063', 'HTTP-064', 'HTTP-292', 'HTTP-293', 'HTTP-294'],
-        supported: 'query oid for editor/form; path oid takes precedence',
-        acceptedCases: 4,
-        controlCases: 0,
-        baselineSourceAssertions: 1,
-        severity: 'P2',
-        fix: 'afaf6ef01',
-      },
-      {
-        family: 'R12-translation-toggle',
-        routes: rows.filter(row => row.action === 'updateBundleEnabled').map(row => row.id),
-        supported: 'query-only true/false and legacy body/query truthiness precedence',
-        acceptedCases: 5,
-        malformedOrUnsupported: 'array/structured body/query and missing required bundle body',
-        controlCases: 4,
-        disposition: 'R12-e487ce22c-retained',
-      },
-      {
-        family: 'parent-authentication-inputs',
-        routes: rows.filter(row => row.current.file.endsWith('/login.ts')).map(row => row.id),
-        supported: 'body/query/mixed/nested local credentials (15 cases), named OIDC identifiers (3 cases)',
-        malformedOrUnsupported: '3 named OIDC malformed controls and remaining full authentication matrix negatives',
-        verification: [
-          'test/http/authentication-matrix.test.ts',
-          'local-input-baseline.cjs',
-          'oidc-identifier-baseline.cjs',
-        ],
-        parentReportedFullMatrixPasses: 118,
-        parentReportedLocalBaselinePasses: 10,
-        parentReportedOidcBaselinePasses: 6,
-        fixes: ['5f887304f', '2f9634213'],
-      },
-    ],
+    archivedBaseline: historical.baseline,
+    nativeCaseGroups: historical.nativeCaseGroups,
     baselineCoverage,
     baselineRoutes: Object.entries(baselineRoutes).map(([pattern, target]) => ({
       pattern,
@@ -606,24 +513,132 @@ function collectInventory() {
         (n, r) => n + r.contractCases.filter(c => c.disposition === 'review-difference').length,
         0
       ),
-      differentialCases: cells.filter(cell => cell.disposition === 'equivalent').length,
-      currentAliasSnapshotCases: cells.filter(cell => cell.before === null).length,
+      differentialCases: cells.filter(cell => cell.compared).length,
+      currentAliasSnapshotCases: cells.filter(cell => !cell.compared).length,
       baselineRoutePatterns: baselineCoverage.length,
       unresolvedBaselinePatterns: baselineCoverage.filter(row => row.disposition === 'unresolved').length,
-      nativeHttpRegressionCases: 59,
-      baselineControllerProbeCases: 30,
-      baselineEditorSourceAssertions: 1,
+      schemaGaps: rows.reduce((n, row) => n + row.schemaGaps.length, 0),
+      registered: oldApi.size,
       supplemental: supplemental.length,
       bundled: bundled.length,
     },
-    provenance: {
-      command: 'git diff a49366803...HEAD',
-      initialHead: 'c8a5064d0f16ad9e10f083c6590ae4bc178085db',
-      workingHead: execFileSync('git', ['rev-parse', 'HEAD'], { cwd: root, encoding: 'utf8' }).trim(),
-      comparison:
-        'Baseline actual controller AST and route config; current actual route exports; per-field baseline/current executable extraction + Zod acceptance. Native HTTP cases are separately listed; inventory is not full end-to-end domain qualification.',
-    },
+    provenance: provenance(),
   };
-  return cached;
 }
-module.exports = { collectInventory, root };
+
+module.exports = { archivedRoutes, ownerInputs, collectInventory, root, nativeDeclarations, provenance, compareSchemas };
+
+if (require.main === module) {
+  const [, , directory, output] = process.argv;
+  assert(directory && output && path.isAbsolute(directory) && path.isAbsolute(output));
+  assert.equal(process.argv.length, 4);
+  const result = collectInventory(directory);
+  fs.writeFileSync(output, JSON.stringify(result, null, 2) + '\n', { flag: 'wx', mode: 0o600 });
+}
+
+// A body has one independent schema per media type. Keep unions and other
+// non-object schemas as whole values instead of inventing fields for them.
+function schemaFields(request, helpers) {
+  const entries = ['params', 'query', 'headers'].filter(source => request?.[source])
+    .map(source => [source, '', request[source]]);
+  for (const [media, content] of Object.entries(request?.body?.content ?? {}))
+    entries.push(['body', media, content.schema]);
+  const fields = new Map();
+  for (const [source, media, schema] of entries) {
+    const shape = schema && helpers.getObjectSchemaShape(schema);
+    const properties = shape && Object.keys(shape).length ? Object.entries(shape) : [[null, schema]];
+    for (const [name, field] of properties) {
+      const id = JSON.stringify([source, media, name]);
+      assert(!fields.has(id), 'Duplicate field ' + id);
+      const fallback = name === null ? [] : request.legacyParamFallbacks?.[name] ?? [];
+      fields.set(id, { source, media, name, schema, field, precedence: [source, ...fallback.filter(s => s !== source)] });
+    }
+  }
+  return fields;
+}
+
+function sampleValues(route, name) {
+  const values = {
+    absent: undefined, null: null, empty: '', text: 'sample', 'numeric-string': '12', integer: 12,
+    'zero-string': '0', 'true-string': 'true', 'false-string': 'false', boolean: true,
+    array: ['sample'], object: { nested: 'sample' },
+  };
+  if (name === null && route.path.endsWith('/api/reporting/query')) {
+    const base = { recordType: 'sample' };
+    for (const input of [
+      { operation: 'count' }, { operation: 'group', groupBy: ['field'] },
+      { operation: 'time_series', dateHistogram: { field: 'date', interval: 'day', start: '2026-01-01', end: '2026-01-02' } },
+      { operation: 'records' }, { operation: 'search', text: 'sample' }, { operation: 'get_record', oid: 'sample' },
+    ]) values[input.operation] = { ...base, ...input };
+  }
+  return values;
+}
+
+function compareSchemas(route, oldContract, newHelpers, oldHelpers, newExtract, oldExtract, bodyProjection) {
+  const currentFields = schemaFields(route.request, newHelpers);
+  const previous = schemaFields(oldContract?.request, oldHelpers);
+  const fields = [], contractCases = [], schemaGaps = [];
+  for (const id of previous.keys()) if (!currentFields.has(id)) schemaGaps.push({ id, reason: 'removed' });
+  if (oldContract && Boolean(oldContract.request?.body?.required) !== Boolean(route.request?.body?.required))
+    schemaGaps.push({ reason: 'body-required' });
+  for (const [id, item] of currentFields) {
+    const { source, media, name, field, precedence } = item;
+    const old = previous.get(id);
+    const compared = Boolean(old?.field && field);
+    const identity = { source, media, name };
+    fields.push({
+      ...identity, precedence, baselinePrecedence: old?.precedence,
+      required: field ? !field.safeParse(undefined).success : null,
+      currentType: field?._def?.type, baselineType: old?.field?._def?.type,
+    });
+    if (old && JSON.stringify(old.precedence) !== JSON.stringify(precedence))
+      schemaGaps.push({ id, reason: 'precedence' });
+    if (old?.field && !field) schemaGaps.push({ id, reason: 'schema-removed' });
+    if (!field) continue;
+    const samples = sampleValues(route, name);
+    if (name !== null) {
+      for (const location of new Set([...precedence, ...(old?.precedence ?? [])]))
+        if (location !== source) samples['fallback-' + location] = '12';
+      samples['primary-precedence'] = undefined;
+    }
+    for (const [label, sample] of Object.entries(samples)) {
+      const extraction = label === 'primary-precedence' || label.startsWith('fallback-');
+      function evaluate(definition, request, extractor, rawBody = false) {
+        const input = { params: {}, query: {}, headers: {}, body: {} };
+        if (media) input.headers['content-type'] = media;
+        if (name === null) input[source] = sample;
+        else if (label === 'primary-precedence') {
+          for (const [index, location] of ['params', 'query', 'headers', 'body'].entries())
+            input[location][name] = String(31 + index);
+        } else if (label.startsWith('fallback-')) input[label.slice(9)][name] = sample;
+        else if (sample !== undefined) input[source][name] = sample;
+        const result = rawBody ? input.body : extractor.buildRequestSourceInput(input, request, source, definition.schema);
+        const value = name === null ? result : result?.[name];
+        // JSON would otherwise collapse absent values, null and non-finite numbers.
+        const encoded = JSON.stringify(value, (_key, v) => {
+          if (v === undefined) return { $undefined: true };
+          if (typeof v === 'number' && !Number.isFinite(v)) return { $number: String(v) };
+          return v;
+        });
+        return { extracted: encoded, accepted: definition.field.safeParse(value).success };
+      }
+      const after = evaluate(item, route.request, newExtract);
+      const projected = compared ? evaluate(old, oldContract.request, oldExtract) : null;
+      let before = projected;
+      if (bodyProjection && source === 'body') {
+        assert(compared);
+        // Keep the unmodified historical extractor result alongside the value
+        // consumed by the strict controller schema. Never use the new extractor here.
+        bodyProjection.push([media, name, label, projected.extracted, projected.accepted]);
+        before = evaluate(old, oldContract.request, oldExtract, true);
+      }
+      contractCases.push({
+        ...identity, case: label, mode: extraction ? 'extraction' : name === null ? 'schema' : 'field',
+        compared, before, after,
+        disposition: !compared ? 'current-snapshot'
+          : before.extracted === after.extracted && before.accepted === after.accepted ? 'equivalent' : 'review-difference',
+      });
+    }
+  }
+  return { fields, contractCases, schemaGaps };
+}

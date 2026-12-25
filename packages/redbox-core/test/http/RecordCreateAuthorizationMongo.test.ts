@@ -41,7 +41,7 @@ describe('owned create/workflow authorization on Mongo', () => {
       });
     const workflows = new Workflow.WorkflowSteps({
       references: refs,
-      config: { appmode: {}, workflow: {} },
+      config: { appmode: { bootstrapAlways: false }, workflow: {}, recordtype: {} },
       log: nothingLogger,
       initialiseDashboardSettings: async () => {},
     });

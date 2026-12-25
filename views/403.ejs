@@ -32,35 +32,35 @@
 
 
 %>
-<% const errorData = typeof data === 'undefined' ? req.session.data : data; %>
 <div class="container">
   <div class="row">
     <div class="col-xs-2"></div>
     <div class="col-xs-8">
       <div class="panel panel-danger">
         <div class="panel-heading">
-           <h3 class="panel-title"><%= page.t('error-403-heading') %></h3>
+           <h3 class="panel-title"><%= TranslationService.t('error-403-heading') %></h3>
          </div>
          <div class="panel-body">
            <p>
+             <% const errorData = typeof data !== 'undefined' && data && data.message ? data : req.session.data; %>
              <% if( typeof errorData == 'undefined') { %>
               You don't have permission on this page, please contact an administrator.
             <% } else if( typeof errorData == 'object') { %>
-              <%= page.t(errorData.message) %>
+              <%= TranslationService.t(errorData.message) %>
             </p>
             <p>
               <% if( errorData.interpolation === true) { %>
-                <%= page.t(errorData.detailedMessage, errorData.interpolationObj) %>
+                <%= TranslationService.tInter(errorData.detailedMessage, errorData.interpolationObj) %>
                <% }  else { %>
-                 <%= page.t(errorData.detailedMessage) %>
+                 <%= TranslationService.t(errorData.detailedMessage) %>
                <% } %>
 
             <% }  else { %>
-              <%= page.t(errorData) %>
+              <%= TranslationService.t(errorData) %>
             <% } %>
            </p>
            <p>
-               <a href="<%= page.base %>/home">Click here to return to the home page.</a>
+               <a href="<%= BrandingService.getBrandAndPortalPath(req) %>/home">Click here to return to the home page.</a>
            </p>
          </div>
       </div>

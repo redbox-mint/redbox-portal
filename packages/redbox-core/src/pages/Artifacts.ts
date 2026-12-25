@@ -86,7 +86,12 @@ export class PageArtifacts {
     if (!parentRoot || !this.preparedViews) throw new Error('Initialize the declared page artifacts before rendering.');
     const filename = this.find([this.preparedViews], path.relative(parentRoot, file));
     if (!filename) throw new Error('Page artifact missing.');
-    return ejs.render(readFileSync(filename, 'utf8'), locals, {
+    const defaultLogoSvg = () => {
+      const logo = this.find(this.assets, 'images/logo.svg');
+      if (!logo) throw new Error('Missing default logo');
+      return readFileSync(logo, 'utf8');
+    };
+    return ejs.render(readFileSync(filename, 'utf8'), { ...locals, defaultLogoSvg }, {
       filename,
       root: this.preparedViews,
       includer: (_name: string, parsed?: string) => {
@@ -97,15 +102,29 @@ export class PageArtifacts {
     });
   }
 
+  public adminStylesheet(): string {
+    for (const root of this.assets) {
+      const directory = path.join(root, 'default/default/styles');
+      if (!existsSync(directory) || !realpathSync(directory).startsWith(realpathSync(root) + path.sep)) continue;
+      const file = readdirSync(directory).find(name => /^admin-initial\.[a-f0-9]{12}\.min\.css$/.test(name));
+      if (file && this.find([root], 'default/default/styles/' + file)) return file;
+    }
+    return '';
+  }
+
   public bundleHash(app: string, prefix: string, before = '', after = '', evenEmpty = false): string {
     if (![app, prefix].every(value => /^[A-Za-z0-9_-]+$/.test(value))) return '';
+    const extension = prefix === 'styles' ? 'css' : ['main', 'polyfills', 'scripts', 'chunk'].includes(prefix) ? 'js' : '(?:js|css)';
+    const pattern = new RegExp('^' + prefix + '-([A-Za-z0-9_-]+)\\.' + extension + '$');
     for (const root of this.assets) {
-      const directory = path.join(root, 'angular', app, 'browser');
-      if (!existsSync(directory)) continue;
-      const match = readdirSync(directory)
-        .map(file => new RegExp('^' + prefix + '-([A-Za-z0-9_-]+)\\.(?:js|css)$').exec(file))
-        .find(Boolean);
-      if (match) return before + match[1] + after;
+      const relative = path.join('angular', app, 'browser');
+      const directory = path.join(root, relative);
+      if (!existsSync(directory) || !realpathSync(directory).startsWith(realpathSync(root) + path.sep) ||
+          !statSync(directory).isDirectory()) continue;
+      for (const file of readdirSync(directory)) {
+        const match = pattern.exec(file);
+        if (match && this.find([root], path.join(relative, file))) return before + match[1] + after;
+      }
     }
     return evenEmpty ? before + after : '';
   }

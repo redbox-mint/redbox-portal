@@ -1,13 +1,21 @@
 // Read-only inventory of a committed tree; never imports the application.
-// Usage: node support/tooling/sails-retirement/inventory.cjs [commit]
+// Usage: node support/tooling/sails-retirement/inventory.cjs <full-commit-oid>
 const { execFileSync } = require('node:child_process');
 const { createHash } = require('node:crypto');
 
-const git = (...args) => execFileSync('git', args, { encoding: 'utf8', maxBuffer: 32 * 1024 * 1024 });
+const git = (...args) => execFileSync('git', ['--no-replace-objects', '-c', 'core.quotePath=false', ...args], { encoding: 'utf8', maxBuffer: 32 * 1024 * 1024 });
+function committedFiles(id) {
+  if (!/^[0-9a-f]{40}$/.test(id || '') || git('cat-file', '-t', id) !== 'commit\n')
+    throw new Error('Expected full commit OID');
+  if (git('rev-parse', '--show-prefix') !== '\n') throw new Error('Run from repository root');
+  const names = git('ls-tree', '-rz', '--name-only', id).split('\0');
+  if (names.pop() !== '' || !names.length || names.some(name => /[:\x00-\x1f"\\\ufffd]/.test(name)))
+    throw new Error('Empty tree or ambiguous Git path');
+  return names;
+}
 function grep(...args) {
   try {
-    return git('grep', ...args)
-      .trim()
+    return git('grep', '--no-color', '--full-name', ...args)
       .split('\n')
       .filter(Boolean);
   } catch (error) {
@@ -15,8 +23,10 @@ function grep(...args) {
     throw error;
   }
 }
-const sourceCommit = git('rev-parse', `${process.argv[2] || 'HEAD'}^{commit}`).trim();
-const files = git('ls-tree', '-r', '--name-only', sourceCommit).trim().split('\n');
+if (process.argv.length !== 3) throw new Error('Specify one commit');
+const sourceCommit = process.argv[2];
+const files = committedFiles(sourceCommit);
+const tracked = new Set(files);
 const pattern =
   'sails|Sails|req\\.(file|param|allParams|validate)|res\\.(view|ok|badRequest|serverError|notFound|forbidden|negotiate|jsonx)|io\\.socket';
 const matches = grep('-n', '-I', '-E', pattern, sourceCommit, '--', '.');
@@ -108,6 +118,7 @@ for (const match of matches) {
   const parsed = match.match(/^[^:]+:(.*?):(\d+):(.*)$/);
   if (!parsed) throw new Error('Unrecognized git grep output');
   const [, file, line, content] = parsed;
+  if (!tracked.has(file)) throw new Error('Untracked grep result');
   let item = byFile.get(file);
   if (!item) {
     const [classification, migrationOwner] = owner(file);
@@ -121,6 +132,7 @@ for (const match of matches) {
     };
     byFile.set(file, item);
   }
+  if (Number(line) <= (item.lines.at(-1) || 0)) throw new Error('Duplicate or unordered match');
   item.lines.push(Number(line));
   // Names/URLs alone (notably sails-ng-common) are not proof of Sails execution.
   if (

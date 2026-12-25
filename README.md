@@ -21,14 +21,14 @@ The [Queensland Cyber Infrastructure Foundation](http://www.qcif.edu.au) (QCIF) 
 
 ### Prerequisites
 
-- Node.js `26.12.1` and npm `11.20.0` (`nvm install && nvm use` at the repository root)
+- Node.js `26.14.0` and npm `11.20.0` (`nvm install && nvm use` at the repository root)
 - Docker & Docker Compose
 
 ### Development using Docker
 
 1.  **Install Dependencies**:
     ```bash
-    npm ci
+    npm ci --ignore-scripts --strict-peer-deps
     npm run compile:all
     ```
 2.  **Start Dev Environment**:
@@ -53,9 +53,34 @@ configuration and existing-volume index preparation.
 
 For detailed testing instructions, see [support/wiki/ReDBox-Automated-Tests.md](support/wiki/ReDBox-Automated-Tests.md).
 
-## Support
+## Response compression
 
-For more information, visit the [Redbox Portal Wiki](https://github.com/redbox-mint/redbox-portal/wiki).
+Configure compression at the reverse proxy. Preserve streaming and attachment
+exclusions. The old Sails compression environment switch and generated
+production config file are outside the v6 configuration interface.
+
+## MongoDB queue upgrades
+
+Earlier Agenda workers could create duplicate recurring jobs during concurrent
+startup. The queue leaves existing jobs in place, so duplicates can still run.
+To find affected names, run this read-only aggregation in the queue database
+using the configured collection (default `agendaJobs`).
+
+```javascript
+db.agendaJobs.aggregate([
+  { $match: { type: 'single' } },
+  { $group: { _id: '$name', count: { $sum: 1 } } },
+  { $match: { count: { $gt: 1 } } }
+])
+```
+
+Before reconciling a name, drain all workers and stop registrations. Back up
+the collection and inspect each matching job's payload, schedule, lock and
+execution history. Resolve any outstanding deliveries with the job owner.
+Retain the intended schedule and archive confirmed redundant rows by ID only
+after verifying no active locks remain. Repeat the check before restarting.
+The unique index covers new recurring jobs. Leave the internal
+`redboxRegistered` field unchanged on existing rows.
 
 ## Queued Figshare synchronisation
 

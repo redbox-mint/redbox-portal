@@ -564,7 +564,7 @@ Useful assertions already in place:
 
 Bootstrap-import coverage lives in
 `packages/redbox-core/test/services/FigshareVocabularyServiceBootstrap.test.ts` (unit) and
-`test/integration/services/FigshareVocabularyBootstrapData.test.ts` (integration, driven
+`test/express/services/FigshareVocabularyBootstrapData.test.ts` (integration, driven
 through the fixture client so no live Figshare call is made).
 
 Binding and crosswalk coverage:

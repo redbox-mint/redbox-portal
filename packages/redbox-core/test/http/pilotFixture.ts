@@ -1,16 +1,10 @@
 import type { Server } from 'node:http';
 import { nothingLogger } from '@researchdatabox/sails-ng-common';
 import type { RequestHandler, Router } from 'express';
-import {
-  ExpressHost,
-  PathRules,
-  createPilotPolicies,
-  pilotPolicyChain,
-  prepareHttpMiddleware,
-  mountRecordTypeRoutes,
-  httpErrorHandler,
-  type RecordTypeHttpInput,
-} from '../../src/http/express';
+import { PathRules } from '../../src/authorization/PathRules';
+import { createPilotPolicies, pilotPolicyChain } from '../../src/http/express/policies';
+import { mountRecordTypeRoutes, type RecordTypeHttpInput } from '../../src/http/express/recordTypes';
+import { ExpressHost, prepareHttpMiddleware, httpErrorHandler } from '../../src/http/express';
 import { RecordTypes } from '../../src/recordTypes';
 import { prepareSessionIndexes } from '../../src/persistence/sessions/indexes';
 import { mongoFixture } from './mongoFixture';
@@ -29,6 +23,7 @@ export async function pilotFixture(
       recordTypes: RecordTypes,
       realtime: {
         server: Server;
+      pathRules: PathRules;
         auth: Awaited<ReturnType<typeof prepareHttpMiddleware>>;
         authenticateCredential: Awaited<ReturnType<typeof prepareHttpMiddleware>>['authenticateCredential'];
       }
@@ -87,6 +82,7 @@ export async function pilotFixture(
       });
       await options.prepareRoutes?.(router, f, policies, domain, {
         server,
+        pathRules,
         auth,
         authenticateCredential: auth.authenticateCredential,
       });

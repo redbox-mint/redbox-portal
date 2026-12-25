@@ -1,6 +1,6 @@
 # redbox-hook-dev
 
-A development-only ReDBox hook that supplies the **demo** record types, workflows,
+A development-only ReDBox extension that supplies the **demo** record types, workflows,
 dashboards, workspace types and forms that historically shipped inside
 `@researchdatabox/redbox-core`.
 
@@ -20,7 +20,8 @@ working demo dataset — supplied the same way client hooks supply theirs, via t
 
 V6 discovery reads `redbox.extension: "./extension"`. The public
 `redbox-hook-dev/extension` entry declares config, forms and workflows offline.
-The owned portal composition binds its named record-hook operations. Development
+The package root re-exports the same registration function, FormConfigExports
+and the Playwright catalogue and helpers. The owned portal composition binds its named record-hook operations. Development
 and tests opt into devDependency discovery; production dependency discovery omits
 this demo package. See the [v6 migration examples](../../support/specs/sails-retirement/hook-migration-v6.md).
 
@@ -30,6 +31,29 @@ This package is wired into the portal as a **devDependency**
 - **Development** (`npm run dev:run`): the repo + host `node_modules` are mounted into the
   container; `prepareLocalDev.sh` builds this hook (`npm run compile:dev-hook`), and explicit extension discovery selects it.
 - **Published / client images**: `npm ci --omit=dev` in the production dependency stage excludes this hook, so those images stay pristine.
+
+## Checkbox details demo
+
+On a running development portal, sign in as an administrator and open
+`/default/rdmp/record/checkbox-details-demo/edit`. In the Formats tab, each
+selected format comes from the development vocabulary and starts with an
+example volume. Other also starts with an
+example description. Clear an example value to try an incomplete draft.
+**Save draft** requires a project title and accepts incomplete details. **Activate** requires every selected
+row to be complete. Reopen the record to verify the saved selections or open
+its View page to print the labelled answers.
+
+Run the browser acceptance test from the portal checkout against an isolated
+development stack. The test runner needs read and write access to both MongoDB
+databases on that stack. Two scenarios seed synthetic records in `redbox-storage`.
+The inline-vocabulary scenario also creates a temporary form, vocabulary, and
+vocabulary entries in `redbox-portal`. Set `CHECKBOX_DETAILS_MONGO_URL` to the
+MongoDB instance used by the portal at `PLAYWRIGHT_BASE_URL`.
+
+```sh
+CHECKBOX_DETAILS_MONGO_URL=mongodb://localhost:27017 PLAYWRIGHT_BASE_URL=http://localhost:1500 \
+  npx playwright test test/playwright/checkbox-with-details.spec.ts
+```
 
 ## Integration testing
 

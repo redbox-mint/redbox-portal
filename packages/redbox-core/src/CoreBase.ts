@@ -2,8 +2,17 @@ import { consoleLogger, type ILogger, logAtLevel } from '@researchdatabox/sails-
 export abstract class CoreBase {
   protected _exportedMethods: string[] = [];
   protected abstract _loggerNamespaceSuffix: string;
-  constructor(protected readonly logger: ILogger = consoleLogger) {}
+  constructor(private readonly _serviceLogger: ILogger = consoleLogger) {}
+
+  protected get logger(): ILogger {
+    return this._serviceLogger;
+  }
+
   protected logAtLevel(level: string, ...args: unknown[]): void {
-    logAtLevel(this.logger, level, ...args);
+    try {
+      logAtLevel(this.logger, level, ...args);
+    } catch {
+      // Logger lookup and transports must not interrupt lifecycle or service work.
+    }
   }
 }

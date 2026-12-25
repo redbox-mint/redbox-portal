@@ -25,3 +25,7 @@ tests {
       expect(Array.isArray(jsonData.records) ? jsonData.records.length : 0).to.gt(0);
   });
 }
+
+script:pre-request {
+  require("./bruno-helpers.js").guard(bru, req);
+}

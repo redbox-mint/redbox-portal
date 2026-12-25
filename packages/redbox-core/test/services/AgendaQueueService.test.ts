@@ -4,18 +4,34 @@ let expect: Chai.ExpectStatic;
 import('chai').then(mod => expect = mod.expect);
 import * as sinon from 'sinon';
 import { AgendaQueueUnsupportedFeatureError, AgendaQueue } from '../../src/services/AgendaQueueService';
-import { parseAgendaHistoryRetentionHours, parseAgendaQueueBackend } from '../../src/config/agendaQueue.config';
+import { agendaQueue, type AgendaQueueConfig, parseAgendaHistoryRetentionHours, parseAgendaQueueBackend } from '../../src/config/agendaQueue.config';
 import { restoreRepositoryFixtures, createDomainFixture } from './testHelper';
+import { IntegrationAuditName, IntegrationAuditAction } from '../../src/model/storage/IntegrationAuditModel';
+import { Services as Audit, type IntegrationAuditsInput } from '../../src/services/IntegrationAuditService';
+import type { AgendaJobHandler } from '../../src/queues/AgendaQueue';
+import { agendaDatabase, prepareAgendaIndexes } from '../../src/queues/indexes';
 import express from 'express';
 import { createServer } from 'node:http';
 import { composeHttpSession } from '../../src/http/express/session';
-import { runHttpRequestHandler, registerHttpRequestDrain, beginHttpRequest, runHttpRequestContext } from '../../src/middleware/requestLifetime';
+import { hasActiveHttpRequest, drainHttpRequests, runHttpRequestHandler, registerHttpRequestDrain, beginHttpRequest, runHttpRequestContext } from '../../src/middleware/requestLifetime';
 import { EventEmitter } from 'node:events';
 import { toJobId } from 'agenda';
 
 describe('AgendaQueueService', function () {
-  let environment: any;
-  const collaborators: any = {};
+  type FixtureOptions = {
+    config?: { agendaQueue: AgendaQueueConfig };
+    collaborators?: Record<string, Record<string, AgendaJobHandler>>;
+  };
+  function fixture(options: FixtureOptions = {}) {
+    const defaults = createDomainFixture();
+    const agendaQueue: AgendaQueueConfig = options.config?.agendaQueue ?? { options: {}, jobs: {} };
+    return {
+      log: defaults.log,
+      config: { ...defaults.config, agendaQueue },
+      collaborators: options.collaborators ?? {},
+    };
+  }
+  let environment: ReturnType<typeof fixture>;
   beforeEach(function () {
     sinon.stub(persistenceRuntime, 'mongoDatabase').callsFake(async () => ({
       listCollections: () => ({ next: async () => ({ name: 'agendaJobs' }) }),
@@ -23,9 +39,13 @@ describe('AgendaQueueService', function () {
         { name: 'findAndLockNextJobIndex', key: { name: 1, nextRunAt: 1, priority: -1, lockedAt: 1, disabled: 1 } },
         { name: 'name_1_disabled_1_lockedAt_1_nextRunAt_1', key: { name: 1, disabled: 1, lockedAt: 1, nextRunAt: 1 } },
         { name: 'name_-1_disabled_-1_lockedAt_-1_nextRunAt_-1', key: { name: -1, disabled: -1, lockedAt: -1, nextRunAt: -1 } },
+        { name: 'agenda_pending_delivery', key: { name: 1, 'data.deliveryKey': 1 }, unique: true,
+          partialFilterExpression: { 'data.deliveryKey': { $type: 'string' }, nextRunAt: { $type: 'date' } } },
+        { name: 'agenda_registered_single', key: { name: 1, type: 1 }, unique: true,
+          partialFilterExpression: { type: 'single', redboxRegistered: true } },
       ] }) }),
     }) as unknown as import('mongodb').Db);
-    environment = createDomainFixture();
+    environment = fixture();
   });
 
   afterEach(function () {
@@ -35,18 +55,17 @@ describe('AgendaQueueService', function () {
 
   let queueNumber = 0;
   function createQueue(owner = environment) {
-    const handlers = {
-      'fixture.noop': (...args) => owner.collaborators.fixture?.noop(...args),
-      'fixture.work': (...args) => owner.collaborators.fixture?.work(...args),
-      'completionFixture.handler': (...args) => owner.collaborators.completionFixture?.handler(...args),
-      'testservice.defaultJob': (...args) => owner.collaborators.testservice?.defaultJob(...args),
-      'testservice.overrideJob': (...args) => owner.collaborators.testservice?.overrideJob(...args),
-      'testservice.process': (...args) => owner.collaborators.testservice?.process(...args),
-    };
-    const service = new AgendaQueue({ owner, get config() { return owner.config.agendaQueue ?? { options: {}, jobs: {} }; }, log: owner.log,
-      handler: name => handlers[name],
-      hasAcceptedRequest: () => require('../../src/middleware/requestLifetime').hasActiveHttpRequest(owner),
-      drainRequests: () => require('../../src/middleware/requestLifetime').drainHttpRequests(owner),
+    const service = new AgendaQueue({
+      owner,
+      get config() { return owner.config.agendaQueue; },
+      log: owner.log,
+      handler: name => {
+        const [domain, method] = name.split('.');
+        const target = owner.collaborators[domain];
+        return target?.[method]?.bind(target);
+      },
+      hasAcceptedRequest: () => hasActiveHttpRequest(owner),
+      drainRequests: () => drainHttpRequests(owner),
       runAcceptedWork: operation => persistenceRuntime.runAcceptedPersistenceWork(owner, operation) });
     persistenceRuntime.registerPersistenceResource(owner, 'queue-' + queueNumber++, service);
     return service;
@@ -55,12 +74,15 @@ describe('AgendaQueueService', function () {
     persistenceRuntime.quiescePersistence(owner);
     return persistenceRuntime.cleanupPersistence(owner);
   }
-  function auditInput() {
-    return { log: environment.log, environment: environment.config.environment,
-      storage: environment.collaborators.auditstorage ?? {},
-      enqueue: (name, data) => collaborators.AgendaQueueService.now(name, data) };
+  function auditInput(queue: AgendaQueue, createIntegrationAudit = sinon.stub().resolves()): IntegrationAuditsInput {
+    return {
+      log: environment.log,
+      environment: environment.config.environment,
+      storage: { getIntegrationAudit: sinon.stub(), countIntegrationAudit: sinon.stub(), createIntegrationAudit },
+      enqueue: (name, data) => queue.now(name, data),
+    };
   }
-  function createAgendaStub(overrides: any = {}) {
+  function createAgendaStub<T extends object = object>(overrides?: T) {
     return {
       attrs: { backend: 'mongodb' },
       define: sinon.stub(),
@@ -73,13 +95,14 @@ describe('AgendaQueueService', function () {
         schedule: sinon.stub().returnsThis()
       })),
       start: sinon.stub().resolves(undefined),
+      stop: sinon.stub().resolves(undefined),
       on: sinon.stub(),
       ...overrides
     };
   }
 
-  function selectFixture(mockSails: any) {
-    environment = mockSails;
+  function selectFixture(selectedOwner: ReturnType<typeof fixture>) {
+    environment = selectedOwner;
   }
 
   function deferred() {
@@ -114,15 +137,15 @@ describe('AgendaQueueService', function () {
     const own = Reflect.get(service, 'ownAgendaRepository');
     const backend = {
       name: 'fixture', ownsConnection: false, connect: async () => {}, disconnect: sinon.stub().resolves(),
-      repository: own ? own.call(service, repository, backendName === 'mongodb'
+      repository: own.call(service, repository, backendName === 'mongodb'
         ? (claim: import('agenda').JobParameters) => repository.unlockJobs(claim._id ? [claim._id] : [])
-        : (claim: import('agenda').JobParameters) => repository.unlockJob(claim)) : repository,
+        : (claim: import('agenda').JobParameters) => repository.unlockJob(claim)),
     };
     const { Agenda } = await import('agenda');
     const agenda = new Agenda({ backend, processEvery: '0.01 seconds', defaultLockLifetime: 200 });
     Reflect.get(service, 'backendResources').add(backend);
     sinon.stub(service as any, 'createAgendaForBackend').resolves(agenda);
-    await (service as any).handleReady();
+    await service.initialize();
     await service.activate();
     return { service, agenda, backend, repository };
   }
@@ -131,6 +154,7 @@ describe('AgendaQueueService', function () {
     const service = createQueue();
     const agenda = createAgendaStub();
     Reflect.set(service, 'agendas', { mongodb: agenda });
+    environment.collaborators.fixture = { noop: async () => {} };
     const secret = 'private-scheduled-provider-token';
     const job = {
       name: 'scheduled-fixture',
@@ -231,11 +255,11 @@ describe('AgendaQueueService', function () {
       const endpoint = `http://127.0.0.1:${address.port}`;
       Object.assign(process.env, { AWS_ENDPOINT_URL_SQS: endpoint, AWS_ACCESS_KEY_ID: 'fixture', AWS_SECRET_ACCESS_KEY: 'fixture', AWS_REGION: 'us-east-1' });
       try {
-            await persistenceRuntime.initializePersistence(environment);
+        await persistenceRuntime.initializePersistence(environment);
         environment.config.agendaQueue = { options: { backend: 'sqs', sqs: { queueUrl: endpoint + '/000000000000/fixture', region: 'us-east-1', waitTimeSeconds: 0 } }, jobs: {} };
         const service = createQueue();
-        await (service as any).handleReady();
-    await service.activate();
+        await service.initialize();
+        await service.activate();
         const agenda = Reflect.get(service, 'agendas').sqs as import('agenda').Agenda;
         const claim = await agenda.db.getNextJobToRun('prefetch', new Date(), new Date(), undefined, undefined);
         assert.equal(String(claim?._id), 'expired-prefetch');
@@ -297,11 +321,11 @@ describe('AgendaQueueService', function () {
       Object.assign(process.env, { AWS_ENDPOINT_URL_SQS: endpoint, AWS_ACCESS_KEY_ID: 'fixture', AWS_SECRET_ACCESS_KEY: 'fixture', AWS_REGION: 'us-east-1' });
       let running: Promise<unknown> | undefined;
       try {
-            await persistenceRuntime.initializePersistence(environment);
+        await persistenceRuntime.initializePersistence(environment);
         environment.config.agendaQueue = { options: { backend: 'sqs', sqs: { queueUrl: endpoint + '/000000000000/fixture', region: 'us-east-1', waitTimeSeconds: 0 } }, jobs: {} };
         const service = createQueue();
-        await (service as any).handleReady();
-    await service.activate();
+        await service.initialize();
+        await service.activate();
         service.defineJob('redelivery', {}, async () => { entered.resolve(); await held.promise; });
         const agenda = Reflect.get(service, 'agendas').sqs as import('agenda').Agenda;
         const receive = () => agenda.db.getNextJobToRun('redelivery', new Date(), new Date(), undefined, undefined);
@@ -372,11 +396,11 @@ describe('AgendaQueueService', function () {
       const endpoint = `http://127.0.0.1:${address.port}`;
       Object.assign(process.env, { AWS_ENDPOINT_URL_SQS: endpoint, AWS_ACCESS_KEY_ID: 'fixture', AWS_SECRET_ACCESS_KEY: 'fixture', AWS_REGION: 'us-east-1' });
       try {
-            await persistenceRuntime.initializePersistence(environment);
+        await persistenceRuntime.initializePersistence(environment);
         environment.config.agendaQueue = { options: { backend: 'sqs', sqs: { queueUrl: endpoint + '/000000000000/fixture', region: 'us-east-1', waitTimeSeconds: 0 } }, jobs: {} };
         const service = createQueue();
-        await (service as any).handleReady();
-    await service.activate();
+        await service.initialize();
+        await service.activate();
         service.defineJob('expired-save', {}, async () => { handlers++; });
         const agenda = Reflect.get(service, 'agendas').sqs as import('agenda').Agenda;
         const receive = () => agenda.db.getNextJobToRun('expired-save', new Date(), new Date(), undefined, undefined);
@@ -384,7 +408,7 @@ describe('AgendaQueueService', function () {
           const claim = await receive();
           assert(claim);
           const run = new Job(agenda, claim, true).run();
-          if (phase === 'initial') await assert.rejects(run, error => error instanceof Error && error.name === errorName);
+          if (phase === 'initial') await assert.rejects(run, (error: unknown) => error instanceof Error && error.name === errorName);
           else await run;
         }
         assert.equal(handlers, phase === 'initial' ? 0 : deliveries);
@@ -688,12 +712,12 @@ describe('AgendaQueueService', function () {
     app.config.agendaQueue = { options: { backend: 'mongodb' }, jobs: {} };
     const firstDrain = sinon.stub().resolves(), secondDrain = sinon.stub().resolves();
     registerHttpRequestDrain(app, firstDrain);
-    const other = createDomainFixture();
+    const other = fixture();
     registerHttpRequestDrain(other, secondDrain);
     const agenda = createAgendaStub({ drain: sinon.stub().resolves({ timedOut: false }), stop: sinon.stub().resolves() });
     const service = createQueue();
     sinon.stub(service as any, 'createAgendaForBackend').resolves(agenda);
-    await (service as any).handleReady();
+    await service.initialize();
     await service.activate();
     environment = other;
     await persistenceRuntime.cleanupPersistence(app);
@@ -710,10 +734,10 @@ describe('AgendaQueueService', function () {
     const agenda = createAgendaStub({ drain: async () => { await held; return { timedOut: false }; }, stop: sinon.stub().resolves() });
     const service = createQueue();
     sinon.stub(service as any, 'createAgendaForBackend').resolves(agenda);
-    await (service as any).handleReady();
+    await service.initialize();
     await service.activate();
     service.defineJob('completion', {}, async () => {});
-    const other = createDomainFixture();
+    const other = fixture();
     const request = {};
     const response = Object.assign(new EventEmitter(), { end() {} });
     beginHttpRequest(request, response as unknown as import('express').Response, () => {}, other);
@@ -738,9 +762,17 @@ describe('AgendaQueueService', function () {
     const held = new Promise<void>(resolve => { release = resolve; });
     const agenda = createAgendaStub({ drain: sinon.stub().resolves({ timedOut: false }), stop: sinon.stub().resolves() });
     const service = createQueue();
-    sinon.stub(service as any, 'createAgendaForBackend').resolves(agenda);
-    sinon.stub(service as any, 'createMongoIndexes').callsFake(async () => { enter(); await held; });
-    const starting = (service as any).handleReady();
+    const { MongoJobRepository } = await import('@agendajs/mongo-backend');
+    sinon.stub(MongoJobRepository.prototype, 'connect').resolves();
+    sinon.stub(MongoJobRepository.prototype, 'disconnect').resolves();
+    sinon.stub(service as any, 'createConnectedAgenda').resolves(agenda);
+    const db = await persistenceRuntime.mongoDatabase(environment, 'mongodb');
+    const collection = db.collection('agendaJobs');
+    (persistenceRuntime.mongoDatabase as sinon.SinonStub).resolves({
+      listCollections: () => ({ next: async () => { enter(); await held; return { name: 'agendaJobs' }; } }),
+      collection: () => collection,
+    });
+    const starting = service.initialize();
     await entered;
     const shutdown = stopOwner(environment);
     try {
@@ -748,8 +780,9 @@ describe('AgendaQueueService', function () {
       expect(agenda.start.called).to.equal(false);
     } finally {
       release();
-      await starting.catch(() => {});
+      await assert.rejects(starting, /draining/);
       await shutdown;
+      assert.equal(agenda.stop.calledOnceWithExactly(false), true);
     }
   });
 
@@ -792,13 +825,37 @@ describe('AgendaQueueService', function () {
     environment.config.agendaQueue = { options: { backend: 'mongodb' }, jobs: { completion: { fnName: 'fixture.noop' } } };
     const agenda = createAgendaStub({ stop: sinon.stub().resolves() });
     const service = createQueue();
-    sinon.stub(service as any, 'createAgendaForBackend').resolves(agenda);
-    sinon.stub(service as any, 'createMongoIndexes').rejects(new Error('Synthetic startup index failure.'));
-    await assert.rejects(service.initialize(), /startup index failure/);
+    const connect = sinon.stub(service as any, 'createConnectedAgenda').resolves(agenda);
+    (persistenceRuntime.mongoDatabase as sinon.SinonStub).resolves({ listCollections: () => ({ next: async () => null }) });
+    await assert.rejects(service.initialize(), /Agenda indexes are not ready/);
+    assert.equal(connect.called, false);
     await assert.rejects(service.now('completion'), /active application admission/);
     expect(agenda.start.called).to.equal(false);
     expect(agenda.now.called).to.equal(false);
     await persistenceRuntime.cleanupPersistence(environment);
+  });
+
+  it('allows an accepted worker completion during shutdown after processor startup failure while refusing outside callers', async function () {
+    await persistenceRuntime.initializePersistence(environment);
+    environment.config.agendaQueue={options:{backend:'mongodb'},jobs:{first:{fnName:'fixture.work'},completion:{fnName:'fixture.noop'}}};
+    const held=deferred(),entered=deferred();let active!:Promise<void>;
+    const agenda=createAgendaStub({stop:sinon.stub().resolves()});
+    const service=createQueue();
+    Reflect.set(environment.collaborators,'fixture',{work:async()=>{entered.resolve();await held.promise;await service.now('completion');},noop:async()=>{}});
+    sinon.stub(service as any,'createAgendaForBackend').resolves(agenda);
+    agenda.start.callsFake(async()=>{
+      active=agenda.define.firstCall.args[1]({attrs:{data:{}}});
+      void active.catch(()=>{});await entered.promise;
+      throw new Error('Synthetic processor startup failure.');
+    });
+    await service.initialize();
+    await assert.rejects(service.activate(),/processor startup failure/);
+    const cleanup=persistenceRuntime.cleanupPersistence(environment);
+    await until(() => Reflect.get(service, 'closing'));
+    await assert.rejects(service.now('completion'),/draining/);
+    try {held.resolve();await active;await cleanup;} finally {held.resolve();await cleanup;}
+    expect(agenda.now.calledOnce).to.equal(true);
+    await assert.rejects(service.now('completion'),/draining/);
   });
 
   it('honours the drain deadline through prior producer hooks and calls shutdown back once', async function () {
@@ -811,7 +868,7 @@ describe('AgendaQueueService', function () {
     const agenda = createAgendaStub({ drain: sinon.stub().resolves({ timedOut: false }), stop: sinon.stub().resolves() });
     const service = createQueue();
     sinon.stub(service as any, 'createAgendaForBackend').resolves(agenda);
-    await (service as any).handleReady();
+    await service.initialize();
     await service.activate();
     let callbacks = 0;
     const shutdown = stopOwner(environment).then(() => { callbacks++; }, error => { callbacks++; return error; });
@@ -840,7 +897,7 @@ describe('AgendaQueueService', function () {
     const agenda = createAgendaStub({ drain: sinon.stub().resolves({ timedOut: false }), stop: sinon.stub().resolves() });
     const service = createQueue();
     sinon.stub(service as any, 'createAgendaForBackend').resolves(agenda);
-    await (service as any).handleReady();
+    await service.initialize();
     await service.activate();
     service.defineJob('completion', {}, async () => {});
     let enter!: () => void, release!: () => void, detach!: () => void;
@@ -889,24 +946,29 @@ describe('AgendaQueueService', function () {
   it('stops processors before waiting for held enqueue writes during drain', async function () {
     await persistenceRuntime.initializePersistence(environment);
     environment.config.agendaQueue = { options: { backend: 'mongodb' }, jobs: {} };
-    let release!: () => void;
-    const write = new Promise<void>(resolve => { release = resolve; });
+    const entered = deferred();
+    const write = deferred();
+    const stopped = deferred();
     const agenda = createAgendaStub({
-      drain: sinon.stub().resolves({ timedOut: false }), stop: sinon.stub().resolves(),
-      now: sinon.stub().returns(write),
+      now: sinon.stub().callsFake(() => { entered.resolve(); return write.promise; }),
+      stop: sinon.stub().callsFake(async () => { stopped.resolve(); }),
     });
     const service = createQueue();
     sinon.stub(service as any, 'createAgendaForBackend').resolves(agenda);
-    await (service as any).handleReady();
+    await service.initialize();
     await service.activate();
     service.defineJob('held-write', {}, async () => {});
     const queued = service.now('held-write');
-    const shutdown = stopOwner(environment);
+    await Promise.race([entered.promise, queued.then(() => assert.fail('Write settled before backend entry'))]);
+    let released = false;
+    const shutdown = stopOwner(environment).then(() => assert(released, 'Shutdown bypassed the held write'));
     try {
-      await new Promise<void>(resolve => setImmediate(resolve));
+      await Promise.race([stopped.promise, shutdown.then(() => assert.fail('Shutdown bypassed the held write'))]);
+      sinon.assert.callOrder(agenda.now, agenda.stop);
       expect(agenda.stop.calledOnceWith(false)).to.equal(true);
     } finally {
-      release();
+      released = true;
+      write.resolve();
       await queued;
       await shutdown;
     }
@@ -936,7 +998,7 @@ describe('AgendaQueueService', function () {
     });
     const service = createQueue();
     sinon.stub(service as any, 'createAgendaForBackend').resolves(agenda);
-    await (service as any).handleReady();
+    await service.initialize();
     await service.activate();
     service.defineJob('held-handler', {}, async () => {
       await afterDeadline;
@@ -989,7 +1051,7 @@ describe('AgendaQueueService', function () {
     const agenda = createAgendaStub({ stop: sinon.stub().resolves() });
     const service = createQueue();
     sinon.stub(service as any, 'createAgendaForBackend').resolves(agenda);
-    await (service as any).handleReady();
+    await service.initialize();
     await service.activate();
     service.defineJob('checkpoint', {}, async () => {
       await pending;
@@ -1032,14 +1094,13 @@ describe('AgendaQueueService', function () {
     });
     const service = createQueue();
     sinon.stub(service as any, 'createAgendaForBackend').resolves(agenda);
-    await (service as any).handleReady();
+    await service.initialize();
     await service.activate();
     service.defineJob('IntegrationAuditService-StoreIntegrationAudit', {}, async () => {});
     const handler = async () => {
       await heldWorker;
-      const { Services: Audit } = require('../../src/services/IntegrationAuditService');
-      new Audit.IntegrationAuditService(auditInput()).completeAudit({
-        redboxOid: 'audit-oid', integrationName: 'figshare', integrationAction: 'syncRecordWithFigshare',
+      new Audit.IntegrationAuditService(auditInput(service)).completeAudit({
+        redboxOid: 'audit-oid', integrationName: IntegrationAuditName.figshare, integrationAction: IntegrationAuditAction.syncRecordWithFigshare,
         traceId: 'trace', spanId: 'span', startedAt: new Date().toISOString(),
       }, { message: 'Accepted Figshare work completed.' });
       // A descendant that outlives the accepted handler has no admission right.
@@ -1051,7 +1112,6 @@ describe('AgendaQueueService', function () {
       Reflect.set(environment.collaborators, 'completionFixture', { handler });
       service.defineJobs([{ name: 'completion-producer', fnName: 'completionFixture.handler' }]);
     }
-    Reflect.set(collaborators, 'AgendaQueueService', service);
     worker = agenda.define.secondCall.args[1]({ attrs: { name: 'completion-producer' } });
     let finished = false;
     const shutdown = stopOwner(environment)
@@ -1077,7 +1137,6 @@ describe('AgendaQueueService', function () {
       releaseEnqueue();
       releaseDetached();
       await shutdown.catch(() => {});
-      Reflect.deleteProperty(collaborators, 'AgendaQueueService');
     }
   });
 
@@ -1087,31 +1146,28 @@ describe('AgendaQueueService', function () {
     await persistenceRuntime.initializePersistence(environment);
     environment.config.agendaQueue = { options: { backend: 'mongodb' }, jobs: {} };
     environment.config.environment = 'production';
-    environment.config.storage = { serviceName: 'auditstorage' };
     let releaseStorage!: () => void;
     let releaseEnqueue!: () => void;
     const heldStorage = new Promise<void>(resolve => { releaseStorage = resolve; });
     const heldEnqueue = new Promise<void>(resolve => { releaseEnqueue = resolve; });
-    Reflect.set(environment.collaborators, 'auditstorage', {
-      createIntegrationAudit: async () => { await heldStorage; return { success: true }; },
-    });
-    const { Services: Audit } = require('../../src/services/IntegrationAuditService');
-    const audit = new Audit.IntegrationAuditService(auditInput());
+    const queue = createQueue();
+    const audit = new Audit.IntegrationAuditService(auditInput(queue, sinon.stub().callsFake(async () => {
+      await heldStorage;
+      return { success: true };
+    })));
     let worker: Promise<void>;
     const agenda = createAgendaStub({
       stop: sinon.stub().resolves(),
       drain: async () => { await worker; return { timedOut: false }; },
       now: sinon.stub().returns(heldEnqueue),
     });
-    const queue = createQueue();
     sinon.stub(queue as any, 'createAgendaForBackend').resolves(agenda);
-    await (queue as any).handleReady();
+    await queue.initialize();
     await queue.activate();
-    queue.defineJob('IntegrationAuditService-StoreIntegrationAudit', {}, audit.storeIntegrationAudit.bind(audit));
+    queue.defineJob('IntegrationAuditService-StoreIntegrationAudit', {}, job => audit.storeIntegrationAudit({ attrs: job.attrs }));
     queue.defineJob('IntegrationNotificationService-Dispatch', {}, async () => {});
-    Reflect.set(collaborators, 'AgendaQueueService', queue);
     worker = agenda.define.firstCall.args[1]({ attrs: { data: {
-      redboxOid: 'audit-oid', integrationName: 'figshare', integrationAction: 'syncRecordWithFigshare',
+      redboxOid: 'audit-oid', integrationName: IntegrationAuditName.figshare, integrationAction: IntegrationAuditAction.syncRecordWithFigshare,
       status: 'success', traceId: 'trace', spanId: 'span', startedAt: new Date().toISOString(),
     } } });
     let finished = false;
@@ -1133,7 +1189,6 @@ describe('AgendaQueueService', function () {
       releaseStorage();
       releaseEnqueue();
       await shutdown.catch(() => {});
-      Reflect.deleteProperty(collaborators, 'AgendaQueueService');
     }
   });
 
@@ -1152,7 +1207,7 @@ describe('AgendaQueueService', function () {
     });
     const queue = createQueue();
     sinon.stub(queue as any, 'createAgendaForBackend').resolves(agenda);
-    await (queue as any).handleReady();
+    await queue.initialize();
     await queue.activate();
     queue.defineJob('RaidMintRetryJob', {}, async () => {
       await heldWorker;
@@ -1185,7 +1240,7 @@ describe('AgendaQueueService', function () {
 
   describe('Constructor', function () {
     it('should instantiate without throwing error with explicit inputs', function () {
-      environment = createDomainFixture();
+      environment = fixture();
 
       let service: AgendaQueue;
       try {
@@ -1198,8 +1253,8 @@ describe('AgendaQueueService', function () {
     });
 
     it('should have a public initialize method', function () {
-      const mockSails = createDomainFixture();
-      environment = mockSails;
+      const selectedOwner = fixture();
+      environment = selectedOwner;
 
       const service = createQueue();
 
@@ -1209,7 +1264,7 @@ describe('AgendaQueueService', function () {
 
   describe('exports', function () {
     it('should export all public methods with explicit inputs', function () {
-      environment = createDomainFixture();
+      environment = fixture();
 
       const service = createQueue();
       const exported = service;
@@ -1225,6 +1280,10 @@ describe('AgendaQueueService', function () {
   });
 
   describe('config parsing', function () {
+    it('keeps Figshare dispatcher and delivery jobs on Mongo when ordinary jobs use SQS', function () {
+      expect(agendaQueue.jobs['Figshare-SyncRecord'].backend).to.equal('mongodb');
+      expect(agendaQueue.jobs['Figshare-Dispatch'].backend).to.equal('mongodb');
+    });
     it('accepts supported backend values', function () {
       expect(parseAgendaQueueBackend('mongodb', 'test-env')).to.equal('mongodb');
       expect(parseAgendaQueueBackend('sqs', 'test-env')).to.equal('sqs');
@@ -1246,6 +1305,91 @@ describe('AgendaQueueService', function () {
       expect(() => parseAgendaHistoryRetentionHours('invalid', 'test-env')).to.throw("Invalid test-env value 'invalid'. Expected a non-negative number of hours.");
     });
   });
+
+  describe('pending delivery scheduling', function () {
+    it('uses the configured queue address and timeouts with application-owned Mongo transport', async function () {
+      const acquire = sinon.stub(persistenceRuntime, 'mongoResourceDatabase').rejects(new Error('probe'));
+      const options = { db: 'mongodb://queue/jobs', connectionTimeoutMs: 1234, mongoOptions: { socketTimeoutMS: 5678 } };
+      await assert.rejects(agendaDatabase(environment, options), /probe/);
+      assert.deepEqual(acquire.firstCall.args[2], {
+        mongoUrl: options.db,
+        mongoOptions: { socketTimeoutMS: 5678, waitQueueTimeoutMS: 30000, serverSelectionTimeoutMS: 1234, connectTimeoutMS: 1234 },
+      });
+    });
+
+    it('fails startup when the Mongo repository cannot enforce pending uniqueness', async function () {
+      const manager = {};
+      const service = createQueue();
+      Reflect.set(service, 'createMongoBackend', async () => ({ repository: {} }));
+      try {
+        await Reflect.get(service, 'createAgendaForBackend').call(service, 'mongodb', {}, manager);
+        throw new Error('Expected unsupported repository rejection');
+      } catch (error) {
+        expect(error).to.be.instanceOf(AgendaQueueUnsupportedFeatureError);
+        expect((error as Error).message).to.include('MongoJobRepository');
+      }
+    });
+
+    it('routes Figshare to Mongo alongside ordinary SQS jobs with an SQS default', async function () {
+      selectFixture(fixture({
+        config: { agendaQueue: {
+          options: { backend: 'sqs', collection: 'agendaJobs' },
+          jobs: {
+            'Figshare-SyncRecord': agendaQueue.jobs['Figshare-SyncRecord'],
+            'ordinary-job': { fnName: 'testservice.process' }
+          }
+        } },
+        collaborators: { figshareservice: { syncRecordJob: sinon.stub().resolves() }, testservice: { process: sinon.stub().resolves() } }
+      }));
+      const service = createQueue();
+      const pending = { attrs: { nextRunAt: new Date() }, schedule: sinon.stub().returnsThis(), unique: sinon.stub().returnsThis(), save: sinon.stub().resolves() };
+      const { MongoJobRepository } = await import('@agendajs/mongo-backend');
+      const repository = new MongoJobRepository({ db: { address: 'mongodb://unused' } });
+      Reflect.set(repository, 'collection', { updateOne: sinon.stub().resolves() });
+      const mongoAgenda = createAgendaStub({ create: sinon.stub().returns(pending), db: repository });
+      const sqsAgenda = createAgendaStub();
+      Reflect.set(service, 'createAgendaForBackend', async (backend: string) => backend === 'mongodb' ? mongoAgenda : sqsAgenda);
+      await service.initialize();
+      await service.activate();
+      await service.scheduleUnique('Figshare-SyncRecord', new Date(), { oid: 'record', brandId: 'brand' }, 'key');
+      await service.now('ordinary-job', { sample: true });
+      expect(mongoAgenda.create.calledOnceWithExactly('Figshare-SyncRecord', { oid: 'record', brandId: 'brand', deliveryKey: 'key' })).to.equal(true);
+      expect(sqsAgenda.now.calledOnceWithExactly('ordinary-job', { sample: true })).to.equal(true);
+    });
+
+    it('rejects unsupported SQS uniqueness before creating a job', async function () {
+      const service = createQueue();
+      const sqsAgenda = createAgendaStub();
+      Reflect.set(service, 'active', true);
+      Reflect.set(service, 'queueInitialized', true);
+      Reflect.set(service, 'agendas', { sqs: sqsAgenda });
+      Reflect.set(service, 'jobBackendByName', new Map([['sqs-job', 'sqs']]));
+      try {
+        await service.scheduleUnique('sqs-job', new Date(), { oid: 'record' }, 'key');
+        throw new Error('Expected uniqueness rejection');
+      } catch (error) {
+        expect(error).to.be.instanceOf(AgendaQueueUnsupportedFeatureError);
+        expect((error as Error).message).to.include('requires a MongoDB-backed job');
+      }
+      expect(sqsAgenda.create.called).to.equal(false);
+    });
+
+    it('rejects an explicit SQS override for Figshare during startup', async function () {
+      selectFixture(fixture({ config: { agendaQueue: {
+        options: { backend: 'sqs' },
+        jobs: { 'Figshare-SyncRecord': { fnName: 'figshareservice.syncRecordJob', backend: 'sqs' } }
+      } } }));
+      const service = createQueue();
+      try {
+        await service.initialize();
+        throw new Error('Expected Figshare backend rejection');
+      } catch (error) {
+        expect(error).to.be.instanceOf(AgendaQueueUnsupportedFeatureError);
+        expect((error as Error).message).to.include("Figshare-SyncRecord requires backend 'mongodb'");
+      }
+    });
+  });
+
 
   describe('every', function () {
     it('allows recurring schedules for Mongo-backed jobs', function () {
@@ -1280,34 +1424,35 @@ describe('AgendaQueueService', function () {
     });
   });
 
+  describe('createAgendaForBackend', function () {
+    it('preserves explicit zero lock lifetime and processEvery values in agenda options', function () {
+      const service = createQueue();
+      const agendaOptions = { backend: undefined };
+
+      (service as any).applyCommonAgendaOptions(agendaOptions, {
+        defaultLockLifetime: 0,
+        processEvery: '5 seconds'
+      });
+
+      expect(agendaOptions).to.deep.equal({
+        backend: undefined,
+        defaultLockLifetime: 0,
+        processEvery: '5 seconds'
+      });
+    });
+  });
+
   describe('routing', function () {
-    it('routes now() to the job backend', function () {
+    it('routes now() to the job backend', async function () {
       const service = createQueue();
       const sqsAgenda = createAgendaStub({ attrs: { backend: 'sqs' } });
 
       (service as any).agendas = { sqs: sqsAgenda };
-      (service as any).active = true;
       (service as any).jobBackendByName = new Map([['sqs-job', 'sqs']]);
 
-      describe('createAgendaForBackend', function () {
-        it('preserves explicit zero lock lifetime and processEvery values in agenda options', function () {
-          const service = createQueue();
-          const agendaOptions = { backend: undefined };
-
-          (service as any).applyCommonAgendaOptions(agendaOptions, {
-            defaultLockLifetime: 0,
-            processEvery: '5 seconds'
-          });
-
-          expect(agendaOptions).to.deep.equal({
-            backend: undefined,
-            defaultLockLifetime: 0,
-            processEvery: '5 seconds'
-          });
-        });
-      });
-
-      service.now('sqs-job', { sample: true });
+      Reflect.set(service, 'active', true);
+      (service as any).queueInitialized = true;
+      await service.now('sqs-job', { sample: true });
 
       expect(sqsAgenda.now.calledOnceWithExactly('sqs-job', { sample: true })).to.equal(true);
     });
@@ -1451,7 +1596,7 @@ describe('AgendaQueueService', function () {
       const service = createQueue();
       const completedJob = { _id: 'job-id', name: 'completed-job', nextRunAt: null, lockedAt: null, lastFinishedAt: new Date('2026-07-16T10:00:00Z') };
       const jobsCollection = {
-        find: sinon.stub().withArgs({ nextRunAt: null, lockedAt: null, lastFinishedAt: { $type: 'date' } }).returns({
+        find: sinon.stub().withArgs({ nextRunAt: null, lockedAt: null, disabled: { $ne: true }, lastFinishedAt: { $type: 'date' } }).returns({
           toArray: sinon.stub().resolves([completedJob])
         }),
         deleteOne: sinon.stub().resolves(undefined)
@@ -1469,11 +1614,12 @@ describe('AgendaQueueService', function () {
         jobs: {}
       };
 
-      await service.moveCompletedJobsToHistory({} as any);
+      Reflect.set(service, 'active', true);
+      await service.moveCompletedJobsToHistory();
 
       expect(historyCollection.replaceOne.calledOnceWithExactly({ _id: 'job-id' }, completedJob, { upsert: true })).to.equal(true);
-      expect(jobsCollection.find.calledOnceWithExactly({ nextRunAt: null, lockedAt: null, lastFinishedAt: { $type: 'date' } })).to.equal(true);
-      expect(jobsCollection.deleteOne.calledOnceWithExactly({ _id: 'job-id', nextRunAt: null, lockedAt: null, lastFinishedAt: completedJob.lastFinishedAt })).to.equal(true);
+      expect(jobsCollection.find.calledOnceWithExactly({ nextRunAt: null, lockedAt: null, disabled: { $ne: true }, lastFinishedAt: { $type: 'date' } })).to.equal(true);
+      expect(jobsCollection.deleteOne.calledOnceWithExactly({ _id: 'job-id', nextRunAt: null, lockedAt: null, disabled: { $ne: true }, lastFinishedAt: completedJob.lastFinishedAt })).to.equal(true);
       expect(historyCollection.deleteMany.calledOnceWithExactly({
         lastFinishedAt: { $lt: new Date('2026-07-15T00:00:00.000Z') }
       })).to.equal(true);
@@ -1481,9 +1627,224 @@ describe('AgendaQueueService', function () {
     });
   });
 
+  describe('owned queue startup and recovery', function () {
+    function preparedFixture() {
+      environment.config.agendaQueue = { options: { backend: 'mongodb' }, jobs: { pdf: { fnName: 'fixture.work' } } };
+      environment.collaborators.fixture = { work: async () => {} };
+      const service = createQueue();
+      const agenda = createAgendaStub();
+      const create = sinon.stub(service as any, 'createAgendaForBackend').resolves(agenda);
+      return { service, agenda, create };
+    }
+
+    it('shares preparation and refuses external submissions before activation', async function () {
+      const { service, agenda, create } = preparedFixture();
+      const gate = deferred();
+      create.callsFake(async () => { await gate.promise; return agenda; });
+      const work = Promise.all([service.initialize(), service.initialize()]);
+      await until(() => create.calledOnce);
+      await assert.rejects(service.now('pdf'), /active application admission/);
+      assert.equal(agenda.now.called, false);
+      gate.resolve();
+      await work;
+      assert.equal(agenda.start.called, false);
+      await Promise.all([service.activate(), service.activate()]);
+      await Promise.all([service.now('pdf', { oid: 'one' }), service.now('pdf', { oid: 'two' })]);
+      assert.equal(create.callCount, 1);
+      assert.equal(agenda.start.callCount, 1);
+      assert.deepEqual(agenda.now.args, [['pdf', { oid: 'one' }], ['pdf', { oid: 'two' }]]);
+      await service.close();
+    });
+
+    it('does not expose partially initialized routes and retries failed initialization', async function () {
+      const { service, agenda, create } = preparedFixture();
+      create.onFirstCall().rejects(new Error('temporary backend failure'));
+      await assert.rejects(service.initialize(), /temporary backend failure/);
+      await assert.rejects(service.now('pdf'), /active application admission/);
+      assert.equal(agenda.now.called, false);
+      await service.initialize();
+      await service.activate();
+      await service.now('pdf');
+      assert.equal(create.callCount, 2);
+      assert.equal(agenda.now.callCount, 1);
+      await service.close();
+    });
+
+    it('rejects and discards a real Mongo repository connection failure, then retries with a fresh Agenda', async function () {
+      const { service, create } = preparedFixture();
+      create.restore();
+      const { MongoJobRepository } = await import('@agendajs/mongo-backend');
+      const connect = sinon.stub(MongoJobRepository.prototype, 'connect').resolves();
+      connect.onFirstCall().rejects(new Error('connection failed'));
+      const disconnect = sinon.stub(MongoJobRepository.prototype, 'disconnect').resolves();
+      await assert.rejects(service.initialize(), /connection failed/);
+      await until(() => disconnect.calledOnce);
+      assert.equal(Reflect.get(service, 'claimReleases').size, 0);
+      await service.initialize();
+      assert.equal(connect.callCount, 2);
+      assert.notEqual(connect.firstCall.thisValue, connect.secondCall.thisValue);
+      await service.close();
+      assert.equal(disconnect.callCount, 2);
+    });
+
+    it('persists startup schedules once and refuses processor start after a failed write', async function () {
+      const { service, agenda } = preparedFixture();
+      environment.config.agendaQueue.jobs = {
+        maintenance: { fnName: 'fixture.work', schedule: { method: 'every', intervalOrSchedule: '5 minutes' } },
+        pdf: { fnName: 'fixture.work', schedule: { method: 'now' } },
+      };
+      agenda.now.rejects(new Error('temporary schedule write failure'));
+      await service.initialize();
+      assert.equal(agenda.every.called, false);
+      await assert.rejects(service.activate(), /temporary schedule write failure/);
+      await assert.rejects(service.activate(), /stopping or failed/);
+      assert.equal(agenda.every.callCount, 1);
+      assert.equal(agenda.now.callCount, 1);
+      assert.equal(agenda.start.called, false);
+      await service.close();
+    });
+
+    for (const genuineFailure of [false, true]) {
+      it('distinguishes shutdown from a backend failure during initialization (failure=' + genuineFailure + ')', async function () {
+        const { service, agenda, create } = preparedFixture();
+        const gate = deferred();
+        create.callsFake(async () => {
+          await gate.promise;
+          if (genuineFailure) throw new Error('backend failed during initialization');
+          return agenda;
+        });
+        const starting = assert.rejects(service.initialize(), genuineFailure ? /backend failed during initialization/ : /draining/);
+        await until(() => create.calledOnce);
+        service.quiesce();
+        const closing = service.close();
+        gate.resolve();
+        await Promise.all([starting, closing]);
+        assert.equal(agenda.start.called, false);
+        assert.equal(agenda.stop.callCount, genuineFailure ? 0 : 1);
+      });
+    }
+
+    it('refuses further writes after processor startup failure', async function () {
+      const { service, agenda } = preparedFixture();
+      agenda.start.rejects(new Error('start failed'));
+      await service.initialize();
+      await assert.rejects(service.activate(), /start failed/);
+      await assert.rejects(service.now('pdf'), /draining/);
+      await assert.rejects(service.activate(), /stopping or failed/);
+      assert.equal(agenda.start.callCount, 1);
+      assert.equal(agenda.now.called, false);
+      await service.close();
+    });
+
+    it('closes a timed-out backend when its late connection subsequently fails', async function () {
+      const service = createQueue();
+      const gate = deferred();
+      const backend = { connect: async () => { await gate.promise; throw new Error('late failure'); }, disconnect: sinon.stub().resolves() };
+      await assert.rejects(Reflect.get(service, 'createConnectedAgenda').call(service, backend, {}, { connectionTimeoutMs: 5 }), /connection timed out/);
+      await until(() => backend.disconnect.calledOnce);
+      gate.resolve();
+      await until(() => backend.disconnect.calledTwice);
+      await service.close();
+      assert.equal(Reflect.get(service, 'backendResources').size, 0);
+    });
+
+    it('preserves a verified auxiliary alias and still installs the missing reverse index', async function () {
+      const db = await persistenceRuntime.mongoDatabase(environment, 'mongodb');
+      const indexes = (await db.collection('agendaJobs').listIndexes().toArray()).filter(index => index.key.name !== -1);
+      const alias = indexes.find(index => index.key.disabled === 1);
+      assert(alias);
+      alias.name = 'local ascending';
+      const findOne = sinon.stub().resolves(null);
+      const createIndex = sinon.stub().callsFake(async (key, options) => { indexes.push({ key, name: options.name }); });
+      (persistenceRuntime.mongoDatabase as sinon.SinonStub).resolves({
+        listCollections: () => ({ next: async () => ({ name: 'agendaJobs' }) }),
+        collection: () => ({ findOne, createIndex, listIndexes: () => ({ toArray: async () => indexes }) }),
+      });
+      await prepareAgendaIndexes(environment, {}, 'ensure');
+      sinon.assert.calledOnce(findOne);
+      sinon.assert.callOrder(findOne, createIndex);
+      assert.equal(createIndex.callCount, 1);
+      assert.deepEqual(createIndex.firstCall.args[0], { name: -1, disabled: -1, lockedAt: -1, nextRunAt: -1 });
+    });
+
+    it('retains owned connections after a failed stop and closes them after cleanup retry', async function () {
+      const { service, agenda } = preparedFixture();
+      const disconnect = sinon.stub().resolves();
+      agenda.stop.rejects(new Error('failed to unlock jobs'));
+      (service as any).backendResources.add({ disconnect });
+      await service.initialize();
+      await service.activate();
+      await service.now('pdf', {});
+      await assert.rejects(persistenceRuntime.cleanupPersistence(environment), { code: 'cleanup' });
+      expect(disconnect.called).to.equal(false);
+      agenda.stop.resolves();
+      await persistenceRuntime.cleanupPersistence(environment);
+      expect(disconnect.calledOnce).to.equal(true);
+      await assert.rejects(service.now('pdf', {}), /draining/);
+      expect(agenda.now.calledOnce).to.equal(true);
+    });
+
+    it('stops a processor that finishes starting after shutdown', async function () {
+      const { service, agenda } = preparedFixture();
+      let finishStart!: () => void;
+      let startEntered!: () => void;
+      const entered = new Promise<void>(resolve => startEntered = resolve);
+      agenda.start.callsFake(() => {
+        startEntered();
+        return new Promise<void>(resolve => finishStart = resolve);
+      });
+      agenda.stop = sinon.stub().resolves();
+      const disconnect = sinon.stub().resolves();
+      (service as any).backendResources.add({ disconnect });
+      await service.initialize();
+      const started = assert.rejects(service.activate(), /AgendaQueue is draining; restart before queuing work\./);
+      await entered;
+      const cleanup = persistenceRuntime.cleanupPersistence(environment);
+      await new Promise(resolve => setImmediate(resolve));
+      finishStart();
+      await cleanup;
+      await started;
+      expect(agenda.stop.calledOnce).to.equal(true);
+      expect(agenda.stop.alwaysCalledWithExactly(false)).to.equal(true);
+      expect(disconnect.calledOnce).to.equal(true);
+    });
+
+    it('propagates durable enqueue failure without replaying successful requests', async function () {
+      const { service, agenda, create } = preparedFixture();
+      await service.initialize();
+      await service.activate();
+      const failure = new Error('Mongo write failed');
+      agenda.now.onSecondCall().rejects(failure);
+      await service.now('pdf', { oid: 'one' });
+      expect(await service.now('pdf', { oid: 'two' }).then(() => null, error => error)).to.equal(failure);
+      await service.now('pdf', { oid: 'two' });
+      expect(create.calledOnce).to.equal(true);
+      expect(agenda.now.callCount).to.equal(3);
+      expect(agenda.now.firstCall.args).to.deep.equal(['pdf', { oid: 'one' }]);
+      await service.close();
+    });
+
+    it('retains a failed backend disconnect for cleanup without retaining its unused claims', async function () {
+      const { service, create } = preparedFixture();
+      create.restore();
+      const { MongoJobRepository } = await import('@agendajs/mongo-backend');
+      sinon.stub(MongoJobRepository.prototype, 'connect').rejects(new Error('connection failed'));
+      const disconnect = sinon.stub(MongoJobRepository.prototype, 'disconnect').rejects(new Error('disconnect failed'));
+      await assert.rejects(service.initialize(), /connection failed/);
+      await new Promise(resolve => setImmediate(resolve));
+      assert.equal(Reflect.get(service, 'backendResources').size, 1);
+      assert.equal(Reflect.get(service, 'claimReleases').size, 0);
+      disconnect.resolves();
+      await persistenceRuntime.cleanupPersistence(environment);
+      assert.equal(disconnect.callCount, 2);
+      assert.equal(Reflect.get(service, 'backendResources').size, 0);
+    });
+
+  });
+
   describe('startup configuration', function () {
     it('applies the default backend and per-job overrides', async function () {
-      const mockSails = createDomainFixture({
+      const selectedOwner = fixture({
         config: {
           agendaQueue: {
             options: {
@@ -1506,7 +1867,7 @@ describe('AgendaQueueService', function () {
           }
         }
       });
-      selectFixture(mockSails);
+      selectFixture(selectedOwner);
 
       const service = createQueue();
       const mongoAgenda = createAgendaStub({ attrs: { backend: 'mongodb' } });
@@ -1515,8 +1876,8 @@ describe('AgendaQueueService', function () {
       createAgendaForBackend.withArgs('mongodb', sinon.match.any, sinon.match.any).resolves(mongoAgenda);
       createAgendaForBackend.withArgs('sqs', sinon.match.any, sinon.match.any).resolves(sqsAgenda);
 
-      await (service as any).handleReady();
-    await service.activate();
+      await service.initialize();
+      await service.activate();
 
       expect((service as any).defaultBackend).to.equal('sqs');
       expect((service as any).jobBackendByName.get('default-job')).to.equal('sqs');
@@ -1527,7 +1888,7 @@ describe('AgendaQueueService', function () {
     });
 
     it('starts only the required backends', async function () {
-      const mockSails = createDomainFixture({
+      const selectedOwner = fixture({
         config: {
           agendaQueue: {
             options: {
@@ -1548,15 +1909,15 @@ describe('AgendaQueueService', function () {
           }
         }
       });
-      selectFixture(mockSails);
+      selectFixture(selectedOwner);
 
       const service = createQueue();
       const sqsAgenda = createAgendaStub({ attrs: { backend: 'sqs' } });
       const createAgendaForBackend = sinon.stub(service as any, 'createAgendaForBackend');
       createAgendaForBackend.withArgs('sqs', sinon.match.any, sinon.match.any).resolves(sqsAgenda);
 
-      await (service as any).handleReady();
-    await service.activate();
+      await service.initialize();
+      await service.activate();
 
       expect(createAgendaForBackend.calledOnceWithExactly('sqs', sinon.match.object, sinon.match.any)).to.equal(true);
       expect((service as any).agendas.mongodb).to.equal(undefined);
@@ -1565,7 +1926,7 @@ describe('AgendaQueueService', function () {
     });
 
     it('allows inline startup every schedules for Mongo-backed jobs', async function () {
-      const mockSails = createDomainFixture({
+      const selectedOwner = fixture({
         config: {
           agendaQueue: {
             options: {
@@ -1590,20 +1951,20 @@ describe('AgendaQueueService', function () {
           }
         }
       });
-      selectFixture(mockSails);
+      selectFixture(selectedOwner);
 
       const service = createQueue();
       const mongoAgenda = createAgendaStub({ attrs: { backend: 'mongodb' } });
       sinon.stub(service as any, 'createAgendaForBackend').withArgs('mongodb', sinon.match.any, sinon.match.any).resolves(mongoAgenda);
 
-      await (service as any).handleReady();
-    await service.activate();
+      await service.initialize();
+      await service.activate();
 
       expect(mongoAgenda.every.calledOnceWithExactly('5 minutes', 'history-job', undefined, undefined)).to.equal(true);
     });
 
     it('rejects inline startup every schedules for SQS-backed jobs', async function () {
-      const mockSails = createDomainFixture({
+      const selectedOwner = fixture({
         config: {
           agendaQueue: {
             options: {
@@ -1630,15 +1991,15 @@ describe('AgendaQueueService', function () {
           }
         }
       });
-      selectFixture(mockSails);
+      selectFixture(selectedOwner);
 
       const service = createQueue();
       const sqsAgenda = createAgendaStub({ attrs: { backend: 'sqs' } });
       sinon.stub(service as any, 'createAgendaForBackend').withArgs('sqs', sinon.match.any, sinon.match.any).resolves(sqsAgenda);
 
       try {
-        await (service as any).handleReady();
-    await service.activate();
+        await service.initialize();
+        await service.activate();
         throw new Error('Expected startup schedule validation to throw');
       } catch (error) {
         expect(error).to.be.instanceOf(AgendaQueueUnsupportedFeatureError);

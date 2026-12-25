@@ -7,6 +7,7 @@ const fs = require('node:fs/promises');
 const path = require('node:path');
 const { execFileSync } = require('node:child_process');
 const { MongoClient } = require('mongodb');
+const withGeneratedDatabases = require('./generated-databases.cjs');
 const { firstValueFrom } = require('rxjs');
 const ts = require('typescript');
 const { nothingLogger: log } = require('@researchdatabox/sails-ng-common');
@@ -19,20 +20,27 @@ test(
   'generated institution hook starts, persists work, serves HTTP, restarts and drains in the production host',
   { timeout: 120000 },
   async () => {
-    assert.equal(process.version, 'v26.12.1');
-    const url = process.env.SR_GENERATED_APP_MONGO_URL;
-    assert(url, 'SR_GENERATED_APP_MONGO_URL is required');
-    assert.equal(new URL(url).pathname, '/sr_p8_generated_institution');
+    assert.equal(process.version, 'v' + (await fs.readFile('.nvmrc', 'utf8')).trim());
     assert(process.env.SR_PORTAL_SOLR_PORT, 'SR_PORTAL_SOLR_PORT is required');
-    const native = await new MongoClient(url).connect();
     const parent = path.resolve('.tmp/sails-retirement');
     await fs.mkdir(parent, { recursive: true });
     const directory = await fs.mkdtemp(path.join(parent, 'generated-institution-'));
     let portal;
     try {
-      assert.equal((await native.db().listCollections().toArray()).length, 0, 'use an empty disposable database');
+      await withGeneratedDatabases(process.env.SR_GENERATED_APP_MONGO_URL, MongoClient, async (...args) => {
+        try {
+          await exercise(...args);
+        } finally {
+          await portal?.host.stop();
+        }
+      });
+    } finally {
+      await fs.rm(directory, { recursive: true, force: true });
+    }
+
+    async function exercise(primary, url, storageUrl, agendaUrl, sessionUrl) {
       const generated = path.join(directory, 'hook');
-      generateHookArchetype({ cwd: generated, packageName: 'p8-institution' });
+      generateHookArchetype({ cwd: generated, packageName: 'p8-institution', templateName: 'v6' });
       // Pack a provider whose custom type declares its stages only through workflows.
       const entry = path.join(generated, 'src/index.ts');
       const declaration = await fs.readFile(entry, 'utf8');
@@ -86,15 +94,14 @@ test(
       );
       for (const name of ['views', 'assets']) await fs.symlink(path.resolve(name), path.join(directory, name));
       const file = path.join(directory, 'application.cjs');
-      const dbUrl = suffix => url.replace('/sr_p8_generated_institution', '/sr_p8_generated_institution' + suffix);
       await fs.writeFile(
         file,
         'module.exports = ' +
           JSON.stringify({
             server: { port: 18547, hostname: '127.0.0.1', publicUrl: 'http://127.0.0.1:18547' },
-            datastores: { mongodb: { url }, redboxStorage: { url: dbUrl('_storage') } },
-            agendaQueue: { options: { db: dbUrl('_agenda') } },
-            redboxSession: { mongoUrl: dbUrl('_sessions') },
+            datastores: { mongodb: { url }, redboxStorage: { url: storageUrl } },
+            agendaQueue: { options: { db: agendaUrl } },
+            redboxSession: { mongoUrl: sessionUrl },
             storage: {
               disks: Object.fromEntries(
                 ['staging', 'primary', 'figshare-staging'].map(name => [
@@ -182,6 +189,20 @@ test(
           ).ready,
           true
         );
+        // Read the installed indexes independently of the maintenance descriptor list.
+        const runs = await primary.collection('harvestrun').listIndexes().toArray();
+        for (const [keys, unique] of [
+          [{ brandId: 1, recordType: 1, sourceName: 1, sourceRunId: 1 }, true],
+          [{ status: 1, completedAt: 1, _id: 1 }, false],
+        ]) {
+          const name = Object.entries(keys).flat().join('_');
+          const index = runs.find(row => row.name === name);
+          assert.ok(index, name);
+          assert.deepEqual(Object.entries(index.key), Object.entries(keys), name);
+          assert.equal(Boolean(index.unique), unique, name);
+          assert.equal(index.collation?.locale ?? 'simple', 'simple', name);
+          assert.equal(index.expireAfterSeconds, undefined, name);
+        }
       } finally {
         await runtime.cleanupPersistence(maintenance);
       }
@@ -221,6 +242,7 @@ test(
         else assert.equal(names.length, ledgerCount, 'restart must retain the migration ledger');
         await portal.host.stop();
         assert.equal(runtime.persistenceStatus(portal.owner).pools, 0);
+        portal = undefined;
       }
       assert.equal(workCalls, 3, 'one migration, bootstrap on each startup');
       assert.equal(await fs.readFile(auditPath, 'utf8'), 'P8Institution\nP8Institution\n');
@@ -240,12 +262,6 @@ test(
           pools: 0,
         })
       );
-    } finally {
-      await portal?.host.stop();
-      for (const suffix of ['', '_storage', '_agenda', '_sessions'])
-        await native.db('sr_p8_generated_institution' + suffix).dropDatabase();
-      await native.close();
-      await fs.rm(directory, { recursive: true, force: true });
     }
   }
 );

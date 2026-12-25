@@ -10,7 +10,8 @@ const { createPortalHost } = require('../../dist/application/portal/host');
 const { prepareSelectedPersistenceIndexes } = require('../../dist/persistence/maintenance');
 const runtime = require('../../dist/persistence/runtime');
 const { Readable } = require('node:stream');
-const { Datastream } = require('../../dist/extensions/storage');
+const { Datastream, PersistenceError } = require('../../dist/extensions/storage');
+const isLifecycleError = error => error instanceof PersistenceError && error.code === 'lifecycle';
 const { Project } = require('ts-morph');
 const { updateRoutes } = require('../../../redbox-dev-tools/dist/utils/config-helper');
 
@@ -18,7 +19,7 @@ test(
   'production Express host serves existing pages and authenticated APIs and stops without Sails',
   { timeout: 120000 },
   async () => {
-    assert.equal(process.version, 'v26.12.1');
+    assert.equal(process.version, 'v26.14.0');
     const rootContext = process.env.SR_PORTAL_ROOT_CONTEXT ?? '';
     assert(['', '/research'].includes(rootContext));
     const url = process.env.SR_PORTAL_MONGO_URL;
@@ -65,7 +66,7 @@ test(
       ]) await updateRoutes({
         project,
         paths: { coreTypes: '/generated/core' },
-        root: '/generated',
+        target: 'extension',
         route,
         controllerName: 'GeneratedController',
         action: 'save',
@@ -343,10 +344,16 @@ test(
       await portal.host.stop({ deadlineMs: 10000 });
       assert.equal(runtime.persistenceStatus(portal.owner).pools, 0);
       assert.equal(runtime.persistenceStatus(portal.owner).prismaClients, 0);
-      await assert.rejects(storage.getMeta(oid), /unavailable|drain/i);
+      await assert.rejects(storage.getMeta(oid), isLifecycleError);
+      const retiredOwner = portal.owner;
       portal = await createPortalHost(options);
       await portal.host.initialize();
       await portal.host.activate();
+      assert.notEqual(portal.owner, retiredOwner);
+      const reopened = portal.data.storage();
+      assert.notEqual(reopened, storage);
+      assert.equal((await reopened.getMeta(oid)).metadata.title, 'Updated by production Express');
+      await assert.rejects(storage.getMeta(oid), isLifecycleError);
       await request('/default/rdmp/api/records/metadata/' + oid, { headers });
       await portal.host.stop();
       assert.equal(runtime.persistenceStatus(portal.owner).pools, 0);

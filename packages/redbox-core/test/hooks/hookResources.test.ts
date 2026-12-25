@@ -32,6 +32,18 @@ describe('declared extension page resources', () => {
     assert.deepEqual(result.views.map(root => path.basename(path.dirname(root))), ['redbox-hook-dev-only', 'redbox-hook-beta', 'redbox-hook-alpha']);
     assert.deepEqual(result.assets.map(root => path.basename(path.dirname(root))), ['redbox-hook-dev-only', 'redbox-hook-beta', 'redbox-hook-alpha']);
   });
+  it('keeps view-only and asset-only declarations separate even when both directories exist', async () => {
+    for (const name of ['redbox-hook-alpha', 'redbox-hook-beta', 'redbox-hook-dev-only']) {
+      const declaration = name === 'redbox-hook-beta' ? { assets: ['assets'] } : { views: ['views'] };
+      await write(path.join(appPath, 'node_modules', name, 'index.js'),
+        'exports.registerRedboxExtension = () => (' + JSON.stringify({ apiVersion: 1, ...declaration }) + ');');
+    }
+    const result = await loadExtensions(appPath, { includeDevDependencies: true });
+    assert.deepEqual(result.views, ['redbox-hook-dev-only', 'redbox-hook-alpha'].map(name =>
+      path.join(appPath, 'node_modules', name, 'views')
+    ));
+    assert.deepEqual(result.assets, [path.join(appPath, 'node_modules/redbox-hook-beta/assets')]);
+  });
   it('returns resource roots in runtime override order', async () => {
     const result = await loadExtensions(appPath);
     for (const kind of ['views', 'assets'] as const) assert.deepEqual(result[kind], ['redbox-hook-beta', 'redbox-hook-alpha'].map(name => path.join(appPath, 'node_modules', name, kind)));
@@ -49,6 +61,11 @@ describe('declared extension page resources', () => {
       await write(path.join(appPath, 'node_modules', name, 'assets/styles/client-branding.css'), name);
     }
     const result = await loadExtensions(appPath);
+    for (const kind of ['views', 'assets'] as const) {
+      assert.deepEqual(result[kind], ['redbox-hook-alpha', 'redbox-hook-beta'].map(name =>
+        path.join(appPath, 'node_modules', name, kind)
+      ));
+    }
     const artifacts = new PageArtifacts(result.views, result.assets);
     assert.equal(artifacts.view('homepage', 'default', 'default'), path.join(appPath, 'node_modules/redbox-hook-alpha/views/default/default/homepage.ejs'));
     assert.equal(artifacts.find(result.assets, 'styles/client-branding.css'), path.join(appPath, 'node_modules/redbox-hook-alpha/assets/styles/client-branding.css'));

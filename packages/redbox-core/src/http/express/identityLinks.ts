@@ -36,7 +36,9 @@ export const identityLinkRoutes = [
     action,
   })),
 ];
+export const portalIdentityLinkRoutes = identityLinkRoutes.filter(route => route.action !== 'getUsers');
 export interface IdentityLinksHttpInput {
+  readonly composedAdminUsers?: boolean;
   readonly users: Pick<
     Users.Users,
     | 'getUsersForBrand'
@@ -70,7 +72,7 @@ function text(value: unknown, required = true): string {
   return value;
 }
 export function mountIdentityLinkRoutes(router: Router, input: IdentityLinksHttpInput): void {
-  const bindings = identityLinkRoutes.map(route => ({
+  const bindings = (input.composedAdminUsers ? portalIdentityLinkRoutes : identityLinkRoutes).map(route => ({
     route,
     policies: bindHttpPolicies(resolveEffectivePolicies(route, input.policyConfiguration), input.policies),
   }));

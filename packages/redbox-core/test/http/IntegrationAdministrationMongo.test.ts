@@ -1,5 +1,11 @@
+import { createHash } from 'node:crypto';
+import * as sinon from 'sinon';
+import { FigshareVocabularyError, type FigshareVocabularyErrorCode } from '../../src/services/figshare-v2/vocabulary-errors';
+import { readEmailTemplateDefault } from '../../src/services/EmailTemplateService';
+import { inspectGraphqlNamedQuery } from '../../src/services/named-query/graphql-validation';
+import { queryPorts, reportPorts, queryErrors } from '../helpers/pageQueryPorts';
 import { createServer as createSmtpServer } from 'node:net';
-import { readFile, writeFile, mkdtemp, rm } from 'node:fs/promises';
+import { readFile, writeFile, mkdtemp, rm, readdir } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { Services as Email } from '../../src/integrations/Email';
@@ -9,7 +15,7 @@ import { dompurify } from '../../src/config/dompurify.config';
 import { StreamingMultipart } from '../../src/http/express/multipart';
 import { mountDatastreamWriteRoutes } from '../../src/http/express/datastreamWrites';
 import { mountDatastreamReadRoutes } from '../../src/http/express/datastreamReads';
-import { mountBrandingUploadRoutes } from '../../src/http/express/brandingUploads';
+import { mountBrandingUploadRoutes, brandingUploadRoutes } from '../../src/http/express/brandingUploads';
 import { Services as Logos } from '../../src/branding/BrandingLogo';
 import { Services as Sanitizer } from '../../src/forms/DomSanitizer';
 import assert from 'node:assert/strict';
@@ -30,16 +36,16 @@ import { Services as Queries } from '../../src/queries/NamedQueries';
 import { getBrandingRepository } from '../../src/persistence/branding/runtime';
 import { getReferenceRepositories } from '../../src/persistence/reference/runtime';
 import { ensureCachePersistenceIndex } from '../../src/persistence/cache/preflight';
-import { initializeCachePersistence, getCacheEntryRepository } from '../../src/persistence/cache/runtime';
+import { initializeOwnedCachePersistence, getCacheEntryRepository } from '../../src/persistence/cache/runtime';
 import { ensureConfigurationPersistenceIndexes } from '../../src/persistence/configuration/preflight';
 import {
-  initializeConfigurationPersistence,
+  initializeOwnedConfigurationPersistence,
   getConfigurationRepositories,
 } from '../../src/persistence/configuration/runtime';
 import { ensureVocabularyPersistenceIndexes } from '../../src/persistence/vocabulary/preflight';
-import { initializeVocabularyPersistence, getVocabularyRepositories } from '../../src/persistence/vocabulary/runtime';
+import { initializeOwnedVocabularyPersistence, getVocabularyRepositories } from '../../src/persistence/vocabulary/runtime';
 import { ensureSiemPersistenceIndexes } from '../../src/persistence/siem/preflight';
-import { initializeSiemPersistence, getSiemRepository } from '../../src/persistence/siem/runtime';
+import { initializeOwnedSiemPersistence, getSiemRepository } from '../../src/persistence/siem/runtime';
 import { executeNamedQuery, namedQueryTarget } from '../../src/persistence/reference/NamedQueryExecution';
 import { AppConfigs } from '../../src/configuration/AppConfigs';
 import { ConfigModelRegistry } from '../../src/configuration/ConfigModelRegistry';
@@ -61,6 +67,8 @@ describe('owned integration administration on real Mongo HTTP and provider socke
   this.timeout(45000);
   let f: Awaited<ReturnType<typeof recordWriteFixture>>;
   let branding!: Branding.Branding, settings!: AppConfigs, vocabulary!: Vocabulary.VocabularyService;
+  let sanitizer: Sanitizer.DomSanitizer;
+  let catalogueService!: Figshare.FigshareVocabularyService;
   let smtpFailures = false;
   const deliveries: string[] = [];
   let mailDirectory = '';
@@ -111,13 +119,13 @@ describe('owned integration administration on real Mongo HTTP and provider socke
       assert(address && typeof address === 'object');
       endpoint = 'http://127.0.0.1:' + address.port;
       await ensureCachePersistenceIndex(fixture.owner);
-      await initializeCachePersistence(fixture.owner);
+      await initializeOwnedCachePersistence(fixture.owner);
       await ensureConfigurationPersistenceIndexes(fixture.owner);
-      await initializeConfigurationPersistence(fixture.owner);
+      await initializeOwnedConfigurationPersistence(fixture.owner);
       await ensureVocabularyPersistenceIndexes(fixture.owner);
-      await initializeVocabularyPersistence(fixture.owner);
+      await initializeOwnedVocabularyPersistence(fixture.owner);
       await ensureSiemPersistenceIndexes(fixture.owner);
-      await initializeSiemPersistence(fixture.owner);
+      await initializeOwnedSiemPersistence(fixture.owner);
       const brands = [fixture.brand, fixture.otherBrand].map(b => Object.assign(new BrandingModel(), b));
       settings = new AppConfigs({
         repository: getConfigurationRepositories(fixture.owner),
@@ -137,7 +145,18 @@ describe('owned integration administration on real Mongo HTTP and provider socke
         rootContext: 'portal',
         positiveInt: (_key, fallback) => fallback,
       });
+      sanitizer = new Sanitizer.DomSanitizer({ config: { dompurify }, log: nothingLogger });
+      const logos = new Logos.BrandingLogo({
+        uploadImage: input => branding.uploadImage(input),
+        repository: getBrandingRepository(fixture.owner),
+        disk: () => bindings.disks.primaryDisk(),
+        legacyDatabase: async () => fixture.native.db(),
+        sanitize: svg => sanitizer.sanitize(svg),
+        config: {},
+        log: nothingLogger,
+      });
       branding = new Branding.Branding({
+        logo: logos, disk: () => bindings.disks.primaryDisk(),
         repository: getBrandingRepository(fixture.owner),
         cacheEntries: () => getCacheEntryRepository(fixture.owner),
         log: nothingLogger,
@@ -154,13 +173,15 @@ describe('owned integration administration on real Mongo HTTP and provider socke
         defaultBrand: () => fixture.brand.id,
       });
       const queries = new Queries.NamedQueryService({
+        ...queryPorts(fixture.owner),
         queries: getReferenceRepositories(fixture.owner).namedQueries,
         log: nothingLogger,
-        config: { namedQuery: { supportedCollections: ['user'] } },
         target: name => namedQueryTarget(fixture.owner, name),
         execute: (request, count) => executeNamedQuery(fixture.owner, request, count),
       });
       const lookups = new FormVocabulary.FormVocabulary({
+        inspectGraphql: inspectGraphqlNamedQuery,
+        bootstrapSchema: (brand, portal) => queryPorts(fixture.owner).graphql.getBootstrapReadSchema(brand, portal),
         config: {
           external: { fixture: { method: 'get', url: endpoint + '/lookup?q=${query}', options: {} } },
           services: { selected: { serviceName: 'lookup', methodName: 'selected' } },
@@ -178,6 +199,7 @@ describe('owned integration administration on real Mongo HTTP and provider socke
             : undefined,
       });
       const figshare = new Figshare.FigshareVocabularyService({
+        claims: getCacheEntryRepository(fixture.owner),
         repository: getVocabularyRepositories(fixture.owner),
         log: nothingLogger,
         brandName: id => brands.find(b => b.id === id)?.name ?? id,
@@ -240,15 +262,20 @@ describe('owned integration administration on real Mongo HTTP and provider socke
       await once(smtp, 'listening');
       const smtpAddress = smtp.address();
       assert(smtpAddress && typeof smtpAddress === 'object');
-      const email = new Email.Email({
-        config: {
-          ...emailnotification,
-          settings: {
-            ...emailnotification.settings,
-            templateDir: mailDirectory + '/',
-            serverOptions: { host: '127.0.0.1', port: smtpAddress.port, secure: false },
-          },
+      const mailConfig = {
+        ...emailnotification,
+        settings: {
+          ...emailnotification.settings,
+          templateDir: mailDirectory + '/',
+          serverOptions: { host: '127.0.0.1', port: smtpAddress.port, secure: false },
         },
+      };
+      const email = new Email.Email({
+        brand: id => brands.find(brand => brand.id === id),
+        resolveTemplate: async name => readEmailTemplateDefault(name, mailConfig),
+        enrich: bindings.writer.enrichWithRelatedMetadata.bind(bindings.writer),
+        sanitize: body => sanitizer.sanitizeEmail(body),
+        config: mailConfig,
         log: nothingLogger,
         templateContext: {},
         resolveHook: name => {
@@ -275,15 +302,6 @@ describe('owned integration administration on real Mongo HTTP and provider socke
         drain: () => multipart.drain(),
         close: () => multipart.close(),
       });
-      const sanitizer = new Sanitizer.DomSanitizer({ config: { dompurify }, log: nothingLogger });
-      const logos = new Logos.BrandingLogo({
-        repository: getBrandingRepository(fixture.owner),
-        disk: () => bindings.disks.primaryDisk(),
-        legacyDatabase: async () => fixture.native.db(),
-        sanitize: svg => sanitizer.sanitize(svg),
-        config: {},
-        log: nothingLogger,
-      });
       registerPersistenceResource(fixture.owner, 'integration-logos', {
         quiesce: () => logos.quiesce(),
         drain: () => logos.drain(),
@@ -302,9 +320,14 @@ describe('owned integration administration on real Mongo HTTP and provider socke
         multipart,
         staging: bindings.disks.stagingDisk(),
       });
-      mountBrandingOperationRoutes(router, { ...common, branding });
+      mountBrandingOperationRoutes(router, {
+        ...common,
+        branding,
+        defaultImage: async () => { throw new Error('Unexpected default asset request'); }
+      });
+      catalogueService = figshare;
       mountFigshareAdministrationRoutes(router, { ...common, vocabulary: figshare });
-      mountFormVocabularyRoutes(router, { ...common, vocabulary, lookups });
+      mountFormVocabularyRoutes(router, { queryErrors, ...common, vocabulary, lookups });
       mountSiemWriteRoutes(router, { ...common, settings, forwarding });
       mountAdminOperationRoutes(router, {
         ...common,
@@ -371,9 +394,12 @@ describe('owned integration administration on real Mongo HTTP and provider socke
     const token = await fetch(f.url + '/csrfToken', { headers: { Cookie: cookie } });
     return { Cookie: cookie, 'X-CSRF-Token': (await token.json())._csrf };
   }
-  it('mounts 24 branding and 19 Figshare declarations without legacy imports', () => {
-    assert.equal(brandingOperationRoutes.length, 24);
-    assert.equal(figshareAdministrationRoutes.length, 19);
+  it('mounts 26 branding and 20 Figshare declarations without legacy imports', () => {
+    assert.equal(brandingOperationRoutes.length, 26);
+    assert.equal(brandingUploadRoutes.length, 6);
+    const routes = [...brandingOperationRoutes, ...brandingUploadRoutes];
+    assert.equal(new Set(routes.map(route => route.method + ' ' + route.path)).size, 32);
+    assert.equal(figshareAdministrationRoutes.length, 20);
   });
   it('waits for the complete login before reusing its browser cookie', async () => {
     const entered = Promise.withResolvers<void>(), release = Promise.withResolvers<void>(),
@@ -510,6 +536,42 @@ describe('owned integration administration on real Mongo HTTP and provider socke
     assert.equal((await request('POST', '/action/selected', {}, cookie)).response.status, 200);
     assert.equal(actionCalls, 1);
   });
+  it('preserves Figshare vocabulary error envelopes and hides unexpected provider failures', async () => {
+    const cases: [FigshareVocabularyErrorCode | null, number, string][] = [
+      ['relationship-boundary', 404, 'Not found'],
+      ['preview-expired', 410, 'Preview expired'],
+      ['stale-preview', 409, 'Conflict'],
+      ['crosswalk-revision', 409, 'Conflict'],
+      ['catalogue-invalid', 422, 'Unprocessable request'],
+      ['snapshot-too-large', 422, 'Catalogue too large'],
+      ['transport', 502, 'Figshare unavailable'],
+      [null, 500, 'Operation failed'],
+    ];
+    const discover = sinon.stub(catalogueService, 'discoverTaxonomies');
+    try {
+      for (const [code, status, title] of cases) {
+        const detail = code ? 'Safe public detail' : 'Review current state before retrying.';
+        discover.rejects(Object.assign(code ? new FigshareVocabularyError(code, detail) : new Error('private-message'),
+          { config: { authorization: 'private-token' }, responseBody: 'private-response' }));
+        for (const version of ['1.0', '2.0']) {
+          const response = await fetch(f.url + '/default/rdmp/api/figshare-vocabularies/catalogues?scope=public', {
+            headers: { ...f.headers, 'X-ReDBox-Api-Version': version },
+          });
+          assert.equal(response.status, status);
+          assert.equal(response.headers.get('cache-control'), 'no-cache, private');
+          assert.equal(response.headers.get('pragma'), 'no-cache');
+          assert.equal(response.headers.get('expires'), '0');
+          assert.deepEqual(await response.json(), version === '2.0'
+            ? { errors: [{ title, detail }], meta: {} }
+            : { message: title, details: detail });
+        }
+      }
+      assert.equal(discover.callCount, cases.length * 2);
+    } finally {
+      discover.restore();
+    }
+  });
+
   it('discovers, previews and applies a live Figshare catalogue with persisted crosswalks and retry behavior', async () => {
     const catalogue = await request('GET', '/api/figshare-vocabularies/catalogues?scope=public');
     assert.equal(catalogue.response.status, 200, JSON.stringify(catalogue.body));
@@ -540,6 +602,24 @@ describe('owned integration administration on real Mongo HTTP and provider socke
     });
     assert.equal(repeat.response.status, 200, JSON.stringify(repeat.body));
     assert.equal(repeat.body.data.sourceId, applied.body.data.sourceId);
+    const sourcePath = '/api/figshare-vocabularies/sources/' + applied.body.data.sourceId;
+    const session = await browser();
+    const source = await request('GET', sourcePath, undefined, session);
+    assert.equal(source.response.status, 200);
+    const change = {
+      expectedRevision: source.body.data.settingsRevision,
+      displayName: 'Updated taxonomy',
+      scope: 'public',
+      archived: false,
+      syncSchedule: 'manual',
+    };
+    assert.equal((await request('PUT', sourcePath, change, { Cookie: session.Cookie })).response.status, 403);
+    assert.equal((await request('PUT', sourcePath, change)).response.status, 403);
+    const updated = await request('PUT', sourcePath, change, session);
+    assert.equal(updated.response.status, 200);
+    assert.equal(updated.body.data.displayName, change.displayName);
+    assert.equal(updated.body.data.settingsRevision, change.expectedRevision + 1);
+    assert.equal((await request('PUT', sourcePath, change, session)).response.status, 409);
     const before = calls;
     assert.equal(
       (await request('POST', '/api/figshare-vocabularies/sources/' + f.otherBrand.id + '/preview', {})).response.status,
@@ -648,16 +728,42 @@ describe('owned integration administration on real Mongo HTTP and provider socke
       ),
       'logo.svg'
     );
-    const response = await fetch(f.url + '/default/rdmp/api/branding/logo', {
+    const repository = getBrandingRepository(f.owner);
+    const before = await repository.getBrand({ id: f.brand.id });
+    const revision = (await branding.getAdminState('default')).draft.revision;
+    const staged = async () => (await readdir(f.directory, { recursive: true, withFileTypes: true }))
+      .filter(entry => entry.isFile() && entry.parentPath.startsWith(join(f.directory, 'staging')))
+      .map(entry => entry.name).sort();
+    const initial = await staged();
+    const attempt = () => fetch(f.url + '/default/rdmp/api/branding/logo', {
       method: 'POST',
       headers: { ...f.headers, 'X-ReDBox-Api-Version': '2.0' },
       body: file,
     });
+    assert.equal((await attempt()).status, 409);
+    assert.deepEqual(await repository.getBrand({ id: f.brand.id }), before);
+    assert.deepEqual(await staged(), initial);
+    file.set('expectedDraftRevision', String(revision));
+    const response = await attempt();
     const body = await response.json();
     assert.equal(response.status, 200, JSON.stringify(body));
     assert(body.data.hash);
     const current = await getBrandingRepository(f.owner).getBrand({ id: f.brand.id });
-    assert(current?.logo?.storageKey);
+    const logo = current?.draftImages?.logo;
+    assert(logo?.storageKey);
+    assert.equal(logo.sha256, body.data.hash);
+    assert.deepEqual(current?.logo, before?.logo);
+    const bytes = Buffer.from(await f.disks.primaryDisk().getBytes(logo.storageKey));
+    assert.equal(createHash('sha256').update(bytes).digest('hex'), body.data.hash);
+    const source = file.get('logo');
+    assert(source instanceof Blob);
+    const sanitized = sanitizer.sanitize(await source.text());
+    assert.equal(sanitized.safe, true);
+    assert.deepEqual(bytes, Buffer.from(sanitized.sanitized));
+    assert.deepEqual(await staged(), initial);
+    assert.equal((await attempt()).status, 409);
+    assert.deepEqual(await repository.getBrand({ id: f.brand.id }), current);
+    assert.deepEqual(await staged(), initial);
     const bad = new FormData();
     bad.append('face', new Blob(['not a font']), 'bad.woff2');
     bad.append('expectedDraftRevision', String((await branding.getAdminState('default')).draft.revision));
@@ -722,11 +828,14 @@ describe('owned integration administration on real Mongo HTTP and provider socke
   it('indexes persisted records and limits removeAll to the authenticated brand in actual Solr', async () => {
     const created = await request('POST', '/api/records/metadata/dataRecord', { metadata: { title: 'Indexed owner' } });
     assert.equal(created.response.status, 201, JSON.stringify(created.body));
+    const indexedRecord = await f.storage.getMeta(created.body.data.oid);
+    assert(indexedRecord);
     await f.search.index('foreign-index-fixture', {
+      ...indexedRecord,
       redboxOid: 'foreign-index-fixture',
       metadata: { title: 'Foreign' },
-      metaMetadata: { brandId: f.otherBrand.id, type: 'dataRecord' },
-      authorization: { view: [], edit: [] },
+      metaMetadata: { ...indexedRecord.metaMetadata, brandId: f.otherBrand.id, type: 'dataRecord' },
+      authorization: { ...indexedRecord.authorization, view: [], edit: [] },
     });
     assert.equal((await request('POST', '/api/search/index?oid=' + created.body.data.oid, {})).response.status, 200);
     assert.equal((await request('POST', '/api/search/index?oid=foreign-index-fixture', {})).response.status, 404);

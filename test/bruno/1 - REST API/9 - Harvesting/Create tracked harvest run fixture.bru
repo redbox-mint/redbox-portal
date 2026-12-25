@@ -16,6 +16,7 @@ headers {
 }
 
 script:pre-request {
+  require("./bruno-helpers.js").guard(bru, req);
   var unique = Date.now().toString().slice(-10);
   bru.setEnvVar('trackedHarvestId', 'tracked-' + unique);
   bru.setEnvVar('trackedHarvestSourceRunId', 'source-run-' + unique);

@@ -87,3 +87,7 @@ tests {
     expect(payload.destinations[0].headers["Accept"]).to.equal("application/json");
   });
 }
+
+script:pre-request {
+  require("./bruno-helpers.js").guard(bru, req);
+}

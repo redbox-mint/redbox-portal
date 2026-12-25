@@ -1,0 +1,168 @@
+networks:
+  main:
+
+x-rbportal-env: &rbportal-env
+  - NODE_ENV=integrationtest
+  - RBPORTAL_EXPRESS_TEST_PROFILE=mocha
+  - REDBOX_APPLICATION_CONFIG=/opt/redbox-portal/support/integration-testing/express-integration.config.cjs
+  - REDBOX_SESSION_SECRET=integrationtest-only-v6-session-secret-at-least-32
+  - PORT=1500
+  - LOAD_DEFAULT_FORMS=true
+  - datacite_username=${datacite_username:-}
+  - datacite_password=${datacite_password:-}
+  - datacite_doiPrefix=${datacite_doiPrefix:-}
+  - RUN_LIVE_INTEGRATION_TESTS=${RUN_LIVE_INTEGRATION_TESTS:-false}
+  - CI=${CI:-false}
+  - RBPORTAL_REMOTE_DEBUG=${RBPORTAL_REMOTE_DEBUG:-}
+  - RBPORTAL_MOCHA_TEST_PATHS=${RBPORTAL_MOCHA_TEST_PATHS:-}
+  - RBPORTAL_MOCHA_LAYOUT=${RBPORTAL_MOCHA_LAYOUT:-image}
+  - RBPORTAL_COVERAGE_DIR=/tmp/coverage/mocha
+
+x-rbportal-depends: &rbportal-depends
+  keycloak:
+    condition: 'service_healthy'
+  mongodb:
+    condition: 'service_healthy'
+  solr:
+    condition: 'service_healthy'
+  email:
+    condition: 'service_healthy'
+
+x-rbportal-service: &rbportal-service
+  image: ${RBPORTAL_IMAGE:-qcifengineering/redbox-portal:develop}
+  pull_policy: 'missing'
+  volumes:
+    - '../../test:/opt/redbox-portal/test:ro'
+    - '../../support:/opt/redbox-portal/support:ro'
+    - '../../typescript:/opt/redbox-portal/typescript:ro'
+    - '../../coverage/mocha-express:/tmp/coverage/mocha'
+    - '../../.tmp/junit/backend-mocha-express:/opt/redbox-portal/.tmp/junit/backend-mocha'
+    - '../../.tmp/attachments:/attachments'
+    - '../../tsconfig.json:/opt/redbox-portal/tsconfig.json:ro'
+    - '../resources/development/bootstrap-data:/opt/redbox-portal/bootstrap-data:ro'
+  depends_on: *rbportal-depends
+  expose:
+    - '1500'
+  environment: *rbportal-env
+  networks:
+    main:
+      aliases:
+        - redboxportal
+  init: true
+  entrypoint:
+    - bash
+    - /opt/redbox-portal/support/integration-testing/run-mocha-express.sh
+
+services:
+  redboxportal:
+    <<: *rbportal-service
+    profiles: [portal]
+    user: '${UID:-1000}:${GID:-1000}'
+  redboxportal-mount:
+    <<: *rbportal-service
+    profiles: [mount]
+    ports: []
+    entrypoint: ['bash', '/mnt/source/support/integration-testing/run-mocha-express.sh']
+    working_dir: /mnt/source
+    volumes:
+      - '../../packages:/mnt/source/packages:ro'
+      - '../../angular:/mnt/source/angular:ro'
+      - '../../config:/mnt/source/config:ro'
+      - '../../api:/mnt/source/api:ro'
+      - '../../scripts:/mnt/source/scripts:ro'
+      - '../../views:/mnt/source/views:ro'
+      - '../../assets:/mnt/source/assets:ro'
+      - '../../typescript:/mnt/source/typescript:ro'
+      - '../../language-defaults:/mnt/source/language-defaults:ro'
+      - '../../support/integration-testing:/mnt/source/support/integration-testing:ro'
+      - '../../support/build:/mnt/source/support/build:ro'
+      - '../../support/resources/development/bootstrap-data:/mnt/source/support/resources/development/bootstrap-data:ro'
+      - '../../package.json:/mnt/source/package.json:ro'
+      - '../../package-lock.json:/mnt/source/package-lock.json:ro'
+      - '../../.nvmrc:/mnt/source/.nvmrc:ro'
+      - '../../.npmrc:/mnt/source/.npmrc:ro'
+      - '../../Dockerfile:/mnt/source/Dockerfile:ro'
+      - '../../.dockerignore:/mnt/source/.dockerignore:ro'
+      - '../../app.js:/mnt/source/app.js:ro'
+      - '../../app.integrationtest.js:/mnt/source/app.integrationtest.js:ro'
+      - '../../app.express.cjs:/mnt/source/app.express.cjs:ro'
+      - '../../tsconfig.json:/mnt/source/tsconfig.json:ro'
+      - '../../test:/mnt/source/test:ro'
+      - '../../.tmp/attachments:/attachments'
+      - '../../.tmp/junit/backend-mocha-express:/mnt/junit'
+      - '../../coverage/mocha-express:/tmp/coverage/mocha'
+  mongodb:
+    volumes:
+      - '../resources/mongodb-persistence-indexes.js:/docker-entrypoint-initdb.d/20-persistence-indexes.js:ro'
+    image: mongo:latest@sha256:b0c835c26e5997413e985000f1013c275377cd9607761c1784d486f6dd620b7f
+    pull_policy: 'always'
+    networks:
+      main:
+        aliases:
+          - mongodb
+    healthcheck:
+      test: ['CMD', 'mongosh', '--quiet', '--host', 'mongodb', '--eval', 'quit(db.adminCommand({ping:1}).ok === 1 ? 0 : 1)']
+      interval: '10s'
+      timeout: '5s'
+      retries: 10
+      start_period: '30s'
+  solr:
+    image: solr:latest@sha256:f396e075c4a09e1ec5009fa736792b80e5886319804817e7e334d1c8f05e9c58
+    pull_policy: 'always'
+    expose:
+      - '8983'
+    healthcheck:
+      test: ['CMD-SHELL', 'curl http://localhost:8983']
+      interval: '10s'
+      timeout: '5s'
+      retries: 10
+      start_period: '30s'
+    volumes:
+      - './solr.in.sh:/etc/default/solr.in.sh'
+    networks:
+      main:
+        aliases:
+          - solr
+    entrypoint:
+      - docker-entrypoint.sh
+      - solr-precreate
+      - redbox
+  keycloak:
+    image: quay.io/keycloak/keycloak:26.8.3-0
+    pull_policy: 'always'
+    expose:
+      - '8080'
+    healthcheck:
+      test: ['CMD-SHELL', "/usr/bin/bash -c 'true </dev/tcp/127.0.0.1/8080'"]
+      interval: '10s'
+      timeout: '5s'
+      retries: 10
+      start_period: '30s'
+    volumes:
+      - './keycloakdb/import:/opt/keycloak/data/import:ro'
+    networks:
+      main:
+        aliases:
+          - keycloak
+    command:
+      - start-dev
+      - --import-realm
+  email:
+    image: axllent/mailpit:latest@sha256:0790692be935ea4420d085694f7985b1f692ca6a8771ab0e0bd8ba75ac180498
+    pull_policy: 'always'
+    expose:
+      - '1025'
+      - '8025'
+    environment:
+      MP_MAX_MESSAGES: 5000
+      MP_DATABASE: '/data/mailpit.db'
+      MP_SMTP_AUTH_ACCEPT_ANY: 1
+      MP_SMTP_AUTH_ALLOW_INSECURE: 1
+      TZ: 'Australia/Brisbane'
+    volumes:
+      - '../../.tmp/email:/data'
+    networks:
+      main:
+        aliases:
+          - 'email'
+          - 'integration-testing-email-1'

@@ -1,8 +1,8 @@
 # V6 startup configuration
 
 Use the narrow `@researchdatabox/redbox-core/configuration` public entry. This
-contract serves the v6 Express host and maintenance. `npm start` and Docker run
-`app.express.cjs`. P8 removes the comparison scripts and adapters. Internal-default
+contract serves the v6 Express host and maintenance. `npm start` uses the `app.js` forwarding entry and Docker runs
+`app.express.cjs`. The Express-only release removed the comparison scripts and adapters. Internal-default
 promotion does not establish production release acceptance; institution
 qualification and the final artifact evidence remain release gates.
 
@@ -166,7 +166,7 @@ adapter was removed in P8; extensions use the explicit public helper and inputs.
 
 Neutral extensions use config declarations, selected factories, package-relative
 view/asset roots and awaited bootstrap work. They do not call `mergeHookConfig`.
-P8 removes legacy file walking, implicit locale/file copying and service/controller
+V6 removed legacy file walking, implicit locale/file copying and service/controller
 injection with the comparison adapter. Use the owned static build and selected
 package-relative roots for assets, and bind application-data writes to explicit
 awaited migration/bootstrap operations. Those operations finish before normal
@@ -249,3 +249,13 @@ validation with this section and the matching client-compatibility section. The
 recorded inventory's unresolved expressions are never executed to manufacture a
 fixture or a credential. Their owning source module and migration disposition
 remain visible for review.
+
+## Portal-specific overrides
+
+
+
+Use `loadPortalConfiguration` for portal sections. It additionally supports
+`REDBOX_GENERATION_ENABLED` (true or false),
+`REDBOX_GENERATION_ARTIFACTS_ENCRYPTION_KEY_REF`,
+`REDBOX_GENERATION_QUEUE_CONCURRENCY` and
+`REDBOX_GENERATION_QUEUE_LOCK_LIFETIME_MS`. These settings belong to the portal loader. Keep them out of the narrow deployment helper.

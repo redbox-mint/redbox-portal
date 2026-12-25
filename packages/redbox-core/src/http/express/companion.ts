@@ -58,7 +58,7 @@ export class CompanionUploads {
       throw new TypeError('Companion requires a secret of at least 32 characters and canonical origins.');
     if (!input.options.uploadUrls?.length)
       throw new TypeError('Companion requires an explicit nonempty upload destination allowlist.');
-    // These optional process-wide services expose no public close handle in 7.1.1.
+    // These optional process-wide services expose no public close handle in 7.2.4.
     if (
       Reflect.get(options, 'redisUrl') ||
       Reflect.get(options, 'redisOptions') ||
@@ -89,7 +89,11 @@ export class CompanionUploads {
     Reflect.set(globalThis, processOwner, this);
     const companion = await loadCompanionWithSafeLogging();
     if (this.closing) throw new Error('Companion stopped during initialization.');
-    this.provider = companion.app({ ...this.input.options, corsOrigins: [...this.input.origins] });
+    const options = { ...this.input.options, corsOrigins: [...this.input.origins] };
+    // The development credentials endpoint writes the supplied secret directly to console.
+    if (Reflect.get(options, 'testDynamicOauthCredentials'))
+      throw new TypeError('Owned Companion does not support the dynamic credentials test endpoint.');
+    this.provider = companion.app(options);
     this.provider.emitter.on('upload-start', this.started);
     this.dedicated = createServer(); // Deliberately never listens on a port.
     // The real host already parsed the upgrade. Make our unlistened bridge
@@ -252,7 +256,7 @@ export class CompanionUploads {
 export function mountCompanionRoutes(
   router: Router,
   input: {
-    uploads: CompanionUploads;
+    uploads: Pick<CompanionUploads, 'handle'>;
     path: string;
     /** Canonical browser destination supplied by the application, never request headers. */
     appUrl?: string;

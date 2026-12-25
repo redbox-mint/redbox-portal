@@ -37,3 +37,7 @@ tests {
       expect(jsonData.data).to.have.property('slug');
   });
 }
+
+script:pre-request {
+  require("./bruno-helpers.js").guard(bru, req);
+}

@@ -1,5 +1,12 @@
+import { PersistenceError } from '../errors';
 import { prismaModelRow } from '../prisma/modelRow';
-import { normalizeMetadataRow, optionalIdentifier, normalizeAccessEvent, optionalString } from './attachmentValues';
+import {
+  normalizeMetadataRow,
+  optionalIdentifier,
+  normalizeAccessEvent,
+  optionalString,
+  stagingIdentifier,
+} from './attachmentValues';
 import { createHash, randomUUID } from 'node:crypto';
 import type { Document } from 'mongodb';
 import type { CorePrismaClient } from '../prisma/client';
@@ -22,6 +29,13 @@ export interface AttachmentAuditInput {
   emitAccessEvent?(event: AttachmentAccessAuditInput & { brandId?: string }): Promise<unknown>;
   retainFollowup?(work: Promise<void>): Promise<void>;
 }
+
+function stagingOwnership(row: AttachmentMetadataAttributes) {
+  const actorId = stagingIdentifier(row.stagingActorId);
+  const brandId = stagingIdentifier(row.stagingBrandId);
+  return { ...(actorId && { actorId }), ...(brandId && { brandId }) };
+}
+
 export namespace Services {
   const STAGING_COORDINATOR_OID = '__global_attachment_staging__';
   const STAGING_COORDINATOR_LEASE_MS = 5 * 60 * 1000;
@@ -76,7 +90,7 @@ export namespace Services {
     public async upsert(row: AttachmentMetadataInput): Promise<void> {
       const storageKey = String(row.storageKey ?? '').trim();
       if (!storageKey) {
-        throw new Error('AttachmentMetadataService.upsert requires storageKey');
+        throw new PersistenceError('storage-validation', 'AttachmentMetadataService.upsert requires storageKey');
       }
 
       const payload = normalizeMetadataRow(row);
@@ -356,8 +370,7 @@ export namespace Services {
             generation,
             token,
             phase: 'checking',
-            actorId: row.stagingActorId,
-            brandId: row.stagingBrandId,
+            ...stagingOwnership(claimed),
           });
       }
       const staleRows = await this.metadataRows(
@@ -397,16 +410,7 @@ export namespace Services {
           }
         );
         if (reclaimed)
-          claims.push({
-            oid,
-            attachmentId,
-            fileId,
-            generation,
-            token,
-            phase,
-            actorId: row.stagingActorId,
-            brandId: row.stagingBrandId,
-          });
+          claims.push({ oid, attachmentId, fileId, generation, token, phase, ...stagingOwnership(reclaimed) });
       }
       return claims;
     }
@@ -663,15 +667,14 @@ export namespace Services {
 
         await this.appendAccessAudit(normalizedEvent as AttachmentAccessAuditAttributes);
         try {
-          if (this.audit.emitAccessEvent) {
-            const followup = this.audit
-              .emitAccessEvent({ ...normalizedEvent, brandId: optionalString(event.brandId) })
-              .then(
-                () => undefined,
-                () => {
-                  this.audit.log.error(`${this.logHeader} SIEM attachment audit emit failed`);
-                }
-              );
+          const emit = this.audit.emitAccessEvent;
+          if (emit) {
+            const followup = emit.call(this.audit, { ...normalizedEvent, brandId: optionalString(event.brandId) }).then(
+              () => undefined,
+              () => {
+                this.audit.log.error(`${this.logHeader} SIEM attachment audit emit failed`);
+              }
+            );
             await (this.audit.retainFollowup ? this.audit.retainFollowup(followup) : followup);
           }
         } catch {

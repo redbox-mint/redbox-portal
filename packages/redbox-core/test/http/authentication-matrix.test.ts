@@ -174,7 +174,7 @@ async function fixture(
       const row = users.find(user => user.id === where.id);
       if (!row) return [];
       Object.assign(row, structuredClone(value));
-      writes.push('update');
+      writes.push(Object.hasOwn(value, 'lastLogin') ? 'lastLogin' : 'update');
       return [structuredClone(row)];
     },
     async verifyPassword(_id: string, password: string) {
@@ -293,6 +293,7 @@ async function fixture(
   let failures = 0;
   mountAuthenticationRoutes(router, {
     passport: auth.passport,
+    recordSuccessfulLogin: result => accounts.recordSuccessfulLogin(result),
     identity,
     rootContext: root,
     defaultBrand: 'default',
@@ -605,13 +606,17 @@ describe('authentication method compatibility matrix', function () {
               if (state === 'first') {
                 assert.equal(f.users.length, 1);
                 assert.deepEqual(f.users[0].roles, ['role-default']);
-                assert.deepEqual(f.writes, ['create']);
+                assert.deepEqual(f.writes, ['create', 'lastLogin']);
               }
             } else {
               assert.equal(cookie(response), '', 'denied login issues no session');
               if (method === 'local' || method === 'session') assert.equal(JSON.parse(body).user, false);
               if (state === 'first') assert.equal(f.users.length, 0);
             }
+            // The session variant starts with a local login. The info request above resumes it.
+            const interactive = allowed && method !== 'bearer';
+            assert.equal(f.writes.filter(write => write === 'lastLogin').length, interactive ? 1 : 0);
+            assert.deepEqual(f.users.filter(row => row.lastLogin != null).map(row => row.id), interactive ? ['user'] : []);
             if (['disabled', 'disabled-primary'].includes(state)) assert.equal(f.writes.length, 0);
             if (state === 'other-brand')
               assert.deepEqual(f.users[0].roles, ['role-other'], 'login cannot grant a foreign account new membership');

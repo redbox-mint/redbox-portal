@@ -1,7 +1,8 @@
-import { firstValueFrom } from 'rxjs';
 import _ from 'lodash';
 import type { ILogger } from '@researchdatabox/sails-ng-common';
 import type { ReferenceRepositories } from '../persistence/reference/ReferenceRepositories';
+import { DASHBOARD_LEGACY_OVERRIDE_KEY, DASHBOARD_LEGACY_SNAPSHOT_KEY, RESERVED_DASHBOARD_APP_CONFIG_KEYS } from '../configuration/dashboardKeys';
+import { firstValueFrom } from 'rxjs';
 import { BrandingModel } from '../model/storage/BrandingModel';
 import type { DashboardViewDefinition } from '../config/dashboardview.config';
 import type { DashboardAggregate as DashboardConfigurationAttributes } from '../persistence/configuration/ConfigurationRepositories';
@@ -30,7 +31,7 @@ import {
   setTargetSettings,
   targetKey,
   targetLabel,
-  validateDashboardSettings,
+  validateDashboardSettings
 } from '../configmodels/DashboardSettings';
 import {
   DASHBOARD_SYSTEM_FIELDS,
@@ -38,7 +39,7 @@ import {
   collectSettingsFieldPaths,
   flattenRecordJsonSchema,
   isKnownFieldPath,
-  labelForFieldPath,
+  labelForFieldPath
 } from '../configmodels/DashboardFieldCatalogue';
 import type { FormRecordAccessContext } from '../forms/Forms';
 import type { DescribeRecordStageSchemaRequest, DescribeRecordStageSchemaResult } from '../recordSchema/RecordSchema';
@@ -50,8 +51,9 @@ import {
   LegacyOverrideInput,
   LegacyRecordTypeInput,
   convertLegacyDashboardConfiguration,
-  summariseLegacyConversion,
+  summariseLegacyConversion
 } from './DashboardLegacyConversion';
+
 
 type AnyRecord = Record<string, unknown>;
 
@@ -77,16 +79,7 @@ interface DashboardMigrationResolutions {
 
 /** Name of the app-local migration wrapper that runs the legacy conversion. */
 export const DASHBOARD_CONFIGURATION_MIGRATION_NAME = '20260925T000000-dashboard-stage-configuration';
-export {
-  DASHBOARD_LEGACY_SNAPSHOT_KEY,
-  DASHBOARD_LEGACY_OVERRIDE_KEY,
-  RESERVED_DASHBOARD_APP_CONFIG_KEYS,
-} from '../configuration/dashboardKeys';
-import {
-  DASHBOARD_LEGACY_SNAPSHOT_KEY,
-  DASHBOARD_LEGACY_OVERRIDE_KEY,
-  RESERVED_DASHBOARD_APP_CONFIG_KEYS,
-} from '../configuration/dashboardKeys';
+export { DASHBOARD_LEGACY_OVERRIDE_KEY, DASHBOARD_LEGACY_SNAPSHOT_KEY, RESERVED_DASHBOARD_APP_CONFIG_KEYS };
 /** Headroom below MongoDB's 16MB document limit. */
 const MAX_DOCUMENT_BYTES = 15 * 1024 * 1024;
 /** Field catalogues are an authoring aid; a short cache avoids recompiling schemas for every validation. */
@@ -142,7 +135,7 @@ export namespace Services {
     'unsaved-source': 409,
     'settings-changed': 409,
     'legacy-operation-retired': 410,
-    'configuration-unavailable': 503,
+    'configuration-unavailable': 503
   };
 
   /** Typed domain error. Controllers translate `code` to a response status. */
@@ -257,13 +250,7 @@ export namespace Services {
    * template compilation) use this service as their single source.
    */
   export class DashboardConfig {
-    public async close(): Promise<void> {
-      this.fieldCatalogueCache.clear();
-      this.ready = false;
-      this.notReadyReason = 'Dashboard configuration has been stopped.';
-    }
-
-    public constructor(protected readonly input: DashboardConfigInput) {}
+    constructor(protected readonly input: DashboardConfigInput) {}
 
     private ready = false;
     private fieldCatalogueCache = new Map<string, { expires: number; value: Promise<DashboardFieldCatalogue> }>();
@@ -298,9 +285,9 @@ export namespace Services {
           schemaVersion: DASHBOARD_CONFIGURATION_SCHEMA_VERSION,
           workflows: configData.workflows ?? {},
           views: configData.views ?? {},
-          contexts: configData.contexts ?? {},
+          contexts: configData.contexts ?? {}
         },
-        provenance: (record.provenance ?? {}) as AnyRecord,
+        provenance: (record.provenance ?? {}) as AnyRecord
       };
     }
 
@@ -312,10 +299,7 @@ export namespace Services {
     private async requireDocument(brand: BrandingModel): Promise<LoadedDocument> {
       const doc = await this.loadDocument(String(brand.id));
       if (!doc) {
-        throw new DashboardConfigError(
-          'configuration-unavailable',
-          this.ready ? `Dashboard configuration for brand "${brand.name}" is not available.` : this.notReadyReason
-        );
+        throw new DashboardConfigError('configuration-unavailable', this.ready ? `Dashboard configuration for brand "${brand.name}" is not available.` : this.notReadyReason);
       }
       return doc;
     }
@@ -323,10 +307,7 @@ export namespace Services {
     private checkSize(data: DashboardConfigurationData): void {
       const bytes = Buffer.byteLength(JSON.stringify(data), 'utf8');
       if (bytes > MAX_DOCUMENT_BYTES) {
-        throw new DashboardConfigError(
-          'configuration-too-large',
-          `The resulting dashboard configuration (${Math.round(bytes / 1024)} KB) exceeds the storage limit. Nothing was changed.`
-        );
+        throw new DashboardConfigError('configuration-too-large', `The resulting dashboard configuration (${Math.round(bytes / 1024)} KB) exceeds the storage limit. Nothing was changed.`);
       }
     }
 
@@ -334,50 +315,29 @@ export namespace Services {
      * Atomically replace the brand document if it is still at `expectedRevision`.
      * Returns false when another writer got there first; nothing is changed.
      */
-    private async conditionalUpdate(
-      doc: LoadedDocument,
-      nextData: DashboardConfigurationData,
-      provenance?: AnyRecord
-    ): Promise<boolean> {
+    private async conditionalUpdate(doc: LoadedDocument, nextData: DashboardConfigurationData, provenance?: AnyRecord): Promise<boolean> {
       this.checkSize(nextData);
       const set: AnyRecord = {
         configData: nextData,
         revision: doc.revision + 1,
         updatedAt: new Date().toISOString(),
-        ...(provenance ? { provenance } : {}),
+        ...(provenance ? { provenance } : {})
       };
       return this.input.configuration.dashboards.compareAndSwap(doc.branding, doc.revision, {
-        configData: nextData,
-        revision: doc.revision + 1,
-        updatedAt: String(set.updatedAt),
-        ...(provenance ? { provenance } : {}),
+        configData: nextData, revision: doc.revision + 1, updatedAt: String(set.updatedAt), ...(provenance ? { provenance } : {})
       });
     }
 
     private isDuplicateKeyError(error: unknown): boolean {
       const e = error as { code?: unknown; name?: string; message?: string; raw?: { code?: unknown } };
-      return (
-        e?.code === 'E_UNIQUE' ||
-        e?.code === 11000 ||
-        e?.raw?.code === 11000 ||
-        /duplicate key/i.test(String(e?.message ?? ''))
-      );
+      return e?.code === 'E_UNIQUE' || e?.code === 11000 || e?.raw?.code === 11000 || /duplicate key/i.test(String(e?.message ?? ''));
     }
 
     /** Create the brand document, or return the one a concurrent creator made. */
-    private async createDocument(
-      brandId: string,
-      data: DashboardConfigurationData,
-      provenance: AnyRecord
-    ): Promise<LoadedDocument> {
+    private async createDocument(brandId: string, data: DashboardConfigurationData, provenance: AnyRecord): Promise<LoadedDocument> {
       this.checkSize(data);
       try {
-        await this.input.configuration.dashboards.createAggregate({
-          branding: brandId,
-          revision: 1,
-          configData: data,
-          provenance,
-        });
+        await this.input.configuration.dashboards.createAggregate({ branding: brandId, revision: 1, configData: data, provenance });
       } catch (error) {
         if (!this.isDuplicateKeyError(error)) {
           throw error;
@@ -394,12 +354,8 @@ export namespace Services {
     // Target catalogue
     // -----------------------------------------------------------------------
 
-    public async getTargetCatalogue(
-      brand: BrandingModel,
-      data?: DashboardConfigurationData
-    ): Promise<DashboardTargetCatalogue> {
-      const configData =
-        data ?? (await this.loadDocument(String(brand.id)))?.configData ?? emptyDashboardConfigurationData();
+    public async getTargetCatalogue(brand: BrandingModel, data?: DashboardConfigurationData): Promise<DashboardTargetCatalogue> {
+      const configData = data ?? (await this.loadDocument(String(brand.id)))?.configData ?? emptyDashboardConfigurationData();
       const targets: DashboardTargetInfo[] = [];
       const workspaceRecordType = configData.contexts?.workspace?.recordTypeFilterBy;
       const recordTypes = await firstValueFrom(this.input.recordTypes.getAll(brand));
@@ -409,11 +365,7 @@ export namespace Services {
           continue;
         }
         const steps = await firstValueFrom(this.input.workflowSteps.getAllForRecordTypeIncludingHidden(recordType));
-        const ordered = [...steps].sort(
-          (a, b) =>
-            Number(_.get(a, 'config.displayIndex', Number.MAX_SAFE_INTEGER)) -
-            Number(_.get(b, 'config.displayIndex', Number.MAX_SAFE_INTEGER))
-        );
+        const ordered = [...steps].sort((a, b) => (Number(_.get(a, 'config.displayIndex', Number.MAX_SAFE_INTEGER)) - Number(_.get(b, 'config.displayIndex', Number.MAX_SAFE_INTEGER))));
         for (const step of ordered) {
           const stage = String(step.name ?? '');
           if (!stage) {
@@ -428,13 +380,11 @@ export namespace Services {
             hidden: (step as unknown as { hidden?: boolean }).hidden === true,
             recordType: recordTypeName,
             queryFilterKeys: workspaceRecordType === recordTypeName ? [recordTypeName, 'workspace'] : [recordTypeName],
-            displayIndex: _.get(step, 'config.displayIndex') as number | undefined,
+            displayIndex: _.get(step, 'config.displayIndex') as number | undefined
           });
         }
       }
-      for (const [viewName, viewDef] of Object.entries(
-        (this.input.config.dashboardview ?? {}) as Record<string, DashboardViewDefinition>
-      )) {
+      for (const [viewName, viewDef] of Object.entries((this.input.config.dashboardview ?? {}) as Record<string, DashboardViewDefinition>)) {
         for (const step of viewDef?.steps ?? []) {
           if (!step?.name) {
             continue;
@@ -447,11 +397,11 @@ export namespace Services {
             stepLabel: step.name,
             hidden: false,
             recordType: step.sourceRecordType || viewDef.sourceRecordType,
-            queryFilterKeys: [viewDef.sourceRecordType],
+            queryFilterKeys: [viewDef.sourceRecordType]
           });
         }
       }
-      const available = new Set(targets.map(t => t.key));
+      const available = new Set(targets.map((t) => t.key));
       const removed: DashboardTargetCatalogue['removed'] = [];
       for (const [recordType, stages] of Object.entries(configData.workflows)) {
         for (const stage of Object.keys(stages)) {
@@ -472,29 +422,18 @@ export namespace Services {
       return {
         targets,
         removed,
-        fingerprint: fingerprint(targets.map(t => [t.key, t.hidden, t.recordType, t.queryFilterKeys])),
+        fingerprint: fingerprint(targets.map((t) => [t.key, t.hidden, t.recordType, t.queryFilterKeys]))
       };
     }
 
-    private requireAvailableTarget(
-      catalogue: DashboardTargetCatalogue,
-      value: unknown,
-      role = 'Target'
-    ): { target: DashboardTarget; info: DashboardTargetInfo } {
+    private requireAvailableTarget(catalogue: DashboardTargetCatalogue, value: unknown, role = 'Target'): { target: DashboardTarget; info: DashboardTargetInfo } {
       const target = parseDashboardTarget(value);
       if (!target) {
-        throw new DashboardConfigError(
-          'invalid-request',
-          `${role} must be { kind: "workflow", recordType, stage } or { kind: "view", view, step }.`
-        );
+        throw new DashboardConfigError('invalid-request', `${role} must be { kind: "workflow", recordType, stage } or { kind: "view", view, step }.`);
       }
-      const info = catalogue.targets.find(t => t.key === targetKey(target));
+      const info = catalogue.targets.find((t) => t.key === targetKey(target));
       if (!info) {
-        throw new DashboardConfigError(
-          'target-not-found',
-          `${role} ${targetLabel(target)} is not available in this brand.`,
-          { target }
-        );
+        throw new DashboardConfigError('target-not-found', `${role} ${targetLabel(target)} is not available in this brand.`, { target });
       }
       return { target, info };
     }
@@ -509,99 +448,40 @@ export namespace Services {
       const { target, info } = this.requireAvailableTarget(catalogue, targetInput);
       const settings = getTargetSettings(doc.configData, target);
       if (!settings) {
-        throw new DashboardConfigError(
-          'configuration-unavailable',
-          `${targetLabel(target)} has no saved dashboard settings yet. Restart initialisation or check the migration report.`
-        );
+        throw new DashboardConfigError('configuration-unavailable', `${targetLabel(target)} has no saved dashboard settings yet. Restart initialisation or check the migration report.`);
       }
-      return {
-        target,
-        settings: normaliseDashboardSettings(settings),
-        revision: doc.revision,
-        schemaVersion: DASHBOARD_CONFIGURATION_SCHEMA_VERSION,
-        hidden: info.hidden,
-      };
+      return { target, settings: normaliseDashboardSettings(settings), revision: doc.revision, schemaVersion: DASHBOARD_CONFIGURATION_SCHEMA_VERSION, hidden: info.hidden };
     }
 
     /** Incoming settings must be a complete object; required flags are not defaulted. */
-    private prepareIncomingSettings(
-      target: DashboardTarget,
-      value: unknown
-    ): { settings: DashboardSettings; shapeErrors: DashboardFinding[] } {
-      const shapeErrors = validateDashboardSettings(value, { target, queryFilterKeys: [] }).filter(
-        f =>
-          f.severity === 'error' &&
-          f.code === 'invalid-shape' &&
-          (f.path === '' || f.path === 'searchable' || f.path === 'showStageTitle' || f.path === 'tableConfig')
-      );
+    private prepareIncomingSettings(target: DashboardTarget, value: unknown): { settings: DashboardSettings; shapeErrors: DashboardFinding[] } {
+      const shapeErrors = validateDashboardSettings(value, { target, queryFilterKeys: [] }).filter((f) => f.severity === 'error' && f.code === 'invalid-shape' && (f.path === '' || f.path === 'searchable' || f.path === 'showStageTitle' || f.path === 'tableConfig'));
       return { settings: normaliseDashboardSettings(value), shapeErrors };
     }
 
-    private validateCandidate(
-      info: DashboardTargetInfo,
-      settings: DashboardSettings,
-      catalogue?: DashboardFieldCatalogue
-    ): DashboardFinding[] {
-      const findings = validateDashboardSettings(settings, {
-        target: info.target,
-        queryFilterKeys: info.queryFilterKeys,
-      });
+    private validateCandidate(info: DashboardTargetInfo, settings: DashboardSettings, catalogue?: DashboardFieldCatalogue): DashboardFinding[] {
+      const findings = validateDashboardSettings(settings, { target: info.target, queryFilterKeys: info.queryFilterKeys });
       const warn = (code: string, path: string, message: string) => {
-        findings.push({
-          id: fingerprint([info.key, code, path]).slice(0, 16),
-          severity: 'warning',
-          code,
-          target: info.target,
-          path,
-          message,
-        });
+        findings.push({ id: fingerprint([info.key, code, path]).slice(0, 16), severity: 'warning', code, target: info.target, path, message });
       };
       if (info.target.kind === 'workflow' && settings.tableConfig.formatRules.groupBy) {
-        warn(
-          'grouping-not-supported',
-          'tableConfig.formatRules.groupBy',
-          'Grouping only applies to custom dashboard views; workflow stage dashboards ignore it.'
-        );
+        warn('grouping-not-supported', 'tableConfig.formatRules.groupBy', 'Grouping only applies to custom dashboard views; workflow stage dashboards ignore it.');
       }
       if (info.target.kind === 'view' && settings.searchable) {
-        warn(
-          'search-not-supported',
-          'searchable',
-          'Custom dashboard views do not show a search box; this setting has no effect here.'
-        );
+        warn('search-not-supported', 'searchable', 'Custom dashboard views do not show a search box; this setting has no effect here.');
       }
       if (catalogue && catalogue.status !== 'unavailable') {
         for (const { settingsPath, fieldPath } of collectSettingsFieldPaths(settings)) {
           if (!isKnownFieldPath(catalogue, fieldPath)) {
-            warn(
-              'unknown-field',
-              settingsPath,
-              `"${fieldPath}" is not a field of ${catalogue.recordType}${catalogue.workflowStage ? ` at stage ${catalogue.workflowStage}` : ''} according to its record schema. Records may still contain it, but check the spelling.`
-            );
+            warn('unknown-field', settingsPath, `"${fieldPath}" is not a field of ${catalogue.recordType}${catalogue.workflowStage ? ` at stage ${catalogue.workflowStage}` : ''} according to its record schema. Records may still contain it, but check the spelling.`);
           }
         }
       }
       return findings;
     }
 
-    private validationFingerprint(
-      brand: BrandingModel,
-      operation: string,
-      target: DashboardTarget,
-      expectedRevision: number,
-      settings: DashboardSettings,
-      catalogueFingerprint: string,
-      findings: DashboardFinding[]
-    ): string {
-      return fingerprint({
-        brand: String(brand.id),
-        operation,
-        target: targetKey(target),
-        expectedRevision,
-        settings,
-        catalogueFingerprint,
-        findings: findings.map(f => f.id).sort(),
-      });
+    private validationFingerprint(brand: BrandingModel, operation: string, target: DashboardTarget, expectedRevision: number, settings: DashboardSettings, catalogueFingerprint: string, findings: DashboardFinding[]): string {
+      return fingerprint({ brand: String(brand.id), operation, target: targetKey(target), expectedRevision, settings, catalogueFingerprint, findings: findings.map((f) => f.id).sort() });
     }
 
     private requireRevision(value: unknown): number {
@@ -612,95 +492,40 @@ export namespace Services {
       return revision;
     }
 
-    public async validateTargetSettings(
-      brand: BrandingModel,
-      targetInput: unknown,
-      expectedRevisionInput: unknown,
-      settingsInput: unknown,
-      options: DashboardCallerOptions = {}
-    ): Promise<DashboardValidationResult> {
+    public async validateTargetSettings(brand: BrandingModel, targetInput: unknown, expectedRevisionInput: unknown, settingsInput: unknown, options: DashboardCallerOptions = {}): Promise<DashboardValidationResult> {
       const expectedRevision = this.requireRevision(expectedRevisionInput);
       const doc = await this.requireDocument(brand);
       const catalogue = await this.getTargetCatalogue(brand, doc.configData);
       const { target, info } = this.requireAvailableTarget(catalogue, targetInput);
       if (doc.revision !== expectedRevision) {
-        throw new DashboardConfigError(
-          'stale-revision',
-          'Dashboard settings were changed by someone else. Reload before continuing.',
-          { currentRevision: doc.revision, expectedRevision }
-        );
+        throw new DashboardConfigError('stale-revision', 'Dashboard settings were changed by someone else. Reload before continuing.', { currentRevision: doc.revision, expectedRevision });
       }
       const { settings, shapeErrors } = this.prepareIncomingSettings(target, settingsInput);
       const fieldCatalogue = shapeErrors.length ? undefined : await this.fieldCatalogueFor(brand, info, options);
       const findings = shapeErrors.length ? shapeErrors : this.validateCandidate(info, settings, fieldCatalogue);
-      const errors = findings.filter(f => f.severity === 'error');
-      const warnings = findings.filter(f => f.severity === 'warning');
-      return {
-        target,
-        expectedRevision,
-        errors,
-        warnings,
-        validationFingerprint: this.validationFingerprint(
-          brand,
-          'save',
-          target,
-          expectedRevision,
-          settings,
-          catalogue.fingerprint,
-          findings
-        ),
-      };
+      const errors = findings.filter((f) => f.severity === 'error');
+      const warnings = findings.filter((f) => f.severity === 'warning');
+      return { target, expectedRevision, errors, warnings, validationFingerprint: this.validationFingerprint(brand, 'save', target, expectedRevision, settings, catalogue.fingerprint, findings) };
     }
 
-    public async saveTargetSettings(
-      brand: BrandingModel,
-      targetInput: unknown,
-      request: DashboardSaveRequest,
-      options: DashboardCallerOptions = {}
-    ): Promise<DashboardTargetSettingsResult> {
-      const validation = await this.validateTargetSettings(
-        brand,
-        targetInput,
-        request?.expectedRevision,
-        request?.settings,
-        options
-      );
+    public async saveTargetSettings(brand: BrandingModel, targetInput: unknown, request: DashboardSaveRequest, options: DashboardCallerOptions = {}): Promise<DashboardTargetSettingsResult> {
+      const validation = await this.validateTargetSettings(brand, targetInput, request?.expectedRevision, request?.settings, options);
       if (validation.errors.length) {
-        throw new DashboardConfigError('invalid-settings', 'The dashboard settings are not valid. Nothing was saved.', {
-          errors: validation.errors,
-          warnings: validation.warnings,
-        });
+        throw new DashboardConfigError('invalid-settings', 'The dashboard settings are not valid. Nothing was saved.', { errors: validation.errors, warnings: validation.warnings });
       }
-      const acknowledged = new Set(
-        Array.isArray(request.acknowledgedWarningIds) ? request.acknowledgedWarningIds.map(String) : []
-      );
-      if (
-        validation.warnings.length &&
-        (request.validationFingerprint !== validation.validationFingerprint ||
-          !validation.warnings.every(w => acknowledged.has(w.id)))
-      ) {
-        throw new DashboardConfigError(
-          'warnings-require-review',
-          'Review the warnings for these settings before saving.',
-          { warnings: validation.warnings, validationFingerprint: validation.validationFingerprint }
-        );
+      const acknowledged = new Set(Array.isArray(request.acknowledgedWarningIds) ? request.acknowledgedWarningIds.map(String) : []);
+      if (validation.warnings.length && (request.validationFingerprint !== validation.validationFingerprint || !validation.warnings.every((w) => acknowledged.has(w.id)))) {
+        throw new DashboardConfigError('warnings-require-review', 'Review the warnings for these settings before saving.', { warnings: validation.warnings, validationFingerprint: validation.validationFingerprint });
       }
       const { settings } = this.prepareIncomingSettings(validation.target, request.settings);
       const doc = await this.requireDocument(brand);
       if (doc.revision !== validation.expectedRevision) {
-        throw new DashboardConfigError(
-          'stale-revision',
-          'Dashboard settings were changed by someone else. Reload before saving.',
-          { currentRevision: doc.revision }
-        );
+        throw new DashboardConfigError('stale-revision', 'Dashboard settings were changed by someone else. Reload before saving.', { currentRevision: doc.revision });
       }
       const next = _.cloneDeep(doc.configData) as DashboardConfigurationData;
       setTargetSettings(next, validation.target, settings);
       if (!(await this.conditionalUpdate(doc, next))) {
-        throw new DashboardConfigError(
-          'stale-revision',
-          'Dashboard settings were changed by someone else while saving. Nothing was saved; reload and try again.'
-        );
+        throw new DashboardConfigError('stale-revision', 'Dashboard settings were changed by someone else while saving. Nothing was saved; reload and try again.');
       }
       const catalogue = await this.getTargetCatalogue(brand, next);
       return {
@@ -708,7 +533,7 @@ export namespace Services {
         settings,
         revision: doc.revision + 1,
         schemaVersion: DASHBOARD_CONFIGURATION_SCHEMA_VERSION,
-        hidden: catalogue.targets.find(t => t.key === targetKey(validation.target))?.hidden === true,
+        hidden: catalogue.targets.find((t) => t.key === targetKey(validation.target))?.hidden === true
       };
     }
 
@@ -716,55 +541,35 @@ export namespace Services {
     // Bulk copy
     // -----------------------------------------------------------------------
 
-    public async previewCopy(
-      brand: BrandingModel,
-      request: DashboardCopyRequest,
-      options: DashboardCallerOptions = {}
-    ): Promise<DashboardCopyPreview> {
+    public async previewCopy(brand: BrandingModel, request: DashboardCopyRequest, options: DashboardCallerOptions = {}): Promise<DashboardCopyPreview> {
       const doc = await this.requireDocument(brand);
       return this.computeCopyPreview(brand, doc, request, options);
     }
 
-    private async computeCopyPreview(
-      brand: BrandingModel,
-      doc: LoadedDocument,
-      request: DashboardCopyRequest,
-      options: DashboardCallerOptions = {}
-    ): Promise<DashboardCopyPreview> {
+    private async computeCopyPreview(brand: BrandingModel, doc: LoadedDocument, request: DashboardCopyRequest, options: DashboardCallerOptions = {}): Promise<DashboardCopyPreview> {
       const groups = normaliseCopySelection(request?.groups);
       if (!groups) {
-        throw new DashboardConfigError(
-          'invalid-request',
-          'groups must list one or more of: columnsAndActions, filtersAndSearch, grouping, all.'
-        );
+        throw new DashboardConfigError('invalid-request', 'groups must list one or more of: columnsAndActions, filtersAndSearch, grouping, all.');
       }
       const catalogue = await this.getTargetCatalogue(brand, doc.configData);
       const source = this.requireAvailableTarget(catalogue, request.source, 'Source');
       if (!Array.isArray(request.destinations) || request.destinations.length === 0) {
         throw new DashboardConfigError('invalid-request', 'Select at least one destination.');
       }
-      const destinations = request.destinations.map((d, i) =>
-        this.requireAvailableTarget(catalogue, d, `Destination ${i + 1}`)
-      );
+      const destinations = request.destinations.map((d, i) => this.requireAvailableTarget(catalogue, d, `Destination ${i + 1}`));
       const keys = new Set<string>();
       for (const destination of destinations) {
         if (sameTarget(destination.target, source.target)) {
           throw new DashboardConfigError('invalid-request', 'The source cannot also be a destination.');
         }
         if (keys.has(destination.info.key)) {
-          throw new DashboardConfigError(
-            'invalid-request',
-            `${targetLabel(destination.target)} is listed more than once.`
-          );
+          throw new DashboardConfigError('invalid-request', `${targetLabel(destination.target)} is listed more than once.`);
         }
         keys.add(destination.info.key);
       }
       const sourceSettings = getTargetSettings(doc.configData, source.target);
       if (!sourceSettings) {
-        throw new DashboardConfigError(
-          'unsaved-source',
-          `${targetLabel(source.target)} has no saved settings to copy.`
-        );
+        throw new DashboardConfigError('unsaved-source', `${targetLabel(source.target)} has no saved settings to copy.`);
       }
 
       const errors: DashboardFinding[] = [];
@@ -772,125 +577,65 @@ export namespace Services {
       const selectionIsAll = isAllSelection(request.groups);
       if (selectionIsAll) {
         for (const field of findUnclassifiedFields(normaliseDashboardSettings(sourceSettings))) {
-          errors.push({
-            id: fingerprint([source.info.key, 'unclassified-field', field]).slice(0, 16),
-            severity: 'error',
-            code: 'unclassified-field',
-            target: source.target,
-            path: field,
-            message: `"${field}" is not a recognised dashboard setting, so "All settings" cannot decide whether to copy it. Copy individual groups instead or remove the field.`,
-          });
+          errors.push({ id: fingerprint([source.info.key, 'unclassified-field', field]).slice(0, 16), severity: 'error', code: 'unclassified-field', target: source.target, path: field, message: `"${field}" is not a recognised dashboard setting, so "All settings" cannot decide whether to copy it. Copy individual groups instead or remove the field.` });
         }
       }
       const changes: DashboardCopyPreview['changes'] = [];
       const candidates: Record<string, DashboardSettings> = {};
       for (const destination of destinations) {
-        const before = normaliseDashboardSettings(
-          getTargetSettings(doc.configData, destination.target) ?? builtInDashboardSettings()
-        );
+        const before = normaliseDashboardSettings(getTargetSettings(doc.configData, destination.target) ?? builtInDashboardSettings());
         const after = applyCopyGroups(sourceSettings, before, groups);
         candidates[destination.info.key] = after;
         const findings = [
-          ...this.validateCandidate(
-            destination.info,
-            after,
-            await this.fieldCatalogueFor(brand, destination.info, options)
-          ),
-          ...findSourceSpecificReferences(
-            source.target,
-            destination.target,
-            after,
-            groups,
-            source.info.recordType,
-            destination.info.recordType
-          ),
+          ...this.validateCandidate(destination.info, after, await this.fieldCatalogueFor(brand, destination.info, options)),
+          ...findSourceSpecificReferences(source.target, destination.target, after, groups, source.info.recordType, destination.info.recordType)
         ];
-        errors.push(...findings.filter(f => f.severity === 'error'));
-        warnings.push(...findings.filter(f => f.severity === 'warning'));
-        changes.push({
-          target: destination.target,
-          label: targetLabel(destination.target),
-          hidden: destination.info.hidden,
-          groups: describeGroupChanges(before, after, groups),
-        });
+        errors.push(...findings.filter((f) => f.severity === 'error'));
+        warnings.push(...findings.filter((f) => f.severity === 'warning'));
+        changes.push({ target: destination.target, label: targetLabel(destination.target), hidden: destination.info.hidden, groups: describeGroupChanges(before, after, groups) });
       }
       const selection: Array<DashboardCopyGroup | 'all'> = selectionIsAll ? ['all'] : groups;
       const previewFingerprint = fingerprint({
         brand: String(brand.id),
         operation: 'copy',
         source: source.info.key,
-        destinations: destinations.map(d => d.info.key),
+        destinations: destinations.map((d) => d.info.key),
         groups: selection,
         expectedRevision: doc.revision,
         candidates,
         catalogueFingerprint: catalogue.fingerprint,
-        findings: [...errors, ...warnings].map(f => f.id).sort(),
+        findings: [...errors, ...warnings].map((f) => f.id).sort()
       });
-      return {
-        expectedRevision: doc.revision,
-        previewFingerprint,
-        source: source.target,
-        destinations: destinations.map(d => d.target),
-        groups: selection,
-        changes,
-        errors,
-        warnings,
-      };
+      return { expectedRevision: doc.revision, previewFingerprint, source: source.target, destinations: destinations.map((d) => d.target), groups: selection, changes, errors, warnings };
     }
 
-    public async applyCopy(
-      brand: BrandingModel,
-      request: DashboardCopyApplyRequest,
-      options: DashboardCallerOptions = {}
-    ): Promise<{ updated: number; revision: number; destinations: DashboardTarget[] }> {
+    public async applyCopy(brand: BrandingModel, request: DashboardCopyApplyRequest, options: DashboardCallerOptions = {}): Promise<{ updated: number; revision: number; destinations: DashboardTarget[] }> {
       const expectedRevision = this.requireRevision(request?.expectedRevision);
       const doc = await this.requireDocument(brand);
       if (doc.revision !== expectedRevision) {
-        throw new DashboardConfigError(
-          'stale-preview',
-          'Dashboard settings changed after the preview was made. Nothing was copied; create a new preview.',
-          { currentRevision: doc.revision }
-        );
+        throw new DashboardConfigError('stale-preview', 'Dashboard settings changed after the preview was made. Nothing was copied; create a new preview.', { currentRevision: doc.revision });
       }
       const preview = await this.computeCopyPreview(brand, doc, request, options);
       if (preview.previewFingerprint !== request.previewFingerprint) {
-        throw new DashboardConfigError(
-          'stale-preview',
-          'The copy no longer matches the reviewed preview. Nothing was copied; create a new preview.'
-        );
+        throw new DashboardConfigError('stale-preview', 'The copy no longer matches the reviewed preview. Nothing was copied; create a new preview.');
       }
       if (preview.errors.length) {
-        throw new DashboardConfigError(
-          'invalid-settings',
-          'The copy would produce invalid settings. Nothing was copied.',
-          { errors: preview.errors, warnings: preview.warnings }
-        );
+        throw new DashboardConfigError('invalid-settings', 'The copy would produce invalid settings. Nothing was copied.', { errors: preview.errors, warnings: preview.warnings });
       }
-      const acknowledged = new Set(
-        Array.isArray(request.acknowledgedWarningIds) ? request.acknowledgedWarningIds.map(String) : []
-      );
-      const unacknowledged = preview.warnings.filter(w => !acknowledged.has(w.id));
+      const acknowledged = new Set(Array.isArray(request.acknowledgedWarningIds) ? request.acknowledgedWarningIds.map(String) : []);
+      const unacknowledged = preview.warnings.filter((w) => !acknowledged.has(w.id));
       if (unacknowledged.length) {
-        throw new DashboardConfigError(
-          'warnings-require-review',
-          'Review every warning before applying the copy. Nothing was copied.',
-          { warnings: unacknowledged }
-        );
+        throw new DashboardConfigError('warnings-require-review', 'Review every warning before applying the copy. Nothing was copied.', { warnings: unacknowledged });
       }
       const groups = normaliseCopySelection(request.groups) as DashboardCopyGroup[];
       const sourceSettings = getTargetSettings(doc.configData, preview.source) as DashboardSettings;
       const next = _.cloneDeep(doc.configData) as DashboardConfigurationData;
       for (const destination of preview.destinations) {
-        const before = normaliseDashboardSettings(
-          getTargetSettings(doc.configData, destination) ?? builtInDashboardSettings()
-        );
+        const before = normaliseDashboardSettings(getTargetSettings(doc.configData, destination) ?? builtInDashboardSettings());
         setTargetSettings(next, destination, applyCopyGroups(sourceSettings, before, groups));
       }
       if (!(await this.conditionalUpdate(doc, next))) {
-        throw new DashboardConfigError(
-          'stale-preview',
-          'Dashboard settings changed while copying. Nothing was copied; create a new preview.'
-        );
+        throw new DashboardConfigError('stale-preview', 'Dashboard settings changed while copying. Nothing was copied; create a new preview.');
       }
       return { updated: preview.destinations.length, revision: doc.revision + 1, destinations: preview.destinations };
     }
@@ -904,37 +649,18 @@ export namespace Services {
      * workflow stage (views: the source record type at the step's source stage,
      * or the starting stage). Unavailable schemas never block editing.
      */
-    public async getFieldCatalogue(
-      brand: BrandingModel,
-      targetInput: unknown,
-      options: DashboardCallerOptions = {}
-    ): Promise<DashboardFieldCatalogue> {
+    public async getFieldCatalogue(brand: BrandingModel, targetInput: unknown, options: DashboardCallerOptions = {}): Promise<DashboardFieldCatalogue> {
       const catalogue = await this.getTargetCatalogue(brand);
       const { info } = this.requireAvailableTarget(catalogue, targetInput);
       const result = await this.fieldCatalogueFor(brand, info, options);
       return result ?? this.unavailableCatalogue(info, 'no-caller');
     }
 
-    private unavailableCatalogue(
-      info: DashboardTargetInfo,
-      reason: string,
-      workflowStage?: string
-    ): DashboardFieldCatalogue {
-      return {
-        status: 'unavailable',
-        reason,
-        recordType: info.recordType,
-        workflowStage,
-        fields: DASHBOARD_SYSTEM_FIELDS.map(f => ({ ...f })),
-        openPrefixes: [],
-      };
+    private unavailableCatalogue(info: DashboardTargetInfo, reason: string, workflowStage?: string): DashboardFieldCatalogue {
+      return { status: 'unavailable', reason, recordType: info.recordType, workflowStage, fields: DASHBOARD_SYSTEM_FIELDS.map((f) => ({ ...f })), openPrefixes: [] };
     }
 
-    private async fieldCatalogueFor(
-      brand: BrandingModel,
-      info: DashboardTargetInfo,
-      options: DashboardCallerOptions
-    ): Promise<DashboardFieldCatalogue | undefined> {
+    private async fieldCatalogueFor(brand: BrandingModel, info: DashboardTargetInfo, options: DashboardCallerOptions): Promise<DashboardFieldCatalogue | undefined> {
       if (!options.caller) {
         return undefined;
       }
@@ -943,36 +669,26 @@ export namespace Services {
         workflowStage = info.target.stage;
       } else {
         const viewTarget = info.target;
-        const step = ((this.input.config.dashboardview ?? {}) as Record<string, DashboardViewDefinition>)[
-          viewTarget.view
-        ]?.steps?.find(s => s.name === viewTarget.step);
+        const step = ((this.input.config.dashboardview ?? {}) as Record<string, DashboardViewDefinition>)[viewTarget.view]?.steps?.find((s) => s.name === viewTarget.step);
         workflowStage = step?.fetchMode === 'workflowStage' ? step.sourceWorkflowStage : undefined;
       }
-      const roles = ((options.caller.user?.roles ?? []) as Array<{ name?: string }>)
-        .map(r => r?.name ?? '')
-        .sort()
-        .join(',');
+      const roles = ((options.caller.user?.roles ?? []) as Array<{ name?: string }>).map((r) => r?.name ?? '').sort().join(',');
       const key = JSON.stringify([String(brand.id), info.recordType, workflowStage ?? '', roles]);
       const now = Date.now();
       const cached = this.fieldCatalogueCache.get(key);
       if (cached && cached.expires > now) {
         return cached.value;
       }
-      const value = this.describeFields(brand, info, workflowStage, options).catch(_error => {
+      const value = this.describeFields(brand, info, workflowStage, options).catch((error) => {
         this.fieldCatalogueCache.delete(key);
-        this.input.log.warn('DashboardConfigService: could not describe record fields');
+        this.input.log.warn('DashboardConfigService: could not describe record fields', error);
         return this.unavailableCatalogue(info, 'unavailable', workflowStage);
       });
       this.fieldCatalogueCache.set(key, { expires: now + FIELD_CATALOGUE_TTL_MS, value });
       return value;
     }
 
-    private async describeFields(
-      brand: BrandingModel,
-      info: DashboardTargetInfo,
-      workflowStage: string | undefined,
-      options: DashboardCallerOptions
-    ): Promise<DashboardFieldCatalogue> {
+    private async describeFields(brand: BrandingModel, info: DashboardTargetInfo, workflowStage: string | undefined, options: DashboardCallerOptions): Promise<DashboardFieldCatalogue> {
       const schemaService = this.input.schema;
       if (!schemaService?.describeStage || !options.caller) {
         return this.unavailableCatalogue(info, 'record-schema-unavailable', workflowStage);
@@ -983,7 +699,7 @@ export namespace Services {
         portal: options.portal || this.input.config.auth?.defaultPortal || 'rdmp',
         recordType: info.recordType,
         targetStep: workflowStage,
-        caller: options.caller,
+        caller: options.caller
       });
       if (result.kind === 'unavailable') {
         return this.unavailableCatalogue(info, result.code, workflowStage);
@@ -993,11 +709,8 @@ export namespace Services {
         status: result.completeness === 'complete' ? 'complete' : 'partial',
         recordType: info.recordType,
         workflowStage,
-        fields: [
-          ...flattened.fields.map(f => ({ ...f, label: f.label || labelForFieldPath(f.path) })),
-          ...DASHBOARD_SYSTEM_FIELDS.map(f => ({ ...f })),
-        ],
-        openPrefixes: flattened.openPrefixes,
+        fields: [...flattened.fields.map((f) => ({ ...f, label: f.label || labelForFieldPath(f.path) })), ...DASHBOARD_SYSTEM_FIELDS.map((f) => ({ ...f }))],
+        openPrefixes: flattened.openPrefixes
       };
     }
 
@@ -1010,11 +723,7 @@ export namespace Services {
      * one document snapshot, with a per-target fingerprint used to request
      * matching compiled templates.
      */
-    public async getRuntimeSettings(
-      brand: BrandingModel,
-      kind: 'workflow' | 'view',
-      owner: string
-    ): Promise<DashboardRuntimeSettings> {
+    public async getRuntimeSettings(brand: BrandingModel, kind: 'workflow' | 'view', owner: string): Promise<DashboardRuntimeSettings> {
       const doc = await this.requireDocument(brand);
       const entries = (kind === 'workflow' ? doc.configData.workflows : doc.configData.views)[owner] ?? {};
       const targets: DashboardRuntimeSettings['targets'] = {};
@@ -1030,11 +739,7 @@ export namespace Services {
      * supplied it must match the saved settings; a newer save is reported
      * rather than silently compiling different settings.
      */
-    public async getRuntimeTargetSettings(
-      brand: BrandingModel,
-      target: DashboardTarget,
-      expectedFingerprint?: string
-    ): Promise<{ settings: DashboardSettings; fingerprint: string } | null> {
+    public async getRuntimeTargetSettings(brand: BrandingModel, target: DashboardTarget, expectedFingerprint?: string): Promise<{ settings: DashboardSettings; fingerprint: string } | null> {
       const doc = await this.requireDocument(brand);
       const settings = getTargetSettings(doc.configData, target);
       if (!settings) {
@@ -1043,10 +748,7 @@ export namespace Services {
       const normalised = normaliseDashboardSettings(settings);
       const current = fingerprint(normalised);
       if (expectedFingerprint && expectedFingerprint !== current) {
-        throw new DashboardConfigError(
-          'settings-changed',
-          `Dashboard settings for ${targetLabel(target)} changed; reload the dashboard.`
-        );
+        throw new DashboardConfigError('settings-changed', `Dashboard settings for ${targetLabel(target)} changed; reload the dashboard.`);
       }
       return { settings: normalised, fingerprint: current };
     }
@@ -1083,10 +785,7 @@ export namespace Services {
             problems.push(brandName);
             continue;
           }
-          await this.createDocument(String(brand.id), emptyDashboardConfigurationData(), {
-            createdBy: 'initialisation',
-            createdAt: new Date().toISOString(),
-          });
+          await this.createDocument(String(brand.id), emptyDashboardConfigurationData(), { createdBy: 'initialisation', createdAt: new Date().toISOString() });
         }
         await this.initialiseMissingTargets(brand);
       }
@@ -1117,19 +816,12 @@ export namespace Services {
           return 0;
         }
         const catalogue = await this.getTargetCatalogue(brand, doc.configData);
-        const missing = catalogue.targets.filter(t => !getTargetSettings(doc.configData, t.target));
-        const seeds =
-          missing.length || !doc.configData.contexts || Object.keys(doc.configData.contexts).length === 0
-            ? await this.computeSeeds(brand)
-            : null;
+        const missing = catalogue.targets.filter((t) => !getTargetSettings(doc.configData, t.target));
+        const seeds = missing.length || !doc.configData.contexts || Object.keys(doc.configData.contexts).length === 0 ? await this.computeSeeds(brand) : null;
         const next = _.cloneDeep(doc.configData) as DashboardConfigurationData;
         let added = 0;
         for (const info of missing) {
-          setTargetSettings(
-            next,
-            info.target,
-            getTargetSettings(seeds!.data, info.target) ?? builtInDashboardSettings()
-          );
+          setTargetSettings(next, info.target, getTargetSettings(seeds!.data, info.target) ?? builtInDashboardSettings());
           added++;
         }
         for (const [mode, context] of Object.entries(seeds?.data.contexts ?? {})) {
@@ -1142,88 +834,55 @@ export namespace Services {
           return 0;
         }
         if (await this.conditionalUpdate(doc, next)) {
-          this.input.log.verbose(
-            `DashboardConfigService: initialised ${missing.length} dashboard target(s) for brand ${brand.name}.`
-          );
+          this.input.log.verbose(`DashboardConfigService: initialised ${missing.length} dashboard target(s) for brand ${brand.name}.`);
           return missing.length;
         }
       }
-      throw new Error(
-        `DashboardConfigService: could not initialise dashboard settings for brand ${brand.name} after repeated concurrent updates`
-      );
+      throw new Error(`DashboardConfigService: could not initialise dashboard settings for brand ${brand.name} after repeated concurrent updates`);
     }
 
     // -----------------------------------------------------------------------
     // Legacy migration (one-time)
     // -----------------------------------------------------------------------
 
+    // Only the constructed raw declarations omit absent options. Conversion uses the original values.
+    protected rawLegacyDeclaration(declaration: AnyRecord, optionalKeys: readonly string[]): AnyRecord {
+      const raw = { ...declaration };
+      for (const key of optionalKeys) {
+        if (raw[key] === undefined) delete raw[key];
+      }
+      return raw;
+    }
+
     /**
      * Read only the dashboard-relevant legacy inputs directly from the database
      * and resolved configuration. Safe before bootstrap.
      */
-    public async captureLegacyInput(
-      brand: { id: string | number; name: string },
-      options: { includeOverrides?: boolean } = {}
-    ): Promise<{ input: LegacyCaptureInput; raw: AnyRecord }> {
+    public async captureLegacyInput(brand: { id: string | number; name: string }, options: { includeOverrides?: boolean } = {}): Promise<{ input: LegacyCaptureInput; raw: AnyRecord }> {
       const brandId = String(brand.id);
-      const recordTypeRows = (await this.input.references.recordTypes.listForBrand(brandId)) as unknown as Array<{
-        id: string;
-        name: string;
-      }>;
+      const recordTypeRows = (await this.input.references.recordTypes.listForBrand(brandId)) as unknown as Array<{ id: string; name: string }>;
       const recordTypes: LegacyRecordTypeInput[] = [];
       const rawWorkflowSteps: AnyRecord[] = [];
       for (const recordType of recordTypeRows) {
-        const steps = (await this.input.references.workflows.listForRecordType(recordType.id)) as unknown as Array<{
-          name: string;
-          hidden?: boolean;
-          config?: AnyRecord;
-        }>;
-        rawWorkflowSteps.push(
-          ...steps.map(s => ({
-            recordType: recordType.name,
-            name: s.name,
-            hidden: s.hidden === true,
-            ...(s.config === undefined ? {} : { config: s.config }),
-          }))
-        );
+        const steps = (await this.input.references.workflows.listForRecordType(recordType.id)) as unknown as Array<{ name: string; hidden?: boolean; config?: AnyRecord }>;
+        rawWorkflowSteps.push(...steps.map((s) => this.rawLegacyDeclaration(
+          { recordType: recordType.name, name: s.name, hidden: s.hidden === true, config: s.config },
+          ['config']
+        )));
         recordTypes.push({
           name: recordType.name,
-          steps: steps.map(s => ({
-            name: s.name,
-            hidden: s.hidden === true,
-            displayIndex: _.get(s, 'config.displayIndex') as number | undefined,
-            table: _.get(s, 'config.dashboard.table'),
-          })),
+          steps: steps.map((s) => ({ name: s.name, hidden: s.hidden === true, displayIndex: _.get(s, 'config.displayIndex') as number | undefined, table: _.get(s, 'config.dashboard.table') }))
         });
       }
-      const profileRows = (await this.input.references.dashboardTypes.listForBrand(
-        brandId
-      )) as unknown as LegacyDashboardTypeInput[];
-      const configProfiles = Object.entries(
-        (this.input.config.dashboardtype ?? {}) as unknown as Record<string, AnyRecord>
-      ).map(([name, def]) => ({
-        name,
-        ...(def.formatRules === undefined ? {} : { formatRules: def.formatRules }),
-        ...(def.tableConfig === undefined ? {} : { tableConfig: def.tableConfig }),
-        ...(def.searchable === undefined ? {} : { searchable: def.searchable as boolean }),
-      }));
-      const dashboardTypes = profileRows.length
-        ? profileRows.map(p => ({
-            name: p.name,
-            formatRules: p.formatRules,
-            tableConfig: p.tableConfig,
-            searchable: p.searchable,
-          }))
-        : configProfiles;
+      const profileRows = (await this.input.references.dashboardTypes.listForBrand(brandId)) as unknown as LegacyDashboardTypeInput[];
+      const configProfiles = Object.entries((this.input.config.dashboardtype ?? {}) as unknown as Record<string, AnyRecord>).map(([name, def]) => ({ name, formatRules: def.formatRules, tableConfig: def.tableConfig, searchable: def.searchable as boolean | undefined }));
+      const dashboardTypes = profileRows.length ? profileRows.map((p) => ({ name: p.name, formatRules: p.formatRules, tableConfig: p.tableConfig, searchable: p.searchable })) : configProfiles;
 
       let overrides: LegacyOverrideInput | null = null;
       let overrideRows: AnyRecord[] = [];
       let overrideSource = 'none';
       if (options.includeOverrides !== false) {
-        overrideRows = (await this.input.configuration.appConfigs.listForBrand(
-          brandId,
-          DASHBOARD_LEGACY_OVERRIDE_KEY
-        )) as unknown as AnyRecord[];
+        overrideRows = (await this.input.configuration.appConfigs.listForBrand(brandId, DASHBOARD_LEGACY_OVERRIDE_KEY)) as unknown as AnyRecord[];
         // The old service selected the most recently updated row.
         const timestamp = (row: AnyRecord) => {
           const updatedAt = Date.parse(String(row.updatedAt ?? ''));
@@ -1234,7 +893,7 @@ export namespace Services {
           return Number.isNaN(createdAt) ? 0 : createdAt;
         };
         const selected = overrideRows.reduce<AnyRecord | undefined>(
-          (latest, row) => (!latest || timestamp(row) >= timestamp(latest) ? row : latest),
+          (latest, row) => !latest || timestamp(row) >= timestamp(latest) ? row : latest,
           undefined
         );
         if (selected) {
@@ -1257,35 +916,27 @@ export namespace Services {
           overrideSource,
           appConfigDashboardTableConfigRows: overrideRows,
           dashboardTypeRows: profileRows,
-          configuredDashboardTypes: configProfiles,
+          configuredDashboardTypes: configProfiles.map((profile) =>
+            this.rawLegacyDeclaration(profile, ['formatRules', 'tableConfig', 'searchable'])
+          ),
           workflowSteps: rawWorkflowSteps,
-          dashboardViews: views,
-        },
+          dashboardViews: views
+        }
       };
     }
 
     private async listPersistedBrands(): Promise<Array<{ id: string; name: string }>> {
       const rows = (await this.input.brands.listBrands()) as unknown as Array<{ id: string; name: string }>;
-      return rows.map(r => ({ id: String(r.id), name: r.name }));
+      return rows.map((r) => ({ id: String(r.id), name: r.name }));
     }
 
     /** Read-only preflight report for operators; never writes. */
-    public async preflightLegacyMigration(brand: {
-      id: string | number;
-      name: string;
-    }): Promise<LegacyPreflightReport[]> {
+    public async preflightLegacyMigration(brand: { id: string | number; name: string }): Promise<LegacyPreflightReport[]> {
       const scopedBrand = { id: String(brand.id), name: brand.name };
       const doc = await this.loadDocument(scopedBrand.id);
       const { input } = await this.captureLegacyInput(scopedBrand);
       const conversion = convertLegacyDashboardConfiguration(input);
-      return [
-        {
-          brand: scopedBrand,
-          alreadyMigrated: !!doc?.provenance?.migration,
-          conversion,
-          summary: summariseLegacyConversion(conversion, scopedBrand.name),
-        },
-      ];
+      return [{ brand: scopedBrand, alreadyMigrated: !!doc?.provenance?.migration, conversion, summary: summariseLegacyConversion(conversion, scopedBrand.name) }];
     }
 
     private loadResolutions(): DashboardMigrationResolutions | null {
@@ -1351,18 +1002,14 @@ export namespace Services {
       const resolutions = this.loadResolutions();
       const brands = await this.listPersistedBrands();
       if (brands.length === 0) {
-        this.input.log.info(
-          'Dashboard configuration migration: no brands exist yet (fresh installation); targets are initialised after bootstrap.'
-        );
+        this.input.log.info('Dashboard configuration migration: no brands exist yet (fresh installation); targets are initialised after bootstrap.');
         return;
       }
       const blocked: string[] = [];
       for (const brand of brands) {
         const existing = await this.loadDocument(brand.id);
         if (existing) {
-          this.input.log.info(
-            `Dashboard configuration migration: brand ${brand.name} already has independent settings (revision ${existing.revision}); leaving them unchanged.`
-          );
+          this.input.log.info(`Dashboard configuration migration: brand ${brand.name} already has independent settings (revision ${existing.revision}); leaving them unchanged.`);
           continue;
         }
         const { input, raw } = await this.captureLegacyInput(brand);
@@ -1371,10 +1018,9 @@ export namespace Services {
         const summary = summariseLegacyConversion(conversion, brand.name);
         this.input.log.info(summary);
 
-        const acceptedIds =
-          resolutions && Object.prototype.hasOwnProperty.call(resolutions.acceptedFindingIdsByBrand, brand.name)
-            ? resolutions.acceptedFindingIdsByBrand[brand.name]
-            : [];
+        const acceptedIds = resolutions && Object.prototype.hasOwnProperty.call(resolutions.acceptedFindingIdsByBrand, brand.name)
+          ? resolutions.acceptedFindingIdsByBrand[brand.name]
+          : [];
         const accepted = new Set(acceptedIds);
         const replacements = (resolutions?.replacements ?? []).filter(replacement => replacement.brand === brand.name);
         const replacementTargets = new Map<string, DashboardTarget>();
@@ -1403,10 +1049,9 @@ export namespace Services {
         }
 
         const hasDecisions = accepted.size > 0 || replacements.length > 0;
-        const expectedFingerprint =
-          resolutions && Object.prototype.hasOwnProperty.call(resolutions.captureFingerprints, brand.name)
-            ? resolutions.captureFingerprints[brand.name]
-            : undefined;
+        const expectedFingerprint = resolutions && Object.prototype.hasOwnProperty.call(resolutions.captureFingerprints, brand.name)
+          ? resolutions.captureFingerprints[brand.name]
+          : undefined;
         if (hasDecisions && !expectedFingerprint) {
           throw new Error(
             `Dashboard migration resolutions contain decisions for brand ${brand.name}, but captureFingerprints.${brand.name} is missing. Run the migration preflight and add that brand's inputFingerprint before upgrading.`
@@ -1423,20 +1068,17 @@ export namespace Services {
             !accepted.has(f.id) && (!f.target || !replacementTargets.has(targetKey(f.target)))
         );
         if (unresolved.length) {
-          blocked.push(`${brand.name}: ${unresolved.map(f => `${f.id} (${f.message})`).join('; ')}`);
+          blocked.push(`${brand.name}: ${unresolved.map((f) => `${f.id} (${f.message})`).join('; ')}`);
           continue;
         }
         const data = conversion.data;
         // Operator-reviewed replacement settings for unavoidable differences.
         for (const replacement of replacements) {
           const target = parseDashboardTarget(replacement.target)!;
-          const errors = validateDashboardSettings(replacement.settings, { target, queryFilterKeys: [] }).filter(
-            finding => finding.severity === 'error'
-          );
+          const errors = validateDashboardSettings(replacement.settings, { target, queryFilterKeys: [] })
+            .filter(finding => finding.severity === 'error');
           if (errors.length) {
-            throw new Error(
-              `Dashboard migration replacement for ${brand.name} / ${targetLabel(target)} is invalid: ${errors.map(error => `${error.path}: ${error.message}`).join('; ')}`
-            );
+            throw new Error(`Dashboard migration replacement for ${brand.name} / ${targetLabel(target)} is invalid: ${errors.map(error => `${error.path}: ${error.message}`).join('; ')}`);
           }
           setTargetSettings(data, target, normaliseDashboardSettings(replacement.settings));
         }
@@ -1449,37 +1091,28 @@ export namespace Services {
             replacementResolvedFindingIds: resolutionFindings
               .filter(f => f.target && replacementTargets.has(targetKey(f.target)))
               .map(f => f.id),
-            findings: conversion.findings,
+            // Findings contain optional in-memory fields; persist their JSON shape.
+            findings: JSON.parse(JSON.stringify(conversion.findings)),
           },
         });
-        this.input.log.info(
-          `Dashboard configuration migration: published independent settings for brand ${brand.name} (${conversion.targets.length} targets).`
-        );
+        this.input.log.info(`Dashboard configuration migration: published independent settings for brand ${brand.name} (${conversion.targets.length} targets).`);
       }
       if (blocked.length) {
-        throw new Error(
-          `Dashboard configuration migration stopped: material differences need an explicit resolution before upgrading. Run the preflight, review the findings and supply dashboardMigrationResolutions in deployment configuration. ${blocked.join(' | ')}`
-        );
+        throw new Error(`Dashboard configuration migration stopped: material differences need an explicit resolution before upgrading. Run the preflight, review the findings and supply dashboardMigrationResolutions. ${blocked.join(' | ')}`);
       }
     }
 
     /** First snapshot wins: a rerun never replaces it with post-migration data. */
-    private async saveLegacySnapshot(
-      brand: { id: string; name: string },
-      raw: AnyRecord,
-      input: LegacyCaptureInput
-    ): Promise<void> {
-      const existing = await this.input.configuration.appConfigs.findForBrandAndKey(
-        String(brand.id),
-        DASHBOARD_LEGACY_SNAPSHOT_KEY
-      );
+    private async saveLegacySnapshot(brand: { id: string; name: string }, raw: AnyRecord, input: LegacyCaptureInput): Promise<void> {
+      const existing = await this.input.configuration.appConfigs.findForBrandAndKey(String(brand.id), DASHBOARD_LEGACY_SNAPSHOT_KEY);
       if (existing) {
         return;
       }
       await this.input.configuration.appConfigs.createConfiguration({
         branding: brand.id,
         configKey: DASHBOARD_LEGACY_SNAPSHOT_KEY,
-        configData: { snapshotVersion: 1, inputFingerprint: fingerprint(input), ...raw },
+        // Match the historical JSON snapshot shape before strict repository validation.
+        configData: JSON.parse(JSON.stringify({ snapshotVersion: 1, inputFingerprint: fingerprint(input), ...raw }))
       });
     }
   }

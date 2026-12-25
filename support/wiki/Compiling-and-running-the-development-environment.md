@@ -1,28 +1,41 @@
-### Node Version Manager (NVM) Usage ###
+### Select Node and npm
 
-Use Node.js `26.12.1` and npm `11.20.0` for this development branch. From the repository root, run `nvm install` followed by `nvm use`, then check `node --version` and `npm --version`. The root and PDF hook `.nvmrc` files select the same runtime. Docker build/runtime stages, CI and test runners use that Node patch too. Released v5 comparison artifacts retain their own supported runtime.
+The root `.nvmrc` and `packages/sails-hook-redbox-pdfgen/.nvmrc` select Node.js 26.14.0. Use npm 11.20.0 for backend installs and lockfile maintenance. Angular uses Node.js 24.22.1 from `angular/.nvmrc`. Its build script selects that version in a subshell.
 
-### Backend Compilation:
-1. **Install Packages**: Run `npm ci --ignore-scripts --strict-peer-deps` with the pinned runtime.
-2. **Compile the application**: Execute `npm run compile:all` to build shared packages, core, selected extensions, host and browser assets in dependency order. `compile:host` alone does not build those dependencies.
-
-### Frontend Compilation (Angular):
-
-For compiling Angular TypeScript files, use the command `npm run compile:ng`. This process compiles all Angular applications, generating frontend bundles equipped with source maps to facilitate debugging.
-
-### Running the Application:
-1. **Set the session secret**: Run `export REDBOX_SESSION_SECRET="$(openssl rand -hex 32)"`. Keep that value in your local shell or private secret environment across restarts.
-2. **Start Services**: Utilize `npm run dev:run` to launch the Docker Compose stack. This command sets up all required services in containers.
-3. **Docker Commands**: For more control, use standard Docker Compose commands with `docker-compose -f support/development/docker-compose.yml` to manage individual services.
-
-To access the development portal from another machine on the LAN, point a local DNS/hosts name at the VM's `192.168.20.x` address and pass the browser-facing URL at startup:
+With NVM installed, run these commands from the repository root.
 
 ```bash
-APP_URL=http://redbox-portal.local:1500 npm run dev:run
+nvm install
+nvm use
+npm install --global npm@11.20.0 --ignore-scripts --no-audit
+(cd angular && nvm install)
 ```
 
-`APP_URL` defaults to `http://localhost:1500`. The development CSP automatically leaves out `upgrade-insecure-requests` for an HTTP `APP_URL`, so the LAN URL is not rewritten to HTTPS. Use an HTTPS `APP_URL` when the VM is behind TLS.
+### Build and start a fresh checkout
 
-### Running All Steps:
+Before either workflow, set a private session secret once with `export REDBOX_SESSION_SECRET="$(openssl rand -hex 32)"`. Keep that value across restarts.
 
-For initial environment setup, you can use `npm run compile:all` followed by the session-secret export above and `npm run dev:run`. This command streamlines the process by compiling both the backend and frontend, and setting up the application stack for the first time.
+`npm run dev:all` runs `npm run compile:all` and then `npm run dev:run`. The mount profile uses your checkout with `WEBPACK_SKIP=true`, so the shared assets must exist before the portal starts.
+
+To run the stages separately, use these commands in order from the repository root.
+
+```bash
+npm run compile:server
+npm run compile:ng
+npm run webpack
+: "${REDBOX_SESSION_SECRET:?Set the development secret first}"
+npm run dev:run
+```
+
+`compile:server` installs dependencies and builds the generated clients, shared libraries, core, MCP, hooks and host. For host-only TypeScript changes after that build, use `npm run compile:host` or its compatibility alias `npm run compile:sails`. Both require installed dependencies and compiled local packages.
+
+`compile:ng` builds the Angular applications. Webpack then writes shared JavaScript and styles to `.tmp/public`. Use `compile:all` to build everything without starting Docker Compose.
+
+### Running the application
+
+The supplied Compose stack binds to loopback. Use a protected tunnel or a
+trusted reverse proxy for remote access. A DNS entry alone cannot expose
+the loopback listener. Set the browser-facing URL before startup, for example
+`APP_URL=https://redbox-portal.example.invalid npm run dev:run` behind TLS.
+`REDBOX_PUBLIC_URL` takes precedence over `APP_URL`. The local default is
+`http://localhost:1500`. Keep debugging and database ports private.

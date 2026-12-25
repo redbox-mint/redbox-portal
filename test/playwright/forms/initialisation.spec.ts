@@ -1,23 +1,19 @@
 import { expect, test } from '../fixtures/test';
 import { openScenario } from './_scenario';
 import { ResponseGate } from '../helpers/response-gate';
-import { field, saveForm } from '../helpers/forms';
+import { field, saveAndReload, saveForm } from '../helpers/forms';
 import { trackRecord } from '../helpers/records';
 
 test('A13 create and update a form through its configured save action', async ({ adminPage, adminCsrfToken, resources }) => {
   await openScenario(adminPage, 'initialisation-modes');
   const title = field(adminPage, 'Title');
   await title.fill('Created in the browser');
-  const created = adminPage.waitForResponse(response => response.request().method() === 'POST' && new URL(response.url()).pathname === '/default/rdmp/recordmeta/e2e-initialisation-modes');
-  await adminPage.getByRole('button', { name: 'Save', exact: true }).click();
-  const response = await created;
-  const body = await response.json();
-  const oid = body.oid ?? body.meta?.oid ?? body.data?.oid;
+  const body = await saveAndReload(adminPage, adminPage.getByRole('button', { name: 'Save', exact: true }),
+    'POST', /\/recordmeta\/e2e-initialisation-modes(?:\?|$)/, title);
+  const oid = body.meta.oid;
   expect(oid).toEqual(expect.any(String));
   trackRecord(adminPage.context().request, adminCsrfToken, resources, oid);
-  expect(response.ok()).toBeTruthy();
-  await expect(adminPage.locator('redbox-form-save-status .alert-success')).toBeVisible();
-  await adminPage.goto(`/default/rdmp/record/edit/${oid}`);
+  await expect(adminPage).toHaveURL(new RegExp(`/record/edit/${oid}$`));
   await expect(title).toHaveValue('Created in the browser');
   await title.fill('Updated in the browser');
   await saveForm(adminPage);
@@ -32,18 +28,37 @@ test('F01 initialisation modes hydrate defaults, stored values and a read-only f
   await expect(field(adminPage, 'Calculated description')).toHaveValue('Initial title / calculated');
   await expect(field(adminPage, 'RDMP')).toHaveValue('Translated field');
   const owned = await records.create('e2e-initialisation-modes', { title: 'Stored title', translated: 'Stored translated field' });
-  await adminPage.goto(`/default/rdmp/record/edit/${owned.oid}`);
+  const origin = new URL(adminPage.url()).origin;
+  const record = '/default/rdmp/record';
+  const oid = encodeURIComponent(owned.oid);
+  // The fields can be visible while the saved form is still loading provenance.
+  const openSaved = async (navigate: () => Promise<unknown>) => {
+    const [response] = await Promise.all([
+      adminPage.waitForResponse(async response => {
+        const url = new URL(response.url());
+        if (response.request().method() !== 'GET' || url.origin !== origin) return false;
+        if (url.pathname === `${record}/form/auto/${oid}`) {
+          return !response.ok() || (await response.json()).meta.generationEnabled === false;
+        }
+        return url.pathname === `${record}/${oid}/generation-provenance`;
+      }),
+      navigate(),
+    ]);
+    if (!response.ok()) throw new Error(`Saved form request failed: HTTP ${response.status()}`);
+    await response.body();
+  };
+  await openSaved(() => adminPage.goto(`/default/rdmp/record/edit/${owned.oid}`));
   await expect(field(adminPage, 'Title')).toHaveValue('Stored title');
   await expect(field(adminPage, 'Calculated description')).toHaveValue('Stored title / calculated');
-  await adminPage.reload();
+  await openSaved(() => adminPage.reload());
   await expect(field(adminPage, 'Title')).toHaveValue('Stored title');
-  await adminPage.goto(`/default/rdmp/record/view/${owned.oid}`);
+  await openSaved(() => adminPage.goto(`/default/rdmp/record/view/${owned.oid}`));
   const form = adminPage.locator('redbox-form');
   await expect(form).toContainText('Stored title');
   await expect(form).toContainText('Stored translated field');
   await expect(form.locator('input, textarea, select')).toHaveCount(0);
   await expect(form.getByRole('button', { name: 'Save', exact: true })).toHaveCount(0);
-  await adminPage.reload();
+  await openSaved(() => adminPage.reload());
   await expect(form).toContainText('Stored title');
   await expect(form.locator('input, textarea, select')).toHaveCount(0);
 });

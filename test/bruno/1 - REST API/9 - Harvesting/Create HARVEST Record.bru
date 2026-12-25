@@ -16,6 +16,7 @@ headers {
 }
 
 script:pre-request {
+  require("./bruno-helpers.js").guard(bru, req);
   // Generate a unique harvestId per run to avoid collisions with previous data
   var hid = 'h' + Date.now().toString().slice(-8);
   bru.setEnvVar('harvestId', hid);

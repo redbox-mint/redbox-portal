@@ -5,37 +5,68 @@ networks:
 
 services:
   rbportal:
+    depends_on:
+      mongodb: {condition: service_healthy}
+      solr: {condition: service_healthy}
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://localhost:1500/readyz"]
+      interval: 10s
+      timeout: 5s
+      retries: 18
+      start_period: 60s
     build:
       context: "../../../.."
       dockerfile: "Dockerfile"
       target: "rehearsal"
     ports:
-      - "1500:1500"
-      - "9876:9876"
+      - "127.0.0.1:1500:1500"
+      - "127.0.0.1:9876:9876"
     volumes:
-      - "../../:/opt/redbox-portal/node_modules/@researchdatabox/sails-hook-redbox-pdfgen"
       - "../api-integration-testing:/pdf-fixtures:ro"
       - "pdf-attachments:/attachments"
-      - "./.tmp/attachments/staging:/attachments/staging"
     expose:
       - "1500"
     environment:
       - NODE_ENV=production
       - REDBOX_APPLICATION_CONFIG=/pdf-fixtures/deployment.cjs
-      - REDBOX_SESSION_SECRET=pdf-fixture-only-session-secret-at-least-32
       - REDBOX_PUBLIC_URL=http://localhost:1500
-      - PORT=1500
+      - REDBOX_PORT=1500
     networks:
       main:
         aliases:
           - rbportal
-    entrypoint: >-
-      /bin/bash -c "set -eu;
-      cd /opt/redbox-portal &&
-      node app.express.cjs --maintenance=indexes:ensure &&
-      exec node --enable-source-maps --inspect=0.0.0.0:9876 app.express.cjs;"
+          - redboxportal
+    # Only the empty volume needs root. Drop privileges before reading fixture or application code.
+    user: "0:0"
+    init: true
+    entrypoint:
+      - /usr/local/bin/node
+      - -e
+      - |
+        const fs = require('node:fs');
+        fs.chownSync('/attachments', 1000, 1000);
+        process.setgroups([]);
+        process.setgid('node');
+        process.setuid('node');
+        if (process.getuid() !== 1000 || process.getgid() !== 1000) throw Error('Unexpected node account');
+        for (const path of ['staging', 'primary', 'figshare']) {
+          const dir = '/attachments/' + path;
+          fs.mkdirSync(dir, {recursive: true, mode: 0o700});
+          fs.accessSync(dir, fs.constants.W_OK | fs.constants.X_OK);
+        }
+        process.env.HOME = '/home/node';
+        process.env.REDBOX_SESSION_SECRET = require('node:crypto').randomBytes(48).toString('hex');
+        process.execve('/bin/sh', ['sh', '-ec',
+          'node app.express.cjs --maintenance=indexes:ensure && exec node --enable-source-maps --inspect=0.0.0.0:9876 app.express.cjs'
+        ], process.env);
 
   mongodb:
+    healthcheck:
+      test: ['CMD', 'mongosh', '--quiet', '--host', 'mongodb', '--eval', 'quit(db.adminCommand({ping:1}).ok === 1 ? 0 : 1)']
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 30s
     ulimits:
       nofile: { soft: 64000, hard: 64000 }
     image: mongo:9.0.4@sha256:dc28ed5a9d0fc616903c3f463bb1e53b92b49f441721b91926e87d90bf957ce8
@@ -44,12 +75,18 @@ services:
         aliases:
           - mongodb
     ports:
-      - "27017:27017"
+      - "127.0.0.1:27017:27017"
     volumes:
       - "../../../../support/resources/mongodb-persistence-indexes.js:/docker-entrypoint-initdb.d/20-persistence-indexes.js:ro"
-      - ".tmp/mongo:/data/db"
+      - "pdf-mongo:/data/db"
 
   solr:
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://localhost:8983/solr/redbox/select?q=*:*&rows=0"]
+      interval: 10s
+      timeout: 5s
+      retries: 15
+      start_period: 30s
     image: solr:10.0.0@sha256:c2a983cd9a5759c3b802b7b47f48b5cfae2b34d63a9444d62730fdbdb1b5308b
     networks:
       main:
@@ -58,13 +95,9 @@ services:
     expose:
       - "8983"
     ports:
-      - "8983:8983"
-    environment:
-      - SOLR_HOME=/var/solr/data
-    entrypoint:
-      - docker-entrypoint.sh
-      - solr-precreate
-      - redbox
+      - "127.0.0.1:8983:8983"
+    command: [solr-precreate, redbox]
 
 volumes:
   pdf-attachments:
+  pdf-mongo:

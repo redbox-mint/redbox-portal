@@ -5,7 +5,52 @@ const net = require('node:net');
 const Module = require('node:module');
 const { execFile } = require('node:child_process');
 const { promisify } = require('node:util');
-const execute = promisify(execFile);
+const executeFile = promisify(execFile);
+let commands = 0;
+function execute(...args) {
+  commands++;
+  return executeFile(...args);
+}
+// Pin the expected contract independently of the installed package under test.
+const agendaIndexes = [
+  { name: 'findAndLockNextJobIndex', keys: { name: 1, nextRunAt: 1, priority: -1, lockedAt: 1, disabled: 1 } },
+  { name: 'name_1_disabled_1_lockedAt_1_nextRunAt_1', keys: { name: 1, disabled: 1, lockedAt: 1, nextRunAt: 1 } },
+  {
+    name: 'name_-1_disabled_-1_lockedAt_-1_nextRunAt_-1',
+    keys: { name: -1, disabled: -1, lockedAt: -1, nextRunAt: -1 },
+  },
+  {
+    name: 'agenda_pending_delivery',
+    keys: { name: 1, 'data.deliveryKey': 1 },
+    partialFilterExpression: { 'data.deliveryKey': { $type: 'string' }, nextRunAt: { $type: 'date' } },
+  },
+  {
+    name: 'agenda_registered_single',
+    keys: { name: 1, type: 1 },
+    partialFilterExpression: { type: 'single', redboxRegistered: true },
+  },
+];
+
+async function checkAgendaIndexes(report, database) {
+  const scopes = report.groups.filter(row => row.group === 'agenda');
+  const expectedNames = agendaIndexes.map(index => index.name).sort();
+  assert.deepEqual(scopes.map(row => row.name).sort(), expectedNames);
+  const indexes = await database.collection('qualifiedJobs').listIndexes().toArray();
+  assert.deepEqual(indexes.map(index => index.name).sort(), ['_id_', ...expectedNames].sort());
+  for (const { name, keys, partialFilterExpression } of agendaIndexes) {
+    const row = scopes.find(item => item.name === name);
+    assert.equal(row.collection, 'qualifiedJobs');
+    assert.equal(row.index, 'ready');
+    assert.equal(row.physicalName, name);
+    const index = indexes.find(item => item.name === name);
+    // Compound keys are ordered. Plain object equality would miss a field permutation.
+    assert.deepEqual(Object.entries(index.key), Object.entries(keys), name);
+    assert.equal(Boolean(index.unique), Boolean(partialFilterExpression), name);
+    assert.deepEqual(index.partialFilterExpression, partialFilterExpression, name);
+  }
+  return scopes.length;
+}
+
 const originalLoad = Module._load;
 Module._load = function (name, ...args) {
   assert.notEqual(name, 'sails');
@@ -76,13 +121,15 @@ process.on('beforeExit', () => {
     'bin/persistence-indexes.cjs'
   );
   const env = { ...process.env, REDBOX_AGENDA_COLLECTION: 'qualifiedJobs', NODE_PATH: '' };
-  async function cli(args, expected, selectedConfig = config) {
+  const selectors = ['REDBOX_APPLICATION_CONFIG', 'REDBOX_ENVIRONMENT_CONFIG', 'REDBOX_LOCAL_CONFIG'];
+  for (const key of selectors) delete env[key];
+  async function cli(args, expected, selectedConfig = config, executable = command) {
     let result;
     try {
       result = {
         ...(await execute(
           process.execPath,
-          ['--require', guard, command, '--app', __dirname, '--config', selectedConfig, ...args],
+          ['--require', guard, executable, '--app', __dirname, '--config', selectedConfig, ...args],
           { cwd: __dirname, env, timeout: 30000, maxBuffer: 1024 * 1024 }
         )),
         code: 0,
@@ -101,7 +148,30 @@ process.on('beforeExit', () => {
     return report;
   }
   try {
-    const first = await cli(['--inspect'], 2);
+    const first = await cli([], 2);
+    assert.equal(first.mode, 'inspect');
+    // Exercise real selector loading without allowing a missing file to reach a database.
+    const offline = path.join(__dirname, 'offline.cjs');
+    fs.writeFileSync(offline, "require('node:net').Socket.prototype.connect = () => { process.exit(83); };");
+    for (const key of selectors) {
+      const selected = await execute(process.execPath, ['--require', guard, command, '--app', __dirname, '--inspect'], {
+        cwd: __dirname,
+        env: { ...env, [key]: 'deployment.mjs' },
+        timeout: 30000,
+      }).catch(error => error);
+      assert.equal(selected.code, 2, selected.stderr);
+      assert.deepEqual(JSON.parse(selected.stdout).groups, first.groups);
+      await assert.rejects(
+        execute(process.execPath, ['--require', guard, '--require', offline, command, '--app', __dirname, '--ensure'], {
+          cwd: __dirname,
+          env: { ...env, REDBOX_APPLICATION_CONFIG: 'deployment.mjs', [key]: 'private-missing-selector.mjs' },
+          timeout: 30000,
+        }),
+        error => error.code === 1 && !error.stdout && !error.stderr.includes('private-missing-selector')
+      );
+    }
+    const alternate = path.join(path.dirname(command), 'express-persistence-indexes.cjs');
+    assert.deepEqual((await cli(['--inspect'], 2, config, alternate)).groups, first.groups);
     assert.equal(first.ready, false);
     for (const db of databases) assert.deepEqual(await db.listCollections().toArray(), [], 'Inspect performed DDL');
     await databases[0].collection('cacheentry').insertMany([
@@ -126,8 +196,9 @@ process.on('beforeExit', () => {
     assert.deepEqual(await databases[2].listCollections().toArray(), []);
     await databases[0].collection('namedquery').dropIndex('namedquery_key_unique');
     const ensured = await cli(['--ensure'], 0);
+    assert.equal(ensured.mode, 'ensure');
     assert.equal(ensured.ready, true);
-    assert.equal(ensured.groups.filter(report => report.group === 'agenda').length, 3);
+    const agendaScopes = await checkAgendaIndexes(ensured, databases[2]);
     const inspected = await cli([], 0);
     assert.deepEqual(inspected.groups, ensured.groups);
     const sqsConfig = path.join(__dirname, 'sqs-config.cjs');
@@ -139,7 +210,16 @@ process.on('beforeExit', () => {
       })};`
     );
     const sqs = await cli([], 0, sqsConfig);
-    assert.equal(sqs.groups.filter(report => report.group === 'agenda').length, 3);
+    assert.equal(await checkAgendaIndexes(sqs, databases[2]), agendaScopes);
+    // portalDefaults excludes installed declarations. PDF dispatch explicitly pins Mongo.
+    assert(sqs.providers.includes('@researchdatabox/sails-hook-redbox-pdfgen'));
+    assert(sqs.providers.includes('sr-maintenance-probe'));
+    const sqsOnlyJobs = [
+      ...Object.keys(portalDefaults().values.agendaQueue.jobs),
+      'PDFService-ProcessSavedRenditions',
+      'PDFService-CreatePDF',
+      'probe',
+    ];
     const sqsOnlyConfig = path.join(__dirname, 'sqs-only-config.cjs');
     fs.writeFileSync(
       sqsOnlyConfig,
@@ -147,13 +227,12 @@ process.on('beforeExit', () => {
         datastores: { mongodb: { url: urls[0] }, redboxStorage: { url: urls[1] } },
         agendaQueue: {
           options: { backend: 'sqs', db: 'mongodb://127.0.0.1:1/must-not-connect' },
-          jobs: Object.fromEntries(
-            Object.keys(portalDefaults().values.agendaQueue.jobs).map(name => [name, { backend: 'sqs' }])
-          ),
+          jobs: Object.fromEntries(sqsOnlyJobs.map(name => [name, { backend: 'sqs' }])),
         },
       })};`
     );
     const sqsOnly = await cli([], 0, sqsOnlyConfig);
+    assert.deepEqual(sqsOnly.providers, sqs.providers);
     assert.equal(sqsOnly.groups.filter(report => report.group === 'agenda').length, 0);
     // This failure occurs after real pools are acquired. The subprocess must
     // close them and exit naturally, without jobs, listeners or signal handlers.
@@ -207,8 +286,8 @@ process.on('beforeExit', () => {
     console.log(
       JSON.stringify({
         scopes: ensured.groups.length,
-        agendaScopes: 3,
-        commands: 10,
+        agendaScopes,
+        commands,
         pending: 0,
         failures: 0,
         explicitBackfill: '1 then 0',

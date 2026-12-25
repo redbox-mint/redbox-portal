@@ -43,6 +43,16 @@ export function installIdentityRepositoryMock() {
     remove: (entity: string, criteria: object) => execute(model(entity).destroy(criteria)),
     findOrCreateWorkspace: (criteria: object, values: object) =>
       execute(model('workspaceapp').findOrCreate(criteria, values)),
+    memberships: async (key: string, ids: unknown[]) => {
+      const junction = repositoryFixtures.memberships;
+      const [user, role] = Object.keys(junction.schema);
+      const rows = await junction.find({ [key === 'user_roles' ? user : role]: ids });
+      return rows.map((row: any) => ({ user_roles: row[user], role_users: row[role] }));
+    },
+    changeMembership: async (userFK: string, roleFK: string, replacement?: string) => {
+      const junction = repositoryFixtures.memberships;
+      return replacement ? junction.updateOne({userFK, roleFK}).set({roleFK: replacement}) : junction.destroyOne({userFK, roleFK});
+    },
     addMemberships: (side: string, id: unknown, members: unknown[]) => membership('addToCollection', side, id, members),
     removeMemberships: (side: string, id: unknown, members: unknown[]) =>
       membership('removeFromCollection', side, id, members),
@@ -61,4 +71,14 @@ export function installIdentityRepositoryMock() {
     .stub(require('../../src/persistence/identity/runtime'), 'getIdentityRepositories')
     .returns(repository as unknown as ReturnType<typeof runtime.getIdentityRepositories>);
   return repository;
+}
+
+/** Bridge the actor fixtures used by authorization tests to the identity repository. */
+export function installActorRepositoryMock(actor: { findOne(criteria: object): any }) {
+  sinon.stub(require('../../src/persistence/identity/runtime'), 'getIdentityRepositories').returns({
+    one: (_entity: 'user', criteria: object, options?: { populate?: string[] }) => {
+      const query = actor.findOne(criteria);
+      return options?.populate?.includes('roles') ? query.populate('roles') : query;
+    },
+  });
 }

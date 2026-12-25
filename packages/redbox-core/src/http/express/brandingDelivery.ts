@@ -22,7 +22,7 @@ const parameter = (req: DeliveryRequest, name: string): string | undefined => {
   return typeof value === 'string' ? value : undefined;
 };
 export interface BrandingDeliveryInput {
-  apiConfiguration?: import('../../api-routes').ApiRouteConfiguration;
+  apiConfiguration: import('../../api-routes').ApiRouteConfiguration;
   repository(): Pick<BrandingRepository, 'getBrand'>;
   theme: Pick<Theme.BrandingThemeCss, 'generate'>;
   typeface: Pick<Typeface.BrandingTypeface, 'readFace'>;
@@ -33,7 +33,9 @@ export interface BrandingDeliveryInput {
   sendAsset(res: Response, name: string): unknown;
 }
 export class BrandingDelivery {
-  constructor(private readonly input: BrandingDeliveryInput) {}
+  constructor(private readonly input: BrandingDeliveryInput) {
+    if (input.apiConfiguration == null) throw new TypeError('API route configuration is required');
+  }
   private static readonly CSS_CACHE_MAX_SIZE = 100;
   private static readonly CSS_CACHE_TTL_MS = 5 * 60 * 1000;
   /** Verified face bytes are immutable and content-addressed, so no TTL is needed. */
@@ -275,16 +277,14 @@ export class BrandingDelivery {
   }
 
   public renderApiB(req: DeliveryRequest, res: Response) {
-    res.contentType('text/plain');
-    return res.send(
-      buildMergedApiBlueprint(
-        {
-          branding: parameter(req, 'branding') as string | undefined,
-          portal: parameter(req, 'portal') as string | undefined,
-        },
-        this.input.apiConfiguration
-      )
-    );
+    const branding = parameter(req, 'branding');
+    const portal = parameter(req, 'portal');
+    if ([branding, portal].some(value => value !== undefined && !/^[A-Za-z0-9_-]+$/.test(value))) {
+      return res.status(400).end();
+    }
+    const blueprint = buildMergedApiBlueprint({ branding, portal }, this.input.apiConfiguration);
+    res.set('X-Content-Type-Options', 'nosniff');
+    return res.type('text/plain').send(Buffer.from(blueprint, 'utf8'));
   }
 
   public renderSwaggerJSON(req: DeliveryRequest, res: Response) {
@@ -343,7 +343,7 @@ export class BrandingDelivery {
         res.contentType(this.input.staticAssets.imageType);
         return this.input.sendAsset(res, 'images/' + this.input.staticAssets.logoName);
       }
-      res.contentType((logo.contentType as string) || this.input.staticAssets.imageType);
+      res.contentType((logo.contentType as string) || 'image/png');
       const etagSeed = expectedSha256 ? expectedSha256 : crypto.createHash('sha256').update(buf).digest('hex');
       const etag = this.generateETag(etagSeed, 'logo-');
       res.set('ETag', etag);

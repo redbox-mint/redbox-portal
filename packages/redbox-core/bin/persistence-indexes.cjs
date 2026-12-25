@@ -3,11 +3,19 @@
 const path = require('node:path');
 const usage =
   'Usage: npm run persistence:indexes -- [--inspect|--ensure] [--app <directory>] [--config <module>] [--environment <name>] [--environment-config <module>] [--local-config <module>]';
+const usageError = new Error('usage');
+
 async function main() {
   const args = process.argv.slice(2);
   let mode = 'inspect';
   let appPath = process.cwd();
-  let environment = process.env.NODE_ENV || 'development';
+  const {
+    REDBOX_APPLICATION_CONFIG: application,
+    REDBOX_ENVIRONMENT_CONFIG: environmentFile,
+    REDBOX_LOCAL_CONFIG: local,
+    ...env
+  } = process.env;
+  let environment = env.NODE_ENV || 'development';
   const selected = new Set();
   const files = {};
   for (let index = 0; index < args.length; index++) {
@@ -16,10 +24,11 @@ async function main() {
       console.log(usage);
       return;
     }
-    const key = argument === '--inspect' || argument === '--ensure' ? 'mode' : argument;
-    if (selected.has(key)) throw Error('usage');
+    const isMode = argument === '--inspect' || argument === '--ensure';
+    const key = isMode ? 'mode' : argument;
+    if (selected.has(key)) throw usageError;
     selected.add(key);
-    if (key === 'mode') {
+    if (isMode) {
       mode = argument.slice(2);
       continue;
     }
@@ -28,7 +37,7 @@ async function main() {
       !args[index + 1] ||
       args[index + 1].startsWith('--')
     )
-      throw Error('usage');
+      throw usageError;
     const value = args[++index];
     if (argument === '--app') appPath = path.resolve(value);
     else if (argument === '--environment') environment = value;
@@ -36,9 +45,15 @@ async function main() {
       files[argument === '--config' ? 'application' : argument === '--environment-config' ? 'environment' : 'local'] =
         value;
   }
-  for (const key of Object.keys(files)) files[key] = path.resolve(appPath, files[key]);
+  // Explicit flags override only their own layer. Never pass file selectors as deployment values.
+  for (const [key, fallback] of Object.entries({ application, environment: environmentFile, local })) {
+    const file = Object.hasOwn(files, key) ? files[key] : fallback;
+    if (file === undefined) continue;
+    if (!file.trim()) throw new Error('Invalid configuration file selector');
+    files[key] = path.resolve(appPath, file);
+  }
   const { runIndexMaintenance } = require('../dist/maintenance/indexes');
-  const report = await runIndexMaintenance({ appPath, mode, environment, files });
+  const report = await runIndexMaintenance({ appPath, mode, environment, files, env });
   console.log(JSON.stringify(report));
   if (!report.ready) {
     console.error(
@@ -48,12 +63,12 @@ async function main() {
   }
 }
 main().catch(error => {
-  if (error.message === 'usage') {
+  if (error === usageError) {
     console.error(usage);
     process.exitCode = 2;
   } else {
     console.error(
-      'Persistence index preparation failed. Check typed operational configuration, selected v6 extensions, MongoDB connectivity and permissions. Legacy Sails files are not loaded; see support/specs/sails-retirement/maintenance-v6.md.'
+      'Persistence index preparation failed. Check typed operational configuration, selected v6 extensions, MongoDB connectivity and permissions. Legacy application configuration directories are not loaded.'
     );
     process.exitCode = 1;
   }

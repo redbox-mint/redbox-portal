@@ -1,0 +1,18 @@
+const env = process.env;
+module.exports = {
+  server: { hostname: '0.0.0.0', port: 1500, publicUrl: 'http://localhost:1500' },
+  datastores: { mongodb: { url: 'mongodb://mongodb:27017/portal' }, redboxStorage: { url: 'mongodb://mongodb:27017/storage' } },
+  agendaQueue: { options: { db: 'mongodb://mongodb:27017/agenda' } },
+  redboxSession: { mongoUrl: 'mongodb://mongodb:27017/session', cookie: { secure: false } },
+  bootstrap: { bootstrapDataPath: 'bootstrap-data' },
+  storage: { disks: {
+    staging: { driver: 'fs', config: { root: '/attachments/staging' } },
+    'figshare-staging': { driver: 'fs', config: { root: '/tmp/figshare' } },
+    primary: { driver: 's3', config: { key: env.HOOK_S3_ACCESS_KEY, secret: env.HOOK_S3_SECRET_KEY,
+      bucket: env.HOOK_S3_BUCKET, region: env.HOOK_S3_REGION, endpoint: env.HOOK_S3_ENDPOINT,
+      forcePathStyle: true, visibility: 'private' } },
+  } },
+  vocab: { bootstrapRvaImports: false, bootstrapFigshareImports: false },
+  solr: { clientSleepTimeMillis: 0, cores: { default: { options: { host: 'solr', port: 8983, core: 'redbox' } } } },
+  i18n: { next: { init: { debug: false } } },
+};

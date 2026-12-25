@@ -1,0 +1,64 @@
+#!/usr/bin/env bash
+
+set -euo pipefail
+
+
+cd /opt/redbox-portal
+
+rm -rf /opt/redbox-portal/coverage/mocha/* || true
+rm /opt/redbox-portal/.tmp/junit/backend-mocha/backend-mocha.xml || true
+
+node_cmd=(node --no-experimental-strip-types)
+
+export TS_NODE_SKIP_PROJECT=true
+export TS_NODE_TRANSPILE_ONLY=true
+export TS_NODE_COMPILER_OPTIONS='{"module":"NodeNext","moduleResolution":"NodeNext","esModuleInterop":true}'
+
+export RBPORTAL_COVERAGE_DIR=${RBPORTAL_COVERAGE_DIR:-/tmp/coverage/mocha}
+mkdir -p "$RBPORTAL_COVERAGE_DIR"
+
+
+export NYC_OUTPUT=${NYC_OUTPUT:-/tmp/nyc_output}
+mkdir -p "$NYC_OUTPUT"
+
+
+test_args=()
+if [[ -n "${RBPORTAL_MOCHA_TEST_PATHS:-}" ]]; then
+  mapfile -t env_test_args <<< "${RBPORTAL_MOCHA_TEST_PATHS}"
+  test_args+=("${env_test_args[@]}")
+fi
+
+if [[ ${#@} -gt 0 ]]; then
+  test_args+=("$@")
+fi
+
+if [[ ${#test_args[@]} -eq 0 ]]; then
+  test_args=(test/integration/**/*.test.ts)
+fi
+
+mkdir -p .tmp/junit/backend-mocha /tmp/figshare
+test -x node_modules/.bin/mocha
+test -x node_modules/.bin/nyc
+mocha_cmd=(node_modules/.bin/mocha)
+nyc_cmd=(node_modules/.bin/nyc)
+if [[ -n "${RBPORTAL_REMOTE_DEBUG:-}" ]]; then
+  node_cmd+=(--inspect="${RBPORTAL_REMOTE_DEBUG}")
+fi
+
+final_args=("${node_cmd[@]}" "${mocha_cmd[@]}")
+
+mocha_config_args=(--no-config --require ts-node/register --require ./support/integration-testing/host.cjs
+  --extension ts --extension js --recursive --timeout 120s --ui bdd)
+if [[ "${CI:-false}" == "true" ]]; then
+    mocha_config_args+=(--reporter xunit --reporter-option output=./.tmp/junit/backend-mocha/backend-mocha.xml)
+else
+    mocha_config_args+=(--reporter spec)
+fi
+
+exec "${nyc_cmd[@]}" --no-clean \
+  --temp-dir "$NYC_OUTPUT" \
+  --report-dir "$RBPORTAL_COVERAGE_DIR" \
+  --reporter=lcov --exclude-after-remap=false \
+  "${final_args[@]}" \
+  "${mocha_config_args[@]}" \
+  --exit "${test_args[@]}"

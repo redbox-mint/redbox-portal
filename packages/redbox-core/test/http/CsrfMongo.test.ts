@@ -1,6 +1,4 @@
 import assert from 'node:assert/strict';
-import { execFile } from 'node:child_process';
-import { promisify } from 'node:util';
 import path from 'node:path';
 import { authenticationFixture, responseCookie } from './authenticationFixture';
 
@@ -167,18 +165,18 @@ describe('synchronizer CSRF on standalone Mongo HTTP', function () {
   });
   it('runs the repeatable Bruno session/token/login/write/logout contract without skips', async () => {
     const collection = path.resolve('test/http/fixtures/bruno-security');
-    const { stdout } = await promisify(execFile)(
+    const { stdout } = await require('./nativeBruno.cjs').run(
       process.execPath,
       [
         path.resolve('../../test/bruno/node_modules/@usebruno/cli/bin/bru.js'),
         'run',
         '--env-var',
-        'host=' + f.url,
+        'host=' + require('./nativeBruno.cjs')(f.url, '/portal').base,
         '--reporter-skip-all-headers',
       ],
-      { cwd: collection, timeout: 30000, maxBuffer: 1024 * 1024 }
+      { env: require('./nativeBruno.cjs')(f.url, '/portal').env, cwd: collection, timeout: 30000, maxBuffer: 1024 * 1024 }
     );
-    console.log(stdout.split('\n').slice(-22).join('\n'));
+    if (!stdout.trim()) throw new Error('Missing Bruno output');
     assert.equal(await f.native.db().collection('csrfProbeWrites').countDocuments(), 1);
   });
 });

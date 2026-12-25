@@ -6,16 +6,42 @@ const fs = require('node:fs/promises');
 const path = require('node:path');
 const { createHash } = require('node:crypto');
 
-async function reconcile(appPath, manifest, apply = false) {
-  const root = await fs.realpath(appPath);
-  const results = [];
-  const candidates = manifest.files.filter(entry => entry.generatedHeader && !entry.tracked);
-  for (const entry of candidates) {
-    if (!/^(?:api\/(?:controllers|services|policies|middleware|responses|form-config|models)\/[\w./-]+|config\/[\w.-]+\.js)$/.test(entry.file) || entry.file.split('/').includes('..')) {
+// Treat the entire manifest as untrusted input. Snapshot validated values before any I/O.
+function validatedCandidates(manifest) {
+  if (!manifest || !Object.hasOwn(manifest, 'files') || !Array.isArray(manifest.files)) {
+    throw new Error('Invalid generated-file manifest');
+  }
+  const seen = new Set();
+  const candidates = [];
+  for (const entry of manifest.files) {
+    if (!entry || typeof entry !== 'object' || Array.isArray(entry) ||
+        !['file', 'generatedHeader', 'tracked', 'sha256'].every(key => Object.hasOwn(entry, key))) {
+      throw new Error('Invalid generated-file manifest entry');
+    }
+    const { file, generatedHeader, tracked, sha256 } = entry;
+    if (typeof generatedHeader !== 'boolean' || typeof tracked !== 'boolean') {
+      throw new Error('Invalid generated-file manifest flags');
+    }
+    if (typeof file !== 'string' || path.posix.normalize(file) !== file ||
+        !/^(?:api\/(?:controllers|services|policies|middleware|responses|form-config|models)\/(?:[\w-]+(?:\.[\w-]+)*\/)*|config\/)[\w-]+(?:\.[\w-]+)*\.js$/.test(file)) {
       throw new Error('Invalid generated-file manifest path');
     }
-    if (!/^[a-f0-9]{64}$/.test(entry.sha256)) throw new Error('Invalid generated-file digest');
+    // Reject case aliases even on case-sensitive staging filesystems.
+    const key = file.toLowerCase();
+    if (seen.has(key)) throw new Error('Duplicate generated-file manifest path');
+    seen.add(key);
+    if (typeof sha256 !== 'string' || !/^[a-f0-9]{64}$/.test(sha256)) {
+      throw new Error('Invalid generated-file digest');
+    }
+    if (generatedHeader === true && tracked === false) candidates.push({ file, sha256 });
   }
+  return candidates;
+}
+
+async function reconcile(appPath, manifest, apply = false) {
+  const candidates = validatedCandidates(manifest);
+  const root = await fs.realpath(appPath);
+  const results = [];
   for (const entry of candidates) {
     const file = path.join(root, entry.file);
     let state = 'missing';
@@ -26,7 +52,7 @@ async function reconcile(appPath, manifest, apply = false) {
       else {
         const digest = createHash('sha256').update(await fs.readFile(file)).digest('hex');
         state = digest === entry.sha256 ? 'exact' : 'preserved';
-        if (state === 'exact' && apply) {
+        if (state === 'exact' && apply === true) {
           await fs.unlink(file);
           state = 'removed';
         }

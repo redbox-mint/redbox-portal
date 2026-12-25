@@ -20,7 +20,7 @@ test(
   'owned Figshare mappings, isolated license caches and streamed filesystem upload use real HTTP',
   { timeout: 30000 },
   async () => {
-    assert.equal(process.version, 'v26.12.1');
+    assert.equal(process.version, 'v26.14.0');
     assert.equal(global.sails, undefined);
     const directory = await mkdtemp(join(tmpdir(), 'sr-p7-figshare-helpers-'));
     const bytes = Buffer.from('qualified streamed Figshare attachment\n');
@@ -34,6 +34,7 @@ test(
       embargoWrites = 0;
     let article = { id: 51, is_embargoed: false },
       uploaded;
+    const providerErrors = [];
     const server = createServer(async (req, res) => {
       try {
         const path = new URL(req.url, baseUrl).pathname;
@@ -82,14 +83,20 @@ test(
           return send(article);
         }
         throw new Error('Unexpected qualification HTTP route: ' + path);
-      } catch (error) {
-        res.writeHead(500);
-        res.end(String(error));
+      } catch {
+        providerErrors.push(500);
+        res.writeHead(500, { 'Content-Type': 'text/plain; charset=utf-8' });
+        res.end('Provider request failed');
       }
     });
     try {
       await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
       baseUrl = 'http://127.0.0.1:' + server.address().port;
+      const failure = await fetch('http://127.0.0.1:' + server.address().port + '/unexpected-route');
+      assert.equal(failure.status, 500);
+      assert.equal(failure.headers.get('content-type'), 'text/plain; charset=utf-8');
+      assert.equal(await failure.text(), 'Provider request failed');
+      assert.deepEqual(providerErrors.splice(0), [500]);
       const settings = new FigsharePublishing();
       settings.enabled = true;
       settings.connection.baseUrl = baseUrl;
@@ -196,6 +203,7 @@ test(
       await embargo.syncEmbargoPhase(client, config, record, '51');
       await embargo.syncEmbargoPhase(client, config, record, '51');
       assert.equal(embargoWrites, 1, 'unchanged remote embargo is idempotent');
+      assert.deepEqual(providerErrors, []);
       assert.equal(global.sails, undefined);
       assert(!Object.keys(require.cache).some(file => /[/\\](CoreBase|CoreService|compat[/\\]sails[/\\])/.test(file)));
       console.log(

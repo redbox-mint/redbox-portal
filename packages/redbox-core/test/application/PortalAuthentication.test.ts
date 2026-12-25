@@ -13,6 +13,7 @@ import { PortalHttp } from '../../src/application/portal/http';
 import { BrandingModel } from '../../src/model/storage/BrandingModel';
 import { AuthenticationAccounts } from '../../src/authentication/Accounts';
 import type { AuthBrandConfig } from '../../src/authentication/Accounts';
+import { generationDefaults } from '../../src/config/generationDefaults';
 import { loadPortalConfiguration } from '../../src/configuration/portal';
 import * as middleware from '../../src/http/express/middleware';
 import * as login from '../../src/http/express/login';
@@ -72,6 +73,7 @@ async function binding(
       auth: { defaultBrand: 'default', defaultPortal: 'rdmp', loginPath: 'user/login' },
       brandingConfigurationDefaults: { auth: startupAuth },
       redboxSession: { name: 'synthetic' },
+      generation: generationDefaults(),
       page: {},
       record: { contextVariables: {} },
       companion: { enabled: false },
@@ -89,6 +91,7 @@ async function binding(
         appConfigs: { get: () => ({ getAppConfigurationForBrand: (name: string) => ({ auth: settings[name] }) }) },
         forms: { get: () => ({}) },
         types: { get: () => ({}) },
+        workflows: { get: () => ({}) },
         dashboards: { get: () => ({}) },
         reports: { get: () => ({}) },
         entries: { get: () => ({ listLanguages: async () => [] }) },
@@ -103,6 +106,7 @@ async function binding(
   try {
     const host = new PortalHttp(portal as never, { appPath: '.', portals: ['rdmp', 'catalog'] });
     Reflect.set(host, 'artifacts', {
+      adminStylesheet: () => '',
       bundleHash: () => '',
       view: (view: string, brand: string, portal: string) => [view, brand, portal].join(':'),
       layout: (brand: string, portal: string) => ['layout', brand, portal].join(':'),
@@ -185,7 +189,7 @@ describe('production authentication configuration binding', () => {
     it(`refuses active ${method} without required provider settings before admission`, async () => {
       await assert.rejects(
         binding({} as never, { default: { active: [method] } }),
-        method === 'aaf' ? /secret or key/ : /without provider configuration/
+        method === 'aaf' ? { name: 'TypeError', message: 'AAF requires a verification key' } : /without provider configuration/
       );
     });
   it('accepts only documented auth environment inputs and rejects auth CLI selectors', async () => {
@@ -240,6 +244,12 @@ describe('validated AAF callback context in production composition', () => {
           const user = { ...value, id: 'aaf-user' };
           users.push(user);
           return user;
+        },
+        update: async (kind: string, query: { id: string }, values: Record<string, unknown>) => {
+          assert.equal(kind, 'user');
+          assert.deepEqual(query, { id: 'aaf-user' });
+          assert.deepEqual(Object.keys(values), ['lastLogin']);
+          return [Object.assign(users[0], values)];
         },
       };
       const selected: string[] = [];
@@ -323,6 +333,7 @@ describe('validated AAF callback context in production composition', () => {
           assert.equal(selected.length, 0);
         } else {
           assert.deepEqual(users[0].roles, ['role-other']);
+          assert.equal(new Date(users[0].lastLogin).toISOString(), users[0].lastLogin);
           assert(selected.every(name => name === 'other'));
           assert.equal(response.headers.get('location'), '/research/other/rdmp/institution/welcome');
         }

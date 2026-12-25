@@ -1,6 +1,6 @@
 # @researchdatabox/sails-hook-redbox-pdfgen
 
-A ReDBox v6 extension that renders record view pages to PDF with headless Chromium (Puppeteer) and attaches the result to the record as a datastream.
+A ReDBox extension that renders record view pages to PDF with headless Chromium (Puppeteer) and attaches the result to the record as a datastream.
 
 It is typically wired into a record type's `onCreate`/`onUpdate` post-save triggers so that every save produces an up-to-date PDF snapshot of the record, without blocking the workflow if rendering fails.
 
@@ -27,8 +27,9 @@ It is typically wired into a record type's `onCreate`/`onUpdate` post-save trigg
 
 | Requirement | Version / notes |
 | --- | --- |
-| Node.js | `26.12.1` (see `.nvmrc`) |
-| ReDBox portal | v6 owned runtime; `@researchdatabox/redbox-core` is a peer dependency and runtime compatibility anchor |
+| Node.js | `26.14.0` (root and hook `.nvmrc`) |
+| npm | `11.20.0` |
+| ReDBox portal | native extension API; `@researchdatabox/redbox-core` is a peer dependency and runtime compatibility anchor |
 | Chromium | Provided by the runtime image, or bundled by Puppeteer `25.0.4` |
 | Docker | Only needed for the dev stack and Bruno API tests |
 
@@ -50,40 +51,17 @@ Install into a ReDBox portal deployment:
 npm install --save-exact ./qualified-pdf-hook.tgz
 ```
 
-The historical package name is retained. The public `redbox.extension` entry
-exports an offline `RedboxExtension` declaration. Application composition selects
-the PDF factory and supplies configuration, logger, datastreams, brand lookup,
-staging, audit and accepted-work lifetime. The declaration supplies:
+The portal discovers the package through its declared extension entrypoint. The extension supplies PDF defaults, the secret-aware configuration model, both Agenda jobs and the protected status handler. The application creates the module with its own storage and rendition operations.
 
-- `pdfgen` defaults and the secret-aware admin configuration model;
-- `PDFService-CreatePDF` under declared Agenda jobs (merged by name);
-- the `pdf` module, requiring `storage`, with initialize/activate/quiesce/drain/close.
-
-Use the qualified v6 hook artifact with its matching core artifact. Importing or
-registering it starts no browser or producer. Application drain awaits accepted
-PDF work and retries before closing resources.
-
-Local installs intentionally allow lifecycle scripts so Puppeteer and other native postinstall steps can run. Use `npm install --ignore-scripts` only in controlled CI or container contexts where a Chromium binary is provided separately.
+The portal build uses `--ignore-scripts`, so Puppeteer does not download Chromium during that install. Provide a browser using one of the options above for PDF generation.
 
 ## Configuration
 
-Configuration lives under `configuration.pdfgen` and is branding aware, so each brand can override it. Values are resolved with this precedence:
+Configuration lives under `pdfgen` and is branding aware, so each brand can override it. Values are resolved with this precedence:
 
 ```
-per-trigger options  >  branding-aware configuration.pdfgen  >  built-in default
+per-trigger options  >  branding-aware pdfgen  >  built-in default
 ```
-
-For v6 deployment modules, supply brand defaults under
-`brandingConfigurationDefaults.pdfgen`. Hydrated brand configuration includes the
-PDF model defaults; a top-level extension `pdfgen.token` does not replace its
-empty brand token. The credential must authenticate an actor allowed to view the
-record in that brand. Stored brand settings and per-trigger options retain their
-precedence.
-
-For the current Angular record form, selector readiness can wait for
-`redbox-form .rb-form-components:not([aria-hidden="true"])`. The form removes
-`aria-hidden` after its components and form group initialize. The legacy
-`div#loading.hidden` marker is no longer emitted.
 
 The same settings are editable in the portal admin UI under **PDF Generation Config** (config key `pdfgen`); `token` is registered as a secret field so it is masked there.
 
@@ -92,7 +70,7 @@ The same settings are editable in the portal admin UI under **PDF Generation Con
 | Key | Type | Default | Description |
 | --- | --- | --- | --- |
 | `token` | string | `''` | API bearer token used to authenticate Chromium against the portal. **Required** — generation is skipped with a warning if unset. |
-| `appUrlOverride` | string | `''` | Base URL to render from. Falls back to `configuration.appUrl`. Useful when the portal's public URL is not reachable from inside the container. |
+| `appUrlOverride` | string | `''` | Base URL to render from. Falls back to `server.publicUrl`. Useful when the portal's public URL is not reachable from inside the container. |
 | `sourceUrlBase` | string | `/${brand.name}/rdmp/record/view` | Optional path prefix for the page to render. The final URL is `` `${baseUrl}${sourceUrlBase}/${oid}` ``. The default follows the current brand. |
 | `pdfPrefix` | string | `pdf` | Prefix for the generated filename. |
 | `readinessStrategy` | enum | `networkIdle` | How to decide the page has finished rendering. See below. |
@@ -100,7 +78,7 @@ The same settings are editable in the portal admin UI under **PDF Generation Con
 | `networkIdleTime` | number (ms) | `2000` | Idle window for the `networkIdle` strategies. |
 | `waitForSelector` | string | `''` | CSS selector to wait for. Required by the `selector` strategies. |
 | `waitForFunction` | string | `''` | JS expression polled every 500ms. Required by the `jsFlag` strategy. |
-| `enableChromeLogging` | boolean | `false` | Pipe Chromium console, page errors, responses and failed requests into the application log. |
+| `enableChromeLogging` | boolean | `false` | Pipe Chromium console, page errors, responses and failed requests into the portal log. |
 | `maxRetries` | number | `2` | Background retry attempts after the initial attempt. `0` disables retries. |
 | `retryDelayMs` | number (ms) | `5000` | Base delay before the first retry. |
 | `retryBackoffMultiplier` | number | `2` | Exponential multiplier: delay is `retryDelayMs * multiplier ^ retryIndex`. |
@@ -134,8 +112,8 @@ Angular-rendered record views generally need `selector` or `networkIdle+selector
 ### Example
 
 ```js
-// deployment.cjs, selected with REDBOX_APPLICATION_CONFIG
-module.exports.pdfgen = {
+// deployment.cjs selected with REDBOX_APPLICATION_CONFIG
+module.exports.brandingConfigurationDefaults = { pdfgen: {
   token: process.env.PDFGEN_API_TOKEN,
   pdfPrefix: 'rdmp-pdf',
   readinessStrategy: 'networkIdle+selector',
@@ -147,20 +125,18 @@ module.exports.pdfgen = {
     printBackground: true,
     margin: { top: '15mm', bottom: '15mm', left: '10mm', right: '10mm' }
   }
-};
+} };
 ```
 
-Put brand defaults in `brandingConfigurationDefaults.pdfgen` in the explicitly
-selected deployment data module, or edit the brand's `pdfgen` AppConfig. The
-example reads an institution-owned `PDFGEN_API_TOKEN`; that variable is converted
-by the data module, not an implicit core environment alias. See the
-[configuration guide](../../support/wiki/Configuration-Guide.md).
+The module reads an institution-owned secret from `PDFGEN_API_TOKEN`. The
+credential must belong to an actor allowed to read the intended record.
+Keep it out of source control. Review per-brand AppConfig overrides separately.
 
 ## Wiring the hook into a record type
 
 ### Inline trigger (simplest)
 
-Call the service directly from a record type post-save trigger in the selected deployment module's `recordtype` section or extension configuration:
+Call the service directly from a record type post-save trigger in `recordtype.config.js`:
 
 ```js
 onUpdate: {
@@ -176,34 +152,22 @@ onUpdate: {
 
 Any config key from the table above can be supplied in `options` to override the brand-level configuration for that trigger.
 
-### Queued trigger (recommended for busy portals)
+### Saved revision trigger
 
-The hook registers the `PDFService-CreatePDF` Agenda job (`lockLifetime` 120s, `lockLimit` 1, `concurrency` 1), so PDF work runs off the request path and only one render happens at a time per worker:
+Use the following direct post-save hook on create or update for tracked renditions.
 
-```js
-{
-  function: 'record.queueTriggerCall',
-  options: {
-    jobName: 'PDFService-CreatePDF',
-    triggerConfiguration: {
-      function: 'pdf.create',
-      options: {
-        readinessStrategy: 'networkIdle',
-        pdfPrefix: 'rdmp-pdf'
-      }
-    }
-  }
-}
-```
+~~~js
+{ function: 'pdf.queueSavedVersion', options: { includeSavedRevision: true, pdfOptions: { pdfPrefix: 'rdmp-pdf' } } }
+~~~
 
-> Do **not** put `PDFService-CreatePDF` in a record hook's `function` field. V6 resolves `function` as a named, explicitly bound operation; `PDFService-CreatePDF` is the Agenda job name.
+The portal supplies the committed revision. A durable job owns the work and the queue wakes the dispatcher.
 
 ## How generation works
 
 For each `createPDF(oid, record, options, user)` call:
 
 1. Resolve the brand from `record.metaMetadata.brandId` and merge configuration.
-2. Build the target URL: `` `${appUrlOverride || configuration.appUrl}${sourceUrlBase}/${oid}` ``.
+2. Build the target URL: `` `${appUrlOverride || server.publicUrl}${sourceUrlBase}/${oid}` ``.
 3. Skip if a render for that exact URL is already in flight (duplicate suppression).
 4. Launch headless Chromium in a temporary user-data directory.
 5. Set `Authorization: Bearer <token>` and navigate, waiting for `domcontentloaded`.
@@ -234,7 +198,7 @@ Retry behaviour:
 - The initial attempt runs on a background Effect fiber, and retries run on a background daemon fiber, so the initial call returns straight away.
 - Delay for retry *n* (0-indexed) is `retryDelayMs * retryBackoffMultiplier ^ n` — with defaults, 5s then 10s.
 - A pending retry is cancelled if a newer request for the same URL succeeds first.
-- The owned module's `quiesce` closes admission; `drain` joins accepted rendering and retry work, and `close` releases the browser. A deadline failure retains ownership for cleanup retry.
+- During module drain, in-flight initial and retry fibers are interrupted and their audit spans are closed as failed.
 
 ## Integration audit
 
@@ -245,18 +209,22 @@ Every pipeline emits records to ReDBox's `IntegrationAuditService`, surfaced via
 
 The hook owns its audit identifiers in `src/api/services/audit.ts` rather than registering with `redbox-core`. The relevant core types (`IntegrationAuditNameLike`, `IntegrationAuditActionLike`) are widened so hooks can ship new audit categories without a core release.
 
-Audit operations are explicit inputs bound by the host. Test compositions may
-supply a deliberate no-op audit implementation; there is no global service lookup
-or implicit fallback for a missing production binding.
+Audit calls degrade gracefully: when the injected `IntegrationAuditService` is unavailable (for example in unit tests), `startPdfAudit`/`completePdfAudit`/`failPdfAudit` no-op and PDF generation is unaffected.
 
 ## Development
 
+Start in the portal repository root. The first build installs dependencies and compiles the sibling core and dev-tools packages before the PDF hook.
+
 ```bash
-nvm use          # Node 26.12.1
-npm install
-npm run compile
+nvm install
+nvm use
+npm install --global npm@11.20.0 --ignore-scripts --no-audit
+npm run compile:server
+cd packages/sails-hook-redbox-pdfgen
 npm run test:unit
 ```
+
+For later hook-only changes, run `npm run compile` in this package. The portal's Angular build uses its own Node.js 24.22.1 selector in `angular/.nvmrc`.
 
 ### Scripts
 
@@ -267,7 +235,7 @@ npm run test:unit
 | `npm run test:integration:bruno` | Bring up the Bruno API test stack and run `test/bruno` |
 | `npm run test:integration:bruno:clean` | Tear that stack down, including volumes |
 | `npm test` | Unit tests followed by the Bruno suite |
-| `npm run dev:run:prepare` | Create the local attachment staging directory |
+| `npm run dev:run:prepare` | Legacy directory preparation, optional for the named volume |
 | `npm run dev:run:build` | Build the dev portal image |
 | `npm run dev:run` | Start the docker-backed portal harness |
 | `npm run dev:run:clean` | Tear the dev stack down, including volumes |
@@ -277,12 +245,11 @@ Use the provided `run-hook-tsc` / `run-hook-mocha` entrypoints rather than calli
 ### Local portal harness
 
 ```bash
-npm run dev:run:prepare
 npm run dev:run:build
 npm run dev:run
 ```
 
-This brings up the portal (with this hook mounted from your working copy), MongoDB and Solr:
+The rehearsal image includes the built PDF and development extensions. MongoDB and Solr run alongside it.
 
 | Service | URL |
 | --- | --- |
@@ -291,9 +258,9 @@ This brings up the portal (with this hook mounted from your working copy), Mongo
 | MongoDB | `localhost:27017` |
 | Solr | http://localhost:8983 |
 
-Rebuild (`dev:run:build`) after changing `Dockerfile` or dependencies; for source changes, `npm run compile` and restart the stack.
+Rebuild the image after changing source, dependencies or Dockerfile. The host package is not mounted.
 
-The dev stack sets `NODE_TLS_REJECT_UNAUTHORIZED=0` and seeds a fixed `pdfgen.token` so Chromium can authenticate against the local portal over its self-signed setup. Both are development-only conveniences — never carry them into a deployed environment.
+Both disposable stacks use HTTP and a fixture-only actor. Keep them local. The portal drops privileges before maintenance and generates a fresh session secret on every container start.
 
 ### API tests
 
@@ -301,18 +268,18 @@ The dev stack sets `NODE_TLS_REJECT_UNAUTHORIZED=0` and seeds a fixed `pdfgen.to
 
 ### CI
 
-CircleCI (`.circleci/config.yml`) runs compile, unit tests and the Bruno suite on Node 26.12.1. Beta/next/alpha releases to npm are published through the `npm_publish_mode` pipeline parameters.
+The [portal CircleCI configuration](../../.circleci/config.yml) compiles this hook and builds the `runtime_pdfgen` image. Run the hook unit and Bruno suites explicitly using the package scripts above.
 
 ## Project structure
 
 ```
 src/
-  index.ts                        neutral extension entrypoint
-  config/pdfgen.ts                configuration.pdfgen defaults and types
+  index.ts                        native extension entrypoint
+  config/pdfgen.ts                pdfgen defaults and types
   config/agendaQueue.ts           PDFService-CreatePDF job registration
-  api/services/PDF.ts             generation pipeline, retries, duplicate suppression
+  api/services/PDF.ts      generation pipeline, retries, duplicate suppression
   api/services/PDFErrors.ts       tagged error types
-  api/services/audit.ts           explicit integration audit helpers
+  api/services/audit.ts        IntegrationAuditService helpers
   api/configmodels/PDFGenConfig.ts  admin UI config model and JSON schema
 test/
   unit/                           fast hook-local TypeScript tests
@@ -328,11 +295,11 @@ This hook keeps its dependency declarations intentionally small:
 
 - `@researchdatabox/redbox-core` is the ReDBox runtime compatibility anchor.
 - `@researchdatabox/redbox-dev-tools` provides the shared compile and unit-test toolchain.
-- Direct `dependencies` are reserved for hook-owned runtime libraries only (currently `effect` and `puppeteer`).
-- Shared runtime/toolchain packages (`axios`, `rxjs`, `lodash`, `typescript`, `ts-node`, `mocha`, `chai`, `@researchdatabox/sails-ng-common`) come from the portal and must not be added here.
-- Versions assume `redbox-core` and `redbox-dev-tools` are installed from npm, not from a sibling `redbox-portal` checkout.
+- The hook declares `effect`, `luxon` and `puppeteer` as runtime dependencies.
+- Shared runtime/toolchain packages (`axios`, `rxjs`, `lodash`, `ts-node`, `mocha`, `chai`, `@researchdatabox/sails-ng-common`) come from the portal and must not be added here.
+- Development uses local `file:` links to the sibling `redbox-core` and `redbox-dev-tools` packages and a pinned TypeScript dev dependency.
 
-The Docker compose files set `NODE_PATH` so a mounted hook resolves host-provided runtime dependencies from the portal's dependency tree — don't remove that unless the install model changes deliberately.
+The development and Bruno stacks run app.express.cjs with the application overlay, explicit index maintenance and a readiness probe. They use the image dependency graph.
 
 ## Troubleshooting
 
@@ -341,21 +308,18 @@ The Docker compose files set `NODE_PATH` so a mounted hook resolves host-provide
 | `API token for PDF generation is not set. Skipping generation` | `pdfgen.token` is empty for that brand. |
 | PDF is blank or half-rendered | Readiness strategy returns too early — switch to `selector` / `networkIdle+selector`, or raise `readinessTimeout`. |
 | `BrowserError` on every attempt | No Chromium at the resolved path — set `PUPPETEER_EXECUTABLE_PATH`. |
-| Renders a login page instead of the record | Token invalid, or `appUrlOverride`/the selected public URL unreachable from inside the container. |
+| Renders a login page instead of the record | Token invalid, or `appUrlOverride`/`server.publicUrl` unreachable from inside the container. |
 | `MissingBrandError` | The record has no resolvable `metaMetadata.brandId`. |
-| Nothing happens on save, no logs | The trigger isn't wired, or `PDFService-CreatePDF` was used in the `function` field instead of via `queueTriggerCall`. |
+| Nothing happens on save, no logs | The trigger isn't wired, or `PDFService-CreatePDF` was used in the `function` field instead of a registered PDF handler. |
 
-Set `enableChromeLogging: true` and the application log level to `verbose` for
-bounded Chromium activity, response-status and failure diagnostics. Page content,
-provider errors and configured navigation URLs are excluded from these logs.
+Set `enableChromeLogging: true` and raise the portal log level to `verbose` to see Chromium console output, responses and failed requests.
 
 ## License
 
 GPL-3.0
 
-The development and Bruno Compose profiles now build the portal's `rehearsal`
-target (the bundled forms plus this PDF extension). They load
-`support/api-integration-testing/deployment.cjs` and prepare disposable indexes
-before starting `app.express.cjs`. Customize the explicit fixture module for local
-work; do not overwrite emitted core configuration. The synthetic fixture bearer
-authenticates the actor; it does not disable CSRF for browser sessions.
+## Host selection
+
+Native hosts discover `@researchdatabox/sails-hook-redbox-pdfgen/extension`. Both queue jobs and the status route remain registered. Related data waiting defaults to false. Numeric dimensions and margins use pixels. The local stacks bind only to loopback. Cleaning a stack removes its named volumes.
+
+The `registerRedboxExtension()` declaration selects the `pdf` module with a storage dependency. During shutdown, `quiesce` closes admission, `drain` joins accepted work and `close` releases resources.

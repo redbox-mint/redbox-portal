@@ -36,3 +36,7 @@ tests {
       expect(err.code).to.equal('invalid-parent-id');
   });
 }
+
+script:pre-request {
+  require("./bruno-helpers.js").guard(bru, req);
+}
