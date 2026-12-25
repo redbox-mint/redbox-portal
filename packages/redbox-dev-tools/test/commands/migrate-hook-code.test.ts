@@ -322,6 +322,25 @@ describe('migrate-hook code and lifecycle', function () {
     );
   });
 
+  it('requires shorthand exports of local functions on the manual service port', async () => {
+    const source = 'api/services/ClientService.js',
+      target = 'src/ports/client.ts';
+    const read = (code: string) => publicMethods(ts.createSourceFile('client.js', code, ts.ScriptTarget.Latest, true));
+    const legacy = 'async function lookup(doi){return doi} module.exports={lookup};';
+    assert.deepEqual(read(legacy), ['lookup']);
+    assert.deepEqual(read('module.exports={lookup};function lookup(doi){return doi}'), ['lookup']);
+    assert.deepEqual(read('const lookup=doi=>doi;module.exports={lookup}'), ['lookup']);
+    assert.equal(read('module.exports={lookup, other(){return true}}'), undefined);
+    assert.equal(read('function lookup(){} lookup=external;module.exports={lookup}'), undefined);
+    write('old/' + source, legacy);
+    write('new/' + target, 'export default {other(){return true}}');
+    reviewPorts({ [source]: target });
+    await assert.rejects(apply(saved(), false, false), /PORT_METHOD_REVIEW/);
+    write('new/' + target, 'export default {async lookup(doi:string){return doi}}');
+    reviewPorts({ [source]: target });
+    await apply(saved(), false, false);
+  });
+
   it('requires explicitly exported v4 core methods on the registered port', async () => {
     const source = 'typescript/api/controllers/ClientController.ts',
       target = 'src/ports/client.ts';
@@ -730,7 +749,7 @@ describe('migrate-hook code and lifecycle', function () {
           'get /:branding/:portal/api/client': { controller: route.controller, action: route.action },
         }) +
         ';exports.policies=' +
-        json({ LocalController: { read: ['clientOnly'] }, [route.controller]: { read: chain } })
+        json({ LocalController: { read: ['clientonly'] }, [route.controller]: { read: chain } })
     );
     write(
       'old/index.js',
@@ -810,6 +829,11 @@ describe('migrate-hook code and lifecycle', function () {
           routes: { 'get /api/client': badRoute.routes['get ' + route.path] },
         }),
       /ROUTE_BRANDING_REVIEW/
+    );
+    const unknown = { ...badRoute.policies, LocalController: { read: ['missingPolicy'] } };
+    assert.throws(
+      () => verifyConfig(registry, reviewOfRoute, { ...badRoute, policies: unknown }),
+      /UNRESOLVED_ROUTE_POLICY/
     );
     const policies = { ...badRoute.policies, [route.controller]: { read: ['clientOnly'] } };
     assert.throws(() => verifyConfig(registry, reviewOfRoute, { ...badRoute, policies }), /CONTRACT_POLICY_REVIEW/);

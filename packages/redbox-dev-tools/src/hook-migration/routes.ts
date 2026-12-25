@@ -5,11 +5,18 @@ import { Blocked } from './bootstrap';
 import { Config, lookup, object } from './static-config';
 import type { Provider } from './code';
 
+// Sails resolves policy identities independently of the shim filename's case.
+export function policyLookup(core: Runtime) {
+  const names = new Set(Object.keys(core.Policies).map(name => name.toLowerCase()));
+  return (name: unknown) => typeof name === 'string' && names.has(name.toLowerCase());
+}
+
 // The config shim still needs the actual route table. The API shim provides
 // the parallel contract used by request validation and documentation.
 export function routeContracts(core: Runtime, config: Config, providers: Provider[]) {
   const routes: ApiRouteDefinition[] = [];
   if (!object(config.routes)) return routes;
+  const hasPolicy = policyLookup(core);
   const paths = new Set(Object.keys(core.Config.routes).map(key => key.toLowerCase().replace(/^\w+ /, '')));
   for (const [pattern, target] of Object.entries(config.routes)) {
     const match = /^(get|post|put|patch|delete) (\/(?::branding\/:portal\/)?[a-zA-Z0-9_./-]+)$/i.exec(pattern);
@@ -50,8 +57,7 @@ export function routeContracts(core: Runtime, config: Config, providers: Provide
       throw new Blocked('ROUTE_OPTIONS_REVIEW');
     const policy = lookup(config, ['policies', owner, method]);
     const chain = Array.isArray(policy) ? policy : [policy];
-    if (!chain.length || chain.some(name => typeof name !== 'string' || !Object.hasOwn(core.Policies, name)))
-      throw new Blocked('UNRESOLVED_ROUTE_POLICY');
+    if (!chain.length || chain.some(name => !hasPolicy(name))) throw new Blocked('UNRESOLVED_ROUTE_POLICY');
     if (!api) continue;
     if (!object(target) || verb !== verb.toLowerCase()) throw new Blocked('API_ROUTE_REVIEW');
     const route = { method: verb, path, ...target } as unknown as ApiRouteDefinition;

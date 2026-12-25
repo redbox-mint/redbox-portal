@@ -27,6 +27,17 @@ function writtenNames(scope: ts.Node): Set<string> {
 }
 
 
+// Module-level function declarations are hoisted, including declarations
+// after module.exports. A reassignment makes the shorthand ambiguous.
+export function localFunction(name: ts.Identifier) {
+  const source = name.getSourceFile();
+  if (writtenNames(source).has(name.text)) return false;
+  const value = resolveLiteral(name);
+  if (ts.isFunctionExpression(value) || ts.isArrowFunction(value)) return true;
+  return source.statements.some(statement => ts.isFunctionDeclaration(statement) &&
+    statement.name?.text === name.text && !!statement.body);
+}
+
 // Follow lexical aliases only when they have a single known initializer.
 export function resolveLiteral(node: ts.Expression, seen = new Set<ts.Node>()): ts.Expression {
   if (seen.has(node)) return node;

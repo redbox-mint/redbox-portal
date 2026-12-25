@@ -1,4 +1,4 @@
-import { routeContracts } from './routes';
+import { policyLookup, routeContracts } from './routes';
 import { registrations, withProviders } from './registrations';
 import { imageSettings, omitImageLeaves } from './environment';
 import { normalizeQuery } from './named-query-subset';
@@ -605,7 +605,7 @@ function verifyPolicyTargets(core: Runtime, policies: Value, merged: Config, leg
       routes.add(prefix + route.action.toLowerCase());
     }
   }
-  const middleware = new Set(Object.keys(core.Policies).map(name => name.toLowerCase()));
+  const hasPolicy = policyLookup(core);
   const effective = [...policyEntries(merged.policies)];
   for (const { target, path, chain } of policyEntries(policies)) {
     const routed = target === '*' || [...routes].some(id => {
@@ -625,7 +625,7 @@ function verifyPolicyTargets(core: Runtime, policies: Value, merged: Config, leg
     const entries = Array.isArray(chain) ? chain : [chain];
     for (const policy of entries) {
       if (typeof policy === 'boolean' && entries.length === 1) continue;
-      if (typeof policy !== 'string' || !middleware.has(policy.toLowerCase()))
+      if (!hasPolicy(policy))
         throw new Blocked('UNRESOLVED_POLICY ' + target);
     }
     if (!isEqual(lookup(merged.policies, path), chain) ||

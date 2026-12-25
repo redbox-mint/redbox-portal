@@ -1,6 +1,6 @@
 import { hash } from './files';
 import { v4Exports } from './v4-exports';
-import { memberPath, resolveLiteral } from './bindings';
+import { localFunction, memberPath, resolveLiteral } from './bindings';
 import * as ts from 'typescript';
 import { credentialHeader, credentialPath, isDiscoveryList, sensitive } from './static-config';
 
@@ -476,7 +476,11 @@ export function publicMethods(ast: ts.SourceFile) {
         }
       } else uncertain = true;
     }
-    if (ts.isSpreadAssignment(node) || ts.isShorthandPropertyAssignment(node)) uncertain = true;
+    if (ts.isShorthandPropertyAssignment(node)) {
+      if (node.objectAssignmentInitializer || !localFunction(node.name)) uncertain = true;
+      else if (!node.name.text.startsWith('_')) methods.add(node.name.text);
+    }
+    if (ts.isSpreadAssignment(node)) uncertain = true;
   }
   function exported(value: ts.Expression) {
     const target = resolveLiteral(value);
