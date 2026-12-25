@@ -18,7 +18,7 @@ export const upgradeSchema = z.strictObject({
     z.strictObject({
       model: z.enum(['report', 'namedquery']),
       key: identifier,
-      field: z.enum(['columns', 'resultObjectMapping', 'mongoQuery', 'queryParams']),
+      field: z.enum(['columns', 'resultObjectMapping', 'mongoQuery', 'queryParams', 'sort']),
       source: identifier,
       target: identifier,
       before: digest,
@@ -78,7 +78,7 @@ const rules: UpgradeRule[] = ${JSON.stringify(rules)};
 ${functions.join('\n')}
 export const transforms = new Map([${types.map((t, i) => '[' + JSON.stringify(t) + ',transform' + i + ']').join(',')}]);
 export const fixtures = ${JSON.stringify(fixtures)};
-export const recordMigration: RedboxMigration = reviewedUpgrade(${JSON.stringify(name)}, transforms, ${JSON.stringify(patches)});
+export const recordMigration: RedboxMigration = reviewedUpgrade(${JSON.stringify(name)}, transforms, ${JSON.stringify(patches)}, rules);
 `,
   };
 }

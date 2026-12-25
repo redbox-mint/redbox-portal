@@ -1,3 +1,4 @@
+import { auditPaths, moveSort } from './ConsumerPaths';
 import { parsed, reportPath, reportTemplate, verifyConsumerOutput } from './ConsumerOutput';
 import { renderTemplate } from './LegacyTemplate';
 import { createHash } from 'node:crypto';
@@ -14,7 +15,7 @@ export interface UpgradeRule {
 export interface ConsumerPatch {
   model: 'report' | 'namedquery';
   key: string;
-  field: 'columns' | 'resultObjectMapping' | 'mongoQuery' | 'queryParams';
+  field: 'columns' | 'resultObjectMapping' | 'mongoQuery' | 'queryParams' | 'sort';
   before: string;
   after: string;
   source: string;
@@ -93,6 +94,8 @@ function prepare(row: Document, patch: ConsumerPatch, aliases: Document) {
       }
     }
     next = JSON.stringify(columns);
+  } else if (patch.field === 'sort') {
+    next = JSON.stringify(moveSort(row.sort, patch));
   } else {
     next = old.replace(
       new RegExp('(?<![\\w.])((?:record\\.)?metadata)\\.' + patch.source + '(?![\\w-])', 'g'),
@@ -113,7 +116,7 @@ function prepare(row: Document, patch: ConsumerPatch, aliases: Document) {
   return JSON.parse(next);
 }
 
-async function patchConsumers(db: Db, storage: Db, table: string, patches: ConsumerPatch[]) {
+async function patchConsumers(db: Db, storage: Db, table: string, patches: ConsumerPatch[], rules: UpgradeRule[]) {
   const changes: { row: Document; patch: ConsumerPatch; value: unknown }[] = [];
   const groups = new Map<
     string,
@@ -137,6 +140,35 @@ async function patchConsumers(db: Db, storage: Db, table: string, patches: Consu
       else group.reports.push({ before: row, after: { ...row, columns: value } });
       changes.push({ row, patch, value });
     }
+    // Include definitions omitted from the plan. Inspect the staged version
+    // of each row, before publishing any changes, even on an interrupted run.
+    if (groups.size || rules.some(rule => rule.moves.length)) {
+      const scopes = new Map<string, { sources: Set<string>; aliases: Document }>();
+      const stagedReports = new Map<string, Document>();
+      for (const group of groups.values()) {
+        for (const report of group.reports) stagedReports.set(report.after.key, report.after);
+      }
+      for await (const stored of db.collection('namedquery').find({ collectionName: 'record' })) {
+        const group = groups.get(stored.key);
+        const query = group?.query ?? stored;
+        const type = parsed(query.mongoQuery)['metaMetadata.type'];
+        const sources = new Set(
+          rules
+            .filter(rule => typeof type !== 'string' || rule.from[0] === type || rule.to[0] === type)
+            .flatMap(rule => rule.moves.map(m => m.source))
+        );
+        if (group) sources.add(group.patch.source);
+        for (const source of sources) auditPaths(query, source);
+        scopes.set(stored.key, { sources, aliases: parsed(query.resultObjectMapping) });
+      }
+      for await (const stored of db.collection('report').find({})) {
+        const report = stagedReports.get(stored.key) ?? stored;
+        const name = parsed(report.databaseQuery).queryName;
+        const scope = scopes.get(report.branding + '_' + name);
+        if (!scope) continue;
+        for (const source of scope.sources) auditPaths(report, source, Object.hasOwn(scope.aliases, source));
+      }
+    }
     for (const { original, query, reports, patch } of groups.values()) {
       if (!reports.length && !changes.some(c => c.patch.key === query.key)) continue;
       await verifyConsumerOutput(storage, table, query, original, reports, patch);
@@ -155,7 +187,8 @@ async function patchConsumers(db: Db, storage: Db, table: string, patches: Consu
 export function reviewedUpgrade(
   name: string,
   transforms: Map<string, (record: Document) => Document>,
-  patches: ConsumerPatch[]
+  patches: ConsumerPatch[],
+  rules: UpgradeRule[] = []
 ): RedboxMigration {
   return {
     name,
@@ -215,7 +248,13 @@ export function reviewedUpgrade(
             await collection.updateOne({ _id: row._id, _pendingUpgrade: name }, { $unset: { _pendingUpgrade: '' } });
           }
         }
-        await patchConsumers(models.brandingconfig.getDatastore().manager as Db, db, models.record.tableName, patches);
+        await patchConsumers(
+          models.brandingconfig.getDatastore().manager as Db,
+          db,
+          models.record.tableName,
+          patches,
+          rules
+        );
       } catch (error) {
         // Database exceptions may contain the entire document.
         const message = error instanceof Error ? error.message : '';

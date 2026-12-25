@@ -537,7 +537,7 @@ The shape report's `downstream` table lists path changes for reports, exports,
 integrations and API clients. Review consumers separately. For existing rows,
 add an entry to `upgrade.consumers` per changed column with `model` (report or
 namedquery), the exact persisted `key` (brand ID, underscore, name), `field`
-(columns for reports, mongoQuery, queryParams or resultObjectMapping for named queries),
+(columns for reports, mongoQuery, queryParams, sort or resultObjectMapping for named queries),
 `source` and `target` (bare keys of an approved move), and `before` and `after`
 (lowercase SHA-256 of UTF-8 `JSON.stringify(row[field])` before and after
 substituting the complete metadata path). For result mappings, also convert
@@ -551,11 +551,16 @@ for display or `{{{metadata.title}}}` for export. Stock RDMP date expressions
 use the v5 `formatDate` helper. Unsupported expressions block migration.
 
 Before writing these columns, the migration runs the proposed database query
-on one populated record in the restored brand. It compares the mapped result,
+on a populated record in the restored brand. For sort changes it also compares
+the order of up to 32 matching records against the original sort, requiring
+at least two. Include a separate reviewed digest for the sort. Stale paths
+in other settings, including filters, labels and extension fields, block the
+migration. The check includes unlisted record queries and linked reports.
+It compares the mapped result,
 display templates and CSV cells against the pinned v4.6.1 report service and
 record-table methods in an isolated context. Those methods supply the column,
 selected value and multivalue iteration. Only allowlisted lookups and stock
-date expressions can run. A renderer failure, missing sample, unsupported
+date expressions can run. Display cells are compared as sanitized HTML and CSV cells as plain text. A renderer failure, missing sample, unsupported
 relation or GraphQL query, mismatched output or digest blocks the update. Review one field move per query group.
 Record transforms may already have run when a consumer check blocks.
 Missing rows rely on fresh bootstrap seeds. The variables-file migration fills

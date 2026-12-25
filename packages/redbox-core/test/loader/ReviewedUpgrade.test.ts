@@ -107,7 +107,7 @@ describe('reviewed upgrades', () => {
 });
 
 describe('v4.6.1 report renderer', () => {
-  const { renderV4Report, originalMapping } = require('../../src/loader/ConsumerOutput');
+  const { renderV4Report, originalMapping, sameDisplay } = require('../../src/loader/ConsumerOutput');
   const { Reports } = require('../../src/services/ReportsService').Services;
   const stock = require('./report-columns-v4.json');
   const date = '2020-01-01T00:00:00.000Z';
@@ -140,11 +140,17 @@ describe('v4.6.1 report renderer', () => {
       }));
       const service = new Reports();
       assert.deepEqual(service.getDataRows({ columns: converted }, [row], options)[0], expected.csv);
-      assert.deepEqual(
-        converted.map((c: any) => service.getColValue(row, c, options, undefined, true)),
-        expected.display
+      converted.forEach((c: any, i: number) =>
+        assert(sameDisplay(service.getColValue(row, c, options, undefined, true), expected.display[i]))
       );
     });
+  it('compares sanitized DOM without escaping the legacy display or plain CSV', () => {
+    const title = 'CO<sub>2</sub> flux';
+    const baseline = renderV4Report({ columns: [{ property: 'title', template: '${data.title}' }] }, { title }, {});
+    assert.deepEqual(baseline, { csv: [title], display: [title] });
+    assert(!sameDisplay(title, 'CO&lt;sub&gt;2&lt;/sub&gt; flux'));
+    assert(sameDisplay("O'Brien & Land", 'O&#x27;Brien &amp; Land'));
+  });
   it('blocks unsupported expressions and missing multivalue collections', () => {
     for (const col of [
       { property: 'title', template: '<% throw Error() %>' },
@@ -161,4 +167,39 @@ describe('v4.6.1 report renderer', () => {
       );
       assert.equal(originalMapping('record.metadata.contactEmail', move), 'record.metadata.contactEmail');
     });
+});
+
+describe('consumer path coverage', () => {
+  const { auditPaths, moveSort } = require('../../src/loader/ConsumerPaths');
+  it('rejects stale references anywhere except verified output aliases', () => {
+    for (const field of [
+      'filter',
+      'queryParams',
+      'mongoQuery',
+      'sort',
+      'resultObjectMapping',
+      'relatedRecordFilters',
+      'extra',
+    ]) {
+      assert.throws(
+        () => auditPaths({ [field]: JSON.stringify([{ 'metadata.title': 'ASC' }]) }, 'title'),
+        /CONSUMER_REVIEW/
+      );
+    }
+    for (const field of ['label', 'property', 'template', 'exportTemplate']) {
+      assert.throws(() => auditPaths({ columns: [{ [field]: 'data.metadata.title' }] }, 'title'), /CONSUMER_REVIEW/);
+    }
+    assert.throws(() => auditPaths({ columns: [{ label: 'metadata.title' }] }, 'title', true));
+    assert.throws(() => auditPaths({ filter: { metadata: { title: true } } }, 'title'));
+    auditPaths({ columns: [{ property: 'metadata.title' }], filter: 'metadata.titleExtra' }, 'title', true);
+  });
+  it('rewrites only complete sort paths and rejects collisions or unsupported directions', () => {
+    const move = { source: 'title', target: 'planTitle' };
+    assert.deepEqual(moveSort([{ 'metadata.title': 'ASC' }, { 'metadata.titleCode': 'DESC' }], move), [
+      { 'metadata.planTitle': 'ASC' },
+      { 'metadata.titleCode': 'DESC' },
+    ]);
+    assert.throws(() => moveSort([{ 'metadata.title': 'ASC' }, { 'metadata.planTitle': 'DESC' }], move));
+    assert.throws(() => moveSort([{ 'metadata.title': 1 }], move));
+  });
 });

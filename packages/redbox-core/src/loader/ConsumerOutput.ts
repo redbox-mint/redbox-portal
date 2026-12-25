@@ -1,4 +1,5 @@
-import { escapeExpression } from 'handlebars';
+import domPurify = require('dompurify');
+import { auditPaths, moveSort } from './ConsumerPaths';
 import { get, isEqual, set, template as lodashTemplate } from 'lodash';
 import { DateTime } from 'luxon';
 import type { Db, Document } from 'mongodb';
@@ -57,16 +58,29 @@ const compileV4: Compiler = (input, display) => {
     ? `<%= DateTime.fromISO(get(data, "${date.field}")).toFormat("${date.format}") %>`
     : interpolate(input, (field, expression) => {
         const lookup = expression.startsWith('_.get(') ? `get(data, "${field}")` : 'data.' + field;
-        return display ? '<%= escapeDisplay(' + lookup + ') %>' : '<%= ' + lookup + ' %>';
+        return '<%= ' + lookup + ' %>';
       });
   return ({ imports: { data } }) =>
     lodashTemplate(code, {
-      imports: { data, DateTime, get, escapeDisplay: escapeExpression },
+      imports: { data, DateTime, get },
       interpolate: /<%=([\s\S]+?)%>/g,
       escape: null,
       evaluate: null,
     });
 };
+
+let purifier: ReturnType<typeof domPurify> | undefined;
+
+export function sameDisplay(left: unknown, right: unknown) {
+  if (isEqual(left, right)) return true;
+  if (typeof left !== 'string' || typeof right !== 'string') return false;
+  if (!purifier) {
+    const { JSDOM } = require('jsdom') as typeof import('jsdom');
+    purifier = domPurify(new JSDOM('').window);
+  }
+  const clean = (html: string) => purifier!.sanitize(html, { RETURN_DOM_FRAGMENT: true, USE_PROFILES: { html: true } });
+  return clean(left)?.isEqualNode(clean(right)) ?? false;
+}
 
 export function renderV4Report(report: Document, row: Document, options: Document) {
   return runV4Report(report, row, options, compileV4);
@@ -107,6 +121,7 @@ export async function verifyConsumerOutput(
   const renderer = new reportServices.Reports();
   const brand = { id: String(query.branding) };
   const { source, target } = patch;
+  auditPaths(query, source);
   const criteria = parsed(query.mongoQuery);
   check(!Object.hasOwn(criteria, 'redboxOid'));
   const type = criteria['metaMetadata.type'];
@@ -117,6 +132,42 @@ export async function verifyConsumerOutput(
     renderTemplate(template, { plain: true });
   }
   const config = readNamedQueryConfig(query);
+  if (!isEqual(query.sort, original.sort)) {
+    check(isEqual(moveSort(original.sort, patch), query.sort));
+    const oldSort = parsed(original.sort);
+    check(Array.isArray(oldSort));
+    // Break ties identically on both sides. Reconstruct the v4 key in a
+    // read-only Mongo aggregation over the exact rows the new query returned.
+    const tie = oldSort.some(entry => Object.hasOwn(entry, 'redboxOid')) ? [] : [{ redboxOid: 'ASC' }];
+    const ordered = await service.performNamedQueryFromConfig(
+      { ...config, sort: [...config.sort, ...tie] },
+      {},
+      brand,
+      0,
+      32
+    );
+    const ids = ordered.records.map((r: Document) => r.oid);
+    check(ids.length >= 2);
+    const sort = Object.fromEntries(
+      [...oldSort, ...tie].flatMap(entry =>
+        Object.entries(entry).map(([key, direction]) => [key, direction === 'DESC' ? -1 : 1])
+      )
+    );
+    const baseline = await records
+      .aggregate([
+        { $match: { 'metaMetadata.brandId': brand.id, redboxOid: { $in: ids } } },
+        { $set: { ['metadata.' + source]: '$metadata.' + target } },
+        { $sort: sort },
+        { $project: { redboxOid: 1 } },
+      ])
+      .toArray();
+    check(
+      isEqual(
+        ids,
+        baseline.map(item => item.redboxOid)
+      )
+    );
+  }
   // Bind moved-field parameters from populated records. Let the real service
   // decide eligibility, including default parameters and workflow restrictions.
   const candidates = records
@@ -176,7 +227,7 @@ export async function verifyConsumerOutput(
   for (const report of reports) {
     const expected = renderV4Report(report.before, before, options);
     for (const [index, column] of report.after.columns.entries()) {
-      check(isEqual(renderer.getColValue(row, column, options, undefined, true), expected.display[index]));
+      check(sameDisplay(renderer.getColValue(row, column, options, undefined, true), expected.display[index]));
     }
     const [actual] = renderer.getDataRows(report.after, [row], options);
     check(isEqual(actual, expected.csv));

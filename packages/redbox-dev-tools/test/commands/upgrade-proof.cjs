@@ -39,7 +39,7 @@ module.exports = async function proof(client, docker, id, checksum) {
     },
     workflow: { stage, stageLabel: 'Initial' },
     metadata: {
-      title: i === 0 ? "O'Brien" : i === 1 ? 'Water & Land' : 'synthetic',
+      title: i === 0 ? "O'Brien" : i === 1 ? 'Water & Land' : i === 4 ? 'Zebra' : i === 5 ? 'Apple' : 'synthetic',
       '@context': { title: 'dc:title' },
     },
   });
@@ -70,7 +70,8 @@ module.exports = async function proof(client, docker, id, checksum) {
     { $set: { dateCreated: '2020-01-01T00:00:00.000Z', lastSaveDate: '2020-01-01T00:00:00.000Z' } }
   );
   const consumers = [];
-  const { query: legacyQuery, report } = require('./rdmp-v4.json');
+  const { query, report } = require('./rdmp-v4.json');
+  const legacyQuery = { ...query, sort: [{ 'metadata.title': 'ASC' }] };
   const { reportTemplate } = require('@researchdatabox/redbox-core/dist/loader/ConsumerOutput');
   const columns = [
     ...report.columns,
@@ -94,7 +95,7 @@ module.exports = async function proof(client, docker, id, checksum) {
           }),
     });
     const row = await source.collection(model).findOne({ key });
-    for (const column of model === 'report' ? [field] : [field, 'mongoQuery', 'queryParams']) {
+    for (const column of model === 'report' ? [field] : [field, 'mongoQuery', 'queryParams', 'sort']) {
       const old = JSON.stringify(row[column]);
       consumers.push({
         model,
@@ -216,8 +217,41 @@ module.exports = async function proof(client, docker, id, checksum) {
         [{ before: { columns }, after: reportRow }],
         consumers[0]
       );
+    assert.deepEqual(JSON.parse(saved.sort), [{ 'metadata.planTitle': 'ASC' }]);
+    assert(!JSON.stringify(saved).includes('metadata.title'));
+    const queryService = require('@researchdatabox/redbox-core/dist/services/NamedQueryService');
+    const verifier = new queryService.Services.NamedQueryService();
+    verifier.getModel = () => ({ native: callback => callback(null, db.collection('record')) });
+    verifier.updateChronicle = () => {};
+    const result = await verifier.performNamedQueryFromConfig(
+      queryService.readNamedQueryConfig(saved),
+      {},
+      { id: String(brand._id) },
+      0,
+      100
+    );
+    const ordered = result.records.map(r => r.title).filter(t => ['Zebra', 'Apple'].includes(t));
+    assert.deepEqual(ordered, ['Apple', 'Zebra']);
+    await db
+      .collection('record')
+      .updateOne({ redboxOid: '1' }, { $set: { 'metadata.planTitle': 'CO<sub>2</sub> flux' } });
+    await assert.rejects(verifyStage('review'), /CONSUMER_REVIEW/);
+    await db.collection('record').updateOne({ redboxOid: '1' }, { $set: { 'metadata.planTitle': 'Water & Land' } });
     await verifyStage('review');
     await assert.rejects(verifyStage('absent'), /CONSUMER_REVIEW/);
+    // An omitted definition with a stale sort must fail before any write.
+    const omitted = {
+      ...saved,
+      key: saved.key + '_unlisted',
+      name: 'unlisted',
+      sort: JSON.stringify(legacyQuery.sort),
+    };
+    delete omitted._id;
+    const { insertedId } = await named.insertOne(omitted);
+    const beforeOmitted = (await portal.command({ dbHash: 1 })).md5;
+    await assert.rejects(run(), /CONSUMER_REVIEW/);
+    assert.equal((await portal.command({ dbHash: 1 })).md5, beforeOmitted);
+    await named.deleteOne({ _id: insertedId });
     const withoutTitle = JSON.parse(saved.resultObjectMapping);
     delete withoutTitle.title;
     await named.updateOne({ _id: saved._id }, { $set: { resultObjectMapping: JSON.stringify(withoutTitle) } });
@@ -361,5 +395,7 @@ async function dataRecordReport(db, portal, branding, models) {
     migrationSource({ identity: { name: 'fixture' }, upgrade: { consumers: [patch] } }, rules).source
   );
   for (let i = 0; i < 2; i++) await generated.recordMigration.up({ context: { models } });
-  assert.deepEqual((await portal.collection('report').findOne({ key })).columns, after);
+  const persisted = await portal.collection('report').findOne({ key });
+  assert.deepEqual(persisted.columns, after);
+  assert(!JSON.stringify(persisted).includes('metadata.description'));
 }
