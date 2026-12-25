@@ -7,6 +7,7 @@ export interface UpgradeRule {
   to: [string, string, string];
   moves: { source: string; target: string; shape: string }[];
   known: string[];
+  destination?: { packageType: string; workflow: { stage: string; stageLabel: string; [key: string]: unknown } };
 }
 export interface ConsumerPatch {
   model: 'report' | 'namedquery';
@@ -26,7 +27,14 @@ export function transformReviewedRecord(record: Document, rules: UpgradeRule[]) 
   );
   if (!rule) {
     const alreadyMigrated = rules.some(
-      r => r.to[0] === meta?.type && r.to[1] === workflow?.stage && r.to[2] === meta?.form
+      r =>
+        r.to[0] === meta?.type &&
+        r.to[1] === workflow?.stage &&
+        r.to[2] === meta?.form &&
+        r.destination?.packageType === meta.packageType &&
+        r.destination?.workflow.stageLabel === workflow.stageLabel &&
+        metadata &&
+        !r.moves.some(m => Object.hasOwn(metadata, m.source))
     );
     if (!alreadyMigrated && rules.some(r => r.from[0] === meta?.type)) throw Error('UNREVIEWED_RECORD_CONTEXT');
     return record;
@@ -40,7 +48,8 @@ export function transformReviewedRecord(record: Document, rules: UpgradeRule[]) 
     next[target] = metadata[source];
     delete next[source];
   }
-  if (Object.keys(next).some(k => !rule.known.includes(k) && next[k] != null)) throw Error('UNKNOWN_POPULATED_FIELD');
+  if (Object.keys(next).some(k => k !== '@context' && !rule.known.includes(k) && next[k] != null))
+    throw Error('UNKNOWN_POPULATED_FIELD');
   const [type, stage, form] = rule.to;
   if (
     type === meta.type &&
@@ -49,7 +58,19 @@ export function transformReviewedRecord(record: Document, rules: UpgradeRule[]) 
     !rule.moves.some(m => Object.hasOwn(metadata, m.source))
   )
     return record;
-  return { ...record, metadata: next, metaMetadata: { ...meta, type, form }, workflow: { ...workflow, stage } };
+  const renamed = type !== meta.type || stage !== workflow.stage || form !== meta.form;
+  const destination = renamed ? rule.destination : undefined;
+  if (
+    renamed &&
+    (!destination?.packageType || !destination.workflow.stageLabel || destination.workflow.stage !== stage)
+  )
+    throw Error('UNREVIEWED_RECORD_CONTEXT');
+  return {
+    ...record,
+    metadata: next,
+    metaMetadata: { ...meta, type, form, ...(destination ? { packageType: destination.packageType } : {}) },
+    workflow: { ...workflow, ...destination?.workflow, stage },
+  };
 }
 
 async function patchConsumer(db: Db, patch: ConsumerPatch) {

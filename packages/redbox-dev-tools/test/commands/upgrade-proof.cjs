@@ -22,16 +22,23 @@ module.exports = async function proof(client, docker, id, checksum) {
   const brand = await source.collection('brandingconfig').findOne({ name: 'default' });
   const other = await source.collection('brandingconfig').insertOne({ name: 'second', css: 'custom' });
   const rules = ['draft', 'review'].map(stage => ({
-    from: ['legacy', stage, stage],
-    to: ['rdmp', stage + 'Step', stage + 'Form'],
+    from: [stage === 'review' ? 'rdmp' : 'legacy', stage, stage],
+    to: stage === 'review' ? ['rdmp', stage, stage] : ['rdmp', 'draftStep', 'draftForm'],
+    destination:
+      stage === 'draft' ? { packageType: 'rdmp', workflow: { stage: 'draftStep', stageLabel: 'Draft' } } : undefined,
     known: ['title', 'files'],
     moves: [{ source: 'oldTitle', target: 'title', shape: 'string' }],
   }));
   const seed = (i, brandId, stage) => ({
     redboxOid: String(i),
-    metaMetadata: { type: 'legacy', form: stage, brandId: String(brandId) },
-    workflow: { stage },
-    metadata: { oldTitle: 'synthetic' },
+    metaMetadata: {
+      type: stage === 'review' ? 'rdmp' : 'legacy',
+      packageType: stage === 'review' ? 'rdmp' : 'legacy',
+      form: stage,
+      brandId: String(brandId),
+    },
+    workflow: { stage, stageLabel: 'Initial' },
+    metadata: { oldTitle: 'synthetic', '@context': { title: 'dc:title' } },
   });
   const active = storage.collection('record');
   await active.updateOne(
@@ -51,7 +58,7 @@ module.exports = async function proof(client, docker, id, checksum) {
   );
   await storage.collection('deletedrecord').insertOne({
     redboxOid: 'deleted',
-    deletedRecordMetadata: seed('deleted', other.insertedId, 'review'),
+    deletedRecordMetadata: seed('deleted', other.insertedId, 'draft'),
     dateDeleted: new Date().toISOString(),
   });
   const consumers = [];
@@ -119,7 +126,8 @@ module.exports = async function proof(client, docker, id, checksum) {
   assert.equal((await brands.findOne({ name: 'second' })).css, 'custom');
   const generated = compile(migrationSource({ identity: { name: 'fixture' }, upgrade: { consumers } }, rules).source);
   for (const { before, after } of generated.fixtures)
-    assert.deepEqual(generated.transforms.get('legacy')(before), after);
+    assert.deepEqual(generated.transforms.get(before.metaMetadata.type)(before), after);
+  let audits = 0;
   let stop = 'before',
     writes = 0;
   const manager = {
@@ -130,6 +138,9 @@ module.exports = async function proof(client, docker, id, checksum) {
         if (name === 'recordaudit' && stop === 'before') throw Error('interrupt');
         const result = await update(...args);
         writes++;
+        if (name === 'recordaudit' && result.upsertedCount) audits++;
+        if (stop === 'middle' && audits === 50 && args[1].$unset) throw Error('interrupt');
+        if (stop === 'batch' && audits === 101 && name === 'recordaudit') throw Error('interrupt');
         if (name === 'recordaudit' && stop === 'after') throw Error('interrupt');
         return result;
       };
@@ -143,7 +154,7 @@ module.exports = async function proof(client, docker, id, checksum) {
     ])
   );
   const run = () => generated.recordMigration.up({ context: { models } });
-  for (stop of ['before', 'after']) await assert.rejects(run, /RECORD_UPGRADE_FAILED/);
+  for (stop of ['before', 'after', 'middle', 'batch']) await assert.rejects(run, /RECORD_UPGRADE_FAILED/);
   // Restart with an audit already persisted and its cleanup still pending.
   await client.close();
   docker('restart', id);
@@ -168,16 +179,18 @@ module.exports = async function proof(client, docker, id, checksum) {
       105
     );
     const restored = (await db.collection('deletedrecord').findOne({})).deletedRecordMetadata;
-    assert.deepEqual(restored.metadata, { title: 'synthetic' });
-    assert.equal(restored.workflow.stage, 'reviewStep');
-    assert.equal(restored.metaMetadata.form, 'reviewForm');
+    assert.deepEqual(restored.metadata, { title: 'synthetic', '@context': { title: 'dc:title' } });
+    assert.equal(restored.metaMetadata.packageType, 'rdmp');
+    assert.equal(restored.workflow.stageLabel, 'Draft');
+    assert.equal(restored.workflow.stage, 'draftStep');
+    assert.equal(restored.metaMetadata.form, 'draftForm');
     assert.equal(digest(await buffer(new GridFSBucket(db).openDownloadStreamByName('fixture/legacy'))), checksum);
     for (const patch of consumers) {
       const row = await portal.collection(patch.model).findOne({ key: patch.key });
       assert.equal(digest(JSON.stringify(row[patch.field])), patch.after);
     }
     const original = resumed.db('redbox-storage');
-    assert.equal(await original.collection('record').countDocuments({ 'metaMetadata.type': 'legacy' }), 105);
+    assert.equal(await original.collection('record').countDocuments({ 'metaMetadata.type': 'legacy' }), 53);
     assert.equal(await original.collection('recordaudit').countDocuments(), 0);
     const edited = portal.collection('report');
     await edited.updateOne({ key: consumers[0].key }, { $set: { columns: [{ property: 'custom' }] } });

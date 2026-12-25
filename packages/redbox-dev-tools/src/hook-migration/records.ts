@@ -329,8 +329,24 @@ export async function recordEvidence(
       const moves = rows
         .filter(r => r.reviewed && r.change === 'moved')
         .map(r => ({ source: r.source[0], target: r.target[0], shape: r.shape }));
-      rules.push({ from: mapping?.from ?? to, to, moves, known: Object.keys(contract.root.properties) });
+      let destination: UpgradeRule['destination'];
+      if (mapping && json(mapping.from) !== json(to)) {
+        const packageType = merged.recordtype?.[type]?.packageType;
+        const workflow = stage.config?.workflow;
+        if (
+          typeof packageType !== 'string' ||
+          !packageType.trim() ||
+          workflow?.stage !== step ||
+          typeof workflow.stageLabel !== 'string' ||
+          !workflow.stageLabel.trim()
+        )
+          throw new Blocked('DESTINATION_METADATA_REVIEW');
+        destination = { packageType, workflow };
+      }
+      rules.push({ from: mapping?.from ?? to, to, moves, known: Object.keys(contract.root.properties), destination });
       checks.set(json([type, step]), async candidate => {
+        candidate = { ...candidate };
+        delete candidate['@context'];
         unresolved += unchecked(contract.root, candidate);
         const result = artifact.validator.validate(candidate);
         if (result.valid) structural.passed++;
@@ -428,7 +444,14 @@ export async function recordEvidence(
             }
           }
           await check(candidate);
-          runtime?.records.push({ type, step, form, deleted: !!payload.deletedRecordMetadata, metadata: candidate });
+          runtime?.records.push({
+            type,
+            step,
+            form,
+            deleted: !!payload.deletedRecordMetadata,
+            metadata: candidate,
+            authorization: record.authorization,
+          });
         } catch {
           malformed++;
         }
@@ -470,7 +493,10 @@ export async function recordEvidence(
           r =>
             typeof r.metadata[test.invalid] !== 'string' ||
             !r.metadata[test.invalid] ||
-            !validate({ ...r.metadata, [test.invalid]: '' })
+            !validate({
+              ...Object.fromEntries(Object.entries(r.metadata).filter(([k]) => k !== '@context')),
+              [test.invalid]: '',
+            })
         )
       )
         unresolved++;

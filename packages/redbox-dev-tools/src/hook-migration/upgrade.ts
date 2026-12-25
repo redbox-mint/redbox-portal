@@ -51,21 +51,21 @@ export function migrationSource(plan: Review['plan'], rules: UpgradeRule[]) {
   }
   const name = plan.identity.name + ':20261226T000000-records-' + hash(json([rules, patches])).slice(0, 16);
   const types = [...new Set(rules.map(r => r.from[0]))];
-  const functions = types.map((type, i) => {
-    const group = rules.filter(r => r.from[0] === type);
-    return (
-      'export function transform' +
-      i +
-      '(record: Record<string, unknown>): Record<string, unknown> { return transformReviewedRecord(record, ' +
-      JSON.stringify(group) +
-      '); }'
-    );
-  });
-  const fixtures = rules.map(({ from, to, moves }) => {
+  // A destination can also be the source type of another rule. Keep every
+  // destination visible when the runner rescans after an interruption.
+  const functions = types.map(
+    (_, i) =>
+      `export function transform${i}(record: Record<string, unknown>): Record<string, unknown> { return transformReviewedRecord(record, rules); }`
+  );
+  const fixtures = rules.map(({ from, to, moves, destination }) => {
     function fixture([type, stage, form]: string[], key: 'source' | 'target') {
       return {
-        metaMetadata: { type, form },
-        workflow: { stage },
+        metaMetadata: {
+          type,
+          form,
+          ...(key === 'target' && destination ? { packageType: destination.packageType } : {}),
+        },
+        workflow: key === 'target' && destination ? destination.workflow : { stage },
         metadata: Object.fromEntries(moves.map(m => [m[key], m.shape === 'boolean' ? true : 'sample'])),
       };
     }
@@ -73,7 +73,8 @@ export function migrationSource(plan: Review['plan'], rules: UpgradeRule[]) {
   });
   return {
     name,
-    source: `import { reviewedUpgrade, transformReviewedRecord, type RedboxMigration } from '@researchdatabox/redbox-core';
+    source: `import { reviewedUpgrade, transformReviewedRecord, type RedboxMigration, type UpgradeRule } from '@researchdatabox/redbox-core';
+const rules: UpgradeRule[] = ${JSON.stringify(rules)};
 ${functions.join('\n')}
 export const transforms = new Map([${types.map((t, i) => '[' + JSON.stringify(t) + ',transform' + i + ']').join(',')}]);
 export const fixtures = ${JSON.stringify(fixtures)};

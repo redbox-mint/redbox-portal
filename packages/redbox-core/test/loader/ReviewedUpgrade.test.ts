@@ -6,6 +6,7 @@ describe('reviewed upgrades', () => {
     from: ['legacy', 'start', 'initial'],
     to: ['plan', 'draft', 'edit'],
     known: ['title'],
+    destination: { packageType: 'plans', workflow: { stage: 'draft', stageLabel: 'Draft' } },
     moves: [{ source: 'old', target: 'title', shape: 'string' }],
   };
   const input = {
@@ -18,11 +19,28 @@ describe('reviewed upgrades', () => {
     const next = transformReviewedRecord(input, [rule]);
     assert.deepEqual(input, original);
     assert.deepEqual(next, {
-      metaMetadata: { type: 'plan', form: 'edit', brandId: 'other' },
-      workflow: { stage: 'draft' },
+      metaMetadata: { type: 'plan', form: 'edit', packageType: 'plans', brandId: 'other' },
+      workflow: { stage: 'draft', stageLabel: 'Draft' },
       metadata: { title: 'private' },
     });
     assert.equal(transformReviewedRecord(next, [rule]), next);
+  });
+  it('preserves JSON-LD and replaces stale derived state only for a reviewed rename', () => {
+    const context = { title: 'dc:title' };
+    const row = {
+      ...input,
+      metadata: { ...input.metadata, '@context': context },
+      metaMetadata: { ...input.metaMetadata, packageType: 'old' },
+      workflow: { ...input.workflow, stageLabel: 'Initial' },
+    };
+    const next = transformReviewedRecord(row, [rule]);
+    assert.deepEqual(next.metadata['@context'], context);
+    assert.equal(next.metaMetadata.packageType, 'plans');
+    assert.equal(next.workflow.stageLabel, 'Draft');
+    assert.throws(
+      () => transformReviewedRecord(row, [{ ...rule, destination: undefined }]),
+      /UNREVIEWED_RECORD_CONTEXT/
+    );
   });
   it('blocks collisions, incompatible values and unknown fields without disclosing their contents', () => {
     for (const metadata of [

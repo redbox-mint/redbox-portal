@@ -89,7 +89,7 @@ describe('migrate-hook publication', function () {
         deletedRecordMetadata: {
           metaMetadata: { type: 'legacy', form: 'oldDraft' },
           workflow: { stage: 'start' },
-          metadata: { title: 'private' },
+          metadata: { title: 'private', '@context': {title:'dc:title'} },
         },
       })
     );
