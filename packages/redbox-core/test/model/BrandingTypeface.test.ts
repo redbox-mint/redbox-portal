@@ -91,10 +91,11 @@ describe('BrandingTypeface contracts', function () {
 
   it('falls back to defaults for invalid operator config with a logged warning', function () {
     const warnings: string[] = [];
-    const config: Record<string, number> = { typefaceFaceMaxBytes: -5 };
+    const config = { ...branding, typefaceFaceMaxBytes: -5 };
     const log = { warn: (message: string) => warnings.push(message) };
     expect(getBrandingPositiveInt(config, log, 'typefaceFaceMaxBytes', 10)).to.equal(10);
     expect(warnings.length).to.equal(1);
+    expect(warnings[0]).to.equal("Invalid branding config 'typefaceFaceMaxBytes', falling back to default 10");
     for (const key of [
       'typefaceFaceMaxBytes',
       'typefaceFamilyMaxBytes',
@@ -103,11 +104,11 @@ describe('BrandingTypeface contracts', function () {
     ] as const) {
       config[key] = 1.5;
       expect(getBrandingPositiveInt(config, log, key, 10)).to.equal(10);
+      expect(warnings[warnings.length - 1]).to.equal(`Invalid branding config '${key}', falling back to default 10`);
     }
     expect(warnings.length).to.equal(5);
     config.typefaceFaceMaxBytes = 123;
     expect(getBrandingPositiveInt(config, log, 'typefaceFaceMaxBytes', 10)).to.equal(123);
+    expect(warnings.length).to.equal(5);
   });
-
-
 });

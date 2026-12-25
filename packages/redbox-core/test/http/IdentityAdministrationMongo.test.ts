@@ -1,15 +1,17 @@
+import { ensureConfigurationPersistenceIndexes } from '../../src/persistence/configuration/preflight';
+import { initializeOwnedConfigurationPersistence } from '../../src/persistence/configuration/runtime';
+import { SavedGridError } from '../../src/queries/savedGrid';
+import { queryPorts, reportPorts, queryErrors } from '../helpers/pageQueryPorts';
 import { mountVocabularyAdministrationRoutes } from '../../src/http/express/vocabularyAdministration';
 import { createServer } from 'node:http';
 import { once } from 'node:events';
 import { Services as Vocabulary } from '../../src/vocabulary/Vocabulary';
 import { Services as Rva } from '../../src/vocabulary/RvaImport';
 import { ensureVocabularyPersistenceIndexes } from '../../src/persistence/vocabulary/preflight';
-import { initializeVocabularyPersistence, getVocabularyRepositories } from '../../src/persistence/vocabulary/runtime';
+import { initializeOwnedVocabularyPersistence, getVocabularyRepositories } from '../../src/persistence/vocabulary/runtime';
 import { mountVocabularyIntegrationRoutes } from '../../src/http/express/vocabularyIntegrations';
 import type { PoliciesConfig } from '../../src/config/policies.config';
 import assert from 'node:assert/strict';
-import { execFile } from 'node:child_process';
-import { promisify } from 'node:util';
 import path from 'node:path';
 import { firstValueFrom, of, from } from 'rxjs';
 import { nothingLogger } from '@researchdatabox/sails-ng-common';
@@ -98,7 +100,7 @@ async function administrationFixture(denyAlias = false, failPreparation = false)
       const address = provider.address();
       assert(address && typeof address === 'object');
       await ensureVocabularyPersistenceIndexes(f.owner);
-      await initializeVocabularyPersistence(f.owner);
+      await initializeOwnedVocabularyPersistence(f.owner);
       const vocabularyRepository = getVocabularyRepositories(f.owner);
       vocabulary = new Vocabulary.VocabularyService({
         repository: vocabularyRepository,
@@ -193,11 +195,13 @@ async function administrationFixture(denyAlias = false, failPreparation = false)
         refreshBrand: async () => {},
         loadBrands: () => of(brand),
       });
+      await ensureConfigurationPersistenceIndexes(f.owner);
+      await initializeOwnedConfigurationPersistence(f.owner);
       const refs = getReferenceRepositories(f.owner);
       queries = new Queries.NamedQueryService({
+        ...queryPorts(f.owner),
         queries: refs.namedQueries,
         log: nothingLogger,
-        config: { namedQuery: { supportedCollections: ['user'] } },
         target: name => namedQueryTarget(f.owner, name),
         execute: (request, count) => executeNamedQuery(f.owner, request, count),
       });
@@ -209,11 +213,10 @@ async function administrationFixture(denyAlias = false, failPreparation = false)
             throw new Error('Not a query execution fixture');
           },
         },
-        config: {},
+        ...reportPorts,
         log: nothingLogger,
         portalUrl: () => '/default/rdmp',
       });
-      registerPersistenceResource(f.owner, 'administration-reports', { close: async () => reports.close() });
       const csrf = createHttpCsrf({
         origins: ['http://127.0.0.1'],
         authenticateBearer: token => f.identity.bearer(token),
@@ -239,6 +242,10 @@ async function administrationFixture(denyAlias = false, failPreparation = false)
         log: nothingLogger,
       });
       mountQueryWriteRoutes(router, {
+        validationError: queryErrors.validation, savedGridError: SavedGridError,
+        reportConfigError: Reports.ReportConfigServiceError,
+        canCreate: (brand, portal, user) => !!brand.id && !!portal && Array.isArray(user.roles) &&
+          user.roles.some(role => role.id === f.role.id && brand.id === f.brand.id),
         queries,
         reports,
         csrf,
@@ -863,10 +870,31 @@ describe('owned identity and query administration on Mongo HTTP', function () {
       });
       assert.equal(response.status, 403);
       await response.text();
+      const secondary = await blocked.identities.create('user', {
+        username: 'managed',
+        name: 'Managed',
+        email: 'managed@example.invalid',
+        type: 'local',
+        roles: [blocked.reader.id],
+      });
+      assert.notEqual(secondary.id, blocked.user.id);
+      const loadSecondary = () => blocked.identities.one('user', { id: secondary.id }, { populate: ['roles'] });
+      const before = await loadSecondary();
+      assert(before);
+      assert.equal(before.linkedPrimaryUserId, '');
+      assert.equal(before.accountLinkState, 'active');
+      assert.notEqual(before.loginDisabled, true);
+      assert.deepEqual((before.roles ?? []).map(role => (role as { id: string }).id), [blocked.reader.id]);
       await assert.rejects(
-        firstValueFrom(blocked.users.linkAccounts(blocked.user.id, 'missing', 'pilot-admin', blocked.brand.id)),
-        /owned record mutation provider/
+        firstValueFrom(blocked.users.linkAccounts(blocked.user.id, secondary.id, 'pilot-admin', blocked.brand.id)),
+        { name: 'Error', message: 'Account linking requires record storage and a mutation provider.' }
       );
+      const after = await loadSecondary();
+      assert(after);
+      assert.equal(after.linkedPrimaryUserId, before.linkedPrimaryUserId);
+      assert.equal(after.accountLinkState, before.accountLinkState);
+      assert.equal(after.loginDisabled, before.loginDisabled);
+      assert.deepEqual(after.roles, before.roles);
       assert.equal(await blocked.native.db().collection('userlink').countDocuments(), 0);
       assert.equal(blocked.providerCalls(), 0);
     } finally {
@@ -876,7 +904,7 @@ describe('owned identity and query administration on Mongo HTTP', function () {
   it('runs existing API-token Bruno cases against persisted identities', async () => {
     const collection = path.resolve('../../test/bruno');
     const token = f.headers.Authorization.slice('Bearer '.length);
-    const result = await promisify(execFile)(
+    const result = await require('./nativeBruno.cjs').run(
       process.execPath,
       [
         path.join(collection, 'node_modules/@usebruno/cli/bin/bru.js'),
@@ -886,28 +914,21 @@ describe('owned identity and query administration on Mongo HTTP', function () {
         '--env',
         'int-test',
         '--env-var',
-        'host=' + f.url,
+        'host=' + require('./nativeBruno.cjs')(f.url, '/portal').base,
         '--env-var',
         'token=' + token,
         '--env-var',
         'apiUserId=' + targetId,
         '--reporter-skip-all-headers',
       ],
-      { cwd: collection, timeout: 30000, maxBuffer: 1024 * 1024 }
+      { env: require('./nativeBruno.cjs')(f.url, '/portal').env, cwd: collection, timeout: 30000, maxBuffer: 1024 * 1024 }
     );
-    console.log(result.stdout);
+    if (!result.stdout.trim()) throw new Error('Missing Bruno output');
     assert.equal((await persisted())!.hasApiKey, false);
   });
-  it('loads no legacy controller, compatibility service, core barrel or Sails', () => {
-    assert.equal(Reflect.get(globalThis, 'sails'), undefined);
-    assert.deepEqual(
-      Object.keys(require.cache).filter(file =>
-        /\/redbox-core\/src\/(?:compat\/|controllers\/|(?:index|CoreBase|CoreService|CoreController)\.ts$)|\/node_modules\/sails\//.test(
-          file
-        )
-      ),
-      []
-    );
+  it('loads no legacy controller, compatibility service, core barrel or Sails', async function () {
+    this.timeout(165000);
+    await require('./isolatedHttpImports.cjs')('IdentityAdministrationMongo.test.ts');
   });
   it('retains admitted provider HTTP work after client abort until persistence and audit complete', async () => {
     const slow = await administrationFixture();

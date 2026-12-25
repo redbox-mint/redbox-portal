@@ -33,6 +33,7 @@ describe('owned API declaration coverage and offline policy binding', () => {
   it('rejects an unbound action policy before registering any route or executing domain work', () => {
     const router = express.Router();
     const input: Parameters<typeof mountBrandingOperationRoutes>[1] = {
+      defaultImage: async () => { throw new Error('Invalid policy must fail before reading assets'); },
       branding: null!,
       csrf: null!,
       policies: {},

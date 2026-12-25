@@ -10,6 +10,57 @@ import {
 } from '../../src/configuration';
 
 describe('deployment conversion', () => {
+  for (const { rootContext, expectedPrefix } of [
+    { rootContext: '', expectedPrefix: '' },
+    { rootContext: '/', expectedPrefix: '' },
+    { rootContext: 'research', expectedPrefix: '/research' },
+    { rootContext: '/research/', expectedPrefix: '/research' },
+    { rootContext: 'research/portal/', expectedPrefix: '/research/portal' },
+    { rootContext: '/research/portal', expectedPrefix: '/research/portal' },
+  ]) {
+    it(`converts legacy deployment and environment roots from ${JSON.stringify(rootContext)}`, async () => {
+      const config = resolveStartupConfiguration({
+        schema: deploymentSchema,
+        core: deploymentDefaults(),
+        application: convertLegacyDeployment({ http: { rootContext } }),
+      });
+      assert.equal(config.server.rootContext, expectedPrefix);
+      const env = convertLegacyEnvironment({ sails_http__rootContext: rootContext });
+      assert.equal(env.REDBOX_ROOT_CONTEXT, expectedPrefix);
+      const loaded = await loadDeploymentConfiguration({ environment: 'test', env, argv: [] });
+      assert.equal(loaded.server.rootContext, expectedPrefix);
+    });
+  }
+
+  it('rejects ambiguous, malformed and unsafe legacy roots before loading', () => {
+    for (const rootContext of [
+      '//', '//host', 'a//b', '/a//', '.', '..', '/a/../b', '/./a', '%2e%2e', 'a%2Fb',
+      'a\\b', 'a?b', 'a#b', ' a', 'a ', 'a\n', 'a\0b', 'https://example.invalid',
+    ]) {
+      assert.throws(() => convertLegacyDeployment({ http: { rootContext } }), /invalid legacy root context/);
+      assert.throws(() => convertLegacyEnvironment({ sails_http__rootContext: rootContext }), /invalid legacy root context/);
+    }
+    for (const rootContext of [false, null, 1, ['a']])
+      assert.throws(() => convertLegacyDeployment({ http: { rootContext } }), /invalid legacy root context/);
+  });
+
+  it('leaves canonical roots strict and preserves canonical precedence', async () => {
+    const env = convertLegacyEnvironment({ REDBOX_ROOT_CONTEXT: '/native', sails_http__rootContext: 'legacy/' });
+    assert.equal(env.REDBOX_ROOT_CONTEXT, '/native');
+    for (const rootContext of ['/', 'research', '/research/', 'research/portal/']) {
+      const native = convertLegacyEnvironment({ sails_http__rootContext: '/legacy', REDBOX_ROOT_CONTEXT: rootContext });
+      assert.equal(native.REDBOX_ROOT_CONTEXT, rootContext);
+      assert.throws(() =>
+        resolveStartupConfiguration({
+          schema: deploymentSchema,
+          core: deploymentDefaults(),
+          application: { source: 'native', values: { server: { rootContext } } },
+        })
+      );
+      await assert.rejects(loadDeploymentConfiguration({ environment: 'test', env: native, argv: [] }));
+    }
+  });
+
   it('retains distinct datastores, session/auth and storage and converts host/proxy/root paths', () => {
     const legacy = {
       port: 1600,
@@ -106,5 +157,35 @@ describe('deployment conversion', () => {
         }),
       /invalid input/
     );
+  });
+});
+
+describe('deployment data boundaries', () => {
+  it('retains datastore socket limits and both auxiliary disks', async () => {
+    const config = await loadDeploymentConfiguration();
+    assert.equal(config.datastores.mongodb.socketTimeoutMS, 120000);
+    assert.equal(config.datastores.redboxStorage.socketTimeoutMS, 120000);
+    assert.deepEqual(config.storage.disks?.exports, {
+      driver: 'gridfs',
+      config: { datastore: 'mongodb', bucketName: 'adminExports', visibility: 'private' },
+    });
+    assert.deepEqual(config.storage.disks?.['figshare-staging'], {
+      driver: 'fs',
+      config: { root: '/attachments/figshare-staging' },
+    });
+  });
+  it('rejects dangerous legacy keys and unreadable properties without invoking getters', () => {
+    for (const key of ['__proto__', 'constructor', 'prototype']) {
+      assert.throws(() => convertLegacyDeployment({ storage: { disks: { [key]: {} } } }), /unsafe/);
+      assert.throws(() => convertLegacyEnvironment({ [key]: 'secret' }), /unsafe/);
+    }
+    const unreadable = Object.defineProperty({}, 'sails_port', {
+      enumerable: true,
+      get() {
+        throw Error('private-value');
+      },
+    });
+    assert.throws(() => convertLegacyEnvironment(unreadable), /data property/);
+    assert.throws(() => convertLegacyDeployment({ auth: unreadable }), /data property/);
   });
 });

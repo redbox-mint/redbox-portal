@@ -10,11 +10,78 @@ const { createPortalApplication } = require('../../dist/application/portal/appli
 const { prepareSelectedPersistenceIndexes } = require('../../dist/persistence/maintenance');
 const runtime = require('../../dist/persistence/runtime');
 
+const expectedJobs = {
+  'ExportService-GenerateCsv': 'exportservice.generateCsvJob',
+  'ExportService-Maintenance': 'exportservice.maintenanceJob',
+  'HarvestRunService-PruneHistory': 'harvestrunservice.pruneHistoryJob',
+  'SolrSearchService-CreateOrUpdateIndex': 'solrsearchservice.solrAddOrUpdate',
+  'SolrSearchService-DeleteFromIndex': 'solrsearchservice.solrDelete',
+  'RecordsService-RecoverRecordAudit': 'recordsservice.recoverRecordAudit',
+  'RecordsService-StoreRecordAudit': 'recordsservice.storeRecordAudit',
+  'RecordsService-DispatchSavedRevisionHooks': 'recordsservice.dispatchSavedRevisionHooks',
+  'RecordsService-ReconcilePostCommitSave': 'recordsservice.reconcilePostCommitSave',
+  'IntegrationAuditService-StoreIntegrationAudit': 'integrationauditservice.storeIntegrationAudit',
+  'IntegrationNotificationService-Dispatch': 'integrationnotificationservice.dispatch',
+  'SecurityEventService-StoreSecurityEvent': 'securityeventservice.storeSecurityEvent',
+  'SiemForwardingService-ForwardSecurityEvents': 'siemforwardingservice.forwardSecurityEvents',
+  'SiemForwardingService-RetryFailedDeliveries': 'siemforwardingservice.retryFailedDeliveries',
+  RaidMintRetryJob: 'raidservice.mintRetryJob',
+  MoveCompletedJobsToHistory: 'agendaqueueservice.moveCompletedJobsToHistory',
+  'Figshare-Vocabulary-Schedules': 'figsharevocabularyservice.scheduledSyncJob',
+  'Figshare-SyncRecord': 'figshareservice.syncRecordJob',
+  'Figshare-Dispatch': 'figshareservice.dispatchSyncJob',
+  'Figshare-PublishAfterUpload-Service': 'figshareservice.publishAfterUploadFilesJob',
+  'Figshare-UploadedFilesCleanup-Service': 'figshareservice.deleteFilesFromRedbox',
+  'Branding-Images-Reconcile': 'brandinglogoservice.reconcileAssets',
+  'BrandingTypefaceService-ReconcileAssets': 'brandingtypefaceservice.reconcileAssets',
+  'GenerationRunService-Execute': 'generationworkerservice.executeQueuedRun',
+  'GenerationRunService-ExpireArtifacts': 'generationrunservice.expireAbandonedRuns',
+  'PDFService-ProcessSavedRenditions': 'pdfservice.processSavedVersionPdf',
+  'PDFService-CreatePDF': 'rdmpservice.queuedTriggerSubscriptionHandler',
+};
+
+// Independent expectations for the eight reference migrations, queued payloads and installed storage.
+const expectedMigrations = [
+  '20260904000000-branding-typeface-backfill',
+  '20260925T000000-dashboard-stage-configuration',
+  '20261014T000000-admin-sidebar-text-color',
+  '20261024T000000-v6-record-hook-operations',
+  '20261024T010000-v6-queued-record-hook-operations',
+  '20261025T000000-v6-notification-record-hook-operations',
+  '20261025T010000-v6-persisted-queued-record-hook-operations',
+  '20261106T120000-party-record-form',
+  '20261106T130000-lookup-claims',
+  '@researchdatabox/sails-hook-redbox-storage-mongo:20260823T000000-backfill-record-revisions',
+];
+
+async function checkMigrations(portal) {
+  const names = await runtime.getMigrationLedgerRepository(portal.owner).executedNames();
+  assert.equal(new Set(names).size, names.length, 'duplicate migration ledger entries');
+  assert.deepEqual([...names].sort(), expectedMigrations);
+  return names.length;
+}
+
+function checkJobs(portal) {
+  const jobs = portal.config.agendaQueue.jobs;
+  assert.equal(Object.keys(expectedJobs).length, 27);
+  assert.deepEqual(Object.keys(jobs).sort(), Object.keys(expectedJobs).sort());
+  for (const [name, operation] of Object.entries(expectedJobs)) {
+    assert.equal(jobs[name].fnName, operation, name);
+    assert(Object.hasOwn(portal.jobs, operation), name);
+    assert.equal(typeof portal.jobs[operation], 'function', name);
+  }
+  assert.equal(typeof portal.resolveHook('pdf.queueSavedVersion'), 'function');
+  assert.deepEqual(Object.keys(portal.jobs).sort(), Object.values(expectedJobs).sort());
+  assert.throws(() => portal.resolveHook('sails.services.recordsservice.create'), /Unregistered/);
+  assert.equal(typeof portal.resolveHook('record.runTemplates'), 'function');
+  return Object.keys(jobs).length;
+}
+
 test(
   'production application selects bundled domains, bootstraps, activates jobs, drains and restarts',
   { timeout: 120000 },
   async () => {
-    assert.equal(process.version, 'v26.12.1');
+    assert.equal(process.version, 'v26.14.0');
     const url = process.env.SR_PORTAL_MONGO_URL;
     assert(url, 'SR_PORTAL_MONGO_URL is required');
     assert.equal(new URL(url).pathname, '/sr_p7_portal');
@@ -105,11 +172,8 @@ test(
       assert.equal(types.length, Object.keys(portal.config.recordtype).length);
       const formCount = await native.db().collection('form').countDocuments();
       assert(formCount > 0);
-      // Six reference migrations, queued payloads, and the installed storage migration.
-      assert.equal((await runtime.getMigrationLedgerRepository(portal.owner).executedNames()).length, 8);
-      assert.equal(Object.keys(portal.config.agendaQueue.jobs).length, 17);
-      assert.throws(() => portal.resolveHook('sails.services.recordsservice.create'), /Unregistered/);
-      assert.equal(typeof portal.resolveHook('record.runTemplates'), 'function');
+      const migrationCount = await checkMigrations(portal);
+      const jobCount = checkJobs(portal);
       await portal.application.activate();
       assert.equal(portal.application.status().ready, true);
       await portal.data.queue
@@ -151,6 +215,8 @@ test(
       const firstBrand = brand.id;
       portal = await createPortalApplication(options);
       await portal.application.initialize();
+      assert.equal(await checkMigrations(portal), migrationCount);
+      assert.equal(checkJobs(portal), jobCount);
       assert.equal(portal.data.reference.branding.get().getDefault().id, firstBrand);
       assert.equal(await native.db().collection('form').countDocuments(), formCount);
       await portal.application.activate();
@@ -163,8 +229,8 @@ test(
       console.log(
         JSON.stringify({
           domains: portal.resolved.modules.length,
-          jobs: 17,
-          migrations: 8,
+          jobs: jobCount,
+          migrations: migrationCount,
           types: types.length,
           forms: formCount,
           workerWrites: 1,

@@ -1,103 +1,77 @@
-import { referenceFixtures } from '../helpers/serviceRepositories';
-import { repositoryFixtures } from '../helpers/repositoryFixtures';
-import {createSinonStubLogger} from "../logger.test";
-
-let expect: Chai.ExpectStatic;
-import("chai").then(mod => expect = mod.expect);
+import { expect } from 'chai';
 import * as sinon from 'sinon';
-import { of } from 'rxjs';
-import { installRepositoryFixtures, restoreRepositoryFixtures, createDomainFixture, createQueryObject } from './testHelper';
+import { firstValueFrom } from 'rxjs';
+import { createSinonStubLogger } from '../logger.test';
+import { Services, type WorkspaceTypesInput } from '../../src/workspaces/WorkspaceTypes';
 
-describe('WorkspaceTypesService', function() {
-  let fixture: any;
-  let WorkspaceTypesService: any;
-  let mockWorkspaceType: any;
+describe('WorkspaceTypesService', function () {
+  let WorkspaceTypesService: Services.WorkspaceTypes;
+  let config: WorkspaceTypesInput['config'];
+  let workspaceTypes: ReturnType<typeof repository>;
 
-  beforeEach(function() {
-    fixture = createDomainFixture({
-      config: {
-        appPath: '/app',
-        workspacetype: {
-          gitlab: {
-            name: 'gitlab',
-            label: 'GitLab',
-            subtitle: 'Git Repository',
-            description: 'GitLab workspace for code repositories',
-            logo: '/assets/images/gitlab.png',
-            externallyProvisioned: true
-          },
-          omero: {
-            name: 'omero',
-            label: 'OMERO',
-            subtitle: 'Image Repository',
-            description: 'OMERO workspace for microscopy images',
-            logo: '/assets/images/omero.png',
-            externallyProvisioned: false
-          }
-        },
-        workspacetype_services: []
-      },
-      log: createSinonStubLogger(sinon),
-    });
-
-    // Create mock model with proper query chain support
-    mockWorkspaceType = {
-      find: sinon.stub().returns(createQueryObject([])),
-      findOne: sinon.stub().returns(createQueryObject(null)),
-      create: sinon.stub().returns(createQueryObject({})),
-      destroy: sinon.stub().returns(createQueryObject([]))
+  function repository() {
+    return {
+      removeForBrand: sinon.stub().resolves(),
+      createDefinition: sinon.stub().resolves({ id: 'wt-1' }),
+      listForBrand: sinon.stub().resolves([]),
+      findByName: sinon.stub().resolves(null),
+      setLogo: sinon.stub(),
     };
+  }
 
-    installRepositoryFixtures();
-    repositoryFixtures.WorkspaceType = mockWorkspaceType;
-
-    // Import after mocks are set up
-    const { Services } = require('../../src/services/WorkspaceTypesService');
-    WorkspaceTypesService = new Services.WorkspaceTypes({ references: referenceFixtures(), config: fixture.config, log: fixture.log, bootstrapProviders: [] });
-  });
-
-  afterEach(function() {
-    restoreRepositoryFixtures();
-    delete repositoryFixtures.WorkspaceType;
-    sinon.restore();
-  });
-
-  describe('bootstrap', function() {
-    it('should destroy existing workspace types and create new ones', function(done) {
-      const defBrand = { id: 'brand-1', name: 'default' };
-
-      mockWorkspaceType.destroy.returns(createQueryObject([]));
-      mockWorkspaceType.create.returns(createQueryObject({ id: 'wt-1' }));
-
-      WorkspaceTypesService.bootstrap(defBrand).subscribe({
-        next: (result: any) => {
-          expect(mockWorkspaceType.destroy.calledOnce).to.be.true;
-          expect(mockWorkspaceType.destroy.calledWith({ branding: 'brand-1' })).to.be.true;
-          done();
+  beforeEach(function () {
+    workspaceTypes = repository();
+    config = {
+      workspacetype: {
+        gitlab: {
+          name: 'gitlab',
+          label: 'GitLab',
+          subtitle: 'Git Repository',
+          description: 'GitLab workspace for code repositories',
+          logo: '/assets/images/gitlab.png',
+          externallyProvisioned: true
         },
-        error: done
-      });
-    });
-
-    it('should handle empty workspace type configuration', function(done) {
-      fixture.config.workspacetype = {};
-      const defBrand = { id: 'brand-1', name: 'default' };
-
-      mockWorkspaceType.destroy.returns(createQueryObject([]));
-
-      WorkspaceTypesService.bootstrap(defBrand).subscribe({
-        next: (result: any) => {
-          expect(mockWorkspaceType.create.called).to.be.false;
-          done();
-        },
-        error: done
-      });
+        omero: {
+          name: 'omero',
+          label: 'OMERO',
+          subtitle: 'Image Repository',
+          description: 'OMERO workspace for microscopy images',
+          logo: '/assets/images/omero.png',
+          externallyProvisioned: false
+        }
+      },
+    };
+    WorkspaceTypesService = new Services.WorkspaceTypes({
+      references: { workspaceTypes }, config, log: createSinonStubLogger(sinon), bootstrapProviders: [],
     });
   });
 
-  describe('create', function() {
-    it('should create a workspace type with correct properties', function(done) {
-      const brand = { id: 'brand-1', name: 'default' };
+  afterEach(() => { sinon.restore(); });
+
+  const brand = { id: 'brand-1', name: 'default' };
+
+  describe('bootstrap', function () {
+    it('should destroy existing workspace types and create new ones', async function () {
+      const result = await firstValueFrom(WorkspaceTypesService.bootstrap(brand));
+      expect(workspaceTypes.removeForBrand.calledOnceWithExactly(brand.id)).to.be.true;
+      expect(workspaceTypes.removeForBrand.calledBefore(workspaceTypes.createDefinition)).to.be.true;
+      expect(workspaceTypes.createDefinition.args).to.deep.equal([
+        [{ ...config.workspacetype.gitlab, branding: brand.id }],
+        [{ ...config.workspacetype.omero, branding: brand.id }],
+      ]);
+      expect(result).to.deep.equal([{ id: 'wt-1' }, { id: 'wt-1' }]);
+    });
+
+    it('should handle empty workspace type configuration', async function () {
+      config.workspacetype = {};
+      expect(await firstValueFrom(WorkspaceTypesService.bootstrap(brand))).to.deep.equal([]);
+      expect(workspaceTypes.removeForBrand.calledOnceWithExactly(brand.id)).to.be.true;
+      expect(workspaceTypes.createDefinition.called).to.be.false;
+    });
+  });
+
+  describe('create', function () {
+    it('should create a workspace type with correct properties', async function () {
       const workspaceType = {
         name: 'test-workspace',
         label: 'Test Workspace',
@@ -107,102 +81,42 @@ describe('WorkspaceTypesService', function() {
         externallyProvisioned: true
       };
 
-      mockWorkspaceType.create.returns(createQueryObject({
-        id: 'wt-1',
-        ...workspaceType,
-        branding: 'brand-1'
-      }));
-
-      WorkspaceTypesService.create(brand, workspaceType).subscribe({
-        next: (result: any) => {
-          expect(mockWorkspaceType.create.calledOnce).to.be.true;
-
-          const createArgs = mockWorkspaceType.create.firstCall.args[0];
-          expect(createArgs.name).to.equal('test-workspace');
-          expect(createArgs.label).to.equal('Test Workspace');
-          expect(createArgs.branding).to.equal('brand-1');
-          expect(createArgs.externallyProvisioned).to.be.true;
-          done();
-        },
-        error: done
-      });
+      const values = { ...workspaceType, branding: brand.id };
+      const stored = { id: 'wt-1', ...values };
+      workspaceTypes.createDefinition.resolves(stored);
+      expect(await firstValueFrom(WorkspaceTypesService.create(brand, workspaceType))).to.deep.equal(stored);
+      expect(workspaceTypes.createDefinition.calledOnceWithExactly(values)).to.be.true;
     });
   });
 
-  describe('get', function() {
-    it('should return all workspace types for a brand', function(done) {
-      const brand = { id: 'brand-1', name: 'default' };
-      const mockWorkspaceTypes = [
+  describe('get', function () {
+    it('should return all workspace types for a brand', async function () {
+      const rows = [
         { id: 'wt-1', name: 'gitlab', branding: 'brand-1' },
-        { id: 'wt-2', name: 'omero', branding: 'brand-1' }
+        { id: 'wt-2', name: 'omero', branding: 'brand-1' },
       ];
-
-      mockWorkspaceType.find.returns(createQueryObject(mockWorkspaceTypes));
-
-      WorkspaceTypesService.get(brand).subscribe({
-        next: (result: any) => {
-          expect(mockWorkspaceType.find.calledOnce).to.be.true;
-          expect(mockWorkspaceType.find.calledWith({ branding: 'brand-1' })).to.be.true;
-          expect(result).to.deep.equal(mockWorkspaceTypes);
-          done();
-        },
-        error: done
-      });
+      workspaceTypes.listForBrand.resolves(rows);
+      expect(await firstValueFrom(WorkspaceTypesService.get(brand))).to.deep.equal(rows);
+      expect(workspaceTypes.listForBrand.calledOnceWithExactly(brand.id)).to.be.true;
     });
 
-    it('should return empty array when no workspace types exist', function(done) {
-      const brand = { id: 'brand-1', name: 'default' };
-
-      mockWorkspaceType.find.returns(createQueryObject([]));
-
-      WorkspaceTypesService.get(brand).subscribe({
-        next: (result: any) => {
-          expect(result).to.be.an('array').that.is.empty;
-          done();
-        },
-        error: done
-      });
+    it('should return empty array when no workspace types exist', async function () {
+      expect(await firstValueFrom(WorkspaceTypesService.get(brand))).to.be.an('array').that.is.empty;
+      expect(workspaceTypes.listForBrand.calledOnceWithExactly(brand.id)).to.be.true;
     });
   });
 
-  describe('getOne', function() {
-    it('should return a specific workspace type by name', function(done) {
-      const brand = { id: 'brand-1', name: 'default' };
-      const mockWorkspaceTypeData = {
-        id: 'wt-1',
-        name: 'gitlab',
-        label: 'GitLab',
-        branding: 'brand-1'
-      };
-
-      mockWorkspaceType.findOne.returns(createQueryObject(mockWorkspaceTypeData));
-
-      WorkspaceTypesService.getOne(brand, 'gitlab').subscribe({
-        next: (result: any) => {
-          expect(mockWorkspaceType.findOne.calledOnce).to.be.true;
-          expect(mockWorkspaceType.findOne.calledWith({
-            branding: 'brand-1',
-            name: 'gitlab'
-          })).to.be.true;
-          expect(result).to.deep.equal(mockWorkspaceTypeData);
-          done();
-        },
-        error: done
-      });
+  describe('getOne', function () {
+    it('should return a specific workspace type by name', async function () {
+      const row = { id: 'wt-1', name: 'gitlab', label: 'GitLab', branding: 'brand-1' };
+      workspaceTypes.findByName.resolves(row);
+      expect(await firstValueFrom(WorkspaceTypesService.getOne(brand, 'gitlab'))).to.deep.equal(row);
+      expect(workspaceTypes.findByName.calledOnceWithExactly(brand.id, 'gitlab')).to.be.true;
     });
 
-    it('should return null when workspace type not found', function(done) {
-      const brand = { id: 'brand-1', name: 'default' };
-
-      mockWorkspaceType.findOne.returns(createQueryObject(null));
-
-      WorkspaceTypesService.getOne(brand, 'nonexistent').subscribe({
-        next: (result: any) => {
-          expect(result).to.be.null;
-          done();
-        },
-        error: done
-      });
+    it('should return null when workspace type not found', async function () {
+      expect(await firstValueFrom(WorkspaceTypesService.getOne(brand, 'nonexistent'))).to.be.null;
+      expect(workspaceTypes.findByName.calledOnceWithExactly(brand.id, 'nonexistent')).to.be.true;
     });
   });
 

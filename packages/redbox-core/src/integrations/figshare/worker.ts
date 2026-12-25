@@ -1,3 +1,4 @@
+import { canonicalArticleId, canonicalNamespace, invalidArticleReason, invalidLegacyArticle } from '../../services/figshare-v2/binding-identity';
 import _ from 'lodash';
 import { createHash, randomUUID } from 'node:crypto';
 import type { FigshareSyncModel, FigshareIntentKind, FigshareBinding } from '../../model/storage/FigshareSyncModel';
@@ -25,6 +26,8 @@ import {
   newCreateOperation,
   provisionalTitle,
   recoverCreate,
+  verifyCreateContext,
+  verifyCreatedArticle,
   observedPublished,
 } from '../../services/figshare-v2/identity';
 import {
@@ -103,12 +106,18 @@ export function createFigshareWorker(input: FigshareWorkerInput) {
       !persisted ||
       persisted.brandId !== record.metaMetadata.brandId ||
       persisted.importedGeneration < intent.generation ||
-      kinds.some(
-        kind => persisted.work[kind].sourceGeneration < intent.generation || persisted.work[kind].requested < 1
-      )
+      kinds.some(kind => persisted.work[kind].sourceGeneration < intent.generation || persisted.work[kind].requested < 1)
     )
       throw new Error('Figshare source intent is not durably verified; storage acknowledgment withheld');
     await storage.acknowledgeFigshareIntent(record.redboxOid, intent.generation);
+  }
+
+  // A previously public version may still be visible during a republish.
+  function publicationVisible(article: FigshareArticle, publish: FigshareSyncModel['publish']): boolean {
+    if (!observedPublished(article)) return false;
+    if (!publish) return true;
+    const version = Number(article.version);
+    return Number.isSafeInteger(version) && version > publish.previousVersion;
   }
 
   const PAUSED_DISPATCH_BACKOFF_MS = 5 * 60 * 1000;
@@ -128,8 +137,7 @@ export function createFigshareWorker(input: FigshareWorkerInput) {
       const recovered = await storage.recoverStaleFigshareIntents(
         new Date(Date.now() - STALE_INITIALISING_MS).toISOString()
       );
-      if (recovered)
-        input.log.warn(`Recovered ${recovered} Figshare intent(s) left initialising by an interrupted save`);
+      if (recovered) input.log.warn(`Recovered ${recovered} Figshare intent(s) left initialising by an interrupted save`);
     }
     let afterOid = '';
     while (true) {
@@ -138,7 +146,7 @@ export function createFigshareWorker(input: FigshareWorkerInput) {
         try {
           const config = resolveFigsharePublishingConfig(record, { requireToken: false });
           if (config?.processing?.enabled && !config.processingError) await importRecordIntent(store, record);
-        } catch (_error) {
+        } catch {
           input.log.error(`Figshare intent import failed for ${record.redboxOid}; pending work is retained`);
         }
       }
@@ -162,15 +170,19 @@ export function createFigshareWorker(input: FigshareWorkerInput) {
             await store.dispatchClaim(due.oid, PAUSED_DISPATCH_BACKOFF_MS, true);
             continue;
           }
-          await input.queue.now('Figshare-SyncRecord', { oid: due.oid, brandId: due.brandId });
-        } catch (_error) {
+          await input.queue.scheduleUnique('Figshare-SyncRecord', new Date(), { oid: due.oid, brandId: due.brandId }, JSON.stringify([due.brandId, due.oid]));
+        } catch {
           input.log.error('Figshare delivery failed; durable work remains due');
         }
       }
     }
   }
 
-  function runFigshareWorker(service: QueuedFigshareService, job: FigshareJob, store = getSyncStore()): Promise<void> {
+  function runFigshareWorker(
+    service: QueuedFigshareService,
+    job: FigshareJob,
+    store = getSyncStore()
+  ): Promise<void> {
     return input.work(() => runAccepted(service, job, store));
   }
   async function runAccepted(service: QueuedFigshareService, job: FigshareJob, store = getSyncStore()): Promise<void> {
@@ -194,6 +206,7 @@ export function createFigshareWorker(input: FigshareWorkerInput) {
     if (settings.heartbeatMs <= 0 || settings.leaseMs < settings.heartbeatMs * 3)
       throw new Error('Figshare lease must cover at least three heartbeat intervals');
     await store.assertReady();
+    if ((await store.get(oid))?.bindingConflict) return;
     await importRecordIntent(store, record);
     const owner = randomUUID();
     const claimed = await store.claim(oid, brandId, owner, settings.leaseMs);
@@ -276,15 +289,23 @@ export function createFigshareWorker(input: FigshareWorkerInput) {
         throw new FigshareWaiting('eligibility');
       return fresh;
     };
+    let refusedMutation: unknown;
+    let refusedCreate: FigshareWaiting | undefined;
     const execution: FigshareExecution = {
       signal: abort.signal,
       async guard(operation: FigshareOperation) {
-        await assertCurrent();
-        if (kind !== 'sync' && operation !== 'read')
-          throw new Error('Observation or cleanup intent cannot authorise remote mutation');
-        if (state.binding?.articleId) {
-          const current = await rawClient.getArticle(state.binding.articleId);
-          if (isCurationLocked(config, current)) throw new FigshareWaiting('curation');
+        try {
+          await assertCurrent();
+          if (kind !== 'sync' && operation !== 'read')
+            throw new Error('Observation or cleanup intent cannot authorise remote mutation');
+          if (state.binding?.articleId) {
+            const current = await rawClient.getArticle(state.binding.articleId);
+            if (isCurationLocked(config, current)) throw new FigshareWaiting('curation');
+          }
+        } catch (error) {
+          if (operation === 'create' && error instanceof FigshareWaiting) refusedCreate = error;
+          if (operation === 'metadata' || operation === 'publish') refusedMutation = error;
+          throw error;
         }
       },
       async metadata(id, payload, send) {
@@ -326,8 +347,36 @@ export function createFigshareWorker(input: FigshareWorkerInput) {
             : ((current.custom_fields as Record<string, unknown>) ?? {});
           outgoing.custom_fields = { ...remote, ...payload.custom_fields };
         }
-        const result = await send(outgoing);
+        const attempt = randomUUID();
         await checkpoint(s => {
+          if (s.pendingMetadata) throw new FigshareRepairRequired('An earlier metadata PUT may still be in flight');
+          s.pendingMetadata = {
+            attempt,
+            articleId: id,
+            hash,
+            startedAt: new Date().toISOString(),
+            generation: sourceGeneration,
+          };
+        });
+        let result: FigshareArticle;
+        try {
+          result = await send(outgoing);
+        } catch (error) {
+          // Never clear on cancellation, a lost reply or a server failure.
+          const status = error instanceof FigshareHttpError ? error.statusCode : undefined;
+          if (
+            (refusedMutation && error === refusedMutation) ||
+            (status != null && status >= 400 && status < 500 && status !== 408)
+          ) {
+            await checkpoint(s => {
+              delete s.pendingMetadata;
+            });
+          }
+          throw error;
+        }
+        await checkpoint(s => {
+          if (s.pendingMetadata?.attempt !== attempt) throw new FigshareRepairRequired('Metadata attempt changed');
+          delete s.pendingMetadata;
           s.checkpoints.metadata = hash;
         });
         return { ...result, id };
@@ -363,17 +412,25 @@ export function createFigshareWorker(input: FigshareWorkerInput) {
         const accountId = String(account.id);
         if (!/^\d+$/.test(accountId))
           throw new FigshareRepairRequired('Authenticated account response has no valid account ID');
-        if (
-          state.binding &&
-          (state.binding.namespace !== apiNamespace(config) || state.binding.accountId !== accountId)
-        )
+        if (state.binding && (state.binding.namespace !== apiNamespace(config) || state.binding.accountId !== accountId))
           throw new FigshareRepairRequired('Figshare API environment or token account changed');
+        if (state.pendingMetadata)
+          throw new FigshareRepairRequired(
+            'An earlier metadata PUT may still be in flight. Confirm settlement before resuming.'
+          );
+        const reference = getRecordField(record, config.record.articleIdPath);
+        if (
+          invalidLegacyArticle(reference) ||
+          [state.articleId, state.binding?.articleId].some(id => id != null && !canonicalArticleId(id))
+        )
+          throw new FigshareRepairRequired(invalidArticleReason);
         execution.binding = state.binding;
         if (state.binding?.articleId) {
           article = await rawClient.getArticle(state.binding.articleId);
         } else {
-          const legacyId = String(getRecordField(record, config.record.articleIdPath) ?? '');
-          if (legacyId) {
+          const legacyId = canonicalArticleId(reference);
+          if (state.create) verifyCreateContext(state.create, apiNamespace(config), accountId, state.binding);
+          else if (legacyId) {
             const lookup = input.records.getFigshareIntentStorage().findFigshareArticleRecords;
             if (!lookup) throw new FigshareRepairRequired('Storage adapter cannot verify legacy binding uniqueness');
             const matching = await lookup.call(
@@ -385,17 +442,19 @@ export function createFigshareWorker(input: FigshareWorkerInput) {
               matching.some(
                 other =>
                   other.redboxOid !== oid &&
-                  resolveFigsharePublishingConfig(other)?.connection.baseUrl.replace(/\/+$/, '') ===
-                    apiNamespace(config)
+                  canonicalNamespace(resolveFigsharePublishingConfig(other)?.connection.baseUrl) ===
+                    canonicalNamespace(apiNamespace(config))
               )
             )
               throw new FigshareRepairRequired('Duplicate legacy article bindings require repair before mutation');
             article = await rawClient.getArticle(legacyId);
+            if (canonicalArticleId(article.id) !== legacyId)
+              throw new FigshareRepairRequired('Figshare returned a different article ID.');
             const binding: FigshareBinding = {
               namespace: apiNamespace(config),
               accountId,
               ownerId: String(article.account_id ?? accountId),
-              articleId: String(article.id),
+              articleId: legacyId,
             };
             await checkpoint(s => {
               s.binding = binding;
@@ -428,15 +487,8 @@ export function createFigshareWorker(input: FigshareWorkerInput) {
             }
             await store.assertOwner(oid, owner);
             if (
-              (
-                await input.records.setRecordFields(
-                  oid,
-                  fields,
-                  fresh.recordVersion ?? 0,
-                  projectionPaths(config),
-                  user
-                )
-              ).updated
+              (await input.records.setRecordFields(oid, fields, fresh.recordVersion ?? 0, projectionPaths(config), user))
+                .updated
             )
               return;
           }
@@ -462,14 +514,22 @@ export function createFigshareWorker(input: FigshareWorkerInput) {
             });
           }
           if (!state.binding?.articleId) {
+            // A valid lease alone does not prove we are still reconciling the same attempt.
+            const checkpointCreate = (change: (s: FigshareSyncModel) => void) =>
+              checkpoint(s => {
+                if (!_.isEqual(s.create, state.create) || !_.isEqual(s.binding, state.binding))
+                  throw new FigshareRepairRequired('Create evidence changed during reconciliation. Inspect and retry.');
+                change(s);
+              });
             if (state.create) {
-              const recovered = await recovery(() => recoverCreate(rawClient, state.create!));
+              const operation = state.create;
+              const recovered = await recovery(() => recoverCreate(rawClient, operation));
               if (!recovered)
                 throw new FigshareRepairRequired(
-                  'Uncertain create has no unique visible token match; do not create again. Reconcile, then run abandon-create if no article exists'
+                  'Draft creation is unresolved. Reconcile under the original account or contact institutional support. Do not create another draft.'
                 );
-              const binding = { ...state.create.binding, articleId: String(recovered.id) };
-              await checkpoint(s => {
+              const binding = { ...operation.binding, articleId: String(recovered.id) };
+              await checkpointCreate(s => {
                 s.binding = binding;
                 s.namespace = binding.namespace;
                 s.articleId = binding.articleId;
@@ -477,10 +537,7 @@ export function createFigshareWorker(input: FigshareWorkerInput) {
               });
               execution.binding = binding;
               article = recovered;
-              if (
-                state.create.error &&
-                startedWork.sync.requested <= (state.createRequest ?? startedWork.sync.requested)
-              )
+              if (state.create.error && startedWork.sync.requested <= (state.createRequest ?? startedWork.sync.requested))
                 throw new Error(state.create.error);
             } else {
               if (
@@ -497,7 +554,7 @@ export function createFigshareWorker(input: FigshareWorkerInput) {
                   : accountId;
               const binding: FigshareBinding = { namespace: apiNamespace(config), accountId, ownerId };
               const operation = newCreateOperation(binding);
-              await checkpoint(s => {
+              await checkpointCreate(s => {
                 s.binding = binding;
                 s.create = operation;
                 s.createGeneration = sourceGeneration;
@@ -509,11 +566,11 @@ export function createFigshareWorker(input: FigshareWorkerInput) {
                   title: provisionalTitle(operation.token),
                 });
                 if (response.id == null) throw new Error('Create response did not contain an article identity');
+                if (!canonicalArticleId(response.id)) throw new FigshareRepairRequired(invalidArticleReason);
                 article = await recovery(() => rawClient.getArticle(String(response.id)));
-                if (article.title !== provisionalTitle(operation.token))
-                  throw new FigshareRepairRequired('Create response did not verify the operation token');
+                verifyCreatedArticle(article, String(response.id), operation);
                 const id = String(article.id);
-                await checkpoint(s => {
+                await checkpointCreate(s => {
                   s.binding!.articleId = id;
                   s.namespace = binding.namespace;
                   s.articleId = id;
@@ -522,9 +579,9 @@ export function createFigshareWorker(input: FigshareWorkerInput) {
                 });
                 execution.binding = state.binding;
               } catch (error) {
-                // Only the transport guard raises a wait here, and it refuses before sending, so nothing was created.
-                if (error instanceof FigshareWaiting) {
-                  await checkpoint(s => {
+                // Only the exact refusal from the pre-send guard proves that no POST was sent.
+                if (refusedCreate && error === refusedCreate) {
+                  await checkpointCreate(s => {
                     delete s.create;
                     delete s.createGeneration;
                     delete s.createRequest;
@@ -532,14 +589,14 @@ export function createFigshareWorker(input: FigshareWorkerInput) {
                   });
                   throw error;
                 }
-                await checkpoint(s => {
+                await checkpointCreate(s => {
                   s.create!.outcome = error instanceof FigshareHttpError && error.statusCode ? 'failed' : 'uncertain';
                   s.create!.error = error instanceof Error ? error.message : String(error);
                 });
                 const recovered = await recovery(() => recoverCreate(rawClient, state.create!));
                 if (recovered) {
                   const id = String(recovered.id);
-                  await checkpoint(s => {
+                  await checkpointCreate(s => {
                     s.binding!.articleId = id;
                     s.namespace = binding.namespace;
                     s.articleId = id;
@@ -556,21 +613,24 @@ export function createFigshareWorker(input: FigshareWorkerInput) {
           const id = state.binding!.articleId!;
           article = await rawClient.getArticle(id);
           if (state.publish && state.publish.outcome !== 'observed') {
-            if (observedPublished(article) && Number(article.version ?? 0) > state.publish.previousVersion) {
+            if (publicationVisible(article, state.publish)) {
               await checkpoint(s => {
                 s.publish!.outcome = 'observed';
+                s.publish!.observedVersion = Number(article!.version);
               });
             } else if (isCurationLocked(config, article)) {
               throw new FigshareWaiting('curation');
-            } else if (startedWork.sync.sourceGeneration > state.publish.generation) {
-              // The read confirms the earlier request did not publish. A newer eligible source save supersedes it,
-              // e.g. after a curator returns the article for changes, so its content syncs and publication is requested again.
+            } else if (
+              state.publish.outcome === 'rejected' &&
+              startedWork.sync.sourceGeneration > state.publish.generation
+            ) {
+              // Only a definitive rejection permits another generation to mutate the draft.
               await checkpoint(s => {
                 delete s.publish;
               });
             } else if (state.publish.outcome === 'submitted' || state.publish.outcome === 'uncertain') {
               throw new FigshareRepairRequired(
-                'Publication outcome is uncertain; confirm the article in Figshare, then run reset-publish'
+                'Publication outcome is uncertain. Resume after visibility or use reset-publish only after confirmed return.'
               );
             } else {
               throw new FigshareWaiting('publication_confirmation');
@@ -581,9 +641,7 @@ export function createFigshareWorker(input: FigshareWorkerInput) {
             f => String(f.status).toLowerCase() === 'created'
           );
           if (pendingFiles.length) {
-            if (
-              !pendingFiles.every(file => state.receipts.some(r => r.fileId === String(file.id) && r.resumeApproved))
-            ) {
+            if (!pendingFiles.every(file => state.receipts.some(r => r.fileId === String(file.id) && r.resumeApproved))) {
               // An interrupted managed upload needs an operator decision; any other pending file belongs to another uploader.
               if (state.receipts.some(r => ['initialising', 'uploading'].includes(r.state) && !r.resumeApproved)) {
                 throw new FigshareRepairRequired('Interrupted Figshare upload requires bind-file or resume-upload');
@@ -622,11 +680,12 @@ export function createFigshareWorker(input: FigshareWorkerInput) {
             (metadataChanged && config.article.republishOnMetadataChange) ||
             (assetsChanged && config.article.republishOnAssetChange);
           if (needsPublish && state.publish?.hash !== publishHash && config.article.publishMode !== 'manual') {
+            const previousPublish = state.publish;
             await checkpoint(s => {
               s.publish = {
                 generation: sourceGeneration,
                 hash: publishHash,
-                previousVersion: Number(article!.version ?? 0),
+                previousVersion: Math.max(Number(article!.version ?? 0), s.publish?.observedVersion ?? 0),
                 outcome: 'submitted',
                 submittedAt: new Date().toISOString(),
               };
@@ -637,6 +696,13 @@ export function createFigshareWorker(input: FigshareWorkerInput) {
                 s.publish!.outcome = 'accepted';
               });
             } catch (error) {
+              if (refusedMutation && error === refusedMutation) {
+                await checkpoint(s => {
+                  if (previousPublish) s.publish = previousPublish;
+                  else delete s.publish;
+                });
+                throw error;
+              }
               const body =
                 error instanceof FigshareHttpError
                   ? (error.responseBody as { code?: unknown; message?: unknown } | undefined)
@@ -657,9 +723,10 @@ export function createFigshareWorker(input: FigshareWorkerInput) {
           }
           await finish('sync');
           await checkpoint(s => {
-            s.status = observedPublished(article!) ? 'synced' : 'waiting';
+            const visible = publicationVisible(article!, s.publish);
+            s.status = visible ? 'synced' : 'waiting';
             delete s.error;
-            if (observedPublished(article!)) delete s.waitingReason;
+            if (visible) delete s.waitingReason;
             else s.waitingReason = config.article.publishMode === 'manual' ? 'manual_publication' : 'review';
             s.work.observe.requested++;
             s.work.observe.dueAt = Date.now() + settings.observationMs;
@@ -687,12 +754,14 @@ export function createFigshareWorker(input: FigshareWorkerInput) {
         const id = state.binding.articleId;
         article = await rawClient.getArticle(id);
         await checkpoint(s => {
-          s.publication = observedPublished(article!) ? 'published' : s.publish ? 'pending' : 'private';
+          s.publication = publicationVisible(article!, s.publish) ? 'published' : s.publish ? 'pending' : 'private';
           s.embargoed = article!.is_embargoed === true;
           s.observedAt = new Date().toISOString();
         });
         if (due('cleanup')) {
           kind = 'cleanup';
+          if (state.publish && !publicationVisible(article, state.publish))
+            throw new FigshareWaiting('publication_confirmation');
           if (startedWork.cleanup.policies.length && !(await eligible(startedWork.cleanup.policies, record)))
             throw new FigshareWaiting('cleanup_eligibility');
           for (let attempt = 0; attempt < 3; attempt++) {
@@ -723,10 +792,10 @@ export function createFigshareWorker(input: FigshareWorkerInput) {
           if (!observedPublished(article))
             throw new FigshareWaiting(config.article.publishMode === 'manual' ? 'manual_publication' : 'review');
           if (state.publish && state.publish.outcome !== 'observed') {
-            if (Number(article.version ?? 0) <= state.publish.previousVersion)
-              throw new FigshareWaiting('publication_confirmation');
+            if (!publicationVisible(article, state.publish)) throw new FigshareWaiting('publication_confirmation');
             await checkpoint(s => {
               s.publish!.outcome = 'observed';
+              s.publish!.observedVersion = Number(article!.version);
             });
           }
           const publicationKey = `${id}:${article.version ?? article.published_date}`;
@@ -751,8 +820,7 @@ export function createFigshareWorker(input: FigshareWorkerInput) {
           const newerSource = record.figshareSyncIntent?.pending && record.figshareSyncIntent.readiness !== 'abandoned';
           if (newerSource || state.work.sync.requested > state.work.sync.processed)
             throw new FigshareWaiting('newer_sync');
-          if (state.receipts.some(r => !['available', 'removed'].includes(r.state)))
-            throw new FigshareWaiting('uploads');
+          if (state.receipts.some(r => !['available', 'removed'].includes(r.state))) throw new FigshareWaiting('uploads');
           const transition = config.workflow.transitionJob;
           if (
             transition.enabled &&
@@ -832,7 +900,7 @@ export function createFigshareWorker(input: FigshareWorkerInput) {
             s.work[kind].dueAt = terminal ? null : Date.now() + settings.retryBaseMs * 2 ** (count - 1);
         });
         if (state.error?.terminal && !state.auditClosed && state.audit) {
-          await failFigshareAudit(state.audit, new Error(message), {
+          await failFigshareAudit(state.audit, error, {
             message,
             responseSummary: { articleId: state.binding?.articleId, attempts: state.error.count, category },
           });
@@ -848,6 +916,5 @@ export function createFigshareWorker(input: FigshareWorkerInput) {
       await store.release(oid, owner);
     }
   }
-
   return { contentHash, getSyncStore, projectionPaths, importRecordIntent, dispatchFigshare, runFigshareWorker };
 }

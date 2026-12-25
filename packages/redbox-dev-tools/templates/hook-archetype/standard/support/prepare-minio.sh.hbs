@@ -1,0 +1,31 @@
+#!/usr/bin/env bash
+set -euo pipefail
+cd /opt/redbox-portal
+node <<'NODE'
+const { S3Client, HeadBucketCommand, CreateBucketCommand } = require('@aws-sdk/client-s3');
+const env = process.env;
+const endpoint = env.HOOK_S3_ENDPOINT;
+if (endpoint !== 'http://minio:9000') throw Error('Expected the disposable MinIO service');
+const client = new S3Client({
+  endpoint, region: env.HOOK_S3_REGION, forcePathStyle: true,
+  credentials: { accessKeyId: env.HOOK_S3_ACCESS_KEY, secretAccessKey: env.HOOK_S3_SECRET_KEY },
+});
+const bucket = { Bucket: env.HOOK_S3_BUCKET };
+async function prepare() {
+  const deadline = Date.now() + Number(env.MINIO_WAIT_SECONDS || 180) * 1000;
+  while (Date.now() < deadline) {
+    const ready = await fetch(endpoint + '/minio/health/ready', { signal: AbortSignal.timeout(3000) }).catch(() => null);
+    if (ready?.ok) {
+      try { await client.send(new HeadBucketCommand(bucket)); }
+      catch (error) {
+        if (error.$metadata?.httpStatusCode !== 404) throw error;
+        await client.send(new CreateBucketCommand(bucket));
+      }
+      return;
+    }
+    await new Promise(resolve => setTimeout(resolve, 1000));
+  }
+  throw Error('MinIO readiness timeout');
+}
+prepare().catch(error => { console.error(error); process.exitCode = 1; }).finally(() => client.destroy());
+NODE

@@ -1,3 +1,4 @@
+import { initializeOwnedPersistence, runAcceptedPersistenceWork, cleanupPersistence, persistenceStatus } from '../../src/persistence/runtime';
 import { figshareVocabularyInput } from '../helpers/figshareVocabularyInput';
 import { createDomainFixture } from './testHelper';
 let environment: any;
@@ -26,7 +27,6 @@ describe('FigshareVocabularyService bootstrap data', function () {
   const BRAND = 'brand-1';
 
   let service: any;
-  let configModule: any;
   let sourceFindOne: sinon.SinonStub;
   let syncRunFindOne: sinon.SinonStub;
   let crosswalkFindOne: sinon.SinonStub;
@@ -97,17 +97,17 @@ describe('FigshareVocabularyService bootstrap data', function () {
     logError = sinon.stub();
     environment.log = { ...savedLog, error: logError };
 
-    // The service calls resolveFigshareVocabularyConfig() at call time via the module
-    // object, so stubbing the cached module reaches it without re-requiring.
-    configModule = require('../../src/services/figshare-v2/config');
     environment.configuration = sinon.stub().returns({
       connection: { baseUrl: 'https://api.figshare.com/v2', token: 'tok' },
       runtime: { mode: 'fixture' }
     });
 
-    delete require.cache[require.resolve('../../src/services/FigshareVocabularyService')];
-    const { Services } = require('../../src/services/FigshareVocabularyService');
-    service = new Services.FigshareVocabularyService(figshareVocabularyInput(environment));
+    delete require.cache[require.resolve('../../src/vocabulary/FigshareVocabulary')];
+    const { Services } = require('../../src/vocabulary/FigshareVocabulary');
+    initializeOwnedPersistence(environment);
+    service = new Services.FigshareVocabularyService(Object.assign(figshareVocabularyInput(environment), {
+      runAcceptedWork: <T>(operation: () => Promise<T>) => runAcceptedPersistenceWork(environment, operation),
+    }));
 
     readFile = sinon.stub().resolves(JSON.stringify({ imports: [IMPORT_ITEM] }));
     sinon.stub(service, 'getBootstrapFileOps').returns({ readFile });
@@ -123,7 +123,8 @@ describe('FigshareVocabularyService bootstrap data', function () {
     approveCrosswalk = sinon.stub(service, 'approveCrosswalk').resolves({ id: 'crosswalk-1' });
   });
 
-  afterEach(function () {
+  afterEach(async function () {
+    await cleanupPersistence(environment);
     for (const name of MODEL_GLOBALS) {
       const previous = savedFixtures.get(name);
       if (previous === undefined) {
@@ -139,7 +140,15 @@ describe('FigshareVocabularyService bootstrap data', function () {
   });
 
   it('imports a declared taxonomy as a clone and approves the resulting crosswalk', async function () {
+    const host = environment;
+    let admitted = 0;
+    createPreview.callsFake(async () => {
+      admitted = persistenceStatus(host).operations;
+      return { runId: 'run-1', remoteHash: 'hash-1' };
+    });
     await service.bootstrapData();
+    expect(admitted).to.equal(1);
+    expect(persistenceStatus(host).operations).to.equal(0);
 
     expect(createPreview.calledOnce).to.equal(true);
     expect(createPreview.firstCall.args[0]).to.deep.equal({

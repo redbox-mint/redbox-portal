@@ -78,3 +78,7 @@ tests {
       expect(jsonData.oid).to.eql(bru.getEnvVar("dmpOid")); 
   });
 }
+
+script:pre-request {
+  require("./bruno-helpers.js").guard(bru, req);
+}

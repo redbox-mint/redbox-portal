@@ -1,3 +1,7 @@
+export * from './adminDashboard.config';
+export * from './recordGraphql.config';
+export * from './reporting.config';
+export * from './generation.config';
 export * from './branding.config';
 export * from './brandingConfigurationDefaults.config';
 export * from './raid.config';
@@ -91,7 +95,15 @@ import { validators } from './validators.config';
 import { recordValidation } from './recordValidation.config';
 import { recordSchema } from './recordSchema.config';
 import { harvestRuns } from './harvestRuns.config';
+import { adminDashboard } from './adminDashboard.config';
+import { recordGraphql } from './recordGraphql.config';
+import { reporting } from './reporting.config';
+import { generation, validateGenerationConfig } from './generation.config';
 export const Config = {
+  adminDashboard,
+  recordGraphql,
+  reporting,
+  generation: validateGenerationConfig(generation),
   appConfigSecrets,
   api,
   appmode,

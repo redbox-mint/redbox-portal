@@ -2,13 +2,17 @@ import { syncComponentDisplayFromModel } from '../form-state/custom-display-sync
 import { TestBed } from "@angular/core/testing";
 import { TypeaheadModule } from "ngx-bootstrap/typeahead";
 import { By } from "@angular/platform-browser";
+import { RecordActionResult } from "@researchdatabox/portal-ng-common";
 import { firstValueFrom } from "rxjs";
 import {
   FormConfigFrame,
   TypeaheadInputDefaultNoResultsMessageKey,
-  TypeaheadOption
+  TypeaheadInputModelOptionValue,
+  TypeaheadOption,
+  jsonataCompileAndEvaluate
 } from "@researchdatabox/sails-ng-common";
 import {createFormAndWaitForReady, createTestbedModule, DynamicAssetOptions} from "../helpers.spec";
+import { FormComponentEventBus, createFieldValueChangedEvent } from "../form-state";
 import { TypeaheadDataService } from "../service/typeahead-data.service";
 import { TypeaheadInputComponent } from "./typeahead-input.component";
 import type { TypeaheadMatch } from "ngx-bootstrap/typeahead";
@@ -58,6 +62,332 @@ describe("TypeaheadInputComponent", () => {
         const fixture = TestBed.createComponent(TypeaheadInputComponent);
         const component = fixture.componentInstance;
         expect(component).toBeDefined();
+    });
+
+    it("shows validation after an unchanged loaded scalar loses focus without rewriting it", async () => {
+        const formConfig: FormConfigFrame = {
+            name: "testing",
+            componentDefinitions: [{
+                name: "reference",
+                component: {
+                    class: "TypeaheadInputComponent",
+                    config: {
+                        sourceType: "static",
+                        valueMode: "value",
+                        requireSelection: false,
+                        minChars: 100,
+                        staticOptions: [{ label: "123", value: "123" }]
+                    }
+                },
+                model: {
+                    class: "TypeaheadInputModel",
+                    config: {
+                        value: "invalid-reference",
+                        validators: [{
+                            class: "pattern",
+                            message: "Use digits only",
+                            config: { pattern: "^[0-9]+$", description: "digits only" }
+                        }]
+                    }
+                }
+            }]
+        };
+        const { fixture } = await createFormAndWaitForReady(formConfig);
+        const component = fixture.debugElement.query(By.directive(TypeaheadInputComponent)).componentInstance as TypeaheadInputComponent;
+        const input = fixture.nativeElement.querySelector("input") as HTMLInputElement;
+        const writeValue = spyOn(component.model!, "setValue").and.callThrough();
+
+        expect(component.formControl.invalid).toBeTrue();
+        expect(component.formControl.untouched).toBeTrue();
+        expect(component.showValidationErrors).toBeFalse();
+        expect(input.classList.contains("is-invalid")).toBeFalse();
+
+        input.dispatchEvent(new Event("focus"));
+        input.dispatchEvent(new Event("blur"));
+        await fixture.whenStable();
+        fixture.detectChanges();
+
+        expect(component.displayControl.touched).toBeTrue();
+        expect(component.formControl.touched).toBeTrue();
+        expect(component.formControl.pristine).toBeTrue();
+        expect(component.showValidationErrors).toBeTrue();
+        expect(input.classList.contains("is-invalid")).toBeTrue();
+        expect(component.model!.getValue()).toBe("invalid-reference");
+        expect(writeValue).not.toHaveBeenCalled();
+    });
+
+    for (const configuredFields of [false, true]) {
+        for (const origin of ["selected", "loaded"]) {
+            it(`preserves an unchanged ${origin} ${configuredFields ? "configured" : "default"} option object on blur`, async () => {
+                const storedValue: TypeaheadInputModelOptionValue = configuredFields
+                    ? { dc_title: "Synthetic funder", dc_identifier: "synthetic-funder-123", extra: "retained" }
+                    : { label: "Synthetic funder", value: "synthetic-funder-123", sourceType: "static", extra: "retained" };
+                const option: TypeaheadOption = {
+                    label: "Synthetic funder",
+                    value: "synthetic-funder-123",
+                    sourceType: "static",
+                    raw: storedValue
+                };
+                const formConfig: FormConfigFrame = {
+                    name: "testing",
+                    componentDefinitions: [{
+                        name: "funder",
+                        component: {
+                            class: "TypeaheadInputComponent",
+                            config: {
+                                sourceType: "static",
+                                valueMode: "optionObject",
+                                requireSelection: false,
+                                minChars: 100,
+                                staticOptions: [option],
+                                ...(configuredFields ? {
+                                    labelField: "dc_title",
+                                    valueField: "dc_identifier",
+                                    optionObjectFields: { dc_title: "dc_title", dc_identifier: "dc_identifier" }
+                                } : {})
+                            }
+                        },
+                        model: { class: "TypeaheadInputModel", config: { value: origin === "loaded" ? storedValue : null } }
+                    }]
+                };
+                const { fixture } = await createFormAndWaitForReady(formConfig);
+                const component = fixture.debugElement.query(By.directive(TypeaheadInputComponent)).componentInstance as TypeaheadInputComponent;
+                const input = fixture.nativeElement.querySelector("input") as HTMLInputElement;
+                if (origin === "selected") {
+                    component.onSelect({ item: option } as TypeaheadMatch);
+                }
+                const confirmedValue = component.model!.getValue();
+                expect(component.allowFreeText).toBeTrue();
+                expect(input.value).toBe("Synthetic funder");
+                if (origin === "loaded") expect(component.formControl.untouched).toBeTrue();
+
+                input.dispatchEvent(new Event("focus"));
+                input.dispatchEvent(new Event("blur"));
+                input.dispatchEvent(new Event("blur"));
+                await fixture.whenStable();
+
+                expect(component.model!.getValue()).toBe(confirmedValue);
+                expect(component.formControl.touched).toBeTrue();
+                expect(component.model!.getValue()).toEqual(origin === "loaded" ? storedValue : configuredFields
+                    ? { dc_title: "Synthetic funder", dc_identifier: "synthetic-funder-123" }
+                    : { label: "Synthetic funder", value: "synthetic-funder-123", sourceType: "static" });
+
+                // A real edit must discard the old identifier, including an edit
+                // back to the original label after another free-text commit.
+                for (const text of ["Edited funder", "Synthetic funder"]) {
+                    input.value = text;
+                    input.dispatchEvent(new Event("input"));
+                    input.dispatchEvent(new Event("blur"));
+                    await fixture.whenStable();
+                    expect(component.model!.getValue()).toEqual(configuredFields
+                        ? { dc_title: text }
+                        : { label: text, value: text, sourceType: "freeText" });
+                    const freeTextValue = component.model!.getValue();
+                    input.dispatchEvent(new Event("blur"));
+                    expect(component.model!.getValue()).toBe(freeTextValue);
+                }
+
+                input.value = "";
+                input.dispatchEvent(new Event("input"));
+                input.dispatchEvent(new Event("blur"));
+                await fixture.whenStable();
+                expect(component.model!.getValue()).toBeNull();
+            });
+        }
+    }
+
+    it("renders and stores free text as a string alongside projected selections", async () => {
+        const config: FormConfigFrame = {
+            name: "testing",
+            componentDefinitions: [{
+                name: "lookup",
+                component: {
+                    class: "TypeaheadInputComponent",
+                    config: {
+                        sourceType: "static",
+                        valueMode: "optionObject",
+                        freeTextValueMode: "string",
+                        optionObjectFields: { id: "value" }
+                    }
+                },
+                model: { class: "TypeaheadInputModel", config: { value: "Historical text" } }
+            }]
+        };
+        const { fixture } = await createFormAndWaitForReady(config);
+        const component = fixture.debugElement.query(By.directive(TypeaheadInputComponent)).componentInstance as TypeaheadInputComponent;
+        const input = fixture.nativeElement.querySelector("input") as HTMLInputElement;
+        expect(input.value).toBe("Historical text");
+        input.value = "New free text";
+        input.dispatchEvent(new Event("input"));
+        input.dispatchEvent(new Event("blur"));
+        expect(component.model!.getValue()).toBe("New free text");
+        component.onSelect({ item: { label: "Selected", value: "selected" } } as TypeaheadMatch);
+        expect(component.model!.getValue()).toEqual({ id: "selected" });
+    });
+
+    it("displays and keeps declared historical fields on an incoming option object", async () => {
+        const value = { label: "Legacy label", grant_number: ["G-1", "G-2"], known_ids: null };
+        const config: FormConfigFrame = {
+            name: "testing",
+            componentDefinitions: [{
+                name: "grant",
+                component: {
+                    class: "TypeaheadInputComponent",
+                    config: {
+                        valueMode: "optionObject",
+                        freeTextValueMode: "string",
+                        optionObjectFields: { title: "label" },
+                        optionObjectPropertyTypes: {
+                            label: ["string"],
+                            grant_number: ["string", "null", { items: ["string"] }],
+                            known_ids: ["string", "null"]
+                        }
+                    }
+                },
+                model: { class: "TypeaheadInputModel" }
+            }]
+        };
+        const { fixture } = await createFormAndWaitForReady(config);
+        const component = fixture.debugElement.query(By.directive(TypeaheadInputComponent)).componentInstance as TypeaheadInputComponent;
+        component.model!.setValue(value);
+        fixture.detectChanges();
+        expect(component.displayControl.value).toBe(value.label);
+        component.onBlur();
+        expect(component.model!.getValue()).toEqual(value);
+
+        component.onSelect({
+            item: { label: "Selected", value: "G-3", raw: { label: "Selected", grant_number: "G-3" } }
+        } as TypeaheadMatch);
+        expect(component.model!.getValue()).toEqual({ title: "Selected" });
+    });
+
+    it("keeps Mint grants when the user leaves an unchanged display and still supports clearing", async () => {
+        const { fixture } = await createFormAndWaitForReady({
+            name: "testing",
+            componentDefinitions: [{
+                name: "grant",
+                component: {
+                    class: "TypeaheadInputComponent",
+                    config: {
+                        sourceType: "namedQuery",
+                        queryId: "activity_title",
+                        labelField: "title",
+                        valueField: "dc_title",
+                        valueMode: "optionObject",
+                        freeTextValueMode: "string",
+                        optionObjectFields: { title: "title", dc_title: "dc_title" },
+                        optionObjectPropertyTypes: {
+                            label: ["string", "null", { items: ["string"] }],
+                            grant_number: ["string", "null", { items: ["string"] }]
+                        }
+                    }
+                },
+                model: { class: "TypeaheadInputModel" }
+            }]
+        });
+        const component = fixture.debugElement.query(By.directive(TypeaheadInputComponent)).componentInstance as TypeaheadInputComponent;
+        const input = fixture.nativeElement.querySelector("input") as HTMLInputElement;
+        const mint = { label: [], grant_number: ["G-123"] } as unknown as TypeaheadInputModelOptionValue;
+        for (const { grant, display } of [
+            { grant: { ...mint, dc_title: "Mint grant" }, display: "Mint grant" },
+            { grant: { ...mint, title: "Activity title" }, display: "Activity title" },
+            { grant: mint, display: "" }
+        ]) {
+            component.model!.setValue(grant);
+            fixture.detectChanges();
+            component.formControl.markAsPristine();
+            expect(input.value).toBe(display);
+            input.dispatchEvent(new Event("focus"));
+            input.dispatchEvent(new Event("blur"));
+            expect(component.model!.getValue()).toEqual(grant);
+            expect(component.formControl.pristine).toBeTrue();
+        }
+
+        component.model!.setValue({ ...mint, dc_title: "Mint grant" });
+        fixture.detectChanges();
+        input.value = "";
+        input.dispatchEvent(new Event("input"));
+        input.dispatchEvent(new Event("blur"));
+        expect(component.model!.getValue()).toBeNull();
+        expect(component.formControl.dirty).toBeTrue();
+    });
+
+    it("submits historical grants copied from a Data Record into an empty Publication form", async () => {
+        const grantField = "foaf:fundedBy_vivo:Grant";
+        const template = 'event.value.`foaf:fundedBy_vivo:Grant`';
+        const config: FormConfigFrame = {
+            name: "publication",
+            componentDefinitions: [{
+                name: grantField,
+                expressions: [{
+                    name: "copy-grants",
+                    config: {
+                        conditionKind: "jsonpointer",
+                        condition: "/dataRecordGetter::field.value.changed",
+                        runOnFormReady: false,
+                        target: "model.value",
+                        hasTemplate: true,
+                        template,
+                    }
+                }],
+                component: {
+                    class: "RepeatableComponent",
+                    config: {
+                        allowZeroRows: false,
+                        elementTemplate: {
+                            name: "",
+                            component: {
+                                class: "TypeaheadInputComponent",
+                                config: {
+                                    sourceType: "namedQuery",
+                                    queryId: "grants",
+                                    labelField: "title",
+                                    valueField: "dc_title",
+                                    requireSelection: false,
+                                    valueMode: "optionObject",
+                                    optionObjectFields: { title: "title", dc_title: "dc_title" },
+                                    optionObjectPropertyTypes: {
+                                        label: ["string", "null"],
+                                        grant_number: ["string", "null", { items: ["string"] }]
+                                    },
+                                    freeTextValueMode: "string"
+                                }
+                            },
+                            model: { class: "TypeaheadInputModel" },
+                            layout: { class: "RepeatableElementLayout" }
+                        }
+                    }
+                },
+                model: { class: "RepeatableModel", config: { value: [] } }
+            }]
+        };
+        const grants = [
+            { title: "Stored title", label: "Legacy label" },
+            { dc_title: "Synthetic Mint grant", grant_number: ["G-1", "G-2"], label: null }
+        ];
+        const { fixture, formComponent } = await createFormAndWaitForReady(config, {
+            oid: "publication", recordType: "dataPublication", editMode: true
+        }, undefined, {
+            entries: [{
+                urlKeyStart: "http://localhost/default/rdmp/dynamicAsset/formCompiledItems/",
+                callable: (_key, _path, context) => jsonataCompileAndEvaluate(template, context)
+            }]
+        });
+        const update = spyOn(formComponent.recordService, "update").and.resolveTo(RecordActionResult.fromResponse({
+            success: true, oid: "publication", message: "", data: null,
+        }));
+        const eventBus = TestBed.inject(FormComponentEventBus);
+        fixture.ngZone!.run(() => eventBus.publish(createFieldValueChangedEvent({
+            fieldId: "/dataRecordGetter",
+            sourceId: "/dataRecordGetter",
+            formScopeId: formComponent.eventScopeId,
+            value: { oid: "data-record", [grantField]: grants },
+        })));
+        await fixture.whenStable();
+
+        await formComponent.saveForm({ force: true });
+        expect(update).toHaveBeenCalledTimes(1);
+        expect(update.calls.mostRecent().args[1]).toEqual({ [grantField]: grants });
     });
 
     it("renders pre-populated optionObject label", async () => {
@@ -371,6 +701,46 @@ describe("TypeaheadInputComponent", () => {
         fixture.detectChanges();
 
         expect(input.value).toBe("Alice Scott");
+    });
+
+    it("replaces an existing option-object display after a silent system update", async () => {
+        const formConfig: FormConfigFrame = {
+            name: "testing",
+            componentDefinitions: [
+                {
+                    name: "person_lookup",
+                    component: {
+                        class: "TypeaheadInputComponent",
+                        config: {
+                            sourceType: "static",
+                            staticOptions: [{ label: "Local Admin", value: "Local Admin" }],
+                            valueMode: "optionObject",
+                            labelField: "text_full_name",
+                            valueField: "text_full_name",
+                            optionObjectFields: { text_full_name: "text_full_name" }
+                        }
+                    },
+                    model: {
+                        class: "TypeaheadInputModel",
+                        config: { value: { text_full_name: "Local Admin" } }
+                    }
+                }
+            ]
+        };
+
+        const { fixture, formComponent } = await createFormAndWaitForReady(formConfig);
+        const input = fixture.nativeElement.querySelector("input") as HTMLInputElement;
+        expect(input.value).toBe("Local Admin");
+
+        (formComponent as any).form.get("person_lookup")?.setValue(
+            { text_full_name: "Hannah O'Rourke" },
+            { emitEvent: false }
+        );
+        fixture.detectChanges();
+        await fixture.whenStable();
+        fixture.detectChanges();
+
+        expect(input.value).toBe("Hannah O'Rourke");
     });
 
     it("stores free text as optionObject by default", async () => {
@@ -1096,7 +1466,7 @@ describe("TypeaheadInputComponent", () => {
         }]
       };
         const typeaheadDataService = TestBed.inject(TypeaheadDataService);
-        spyOn(typeaheadDataService, "searchNamedQuery").and.resolveTo([
+        spyOn(typeaheadDataService, "searchNamedQueryLookup").and.resolveTo({ options: [
             {
                 label: "Default Label",
                 value: "abc-001",
@@ -1106,7 +1476,7 @@ describe("TypeaheadInputComponent", () => {
                     title: "Project Atlas"
                 }
             }
-        ]);
+        ] });
 
         const formConfig: FormConfigFrame = {
             name: "testing",
@@ -1134,6 +1504,79 @@ describe("TypeaheadInputComponent", () => {
         const options = await firstValueFrom(component.suggestions$);
         expect(options[0]?.label).toBe("Project Atlas (ABC-001)");
     });
+
+    it("displays the scalar value after selection while keeping the full suggestion and raw row", async () => {
+        const option: TypeaheadOption = {
+            label: "Tom O'Connor — School of Engineering",
+            value: "Tom O'Connor",
+            sourceType: "namedQuery",
+            raw: { email: "tom@example.edu" }
+        };
+        spyOn(TestBed.inject(TypeaheadDataService), "searchNamedQueryLookup")
+            .and.resolveTo({ options: [option] });
+        const formConfig: FormConfigFrame = {
+            name: "testing",
+            componentDefinitions: [{
+                name: "person",
+                component: {
+                    class: "TypeaheadInputComponent",
+                    config: {
+                        sourceType: "namedQuery",
+                        queryId: "party",
+                        valueMode: "value",
+                        displayValueOnSelect: true,
+                        requireSelection: false,
+                        minChars: 1
+                    }
+                },
+                model: { class: "TypeaheadInputModel", config: {} }
+            }]
+        };
+        const { fixture } = await createFormAndWaitForReady(formConfig);
+        const component = fixture.debugElement.query(By.directive(TypeaheadInputComponent)).componentInstance as TypeaheadInputComponent;
+        const input = fixture.nativeElement.querySelector("input") as HTMLInputElement;
+        component.displayControl.setValue("Tom");
+        const [suggestion] = await firstValueFrom(component.suggestions$);
+        expect(suggestion.label).toBe(option.label);
+
+        component.onSelect({ item: suggestion } as TypeaheadMatch);
+        expect(input.value).toBe(option.value);
+        input.dispatchEvent(new Event("blur"));
+        await fixture.whenStable();
+
+        expect(input.value).toBe(option.value);
+        expect(component.model!.getValue()).toBe(option.value);
+        expect(component.selectedItem()?.raw).toEqual(option.raw);
+    });
+
+    for (const requireSelection of [false, true]) {
+        it(`preserves a whitespace-only selection on blur and allows clearing it (requireSelection=${requireSelection})`, async () => {
+            const option: TypeaheadOption = { label: "Unspecified", value: "   ", sourceType: "static" };
+            const { fixture } = await createFormAndWaitForReady({
+                name: "testing",
+                componentDefinitions: [{
+                    name: "status",
+                    component: {
+                        class: "TypeaheadInputComponent",
+                        config: { sourceType: "static", staticOptions: [option], valueMode: "value", displayValueOnSelect: true, requireSelection }
+                    },
+                    model: { class: "TypeaheadInputModel", config: {} }
+                }]
+            });
+            const component = fixture.debugElement.query(By.directive(TypeaheadInputComponent)).componentInstance as TypeaheadInputComponent;
+            const input = fixture.nativeElement.querySelector("input") as HTMLInputElement;
+
+            component.onSelect({ item: option } as TypeaheadMatch);
+            expect(input.value).toBe(option.value);
+            input.dispatchEvent(new Event("blur"));
+            expect(component.model!.getValue()).toBe(option.value);
+
+            input.value = "";
+            input.dispatchEvent(new Event("input"));
+            input.dispatchEvent(new Event("blur"));
+            expect(component.model!.getValue()).toBeNull();
+        });
+    }
 
     it("renders external provider suggestions", async () => {
         const typeaheadDataService = TestBed.inject(TypeaheadDataService);

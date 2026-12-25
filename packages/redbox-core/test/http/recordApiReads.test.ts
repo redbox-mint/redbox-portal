@@ -26,6 +26,54 @@ describe('Owned record API read contracts', function () {
     await f?.close();
     sinon.restore();
   });
+  describe('raw audit ownership and history', () => {
+    const read = (query = '') => f.request(base + '/audit/oid-1' + query, { headers });
+    for (const kind of ['foreign', 'unbranded', 'missing', 'purged', 'failure', 'denied', 'no brand']) {
+      it('withholds history for ' + kind, async () => {
+        const lookup = f.storage.getMeta;
+        if (kind === 'no brand') f.getBrand.resolves(undefined);
+        else if (kind === 'failure') lookup.rejects(new Error('PRIVATE'));
+        else if (kind === 'denied') lookup.resolves({ ...record(), authorization: {} });
+        else if (kind === 'missing' || kind === 'purged') lookup.resolves(kind === 'missing' ? null : undefined);
+        else lookup.resolves({ ...record(), metaMetadata: kind === 'foreign' ? { brandId: 'other' } : {} });
+        f.audit.getRecordAudit.resolves([{ secret: 'PRIVATE' }]);
+        const response = await read();
+        expect(response.status).to.equal(kind === 'denied' ? 403 : 404);
+        expect(response.text).not.to.include('PRIVATE');
+        if (kind === 'no brand') sinon.assert.notCalled(lookup);
+        else sinon.assert.calledOnceWithExactly(lookup, 'oid-1');
+        sinon.assert.notCalled(f.storage.getDeletedRecordMeta);
+        sinon.assert.notCalled(f.storage.getTombstone);
+        sinon.assert.notCalled(f.audit.getRecordAudit);
+      });
+    }
+    for (const from of [false, true]) for (const to of [false, true]) {
+      it('preserves audit snapshots and date bounds from=' + from + ' to=' + to, async () => {
+        const query = new URLSearchParams();
+        if (from) query.set('dateFrom', '2026-01-01');
+        if (to) query.set('dateTo', '2026-02-01');
+        const rows = [{ redboxOid: 'oid-1', action: 'updated', record: { metadata: { title: 'Earlier title' } } }];
+        f.audit.getRecordAudit.resolves(rows);
+        const response = await read('?' + query.toString());
+        expect(response.status).to.equal(200);
+        sinon.assert.calledOnceWithExactly(f.storage.getMeta, 'oid-1');
+        sinon.assert.callOrder(f.storage.getMeta, f.audit.getRecordAudit);
+        sinon.assert.calledOnceWithExactly(f.audit.getRecordAudit, {
+          oid: 'oid-1', dateFrom: from ? new Date('2026-01-01') : null, dateTo: to ? new Date('2026-02-01') : null,
+        });
+        expect(response.body.data.summary).to.include({ numFound: 1, page: 1 });
+        expect(response.body.data.records).to.deep.equal(rows);
+      });
+    }
+    it('keeps history backend failures distinct from ownership failures', async () => {
+      f.audit.getRecordAudit.rejects(new Error('PRIVATE'));
+      const response = await read();
+      expect(response.status).to.equal(500);
+      expect(response.text).not.to.include('PRIVATE');
+      sinon.assert.calledOnce(f.audit.getRecordAudit);
+    });
+  });
+
   it('returns metadata only with its owned revision when relationships are omitted', async function () {
     const response = await f.request(base + '/metadata/oid-1', { headers });
     expect(response.status).to.equal(200);
@@ -120,6 +168,7 @@ describe('Owned record API read contracts', function () {
   });
   it('returns an authorized tombstone with lifecycle revision and only safe operation fields', async function () {
     f.storage.getTombstone.resolves({
+      redboxOid: record().redboxOid,
       deletedRecordMetadata: record(),
       revision: 9,
       lifecycleState: 'recovery-required',
@@ -144,5 +193,81 @@ describe('Owned record API read contracts', function () {
       errorCode: 'active-removal-unknown',
     });
     expect(response.text).not.to.include('PRIVATE');
+  });
+
+  it('uses the original concurrency and discovery metadata when returning a consumer view', async function () {
+    const original = record();
+    f.storage.getMeta.resolves(original);
+    const snapshot = structuredClone(original);
+    f.getConsumerView.resolves({ ...original, revision: 99, metadata: { title: 'presented' } });
+    f.schemas.resolveUpdate.resolves({ kind: 'resolved', digest: 'a'.repeat(64) });
+    const response = await f.request(base + '/metadata/oid-1' + '?consumerView=true', { headers });
+    expect(response.status).to.equal(200);
+    expect(response.body.data).to.deep.equal({ title: 'presented' });
+    expect(response.body.meta.revision).to.equal(original.revision);
+    expect(response.headers.get('etag')).to.equal(formatRecordEntityTag(original.redboxOid, original.revision));
+    expect(response.headers.get('link')).to.include('a'.repeat(64));
+    expect(f.getConsumerView.firstCall.args[0]).to.equal(original);
+    expect(f.getConsumerView.firstCall.args[1].id).to.equal(f.brand.id);
+    expect(f.getConsumerView.firstCall.args[2].id).to.equal(f.actor.id);
+    expect(original).to.deep.equal(snapshot);
+    expect((await f.request(base + '/metadata/oid-1' + '?consumerView=false', { headers })).body.data).to.deep.equal(original.metadata);
+    expect(f.getConsumerView.calledOnce).to.equal(true);
+  });
+
+  it('rejects inaccessible records before presentation and sanitizes consumer failures', async function () {
+    f.storage.getMeta.resolves({ ...record(), metaMetadata: { brandId: 'other' } });
+    const path = base + '/metadata/oid-1' + '?consumerView=true';
+    expect((await f.request(path, { headers })).status).to.equal(404);
+    expect(f.getConsumerView.called).to.equal(false);
+    f.storage.getMeta.resolves(record());
+    f.getConsumerView.rejects(new Error('private transformation'));
+    const response = await f.request(path, { headers });
+    expect(response.status).to.equal(500);
+    expect(response.text).not.to.include('private transformation');
+    expect(f.schemas.resolveUpdate.called).to.equal(false);
+  });
+
+  it('authorizes before transformation and keeps relationship filtering on a consumer response', async function () {
+    f.storage.getMeta.resolves({ ...record(), authorization: {}, metadata: { secret: 'must-not-return' } });
+    const denied = await f.request(base + '/metadata/oid-1' + '?consumerView=true', { headers });
+    expect(denied.status).to.equal(403);
+    expect(f.getConsumerView.called).to.equal(false);
+    f.storage.getMeta.resolves(record());
+    f.getConsumerView.resolves({ ...record(), metadata: { title: 'consumer' } });
+    const root = record(),
+      visible = { ...record(), redboxOid: 'oid-2', title: 'Visible' },
+      hidden = { ...record(), redboxOid: 'oid-3', title: 'Hidden', authorization: { view: [] } };
+    f.storage.getRelatedRecords.resolves({
+      rootOid: 'oid-1',
+      relatedObjects: { dataset: [root, visible, hidden] },
+      edges: [
+        { sourceOid: 'oid-1', relationId: 'rel-1', targetOid: 'oid-2' },
+        { sourceOid: 'oid-1', relationId: 'rel-2', targetOid: 'oid-3' },
+      ],
+      omittedByAccess: {},
+    });
+    const response = await f.request(
+      base +
+        '/metadata/oid-1?consumerView=true&include=relationships&relationshipDepth=2&relationshipIds=rel-1,%20rel-2&recordTypes=dataset,publication&fields=summary',
+      { headers }
+    );
+    expect(response.status).to.equal(200);
+    expect(f.storage.getRelatedRecords.firstCall.args[2]).to.deep.equal({
+      depth: 2,
+      includeRelationIds: ['rel-1', 'rel-2'],
+      includeRecordTypes: ['dataset', 'publication'],
+      fields: 'summary',
+    });
+    expect(response.body.data).to.deep.equal({
+      metadata: { title: 'consumer' },
+      relationships: {
+        rootOid: 'oid-1',
+        relatedObjects: { dataset: [root, visible] },
+        edges: [{ sourceOid: 'oid-1', relationId: 'rel-1', targetOid: 'oid-2' }],
+        omittedByAccess: { 'rel-2': 1 },
+      },
+    });
+    expect(f.getConsumerView.calledOnce).to.equal(true);
   });
 });

@@ -1,7 +1,7 @@
 meta {
   name: Delete Report Config
   type: http
-  seq: 8
+  seq: 9
 }
 
 delete {
@@ -25,4 +25,8 @@ tests {
     expect(jsonData).to.have.property("data");
     expect(jsonData.data).to.deep.equal({ deleted: true });
   });
+}
+
+script:pre-request {
+  require("./bruno-helpers.js").guard(bru, req);
 }

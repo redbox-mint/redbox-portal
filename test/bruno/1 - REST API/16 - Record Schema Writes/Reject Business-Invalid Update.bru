@@ -38,3 +38,7 @@ tests {
     expect(body.meta.problems.some(problem => problem.source === "schema")).to.equal(false);
   });
 }
+
+script:pre-request {
+  require("./bruno-helpers.js").guard(bru, req);
+}

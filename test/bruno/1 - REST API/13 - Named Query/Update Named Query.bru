@@ -13,6 +13,7 @@ put {
 headers {
   Authorization: Bearer {{token}}
   X-ReDBox-Api-Version: 2.0
+  X-ReDBox-Named-Query-Confirmation: {{queryUpdateConfirmation}}
 }
 
 body:json {
@@ -43,4 +44,8 @@ tests {
     expect(jsonData).to.have.property("data");
     expect(jsonData.data.name).to.eql("bruno-test-query");
   });
+}
+
+script:pre-request {
+  require("./bruno-helpers.js").guard(bru, req);
 }

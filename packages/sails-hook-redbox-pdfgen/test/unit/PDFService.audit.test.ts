@@ -1,16 +1,22 @@
-import type { SinonStub } from 'sinon';
-const { Cause, Effect, Logger } = require('effect');
-const sinon = require('sinon');
+const { Cause, Effect } = require('effect');
+import sinon from 'sinon';
 const { expect } = require('@researchdatabox/redbox-dev-tools/testing');
-const { pdfDependencies, waitForAssertion, navigationResponse, navigationRequest } = require('../support/pdfFixture');
+const {
+  pdfDependencies,
+  waitForAssertion,
+  navigationResponse,
+  navigationRequest,
+} = require('../support/pdfFixture');
+
+
 
 type StubAuditService = {
-  startAudit: SinonStub;
-  completeAudit: SinonStub;
-  failAudit: SinonStub;
+  startAudit: sinon.SinonStub;
+  completeAudit: sinon.SinonStub;
+  failAudit: sinon.SinonStub;
 };
 
-function auditServiceStub(): StubAuditService {
+function installAuditServiceStub(): StubAuditService {
   let nextId = 0;
   const startAudit = sinon.stub().callsFake((oid: string, action: string, opts?: any) => {
     nextId += 1;
@@ -42,17 +48,10 @@ describe('PDFService Integration Audit', () => {
 
   beforeEach(async function () {
     this.timeout(10000);
-    input = pdfDependencies();
-    auditStub = auditServiceStub();
-    input.audit = auditStub;
-
-    const compiledServicePath = require.resolve('../../dist/api/services/PDFService.js');
-    const requireCache = (require as NodeJS.Require & { cache?: Record<string, unknown> }).cache;
-    if (requireCache?.[compiledServicePath]) {
-      delete requireCache[compiledServicePath];
-    }
-    const compiledService = require(compiledServicePath);
-    pdfService = new compiledService.Services.PDF(input);
+    auditStub = installAuditServiceStub();
+    input = pdfDependencies({ audit: auditStub });
+    const { Services } = require('../../dist/extension.js');
+    pdfService = new Services.PDF(input);
     await pdfService.initialize();
     await pdfService.activate();
 
@@ -80,60 +79,221 @@ describe('PDFService Integration Audit', () => {
   });
 
   afterEach(async () => {
-    await pdfService?.shutdownPDFRetries();
+    await pdfService?.close();
     sinon.restore();
+
   });
 
-  it('bounds browser diagnostics without logging page messages, errors or URLs', async () => {
-    const secret = 'private-browser-provider-credential';
-    await Effect.runPromise(
-      pdfService.attemptPDFGeneration('oid-logs', {}, { enableChromeLogging: true }, { name: 'default' }, 1)
-    );
-    const callbacks = Object.fromEntries(mockPage.on.getCalls().map((call: any) => call.args));
-    callbacks.console({ text: () => secret });
-    callbacks.pageerror(new Error(secret));
-    callbacks.response({ status: () => 200, url: () => `https://example.invalid/?token=${secret}` });
-    callbacks.requestfailed({
-      failure: () => ({ errorText: secret }),
-      url: () => `https://example.invalid/?token=${secret}`,
-    });
-    expect(JSON.stringify(Object.values(input.log).flatMap((stub: any) => stub.args))).not.to.include(secret);
+  function mockSavedVersion() {
+    const record = { revision: 2, metaMetadata: { brandId: 1 } };
+    const options = { retryDelayMs: 1, maxRetries: 1 };
+    const key = { oid: 'oid', brandId: '1', revision: 2, rendition: 'pdf:pdf' };
+    const update = sinon.stub().resolves({ matchedCount: 1 });
+    const claim = sinon.stub().onFirstCall().resolves({ ...key, renderOptions: options }).onSecondCall().resolves(null);
+    const register = sinon.stub().resolves(true);
+    const read = sinon.stub().resolves([]);
+    const { renditionJobOperations } = require('@researchdatabox/redbox-core/dist/persistence/rendition-job/PrismaRenditionJobRepository');
+    const repository = renditionJobOperations({ updateOne: update, findOneAndUpdate: claim, insertOne: register }, read);
+    const owner = Object.freeze({});
+    const jobs = require('@researchdatabox/redbox-core/dist/record-rendition-job');
+    const access = sinon.stub(require('@researchdatabox/redbox-core/dist/persistence/rendition-job/runtime'), 'getRenditionJobRepository')
+      .callsFake((scope: unknown) => {
+        expect(scope).to.equal(owner);
+        return repository;
+      });
+    input.renditions = {
+      register: (key: unknown, options: unknown) => jobs.registerRecordRenditionJob(key, options, owner),
+      claim: (worker: string) => jobs.claimRecordRenditionJob(worker, owner),
+      get: (key: unknown) => jobs.getRecordRenditionJob(key, owner),
+    };
+    input.wake = sinon.stub().resolves();
+    input.records = { getMeta: sinon.stub().resolves(record) };
+    input.datastreams.listDatastreams = sinon.stub().resolves([{ fileId: 'stored' }]);
+    return { record, key, update, claim, register, read, access };
+  }
+
+  it('does not wake a duplicate job and drains accepted dispatch before closing', async () => {
+    const register = sinon.stub().resolves(false);
+    let release!: () => void;
+    const pending = new Promise<void>(resolve => { release = resolve; });
+    input.renditions = { register, claim: sinon.stub().returns(pending) };
+    input.wake = sinon.stub();
+    await pdfService.queueSavedVersionPdf('oid', { revision: 2, metaMetadata: { brandId: 1 } }, {}, {}, 2);
+    sinon.assert.calledOnce(register);
+    sinon.assert.notCalled(input.wake);
+    const dispatch = pdfService.processSavedVersionPdf();
+    const closed = sinon.stub();
+    const closing = pdfService.close().then(closed);
+    await new Promise<void>(resolve => setImmediate(resolve));
+    sinon.assert.notCalled(closed);
+    release();
+    await Promise.all([dispatch, closing]);
+    sinon.assert.calledOnce(input.renditions.claim);
+    sinon.assert.calledOnce(closed);
+    await require('node:assert/strict').rejects(pdfService.processSavedVersionPdf(), /active application/);
   });
 
-  it('bounds failed retry diagnostics while finalizing the parent audit', async () => {
-    const secret = 'private-pdf-retry-provider-credential';
-    mockPage.goto.rejects(Object.assign(new Error(secret), { headers: { authorization: secret } }));
-    await new Promise((resolve, reject) =>
-      pdfService
-        .createPDF('oid-private-failure', { metaMetadata: { brandId: 1 } }, { maxRetries: 1, retryDelayMs: 1 }, {})
-        .subscribe({ next: resolve, error: reject })
-    );
-    await waitForAssertion(() =>
-      expect(
-        auditStub.failAudit.getCalls().some((call: any) => call.args[0]?.integrationAction === 'generatePdfTrigger')
-      ).to.equal(true)
-    );
-    expect(JSON.stringify(Object.values(input.log).flatMap((stub: any) => stub.args))).not.to.include(secret);
+  it('persists distinct prefix jobs before wake-up and recovers when wake-up fails', async () => {
+    const { record, claim, register, access } = mockSavedVersion();
+    const now = sinon.stub().rejects(new Error('queue unavailable'));
+    input.wake = now;
+    try {
+      await pdfService.queueSavedVersionPdf('oid', record, {}, {}, 1);
+      sinon.assert.notCalled(register);
+      sinon.assert.notCalled(now);
+
+      for (const pdfPrefix of ['rdmp-pdf', 'archive-pdf']) {
+        await pdfService.queueSavedVersionPdf('oid', record, {
+          pdfOptions: { pdfPrefix },
+          triggerCondition: '<%= user.roles.some(role => role.name === "Researcher") %>',
+        }, { roles: [{ name: 'Researcher' }] }, 2);
+        const key = { oid: 'oid', brandId: '1', revision: 2, rendition: `pdf:${pdfPrefix}` };
+        sinon.assert.calledWithExactly(register, { ...key, status: 'queued', renderOptions: { pdfPrefix }, leaseUntil: 0 });
+      }
+      sinon.assert.callOrder(register, now);
+      mockPage.$eval = sinon.stub().resolves('2');
+      claim.onFirstCall().resolves({ ...register.firstCall.args[0], artifactId: '' });
+      await pdfService.processSavedVersionPdf();
+      expect(mockPage.pdf.calledOnce).to.equal(true);
+      expect(input.datastreams.addDatastream.firstCall.args[1].fileId).to.match(/^rdmp-pdf-/);
+    } finally {
+      access.restore();
+    }
   });
 
-  it('keeps configured URL credentials out of success and duplicate diagnostics', async () => {
-    const secret = 'private-configured-pdf-url-credential';
-    const options = { appUrlOverride: `https://pdf-user:${secret}@portal.invalid` };
-    const effectMessages: unknown[] = [];
-    const capture = Logger.replace(Logger.defaultLogger, Logger.make((entry: any) => {
-      effectMessages.push(entry.message);
-    }));
-    const run = (oid: string) => Effect.runPromise(
-      pdfService.attemptPDFGeneration(oid, {}, options, { name: 'default' }, 1).pipe(Effect.provide(capture))
-    );
+  it('persists the failed attempt and releases the claim during retry backoff', async () => {
+    const { claim, key, update, access } = mockSavedVersion();
+    try {
+      mockPage.$eval = sinon.stub().resolves('2');
+      mockPage.pdf.onFirstCall().rejects(new Error('temporary renderer failure'));
+      await Promise.all([pdfService.processSavedVersionPdf(), pdfService.processSavedVersionPdf()]);
+      expect(mockPage.pdf.callCount).to.equal(1);
+      expect(update.firstCall.args[1].$inc).to.deep.equal({ attempts: 1 });
+      expect(update.lastCall.args[1].$set.status).to.equal('retrying');
+      expect(update.lastCall.args[1].$unset).to.deep.equal({ leaseId: '' });
 
-    expect((await run('oid-url-success')).outcome).to.equal('generated');
-    pdfService.processMap.add(`${options.appUrlOverride}/default/rdmp/record/view/oid-url-duplicate`);
-    expect((await run('oid-url-duplicate')).outcome).to.equal('duplicateSuppressed');
+      claim.resolves({ ...key, attempts: 1, renderOptions: { maxRetries: 1 } });
+      mockPage.pdf.onSecondCall().rejects(new Error('renderer failure after restart'));
+      await pdfService.processSavedVersionPdf();
+      expect(mockPage.pdf.callCount).to.equal(2);
+      expect(update.lastCall.args[1].$set.status).to.equal('failed');
+    } finally {
+      access.restore();
+    }
+  });
 
-    expect(JSON.stringify(Object.values(input.log).flatMap((stub: any) => stub.args))).not.to.include(secret);
-    expect(JSON.stringify(effectMessages)).not.to.include(secret);
-    expect(mockPage.goto.firstCall.args[0]).to.include(secret);
+  it('adopts an already stored artifact after losing its publication lease', async () => {
+    const { claim, key, update, access } = mockSavedVersion();
+    try {
+      mockPage.$eval = sinon.stub().resolves('2');
+      update.withArgs(sinon.match.any, sinon.match.has('$set', sinon.match.has('status', 'ready')))
+        .onFirstCall().resolves({ matchedCount: 0 }).onSecondCall().resolves({ matchedCount: 1 });
+
+      await pdfService.processSavedVersionPdf();
+      const fileId = input.datastreams.addDatastream.firstCall.args[1].fileId;
+      expect(update.args.some(([, mutation]) => mutation.$set?.artifactId === fileId)).to.equal(true);
+      claim.onSecondCall().resolves({ ...key, artifactId: fileId, attempts: 1 });
+      await pdfService.processSavedVersionPdf();
+      expect(mockPage.pdf.calledOnce).to.equal(true);
+      expect(input.datastreams.addDatastream.calledOnce).to.equal(true);
+      expect(update.lastCall.args[1].$set).to.deep.equal({ status: 'ready', fileId });
+    } finally {
+      access.restore();
+    }
+  });
+
+  it('removes a late promotion after confirming the job was superseded', async () => {
+    const { update, read, access } = mockSavedVersion();
+    read.resolves([{ status: 'superseded' }]);
+    input.datastreams.removeDatastream = sinon.stub().resolves();
+    mockPage.$eval = sinon.stub().resolves('2');
+    update.withArgs(sinon.match.any, sinon.match.has('$set', sinon.match.has('status', 'ready')))
+      .resolves({ matchedCount: 0 });
+    try {
+      await pdfService.processSavedVersionPdf();
+      const datastream = input.datastreams.addDatastream.firstCall.args[1];
+      sinon.assert.calledOnceWithExactly(input.datastreams.removeDatastream, 'oid', sinon.match.has('fileId', datastream.fileId));
+    } finally {
+      access.restore();
+    }
+  });
+
+  it('does not share staging or promotion across workers when ownership expires during a write', async () => {
+    const { update, claim, key, access } = mockSavedVersion();
+    mockPage.$eval = sinon.stub().resolves('2');
+    const staging = { put: sinon.stub().resolves(), delete: sinon.stub().resolves() };
+    input.stagingDisk = () => staging;
+    let resumeWrite!: () => void;
+    staging.put.onFirstCall().returns(new Promise<void>(resolve => { resumeWrite = resolve; }));
+    const replacement = new pdfService.constructor(input);
+    await replacement.initialize();
+    await replacement.activate();
+    sinon.stub(replacement, 'launchBrowser').resolves(mockBrowser);
+    try {
+      const first = pdfService.processSavedVersionPdf();
+      await waitForAssertion(() => sinon.assert.calledOnce(staging.put));
+      const abandoned = staging.put.firstCall.args[0];
+      const oldLeaseId = update.firstCall.args[0].leaseId;
+      update.withArgs(sinon.match({ leaseId: oldLeaseId }), sinon.match.has('$set', sinon.match.has('leaseUntil')))
+        .resolves({ matchedCount: 0 });
+      input.datastreams.listDatastreams.withArgs('oid', abandoned).resolves([]);
+      input.datastreams.removeDatastream = sinon.stub().resolves();
+      claim.onSecondCall().resolves({ ...key, attempts: 1, artifactId: abandoned });
+      await replacement.processSavedVersionPdf();
+      const published = staging.put.secondCall.args[0];
+      expect(published).not.to.equal(abandoned);
+      resumeWrite();
+      await first;
+
+      expect(input.datastreams.addDatastream.calledOnce).to.equal(true);
+      expect(input.datastreams.addDatastream.firstCall.args[1].fileId).to.equal(published);
+      sinon.assert.calledOnceWithExactly(staging.delete, abandoned);
+      expect(input.datastreams.removeDatastream.firstCall.args[1].fileId).to.equal(abandoned);
+    } finally {
+      resumeWrite();
+      await replacement.close();
+      access.restore();
+    }
+  });
+
+  it('publishes a recovered verified artifact as history after the record advances', async () => {
+    const { claim, key, update, record, access } = mockSavedVersion();
+    const fileId = 'plan-pdf-oid-1733000000000-12345678-1234-1234-1234-123456789abc.pdf';
+    claim.onFirstCall().resolves({ ...key, artifactId: fileId, attempts: 1 });
+    input.records.getMeta.resolves({ ...record, revision: 3 });
+    try {
+      await pdfService.processSavedVersionPdf();
+      expect(mockPage.pdf.called).to.equal(false);
+      expect(input.datastreams.addDatastream.called).to.equal(false);
+      expect(update.lastCall.args[1].$set).to.deep.equal({ status: 'ready', fileId });
+    } finally {
+      access.restore();
+    }
+  });
+
+  it('marks a job for a removed brand terminal', async () => {
+    const { update, access } = mockSavedVersion();
+    input.brandById = sinon.stub().returns(undefined);
+    try {
+      await pdfService.processSavedVersionPdf();
+      expect(update.lastCall.args[1].$set.status).to.equal('failed');
+      expect(mockPage.pdf.called).to.equal(false);
+    } finally {
+      access.restore();
+    }
+  });
+
+  it('discards PDF bytes if the page represents a newer save', async () => {
+    const { update, access } = mockSavedVersion();
+    try {
+      mockPage.$eval = sinon.stub().onFirstCall().resolves('2').onSecondCall().resolves('3');
+      await pdfService.processSavedVersionPdf();
+      expect(mockPage.pdf.calledOnce).to.equal(true);
+      expect(input.datastreams.addDatastream.called).to.equal(false);
+      expect(update.lastCall.args[1].$set.status).to.equal('superseded');
+    } finally {
+      access.restore();
+    }
   });
 
   it('records a startAudit + completeAudit pair on successful PDF generation', async () => {
@@ -559,7 +719,7 @@ describe('PDFService Integration Audit', () => {
     const record = { metaMetadata: { brandId: 1 } };
     const options = {};
     let markNavigationStarted!: () => void;
-    const navigationStarted = new Promise<void>(resolve => {
+    const navigationStarted = new Promise<void>((resolve) => {
       markNavigationStarted = resolve;
     });
 
@@ -608,8 +768,9 @@ describe('PDFService Integration Audit', () => {
     });
   });
 
-  it('still generates a PDF when the optional audit collaborator is missing', async () => {
+  it('still generates a PDF when injected audit service is missing', async () => {
     input.audit = undefined;
+
     const record = { metaMetadata: { brandId: 1 } };
     const options = {};
 

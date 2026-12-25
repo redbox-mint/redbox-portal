@@ -37,16 +37,6 @@ body:json {
 tests {
   test("Status code is 200", function () {
       expect(res.getStatus()).to.equal(200);
-    let cookie = res.headers['set-cookie'];
-    // Bruno v2 returns set-cookie as an array; convert to a single header-friendly string
-    if (Array.isArray(cookie)) {
-      // Keep only the name=value part of each cookie
-      cookie = cookie.map(c => (typeof c === 'string' ? c.split(';')[0] : '')).filter(Boolean).join('; ');
-    }
-    if (cookie) {
-      console.log(`Cookie is ${cookie}`);
-      bru.setVar("cookie", cookie);
-    }
   });
 
   test("Check that user returned is admin", function () {
@@ -57,5 +47,11 @@ tests {
 }
 
 script:pre-request {
-  await require("./bruno-helpers.js").csrf({bru, req});
+  require("./bruno-helpers.js").clear(bru, "cookie");
+  require("./bruno-helpers.js").guard(bru, req);
+  await require("./bruno-helpers.js").csrf({bru, req, session: "cookie"});
+}
+
+script:post-response {
+  require("./bruno-helpers.js").capture(bru, req, res, "cookie", "login");
 }

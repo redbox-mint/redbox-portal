@@ -20,3 +20,7 @@ tests {
     expect(res.getBody().title).to.equal("Updated with matching schema precondition");
   });
 }
+
+script:pre-request {
+  require("./bruno-helpers.js").guard(bru, req);
+}

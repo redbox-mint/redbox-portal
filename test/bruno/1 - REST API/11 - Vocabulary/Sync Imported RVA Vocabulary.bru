@@ -41,3 +41,7 @@ tests {
     expect(data.skipped).to.be.a('number');
   });
 }
+
+script:pre-request {
+  require("./bruno-helpers.js").guard(bru, req);
+}

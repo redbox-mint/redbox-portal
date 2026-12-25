@@ -24,3 +24,7 @@ tests {
     expect(res.getBody().errors[0].code).to.equal("legacy-operation-retired");
   });
 }
+
+script:pre-request {
+  require("./bruno-helpers.js").guard(bru, req);
+}

@@ -56,25 +56,28 @@ export class MigrationGenerator extends Generator {
 /**
  * Data migration: ${slug}
  *
- * Bind this operation in registerRedboxExtension().migrations after persistence initialization.
- * Migrations MUST be idempotent: if the process crashes after up() completes
+ * Runs once during application initialization, before bootstrap.
+ * Migrations MUST be idempotent: if the process crashes after run() completes
  * but before the run is logged, the migration runs again on the next initialization.
  * See the Data Migrations wiki page for the full contract.
  */
 module.exports = {
   name: '${this.migrationName}',
 
-  up: async ({ context: owner } = {}) => {
+  run: async (input) => {
     // TODO: implement the forward data transformation.
     // Example:
     // Use core repository operations after persistence initialization.
     throw new Error('Migration ${this.migrationName} is not implemented yet');
   },
 
+  // Existing app-local runners still pass a context object.
+  up: async ({ context } = {}) => module.exports.run(context),
+
   // Optional manual rollback - only ever invoked by operator-driven Umzug
-  // usage, never by a normal initialization. Omit it entirely if a safe reverse is
+  // usage, never by a normal startup. Omit it entirely if a safe reverse is
   // not possible.
-  // down: async ({ context: owner } = {}) => {
+  // down: async (input) => {
   // },
 };
 `;

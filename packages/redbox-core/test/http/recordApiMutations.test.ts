@@ -1,3 +1,5 @@
+import { RelatedDisplayWriteError } from '../../src/related-records/normalize-display-writes';
+import { RBValidationError } from '../../src/model/RBValidationError';
 import assert from 'node:assert/strict';
 import { of } from 'rxjs';
 import * as sinon from 'sinon';
@@ -152,6 +154,84 @@ describe('Owned record API mutations', function () {
     await f?.close();
     sinon.restore();
   });
+  describe('related write transport', () => {
+    const field = 'related-display-field-not-writable';
+    const reference = 'related-reference-invalid';
+    const routes = [
+      ['API create', 'POST', base + '/metadata/dataset', true],
+      ['API update', 'PUT', base + '/metadata/record-1', false],
+      ['browser create', 'POST', '/default/portal/recordmeta/dataset', true],
+      ['browser update', 'PUT', '/default/portal/recordmeta/record-1', false],
+      ['browser stepTo', 'POST', '/default/portal/record/workflow/step/review/record-1', false],
+    ] as const;
+    for (const [label, method, path, create] of routes) {
+      for (const version of ['1.0', '2.0']) {
+        for (const code of [field, reference, 'related-display-contract-invalid',
+          'related-display-batch-not-supported', 'ordinary', 'impostor', 'other typed']) {
+          it('maps ' + label + ' ' + version + ' rejection ' + code, async () => {
+            const metadata = { title: 'PRIVATE' };
+            const write = create ? f.records.create : f.records.updateMeta;
+            f.workflows.get.returns(of({ name: 'review' }));
+            const fault = code === 'ordinary' ? new Error('PRIVATE')
+              : code === 'impostor' ? Object.assign(new Error('PRIVATE'), {
+                  name: 'RBValidationError', problemKind: 'validation', code: field,
+                  displayErrors: [{ code: field, title: 'PRIVATE' }],
+                })
+              : code === 'other typed' ? new RBValidationError({
+                  problemKind: 'validation', displayErrors: [{ code: field, title: 'PRIVATE' }],
+                })
+              : new RelatedDisplayWriteError(code);
+            Object.assign(fault, { message: 'PRIVATE', cause: new Error('PRIVATE'), metadata });
+            if (fault instanceof RelatedDisplayWriteError)
+              fault.displayErrors.push({ code: 'untrusted', title: 'PRIVATE' });
+            write.rejects(fault);
+            const response = await f.request(path, {
+              method, headers: headers(version), body: label === 'API create' ? { metadata } : metadata,
+            });
+            sinon.assert.calledOnce(write);
+            sinon.assert.notCalled(create ? f.records.updateMeta : f.records.create);
+            expect(write.firstCall.args[create ? 1 : 7].metadata.title).to.equal('PRIVATE');
+            if (label === 'browser stepTo') expect(write.firstCall.args[6].name).to.equal('review');
+            const validation = version === '2.0' && (code === field || code === reference);
+            expect(response.status).to.equal(validation ? 400 : 500);
+            if (validation) {
+              const title = '@record-save-' + code;
+              expect(response.body.errors).to.deep.equal([{ code, title }]);
+              expect(response.body.meta.outcome).to.equal('not-saved');
+              expect(response.body.meta.problems).to.deep.equal([
+                { kind: 'validation', phase: 'pre-save', issues: [{ code, message: title }] },
+              ]);
+            } else {
+              expect(response.text).not.to.include('related-');
+            }
+            expect(response.text + JSON.stringify(f.log.error.args)).not.to.include('PRIVATE');
+          });
+        }
+      }
+    }
+
+    for (const outcome of ['unknown', 'saved-with-warnings'] as const) {
+      it('never reclassifies a resolved ' + outcome + ' using a validation issue', async () => {
+        const result = outcome === 'unknown' ? notSavedResult() : successResult();
+        result.outcome = outcome;
+        result.problems = [{ kind: 'validation', phase: 'pre-save', issues: [{ code: field, message: '@record-save-' + field }] }];
+        f.records.updateMeta.resolves(result);
+        const response = await f.request(base + '/metadata/record-1', { method: 'PUT', headers: headers(), body: {} });
+        expect(response.status).to.equal(outcome === 'unknown' ? 500 : 200);
+        expect(response.body.meta.outcome).to.equal(outcome);
+        sinon.assert.calledOnce(f.records.updateMeta);
+      });
+    }
+
+    it('keeps a typed lookup failure outside the write rejection adapter', async () => {
+      f.records.getMeta.rejects(new RelatedDisplayWriteError(reference));
+      const response = await f.request(base + '/metadata/record-1', { method: 'PUT', headers: headers(), body: {} });
+      expect(response.status).to.equal(500);
+      expect(response.text).not.to.include(reference);
+      sinon.assert.notCalled(f.records.updateMeta);
+    });
+  });
+
   describe('save response schema discovery', function () {
     it('builds successful create/update discovery from route context under a deployment root', async function () {
       await f.close();

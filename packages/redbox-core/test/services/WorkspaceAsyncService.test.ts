@@ -3,39 +3,29 @@ import * as sinon from 'sinon';
 import { firstValueFrom, Observable } from 'rxjs';
 import { ApplicationRuntime } from '../../src/application';
 import { createSinonStubLogger } from '../logger.test';
-import { Services } from '../../src/services/WorkspaceAsyncService';
-import * as runtime from '../../src/persistence/runtime';
-import type { ProgressRepositories } from '../../src/persistence/progress/ProgressRepositories';
-
-
-describe('WorkspaceAsyncService', () => {
+import { Services as Owned } from '../../src/workspaces/WorkspaceAsync';
+describe('Owned workspace shutdown', () => {
   const workspaces = {
     registerWork: sinon.stub(),
     reviseStatus: sinon.stub(),
     listStatus: sinon.stub(),
     removeWork: sinon.stub(),
   };
-  let service: Services.WorkspaceAsyncService;
-  let operations: any;
+  let service: Owned.WorkspaceAsyncService;
+  let operations: Record<string, Record<string, () => Observable<unknown>>>;
   const log = createSinonStubLogger(sinon);
   beforeEach(() => {
     operations = {};
     for (const method of Object.values(workspaces)) method.reset();
-    const repositories: ProgressRepositories = {
-      workspaces,
-      progress: {
-        startProgress: sinon.stub(),
-        reviseProgress: sinon.stub(),
-        listProgress: sinon.stub(),
-        removeProgress: sinon.stub(),
+    service = new Owned.WorkspaceAsyncService({
+      repository: workspaces, log, runWork: work => work(),
+      resolveOperation: name => {
+        const [owner, method] = name.split('.');
+        return operations[owner][method];
       },
-    };
-    sinon.stub(require('../../src/persistence/progress/runtime'), 'getProgressRepositories').returns(repositories);
-    service = new Services.WorkspaceAsyncService({ repository: workspaces, log, resolveOperation: name => { const [owner, method] = name.split('.'); return operations[owner][method]; }, runWork: work => work() });
+    });
   });
-  afterEach(() => {
-    sinon.restore();
-  });
+  afterEach(() => { sinon.restore(); });
   it('registers started work lazily through the existing Observable interface', async () => {
     const row = { id: 'work' };
     workspaces.registerWork.resolves(row);
@@ -66,6 +56,52 @@ describe('WorkspaceAsyncService', () => {
     await firstValueFrom(service.status({ status: 'error', recordType: 'workspace' }));
     assert.deepEqual(workspaces.listStatus.secondCall.args, ['error', 'workspace']);
   });
+  it('persists enumerable Error JSON and error status for failed jobs', async () => {
+    const failure = new Error('job failed');
+    workspaces.listStatus.resolves([{ id: 'work', service: 'test', method: 'run', args: [] }]);
+    workspaces.reviseStatus.resolves([]);
+    operations.test = {
+      run: () =>
+        new Observable(sub => {
+          sub.error(failure);
+        }),
+    };
+    service.loop();
+    await service.drain();
+    assert.deepEqual(workspaces.reviseStatus.firstCall.args, ['work', { status: 'error', message: {} }]);
+  });
+  it('owns early rejected writes and waits for later writes from the same job', async () => {
+    let finishJob!: () => void;
+    let finishWrite!: () => void;
+    operations.test = {
+      run: () =>
+        new Observable(sub => {
+          sub.next('first');
+          finishJob = () => {
+            sub.next('last');
+            sub.complete();
+          };
+        }),
+    };
+    workspaces.listStatus.resolves([{ id: 'work', service: 'test', method: 'run' }]);
+    workspaces.reviseStatus.onFirstCall().rejects(new Error('private failure'));
+    workspaces.reviseStatus.onSecondCall().returns(
+      new Promise(resolve => {
+        finishWrite = () => resolve([]);
+      })
+    );
+    service.loop();
+    await new Promise<void>(ok => setImmediate(ok));
+    finishJob();
+    let drained = false;
+    const drain = service.drain().then(() => {
+      drained = true;
+    });
+    await new Promise<void>(ok => setImmediate(ok));
+    assert.equal(drained, false);
+    finishWrite();
+    await drain;
+  });
   it('drains jobs and completion writes before invoking the persistence shutdown hook', async () => {
     let finish!: () => void;
     let closed = false;
@@ -93,20 +129,6 @@ describe('WorkspaceAsyncService', () => {
     assert.equal(workspaces.reviseStatus.firstCall.args[1].status, 'finished');
     service.loop();
     assert.equal(workspaces.listStatus.callCount, 1);
-  });
-  it('persists enumerable Error JSON and error status for failed jobs', async () => {
-    const failure = new Error('job failed');
-    workspaces.listStatus.resolves([{ id: 'work', service: 'test', method: 'run', args: [] }]);
-    workspaces.reviseStatus.resolves([]);
-    operations.test = {
-      run: () =>
-        new Observable(sub => {
-          sub.error(failure);
-        }),
-    };
-    service.loop();
-    await service.drain();
-    assert.deepEqual(workspaces.reviseStatus.firstCall.args, ['work', { status: 'error', message: {} }]);
   });
   it('drains every accepted job and status write when another write fails', async () => {
     let finishJob!: () => void;
@@ -151,38 +173,6 @@ describe('WorkspaceAsyncService', () => {
     await shutdown;
     assert.equal(closed, true);
     assert(!JSON.stringify((log.error as sinon.SinonStub).args).includes('private payload'));
-  });
-  it('owns early rejected writes and waits for later writes from the same job', async () => {
-    let finishJob!: () => void;
-    let finishWrite!: () => void;
-    operations.test = {
-      run: () =>
-        new Observable(sub => {
-          sub.next('first');
-          finishJob = () => {
-            sub.next('last');
-            sub.complete();
-          };
-        }),
-    };
-    workspaces.listStatus.resolves([{ id: 'work', service: 'test', method: 'run' }]);
-    workspaces.reviseStatus.onFirstCall().rejects(new Error('private failure'));
-    workspaces.reviseStatus.onSecondCall().returns(
-      new Promise(resolve => {
-        finishWrite = () => resolve([]);
-      })
-    );
-    service.loop();
-    await new Promise<void>(ok => setImmediate(ok));
-    finishJob();
-    let drained = false;
-    const drain = service.drain().then(() => {
-      drained = true;
-    });
-    await new Promise<void>(ok => setImmediate(ok));
-    assert.equal(drained, false);
-    finishWrite();
-    await drain;
   });
   it('exports status and worker drain entry points', () => {
     for (const name of ['start', 'update', 'pending', 'status', 'loop', 'init', 'drain'])

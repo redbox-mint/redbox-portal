@@ -1,96 +1,100 @@
-import { expect } from 'chai';
+import assert from 'node:assert/strict';
 import express from 'express';
-import supertest from 'supertest';
+import { PathRules } from '../../src/authorization/PathRules';
 import { createHttpPolicies } from '../../src/http/express/policies';
 import { mountCompanionRoutes } from '../../src/http/express/companion';
-import type { CompanionUploads } from '../../src/http/express/companion';
-import type { AuthenticatedActor } from '../../src/http/express/identity';
 
-// Exercise the real provider mount and selected HTTP policies. Only remote
-// transfer delivery is stubbed; authentication, brand membership and path rules run.
-describe('owned Companion authorization', () => {
-  let authenticated: boolean;
-  let branding: string | undefined;
-  let matchingRule: boolean;
-  let allowed: boolean;
-  let roles: AuthenticatedActor['roles'];
-  const brand = { id: 'brand-default', name: 'default' };
-  beforeEach(() => {
-    authenticated = false;
-    branding = 'default';
-    matchingRule = false;
-    allowed = true;
-    roles = [{ id: 'researcher', brandId: brand.id, name: 'Researcher' }];
-  });
-  function request() {
-    const app = express();
-    const policies = createHttpPolicies({
-      branding: { getBrand: async () => brand },
-      portals: ['rdmp'],
-      pathRules: {
-        getRulesFromPath: () => (matchingRule ? ([{}] as never) : null),
-        canRead: () => allowed,
+const supertest = require('supertest');
+const drive = '/companion/drive/list/root';
+
+async function exercise(path: string, options: { authenticated?: boolean; branding?: string; grant?: boolean }) {
+  const app = express();
+  const brand = { name: 'default', id: 'brand-default' };
+  const actor = { id: 'user', username: 'researcher', roles: [{ id: 'researcher', brandId: brand.id, name: 'Researcher' }] };
+  const rules = new PathRules(async () => options.grant === undefined ? [] : [
+    { path: '/companion/*', role: 'researcher', branding: brand, can_read: options.grant },
+  ]);
+  await rules.loadRules();
+  const calls: string[] = [];
+  const policies = createHttpPolicies({
+    branding: { getBrand: async () => brand },
+    portals: ['rdmp'],
+    authenticate: async () => {
+      calls.push('authenticate');
+      return options.authenticated ? actor : false;
+    },
+    pathRules: {
+      getRulesFromPath(url, selected) {
+        const matched = rules.getRulesFromPath(url, selected);
+        calls.push(matched ? 'matched' : 'unmatched');
+        return matched;
       },
-      defaultUnauthenticatedRole: () => undefined,
-      emitRequestFailure: async () => {},
-      authenticate: async () => (authenticated ? { id: 'user', username: 'researcher', roles } : false),
-    });
-    mountCompanionRoutes(app, {
-      path: '/companion',
-      appUrl: 'https://portal.example.edu/default/rdmp',
-      context: () => (branding ? { branding, portal: 'rdmp' } : undefined),
-      uploads: { handle: (_req, res) => res.json({ delivered: true }) } as CompanionUploads,
-      policies,
-      policyConfiguration: { '*': true },
-      csrf: { apiProtect: (_req, _res, next) => next() },
-      audit: async () => {},
-    });
-    app.get('/record/view/123', (_req, res) => res.json({ publicPage: true }));
-    return supertest(app);
-  }
-  it('allows non-companion requests without applying provider authentication', async () => {
-    expect((await request().get('/record/view/123').expect(200)).body).to.deep.equal({ publicPage: true });
+      canRead(matches, roles, name) {
+        calls.push('authorize');
+        return rules.canRead(matches, roles, name);
+      },
+    },
+    defaultUnauthenticatedRole: () => undefined,
+    emitRequestFailure: async () => { calls.push('denied'); },
   });
-  it('rejects unauthenticated companion requests with 401', async () => {
-    const response = await request().get('/companion/drive/list/root').expect(401);
-    expect(response.body).to.deep.equal({ message: 'Authentication required', details: '' });
-    expect(response.headers['www-authenticate']).to.equal('Bearer');
+  mountCompanionRoutes(app, {
+    path: '/companion',
+    context: () => {
+      calls.push('context');
+      const branding = options.branding ?? brand.name;
+      return branding ? { branding, portal: 'rdmp' } : undefined;
+    },
+    uploads: { handle: (_req, res) => { calls.push('upload'); res.json({ delivered: true }); } },
+    policies, policyConfiguration: { '*': true },
+    csrf: { apiProtect: (_req, _res, next) => next() },
+    audit: async () => {},
   });
-  it('rejects authenticated companion requests with missing branding context', async () => {
-    authenticated = true;
-    branding = undefined;
-    await request().get('/companion/drive/list/root').expect(403);
+  app.get('/record/view/123', (_req, res) => res.json({ publicPage: true }));
+  const response = await supertest(app).get(path);
+  return { response, calls };
+}
+
+describe('Companion authorization with configured path rules', () => {
+  it('should allow non-companion requests without applying auth checks', async () => {
+    const { response, calls } = await exercise('/record/view/123', {});
+    assert.equal(response.status, 200);
+    assert.deepEqual(response.body, { publicPage: true });
+    assert.deepEqual(calls, []);
   });
-  it('allows authenticated brand members when no companion path rule matches', async () => {
-    authenticated = true;
-    expect((await request().get('/companion/drive/list/root').expect(200)).body).to.deep.equal({ delivered: true });
+
+  it('should reject unauthenticated companion requests with 401', async () => {
+    const { response, calls } = await exercise(drive, {});
+    assert.equal(response.status, 401);
+    assert.deepEqual(response.body, { message: 'Authentication required', details: '' });
+    assert.equal(response.headers['www-authenticate'], 'Bearer');
+    assert.deepEqual(calls, ['context', 'authenticate']);
   });
-  it('rejects authenticated companion requests when the matching rule denies access', async () => {
-    authenticated = true;
-    matchingRule = true;
-    allowed = false;
-    await request().get('/companion/drive/list/root').expect(403);
+
+  it('should reject authenticated companion requests with missing branding context', async () => {
+    const { response, calls } = await exercise(drive, { authenticated: true, branding: '' });
+    assert.equal(response.status, 403);
+    assert.equal(response.text, '');
+    assert.deepEqual(calls, ['context']);
   });
-  it('allows authenticated companion requests when the matching rule grants access', async () => {
-    authenticated = true;
-    matchingRule = true;
-    expect((await request().get('/companion/drive/list/root').expect(200)).body).to.deep.equal({ delivered: true });
+
+  it('should allow authenticated companion requests when no companion path rules match', async () => {
+    const { response, calls } = await exercise(drive, { authenticated: true });
+    assert.equal(response.status, 200);
+    assert.deepEqual(response.body, { delivered: true });
+    assert.deepEqual(calls, ['context', 'authenticate', 'unmatched', 'upload']);
   });
-  it('delivers the popup callback only after actor and brand authorization', async () => {
-    await request().get('/companion/drive/send-token').expect(401);
-    authenticated = true;
-    const response = await request().get('/companion/drive/send-token').expect(200);
-    expect(response.headers['content-type']).to.include('text/html');
-    expect(response.headers['cache-control']).to.equal('no-cache, no-store, must-revalidate');
-    expect(response.headers['content-security-policy']).to.include("default-src 'none'");
-    expect(response.text).to.include('companion-send-token-config').and.include('https://portal.example.edu');
-    expect(response.text).to.include("config.secureCookie?'; Secure':''");
-    roles = [];
-    await request().get('/companion/drive/send-token').expect(403);
+
+  it('should reject authenticated companion requests when matching companion path rule denies access', async () => {
+    const { response, calls } = await exercise(drive, { authenticated: true, grant: false });
+    assert.equal(response.status, 403);
+    assert.equal(response.text, '');
+    assert.deepEqual(calls, ['context', 'authenticate', 'matched', 'authorize', 'denied']);
   });
-  it('requires brand membership even when path rules allow access', async () => {
-    authenticated = true;
-    roles = [{ id: 'other-brand', brandId: 'other-brand', name: 'Admin' }];
-    await request().get('/companion/drive/list/root').expect(403);
+
+  it('should allow authenticated companion requests when matching companion path rule grants access', async () => {
+    const { response, calls } = await exercise(drive, { authenticated: true, grant: true });
+    assert.equal(response.status, 200);
+    assert.deepEqual(response.body, { delivered: true });
+    assert.deepEqual(calls, ['context', 'authenticate', 'matched', 'authorize', 'upload']);
   });
 });

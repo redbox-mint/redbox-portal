@@ -1,3 +1,37 @@
+import { bindMcpHttp, portalMcpHost } from './mcpHttp';
+import { portalEmailEditor, portalEmailPreview, portalEmailPreviewFrames, portalEmailSchema } from './emailTemplates';
+import { emailAdminAccess, emailAdminErrors, emailAdminParser, emailAdminRequest, mountEmailTemplates } from '../../http/express/emailTemplates';
+import { SavedGrids } from '../../queries/SavedGrids';
+import { mountSavedGrids, savedGridErrors, savedGridParser, savedGridRequest } from '../../http/express/savedGrids';
+import { mountReporting, reportingParser, reportingRequest } from '../../http/express/reporting';
+import { mountAdminUsers } from '../../http/express/adminUsers';
+import { createFigsharePageAccess } from '../../http/express/figsharePages';
+import { UserModel } from '../../model/storage/UserModel';
+import { createFigshareBoundary, mountFigshareRecords } from '../../http/express/figshareRecords';
+import { mountTranslationAdmin, translationAdminParser, translationAdminRequest, translationAdminErrors } from '../../http/express/translationAdmin';
+import { TranslationImportError } from '../../translations/I18nEntries';
+import { queryDestination } from './queryDestination';
+import { createQueryExplorer } from '../../queries/QueryExplorer';
+import { explorerParser, explorerRequest, explorerErrors, mountQueryExplorer } from '../../http/express/queryExplorer';
+import { RecordGraphqlDisabledError } from '../../record-graphql/RecordGraphql';
+import { assistanceParser, assistanceRequest, mountQueryAssistance } from '../../http/express/queryAssistance';
+import { generationParser, generationRequest, generationErrors, formGeneration, mountGenerationLaunch } from '../../http/express/generationLaunch';
+import { modelParser, modelRequest, modelErrors, mountGenerationModels } from '../../http/express/generationModels';
+import { exportJobHeaders, mountExportJobs } from '../../http/express/exportJobs';
+import { mountBulkDeletedRecords } from '../../http/express/bulkDeletedRecords';
+import { savedGridRepository } from '../../queries/savedGrid';
+import { mountRecordActions, partyAdministrator } from '../../http/express/recordActions';
+import { Services as Parties } from '../../records/PartyImport';
+import { getCacheEntryRepository } from '../../persistence/cache/runtime';
+import { mountRecordGraphqlRoutes } from '../../http/express/recordGraphql';
+import { defaultBrandingImage } from './defaultBrandingImage';
+import { GraphqlNamedQueryExecutionError } from '../../services/named-query/owned-execution';
+import { graphqlDiagnostic, GraphqlNamedQueryValidationError } from '../../services/named-query/owned-validation';
+import { GraphqlReportError } from '../../services/reports/owned';
+import { FieldDescriptionError } from '../../queries/FieldDescriptions';
+import { SavedGridError } from '../../queries/savedGrid';
+import { createExplorerLinks } from '../../services/named-query/explorer-links';
+import { Services as Reports } from '../../queries/Reports';
 import path from 'node:path';
 import express from 'express';
 import type { Router, Request } from 'express';
@@ -12,10 +46,9 @@ import * as http from '../../http/express';
 import { BrandingModel } from '../../model/storage/BrandingModel';
 import { RecordAuditViews } from '../../queries/RecordAuditViews';
 import { SiemReads } from '../../queries/SiemReads';
-import { summarizeFigshareStatus } from '../../queries/FigshareStatus';
+import { createFigshareStatusReader } from '../../queries/FigshareStatus';
 import { ContextVariables } from '../../forms/ContextVariables';
 import { Services as Prehydrate } from '../../forms/FormPayloadPrehydrate';
-import { Services as Logos } from '../../branding/BrandingLogo';
 import { Services as Templates } from '../../pages/Templates';
 import * as persistence from '../../persistence/runtime';
 import type { PersistenceResource } from '../../persistence/types';
@@ -36,12 +69,12 @@ export interface PortalHttpOptions {
 export class PortalHttp implements ApplicationModule {
   private readonly resources: PersistenceResource[] = [];
   private artifacts!: http.PageArtifacts;
-  private logos!: Logos.BrandingLogo;
   private multipart!: http.StreamingMultipart;
   private uploads!: http.ResumableUploads;
   private sockets!: http.ProgressSockets;
   private companion?: http.CompanionUploads;
   private authenticateCredential?: Awaited<ReturnType<typeof http.prepareHttpMiddleware>>['authenticateCredential'];
+  private readonly mcpLifetime = new AbortController();
   private closing = false;
   constructor(
     private readonly portal: Portal,
@@ -50,6 +83,16 @@ export class PortalHttp implements ApplicationModule {
   private own<T extends PersistenceResource>(value: T): T {
     this.resources.push(value);
     return value;
+  }
+  private emailServices() {
+    const { owner, config, data, providers } = this.portal;
+    const ref = data.reference;
+    return {
+      editor: portalEmailEditor(owner, config.emailnotification, () => ref.appConfigs.get()),
+      preview: portalEmailPreview(owner, config, data, providers),
+      schema: portalEmailSchema(owner, config.emailnotification, data, providers),
+      frames: this.own(portalEmailPreviewFrames()),
+    };
   }
   async initialize(): Promise<void> {
     const { data, config, resolved, owner } = this.portal;
@@ -65,16 +108,6 @@ export class PortalHttp implements ApplicationModule {
           path.resolve(this.options.appPath, 'assets'),
         ]
       )
-    );
-    this.logos = this.own(
-      new Logos.BrandingLogo({
-        repository: persistence.getBrandingRepository(owner),
-        disk: () => data.disks.get().primaryDisk(),
-        legacyDatabase: () => persistence.mongoDatabase(owner, 'mongodb'),
-        sanitize: (...args) => data.reference.sanitizer.get().sanitize(...args),
-        config: config.branding,
-        log: this.log,
-      })
     );
     const staging = data.disks.get().stagingDisk();
     this.multipart = this.own(
@@ -201,20 +234,47 @@ export class PortalHttp implements ApplicationModule {
       sessionMaxAgeMs: config.redboxSession.cookie?.maxAge,
       noCache: config.page.noCache,
     };
+    const csrf = http.createHttpCsrf({ origins: [this.origin], authenticateBearer: token => identity.bearer(token) });
+    const figshare = createFigshareBoundary({
+      csrf, portals,
+      enabled: name => ref.branding.get().getBrand(name)?.name === name &&
+        ref.appConfigs.get().getAppConfigurationForBrand(name)?.figsharePublishing?.administrationEnabled === true,
+      translate: (brand, language, key) => ref.translation.get().t(key, undefined, language, brand),
+      diagnostic: correlationId => log.error('Figshare administration request failed', { correlationId }),
+    });
+    const plan = this.portal.mcp;
+    const mcp = plan && bindMcpHttp(plan,
+      portalMcpHost(this.portal, plan, this.mcpLifetime.signal, () => pages), rootContext);
+    mcp?.mountPublic(router);
+    router.use(figshare.visibility);
     router.use(http.pageResponseHeaders(pageHeaders));
+    router.use(emailAdminParser(config.custom?.bodyParser));
+    router.use(exportJobHeaders);
+    router.use(savedGridParser);
+    router.use(reportingParser);
+    router.use(translationAdminParser);
+    router.use(explorerParser);
+    router.use(assistanceParser);
+    router.use(generationParser(config.generation.provider.maxRequestBytes));
+    router.use(modelParser(config.generation.provider.maxRequestBytes));
+    // Provider results are attributed by this owner's private WeakMap.
+    const accounts = data.accounts.get();
     const authentication = await http.prepareHttpMiddleware(router, {
       owner,
       identity,
       session: config.redboxSession,
       log,
+      beforePassportSession: figshare.beforePassportSession,
+      privateRequest: req => savedGridRequest(req) || modelRequest(req) || generationRequest(req) || emailAdminRequest(req) || assistanceRequest(req) || explorerRequest(req) || translationAdminRequest(req) || figshare.matches(req) || reportingRequest(req) ||
+        (req.method === 'GET' && /^\/[^/]+\/[^/]+\/record\/form\//i.test(req.path) && req.query.generationRunId !== undefined),
+      redactRequest: req => !!mcp && /^\/[^/]+\/[^/]+\/admin\/mcp(?:\/status)?\/?$/i.test(req.path),
       logSettings: this.options.requestLogging,
-      // Only streaming paths bypass ordinary body parsing. Non-upload requests
-      // retain the existing parser/size/error contract.
+      // Streaming uploads own their body parsing.
       parserExclusions: config.companion.enabled ? [config.companion.route] : [],
       configureAuthentication: async passport => {
         const input = {
           passport,
-          accounts: data.accounts.get(),
+          accounts,
           config: defaultAuth,
           brand: brandForRequest,
         };
@@ -241,13 +301,15 @@ export class PortalHttp implements ApplicationModule {
           eventType,
           source,
           category: 'authorization',
-          requestContext: { method: req.method, path: req.path },
+          requestContext: { method: req.method, path: figshare.matches(req) ? '/api/figshare-admin/records' : reportingRequest(req) ? '/api/reporting' : savedGridRequest(req) ? '/app/data-grids' : emailAdminRequest(req) ? '/app/email-templates' : req.path },
         });
       },
     });
-    const csrf = http.createHttpCsrf({ origins: [this.origin], authenticateBearer: token => identity.bearer(token) });
     const policyConfiguration = this.options.policyConfiguration ?? portalHttpPolicies();
-    const shared = { policies, policyConfiguration, csrf, log };
+    const shared = {
+      policies, policyConfiguration, csrf, log, calendarTimeZone: config.record.calendarTimeZone,
+      queryErrors: { execution: GraphqlNamedQueryExecutionError, validation: GraphqlNamedQueryValidationError },
+    };
     const audit = (actor: { id: string; username: string }, action: string, context: { brandId: string }) =>
       this.audit(actor, action, context);
     const loadRecord = (oid: string) => data.records.get().getMeta(oid);
@@ -279,10 +341,12 @@ export class PortalHttp implements ApplicationModule {
       );
       return chain;
     };
+    mcp?.mountBrowser(router, policies);
     await this.portal.prepareExtensions('beforeRoutes', router, server, extensionPolicies);
     http.mountCsrfTokenRoute(router, csrf);
     http.mountAuthenticationRoutes(router, {
       passport: authentication.passport,
+      recordSuccessfulLogin: result => accounts.recordSuccessfulLogin(result),
       identity,
       rootContext,
       defaultBrand: config.auth.defaultBrand,
@@ -338,9 +402,38 @@ export class PortalHttp implements ApplicationModule {
     // Literal metadata reads must precede parameterized pages (dashboard/type
     // before dashboard/:recordType). Literal pages still precede parameterized
     // API aliases such as vocabulary/manager before vocabulary/:id.
+    const figshareAccess = createFigsharePageAccess({
+      brandById: id => ref.branding.get().getBrandById(id),
+      enabled: brand => ref.appConfigs.get().getAppConfigurationForBrand(brand.name)?.figsharePublishing?.administrationEnabled === true,
+      adminId: brand => ref.roles.get().getAdmin(brand)?.id,
+      getRole: (brand, name) => ref.roles.get().getRole(brand, name),
+      async userById(id) {
+        const account = await firstValueFrom(data.users.get().getUserWithId(id));
+        return account && Object.assign(new UserModel(), account);
+      },
+    });
+    const adminId = (id: string, name: string) => {
+      const brand = ref.branding.get().getBrandById(id);
+      if (brand?.name !== name || String(brand.id) !== id) return undefined;
+      return ref.roles.get().getAdmin(brand)?.id;
+    };
     const pages: http.PagesHttpInput = {
+      showMcp: mcp?.visible,
+      emailAdmin: emailAdminAccess(adminId),
+      figshareAccess,
       ...shared,
       artifacts: this.artifacts,
+      pathRules: ref.pathRules,
+      dashboardContext: (brand, mode) => ref.dashboardConfig.get().getDashboardContext(brand, mode),
+      routeForms: {
+        providers: {
+          branding: ref.branding.get(), recordTypes: ref.types.get(), workflows: ref.workflows.get(),
+          forms: ref.forms.get(), config, log,
+        },
+        canTransition: (step, { actor, brand }) => data.records.get().hasTransitionRoleAuthorization(
+          step, actor ? { ...actor } : undefined, Object.assign(new BrandingModel(), brand)
+        ),
+      },
       rootContext,
       origin: this.origin,
       environment: config.environment,
@@ -379,6 +472,12 @@ export class PortalHttp implements ApplicationModule {
       dashboardConfig: ref.dashboardConfig.get(),
       translations: ref.entries.get(),
     });
+    mountFigshareRecords(router, {
+      ...shared, adminId, boundary: figshare, administration: () => providers.figshare.get().webAdministration,
+    });
+    mountTranslationAdmin(router, {
+      ...shared, adminId, entries: ref.entries.get(), pathRules: ref.pathRules, importError: TranslationImportError,
+    });
     http.mountPageRoutes(router, pages);
     http.mountConfigurationReadRoutes(router, {
       ...shared,
@@ -394,9 +493,14 @@ export class PortalHttp implements ApplicationModule {
       dashboardConfig: ref.dashboardConfig.get(),
       reloadTranslations: id => ref.translation.get().reloadResources(id),
     });
+    const generation = { generation: this.portal.generationLaunch, pathRules: ref.pathRules };
     http.mountFormDeliveryRoutes(router, {
+      figshare: { settings: pages.settings, figshareAccess, getRole: figshareAccess.getRole },
+      generation: config.generation.enabled ? (req, signal) => formGeneration(req, generation, signal) : undefined,
       ...shared,
       contextVariables,
+      routeForms: pages.routeForms,
+      translateFormError: (brand, language, key) => pages.translate(brand, language ?? 'en', key),
       delivery: {
         forms: ref.forms.get(),
         recordTypes: ref.types.get(),
@@ -431,17 +535,55 @@ export class PortalHttp implements ApplicationModule {
       records: data.records.get(),
       forms: ref.forms.get(),
       integrations: providers.audits.get(),
+      role: (brand, name) => ref.roles.get().getRole(brand, name),
+      recordType: (brand, name) => firstValueFrom(ref.types.get().get(brand, name)),
       compareRecords: diffRecordValues,
       canView: async (brand, user, record) =>
         data.records.get().hasViewAccess(brand, user, Array.isArray(user.roles) ? user.roles : [], record),
       configuration: name => ref.appConfigs.get().getAppConfigurationForBrand(name),
-      figshareStatus: async (oid, record) =>
-        summarizeFigshareStatus(oid, record, await persistence.getFigshareSyncRepository(owner).get(oid)),
+      figshareStatus: createFigshareStatusReader(
+        oid => persistence.getFigshareSyncRepository(owner).get(oid),
+        () => providers.figshare.get()
+      ),
+    });
+    const canCreateQuery = queryDestination(ref.pathRules);
+    const explorerLabel = (type: string | null) => type ? config.recordtype[type]?.labels?.name || type : null;
+    mountEmailTemplates(router, {
+      ...shared, adminId, rootContext,
+      ...this.emailServices(),
+    });
+    mountSavedGrids(router, {
+      ...shared, adminId, pathRules: ref.pathRules,
+      grids: new SavedGrids({
+        repository: () => savedGridRepository(owner),
+        graph: () => ref.graphql,
+        types: ref.types.get(), workflows: ref.workflows.get(), forms: ref.forms.get(),
+      }),
+      listForBrand: id => persistence.getReferenceRepositories(owner).namedQueries.listForBrand(id),
+    });
+    mountQueryExplorer(router, {
+      ...shared, adminId, canCreate: canCreateQuery, pathRules: ref.pathRules, savedGridError: SavedGridError,
+      explorer: createQueryExplorer({
+        grids: () => savedGridRepository(owner),
+        listForBrand: id => persistence.getReferenceRepositories(owner).namedQueries.listForBrand(id),
+        label: explorerLabel, graph: ref.graphql,
+      }),
+    });
+    mountQueryAssistance(router, {
+      ...shared, editor: ref.editor.get(), queries: ref.queries.get(), reports: ref.reports.get(),
+      graphqlDisabled: RecordGraphqlDisabledError,
+      pathRules: ref.pathRules, graphqlDiagnostic, fieldDescriptionError: FieldDescriptionError,
+      graphqlReportError: GraphqlReportError, reportConfigError: Reports.ReportConfigServiceError,
+      savedGridError: SavedGridError,
     });
     http.mountQueryReadRoutes(router, {
       ...shared,
       queries: ref.queries.get(),
       reports: ref.reports.get(),
+      graphqlReportError: GraphqlReportError,
+      fieldDescriptionError: FieldDescriptionError,
+      explorerSources: createExplorerLinks(owner, type => explorerLabel(type) || type).namedQueryExplorerSources,
+      reportConfigError: Reports.ReportConfigServiceError,
       harvest: data.harvest.get(),
       siem: new SiemReads(persistence.getSiemRepository(owner)),
       audit: recordAudit,
@@ -450,8 +592,16 @@ export class PortalHttp implements ApplicationModule {
       returnFields: config.record.search.returnFields,
       siemConfig: async id => ref.appConfigs.get().getAppConfigByBrandAndKey(id, 'siem'),
     });
+    mountRecordActions(router, {
+      ...shared, types: ref.types.get(), forms: ref.forms.get(), workflows: ref.workflows.get(),
+      records: data.records.get(), tickets: getCacheEntryRepository(owner),
+      parties: new Parties.PartyImport({ records: data.records.get(), types: ref.types.get() }),
+      isAdmin: partyAdministrator(ref.roles.get(), data.users.get()),
+    });
+    mountRecordGraphqlRoutes(router, { ...shared, pathRules: ref.pathRules, graphql: ref.graphql });
     http.mountRecordReadRoutes(router, {
       ...shared,
+      records: data.records.get(),
       schemas: ref.schema.get(),
       rootContext,
       storage: data.storage(),
@@ -466,8 +616,20 @@ export class PortalHttp implements ApplicationModule {
       maxSearchRows: config.record.search.maxRecordsPerPage,
       translate: (key, brand) => ref.translation.get().t(key, undefined, 'en', brand),
     });
+    this.own(mountGenerationLaunch(router, { ...shared, ...generation }));
+    mountGenerationModels(router, {
+      ...shared, models: this.portal.generationModels, profiles: this.portal.generationProfiles,
+      adminId,
+    });
+    mountExportJobs(router, {
+      ...shared,
+      service: this.portal.backgroundExports,
+      translate: (key, brand, language) => ref.translation.get().t(key, undefined, language, brand),
+    });
+    mountBulkDeletedRecords(router, { ...shared, records: data.records.get() });
     http.mountRecordMutationRoutes(router, {
       ...shared,
+      routeForms: pages.routeForms,
       records: data.records.get(),
       recordTypes: ref.types.get(),
       workflows: ref.workflows.get(),
@@ -480,14 +642,30 @@ export class PortalHttp implements ApplicationModule {
       publicUrl: config.server.publicUrl,
     });
     http.mountHarvestMutationRoutes(router, { ...shared, harvest: data.harvest.get(), recordTypes: ref.types.get() });
+    mountReporting(router, {
+      ...shared, reporting: data.reporting, pathRules: ref.pathRules,
+      translate: (key, brand, language) => ref.translation.get().t(key, undefined, language, brand),
+    });
+    mountAdminUsers(router, {
+      ...shared, users: data.users.get(), roles: ref.roles.get(), repository: persistence.getIdentityRepositories(owner),
+      brandById: id => ref.branding.get().getBrandById(id), pathRules: ref.pathRules,
+      hiddenUsers: config.auth.hiddenUsers, hiddenRoles: config.auth.hiddenRoles,
+    });
     http.mountIdentityAdministrationRoutes(router, {
+      composedAdminUsers: true,
       ...shared,
       users: data.users.get(),
       roles: ref.roles.get(),
       hiddenRoles: config.auth.hiddenRoles,
     });
-    http.mountIdentityLinkRoutes(router, { ...shared, users: data.users.get(), hiddenUsers: config.auth.hiddenUsers });
-    http.mountQueryWriteRoutes(router, { ...shared, audit, queries: ref.queries.get(), reports: ref.reports.get() });
+    http.mountIdentityLinkRoutes(router, { ...shared, composedAdminUsers: true, users: data.users.get(), hiddenUsers: config.auth.hiddenUsers });
+    http.mountQueryWriteRoutes(router, {
+      ...shared, audit, queries: ref.queries.get(), reports: ref.reports.get(),
+      validationError: GraphqlNamedQueryValidationError,
+      savedGridError: SavedGridError,
+      reportConfigError: Reports.ReportConfigServiceError,
+      canCreate: canCreateQuery,
+    });
     http.mountVocabularyIntegrationRoutes(router, {
       ...shared,
       audit,
@@ -517,7 +695,10 @@ export class PortalHttp implements ApplicationModule {
       reloadTranslations: () => ref.translation.get().bootstrap(),
       invalidateAssets: () => invalidateAssets(),
     });
-    http.mountBrandingOperationRoutes(router, { ...shared, audit, branding: ref.branding.get() });
+    http.mountBrandingOperationRoutes(router, {
+      ...shared, audit, branding: ref.branding.get(),
+      defaultImage: kind => defaultBrandingImage(this.artifacts, config.static_assets, ref.logos.get(), kind),
+    });
     http.mountFigshareAdministrationRoutes(router, {
       ...shared,
       audit,
@@ -536,7 +717,7 @@ export class PortalHttp implements ApplicationModule {
       audit,
       branding: ref.branding.get(),
       faceMaxBytes: config.branding.typefaceFaceMaxBytes,
-      logos: this.logos,
+      logos: ref.logos.get(),
       multipart: this.multipart,
       staging: data.disks.get().stagingDisk(),
     });
@@ -585,7 +766,7 @@ export class PortalHttp implements ApplicationModule {
         branding: ref.branding.get(),
         theme: ref.theme,
         typeface: ref.typeface.get(),
-        logos: this.logos,
+        logos: ref.logos.get(),
         log,
         staticAssets: config.static_assets,
         apiConfiguration: config,
@@ -605,16 +786,25 @@ export class PortalHttp implements ApplicationModule {
     http.mountStaticPageArtifacts(router, this.artifacts, pageHeaders);
     await this.portal.prepareExtensions('afterRoutes', router, server, extensionPolicies);
     http.mountPageNotFound(router, pages);
+    router.use(emailAdminErrors);
+    router.use(savedGridErrors(code => ref.translation.get().t(code)));
+    router.use(figshare.errors);
+    router.use(translationAdminErrors);
+    router.use(explorerErrors);
+    router.use(generationErrors);
+    router.use(modelErrors);
     router.use(http.httpErrorHandler(log));
   }
   quiesce(): void {
     this.closing = true;
+    this.mcpLifetime.abort();
     for (const resource of this.resources) resource.quiesce?.();
   }
   async drain(options?: { deadline?: number }): Promise<void> {
-    await Promise.all(this.resources.map(resource => resource.drain?.(options)));
+    await Promise.all(this.resources.map(resource => resource.drain?.(options ?? {})));
   }
   async close(): Promise<void> {
+    this.mcpLifetime.abort();
     for (const resource of this.resources) await resource.close();
   }
 }

@@ -1,0 +1,112 @@
+networks:
+  main:
+
+services:
+  rbportal:
+    build:
+      context: '../..'
+      dockerfile: 'Dockerfile'
+      target: '{{packageName}}'
+    ports:
+      - "127.0.0.1:1500:1500"
+      - "127.0.0.1:9876:9876"
+    volumes:
+      - "../../:/opt/redbox-portal/node_modules/{{packageName}}"
+      - "../../language-defaults:/opt/redbox-portal/language-defaults"
+      - "../../support/bootstrap-data:/opt/redbox-portal/bootstrap-data"
+      - "./.tmp/attachments/staging:/attachments/staging"
+      - "../integration-testing:/opt/redbox-portal/support/integration-testing:ro"
+    init: true
+    expose:
+      - "1500"
+    environment:
+      - NODE_ENV=production
+      - HOOK_S3_ACCESS_KEY=minioadmin
+      - HOOK_S3_SECRET_KEY=minioadmin
+      - HOOK_S3_REGION=ap-southeast-2
+      - HOOK_S3_BUCKET=test-aws-{{packageName}}-attachments
+      - HOOK_S3_ENDPOINT=http://minio:9000
+      - HOOK_S3_KEY_PREFIX=attachments/
+      - HOOK_ATTACHMENTS_STAGE_DIR=/attachments/staging
+      - HOOK_S3_FORCE_PATH_STYLE=true
+      - HOOK_S3_SUPPORTS_ACL=false
+      - MINIO_WAIT_SECONDS=180
+    networks:
+      main:
+        aliases:
+          - rbportal
+    entrypoint:
+      - bash
+      - -ec
+      - |
+        cd /opt/redbox-portal
+        mkdir -p .tmp /tmp/figshare
+        bash node_modules/{{packageName}}/support/prepare-minio.sh development
+        npm --prefix node_modules/{{packageName}} run compile
+        exec node --enable-source-maps --inspect=0.0.0.0:9876 support/integration-testing/host.cjs
+    depends_on:
+      mongodb:
+        condition: service_healthy
+      solr:
+        condition: service_healthy
+      minio:
+        condition: service_healthy
+
+  mongodb:
+    healthcheck:
+      test: ['CMD', 'mongosh', '--host', 'mongodb', '--quiet', '--eval', 'quit(db.adminCommand({ping: 1}).ok ? 0 : 1)']
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 30s
+    image: mongo:9.0.4@sha256:dc28ed5a9d0fc616903c3f463bb1e53b92b49f441721b91926e87d90bf957ce8
+    networks:
+      main:
+        aliases:
+          - mongodb
+    ports:
+      - "127.0.0.1:27017:27017"
+    volumes:
+      - "../mongodb-persistence-indexes.js:/docker-entrypoint-initdb.d/20-persistence-indexes.js:ro"
+      - ".tmp/mongo:/data/db"
+
+  solr:
+    image: solr:10.0.0@sha256:c2a983cd9a5759c3b802b7b47f48b5cfae2b34d63a9444d62730fdbdb1b5308b
+    networks:
+      main:
+        aliases:
+          - solr
+    expose:
+      - "8983"
+    ports:
+      - "127.0.0.1:8983:8983"
+    healthcheck:
+      test: ['CMD-SHELL', 'curl -fsS http://localhost:8983/solr/redbox/select?q=*:*']
+      interval: 5s
+      retries: 30
+    entrypoint:
+      - docker-entrypoint.sh
+      - solr-precreate
+      - redbox
+
+  minio:
+    image: minio/minio:RELEASE.2025-09-07T16-13-09Z
+    command: server /data --console-address ":9001"
+    networks:
+      main:
+        aliases:
+          - minio
+    ports:
+      - "127.0.0.1:9000:9000"
+      - "127.0.0.1:9001:9001"
+    environment:
+      - MINIO_ROOT_USER=minioadmin
+      - MINIO_ROOT_PASSWORD=minioadmin
+    volumes:
+      - "./.tmp/minio/data:/data"
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:9000/minio/health/ready"]
+      interval: 2s
+      timeout: 5s
+      retries: 90
+      start_period: 5s

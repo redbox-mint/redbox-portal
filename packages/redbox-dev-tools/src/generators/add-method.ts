@@ -1,18 +1,10 @@
+import { VariableDeclarationKind } from 'ts-morph';
 import * as path from 'path';
 import * as fs from 'fs';
 import { Project, QuoteKind, SyntaxKind, ClassDeclaration, Scope } from 'ts-morph';
 import { Generator, GeneratorOptions } from '../utils/generator';
 import { RedboxPaths } from '../utils/paths';
-import {
-  updateRoutes,
-  updateAuth,
-  updateControllerIndex,
-  updateServiceIndex,
-  updateNavigationConfig,
-  updateLanguageDefaults,
-  NavigationMapping,
-  LanguageDefaultEntry,
-} from '../utils/config-helper';
+import { updateRoutes, updateAuth, updateControllerIndex, updateServiceIndex, updateNavigationConfig, updateLanguageDefaults, NavigationMapping, LanguageDefaultEntry } from '../utils/config-helper';
 
 export interface AddMethodGeneratorOptions extends GeneratorOptions {
   file: string;
@@ -29,7 +21,7 @@ export class AddMethodGenerator extends Generator {
   private filePath: string;
   private method: string;
   private route?: string;
-  private http?: string;
+  private readonly http: string;
   private auth?: string[];
   private navigation: NavigationMapping[];
   private languageDefaults: LanguageDefaultEntry[];
@@ -40,6 +32,8 @@ export class AddMethodGenerator extends Generator {
     super(options);
     this.filePath = path.isAbsolute(options.file) ? options.file : path.resolve(this.root, options.file);
     this.method = options.method;
+    if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(this.method) || this.method === 'constructor')
+      throw new Error('Invalid method identifier.');
     this.route = options.route;
     this.http = options.http || 'GET';
     this.auth = options.auth;
@@ -75,6 +69,21 @@ export class AddMethodGenerator extends Generator {
       throw new Error('Could not find a class in the target file');
     }
     this.updateClass(targetClass, isController);
+    if (isController) {
+      const className = targetClass.getNameOrThrow();
+      const prefix = this.filePath.includes(path.join('controllers', 'webservice')) ? 'api-' : '';
+      const name = prefix + path.basename(this.filePath, '.ts') + '-' + this.method;
+      if (!/^[A-Za-z][A-Za-z0-9_-]{0,99}$/.test(name)) throw new Error('Invalid handler name');
+      const variable = sourceFile.getVariableDeclaration('handlers') ??
+        sourceFile.addVariableStatement({ isExported: true, declarationKind: VariableDeclarationKind.Const,
+          declarations: [{ name: 'handlers', initializer: '[]' }] }).getDeclarations()[0];
+      const handlers = variable.getInitializerIfKindOrThrow(SyntaxKind.ArrayLiteralExpression);
+      if (!handlers.getElements().some(item => item.getText().includes(`'${name}'`)))
+        handlers.addElement(`{ name: '${name}', create: (): import('@researchdatabox/redbox-core/extensions').RequestHandler => {
+          const controller = new ${className}();
+          return controller.${this.method}.bind(controller);
+        } }`);
+    }
 
     sourceFile.formatText();
 
@@ -86,29 +95,35 @@ export class AddMethodGenerator extends Generator {
     }
 
     const fileName = path.basename(this.filePath, '.ts');
+    const className = isController ? fileName.replace('Controller', '') : fileName.replace('Service', '');
 
     if (!this.dryRun) {
       if (isController) {
         await updateControllerIndex({
           project: this.project,
           paths: this.paths,
+          root: this.root,
           controllerName: fileName,
+          className: className,
           webservice: this.filePath.includes(path.join('controllers', 'webservice')),
-          dryRun: this.dryRun,
+          dryRun: this.dryRun
         });
       } else {
         await updateServiceIndex({
           project: this.project,
           paths: this.paths,
+          root: this.root,
           serviceName: fileName,
-          dryRun: this.dryRun,
+          className: className,
+          dryRun: this.dryRun
         });
       }
     }
 
     // 3. Update routes and auth if it's a controller and route is provided
     if (isController && this.route) {
-      const trimmedRoute = this.route.trim();
+      const raw = this.route.trim();
+      const trimmedRoute = raw.startsWith('/') ? this.http.toLowerCase() + ' ' + raw : raw;
       if (!trimmedRoute) {
         throw new Error('Route cannot be empty or whitespace.');
       }
@@ -119,11 +134,12 @@ export class AddMethodGenerator extends Generator {
       await updateRoutes({
         project: this.project,
         paths: this.paths,
+        target: 'extension',
         route: trimmedRoute,
         controllerName: controllerName,
         action: this.method,
         webservice: webservice,
-        dryRun: this.dryRun,
+        dryRun: this.dryRun
       });
 
       if (this.auth && this.auth.length > 0) {
@@ -133,7 +149,7 @@ export class AddMethodGenerator extends Generator {
           root: this.root,
           route: trimmedRoute,
           auth: this.auth,
-          dryRun: this.dryRun,
+          dryRun: this.dryRun
         });
       }
 
@@ -145,9 +161,7 @@ export class AddMethodGenerator extends Generator {
         for (const nav of this.navigation) {
           const actionName = nav.action || this.method;
           if (actionName !== this.method) {
-            console.warn(
-              `  [NAV] Navigation mapping action '${actionName}' does not match method '${this.method}'. Skipping.`
-            );
+            console.warn(`  [NAV] Navigation mapping action '${actionName}' does not match method '${this.method}'. Skipping.`);
             continue;
           }
           await updateNavigationConfig({
@@ -156,9 +170,9 @@ export class AddMethodGenerator extends Generator {
             root: this.root,
             mapping: {
               ...nav,
-              href: routePath,
+              href: routePath
             },
-            dryRun: this.dryRun,
+            dryRun: this.dryRun
           });
         }
       }
@@ -168,7 +182,7 @@ export class AddMethodGenerator extends Generator {
       await updateLanguageDefaults({
         root: this.root,
         entries: this.languageDefaults,
-        dryRun: this.dryRun,
+        dryRun: this.dryRun
       });
     }
   }
@@ -181,12 +195,12 @@ export class AddMethodGenerator extends Generator {
           name: this.method,
           scope: Scope.Public,
           isAsync: true,
-          returnType: 'Promise<unknown>',
+          returnType: 'Promise<void>',
           parameters: [
-            { name: 'req', type: 'import("express").Request' },
-            { name: 'res', type: 'import("express").Response' },
+            { name: 'req', type: "Parameters<import('@researchdatabox/redbox-core/extensions').RequestHandler>[0]" },
+            { name: 'res', type: "Parameters<import('@researchdatabox/redbox-core/extensions').RequestHandler>[1]" }
           ],
-          statements: `return res.json({ message: 'Action ${this.method} in ${klass.getName()}' });`,
+          statements: `res.json({ data: { message: 'Action ${this.method} in ${klass.getName()}' } });`
         });
       } else {
         klass.addMethod({
@@ -194,10 +208,15 @@ export class AddMethodGenerator extends Generator {
           scope: Scope.Public,
           isAsync: true,
           returnType: 'Promise<Record<string, unknown>>',
-          parameters: [{ name: '..._args', type: 'unknown[]' }],
-          statements: [`return { message: 'Method ${this.method} in ${klass.getName()}' };`],
+          parameters: [
+            { name: '..._args', type: 'unknown[]' }
+          ],
+          statements: [
+            `return { message: 'Method ${this.method} in ${klass.getName()}' };`
+          ]
         });
       }
     }
+
   }
 }

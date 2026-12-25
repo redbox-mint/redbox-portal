@@ -3,14 +3,20 @@ import * as sinon from 'sinon';
 import { createServer } from 'node:http';
 import { createDomainFixture } from './testHelper';
 import { Services } from '../../src/services/SolrSearchService';
-const axios = require('axios');
+import { SOLR_EXACT_ACL_FIELDS, type SolrCoreSchema, type SolrFieldDefinition } from '../../src/config/solr.config';
+const axios: {
+  create: (options: unknown) => { post: sinon.SinonStub };
+  get: (url: string) => Promise<{ data: unknown }>;
+  post: (url: string, schema: Required<SolrCoreSchema>) => Promise<{ data: object }>;
+} = require('axios');
 
 describe('SolrSearchService bootstrap readiness', function () {
   let service: Services.SolrSearchService;
-  let sailsMock: any;
+  let fixture: any;
   let writes: sinon.SinonStub;
   let schemaPosts: sinon.SinonStub;
   let gets: sinon.SinonStub;
+  let applySchema: (url: string, schema: Required<SolrCoreSchema>) => Promise<{ data: object }>;
   beforeEach(async function () {
     const core = (name: string) => ({
       options: { host: 'solr', port: 8983, core: name },
@@ -21,7 +27,7 @@ describe('SolrSearchService bootstrap readiness', function () {
       },
       preIndex: { move: [{ source: 'metadata', dest: '' }], flatten: { options: { delimiter: '_' } } },
     });
-    sailsMock = createDomainFixture({
+    fixture = createDomainFixture({
       config: {
         solr: {
           cores: { default: core('redbox'), secondary: core('other') },
@@ -31,17 +37,27 @@ describe('SolrSearchService bootstrap readiness', function () {
         },
         queue: { serviceName: 'agendaqueueservice' },
       },
-      collaborators: { agendaqueueservice: { now: sinon.stub().resolves() } },
+      services: { agendaqueueservice: { now: sinon.stub().resolves() } },
     });
     writes = sinon.stub().resolves({});
     sinon.stub(axios, 'create').returns({ post: writes });
+    const fieldsByCore = new Map<string, SolrFieldDefinition[]>();
     gets = sinon.stub(axios, 'get').callsFake(async (url: string) => ({
       data: url.includes('action=STATUS')
         ? { status: { redbox: { instanceDir: '/redbox' }, other: { instanceDir: '/other' } } }
-        : { schema: { fields: [], dynamicFields: [], copyFields: [] } },
+        : { schema: {
+          fields: structuredClone(fieldsByCore.get(url.split('/solr/')[1].split('/')[0]) ?? []),
+          fieldTypes: [{ name: 'string', class: 'solr.StrField' }],
+          dynamicFields: [], copyFields: [],
+        } },
     }));
-    schemaPosts = sinon.stub(axios, 'post').resolves({ data: {} });
-    service = new Services.SolrSearchService({ config: sailsMock.config.solr, log: sailsMock.log, retainFollowup: work => work });
+    applySchema = async (url, schema) => {
+      const coreName = url.split('/solr/')[1].split('/')[0];
+      fieldsByCore.set(coreName, structuredClone(schema['add-field']));
+      return { data: {} };
+    };
+    schemaPosts = sinon.stub(axios, 'post').callsFake(applySchema);
+    service = new Services.SolrSearchService({ config: fixture.config.solr, log: fixture.log, hasEditAccess: () => { throw new Error('Unexpected record hydration'); }, retainFollowup: work => work });
     await (service as any).processDynamicImports();
   });
   afterEach(function () {
@@ -53,11 +69,10 @@ describe('SolrSearchService bootstrap readiness', function () {
 
   it('awaits every core schema before pre-lift init completes and concurrent bootstrap writes run', async function () {
     let release!: () => void;
-    schemaPosts.onSecondCall().returns(
-      new Promise(resolve => {
-        release = () => resolve({ data: {} });
-      })
-    );
+    schemaPosts.onSecondCall().callsFake(async (url: string, schema: Required<SolrCoreSchema>) => {
+      await new Promise<void>(resolve => { release = resolve; });
+      return applySchema(url, schema);
+    });
     let initialized = false;
     const init = Promise.resolve(service.initialize()).then(() => {
       initialized = true;
@@ -68,6 +83,9 @@ describe('SolrSearchService bootstrap readiness', function () {
     expect(initialized).to.equal(false);
     expect(writes.called).to.equal(false);
     expect(schemaPosts.callCount).to.equal(2);
+    for (const call of schemaPosts.getCalls()) {
+      expect(call.args[1]['add-field']).to.deep.include.members(SOLR_EXACT_ACL_FIELDS);
+    }
     release();
     await init;
     expect(await first).to.equal(true);
@@ -77,10 +95,12 @@ describe('SolrSearchService bootstrap readiness', function () {
       'bootstrap-two',
     ]);
     expect(schemaPosts.callCount).to.equal(2);
-    service['queueService'] = sailsMock.collaborators.agendaqueueservice;
+    expect(gets.args.filter(args => args[0].includes('/schema?'))).to.have.length(4);
+    await service.initialize();
+    service['queueService'] = fixture.services.agendaqueueservice;
     expect(schemaPosts.callCount).to.equal(2);
     await service.index('queued-after-ready', record());
-    expect(sailsMock.collaborators.agendaqueueservice.now.calledOnce).to.equal(true);
+    expect(fixture.services.agendaqueueservice.now.calledOnce).to.equal(true);
   });
   it('initializes an inline worker safely before init or ready', async function () {
     expect(await service.index('early-record', record('secondary'))).to.equal(true);
@@ -98,7 +118,7 @@ describe('SolrSearchService bootstrap readiness', function () {
     ).to.equal(failure);
     expect(await service.index('unindexed', record())).to.equal(false);
     expect(writes.called).to.equal(false);
-    schemaPosts.resolves({ data: {} });
+    schemaPosts.callsFake(applySchema);
     expect(await service.index('retry', record())).to.equal(true);
   });
   it('rejects exhausted core checks without writing or sleeping after the last attempt', async function () {
@@ -168,17 +188,20 @@ describe('SolrSearchService bootstrap readiness', function () {
         res.setHeader('Content-Type', 'application/json');
         res.end(JSON.stringify(req.url?.includes('action=STATUS')
           ? { status: { redbox: { instanceDir: '/redbox' } } }
-          : { schema: { fields: [], dynamicFields: [], copyFields: [] } }));
+          : { schema: {
+            fields: [], fieldTypes: [{ name: 'string', class: 'solr.StrField' }],
+            dynamicFields: [], copyFields: [],
+          } }));
       });
       await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
       let deadline: ReturnType<typeof setTimeout> | undefined;
       try {
         const address = server.address();
         if (!address || typeof address === 'string') throw new Error('Expected TCP listener');
-        sailsMock.config.solr.cores = { default: sailsMock.config.solr.cores.default };
-        Object.assign(sailsMock.config.solr.cores.default.options, { host: '127.0.0.1', port: address.port });
-        sailsMock.config.solr.waitTime = 50;
-        sailsMock.config.solr.maxWaitTries = 1;
+        fixture.config.solr.cores = { default: fixture.config.solr.cores.default };
+        Object.assign(fixture.config.solr.cores.default.options, { host: '127.0.0.1', port: address.port });
+        fixture.config.solr.waitTime = 50;
+        fixture.config.solr.maxWaitTries = 1;
         const notBounded = Symbol('setup did not settle');
         const result = await Promise.race([
           service.initialize().then(() => undefined, err => err),
@@ -199,7 +222,7 @@ describe('SolrSearchService bootstrap readiness', function () {
   it('does not initialize an unselected default search factory', async function () {
     const { portalDomain } = require('../../src/application/portal/domain');
     const constructed = sinon.spy(() => service);
-    const plan = portalDomain('search', [], constructed, value => ({ initialize: () => value.initialize(), close: async () => {} }), (_value): _value is Services.SolrSearchService => true, () => undefined);
+    const plan = portalDomain('search', [], constructed, (value: Services.SolrSearchService) => ({ initialize: () => value.initialize(), close: async () => {} }), (_value: unknown): _value is Services.SolrSearchService => true, () => undefined);
     const custom = { initialize: sinon.stub().resolves(), close: sinon.stub().resolves(), value: service };
     const selected = plan.bind({ declaration: { name: 'search', create: () => custom } } as any)();
     gets.rejects(new Error('unused default Solr offline'));
@@ -209,9 +232,25 @@ describe('SolrSearchService bootstrap readiness', function () {
     expect(custom.initialize.calledOnce).to.equal(true);
   });
 
+  it('does not require Solr at startup when another search service is configured', async function () {
+    const { portalDomain } = require('../../src/application/portal/domain');
+    const custom = { initialize: sinon.stub().resolves(), close: sinon.stub().resolves(), value: service };
+    const plan = portalDomain('search', [], () => service, (value: Services.SolrSearchService) =>
+      ({ initialize: () => value.initialize(), close: async () => {} }), (_value: unknown): _value is Services.SolrSearchService => true, () => undefined);
+    gets.rejects(new Error('unused Solr offline'));
+    await plan.bind({ declaration: { name: 'search', create: () => custom } })().initialize();
+    expect(custom.initialize.calledOnce).to.equal(true);
+    expect(gets.called).to.equal(false);
+    expect(schemaPosts.called).to.equal(false);
+    // Explicit use of this service still runs the readiness gate.
+    sinon.stub(service as any, 'sleep').resolves();
+    expect(await service.index('explicit-solr-use', record())).to.equal(false);
+    expect(gets.called).to.equal(true);
+  });
+
   for (const retries of [0, -1, NaN]) {
     it(`checks Solr at least once for retry setting ${retries}`, async function () {
-      sailsMock.config.solr.maxWaitTries = retries;
+      fixture.config.solr.maxWaitTries = retries;
       await service.initialize();
       expect(gets.args.filter(args => args[0].includes('action=STATUS'))).to.have.length(2);
     });

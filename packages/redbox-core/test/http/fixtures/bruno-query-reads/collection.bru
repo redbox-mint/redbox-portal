@@ -1,0 +1,8 @@
+script:pre-request {
+  const expected = bru.getProcessEnv('REDBOX_NATIVE_BRUNO_BASE');
+  const target = new URL(bru.interpolate(req.getUrl()));
+  if (!expected || bru.interpolate('{{host}}') !== expected ||
+      target.username || target.password || target.hash ||
+      !target.href.startsWith(expected + '/')) throw new Error('Unexpected native fixture destination');
+  req.setMaxRedirects(0);
+}

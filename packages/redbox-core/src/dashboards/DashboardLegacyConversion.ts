@@ -35,7 +35,7 @@ import {
   normaliseDashboardSettings,
   setTargetSettings,
   targetKey,
-  targetLabel,
+  targetLabel
 } from '../configmodels/DashboardSettings';
 
 type AnyRecord = Record<string, unknown>;
@@ -102,7 +102,7 @@ const ANGULAR_DEFAULT_FORMAT_RULES: AnyRecord = {
   sortBy: 'metaMetadata.lastSaveDate:-1',
   groupBy: '',
   sortGroupBy: [],
-  hideWorkflowStepTitleForRecordType: [],
+  hideWorkflowStepTitleForRecordType: []
 };
 
 /** Dashboard modes whose page shows the stage title heading (v5.0.1 template). */
@@ -129,22 +129,9 @@ function clone<T>(value: T): T {
   return value === undefined ? value : (JSON.parse(JSON.stringify(value)) as T);
 }
 
-function finding(
-  severity: LegacyFindingSeverity,
-  code: string,
-  message: string,
-  target?: DashboardTarget,
-  context?: string
-): LegacyMigrationFinding {
+function finding(severity: LegacyFindingSeverity, code: string, message: string, target?: DashboardTarget, context?: string): LegacyMigrationFinding {
   const id = fingerprint([code, target ? targetKey(target) : '', context ?? '', message]).slice(0, 16);
-  return {
-    id,
-    severity,
-    code,
-    ...(target === undefined ? {} : { target }),
-    ...(context === undefined ? {} : { context }),
-    message,
-  };
+  return { id, severity, code, target, context, message };
 }
 
 /** v5.0.1 DashboardConfigService.normalizeTableConfig: empty => built-in columns. */
@@ -154,7 +141,7 @@ function legacyNormaliseTable(config: unknown): AnyRecord {
 
 /** v5.0.1 DashboardConfigService.mergeTableConfigs: arrays replace, objects merge. */
 function legacyMergeTables(...configs: unknown[]): AnyRecord {
-  const valid = configs.filter(c => !isEmptyValue(c)) as AnyRecord[];
+  const valid = configs.filter((c) => !isEmptyValue(c)) as AnyRecord[];
   if (valid.length === 0) {
     return { rowConfig: builtInDashboardRowConfig() };
   }
@@ -187,22 +174,13 @@ interface CompiledTemplateIndex {
 }
 
 function indexCompiledTemplates(merged: AnyRecord): CompiledTemplateIndex {
-  const index: CompiledTemplateIndex = {
-    rows: new Map(),
-    groupRows: new Map(),
-    rowRules: new Map(),
-    groupRowRules: new Map(),
-  };
+  const index: CompiledTemplateIndex = { rows: new Map(), groupRows: new Map(), rowRules: new Map(), groupRowRules: new Map() };
   // Template extraction replaced an empty merged rowConfig with the built-in columns.
-  const rows = (
-    !isEmptyValue(merged.rowConfig) ? merged.rowConfig : builtInDashboardRowConfig()
-  ) as DashboardSettingsRowConfig[];
+  const rows = (!isEmptyValue(merged.rowConfig) ? merged.rowConfig : builtInDashboardRowConfig()) as DashboardSettingsRowConfig[];
   rows.forEach((row, i) => row?.template && index.rows.set(`${i}|${row.variable}`, row.template));
-  ((merged.groupRowConfig as DashboardSettingsRowConfig[]) || []).forEach(
-    (row, i) => row?.template && index.groupRows.set(`${i}|${row.variable}`, row.template)
-  );
+  ((merged.groupRowConfig as DashboardSettingsRowConfig[]) || []).forEach((row, i) => row?.template && index.groupRows.set(`${i}|${row.variable}`, row.template));
   const indexRules = (sets: unknown, target: Map<string, string>) => {
-    ((sets as DashboardSettingsRuleSet[]) || []).forEach(set =>
+    ((sets as DashboardSettingsRuleSet[]) || []).forEach((set) =>
       (set?.rules || []).forEach((rule, i) => {
         if (rule?.renderItemTemplate) {
           target.set(`${set.ruleSetName}|${i}|render`, rule.renderItemTemplate);
@@ -228,15 +206,9 @@ interface ReconcileNotes {
  * `templatesAvailable = false` models a context whose module lookup never
  * matched, so every cell rendered empty.
  */
-function reconcileRows(
-  rows: DashboardSettingsRowConfig[],
-  compiled: Map<string, string>,
-  templatesAvailable: boolean,
-  pathPrefix: string,
-  notes: ReconcileNotes
-): DashboardSettingsRowConfig[] {
+function reconcileRows(rows: DashboardSettingsRowConfig[], compiled: Map<string, string>, templatesAvailable: boolean, pathPrefix: string, notes: ReconcileNotes): DashboardSettingsRowConfig[] {
   return rows.map((row, i) => {
-    const effective = templatesAvailable ? (compiled.get(`${i}|${row.variable}`) ?? '') : '';
+    const effective = templatesAvailable ? compiled.get(`${i}|${row.variable}`) ?? '' : '';
     if (effective !== row.template) {
       (effective === '' ? notes.blanked : notes.replaced).push(`${pathPrefix}[${i}] (${row.title || row.variable})`);
     }
@@ -244,13 +216,8 @@ function reconcileRows(
   });
 }
 
-function reconcileRuleSets(
-  sets: DashboardSettingsRuleSet[],
-  compiled: Map<string, string>,
-  pathPrefix: string,
-  notes: ReconcileNotes
-): DashboardSettingsRuleSet[] {
-  return sets.map(set => ({
+function reconcileRuleSets(sets: DashboardSettingsRuleSet[], compiled: Map<string, string>, pathPrefix: string, notes: ReconcileNotes): DashboardSettingsRuleSet[] {
+  return sets.map((set) => ({
     ...set,
     rules: (set.rules || []).map((rule, i) => {
       const next = { ...rule };
@@ -271,7 +238,7 @@ function reconcileRuleSets(
         }
       }
       return next;
-    }),
+    })
   }));
 }
 
@@ -295,8 +262,8 @@ export function convertLegacyDashboardConfiguration(input: LegacyCaptureInput): 
   const data = emptyDashboardConfigurationData();
   const observations = new Map<string, { target: DashboardTarget; list: Observation[] }>();
   const overrides: LegacyOverrideInput = isPlainObject(input.overrides) ? (input.overrides as LegacyOverrideInput) : {};
-  const profiles = new Map(input.dashboardTypes.map(p => [p.name, p]));
-  const recordTypes = new Map(input.recordTypes.map(r => [r.name, r]));
+  const profiles = new Map(input.dashboardTypes.map((p) => [p.name, p]));
+  const recordTypes = new Map(input.recordTypes.map((r) => [r.name, r]));
 
   const observe = (target: DashboardTarget, observation: Observation) => {
     const key = targetKey(target);
@@ -350,13 +317,11 @@ export function convertLegacyDashboardConfiguration(input: LegacyCaptureInput): 
       return;
     }
     const filterSteps = formatRules.filterWorkflowStepsBy;
-    let steps = recordType.steps.filter(s => !s.hidden);
+    let steps = recordType.steps.filter((s) => !s.hidden);
     if (Array.isArray(filterSteps) && filterSteps.length) {
-      steps = steps.filter(s => filterSteps.includes(s.name));
+      steps = steps.filter((s) => filterSteps.includes(s.name));
     }
-    steps = [...steps].sort(
-      (a, b) => (a.displayIndex ?? Number.MAX_SAFE_INTEGER) - (b.displayIndex ?? Number.MAX_SAFE_INTEGER)
-    );
+    steps = [...steps].sort((a, b) => (a.displayIndex ?? Number.MAX_SAFE_INTEGER) - (b.displayIndex ?? Number.MAX_SAFE_INTEGER));
 
     // Stage-order dependent format rules, then the final shared value.
     const perStep: Array<{ step: LegacyWorkflowStepInput; formatRules: AnyRecord }> = [];
@@ -375,52 +340,29 @@ export function convertLegacyDashboardConfiguration(input: LegacyCaptureInput): 
     for (const { step, formatRules: stepRules } of perStep) {
       const target: DashboardTarget = { kind: 'workflow', recordType: recordTypeName, stage: step.name };
       const table = isPlainObject(step.table) ? step.table : {};
-      const rows = (
-        table.rowConfig !== undefined ? table.rowConfig : builtInDashboardRowConfig()
-      ) as DashboardSettingsRowConfig[];
+      const rows = (table.rowConfig !== undefined ? table.rowConfig : builtInDashboardRowConfig()) as DashboardSettingsRowConfig[];
       const notes: ReconcileNotes = { replaced: [], blanked: [] };
       const compiled = indexCompiledTemplates(mergedWorkflowTable(recordTypeName, step));
       const extra: LegacyMigrationFinding[] = [];
 
       const stepFormat = editableFormatRules(stepRules);
-      const queryFilters = isPlainObject(finalRules.queryFilters)
-        ? (finalRules.queryFilters as Record<string, DashboardSettingsQueryFilter[]>)
-        : {};
+      const queryFilters = isPlainObject(finalRules.queryFilters) ? (finalRules.queryFilters as Record<string, DashboardSettingsQueryFilter[]>) : {};
       const searchFilters = queryFilters[pageRecordType];
       const formatForTarget: AnyRecord = {
         ...stepFormat,
-        queryFilters: searchFilters === undefined ? {} : { [pageRecordType]: clone(searchFilters) },
+        queryFilters: searchFilters === undefined ? {} : { [pageRecordType]: clone(searchFilters) }
       };
       // v5.0.1 ignored the overall sortBy value; only keep it where it still has no effect.
-      const hasColumnSort = rows.some(r => r?.initialSort === 'asc' || r?.initialSort === 'desc');
+      const hasColumnSort = rows.some((r) => r?.initialSort === 'asc' || r?.initialSort === 'desc');
       if (typeof formatForTarget.sortBy === 'string' && formatForTarget.sortBy && !hasColumnSort) {
-        extra.push(
-          finding(
-            'info',
-            'ignored-sort-by',
-            `Overall sort "${formatForTarget.sortBy}" was ignored in v5.0.1 and has not been activated; it is retained in the recovery snapshot.`,
-            target,
-            context
-          )
-        );
+        extra.push(finding('info', 'ignored-sort-by', `Overall sort "${formatForTarget.sortBy}" was ignored in v5.0.1 and has not been activated; it is retained in the recovery snapshot.`, target, context));
         delete formatForTarget.sortBy;
       }
 
       // Ordinary dashboards were not given row rule sets; keep declared sets but report any that templates would now activate.
       const rowRules = (table.rowRulesConfig as DashboardSettingsRuleSet[]) ?? [];
-      if (
-        rowRules.length &&
-        rows.some(r => typeof r?.template === 'string' && r.template.includes('evaluateRowLevelRules'))
-      ) {
-        extra.push(
-          finding(
-            'resolution',
-            'activated-row-rules',
-            'Row action rule sets were declared but not supplied to ordinary dashboards in v5.0.1. They will render after migration.',
-            target,
-            context
-          )
-        );
+      if (rowRules.length && rows.some((r) => typeof r?.template === 'string' && r.template.includes('evaluateRowLevelRules'))) {
+        extra.push(finding('resolution', 'activated-row-rules', 'Row action rule sets were declared but not supplied to ordinary dashboards in v5.0.1. They will render after migration.', target, context));
       }
 
       let searchFilterNote: string | null = null;
@@ -429,15 +371,17 @@ export function convertLegacyDashboardConfiguration(input: LegacyCaptureInput): 
       }
       if (searchFilters) {
         formatForTarget.queryFilters = {
-          [pageRecordType]: (searchFilters as DashboardSettingsQueryFilter[]).map(filter => ({
+          [pageRecordType]: (searchFilters as DashboardSettingsQueryFilter[]).map((filter) => ({
             ...filter,
-            filterFields: (filter.filterFields || []).map(field =>
+            filterFields: (filter.filterFields || []).map((field) =>
               // An explicit empty template means "use the entered text". A
               // non-empty v5.0.1 workspace template instead looked up a missing
               // module and returned empty text, so retain that distinction.
-              field.template && searchFilterNote ? { ...field, template: '', legacyTemplateLookupFailed: true } : field
-            ),
-          })),
+              field.template && searchFilterNote
+                ? { ...field, template: '', legacyTemplateLookupFailed: true }
+                : field
+            )
+          }))
         };
       }
 
@@ -450,19 +394,17 @@ export function convertLegacyDashboardConfiguration(input: LegacyCaptureInput): 
         tableConfig: {
           ...table,
           rowConfig: reconcileRows(clone(rows), compiled.rows, templatesAvailable, 'columns', notes),
-          rowRulesConfig: templatesAvailable
-            ? reconcileRuleSets(clone(rowRules), compiled.rowRules, 'rowRules', notes)
-            : clone(rowRules),
+          rowRulesConfig: templatesAvailable ? reconcileRuleSets(clone(rowRules), compiled.rowRules, 'rowRules', notes) : clone(rowRules),
           groupRowConfig: clone(table.groupRowConfig ?? []),
           groupRowRulesConfig: clone(table.groupRowRulesConfig ?? []),
-          formatRules: formatForTarget,
-        },
+          formatRules: formatForTarget
+        }
       });
       observe(target, { context, settings, notes, extra });
     }
   };
 
-  const modes = input.dashboardTypes.map(p => p.name).filter(name => name !== 'consolidated');
+  const modes = input.dashboardTypes.map((p) => p.name).filter((name) => name !== 'consolidated');
   if (!modes.includes('standard')) {
     modes.unshift('standard');
   }
@@ -482,20 +424,10 @@ export function convertLegacyDashboardConfiguration(input: LegacyCaptureInput): 
       continue;
     }
     const profileName = viewDef.dashboardType;
-    const profileRules = isPlainObject(profiles.get(profileName)?.formatRules)
-      ? (profiles.get(profileName)!.formatRules as AnyRecord)
-      : {};
+    const profileRules = isPlainObject(profiles.get(profileName)?.formatRules) ? (profiles.get(profileName)!.formatRules as AnyRecord) : {};
     const pageRules = !isEmptyValue(profileRules) ? profileRules : ANGULAR_DEFAULT_FORMAT_RULES;
     if (!isEmptyValue(viewDef.formatRulesOverride)) {
-      findings.push(
-        finding(
-          'info',
-          'ignored-view-format-rules-override',
-          `View "${viewName}" declares formatRulesOverride, which v5.0.1 dashboards ignored. It has not been activated.`,
-          undefined,
-          `view ${viewName}`
-        )
-      );
+      findings.push(finding('info', 'ignored-view-format-rules-override', `View "${viewName}" declares formatRulesOverride, which v5.0.1 dashboards ignored. It has not been activated.`, undefined, `view ${viewName}`));
     }
     for (const step of viewDef.steps) {
       const target: DashboardTarget = { kind: 'view', view: viewName, step: step.name };
@@ -511,9 +443,7 @@ export function convertLegacyDashboardConfiguration(input: LegacyCaptureInput): 
       );
       const compiled = indexCompiledTemplates(merged);
       const notes: ReconcileNotes = { replaced: [], blanked: [] };
-      const rows = (
-        table.rowConfig !== undefined ? table.rowConfig : builtInDashboardRowConfig()
-      ) as DashboardSettingsRowConfig[];
+      const rows = (table.rowConfig !== undefined ? table.rowConfig : builtInDashboardRowConfig()) as DashboardSettingsRowConfig[];
       const stepRules = (table.formatRules ?? pageRules) as AnyRecord;
       const settings = normaliseDashboardSettings({
         // Search controls were never shown on custom views.
@@ -522,27 +452,11 @@ export function convertLegacyDashboardConfiguration(input: LegacyCaptureInput): 
         tableConfig: {
           ...table,
           rowConfig: reconcileRows(clone(rows), compiled.rows, true, 'columns', notes),
-          rowRulesConfig: reconcileRuleSets(
-            clone((table.rowRulesConfig as DashboardSettingsRuleSet[]) ?? []),
-            compiled.rowRules,
-            'rowRules',
-            notes
-          ),
-          groupRowConfig: reconcileRows(
-            clone((table.groupRowConfig as DashboardSettingsRowConfig[]) ?? []),
-            compiled.groupRows,
-            true,
-            'groupColumns',
-            notes
-          ),
-          groupRowRulesConfig: reconcileRuleSets(
-            clone((table.groupRowRulesConfig as DashboardSettingsRuleSet[]) ?? []),
-            compiled.groupRowRules,
-            'groupRowRules',
-            notes
-          ),
-          formatRules: editableFormatRules(stepRules),
-        },
+          rowRulesConfig: reconcileRuleSets(clone((table.rowRulesConfig as DashboardSettingsRuleSet[]) ?? []), compiled.rowRules, 'rowRules', notes),
+          groupRowConfig: reconcileRows(clone((table.groupRowConfig as DashboardSettingsRowConfig[]) ?? []), compiled.groupRows, true, 'groupColumns', notes),
+          groupRowRulesConfig: reconcileRuleSets(clone((table.groupRowRulesConfig as DashboardSettingsRuleSet[]) ?? []), compiled.groupRowRules, 'groupRowRules', notes),
+          formatRules: editableFormatRules(stepRules)
+        }
       });
       observe(target, { context, settings, notes, extra: [] });
     }
@@ -560,72 +474,33 @@ export function convertLegacyDashboardConfiguration(input: LegacyCaptureInput): 
       for (const [key, value] of Object.entries(other.settings.tableConfig.formatRules.queryFilters ?? {})) {
         if (mergedFilters[key] !== undefined && canonicalJson(mergedFilters[key]) !== canonicalJson(value)) {
           outcome = 'needs-resolution';
-          findings.push(
-            finding(
-              'resolution',
-              'context-conflict',
-              `Search filters for "${key}" differ between ${primary.context} and ${other.context}.`,
-              target,
-              other.context
-            )
-          );
+          findings.push(finding('resolution', 'context-conflict', `Search filters for "${key}" differ between ${primary.context} and ${other.context}.`, target, other.context));
         } else {
           mergedFilters[key] = clone(value);
         }
       }
-      const comparable = (s: DashboardSettings) =>
-        canonicalJson({
-          ...s,
-          showStageTitle: undefined,
-          tableConfig: { ...s.tableConfig, formatRules: { ...s.tableConfig.formatRules, queryFilters: undefined } },
-        });
+      const comparable = (s: DashboardSettings) => canonicalJson({ ...s, showStageTitle: undefined, tableConfig: { ...s.tableConfig, formatRules: { ...s.tableConfig.formatRules, queryFilters: undefined } } });
       if (comparable(other.settings) !== comparable(settings)) {
         outcome = 'needs-resolution';
-        const blanked = other.notes.blanked.length
-          ? ` (${other.notes.blanked.length} cells or actions rendered empty there)`
-          : '';
-        findings.push(
-          finding(
-            'resolution',
-            'context-conflict',
-            `${other.context} rendered ${targetLabel(target)} differently from ${primary.context}${blanked}. The migrated settings follow ${primary.context}.`,
-            target,
-            other.context
-          )
-        );
+        const blanked = other.notes.blanked.length ? ` (${other.notes.blanked.length} cells or actions rendered empty there)` : '';
+        findings.push(finding('resolution', 'context-conflict', `${other.context} rendered ${targetLabel(target)} differently from ${primary.context}${blanked}. The migrated settings follow ${primary.context}.`, target, other.context));
       }
       settings.tableConfig.formatRules.queryFilters = mergedFilters;
     }
     for (const observation of list) {
       findings.push(...observation.extra);
-      if (observation.extra.some(f => f.severity === 'resolution')) {
+      if (observation.extra.some((f) => f.severity === 'resolution')) {
         outcome = 'needs-resolution';
       }
     }
     if (primary.notes.replaced.length) {
-      findings.push(
-        finding(
-          'info',
-          'template-from-compiled-config',
-          `Templates that v5.0.1 actually rendered were taken from the compiled configuration for: ${primary.notes.replaced.join(', ')}.`,
-          target,
-          primary.context
-        )
-      );
+      findings.push(finding('info', 'template-from-compiled-config', `Templates that v5.0.1 actually rendered were taken from the compiled configuration for: ${primary.notes.replaced.join(', ')}.`, target, primary.context));
     }
     if (primary.notes.blanked.length) {
-      findings.push(
-        finding(
-          'info',
-          'preserved-empty-template',
-          `These rendered empty in v5.0.1 and are preserved as explicit empty templates: ${primary.notes.blanked.join(', ')}.`,
-          target,
-          primary.context
-        )
-      );
+      findings.push(finding('info', 'preserved-empty-template', `These rendered empty in v5.0.1 and are preserved as explicit empty templates: ${primary.notes.blanked.join(', ')}.`, target, primary.context));
     }
     setTargetSettings(data, target, settings);
-    targets.push({ target, outcome, contexts: list.map(o => o.context) });
+    targets.push({ target, outcome, contexts: list.map((o) => o.context) });
   }
 
   // Targets no dashboard page displayed (hidden or filtered stages) still get independent settings.
@@ -636,9 +511,7 @@ export function convertLegacyDashboardConfiguration(input: LegacyCaptureInput): 
         continue;
       }
       const table = isPlainObject(step.table) ? step.table : {};
-      const rows = (
-        table.rowConfig !== undefined ? table.rowConfig : builtInDashboardRowConfig()
-      ) as DashboardSettingsRowConfig[];
+      const rows = (table.rowConfig !== undefined ? table.rowConfig : builtInDashboardRowConfig()) as DashboardSettingsRowConfig[];
       const notes: ReconcileNotes = { replaced: [], blanked: [] };
       const compiled = indexCompiledTemplates(mergedWorkflowTable(recordType.name, step));
       setTargetSettings(
@@ -657,73 +530,41 @@ export function convertLegacyDashboardConfiguration(input: LegacyCaptureInput): 
         })
       );
       targets.push({ target, outcome: 'inactive', contexts: [] });
-      findings.push(
-        finding(
-          'info',
-          'not-displayed',
-          `${targetLabel(target)} was not shown on any v5.0.1 dashboard${step.hidden ? ' (hidden stage)' : ''}. Settings were created from its declaration.`,
-          target
-        )
-      );
+      findings.push(finding('info', 'not-displayed', `${targetLabel(target)} was not shown on any v5.0.1 dashboard${step.hidden ? ' (hidden stage)' : ''}. Settings were created from its declaration.`, target));
     }
   }
 
   // Overrides for targets that no longer exist are kept only in the recovery snapshot.
   for (const [recordTypeName, entry] of Object.entries(overrides.recordTypes ?? {})) {
     for (const stage of Object.keys(entry?.steps ?? {})) {
-      if (!recordTypes.get(recordTypeName)?.steps.some(s => s.name === stage)) {
-        findings.push(
-          finding(
-            'info',
-            'orphaned-override',
-            `Override for ${recordTypeName} / ${stage} has no matching workflow stage; it is kept only in the recovery snapshot.`
-          )
-        );
+      if (!recordTypes.get(recordTypeName)?.steps.some((s) => s.name === stage)) {
+        findings.push(finding('info', 'orphaned-override', `Override for ${recordTypeName} / ${stage} has no matching workflow stage; it is kept only in the recovery snapshot.`));
       }
     }
   }
   for (const [viewName, entry] of Object.entries(overrides.views ?? {})) {
     for (const step of Object.keys(entry?.steps ?? {})) {
-      if (!input.views?.[viewName]?.steps?.some(s => s.name === step)) {
-        findings.push(
-          finding(
-            'info',
-            'orphaned-override',
-            `Override for view ${viewName} / ${step} has no matching view step; it is kept only in the recovery snapshot.`
-          )
-        );
+      if (!input.views?.[viewName]?.steps?.some((s) => s.name === step)) {
+        findings.push(finding('info', 'orphaned-override', `Override for view ${viewName} / ${step} has no matching view step; it is kept only in the recovery snapshot.`));
       }
     }
   }
 
-  const uniqueFindings = Array.from(new Map(findings.map(f => [f.id, f])).values());
+  const uniqueFindings = Array.from(new Map(findings.map((f) => [f.id, f])).values());
   return {
     inputFingerprint: fingerprint(input),
     data,
     targets: targets.sort((a, b) => targetKey(a.target).localeCompare(targetKey(b.target))),
-    findings: uniqueFindings,
+    findings: uniqueFindings
   };
 }
 
 /** Human readable preflight summary for operators. */
 export function summariseLegacyConversion(result: LegacyConversionResult, brandName: string): string {
-  const lines = [
-    `Dashboard configuration preflight for brand "${brandName}"`,
-    `Input fingerprint: ${result.inputFingerprint}`,
-    '',
-  ];
-  const counts = result.targets.reduce<Record<string, number>>(
-    (acc, t) => ({ ...acc, [t.outcome]: (acc[t.outcome] ?? 0) + 1 }),
-    {}
-  );
-  lines.push(
-    `Targets: ${result.targets.length} (${
-      Object.entries(counts)
-        .map(([k, v]) => `${k}: ${v}`)
-        .join(', ') || 'none'
-    })`
-  );
-  const resolution = result.findings.filter(f => f.severity === 'resolution');
+  const lines = [`Dashboard configuration preflight for brand "${brandName}"`, `Input fingerprint: ${result.inputFingerprint}`, ''];
+  const counts = result.targets.reduce<Record<string, number>>((acc, t) => ({ ...acc, [t.outcome]: (acc[t.outcome] ?? 0) + 1 }), {});
+  lines.push(`Targets: ${result.targets.length} (${Object.entries(counts).map(([k, v]) => `${k}: ${v}`).join(', ') || 'none'})`);
+  const resolution = result.findings.filter((f) => f.severity === 'resolution');
   lines.push(`Findings requiring resolution: ${resolution.length}`, '');
   for (const f of result.findings) {
     lines.push(`- [${f.severity}] ${f.id} ${f.target ? targetLabel(f.target) + ': ' : ''}${f.message}`);

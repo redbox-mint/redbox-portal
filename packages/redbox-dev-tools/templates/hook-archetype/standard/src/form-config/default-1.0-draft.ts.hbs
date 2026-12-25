@@ -1,0 +1,4 @@
+import { FormConfigExports } from '@researchdatabox/redbox-core/dist/form-config';
+const draft = FormConfigExports['generated-view-only'];
+if (!draft) throw new Error('Missing core generated-view-only form');
+export default draft;

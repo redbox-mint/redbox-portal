@@ -15,14 +15,12 @@ import { ContextVariables } from '../../src/forms/ContextVariables';
 import { resolveRecordFormFingerprint } from '../../src/RecordFormFingerprint';
 import { mountFormDeliveryRoutes } from '../../src/http/express/formDelivery';
 import { ensureVocabularyPersistenceIndexes } from '../../src/persistence/vocabulary/preflight';
-import { initializeVocabularyPersistence, getVocabularyRepositories } from '../../src/persistence/vocabulary/runtime';
+import { initializeOwnedVocabularyPersistence, getVocabularyRepositories } from '../../src/persistence/vocabulary/runtime';
 import { dompurify } from '../../src/config/dompurify.config';
 import assert from 'node:assert/strict';
 import { mkdtemp, mkdir, writeFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { Services as TranslationRuntime } from '../../src/translations/Translation';
-import { execFile } from 'node:child_process';
-import { promisify } from 'node:util';
 import path from 'node:path';
 import { firstValueFrom } from 'rxjs';
 import { Services as WorkflowServices } from '../../src/workflows/WorkflowSteps';
@@ -46,7 +44,7 @@ import { BrandingModel } from '../../src/model/storage/BrandingModel';
 import type { RecordModel } from '../../src/model/storage/RecordModel';
 import { ensureConfigurationPersistenceIndexes } from '../../src/persistence/configuration/preflight';
 import {
-  initializeConfigurationPersistence,
+  initializeOwnedConfigurationPersistence,
   getConfigurationRepositories,
 } from '../../src/persistence/configuration/runtime';
 import { getReferenceRepositories } from '../../src/persistence/reference/runtime';
@@ -81,7 +79,7 @@ async function configurationFixture() {
     rootContext: '/portal',
     prepareRoutes: async (router, f, policies, recordTypes) => {
       await ensureConfigurationPersistenceIndexes(f.owner);
-      await initializeConfigurationPersistence(f.owner);
+      await initializeOwnedConfigurationPersistence(f.owner);
       const repository = getConfigurationRepositories(f.owner);
       const references = getReferenceRepositories(f.owner);
       const brands = [f.brand, f.otherBrand].map(row => Object.assign(new BrandingModel(), row));
@@ -166,12 +164,12 @@ async function configurationFixture() {
           .findOne({ redboxOid: oid }, { projection: { _id: 0 } });
       const workflowSteps = new WorkflowServices.WorkflowSteps({
         references,
-        config: { appmode: {}, workflow: {} },
+        config: { appmode: { bootstrapAlways: false }, workflow: {}, recordtype: {} },
         log: nothingLogger,
         initialiseDashboardSettings: async () => {},
       });
       await ensureVocabularyPersistenceIndexes(f.owner);
-      await initializeVocabularyPersistence(f.owner);
+      await initializeOwnedVocabularyPersistence(f.owner);
       const vocabulary = new VocabularyDomain.VocabularyService({
         repository: getVocabularyRepositories(f.owner),
         config: {},
@@ -237,6 +235,7 @@ async function configurationFixture() {
         workflowSteps,
         validation,
         records: {
+        resolveRelatedMetadata: async () => { throw new Error('Unexpected related metadata request'); },
           hasViewAccess,
           hasEditAccess,
           hasTransitionRoleAuthorization,
@@ -395,7 +394,6 @@ async function configurationFixture() {
       });
       await dashboardConfig.migrateLegacyConfiguration();
       await dashboardConfig.initialiseAfterBootstrap();
-      registerPersistenceResource(f.owner, 'dashboardDomain', { close: () => dashboardConfig.close() });
       registerPersistenceResource(f.owner, 'schemaDomain', { close: () => schema.close() });
       const dashboardTypes = new DashboardServices.DashboardTypes({
         references,
@@ -430,6 +428,8 @@ async function configurationFixture() {
         },
       });
       mountFormDeliveryRoutes(router, {
+        translateFormError: (brand, language, key) => translationRuntime.t(key, undefined, language ?? 'en', brand),
+        log: nothingLogger,
         delivery: {
           forms,
           recordTypes,
@@ -797,7 +797,15 @@ describe('configuration, translations and forms on standalone Mongo HTTP', funct
   it('serves the AppConfig form contract with masked secrets and rejects unknown definitions safely', async () => {
     const form = await read('/default/rdmp/appconfig/form/doiPublishing');
     assert.equal(form.response.status, 200);
-    assert.deepEqual(Object.keys(form.body as object).sort(), ['fieldOrder', 'model', 'schema']);
+    assert.deepEqual(Object.keys(form.body as object).sort(), [
+      'descriptionKey', 'fieldOrder', 'hasOverride', 'model', 'schema', 'secretFields', 'title',
+    ]);
+    const info = new ConfigModelRegistry().getModelInfo('doiPublishing');
+    const metadata = form.body as Record<string, unknown>;
+    assert.equal(metadata.hasOverride, true);
+    assert.equal(metadata.title, info.title);
+    assert.equal(metadata.descriptionKey, info.descriptionKey);
+    assert.deepEqual(metadata.secretFields, info.secretFields);
     assert(!JSON.stringify(form.body).includes('synthetic-doi-password'));
     assert(JSON.stringify(form.body).includes(APP_CONFIG_SECRET_MASK));
     assert.equal((await read('/default/rdmp/appconfig/form/missing')).response.status, 500);
@@ -836,14 +844,9 @@ describe('configuration, translations and forms on standalone Mongo HTTP', funct
       await f.identities.replaceMemberships('user', String(f.user.id), [f.role.id]);
     }
   });
-  it('serves the group without loading Sails, controllers, compatibility or the core barrel', () => {
-    assert.equal(Reflect.get(globalThis, 'sails'), undefined);
-    const forbidden =
-      /\/redbox-core\/src\/(?:compat\/|controllers\/|(?:index|CoreService|CoreController)\.ts$)|\/node_modules\/sails\//;
-    assert.deepEqual(
-      Object.keys(require.cache).filter(filename => forbidden.test(filename)),
-      []
-    );
+  it('serves the group without loading Sails, controllers, compatibility or the core barrel', async function () {
+    this.timeout(165000);
+    await require('./isolatedHttpImports.cjs')('ConfigurationMongo.test.ts');
   });
   it('retains an admitted configuration read and its cache after client abort until shutdown drains it', async () => {
     const slow = await configurationFixture();
@@ -892,7 +895,14 @@ describe('configuration, translations and forms on standalone Mongo HTTP', funct
         active: method === 'aaf' ? ['aaf'] : method.startsWith('oidc') ? ['oidc'] : [],
         local: { usernameField: 'dbUser', passwordField: 'dbPassword', postLoginRedir: 'db/welcome' },
         aaf: { opts: { secretOrKey: 'synthetic-db-aaf-secret' } },
-        oidc: method === 'oidc-named' ? [oidc] : oidc,
+        oidc:
+          method === 'oidc-named'
+            ? [
+                { ...oidc, identifier: 'omitted' },
+                { ...oidc, identifier: 'zero', discoverAttemptsMax: 0 },
+                { ...oidc, discoverAttemptsMax: 1 },
+              ]
+            : oidc,
       };
       const brand = Object.assign(new BrandingModel(), f.brand);
       try {
@@ -901,6 +911,7 @@ describe('configuration, translations and forms on standalone Mongo HTTP', funct
         const hydrated = (await f.appConfigs.loadAppConfigurationModel(brand.id)).auth;
         assert.deepEqual(hydrated.active, config.active);
         assert.equal(hydrated.local.postLoginRedir, 'db/welcome');
+        if (method === 'oidc-named') assert.deepEqual(hydrated.oidc, config.oidc);
         const passport = new Passport();
         const input = { passport, config: hydrated as AuthBrandConfig, accounts: {} as never, brand: () => brand };
         installLocalAuthentication(input);
@@ -911,6 +922,10 @@ describe('configuration, translations and forms on standalone Mongo HTTP', funct
         assert.equal(strategy('local')._passwordField, 'dbPassword');
         assert.equal(!!strategy('aaf-jwt'), method === 'aaf');
         assert.equal(!!strategy(method === 'oidc-named' ? 'oidc-institution' : 'oidc'), method.startsWith('oidc'));
+        if (method === 'oidc-named') {
+          assert.equal(strategy('oidc-omitted'), undefined);
+          assert.equal(strategy('oidc-zero'), undefined);
+        }
       } finally {
         await getConfigurationRepositories(f.owner).appConfigs.removeForBrandAndKey(brand.id, 'auth');
         await f.appConfigs.bootstrap();
@@ -918,7 +933,7 @@ describe('configuration, translations and forms on standalone Mongo HTTP', funct
     });
   it('executes the existing released-v5-selected Bruno form requests', async () => {
     const collection = path.resolve('../../test/bruno');
-    const result = await promisify(execFile)(
+    const result = await require('./nativeBruno.cjs').run(
       process.execPath,
       [
         path.join(collection, 'node_modules/@usebruno/cli/bin/bru.js'),
@@ -930,14 +945,14 @@ describe('configuration, translations and forms on standalone Mongo HTTP', funct
         '--env',
         'int-test',
         '--env-var',
-        'host=' + f.url,
+        'host=' + require('./nativeBruno.cjs')(f.url, '/portal').base,
         '--env-var',
         'token=pilot-api-token',
         '--reporter-skip-all-headers',
       ],
-      { cwd: collection, timeout: 30_000, maxBuffer: 1024 * 1024 }
+      { env: require('./nativeBruno.cjs')(f.url, '/portal').env, cwd: collection, timeout: 30_000, maxBuffer: 1024 * 1024 }
     );
-    console.log(result.stdout);
+    if (!result.stdout.trim()) throw new Error('Missing Bruno output');
   });
 });
 
@@ -1220,20 +1235,20 @@ describe('protected metadata writes on standalone Mongo HTTP', function () {
   });
   it('runs real Bruno metadata writes and observes their persisted result', async () => {
     const collection = path.resolve('test/http/fixtures/bruno-metadata-writes');
-    const result = await promisify(execFile)(
+    const result = await require('./nativeBruno.cjs').run(
       process.execPath,
       [
         path.resolve('../../test/bruno/node_modules/@usebruno/cli/bin/bru.js'),
         'run',
         '--env-var',
-        'host=' + f.url,
+        'host=' + require('./nativeBruno.cjs')(f.url, '/portal').base,
         '--env-var',
         'token=pilot-api-token',
         '--reporter-skip-all-headers',
       ],
-      { cwd: collection, timeout: 30000, maxBuffer: 1024 * 1024 }
+      { env: require('./nativeBruno.cjs')(f.url, '/portal').env, cwd: collection, timeout: 30000, maxBuffer: 1024 * 1024 }
     );
-    console.log(result.stdout);
+    if (!result.stdout.trim()) throw new Error('Missing Bruno output');
     assert.equal(
       (await f.translations.getEntry(Object.assign(new BrandingModel(), f.brand), 'en', 'translation', 'bruno-write'))
         ?.value,

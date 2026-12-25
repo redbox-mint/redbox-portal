@@ -4,8 +4,10 @@ services:
   playwright-mount:
     network_mode: host
     depends_on: !reset {}
-    volumes:
-      - '../../:/opt/redbox-portal'
+    volumes: !override
+      - '../../:/opt/redbox-portal:ro'
+      - '../../.tmp/playwright:/opt/redbox-portal/.tmp/playwright'
+      - '../../.tmp/junit/backend-playwright:/opt/redbox-portal/.tmp/junit/backend-playwright'
     environment:
       HTTP_PILOT_TEST_MONGO_URL: mongodb://127.0.0.1:34903/sr_p4_http
       HTTP_READ_SOLR_PORT: '34904'

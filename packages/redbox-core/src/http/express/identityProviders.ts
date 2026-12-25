@@ -43,18 +43,22 @@ export function installLocalAuthentication(input: IdentityProvidersInput): void 
 export function installAafAuthentication(input: IdentityProvidersInput): void {
   if (!input.config.active?.includes('aaf')) return;
   const options = input.config.aaf?.opts ?? {};
-  const strategyOptions = {
+  const key = options?.secretOrKey;
+  if (!(typeof key === 'string' && key.length > 0) && !Buffer.isBuffer(key)) {
+    throw new TypeError('AAF requires a verification key');
+  }
+  const strategyOptions: StrategyOptionsWithRequest = {
     issuer: 'https://rapid.aaf.edu.au',
     ...options,
+    secretOrKey: key,
     passReqToCallback: true,
     jwtFromRequest: ExtractJwt.fromBodyField('assertion'),
     jsonWebTokenOptions: {
-      issuer: 'https://rapid.aaf.edu.au',
       ignoreNotBefore: true,
       clockTolerance: 120,
       ...(options.jsonWebTokenOptions as object | undefined),
     },
-  } as StrategyOptionsWithRequest;
+  };
   input.passport.use(
     'aaf-jwt',
     new JwtStrategy(strategyOptions, (req: Request, payload: AnyRecord, done) => {
@@ -76,6 +80,8 @@ export async function installOidcAuthentication(input: IdentityProvidersInput): 
   const providers = Array.isArray(configured) ? configured : configured ? [configured] : [];
   if (!providers.length) throw new Error('OIDC is active without provider configuration');
   for (const provider of providers) {
+    // Array entries do not inherit the single-provider discovery defaults.
+    if (Array.isArray(configured) && (provider.discoverAttemptsMax ?? 0) <= 0) continue;
     const metadata = (provider.opts.client ?? {}) as Partial<import('openid-client').ClientMetadata> & {
       client_id?: string;
       redirect_uris?: string[];

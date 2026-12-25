@@ -1,3 +1,4 @@
+import type { BackoffStrategy } from 'agenda';
 import { z } from 'zod';
 import { agendaQueueDefaultOptions } from '../config/agendaQueueDefaults';
 import { datastores } from '../config/datastores.config';
@@ -5,6 +6,11 @@ import { storage } from '../config/storage.config';
 import { resolveDatastore, resolveSessionDatastore } from '../persistence/mongodb/configuration';
 import {
   ConfigurationError,
+  copy,
+  defineData,
+  own,
+  ownOptions,
+  inputKeys,
   isConfigurationObject,
   type ConfigurationInput,
   type ConfigurationLayer,
@@ -103,6 +109,13 @@ const agendaQueue = z
       .object({
         backend: backend.optional(),
         db: z.string().optional(),
+        mongoOptions: z
+          .object({
+            socketTimeoutMS: z.number().int().nonnegative().optional(),
+            waitQueueTimeoutMS: z.number().int().nonnegative().optional(),
+          })
+          .strict()
+          .optional(),
         collection: z.string().min(1).optional(),
         defaultLockLifetime: positive.optional(),
         processEvery: z.string().min(1).optional(),
@@ -133,6 +146,7 @@ const agendaQueue = z
           backend: backend.optional(),
           options: z
             .object({
+              backoff: z.custom<BackoffStrategy>(value => typeof value === 'function').optional(),
               lockLifetime: positive.optional(),
               lockLimit: z.number().int().nonnegative().optional(),
               concurrency: positive.optional(),
@@ -267,6 +281,15 @@ export const deploymentCommandLineInputs: Readonly<Record<string, ConfigurationI
   'stop-deadline-ms': deploymentEnvironmentInputs.REDBOX_STOP_DEADLINE_MS,
 };
 
+// Legacy deployments allowed one optional slash at each boundary. Never collapse interior separators.
+function legacyRootContext(value: unknown, source: string, key: string): string {
+  if (value === '' || value === '/') return '';
+  if (typeof value !== 'string' || !/^\/?[A-Za-z0-9_-]+(?:\/[A-Za-z0-9_-]+)*\/?$/.test(value))
+    throw new ConfigurationError(source, key, 'invalid legacy root context');
+  const path = value.endsWith('/') ? value.slice(0, -1) : value;
+  return path.startsWith('/') ? path : '/' + path;
+}
+
 /** Deliberate conversion of data, not a loader for Sails hooks, files, globals or middleware. */
 export function convertLegacyDeployment(
   values: Readonly<Record<string, unknown>>,
@@ -274,7 +297,9 @@ export function convertLegacyDeployment(
 ): ConfigurationLayer {
   const result: Record<string, unknown> = {};
   const server: Record<string, unknown> = {};
-  for (const [key, value] of Object.entries(values)) {
+  const data = copy(values, source, [], []);
+  if (!isConfigurationObject(data)) throw new ConfigurationError(source, 'root', 'expected an object');
+  for (const [key, value] of Object.entries(data)) {
     if (
       [
         'datastores',
@@ -286,15 +311,16 @@ export function convertLegacyDeployment(
         'agendaQueue',
       ].includes(key)
     )
-      result[key] = value;
-    else if (key === 'port') server.port = value;
-    else if (key === 'host') server.hostname = value;
-    else if (key === 'appUrl') server.publicUrl = value;
+      defineData(result, key, value);
+    else if (key === 'port') defineData(server, 'port', value);
+    else if (key === 'host') defineData(server, 'hostname', value);
+    else if (key === 'appUrl') defineData(server, 'publicUrl', value);
     else if (key === 'session' && value === false) {
       /* Sails' own session hook was disabled; ReDBox sessions are separate. */
     } else if (key === 'http' && isConfigurationObject(value)) {
       for (const [setting, entry] of Object.entries(value)) {
-        if (setting === 'rootContext' || setting === 'trustProxy') server[setting] = entry;
+        if (setting === 'rootContext') defineData(server, setting, legacyRootContext(entry, source, 'http.rootContext'));
+        else if (setting === 'trustProxy') defineData(server, setting, entry);
         else
           throw new ConfigurationError(
             source,
@@ -309,7 +335,7 @@ export function convertLegacyDeployment(
         'unsupported legacy key; move domain data to its typed section or convert lifecycle code to extension declarations'
       );
   }
-  if (Object.keys(server).length) result.server = server;
+  if (Object.keys(server).length) defineData(result, 'server', server);
   return { source, values: result };
 }
 
@@ -337,13 +363,16 @@ export function convertLegacyEnvironment(
     processEvery: 'PROCESS_EVERY',
     historyRetentionHours: 'HISTORY_RETENTION_HOURS',
   })) {
-    aliases['sails__agendaQueue_options_' + legacy] = 'REDBOX_AGENDA_' + canonical;
-    aliases['sails_agendaQueue__options__' + legacy] = 'REDBOX_AGENDA_' + canonical;
+    defineData(aliases, 'sails__agendaQueue_options_' + legacy, 'REDBOX_AGENDA_' + canonical);
+    defineData(aliases, 'sails_agendaQueue__options__' + legacy, 'REDBOX_AGENDA_' + canonical);
   }
   const converted: Record<string, string | undefined> = {};
-  for (const [key, value] of Object.entries(environment)) {
+  const canonical: Record<string, string> = {};
+  for (const key of inputKeys(environment, 'legacy environment')) {
+    const value = own(environment, key, 'legacy environment');
     if (value === undefined) continue;
-    const target = aliases[key];
+    if (typeof value !== 'string') throw new ConfigurationError('legacy environment', key, 'invalid input');
+    const target = Object.hasOwn(aliases, key) ? aliases[key] : undefined;
     if (/^sails_/i.test(key) && !target)
       throw new ConfigurationError(
         'legacy environment',
@@ -353,15 +382,12 @@ export function convertLegacyEnvironment(
     if (target) {
       if (Object.hasOwn(converted, target))
         throw new ConfigurationError('legacy environment', target, 'ambiguous legacy aliases');
-      converted[target] = value;
-    }
+      const convertedValue =
+        key === 'sails_http__rootContext' ? legacyRootContext(value, 'legacy environment', key) : value;
+      defineData(converted, target, convertedValue);
+    } else defineData(canonical, key, value);
   }
-  return {
-    ...converted,
-    ...Object.fromEntries(
-      Object.entries(environment).filter(([key, value]) => value !== undefined && !/^sails_/i.test(key))
-    ),
-  };
+  return { ...converted, ...canonical };
 }
 
 export async function loadDeploymentConfiguration(
@@ -372,6 +398,7 @@ export async function loadDeploymentConfiguration(
     readonly argv?: readonly string[];
   } = {}
 ): Promise<Readonly<DeploymentConfiguration>> {
+  options = ownOptions(options, 'startup');
   return loadStartupConfiguration({
     schema: deploymentSchema,
     core: deploymentDefaults(options.environment),

@@ -1,6 +1,5 @@
 /**
  * Built-in Log Configuration
- * (configuration.log)
  *
  * Configure the log level for your app, as well as the transport.
  *
@@ -17,12 +16,12 @@ import { cachePersistenceFailureForLog } from '../persistence/cache/errors';
 
 export { isPinoLogger } from '../utilities/PinoLoggerUtils';
 
-
 /**
  * The application log levels.
  * Retained for compatibility; equivalent to {@link AvailableLogLevels}.
  */
 export type ApplicationLogLevel = AvailableLogLevels;
+export type SailsLogLevel = ApplicationLogLevel;
 
 const initialLogLevel = 'verbose' as const;
 
@@ -73,7 +72,7 @@ function createPinoLogger(level?: AvailableLogLevels, destination?: DestinationS
     customLevels: customLevelMap,
     level: level ?? initialLogLevel,
     serializers: {
-      // Keep retained cache-persistence failures safe in all logger paths.
+      // Startup diagnostics can include the original cache error.
       err: error => cachePersistenceFailureForLog(error) ?? pino.stdSerializers.err(error),
     },
     hooks: {
@@ -117,7 +116,7 @@ function createPinoLogger(level?: AvailableLogLevels, destination?: DestinationS
 /**
  * Create a namespaced logger using the pino 'childlogger' feature.
  */
-function createNamespaceLogger(
+export function createNamespaceLogger(
   name: string,
   parentLogger: ILogger,
   prefix?: string,
@@ -132,13 +131,11 @@ function createNamespaceLogger(
     );
   }
 
-  const calcLevel: string | null = level ?? null;
-
   const bindings = { name: name };
   const options: Record<string, unknown> = {};
 
-  if (calcLevel !== null) {
-    options['level'] = calcLevel;
+  if (level != null) {
+    options['level'] = level;
   }
   if (prefix) {
     options['msgPrefix'] = prefix;
@@ -159,7 +156,27 @@ export const log: LogConfig = {
   inspect: false,
   level: initialLogLevel,
   customLogger: customLogger,
-  createNamespaceLogger: createNamespaceLogger,
+  createNamespaceLogger,
   createPinoLogger: createPinoLogger,
   requestChronicle: { ...defaultRequestChronicleSettings },
 };
+
+/** Resolve once per service construction using the owning application's logging configuration. */
+export function createServiceLogger(
+  name: string,
+  config: Pick<LogConfig, 'createNamespaceLogger' | 'customLogger'>,
+  fallback: ILogger
+): ILogger {
+  try {
+    const parent = config.customLogger;
+    if (!isPinoLogger(parent)) return fallback;
+    return config.createNamespaceLogger(name, parent);
+  } catch (error) {
+    try {
+      fallback.warn(`Could not create namespace logger '${name}', using the default logger.`, error);
+    } catch {
+      // A failed warning must not prevent fallback.
+    }
+    return fallback;
+  }
+}

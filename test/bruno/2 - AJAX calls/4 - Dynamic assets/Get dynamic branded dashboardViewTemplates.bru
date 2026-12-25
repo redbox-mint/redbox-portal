@@ -27,3 +27,7 @@ tests {
     expect(body).to.contain("default:");
   });
 }
+
+script:pre-request {
+  require("./bruno-helpers.js").guard(bru, req);
+}

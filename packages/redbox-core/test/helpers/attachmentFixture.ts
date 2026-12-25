@@ -1,4 +1,4 @@
-import { Services } from '../../src/persistence/storage/PrismaAttachmentRepository';
+import { Services } from '../../src/persistence/storage/PrismaAttachments';
 import { repositoryFixtures } from './repositoryFixtures';
 import { PersistenceError } from '../../src/persistence/errors';
 import { fixtureResult } from './serviceRepositories';

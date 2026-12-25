@@ -1,4 +1,8 @@
+import { bindPeopleSearch } from '../../config/peopleSearch.config';
 import { hasActiveHttpRequest, drainHttpRequests } from '../../middleware/requestLifetime';
+import { UserModel } from '../../model/storage/UserModel';
+import { getEmailRepository } from '../../persistence/email/runtime';
+import { emailTemplateDefinition, validateEmailTemplate, readEmailTemplateDefault, EmailTemplateError } from '../../integrations/EmailTemplates';
 import { firstValueFrom } from 'rxjs';
 import type { ILogger } from '@researchdatabox/sails-ng-common';
 import type { PortalConfiguration } from '../../configuration/portal';
@@ -12,7 +16,7 @@ import {
   hasActivePersistenceWork,
   drainAcceptedPersistenceWork,
 } from '../../persistence/runtime';
-import { Services as Email } from '../../integrations/Email';
+import { Services as Email, type EmailInput } from '../../integrations/Email';
 import { Services as Notifications } from '../../integrations/IntegrationNotifications';
 import { integrationNotificationState } from '../../integrations/IntegrationNotificationState';
 import { Services as Audits } from '../../queries/IntegrationAudits';
@@ -50,7 +54,7 @@ export function portalProviderPlan(
   data: ReturnType<typeof portalDataPlan>,
   input: {
     readonly env: Readonly<NodeJS.ProcessEnv>;
-    resolveEmailHook: ConstructorParameters<typeof Email.Email>[0]['resolveHook'];
+    resolveEmailHook: EmailInput['resolveHook'];
     retainFollowup<T>(work: Promise<T>): Promise<T>;
   }
 ) {
@@ -59,13 +63,30 @@ export function portalProviderPlan(
   const email = portalDomain(
     'email',
     [],
-    (input: ConstructorParameters<typeof Email.Email>[0]) => new Email.Email(input),
+    (input: EmailInput) => new Email.Email(input),
     noDomainResources,
     (value): value is Email.Email => value instanceof Email.Email,
-    () => ({
+    (): EmailInput => ({
       config: config.emailnotification,
       log,
-      templateContext: config,
+      templateContext: { ...config, appUrl: config.server.publicUrl, http: { rootContext: config.server.rootContext } },
+      brand: id => ref.branding.get().getBrandById(id),
+      enrich: (record, context, request) => data.records.get().enrichWithRelatedMetadata(record, context, request),
+      sanitize: body => ref.sanitizer.get().sanitizeEmail(body),
+      resolveTemplate: async (templateId, brandId) => {
+        const mail = config.emailnotification;
+        if (brandId === undefined) return readEmailTemplateDefault(templateId, mail);
+        if (!ref.branding.get().getBrandById(brandId)) throw new Error('Unknown email brand.');
+        emailTemplateDefinition(templateId, mail);
+        const row = await getEmailRepository(owner).live({ brandId, templateId });
+        if (!row) return readEmailTemplateDefault(templateId, mail);
+        validateEmailTemplate(row, true, undefined, mail);
+        if (row.brandId !== brandId || row.templateId !== templateId || row.uid !== JSON.stringify([brandId, templateId])
+          || !Number.isSafeInteger(row.revision) || row.revision < 1)
+          throw new EmailTemplateError('INVALID_TEMPLATE', 'Invalid stored template identity or revision.');
+        const { subject, body, format, id, revision } = row;
+        return { subject, body, format, templateId, brandId, id, revision, source: 'override' };
+      },
       resolveHook: input.resolveEmailHook,
       runAcceptedWork: operation => runAcceptedPersistenceWork(owner, operation),
       retainFollowup: work => {
@@ -175,6 +196,7 @@ export function portalProviderPlan(
         log,
         translate: key => ref.translation.get().t(key),
         configuration: {
+          resolveBrand: record => doiConfiguration.resolveDoiPublishingBrand(configuration, record),
           record: record => doiConfiguration.resolveDoiPublishingConfig(configuration, record),
           brand: brand => doiConfiguration.resolveDoiPublishingConfigForBrand(configuration, brand),
         },
@@ -252,6 +274,7 @@ export function portalProviderPlan(
       value instanceof FigshareVocabulary.FigshareVocabularyService,
     () => ({
       runAcceptedWork: operation => runAcceptedPersistenceWork(owner, operation),
+      claims: getCacheEntryRepository(owner),
       repository: getVocabularyRepositories(owner),
       log,
       brandName: id => {
@@ -279,9 +302,21 @@ export function portalProviderPlan(
     (value): value is ReturnType<typeof createFigshareProvider> =>
       dictionary(value) && value.service instanceof Figshare.FigshareService,
     () => ({
+      availableBrands: () => ref.branding.get().getAvailable(),
       configuration: figshareConfiguration,
+      webIdentity: {
+        async userById(id) {
+          const account = await firstValueFrom(data.users.get().getUserWithId(id));
+          return account && Object.assign(new UserModel(), account);
+        },
+        enabled: brand => appConfig(brand.name)?.figsharePublishing?.administrationEnabled === true,
+        adminId: brand => ref.roles.get().getAdmin(brand)?.id,
+      },
       records: data.records.get(),
-      user: name => firstValueFrom(data.users.get().getUserWithUsername(name)),
+      user: async name => {
+        const user = await firstValueFrom(data.users.get().getUserWithUsername(name));
+        return user && Object.assign(new UserModel(), user);
+      },
       recordType: (brand, name) => firstValueFrom(ref.types.get().get(brand, name)),
       workflowStep: (type, name) => firstValueFrom(ref.workflows.get().get(type, name)),
       eligible: (...args) => data.intents.currentExecutionEligible(...args),
@@ -318,6 +353,9 @@ export function portalProviderPlan(
     figshareVocabulary,
     figshare,
     orcid,
+    peopleSearch: bindPeopleSearch(config.peopleSearch, (givenNames, surname, page) =>
+      orcid.get().searchOrcid(givenNames, surname, page)
+    ),
   };
 
   function cacheExpiry(): number {

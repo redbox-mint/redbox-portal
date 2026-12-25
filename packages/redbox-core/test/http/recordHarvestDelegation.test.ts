@@ -17,7 +17,7 @@ describe('Owned harvest HTTP delegation', function () {
   const types = { get: sinon.stub() };
   beforeEach(async () => {
     types.get.returns(of({ name: 'dataset' }));
-    for (const stub of Object.values(harvest)) (stub.reset(), stub.resolves({ success: true }));
+    for (const stub of Object.values(harvest)) { stub.reset(); stub.resolves({ success: true }); }
     f = await httpRouteFixture((router, input) =>
       mountHarvestMutationRoutes(router, { ...input, harvest, recordTypes: types })
     );

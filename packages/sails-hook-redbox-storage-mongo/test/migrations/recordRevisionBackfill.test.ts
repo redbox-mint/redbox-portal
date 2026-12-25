@@ -1,9 +1,20 @@
+import { rejects } from 'node:assert/strict';
+import { registerRedboxMigrations, RECORD_REVISION_BACKFILL_MIGRATION_NAME } from '../../src/migrations';
 const { expect } = require('chai');
 const sinon = require('sinon');
 import { inspect } from 'node:util';
 import { runRecordRevisionBackfill } from '../../src/persistence/recordRevisionBackfill';
 
 describe('record revision migration policy', function () {
+  it('registers synchronously and rejects missing owner context before backfill', async () => {
+    const migrations = registerRedboxMigrations();
+    expect(migrations.map(migration => migration.name)).to.deep.equal([RECORD_REVISION_BACKFILL_MIGRATION_NAME]);
+    await rejects(migrations[0]!.up(), {
+      name: 'TypeError',
+      message: 'Record revision backfill requires a persistence owner.',
+    });
+  });
+
   it('runs bounded active and tombstone batches and reports totals', async () => {
     const backfill = sinon.stub();
     backfill.withArgs('active', 1).resolves({ updated: 2, batches: 2 });

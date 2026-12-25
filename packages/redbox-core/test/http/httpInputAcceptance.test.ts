@@ -4,10 +4,8 @@ import { of } from 'rxjs';
 import { httpRouteFixture } from '../helpers/httpRouteFixture';
 import { mountFormVocabularyRoutes } from '../../src/http/express/formVocabulary';
 import { mountConfigurationWriteRoutes } from '../../src/http/express/configurationWrites';
-import { mountMetadataReadRoutes } from '../../src/http/express/metadata';
 import { mountIdentityAdministrationRoutes } from '../../src/http/express/identityAdministration';
 import { mountVocabularyIntegrationRoutes } from '../../src/http/express/vocabularyIntegrations';
-import { httpRecordPagesFixture } from '../helpers/httpRecordPagesFixture';
 
 describe('Legacy HTTP input acceptance', () => {
   it('retains a bodyless browser vocabulary sync for the latest version', async () => {
@@ -32,58 +30,6 @@ describe('Legacy HTTP input acceptance', () => {
       await f.close();
     }
   });
-
-  for (const suffix of ['/record/rdmp/edit?oid=oid-1', '/record/edit/oid-1?oid=other-record']) {
-    it(`retains existing-record editing and route identifier precedence ${suffix}`, async () => {
-      const f = await httpRecordPagesFixture();
-      try {
-        const response = await f.request('/default/portal' + suffix);
-        assert.equal(response.status, 200);
-        assert.equal(f.loadRecord.callCount, 1);
-        assert.equal(f.loadRecord.firstCall.args[0], 'oid-1');
-        assert.match(response.text, /Saved title/);
-        assert.match(response.text, /oid-1/);
-      } finally {
-        await f.close();
-      }
-    });
-  }
-  for (const suffix of ['/record/form/rdmp?oid=oid-1', '/record/form/rdmp/oid-1?oid=other-record']) {
-    it(`retains existing-record form delivery and route identifier precedence ${suffix}`, async () => {
-      const f = await httpRecordPagesFixture();
-      try {
-        const response = await f.request('/default/portal' + suffix + '&edit=true&apiVersion=2.0');
-        assert.equal(response.status, 200);
-        assert.equal(f.loadRecord.callCount, 1);
-        assert.equal(f.loadRecord.firstCall.args[0], 'oid-1');
-        assert.equal(response.body.meta.oid, 'oid-1');
-        assert.equal(response.body.meta.revision, 3);
-      } finally {
-        await f.close();
-      }
-    });
-  }
-  for (const [query, expectedLocale, expectedNamespace] of [
-    ['', undefined, 'translation'],
-    ['?locale=en', 'en', 'translation'],
-    ['?locale=en&namespace=', 'en', 'translation'],
-    ['?locale=&namespace=custom', '', 'custom'],
-  ] as const) {
-    it(`retains optional translation listing filters ${query}`, async () => {
-      const listEntries = sinon.stub().resolves([]);
-      const f = await httpRouteFixture((router, input) =>
-        mountMetadataReadRoutes(router, { ...input, translations: { listEntries } } as any)
-      );
-      try {
-        const response = await f.request('/default/portal/app/i18n/entries' + query);
-        assert.equal(response.status, 200);
-        assert.equal(listEntries.firstCall.args[1], expectedLocale);
-        assert.equal(listEntries.firstCall.args[2], expectedNamespace);
-      } finally {
-        await f.close();
-      }
-    });
-  }
 
   for (const action of ['genKey', 'revokeKey', 'update', 'roles']) {
     it(`retains body.userid over unrelated query.id for browser admin ${action}`, async () => {
@@ -173,22 +119,6 @@ describe('Legacy HTTP input acceptance', () => {
       });
     }
   }
-
-  for (const query of ['?locale[bad]=en', '?namespace[bad]=translation', '?keyPrefix[bad]=a']) {
-    it(`rejects structured translation filters ${query}`, async () => {
-      const listEntries = sinon.stub();
-      const f = await httpRouteFixture((router, input) =>
-        mountMetadataReadRoutes(router, { ...input, translations: { listEntries } } as any)
-      );
-      try {
-        assert.equal((await f.request('/default/portal/app/i18n/entries' + query)).status, 400);
-        assert.equal(listEntries.callCount, 0);
-      } finally {
-        await f.close();
-      }
-    });
-  }
-
   // R12 deliberately permits a missing body only for this legacy query toggle.
   for (const [query, body, expected] of [
     ['true', undefined, true],

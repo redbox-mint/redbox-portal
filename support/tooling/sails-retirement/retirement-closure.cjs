@@ -4,11 +4,19 @@ const { execFileSync } = require('node:child_process');
 const fs = require('node:fs');
 const path = require('node:path');
 const ts = require('typescript');
-const git = (...args) => execFileSync('git', args, { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
+const git = (...args) => execFileSync('git', ['--no-replace-objects', '-c', 'core.quotePath=false', ...args], { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
+function committedFiles(id) {
+  if (!/^[0-9a-f]{40}$/.test(id || '') || git('cat-file', '-t', id) !== 'commit\n')
+    throw new Error('Expected full commit OID');
+  if (git('rev-parse', '--show-prefix') !== '\n') throw new Error('Run from repository root');
+  const names = git('ls-tree', '-rz', '--name-only', id).split('\0');
+  if (names.pop() !== '' || !names.length || names.some(name => /[:\x00-\x1f"\\\ufffd]/.test(name)))
+    throw new Error('Empty tree or ambiguous Git path');
+  return names;
+}
 function grep(...args) {
   try {
-    return git('grep', ...args)
-      .trim()
+    return git('grep', '--no-color', '--full-name', ...args)
       .split('\n')
       .filter(Boolean);
   } catch (error) {
@@ -16,9 +24,11 @@ function grep(...args) {
     throw error;
   }
 }
-const treeIndex = process.argv.indexOf('--tree');
-const tree = treeIndex >= 0 ? path.resolve(process.argv[treeIndex + 1]) : null;
-const commit = tree ? null : git('rev-parse', `${process.argv[2] || 'HEAD'}^{commit}`).trim();
+const artifact = process.argv[2] === '--tree';
+if (process.argv.length !== (artifact ? 4 : 3) || (artifact && !process.argv[3]))
+  throw new Error('Specify one commit or --tree directory');
+const tree = artifact ? fs.realpathSync(process.argv[3]) : null;
+const commit = artifact ? null : process.argv[2];
 const violations = [],
   classified = [],
   dependencies = [];
@@ -41,87 +51,133 @@ const forbidden = name => {
     leaf.startsWith('waterline-')
   );
 };
+const script = file => /\.(?:[cm]?[jt]s|[jt]sx)(?:\.hbs)?$/i.test(file);
+const artifactFile = file => script(file) || /\.(?:json|hbs|sh|ya?ml|ejs|template)$/i.test(file);
+const aliasScripts = new Set();
+const acceptanceFile = 'test/fixtures/sails-retirement/http-acceptance.current.json';
+const promotionFiles = new Map([
+  ['support/specs/waterline-retirement/evidence/p8-v/runners/run-promotion.sh', 'ac753fe09206113429a20cea482ad3ab11e74dfb384e7a97ecd4fb345908e1ac'],
+  ['support/specs/waterline-retirement/evidence/p9-b/runners/run-promotion.sh', '397d3ac01ac89ba9e9ecd415b6a3c5b4aa608fb6ae29fca11f8cbddb1b27ee17'],
+]);
+const digest = text => require('node:crypto').createHash('sha256').update(text).digest('hex');
+// Independent #5077 route and input projection. Never derive the expected hash from the audited tree.
+function inspectAcceptance(source) {
+  const snapshot = JSON.parse(source);
+  // Require the generator's encoding, including unique keys and unescaped source excerpts.
+  if (JSON.stringify(snapshot, null, 2) + '\n' !== source || !Array.isArray(snapshot.rows))
+    throw new Error('Invalid HTTP acceptance serialization');
+  const identity = snapshot.rows.map(row => [
+    ...['id', 'method', 'path', 'controller', 'action'].map(key => Object.hasOwn(row, key) ? [row[key]] : []),
+    ...['file', 'action', 'line', 'inputs'].map(key => Object.hasOwn(row.baseline, key) ? [row.baseline[key]] : []),
+  ]);
+  if (digest(JSON.stringify([snapshot.baseline, identity])) !== 'a3022e1983b5cba441642756fe7f0d06c621650a2f575b09a69e9ad08fdab707')
+    throw new Error('Changed HTTP acceptance route or input identity');
+  let excerpts = 0;
+  for (const row of snapshot.rows) {
+    for (const input of row.baseline.inputs ?? []) {
+      if (/\bsails\.(?:config|log)\b/.test(input.context)) {
+        excerpts++;
+        input.context = '';
+      }
+    }
+  }
+  // Inspect keys and values before HTML and shell comment handling. JSON has neither.
+  const remainder = JSON.stringify(snapshot);
+  if (/\b(?:sails|Sails)\.[A-Za-z]|\bsails_[A-Za-z_]|sails (?:lift|lower)/.test(remainder))
+    throw new Error('Unexpected legacy content outside frozen HTTP excerpts');
+  return { excerpts, remainder };
+}
 let files, read;
 if (!tree) {
-  files = git('ls-tree', '-r', '--name-only', commit).trim().split('\n');
+  files = committedFiles(commit);
   const candidates = new Set(
     grep(
       '-l',
       '-I',
       '-E',
-      'sails|Sails|waterline|skipper|@sailshq|req\\.(file|param|allParams|validate)|res\\.(view|ok|badRequest|serverError|notFound|forbidden|negotiate|jsonx)|io\\.socket|declare[[:space:]]+((const|var|let)[[:space:]]+[[:alnum:]_]*Service|global)',
+      '(^|[^[:alnum:]_$])(req|res|io)([^[:alnum:]_$]|$)|sails|Sails|waterline|skipper|@sailshq|req\\.(file|param|allParams|validate)|res\\.(view|ok|badRequest|serverError|notFound|forbidden|negotiate|jsonx)|io\\.socket|declare[[:space:]]+((const|var|let)[[:space:]]+[[:alnum:]_]*Service|global)',
       commit,
       '--',
       '.'
     ).map(file => file.slice(commit.length + 1))
   );
-  files = files.filter(file => candidates.has(file) || /package(?:-lock)?\.json$/.test(file));
+  const tracked = new Set(files);
+  for (const file of candidates) if (!tracked.has(file)) throw new Error('Untracked grep result');
+  files = files.filter(file => file === acceptanceFile || promotionFiles.has(file) || candidates.has(file) || /package(?:-lock)?\.json$/.test(file));
   read = file => git('show', `${commit}:${file}`);
 } else {
-  files = [];
+  const selected = new Set();
+  const relativeName = real => path.relative(tree, real).split(path.sep).join('/');
   const seen = new Set();
-  function walk(directory, relative = '') {
-    const real = fs.realpathSync(directory);
+  const manifestDirs = new Set();
+  // Only resolve a child after checking its parent. Broken links fail closed.
+  function checked(full, optional = false) {
+    if (optional && !fs.lstatSync(full, { throwIfNoEntry: false })) return null;
+    const real = fs.realpathSync(full);
+    const rel = path.relative(tree, real);
+    if (path.isAbsolute(rel) || rel === '..' || rel.startsWith('..' + path.sep))
+      throw new Error('Artifact link escapes root: ' + full);
+    return real;
+  }
+  function walk(directory) {
+    const real = checked(directory);
     if (seen.has(real)) return;
     seen.add(real);
-    for (const item of fs.readdirSync(directory, { withFileTypes: true })) {
+    const relative = relativeName(real);
+    for (const item of fs.readdirSync(real, { withFileTypes: true })) {
       if (['.git', 'coverage', 'test-results', 'playwright-report'].includes(item.name)) continue;
-      if (item.name === '.tmp') {
-        const publicAssets = path.join(directory, '.tmp/public');
-        if (fs.existsSync(publicAssets)) walk(publicAssets, relative ? relative + '/.tmp/public' : '.tmp/public');
-        continue;
-      }
       const name = relative ? relative + '/' + item.name : item.name;
-      const full = path.join(directory, item.name);
-      if (item.isDirectory() || (item.isSymbolicLink() && fs.statSync(full).isDirectory())) {
-        // Third-party source isn't owned code; inspect every installed manifest below separately.
-        if (item.name === 'node_modules') {
-          manifests(full, name);
-          for (const entry of fs.readdirSync(full)) {
-            const installed = path.join(full, entry);
-            if (!fs.statSync(installed).isDirectory()) continue;
-            function inspectPackage(directory, relative) {
-              const manifest = path.join(directory, 'package.json');
-              if (!fs.statSync(directory).isDirectory() || !fs.existsSync(manifest)) return;
-              const pkg = JSON.parse(fs.readFileSync(manifest, 'utf8'));
-              if (pkg.redbox || /^(?:redbox-hook-|@researchdatabox\/)/.test(pkg.name || '')) walk(directory, relative);
-            }
-            if (entry.startsWith('@')) {
-              for (const packageName of fs.readdirSync(installed))
-                inspectPackage(path.join(installed, packageName), name + '/' + entry + '/' + packageName);
-            } else if (!entry.startsWith('.')) inspectPackage(installed, name + '/' + entry);
-          }
-        } else walk(full, name);
-      } else if (/\.(?:[cm]?js|tsx?|json|hbs|sh|ya?ml|ejs|template)$/.test(name)) files.push(name);
+      const full = checked(path.join(real, item.name));
+      if (item.name === '.tmp') {
+        const assets = checked(path.join(full, 'public'), true);
+        if (assets) walk(assets);
+      } else if (fs.statSync(full).isDirectory()) {
+        if (item.name === 'node_modules') manifests(full);
+        else walk(full);
+      } else {
+        const physical = relativeName(full);
+        if (artifactFile(physical)) selected.add(physical);
+        if (physical !== name && artifactFile(name)) {
+          // An alias may introduce a script suffix or a manifest role. Never
+          // borrow a location-specific fixture exception from the link name.
+          if (script(name) && !script(physical)) {
+            aliasScripts.add(name);
+            selected.add(name);
+          } else if (!script(name)) selected.add(name);
+        }
+      }
     }
   }
-  function manifests(directory, relative) {
-    for (const item of fs.readdirSync(directory, { withFileTypes: true })) {
+  function manifests(directory, scoped = false) {
+    const real = checked(directory);
+    const key = (scoped ? 'scope:' : 'modules:') + real;
+    if (manifestDirs.has(key)) return;
+    manifestDirs.add(key);
+    const relative = relativeName(real);
+    for (const item of fs.readdirSync(real, { withFileTypes: true })) {
       if (item.name.startsWith('.')) continue;
-      const full = path.join(directory, item.name),
-        name = relative + '/' + item.name;
+      const full = checked(path.join(real, item.name));
+      const name = relative ? relative + '/' + item.name : item.name;
       if (!fs.statSync(full).isDirectory()) continue;
-      if (item.name.startsWith('@')) {
-        manifests(full, name);
+      if (!scoped && item.name.startsWith('@')) {
+        manifests(full, true);
         continue;
       }
-      const manifest = path.join(full, 'package.json');
-      if (fs.existsSync(manifest)) {
+      const manifest = checked(path.join(full, 'package.json'), true);
+      if (manifest) {
         const pkg = JSON.parse(fs.readFileSync(manifest, 'utf8'));
         if (forbidden(pkg.name || item.name))
-          dependencies.push({
-            file: name + '/package.json',
-            name: pkg.name,
-            version: pkg.version,
-            reason: 'Installed package',
-          });
+          dependencies.push({ file: name + '/package.json', name: pkg.name || item.name,
+            version: pkg.version, reason: 'Installed package' });
+        if (pkg.redbox || /^(?:redbox-hook-|@researchdatabox\/)/.test(pkg.name || '')) walk(full);
       }
-      const nested = path.join(full, 'node_modules');
-      if (fs.existsSync(nested)) manifests(nested, name + '/node_modules');
+      const nested = checked(path.join(full, 'node_modules'), true);
+      if (nested) manifests(nested);
     }
   }
   walk(tree);
-  read = file => fs.readFileSync(path.join(tree, file), 'utf8');
+  files = [...selected].sort();
+  read = file => fs.readFileSync(checked(path.join(tree, file)), 'utf8');
 }
 const fixtureFiles = new Set(['record-hook-names.cjs', 'persisted-record-hooks.cjs', 'portal-reference.cjs']);
 const wsuConversionNames = {
@@ -140,8 +196,29 @@ const dataFixtures = new Set([
   'support/tooling/sails-retirement/source-inventory.json',
 ]);
 const doc = file => /(^|\/)(?:support\/(?:specs|wiki|docs)\/|skills\/)/.test(file) || /\.md(?:\.hbs)?$/.test(file);
-for (const file of files) {
-  const source = read(file);
+for (const input of files) {
+  let source = read(input);
+  const file = aliasScripts.has(input) ? 'linked-source/' + Buffer.from(input).toString('hex') + path.extname(input.replace(/\.hbs$/i, '')) : input;
+  if (file === acceptanceFile) {
+    try {
+      const { excerpts, remainder } = inspectAcceptance(source);
+      classified.push({ file, reason: 'Pinned #5077 HTTP baseline input contexts', excerpts });
+      source = remainder;
+    } catch {
+      violations.push({ file, reason: 'Invalid or changed HTTP acceptance evidence' });
+      continue;
+    }
+  }
+  if (promotionFiles.has(file)) {
+    if (digest(source) !== promotionFiles.get(file)) {
+      violations.push({ file, reason: 'Changed historical promotion executable' });
+      continue;
+    } else {
+      // Only the frozen environment reset is evidence. Scan the remaining script normally.
+      source = source.replace(/^unset sails_persistence__groups__(?:vocabulary|branding)__backend RBPORTAL_(?:VOCABULARY|BRANDING)_BACKEND$/m, '');
+      classified.push({ file, reason: 'Pinned #5077 promotion environment reset' });
+    }
+  }
   if (dataFixtures.has(file)) {
     try {
       JSON.parse(source);
@@ -172,12 +249,13 @@ for (const file of files) {
     continue;
   }
   if (
+    !(script(file) && /\b(?:req|res|io)\b/.test(source)) &&
     !/sails|Sails|waterline|skipper|@sailshq|req\.(?:file|param|allParams|validate)|res\.(?:view|ok|badRequest|serverError|notFound|forbidden|negotiate|jsonx)|io\.socket|declare\s+(?:(?:const|var|let)\s+\w+Service|global)/.test(
       source
     )
   )
     continue;
-  if (doc(file)) {
+  if (doc(file) && !script(file) && !/\.(?:sh|ejs|template|hbs)$/i.test(file)) {
     classified.push({ file, reason: 'Documentation/historical evidence or agent guidance' });
     continue;
   }
@@ -185,7 +263,7 @@ for (const file of files) {
     classified.push({ file, reason: 'Ignored historical artifact names' });
     continue;
   }
-  if (!/\.(?:[cm]?js|tsx?)(?:\.hbs)?$/.test(file)) {
+  if (!script(file)) {
     let executableText = source;
     let previous;
     // Removing one comment can join fragments into another opening delimiter.
@@ -240,13 +318,25 @@ for (const file of files) {
         return;
       }
     }
-    if (ts.isPropertyAccessExpression(node) && ts.isIdentifier(node.expression)) {
+    if (ts.isPropertyAccessExpression(node) || ts.isElementAccessExpression(node)) {
+      const unwrap = expression => {
+        while (ts.isParenthesizedExpression(expression) || ts.isNonNullExpression(expression) ||
+          ts.isAsExpression(expression) || ts.isTypeAssertionExpression(expression) ||
+          ts.isSatisfiesExpression(expression)) expression = expression.expression;
+        return expression;
+      };
+      const receiver = unwrap(node.expression);
+      const key = ts.isElementAccessExpression(node) && node.argumentExpression
+        ? unwrap(node.argumentExpression) : undefined;
+      const member = ts.isPropertyAccessExpression(node) ? node.name.text
+        : key && ts.isStringLiteralLike(key) ? key.text : undefined;
       const oldHelpers = {
         req: /^(?:file|param|allParams|validate)$/,
         res: /^(?:view|ok|badRequest|serverError|notFound|forbidden|negotiate|jsonx)$/,
         io: /^socket$/,
       };
-      if (Object.hasOwn(oldHelpers, node.expression.text) && oldHelpers[node.expression.text].test(node.name.text)) {
+      if (ts.isIdentifier(receiver) && Object.hasOwn(oldHelpers, receiver.text) &&
+          oldHelpers[receiver.text].test(member)) {
         const ownedParameterInput =
           /\/redbox-core\/(?:src|dist)\/(?:forms\/ContextVariables|queries\/Reports)\.[jt]s$/.test(file);
         const fixtureParameterInput =
@@ -254,7 +344,8 @@ for (const file of files) {
             file
           );
         if (
-          node.expression.text === 'req' &&
+          ts.isPropertyAccessExpression(node) && !node.questionDotToken &&
+          ts.isIdentifier(node.expression) && node.expression.text === 'req' &&
           node.name.text === 'param' &&
           (ownedParameterInput || fixtureParameterInput)
         )

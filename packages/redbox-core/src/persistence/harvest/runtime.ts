@@ -1,8 +1,9 @@
+import type { PersistenceOwner } from '../owner';
 import type { HarvestRepositories } from './HarvestRepositories';
 import { definePersistenceGroup } from '../groupRuntime';
 import { prismaDatabase } from '../runtime';
 
-const group = definePersistenceGroup<HarvestRepositories>('harvest', async app => {
+const group = definePersistenceGroup<HarvestRepositories, PersistenceOwner>('harvest', async app => {
   const { inspectHarvestPersistence }: typeof import('./preflight') = require('./preflight');
   const { requirePersistenceIndex }: typeof import('../indexes') = require('../indexes');
   (await inspectHarvestPersistence(app)).forEach(requirePersistenceIndex);
@@ -15,3 +16,5 @@ const group = definePersistenceGroup<HarvestRepositories>('harvest', async app =
 
 export const initializeHarvestPersistence = group.initialize;
 export const getHarvestRepositories = group.get;
+
+export const initializeOwnedHarvestPersistence = group.initializeOwned;

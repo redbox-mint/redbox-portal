@@ -1,14 +1,13 @@
 import { seedReadSearch } from './seedReadSearch';
 import assert from 'node:assert/strict';
-import { execFile } from 'node:child_process';
-import { promisify } from 'node:util';
 import path from 'node:path';
 import { readFixture } from './readFixture';
 import { queryReadRoutes } from '../../src/http/express/queryReads';
 
 describe('owned query reads on Mongo and Solr', () => {
   let f: Awaited<ReturnType<typeof readFixture>>;
-  before(async () => {
+  before(async function () {
+    this.timeout(45_000);
     f = await readFixture();
   });
   after(async () => {
@@ -19,7 +18,7 @@ describe('owned query reads on Mongo and Solr', () => {
     const text = await response.text();
     return { response, body: text ? JSON.parse(text) : {} };
   }
-  it('mounts exactly the accepted 25 declarations', () => assert.equal(queryReadRoutes.length, 25));
+  it('mounts exactly the accepted 28 declarations', () => assert.equal(queryReadRoutes.length, 28));
   it('reads persisted report configurations through API and admin variants', async () => {
     for (const prefix of ['/api', '/admin']) {
       const list = await read(prefix + '/report-config');
@@ -67,7 +66,15 @@ describe('owned query reads on Mongo and Solr', () => {
       headers: { ...f.headers, 'Content-Type': 'application/json' },
       body: JSON.stringify(body),
     });
+    const previewResponse = api.clone();
     assert.equal(api.status, 200, await api.text());
+    const preview = await previewResponse.json();
+    assert.equal(preview.valid, true);
+    assert.equal(preview.success, true);
+    assert.equal(preview.deadlineEnforced, true);
+    assert.equal(preview.total, 2);
+    assert.deepEqual(preview.records.map((row: { oid: string }) => row.oid).sort(), ['private-record', 'read-record']);
+    assert.ok(!JSON.stringify(preview.records).includes('other-record'));
     assert.equal(await f.reports.getConfig(Object.assign({}, f.brand) as never, 'preview'), null);
     const browser = await fetch(f.url + '/default/rdmp/admin/report-config/preview', {
       method: 'POST',
@@ -154,20 +161,22 @@ describe('owned query reads on Mongo and Solr', () => {
     }
     assert.equal((await read('/api/report-config')).response.status, 200);
   });
-  it('runs Bruno requests against the owned HTTP host', async () => {
+  it('runs Bruno requests against the owned HTTP host', async function () {
+    this.timeout(45_000);
     const collection = path.resolve('test/http/fixtures/bruno-query-reads');
     const cli = path.resolve('../../test/bruno/node_modules/@usebruno/cli/bin/bru.js');
-    const result = await promisify(execFile)(
+    const result = await require('./nativeBruno.cjs').run(
       process.execPath,
-      [cli, 'run', '--env-var', 'host=' + f.url, '--env-var', 'token=pilot-api-token', '--reporter-skip-all-headers'],
-      { cwd: collection, timeout: 30000, maxBuffer: 1024 * 1024 }
+      [cli, 'run', '--env-var', 'host=' + require('./nativeBruno.cjs')(f.url, '').base, '--env-var', 'token=pilot-api-token', '--reporter-skip-all-headers'],
+      { env: require('./nativeBruno.cjs')(f.url, '').env, cwd: collection, timeout: 30000, maxBuffer: 1024 * 1024 }
     );
-    console.log(result.stdout);
+    if (!result.stdout.trim()) throw new Error('Missing Bruno output');
   });
 });
 
 describe('owned query read request lifetime', () => {
-  it('retains an admitted Mongo read after abort and waits before closing persistence', async () => {
+  it('retains an admitted Mongo read after abort and waits before closing persistence', async function () {
+    this.timeout(45_000);
     const f = await readFixture();
     const delay = f.delayRead();
     const controller = new AbortController();

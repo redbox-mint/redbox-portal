@@ -13,6 +13,8 @@ import { createFigshareEmbargo } from './embargo';
 import { createFigshareRuntime } from './runtime';
 import { createFigshareManagedAssets } from './managed-assets';
 import { createFigshareWorker } from './worker';
+import { createAdminRecords } from './admin-record';
+import { createWebAdministration, type WebIdentity } from './web-administration';
 import { createFigshareAdministration } from './admin';
 import { createFigshareAudit } from './audit';
 import { FigshareWorkers } from './Workers';
@@ -23,11 +25,13 @@ export interface FigshareProviderInput extends Pick<
   'records' | 'user' | 'recordType' | 'workflowStep' | 'eligible' | 'store'
 > {
   readonly configuration: FigshareConfigurationInput;
+  readonly webIdentity?: WebIdentity;
   readonly datastream: FigshareAssetsInput['datastream'];
   readonly disks: FigshareAssetsInput['disks'];
   readonly crosswalk: CrosswalkResolver;
   readonly audit: Pick<Audits.IntegrationAuditService, 'startAudit' | 'completeAudit' | 'failAudit'>;
-  readonly queue: Pick<AgendaQueue, 'now' | 'schedule'>;
+  readonly queue: Pick<AgendaQueue, 'scheduleUnique' | 'now' | 'schedule'>;
+  availableBrands(): string[];
   readonly administrator: FigshareAdminInput['administrator'];
   readonly log: ILogger;
   translate(key: string): string;
@@ -81,9 +85,36 @@ export function createFigshareProvider(input: FigshareProviderInput) {
     embargo: embargo.syncEmbargoPhase,
     audit: createFigshareAudit(input.audit),
   });
-  const administration = createFigshareAdministration({
+  const adminInput: FigshareAdminInput = {
     ...shared,
+    availableBrands: () => input.availableBrands(),
+    brandByName: name => input.configuration.brandByName(name),
+    brandConfiguration: name => input.configuration.configuration(name),
     administrator: roles => input.administrator(roles),
+  };
+  const records = createAdminRecords(adminInput);
+  const administration = createFigshareAdministration(adminInput, records);
+  const webAdministration = createWebAdministration({
+    requireFigshareAdmin: records.requireFigshareAdmin,
+    hasFigshareBrandAdmin: records.hasFigshareBrandAdmin,
+    loadFigshareAdminRecord: records.loadFigshareAdminRecord,
+    providerId: records.providerId,
+    readOnly: records.readOnly,
+    verifyExclusiveArticle: records.verifyExclusiveArticle,
+    adminClient: records.adminClient,
+    brandById: shared.brandById,
+    configuration: shared.configuration,
+    store: shared.store,
+    work: shared.work,
+    storage: () => input.records.getFigshareIntentStorage(),
+    access: input.records,
+    identity: input.webIdentity,
+    corrections: {
+      previewStore: () => input.records.getFigshareIntentStorage().getFigshareAdminPreviewStore?.(),
+      reviewCorrection: records.reviewCorrection,
+      commitCorrection: records.commitCorrection,
+      providerFailure: records.providerFailure,
+    },
   });
   const service = new Figshare.FigshareService({
     ...shared,
@@ -104,6 +135,9 @@ export function createFigshareProvider(input: FigshareProviderInput) {
   return {
     service,
     administration,
+    webAdministration,
+    processingError: (record: Record<string, unknown>) =>
+      configuration.resolveFigsharePublishingConfig(record, { requireToken: false })?.processingError,
     quiesce: () => workers.quiesce(),
     drain: () => service.drain(),
     close: () => service.close(),

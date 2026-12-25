@@ -1,19 +1,25 @@
 import {createSinonStubLogger} from "../logger.test";
 
 let expect: Chai.ExpectStatic;
-import("chai").then(mod => expect = mod.expect);
+
 import * as sinon from 'sinon';
-import { createDomainFixture } from './testHelper';
+import { Services } from '../../src/forms/DomSanitizer';
 import { dompurify as dompurifyConfig, safeHtmlUriRegexp, safeSvgUriRegexp } from '../../src/config/dompurify.config';
 
 describe('DomSanitizerService', function() {
-  let fixture: any;
-  let DomSanitizerService: any;
+  let fixture: {
+    config: { record: { form: { svgMaxBytes?: number } }; dompurify: typeof dompurifyConfig };
+    log: ReturnType<typeof createSinonStubLogger>;
+  };
+  let DomSanitizerService: Services.DomSanitizer;
+
+  before(async () => {
+    expect = (await import('chai')).expect;
+  });
 
   beforeEach(function() {
-    fixture = createDomainFixture({
+    fixture = {
       config: {
-        appPath: '/app',
         record: {
           form: {
             svgMaxBytes: 1048576 // 1MB
@@ -21,6 +27,7 @@ describe('DomSanitizerService', function() {
         },
         dompurify: {
           defaultProfile: 'svg',
+          hooks: {},
           globalSettings: {},
           profiles: {
             svg: {
@@ -38,12 +45,8 @@ describe('DomSanitizerService', function() {
         }
       },
       log: createSinonStubLogger(sinon),
-    });
-
-
-    // Import after mocks are set up
-    const { Services } = require('../../src/services/DomSanitizerService');
-    DomSanitizerService = new Services.DomSanitizer({ config: fixture.config, log: fixture.log });
+    };
+    DomSanitizerService = new Services.DomSanitizer(fixture);
   });
 
   afterEach(async function() {
@@ -52,6 +55,23 @@ describe('DomSanitizerService', function() {
   });
 
   describe('service exports', function() {
+    it('exposes both operations on an independent sanitizer with its own byte limit', async () => {
+      const exportedMethods = new Services.DomSanitizer({
+        config: { ...fixture.config, record: { form: { svgMaxBytes: 4 } } },
+        log: createSinonStubLogger(sinon),
+      });
+      try {
+        expect(exportedMethods.sanitize).to.be.a('function');
+        expect(exportedMethods.sanitizeWithProfile).to.be.a('function');
+        expect(exportedMethods.sanitize('<svg></svg>').errors).to.include('too-large');
+        expect(DomSanitizerService.getMaxBytes()).to.equal(1048576);
+        expect(exportedMethods.sanitizeWithProfile('<b>ok</b>', 'minimal')).to.equal('<b>ok</b>');
+        expect(DomSanitizerService.getSanitizerState()).to.equal('cold');
+      } finally {
+        await exportedMethods.close();
+      }
+    });
+
     it('should expose the owned public sanitizer operations', function() {
       const exportedMethods = DomSanitizerService;
 
@@ -207,6 +227,41 @@ describe('DomSanitizerService', function() {
       expect(result).to.include('<p>');
       expect(result).to.include('<b>');
       expect(result).not.to.include('script');
+    });
+
+    ['html', 'minimal'].forEach(profile => {
+      it(`should preserve safe schemes and relative links with the ${profile} profile`, function() {
+        fixture.config.dompurify = dompurifyConfig;
+        const references = [
+          'https://example.org/path', 'http://example.org/path',
+          'ftp://example.org/file', 'ftps://example.org/file',
+          'mailto:test@example.org', 'tel:+61123456789',
+          'records/item', 'record-1/view', 'record.1/view', 'record+1/view',
+          'record,1/view', './records/item', '../records/item',
+          '/records/item', '#section', '?page=2'
+        ];
+        for (const reference of references) {
+          const result = DomSanitizerService.sanitizeWithProfile(`<a href="${reference}">link</a>`, profile);
+          expect(result, reference).to.include(`href="${reference}"`);
+        }
+      });
+
+      it(`should remove unsafe and unknown schemes with the ${profile} profile`, function() {
+        fixture.config.dompurify = dompurifyConfig;
+        const references = [
+          'javascript:alert(1)', 'JaVaScRiPt:alert(1)',
+          'java&#9;script:alert(1)', 'java&#10;script:alert(1)',
+          '&#106;avascript:alert(1)', 'vbscript:msgbox(1)',
+          'data:text/html,unsafe', 'file:///etc/passwd',
+          'custom+scheme:payload', 'custom-scheme:payload',
+          'custom.scheme:payload', 'custom0:payload'
+        ];
+        for (const reference of references) {
+          const result = DomSanitizerService.sanitizeWithProfile(`<a href="${reference}">link</a>`, profile);
+          expect(result, reference).not.to.include('href=');
+          expect(result).to.include('link');
+        }
+      });
     });
 
     it('should throw for non-string input', function() {

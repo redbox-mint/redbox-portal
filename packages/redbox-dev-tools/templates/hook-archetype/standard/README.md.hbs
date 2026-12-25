@@ -1,0 +1,76 @@
+# {{packageName}}
+
+A generated ReDBox client hook archetype.
+
+This project is shaped for migrating v4 client customisation hooks to the
+current ReDBox hook contract. It includes TypeScript registrations for config,
+form configs, services, controllers, and migrations, plus Docker-backed
+development and Mocha integration harnesses.
+
+## Development
+
+```bash
+npm install
+npm run compile
+npm run test:unit
+```
+
+Local installs intentionally allow lifecycle scripts so native modules and other postinstall hooks can run. Use `npm install --ignore-scripts` only in controlled CI or container contexts where that trade-off is deliberate.
+
+For the image-backed portal harness:
+
+```bash
+npm run dev:run:build
+npm run dev:run
+```
+
+To test against a local `redbox-portal` checkout, set `REDBOX_PORTAL_PATH` in
+`support/development/core-mount.env` and run:
+
+```bash
+npm run dev:run:core
+```
+
+The helper script resolves relative paths from this hook root, validates the
+portal checkout, installs missing dependencies, compiles the hook, compiles the
+portal server packages, and writes the resolved path to
+`support/development/.tmp/core-mount.env` for Docker Compose.
+
+## Dependency Contract
+
+- `@researchdatabox/redbox-core` is the runtime compatibility contract
+- `@researchdatabox/redbox-dev-tools` provides the shared compile and unit-test toolchain
+- direct `dependencies` are reserved for hook-owned runtime libraries only
+- shared packages such as `axios`, `rxjs`, `lodash`, `mocha`, `chai`, `ts-node`, and `typescript` should not be pinned directly here
+
+## Structure
+
+- `src/index.ts`: hook entrypoint using registerRedboxExtension()
+- `src/api/controllers`: hook controllers
+- `src/api/services`: hook services
+- `src/config`: configuration and reusable form definition helpers registered through `registerRedboxExtension().config`
+- `src/form-config`: form config exports
+- `src/migrations`: named-query migration and bootstrap work
+- `support/bootstrap-data`: bootstrap data copied into the portal image/harness
+- `assets`, `views`, and `language-defaults`: client customisation material copied or resolved by the hook runtime
+- `test/unit`: fast hook-local TypeScript tests
+- `test/integration`: portal integration tests
+
+## Native host requirements
+
+Build the matching portal test image from the portal checkout with
+    docker build --target test -t redbox-portal:hook-test-26.14.0 .
+Use a disposable local Docker environment. The image supplies the compiled portal, storage and development extensions,
+browser assets, Mocha, ts-node and NYC. The generated Dockerfile packs the compiled hook into that image.
+Install the exact core and dev-tools releases before running dev:run. The mounted hook compiles at startup.
+The optional core overlay uses the prepared checkout. Rebuild the test image after changing its dependencies.
+Ensure the node account can write the staging and compiled output directories. MinIO credentials are local fixtures.
+
+Both hosts use support/integration-testing/host.cjs. It selects installed packages, ensures indexes before startup,
+binds the example module and handler and upserts the records and dashboard queries through the active owner.
+Use /hooks/{{hookShortName}}/status to check the development host. The Mocha fixture owns startup and teardown.
+Select tests via RBPORTAL_MOCHA_TEST_PATHS using one path or glob per line. CI uses xunit and NYC writes lcov.
+
+For generated controllers include their handlers and extensionRoutes in your extension and bind the selected factories.
+For generated services include registration in modules. A new dependency requires a matching application binding.
+Register generated migration work explicitly and implement its run function before use.

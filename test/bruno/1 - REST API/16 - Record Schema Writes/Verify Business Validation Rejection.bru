@@ -20,3 +20,7 @@ tests {
     expect(res.getBody().title).to.equal("Bruno record schema enforce fixture");
   });
 }
+
+script:pre-request {
+  require("./bruno-helpers.js").guard(bru, req);
+}

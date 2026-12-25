@@ -1,5 +1,3 @@
-import { execFile } from 'node:child_process';
-import { promisify } from 'node:util';
 import path from 'node:path';
 import assert from 'node:assert/strict';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -359,7 +357,7 @@ describe('owned record mutation pipeline on real Mongo Solr HTTP', function () {
       'Give user edit permissions to RDMP',
       'Remove user edit permissions to RDMP',
     ];
-    const result = await promisify(execFile)(
+    const result = await require('./nativeBruno.cjs').run(
       process.execPath,
       [
         path.join(collection, 'node_modules/@usebruno/cli/bin/bru.js'),
@@ -368,7 +366,7 @@ describe('owned record mutation pipeline on real Mongo Solr HTTP', function () {
         '--env',
         'int-test',
         '--env-var',
-        'host=' + f.url,
+        'host=' + require('./nativeBruno.cjs')(f.url, '/portal').base,
         '--env-var',
         'token=pilot-api-token',
         '--env-var',
@@ -377,9 +375,9 @@ describe('owned record mutation pipeline on real Mongo Solr HTTP', function () {
         'existingLocationsOid=' + oid,
         '--reporter-skip-all-headers',
       ],
-      { cwd: collection, timeout: 30000, maxBuffer: 1024 * 1024 }
+      { env: require('./nativeBruno.cjs')(f.url, '/portal').env, cwd: collection, timeout: 30000, maxBuffer: 1024 * 1024 }
     );
-    console.log(result.stdout);
+    if (!result.stdout.trim()) throw new Error('Missing Bruno output');
   });
   it('deletes restores and purges using the same lifecycle CAS and incarnation owner', async () => {
     const deleted = await request('DELETE', '/api/records/metadata/' + oid);

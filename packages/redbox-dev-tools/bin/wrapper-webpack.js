@@ -11,18 +11,28 @@ async function runWebpack(webpack, options, env = process.env, log = console) {
   }));
   const compiler = webpack(configs);
   try {
-    await new Promise((resolve, reject) => compiler.run((error, stats) => {
-      if (error) return reject(error);
-      log.log(stats.toString({ colors: Boolean(process.stdout.isTTY), chunks: false }));
-      if (stats.hasErrors()) reject(new Error('Webpack compilation failed'));
-      else resolve();
+    const stats = await new Promise((resolve, reject) => compiler.run((error, result) => {
+      if (error) reject(error);
+      else resolve(result);
     }));
+    if (!stats) throw new Error('Webpack returned no compilation statistics');
+    log.log(stats.toString({ colors: Boolean(process.stdout.isTTY), chunks: false }));
+    if (stats.hasErrors()) throw new Error('Webpack compilation failed');
   } finally {
     await new Promise((resolve, reject) => compiler.close(error => error ? reject(error) : resolve()));
   }
 }
 module.exports = { runWebpack };
-if (require.main === module) {
-  runWebpack(require('webpack'), require('@researchdatabox/redbox-core').Config.webpack)
+
+if (require.main === module && process.env.WEBPACK_SKIP !== 'true') {
+  // The isolated Docker stage has Core's source config and plugins, but no dist.
+  const { createRequire } = require('node:module');
+  const fromCore = createRequire(require.resolve('../../redbox-core/package.json'));
+  fromCore('ts-node').register({
+    project: fromCore.resolve('./tsconfig.json'),
+    transpileOnly: true,
+  });
+  const { webpack: options } = fromCore('./src/config/webpack.config.ts');
+  runWebpack(fromCore('webpack'), options)
     .catch(error => { console.error(error); process.exitCode = 1; });
 }

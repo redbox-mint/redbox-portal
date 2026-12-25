@@ -1,0 +1,14 @@
+#!/usr/bin/env bash
+
+set -euo pipefail
+
+cd /opt/redbox-portal
+
+export RBPORTAL_MOCHA_TEST_PATHS=${RBPORTAL_MOCHA_TEST_PATHS:-$'test/integration/{{integrationDirName}}/**/*.test.ts'}
+
+
+if [ -n "${HOOK_S3_BUCKET:-}" ]; then
+  bash /opt/redbox-portal/support/prepare-minio.sh integration
+fi
+
+exec bash /opt/redbox-portal/support/integration-testing/run-mocha-redbox.sh "$@"

@@ -1,0 +1,3136 @@
+[
+  {
+    "pattern": "/csrfToken",
+    "target": {
+      "action": "security/grant-csrf-token",
+      "csrf": true
+    }
+  },
+  {
+    "pattern": "/:branding/:portal/home",
+    "target": {
+      "controller": "RenderViewController",
+      "action": "render",
+      "locals": {
+        "view": "homepage",
+        "pageTitleKey": "welcome-title"
+      }
+    }
+  },
+  {
+    "pattern": "/:branding/:portal/researcher/home",
+    "target": {
+      "controller": "RenderViewController",
+      "action": "render",
+      "locals": {
+        "view": "researcher/home",
+        "pageTitleKey": "welcome-title"
+      }
+    }
+  },
+  {
+    "pattern": "/:branding/:portal/record/view/:oid",
+    "target": {
+      "controller": "RecordController",
+      "action": "view"
+    }
+  },
+  {
+    "pattern": "/:branding/:portal/record/search",
+    "target": {
+      "controller": "RenderViewController",
+      "action": "render",
+      "locals": {
+        "view": "record/search",
+        "pageTitleKey": "record-search-heading"
+      }
+    }
+  },
+  {
+    "pattern": "/:branding/:portal/record/view-orig/:oid",
+    "target": {
+      "controller": "RecordController",
+      "action": "view",
+      "locals": {
+        "view": "record/view-orig"
+      }
+    }
+  },
+  {
+    "pattern": "get /:branding/:portal/styles/theme.css",
+    "target": {
+      "controller": "BrandingController",
+      "action": "renderCss"
+    }
+  },
+  {
+    "pattern": "get /:branding/:portal/preview/:token([a-z0-9]+).css",
+    "target": {
+      "controller": "BrandingController",
+      "action": "renderPreviewCss",
+      "skipAssets": false
+    }
+  },
+  {
+    "pattern": "get /:branding/:portal/preview/:token.css",
+    "target": {
+      "controller": "BrandingController",
+      "action": "renderPreviewCss",
+      "skipAssets": false
+    }
+  },
+  {
+    "pattern": "post /:branding/:portal/preview",
+    "target": {
+      "controller": "BrandingController",
+      "action": "createPreview"
+    }
+  },
+  {
+    "pattern": "/:branding/:portal/images/logo",
+    "target": {
+      "controller": "BrandingController",
+      "action": "renderImage"
+    }
+  },
+  {
+    "pattern": "/:branding/:portal/images/favicon",
+    "target": {
+      "controller": "BrandingController",
+      "action": "renderFavicon"
+    }
+  },
+  {
+    "pattern": "get /fonts/branding/:branding/:sha256.woff2",
+    "target": {
+      "controller": "BrandingController",
+      "action": "renderFont",
+      "skipAssets": false
+    }
+  },
+  {
+    "pattern": "/:branding/:portal/admin",
+    "target": {
+      "controller": "RenderViewController",
+      "action": "render",
+      "locals": {
+        "view": "admin/home"
+      }
+    }
+  },
+  {
+    "pattern": "/:branding/:portal/admin/translation",
+    "target": {
+      "controller": "RenderViewController",
+      "action": "render",
+      "locals": {
+        "view": "admin/translation"
+      }
+    }
+  },
+  {
+    "pattern": "/:branding/:portal/admin/siem",
+    "target": {
+      "controller": "RenderViewController",
+      "action": "render",
+      "locals": {
+        "view": "admin/siem",
+        "pageTitleKey": "menu-siemconfiguration"
+      }
+    }
+  },
+  {
+    "pattern": "/:branding/:portal/admin/harvest-runs",
+    "target": {
+      "controller": "AdminController",
+      "action": "harvestRunsIndex"
+    }
+  },
+  {
+    "pattern": "get /:branding/:portal/admin/dashboard-config",
+    "target": {
+      "controller": "DashboardConfigController",
+      "action": "editor"
+    }
+  },
+  {
+    "pattern": "get /:branding/:portal/admin/dashboard-config/targets",
+    "target": {
+      "controller": "DashboardConfigController",
+      "action": "listTargets"
+    }
+  },
+  {
+    "pattern": "get /:branding/:portal/admin/dashboard-config/workflows/:recordType/:stage",
+    "target": {
+      "controller": "DashboardConfigController",
+      "action": "getWorkflowTarget"
+    }
+  },
+  {
+    "pattern": "put /:branding/:portal/admin/dashboard-config/workflows/:recordType/:stage",
+    "target": {
+      "controller": "DashboardConfigController",
+      "action": "saveWorkflowTarget"
+    }
+  },
+  {
+    "pattern": "get /:branding/:portal/admin/dashboard-config/views/:view/:step",
+    "target": {
+      "controller": "DashboardConfigController",
+      "action": "getViewTarget"
+    }
+  },
+  {
+    "pattern": "put /:branding/:portal/admin/dashboard-config/views/:view/:step",
+    "target": {
+      "controller": "DashboardConfigController",
+      "action": "saveViewTarget"
+    }
+  },
+  {
+    "pattern": "post /:branding/:portal/admin/dashboard-config/validate",
+    "target": {
+      "controller": "DashboardConfigController",
+      "action": "validateSettings"
+    }
+  },
+  {
+    "pattern": "post /:branding/:portal/admin/dashboard-config/copy/preview",
+    "target": {
+      "controller": "DashboardConfigController",
+      "action": "previewCopy"
+    }
+  },
+  {
+    "pattern": "post /:branding/:portal/admin/dashboard-config/copy/apply",
+    "target": {
+      "controller": "DashboardConfigController",
+      "action": "applyCopy"
+    }
+  },
+  {
+    "pattern": "get /:branding/:portal/admin/dashboard-config/workflows/:recordType/:stage/fields",
+    "target": {
+      "controller": "DashboardConfigController",
+      "action": "getWorkflowFields"
+    }
+  },
+  {
+    "pattern": "get /:branding/:portal/admin/dashboard-config/views/:view/:step/fields",
+    "target": {
+      "controller": "DashboardConfigController",
+      "action": "getViewFields"
+    }
+  },
+  {
+    "pattern": "/:branding/:portal/admin/roles",
+    "target": {
+      "controller": "AdminController",
+      "action": "rolesIndex",
+      "skipAssets": true
+    }
+  },
+  {
+    "pattern": "/:branding/:portal/admin/users",
+    "target": {
+      "controller": "AdminController",
+      "action": "usersIndex",
+      "skipAssets": true
+    }
+  },
+  {
+    "pattern": "get /:branding/:portal/admin/vocabulary/manager",
+    "target": {
+      "controller": "VocabularyController",
+      "action": "manager"
+    }
+  },
+  {
+    "pattern": "get /:branding/:portal/admin/integrations/figshare/vocabularies",
+    "target": {
+      "controller": "RenderViewController",
+      "action": "render",
+      "locals": {
+        "view": "admin/integrations/figshare/vocabularies",
+        "pageTitleKey": "figshare-vocab-title"
+      }
+    }
+  },
+  {
+    "pattern": "get /:branding/:portal/admin/integrations/figshare/sync",
+    "target": {
+      "controller": "AdminController",
+      "action": "figshareSyncIndex"
+    }
+  },
+  {
+    "pattern": "get /:branding/:portal/admin/vocabulary",
+    "target": {
+      "controller": "VocabularyController",
+      "action": "list"
+    }
+  },
+  {
+    "pattern": "post /:branding/:portal/admin/vocabulary/import",
+    "target": {
+      "controller": "VocabularyController",
+      "action": "import"
+    }
+  },
+  {
+    "pattern": "get /:branding/:portal/admin/vocabulary/:id",
+    "target": {
+      "controller": "VocabularyController",
+      "action": "get"
+    }
+  },
+  {
+    "pattern": "post /:branding/:portal/admin/vocabulary",
+    "target": {
+      "controller": "VocabularyController",
+      "action": "create"
+    }
+  },
+  {
+    "pattern": "put /:branding/:portal/admin/vocabulary/:id",
+    "target": {
+      "controller": "VocabularyController",
+      "action": "update"
+    }
+  },
+  {
+    "pattern": "delete /:branding/:portal/admin/vocabulary/:id",
+    "target": {
+      "controller": "VocabularyController",
+      "action": "delete"
+    }
+  },
+  {
+    "pattern": "post /:branding/:portal/admin/vocabulary/:id/sync",
+    "target": {
+      "controller": "VocabularyController",
+      "action": "sync"
+    }
+  },
+  {
+    "pattern": "/:branding/:portal/user/profile",
+    "target": {
+      "controller": "UserController",
+      "action": "profile",
+      "skipAssets": true
+    }
+  },
+  {
+    "pattern": "/:branding/:portal/availableServicesList",
+    "target": {
+      "controller": "RenderViewController",
+      "action": "render",
+      "locals": {
+        "view": "availableServicesList",
+        "pageTitle": "List of available services"
+      }
+    }
+  },
+  {
+    "pattern": "/:branding/:portal/workspaces/list",
+    "target": {
+      "controller": "RecordController",
+      "action": "listWorkspaces"
+    }
+  },
+  {
+    "pattern": "/:branding/:portal/getAdvice",
+    "target": {
+      "controller": "RenderViewController",
+      "action": "render",
+      "locals": {
+        "view": "getAdvice",
+        "pageTitle": "Get advice"
+      }
+    }
+  },
+  {
+    "pattern": "get /dynamic/:asset",
+    "target": "DynamicAssetController.get"
+  },
+  {
+    "pattern": "get /:branding/:portal/dynamic/:asset",
+    "target": "DynamicAssetController.get"
+  },
+  {
+    "pattern": "get /:branding/:portal/dynamicAsset/formCompiledItems/:recordType/:oid?",
+    "target": "DynamicAssetController.getFormCompiledItems"
+  },
+  {
+    "pattern": "get /:branding/:portal/dynamicAsset/adminReportTemplates/:reportName",
+    "target": "DynamicAssetController.getAdminReportTemplates"
+  },
+  {
+    "pattern": "get /:branding/:portal/dynamicAsset/recordDashboardTemplates/:recordType/:workflowStage",
+    "target": "DynamicAssetController.getRecordDashboardTemplates"
+  },
+  {
+    "pattern": "get /:branding/:portal/dynamicAsset/dashboardViewTemplates/:dashboardView/:stepName",
+    "target": "DynamicAssetController.getDashboardViewTemplates"
+  },
+  {
+    "pattern": "post /user/login_local",
+    "target": "UserController.localLogin"
+  },
+  {
+    "pattern": "post /user/login_aaf",
+    "target": {
+      "controller": "UserController",
+      "action": "aafLogin",
+      "csrf": false
+    }
+  },
+  {
+    "pattern": "get /user/login_oidc",
+    "target": {
+      "controller": "UserController",
+      "action": "openIdConnectLogin",
+      "csrf": false
+    }
+  },
+  {
+    "pattern": "HEAD /user/begin_oidc",
+    "target": {
+      "policy": "disallowedHeadRequestHandler"
+    }
+  },
+  {
+    "pattern": "get /user/begin_oidc",
+    "target": {
+      "controller": "UserController",
+      "action": "beginOidc",
+      "csrf": false
+    }
+  },
+  {
+    "pattern": "get /user/info",
+    "target": "UserController.info"
+  },
+  {
+    "pattern": "get /:branding/:portal/user/info",
+    "target": "UserController.info"
+  },
+  {
+    "pattern": "get /:branding/:portal/user/login",
+    "target": "UserController.login"
+  },
+  {
+    "pattern": "get /:branding/:portal/user/logout",
+    "target": "UserController.logout"
+  },
+  {
+    "pattern": "get /:branding/:portal/user/find",
+    "target": "UserController.find"
+  },
+  {
+    "pattern": "get /:branding/:portal/app/branding/config",
+    "target": {
+      "controller": "BrandingAppController",
+      "action": "config"
+    }
+  },
+  {
+    "pattern": "post /:branding/:portal/app/branding/draft",
+    "target": {
+      "controller": "BrandingAppController",
+      "action": "draft"
+    }
+  },
+  {
+    "pattern": "put /:branding/:portal/app/branding/draft/typeface/faces/:slot",
+    "target": {
+      "controller": "BrandingAppController",
+      "action": "uploadFace"
+    }
+  },
+  {
+    "pattern": "delete /:branding/:portal/app/branding/draft/typeface/faces/:slot",
+    "target": {
+      "controller": "BrandingAppController",
+      "action": "deleteFace"
+    }
+  },
+  {
+    "pattern": "post /:branding/:portal/app/branding/draft/typeface/use-default",
+    "target": {
+      "controller": "BrandingAppController",
+      "action": "useDefault"
+    }
+  },
+  {
+    "pattern": "post /:branding/:portal/app/branding/draft/typeface/revert",
+    "target": {
+      "controller": "BrandingAppController",
+      "action": "revert"
+    }
+  },
+  {
+    "pattern": "post /:branding/:portal/app/branding/preview",
+    "target": {
+      "controller": "BrandingAppController",
+      "action": "preview"
+    }
+  },
+  {
+    "pattern": "get /:branding/:portal/app/branding/versions",
+    "target": {
+      "controller": "BrandingAppController",
+      "action": "versions"
+    }
+  },
+  {
+    "pattern": "post /:branding/:portal/app/branding/versions/:versionId/preview",
+    "target": {
+      "controller": "BrandingAppController",
+      "action": "versionPreview"
+    }
+  },
+  {
+    "pattern": "post /:branding/:portal/app/branding/publish",
+    "target": {
+      "controller": "BrandingAppController",
+      "action": "publish"
+    }
+  },
+  {
+    "pattern": "post /:branding/:portal/app/branding/restore/:versionId",
+    "target": {
+      "controller": "BrandingAppController",
+      "action": "restore"
+    }
+  },
+  {
+    "pattern": "post /:branding/:portal/app/branding/rollback/:versionId",
+    "target": {
+      "controller": "BrandingAppController",
+      "action": "rollback"
+    }
+  },
+  {
+    "pattern": "post /:branding/:portal/app/branding/logo",
+    "target": {
+      "controller": "BrandingAppController",
+      "action": "logo"
+    }
+  },
+  {
+    "pattern": "post /:branding/:portal/app/branding/favicon",
+    "target": {
+      "controller": "BrandingAppController",
+      "action": "favicon"
+    }
+  },
+  {
+    "pattern": "post /:branding/:portal/admin/users/update",
+    "target": "AdminController.updateUserDetails"
+  },
+  {
+    "pattern": "post /:branding/:portal/admin/users/genKey",
+    "target": "AdminController.generateUserKey"
+  },
+  {
+    "pattern": "post /:branding/:portal/admin/users/revokeKey",
+    "target": "AdminController.revokeUserKey"
+  },
+  {
+    "pattern": "post /:branding/:portal/admin/users/newUser",
+    "target": "AdminController.addLocalUser"
+  },
+  {
+    "pattern": "get /:branding/:portal/admin/users/link/candidates",
+    "target": "AdminController.searchLinkCandidates"
+  },
+  {
+    "pattern": "get /:branding/:portal/admin/users/:id/links",
+    "target": "AdminController.getUserLinks"
+  },
+  {
+    "pattern": "get /:branding/:portal/admin/users/:id/audit",
+    "target": "AdminController.getUserAudit"
+  },
+  {
+    "pattern": "post /:branding/:portal/admin/users/link",
+    "target": "AdminController.linkAccounts"
+  },
+  {
+    "pattern": "post /:branding/:portal/admin/users/:id/disable",
+    "target": "AdminController.disableUser"
+  },
+  {
+    "pattern": "post /:branding/:portal/admin/users/:id/enable",
+    "target": "AdminController.enableUser"
+  },
+  {
+    "pattern": "get /:branding/:portal/record/default/:name",
+    "target": "RecordController.getMetaDefault"
+  },
+  {
+    "pattern": "get /:branding/:portal/record/metadata/:oid",
+    "target": "RecordController.getMeta"
+  },
+  {
+    "pattern": "get /:branding/:portal/record/form/:name",
+    "target": "RecordController.getForm"
+  },
+  {
+    "pattern": "get /:branding/:portal/record/form/:name/:oid",
+    "target": "RecordController.getForm"
+  },
+  {
+    "pattern": "post /:branding/:portal/generation/launch",
+    "target": "GenerationController.launch"
+  },
+  {
+    "pattern": "get /:branding/:portal/generation/runs/:id",
+    "target": "GenerationController.getRun"
+  },
+  {
+    "pattern": "post /:branding/:portal/generation/runs/:id/documents",
+    "target": "GenerationController.addDocument"
+  },
+  {
+    "pattern": "delete /:branding/:portal/generation/runs/:id/documents/:documentId",
+    "target": "GenerationController.removeDocument"
+  },
+  {
+    "pattern": "post /:branding/:portal/generation/runs/:id/execute",
+    "target": "GenerationController.execute"
+  },
+  {
+    "pattern": "post /:branding/:portal/generation/runs/:id/cancel",
+    "target": "GenerationController.cancel"
+  },
+  {
+    "pattern": "post /:branding/:portal/generation/runs/:id/commit",
+    "target": "GenerationController.commit"
+  },
+  {
+    "pattern": "get /:branding/:portal/record/:oid/generation-provenance",
+    "target": "GenerationController.getProvenance"
+  },
+  {
+    "pattern": "post /:branding/:portal/generation/provenance/:id/review",
+    "target": "GenerationController.reviewProvenance"
+  },
+  {
+    "pattern": "get /:branding/:portal/record/search/:type",
+    "target": "RecordController.search"
+  },
+  {
+    "pattern": "get /:branding/:portal/record/type",
+    "target": "RecordController.getAllTypes"
+  },
+  {
+    "pattern": "get /:branding/:portal/dashboard/type/:dashboardType",
+    "target": "RecordController.getDashboardType"
+  },
+  {
+    "pattern": "get /:branding/:portal/dashboard/type",
+    "target": "RecordController.getAllDashboardTypes"
+  },
+  {
+    "pattern": "get /:branding/:portal/dashboard/view/:dashboardView",
+    "target": "RecordController.getDashboardView"
+  },
+  {
+    "pattern": "get /:branding/:portal/dashboard/settings/workflow/:recordType",
+    "target": "RecordController.getDashboardWorkflowSettings"
+  },
+  {
+    "pattern": "get /:branding/:portal/dashboard/settings/view/:dashboardView",
+    "target": "RecordController.getDashboardViewSettings"
+  },
+  {
+    "pattern": "get /:branding/:portal/record/type/:recordType",
+    "target": "RecordController.getType"
+  },
+  {
+    "pattern": "get /:branding/:portal/record/:recordType/edit",
+    "target": "RecordController.edit"
+  },
+  {
+    "pattern": "get /:branding/:portal/record/edit/:oid",
+    "target": "RecordController.edit"
+  },
+  {
+    "pattern": "get /:branding/:portal/record/viewAudit/:oid",
+    "target": "RecordAuditController.render"
+  },
+  {
+    "pattern": "get /:branding/:portal/record/viewAudit/:oid/audit",
+    "target": "RecordAuditController.getAuditData"
+  },
+  {
+    "pattern": "get /:branding/:portal/record/viewAudit/:oid/permissions",
+    "target": "RecordAuditController.getPermissionsData"
+  },
+  {
+    "pattern": "get /:branding/:portal/record/viewAudit/:oid/integration-audit",
+    "target": "RecordAuditController.getIntegrationAuditData"
+  },
+  {
+    "pattern": "get /:branding/:portal/record/integrationStatus/:oid",
+    "target": "RecordAuditController.getIntegrationStatusData"
+  },
+  {
+    "pattern": "get /:branding/:portal/record/finalise/:recordType/edit/:oid",
+    "target": {
+      "controller": "RecordController",
+      "action": "edit",
+      "locals": {
+        "localFormName": "default-1.0-draft"
+      }
+    }
+  },
+  {
+    "pattern": "delete /:branding/:portal/record/delete/:oid",
+    "target": "RecordController.delete"
+  },
+  {
+    "pattern": "get /:branding/:portal/record/delete/:oid",
+    "target": "RecordController.getDeletedRecord"
+  },
+  {
+    "pattern": "put /:branding/:portal/record/delete/:oid",
+    "target": "RecordController.restoreRecord"
+  },
+  {
+    "pattern": "delete /:branding/:portal/record/destroy/:oid",
+    "target": "RecordController.destroyDeletedRecord"
+  },
+  {
+    "pattern": "/:branding/:portal/record/:oid/attach",
+    "target": {
+      "controller": "RecordController",
+      "action": "doAttachment",
+      "csrf": true
+    }
+  },
+  {
+    "pattern": "/:branding/:portal/record/:oid/attach/:attachId",
+    "target": {
+      "controller": "RecordController",
+      "action": "doAttachment",
+      "csrf": true
+    }
+  },
+  {
+    "pattern": "/:branding/:portal/companion/record/:oid/attach",
+    "target": {
+      "controller": "RecordController",
+      "action": "doAttachment",
+      "policy": "companionAttachmentUploadAuth",
+      "csrf": false
+    }
+  },
+  {
+    "pattern": "/:branding/:portal/companion/record/:oid/attach/:attachId",
+    "target": {
+      "controller": "RecordController",
+      "action": "doAttachment",
+      "policy": "companionAttachmentUploadAuth",
+      "csrf": false
+    }
+  },
+  {
+    "pattern": "get /:branding/:portal/record/:oid/datastream*",
+    "target": {
+      "controller": "RecordController",
+      "action": "getDataStream",
+      "skipAssets": false
+    }
+  },
+  {
+    "pattern": "get /:branding/:portal/record/:oid/attachments",
+    "target": "RecordController.getAttachments"
+  },
+  {
+    "pattern": "get /:branding/:portal/record/:oid/permissions",
+    "target": "RecordController.getPermissions"
+  },
+  {
+    "pattern": "get /:branding/:portal/record/:oid/relatedRecords",
+    "target": "RecordController.getRelatedRecords"
+  },
+  {
+    "pattern": "get /:branding/:portal/record/wfSteps/:recordType",
+    "target": "RecordController.getWorkflowSteps"
+  },
+  {
+    "pattern": "post /:branding/:portal/recordmeta/:recordType",
+    "target": "RecordController.create"
+  },
+  {
+    "pattern": "put /:branding/:portal/recordmeta/:oid",
+    "target": "RecordController.update"
+  },
+  {
+    "pattern": "post /:branding/:portal/record/workflow/step/:targetStep/:oid",
+    "target": "RecordController.stepTo"
+  },
+  {
+    "pattern": "get /:branding/:portal/dashboard/consolidated",
+    "target": "RecordController.redirectLegacyConsolidatedDashboard"
+  },
+  {
+    "pattern": "get /:branding/:portal/admin/parties",
+    "target": "RecordController.renderParties"
+  },
+  {
+    "pattern": "get /:branding/:portal/dashboard/:recordType",
+    "target": "RecordController.render"
+  },
+  {
+    "pattern": "get /:branding/:portal/dashboard-view/:dashboardView",
+    "target": "RecordController.renderDashboardView"
+  },
+  {
+    "pattern": "get /:branding/:portal/vocab/:vocabIdOrSlug",
+    "target": {
+      "controller": "FormVocabularyController",
+      "action": "get"
+    }
+  },
+  {
+    "pattern": "get /:branding/:portal/vocab/:vocabIdOrSlug/expandPath",
+    "target": {
+      "controller": "FormVocabularyController",
+      "action": "expandPath"
+    }
+  },
+  {
+    "pattern": "get /:branding/:portal/vocab/:vocabIdOrSlug/entries",
+    "target": {
+      "controller": "FormVocabularyController",
+      "action": "entries"
+    }
+  },
+  {
+    "pattern": "get /:branding/:portal/vocab/:vocabIdOrSlug/children",
+    "target": {
+      "controller": "FormVocabularyController",
+      "action": "children"
+    }
+  },
+  {
+    "pattern": "get /:branding/:portal/query/vocab/:queryId",
+    "target": {
+      "controller": "FormVocabularyController",
+      "action": "getRecords"
+    }
+  },
+  {
+    "pattern": "post /:branding/:portal/service/vocab/:serviceId",
+    "target": {
+      "controller": "FormVocabularyController",
+      "action": "serviceEntries"
+    }
+  },
+  {
+    "pattern": "post /:branding/:portal/external/vocab/:provider",
+    "target": {
+      "controller": "FormVocabularyController",
+      "action": "externalEntries"
+    }
+  },
+  {
+    "pattern": "get /:branding/:portal/export",
+    "target": "ExportController.index"
+  },
+  {
+    "pattern": "get /:branding/:portal/admin/export",
+    "target": "ExportController.index"
+  },
+  {
+    "pattern": "get /:branding/:portal/export/record/download/:format",
+    "target": "ExportController.downloadRecs"
+  },
+  {
+    "pattern": "post /:branding/:portal/export/jobs",
+    "target": "ExportController.createJob"
+  },
+  {
+    "pattern": "get /:branding/:portal/export/jobs",
+    "target": "ExportController.listJobs"
+  },
+  {
+    "pattern": "get /:branding/:portal/export/jobs/:id",
+    "target": "ExportController.getJob"
+  },
+  {
+    "pattern": "delete /:branding/:portal/export/jobs/:id",
+    "target": "ExportController.deleteJob"
+  },
+  {
+    "pattern": "get /:branding/:portal/export/jobs/:id/download",
+    "target": "ExportController.downloadJob"
+  },
+  {
+    "pattern": "post /:branding/:portal/asynch",
+    "target": "AsynchController.start"
+  },
+  {
+    "pattern": "delete /:branding/:portal/asynch",
+    "target": "AsynchController.stop"
+  },
+  {
+    "pattern": "put /:branding/:portal/asynch",
+    "target": "AsynchController.update"
+  },
+  {
+    "pattern": "get /:branding/:portal/asynch",
+    "target": "AsynchController.progress"
+  },
+  {
+    "pattern": "get /:branding/:portal/asynch/subscribe/:roomId",
+    "target": "AsynchController.subscribe"
+  },
+  {
+    "pattern": "delete /:branding/:portal/asynch/subscribe/:roomId",
+    "target": "AsynchController.unsubscribe"
+  },
+  {
+    "pattern": "get /:branding/:portal/admin/reports",
+    "target": "ReportsController.render"
+  },
+  {
+    "pattern": "get /:branding/:portal/admin/report/:name",
+    "target": "ReportController.render"
+  },
+  {
+    "pattern": "get /:branding/:portal/admin/report-config",
+    "target": "ReportController.listConfigs"
+  },
+  {
+    "pattern": "post /:branding/:portal/admin/report-config/preview",
+    "target": {
+      "controller": "ReportController",
+      "action": "previewConfig",
+      "csrf": true
+    }
+  },
+  {
+    "pattern": "get /:branding/:portal/admin/report-config/:name",
+    "target": "ReportController.getConfig"
+  },
+  {
+    "pattern": "post /:branding/:portal/admin/report-config",
+    "target": "ReportController.createConfig"
+  },
+  {
+    "pattern": "put /:branding/:portal/admin/report-config/:name",
+    "target": "ReportController.updateConfig"
+  },
+  {
+    "pattern": "delete /:branding/:portal/admin/report-config/:name",
+    "target": "ReportController.deleteConfig"
+  },
+  {
+    "pattern": "get /:branding/:portal/api-docs.apib",
+    "target": "BrandingController.renderApiB"
+  },
+  {
+    "pattern": "get /:branding/:portal/api-docs.json",
+    "target": "BrandingController.renderSwaggerJSON"
+  },
+  {
+    "pattern": "get /:branding/:portal/api-docs.yaml",
+    "target": "BrandingController.renderSwaggerYAML"
+  },
+  {
+    "pattern": "get /:branding/:portal/admin/api-docs",
+    "target": {
+      "controller": "RenderViewController",
+      "action": "render",
+      "locals": {
+        "view": "admin/api-docs"
+      }
+    }
+  },
+  {
+    "pattern": "get /:branding/:portal/admin/api-docs/reference",
+    "target": {
+      "controller": "RenderViewController",
+      "action": "render",
+      "locals": {
+        "view": "admin/api-docs-reference",
+        "layout": false
+      }
+    }
+  },
+  {
+    "pattern": "get /:branding/:portal/admin/api-docs/openapi.json",
+    "target": "BrandingController.renderSwaggerJSON"
+  },
+  {
+    "pattern": "post /:branding/:portal/user/genKey",
+    "target": "UserController.generateUserKey"
+  },
+  {
+    "pattern": "post /:branding/:portal/user/revokeKey",
+    "target": "UserController.revokeUserKey"
+  },
+  {
+    "pattern": "post /:branding/:portal/user/update",
+    "target": "UserController.update"
+  },
+  {
+    "pattern": "post /:branding/:portal/action/:action",
+    "target": "ActionController.callService"
+  },
+  {
+    "pattern": "get /:branding/:portal/app/email-templates/schema-targets",
+    "target": {
+      "controller": "EmailTemplateAdminController",
+      "action": "schemaTargets"
+    }
+  },
+  {
+    "pattern": "get /:branding/:portal/app/email-templates/context-schema",
+    "target": {
+      "controller": "EmailTemplateAdminController",
+      "action": "contextSchema"
+    }
+  },
+  {
+    "pattern": "get /:branding/:portal/app/email-templates/preview-frame/:token",
+    "target": {
+      "controller": "EmailTemplateAdminController",
+      "action": "previewFrame"
+    }
+  },
+  {
+    "pattern": "get /:branding/:portal/app/email-templates/catalogue",
+    "target": {
+      "controller": "EmailTemplateAdminController",
+      "action": "catalogue"
+    }
+  },
+  {
+    "pattern": "get /:branding/:portal/app/email-templates/templates/:templateId",
+    "target": {
+      "controller": "EmailTemplateAdminController",
+      "action": "editor"
+    }
+  },
+  {
+    "pattern": "put /:branding/:portal/app/email-templates/templates/:templateId/draft",
+    "target": {
+      "controller": "EmailTemplateAdminController",
+      "action": "saveDraft"
+    }
+  },
+  {
+    "pattern": "delete /:branding/:portal/app/email-templates/templates/:templateId/draft",
+    "target": {
+      "controller": "EmailTemplateAdminController",
+      "action": "discardDraft"
+    }
+  },
+  {
+    "pattern": "post /:branding/:portal/app/email-templates/templates/:templateId/draft/from-default",
+    "target": {
+      "controller": "EmailTemplateAdminController",
+      "action": "fromDefault"
+    }
+  },
+  {
+    "pattern": "post /:branding/:portal/app/email-templates/templates/:templateId/validate",
+    "target": {
+      "controller": "EmailTemplateAdminController",
+      "action": "validate"
+    }
+  },
+  {
+    "pattern": "post /:branding/:portal/app/email-templates/templates/:templateId/preview",
+    "target": {
+      "controller": "EmailTemplateAdminController",
+      "action": "preview"
+    }
+  },
+  {
+    "pattern": "get /:branding/:portal/app/email-templates/preview-records",
+    "target": {
+      "controller": "EmailTemplateAdminController",
+      "action": "searchRecords"
+    }
+  },
+  {
+    "pattern": "get /:branding/:portal/app/email-templates/preview-records/:oid/context",
+    "target": {
+      "controller": "EmailTemplateAdminController",
+      "action": "recordContext"
+    }
+  },
+  {
+    "pattern": "post /:branding/:portal/app/email-templates/templates/:templateId/publish",
+    "target": {
+      "controller": "EmailTemplateAdminController",
+      "action": "publish"
+    }
+  },
+  {
+    "pattern": "post /:branding/:portal/app/email-templates/templates/:templateId/reset",
+    "target": {
+      "controller": "EmailTemplateAdminController",
+      "action": "reset"
+    }
+  },
+  {
+    "pattern": "get /:branding/:portal/app/email-templates/templates/:templateId/history",
+    "target": {
+      "controller": "EmailTemplateAdminController",
+      "action": "history"
+    }
+  },
+  {
+    "pattern": "get /:branding/:portal/app/email-templates/templates/:templateId/history/:version",
+    "target": {
+      "controller": "EmailTemplateAdminController",
+      "action": "historyVersion"
+    }
+  },
+  {
+    "pattern": "post /:branding/:portal/app/email-templates/templates/:templateId/history/:version/restore",
+    "target": {
+      "controller": "EmailTemplateAdminController",
+      "action": "restore"
+    }
+  },
+  {
+    "pattern": "get /:branding/:portal/admin/ai-profiles",
+    "target": {
+      "controller": "GenerationProfileAdminController",
+      "action": "page",
+      "locals": {
+        "pageTitleKey": "ai-profiles-title"
+      }
+    }
+  },
+  {
+    "pattern": "get /:branding/:portal/admin/ai-models",
+    "target": {
+      "controller": "GenerationModelAdminController",
+      "action": "page",
+      "locals": {
+        "pageTitleKey": "ai-models-title"
+      }
+    }
+  },
+  {
+    "pattern": "get /:branding/:portal/admin/email-templates",
+    "target": {
+      "controller": "EmailTemplateAdminController",
+      "action": "page"
+    }
+  },
+  {
+    "pattern": "get /:branding/:portal/appconfig/form/:appConfigId",
+    "target": "AppConfigController.getAppConfigForm"
+  },
+  {
+    "pattern": "post /:branding/:portal/appconfig/form/:appConfigId",
+    "target": "AppConfigController.saveAppConfig"
+  },
+  {
+    "pattern": "get /:branding/:portal/admin/appconfig/edit/:appConfigId",
+    "target": {
+      "controller": "AppConfigController",
+      "action": "editAppConfig"
+    }
+  },
+  {
+    "pattern": "get /:branding/:portal/admin/deletedRecords",
+    "target": "RecordController.renderDeletedRecords"
+  },
+  {
+    "pattern": "get /:branding/:portal/admin/branding",
+    "target": {
+      "controller": "RenderViewController",
+      "action": "render",
+      "locals": {
+        "view": "admin/branding"
+      }
+    }
+  },
+  {
+    "pattern": "get /:branding/:portal/app/data-grids",
+    "target": {
+      "controller": "SavedGridController",
+      "action": "list"
+    }
+  },
+  {
+    "pattern": "post /:branding/:portal/app/data-grids",
+    "target": {
+      "controller": "SavedGridController",
+      "action": "create"
+    }
+  },
+  {
+    "pattern": "get /:branding/:portal/app/data-grids/schema",
+    "target": {
+      "controller": "SavedGridController",
+      "action": "schema"
+    }
+  },
+  {
+    "pattern": "get /:branding/:portal/app/data-grids/scopes/:recordType",
+    "target": {
+      "controller": "SavedGridController",
+      "action": "stages"
+    }
+  },
+  {
+    "pattern": "get /:branding/:portal/app/data-grids/:gridId",
+    "target": {
+      "controller": "SavedGridController",
+      "action": "read"
+    }
+  },
+  {
+    "pattern": "put /:branding/:portal/app/data-grids/:gridId",
+    "target": {
+      "controller": "SavedGridController",
+      "action": "update"
+    }
+  },
+  {
+    "pattern": "delete /:branding/:portal/app/data-grids/:gridId",
+    "target": {
+      "controller": "SavedGridController",
+      "action": "remove"
+    }
+  },
+  {
+    "pattern": "get /:branding/:portal/admin/data-grids",
+    "target": {
+      "controller": "RenderViewController",
+      "action": "render",
+      "locals": {
+        "view": "admin/data-grids",
+        "pageTitleKey": "data-grids-title"
+      }
+    }
+  },
+  {
+    "pattern": "get /:branding/:portal/admin/named-query",
+    "target": {
+      "controller": "NamedQueryController",
+      "action": "editor"
+    }
+  },
+  {
+    "pattern": "delete /:branding/:portal/api/branding/draft/typeface/faces/:slot",
+    "target": {
+      "controller": "webservice/BrandingController",
+      "action": "deleteFace",
+      "csrf": false
+    }
+  },
+  {
+    "pattern": "put /:branding/:portal/api/branding/draft/typeface/faces/:slot",
+    "target": {
+      "controller": "webservice/BrandingController",
+      "action": "uploadFace",
+      "csrf": false
+    }
+  },
+  {
+    "pattern": "post /:branding/:portal/api/branding/draft/typeface/revert",
+    "target": {
+      "controller": "webservice/BrandingController",
+      "action": "revert",
+      "csrf": false
+    }
+  },
+  {
+    "pattern": "post /:branding/:portal/api/branding/draft/typeface/use-default",
+    "target": {
+      "controller": "webservice/BrandingController",
+      "action": "useDefault",
+      "csrf": false
+    }
+  },
+  {
+    "pattern": "post /:branding/:portal/api/records/workflow/step/:targetStep/:oid",
+    "target": {
+      "controller": "webservice/RecordController",
+      "action": "transitionWorkflow",
+      "csrf": false
+    }
+  },
+  {
+    "pattern": "delete /:branding/:portal/api/records/permissions/edit/:oid",
+    "target": {
+      "controller": "webservice/RecordController",
+      "action": "removeUserEdit",
+      "csrf": false
+    }
+  },
+  {
+    "pattern": "delete /:branding/:portal/api/records/permissions/editRole/:oid",
+    "target": {
+      "controller": "webservice/RecordController",
+      "action": "removeRoleEdit",
+      "csrf": false
+    }
+  },
+  {
+    "pattern": "delete /:branding/:portal/api/records/permissions/view/:oid",
+    "target": {
+      "controller": "webservice/RecordController",
+      "action": "removeUserView",
+      "csrf": false
+    }
+  },
+  {
+    "pattern": "delete /:branding/:portal/api/records/permissions/viewRole/:oid",
+    "target": {
+      "controller": "webservice/RecordController",
+      "action": "removeRoleView",
+      "csrf": false
+    }
+  },
+  {
+    "pattern": "delete /:branding/:portal/app/ai-models/models/by-key/:key",
+    "target": {
+      "controller": "GenerationModelAdminController",
+      "action": "deleteModel",
+      "csrf": true
+    }
+  },
+  {
+    "pattern": "get /:branding/:portal/api/export/record/download/:format",
+    "target": {
+      "controller": "webservice/ExportController",
+      "action": "downloadRecs",
+      "csrf": false
+    }
+  },
+  {
+    "pattern": "get /:branding/:portal/api/records/schemas/create/:recordType",
+    "target": {
+      "controller": "webservice/RecordSchemaController",
+      "action": "create",
+      "csrf": false
+    }
+  },
+  {
+    "pattern": "get /:branding/:portal/api/records/schemas/update/:oid",
+    "target": {
+      "controller": "webservice/RecordSchemaController",
+      "action": "update",
+      "csrf": false
+    }
+  },
+  {
+    "pattern": "get /:branding/:portal/app/branding/draft/images/:kind",
+    "target": {
+      "controller": "BrandingAppController",
+      "action": "draftImage"
+    }
+  },
+  {
+    "pattern": "post /:branding/:portal/api/records/permissions/edit/:oid",
+    "target": {
+      "controller": "webservice/RecordController",
+      "action": "addUserEdit",
+      "csrf": false
+    }
+  },
+  {
+    "pattern": "post /:branding/:portal/api/records/permissions/editRole/:oid",
+    "target": {
+      "controller": "webservice/RecordController",
+      "action": "addRoleEdit",
+      "csrf": false
+    }
+  },
+  {
+    "pattern": "post /:branding/:portal/api/records/permissions/view/:oid",
+    "target": {
+      "controller": "webservice/RecordController",
+      "action": "addUserView",
+      "csrf": false
+    }
+  },
+  {
+    "pattern": "post /:branding/:portal/api/records/permissions/viewRole/:oid",
+    "target": {
+      "controller": "webservice/RecordController",
+      "action": "addRoleView",
+      "csrf": false
+    }
+  },
+  {
+    "pattern": "get /:branding/:portal/api/dashboard-config/migration/preflight",
+    "target": {
+      "controller": "webservice/DashboardConfigController",
+      "action": "migrationPreflight",
+      "csrf": false
+    }
+  },
+  {
+    "pattern": "get /:branding/:portal/api/named-query/editor/fields",
+    "target": {
+      "controller": "webservice/NamedQueryController",
+      "action": "describeFields",
+      "csrf": false
+    }
+  },
+  {
+    "pattern": "get /:branding/:portal/api/named-query/editor/graphql-schema",
+    "target": {
+      "controller": "webservice/NamedQueryController",
+      "action": "graphqlSchema",
+      "csrf": false
+    }
+  },
+  {
+    "pattern": "get /:branding/:portal/api/named-query/editor/saved-queries",
+    "target": {
+      "controller": "webservice/NamedQueryController",
+      "action": "savedExplorations",
+      "csrf": false
+    }
+  },
+  {
+    "pattern": "get /:branding/:portal/api/named-query/editor/schema-targets",
+    "target": {
+      "controller": "webservice/NamedQueryController",
+      "action": "schemaTargets",
+      "csrf": false
+    }
+  },
+  {
+    "pattern": "get /:branding/:portal/api/users/link/candidates",
+    "target": {
+      "controller": "webservice/UserManagementController",
+      "action": "searchLinkCandidates",
+      "csrf": false
+    }
+  },
+  {
+    "pattern": "post /:branding/:portal/admin/appconfig/authorizedDomainsEmails/test",
+    "target": {
+      "controller": "AppConfigController",
+      "action": "testAuthorizedEmail",
+      "csrf": true
+    }
+  },
+  {
+    "pattern": "post /:branding/:portal/admin/parties/import/apply",
+    "target": {
+      "controller": "PartyImportController",
+      "action": "apply",
+      "csrf": true
+    }
+  },
+  {
+    "pattern": "post /:branding/:portal/admin/parties/import/inspect",
+    "target": {
+      "controller": "PartyImportController",
+      "action": "inspect",
+      "csrf": true
+    }
+  },
+  {
+    "pattern": "post /:branding/:portal/admin/parties/import/preview",
+    "target": {
+      "controller": "PartyImportController",
+      "action": "preview",
+      "csrf": true
+    }
+  },
+  {
+    "pattern": "post /:branding/:portal/api/dashboard-config/copy/apply",
+    "target": {
+      "controller": "webservice/DashboardConfigController",
+      "action": "applyCopy",
+      "csrf": false
+    }
+  },
+  {
+    "pattern": "post /:branding/:portal/api/dashboard-config/copy/preview",
+    "target": {
+      "controller": "webservice/DashboardConfigController",
+      "action": "previewCopy",
+      "csrf": false
+    }
+  },
+  {
+    "pattern": "post /:branding/:portal/api/named-query/editor/describe",
+    "target": {
+      "controller": "webservice/NamedQueryController",
+      "action": "describeDraft",
+      "csrf": true
+    }
+  },
+  {
+    "pattern": "post /:branding/:portal/api/named-query/editor/from-explorer",
+    "target": {
+      "controller": "webservice/NamedQueryController",
+      "action": "preparePromotion",
+      "csrf": true
+    }
+  },
+  {
+    "pattern": "post /:branding/:portal/api/named-query/editor/from-saved-query",
+    "target": {
+      "controller": "webservice/NamedQueryController",
+      "action": "prepareSavedExploration",
+      "csrf": true
+    }
+  },
+  {
+    "pattern": "post /:branding/:portal/api/named-query/editor/preview",
+    "target": {
+      "controller": "webservice/NamedQueryController",
+      "action": "previewDraft",
+      "csrf": true
+    }
+  },
+  {
+    "pattern": "post /:branding/:portal/api/named-query/editor/validate",
+    "target": {
+      "controller": "webservice/NamedQueryController",
+      "action": "validateDraft",
+      "csrf": true
+    }
+  },
+  {
+    "pattern": "post /:branding/:portal/api/users/token/generate",
+    "target": {
+      "controller": "webservice/UserManagementController",
+      "action": "generateAPIToken",
+      "csrf": false
+    }
+  },
+  {
+    "pattern": "post /:branding/:portal/api/users/token/revoke",
+    "target": {
+      "controller": "webservice/UserManagementController",
+      "action": "revokeAPIToken",
+      "csrf": false
+    }
+  },
+  {
+    "pattern": "post /:branding/:portal/app/ai-models/connections/test",
+    "target": {
+      "controller": "GenerationModelAdminController",
+      "action": "testConnection",
+      "csrf": true
+    }
+  },
+  {
+    "pattern": "post /:branding/:portal/app/branding/draft/reset",
+    "target": {
+      "controller": "BrandingAppController",
+      "action": "resetDraft",
+      "csrf": true
+    }
+  },
+  {
+    "pattern": "get /:branding/:portal/api/figshare-vocabularies/sources/:sourceId/categories",
+    "target": {
+      "controller": "webservice/FigshareVocabularyController",
+      "action": "listSourceCategories",
+      "csrf": false
+    }
+  },
+  {
+    "pattern": "get /:branding/:portal/api/report-config/named-query/:name/description",
+    "target": {
+      "controller": "webservice/ReportController",
+      "action": "describeQuery",
+      "csrf": false
+    }
+  },
+  {
+    "pattern": "post /:branding/:portal/api/branding/versions/:versionId/preview",
+    "target": {
+      "controller": "webservice/BrandingController",
+      "action": "versionPreview",
+      "csrf": false
+    }
+  },
+  {
+    "pattern": "post /:branding/:portal/api/figshare-admin/records/:oid/apply",
+    "target": {
+      "controller": "webservice/FigshareAdminController",
+      "action": "apply",
+      "csrf": false
+    }
+  },
+  {
+    "pattern": "post /:branding/:portal/api/figshare-admin/records/:oid/outcome",
+    "target": {
+      "controller": "webservice/FigshareAdminController",
+      "action": "outcome",
+      "csrf": false
+    }
+  },
+  {
+    "pattern": "post /:branding/:portal/api/figshare-admin/records/:oid/previews",
+    "target": {
+      "controller": "webservice/FigshareAdminController",
+      "action": "preview",
+      "csrf": false
+    }
+  },
+  {
+    "pattern": "post /:branding/:portal/api/figshare-admin/records/:oid/reconcile",
+    "target": {
+      "controller": "webservice/FigshareAdminController",
+      "action": "reconcile",
+      "csrf": false
+    }
+  },
+  {
+    "pattern": "post /:branding/:portal/api/figshare-vocabularies/previews/:runId/apply",
+    "target": {
+      "controller": "webservice/FigshareVocabularyController",
+      "action": "applyPreview",
+      "csrf": false
+    }
+  },
+  {
+    "pattern": "post /:branding/:portal/api/figshare-vocabularies/sources/:sourceId/clone",
+    "target": {
+      "controller": "webservice/FigshareVocabularyController",
+      "action": "cloneSource",
+      "csrf": false
+    }
+  },
+  {
+    "pattern": "post /:branding/:portal/api/figshare-vocabularies/sources/:sourceId/preview",
+    "target": {
+      "controller": "webservice/FigshareVocabularyController",
+      "action": "createSourcePreview",
+      "csrf": false
+    }
+  },
+  {
+    "pattern": "post /:branding/:portal/app/ai-models/models/:deploymentId/publish",
+    "target": {
+      "controller": "GenerationModelAdminController",
+      "action": "publish",
+      "csrf": true
+    }
+  },
+  {
+    "pattern": "post /:branding/:portal/app/ai-models/models/:deploymentId/retire",
+    "target": {
+      "controller": "GenerationModelAdminController",
+      "action": "retire",
+      "csrf": true
+    }
+  },
+  {
+    "pattern": "post /:branding/:portal/app/ai-models/models/:deploymentId/versions",
+    "target": {
+      "controller": "GenerationModelAdminController",
+      "action": "newVersion",
+      "csrf": true
+    }
+  },
+  {
+    "pattern": "post /:branding/:portal/app/ai-profiles/profiles/:key/duplicate",
+    "target": {
+      "controller": "GenerationProfileAdminController",
+      "action": "duplicate",
+      "csrf": true
+    }
+  },
+  {
+    "pattern": "post /:branding/:portal/app/ai-profiles/versions/:versionId/publish",
+    "target": {
+      "controller": "GenerationProfileAdminController",
+      "action": "publish",
+      "csrf": true
+    }
+  },
+  {
+    "pattern": "post /:branding/:portal/app/ai-profiles/versions/:versionId/retire",
+    "target": {
+      "controller": "GenerationProfileAdminController",
+      "action": "retire",
+      "csrf": true
+    }
+  },
+  {
+    "pattern": "post /:branding/:portal/app/ai-profiles/versions/:versionId/tests",
+    "target": {
+      "controller": "GenerationProfileAdminController",
+      "action": "runTests",
+      "csrf": true
+    }
+  },
+  {
+    "pattern": "post /:branding/:portal/app/ai-profiles/versions/:versionId/versions",
+    "target": {
+      "controller": "GenerationProfileAdminController",
+      "action": "newVersion",
+      "csrf": true
+    }
+  },
+  {
+    "pattern": "get /:branding/:portal/api/dashboard-config/views/:view/:step/fields",
+    "target": {
+      "controller": "webservice/DashboardConfigController",
+      "action": "getViewFields",
+      "csrf": false
+    }
+  },
+  {
+    "pattern": "get /:branding/:portal/api/dashboard-config/workflows/:recordType/:stage/fields",
+    "target": {
+      "controller": "webservice/DashboardConfigController",
+      "action": "getWorkflowFields",
+      "csrf": false
+    }
+  },
+  {
+    "pattern": "get /:branding/:portal/api/dashboard-config/merged-view/:viewName/:stepName",
+    "target": {
+      "controller": "webservice/DashboardConfigController",
+      "action": "retiredOperation",
+      "csrf": false
+    }
+  },
+  {
+    "pattern": "get /:branding/:portal/api/dashboard-config/merged/:recordType/:workflowStage",
+    "target": {
+      "controller": "webservice/DashboardConfigController",
+      "action": "retiredOperation",
+      "csrf": false
+    }
+  },
+  {
+    "pattern": "get /:branding/:portal/api/dashboard-config/views/:view/:step",
+    "target": {
+      "controller": "webservice/DashboardConfigController",
+      "action": "getViewTarget",
+      "csrf": false
+    }
+  },
+  {
+    "pattern": "get /:branding/:portal/api/dashboard-config/workflows/:recordType/:stage",
+    "target": {
+      "controller": "webservice/DashboardConfigController",
+      "action": "getWorkflowTarget",
+      "csrf": false
+    }
+  },
+  {
+    "pattern": "get /:branding/:portal/api/i18n/bundles/:locale/:namespace",
+    "target": {
+      "controller": "webservice/TranslationController",
+      "action": "getBundle",
+      "csrf": false
+    }
+  },
+  {
+    "pattern": "get /:branding/:portal/api/records/datastreams/:oid/:datastreamId",
+    "target": {
+      "controller": "webservice/RecordController",
+      "action": "getDataStream",
+      "csrf": false,
+      "skipAssets": false
+    }
+  },
+  {
+    "pattern": "post /:branding/:portal/api/i18n/bundles/:locale/:namespace",
+    "target": {
+      "controller": "webservice/TranslationController",
+      "action": "setBundle",
+      "csrf": false
+    }
+  },
+  {
+    "pattern": "put /:branding/:portal/api/dashboard-config/merged-view/:viewName/:stepName",
+    "target": {
+      "controller": "webservice/DashboardConfigController",
+      "action": "retiredOperation",
+      "csrf": false
+    }
+  },
+  {
+    "pattern": "put /:branding/:portal/api/dashboard-config/merged/:recordType/:workflowStage",
+    "target": {
+      "controller": "webservice/DashboardConfigController",
+      "action": "retiredOperation",
+      "csrf": false
+    }
+  },
+  {
+    "pattern": "put /:branding/:portal/api/dashboard-config/views/:view/:step",
+    "target": {
+      "controller": "webservice/DashboardConfigController",
+      "action": "saveViewTarget",
+      "csrf": false
+    }
+  },
+  {
+    "pattern": "put /:branding/:portal/api/dashboard-config/workflows/:recordType/:stage",
+    "target": {
+      "controller": "webservice/DashboardConfigController",
+      "action": "saveWorkflowTarget",
+      "csrf": false
+    }
+  },
+  {
+    "pattern": "delete /:branding/:portal/api/i18n/entries/:locale/:namespace/:key*",
+    "target": {
+      "controller": "webservice/TranslationController",
+      "action": "deleteEntry",
+      "csrf": false
+    }
+  },
+  {
+    "pattern": "get /:branding/:portal/api/i18n/entries/:locale/:namespace/:key*",
+    "target": {
+      "controller": "webservice/TranslationController",
+      "action": "getEntry",
+      "csrf": false
+    }
+  },
+  {
+    "pattern": "post /:branding/:portal/api/i18n/entries/:locale/:namespace/:key*",
+    "target": {
+      "controller": "webservice/TranslationController",
+      "action": "setEntry",
+      "csrf": false
+    }
+  },
+  {
+    "pattern": "delete /:branding/:portal/api/records/metadata/:oid",
+    "target": {
+      "controller": "webservice/RecordController",
+      "action": "deleteRecord",
+      "csrf": false
+    }
+  },
+  {
+    "pattern": "delete /:branding/:portal/app/ai-models/connections/:connectionId",
+    "target": {
+      "controller": "GenerationModelAdminController",
+      "action": "deleteConnection",
+      "csrf": true
+    }
+  },
+  {
+    "pattern": "delete /:branding/:portal/app/ai-models/models/:deploymentId",
+    "target": {
+      "controller": "GenerationModelAdminController",
+      "action": "discardDraft",
+      "csrf": true
+    }
+  },
+  {
+    "pattern": "delete /:branding/:portal/app/ai-profiles/profiles/:key",
+    "target": {
+      "controller": "GenerationProfileAdminController",
+      "action": "remove",
+      "csrf": true
+    }
+  },
+  {
+    "pattern": "delete /:branding/:portal/app/ai-profiles/versions/:versionId",
+    "target": {
+      "controller": "GenerationProfileAdminController",
+      "action": "discard",
+      "csrf": true
+    }
+  },
+  {
+    "pattern": "get /:branding/:portal/api/admin/config/:configKey",
+    "target": {
+      "controller": "webservice/AdminController",
+      "action": "getAppConfig",
+      "csrf": false
+    }
+  },
+  {
+    "pattern": "get /:branding/:portal/api/dashboard-config/merged-type/:dashboardType",
+    "target": {
+      "controller": "webservice/DashboardConfigController",
+      "action": "retiredOperation",
+      "csrf": false
+    }
+  },
+  {
+    "pattern": "get /:branding/:portal/api/figshare-admin/records/:oid",
+    "target": {
+      "controller": "webservice/FigshareAdminController",
+      "action": "inspect",
+      "csrf": false
+    }
+  },
+  {
+    "pattern": "get /:branding/:portal/api/figshare-vocabularies/previews/:runId",
+    "target": {
+      "controller": "webservice/FigshareVocabularyController",
+      "action": "getPreview",
+      "csrf": false
+    }
+  },
+  {
+    "pattern": "get /:branding/:portal/api/figshare-vocabularies/sources/:sourceId",
+    "target": {
+      "controller": "webservice/FigshareVocabularyController",
+      "action": "getSource",
+      "csrf": false
+    }
+  },
+  {
+    "pattern": "get /:branding/:portal/api/records/audit/:oid",
+    "target": {
+      "controller": "webservice/RecordController",
+      "action": "getRecordAudit",
+      "csrf": false
+    }
+  },
+  {
+    "pattern": "get /:branding/:portal/api/records/datastreams/:oid",
+    "target": {
+      "controller": "webservice/RecordController",
+      "action": "listDatastreams",
+      "csrf": false
+    }
+  },
+  {
+    "pattern": "get /:branding/:portal/api/records/metadata/:oid",
+    "target": {
+      "controller": "webservice/RecordController",
+      "action": "getMeta",
+      "csrf": false
+    }
+  },
+  {
+    "pattern": "get /:branding/:portal/api/records/objectmetadata/:oid",
+    "target": {
+      "controller": "webservice/RecordController",
+      "action": "getObjectMeta",
+      "csrf": false
+    }
+  },
+  {
+    "pattern": "get /:branding/:portal/api/records/permissions/:oid",
+    "target": {
+      "controller": "webservice/RecordController",
+      "action": "getPermissions",
+      "csrf": false
+    }
+  },
+  {
+    "pattern": "get /:branding/:portal/api/records/resolved/:oid",
+    "target": {
+      "controller": "webservice/RecordController",
+      "action": "getResolved",
+      "csrf": false
+    }
+  },
+  {
+    "pattern": "get /:branding/:portal/api/records/schemas/:digest",
+    "target": {
+      "controller": "webservice/RecordSchemaController",
+      "action": "immutable",
+      "csrf": false
+    }
+  },
+  {
+    "pattern": "get /:branding/:portal/api/reporting/schema/:recordType",
+    "target": {
+      "controller": "webservice/ReportingController",
+      "action": "schema",
+      "csrf": false
+    }
+  },
+  {
+    "pattern": "post /:branding/:portal/api/admin/config/:configKey",
+    "target": {
+      "controller": "webservice/AdminController",
+      "action": "setAppConfig",
+      "csrf": false
+    }
+  },
+  {
+    "pattern": "post /:branding/:portal/api/branding/restore/:versionId",
+    "target": {
+      "controller": "webservice/BrandingController",
+      "action": "restore",
+      "csrf": false
+    }
+  },
+  {
+    "pattern": "post /:branding/:portal/api/branding/rollback/:versionId",
+    "target": {
+      "controller": "webservice/BrandingController",
+      "action": "rollback",
+      "csrf": false
+    }
+  },
+  {
+    "pattern": "post /:branding/:portal/api/mint/harvest/:recordType",
+    "target": {
+      "controller": "webservice/RecordController",
+      "action": "legacyHarvest",
+      "csrf": false
+    }
+  },
+  {
+    "pattern": "post /:branding/:portal/api/records/datastreams/:oid",
+    "target": {
+      "controller": "webservice/RecordController",
+      "action": "addDataStreams",
+      "csrf": false
+    }
+  },
+  {
+    "pattern": "post /:branding/:portal/api/records/harvest/:recordType",
+    "target": {
+      "controller": "webservice/RecordController",
+      "action": "harvest",
+      "csrf": false
+    }
+  },
+  {
+    "pattern": "post /:branding/:portal/api/records/metadata/:recordType",
+    "target": {
+      "controller": "webservice/RecordController",
+      "action": "create",
+      "csrf": false
+    }
+  },
+  {
+    "pattern": "put /:branding/:portal/api/figshare-vocabularies/sources/:sourceId",
+    "target": {
+      "controller": "webservice/FigshareVocabularyController",
+      "action": "updateSource",
+      "csrf": true
+    }
+  },
+  {
+    "pattern": "put /:branding/:portal/api/records/metadata/:oid",
+    "target": {
+      "controller": "webservice/RecordController",
+      "action": "updateMeta",
+      "csrf": false
+    }
+  },
+  {
+    "pattern": "put /:branding/:portal/api/records/objectmetadata/:oid",
+    "target": {
+      "controller": "webservice/RecordController",
+      "action": "updateObjectMeta",
+      "csrf": false
+    }
+  },
+  {
+    "pattern": "put /:branding/:portal/app/ai-models/connections/:connectionId",
+    "target": {
+      "controller": "GenerationModelAdminController",
+      "action": "updateConnection",
+      "csrf": true
+    }
+  },
+  {
+    "pattern": "put /:branding/:portal/app/ai-models/models/:deploymentId",
+    "target": {
+      "controller": "GenerationModelAdminController",
+      "action": "updateDraft",
+      "csrf": true
+    }
+  },
+  {
+    "pattern": "put /:branding/:portal/app/ai-profiles/versions/:versionId",
+    "target": {
+      "controller": "GenerationProfileAdminController",
+      "action": "save",
+      "csrf": true
+    }
+  },
+  {
+    "pattern": "get /:branding/:portal/admin/roles/get",
+    "target": {
+      "controller": "AdminController",
+      "action": "getBrandRoles",
+      "csrf": true
+    }
+  },
+  {
+    "pattern": "get /:branding/:portal/admin/translation/languages",
+    "target": {
+      "controller": "TranslationController",
+      "action": "languageSummaries",
+      "csrf": true
+    }
+  },
+  {
+    "pattern": "get /:branding/:portal/admin/users/get",
+    "target": {
+      "controller": "AdminController",
+      "action": "getUsers",
+      "csrf": true
+    }
+  },
+  {
+    "pattern": "get /:branding/:portal/admin/users/options",
+    "target": {
+      "controller": "AdminController",
+      "action": "getUserOptions",
+      "csrf": true
+    }
+  },
+  {
+    "pattern": "get /:branding/:portal/api/admin/config",
+    "target": {
+      "controller": "webservice/AdminController",
+      "action": "getAppConfig",
+      "csrf": false
+    }
+  },
+  {
+    "pattern": "get /:branding/:portal/api/admin/refreshCachedResources",
+    "target": {
+      "controller": "webservice/AdminController",
+      "action": "refreshCachedResources",
+      "csrf": false
+    }
+  },
+  {
+    "pattern": "get /:branding/:portal/api/branding/config",
+    "target": {
+      "controller": "webservice/BrandingController",
+      "action": "config",
+      "csrf": false
+    }
+  },
+  {
+    "pattern": "get /:branding/:portal/api/branding/history",
+    "target": {
+      "controller": "webservice/BrandingController",
+      "action": "history",
+      "csrf": false
+    }
+  },
+  {
+    "pattern": "get /:branding/:portal/api/branding/versions",
+    "target": {
+      "controller": "webservice/BrandingController",
+      "action": "versions",
+      "csrf": false
+    }
+  },
+  {
+    "pattern": "get /:branding/:portal/api/dashboard-config/defaults",
+    "target": {
+      "controller": "webservice/DashboardConfigController",
+      "action": "retiredOperation",
+      "csrf": false
+    }
+  },
+  {
+    "pattern": "get /:branding/:portal/api/dashboard-config/info",
+    "target": {
+      "controller": "webservice/DashboardConfigController",
+      "action": "retiredOperation",
+      "csrf": false
+    }
+  },
+  {
+    "pattern": "get /:branding/:portal/api/dashboard-config/overrides",
+    "target": {
+      "controller": "webservice/DashboardConfigController",
+      "action": "retiredOperation",
+      "csrf": false
+    }
+  },
+  {
+    "pattern": "get /:branding/:portal/api/dashboard-config/targets",
+    "target": {
+      "controller": "webservice/DashboardConfigController",
+      "action": "listTargets",
+      "csrf": false
+    }
+  },
+  {
+    "pattern": "get /:branding/:portal/api/deletedrecords/list",
+    "target": {
+      "controller": "webservice/RecordController",
+      "action": "listDeletedRecords",
+      "csrf": false
+    }
+  },
+  {
+    "pattern": "get /:branding/:portal/api/figshare-admin/records",
+    "target": {
+      "controller": "webservice/FigshareAdminController",
+      "action": "queue",
+      "csrf": false
+    }
+  },
+  {
+    "pattern": "get /:branding/:portal/api/figshare-vocabularies/catalogues",
+    "target": {
+      "controller": "webservice/FigshareVocabularyController",
+      "action": "listCatalogues",
+      "csrf": false
+    }
+  },
+  {
+    "pattern": "get /:branding/:portal/api/figshare-vocabularies/sources",
+    "target": {
+      "controller": "webservice/FigshareVocabularyController",
+      "action": "listSources",
+      "csrf": false
+    }
+  },
+  {
+    "pattern": "get /:branding/:portal/api/figshare-vocabularies/sync-runs",
+    "target": {
+      "controller": "webservice/FigshareVocabularyController",
+      "action": "listSyncRuns",
+      "csrf": false
+    }
+  },
+  {
+    "pattern": "get /:branding/:portal/api/forms/get",
+    "target": {
+      "controller": "webservice/FormManagementController",
+      "action": "getForm",
+      "csrf": false
+    }
+  },
+  {
+    "pattern": "get /:branding/:portal/api/harvest-runs/summary",
+    "target": {
+      "controller": "webservice/HarvestRunController",
+      "action": "getStatistics",
+      "csrf": false
+    }
+  },
+  {
+    "pattern": "get /:branding/:portal/api/i18n/entries",
+    "target": {
+      "controller": "webservice/TranslationController",
+      "action": "listEntries",
+      "csrf": false
+    }
+  },
+  {
+    "pattern": "get /:branding/:portal/api/named-query/collections",
+    "target": {
+      "controller": "webservice/NamedQueryController",
+      "action": "getCollections",
+      "csrf": false
+    }
+  },
+  {
+    "pattern": "get /:branding/:portal/api/records/list",
+    "target": {
+      "controller": "webservice/RecordController",
+      "action": "listRecords",
+      "csrf": false
+    }
+  },
+  {
+    "pattern": "get /:branding/:portal/api/recordtypes/get",
+    "target": {
+      "controller": "webservice/RecordTypeController",
+      "action": "getRecordType",
+      "csrf": false
+    }
+  },
+  {
+    "pattern": "get /:branding/:portal/api/report/namedQuery",
+    "target": {
+      "controller": "webservice/ReportController",
+      "action": "executeNamedQuery",
+      "csrf": false
+    }
+  },
+  {
+    "pattern": "get /:branding/:portal/api/siem/config",
+    "target": {
+      "controller": "webservice/SiemController",
+      "action": "getConfig",
+      "csrf": false
+    }
+  },
+  {
+    "pattern": "get /:branding/:portal/api/siem/delivery-status",
+    "target": {
+      "controller": "webservice/SiemController",
+      "action": "getDeliveryStatus",
+      "csrf": false
+    }
+  },
+  {
+    "pattern": "get /:branding/:portal/api/siem/events",
+    "target": {
+      "controller": "webservice/SiemController",
+      "action": "getEvents",
+      "csrf": false
+    }
+  },
+  {
+    "pattern": "get /:branding/:portal/api/users/find",
+    "target": {
+      "controller": "webservice/UserManagementController",
+      "action": "getUser",
+      "csrf": false
+    }
+  },
+  {
+    "pattern": "get /:branding/:portal/api/users/get",
+    "target": {
+      "controller": "webservice/UserManagementController",
+      "action": "getUser",
+      "csrf": false
+    }
+  },
+  {
+    "pattern": "get /:branding/:portal/app/ai-models/overview",
+    "target": {
+      "controller": "GenerationModelAdminController",
+      "action": "overview",
+      "csrf": true
+    }
+  },
+  {
+    "pattern": "get /:branding/:portal/app/ai-profiles/overview",
+    "target": {
+      "controller": "GenerationProfileAdminController",
+      "action": "overview",
+      "csrf": true
+    }
+  },
+  {
+    "pattern": "post /:branding/:portal/admin/deletedRecords/bulk",
+    "target": {
+      "controller": "RecordController",
+      "action": "bulkDeletedRecords",
+      "csrf": true
+    }
+  },
+  {
+    "pattern": "post /:branding/:portal/admin/roles/user",
+    "target": {
+      "controller": "AdminController",
+      "action": "updateUserRoles",
+      "csrf": true
+    }
+  },
+  {
+    "pattern": "post /:branding/:portal/api/branding/draft",
+    "target": {
+      "controller": "webservice/BrandingController",
+      "action": "draft",
+      "csrf": false
+    }
+  },
+  {
+    "pattern": "post /:branding/:portal/api/branding/favicon",
+    "target": {
+      "controller": "webservice/BrandingController",
+      "action": "favicon",
+      "csrf": false
+    }
+  },
+  {
+    "pattern": "post /:branding/:portal/api/branding/logo",
+    "target": {
+      "controller": "webservice/BrandingController",
+      "action": "logo",
+      "csrf": false
+    }
+  },
+  {
+    "pattern": "post /:branding/:portal/api/branding/preview",
+    "target": {
+      "controller": "webservice/BrandingController",
+      "action": "preview",
+      "csrf": false
+    }
+  },
+  {
+    "pattern": "post /:branding/:portal/api/branding/publish",
+    "target": {
+      "controller": "webservice/BrandingController",
+      "action": "publish",
+      "csrf": false
+    }
+  },
+  {
+    "pattern": "post /:branding/:portal/api/dashboard-config/validate",
+    "target": {
+      "controller": "webservice/DashboardConfigController",
+      "action": "validateSettings",
+      "csrf": false
+    }
+  },
+  {
+    "pattern": "post /:branding/:portal/api/figshare-vocabularies/previews",
+    "target": {
+      "controller": "webservice/FigshareVocabularyController",
+      "action": "createPreview",
+      "csrf": false
+    }
+  },
+  {
+    "pattern": "post /:branding/:portal/api/report-config/preview",
+    "target": {
+      "controller": "webservice/ReportController",
+      "action": "previewConfig",
+      "csrf": true
+    }
+  },
+  {
+    "pattern": "post /:branding/:portal/api/report-config/validate",
+    "target": {
+      "controller": "webservice/ReportController",
+      "action": "validateConfig",
+      "csrf": true
+    }
+  },
+  {
+    "pattern": "post /:branding/:portal/api/reporting/query",
+    "target": {
+      "controller": "webservice/ReportingController",
+      "action": "query",
+      "csrf": false
+    }
+  },
+  {
+    "pattern": "post /:branding/:portal/api/search/index",
+    "target": {
+      "controller": "webservice/SearchController",
+      "action": "index",
+      "csrf": false
+    }
+  },
+  {
+    "pattern": "post /:branding/:portal/api/search/indexAll",
+    "target": {
+      "controller": "webservice/SearchController",
+      "action": "indexAll",
+      "csrf": false
+    }
+  },
+  {
+    "pattern": "post /:branding/:portal/api/search/removeAll",
+    "target": {
+      "controller": "webservice/SearchController",
+      "action": "removeAll",
+      "csrf": false
+    }
+  },
+  {
+    "pattern": "post /:branding/:portal/api/siem/test",
+    "target": {
+      "controller": "webservice/SiemController",
+      "action": "testDestination",
+      "csrf": false
+    }
+  },
+  {
+    "pattern": "post /:branding/:portal/api/users/link",
+    "target": {
+      "controller": "webservice/UserManagementController",
+      "action": "linkAccounts",
+      "csrf": false
+    }
+  },
+  {
+    "pattern": "post /:branding/:portal/api/vocabulary/import",
+    "target": {
+      "controller": "webservice/VocabularyController",
+      "action": "import",
+      "csrf": false
+    }
+  },
+  {
+    "pattern": "post /:branding/:portal/app/ai-models/connections",
+    "target": {
+      "controller": "GenerationModelAdminController",
+      "action": "createConnection",
+      "csrf": true
+    }
+  },
+  {
+    "pattern": "post /:branding/:portal/app/ai-models/models",
+    "target": {
+      "controller": "GenerationModelAdminController",
+      "action": "createModel",
+      "csrf": true
+    }
+  },
+  {
+    "pattern": "post /:branding/:portal/app/ai-models/try-prompt",
+    "target": {
+      "controller": "GenerationModelAdminController",
+      "action": "tryPrompt",
+      "csrf": true
+    }
+  },
+  {
+    "pattern": "post /:branding/:portal/app/ai-profiles/profiles",
+    "target": {
+      "controller": "GenerationProfileAdminController",
+      "action": "create",
+      "csrf": true
+    }
+  },
+  {
+    "pattern": "post /:branding/:portal/record/relatedMetadata/resolve",
+    "target": {
+      "controller": "RecordController",
+      "action": "resolveRelatedMetadata",
+      "csrf": true
+    }
+  },
+  {
+    "pattern": "put /:branding/:portal/api/dashboard-config/overrides",
+    "target": {
+      "controller": "webservice/DashboardConfigController",
+      "action": "retiredOperation",
+      "csrf": false
+    }
+  },
+  {
+    "pattern": "put /:branding/:portal/api/siem/config",
+    "target": {
+      "controller": "webservice/SiemController",
+      "action": "saveConfig",
+      "csrf": false
+    }
+  },
+  {
+    "pattern": "post /:branding/:portal/admin/roles/:id/users/:userId/remove",
+    "target": {
+      "controller": "AdminController",
+      "action": "removeRoleMember",
+      "csrf": true
+    }
+  },
+  {
+    "pattern": "get /:branding/:portal/api/figshare-crosswalks/:id/local-entries",
+    "target": {
+      "controller": "webservice/FigshareCrosswalkController",
+      "action": "listLocalEntries",
+      "csrf": false
+    }
+  },
+  {
+    "pattern": "get /:branding/:portal/api/figshare-crosswalks/:id/mappings",
+    "target": {
+      "controller": "webservice/FigshareCrosswalkController",
+      "action": "listMappings",
+      "csrf": false
+    }
+  },
+  {
+    "pattern": "get /:branding/:portal/api/figshare-crosswalks/:id/usage",
+    "target": {
+      "controller": "webservice/FigshareCrosswalkController",
+      "action": "usage",
+      "csrf": false
+    }
+  },
+  {
+    "pattern": "get /:branding/:portal/api/harvest-runs/:id/chunks",
+    "target": {
+      "controller": "webservice/HarvestRunController",
+      "action": "listRunChunks",
+      "csrf": false
+    }
+  },
+  {
+    "pattern": "get /:branding/:portal/api/harvest-runs/:id/events",
+    "target": {
+      "controller": "webservice/HarvestRunController",
+      "action": "listRunEvents",
+      "csrf": false
+    }
+  },
+  {
+    "pattern": "get /:branding/:portal/api/named-query/:name/description",
+    "target": {
+      "controller": "webservice/NamedQueryController",
+      "action": "describeSaved",
+      "csrf": false
+    }
+  },
+  {
+    "pattern": "get /:branding/:portal/api/users/:id/audit",
+    "target": {
+      "controller": "webservice/UserManagementController",
+      "action": "getUserAudit",
+      "csrf": false
+    }
+  },
+  {
+    "pattern": "get /:branding/:portal/api/users/:id/links",
+    "target": {
+      "controller": "webservice/UserManagementController",
+      "action": "getUserLinks",
+      "csrf": false
+    }
+  },
+  {
+    "pattern": "post /:branding/:portal/admin/appconfig/:appConfigId/reset",
+    "target": {
+      "controller": "AppConfigController",
+      "action": "resetAppConfig",
+      "csrf": true
+    }
+  },
+  {
+    "pattern": "post /:branding/:portal/admin/appconfig/:integration/test-connection",
+    "target": {
+      "controller": "AppConfigController",
+      "action": "testConnection",
+      "csrf": true
+    }
+  },
+  {
+    "pattern": "post /:branding/:portal/admin/roles/:id/description",
+    "target": {
+      "controller": "AdminController",
+      "action": "updateRoleDescription",
+      "csrf": true
+    }
+  },
+  {
+    "pattern": "post /:branding/:portal/api/figshare-crosswalks/:id/approve",
+    "target": {
+      "controller": "webservice/FigshareCrosswalkController",
+      "action": "approve",
+      "csrf": false
+    }
+  },
+  {
+    "pattern": "post /:branding/:portal/api/named-query/:name/review-update",
+    "target": {
+      "controller": "webservice/NamedQueryController",
+      "action": "reviewUpdate",
+      "csrf": true
+    }
+  },
+  {
+    "pattern": "post /:branding/:portal/api/users/:id/disable",
+    "target": {
+      "controller": "webservice/UserManagementController",
+      "action": "disableUser",
+      "csrf": false
+    }
+  },
+  {
+    "pattern": "post /:branding/:portal/api/users/:id/enable",
+    "target": {
+      "controller": "webservice/UserManagementController",
+      "action": "enableUser",
+      "csrf": false
+    }
+  },
+  {
+    "pattern": "post /:branding/:portal/api/vocabulary/:id/sync",
+    "target": {
+      "controller": "webservice/VocabularyController",
+      "action": "sync",
+      "csrf": false
+    }
+  },
+  {
+    "pattern": "post /:branding/:portal/export/jobs/:id/cancel",
+    "target": {
+      "controller": "ExportController",
+      "action": "cancelJob",
+      "csrf": true
+    }
+  },
+  {
+    "pattern": "put /:branding/:portal/api/figshare-crosswalks/:id/mappings",
+    "target": {
+      "controller": "webservice/FigshareCrosswalkController",
+      "action": "saveMappings",
+      "csrf": false
+    }
+  },
+  {
+    "pattern": "put /:branding/:portal/api/vocabulary/:id/reorder",
+    "target": {
+      "controller": "webservice/VocabularyController",
+      "action": "reorder",
+      "csrf": false
+    }
+  },
+  {
+    "pattern": "post /:branding/:portal/admin/translation/:locale/:namespace/import/apply",
+    "target": {
+      "controller": "TranslationController",
+      "action": "applyImport",
+      "csrf": true
+    }
+  },
+  {
+    "pattern": "post /:branding/:portal/admin/translation/:locale/:namespace/import/preview",
+    "target": {
+      "controller": "TranslationController",
+      "action": "previewImport",
+      "csrf": true
+    }
+  },
+  {
+    "pattern": "get /:branding/:portal/admin/translation/:locale/:namespace/editor",
+    "target": {
+      "controller": "TranslationController",
+      "action": "editorEntries",
+      "csrf": true
+    }
+  },
+  {
+    "pattern": "get /:branding/:portal/admin/translation/:locale/:namespace/export",
+    "target": {
+      "controller": "TranslationController",
+      "action": "exportBundle",
+      "csrf": true
+    }
+  },
+  {
+    "pattern": "post /:branding/:portal/admin/translation/:locale/:namespace/display-name",
+    "target": {
+      "controller": "TranslationController",
+      "action": "updateDisplayName",
+      "csrf": true
+    }
+  },
+  {
+    "pattern": "post /:branding/:portal/admin/translation/:locale/:namespace/revert",
+    "target": {
+      "controller": "TranslationController",
+      "action": "revertEntry",
+      "csrf": true
+    }
+  },
+  {
+    "pattern": "delete /:branding/:portal/api/appconfig/:appConfigId",
+    "target": {
+      "controller": "webservice/AppConfigController",
+      "action": "resetAppConfig",
+      "csrf": false
+    }
+  },
+  {
+    "pattern": "delete /:branding/:portal/api/deletedrecords/:oid",
+    "target": {
+      "controller": "webservice/RecordController",
+      "action": "destroyDeletedRecord",
+      "csrf": false
+    }
+  },
+  {
+    "pattern": "delete /:branding/:portal/api/figshare-crosswalks/:id",
+    "target": {
+      "controller": "webservice/FigshareCrosswalkController",
+      "action": "delete",
+      "csrf": false
+    }
+  },
+  {
+    "pattern": "delete /:branding/:portal/api/named-query/:name",
+    "target": {
+      "controller": "webservice/NamedQueryController",
+      "action": "deleteQuery",
+      "csrf": false
+    }
+  },
+  {
+    "pattern": "delete /:branding/:portal/api/report-config/:name",
+    "target": {
+      "controller": "webservice/ReportController",
+      "action": "deleteConfig",
+      "csrf": false
+    }
+  },
+  {
+    "pattern": "delete /:branding/:portal/api/vocabulary/:id",
+    "target": {
+      "controller": "webservice/VocabularyController",
+      "action": "delete",
+      "csrf": false
+    }
+  },
+  {
+    "pattern": "get /:branding/:portal/api/appconfig/:appConfigId",
+    "target": {
+      "controller": "webservice/AppConfigController",
+      "action": "getAppConfig",
+      "csrf": false
+    }
+  },
+  {
+    "pattern": "get /:branding/:portal/api/deletedrecords/:oid",
+    "target": {
+      "controller": "webservice/RecordController",
+      "action": "getDeletedRecord",
+      "csrf": false
+    }
+  },
+  {
+    "pattern": "get /:branding/:portal/api/figshare-crosswalks/:id",
+    "target": {
+      "controller": "webservice/FigshareCrosswalkController",
+      "action": "get",
+      "csrf": false
+    }
+  },
+  {
+    "pattern": "get /:branding/:portal/api/harvest-runs/:id",
+    "target": {
+      "controller": "webservice/HarvestRunController",
+      "action": "getRun",
+      "csrf": false
+    }
+  },
+  {
+    "pattern": "get /:branding/:portal/api/integration-audit/:oid",
+    "target": {
+      "controller": "webservice/IntegrationAuditController",
+      "action": "getAuditLog",
+      "csrf": false
+    }
+  },
+  {
+    "pattern": "get /:branding/:portal/api/named-query/:name",
+    "target": {
+      "controller": "webservice/NamedQueryController",
+      "action": "getQuery",
+      "csrf": false
+    }
+  },
+  {
+    "pattern": "get /:branding/:portal/api/report-config/:name",
+    "target": {
+      "controller": "webservice/ReportController",
+      "action": "getConfig",
+      "csrf": false
+    }
+  },
+  {
+    "pattern": "get /:branding/:portal/api/vocabulary/:id",
+    "target": {
+      "controller": "webservice/VocabularyController",
+      "action": "get",
+      "csrf": false
+    }
+  },
+  {
+    "pattern": "post /:branding/:portal/api/appconfig/:appConfigId",
+    "target": {
+      "controller": "webservice/AppConfigController",
+      "action": "saveAppConfig",
+      "csrf": false
+    }
+  },
+  {
+    "pattern": "post /:branding/:portal/api/roles/:roleName",
+    "target": {
+      "controller": "webservice/UserManagementController",
+      "action": "createSystemRole",
+      "csrf": false
+    }
+  },
+  {
+    "pattern": "put /:branding/:portal/api/deletedrecords/:oid",
+    "target": {
+      "controller": "webservice/RecordController",
+      "action": "restoreRecord",
+      "csrf": false
+    }
+  },
+  {
+    "pattern": "put /:branding/:portal/api/named-query/:name",
+    "target": {
+      "controller": "webservice/NamedQueryController",
+      "action": "updateQuery",
+      "csrf": false
+    }
+  },
+  {
+    "pattern": "put /:branding/:portal/api/report-config/:name",
+    "target": {
+      "controller": "webservice/ReportController",
+      "action": "updateConfig",
+      "csrf": false
+    }
+  },
+  {
+    "pattern": "put /:branding/:portal/api/vocabulary/:id",
+    "target": {
+      "controller": "webservice/VocabularyController",
+      "action": "update",
+      "csrf": false
+    }
+  },
+  {
+    "pattern": "get /:branding/:portal/admin/downloadReportCSV",
+    "target": {
+      "controller": "ReportController",
+      "action": "downloadCSV",
+      "csrf": true
+    }
+  },
+  {
+    "pattern": "get /:branding/:portal/admin/getReport",
+    "target": {
+      "controller": "ReportController",
+      "action": "get",
+      "csrf": true
+    }
+  },
+  {
+    "pattern": "get /:branding/:portal/admin/getReportResults",
+    "target": {
+      "controller": "ReportController",
+      "action": "getResults",
+      "csrf": true
+    }
+  },
+  {
+    "pattern": "get /:branding/:portal/api/figshare-crosswalks",
+    "target": {
+      "controller": "webservice/FigshareCrosswalkController",
+      "action": "list",
+      "csrf": false
+    }
+  },
+  {
+    "pattern": "get /:branding/:portal/api/forms",
+    "target": {
+      "controller": "webservice/FormManagementController",
+      "action": "listForms",
+      "csrf": false
+    }
+  },
+  {
+    "pattern": "get /:branding/:portal/api/harvest-runs",
+    "target": {
+      "controller": "webservice/HarvestRunController",
+      "action": "listRuns",
+      "csrf": false
+    }
+  },
+  {
+    "pattern": "get /:branding/:portal/api/named-query",
+    "target": {
+      "controller": "webservice/NamedQueryController",
+      "action": "listQueries",
+      "csrf": false
+    }
+  },
+  {
+    "pattern": "get /:branding/:portal/api/recordtypes",
+    "target": {
+      "controller": "webservice/RecordTypeController",
+      "action": "listRecordTypes",
+      "csrf": false
+    }
+  },
+  {
+    "pattern": "get /:branding/:portal/api/report-config",
+    "target": {
+      "controller": "webservice/ReportController",
+      "action": "listConfigs",
+      "csrf": false
+    }
+  },
+  {
+    "pattern": "get /:branding/:portal/api/roles",
+    "target": {
+      "controller": "webservice/UserManagementController",
+      "action": "listSystemRoles",
+      "csrf": false
+    }
+  },
+  {
+    "pattern": "get /:branding/:portal/api/search",
+    "target": {
+      "controller": "webservice/SearchController",
+      "action": "search",
+      "csrf": false
+    }
+  },
+  {
+    "pattern": "get /:branding/:portal/api/users",
+    "target": {
+      "controller": "webservice/UserManagementController",
+      "action": "listUsers",
+      "csrf": false
+    }
+  },
+  {
+    "pattern": "get /:branding/:portal/api/vocabulary",
+    "target": {
+      "controller": "webservice/VocabularyController",
+      "action": "list",
+      "csrf": false
+    }
+  },
+  {
+    "pattern": "post /:branding/:portal/api/figshare-crosswalks",
+    "target": {
+      "controller": "webservice/FigshareCrosswalkController",
+      "action": "create",
+      "csrf": false
+    }
+  },
+  {
+    "pattern": "post /:branding/:portal/api/graphql",
+    "target": {
+      "controller": "webservice/RecordGraphqlController",
+      "action": "execute",
+      "csrf": false
+    }
+  },
+  {
+    "pattern": "post /:branding/:portal/api/named-query",
+    "target": {
+      "controller": "webservice/NamedQueryController",
+      "action": "createQuery",
+      "csrf": false
+    }
+  },
+  {
+    "pattern": "post /:branding/:portal/api/report-config",
+    "target": {
+      "controller": "webservice/ReportController",
+      "action": "createConfig",
+      "csrf": false
+    }
+  },
+  {
+    "pattern": "post /:branding/:portal/api/sendNotification",
+    "target": {
+      "controller": "EmailController",
+      "action": "sendNotification",
+      "csrf": false
+    }
+  },
+  {
+    "pattern": "post /:branding/:portal/api/users",
+    "target": {
+      "controller": "webservice/UserManagementController",
+      "action": "updateUser",
+      "csrf": false
+    }
+  },
+  {
+    "pattern": "post /:branding/:portal/api/vocabulary",
+    "target": {
+      "controller": "webservice/VocabularyController",
+      "action": "create",
+      "csrf": false
+    }
+  },
+  {
+    "pattern": "put /:branding/:portal/api/users",
+    "target": {
+      "controller": "webservice/UserManagementController",
+      "action": "createUser",
+      "csrf": false
+    }
+  },
+  {
+    "pattern": "get /:branding/:portal/listDeletedRecords",
+    "target": {
+      "controller": "RecordController",
+      "action": "getDeletedRecordList",
+      "csrf": true
+    }
+  },
+  {
+    "pattern": "get /:branding/:portal/listRecords",
+    "target": {
+      "controller": "RecordController",
+      "action": "getRecordList",
+      "csrf": true
+    }
+  },
+  {
+    "pattern": "get /:branding/:portal/locales/:lng/:ns.json",
+    "target": {
+      "controller": "TranslationController",
+      "action": "getNamespace",
+      "csrf": false
+    }
+  },
+  {
+    "pattern": "get /:branding/:portal/locales/:lng/translation.json",
+    "target": {
+      "controller": "TranslationController",
+      "action": "getNamespace",
+      "csrf": false
+    }
+  },
+  {
+    "pattern": "get /:branding/:portal/locales",
+    "target": {
+      "controller": "TranslationController",
+      "action": "getLanguages",
+      "csrf": false
+    }
+  },
+  {
+    "pattern": "get /:branding/:portal/workspaces/types/:name",
+    "target": "WorkspaceTypesController.getOne"
+  },
+  {
+    "pattern": "get /:branding/:portal/workspaces/types",
+    "target": "WorkspaceTypesController.get"
+  },
+  {
+    "pattern": "get /:branding/:portal/app/i18n/entries",
+    "target": {
+      "controller": "TranslationController",
+      "action": "listEntriesApp"
+    }
+  },
+  {
+    "pattern": "post /:branding/:portal/app/i18n/entries/:locale/:namespace/:key*",
+    "target": {
+      "controller": "TranslationController",
+      "action": "setEntryApp"
+    }
+  },
+  {
+    "pattern": "get /:branding/:portal/app/i18n/bundles/:locale/:namespace",
+    "target": {
+      "controller": "TranslationController",
+      "action": "getBundleApp"
+    }
+  },
+  {
+    "pattern": "post /:branding/:portal/app/i18n/bundles/:locale/:namespace",
+    "target": {
+      "controller": "TranslationController",
+      "action": "setBundleApp"
+    }
+  },
+  {
+    "pattern": "post /:branding/:portal/app/i18n/bundles/:locale/:namespace/enabled",
+    "target": {
+      "controller": "webservice/TranslationController",
+      "action": "updateBundleEnabled"
+    }
+  }
+]

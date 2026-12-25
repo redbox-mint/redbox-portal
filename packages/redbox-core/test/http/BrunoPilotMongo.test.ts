@@ -1,5 +1,4 @@
-import { execFile } from 'node:child_process';
-import { promisify } from 'node:util';
+import assert from 'node:assert/strict';
 import path from 'node:path';
 import { pilotFixture } from './pilotFixture';
 
@@ -8,7 +7,7 @@ describe('existing Bruno record-type requests on standalone Mongo HTTP', () => {
     const fixture = await pilotFixture();
     try {
       const collection = path.resolve('../../test/bruno');
-      const result = await promisify(execFile)(
+      const result = await require('./nativeBruno.cjs').run(
         process.execPath,
         [
           path.join(collection, 'node_modules/@usebruno/cli/bin/bru.js'),
@@ -18,14 +17,14 @@ describe('existing Bruno record-type requests on standalone Mongo HTTP', () => {
           '--env',
           'int-test',
           '--env-var',
-          'host=' + fixture.url,
+          'host=' + require('./nativeBruno.cjs')(fixture.url, '').base,
           '--env-var',
           'token=pilot-api-token',
           '--reporter-skip-all-headers',
         ],
-        { cwd: collection, timeout: 30_000, maxBuffer: 1024 * 1024 }
+        { env: require('./nativeBruno.cjs')(fixture.url, '').env, cwd: collection, timeout: 30_000, maxBuffer: 1024 * 1024 }
       );
-      console.log(result.stdout);
+      assert(result.stdout.length > 0);
     } finally {
       await fixture.close();
     }

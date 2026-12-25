@@ -32,6 +32,7 @@ export interface AuthenticationHttpInput {
   /** Include the configured IdP logout origins; return URLs never come from the request. */
   readonly logoutOrigins?: readonly string[];
   audit(action: 'login' | 'logout', actor: AuthenticatedActor, req: Request): Promise<void>;
+  recordSuccessfulLogin(result: Record<string, unknown>): Promise<void>;
   loginFailure(req: Request): Promise<void>;
   renderAuthenticationFailure?(
     req: Request,
@@ -138,12 +139,16 @@ export function mountAuthenticationRoutes(router: Router, input: AuthenticationH
           error ? reject(error) : resolve(user)
         )(req, res, reject);
       });
+      let authenticated: Record<string, unknown> | undefined;
       let actor: AuthenticatedActor | false = false;
       let deniedReason: 'authorized-email-denied' | 'authentication-rejected' = 'authentication-rejected';
       try {
         const user = await authenticating;
-        if (user && typeof user === 'object' && typeof Reflect.get(user, 'id') === 'string')
+        if (user && typeof user === 'object' && typeof Reflect.get(user, 'id') === 'string') {
+          // Keep the exact provider result. The session actor may be its effective primary.
+          authenticated = user as Record<string, unknown>;
           actor = await input.identity.session(Reflect.get(user, 'id'));
+        }
       } catch (error) {
         if (error instanceof AuthenticationRejected && error.message === 'authorized-email-denied')
           deniedReason = 'authorized-email-denied';
@@ -157,7 +162,7 @@ export function mountAuthenticationRoutes(router: Router, input: AuthenticationH
         }
       }
       if (actor && !actor.roles.some(role => role.brandId === input.brandId(selected.brand))) actor = false;
-      if (!actor) {
+      if (!actor || !authenticated) {
         await input.loginFailure(req);
         if (local) res.set(apiNoCacheHeaders).json({ message: 'Incorrect username/password', user: false });
         else if (input.renderAuthenticationFailure && req.accepts(['html', 'json']) === 'html')
@@ -185,13 +190,17 @@ export function mountAuthenticationRoutes(router: Router, input: AuthenticationH
         }
         await sessionOperation(done => req.session.save(done));
         await input.audit('login', actorSnapshot, req);
+        await input.recordSuccessfulLogin(authenticated);
       } catch (error) {
-        await input.loginFailure(req);
-        await sessionOperation(done => req.session.destroy(done));
-        res.clearCookie(input.sessionCookie?.name ?? 'redbox.v6.sid', {
-          path: input.sessionCookie?.path ?? '/',
-          domain: input.sessionCookie?.domain,
-        });
+        try {
+          await sessionOperation(done => req.session.destroy(done));
+        } finally {
+          res.clearCookie(input.sessionCookie?.name ?? 'redbox.v6.sid', {
+            path: input.sessionCookie?.path ?? '/',
+            domain: input.sessionCookie?.domain,
+          });
+          await input.loginFailure(req);
+        }
         throw error;
       }
       chronicle?.addInfo({ userLoginSuccess: true });

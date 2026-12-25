@@ -2,7 +2,7 @@
 
 Fresh default dev/test stacks mount `support/resources/mongodb-persistence-indexes.js`
 into MongoDB's official init directory. Hook archetypes ship the same script.
-It creates the cache/M name indexes, R key indexes, Q dashboard/UID indexes and
+It creates the cache/M name indexes, R key and managed definition indexes, Q dashboard/UID indexes and
 J2 lineage/query, J3/J4 and V lookup indexes, plus full S attachment/Counter indexes in `redbox-portal`
 and record/deletedrecord/recordidentity/schema/reference/audit indexes in `redbox-storage`, with the qualified uniqueness flags
 and simple collation. It runs only when MongoDB initializes
@@ -28,23 +28,29 @@ An app in another directory can be selected with `--app /path/to/application`.
 
 The report contains only group/backend/collection (and index name for multi-index J2 scopes), index readiness and duplicate
 counts. It does not print document names, payloads, connection URLs or credentials.
-Current selected scopes are:
+Saved grids require simple collection collation even though they have no secondary index descriptors. Check this separately before startup.
+
+Current selected scopes include
 
 | Group | Persistence owner | Required index |
 | --- | --- | --- |
 | Cache | `prisma` | `cacheentry`, unique full `{name: 1}`, simple collation |
 | M | `prisma` | `migration`, unique full `{name: 1}`, simple collation |
-| R | `prisma` | `recordtype`, `dashboardtype`, `report`, `namedquery`, unique full `{key: 1}`, simple collation |
+| R | `prisma` | `recordtype`, `dashboardtype`, `report`, `namedquery`, unique full `{key: 1}`, plus three partial unique indexes for configured definitions (see below), simple collation |
 | Q | `prisma` | `dashboardconfiguration`, unique full `{branding: 1}`; `i18nbundle` and `i18ntranslation`, unique full `{uid: 1}`; simple collation |
 | J3 | `prisma` | Eight indexes on `securityevent` and `siemdeliveryattempt`: global unique eventId, brand polling/recovery/retention and delivery history; simple collation, no TTL. See [J3 operations](../specs/waterline-retirement/p5c-j3-operations.md). |
 | J4 | `prisma` | Three indexes on `figsharesync`: full unique OID, partial unique scalar namespace/article binding, numeric dispatch polling. See [J4 operations](../specs/waterline-retirement/p5d-j4-operations.md). |
-| J2 | `prisma` | 14 indexes: four on `harvestrun`, four on `harvestrunchunk`, six on `harvestrecordevent`; unique full run brand/type/source/source-run dimensions and chunk run/hash/attempt; simple collation |
+| J2 | `prisma` | 18 indexes, seven on `harvestrun`, four on `harvestrunchunk`, seven on `harvestrecordevent`; unique full run brand/type/source/source-run dimensions and chunk run/hash/attempt; simple collation |
 | V | `prisma` | 21 nonunique simple-collation lookup indexes across the seven vocabulary/Figshare vocabulary collections. Retain compatible existing unique constraints; never infer uniqueness from `Entity.indexes`. See [V operations](../specs/waterline-retirement/p8-v-operations.md). |
 | B | `prisma` | Two nonunique simple-collation lookup indexes: brandingconfig `{name: 1}` in `mongodb`, brandingconfighistory `{branding: 1, version: 1}` in `redboxStorage`. Both existing datastores, including separate servers, are inspected. See [branding persistence](Branding-Persistence.md). |
 | U | `prisma` | Seven built-in ObjectId `_id` scopes: user, role, userlink, useraudit, pathrule, workspaceapp and the loaded role_users__user_roles junction. Existing login/email/ownership indexes and their collation are retained unchanged; no new unique constraint or DDL. See [identity persistence](Identity-Persistence.md). |
-| S | `prisma` | 35 scopes: seven attachment/Counter scopes in `mongodb`; 28 record/deletedrecord/recordidentity/schema/audit scopes in `redboxStorage`. Includes global Counter name uniqueness and the existing OID/lifecycle/source-intent indexes. Startup only inspects; existing Counter duplicates must be resolved before explicit preparation. See [storage persistence](Staged-Storage-Persistence.md). |
+| Email | `prisma` | Five indexes across templates, drafts, history, lifecycle heads and reconciliation |
+| Export and rendition jobs | `prisma` | Seven export indexes and two record rendition indexes |
+| Generation | `prisma` | Five model, nine profile, three provenance and eight run/artifact indexes |
+| Knowledge | `prisma` | Eight indexes across collections, versions, documents and chunks |
+| S | `prisma` | 40 scopes: seven attachment/Counter scopes in `mongodb`; 33 record/deletedrecord/recordidentity/schema/audit scopes in `redboxStorage`. Includes global Counter name uniqueness and the existing OID/lifecycle/source-intent indexes. Startup only inspects; existing Counter duplicates must be resolved before explicit preparation. See [storage persistence](Staged-Storage-Persistence.md). |
 
-All groups use Prisma and the command inspects all 99 scopes across 40 collections. Any explicit selector (including `prisma`) fails with removal guidance. AppConfig duplicates remain permitted; no brand/key unique index is added. Secret leases use string `_id` uniqueness and BSON Dates without TTL. J1 checks built-in `_id` and collation without secondary indexes. Mappings are fixed in the Prisma contracts; institution model registrations are refused before DDL. SIEM events and attempts both use `datastores.mongodb`.
+All groups use Prisma and the command inspects all 158 descriptors across 61 collections (151 secondary indexes and seven implicit identity indexes). Any explicit selector (including `prisma`) fails with removal guidance. AppConfig duplicates remain permitted; no brand/key unique index is added. Secret leases use string `_id` uniqueness and BSON Dates without TTL. J1 checks built-in `_id` and collation without secondary indexes. Mappings are fixed in the Prisma contracts; institution model registrations are refused before DDL. SIEM events and attempts both use `datastores.mongodb`.
 
 V accounts for 21 scopes across seven collections. The former safe-mode baseline
 created only `_id`, despite entity-level unique declarations.
@@ -84,9 +90,9 @@ run the same command in a one-off application container with its existing config
 
 ```bash
 docker compose --profile mount -f support/development/docker-compose.yml run \
-  --rm --no-deps --entrypoint node rbportal-mount app.express.cjs --maintenance=indexes:inspect
+  --rm --no-deps --entrypoint npm rbportal-mount run persistence:indexes -- --inspect
 docker compose --profile mount -f support/development/docker-compose.yml run \
-  --rm --no-deps --entrypoint node rbportal-mount app.express.cjs --maintenance=indexes:ensure
+  --rm --no-deps --entrypoint npm rbportal-mount run persistence:indexes -- --ensure
 ```
 
 Use the institution's actual Compose project/service and current installed core
@@ -115,3 +121,25 @@ Compatible full uniqueness installed by an operator is retained. Startup inspect
 both datastores without DDL. Use the same stopped-writer maintenance boundary for
 both databases and external font/logo/favicon checkpoints. TX-PARITY-01a's atomic
 conditional Prisma write requires no index or document rewrite.
+
+## Preparing indexes for configured definitions
+
+Back up the application database and stop all portal writers before upgrading an existing volume. Run these commands from the compiled application with the deployment's datastore configuration.
+
+1. Run `npm run persistence:indexes -- --inspect`. Review missing and conflicting indexes and duplicate counts across all groups.
+2. Resolve conflicts or duplicate managed identities before proceeding. Review affected links and historical records with the data owner. The command never drops indexes or deduplicates data.
+3. Run `npm run persistence:indexes -- --ensure` and repeat inspection. Start the portal only after inspection reports ready.
+
+Startup inspects indexes even when refresh is disabled. Empty volumes provision them through the Mongo initialization script. Existing installations with compatible partial indexes keep them. Each collection requires a unique index named `refresh_managed_definition` (or an equivalent index) filtered by `{ refreshManaged: true }`.
+
+| Collection | Ordered ascending fields |
+| --- | --- |
+| recordtype | branding, name |
+| workflowstep | recordType, name |
+| form | name, branding |
+
+The full unique record type key index remains required. Unmarked rows are outside the partial constraint. With `appmode.refreshConfiguredDefinitions` enabled, first lift reconciles legacy duplicates for the brand, preferring a managed row, then the oldest created time and finally the lowest ID. Workflow stages with the same name are consolidated before moving them to the surviving type. Form links are repaired before deleting redundant forms. If a lift fails, fix the reported cause and retry with a single instance before starting other writers. Removed definitions remain available for historical records.
+
+Include all configured stage forms in the generated registry. Set `LOAD_DEFAULT_FORMS=true` when using the core Party or generated view-only forms. A missing configured form stops refresh to protect its stored write policy.
+
+Refresh takes precedence over `bootstrapAlways`. With refresh off, leave `bootstrapAlways` off to keep existing definitions. Environment strings `true`, `yes` and `1` enable refresh after trimming and case normalization.

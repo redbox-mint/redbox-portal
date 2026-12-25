@@ -1,9 +1,8 @@
-import type { PersistenceOwner } from '../../src/persistence/owner';
 import assert from 'node:assert/strict';
 import * as sinon from 'sinon';
 import { MongoClient, ObjectId } from 'mongodb';
 import * as runtime from '../../src/persistence/runtime';
-import * as storage from '../../src/persistence/storage/runtime';
+import * as storage from '../../src/persistence/storage/owned';
 import { executeStorageQuery } from '../../src/persistence/storage/NamedQueryTargets';
 import { namedQueryTarget } from '../../src/persistence/reference/NamedQueryExecution';
 import type { CorePrismaClient } from '../../src/persistence/prisma/client';
@@ -13,7 +12,7 @@ describe('storage named-query translation', () => {
   const app = {
     config: { datastores: { mongodb: { url: 'mongodb://fixture/unit' } } },
     log: { warn() {} },
-  } as unknown as PersistenceOwner;
+  };
   let client: CorePrismaClient;
   const stop = new Error('stop before transport');
   const request = { target: 'counter', tenant: new ObjectId().toHexString(), start: 0 };
@@ -22,6 +21,7 @@ describe('storage named-query translation', () => {
     sinon.stub(MongoClient.prototype, 'connect').callsFake(async function (this: MongoClient) {
       return this;
     });
+    await assert.rejects(runtime.prismaDatabase(app, 'mongodb'), { code: 'not-initialized' });
     await runtime.initializePersistence(app);
     client = await runtime.prismaDatabase(app, 'mongodb');
     sinon.stub(storage, 'getStorageRepositories');

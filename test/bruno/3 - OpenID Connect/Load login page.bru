@@ -16,7 +16,6 @@ headers {
   Cache-Control: no-cache
   Connection: keep-alive
   Pragma: no-cache
-  Referer: {{host}}/default/rdmp/user/login
   Sec-Fetch-Dest: document
   Sec-Fetch-Mode: navigate
   Sec-Fetch-Site: same-origin
@@ -28,23 +27,19 @@ headers {
   sec-ch-ua-platform: "macOS"
 }
 
-script:post-response {
-  // Normalise set-cookie header(s) to a single Cookie header value ("name=value; name2=...")
-  let raw = (res.getHeader && res.getHeader('set-cookie')) || res.headers['set-cookie'];
-  if (Array.isArray(raw)) {
-    // keep only name=value portion of each
-    raw = raw.map(c => typeof c === 'string' ? c.split(';')[0] : c).join('; ');
-  } else if (typeof raw === 'string') {
-    raw = raw.split(';')[0];
-  }
-  if (raw) {
-    bru.setVar('cookie', raw);
-  }
-}
 
 tests {
   test("Status code is 200", function () {
       // Just loading page to get a session cookie
       expect(res.getStatus()).to.equal(200);
   });
+}
+
+script:pre-request {
+  require("./bruno-helpers.js").resetOidc(bru);
+  require("./bruno-helpers.js").guard(bru, req);
+}
+
+script:post-response {
+  require("./bruno-helpers.js").capture(bru, req, res, "cookie", "rotate");
 }

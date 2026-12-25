@@ -1,3 +1,11 @@
+import { NAMED_QUERY_PREVIEW_LIMITS } from '../../src/utilities/NamedQueryPreview';
+import { ensureConfigurationPersistenceIndexes } from '../../src/persistence/configuration/preflight';
+import { initializeOwnedConfigurationPersistence } from '../../src/persistence/configuration/runtime';
+import { RecordTypeModel } from '../../src/model/storage/RecordTypeModel';
+import { GraphqlReportError } from '../../src/services/reports/graphql';
+import { FieldDescriptionError } from '../../src/services/FieldDescriptionsService';
+import { createExplorerLinks } from '../../src/services/named-query/explorer-links';
+import { queryPorts, reportPorts, queryErrors } from '../helpers/pageQueryPorts';
 import { prepareRecordReads } from './prepareRecordReads';
 import { nothingLogger, diffRecordValues } from '@researchdatabox/sails-ng-common';
 import { of } from 'rxjs';
@@ -12,51 +20,29 @@ import { HarvestHistory } from '../../src/queries/HarvestHistory';
 import { SiemReads } from '../../src/queries/SiemReads';
 import { RecordAuditReader } from '../../src/queries/RecordAuditReader';
 import { RecordAuditViews } from '../../src/queries/RecordAuditViews';
-import { SolrReads } from '../../src/queries/SolrReads';
+import { Services as Solr } from '../../src/queries/Solr';
 import { hasViewAccess, hasEditAccess } from '../../src/records/access';
 import { getReferenceRepositories } from '../../src/persistence/reference/runtime';
 import { executeNamedQuery, namedQueryTarget } from '../../src/persistence/reference/NamedQueryExecution';
 import { ensureHarvestPersistenceIndexes } from '../../src/persistence/harvest/preflight';
-import { initializeHarvestPersistence, getHarvestRepositories } from '../../src/persistence/harvest/runtime';
+import { initializeOwnedHarvestPersistence, getHarvestRepositories } from '../../src/persistence/harvest/runtime';
 import { ensureSiemPersistenceIndexes } from '../../src/persistence/siem/preflight';
-import { initializeSiemPersistence, getSiemRepository } from '../../src/persistence/siem/runtime';
-import { initializeStoragePersistence } from '../../src/persistence/storage/runtime';
+import { initializeOwnedSiemPersistence, getSiemRepository } from '../../src/persistence/siem/runtime';
+import { initializeOwnedStoragePersistence } from '../../src/persistence/storage/runtime';
 import { ensureStoragePersistenceIndexes } from '../../src/persistence/storage/preflight';
 import { registerPersistenceResource } from '../../src/persistence/runtime';
-import type {
-  PersistenceOwner,
-  StorageDisks,
-  StorageFormReader,
-  StorageService,
-  RecordTypes,
-} from '../../src/extensions/storage';
-const {
-  createMongoStorageModule,
-  ensurePrismaStagedStorageIndexes,
-}: {
-  createMongoStorageModule(input: {
-    owner: PersistenceOwner;
-    collaborators: {
-      log: typeof nothingLogger;
-      recordTypes: Pick<RecordTypes, 'get'>;
-      forms: StorageFormReader;
-      disks: StorageDisks;
-      translate(key: string): string;
-      exportMaxRecords(): number;
-    };
-  }): { storage: StorageService; initialize(): Promise<void> };
-  ensurePrismaStagedStorageIndexes(owner: PersistenceOwner): Promise<unknown>;
-} = require('@researchdatabox/sails-hook-redbox-storage-mongo/extension');
+import { createPrismaStorage, ensurePrismaStagedStorageIndexes } from './mongoStorage';
+import type { StorageService } from '../../src/StorageService';
 import { BrandingModel } from '../../src/model/storage/BrandingModel';
 import { solr } from '../../src/config/solr.config';
 
 export async function readFixture(options: { records?: boolean } = {}) {
   let recordDomains: Awaited<ReturnType<typeof prepareRecordReads>> | undefined;
-  let storage!: ReturnType<typeof createMongoStorageModule>['storage'];
+  let storage!: StorageService;
   let reports!: Reports.Reports;
   let queries!: Queries.NamedQueryService;
   let audit!: RecordAuditViews;
-  let search!: SolrReads;
+  let search!: Solr.SolrSearchService;
   let failReads = false;
   let runId = '';
   let delayed:
@@ -68,9 +54,7 @@ export async function readFixture(options: { records?: boolean } = {}) {
   const f = await pilotFixture({
     prepareRoutes: async (router, f, policies, types) => {
       await ensurePrismaStagedStorageIndexes(f.owner);
-      const module = createMongoStorageModule({
-        owner: f.owner,
-        collaborators: {
+      storage = await createPrismaStorage(f.owner, {
           log: nothingLogger,
           recordTypes: types,
           forms: { getFormByName: () => of(null!) },
@@ -83,25 +67,24 @@ export async function readFixture(options: { records?: boolean } = {}) {
             },
           },
           translate: key => key,
-          exportMaxRecords: () => 10000,
-        },
+          exportMaxRecords: 10000,
       });
-      await module.initialize!();
-      storage = module.storage;
       await ensureStoragePersistenceIndexes(f.owner);
-      await initializeStoragePersistence(f.owner);
+      await initializeOwnedStoragePersistence(f.owner);
       await ensureHarvestPersistenceIndexes(f.owner);
-      await initializeHarvestPersistence(f.owner);
+      await initializeOwnedHarvestPersistence(f.owner);
       await ensureSiemPersistenceIndexes(f.owner);
-      await initializeSiemPersistence(f.owner);
+      await initializeOwnedSiemPersistence(f.owner);
+      await ensureConfigurationPersistenceIndexes(f.owner);
+      await initializeOwnedConfigurationPersistence(f.owner);
       const refs = getReferenceRepositories(f.owner);
       const brand = Object.assign(new BrandingModel(), f.brand);
       const definition = await refs.recordTypes.findByKey(brand.id + '_dataRecord');
       await refs.recordTypes.reviseDefinition(String(definition!.id), { searchCore: 'default' });
       queries = new Queries.NamedQueryService({
+        ...queryPorts(f.owner),
         queries: refs.namedQueries,
         log: nothingLogger,
-        config: { namedQuery: { supportedCollections: ['record', 'user'] } },
         target: name => namedQueryTarget(f.owner, name),
         execute: (request, count) => executeNamedQuery(f.owner, request, count),
       });
@@ -111,16 +94,53 @@ export async function readFixture(options: { records?: boolean } = {}) {
         port: Number(process.env.HTTP_READ_SOLR_PORT),
         core: 'redbox',
       };
-      search = new SolrReads({ config: searchConfig, log: nothingLogger, hasEditAccess });
+      search = new Solr.SolrSearchService({
+        config: searchConfig,
+        log: nothingLogger,
+        hasEditAccess,
+        retainFollowup: work => work,
+      });
+      await search.initialize();
       reports = new Reports.Reports({
         reports: refs.reports,
         namedQueries: queries,
         search,
-        config: {},
+        ...reportPorts,
+        editor: {
+          ...reportPorts.editor,
+          async previewDraft(scope, _portal, caller, request, budget) {
+            const definition = request.definition;
+            if (
+              !budget || scope.id !== brand.id || caller.brand.id !== brand.id || !caller.user ||
+              !definition || typeof definition !== 'object' ||
+              ('source' in definition && definition.source !== undefined && definition.source !== 'database') ||
+              !('name' in definition) || definition.name !== 'records' ||
+              !('collectionName' in definition) || definition.collectionName !== 'record'
+            ) throw new Error('Unsupported read fixture preview');
+
+            const result = await budget.wait(
+              queries.performNamedQueryFromConfig(
+                definition, request.parameters ?? {}, scope, 0, NAMED_QUERY_PREVIEW_LIMITS.rows, caller.user, budget
+              )
+            );
+            if (result.source === 'graphql') throw new Error('Unexpected preview source');
+            const truncationReasons: Array<'rows' | 'bytes'> = [];
+            if (result.summary.numFound > NAMED_QUERY_PREVIEW_LIMITS.rows) truncationReasons.push('rows');
+            if (budget.outputTruncated) truncationReasons.push('bytes');
+            return {
+              valid: true,
+              diagnostics: [],
+              records: result.records,
+              summary: { numFound: result.summary.numFound, start: 0, page: 1 },
+              truncated: truncationReasons.length > 0,
+              truncationReasons,
+              limits: { ...NAMED_QUERY_PREVIEW_LIMITS }
+            };
+          }
+        },
         log: nothingLogger,
         portalUrl: () => '/default/rdmp',
       });
-      registerPersistenceResource(f.owner, 'read-reports', { close: async () => reports.close() });
       await queries.create(brand, 'records', {
         collectionName: 'record',
         mongoQuery: {},
@@ -191,6 +211,11 @@ export async function readFixture(options: { records?: boolean } = {}) {
         },
       });
       audit = new RecordAuditViews({
+        role: (_brand, name) => [f.role, f.reader].find(role => role.name === name),
+        recordType: async (brand, name) => {
+          const row = await refs.recordTypes.findByName(brand.id, name);
+          return row ? Object.assign(new RecordTypeModel(), row) : undefined;
+        },
         records: {
           getMeta: storage.getMeta.bind(storage),
           getRecordAudit: reader.getRecordAudit.bind(reader),
@@ -245,6 +270,8 @@ export async function readFixture(options: { records?: boolean } = {}) {
       if (options.records)
         recordDomains = await prepareRecordReads(router, f, types, storage, reader, search, policies);
       mountQueryReadRoutes(router, {
+        queryErrors, graphqlReportError: GraphqlReportError, fieldDescriptionError: FieldDescriptionError,
+        explorerSources: createExplorerLinks(f.owner, type => type).namedQueryExplorerSources, reportConfigError: Reports.ReportConfigServiceError,
         queries,
         reports: {
           ...reports,
@@ -262,6 +289,7 @@ export async function readFixture(options: { records?: boolean } = {}) {
           },
           getConfig: reports.getConfig.bind(reports),
           previewConfig: reports.previewConfig.bind(reports),
+          validateConfig: reports.validateConfig.bind(reports),
         },
         harvest: new HarvestHistory(harvest),
         siem: new SiemReads(siem),

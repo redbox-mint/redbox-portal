@@ -24,16 +24,23 @@ describe('HTTP operation failure log boundaries', () => {
 
   it('sanitizes failed definition writes in the response and logger', async () => {
     const create = sinon.stub().rejects(failure);
-    const f = await httpRouteFixture((router, input) =>
-      mountQueryWriteRoutes(router, { ...input, queries: { create } } as any)
-    );
+    const canCreate = sinon.stub().returns(true);
+    const f = await httpRouteFixture((router, input) => {
+      router.use((req, _res, next) => { Object.defineProperty(req, 'isAuthenticated', { value: () => true }); next(); });
+      mountQueryWriteRoutes(router, { ...input, canCreate, queries: { create } } as any);
+    });
     try {
       const response = await f.request('/default/portal/api/named-query', {
         method: 'POST',
-        body: { name: 'review' },
+        body: { collectionName: 'records', name: 'review' },
       });
       assert.equal(response.status, 500);
       sinon.assert.calledOnce(create);
+      const [brand, , , caller] = create.firstCall.args;
+      assert.equal(brand.id, f.brand.id);
+      assert.equal(caller.user.id, f.actor.id);
+      assert.equal(caller.user.username, f.actor.username);
+      sinon.assert.calledOnceWithExactly(canCreate, brand, f.req.params.portal, caller.user);
       assert(!response.text.includes('PRIVATE'));
       sinon.assert.calledOnceWithExactly(f.log.error, 'Definition mutation failed');
     } finally {
@@ -48,7 +55,7 @@ describe('HTTP operation failure log boundaries', () => {
     it(`sanitizes ${method} repository failures in the response and logger`, async () => {
       const getBrand = sinon.stub().rejects(failure);
       const f = await httpRouteFixture((router, input) => {
-        const delivery = new BrandingDelivery({ ...input, repository: () => ({ getBrand }) } as any);
+        const delivery = new BrandingDelivery({ ...input, apiConfiguration: {}, repository: () => ({ getBrand }) } as any);
         router.get(
           '/:branding/:sha256',
           httpAction(async (req, res) => {

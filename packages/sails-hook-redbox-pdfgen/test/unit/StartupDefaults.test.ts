@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import * as sinon from 'sinon';
+import sinon from 'sinon';
 const { loadPortalConfiguration } = require('@researchdatabox/redbox-core/configuration');
 import { pdfgen } from '../../src/config/pdfgen';
 
@@ -30,7 +30,7 @@ describe('PDF startup configuration consumed by the service', () => {
       },
       url: () => '',
       waitForNetworkIdle: async () => {},
-      pdf: async () => Buffer.from('pdf'),
+      pdf: sinon.stub().resolves(Buffer.from('pdf')),
       close: async () => {},
     };
     const browser = { newPage: async () => page, close: async () => {}, process: () => null };
@@ -38,9 +38,16 @@ describe('PDF startup configuration consumed by the service', () => {
     try {
       await service.initialize();
       await service.activate();
-      await Effect.runPromise(
-        service.attemptPDFGeneration('oid-prefixless', { metaMetadata: { brandId: 1 } }, {}, { name: 'default' }, 1)
-      );
+      for (const { options, expected } of require('../support/pdfFixture').paperCases) {
+        const PDFOptions = Object.freeze({ ...options, path: '/tmp/ignored.pdf' });
+        page.pdf.resetHistory();
+        await Effect.runPromise(
+          service.attemptPDFGeneration('oid-prefixless', { metaMetadata: { brandId: 1 } }, { PDFOptions }, { name: 'default' }, 1)
+        );
+        sinon.assert.calledOnce(page.pdf);
+        assert.deepEqual(page.pdf.firstCall.args[0], { printBackground: true, ...expected });
+        assert.deepEqual(PDFOptions, { ...options, path: '/tmp/ignored.pdf' });
+      }
       assert.match(input.stagingDisk().put.firstCall.args[0], /^oid-prefixless-[0-9]+\.pdf$/);
     } finally {
       await service.close();
@@ -50,7 +57,16 @@ describe('PDF startup configuration consumed by the service', () => {
   });
 
   it('accepts native Puppeteer paper names and numeric pixel dimensions without coercion', async () => {
-    const { parsePDFOptions } = await import('../../node_modules/puppeteer-core/lib/puppeteer/common/util.js');
+    // Resolve the Core installation actually used by the hook, including nested installs.
+    const { createRequire } = require('node:module') as typeof import('node:module');
+    const { dirname, join } = require('node:path') as typeof import('node:path');
+    const { pathToFileURL } = require('node:url') as typeof import('node:url');
+    const fromPuppeteer = createRequire(require.resolve('puppeteer'));
+    const coreEntry = fromPuppeteer.resolve('puppeteer-core');
+    const parserFile = join(dirname(coreEntry), 'common', 'util.js');
+    assert(require('node:fs').existsSync(parserFile), 'Check the pinned Puppeteer Core parser path: ' + parserFile);
+    const { parsePDFOptions } = await import(pathToFileURL(parserFile).href);
+    assert.equal(typeof parsePDFOptions, 'function', 'Expected the pinned Puppeteer Core PDF parser');
     for (const options of [
       { format: 'a4' },
       { format: 'LETTER' },
@@ -60,7 +76,7 @@ describe('PDF startup configuration consumed by the service', () => {
       const config = await load({ pdfgen: { ...pdfgen, PDFOptions: options } });
       assert(config.pdfgen);
       assert.deepEqual(config.pdfgen.PDFOptions, options);
-      const parsed = parsePDFOptions(json(config.pdfgen.PDFOptions) as Parameters<typeof parsePDFOptions>[0]);
+      const parsed = parsePDFOptions(json(config.pdfgen.PDFOptions));
       if ('width' in options) {
         assert.equal(parsed.width, 10);
         assert.equal(parsed.height, 5);

@@ -1,19 +1,50 @@
 'use strict';
-// Usage: node .../reconcile-retirement-inventory.cjs <SR-001-rerun.json> <AST-closure.json>
+// Usage: node .../reconcile-retirement-inventory.cjs <SR-001-rerun.json> <AST-closure.json> <expected-full-commit-oid>
 const fs = require('node:fs');
 const path = require('node:path');
 const assert = require('node:assert/strict');
 const { execFileSync } = require('node:child_process');
-const baseline = JSON.parse(fs.readFileSync(path.join(__dirname, 'source-inventory.json'), 'utf8'));
+const { createHash } = require('node:crypto');
+const bytes = fs.readFileSync(path.join(__dirname, 'source-inventory.json'));
+const identity = createHash('sha1').update('blob ' + bytes.length + '\0').update(bytes).digest('hex');
+assert.equal(identity, 'c79fc3265e10d0a89b5acb7464f20cc881b5f4a1', 'Wrong baseline blob');
+const baseline = JSON.parse(bytes);
+assert.equal(baseline.sourceCommit, 'a49366803164429f9d8bdd249dadcdf856c9d13e');
+assert.equal(baseline.entries.length, 1261);
+assert.equal(new Set(baseline.entries.map(entry => entry.file)).size, 1261);
+assert.equal(process.argv.length, 5);
+const expected = process.argv[4];
+assert.match(expected, /^[0-9a-f]{40}$/);
+const options = { encoding: 'utf8', maxBuffer: 128 * 1024 * 1024 };
+const git = (...args) => execFileSync('git', ['--no-replace-objects', ...args], options);
+assert.equal(git('cat-file', '-t', expected), 'commit\n');
 const current = JSON.parse(fs.readFileSync(process.argv[2], 'utf8'));
 const closure = JSON.parse(fs.readFileSync(process.argv[3], 'utf8'));
-assert.equal(current.sourceCommit, closure.commit);
+assert.equal(current.sourceCommit, expected);
+assert.equal(closure.commit, expected);
+assert.equal(closure.tree, null);
+const tracked = new Set(git('ls-tree', '-rz', '--name-only', expected).split('\0').filter(Boolean));
+assert.equal(current.method.trackedFiles, tracked.size);
+assert.equal(current.matchedFiles, current.entries.length);
+assert.equal(new Set(current.entries.map(entry => entry.file)).size, current.entries.length);
+for (const entry of current.entries) assert.ok(tracked.has(entry.file), 'Untracked candidate');
+for (const item of closure.classified) {
+  assert.ok(tracked.has(item.file), 'Untracked classification');
+  assert.ok(typeof item.reason === 'string' && item.reason.trim(), 'Missing classification reason');
+}
+assert.deepEqual(closure.violations, []);
+assert.deepEqual(closure.dependencies, []);
 assert.equal(closure.executableViolations, 0);
 assert.equal(closure.forbiddenDependencyEntries, 0);
-assert.equal(current.unclassified.length, 0);
-const tracked = new Set(
-  execFileSync('git', ['ls-tree', '-r', '--name-only', current.sourceCommit], { encoding: 'utf8' }).trim().split('\n')
-);
+assert.deepEqual(current.unclassified, []);
+// Reproduce every field, including omitted paths, line arrays, reasons and counts.
+// Both tools must exit successfully. Repeated AST findings per file are valid.
+function verify(tool, supplied) {
+  const output = execFileSync(process.execPath, [path.join(__dirname, tool), expected], options);
+  assert.deepEqual(supplied, JSON.parse(output), 'Report differs from ' + tool);
+}
+verify('inventory.cjs', current);
+verify('retirement-closure.cjs', closure);
 const candidates = new Map(current.entries.map(entry => [entry.file, entry]));
 const classifications = new Map();
 for (const item of closure.classified) {

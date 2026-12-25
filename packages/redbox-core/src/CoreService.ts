@@ -1,10 +1,8 @@
+import { bindNodeCallback, bindCallback, Observable, defer } from 'rxjs';
+import { CoreBase } from './CoreBase';
 import { convertToType } from './utilities/convertToType';
 import { metTriggerCondition } from './utilities/metTriggerCondition';
-import { bindNodeCallback, bindCallback, Observable, defer } from 'rxjs';
-
-import * as _ from 'lodash';
-import { CoreBase } from './CoreBase';
-import { recordServiceChronicle } from './utilities/serviceChronicle';
+import { recordServiceChronicleWithLogger } from './utilities/serviceChronicle';
 
 // Type alias for query objects used with RxJS bindings
 type QueryObject = object;
@@ -38,7 +36,7 @@ export namespace Services.Core {
       errors: unknown[] = [],
       level: 'debug' | 'info' | 'warn' = 'debug'
     ): void {
-      recordServiceChronicle(this.logger, info, errors, level);
+      recordServiceChronicleWithLogger(() => this.logger, info, errors, level);
     }
 
     /**
@@ -72,33 +70,36 @@ export namespace Services.Core {
       this.getObservable(q).subscribe(successFn, errorFn);
     }
 
-    /** Optional synchronous setup hook; async lifecycle belongs to the owning application module. */
+    /** Owners call and await setup before activation, including asynchronous overrides. */
     public init(): void {
-      // Override in sub class as needed
+      // No setup by default.
     }
-    /**
-     * Returns an object that contains all exported methods of the controller.
-     * These methods must be defined in either the "_defaultExportedMethods" or "_exportedMethods" arrays.
-     *
-     * @returns {*}
-     */
+
+    /** Return explicitly declared members bound to this instance. */
     public exports(): Record<string, unknown> {
       const exportedMethods: Record<string, unknown> = {};
       const methods = this._defaultExportedMethods.concat(this._exportedMethods);
-      const service = this as Record<string, unknown>;
       for (const methodName of methods) {
-        const member = service[methodName];
-        if (methodName.startsWith('_')) {
-          this.logger.error(
+        if (methodName === 'constructor' || methodName.startsWith('_')) {
+          this.logAtLevel(
+            'error',
             `The service method "${methodName}" is not public and cannot be exported from ${this.constructor?.name}`
           );
-        } else if (member === undefined) {
-          this.logger.error(`The service method "${methodName}" does not exist on ${this.constructor?.name}`);
+          continue;
+        }
+        let owner: object | null = this;
+        while (owner && owner !== Object.prototype && !Object.hasOwn(owner, methodName)) {
+          owner = Object.getPrototypeOf(owner);
+        }
+        const member = owner && owner !== Object.prototype
+          ? Object.getOwnPropertyDescriptor(owner, methodName)?.value
+          : undefined;
+        if (member !== undefined) {
+          exportedMethods[methodName] = typeof member === 'function' ? member.bind(this) : member;
         } else {
-          exportedMethods[methodName] = _.isFunction(member) ? member.bind(this) : member;
+          this.logAtLevel('error', `The service method "${methodName}" does not exist on ${this.constructor?.name}`);
         }
       }
-
       return exportedMethods;
     }
 
@@ -118,7 +119,7 @@ export namespace Services.Core {
       options: Record<string, unknown>,
       user?: unknown
     ): string {
-      if (!user) this.logger.trace('No user in metTriggerCondition');
+      if (!user) this.logAtLevel('trace', 'No user in metTriggerCondition');
       return metTriggerCondition(oid, record, options, user);
     }
 

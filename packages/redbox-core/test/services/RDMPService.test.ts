@@ -1,12 +1,8 @@
-import { getIdentityRepositories as identityRepositories } from '../../src/persistence/identity/runtime';
 import assert from 'node:assert/strict';
-const collaborators: any = {};
-const hooks = new Map<string, unknown>();
-import { repositoryFixtures } from '../helpers/repositoryFixtures';
-import { installIdentityRepositoryMock } from '../helpers/identityMock';
+import { fixtureResult } from '../helpers/serviceRepositories';
 import * as sinon from 'sinon';
 import { of, firstValueFrom } from 'rxjs';
-import { installRepositoryFixtures, restoreRepositoryFixtures, createDomainFixture, createQueryObject, configureModelMethod } from './testHelper';
+import { createQueryObject, configureModelMethod } from './testHelper';
 import {createSinonStubLogger} from "../logger.test";
 
 let expect: Chai.ExpectStatic;
@@ -15,8 +11,8 @@ describe('RDMPService', function () {
   let fixture: any;
   let RDMPService: any;
   let mockUser: any;
-  let mockCounter: any;
-
+  let collaborators: any;
+  const hooks = new Map<string, unknown>();
   for (const field of ['onNotifySuccess', 'hooks', 'triggerConfiguration']) {
     it(`rejects an unregistered queued ${field} operation before invoking its parent`, async () => {
       const parent = sinon.stub().returns(of({}));
@@ -28,14 +24,16 @@ describe('RDMPService', function () {
     });
   }
 
+
   before(async function () {
     const chai = await import('chai');
     expect = chai.expect;
   });
 
   beforeEach(function () {
-    installIdentityRepositoryMock();
-    fixture = createDomainFixture({
+    hooks.clear();
+    collaborators = {};
+    fixture = {
       config: {
         appPath: '/app',
         record: {
@@ -48,48 +46,21 @@ describe('RDMPService', function () {
         }
       },
       log: createSinonStubLogger(sinon),
-      collaborators: {
+      services: {
         agendaqueueservice: {
           now: sinon.stub().resolves({})
         }
       }
-    });
+    };
 
     mockUser = {
       find: sinon.stub().returns(createQueryObject([])),
       findOne: sinon.stub().returns(createQueryObject(null))
     };
 
-    mockCounter = {
-      findOrCreate: sinon.stub().returns(createQueryObject([{ id: 'counter-1', name: 'rdmpId', value: 100 }])),
-      updateOne: sinon.stub().returns(createQueryObject({ id: 'counter-1', value: 101 }))
-    };
-
-    installRepositoryFixtures();
-    repositoryFixtures.User = mockUser;
-    repositoryFixtures.Counter = mockCounter;
-    sinon.stub(require('../../src/persistence/storage/runtime'), 'getStorageRepositories').returns({ counters: { incrementGlobal: sinon.stub().resolves(101) } });
-    repositoryFixtures.RecordType = {
-      findOne: sinon.stub()
-    };
-    collaborators.RecordsService = {
-      getMeta: sinon.stub().resolves({}),
-      updateMeta: sinon.stub().resolves({}),
-      hasEditAccess: sinon.stub().returns(true),
-      hasViewAccess: sinon.stub().returns(true)
-    };
-    collaborators.BrandingService = {
-      getBrand: sinon.stub().returns({ id: 'brand-1', name: 'default' })
-    };
     collaborators.UsersService = {
       hasRole: sinon.stub().returns(false),
       getEffectiveUser: sinon.stub().callsFake((user: unknown) => of(user))
-    };
-    collaborators.RolesService = {
-      getAdminFromBrand: sinon.stub().returns({ id: 'admin-role', name: 'Admin' })
-    };
-    collaborators.WorkflowStepsService = {
-      get: sinon.stub().resolves([])
     };
     collaborators.TranslationService = {
       t: sinon.stub().callsFake((key: string) => key),
@@ -100,24 +71,20 @@ describe('RDMPService', function () {
       removeWorkspaceFromRecord: sinon.stub().resolves({})
     };
 
-    // Import after mocks are set up
     const { RecordTriggers } = require('../../src/services/RDMPService');
-    RDMPService = new RecordTriggers({ config: fixture.config.record, log: fixture.log, identities: identityRepositories(), counters: { incrementGlobal: async () => 101 }, get queue() { return fixture.collaborators.agendaqueueservice; }, effectiveUser: user => firstValueFrom(collaborators.UsersService.getEffectiveUser(user)), translate: key => collaborators.TranslationService.t(key), interpolate: (...args) => collaborators.TranslationService.tInter(...args), resolveHook: name => hooks.get(name), get workspaces() { return collaborators.WorkspaceService; } });
-    RDMPService.queueService = fixture.collaborators.agendaqueueservice;
+    RDMPService = new RecordTriggers({
+      config: fixture.config.record, log: fixture.log,
+      identities: { list: (_kind: string, criteria: unknown) => fixtureResult(mockUser.find(criteria)) },
+      counters: { incrementGlobal: async () => 101 },
+      get queue() { return fixture.services.agendaqueueservice; },
+      effectiveUser: (user: unknown) => firstValueFrom(collaborators.UsersService.getEffectiveUser(user)),
+      translate: collaborators.TranslationService.t, interpolate: collaborators.TranslationService.tInter,
+      resolveHook: (name: string) => hooks.get(name), workspaces: collaborators.WorkspaceService,
+    });
   });
 
   afterEach(function () {
-    restoreRepositoryFixtures();
-    delete repositoryFixtures.User;
-    delete repositoryFixtures.Counter;
-    delete repositoryFixtures.RecordType;
-    delete collaborators.RecordsService;
-    delete collaborators.BrandingService;
-    delete collaborators.UsersService;
-    delete collaborators.RolesService;
-    delete collaborators.WorkflowStepsService;
-    delete collaborators.TranslationService;
-    delete collaborators.WorkspaceService;
+    hooks.clear();
     sinon.restore();
   });
 
@@ -769,7 +736,7 @@ describe('RDMPService', function () {
     it('records enqueue success only after persistence and only once across subscribers', async function () {
       const diagnostics = sinon.spy(RDMPService, 'updateChronicle');
       let finish!: (value: unknown) => void;
-      fixture.collaborators.agendaqueueservice.now.returns(new Promise(resolve => finish = resolve));
+      fixture.services.agendaqueueservice.now.returns(new Promise(resolve => finish = resolve));
       const record = { metaMetadata: {} };
       const result = RDMPService.queueTriggerCall('one', record, { jobName: 'pdf' }, {});
       expect(diagnostics.called).to.equal(false);
@@ -785,7 +752,7 @@ describe('RDMPService', function () {
     it('records a failed enqueue without claiming success', async function () {
       const diagnostics = sinon.spy(RDMPService, 'updateChronicle');
       const failure = new Error('queue persistence failed');
-      fixture.collaborators.agendaqueueservice.now.rejects(failure);
+      fixture.services.agendaqueueservice.now.rejects(failure);
       const result = RDMPService.queueTriggerCall('one', { metaMetadata: {} }, { jobName: 'pdf' }, {});
       expect(await firstValueFrom(result).then(() => undefined, err => err)).to.equal(failure);
       expect(diagnostics.args.map(args => args[0].rdmpTriggerPhase)).to.deep.equal(['enqueueing', 'enqueue-failed']);
@@ -793,7 +760,6 @@ describe('RDMPService', function () {
     });
 
     it('durably submits multiple bootstrap requests without waiting for ready', async function () {
-      RDMPService.queueService = undefined;
       const first = { metaMetadata: {}, metadata: { title: 'first' } };
       const second = { metaMetadata: {}, metadata: { title: 'second' } };
       const options = { jobName: 'pdf', triggerConfiguration: { function: 'PDFService.createPDF' } };
@@ -801,15 +767,15 @@ describe('RDMPService', function () {
       const two = RDMPService.queueTriggerCall('two', second, options, {});
       const results = await Promise.all([firstValueFrom(one), firstValueFrom(two), firstValueFrom(one)]);
       expect(results).to.deep.equal([first, second, first]);
-      expect(fixture.collaborators.agendaqueueservice.now.callCount).to.equal(2);
-      expect(fixture.collaborators.agendaqueueservice.now.firstCall.args).to.deep.equal(['pdf', {
+      expect(fixture.services.agendaqueueservice.now.callCount).to.equal(2);
+      expect(fixture.services.agendaqueueservice.now.firstCall.args).to.deep.equal(['pdf', {
         oid: 'one', record: first, triggerConfiguration: options.triggerConfiguration, user: { username: 'admin' }
       }]);
     });
 
     it('completes only after persistence, independently of job processing', async function () {
       let persist!: (value: unknown) => void;
-      fixture.collaborators.agendaqueueservice.now.returns(new Promise(resolve => persist = resolve));
+      fixture.services.agendaqueueservice.now.returns(new Promise(resolve => persist = resolve));
       const record = { metaMetadata: {}, metadata: {} };
       let completed = false;
       const result = firstValueFrom(RDMPService.queueTriggerCall('one', record, { jobName: 'pdf' }, {}))
@@ -822,36 +788,34 @@ describe('RDMPService', function () {
 
     it('reports enqueue rejection to every subscriber and retries only on a new request', async function () {
       const failure = new Error('queue unavailable');
-      fixture.collaborators.agendaqueueservice.now.onFirstCall().rejects(failure);
+      fixture.services.agendaqueueservice.now.onFirstCall().rejects(failure);
       const record = { metaMetadata: {}, metadata: {} };
       const result = RDMPService.queueTriggerCall('one', record, { jobName: 'pdf' }, {});
       for (let i = 0; i < 2; i++) {
         const error = await firstValueFrom(result).then(() => null, error => error);
         expect(error).to.equal(failure);
       }
-      expect(fixture.collaborators.agendaqueueservice.now.callCount).to.equal(1);
+      expect(fixture.services.agendaqueueservice.now.callCount).to.equal(1);
       expect(await firstValueFrom(RDMPService.queueTriggerCall('one', record, { jobName: 'pdf' }, {}))).to.equal(record);
-      expect(fixture.collaborators.agendaqueueservice.now.callCount).to.equal(2);
+      expect(fixture.services.agendaqueueservice.now.callCount).to.equal(2);
     });
 
     it('reports synchronous enqueue errors through the Observable', async function () {
       const failure = new Error('bad job configuration');
-      fixture.collaborators.agendaqueueservice.now.throws(failure);
+      fixture.services.agendaqueueservice.now.throws(failure);
       const result = RDMPService.queueTriggerCall('one', { metaMetadata: {} }, { jobName: 'bad' }, {});
       expect(await firstValueFrom(result).then(() => null, error => error)).to.equal(failure);
     });
 
     it('reports a missing configured queue as an Observable error', async function () {
-      RDMPService.queueService = undefined;
-      delete fixture.collaborators.agendaqueueservice;
+      delete fixture.services.agendaqueueservice;
       const result = RDMPService.queueTriggerCall('one', { metaMetadata: {} }, { jobName: 'pdf' }, {});
       const error = await firstValueFrom(result).then(() => null, error => error);
       expect(error.message).to.equal("Record trigger queue is unavailable.");
     });
 
     it('does not resolve the queue for an unmet condition', async function () {
-      RDMPService.queueService = undefined;
-      delete fixture.collaborators.agendaqueueservice;
+      delete fixture.services.agendaqueueservice;
       sinon.stub(RDMPService, 'metTriggerCondition').returns('false');
       const record = { metaMetadata: {} };
       expect(await firstValueFrom(RDMPService.queueTriggerCall('one', record, { triggerCondition: 'false' }, {}))).to.equal(record);
@@ -865,7 +829,7 @@ describe('RDMPService', function () {
 
       const result = await firstValueFrom(RDMPService.queueTriggerCall('oid-1', record, options, {}));
 
-      expect(fixture.collaborators.agendaqueueservice.now.calledWith('testJob')).to.be.true;
+      expect(fixture.services.agendaqueueservice.now.calledWith('testJob')).to.be.true;
       expect(result).to.deep.equal(record);
     });
 
@@ -881,11 +845,38 @@ describe('RDMPService', function () {
 
       const result = await firstValueFrom(RDMPService.queueTriggerCall('oid-1', record, options, {}));
 
-      expect(fixture.collaborators.agendaqueueservice.now.called).to.be.true;
+      expect(fixture.services.agendaqueueservice.now.called).to.be.true;
     });
   });
 
   describe('assignPermissions', function () {
+    it('keeps submitted grants alongside creator, resolved and pending contributor permissions when requested', async function () {
+      mockUser.find.callsFake(({ email }: { email: string }) =>
+        Promise.resolve(email === 'known@example.test' ? [{ username: 'known', email }] : []));
+      const record = {
+        metaMetadata: { createdBy: 'creator' },
+        metadata: { contributors: [{ email: 'known@example.test' }, { email: 'pending@example.test' }] },
+        authorization: {
+          edit: ['known', 'explicit-editor'], view: 'explicit-viewer',
+          editPending: ['explicit-editor@example.test'], viewPending: ['pending@example.test'],
+        },
+      };
+      const options = {
+        emailProperty: 'email', recordCreatorPermissions: 'view&edit',
+        editContributorProperties: ['metadata.contributors'], viewContributorProperties: ['metadata.contributors'],
+      };
+      const enabled = await firstValueFrom<{ authorization: Record<string, string[]> }>(RDMPService.assignPermissions('example', structuredClone(record), {
+        ...options, preserveSubmittedGrants: true,
+      }));
+      expect(enabled.authorization.edit).to.have.members(['explicit-editor', 'known', 'creator']);
+      expect(enabled.authorization.view).to.have.members(['explicit-viewer', 'known', 'creator']);
+      expect(enabled.authorization.editPending).to.have.members(['explicit-editor@example.test', 'pending@example.test']);
+      expect(enabled.authorization.viewPending).to.deep.equal(['pending@example.test']);
+      const disabled = await firstValueFrom<{ authorization: Record<string, string[]> }>(RDMPService.assignPermissions('example', structuredClone(record), options));
+      expect(disabled.authorization.edit).to.have.members(['known', 'creator']);
+      expect(disabled.authorization.view).to.have.members(['known', 'creator']);
+    });
+
     it('should return record when trigger condition not met', async function () {
       const record = {
         metadata: {},

@@ -5,7 +5,12 @@ const net = require('node:net');
 const Module = require('node:module');
 const { execFile } = require('node:child_process');
 const { promisify } = require('node:util');
-const execute = promisify(execFile);
+const executeFile = promisify(execFile);
+let commands = 0;
+function execute(...args) {
+  commands++;
+  return executeFile(...args);
+}
 const originalLoad = Module._load;
 Module._load = function (name, ...args) {
   assert.notEqual(name, 'sails');
@@ -76,13 +81,15 @@ process.on('beforeExit', () => {
     'bin/persistence-indexes.cjs'
   );
   const env = { ...process.env, REDBOX_AGENDA_COLLECTION: 'qualifiedJobs', NODE_PATH: '' };
-  async function cli(args, expected, selectedConfig = config) {
+  const selectors = ['REDBOX_APPLICATION_CONFIG', 'REDBOX_ENVIRONMENT_CONFIG', 'REDBOX_LOCAL_CONFIG'];
+  for (const key of selectors) delete env[key];
+  async function cli(args, expected, selectedConfig = config, executable = command) {
     let result;
     try {
       result = {
         ...(await execute(
           process.execPath,
-          ['--require', guard, command, '--app', __dirname, '--config', selectedConfig, ...args],
+          ['--require', guard, executable, '--app', __dirname, '--config', selectedConfig, ...args],
           { cwd: __dirname, env, timeout: 30000, maxBuffer: 1024 * 1024 }
         )),
         code: 0,
@@ -101,7 +108,30 @@ process.on('beforeExit', () => {
     return report;
   }
   try {
-    const first = await cli(['--inspect'], 2);
+    const first = await cli([], 2);
+    assert.equal(first.mode, 'inspect');
+    // Exercise real selector loading without allowing a missing file to reach a database.
+    const offline = path.join(__dirname, 'offline.cjs');
+    fs.writeFileSync(offline, "require('node:net').Socket.prototype.connect = () => { process.exit(83); };");
+    for (const key of selectors) {
+      const selected = await execute(process.execPath, ['--require', guard, command, '--app', __dirname, '--inspect'], {
+        cwd: __dirname,
+        env: { ...env, [key]: 'deployment.mjs' },
+        timeout: 30000,
+      }).catch(error => error);
+      assert.equal(selected.code, 2, selected.stderr);
+      assert.deepEqual(JSON.parse(selected.stdout).groups, first.groups);
+      await assert.rejects(
+        execute(process.execPath, ['--require', guard, '--require', offline, command, '--app', __dirname, '--ensure'], {
+          cwd: __dirname,
+          env: { ...env, REDBOX_APPLICATION_CONFIG: 'deployment.mjs', [key]: 'private-missing-selector.mjs' },
+          timeout: 30000,
+        }),
+        error => error.code === 1 && !error.stdout && !error.stderr.includes('private-missing-selector')
+      );
+    }
+    const alternate = path.join(path.dirname(command), 'express-persistence-indexes.cjs');
+    assert.deepEqual((await cli(['--inspect'], 2, config, alternate)).groups, first.groups);
     assert.equal(first.ready, false);
     for (const db of databases) assert.deepEqual(await db.listCollections().toArray(), [], 'Inspect performed DDL');
     await databases[0].collection('cacheentry').insertMany([
@@ -126,6 +156,7 @@ process.on('beforeExit', () => {
     assert.deepEqual(await databases[2].listCollections().toArray(), []);
     await databases[0].collection('namedquery').dropIndex('namedquery_key_unique');
     const ensured = await cli(['--ensure'], 0);
+    assert.equal(ensured.mode, 'ensure');
     assert.equal(ensured.ready, true);
     assert.equal(ensured.groups.filter(report => report.group === 'agenda').length, 3);
     const inspected = await cli([], 0);
@@ -208,7 +239,7 @@ process.on('beforeExit', () => {
       JSON.stringify({
         scopes: ensured.groups.length,
         agendaScopes: 3,
-        commands: 10,
+        commands,
         pending: 0,
         failures: 0,
         explicitBackfill: '1 then 0',

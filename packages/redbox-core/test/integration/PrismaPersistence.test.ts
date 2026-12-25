@@ -1,15 +1,20 @@
-import type { PersistenceOwner } from '../../src/persistence/owner';
+import { prismaRecordSnapshot } from '../../src/persistence/prisma/recordOperations';
 import assert from 'node:assert/strict';
 import { GridFSBucket, MongoClient, ObjectId, type FindCursor } from 'mongodb';
 import * as runtime from '../../src/persistence/runtime';
+import { prismaIdentityRepositories } from '../../src/persistence/identity/PrismaIdentityRepositories';
 import * as storageRuntime from '../../src/persistence/storage/runtime';
 const persistence = { ...runtime, ...storageRuntime };
 import { ensureCachePersistenceIndex } from '../../src/persistence/cache/preflight';
 import { initializeCachePersistence, getCacheEntryRepository } from '../../src/persistence/cache/runtime';
 import { inspectPersistenceIndex, ensurePersistenceIndex } from '../../src/persistence/indexes';
+import { prepareSessionIndexes } from '../../src/persistence/sessions/indexes';
 import { composeHttpSession } from '../../src/http/express/session';
-import { createSinonStubLogger } from '../logger.test';
+import { nothingLogger } from '@researchdatabox/sails-ng-common';
+import type { PersistenceOwner } from '../../src/persistence/owner';
+import { initializeOwnedIdentityPersistence } from '../../src/persistence/identity/runtime';
 import express from 'express';
+import MongoStore from 'connect-mongo';
 import { createServer } from 'node:http';
 import * as sinon from 'sinon';
 import { GridFSDriver } from '../../src/storage/GridFSDriver';
@@ -21,19 +26,6 @@ const url = process.env.PERSISTENCE_TEST_MONGO_URL;
 (url ? describe : describe.skip)('Prisma persistence regression contracts', function () {
   this.timeout(30_000);
   let app: PersistenceOwner, native: MongoClient;
-  const names = [
-    'Migration',
-    'Reference',
-    'Configuration',
-    'Progress',
-    'Harvest',
-    'Siem',
-    'Figshare',
-    'Vocabulary',
-    'Branding',
-    'Identity',
-    'Storage',
-  ];
   const brand = new ObjectId().toHexString();
   before(async () => {
     native = await new MongoClient(url!).connect();
@@ -41,28 +33,63 @@ const url = process.env.PERSISTENCE_TEST_MONGO_URL;
       config: {
         datastores: { mongodb: { url }, redboxStorage: { url: url!.replace(/\/([^/?]+)(\?|$)/, '/$1_storage$2') } },
       },
-      log: { warn() {} },
-    } as any;
+      log: nothingLogger,
+    };
     await persistence.initializePersistence(app);
     await ensureCachePersistenceIndex(app);
     await persistence.ensureMigrationPersistenceIndex(app);
     await require('../../src/persistence/progress/preflight').ensureProgressPersistenceIndexes(app);
-    for (const name of names.filter(name => !['Migration', 'Progress'].includes(name)))
-      await (persistence as any)['ensure' + name + 'PersistenceIndexes'](app);
+    await persistence.ensureReferencePersistenceIndexes(app);
+    await persistence.ensureConfigurationPersistenceIndexes(app);
+    await persistence.ensureHarvestPersistenceIndexes(app);
+    await persistence.ensureSiemPersistenceIndexes(app);
+    await persistence.ensureFigsharePersistenceIndexes(app);
+    await persistence.ensureVocabularyPersistenceIndexes(app);
+    await persistence.ensureBrandingPersistenceIndexes(app);
+    await persistence.ensureIdentityPersistenceIndexes(app);
+    await persistence.ensureStoragePersistenceIndexes(app);
     await initializeCachePersistence(app);
-    for (const name of names) await (persistence as any)['initialize' + name + 'Persistence'](app);
+    await persistence.initializeMigrationPersistence(app);
+    await persistence.initializeReferencePersistence(app);
+    await persistence.initializeConfigurationPersistence(app);
+    await persistence.initializeProgressPersistence(app);
+    await persistence.initializeHarvestPersistence(app);
+    await persistence.initializeSiemPersistence(app);
+    await persistence.initializeFigsharePersistence(app);
+    await persistence.initializeVocabularyPersistence(app);
+    await persistence.initializeBrandingPersistence(app);
+    await initializeOwnedIdentityPersistence(app);
+    await persistence.initializeOwnedStoragePersistence(app, { log: nothingLogger });
   });
   after(async () => {
     if (!native) return;
-    await persistence.cleanupPersistence(app);
-    await native.db().dropDatabase();
-    const storage = new URL(url!);
-    storage.pathname += '_storage';
-    await native.db(storage.pathname.slice(1)).dropDatabase();
-    await native.close();
+    try {
+      await persistence.cleanupPersistence(app);
+      await native.db().dropDatabase();
+      const storage = new URL(url!);
+      storage.pathname += '_storage';
+      await native.db(storage.pathname.slice(1)).dropDatabase();
+    } finally {
+      await native.close();
+    }
+  });
+  it('reads legacy metadata dates without rewriting them or accepting other BSON values', async () => {
+    const records = (await persistence.mongoDatabase(app, 'redboxStorage')).collection('record');
+    const client = await persistence.prismaDatabase(app, 'redboxStorage');
+    const where = { redboxOid: 'legacy-date' };
+    const date = new Date('2026-01-02T00:00:00Z');
+    await records.insertOne({ ...where, metadata: { nested: [date, null] } });
+    try {
+      assert.deepEqual((await prismaRecordSnapshot(client, where))?.metadata, { nested: [date.toISOString(), null] });
+      assert.deepEqual((await records.findOne(where))?.metadata, { nested: [date, null] });
+      await records.updateOne(where, { $set: { metadata: { unsupported: new ObjectId() } } });
+      await assert.rejects(prismaRecordSnapshot(client, where), { code: 'storage-codec' });
+    } finally {
+      await records.deleteOne(where);
+    }
   });
   it('recovers GridFS bytes after the first separately configured connection fails', async () => {
-    const owner = { config: {}, log: { warn() {} } } as unknown as PersistenceOwner;
+    const owner = { config: {}, log: { warn() {} } };
     await persistence.initializePersistence(owner);
     const driver = new GridFSDriver({ url, bucketName: 'recovery' }, undefined, undefined, owner);
     const connect = sinon.stub(MongoClient.prototype, 'connect').callThrough();
@@ -96,19 +123,22 @@ const url = process.env.PERSISTENCE_TEST_MONGO_URL;
       .db()
       .collection('fs.chunks')
       .insertMany(Array.from({ length: 299 }, (_, index) => ({ files_id: id, n: index + 1, data: Buffer.from('x') })));
+    const unexpected = (): never => assert.fail('Unexpected logo write or unrelated disk operation');
     const logo = new LogoServices.BrandingLogo({
       repository: persistence.getBrandingRepository(app),
-      disk: () => ({ getBytes: async () => { throw new Error('ENOENT'); } }) as any,
-      legacyDatabase: async () => native.db(),
-      sanitize: value => ({
-        safe: true,
-        sanitized: value,
-        errors: [],
-        warnings: [],
-        info: { originalBytes: value.length, sanitizedBytes: value.length },
+      disk: () => ({
+        getBytes: async () => { throw new Error('ENOENT'); },
+        put: unexpected, delete: unexpected, listAll: unexpected, getMetaData: unexpected,
       }),
+      registerLegacyReader(resource) {
+        persistence.registerPersistenceResource(app, 'legacy-logo', resource);
+        return true;
+      },
+      legacyDatabase: () => persistence.mongoDatabase(app, 'mongodb'),
+      sanitize: unexpected,
+      uploadImage: unexpected,
       config: {},
-      log: createSinonStubLogger(sinon),
+      log: nothingLogger,
     });
     const download = sinon.spy(GridFSBucket.prototype, 'openDownloadStream');
     try {
@@ -129,7 +159,6 @@ const url = process.env.PERSISTENCE_TEST_MONGO_URL;
       );
     } finally {
       download.restore();
-      await logo.close();
     }
   });
   it('uses BSON ids and supplied-field patches without rewriting existing raw documents', async () => {
@@ -319,6 +348,85 @@ const url = process.env.PERSISTENCE_TEST_MONGO_URL;
     assert.equal(row.token, undefined);
     assert.equal((await users.one('user', { id: row.id }))!.password, undefined);
   });
+  it('updates descriptions only within the brand and conditionally replaces one membership', async () => {
+    const repo = persistence.getIdentityRepositories(app);
+    const tenant = new ObjectId().toHexString();
+    const user = new ObjectId().toHexString();
+    const role = await repo.create('role', { name: 'editor', branding: tenant });
+    const guest = await repo.create('role', { name: 'guest', branding: tenant });
+    assert.deepEqual(await repo.update('role', { id: role.id, branding: brand }, { description: 'foreign' }), []);
+    await repo.update('role', { id: role.id, branding: tenant }, { description: 'Editorial access' });
+    assert.equal((await repo.one('role', { id: role.id }))?.description, 'Editorial access');
+    await repo.addMemberships('user', user, [role.id!]);
+    assert.equal(await repo.changeMembership(user, String(role.id), String(guest.id)), true);
+    assert.equal(await repo.changeMembership(user, String(role.id)), false);
+    assert.deepEqual(await repo.memberships('role_users', [guest.id!]), [{user_roles: user, role_users: guest.id}]);
+    assert.equal(await repo.changeMembership(user, String(guest.id)), true);
+    assert.deepEqual(await repo.memberships('user_roles', [user]), []);
+  });
+
+  for (const replace of [true, false]) {
+    it(`clears duplicate membership edges when ${replace ? 'assigning the default' : 'retaining another role'}`, async () => {
+      const repo = persistence.getIdentityRepositories(app);
+      const oid = () => new ObjectId().toHexString();
+      const tenant = oid(), user = oid(), peer = oid();
+      const editor = await repo.create('role', { name: 'Editor', branding: tenant });
+      const other = await repo.create('role', { name: replace ? 'Guest' : 'Reader', branding: tenant });
+      const outside = await repo.create('role', { name: 'Editor', branding: oid() });
+      await repo.addMemberships('user', peer, [editor.id!]);
+      await repo.addMemberships('user', user, [outside.id!, ...(replace ? [] : [other.id!])]);
+      for (let i = 0; i < 2; i++) await repo.addMemberships('user', user, [editor.id!]);
+      const roles = async (owner: string) =>
+        (await repo.memberships('user_roles', [owner])).map(edge => edge.role_users).sort();
+      assert.equal((await roles(user)).filter(role => role === editor.id).length, 2);
+      const fallback = replace ? String(other.id) : undefined;
+      assert.equal(await repo.changeMembership(user, String(editor.id), fallback), true);
+      assert.equal(await repo.changeMembership(user, String(editor.id), fallback), false);
+      assert.deepEqual(await roles(user), [outside.id, other.id].sort());
+      assert.deepEqual(await roles(peer), [editor.id]);
+    });
+  }
+
+  for (const copies of [1, 2]) {
+    it(`preserves a later role regrant after exchanging one of ${copies} original edges`, async () => {
+      const repo = persistence.getIdentityRepositories(app);
+      const client = await persistence.prismaDatabase(app, 'mongodb');
+      const junction = client.orm.role_users__user_roles;
+      const oid = () => new ObjectId().toHexString();
+      const user = oid(), tenant = oid();
+      const editor = await repo.create('role', { name: 'Editor', branding: tenant });
+      const guest = await repo.create('role', { name: 'Guest', branding: tenant });
+      const outside = await repo.create('role', { name: 'Editor', branding: oid() });
+      for (let i = 0; i < copies; i++) await repo.addMemberships('user', user, [editor.id!]);
+      await repo.addMemberships('user', user, [outside.id!]);
+      const roles = async () => (await repo.memberships('user_roles', [user])).map(row => row.role_users).sort();
+      let replaced = false;
+      // Only the first writer is instrumented. Both operations use the real Mongo model.
+      const firstWriter = {
+        where(predicate: Parameters<typeof junction.where>[0]) {
+          const query = junction.where(predicate);
+          const exchange = query.update.bind(query);
+          sinon.stub(query, 'update').callsFake(async patch => {
+            const result = await exchange(patch);
+            assert.ok(result);
+            assert.ok((await roles()).includes(String(guest.id)));
+            await repo.replaceMemberships('user', user, [outside.id!, editor.id!]);
+            replaced = true;
+            return result;
+          });
+          return query;
+        },
+      };
+      const first = prismaIdentityRepositories(
+        { orm: { role_users__user_roles: firstWriter } } as unknown as typeof client,
+        async () => undefined, async () => undefined
+      );
+      assert.equal(await first.changeMembership(user, String(editor.id), String(guest.id)), true);
+      assert.equal(replaced, true);
+      assert.deepEqual(await roles(), [outside.id, editor.id].sort());
+    });
+  }
+
   it('executes tenant-scoped user, role and path-rule named queries on string timestamps', async () => {
     const repo = persistence.getIdentityRepositories(app);
     const createdAt = '2026-01-01T00:00:00.000Z',
@@ -525,6 +633,66 @@ const url = process.env.PERSISTENCE_TEST_MONGO_URL;
     }
   });
 
+  it('matches literal user text before tenant filtering and paging on both identity sort paths', async () => {
+    const repo = persistence.getIdentityRepositories(app);
+    const tenant = new ObjectId().toHexString();
+    const other = new ObjectId().toHexString();
+    const roles = await Promise.all([tenant, other].map(branding =>
+      repo.create('role', { name: `Text-${branding}`, branding })));
+    const names = ['A.MiX*End', 'B.mix*END', 'C.Mix*End', 'D.MIX*End', 'ExMixEnd', 'prefixA.MiX*End', 'A.MiX*EndExtra'];
+    const docs = names.map((name, rank) => ({
+      _id: new ObjectId(), username: new ObjectId().toHexString(), email: new ObjectId().toHexString(), name, type: 'local',
+      additionalAttributes: { rank },
+    }));
+    const ids = docs.map(row => row._id.toHexString());
+    try {
+      await native.db().collection('user').insertMany(docs);
+      for (const index of [0, 2, 4, 5, 6])
+        await repo.addMemberships('user', ids[index], [roles[index === 2 ? 1 : 0].id!]);
+      for (const index of [1, 3])
+        await repo.create('userlink', {
+          primaryUserId: ids[0], primaryUsername: docs[0].username,
+          secondaryUserId: ids[index], secondaryUsername: docs[index].username, brandId: index === 1 ? tenant : other,
+          status: 'active', createdBy: ids[0],
+        });
+      const expression = { and: [
+        { id: { in: ids } },
+        { or: [{ name: { startsWith: 'a.' } }, { name: { startsWith: 'b.' } },
+          { name: { startsWith: 'c.' } }, { name: { startsWith: 'd.' } }, { name: { startsWith: 'e' } }] },
+        { name: { contains: '.mIx*', endsWith: 'eND' } },
+      ] };
+      for (const sort of [[{ name: 'ASC' }], [{ 'additionalAttributes.rank': 'DESC' }]] as const) {
+        const expected = 'name' in sort[0] ? ids.slice(0, 2) : ids.slice(0, 2).reverse();
+        const query = { target: 'user', tenant, expression, sort: [...sort], select: ['id'], rows: 1 };
+        for (const count of [false, true]) {
+          for (const start of [0, 1, 2]) {
+            const page = await executeNamedQuery(app, { ...query, start }, count);
+            assert.equal(page.total, 2);
+            assert.deepEqual(page.records, expected.slice(start, start + 1).map(id => ({ id })));
+          }
+        }
+        const direct = await repo.list('user', { id: { in: ids }, name: { contains: '.mIx*' } }, { sort });
+        assert.equal(direct.length, 0);
+        const exact = await repo.list('user', { id: ids[0], name: { contains: '.MiX*' } }, { sort, limit: 1 });
+        assert.equal(exact[0].id, ids[0]);
+        await assert.rejects(repo.list('user', { name: { $regex: '.*', $options: 'i' } },
+          { sort, caseInsensitiveUserText: true }));
+        const equal = await executeNamedQuery(app, { ...query, expression: { name: names[0].toLowerCase() }, start: 0 });
+        assert.equal(equal.total, 0);
+      }
+      const ordinary = await repo.list('role', { id: roles[0].id, name: { startsWith: 'text-' } },
+        { caseInsensitiveUserText: true });
+      assert.equal(ordinary.length, 0);
+    } finally {
+      await native.db().collection('user').deleteMany({ _id: { $in: docs.map(row => row._id) } });
+      for (const role of roles) {
+        await repo.removeMemberships('role', role.id!, ids);
+        await repo.remove('role', { id: role.id });
+      }
+      for (const brandId of [tenant, other]) await repo.remove('userlink', { brandId });
+    }
+  });
+
   describe('Counter named queries', () => {
     const tenant = new ObjectId().toHexString();
     const ids = [new ObjectId(), new ObjectId(), new ObjectId()];
@@ -532,7 +700,7 @@ const url = process.env.PERSISTENCE_TEST_MONGO_URL;
     const query = (expression: Record<string, unknown>) => ({ target: 'counter', tenant, expression, start: 0 });
     before(async () => {
       // Parent lifecycle tests deliberately drain repositories before nested suites run.
-      await persistence.initializeStoragePersistence(app);
+      await persistence.initializeStoragePersistence(app, { log: nothingLogger });
       await native
         .db()
         .collection('counter')
@@ -614,7 +782,7 @@ const url = process.env.PERSISTENCE_TEST_MONGO_URL;
     await collection.insertOne({
       redboxOid,
       metaMetadata: { brandId: tenant },
-      metadata: { title: 'Alpha', number: 2 },
+      metadata: { title: 'Alpha', number: 2, when: new Date(0) },
     });
     const query = { target: 'record', tenant, start: 0 };
     try {
@@ -632,6 +800,9 @@ const url = process.env.PERSISTENCE_TEST_MONGO_URL;
         (await executeNamedQuery(app, { ...query, expression: { redboxOid, 'metadata.number': '2' } })).total,
         0
       );
+      const selected = (select: string[]) => executeNamedQuery(app, { ...query, expression: { redboxOid }, select });
+      assert.deepEqual((await selected(['metadata.when'])).records[0].metadata, { when: new Date(0).toISOString() });
+      assert.equal(Object.hasOwn((await selected(['redboxOid'])).records[0], 'metadata'), false);
       for (const key of ['id', '_id'])
         for (const extra of [
           { expression: { [key]: new ObjectId().toHexString() } },
@@ -719,6 +890,36 @@ const url = process.env.PERSISTENCE_TEST_MONGO_URL;
     });
   }
   for (const datastore of ['mongodb', 'redboxStorage'] as const) {
+    it(`audits unknown compound keys and excludes unmanaged duplicates in ${datastore}`, async () => {
+      const descriptor = {
+        datastore,
+        collection: 'uncatalogued_definitions',
+        name: 'refresh_managed_definition',
+        keys: { tenant: 1, code: 1 } as const,
+        unique: true,
+      };
+      const collection = (await runtime.mongoDatabase(app, datastore)).collection(descriptor.collection);
+      const managed = { ...descriptor, partialFilter: { refreshManaged: true } };
+      try {
+        await collection.insertMany([
+          { tenant: 'legacy' },
+          { tenant: 'legacy', code: null },
+          { tenant: 'a', refreshManaged: true },
+          { tenant: 'b', code: null, refreshManaged: true },
+        ]);
+        assert.equal((await inspectPersistenceIndex(app, descriptor)).duplicateKeyGroups, 1);
+        assert.equal((await inspectPersistenceIndex(app, managed)).duplicateKeyGroups, 0);
+        await collection.insertOne({ tenant: 'a', code: null, refreshManaged: true });
+        const before = await collection.find().sort({ _id: 1 }).toArray();
+        assert.equal((await inspectPersistenceIndex(app, descriptor)).duplicateKeyGroups, 2);
+        assert.equal((await inspectPersistenceIndex(app, managed)).duplicateKeyGroups, 1);
+        await assert.rejects(ensurePersistenceIndex(app, managed), /Required persistence index/);
+        assert.deepEqual(await collection.find().sort({ _id: 1 }).toArray(), before);
+        assert.deepEqual(await collection.indexes().then(rows => rows.map(row => row.name)), ['_id_']);
+      } finally {
+        await collection.drop();
+      }
+    });
     for (const ttl of [0, 60])
       it(`creates TTL ${ttl} and hidden indexes and refuses drift in ${datastore}`, async () => {
         const nativeIndex = {
@@ -812,28 +1013,91 @@ const url = process.env.PERSISTENCE_TEST_MONGO_URL;
     await assert.rejects(ensurePersistenceIndex(app, descriptor));
     assert.equal(await native.db().collection(descriptor.collection).countDocuments({ configKey: 'same' }), 2);
   });
-  it('shares session transport with the app runtime and closes it only after the store', async () => {
-    const web = express();
-    const sessions = composeHttpSession({ adapter: 'mongo', mongoUrl: url, secret: 'fixture-secret', cookie: { secure: false } }, app);
-    await sessions.ready;
-    web.use(sessions.middleware);
-    web.get('/', (req, res) => {
-      (req.session as any).fixture = true;
-      res.end('ok');
-    });
-    const server = createServer(web);
-    await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
+  it('inspects sessions without creating a collection and only ensures a missing TTL', async () => {
+    const config = { mongoUrl: url, collection: 'session_index_probe' };
+    const database = native.db();
+    const collection = database.collection(config.collection);
+    const prepare = async (mode: 'inspect' | 'ensure') => (await prepareSessionIndexes(app, config, mode))[0].index;
+    assert.equal(await prepare('inspect'), 'missing');
+    assert.equal(await database.listCollections({ name: config.collection }).next(), null);
     try {
-      const response = await fetch(`http://127.0.0.1:${(server.address() as any).port}/`);
-      assert.equal(await response.text(), 'ok');
-      assert.equal(
-        (await persistence.mongoSessionDatabase(app, { mongoUrl: url })).client,
-        (await persistence.mongoDatabase(app, 'mongodb')).client
-      );
-      assert.equal(await native.db().collection('sessions').countDocuments(), 1);
+      assert.equal(await prepare('ensure'), 'ready');
+      assert.equal(await prepare('ensure'), 'ready');
+      const ttl = (await collection.indexes()).find(row => row.name === 'expires_1')!;
+      assert.deepEqual(ttl.key, { expires: 1 });
+      assert.equal(ttl.expireAfterSeconds, 0);
+      await collection.dropIndex('expires_1');
+      await collection.createIndex({ expires: 1 }, { name: 'custom', expireAfterSeconds: 60 });
+      const before = await collection.indexes();
+      assert.equal(await prepare('inspect'), 'conflicting');
+      assert.equal(await prepare('ensure'), 'conflicting');
+      assert.deepEqual(await collection.indexes(), before);
     } finally {
+      await collection.drop();
+    }
+  });
+  it('ensures the session TTL only in the database selected after inspection', async () => {
+    const prefix = new ObjectId().toHexString();
+    const first = native.db('first_' + prefix);
+    const second = native.db('second_' + prefix);
+    const config = { mongoUrl: url, collection: 'target_sessions', dbName: first.databaseName };
+    const target = { ...config, dbName: second.databaseName };
+    try {
+      assert.equal((await prepareSessionIndexes(app, config, 'inspect'))[0].index, 'missing');
+      assert.equal((await prepareSessionIndexes(app, target, 'ensure'))[0].index, 'ready');
+      assert.equal((await prepareSessionIndexes(app, config, 'inspect'))[0].index, 'missing');
+      assert.deepEqual(await first.listCollections().toArray(), []);
+      const indexes = await second.collection(config.collection).indexes();
+      const ttl = indexes.find(index => index.name === 'expires_1')!;
+      assert.deepEqual(ttl.key, { expires: 1 });
+      assert.equal(ttl.expireAfterSeconds, 0);
+    } finally {
+      await Promise.all([first.dropDatabase(), second.dropDatabase()]);
+    }
+  });
+  it('shares session transport with the app runtime and closes it only after the store', async () => {
+    const owner = { config: app.config, log: app.log };
+    const sandbox = sinon.createSandbox();
+    const web = express();
+    const server = createServer(web);
+    await persistence.initializePersistence(owner);
+    try {
+      const config = { adapter: 'mongo', mongoUrl: url, secret: 'fixture-secret', cookie: { secure: false } };
+      assert.equal((await prepareSessionIndexes(owner, config, 'ensure'))[0].index, 'ready');
+      const create = sandbox.spy(MongoStore, 'create');
+      const session = composeHttpSession({ ...config, autoRemove: 'disabled' }, owner);
+      await session.ready;
+      sinon.assert.calledOnce(create);
+      const closeStore = sandbox.spy(create.firstCall.returnValue, 'close');
+      web.use(session.middleware);
+      web.get('/', (req, res) => {
+        Object.assign(req.session, { fixture: true });
+        res.end('ok');
+      });
+      await new Promise<void>((resolve, reject) => {
+        server.once('error', reject);
+        server.listen(0, '127.0.0.1', resolve);
+      });
+      const address = server.address();
+      assert(address && typeof address !== 'string');
+      const response = await fetch(`http://127.0.0.1:${address.port}/`);
+      assert.equal(await response.text(), 'ok');
+      const client = (await persistence.mongoSessionDatabase(owner, config)).client;
+      assert.equal(client, (await persistence.mongoDatabase(owner, 'mongodb')).client);
+      assert.equal(await native.db().collection('sessions').countDocuments(), 1);
+      const closeClient = sandbox.spy(client, 'close');
       await new Promise<void>(resolve => server.close(() => resolve()));
-      await sessions.drain();
+      await persistence.cleanupPersistence(owner);
+      sinon.assert.calledOnce(closeStore);
+      sinon.assert.calledOnce(closeClient);
+      sinon.assert.callOrder(closeStore, closeClient);
+    } finally {
+      try {
+        if (server.listening) await new Promise<void>(resolve => server.close(() => resolve()));
+        await persistence.cleanupPersistence(owner);
+      } finally {
+        sandbox.restore();
+      }
     }
   });
   it('fences retained repositories across shutdown and restart without rewriting stored data', async () => {

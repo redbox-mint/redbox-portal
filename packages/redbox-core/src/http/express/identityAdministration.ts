@@ -47,7 +47,9 @@ export const identityAdministrationRoutes = [
     action,
   })),
 ];
+export const portalIdentityAdministrationRoutes = identityAdministrationRoutes.filter(route => route.action !== 'updateUserRoles' && route.action !== 'getBrandRoles');
 export interface IdentityAdministrationHttpInput {
+  readonly composedAdminUsers?: boolean;
   readonly users: Pick<
     Users.Users,
     | 'getUserWithUsername'
@@ -93,7 +95,7 @@ function text(value: unknown, required = true): string {
 }
 /** Account administration over the selected owned modules. No controller or global service dispatch. */
 export function mountIdentityAdministrationRoutes(router: Router, input: IdentityAdministrationHttpInput): void {
-  for (const route of identityAdministrationRoutes) {
+  for (const route of input.composedAdminUsers ? portalIdentityAdministrationRoutes : identityAdministrationRoutes) {
     const action =
       (
         {

@@ -1,16 +1,16 @@
-import { brandingFixtures, configurationFixtures, referenceFixtures } from '../helpers/serviceRepositories';
-import * as sinon from 'sinon';
-import { from } from 'rxjs';
-import { createSinonStubLogger } from '../logger.test';
+import { brandingFixtures, configurationFixtures, referenceFixtures } from "../helpers/serviceRepositories";
+import * as sinon from "sinon";
+import { from } from "rxjs";
+import { createSinonStubLogger } from "../logger.test";
+
 let brandingStub: sinon.SinonStub | undefined;
 let configurationStub: sinon.SinonStub | undefined;
 let referenceStub: sinon.SinonStub | undefined;
 
-/**
- * Explicit suite-local domain configuration, logger and collaborator data.
- */
-export function createDomainFixture(overrides: any = {}): any {
-  const defaults = {
+/** Fresh inputs for a domain without installing framework globals. */
+function domainDefaults() {
+  const collaborators: Record<string, unknown> = {};
+  return {
     config: {
       appPath: '/app',
       custom_cache: { cacheExpiry: 3600, checkPeriod: 600 },
@@ -30,10 +30,15 @@ export function createDomainFixture(overrides: any = {}): any {
       },
     },
     log: createSinonStubLogger(sinon),
-    collaborators: {},
+    collaborators,
   };
+}
 
-  return { ...defaults, ...overrides };
+type DomainDefaults = ReturnType<typeof domainDefaults>;
+export function createDomainFixture(): DomainDefaults;
+export function createDomainFixture<T extends object>(overrides: T): Omit<DomainDefaults, keyof T> & T;
+export function createDomainFixture(overrides: object = {}) {
+  return { ...domainDefaults(), ...overrides };
 }
 
 /**
@@ -58,13 +63,8 @@ export function createQueryObject(result: any, error: any = null): any {
     },
     // Make it Thenable so await works
     then: function (onFulfilled: any, onRejected: any) {
-      if (error) {
-        if (onRejected) onRejected(error);
-        return Promise.reject(error);
-      } else {
-        if (onFulfilled) onFulfilled(result);
-        return Promise.resolve(result);
-      }
+      const query = error ? Promise.reject(error) : Promise.resolve(result);
+      return query.then(onFulfilled, onRejected);
     },
     // Support chaining methods
     fetch: sinon.stub().returnsThis(),
@@ -108,27 +108,32 @@ export function configureModelMethod(stub: sinon.SinonStub, result: any, error: 
   stub.returns(createQueryObject(result, error));
 }
 
-/** Installs authored repository operation fixtures for focused domain tests. */
+/** Keep the default Sinon sandbox for suites that restore their own fixtures. */
 export function installRepositoryFixtures(): void {
-  brandingStub?.restore();
-  brandingStub = sinon
-    .stub(require('../../src/persistence/branding/runtime'), 'getBrandingRepository')
-    .callsFake(brandingFixtures);
-  configurationStub?.restore();
-  configurationStub = sinon
-    .stub(require('../../src/persistence/configuration/runtime'), 'getConfigurationRepositories')
-    .callsFake(configurationFixtures);
-  referenceStub?.restore();
-  referenceStub = sinon
-    .stub(require('../../src/persistence/reference/runtime'), 'getReferenceRepositories')
-    .callsFake(referenceFixtures);
+  restoreRepositoryFixtures();
+  try {
+    brandingStub = sinon.stub(require('../../src/persistence/branding/runtime'), 'getBrandingRepository').callsFake(brandingFixtures);
+    configurationStub = sinon.stub(require('../../src/persistence/configuration/runtime'), 'getConfigurationRepositories').callsFake(configurationFixtures);
+    referenceStub = sinon.stub(require('../../src/persistence/reference/runtime'), 'getReferenceRepositories').callsFake(referenceFixtures);
+  } catch (error) {
+    restoreRepositoryFixtures();
+    throw error;
+  }
 }
+
 export function restoreRepositoryFixtures(): void {
-  brandingStub?.restore();
+  // A suite can call sinon.restore() itself, then a different suite can stub the same getter.
+  if (brandingStub && require('../../src/persistence/branding/runtime').getBrandingRepository === brandingStub) {
+    brandingStub.restore();
+  }
   brandingStub = undefined;
-  configurationStub?.restore();
+  if (configurationStub && require('../../src/persistence/configuration/runtime').getConfigurationRepositories === configurationStub) {
+    configurationStub.restore();
+  }
   configurationStub = undefined;
-  referenceStub?.restore();
+  if (referenceStub && require('../../src/persistence/reference/runtime').getReferenceRepositories === referenceStub) {
+    referenceStub.restore();
+  }
   referenceStub = undefined;
 }
 
@@ -147,11 +152,7 @@ export function createBundleLockCollection() {
       const lock = documents.get(filter._id);
       return lock && matches(lock, filter) ? { ...lock } : null;
     },
-    updateOne: async (
-      filter: Filter,
-      update: { $set?: Partial<Lock>; $unset?: { owner?: string }; $max?: { expiresAt: Date } },
-      options?: { upsert?: boolean }
-    ) => {
+    updateOne: async (filter: Filter, update: { $set?: Partial<Lock>; $unset?: { owner?: string }; $max?: { expiresAt: Date } }, options?: { upsert?: boolean }) => {
       const lock = documents.get(filter._id);
       const matched = lock !== undefined && matches(lock, filter);
       if (!matched && !options?.upsert) return { matchedCount: 0 };
@@ -161,6 +162,6 @@ export function createBundleLockCollection() {
       if (update.$unset?.owner !== undefined) delete next.owner;
       documents.set(filter._id, next);
       return { matchedCount: matched ? 1 : 0 };
-    },
+    }
   };
 }

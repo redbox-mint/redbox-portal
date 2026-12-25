@@ -1,44 +1,42 @@
-import { repositoryFixtures } from '../helpers/repositoryFixtures';
-import { installIdentityRepositoryMock } from '../helpers/identityMock';
 import assert from 'node:assert/strict';
 import { inspect } from 'node:util';
 import * as sinon from 'sinon';
-import { firstValueFrom, of } from 'rxjs';
+import { firstValueFrom } from 'rxjs';
 import { QueueService } from '../../src/QueueService';
-import { RecordTriggers } from '../../src/services/RDMPService';
-import { getIdentityRepositories } from '../../src/persistence/identity/runtime';
+import { Services } from '../../src/services/RDMPService';
 import { RequestChronicleHelper } from '../../src/utilities/RequestChronicle';
 import { runWithRequestChronicle } from '../../src/utilities/RequestChronicleContext';
 import { createSinonStubLogger } from '../logger.test';
 
-let selectedQueue: QueueService | undefined;
-class TestRDMP extends RecordTriggers {
-  public useQueue(queue: QueueService): void {
-    selectedQueue = queue;
-  }
-}
 
 describe('RDMP logging privacy', () => {
   let logger: ReturnType<typeof createSinonStubLogger>;
-  let service: TestRDMP;
+  let service: Services.RDMPS;
+  let queue: Pick<QueueService, 'now'>;
   const operations = new Map<string, unknown>();
   const description = 'PRIVATE-RDMP-DESCRIPTION';
   const tokenHash = 'PRIVATE-STORED-TOKEN-HASH';
   const email = 'private-contributor@example.test';
 
   beforeEach(() => {
-    installIdentityRepositoryMock();
     logger = createSinonStubLogger(sinon);
-    Reflect.set(repositoryFixtures, 'User', {
-      find: () => ({ exec: (callback: (error: null, users: unknown[]) => void) => callback(null, []) }),
-    });
-    selectedQueue = undefined;
     operations.clear();
-    service = new TestRDMP({ config: { processRecordCountersLogLevel: 'verbose', maxUploadSize: 100 } as any, log: logger,
-      identities: getIdentityRepositories(), counters: {} as any, get queue() { return selectedQueue!; }, effectiveUser: async user => user,
-      translate: () => '', interpolate: value => value, resolveHook: name => operations.get(name), workspaces: {} as any });
+    queue = { now: sinon.stub() };
+    service = new Services.RDMPS({
+      config: { maxUploadSize: 100, processRecordCountersLogLevel: 'verbose', checkTotalSizeOfFilesInRecordLogLevel: 'verbose' },
+      log: logger, get queue() { return queue; }, resolveHook: name => operations.get(name),
+      identities: { list: sinon.stub().resolves([]) },
+      counters: { incrementGlobal: sinon.stub() },
+      effectiveUser: async user => user, interpolate: message => message,
+      workspaces: { addWorkspaceToRecord: sinon.stub(), removeWorkspaceFromRecord: sinon.stub() },
+      translate: () => '',
+    });
   });
-  afterEach(() => { sinon.restore(); });
+
+  afterEach(() => {
+    sinon.restore();
+    operations.clear();
+  });
 
   function record() {
     return {
@@ -60,7 +58,7 @@ describe('RDMP logging privacy', () => {
   for (const context of ['http', 'background'] as const) {
     function run<T>(work: () => T): { result: T; helper?: RequestChronicleHelper } {
       const helper =
-        context === 'http' ? RequestChronicleHelper.fromReq(logger, { options: {} } as any) : undefined;
+        context === 'http' ? RequestChronicleHelper.fromReq(logger, {} as Parameters<typeof RequestChronicleHelper.fromReq>[1]) : undefined;
       helper?.start();
       return { result: runWithRequestChronicle(helper, work), helper };
     }
@@ -195,9 +193,9 @@ describe('RDMP logging privacy', () => {
     it(`excludes job payloads during ${context} trigger queueing and consumption`, async () => {
       const input = record();
       const now = sinon.stub().resolves();
-      service.useQueue({ now, every: () => {}, schedule: async () => undefined });
+      queue = { now };
       const user = { username: 'admin', token: tokenHash };
-      operations.set('fixture-complete', (_oid, record) => Promise.resolve(record));
+      operations.set('fixture-complete', (_oid: unknown, record: unknown) => Promise.resolve(record));
       const triggerConfiguration = { function: 'fixture-complete', options: { description } };
       const { result, helper } = run(async () => {
         await firstValueFrom(

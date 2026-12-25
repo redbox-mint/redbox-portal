@@ -1,5 +1,6 @@
+import { stat } from 'node:fs/promises';
 import path from 'node:path';
-import { applyPageHeaders, isImmutableAssetPath, type PageHeaderInput } from './pageHeaders';
+import { applyPageHeaders, type PageHeaderInput } from './pageHeaders';
 import type { Router, RequestHandler, Response } from 'express';
 import type { TemplateCompileInput } from '@researchdatabox/sails-ng-common';
 import { buildKeyString } from '@researchdatabox/sails-ng-common';
@@ -11,6 +12,7 @@ import { bindHttpPolicies, resolveEffectivePolicies, requestContext } from './po
 import { httpAction, singleHttpResult } from './middleware';
 import type { PagesHttpInput } from './pages';
 import { BrandingModel } from '../../model/storage/BrandingModel';
+import { userFromActor } from './actors';
 import { hasEditAccess, hasViewAccess } from '../../records/access';
 import type { Forms } from '../../forms/Forms';
 import type { Services as Dashboards } from '../../dashboards/DashboardTypes';
@@ -136,10 +138,21 @@ export function mountStaticPageArtifacts(
         : [name];
     const file = candidates.map(candidate => artifacts.find(artifacts.assets, candidate)).find(Boolean);
     if (!file) {
+      // A later extension can still serve this URL. Only a terminal 404
+      // for a file-shaped path must override the inherited page policy.
+      if (path.posix.extname(name)) {
+        const writeHead = res.writeHead;
+        res.writeHead = function (...args: Parameters<typeof writeHead>) {
+          if (args[0] === 404) {
+            res.set({ 'Cache-Control': 'no-cache, no-store, must-revalidate', Pragma: 'no-cache', Expires: '0' });
+          }
+          return Reflect.apply(writeHead, res, args);
+        } as typeof writeHead;
+      }
       next();
       return;
     }
-    if (isImmutableAssetPath(req.path)) {
+    if (applyPageHeaders(req, res, headers, true)) {
       // A public immutable artifact must never replay session cookies from an
       // upstream middleware or a deferred express-session response save.
       res.removeHeader('Set-Cookie');
@@ -148,8 +161,12 @@ export function mountStaticPageArtifacts(
         return name.toLowerCase() === 'set-cookie' ? this : setHeader.call(this, name, value);
       };
     }
-    applyPageHeaders(req, res, headers, true);
     res.set('X-Content-Type-Options', 'nosniff');
+    // ExpressHost disables automatic ETags. Only the resolved file owns this validator.
+    if (!res.hasHeader('ETag')) {
+      const { size, mtime } = await stat(file);
+      res.set('ETag', `W/"${size.toString(16)}-${mtime.getTime().toString(16)}"`);
+    }
     await sendPageArtifact(res, file);
   });
   // Register after owned dynamic routes. Static files never shadow auth or API handlers.
@@ -221,14 +238,14 @@ export function mountDynamicPageAssets(router: Router, input: DynamicPageAssetsI
           const oid = p('oid'),
             edit = p('edit') === 'true';
           const record = oid ? await input.loadRecord(oid) : null;
-          const roles = actor!.roles.map(role => ({ ...role, branding: { id: role.brandId } }));
+          const user = userFromActor(actor!);
           if (oid && (!record || record.metaMetadata.brandId !== brand.id)) {
             res.status(404).end();
             return;
           }
           if (
             record
-              ? !(edit ? hasEditAccess : hasViewAccess)(modelBrand, { ...actor, roles }, roles, record)
+              ? !(edit ? hasEditAccess : hasViewAccess)(modelBrand, user, [...actor!.roles], record)
               : !(await input.canCreate(context, p('recordType')))
           ) {
             res.status(403).end();
@@ -244,9 +261,10 @@ export function mountDynamicPageAssets(router: Router, input: DynamicPageAssetsI
           entries = await input.forms.extractRawTemplates(
             form.configuration,
             edit ? 'edit' : 'view',
-            roles.map(role => role.name).filter((name): name is string => !!name),
-            record?.metadata ?? null,
-            input.config.reusableFormDefinitions
+            user.roles.map(role => role.name).filter(Boolean),
+            record ? record.metadata ?? {} : null,
+            input.config.reusableFormDefinitions,
+            { brand: modelBrand, user, record: record ?? undefined, portal }
           );
         } else if (route.action === 'getAdminReportTemplates') {
           entries = await input.reports.extractReportTemplates(modelBrand, p('reportName'));

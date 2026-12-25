@@ -9,7 +9,8 @@ import * as BrandingThemeCssServiceModule from './BrandingThemeCssService';
 export namespace Services {
   @PopulateExportedMethods
   export class SassCompiler extends services.Core.Service {
-    constructor(private readonly theme: BrandingThemeCssServiceModule.Services.BrandingThemeCss) {
+    constructor(private readonly theme: Pick<BrandingThemeCssServiceModule.Services.BrandingThemeCss,
+      'getAllowedVariableKeys' | 'normalizeHex' | 'validateVariables' | 'generate'>) {
       super();
     }
 

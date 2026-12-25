@@ -16,6 +16,7 @@ headers {
 }
 
 script:pre-request {
+  require("./bruno-helpers.js").guard(bru, req);
   // Generate unique username/email once per run and store in env vars
   var suffix = Date.now().toString().slice(-6) + Math.floor(Math.random()*100).toString().padStart(2,'0');
   var username = 'apiresearcher' + suffix;

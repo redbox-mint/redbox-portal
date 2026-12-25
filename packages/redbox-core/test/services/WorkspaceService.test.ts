@@ -1,75 +1,53 @@
-import { getIdentityRepositories as identityRepositories } from '../../src/persistence/identity/runtime';
-const collaborators: any = {};
-import { repositoryFixtures } from '../helpers/repositoryFixtures';
-import { installIdentityRepositoryMock } from '../helpers/identityMock';
-import { createSinonStubLogger } from '../logger.test';
-
-let expect: Chai.ExpectStatic;
-import('chai').then(mod => (expect = mod.expect));
+import { expect } from 'chai';
 import * as sinon from 'sinon';
-import { of } from 'rxjs';
-import { installRepositoryFixtures, restoreRepositoryFixtures, createDomainFixture, createQueryObject } from './testHelper';
+import { firstValueFrom } from 'rxjs';
+import { createSinonStubLogger } from '../logger.test';
+import axios, { type InternalAxiosRequestConfig } from 'axios';
+import { Services } from '../../src/workspaces/Workspaces';
 
 describe('WorkspaceService', function () {
-  let fixture: any;
-  let WorkspaceService: any;
-  let mockUser: any;
-  let mockWorkspaceApp: any;
-  let axiosStub: sinon.SinonStub;
+  const config = {
+    brandingAndPortalUrl: 'https://workspace.invalid/default/portal',
+    redboxHeaders: { Authorization: 'Bearer token' },
+  };
+  let WorkspaceService: Services.WorkspaceService;
+  let records: ReturnType<typeof recordStubs>;
+  let one: sinon.SinonStub;
 
-  beforeEach(function () {
-    installIdentityRepositoryMock();
-    fixture = createDomainFixture({
-      config: {
-        appPath: '/app',
-      },
-      log: createSinonStubLogger(sinon),
-    });
-
-    // Use createQueryObject for proper getObservable compatibility
-    mockUser = {
-      findOne: sinon.stub().returns(createQueryObject(null)),
-    };
-
-    mockWorkspaceApp = {
-      findOne: sinon.stub().returns(createQueryObject(null)),
-      find: sinon.stub().returns(createQueryObject([])),
-      create: sinon.stub().returns(createQueryObject({})),
-      destroy: sinon.stub().returns(createQueryObject([])),
-    };
-
-    installRepositoryFixtures();
-    repositoryFixtures.User = mockUser;
-    repositoryFixtures.WorkspaceApp = mockWorkspaceApp;
-    repositoryFixtures.Form = { findOne: sinon.stub() };
-    collaborators.RecordsService = {
+  function recordStubs() {
+    return {
       getMeta: sinon.stub().resolves({}),
       appendToRecord: sinon.stub().resolves({}),
       removeFromRecord: sinon.stub().resolves({}),
     };
-    collaborators.BrandingService = {
-      getBrand: sinon.stub().returns({ id: 'brand-1', name: 'default' }),
+  }
+
+  beforeEach(function () {
+    records = recordStubs();
+    one = sinon.stub();
+    WorkspaceService = new Services.WorkspaceService({
+      identities: { one, update: sinon.stub(), remove: sinon.stub(), findOrCreateWorkspace: sinon.stub() },
+      records, log: createSinonStubLogger(sinon),
+    });
+  });
+
+  afterEach(() => { sinon.restore(); });
+
+  function captureRequest(data: unknown) {
+    const adapter = sinon.stub().callsFake(async (request: InternalAxiosRequestConfig) => ({
+      data, status: 200, statusText: 'OK', headers: {}, config: request,
+    }));
+    sinon.stub(axios.defaults, 'adapter').value(adapter);
+    return (method: string, id: string, body?: unknown) => {
+      expect(adapter.calledOnce).to.be.true;
+      const request: InternalAxiosRequestConfig = adapter.firstCall.args[0];
+      expect(request.method).to.equal(method);
+      expect(request.url).to.equal(config.brandingAndPortalUrl + '/api/records/metadata/' + id);
+      expect(request.headers.get('Authorization')).to.equal(config.redboxHeaders.Authorization);
+      if (body === undefined) expect(request.data).to.be.undefined;
+      else expect(JSON.parse(request.data)).to.deep.equal(body);
     };
-
-    // Mock axios
-    const axios = require('axios');
-    axiosStub = sinon.stub(axios, 'default');
-
-    // Import after mocks are set up
-    const { Services } = require('../../src/services/WorkspaceService');
-    WorkspaceService = new Services.WorkspaceService({ identities: identityRepositories(), records: collaborators.RecordsService, log: fixture.log });
-  });
-
-  afterEach(function () {
-    restoreRepositoryFixtures();
-    delete repositoryFixtures.User;
-    delete repositoryFixtures.WorkspaceApp;
-    delete repositoryFixtures.Form;
-    delete collaborators.RecordsService;
-    delete collaborators.BrandingService;
-    axiosStub.restore();
-    sinon.restore();
-  });
+  }
 
   describe('mapToRecord', function () {
     it('should map object properties to record format', function () {
@@ -115,8 +93,8 @@ describe('WorkspaceService', function () {
 
       await WorkspaceService.addWorkspaceToRecord(targetRecordOid, workspaceOid, workspaceData, undefined, user);
 
-      expect(collaborators.RecordsService.appendToRecord.calledOnce).to.be.true;
-      const args = collaborators.RecordsService.appendToRecord.firstCall.args;
+      expect(records.appendToRecord.calledOnce).to.be.true;
+      const args = records.appendToRecord.firstCall.args;
       expect(args[0]).to.equal(targetRecordOid);
       expect(args[1].id).to.equal(workspaceOid);
       expect(args[2]).to.equal('metadata.workspaces');
@@ -130,7 +108,7 @@ describe('WorkspaceService', function () {
 
       await WorkspaceService.addWorkspaceToRecord(targetRecordOid, workspaceOid);
 
-      const args = collaborators.RecordsService.appendToRecord.firstCall.args;
+      const args = records.appendToRecord.firstCall.args;
       expect(args[1].id).to.equal(workspaceOid);
     });
   });
@@ -143,8 +121,8 @@ describe('WorkspaceService', function () {
 
       await WorkspaceService.removeWorkspaceFromRecord(targetRecordOid, workspaceOid, {}, undefined, user);
 
-      expect(collaborators.RecordsService.removeFromRecord.calledOnce).to.be.true;
-      const args = collaborators.RecordsService.removeFromRecord.firstCall.args;
+      expect(records.removeFromRecord.calledOnce).to.be.true;
+      const args = records.removeFromRecord.firstCall.args;
       expect(args[0]).to.equal(targetRecordOid);
       expect(args[1].id).to.equal(workspaceOid);
       expect(args[4]).to.equal(user);
@@ -163,116 +141,76 @@ describe('WorkspaceService', function () {
       const result = await WorkspaceService.getWorkspaces(targetRecordOid, targetRecord);
 
       expect(result).to.be.an('array');
+      expect(result).to.have.length(2);
+      expect(records.getMeta.args).to.deep.equal([['ws-1'], ['ws-2']]);
     });
 
     it('should retrieve record if not provided', async function () {
       const targetRecordOid = 'record-123';
-      collaborators.RecordsService.getMeta.resolves({
+      records.getMeta.resolves({
         metadata: { workspaces: [] },
       });
 
       const result = await WorkspaceService.getWorkspaces(targetRecordOid);
 
-      expect(collaborators.RecordsService.getMeta.calledWith(targetRecordOid)).to.be.true;
+      expect(result).to.deep.equal([]);
+      expect(records.getMeta.calledWith(targetRecordOid)).to.be.true;
     });
   });
 
   describe('createWorkspaceRecord', function () {
-    // Note: These tests require proper axios mocking which is complex due to module caching
-    // Moving to integration tests for HTTP-dependent functionality
-    it.skip('should create workspace record via API', function (done) {
-      const config = {
-        brandingAndPortalUrl: 'http://localhost:1500/default/portal',
-        redboxHeaders: { Authorization: 'Bearer token' },
-      };
+    it('should create workspace record via API', async function () {
       const project = { name: 'Test Project' };
-
-      axiosStub.resolves({ data: { oid: 'new-record-123' } });
-
-      WorkspaceService.createWorkspaceRecord(config, 'testuser', project, 'workspace', 'draft').subscribe({
-        next: (result: any) => {
-          expect(axiosStub.calledOnce).to.be.true;
-          done();
-        },
-        error: done,
+      const verify = captureRequest({ oid: 'new-record-123' });
+      const response = await firstValueFrom(
+        WorkspaceService.createWorkspaceRecord(config, 'testuser', project, 'workspace', 'draft')
+      );
+      verify('post', 'workspace', {
+        authorization: { edit: ['testuser'], view: ['testuser'], editPending: [], viewPending: [] },
+        metadata: project, workflowStage: 'draft',
       });
+      expect(response.data).to.deep.equal({ oid: 'new-record-123' });
     });
   });
 
   describe('getRecordMeta', function () {
-    // Note: These tests require proper axios mocking which is complex due to module caching
-    it.skip('should get record metadata via API', function (done) {
-      const config = {
-        brandingAndPortalUrl: 'http://localhost:1500/default/portal',
-        redboxHeaders: { Authorization: 'Bearer token' },
-      };
-
-      axiosStub.resolves({ data: { oid: 'record-123', metadata: {} } });
-
-      WorkspaceService.getRecordMeta(config, 'record-123').subscribe({
-        next: (result: any) => {
-          expect(axiosStub.calledOnce).to.be.true;
-          done();
-        },
-        error: done,
-      });
+    it('should get record metadata via API', async function () {
+      const verify = captureRequest({ oid: 'record-123', metadata: {} });
+      const response = await firstValueFrom(WorkspaceService.getRecordMeta(config, 'record-123'));
+      verify('get', 'record-123');
+      expect(response.data).to.deep.equal({ oid: 'record-123', metadata: {} });
     });
   });
 
   describe('updateRecordMeta', function () {
-    // Note: These tests require proper axios mocking which is complex due to module caching
-    it.skip('should update record metadata via API', function (done) {
-      const config = {
-        brandingAndPortalUrl: 'http://localhost:1500/default/portal',
-        redboxHeaders: { Authorization: 'Bearer token' },
-      };
+    it('should update record metadata via API', async function () {
       const record = { metadata: { name: 'Updated' } };
-
-      axiosStub.resolves({ data: { success: true } });
-
-      WorkspaceService.updateRecordMeta(config, record, 'record-123').subscribe({
-        next: (result: any) => {
-          expect(axiosStub.calledOnce).to.be.true;
-          done();
-        },
-        error: done,
-      });
+      const verify = captureRequest({ success: true });
+      const response = await firstValueFrom(WorkspaceService.updateRecordMeta(config, record, 'record-123'));
+      verify('put', 'record-123', record);
+      expect(response.data).to.deep.equal({ success: true });
     });
   });
 
   describe('userInfo', function () {
-    it('should return user information', function (done) {
+    it('should return user information', async function () {
       const userId = 'user-123';
       const userData = { id: userId, username: 'testuser', email: 'test@example.com' };
-
-      mockUser.findOne.returns(createQueryObject(userData));
-
-      WorkspaceService.userInfo(userId).subscribe({
-        next: (result: any) => {
-          expect(mockUser.findOne.calledWith({ id: userId })).to.be.true;
-          expect(result).to.deep.equal(userData);
-          done();
-        },
-        error: done,
-      });
+      one.resolves(userData);
+      const result = await firstValueFrom(WorkspaceService.userInfo(userId));
+      expect(one.calledOnceWithExactly('user', { id: userId })).to.be.true;
+      expect(result).to.deep.equal(userData);
     });
   });
 
   describe('provisionerUser', function () {
-    it('should find user by username', function (done) {
+    it('should find user by username', async function () {
       const username = 'testuser';
       const userData = { id: 'user-123', username };
-
-      mockUser.findOne.returns(createQueryObject(userData));
-
-      WorkspaceService.provisionerUser(username).subscribe({
-        next: (result: any) => {
-          expect(mockUser.findOne.calledWith({ username })).to.be.true;
-          expect(result).to.deep.equal(userData);
-          done();
-        },
-        error: done,
-      });
+      one.resolves(userData);
+      const result = await firstValueFrom(WorkspaceService.provisionerUser(username));
+      expect(one.calledOnceWithExactly('user', { username })).to.be.true;
+      expect(result).to.deep.equal(userData);
     });
   });
 

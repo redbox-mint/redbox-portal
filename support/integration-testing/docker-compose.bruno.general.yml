@@ -2,25 +2,103 @@ networks:
   main:
 
 x-bruno-service: &bruno-service
-  image: node:26.12.1-bookworm@sha256:5c4012d11d9857c42713ba511fbc19645cac1706bb710d51d42b0d301dff7f88
+  image: node:26.14.0-bookworm@sha256:9f86aa4ebc43c4d83c6c53ed61ec5b969a5204c6c59af9ff36a1d566b9b6218f
   pull_policy: 'missing'
   volumes:
     - '../../.tmp/junit/backend-bruno:/opt/junit/backend-bruno'
-    - '../../test/bruno/bruno.json:/opt/bruno-tests/bruno.json'
-    - '../../test/bruno/package.json:/opt/bruno-tests/package.json'
-    - '../../test/bruno/package-lock.json:/opt/bruno-tests/package-lock.json'
-    - '../../test/bruno/attachment.png:/opt/bruno-tests/attachment.png'
-    - '../../test/bruno/test-font-regular.woff2:/opt/bruno-tests/test-font-regular.woff2'
-    - '../../test/bruno/test-font-bold.woff2:/opt/bruno-tests/test-font-bold.woff2'
-    - '../../test/bruno/test-font-variable.woff2:/opt/bruno-tests/test-font-variable.woff2'
-    - '../../test/bruno/environments:/opt/bruno-tests/environments'
-    - '../../test/bruno/1 - REST API:/opt/bruno-tests/1 - REST API'
-    - '../../test/bruno/2 - AJAX calls:/opt/bruno-tests/2 - AJAX calls'
-    - '../../test/bruno/3 - OpenID Connect:/opt/bruno-tests/3 - OpenID Connect'
-    - '../../test/bruno/4 - General:/opt/bruno-tests/4 - General'
-    - '../../test/bruno/bruno-helpers.js:/opt/bruno-tests/bruno-helpers.js'
-    - '../../support/integration-testing/run-bruno-general.sh:/opt/bruno-tests/run-bruno-general.sh'
-    - '../../test/bruno/validate-bruno-files.js:/opt/bruno-tests/validate-bruno-files.js'
+    - type: bind
+      source: ../../test/bruno/1 - REST API
+      target: /opt/bruno-tests/1 - REST API
+      read_only: true
+      bind:
+        create_host_path: false
+    - type: bind
+      source: ../../test/bruno/2 - AJAX calls
+      target: /opt/bruno-tests/2 - AJAX calls
+      read_only: true
+      bind:
+        create_host_path: false
+    - type: bind
+      source: ../../test/bruno/3 - OpenID Connect
+      target: /opt/bruno-tests/3 - OpenID Connect
+      read_only: true
+      bind:
+        create_host_path: false
+    - type: bind
+      source: ../../test/bruno/4 - General
+      target: /opt/bruno-tests/4 - General
+      read_only: true
+      bind:
+        create_host_path: false
+    - type: bind
+      source: ../../test/bruno/attachment.png
+      target: /opt/bruno-tests/attachment.png
+      read_only: true
+      bind:
+        create_host_path: false
+    - type: bind
+      source: ../../test/bruno/bruno-helpers.js
+      target: /opt/bruno-tests/bruno-helpers.js
+      read_only: true
+      bind:
+        create_host_path: false
+    - type: bind
+      source: ../../test/bruno/bruno.json
+      target: /opt/bruno-tests/bruno.json
+      read_only: true
+      bind:
+        create_host_path: false
+    - type: bind
+      source: ../../test/bruno/environments
+      target: /opt/bruno-tests/environments
+      read_only: true
+      bind:
+        create_host_path: false
+    - type: bind
+      source: ../../test/bruno/package-lock.json
+      target: /opt/bruno-tests/package-lock.json
+      read_only: true
+      bind:
+        create_host_path: false
+    - type: bind
+      source: ../../test/bruno/package.json
+      target: /opt/bruno-tests/package.json
+      read_only: true
+      bind:
+        create_host_path: false
+    - type: bind
+      source: ../../test/bruno/test-font-bold.woff2
+      target: /opt/bruno-tests/test-font-bold.woff2
+      read_only: true
+      bind:
+        create_host_path: false
+    - type: bind
+      source: ../../test/bruno/test-font-regular.woff2
+      target: /opt/bruno-tests/test-font-regular.woff2
+      read_only: true
+      bind:
+        create_host_path: false
+    - type: bind
+      source: ../../test/bruno/test-font-variable.woff2
+      target: /opt/bruno-tests/test-font-variable.woff2
+      read_only: true
+      bind:
+        create_host_path: false
+    - type: bind
+      source: ../../test/bruno/validate-bruno-files.js
+      target: /opt/bruno-tests/validate-bruno-files.js
+      read_only: true
+      bind:
+        create_host_path: false
+    - type: bind
+      source: ../../support/integration-testing/run-bruno-general.sh
+      target: /opt/bruno-tests/run-bruno-general.sh
+      read_only: true
+      bind:
+        create_host_path: false
+  environment:
+    - RUN_LIVE_INTEGRATION_TESTS=${RUN_LIVE_INTEGRATION_TESTS:-false}
+    - BRUNO_POST_SLEEP_SECONDS=${BRUNO_POST_SLEEP_SECONDS:-30}
   working_dir: /opt/bruno-tests
   stop_grace_period: 30m
   networks:
@@ -35,6 +113,7 @@ x-bruno-service: &bruno-service
 x-rbportal-env: &rbportal-env
   - NODE_ENV=integrationtest
   - RBPORTAL_EXPRESS_TEST_PROFILE=general
+  - RBPORTAL_GENERATION_BRUNO_KEY=ExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExM=
   - REDBOX_APPLICATION_CONFIG=/opt/redbox-portal/support/integration-testing/express-integration.config.cjs
   - REDBOX_SESSION_SECRET=integrationtest-only-v6-session-secret-at-least-32
   - PORT=1500
@@ -52,9 +131,7 @@ x-rbportal-env: &rbportal-env
   - UPPY_ONEDRIVE_KEY=integrationtest-onedrive-key
   - UPPY_ONEDRIVE_SECRET=integrationtest-onedrive-secret
   - LOAD_DEFAULT_FORMS=true
-  # Keep the real DOI adapter on the owned Bruno fixture.
   - BRUNO_DATACITE_BASE_URL=http://bruno-stubs:8787
-  - 'BRUNO_POST_SLEEP_SECONDS=${BRUNO_POST_SLEEP_SECONDS:-30}'
 
 x-rbportal-depends: &rbportal-depends
   bruno-stubs:
@@ -86,7 +163,7 @@ x-rbportal-service: &rbportal-service
     - '../../package-lock.json:/opt/redbox-portal/package-lock.json:ro'
   stop_grace_period: 30m
   healthcheck:
-    test: ['CMD-SHELL', 'curl http://localhost:1500/default/rdmp/home']
+    test: ['CMD-SHELL', 'curl -fsS http://localhost:1500/readyz']
     interval: '10s'
     timeout: '5s'
     retries: 10
@@ -108,7 +185,7 @@ x-rbportal-service: &rbportal-service
 
 services:
   bruno-stubs:
-    image: node:24.22.1-bookworm@sha256:6449e19d8184d84062525b6a7524def03146c2cb04a7f08b076680d0e8e4240a
+    image: node:26.14.0-bookworm@sha256:9f86aa4ebc43c4d83c6c53ed61ec5b969a5204c6c59af9ff36a1d566b9b6218f
     pull_policy: 'missing'
     working_dir: /opt/bruno-stubs
     command: ['node', 'server.cjs']
@@ -146,7 +223,7 @@ services:
       - '../resources/development/bootstrap-data:/opt/redbox-portal/bootstrap-data:ro'
     # Mount version runs npm install so needs longer startup time
     healthcheck:
-      test: ['CMD-SHELL', 'curl http://localhost:1500/default/rdmp/home']
+      test: ['CMD-SHELL', 'curl -fsS http://localhost:1500/readyz']
       interval: '10s'
       timeout: '5s'
       retries: 30
@@ -154,7 +231,7 @@ services:
   mongodb:
     volumes:
       - '../resources/mongodb-persistence-indexes.js:/docker-entrypoint-initdb.d/20-persistence-indexes.js:ro'
-    image: mongo:9.0.4@sha256:dc28ed5a9d0fc616903c3f463bb1e53b92b49f441721b91926e87d90bf957ce8
+    image: mongo:9.0.4@sha256:452bdaf2127b8ff851e31410a267809b9829eded219979f2210e7c7efb85a058
     pull_policy: 'missing'
     networks:
       main:
@@ -162,7 +239,7 @@ services:
           - mongodb
     # No published ports needed in CI
     healthcheck:
-      test: ['CMD-SHELL', 'echo ''db.runCommand("ping").ok'' | mongosh']
+      test: ['CMD', 'mongosh', '--quiet', '--host', 'mongodb', '--eval', 'quit(db.adminCommand({ping:1}).ok === 1 ? 0 : 1)']
       interval: '10s'
       timeout: '5s'
       retries: 10

@@ -5,5 +5,9 @@
  */
 
 export const views = {
-  noCache: ['/default/rdmp/researcher/home', '/default/rdmp/home', '/'],
+    noCache: [
+        '/default/rdmp/researcher/home',
+        '/default/rdmp/home',
+        '/',
+    ],
 };

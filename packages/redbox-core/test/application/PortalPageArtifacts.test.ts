@@ -82,6 +82,7 @@ describe('production page artifact precedence', () => {
             policyConfiguration: { '*': true },
             csrf: { protect: pass } as never,
             delivery: {
+              apiConfiguration: {},
               repository: () => ({ getBrand: async () => brand }),
               theme: { generate: () => ({ css: 'body { color: red; }', hash: 'theme' }) },
               typeface: { readFace: async () => Buffer.from('stored-font') },

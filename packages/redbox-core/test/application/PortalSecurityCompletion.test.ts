@@ -1,20 +1,25 @@
 import assert from 'node:assert/strict';
 import sinon from 'sinon';
 import { nothingLogger } from '@researchdatabox/sails-ng-common';
+import { loadPortalConfiguration } from '../../src/configuration/portal';
 import { portalProviderPlan } from '../../src/application/portal/providers';
-import { initializePersistence, cleanupPersistence, runAcceptedPersistenceWork } from '../../src/persistence/runtime';
+import { initializeOwnedPersistence, cleanupPersistence, runAcceptedPersistenceWork } from '../../src/persistence/runtime';
 import * as siem from '../../src/persistence/siem/runtime';
 
 describe('production security completion ownership', () => {
   afterEach(() => sinon.restore());
   it('keeps accepted producer completion admitted while the composed capture module drains', async () => {
+    const config = await loadPortalConfiguration({
+      env: { REDBOX_SESSION_SECRET: 'synthetic-portal-security-session-secret-over-32-characters' },
+      argv: [],
+    });
     const owner = { config: {}, log: nothingLogger };
-    await initializePersistence(owner);
+    await initializeOwnedPersistence(owner);
     sinon.stub(siem, 'getSiemRepository').returns({} as any);
     const now = sinon.stub().resolves();
     const plan = portalProviderPlan(
       owner,
-      {} as any,
+      config,
       nothingLogger,
       {
         reference: {
@@ -40,7 +45,7 @@ describe('production security completion ownership', () => {
     });
     module.quiesce?.();
     let drained = false;
-    const draining = module.drain!().then(() => {
+    const draining = module.drain!({}).then(() => {
       drained = true;
     });
     await new Promise(resolve => setImmediate(resolve));

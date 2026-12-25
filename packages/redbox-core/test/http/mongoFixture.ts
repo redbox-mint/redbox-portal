@@ -2,12 +2,12 @@ import { createHash } from 'node:crypto';
 import assert from 'node:assert/strict';
 import { MongoClient } from 'mongodb';
 import { ApplicationRuntime } from '../../src/application';
-import { initializePersistence } from '../../src/persistence/runtime';
+import { initializeOwnedPersistence } from '../../src/persistence/runtime';
 import type { PersistenceOwner } from '../../src/persistence/owner';
-import { initializeBrandingPersistence, getBrandingRepository } from '../../src/persistence/branding/runtime';
+import { initializeOwnedBrandingPersistence, getBrandingRepository } from '../../src/persistence/branding/runtime';
 import { ensureBrandingPersistenceIndexes } from '../../src/persistence/branding/preflight';
-import { initializeIdentityPersistence, getIdentityRepositories } from '../../src/persistence/identity/runtime';
-import { initializeReferencePersistence, getReferenceRepositories } from '../../src/persistence/reference/runtime';
+import { initializeOwnedIdentityPersistence, getIdentityRepositories } from '../../src/persistence/identity/runtime';
+import { initializeOwnedReferencePersistence, getReferenceRepositories } from '../../src/persistence/reference/runtime';
 import { referenceIndexes } from '../../src/persistence/reference/preflight';
 import { HttpIdentity } from '../../src/http/express/identity';
 
@@ -34,9 +34,9 @@ export async function mongoFixture() {
       name: 'pilotPersistence',
       create: () => ({
         initialize: async () => {
-          await initializeBrandingPersistence(owner);
-          await initializeIdentityPersistence(owner);
-          await initializeReferencePersistence(owner);
+          await initializeOwnedBrandingPersistence(owner);
+          await initializeOwnedIdentityPersistence(owner);
+          await initializeOwnedReferencePersistence(owner);
         },
         close: async () => {},
       }),
@@ -47,8 +47,12 @@ export async function mongoFixture() {
       await native
         .db()
         .collection(index.collection)
-        .createIndex(index.keys, { name: index.name, unique: index.unique });
-    await initializePersistence(owner);
+        .createIndex(index.keys, {
+          name: index.name,
+          unique: index.unique,
+          ...(index.partialFilter !== undefined ? { partialFilterExpression: index.partialFilter } : {}),
+        });
+    await initializeOwnedPersistence(owner);
     await ensureBrandingPersistenceIndexes(owner);
     await application.initialize();
     const branding = getBrandingRepository(owner);

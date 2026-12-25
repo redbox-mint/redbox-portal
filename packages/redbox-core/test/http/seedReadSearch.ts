@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { solr } from '../../src/config/solr.config';
+import { SOLR_EXACT_ACL_FIELDS, SOLR_EXACT_ACL_VERSION } from '../../src/config/solr.config';
 
 export async function seedReadSearch(f: { brand: { id: string }; otherBrand: { id: string } }): Promise<void> {
   assert(process.env.HTTP_READ_SOLR_PORT, 'real Solr required');
@@ -13,25 +13,11 @@ export async function seedReadSearch(f: { brand: { id: string }; otherBrand: { i
     'authorization_editRoles',
     'authorization_viewRoles',
     'full_text',
+    ...SOLR_EXACT_ACL_FIELDS.map(field => field.name),
   ];
   for (const name of fields) {
-    const existing = await fetch(base + '/schema/fields/' + name);
-    if (existing.ok) continue;
-    const r = await fetch(base + '/schema', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        'add-field': solr.cores.default.schema['add-field']?.find(field => field.name === name) ?? {
-          // workflow_stage normally uses the configured multivalued '*' dynamic field.
-          // A scalar override cannot be introduced after a writer has indexed that field.
-          name,
-          type: 'string',
-          stored: true,
-          indexed: true,
-          multiValued: true,
-        },
-      }),
-    });
+    // The service owns schema setup. workflow_stage resolves through the dynamic field.
+    const r = await fetch(base + '/schema/fields/' + name + '?includeDynamic=true');
     assert.equal(r.status, 200, await r.text());
   }
   const docs = [
@@ -45,6 +31,9 @@ export async function seedReadSearch(f: { brand: { id: string }; otherBrand: { i
     metaMetadata_type: type,
     workflow_stage: 'draft',
     authorization_view: username,
+    redbox_acl2_view: [username],
+    redbox_acl2_brand: brandId,
+    redbox_acl2_version: SOLR_EXACT_ACL_VERSION,
     full_text: 'test',
     date_object_modified: '2026-01-01T00:00:00Z',
   }));

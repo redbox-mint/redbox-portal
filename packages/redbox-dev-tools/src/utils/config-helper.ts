@@ -24,63 +24,49 @@ export interface LanguageDefaultEntry {
 export async function updateControllerIndex(params: {
   project: Project;
   paths: RedboxPaths;
+  root: string;
   controllerName: string;
+  className: string;
   webservice: boolean;
   dryRun: boolean;
 }): Promise<void> {
   const indexPath = path.join(params.paths.coreTypes, 'src', 'controllers', 'index.ts');
-  const importPath = params.webservice ? `./webservice/${params.controllerName}` : `./${params.controllerName}`;
-  if (!params.webservice) {
-    await addPublicExport(params.project, indexPath, importPath, params.dryRun);
-    return;
-  }
-  const sourceFile =
-    params.project.addSourceFileAtPathIfExists(indexPath) ?? params.project.createSourceFile(indexPath, '');
-  const declaration = sourceFile.getExportDeclaration(d => d.getModuleSpecifierValue() === importPath);
-  const namespaceExport = `Webservice${params.controllerName}`;
-  if (declaration) declaration.setNamespaceExport(namespaceExport);
-  else sourceFile.addExportDeclaration({ moduleSpecifier: importPath, namespaceExport });
-  sourceFile.formatText();
-  if (!params.dryRun) await sourceFile.save();
-}
-
-async function addPublicExport(
-  project: Project,
-  indexPath: string,
-  importPath: string,
-  dryRun: boolean
-): Promise<void> {
-  const sourceFile = project.addSourceFileAtPathIfExists(indexPath) ?? project.createSourceFile(indexPath, '');
-  if (!sourceFile.getExportDeclaration(d => d.getModuleSpecifierValue() === importPath))
-    sourceFile.addExportDeclaration({ moduleSpecifier: importPath });
-  sourceFile.formatText();
-  if (!dryRun) await sourceFile.save();
+  const source = params.project.addSourceFileAtPathIfExists(indexPath) ?? params.project.createSourceFile(indexPath, '');
+  const name = (params.webservice ? 'WS' : '') + params.controllerName + 'Module';
+  const specifier = (params.webservice ? './webservice/' : './') + params.controllerName;
+  if (!source.getExportDeclarations().some(item => item.getModuleSpecifierValue() === specifier))
+    source.addStatements(`export * as ${name} from '${specifier}';`);
+  if (!params.dryRun) await source.save();
 }
 
 export async function updateServiceIndex(params: {
   project: Project;
   paths: RedboxPaths;
+  root: string;
   serviceName: string;
+  className: string;
   dryRun: boolean;
 }): Promise<void> {
-  await addPublicExport(
-    params.project,
-    path.join(params.paths.coreTypes, 'src', 'services', 'index.ts'),
-    `./${params.serviceName}`,
-    params.dryRun
-  );
+  const indexPath = path.join(params.paths.coreTypes, 'src', 'services', 'index.ts');
+  const source = params.project.addSourceFileAtPathIfExists(indexPath) ?? params.project.createSourceFile(indexPath, '');
+  const specifier = './' + params.serviceName;
+  if (!source.getExportDeclarations().some(item => item.getModuleSpecifierValue() === specifier))
+    source.addStatements(`export * as ${params.serviceName}Module from '${specifier}';`);
+  if (!params.dryRun) await source.save();
 }
 
-export async function updateRoutes(params: {
+type RouteOptions = {
   project: Project;
-  paths: RedboxPaths;
   route: string;
   controllerName: string;
   action: string;
   webservice: boolean;
   csrf?: boolean;
   dryRun: boolean;
-}): Promise<void> {
+  paths: Pick<RedboxPaths, 'coreTypes'>;
+};
+
+export async function updateRoutes(params: RouteOptions & { target: 'extension' }): Promise<void> {
   if (params.csrf === false)
     throw new Error('Generated extension routes cannot disable CSRF. Bind the selected host policy explicitly.');
   const [method, ...parts] = params.route.includes(' ') ? params.route.trim().split(/\s+/) : ['get', params.route];
@@ -92,6 +78,7 @@ export async function updateRoutes(params: {
     throw new Error('An extension route requires an explicit supported HTTP method and absolute path.');
   const routesPath = path.join(params.paths.coreTypes, 'src', 'config', 'extensionRoutes.ts');
   const sourceFile =
+    params.project.getSourceFile(routesPath) ??
     params.project.addSourceFileAtPathIfExists(routesPath) ??
     params.project.createSourceFile(
       routesPath,
@@ -111,9 +98,9 @@ export async function updateRoutes(params: {
     .some(
       el =>
         el.isKind(SyntaxKind.ObjectLiteralExpression) &&
-        getStringProp(el, 'method') === verb &&
-        getStringProp(el, 'path') === routePath &&
-        getStringProp(el, 'handler') === handler
+        getRouteString(el, 'method') === verb &&
+        getRouteString(el, 'path') === routePath &&
+        getRouteString(el, 'handler') === handler
     );
   const access = ['noCache', 'brandingAndPortal', 'isWebServiceAuthenticated', 'brandActor', 'checkAuth'];
   if (!['get', 'head', 'options'].includes(method.toLowerCase())) access.push('csrf');
@@ -123,6 +110,13 @@ export async function updateRoutes(params: {
     );
   sourceFile.formatText();
   if (!params.dryRun) await sourceFile.save();
+}
+
+function getRouteString(obj: ObjectLiteralExpression, name: string): string | undefined {
+  const prop = obj.getProperty(name);
+  if (!prop || !prop.asKind(SyntaxKind.PropertyAssignment)) return undefined;
+  const initializer = prop.asKind(SyntaxKind.PropertyAssignment)!.getInitializer();
+  return initializer?.asKind(SyntaxKind.StringLiteral)?.getLiteralValue();
 }
 
 export async function updateAuth(params: {
@@ -268,7 +262,7 @@ function getStringProp(obj: ObjectLiteralExpression, name: string): string | und
   const prop = obj.getProperty(name);
   if (!prop || !prop.asKind(SyntaxKind.PropertyAssignment)) return undefined;
   const initializer = prop.asKind(SyntaxKind.PropertyAssignment)!.getInitializer();
-  return initializer?.asKind(SyntaxKind.StringLiteral)?.getLiteralValue();
+  return initializer ? initializer.getText().replace(/['"]/g, '') : undefined;
 }
 
 function getArrayProp(obj: ObjectLiteralExpression, name: string): ArrayLiteralExpression | undefined {
