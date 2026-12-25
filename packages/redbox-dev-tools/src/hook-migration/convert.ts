@@ -509,7 +509,17 @@ function verifyProviders(core: Runtime, config: Config, merged: Config) {
 
 function verifyPolicyTargets(core: Runtime, policies: Value, merged: Config) {
   if (!object(policies)) return;
-  const routes = Object.values(merged.routes ?? {});
+  // Sails strips the conventional Controller suffix before lowercasing
+  // action identities. Keep original keys for export access and config parity.
+  const controllerId = (name: string) => name.replace(/Controller$/, '').toLowerCase();
+  const routes = new Set<string>();
+  for (const route of Object.values(merged.routes ?? {})) {
+    if (typeof route === 'string') routes.add(route.replace('Controller', '').replace(/\./g, '/').toLowerCase());
+    else if (object(route) && typeof route.action === 'string') {
+      const prefix = typeof route.controller === 'string' ? controllerId(route.controller) + '/' : '';
+      routes.add(prefix + route.action.toLowerCase());
+    }
+  }
   const middleware = new Set(Object.keys(core.Policies).map(name => name.toLowerCase()));
   for (const [controller, rules] of Object.entries(policies)) {
     if (controller === '_dontMerge') continue;
@@ -520,15 +530,16 @@ function verifyPolicyTargets(core: Runtime, policies: Value, merged: Config) {
       if (controller === '*') {
         if (action !== '*') throw new Blocked('UNRESOLVED_POLICY_TARGET ' + target);
       } else {
-        const web = controller.startsWith('webservice/');
+        const owner = controllerId(controller);
+        const web = owner.startsWith('webservice/');
         const registry = web ? core.WebserviceControllerExports : core.ControllerExports;
-        const name = web ? controller.slice('webservice/'.length) : controller;
-        const routed = Object.hasOwn(registry, name) && routes.some(route => {
-          const [owner, method] = typeof route === 'string' ? route.split('.') :
-            object(route) ? [route.controller, route.action] : [];
-          if (owner !== controller || typeof method !== 'string' || (action !== '*' && action !== method)) return false;
-          const exports = registry[name];
-          return !!exports && Object.hasOwn(exports, method) && typeof Reflect.get(exports, method) === 'function';
+        const name = web ? owner.slice('webservice/'.length) : owner;
+        const key = Object.keys(registry).find(candidate => controllerId(candidate) === name);
+        const provider = key && registry[key];
+        const routed = provider && Object.keys(provider).some(method => {
+          const id = method.toLowerCase();
+          return (action === '*' || action.toLowerCase() === id) && routes.has(owner + '/' + id) &&
+            typeof Reflect.get(provider, method) === 'function';
         });
         if (!routed) throw new Blocked('UNRESOLVED_POLICY_TARGET ' + target);
       }

@@ -195,6 +195,30 @@ describe('migrate-hook publication', function () {
     assert.throws(() => verifyConfig(core, review, { ...config, policies: {} }), /CONFIG_PARITY/);
   });
 
+  it('matches the stock OIDC policy target to the differently cased v5 route and callable export', async () => {
+    const core = require('@researchdatabox/redbox-core');
+    const source = file('old/config/policies.js');
+    fs.writeFileSync(source, "exports.policies={UserController:{openidConnectLogin:['noCache','setLang']}};");
+    plan();
+    await apply(planFile(), false, false);
+    const { review } = reviewed(planFile());
+    const { config } = await convert(review);
+    const merged = verifyConfig(core, review, config);
+    assert.deepEqual(merged.policies.UserController.openidConnectLogin, ['noCache', 'setLang']);
+    const runtime = {
+      ...core,
+      Config: { ...core.Config, routes: { 'get /user/login_oidc': 'uSeRController.OPENIDCONNECTLOGIN' } },
+      ControllerExports: { USERController: { openIdConnectLogin() {} } },
+    };
+    verifyConfig(runtime, review, config);
+    assert.throws(() => verifyConfig({
+      ...runtime, ControllerExports: { UserController: { openIdConnectLogin: true } },
+    }, review, config), /UNRESOLVED_POLICY_TARGET/);
+    fs.writeFileSync(source, "exports.policies={uSeRController:{OPENIDCONNECTLOGIN:['noCache','setLang']}};");
+    plan();
+    await apply(planFile(), false, false);
+  });
+
   it('matches Sails buildPolicyMap for case-insensitive policy names and boolean chains', async () => {
     const core = require('@researchdatabox/redbox-core');
     const middleware = Object.fromEntries(Object.entries(core.Policies).map(([key, fn]) => [key.toLowerCase(), fn]));
