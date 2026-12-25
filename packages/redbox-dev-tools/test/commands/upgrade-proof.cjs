@@ -38,7 +38,10 @@ module.exports = async function proof(client, docker, id, checksum) {
       brandId: String(brandId),
     },
     workflow: { stage, stageLabel: 'Initial' },
-    metadata: { title: 'synthetic', '@context': { title: 'dc:title' } },
+    metadata: {
+      title: i === 0 ? "O'Brien" : i === 1 ? 'Water & Land' : 'synthetic',
+      '@context': { title: 'dc:title' },
+    },
   });
   const active = storage.collection('record');
   await active.updateOne(
@@ -46,6 +49,8 @@ module.exports = async function proof(client, docker, id, checksum) {
     {
       $set: {
         redboxOid: 'fixture',
+        // An empty draft precedes the populated draft and review records.
+        'metadata.title': '',
         'metaMetadata.type': 'legacy',
         'metaMetadata.form': 'draft',
         'metaMetadata.brandId': String(brand._id),
@@ -199,6 +204,20 @@ module.exports = async function proof(client, docker, id, checksum) {
     // Correct digests alone must not authorise an output regression.
     const named = portal.collection('namedquery');
     const saved = await named.findOne({ key: consumers[1].key });
+    // The unrestricted migration above exercises the apostrophe in the first
+    // populated draft. A review-only query must skip it and render the ampersand.
+    const { verifyConsumerOutput } = require('@researchdatabox/redbox-core/dist/loader/ConsumerOutput');
+    const verifyStage = stage =>
+      verifyConsumerOutput(
+        db,
+        'record',
+        { ...saved, mongoQuery: JSON.stringify({ ...JSON.parse(saved.mongoQuery), 'workflow.stage': stage }) },
+        { ...saved, resultObjectMapping: legacyQuery.resultObjectMapping },
+        [{ before: { columns }, after: reportRow }],
+        consumers[0]
+      );
+    await verifyStage('review');
+    await assert.rejects(verifyStage('absent'), /CONSUMER_REVIEW/);
     const withoutTitle = JSON.parse(saved.resultObjectMapping);
     delete withoutTitle.title;
     await named.updateOne({ _id: saved._id }, { $set: { resultObjectMapping: JSON.stringify(withoutTitle) } });

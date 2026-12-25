@@ -1,3 +1,4 @@
+import { escapeExpression } from 'handlebars';
 import { get, isEqual, set } from 'lodash';
 import { DateTime } from 'luxon';
 import type { Db, Document } from 'mongodb';
@@ -21,12 +22,13 @@ export function reportTemplate(input: string, plain: boolean) {
   );
 }
 
-function legacy(input: string, row: Document) {
+function legacy(input: string, row: Document, display = false) {
   const match = date.exec(input);
   if (match) return DateTime.fromISO(row[match[1]]).toFormat('dd/MM/yyyy hh:mm a');
   const value = (field: string) => {
     check(safeField(field));
-    return String(get(row, field) ?? '');
+    const text = String(get(row, field) ?? '');
+    return display ? escapeExpression(text) : text;
   };
   return input.replace(
     /\$\{\s*(?:data\.([\w.]+)|_\.get\(data,\s*'([\w.]+)',\s*''\))\s*\}|<%=\s*([\w.]+)\s*%>|\{\{\{?\s*([\w.]+)\s*\}\}\}?/g,
@@ -64,28 +66,43 @@ export async function verifyConsumerOutput(
   const brand = { id: String(query.branding) };
   const { source, target } = patch;
   const criteria = parsed(query.mongoQuery);
+  check(!Object.hasOwn(criteria, 'redboxOid'));
   const type = criteria['metaMetadata.type'];
-  const sample = await records.findOne({
-    ...(typeof type === 'string' ? { 'metaMetadata.type': type } : {}),
-    'metaMetadata.brandId': brand.id,
-    ['metadata.' + target]: { $exists: true, $ne: null },
-  });
-  check(sample && sample.metadata[target] !== '');
-  const params: Document = {};
-  for (const [key, param] of Object.entries(parsed(query.queryParams))) {
-    if (param.path === 'metadata.' + target) params[key] = sample.metadata[target];
-    check(!param.template && param.path !== 'metadata.' + source);
-  }
-  check(!Object.hasOwn(criteria, 'redboxOid') && sample.redboxOid);
+  const parameters = Object.entries(parsed(query.queryParams));
+  for (const [, param] of parameters) check(!param.template && param.path !== 'metadata.' + source);
   for (const template of Object.values(parsed(query.resultObjectMapping))) {
     check(typeof template === 'string');
     renderTemplate(template, { plain: true });
   }
   const config = readNamedQueryConfig(query);
-  config.mongoQuery.redboxOid = sample.redboxOid;
-  const result = await service.performNamedQueryFromConfig(config, params, brand, 0, 1);
-  const row = result.records.find((r: Document) => r.oid === sample.redboxOid);
-  check(row);
+  // Bind moved-field parameters from populated records. Let the real service
+  // decide eligibility, including default parameters and workflow restrictions.
+  const candidates = records
+    .find({
+      ...(typeof type === 'string' ? { 'metaMetadata.type': type } : {}),
+      'metaMetadata.brandId': brand.id,
+      ['metadata.' + target]: { $exists: true, $nin: [null, ''] },
+    })
+    .sort({ _id: 1 })
+    .batchSize(100);
+  let sample: Document | undefined;
+  let row: Document | undefined;
+  for await (const candidate of candidates) {
+    if (!candidate.redboxOid) continue;
+    const params = Object.fromEntries(
+      parameters
+        .filter(([, param]) => param.path === 'metadata.' + target)
+        .map(([key]) => [key, candidate.metadata[target]])
+    );
+    const mongoQuery = { ...config.mongoQuery, redboxOid: candidate.redboxOid };
+    const result = await service.performNamedQueryFromConfig({ ...config, mongoQuery }, params, brand, 0, 1);
+    row = result.records.find((r: Document) => r.oid === candidate.redboxOid);
+    if (row) {
+      sample = candidate;
+      break;
+    }
+  }
+  check(sample && row);
   const metadata = { ...sample.metadata, [source]: sample.metadata[target] };
   delete metadata[target];
   const record = { ...sample, metadata };
@@ -116,7 +133,7 @@ export async function verifyConsumerOutput(
     for (const [index, column] of report.before.columns.entries()) {
       if (column.template) {
         const display = renderer.getColValue(row, report.after.columns[index], options, undefined, true);
-        check(display === legacy(column.template, { ...before, optTemplateData: options }));
+        check(display === legacy(column.template, { ...before, optTemplateData: options }, true));
       }
     }
     const [actual] = renderer.getDataRows(report.after, [row], options);
