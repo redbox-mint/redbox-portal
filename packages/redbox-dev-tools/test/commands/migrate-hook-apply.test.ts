@@ -159,6 +159,41 @@ describe('migrate-hook publication', function () {
     await assert.rejects(apply(planFile(), false, false), /CORE_DEFAULT_REVIEW/);
   });
 
+  it('covers static dependencies outside config while checking the complete dependency for secrets and code', async () => {
+    inheritWorkflow();
+    fs.mkdirSync(file('old/data'));
+    const limits = file('old/data/limits.json');
+    const helper = file('old/data/helper.js');
+    const source = file('old/config/record.js');
+    fs.writeFileSync(limits, '{"maxUploadSize":209715200}');
+    fs.writeFileSync(source, "exports.record=require('../data/limits.json');");
+    for (const scoped of [false, true]) {
+      const result = plan();
+      assert.deepEqual(result.configDependencies, ['data/limits.json']);
+      assert(!result.findings.some(f => f.code === 'UNCLASSIFIED_FILE'));
+      await apply(planFile(), scoped, false);
+      assert(fs.readFileSync(file('new/src/config/record.ts'), 'utf8').includes('209715200'));
+    }
+    fs.writeFileSync(source, "exports.record=require('../data/helper').limits;");
+    const forward = "exports.limits=require('./limits.json');";
+    fs.writeFileSync(helper, forward);
+    assert.deepEqual(plan().configDependencies.sort(), ['data/helper.js', 'data/limits.json']);
+    await apply(planFile(), true, false);
+    for (const extra of ["runSideEffect();", "const unused=process.env.VALUE;"]) {
+      fs.writeFileSync(helper, forward + extra);
+      assert(plan().findings.some(f => f.file === 'data/helper.js' && f.code === 'UNCLASSIFIED_FILE'));
+      await assert.rejects(apply(planFile(), true, false), /UNCLASSIFIED_FILE/);
+    }
+    fs.writeFileSync(helper, forward + "exports.tokens=['private-value'];");
+    assert(plan().findings.some(f => f.file === 'data/helper.js' && f.code === 'SECRET_REVIEW'));
+    await assert.rejects(apply(planFile(), true, false), /SECRET_REVIEW/);
+    fs.writeFileSync(helper, forward);
+    fs.writeFileSync(limits, '{"maxUploadSize":209715200,"password":"private-value"}');
+    fs.writeFileSync(source, "exports.record={maxUploadSize:require('../data/helper').limits.maxUploadSize};");
+    assert(plan().findings.some(f => f.file === 'data/limits.json' && f.code === 'SECRET_REVIEW'));
+    await assert.rejects(apply(planFile(), false, false), /SECRET_REVIEW/);
+  });
+
   it('covers only statically evaluated dependencies of an explicit config merge directory', async () => {
     inheritWorkflow();
     fs.unlinkSync(file('old/config/settings.js'));

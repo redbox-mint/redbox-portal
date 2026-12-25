@@ -231,10 +231,12 @@ export function discover(root: string, inputs: Input[], report: Report, base = f
 
   // Resolve the entry's merge directories before classifying any file,
   // including directories that sort before the entry.
+  const unclassified = new Set<string>();
   const ordered = entryFile ? [entryFile, ...[...files].filter(file => file !== entryFile)] : files;
   for (const file of ordered) {
     if (base && !/^(config|form-config)\//.test(file)) continue;
     const group = file === entryFile ? 'code' : groupFor(file, explicitMerge ? directories : defaults);
+    if (group === 'unclassified') unclassified.add(file);
     const info = modules.get(file);
     const refs = new Set<string>();
     const portalMerges = new Set<string>();
@@ -244,7 +246,6 @@ export function discover(root: string, inputs: Input[], report: Report, base = f
     }
     if (file.startsWith('views/emailTemplates/')) add('email template');
     if (/^(?:assets\/)?locales\//.test(file)) add('legacy translation');
-    if (group === 'unclassified') report(file, 'UNCLASSIFIED_FILE');
     if (/^(branded-config|api\/responses)\/|\.component\.ts$/.test(file)) report(file, 'UNSUPPORTED_INPUT');
     if (info) {
       const { ast } = info;
@@ -486,7 +487,16 @@ export function discover(root: string, inputs: Input[], report: Report, base = f
   // Scanned imports also include dead branches and unrelated code.
   const loaded = new Set(order);
   for (const file of loaded) for (const child of resolved.get(file) ?? []) loaded.add(child);
-  const configDependencies = [...loaded].filter(file => !order.includes(file) && file.startsWith('config/'));
+  const configDependencies = [...loaded].filter(file => !order.includes(file));
+  for (const file of unclassified) if (!loaded.has(file)) report(file, 'UNCLASSIFIED_FILE');
+  // Inspect the entire decoded export, including fields the importer never reads.
+  // JSON is already checked in the literal loader.
+  for (const file of configDependencies) {
+    if (file.endsWith('.json')) continue;
+    visitValues(load(file), (keys, value) => {
+      if (credentialPath(keys, value) || credentialUrl(value)) report(file, 'SECRET_REVIEW');
+    });
+  }
   const entryAst = entryFile && modules.get(entryFile)?.ast;
   const staticEntry = !!entryAst && staticEntryPoint(entryAst, staticMerges);
   return { staticEntry, configDependencies, accesses, lookups, contributions, dependencies, config, order, graph, layers, environment, imports, entryFile, production };
