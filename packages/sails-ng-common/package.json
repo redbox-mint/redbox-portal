@@ -57,7 +57,7 @@
     "nyc": "18.0.0",
     "serialize-javascript": "7.1.5",
     "sinon": "22.0.0",
-    "typescript": "5.9.3"
+    "typescript": "7.1.2"
   },
   "nyc": {
     "check-coverage": true,

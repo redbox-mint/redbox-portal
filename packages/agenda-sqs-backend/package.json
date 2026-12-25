@@ -29,7 +29,7 @@
     "test:watch": "vitest"
   },
   "dependencies": {
-    "@aws-sdk/client-sqs": "3.1191.0",
+    "@aws-sdk/client-sqs": "3.1192.0",
     "debug": "4.4.3"
   },
   "peerDependencies": {
@@ -40,7 +40,7 @@
     "@types/debug": "4.1.13",
     "@types/node": "26.6.12",
     "@vitest/coverage-v8": "5.1.2",
-    "typescript": "5.9.3",
+    "typescript": "7.1.2",
     "vitest": "5.1.2",
     "agenda": "6.2.8"
   },
