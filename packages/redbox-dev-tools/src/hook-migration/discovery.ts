@@ -688,7 +688,7 @@ function serviceMethods(file: string) {
   return methods;
 }
 
-export function checkReferences(config: Config, target: string, destinations: Input[], report: Report, owned: Config, edge?: import('./references').RegistryEdge) {
+export function checkReferences(config: Config, target: string, destinations: Input[], report: Report, owned: Config, edge?: import('./references').RegistryEdge, providers: import('./code').Provider[] = []) {
   const methods = new Map<string, Set<string>>();
   checkDefinitions(config, owned, report);
   checkArrayEntries(config, report);
@@ -709,6 +709,11 @@ export function checkReferences(config: Config, target: string, destinations: In
     const identity = service.toLowerCase();
     if (value.startsWith('sails.services.') && value !== 'sails.services.' + identity + '.' + method) {
       report('config', 'MISSING_TRIGGER', 1, service + '.' + method, keys);
+      return;
+    }
+    const provider = providers.find(p => p.kind === 'Services' && p.name.toLowerCase() === identity);
+    if (provider) {
+      if (!provider.methods.includes(method)) report('config', key === 'function' ? 'MISSING_TRIGGER' : 'MISSING_JOB', 1, service + '.' + method, keys);
       return;
     }
     const local = destinations.find(i => i.hash && i.file.toLowerCase() === 'src/api/services/' + identity + '.ts');

@@ -1,3 +1,4 @@
+import { planCode } from './code';
 import { environmentInputs, legacyEnvironment, omitImageLeaves } from './environment';
 import { registryGraph } from './registry-graph';
 import { projectTargets } from './targets';
@@ -172,6 +173,13 @@ export function planMigration(options: PlanOptions) {
   const recorded = destinations.some(i => i.file === starterFile && i.hash) ? readJson(path.join(to, starterFile)) : undefined;
   const { assignments: imageEnv, developmentFiles, deploymentFiles } = environmentInputs(from, inputs, report);
   const data = discover(from, inputs, report, false, nodeVersions, deploymentFiles);
+  const exists = fs.existsSync(decisionPath);
+  if (!exists && options.decisions) throw Error('Missing decisions file');
+  const parsed = schema.safeParse(exists ? readJson(decisionPath) : empty);
+  if (!parsed.success) throw Error('Invalid decisions file');
+  const ports = destinations.filter(i => i.hash && i.file.startsWith('src/ports/'));
+  const code = planCode(from, to, inputs, data.contributions, report, parsed.data.decisions.filter(({choice}) =>
+    choice.action === 'manual' && ports.some(p => p.file === choice.target)), data.entryFile!, hookName);
   const accesses = [...data.accesses];
   const retainForms = !data.staticEntry || !Object.keys(data.config).length || data.graph.targets.size > 0 ||
     data.lookups.length > 0 || ['form', 'forms', 'recordtype', 'workflow', 'workspacetype', 'routes'].some(key => Object.hasOwn(data.config, key));
@@ -396,7 +404,7 @@ export function planMigration(options: PlanOptions) {
   }
   const inventoryFields = fieldsOf(effective);
   const graph = registryGraph(imageEnv.length ? merge({}, deployment, data.config) : data.config, effective, inventoryFields, replacements);
-  checkReferences(effective, to, destinations, report, { ...effective, ...data.config, recordtype: recordTypes, workflow: ownedWorkflows }, graph.reference);
+  checkReferences(effective, to, destinations, report, { ...effective, ...data.config, recordtype: recordTypes, workflow: ownedWorkflows }, graph.reference, code.providers);
   // Seed the graph from the final replay. The scanner also records forms
   // deleted by later layers, which are evidence rather than active roots.
   const localForms = lookup(data.config, ['form', 'forms']) ?? data.config.forms;
@@ -525,11 +533,7 @@ export function planMigration(options: PlanOptions) {
   // Contribution evidence survives publication. The reviewed plan separately
   // binds the original destination state and the external ownership manifest.
   const destinationHash = hash(json(destinations));
-  const fingerprint = hash(json({ versions, registryVersion, seeds, stockArrays, stockRegistries, inputs, overrides, baseHash, baseVersion, envNames, imageHash }));
-  const exists = fs.existsSync(decisionPath);
-  if (!exists && options.decisions) throw Error('Missing decisions file');
-  const parsed = schema.safeParse(exists ? readJson(decisionPath) : empty);
-  if (!parsed.success) throw Error('Invalid decisions file');
+  const fingerprint = hash(json({ versions, registryVersion, seeds, stockArrays, stockRegistries, inputs, ...(ports.length ? {ports} : {}), overrides, baseHash, baseVersion, envNames, imageHash }));
   // Missing references are not evidence that an inherited form is unused.
   // Keep a separate, fingerprinted decision for each inherited ID and the
   // starter placeholder, independent of source contribution exclusions.
@@ -731,6 +735,7 @@ export function planMigration(options: PlanOptions) {
     }
   }
   const targets = new Set(data.contributions.map(c => c.target).filter((t): t is string => !!t));
+  for (const port of ports) targets.delete(port.file);
   for (const key of new Set([...registryRoots, ...Object.keys(deployment)]))
     if (!Object.hasOwn(data.config, key) && object(moduleProjection[key])) targets.add('src/config/' + key + '.ts');
   for (const [sourcePath, destinations] of Object.entries(configMoves)) {
@@ -866,7 +871,7 @@ export function planMigration(options: PlanOptions) {
       }
       return related.has(f.file) && /^(?:DYNAMIC_|MISSING_|UNRESOLVED_|UNDECLARED_IMPORT|UNSUPPORTED_CONFIG|parse|dynamicRequire|SECRET_REVIEW)/.test(f.code);
     }).map(f => f.code);
-    return { ...item, id, order, evidence: hash(json([fingerprint, item])), reasons: [...new Set(reasons)],
+    return { ...item, id, order, evidence: hash(json([fingerprint, item.group === 'code' ? { ...item, target: undefined, registration: undefined } : item])), reasons: [...new Set(reasons)],
       action: reasons.length ? 'review' : item.target ? 'propose' : 'manual review',
       check: item.registration ? 'Compare effective registration with v4' : 'Verify retained behaviour' };
   });
@@ -921,7 +926,10 @@ export function planMigration(options: PlanOptions) {
     if (stale) report(item.file, 'STALE_DECISION', item.line);
     return { id, action: choice.action, stale };
   });
-  if (!data.staticEntry) report(data.entryFile!, 'UNSUPPORTED_ENTRY');
+  if (code.providers.some(p => p.kind === 'Initialize')) {
+    for (const finding of findings) if (finding.file === data.entryFile &&
+        ['ENTRY_REVIEW', 'RUNTIME_DEPENDENCY'].includes(finding.code)) finding.informational = true;
+  } else if (!data.staticEntry) report(data.entryFile!, 'UNSUPPORTED_ENTRY');
   if (!/^[\w@./-]+$/.test(hookName)) report('package.json', 'INVALID_HOOK_NAME');
   for (const input of inputs) if (input.excluded === 'symlink or special file') report(input.file, 'UNSAFE_SOURCE');
   // Keep snapshot evidence in the report. Only providers of selected
@@ -989,14 +997,15 @@ export function planMigration(options: PlanOptions) {
   const manifestHash = hash(json(manifest ? { ...manifest, planHash: undefined } : null));
   const plan = { version: 2, destinationHash, decisionPath, envPath, snapshot: options.v4BaseVersion, overrides,
     manifestHash, registryVersion, identity: { name: source.name, hookName }, ...versions, from, to, out, base, baseHash, baseVersion, envNames, imageSettings, fingerprint,
-    decisionHash: hash(json(parsed.data)), decisions, inputs, destinations, contributions, operations,
+    providers: code.providers, decisionHash: hash(json(parsed.data)), decisions, inputs, destinations, contributions, operations,
     findings, fields, retention, registrations, configRegistrations, unresolvedRegistrations, dependencies: data.dependencies, mergeOrder: data.order, configDependencies: data.configDependencies,
     knownConfig: comparison(effective), status: { hook: 'untested', data: 'untested', readiness: 'untested' } };
   const markdown = ['# Static hook migration plan', '', 'Hook, data and readiness checks remain untested.',
     'Review base dependencies and secrets first, then resolve config, form and runtime findings.',
     'The config group publishes configuration, forms, package metadata, registrations and their tests together.',
     'Custom code, runtime comparisons, existing records and operational readiness remain unverified.',
-    ...findings.map(f => '- ' + (f.informational && developmentOnly.has(f.file) ? '[development] ' : f.informational ? '[stock only] ' : '') + f.code + ' ' + f.file + ':' + f.line + ' ' + (f.subject ?? '')),
+    ...findings.map(f => '- ' + (f.informational && developmentOnly.has(f.file) ? '[development] ' : f.informational && f.file === data.entryFile ? '[manual] ' : f.informational ? '[stock only] ' : '') + f.code + ' ' + f.file + ':' + f.line + ' ' + (f.subject ?? '')),
+    '## Code registrations', ...code.providers.map(p => '- ' + p.kind + ' ' + p.file + ' → ' + p.target + (p.manual ? ' (manual)' : '')),
     '## Image settings', ...imageSettings.map(item => '- ' + item.file + ' ' + item.name),
     '## Proposed files', ...operations.map(o => '- ' + o.group + ' ' + o.action + ' ' + o.file),
     '## Contributions', ...contributions.map(c => '- ' + c.id + ' ' + c.file + ':' + c.line + ' ' + c.subject + ' ' + c.action + ' ' + (c.registration ?? '')),
@@ -1010,7 +1019,9 @@ export function planMigration(options: PlanOptions) {
     'Use map with a core key, select with a competing source path, manual with an existing target path, or exclude with a reason.',
     'Inherited forms and the starter draft are retained by default. To drop an unused form, copy its retention id and evidence from plan.json and set choice.action to drop-form with a reason.',
     'FORM_DROP_REVIEW keeps the form registered. Resolve pending production lookups before requesting removal.',
-    'Only drop-form is applied automatically. Mapping, collision, manual and exclusion decisions require a reviewed static replacement.',
+    'For CODE_PORT_REQUIRED, create a reviewed default export under src/ports/, re-plan and use the new contribution id and evidence with a manual choice. See the README for supported exports.',
+    'For RXJS_PROMISE_REVIEW, review firstValueFrom versus lastValueFrom. For WATERLINE_REVIEW, port query completion and mutation results explicitly.',
+    'Other mapping, collision and exclusion decisions require a reviewed static replacement.',
     'Decisions cannot waive verification. Recheck stale evidence before resubmitting.',
     'For field rules use overrides/<formId>.json in the migrate-form-config format.',
     'EDIT_ACCESS blocks publication. For a reviewed edit-only field, use a version 1 override with editOnly containing its /fields/N path.',
@@ -1029,6 +1040,6 @@ export function planMigration(options: PlanOptions) {
     'Example decision with a manual target', json({ id: contributions[0].id, evidence: contributions[0].evidence,
       choice: { action: 'manual', target: 'src/index.ts' } }),
     'Available config keys', registry.join(', '), ''].join('\n');
-  return { plan, markdown, imageEnv, deploymentFiles, dockerStarter: scaffold.get('Dockerfile')!.toString(), hookConfig: data.config, production: data.production, bootstrapSeeds, touchedArrays, baseSolr, baseJobs, baseRules, ineffectiveDirectives, effective, owned, choices: parsed.data.decisions, reports: { 'plan.json': json(plan), 'plan.md': markdown,
+  return { plan, codeSources: code.sources, markdown, imageEnv, deploymentFiles, dockerStarter: scaffold.get('Dockerfile')!.toString(), hookConfig: data.config, production: data.production, bootstrapSeeds, touchedArrays, baseSolr, baseJobs, baseRules, ineffectiveDirectives, effective, owned, choices: parsed.data.decisions, reports: { 'plan.json': json(plan), 'plan.md': markdown,
     'decisions.schema.json': json(z.toJSONSchema(schema)), 'decisions.md': guide, ...(!exists ? { 'decisions.json': json(empty) } : {}) } };
 }

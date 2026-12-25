@@ -27,5 +27,11 @@ export function resolveLocal(files: Set<string>, file: string, ref: string, root
     manifests?.add(manifest);
   }
   // Preserve the audit scanner's TypeScript fallbacks after CommonJS candidates.
+  const source = base.replace(/\.js$/, '') + '.ts';
+  const code = /^(?:typescript|api)\//.test(file);
+  if (code && !manifests && base.endsWith('.js')) {
+    const candidate = first(source, 'typescript/' + source);
+    if (candidate) return candidate;
+  }
   return index(base) ?? first(base + '.ts', base + '.cjs', base + '.mjs', base + '/index.ts');
 }
