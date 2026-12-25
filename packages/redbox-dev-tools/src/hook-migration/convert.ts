@@ -694,6 +694,11 @@ export function verifyConfig(core: Runtime, review: Review, config: Config) {
     const name = Object.keys(core.ServiceExports).find(n => n.toLowerCase() === match[1].toLowerCase());
     try {
       if (!name) throw Error();
+      // RecordsService evaluates bare globals verbatim. Agenda and explicit
+      // sails.services references instead use the lowercase Sails identity.
+      const owner = key === 'fnName' ? name.toLowerCase()
+        : String(value).startsWith('sails.services.') ? 'sails.services.' + name.toLowerCase() : name;
+      if (value !== owner + '.' + match[2]) throw Error();
       const service = Reflect.get(core.ServiceExports, name);
       if (!Object.hasOwn(service, match[2]) || typeof service[match[2]] !== 'function') throw Error();
     } catch {

@@ -5,7 +5,7 @@ import * as path from 'node:path';
 import * as sinon from 'sinon';
 import { spawnSync } from 'node:child_process';
 import { apply, reviewed } from '../../src/hook-migration/apply';
-import { verify } from '../../src/hook-migration/verify';
+import { verify, verifyPackage } from '../../src/hook-migration/verify';
 import { verifyConfig } from '../../src/hook-migration/convert';
 import { withProviders } from '../../src/hook-migration/registrations';
 import { json, publish, readJson } from '../../src/hook-migration/files';
@@ -103,6 +103,10 @@ describe('migrate-hook code and lifecycle', function () {
       assert(plan().findings.some(f => f.code === code));
       await assert.rejects(apply(saved(), false, false), new RegExp(code));
     }
+    write('old/config/extra.js', "exports.record={triggerConfiguration:{function:'localservice.run'}};");
+    assert(plan().findings.some(f => f.code === 'MISSING_TRIGGER'));
+    write('old/config/extra.js', "exports.record={triggerConfiguration:{function:'LocalService.run'}};");
+    assert(!plan().findings.some(f => f.code === 'MISSING_TRIGGER'));
     write('old/config/extra.js', "exports.record={triggerConfiguration:{function:'sails.services.localservice.run'}};");
     const result = plan();
     assert(!result.findings.some(f => f.code === 'MISSING_TRIGGER'));
@@ -121,17 +125,108 @@ describe('migrate-hook code and lifecycle', function () {
     );
   });
 
+  function reviewPorts(mapping: Record<string, string>) {
+    const initial = plan();
+    write(
+      'review/decisions.json',
+      json({
+        version: 1,
+        decisions: Object.entries(mapping).map(([file, target]) => {
+          const { id, evidence } = initial.contributions.find(
+            c => c.file === file && (file !== 'index.js' || c.subject === 'initialize')
+          )!;
+          return { id, evidence, choice: { action: 'manual', target } };
+        }),
+      })
+    );
+    return plan();
+  }
+
+  it('blocks nested companion waits even when the outer event is supported', async () => {
+    write(
+      'old/index.js',
+      "module.exports=function(sails){return {initialize(done){sails.after(['hook:orm:loaded'],()=>sails.after('hook:unknown:loaded',done))}}}"
+    );
+    write('new/src/ports/init.ts', 'export default async ()=>true;');
+    const result = reviewPorts({ 'index.js': 'src/ports/init.ts' });
+    assert(result.findings.some(f => f.code === 'RUNTIME_DEPENDENCY' && !f.informational));
+    await assert.rejects(apply(saved(), false, false), /UNSUPPORTED_ENTRY/);
+  });
+
+  it('keeps manual helpers reachable and requires every legacy method to have a body', async () => {
+    const source = 'typescript/api/services/Local.ts',
+      helper = 'typescript/lib/double.ts';
+    write(
+      'old/' + source,
+      "import double from '../../lib/double.js'; export default {_exportedMethods:['run','other'],run(n:number){return double(n)},other(){return 4}};"
+    );
+    write('old/' + helper, 'export default (n:number)=>n*2;');
+    const target = 'src/ports/local.ts';
+    for (const methods of ['run(){return 1}', 'run(){return 1},other(){}']) {
+      write('new/' + target, 'export default {' + methods + '};');
+      const result = reviewPorts({ [source]: target });
+      assert(result.providers.some(p => p.file === helper));
+      await assert.rejects(apply(saved(), false, false), /PORT_METHOD_REVIEW/);
+    }
+    write(
+      'new/' + target,
+      "import double from './double';export default {run(n:number){return double(n)},other(){return 4}};"
+    );
+    write('new/src/ports/double.ts', 'export default (n:number)=>n*2;');
+    reviewPorts({ [source]: target, [helper]: 'src/ports/double.ts' });
+    await apply(saved(), false, false);
+    assert.equal(fs.existsSync(file('new/src/lib/double.ts')), false);
+  });
+
+  it('retains public methods named by an aliased export list', async () => {
+    const source = 'typescript/api/services/Local.ts';
+    write(
+      'old/' + source,
+      "const methods=['inherited']; export class Local { _exportedMethods=methods; run(){return 1} }"
+    );
+    write('new/src/ports/local.ts', 'export default {run(){return 1}};');
+    reviewPorts({ [source]: 'src/ports/local.ts' });
+    await assert.rejects(apply(saved(), false, false), /PORT_METHOD_REVIEW/);
+  });
+
+  it('rejects credential headers in reviewed and packed providers without printing values', async () => {
+    const source = 'api/services/Local.js',
+      target = 'src/ports/local.ts';
+    write('old/' + source, 'module.exports={run(){return 1}};');
+    for (const key of ['Authorization', 'x-api-key', 'Proxy-Authorization']) {
+      write('new/' + target, "const h={'" + key + "':'private-value'}; export default {run(){return h}};");
+      const result = reviewPorts({ [source]: target });
+      assert(!json(result).includes('private-value'));
+      await assert.rejects(apply(saved(), false, false), /SECRET_REVIEW/);
+    }
+    for (const scheme of ['Basic', 'Bearer']) {
+      write('new/' + target, "export default {run(){return '" + scheme + " private-value'}};");
+      reviewPorts({ [source]: target });
+      await assert.rejects(apply(saved(), false, false), /SECRET_REVIEW/);
+    }
+    for (const dir of ['clean', 'actual']) {
+      write(dir + '/package.json', json({ name: 'sample', version: '1.0.0' }));
+      write(dir + '/dist/index.js', "const h={Authorization:'Bearer private-value'};");
+    }
+    assert.throws(() => verifyPackage(file('actual'), file('clean')), /^Error: PACKAGE_SECRET_REVIEW dist\/index.js$/);
+  });
+
   it('checks real loader exports, policy outcomes, both route types, bootstrap and delayed initialization', async () => {
     const core = require('@researchdatabox/redbox-core');
     const { mergeContractApiPolicies } = require('@researchdatabox/redbox-core/dist/config/policies.config');
-    const route = { method: 'get', path: '/api/client', controller: 'webservice/ClientController', action: 'read' };
+    const route = {
+      method: 'get',
+      path: '/:branding/:portal/api/client',
+      controller: 'webservice/ClientController',
+      action: 'read',
+    };
     const chain = mergeContractApiPolicies({}, [route])[route.controller].read;
     write(
       'old/config/routes.js',
       'exports.routes=' +
         json({
           'get /client.json': { controller: 'LocalController', action: 'read', skipAssets: false },
-          'get /api/client': { controller: route.controller, action: route.action },
+          'get /:branding/:portal/api/client': { controller: route.controller, action: route.action },
         }) +
         ';exports.policies=' +
         json({ LocalController: { read: ['clientOnly'] }, [route.controller]: { read: chain } })
@@ -143,7 +238,8 @@ describe('migrate-hook code and lifecycle', function () {
     const ports: Record<string, string> = {
       'api/controllers/LocalController.js':
         "export default {read(req:any,res:any){return res.status(200).send('allowed')}};",
-      'api/controllers/webservice/ClientController.js': 'export default {read(){return 200}};',
+      'api/controllers/webservice/ClientController.js':
+        "export default {read(req:any,res:any){return res.status(req.apiRoute && req.session.branding==='default' ? 200 : 500).send('read')}};",
       'api/policies/clientOnly.js':
         "export default (req:any,res:any,next:any)=>req.headers['x-client']==='yes' ? next() : res.status(403).send('denied');",
       'api/bootstrap.js': 'export default async () => true;',
@@ -158,6 +254,7 @@ describe('migrate-hook code and lifecycle', function () {
       'old/api/controllers/LocalController.js',
       "require('../services/LocalService.js'); module.exports={read(){return 200}};"
     );
+    write('old/api/controllers/webservice/ClientController.js', 'module.exports={read(){return 200}};');
     const initial = plan();
     assert(!initial.findings.some(f => f.code === 'UNRESOLVED_IMPORT'));
     assert.equal(initial.providers.filter(p => p.name === 'LocalService').length, 1);
@@ -205,6 +302,14 @@ describe('migrate-hook code and lifecycle', function () {
         /UNRESOLVED_ROUTE|ROUTE_OPTIONS_REVIEW/
       );
     }
+    assert.throws(
+      () =>
+        verifyConfig(registry, reviewOfRoute, {
+          ...badRoute,
+          routes: { 'get /api/client': badRoute.routes['get ' + route.path] },
+        }),
+      /ROUTE_BRANDING_REVIEW/
+    );
     const policies = { ...badRoute.policies, [route.controller]: { read: ['clientOnly'] } };
     assert.throws(() => verifyConfig(registry, reviewOfRoute, { ...badRoute, policies }), /CONTRACT_POLICY_REVIEW/);
     assert.equal(await hook.registerRedboxBootstrap()(), true);
@@ -234,10 +339,14 @@ describe('migrate-hook code and lifecycle', function () {
       found.hookControllers,
       found.hookWebserviceControllers
     );
-    assert.equal(require(file('portal/api/controllers/webservice/ClientController.js')).read(), 200);
+
     // Mount only the migrated shims. Exercise Sails' actual policy binding
     // and router without a listening socket, database or portal bootstrap.
-    for (const name of ['controllers/LocalController', 'policies/clientOnly']) {
+    for (const name of [
+      'controllers/LocalController',
+      'controllers/webservice/ClientController',
+      'policies/clientOnly',
+    ]) {
       write(
         'app/api/' + name + '.js',
         'module.exports = require(' + JSON.stringify(file('portal/api/' + name + '.js')) + ');'
@@ -252,27 +361,87 @@ describe('migrate-hook code and lifecycle', function () {
           globals: false,
           log: { level: 'silent' },
           hooks: { grunt: false, orm: false, sockets: false, pubsub: false, views: false, userhooks: false },
-          routes: { 'get /client.json': config.routes['get /client.json'] },
-          policies: { LocalController: config.policies.LocalController },
+          routes: config.routes,
+          policies: {
+            ...config.policies,
+            moduleDefinitions: Object.fromEntries(
+              chain.map((name: string) => [name.toLowerCase(), core.Policies[name]])
+            ),
+          },
         },
         (error: Error) => (error ? reject(error) : resolve())
       )
     );
-    try {
-      for (const allowed of [true, false]) {
-        const status = await new Promise<number>((resolve, reject) =>
-          app.request(
-            {
-              url: '/client.json',
-              method: 'get',
-              headers: { 'x-client': allowed ? 'yes' : 'no' },
+    const globals: Record<string, any> = {
+      _: require('lodash'),
+      LocalService: hook.ServiceExports.LocalService,
+      sails: {
+        services: { localservice: hook.ServiceExports.LocalService },
+        log: app.log,
+        config: {
+          apiRoutesHooks: [hook.registerHookApiRoutes],
+          passport: {
+            authenticate: (strategy: string, cb: any) => (req: any) => {
+              assert.equal(strategy, 'bearer');
+              cb(null, req.headers.authorization === 'Bearer allowed' ? { roles: ['member'] } : false);
             },
-            (err: any, res: any) => (err && !err.status ? reject(err) : resolve(err?.status ?? res.statusCode))
-          )
-        );
-        assert.equal(status, allowed ? 200 : 403);
-      }
+          },
+        },
+      },
+      BrandingService: {
+        getAvailable: () => ['default'],
+        getBrandNameFromReq: () => 'default',
+        getBrand: (name: string) => (name === 'default' ? { name } : undefined),
+      },
+      TranslationService: {
+        handle: (req: any, res: any, next: any) => {
+          req.isAuthenticated = () => !!req.user;
+          next();
+        },
+      },
+      I18nEntriesService: { listBundles: async () => [] },
+      NavigationService: {
+        resolveMenu: async () => [],
+        resolveHomePanels: async () => [],
+        resolveAdminSidebar: async () => [],
+      },
+      RolesService: { getDefUnathenticatedRole: () => 'anonymous' },
+      PathRulesService: {
+        getRulesFromPath: () => [{}],
+        canRead: (_: unknown, roles: string[]) => roles.includes('member'),
+      },
+    };
+    const before = Object.getOwnPropertyDescriptors(globalThis);
+    Object.assign(globalThis, globals);
+    core.resetResolvedApiRouteCache();
+    try {
+      const records = new (require('@researchdatabox/redbox-core/dist/services/RecordsService').Services.Records)();
+      for (const expression of ['LocalService.run', 'sails.services.localservice.run'])
+        assert.equal(records.configuredHookFunction({ function: expression }, 'create', 'before')(), 42);
+      assert.throws(() => records.configuredHookFunction({ function: 'localservice.run' }, 'create', 'before'));
+      for (const url of ['/client.json', '/default/default/api/client'])
+        for (const allowed of [true, false]) {
+          const status = await new Promise<number>((resolve, reject) =>
+            app.request(
+              {
+                url,
+                method: 'get',
+                headers: {
+                  'x-client': allowed ? 'yes' : 'no',
+                  authorization: allowed ? 'Bearer allowed' : 'Bearer denied',
+                },
+              },
+              (err: any, res: any) => (err && !err.status ? reject(err) : resolve(err?.status ?? res.statusCode))
+            )
+          );
+          assert.equal(status, allowed ? 200 : 403);
+        }
     } finally {
+      core.resetResolvedApiRouteCache();
+      for (const key of Object.keys(globals)) {
+        if (before[key]) Object.defineProperty(globalThis, key, before[key]);
+        else Reflect.deleteProperty(globalThis, key);
+      }
       await new Promise(resolve => app.lower(resolve));
     }
     const { review } = reviewed(saved());

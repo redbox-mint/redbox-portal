@@ -1,3 +1,4 @@
+import { credentialInCode } from './port-checks';
 import { withProviders } from './registrations';
 import { verifyBootstrap } from './bootstrap';
 import * as fs from 'node:fs';
@@ -100,10 +101,9 @@ function checkPackedConfig(name: string, source: string) {
       throw new Blocked('LEGACY_TEMPLATE_REVIEW ' + name);
     ts.forEachChild(node, child => inspect(child, keys, endpoint));
   }
-  inspect(
-    ts.createSourceFile(name, source, ts.ScriptTarget.Latest, false, ts.ScriptKind.JS),
-    module ? [module[1]] : []
-  );
+  const ast = ts.createSourceFile(name, source, ts.ScriptTarget.Latest, true, ts.ScriptKind.JS);
+  if (credentialInCode(ast)) throw new Blocked('PACKAGE_SECRET_REVIEW ' + name);
+  inspect(ast, module ? [module[1]] : []);
 }
 
 function packedFiles(root: string) {

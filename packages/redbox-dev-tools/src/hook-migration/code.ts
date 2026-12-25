@@ -1,3 +1,4 @@
+import { credentialInCode, implemented, publicMethods } from './port-checks';
 import * as ts from 'typescript';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
@@ -194,7 +195,11 @@ export function planCode(
     if (!item) continue;
     const id = hash(json([file, item.subject]) + '0').slice(0, 20);
     const port = choices.find(d => d.id === id && d.choice.action === 'manual')?.choice.target;
-    if (!helper && port && /^src\/ports\/[A-Za-z][\w-]*\.ts$/.test(port)) {
+    for (const ref of item.dependencies) {
+      const child = resolveLocal(files, file, ref);
+      if (child && /^typescript\/(lib|helpers)\//.test(child)) pending.add(child);
+    }
+    if (port && /^src\/ports\/[A-Za-z][\w-]*\.ts$/.test(port)) {
       provider.target = port;
       provider.manual = id;
       const source = ts.createSourceFile(
@@ -203,26 +208,27 @@ export function planCode(
         ts.ScriptTarget.Latest,
         true
       );
+      if (credentialInCode(source)) report(port, 'SECRET_REVIEW');
       const exp = source.statements.find(ts.isExportAssignment);
       if (exp && ts.isObjectLiteralExpression(exp.expression)) {
-        for (const prop of exp.expression.properties)
-          if (
-            prop.name &&
-            ts.isIdentifier(prop.name) &&
-            (ts.isMethodDeclaration(prop) ||
-              (ts.isPropertyAssignment(prop) &&
-                (ts.isArrowFunction(prop.initializer) || ts.isFunctionExpression(prop.initializer))))
-          )
-            provider.methods.push(prop.name.text);
+        for (const prop of exp.expression.properties) {
+          const fn = ts.isPropertyAssignment(prop) ? prop.initializer : prop;
+          if (prop.name && ts.isIdentifier(prop.name) && implemented(fn)) provider.methods.push(prop.name.text);
+          else if (ts.isMethodDeclaration(fn) || ts.isArrowFunction(fn) || ts.isFunctionExpression(fn))
+            report(port, 'PORT_METHOD_REVIEW');
+        }
+      }
+      if (['Services', 'Controllers', 'WebserviceControllers'].includes(kind)) {
+        const expected = publicMethods(ast);
+        if (!expected || expected.some(method => !provider.methods.includes(method)))
+          report(file, 'PORT_METHOD_REVIEW');
       }
       if (
         !exp ||
         exp.isExportEquals ||
         (['Services', 'Controllers', 'WebserviceControllers'].includes(kind) && !provider.methods.length) ||
         (kind === 'Models' && (!ts.isObjectLiteralExpression(exp.expression) || !exp.expression.properties.length)) ||
-        (['Policies', 'Bootstrap'].includes(kind) &&
-          !ts.isArrowFunction(exp.expression) &&
-          !ts.isFunctionExpression(exp.expression))
+        (['Policies', 'Bootstrap', 'Helper'].includes(kind) && !implemented(exp.expression))
       )
         report(port, 'PORT_EXPORT_REVIEW');
     } else {
@@ -274,13 +280,9 @@ export function planCode(
         ts.ScriptTarget.Latest,
         true
       );
+      if (credentialInCode(source)) report(port, 'SECRET_REVIEW');
       const exp = source.statements.find(ts.isExportAssignment);
-      if (
-        !exp ||
-        exp.isExportEquals ||
-        !(ts.isArrowFunction(exp.expression) || ts.isFunctionExpression(exp.expression))
-      )
-        report(port, 'PORT_EXPORT_REVIEW');
+      if (!exp || exp.isExportEquals || !implemented(exp.expression)) report(port, 'PORT_EXPORT_REVIEW');
       providers.push({
         file: entry,
         target: port,
@@ -334,6 +336,13 @@ export function initializer(source: string, hookName: string) {
     return;
   const call = fn.body.statements[0].expression;
   if (!ts.isCallExpression(call) || call.expression.getText() !== 'sails.after' || call.arguments.length !== 2) return;
+  let waits = 0;
+  function count(node: ts.Node) {
+    if ((ts.isIdentifier(node) || ts.isStringLiteralLike(node)) && node.text === 'after') waits++;
+    ts.forEachChild(node, count);
+  }
+  count(ast);
+  if (waits !== 1) return;
   const arg = call.arguments[0];
   const events = (ts.isArrayLiteralExpression(arg) ? [...arg.elements] : [arg]).map(e =>
     ts.isStringLiteral(e) ? e.text : ''

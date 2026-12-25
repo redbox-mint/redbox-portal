@@ -711,14 +711,17 @@ export function checkReferences(config: Config, target: string, destinations: In
       report('config', 'MISSING_TRIGGER', 1, service + '.' + method, keys);
       return;
     }
+    const bare = !job && !value.startsWith('sails.services.');
     const provider = providers.find(p => p.kind === 'Services' && p.name.toLowerCase() === identity);
     if (provider) {
-      if (!provider.methods.includes(method)) report('config', key === 'function' ? 'MISSING_TRIGGER' : 'MISSING_JOB', 1, service + '.' + method, keys);
+      if ((bare && value !== provider.name + '.' + method) || !provider.methods.includes(method))
+        report('config', key === 'function' ? 'MISSING_TRIGGER' : 'MISSING_JOB', 1, service + '.' + method, keys);
       return;
     }
     const local = destinations.find(i => i.hash && i.file.toLowerCase() === 'src/api/services/' + identity + '.ts');
     const registered = fs.readdirSync(path.join(coreRoot, 'services')).find(name => name.toLowerCase() === identity + '.js');
-    if (!local && !registered) {
+    if ((!local && !registered) || (bare &&
+        (local ? path.basename(local.file, '.ts') : registered?.slice(0, -3)) !== service)) {
       report('config', key === 'function' ? 'MISSING_TRIGGER' : 'MISSING_JOB', 1, service + '.' + method, keys);
       return;
     }

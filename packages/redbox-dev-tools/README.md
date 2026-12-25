@@ -541,14 +541,18 @@ you trust. The compiled hook and tests execute during verification.
 * Services and controllers use a default object with methods. Policy ports
   export a middleware function, models a non-empty definition object and
   `api/bootstrap.js` an async function executed after core bootstrap.
+  Preserve every public method, including names in `_exportedMethods`.
+  Helpers can have their own manual decisions and default function exports.
+  Trigger globals are case-sensitive. Use `ClientService.score` or
+  `sails.services.clientservice.score`. Agenda uses `clientservice.score`.
 * A single `initialize` containing only a literal `sails.after` wait on
   supported built-in hooks (orm, http, policies, views or services) accepts
-  a manual default async function receiving Sails. Port the work inside
+  a manual default async function receiving Sails. Nested waits remain blocked. Port the work inside
   the callback. The generated initializer waits before calling the port.
   Review custom companion dependencies, cycles and multi-phase startup separately.
 * Use literal method and path entries in `config/routes.js` and explicit
   controller/action policy chains in `config/policies.js`. Preserve
-  `skipAssets: false` on file-like routes. API routes require lowercase
+  `skipAssets: false` on file-like routes. API routes require a `/:branding/:portal/api/` prefix, lowercase
   verbs, a webservice controller object and the exact core contract policy
   chain. The CLI checks the Sails route table against the API contracts.
   Dynamic routes, disabled CSRF, unresolved policies and overrides need review.

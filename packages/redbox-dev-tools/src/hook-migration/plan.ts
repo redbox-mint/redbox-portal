@@ -926,9 +926,10 @@ export function planMigration(options: PlanOptions) {
     if (stale) report(item.file, 'STALE_DECISION', item.line);
     return { id, action: choice.action, stale };
   });
-  if (code.providers.some(p => p.kind === 'Initialize')) {
+  const initializer = code.providers.find(p => p.kind === 'Initialize');
+  if (initializer) {
     for (const finding of findings) if (finding.file === data.entryFile &&
-        ['ENTRY_REVIEW', 'RUNTIME_DEPENDENCY'].includes(finding.code)) finding.informational = true;
+        (finding.code === 'ENTRY_REVIEW' || (finding.code === 'RUNTIME_DEPENDENCY' && finding.subject === initializer.events?.join(', ')))) finding.informational = true;
   } else if (!data.staticEntry) report(data.entryFile!, 'UNSUPPORTED_ENTRY');
   if (!/^[\w@./-]+$/.test(hookName)) report('package.json', 'INVALID_HOOK_NAME');
   for (const input of inputs) if (input.excluded === 'symlink or special file') report(input.file, 'UNSAFE_SOURCE');

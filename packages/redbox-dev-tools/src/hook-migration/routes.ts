@@ -12,12 +12,17 @@ export function routeContracts(core: Runtime, config: Config, providers: Provide
   if (!object(config.routes)) return routes;
   const paths = new Set(Object.keys(core.Config.routes).map(key => key.toLowerCase().replace(/^\w+ /, '')));
   for (const [pattern, target] of Object.entries(config.routes)) {
-    const match = /^(get|post|put|patch|delete) (\/[a-zA-Z0-9_./-]+)$/i.exec(pattern);
+    const match = /^(get|post|put|patch|delete) (\/(?::branding\/:portal\/)?[a-zA-Z0-9_./-]+)$/i.exec(pattern);
     if (!match || paths.has(match[2].toLowerCase()) || /\/\.|\/\//.test(match[2]))
       throw new Blocked('UNRESOLVED_ROUTE');
     const [, verb, path] = match;
     paths.add(path.toLowerCase());
     const api = core.isApiRoutePath(path);
+    // brandingAndPortal reads these two route parameters into a fresh session.
+    // checkBrandingValid also expects the brand in the first URL segment.
+    const branded = path.startsWith('/:branding/:portal/');
+    if (api !== branded || (api && !path.startsWith('/:branding/:portal/api/')))
+      throw new Blocked('ROUTE_BRANDING_REVIEW');
     const action =
       typeof target === 'string' ? target.split('.') : object(target) ? [target.controller, target.action] : [];
     const [owner, method] = action;
