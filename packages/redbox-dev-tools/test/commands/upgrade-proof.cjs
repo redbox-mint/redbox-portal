@@ -26,8 +26,8 @@ module.exports = async function proof(client, docker, id, checksum) {
     to: stage === 'review' ? ['rdmp', stage, stage] : ['rdmp', 'draftStep', 'draftForm'],
     destination:
       stage === 'draft' ? { packageType: 'rdmp', workflow: { stage: 'draftStep', stageLabel: 'Draft' } } : undefined,
-    known: ['title', 'files'],
-    moves: [{ source: 'oldTitle', target: 'title', shape: 'string' }],
+    known: ['planTitle', 'files'],
+    moves: [{ source: 'title', target: 'planTitle', shape: 'string' }],
   }));
   const seed = (i, brandId, stage) => ({
     redboxOid: String(i),
@@ -38,7 +38,7 @@ module.exports = async function proof(client, docker, id, checksum) {
       brandId: String(brandId),
     },
     workflow: { stage, stageLabel: 'Initial' },
-    metadata: { oldTitle: 'synthetic', '@context': { title: 'dc:title' } },
+    metadata: { title: 'synthetic', '@context': { title: 'dc:title' } },
   });
   const active = storage.collection('record');
   await active.updateOne(
@@ -50,7 +50,6 @@ module.exports = async function proof(client, docker, id, checksum) {
         'metaMetadata.form': 'draft',
         'metaMetadata.brandId': String(brand._id),
       },
-      $rename: { 'metadata.title': 'metadata.oldTitle' },
     }
   );
   await active.insertMany(
@@ -61,28 +60,33 @@ module.exports = async function proof(client, docker, id, checksum) {
     deletedRecordMetadata: seed('deleted', other.insertedId, 'draft'),
     dateDeleted: new Date().toISOString(),
   });
+  await active.updateMany(
+    {},
+    { $set: { dateCreated: '2020-01-01T00:00:00.000Z', lastSaveDate: '2020-01-01T00:00:00.000Z' } }
+  );
   const consumers = [];
+  const { query: legacyQuery, report } = require('./rdmp-v4.json');
+  const { reportTemplate } = require('@researchdatabox/redbox-core/dist/loader/ConsumerOutput');
+  const columns = [
+    ...report.columns,
+    { label: 'Alias', property: 'metadata.title', template: "${ _.get(data, 'metadata.title', '')}" },
+  ];
   for (const model of ['report', 'namedquery']) {
-    const key = brand._id + '_example';
+    const name = model === 'report' ? 'rdmpRecords' : 'listRDMPRecords';
+    const key = brand._id + '_' + name;
     const field = model === 'report' ? 'columns' : 'resultObjectMapping';
-    const value =
-      model === 'report'
-        ? [{ property: 'metadata.oldTitle' }]
-        : JSON.stringify({ title: '<%= record.metadata.oldTitle %>', oid: '<%= record.redboxOid%>' });
     await source.collection(model).insertOne({
-      name: 'example',
+      name,
       key,
       branding: brand._id,
       ...(model === 'report'
-        ? { title: 'Report', filter: {} }
+        ? { ...report, columns }
         : {
-            mongoQuery: JSON.stringify({ 'metadata.oldTitle': null }),
-            queryParams: JSON.stringify({
-              title: { type: 'string', path: 'metadata.oldTitle', queryType: 'contains' },
-            }),
-            collectionName: 'record',
+            ...legacyQuery,
+            ...Object.fromEntries(
+              ['queryParams', 'mongoQuery', 'resultObjectMapping', 'sort'].map(k => [k, JSON.stringify(legacyQuery[k])])
+            ),
           }),
-      [field]: value,
     });
     const row = await source.collection(model).findOne({ key });
     for (const column of model === 'report' ? [field] : [field, 'mongoQuery', 'queryParams']) {
@@ -91,10 +95,23 @@ module.exports = async function proof(client, docker, id, checksum) {
         model,
         key,
         field: column,
-        source: 'oldTitle',
-        target: 'title',
+        source: 'title',
+        target: 'planTitle',
         before: digest(old),
-        after: digest(old.replace('oldTitle', 'title').replace(/<%=\s*([\w.]+)\s*%>/g, '{{{$1}}}')),
+        after:
+          model === 'report'
+            ? digest(
+                JSON.stringify(
+                  columns.map(c => ({
+                    ...c,
+                    ...(c.template ? { template: reportTemplate(c.template, false) } : {}),
+                    ...(c.exportTemplate ? { exportTemplate: reportTemplate(c.exportTemplate, true) } : {}),
+                  }))
+                )
+              )
+            : digest(
+                old.replaceAll('metadata.title', 'metadata.planTitle').replace(/<%=\s*([\w.]+)\s*%>/g, '{{{$1}}}')
+              ),
       });
     }
   }
@@ -177,6 +194,23 @@ module.exports = async function proof(client, docker, id, checksum) {
     portal = resumed.db('target-redbox-portal');
     stop = '';
     await run();
+    const reportRow = await portal.collection('report').findOne({ key: consumers[0].key });
+    await portal.collection('report').updateOne({ _id: reportRow._id }, { $set: { columns } });
+    // Correct digests alone must not authorise an output regression.
+    const named = portal.collection('namedquery');
+    const saved = await named.findOne({ key: consumers[1].key });
+    const withoutTitle = JSON.parse(saved.resultObjectMapping);
+    delete withoutTitle.title;
+    await named.updateOne({ _id: saved._id }, { $set: { resultObjectMapping: JSON.stringify(withoutTitle) } });
+    const partial = consumers.filter(p => p.field !== 'resultObjectMapping');
+    const rejected = compile(
+      migrationSource({ identity: { name: 'fixture' }, upgrade: { consumers: partial } }, rules).source
+    );
+    const unchanged = (await portal.command({ dbHash: 1 })).md5;
+    await assert.rejects(rejected.recordMigration.up({ context: { models } }), /CONSUMER_REVIEW/);
+    assert.equal((await portal.command({ dbHash: 1 })).md5, unchanged);
+    await named.updateOne({ _id: saved._id }, { $set: { resultObjectMapping: saved.resultObjectMapping } });
+    await run();
     const count = writes;
     const configHash = (await portal.command({ dbHash: 1 })).md5;
     await run();
@@ -187,12 +221,12 @@ module.exports = async function proof(client, docker, id, checksum) {
       await db.collection('record').countDocuments({
         'metaMetadata.type': 'rdmp',
         _pendingUpgrade: { $exists: false },
-        'metadata.title': { $exists: true },
+        'metadata.planTitle': { $exists: true },
       }),
       105
     );
     const restored = (await db.collection('deletedrecord').findOne({})).deletedRecordMetadata;
-    assert.deepEqual(restored.metadata, { title: 'synthetic', '@context': { title: 'dc:title' } });
+    assert.deepEqual(restored.metadata, { planTitle: 'synthetic', '@context': { title: 'dc:title' } });
     assert.equal(restored.metaMetadata.packageType, 'rdmp');
     assert.equal(restored.workflow.stageLabel, 'Draft');
     assert.equal(restored.workflow.stage, 'draftStep');
@@ -212,12 +246,12 @@ module.exports = async function proof(client, docker, id, checksum) {
     const record = await db
       .collection('record')
       .findOne(service.toNativeMongoCriteria(criteria, JSON.parse(query.queryParams)));
-    assert(record && criteria['metadata.title']);
+    assert(record && criteria['metadata.planTitle']);
     const mapping = JSON.parse(query.resultObjectMapping);
     assert.equal(service.runTemplate(mapping.title, { record }), 'synthetic');
     assert.equal(service.runTemplate(mapping.oid, { record }), record.redboxOid);
-    record.metadata.title = "O'Brien & <Smith>";
-    assert.equal(service.runTemplate(mapping.title, { record }), record.metadata.title);
+    record.metadata.planTitle = "O'Brien & <Smith>";
+    assert.equal(service.runTemplate(mapping.title, { record }), record.metadata.planTitle);
     const original = resumed.db('redbox-storage');
     assert.equal(await original.collection('record').countDocuments({ 'metaMetadata.type': 'legacy' }), 53);
     assert.equal(await original.collection('recordaudit').countDocuments(), 0);

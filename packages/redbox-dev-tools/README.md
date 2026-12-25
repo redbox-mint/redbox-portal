@@ -526,8 +526,9 @@ for representative edit checks. Without it the probe uses step defaults.
 Use `"actorSource":"creator"` or `"actorSource":"firstEditor"` in a probe to
 give its isolated allowed actor each sample's `metaMetadata.createdBy` or
 first `authorization.edit` username. Missing identities fail verification.
-For named saves, the denied role can have ordinary edit access. The operation
-itself must refuse the save and leave the record metadata unchanged.
+The rehearsal calls the browser controller for updates and transitions.
+A denied role may lack record edit access or be excluded by the operation.
+The controller must refuse the save and leave metadata unchanged.
 Changes apply across brands sharing these definitions. Review every secondary
 brand separately and provision its forms, rules and workflow before use.
 The disposable runtime check exercises the default brand only.
@@ -542,7 +543,19 @@ namedquery), the exact persisted `key` (brand ID, underscore, name), `field`
 substituting the complete metadata path). For result mappings, also convert
 each legacy interpolation such as `<%= record.metadata.title %>` to plain-text
 `{{{record.metadata.title}}}` before computing the destination digest.
-Unsupported expressions block migration. Only exact digest matches update.
+Report columns address the named query response. Keep its aliases, including
+`metadata.title` when the mapping still returns `title`. With no mapping the
+report sees the moved metadata path directly. Convert literal field lookups
+such as `${ _.get(data, 'metadata.title', '')}` to `{{metadata.title}}`
+for display or `{{{metadata.title}}}` for export. Stock RDMP date expressions
+use the v5 `formatDate` helper. Unsupported expressions block migration.
+
+Before writing these columns, the migration runs the proposed database query
+on one populated record in the restored brand. It compares the mapped result,
+display templates and CSV cells with the supported v4 expressions for that
+record. A missing sample, unsupported relation or GraphQL query, mismatched
+output or digest blocks the update. Review one field move per query group.
+Record transforms may already have run when a consumer check blocks.
 Missing rows rely on fresh bootstrap seeds. The variables-file migration fills
 missing default-brand palette entries and preserves administrator changes.
 Review custom CSS, unpublished drafts and unsupported query rewrites manually.

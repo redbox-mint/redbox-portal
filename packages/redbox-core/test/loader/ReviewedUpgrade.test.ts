@@ -1,6 +1,7 @@
 import { strict as assert } from 'node:assert';
 import { transformReviewedRecord, type UpgradeRule } from '../../src/loader/ReviewedUpgrade';
 
+import { reportTemplate } from '../../src/loader/ConsumerOutput';
 import { renderTemplate } from '../../src/loader/LegacyTemplate';
 
 describe('reviewed upgrades', () => {
@@ -10,6 +11,12 @@ describe('reviewed upgrades', () => {
       () => renderTemplate('<%= record.metadata.title.toUpperCase() %>', { plain: true }),
       /LEGACY_TEMPLATE_REVIEW/
     );
+  });
+  it('converts stock lookup templates without allowing arbitrary JavaScript', () => {
+    const lookup = "${ _.get(data, 'metadata.title', '')}";
+    assert.equal(reportTemplate(lookup, false), '{{metadata.title}}');
+    assert.equal(reportTemplate(lookup, true), '{{{metadata.title}}}');
+    assert.throws(() => reportTemplate('${ data.title.toUpperCase() }', false), /LEGACY_TEMPLATE_REVIEW/);
   });
   const rule: UpgradeRule = {
     from: ['legacy', 'start', 'initial'],

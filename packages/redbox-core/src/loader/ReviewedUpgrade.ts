@@ -1,3 +1,4 @@
+import { parsed, reportTemplate, verifyConsumerOutput } from './ConsumerOutput';
 import { renderTemplate } from './LegacyTemplate';
 import { createHash } from 'node:crypto';
 import { ObjectId, type Db, type Document } from 'mongodb';
@@ -74,10 +75,7 @@ export function transformReviewedRecord(record: Document, rules: UpgradeRule[]) 
   };
 }
 
-async function patchConsumer(db: Db, patch: ConsumerPatch) {
-  const collection = db.collection(patch.model);
-  const row = await collection.findOne({ key: patch.key });
-  if (!row) return; // Empty installations use bootstrap defaults.
+function prepare(row: Document, patch: ConsumerPatch, aliases: Document) {
   const digest = (value: string) => createHash('sha256').update(value).digest('hex');
   const old = JSON.stringify(row[patch.field]);
   if (!old) throw Error('CONSUMER_REVIEW');
@@ -86,7 +84,17 @@ async function patchConsumer(db: Db, patch: ConsumerPatch) {
     new RegExp('(?<![\\w.])((?:record\\.)?metadata)\\.' + patch.source + '(?![\\w-])', 'g'),
     '$1.' + patch.target
   );
-  if (digest(old) !== patch.before || old === next) throw Error('CONSUMER_REVIEW');
+  if (digest(old) !== patch.before) throw Error('CONSUMER_REVIEW');
+  if (patch.field === 'columns') {
+    // Columns address the response, so an unchanged alias wins over a storage move.
+    const columns = JSON.parse(Object.keys(aliases).length ? old : next);
+    for (const column of columns) {
+      for (const key of ['template', 'exportTemplate']) {
+        if (column[key]) column[key] = reportTemplate(column[key], key === 'exportTemplate');
+      }
+    }
+    next = JSON.stringify(columns);
+  }
   if (patch.field === 'resultObjectMapping') {
     const value = JSON.parse(next);
     const mapping = typeof value === 'string' ? JSON.parse(value) : value;
@@ -98,11 +106,46 @@ async function patchConsumer(db: Db, patch: ConsumerPatch) {
     next = JSON.stringify(typeof value === 'string' ? JSON.stringify(mapping) : mapping);
   }
   if (digest(next) !== patch.after || old === next) throw Error('CONSUMER_REVIEW');
-  const result = await collection.updateOne(
-    { _id: row._id, [patch.field]: { $eq: row[patch.field] } },
-    { $set: { [patch.field]: JSON.parse(next) } }
-  );
-  if (!result.modifiedCount) throw Error('CONCURRENT_CONSUMER_EDIT');
+  return JSON.parse(next);
+}
+
+async function patchConsumers(db: Db, storage: Db, table: string, patches: ConsumerPatch[]) {
+  const changes: { row: Document; patch: ConsumerPatch; value: unknown }[] = [];
+  const groups = new Map<
+    string,
+    { original: Document; query: Document; reports: { before: Document; after: Document }[]; patch: ConsumerPatch }
+  >();
+  try {
+    for (const patch of patches) {
+      const row = await db.collection(patch.model).findOne({ key: patch.key });
+      if (!row) continue;
+      const key = patch.model === 'report' ? row.branding + '_' + parsed(row.databaseQuery).queryName : patch.key;
+      if (!groups.has(key)) {
+        const original = await db.collection('namedquery').findOne({ key });
+        if (!original) throw Error();
+        groups.set(key, { original, query: { ...original }, reports: [], patch });
+      }
+      const group = groups.get(key)!;
+      if (group.patch.source !== patch.source || group.patch.target !== patch.target) throw Error();
+      const value = prepare(row, patch, parsed(group.original.resultObjectMapping));
+      if (value === undefined) continue;
+      if (patch.model === 'namedquery') group.query[patch.field] = value;
+      else group.reports.push({ before: row, after: { ...row, columns: value } });
+      changes.push({ row, patch, value });
+    }
+    for (const { original, query, reports, patch } of groups.values()) {
+      if (!reports.length && !changes.some(c => c.patch.key === query.key)) continue;
+      await verifyConsumerOutput(storage, table, query, original, reports, patch);
+    }
+  } catch {
+    throw Error('CONSUMER_REVIEW');
+  }
+  for (const { row, patch, value } of changes) {
+    const result = await db
+      .collection(patch.model)
+      .updateOne({ _id: row._id, [patch.field]: { $eq: row[patch.field] } }, { $set: { [patch.field]: value } });
+    if (!result.modifiedCount) throw Error('CONCURRENT_CONSUMER_EDIT');
+  }
 }
 
 export function reviewedUpgrade(
@@ -168,7 +211,7 @@ export function reviewedUpgrade(
             await collection.updateOne({ _id: row._id, _pendingUpgrade: name }, { $unset: { _pendingUpgrade: '' } });
           }
         }
-        for (const patch of patches) await patchConsumer(models.brandingconfig.getDatastore().manager as Db, patch);
+        await patchConsumers(models.brandingconfig.getDatastore().manager as Db, db, models.record.tableName, patches);
       } catch (error) {
         // Database exceptions may contain the entire document.
         const message = error instanceof Error ? error.message : '';
