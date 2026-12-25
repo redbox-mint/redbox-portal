@@ -1,3 +1,4 @@
+import { safeFieldKey } from './records';
 import { themeFile } from './theme';
 import { presentationConfig } from './renderers';
 import { serviceProvider } from './service-names';
@@ -34,6 +35,13 @@ import {
   credentialPath,
   providerCredential,
 } from './static-config';
+
+// v4 controls mapped to v5 non-persisting components, layout wrappers or
+// explicitly omitted spacers. Descendants are independently inventoried.
+const presentationControls = new Set([
+  'ButtonBarContainer', 'Spacer', 'EventHandler', 'SaveButton', 'CancelButton', 'DeleteButton',
+  'TabNavButton', 'TabOrAccordionContainer', 'TabContentContainer', 'HtmlRaw', 'LinkValueComponent', 'AnchorOrButton',
+]);
 
 export type Review = ReturnType<typeof planMigration>;
 export type Runtime = typeof import('@researchdatabox/redbox-core');
@@ -1062,9 +1070,12 @@ export async function convert(review: Review) {
       hash: hash(source),
       rules,
       warnings: [...new Set(reports.flatMap(r => r.warnings.map(w => w.id)))],
-      fields: [...graph.fields.values()].map(({ path, shape, bindings, name, raw, repeatableDescendant }) => ({
-        path, shape, bindings, repeatableDescendant,
-        name: typeof name === 'string' && /^[\w.-]+$/.test(name) && !credentialPath([name], 'field') ? name : undefined,
+      fields: [...graph.fields.values()].map(({ path, shape, bindings, name, raw, repeatableDescendant, rowTemplate }) => ({
+        path, shape, bindings, repeatableDescendant, rowTemplate,
+        checkbox: raw.class === 'SelectionField' && raw.definition?.controlType === 'checkbox',
+        presentation: presentationControls.has(raw.class) || raw.compClass === 'SpacerComponent' ||
+          (['Container','NotInFormField'].includes(raw.class) && raw.compClass === 'TextBlockComponent'),
+        name: typeof name === 'string' && name.split('.').every(safeFieldKey) ? name : undefined,
         component: typeof raw.class === 'string' && /^\w+$/.test(raw.class) ? raw.class : undefined,
         required: raw.definition?.required === true,
         options: Array.isArray(raw.definition?.options)

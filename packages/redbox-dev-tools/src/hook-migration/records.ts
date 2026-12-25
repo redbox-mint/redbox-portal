@@ -11,8 +11,8 @@ type Summary = Awaited<ReturnType<typeof convert>>['summary'];
 type Field = Summary[number]['fields'][number];
 type Decision = Review['plan']['recordDecisions'][number];
 type Change = 'unchanged' | 'unresolved' | 'missing' | 'moved' | 'reshaped' | 'narrowed';
-const safe = (key: string) =>
-  /^[a-zA-Z_][\w-]*$/.test(key) &&
+export const safeFieldKey = (key: string) =>
+  /^[a-zA-Z_][\w-]*(?::[\w-]+)*$/.test(key) &&
   !['__proto__', 'prototype', 'constructor'].includes(key) &&
   !credentialPath([key], 'field');
 
@@ -40,19 +40,32 @@ function unchecked(node: ContractNode, value: unknown): number {
 
 export function compareField(field: Field, contract: RecordContract, fields: Field[]) {
   const bindings = field.bindings.filter(b => !b.companion);
-  const target = bindings[0]?.dataModel.map(String) ?? [];
-  const parents = fields.filter(f => field.path.startsWith(f.path + '/') && ['object', 'array'].includes(f.shape));
-  const source = [...parents.flatMap(f => [f.name, ...(f.shape === 'array' ? ['0'] : [])]), field.name].flatMap(
-    n => n?.split('.') ?? []
-  );
+  const ancestors = fields.filter(f => field.path.startsWith(f.path + '/'));
+  // v4 repeatable rows persist directly at the array index. The row's
+  // control name identifies the template, never a nested metadata key.
+  const parents = ancestors.filter(f => !f.presentation && !f.rowTemplate && ['object', 'array'].includes(f.shape));
+  const array = parents.at(-1);
+  const template = field.rowTemplate && array?.shape === 'array';
+  const arrayBindings = template ? array.bindings.filter(b => !b.companion) : [];
+  const inferred = template && !bindings.length && arrayBindings.length === 1;
+  const target = inferred
+    ? [...arrayBindings[0].dataModel.map(String), '0']
+    : (bindings[0]?.dataModel.map(String) ?? []);
+  const source = [
+    ...parents.flatMap(f => [f.name, ...(f.shape === 'array' ? ['0'] : [])]),
+    ...(template ? [] : [field.name]),
+  ].flatMap(n => n?.split('.') ?? []);
+  function narrowed(values: string[] | undefined, allowed: readonly unknown[] | undefined) {
+    return !!allowed && (!values?.length || values.some(o => !allowed.some(v => hash(json(v)) === o)));
+  }
   const node = resolve(contract.root, target);
   function classify(): Change {
     if (
-      !field.name ||
-      !source.every(k => safe(k) || k === '0') ||
-      bindings.length !== 1 ||
+      (!template && !field.name) ||
+      !source.every(k => safeFieldKey(k) || k === '0') ||
+      (!inferred && bindings.length !== 1) ||
       !target.length ||
-      target.some(k => !safe(k) && !/^\d+$/.test(k)) ||
+      target.some(k => !safeFieldKey(k) && !/^\d+$/.test(k)) ||
       parents.some(f => !f.name)
     )
       return 'unresolved';
@@ -71,15 +84,22 @@ export function compareField(field: Field, contract: RecordContract, fields: Fie
     if (node.kind !== 'scalar') {
       const children = fields.filter(f => f.path.startsWith(field.path + '/'));
       const object = node.kind === 'array' ? node.items : node;
-      if (object.kind !== 'object' || !children.length) return 'unresolved';
-      if (Object.keys(object.properties).some(k => !children.some(c => c.name === k))) return 'reshaped';
+      if (node.kind === 'array' && object.kind === 'scalar') {
+        const templates = children.filter(
+          c => c.rowTemplate && /^\/definition\/fields\/\d+$/.test(c.path.slice(field.path.length))
+        );
+        const item = templates.length === 1 ? templates[0] : undefined;
+        const shape = field.checkbox ? 'string' : item?.shape;
+        if (!shape) return 'unresolved';
+        if (object.scalarType !== shape) return 'reshaped';
+        if (narrowed(item?.options ?? field.options, object.enum)) return 'narrowed';
+      } else {
+        if (object.kind !== 'object' || !children.length) return 'unresolved';
+        if (Object.keys(object.properties).some(k => !children.some(c => !c.rowTemplate && c.name === k)))
+          return 'reshaped';
+      }
     }
-    if (
-      node.kind === 'scalar' &&
-      node.enum &&
-      (!field.options || field.options.some((o: string) => !node.enum!.some(v => hash(json(v)) === o)))
-    )
-      return 'narrowed';
+    if (node.kind === 'scalar' && narrowed(field.options, node.enum)) return 'narrowed';
     if (
       contract.validatorSummaries.some(
         v => v.pointers.some(p => p === '/' + target.join('/')) && (v.code !== 'form.required' || !field.required)
@@ -92,8 +112,8 @@ export function compareField(field: Field, contract: RecordContract, fields: Fie
   return {
     path: field.path,
     shape: field.shape as string,
-    source: source.every(k => safe(k) || k === '0') ? source : [],
-    target: target.every(k => safe(k) || /^\d+$/.test(k)) ? target : [],
+    source: source.every(k => safeFieldKey(k) || k === '0') ? source : [],
+    target: target.every(k => safeFieldKey(k) || /^\d+$/.test(k)) ? target : [],
     change: classify(),
   };
 }
@@ -142,13 +162,15 @@ export async function recordEvidence(
   const business = { passed: 0, failed: 0, unresolved: 0, issues: {} as Record<string, number> };
   function unresolvedFields(legacy: Summary[number] | undefined) {
     return (
-      legacy?.fields.map(({ path, shape }) => ({
-        path,
-        shape,
-        change: 'unresolved',
-        reviewed: false,
-        evidence: hash(json([plan.fingerprint, legacy.hash, path])),
-      })) ?? []
+      legacy?.fields
+        .filter(f => !f.presentation)
+        .map(({ path, shape }) => ({
+          path,
+          shape,
+          change: 'unresolved',
+          reviewed: false,
+          evidence: hash(json([plan.fingerprint, legacy.hash, path])),
+        })) ?? []
     );
   }
   const contexts = [];
@@ -198,7 +220,7 @@ export async function recordEvidence(
         maxValidationErrors: limits.maxDiagnostics,
       });
       const rows: Row[] = legacy.fields
-        .filter(f => !['SaveButton', 'CancelButton', 'DeleteButton'].includes(f.component ?? ''))
+        .filter(f => !f.presentation)
         .map(field => {
           const row = compareField(field, contract, legacy.fields);
           const evidence = hash(json([plan.fingerprint, legacy.hash, artifact.digest, row]));
@@ -217,7 +239,7 @@ export async function recordEvidence(
           unresolved++;
           rows.push({
             path: '',
-            source: item.path.split('.').every(safe) ? item.path.split('.') : [],
+            source: item.path.split('.').every(safeFieldKey) ? item.path.split('.') : [],
             target: [],
             shape: 'unknown',
             change: 'unresolved',

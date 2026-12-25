@@ -43,6 +43,67 @@ describe('migrate-hook publication', function () {
     fs.rmSync(root, { recursive: true, force: true });
   });
 
+  it('compares stock v4.6.1 draft and dataRecord controls against their compiled metadata', async () => {
+    const fields = readJson(path.join(__dirname, '../resources/hook-migration/v4.6.1-record-fields.json'));
+    const title = { class: 'TextField', definition: { name: 'title' } };
+    fs.unlinkSync(file('old/legacy-form-config/title.js'));
+    fs.writeFileSync(
+      file('old/config/form.js'),
+      'exports.form=' +
+        json({
+          forms: {
+            draft: { fields: [title, ...fields] },
+            review: { fields: [title] },
+          },
+        })
+    );
+    plan();
+    await apply(planFile(), false, false);
+    const { review } = reviewed(planFile());
+    const core = require('@researchdatabox/redbox-core');
+    const converted = await convert(review);
+    const merged = verifyConfig(core, review, converted.config);
+    const summary = readJson(file('review/summary.json')).forms;
+    fs.mkdirSync(file('private'));
+    fs.writeFileSync(
+      file('private/draft.json'),
+      json({
+        metaMetadata: { type: 'rdmp' },
+        workflow: { stage: 'draft' },
+        metadata: {
+          title: 'test',
+          finalKeywords: ['example'],
+          'dc:relation_bibo:Website': 'example',
+          related_publications: [{ related_url: 'example', related_title: 'test' }],
+          'agls:protectiveMarking_dc:type': [fields[2].definition.options[0].value],
+        },
+      })
+    );
+    const result = await recordEvidence(core, review.plan, summary, converted.emitted, merged, file('private'));
+    const rows = readJson(file('review/' + result.name)).contexts.find((c: any) => c.id === 'draft').rows;
+    assert.equal(result.structural.passed, 1);
+    assert.equal(result.business.passed, 1);
+    assert.deepEqual(
+      rows.filter((r: any) => !['unchanged', 'narrowed'].includes(r.change)),
+      []
+    );
+    assert.deepEqual(
+      rows.map((r: any) => r.source.join('.')).sort(),
+      [
+        'title',
+        'dc:relation_bibo:Website',
+        'finalKeywords',
+        'finalKeywords.0',
+        'agls:protectiveMarking_dc:type',
+        'related_publications',
+        'related_publications.0',
+        'related_publications.0.related_url',
+        'related_publications.0.related_title',
+        'related_publications.0.related_notes',
+      ].sort()
+    );
+  });
+
   it('checks private records with the compiled contract and real validators without copying payloads', async () => {
     plan();
     await apply(planFile(), false, false);

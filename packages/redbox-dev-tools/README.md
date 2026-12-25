@@ -474,7 +474,10 @@ redbox-dev-tools migrate-hook plan --from v4 --to v5 --out review --live-invento
 
 Keep the same plan options on reruns, including the matching portal base when
 needed. Inspect the capture for brands, counts, ordered index keys and options,
-PathRule roles, record types and stages, GridFS totals and queued jobs. Partial
+PathRule roles, record types and stages, GridFS totals and queued jobs.
+Views are listed separately without indexes. Review any `collection-read`
+errors and `path-redacted` findings privately. Only known route segments and
+parameter names appear in the capture. Partial
 filter values and collation details require inspection on the restored copy.
 The plan binds the capture digest. Missing stores, future timestamps, captures
 over 24 hours old and unknown or mismatched releases need review. Omit the
@@ -484,7 +487,9 @@ independent evidence.
 After apply, verify writes a private `shapes-<digest>.json` beside the plan.
 Its filename binds the report and any record sample. Compare each workflow
 step and field with its source and target paths. An array index of zero
-represents the item template. In `decisions.json`, add a top-level `records`
+represents the item template. A repeatable group stores children directly
+under that index. Layout controls and row-template names add no metadata keys.
+In `decisions.json`, add a top-level `records`
 array alongside `decisions`. For each change, supply an object with the
 reported `evidence` digest and `action`. Choose `validate` for a narrowed
 field on the same path or `move` for an unambiguous top-level scalar rename.

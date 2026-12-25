@@ -1,0 +1,152 @@
+[
+  {
+    "class": "RepeatableContainer",
+    "compClass": "RepeatableTextfieldComponent",
+    "definition": {
+      "label": "@dmpt-finalKeywords",
+      "help": "@dmpt-finalKeywords-help",
+      "name": "finalKeywords",
+      "required": true,
+      "fields": [
+        {
+          "class": "TextField",
+          "definition": {
+            "required": true,
+            "type": "text",
+            "validationMessages": {
+              "required": "@dataRecord-keywords-required"
+            }
+          }
+        }
+      ]
+    }
+  },
+  {
+    "class": "TextField",
+    "definition": {
+      "name": "dc:relation_bibo:Website",
+      "label": "@dmpt-project-website",
+      "help": "@dmpt-project-website-help",
+      "type": "text"
+    }
+  },
+  {
+    "class": "SelectionField",
+    "compClass": "SelectionFieldComponent",
+    "definition": {
+      "name": "agls:protectiveMarking_dc:type",
+      "label": "@dmpt-agls:protectiveMarking_dc:type",
+      "help": "@dmpt-agls:protectiveMarking_dc:type-help",
+      "controlType": "checkbox",
+      "options": [
+        {
+          "value": "agls:protectiveMarking_dc:type.redbox:CommerciallySensitive",
+          "label": "@dmpt-agls:protectiveMarking_dc:type-commercial"
+        },
+        {
+          "value": "agls:protectiveMarking_dc:type.redbox:CulturallySensitive",
+          "label": "@dmpt-agls:protectiveMarking_dc:type-cultural"
+        },
+        {
+          "value": "agls:protectiveMarking_dc:type.redbox:SecurityClassified",
+          "label": "@dmpt-agls:protectiveMarking_dc:type-security"
+        },
+        {
+          "value": "agls:protectiveMarking_dc:type.redbox:NonPublic",
+          "label": "@dmpt-agls:protectiveMarking_dc:type-nonPublic"
+        }
+      ]
+    }
+  },
+  {
+    "class": "ButtonBarContainer",
+    "compClass": "ButtonBarContainerComponent",
+    "definition": {
+      "fields": [
+        {
+          "class": "Spacer",
+          "definition": {
+            "width": "50px",
+            "height": "inherit"
+          }
+        },
+        {
+          "class": "CancelButton",
+          "definition": {
+            "label": "@close-button"
+          }
+        }
+      ]
+    }
+  },
+  {
+    "class": "RepeatableContainer",
+    "compClass": "RepeatableGroupComponent",
+    "definition": {
+      "name": "related_publications",
+      "label": "@dmpt-related-publication",
+      "help": "@dmpt-related-publication-help",
+      "forceClone": [
+        "fields"
+      ],
+      "fields": [
+        {
+          "class": "Container",
+          "compClass": "GenericGroupComponent",
+          "definition": {
+            "name": "related_publication",
+            "cssClasses": "form-inline",
+            "fields": [
+              {
+                "class": "LinkValueComponent",
+                "viewOnly": true,
+                "definition": {
+                  "name": "related_url",
+                  "label": "@dmpt-related-publication-url",
+                  "type": "text",
+                  "groupName": "related_publication",
+                  "groupClasses": "width-30",
+                  "cssClasses": "width-80 form-control"
+                }
+              },
+              {
+                "class": "TextField",
+                "definition": {
+                  "name": "related_url",
+                  "label": "@dmpt-related-publication-url",
+                  "type": "text",
+                  "groupName": "related_publication",
+                  "groupClasses": "width-30",
+                  "cssClasses": "width-80 form-control"
+                }
+              },
+              {
+                "class": "TextField",
+                "definition": {
+                  "name": "related_title",
+                  "label": "@dmpt-related-publication-title",
+                  "type": "text",
+                  "groupName": "related_publication",
+                  "groupClasses": "width-30",
+                  "cssClasses": "width-80 form-control"
+                }
+              },
+              {
+                "class": "TextArea",
+                "definition": {
+                  "name": "related_notes",
+                  "label": "@dmpt-related-publication-notes",
+                  "type": "text",
+                  "groupName": "related_publication",
+                  "groupClasses": "width-30",
+                  "cssClasses": "width-80 form-control",
+                  "rows": "1"
+                }
+              }
+            ]
+          }
+        }
+      ]
+    }
+  }
+]

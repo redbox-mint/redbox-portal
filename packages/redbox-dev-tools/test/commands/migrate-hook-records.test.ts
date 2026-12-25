@@ -4,7 +4,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { RecordContract, ContractNode } from '@researchdatabox/redbox-core';
 import { compareField, transform } from '../../src/hook-migration/records';
-import { liveEvidence } from '../../src/hook-migration/live-inventory';
+import { runInNewContext } from 'node:vm';
+import { inventoryScript, liveEvidence } from '../../src/hook-migration/live-inventory';
 
 describe('compatibility evidence', () => {
   it('compares nested array items, partial nodes, narrowing and missing bindings', () => {
@@ -18,6 +19,9 @@ describe('compatibility evidence', () => {
       required: false,
       options: undefined,
       repeatableDescendant: false,
+      rowTemplate: false,
+      checkbox: false,
+      presentation: false,
     };
     function contract(properties: Record<string, ContractNode>) {
       return {
@@ -54,8 +58,65 @@ describe('compatibility evidence', () => {
         items: { kind: 'object', nullable: false, properties: { title: text }, unknownProperties: 'declared' },
       },
     });
+    const array = contract({ rows: { kind: 'array', nullable: false, items: text } });
+    const repeat = { ...parent, bindings: [{ pointer: '/rows', dataModel: ['rows'], companion: false }] };
+    const template = {
+      ...field,
+      name: undefined,
+      bindings: [],
+      rowTemplate: true,
+      path: '/fields/0/definition/fields/0',
+    };
+    assert.equal(compareField(repeat, array, [repeat, template]).change, 'unchanged');
+    assert.equal(compareField(template, array, [repeat, template]).change, 'unchanged');
+    assert.equal(compareField(repeat, array, [repeat, { ...template, shape: 'boolean' }]).change, 'reshaped');
+    assert.equal(
+      compareField(
+        { ...repeat, checkbox: true, options: ['lost'] },
+        contract({ rows: { kind: 'array', nullable: false, items: { ...text, enum: ['allowed'] } } }),
+        []
+      ).change,
+      'narrowed'
+    );
     assert.equal(compareField(child, nested, [parent, child]).change, 'unchanged');
     assert.equal(compareField({ ...child, shape: 'boolean' }, nested, [parent, child]).change, 'reshaped');
+  });
+
+  it('keeps a failed namespace and private routes out of the rest of the capture', async () => {
+    const secret = '0123456789abcdef'.repeat(2);
+    const paths = ['/:branding/:portal/record/delete(/*)', '/:branding/:portal/webhook/' + secret + '/apiKey/:private'];
+    const db = {
+      version: () => '9.0.4',
+      getSiblingDB: () => db,
+      getCollectionInfos: () => [
+        { name: 'a', type: 'collection' },
+        { name: 'report', type: 'view' },
+        { name: 'z', type: 'collection' },
+      ],
+      getCollection: (name: string) => ({
+        getIndexes: () => {
+          if (name === 'a') throw Error(secret);
+          return [];
+        },
+        countDocuments: () => 1,
+      }),
+      role: { find: () => ({ toArray: () => [{ _id: 1, name: 'Admin' }] }) },
+      pathrule: { find: () => ({ toArray: () => paths.map(path => ({ path, role: 1 })) }) },
+    };
+    let output = '';
+    await runInNewContext(inventoryScript(), {
+      db,
+      process: { env: { REDBOX_SOURCE_VERSION: '4.6.1' } },
+      print: (s: string) => (output = s),
+    });
+    assert(!output.includes(secret));
+    const report = JSON.parse(output);
+    assert.equal(report.rules[0].path, paths[0]);
+    assert.equal(report.rules[1].path, '/:branding/:portal/webhook/redacted/redacted/redacted');
+    assert.equal(report.missing.filter((code: string) => code === 'path-redacted').length, 3);
+    assert.deepEqual(report.views[0], { store: 'portal', name: 'report' });
+    assert.equal(report.collections[0].error, 'collection-read');
+    assert.equal(report.collections[1].count, 1);
   });
 
   it('rejects arbitrary inventory data and flags incomplete, stale or mismatched captures', () => {
