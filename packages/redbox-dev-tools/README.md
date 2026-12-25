@@ -425,7 +425,7 @@ CommonJS exports and fingerprints of known values. Runtime expressions, dynamic
 patches and compiled registrations still need verification. This command only
 plans changes. Keep the review directory outside both hooks and out of Git.
 
-### Apply and verify a configuration-driven hook
+### Apply and verify a hook
 
 Use Node 24 and install the released CLI with its matching core. Run
 `redbox-dev-tools migrate-hook --help` to see the subcommands. The version
@@ -434,10 +434,10 @@ Keep the original package name. Supply an explicit v4 `sails.hookName` with
 `--hook-name`. Otherwise init follows Sails and strips the npm scope and
 `sails-hook-` prefix, so `@org/sails-hook-client` registers as `client`.
 
-The `config` group includes the package, linked workflow forms, registration
+The `config` group includes the package, linked workflow forms, code, registration
 functions and their tests. Those files change together. The converter accepts
-literal data and never imports legacy modules. It blocks custom lifecycle code,
-ambiguous collisions, unresolved lookups, manual replacements and unsupported
+literal data and selected code patterns without importing legacy modules. It blocks
+ambiguous collisions, unresolved lookups, unsupported lifecycle code and unsupported
 form rules. Port those separately. For independent development files, presentation
 assets, root documentation and ignore files, use `--only config` on both apply
 and verify. Those files stay in the inventory for review. This scope
@@ -495,6 +495,66 @@ and npm package contents. Only verify trusted v5 dependencies and test code.
 Add `--integration` for the generated Docker Compose registration tests. Use
 a disposable Docker environment with ports 1500, 27017 and 8983 available.
 Test actual save permissions and production startup separately.
+
+#### Port a service or controller
+
+The CLI can convert a small set of JS and TS services with a single
+`module.exports` or default object export. Each method must return a simple
+expression over typed primitive parameters, short numeric constants, booleans,
+null or calls to imported default functions under `typescript/lib` or
+`typescript/helpers`. For example, this pair becomes a lazy service and a
+supporting module. A JS specifier can resolve to the corresponding TS source.
+
+```ts
+// typescript/lib/double.ts
+export default (n: number) => n * 2;
+
+// typescript/api/services/ClientService.ts
+import double from '../../lib/double.js';
+export default { score(n: number) { return double(n); } };
+```
+
+If planning reports `CODE_PORT_REQUIRED`, review the source locations.
+For `RXJS_PROMISE_REVIEW`, check whether the caller needs the first or last
+emission. For `WATERLINE_REVIEW`, check completion, error handling and whether
+the caller needs updated rows. Resolve implicit parameter types and review
+globals and core inheritance. Keep credentials outside source files.
+
+For example, to port a custom `api/services/ClientService.js`, write the
+implementation in `v5/src/ports/ClientService.ts`. Use a default object
+export with explicit methods. Run plan again **after writing the port**,
+then copy the matching contribution's current id and evidence into a
+decision in `review/decisions.json`.
+
+```json
+{
+  "id": "<contribution id>",
+  "evidence": "<current evidence hash>",
+  "choice": { "action": "manual", "target": "src/ports/ClientService.ts" }
+}
+```
+
+Repeat plan, apply and verify. A change under `src/ports/` invalidates
+the review. The CLI never manages these files. Only verify implementations
+you trust. The compiled hook and tests execute during verification.
+
+* Services and controllers use a default object with methods. Policy ports
+  export a middleware function, models a non-empty definition object and
+  `api/bootstrap.js` an async function executed after core bootstrap.
+* A single `initialize` containing only a literal `sails.after` wait on
+  supported built-in hooks (orm, http, policies, views or services) accepts
+  a manual default async function receiving Sails. Port the work inside
+  the callback. The generated initializer waits before calling the port.
+  Review custom companion dependencies, cycles and multi-phase startup separately.
+* Use literal method and path entries in `config/routes.js` and explicit
+  controller/action policy chains in `config/policies.js`. Preserve
+  `skipAssets: false` on file-like routes. API routes require lowercase
+  verbs, a webservice controller object and the exact core contract policy
+  chain. The CLI checks the Sails route table against the API contracts.
+  Dynamic routes, disabled CSRF, unresolved policies and overrides need review.
+* Verification checks actual registrations, method references and packaged
+  modules. Exercise business logic, access rules, jobs and bootstrap effects
+  in a disposable portal before deployment.
 
 #### Configuration paths checked during migration
 
@@ -624,8 +684,8 @@ do not test filesystem permissions or migrate existing attachments.
   in the target. Move private assets outside the package. For `STALE_DIST`,
   preserve any edits, move the old dist directory aside and run `npm run compile`.
   Verification compares existing packaged output with a clean build.
-* For `UNRESOLVED_ROUTE`, review the route and its controller together. The
-  configuration-only migration cannot establish controller availability.
+* For `UNRESOLVED_ROUTE`, review the route and its controller together. Check
+  the exact controller name, method, policy and route conflicts with core.
 * For stale plans, regenerate the plan with the same arguments and inspect
   changes before applying. Keep decisions and overrides outside both hooks.
   A changed input invalidates old evidence. Never edit plan.json by hand.
