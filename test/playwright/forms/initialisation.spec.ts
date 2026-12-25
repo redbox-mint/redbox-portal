@@ -45,6 +45,7 @@ test('F01 initialisation modes hydrate defaults, stored values and a read-only f
       navigate(),
     ]);
     if (!response.ok()) throw new Error(`Saved form request failed: HTTP ${response.status()}`);
+    expect(await response.finished()).toBeNull();
     await response.body();
   };
   await openSaved(() => adminPage.goto(`/default/rdmp/record/edit/${owned.oid}`));

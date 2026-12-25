@@ -3,10 +3,15 @@
   "version": "1.0.0",
   "description": "ReDBox development extension. Supplies the demo record types, workflows, dashboards and forms that ship with the core repo for development and testing only. Not installed into client or published production images.",
   "main": "dist/index.js",
-  "redbox": { "extension": "./extension" },
+  "redbox": {
+    "extension": "./extension"
+  },
   "types": "dist/index.d.ts",
   "exports": {
-    "./extension": {"types": "./dist/extension.d.ts", "default": "./dist/extension.js"},
+    "./extension": {
+      "types": "./dist/extension.d.ts",
+      "default": "./dist/extension.js"
+    },
     ".": {
       "types": "./dist/index.d.ts",
       "default": "./dist/index.js"
@@ -39,7 +44,7 @@
   },
   "devDependencies": {
     "@researchdatabox/redbox-dev-tools": "file:../redbox-dev-tools",
-    "@types/node": "26.6.6",
+    "@types/node": "26.6.12",
     "typescript": "5.9.3"
   }
 }

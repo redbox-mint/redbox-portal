@@ -59,7 +59,7 @@ portal server packages, and writes the resolved path to
 ## Native host requirements
 
 Build the matching portal test image from the portal checkout with
-    docker build --target test -t redbox-portal:hook-test-26.14.0 .
+    docker build --target test -t redbox-portal:hook-test-26.15.1 .
 Use a disposable local Docker environment. The image supplies the compiled portal, storage and development extensions,
 browser assets, Mocha, ts-node and NYC. The generated Dockerfile packs the compiled hook into that image.
 Install the exact core and dev-tools releases before running dev:run. The mounted hook compiles at startup.

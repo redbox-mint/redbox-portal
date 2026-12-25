@@ -36,13 +36,26 @@ export async function saveForm(page: Page): Promise<void> {
   await expect(page.locator('redbox-form-save-status [role="status"]')).toContainText(/saved|success/i);
 }
 
-export async function preloadSaveFeedbackFont(page: Page): Promise<void> {
+export async function preloadSaveFeedback(page: Page, method: 'POST' | 'PUT'): Promise<void> {
   // A save can briefly render semibold feedback just before leaving the editor.
   // Load the face before clicking so the browser can finish that request.
-  await page.evaluate(async () => {
+  await page.evaluate(async creating => {
     const family = getComputedStyle(document.body).fontFamily;
     await document.fonts.load(`600 1em ${family}`);
-  });
+    if (!creating) return;
+
+    // The create redirect renders the spinner just as the old document unloads.
+    // A preload lets Chromium reuse the image even with Playwright routing enabled.
+    await new Promise<void>((resolve, reject) => {
+      const link = document.createElement('link');
+      link.rel = 'preload';
+      link.as = 'image';
+      link.href = '/images/loading.svg';
+      link.onload = () => resolve();
+      link.onerror = () => reject(new Error(`Failed to preload ${link.href}`));
+      document.head.append(link);
+    });
+  }, method === 'POST');
 }
 
 export async function waitForFormReload(page: Page, ready: Locator): Promise<void> {
@@ -59,7 +72,7 @@ export async function saveAndReload(
   url: RegExp,
   ready: Locator,
 ) {
-  await preloadSaveFeedbackFont(page);
+  await preloadSaveFeedback(page, method);
   const gate = new ResponseGate(page, { method, url });
   await gate.install();
   try {

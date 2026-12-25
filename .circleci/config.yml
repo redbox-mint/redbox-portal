@@ -5,7 +5,7 @@ jobs:
         type: boolean
         default: false
     docker:
-      - image: 'cimg/node:26.14.0@sha256:6d029ba350c8d1d7087c341406f42c1955db9858d582c2c080e5fc1fa5fa68e4'
+      - image: 'cimg/node:26.15.1@sha256:2c82624604da9cc0fc67ab744e913c72c15a7bd65ad2f1add6fa41ae272781da'
     resource_class: large
     environment:
       STAGING_RUN_ID: << pipeline.id >>
@@ -89,7 +89,7 @@ jobs:
           destination: image-equivalence
   generate-api-docs:
     docker:
-      - image: 'cimg/node:26.14.0@sha256:6d029ba350c8d1d7087c341406f42c1955db9858d582c2c080e5fc1fa5fa68e4'
+      - image: 'cimg/node:26.15.1@sha256:2c82624604da9cc0fc67ab744e913c72c15a7bd65ad2f1add6fa41ae272781da'
     resource_class: large
     steps:
       - checkout
@@ -137,7 +137,7 @@ jobs:
             - ~/.npm
   refresh-dependabot-package-locks:
     docker:
-      - image: 'cimg/node:26.14.0@sha256:6d029ba350c8d1d7087c341406f42c1955db9858d582c2c080e5fc1fa5fa68e4'
+      - image: 'cimg/node:26.15.1@sha256:2c82624604da9cc0fc67ab744e913c72c15a7bd65ad2f1add6fa41ae272781da'
     steps:
       - add_ssh_keys:
           fingerprints:
@@ -176,7 +176,7 @@ jobs:
             git push origin "HEAD:${CIRCLE_BRANCH}"
   build-runtime-pdfgen:
     docker:
-      - image: 'cimg/node:26.14.0@sha256:6d029ba350c8d1d7087c341406f42c1955db9858d582c2c080e5fc1fa5fa68e4'
+      - image: 'cimg/node:26.15.1@sha256:2c82624604da9cc0fc67ab744e913c72c15a7bd65ad2f1add6fa41ae272781da'
     resource_class: large
     steps:
       - checkout
@@ -936,7 +936,7 @@ jobs:
           path: packages/redbox-core/support/junit
   test-agenda-sqs-backend:
     docker:
-      - image: 'cimg/node:26.14.0@sha256:6d029ba350c8d1d7087c341406f42c1955db9858d582c2c080e5fc1fa5fa68e4'
+      - image: 'cimg/node:26.15.1@sha256:2c82624604da9cc0fc67ab744e913c72c15a7bd65ad2f1add6fa41ae272781da'
     resource_class: medium
     steps:
       - checkout
@@ -974,7 +974,7 @@ jobs:
             - ~/.npm
   test-rva-registry:
     docker:
-      - image: 'cimg/node:26.14.0@sha256:6d029ba350c8d1d7087c341406f42c1955db9858d582c2c080e5fc1fa5fa68e4'
+      - image: 'cimg/node:26.15.1@sha256:2c82624604da9cc0fc67ab744e913c72c15a7bd65ad2f1add6fa41ae272781da'
     resource_class: medium
     steps:
       - checkout
@@ -1133,7 +1133,7 @@ jobs:
             - ~/.npm
   lint-redbox-core:
     docker:
-      - image: 'cimg/node:26.14.0@sha256:6d029ba350c8d1d7087c341406f42c1955db9858d582c2c080e5fc1fa5fa68e4'
+      - image: 'cimg/node:26.15.1@sha256:2c82624604da9cc0fc67ab744e913c72c15a7bd65ad2f1add6fa41ae272781da'
     resource_class: medium
     steps:
       - checkout
@@ -1223,7 +1223,7 @@ jobs:
         type: string
         default: 'latest'
     docker:
-      - image: 'cimg/node:26.14.0@sha256:6d029ba350c8d1d7087c341406f42c1955db9858d582c2c080e5fc1fa5fa68e4'
+      - image: 'cimg/node:26.15.1@sha256:2c82624604da9cc0fc67ab744e913c72c15a7bd65ad2f1add6fa41ae272781da'
     resource_class: medium
     steps:
       - checkout
@@ -1258,7 +1258,7 @@ jobs:
         type: enum
         enum: [pdfgen]
     docker:
-      - image: 'cimg/node:26.14.0@sha256:6d029ba350c8d1d7087c341406f42c1955db9858d582c2c080e5fc1fa5fa68e4'
+      - image: 'cimg/node:26.15.1@sha256:2c82624604da9cc0fc67ab744e913c72c15a7bd65ad2f1add6fa41ae272781da'
     resource_class: large
     environment:
       STAGING_RUN_ID: << pipeline.id >>
@@ -1307,7 +1307,7 @@ jobs:
         type: enum
         enum: [amd64, arm64]
     docker:
-      - image: 'cimg/node:26.14.0@sha256:6d029ba350c8d1d7087c341406f42c1955db9858d582c2c080e5fc1fa5fa68e4'
+      - image: 'cimg/node:26.15.1@sha256:2c82624604da9cc0fc67ab744e913c72c15a7bd65ad2f1add6fa41ae272781da'
     environment:
       STAGING_RUN_ID: << pipeline.id >>
     steps:
@@ -1330,7 +1330,7 @@ jobs:
         type: enum
         enum: [runtime, pdfgen]
     docker:
-      - image: 'cimg/node:26.14.0@sha256:6d029ba350c8d1d7087c341406f42c1955db9858d582c2c080e5fc1fa5fa68e4'
+      - image: 'cimg/node:26.15.1@sha256:2c82624604da9cc0fc67ab744e913c72c15a7bd65ad2f1add6fa41ae272781da'
     environment:
       STAGING_RUN_ID: << pipeline.id >>
     steps:
@@ -1341,7 +1341,7 @@ jobs:
           command: bash support/build/docker-staging.sh manifest << parameters.variant >>
   deploy:
     docker:
-      - image: 'cimg/node:26.14.0@sha256:6d029ba350c8d1d7087c341406f42c1955db9858d582c2c080e5fc1fa5fa68e4'
+      - image: 'cimg/node:26.15.1@sha256:2c82624604da9cc0fc67ab744e913c72c15a7bd65ad2f1add6fa41ae272781da'
     steps:
       - checkout
       - setup_remote_docker
@@ -1357,7 +1357,7 @@ jobs:
             docker push "${REPO}:${DEPLOY_TAG}-amd64"
   publish-runtime-amd64:
     docker:
-      - image: 'cimg/node:26.14.0@sha256:6d029ba350c8d1d7087c341406f42c1955db9858d582c2c080e5fc1fa5fa68e4'
+      - image: 'cimg/node:26.15.1@sha256:2c82624604da9cc0fc67ab744e913c72c15a7bd65ad2f1add6fa41ae272781da'
     resource_class: large
     steps:
       - checkout
@@ -1379,7 +1379,7 @@ jobs:
           command: chmod +x support/build/docker-publish-arm64-variant.sh && support/build/docker-publish-arm64-variant.sh runtime ""
   publish-runtime-pdfgen-amd64:
     docker:
-      - image: 'cimg/node:26.14.0@sha256:6d029ba350c8d1d7087c341406f42c1955db9858d582c2c080e5fc1fa5fa68e4'
+      - image: 'cimg/node:26.15.1@sha256:2c82624604da9cc0fc67ab744e913c72c15a7bd65ad2f1add6fa41ae272781da'
     resource_class: large
     steps:
       - checkout
@@ -1401,7 +1401,7 @@ jobs:
           command: chmod +x support/build/docker-publish-arm64-variant.sh && support/build/docker-publish-arm64-variant.sh runtime_pdfgen "-pdfgen"
   deploy-runtime-pdfgen:
     docker:
-      - image: 'cimg/node:26.14.0@sha256:6d029ba350c8d1d7087c341406f42c1955db9858d582c2c080e5fc1fa5fa68e4'
+      - image: 'cimg/node:26.15.1@sha256:2c82624604da9cc0fc67ab744e913c72c15a7bd65ad2f1add6fa41ae272781da'
     steps:
       - checkout
       - setup_remote_docker
@@ -1440,7 +1440,7 @@ jobs:
           command: chmod +x support/build/docker-publish-arm64-variant.sh && support/build/docker-publish-arm64-variant.sh runtime_pdfgen "-pdfgen"
   publish-manifest:
     docker:
-      - image: 'cimg/node:26.14.0@sha256:6d029ba350c8d1d7087c341406f42c1955db9858d582c2c080e5fc1fa5fa68e4'
+      - image: 'cimg/node:26.15.1@sha256:2c82624604da9cc0fc67ab744e913c72c15a7bd65ad2f1add6fa41ae272781da'
     steps:
       - checkout
       - setup_remote_docker
@@ -1449,7 +1449,7 @@ jobs:
           command: chmod +x support/build/docker-publish-manifest.sh && support/build/docker-publish-manifest.sh
   publish-runtime-pdfgen-manifest:
     docker:
-      - image: 'cimg/node:26.14.0@sha256:6d029ba350c8d1d7087c341406f42c1955db9858d582c2c080e5fc1fa5fa68e4'
+      - image: 'cimg/node:26.15.1@sha256:2c82624604da9cc0fc67ab744e913c72c15a7bd65ad2f1add6fa41ae272781da'
     steps:
       - checkout
       - setup_remote_docker
@@ -1504,7 +1504,7 @@ jobs:
             - ~/.npm
   publish-wiki:
     docker:
-      - image: 'cimg/node:26.14.0@sha256:6d029ba350c8d1d7087c341406f42c1955db9858d582c2c080e5fc1fa5fa68e4'
+      - image: 'cimg/node:26.15.1@sha256:2c82624604da9cc0fc67ab744e913c72c15a7bd65ad2f1add6fa41ae272781da'
     steps:
       - add_ssh_keys:
           fingerprints:

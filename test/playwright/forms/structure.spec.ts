@@ -63,6 +63,9 @@ test('F17 structure-nested-repeatables hydrate, add, remove and reindex at both 
   await expect(teams).toHaveCount(2);
   await expect(field(teams.nth(0), 'Team name')).toHaveValue('Beta');
   await remove(members(0).nth(0));
+  // Removal can leave the old row mounted until Angular finishes reindexing.
+  await expect(members(0)).toHaveCount(1);
+  await expect(field(members(0).nth(0), 'Member name')).toHaveValue('Bea');
   await field(members(0).nth(0), 'Member email').fill('bea-reindexed@example.test');
   await saveForm(adminPage);
   await adminPage.reload();

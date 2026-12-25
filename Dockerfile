@@ -1,6 +1,6 @@
 # syntax=docker/dockerfile:1@sha256:87999aa3d42bdc6bea60565083ee17e86d1f3339802f543c0d03998580f9cb89
 
-FROM node:26.14.0-bookworm@sha256:9f86aa4ebc43c4d83c6c53ed61ec5b969a5204c6c59af9ff36a1d566b9b6218f AS base
+FROM node:26.15.1-bookworm@sha256:6b66aa7127c32ec7d85f8848f27144d574d5a8dae9616489ade726b912329eae AS base
 RUN npm install --global npm@11.20.0 --ignore-scripts --no-audit
 
 ENV DEBIAN_FRONTEND=noninteractive
@@ -144,7 +144,7 @@ RUN rm -f config/env/integrationtest.js
 RUN find packages -type d -name node_modules -prune -exec rm -rf '{}' +
 COPY --from=prod-deps /opt/redbox-portal/packages ./packages
 
-FROM node:26.14-bookworm-slim@sha256:c54438ba7af5c051f986abcbd084d07111a0c442343f3c27941806a4dddcb57c AS runtime
+FROM node:26.15.1-bookworm-slim@sha256:7aca44a7e957ff8170d0ea1fcfdc4c5828cd31927abd829007d4e5b668ad207e AS runtime
 RUN npm install --global npm@11.20.0 --ignore-scripts --no-audit
 
 ENV NODE_ENV=production

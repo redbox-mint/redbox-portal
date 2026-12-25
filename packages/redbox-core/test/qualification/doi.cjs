@@ -16,7 +16,7 @@ const { openStorage } = require('./provider-storage.cjs');
 const runtime = require('../../dist/persistence/runtime');
 
 test('owned DOI sends actual HTTP and awaits durable nested audit completion', { timeout: 30000 }, async () => {
-  assert.equal(process.version, 'v26.14.0');
+  assert.equal(process.version, 'v26.15.1');
   assert.equal(global.sails, undefined);
   const url = process.env.SR_DOI_MONGO_URL;
   assert(url, 'SR_DOI_MONGO_URL is required; qualification cannot skip');

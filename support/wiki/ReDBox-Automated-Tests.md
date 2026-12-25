@@ -179,9 +179,10 @@ node --test --test-force-exit packages/redbox-core/test/qualification/generated-
 
 The check compiles/packs the generated hook, binds concrete module/HTTP/repository
 operations, verifies persisted migration/bootstrap writes, serves its public route,
-then restarts and checks drain/zero pools. The force-exit flag matches the other
-production-host qualifiers because the accepted Companion cleanup cron has process
-lifetime; owned stop assertions still run and must pass. It uses a synthetic
+then restarts and checks drain/zero pools. The production-host qualifiers
+use `--test-force-exit` as a test-runner policy. All owned shutdown assertions
+must still pass. Companion’s daily cleanup timer remains scheduled after stop
+but is unreferenced and does not keep Node running. This check uses a synthetic
 institution application and does not fill the representative-institution gap.
 
 The Docker `test` stage extends `runtime` with test fixtures and tools.

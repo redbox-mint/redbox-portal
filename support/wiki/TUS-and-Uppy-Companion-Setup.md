@@ -71,11 +71,14 @@ with the server. Do not reuse v5 virtual socket upload calls.
 
 ## Lifecycle and verification
 
-The host creates one pinned Companion 7.1.1 app during initialization. Metrics
+The host creates one pinned Companion 7.3.0 app during initialization. Metrics
 are explicit; Redis and periodic pings are unsupported. A second application or
 restart needs a fresh process. Stop fences new work, drains admitted transfers
 within the deadline and terminates remaining transports. Provider-internal I/O
-and cleanup cron have process lifetime; keep temporary bytes until process exit.
+can outlive shutdown. The daily cleanup timer remains scheduled until process
+exit but does not keep Node running. Keep temporary bytes until process exit.
+The host must import Companion first so it can verify the version and logger
+digest and replace provider log arguments with fixed messages.
 
 With the [development prerequisites](../development/README.md) met, test fresh
 login, local create/chunk/HEAD resume, remote provider authorization and actual

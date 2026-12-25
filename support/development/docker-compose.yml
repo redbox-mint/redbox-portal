@@ -131,7 +131,7 @@ services:
       retries: 60
       start_period: 30s
   solr:
-    image: solr:latest@sha256:191a50019c34ed1893ff2d49d962ff6959f270107434e443139a249e911ddb8c
+    image: solr:latest@sha256:d6387388555d35b71c08bdae155fa90f833807bdc034082540fbc730fc339967
     expose:
       - '8983'
     ports:

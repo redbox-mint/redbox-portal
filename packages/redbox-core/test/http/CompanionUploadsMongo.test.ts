@@ -122,7 +122,7 @@ describe('owned Companion URL transfers alongside portal Socket.IO on real Mongo
         });
         assert.equal(realServer.listenerCount('upgrade'), 0, 'Construction does not attach sockets');
         const environment = process.env.NODE_ENV;
-        process.env.NODE_ENV = 'test'; // Provider cleanup cron is exercised separately in a production child.
+        process.env.NODE_ENV = 'test'; // Provider cleanup timer is exercised separately in a production child.
         try {
           await companion.initialize(realServer);
         } finally {

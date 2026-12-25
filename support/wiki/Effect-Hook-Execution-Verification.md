@@ -5,7 +5,7 @@ execution change. Commands are run from the repository root.
 
 ## Toolchains
 
-- Current host checks use Node 26.14.0 from the root `.nvmrc` and npm 11.20.0.
+- Current host checks use Node 26.15.1 from the root `.nvmrc` and npm 11.20.0.
   The original host smoke check used Node 24.
 - Container smoke toolchain: the development image's Node 26 runtime. Confirm
   with `sudo -n docker exec development-rbportal-mount-1 node --version` while

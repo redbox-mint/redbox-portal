@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { stub } from 'sinon';
+import { createRecordValidationFixture, validationForm } from '../fixtures/record-validation.fixtures';
 import { nothingLogger } from '@researchdatabox/sails-ng-common';
 import { loadPortalConfiguration } from '../../src/configuration/portal';
 import type { DomSanitizerInput } from '../../src/forms/DomSanitizer';
@@ -85,6 +86,94 @@ describe('portal reference startup', () => {
       }
     });
   }
+
+  it('validates selected checkbox details through the candidate brand vocabulary on draft and activation', async () => {
+    const { owner, plan } = await fixture(false);
+    assert(plan.validation.declaration.requires?.includes('vocabulary'));
+    const form = validationForm({
+      validationGroups: {
+        ...validationForm().validationGroups,
+        draft: { description: 'draft', initialMembership: 'none' },
+        active: { description: 'active', initialMembership: 'none' },
+      },
+      validationOperations: {
+        draft: { enabledValidationGroups: ['draft'] },
+        activate: { enabledValidationGroups: ['active'] },
+      },
+      componentDefinitions: [{
+        name: 'title', component: { class: 'SimpleInputComponent' },
+        model: { class: 'SimpleInputModel', config: {
+          validators: [{ class: 'required', groups: { include: ['draft'] } }],
+        } },
+      }, {
+        name: 'digitalFormatEstimates',
+        component: { class: 'CheckboxWithDetailsComponent', config: {
+          vocabRef: 'formats',
+          detailFields: [{
+            name: 'volume', component: { class: 'SimpleInputComponent' },
+            model: { class: 'SimpleInputModel', config: {
+              validators: [{ class: 'required', groups: { include: ['active'] } }],
+            } },
+          }],
+        } },
+        model: { class: 'CheckboxWithDetailsModel', config: {
+          validators: [{ class: 'required', groups: { include: ['active'] } }],
+        } },
+      }],
+    });
+    const { request, dependencies } = createRecordValidationFixture({ form });
+    const getVocabulary = stub().resolves({ id: 'formats-id' });
+    const repository = {
+      getVocabulary, countEntries: async () => 1,
+      listEntries: async () => [{ value: 'image', label: 'Images' }],
+    };
+    stub(plan.branding, 'get').returns({
+      getBrand: () => undefined,
+      getDefault: () => ({ id: 'other-brand', name: 'other' }),
+    } as unknown as ReturnType<typeof plan.branding.get>);
+    const declaration = plan.validation.declaration;
+    const validation: typeof declaration = {
+      ...declaration,
+      create: input => declaration.create({
+        ...input,
+        readers: dependencies,
+        config: { ...input.config, recordValidation: { mode: 'enforce', timeoutMs: 5000 } },
+      }),
+    };
+    initializeOwnedPersistence(owner);
+    try {
+      await definePersistenceGroup('vocabulary', async () => repository).initializeOwned(owner);
+      const vocabulary = plan.vocabulary.bind({ provider: 'core', declaration: plan.vocabulary.declaration })();
+      try {
+        await vocabulary.initialize();
+        const module = plan.validation.bind({ provider: 'core', declaration: validation })();
+        try {
+          await module.initialize();
+          for (const [operation, volume] of [['draft', '2 TB'], ['activate', '2 TB'], ['activate', '']] as const) {
+            getVocabulary.resetHistory();
+            const result = await plan.validation.get().resolve({
+              ...request, writeKind: 'create', validationOperation: operation,
+              candidate: { ...request.candidate, metadata: {
+                title: 'Selected formats', digitalFormatEstimates: [{ value: 'image', details: volume ? { volume } : {} }],
+              } },
+            });
+            assert.equal(result.status, 'resolved');
+            assert.equal(result.shouldBlock, volume === '');
+            assert.equal(getVocabulary.callCount, 1);
+            assert.deepEqual(getVocabulary.firstCall.args[0], { branding: 'brand-1', slug: 'formats' });
+            if (result.status === 'resolved' && !volume)
+              assert.deepEqual(result.blockingErrors.map(error => error.field), ['volume']);
+          }
+        } finally {
+          await module.close();
+        }
+      } finally {
+        await vocabulary.close();
+      }
+    } finally {
+      await cleanupPersistence(owner);
+    }
+  });
 
   for (const fail of [false, true]) {
     it('warms the selected sanitizer and permits lazy retry on failure=' + fail, async () => {

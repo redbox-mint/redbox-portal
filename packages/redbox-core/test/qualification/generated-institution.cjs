@@ -1,6 +1,7 @@
 // A freshly generated, compiled and packed hook in the production portal host.
-// Run with --test --test-force-exit, as for the other production-host qualifiers:
-// the accepted Companion provider cron has process lifetime after owned stop.
+// Run with --test --test-force-exit as for the other production-host qualifiers.
+// Owned shutdown assertions must still pass. Companion's unreferenced cleanup
+// timer does not keep Node running.
 const assert = require('node:assert/strict');
 const { test } = require('node:test');
 const fs = require('node:fs/promises');

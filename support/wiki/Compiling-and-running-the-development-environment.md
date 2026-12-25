@@ -1,6 +1,6 @@
 ### Select Node and npm
 
-The root `.nvmrc` and `packages/sails-hook-redbox-pdfgen/.nvmrc` select Node.js 26.14.0. Use npm 11.20.0 for backend installs and lockfile maintenance. Angular uses Node.js 24.22.1 from `angular/.nvmrc`. Its build script selects that version in a subshell.
+The root `.nvmrc` and `packages/sails-hook-redbox-pdfgen/.nvmrc` select Node.js 26.15.1. Use npm 11.20.0 for backend installs and lockfile maintenance. Angular uses Node.js 24.22.1 from `angular/.nvmrc`. Its build script selects that version in a subshell.
 
 With NVM installed, run these commands from the repository root.
 

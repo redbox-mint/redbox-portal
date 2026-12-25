@@ -13,7 +13,7 @@ if (process.argv[2] === '--worker' && process.send) {
   });
 } else {
   test('owned workspace providers use real Mongo and HTTP and drain completion writes', { timeout: 30000 }, async () => {
-    assert.equal(process.version, 'v26.14.0');
+    assert.equal(process.version, 'v26.15.1');
     const url = process.env.SR_WORKSPACE_MONGO_URL;
     assert(url, 'SR_WORKSPACE_MONGO_URL is required');
     assert.equal(new URL(url).pathname, '/sr_p7_workspace');

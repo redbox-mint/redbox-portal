@@ -4,11 +4,11 @@ import { registerHooks } from 'node:module';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 
-// Companion 7.2.4 caps messages but still prints tags, trace IDs, error
+// Companion 7.3.0 escapes controls but still prints tags, trace IDs, error
 // stacks and causes. Discard all provider arguments, including maskables.
 // Replace only that pinned module, using Node's loader API without modifying
 // installed files or the process console. Refuse changed/already-loaded code.
-const loggerDigest = 'd41a16602f07a73a44c1d5493b6f984065d67ce33d364bd878ea37c10efc6f65';
+const loggerDigest = '723f9b6dc0368c920e7a98666140abdef8417094e54c5de8ca293fa97a27eab6';
 const boundedLogger = `
 export const MAX_LOG_MESSAGE_LENGTH = 10_000;
 export function setMaskables() {}
@@ -25,7 +25,7 @@ export async function loadCompanionWithSafeLogging(): Promise<typeof import('@up
   const installed = JSON.parse(await readFile(manifest, 'utf8')) as { version: string };
   const logger = pathToFileURL(path.join(path.dirname(manifest), 'dist/server/logger.js')).href;
   if (
-    installed.version !== '7.2.4' ||
+    installed.version !== '7.3.0' ||
     createHash('sha256')
       .update(await readFile(new URL(logger)))
       .digest('hex') !== loggerDigest

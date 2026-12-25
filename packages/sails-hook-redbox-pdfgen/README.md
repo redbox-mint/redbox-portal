@@ -27,7 +27,7 @@ It is typically wired into a record type's `onCreate`/`onUpdate` post-save trigg
 
 | Requirement | Version / notes |
 | --- | --- |
-| Node.js | `26.14.0` (root and hook `.nvmrc`) |
+| Node.js | `26.15.1` (root and hook `.nvmrc`) |
 | npm | `11.20.0` |
 | ReDBox portal | native extension API; `@researchdatabox/redbox-core` is a peer dependency and runtime compatibility anchor |
 | Chromium | Provided by the runtime image, or bundled by Puppeteer `25.0.4` |

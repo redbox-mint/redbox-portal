@@ -2,7 +2,7 @@ networks:
   main:
 
 x-playwright-service: &playwright-service
-  image: mcr.microsoft.com/playwright:v1.66.0-noble@sha256:34fd38488e4367bb217f88795119f8f07eb2822ee8684d7f24d3430945319bbe
+  image: mcr.microsoft.com/playwright:v1.66.1-noble@sha256:6e51ecafc37cbc4a35e851b5610767561f89e7f0de7d2e91032b74a24f854199
   pull_policy: missing
   working_dir: /opt/redbox-portal
   stop_grace_period: 30m
@@ -133,12 +133,12 @@ services:
     <<: *rbportal-service
     profiles: [ci]
     ports:
-      - '${RBPORTAL_PLAYWRIGHT_PORT:-1500}:${RBPORTAL_PLAYWRIGHT_PORT:-1500}'
+      - '127.0.0.1:${RBPORTAL_PLAYWRIGHT_PORT:-1500}:${RBPORTAL_PLAYWRIGHT_PORT:-1500}'
   redboxportal-mount:
     <<: *rbportal-service
     profiles: [mount]
     ports:
-      - '${RBPORTAL_PLAYWRIGHT_PORT:-1500}:${RBPORTAL_PLAYWRIGHT_PORT:-1500}'
+      - '127.0.0.1:${RBPORTAL_PLAYWRIGHT_PORT:-1500}:${RBPORTAL_PLAYWRIGHT_PORT:-1500}'
     image: ${RBPORTAL_IMAGE:-qcifengineering/redbox-portal:develop}
     entrypoint: ['bash', '/mnt/source/support/integration-testing/run-playwright-redbox.sh']
     working_dir: /mnt/source
@@ -182,7 +182,7 @@ services:
   mongodb:
     volumes:
       - '../resources/mongodb-persistence-indexes.js:/docker-entrypoint-initdb.d/20-persistence-indexes.js:ro'
-    image: mongo:9.0.8@sha256:b0c835c26e5997413e985000f1013c275377cd9607761c1784d486f6dd620b7f
+    image: mongo:9.0.9@sha256:798193aa1672bb8afd04afd2d1cca5db88e9f2f4a269215e984fbb9ecebcdee5
     pull_policy: missing
     networks:
       main:
@@ -214,7 +214,7 @@ services:
       - solr-precreate
       - redbox
   keycloak:
-    image: quay.io/keycloak/keycloak:26.8.3-0
+    image: quay.io/keycloak/keycloak:26.8.4-1@sha256:2fb894a2f22d48cecaf538fa7c552e6cbd8958dbd4f39f5c2718fbdf37778b17
     pull_policy: missing
     expose:
       - '8080'
@@ -260,7 +260,7 @@ services:
       retries: 10
       start_period: '10s'
   playwright-stubs:
-    image: node:26.14.0-bookworm@sha256:9f86aa4ebc43c4d83c6c53ed61ec5b969a5204c6c59af9ff36a1d566b9b6218f
+    image: node:26.15.1-bookworm@sha256:6b66aa7127c32ec7d85f8848f27144d574d5a8dae9616489ade726b912329eae
     pull_policy: missing
     working_dir: /opt/playwright-stubs
     command: ['node', 'server.cjs']

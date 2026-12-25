@@ -54,7 +54,7 @@ artifacts. CI/Docker check before building. Build emits offline, compiles, and
 copies both contracts into dist; prepack checks freshness before rebuilding.
 Production needs the generated contracts and `@prisma/orm-mongo`, with no CLI or
 TypeScript schema source. Core pins the Prisma CLI to **8.0.0-rc.24** and
-the Mongo runtime to **8.0.0-rc.19**. Use Node **26.14.0** and **npm 11.20.0**
+the Mongo runtime to **8.0.0-rc.19**. Use Node **26.15.1** and **npm 11.20.0**
 for backend builds and lock maintenance. See the historical
 [phase-1 evidence](../specs/waterline-retirement/evidence/prisma-phase1.md), which records
 RC API gaps, exact overrides and ARM64 generation measurements.

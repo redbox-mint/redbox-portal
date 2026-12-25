@@ -58,7 +58,9 @@ module.exports = {
     ...playwright.brandingConfigurationDefaults,
     auth: {
       ...fixtures.brandingConfigurationDefaults.auth,
-      local: { default: { token: 'd077835a-696b-4728-85cf-3ffd57152b1e' } },
+      local: { default: { token: browser
+        ? require('./playwright-checkbox-pdf.cjs').portalSeed(process.env)
+        : 'd077835a-696b-4728-85cf-3ffd57152b1e' } },
     },
   },
   companion: fixtures.companion,

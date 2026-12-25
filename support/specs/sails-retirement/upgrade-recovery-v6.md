@@ -253,7 +253,7 @@ then restores the entire checkpoint and restarts the released source. It never
 connects to an institution database. Keep at least 6 GiB free in the scratch root:
 
 ```sh
-nvm use 26.14.0
+nvm use 26.15.1
 export SR_P7_SCRATCH_ROOT=/path/to/disposable/scratch
 # Supply the immutable local image ID of the candidate under review.
 : "${SR_P7_CANDIDATE_IMAGE:?Set the qualified candidate image ID with bundled hooks}"

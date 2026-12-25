@@ -5,7 +5,7 @@ const { cleanupPersistence, persistenceStatus } = require('../../dist/persistenc
 const { prepareSelectedPersistenceIndexes } = require('../../dist/persistence/maintenance');
 
 async function prepare() {
-  assert.equal(process.version, 'v26.14.0');
+  assert.equal(process.version, 'v26.15.1');
   const url = process.env.SR_WORKSPACE_MONGO_URL;
   assert(url);
   assert.equal(new URL(url).pathname, '/sr_p7_workspace');

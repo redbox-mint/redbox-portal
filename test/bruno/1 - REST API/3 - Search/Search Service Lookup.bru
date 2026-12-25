@@ -47,5 +47,11 @@ tests {
 
 script:pre-request {
   require("./bruno-helpers.js").guard(bru, req);
-  await require("./bruno-helpers.js").csrf({bru, req});
+  // Both Compose profiles route this lookup to the local DataCite fixture.
+  if (bru.interpolate("{{host}}") !== "http://redboxportal:1500" &&
+      bru.getProcessEnv("RUN_LIVE_INTEGRATION_TESTS") !== "true") {
+    bru.runner.skipRequest();
+  } else {
+    await require("./bruno-helpers.js").csrf({bru, req});
+  }
 }

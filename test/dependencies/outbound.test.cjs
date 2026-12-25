@@ -80,27 +80,37 @@ for (const [name, consumer] of [
   test(`${name}: multipart forwarding escapes hostile field names and filenames`, async t => {
     const axios = consumer('axios');
     const FormData = createRequire(consumer.resolve('axios/package.json'))('form-data');
-    const multiparty = root('multiparty');
-    const destination = await server(t, (req, res) => {
-      new multiparty.Form().parse(req, (error, fields, files) => {
-        if (error) { res.writeHead(400); return res.end(error.message); }
-        const file = files.upload[0];
-        const result = { fields, filename: file.originalFilename, content: fs.readFileSync(file.path, 'utf8'), headers: file.headers };
-        fs.unlinkSync(file.path);
-        res.setHeader('Content-Type', 'application/json');
-        res.end(JSON.stringify(result));
-      });
+    const chunks = [];
+    let receivedHeaders;
+    const destination = await server(t, async (req, res) => {
+      receivedHeaders = req.headers;
+      for await (const chunk of req) chunks.push(chunk);
+      res.writeHead(204).end();
     });
     const form = new FormData();
     form.append('name"\r\nX-Injected: true', 'value');
     form.append('upload', Buffer.from('file content'), { filename: 'file"\r\nX-Injected: true.txt', contentType: 'text/plain' });
-    const { data } = await axios.post(destination, form, { proxy: false, headers: form.getHeaders() });
-    assert.deepEqual(data.fields, { 'name%22%0D%0AX-Injected: true': ['value'] });
-    // Multiparty decodes %22 in filenames, while preserving encoded CR/LF.
-    assert.equal(data.filename, 'file"%0D%0AX-Injected: true.txt');
-    assert.ok(data.headers['content-disposition'].includes('file%22%0D%0AX-Injected: true.txt'));
-    assert.equal(data.content, 'file content');
-    assert.equal(data.headers['x-injected'], undefined);
+    await axios.post(destination, form, { proxy: false, headers: form.getHeaders() });
+    const boundary = form.getBoundary();
+    assert.equal(receivedHeaders['content-type'], 'multipart/form-data; boundary=' + boundary);
+    assert.equal(receivedHeaders['x-injected'], undefined);
+    // Compare every part header and payload before any parser can decode escapes.
+    const expected = [
+      '--' + boundary,
+      'Content-Disposition: form-data; name="name%22%0D%0AX-Injected: true"',
+      '',
+      'value',
+      '--' + boundary,
+      'Content-Disposition: form-data; name="upload"; filename="file%22%0D%0AX-Injected: true.txt"',
+      'Content-Type: text/plain',
+      '',
+      'file content',
+      '--' + boundary + '--',
+      '',
+    ].join('\r\n');
+    const body = Buffer.concat(chunks);
+    assert.doesNotMatch(body.toString('latin1'), /\r\nx-injected:/i);
+    assert.deepEqual(body, Buffer.from(expected));
   });
 }
 
@@ -128,10 +138,34 @@ test('follow-redirects protects custom credential names and array-form headers',
   assert.equal(reached, 4);
 });
 
-test('Sails socket virtual requests retain IPv4/IPv6 trust boundaries and IP attribution', () => {
-  const sockets = createRequire(root.resolve('sails-hook-sockets/package.json'));
-  const receive = sockets('./lib/receive-incoming-sails-io-msg');
-  const express = createRequire(root.resolve('sails/package.json'))('express');
+test('Express requests retain IPv4/IPv6 trust boundaries and IP attribution', async t => {
+  const express = core('express');
+  async function attribution(trustProxy, remote, forwarded) {
+    const app = express();
+    // Match ExpressHostOptions and the default in ExpressHost.
+    app.set('trust proxy', trustProxy ?? false);
+    app.get('/record', (req, res) => {
+      // Supply only the transport address. Express resolves the actual HTTP headers.
+      if (remote) Object.defineProperty(req.socket, 'remoteAddress', { value: remote, configurable: true });
+      res.json({ ip: req.ip, ips: req.ips });
+    });
+    const url = await server(t, app);
+    const response = await fetch(url + '/record', {
+      headers: {
+        'X-Forwarded-For': forwarded,
+        'X-Real-IP': '192.0.2.99',
+        Forwarded: 'for=192.0.2.99',
+        Connection: 'close',
+      },
+    });
+    assert.equal(response.status, 200);
+    return response.json();
+  }
+
+  // Without a configured proxy, even a spoofed chain must leave the real peer intact.
+  assert.deepEqual(await attribution(undefined, undefined, '192.0.2.99, 10.0.0.2'), {
+    ip: '127.0.0.1', ips: [],
+  });
   for (const [trust, remote, forwarded, ip, ips] of [
     [false, '203.0.113.4', '198.51.100.1', '203.0.113.4', []],
     [true, '127.0.0.1', '198.51.100.1, 10.0.0.2', '198.51.100.1', ['198.51.100.1', '10.0.0.2']],
@@ -143,19 +177,12 @@ test('Sails socket virtual requests retain IPv4/IPv6 trust boundaries and IP att
     ['2001:db8::/32', '2001:db8::2', '2001:db9::1', '2001:db9::1', ['2001:db9::1']],
     ['2001:db8::/32', '2001:db9::2', '2001:db8::1', '2001:db9::2', []],
   ]) {
-    const app = express();
-    app.set('trust proxy', trust);
-    let context;
-    receive({ hooks: { http: { app } }, config: { host: 'localhost' }, log: { verbose() {} }, router: { route(req) { context = req; } } })({
-      incomingSailsIOMsg: { url: '/record', headers: { 'x-forwarded-for': '192.0.2.99' } }, eventName: 'get',
-      socket: { handshake: { address: remote, headers: { 'x-forwarded-for': forwarded }, query: { __sails_io_sdk_version: '1.2.1', __sails_io_sdk_platform: 'node', __sails_io_sdk_language: 'javascript' } } },
-    });
+    const context = await attribution(typeof trust === 'string' ? [trust] : trust, remote, forwarded);
     assert.equal(context.ip, ip, `trust ${trust} remote ${remote}`);
     assert.deepEqual(context.ips, ips);
   }
-  // The hook also exposes proxyaddr directly; independently compiled trust
-  // subnets must reject the advisory's misconfiguration, too.
-  const proxyaddr = sockets('proxy-addr');
+  // Check the same proxy-addr installation that Express resolves.
+  const proxyaddr = createRequire(core.resolve('express'))('proxy-addr');
   assert.equal(proxyaddr.compile('::ffff:10.0.0.0/8')('203.0.113.4'), false);
   assert.equal(proxyaddr.compile('::ffff:10.0.0.0/104')('10.1.2.3'), true);
 });

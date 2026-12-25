@@ -248,13 +248,17 @@ export function portalReferencePlan(
   const validation: PortalDomainPlan<ConstructorParameters<typeof RecordValidation>[0], RecordValidation> =
     portalDomain(
       'recordValidation',
-      ['domSanitizer'],
+      ['domSanitizer', 'vocabulary'],
       (input: ConstructorParameters<typeof RecordValidation>[0]) => new RecordValidation(input),
       noDomainResources,
       (value): value is RecordValidation => value instanceof RecordValidation,
       () => ({
         config: { ...config, validators },
         log,
+        vocabulary: {
+          getEntries: (...args) => vocabulary.get().getEntries(...args),
+          defaultBrand: () => branding.get().getDefault().name,
+        },
         readers: {
           resolveRelatedMetadata: (candidate, context, request) =>
             ports.records().resolveRelatedMetadata(candidate as unknown as Readonly<RecordModel>, context, request),
