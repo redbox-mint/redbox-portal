@@ -1390,6 +1390,39 @@ describe('migrate-hook publication', function () {
     await assert.rejects(apply(planFile(), false, false), /BOOTSTRAP_REVIEW solr.schema/);
   });
 
+  for (const [patch, inherited] of [
+    [{ logoName: 'blank.png' }, { imageType: 'image/png' }],
+    [{ imageType: 'image/x-png' }, { logoName: 'logo.png' }],
+    [{ faviconName: 'site.ico' }, { faviconType: 'image/x-icon' }],
+    [{ faviconType: 'image/vnd.microsoft.icon' }, { faviconName: 'base.ico' }],
+  ] as const) {
+    it('preserves the static asset pair when overriding only ' + Object.keys(patch)[0], async () => {
+      fs.writeFileSync(file('base/config/static_assets.js'),
+        "exports.static_assets={logoName:'logo.png',imageType:'image/png',faviconName:'base.ico',faviconType:'image/x-icon'};");
+      fs.writeFileSync(file('old/config/site.js'), 'exports.static_assets=' + JSON.stringify(patch) + ';');
+      plan();
+      await apply(planFile(), false, false);
+      const { review } = reviewed(planFile());
+      const { config } = await convert(review);
+      const core = require('@researchdatabox/redbox-core');
+      const expected = { ...patch, ...inherited };
+      assert.deepEqual(Object.assign({}, config.static_assets), expected);
+      const merged = verifyConfig(core, review, config);
+      for (const [key, value] of Object.entries(expected)) assert.equal(merged.static_assets[key], value);
+      assert.throws(() => verifyConfig(core, review, { ...config, static_assets: patch }), /CONFIG_PARITY static_assets/);
+    });
+  }
+
+  it('requires a known static asset content type and detects overrides of the inherited type', async () => {
+    fs.writeFileSync(file('old/config/site.js'), "exports.static_assets={logoName:'blank.png'};");
+    plan();
+    await assert.rejects(apply(planFile(), false, false), /STATIC_ASSET_REVIEW/);
+    fs.writeFileSync(file('base/config/static_assets.js'), "exports.static_assets={imageType:'image/png'};");
+    fs.writeFileSync(file('names'), 'sails_static_assets__imageType');
+    const result = planMigration({ ...options(), envNames: file('names') });
+    assert(result.plan.findings.some(f => f.code === 'OVERRIDE_FLIPPED' && !f.informational));
+  });
+
   it('allows OIDC URLs to replace empty placeholders and protects populated defaults', async () => {
     const client = {
       redirect_uris: ['https://portal.example/login'],

@@ -522,6 +522,10 @@ export function verifyConfig(core: Runtime, review: Review, config: Config) {
     if (!isEqual(actual, wanted)) throw new Blocked('CONFIG_PARITY ' + destination.join('.'));
   }
   const targets = migrationTargets(review, core);
+  if (object(targets.static_assets)) {
+    for (const key of Object.keys(targets.static_assets))
+      if (lookup(config, ['static_assets', key]) === undefined) throw new Blocked('CONFIG_PARITY static_assets.' + key);
+  }
   const projected = dictionary();
   // Auth and named queries have dedicated read-path checks below.
   for (const key of new Set(Object.keys(configMoves).map(path => path.split('.')[0])))

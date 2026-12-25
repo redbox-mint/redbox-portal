@@ -119,5 +119,18 @@ export function projectTargets(
   const targets = dictionary();
   for (const [key, patch] of Object.entries(review.owned))
     if (key !== 'form' && key !== 'forms') targets[key] = project(patch, [key]);
+  // Branding sends the configured content type with the corresponding file.
+  // v5 changed the default logo from PNG to SVG, so neither half can fall back.
+  const assets = targets.static_assets;
+  if (object(assets)) {
+    for (const pair of [['logoName', 'imageType'], ['faviconName', 'faviconType']]) {
+      if (!pair.some(key => Object.hasOwn(assets, key))) continue;
+      for (const key of pair) {
+        const value = lookup(review.effective, ['static_assets', key]);
+        if (typeof value !== 'string' || !value.trim()) throw new Blocked('STATIC_ASSET_REVIEW static_assets.' + key);
+        assets[key] = value;
+      }
+    }
+  }
   return targets;
 }
