@@ -155,6 +155,8 @@ function staticEntryPoint(ast: ts.SourceFile, merges: Set<ts.CallExpression>) {
 
 export function discover(root: string, inputs: Input[], report: Report, base = false) {
   const files = new Set(inputs.filter(i => i.hash).map(i => i.file));
+  const emptyHash = hash('');
+  const placeholders = new Set(inputs.filter(input => input.hash === emptyHash).map(input => input.file));
   const modules = new Map<string, ModuleInfo>();
   const contributions: Contribution[] = [];
   const label = labels(false);
@@ -168,6 +170,7 @@ export function discover(root: string, inputs: Input[], report: Report, base = f
   }
   for (const file of files) {
     if (base && !/^(config|form-config)\//.test(file)) continue;
+    if (placeholders.has(file) && file.endsWith('.json') && !file.endsWith('package.json')) continue;
     if (/(^|\/)package.json$/.test(file)) {
       const pkg = readJson(path.join(root, file));
       for (const section of ['dependencies', 'devDependencies', 'peerDependencies', 'optionalDependencies']) {
@@ -402,6 +405,7 @@ export function discover(root: string, inputs: Input[], report: Report, base = f
   if (!explicitMerge) directories.push(...defaults);
   for (const file of files) {
     if (!/^config\/(local|env\/.+)\.(?:[cm]?js|json)$/.test(file)) continue;
+    if (placeholders.has(file)) continue;
     const value = load(file);
     if (object(value)) environment.set(file, value);
   }
@@ -412,10 +416,19 @@ export function discover(root: string, inputs: Input[], report: Report, base = f
       if (base && (/^config\/(?:env|locales)\//.test(file) || environment.has(file) ||
           !/\.(?:js|json)$/.test(file) || file.split('/').some(part => part.startsWith('.')))) continue;
       order.push(file);
+      if (placeholders.has(file)) continue;
+      if (path.basename(file).startsWith('.') && !modules.has(file) && !file.endsWith('.json')) {
+        const text = fs.readFileSync(path.join(root, file), 'utf8');
+        if (!text.trim()) { placeholders.add(file); continue; }
+      }
       const info = modules.get(file);
       if (!info && !file.endsWith('.json')) { report(file, 'UNSUPPORTED_CONFIG'); continue; }
       const exported = load(file);
-      if (!object(exported) || !Object.keys(exported).length) { report(file, 'DYNAMIC_EXPORT'); continue; }
+      if (!object(exported) || (!Object.keys(exported).length && !load.complete.has(file))) {
+        report(file, 'DYNAMIC_EXPORT');
+        continue;
+      }
+      if (!Object.keys(exported).length) continue;
       const replacements = new Map<string, string[][]>();
       const consumed = mergeV4(config, exported, parts => {
         const paths = replacements.get(parts[0]) ?? [];
@@ -483,6 +496,7 @@ export function discover(root: string, inputs: Input[], report: Report, base = f
   }
   // JSON and forwarded exports may have no registration syntax in this module.
   for (const file of order) {
+    if (placeholders.has(file)) continue;
     const exported = load(file);
     if (!object(exported)) continue;
     const forms = object(exported.form) ? exported.form.forms : exported.forms;

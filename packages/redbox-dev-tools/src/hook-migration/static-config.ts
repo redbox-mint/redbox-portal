@@ -239,7 +239,7 @@ export function literals(root: string, files: Set<string>, modules: Map<string, 
     cache.set(file, result);
     return result;
   }
-  return load;
+  return Object.assign(load, { complete });
 }
 
 export function lookup(value: Value, keys: string[]): Value {

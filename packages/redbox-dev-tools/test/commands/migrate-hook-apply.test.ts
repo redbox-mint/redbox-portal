@@ -159,6 +159,65 @@ describe('migrate-hook publication', function () {
     await assert.rejects(apply(planFile(), false, false), /CORE_DEFAULT_REVIEW/);
   });
 
+  it('accepts placeholders and proven empty modules but rejects executable empty exports', async () => {
+    fs.mkdirSync(file('old/form-config'));
+    fs.writeFileSync(file('old/form-config/.gitkeep'), '');
+    fs.writeFileSync(file('old/config/.keep'), '\n');
+    fs.writeFileSync(file('old/config/empty'), '');
+    fs.writeFileSync(file('old/config/empty.json'), '{}');
+    const optional = file('old/config/optional.js');
+    fs.writeFileSync(optional, '// Optional campus overrides\nmodule.exports = {};');
+    plan();
+    await apply(planFile(), false, false);
+    for (const source of ['runSideEffect(); module.exports={};', 'const unused=process.env.VALUE; module.exports={};']) {
+      fs.writeFileSync(optional, source);
+      assert(plan().findings.some(f => f.file === 'config/optional.js' && f.code === 'DYNAMIC_EXPORT'));
+      await assert.rejects(apply(planFile(), true, false), /DYNAMIC_EXPORT/);
+    }
+  });
+
+  it('applies stock Mongo storage with the packed CLI and only its declared dependencies', function () {
+    this.timeout(120000);
+    const tools = path.resolve(__dirname, '../..');
+    const install = file('isolated');
+    fs.mkdirSync(install);
+    function run(command: string, args: string[], cwd = install) {
+      const result = spawnSync(command, args, { cwd, encoding: 'utf8', timeout: 45000 });
+      assert.equal(result.status, 0, result.stderr + result.stdout);
+      return result.stdout.trim();
+    }
+    const archive = run('npm', ['pack', '--silent', '--ignore-scripts', '--pack-destination', root], tools);
+    run('tar', ['-xzf', file(archive), '-C', root]);
+    fs.writeFileSync(path.join(install, 'package.json'), '{"private":true}');
+    // Install the extracted tarball as a local link. The workspace uses file:
+    // dependencies, so supply only those declared by the packed manifest.
+    run('npm', ['install', '--offline', '--ignore-scripts', '--no-audit', '--no-fund', '--install-links=false', '../package']);
+    for (const name of Object.keys(readJson(file('package/package.json')).dependencies)) {
+      const source = require.resolve.paths(name)!.map(dir => path.join(dir, name)).find(dir => fs.existsSync(dir));
+      assert(source, name);
+      const dest = file('package/node_modules/' + name);
+      fs.mkdirSync(path.dirname(dest), { recursive: true });
+      fs.symlinkSync(source, dest, 'dir');
+    }
+    // TMPDIR may be under the portal. Keep the CLI from walking up into it.
+    fs.writeFileSync(file('isolate.cjs'), `
+      const Module = require('node:module');
+      const paths = Module._nodeModulePaths;
+      Module._nodeModulePaths = function(dir) {
+        const all = paths(dir);
+        return dir.startsWith(__dirname + '/') ? all.filter(p => p.startsWith(__dirname + '/')) : all;
+      };
+      const packed = Module.createRequire(__dirname + '/package/dist/cli.js');
+      require('node:assert').throws(() => packed.resolve('@researchdatabox/sails-hook-redbox-storage-mongo'), /Cannot find module/);
+      packed('./hook-migration/discovery').registryVersion = '5.1.2';
+    `);
+    fs.writeFileSync(file('old/config/storage.js'), "module.exports.storage={serviceName:'mongostorageservice'};");
+    const cli = ['-r', file('isolate.cjs'), 'node_modules/.bin/redbox-dev-tools', 'migrate-hook'];
+    run(process.execPath, [...cli, 'plan', '--from', file('old'), '--to', file('new'), '--out', file('review'), '--v4-base', file('base')]);
+    run(process.execPath, [...cli, 'apply', '--plan', planFile()]);
+    assert.match(fs.readFileSync(file('new/src/config/storage.ts'), 'utf8'), /mongostorageservice/);
+  });
+
   it('checks configured service providers and their methods before publication and on verification', async () => {
     const source = file('old/config/providers.js');
     for (const setting of [

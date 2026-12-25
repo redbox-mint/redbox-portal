@@ -1,3 +1,4 @@
+import { mongoStorageMethods } from './storage-services';
 import { unsupportedVocab } from './lookup-review';
 import { migrationTargets, schemaList } from './targets';
 import { Blocked, verifyBootstrap } from './bootstrap';
@@ -465,9 +466,11 @@ function verifyProviders(core: Runtime, config: Config, merged: Config) {
     try {
       if (typeof name !== 'string') throw Error();
       const id = fold ? name.trim().toLowerCase() : name;
-      const registry = id === 'mongostorageservice'
-        ? require('@researchdatabox/sails-hook-redbox-storage-mongo').registerRedboxServices()
-        : core.ServiceExports;
+      if (id === 'mongostorageservice') {
+        if (!methods.every(method => typeof method === 'string' && mongoStorageMethods.has(method))) throw Error();
+        return;
+      }
+      const registry = core.ServiceExports;
       const key = Object.keys(registry).find(key => key.toLowerCase() === id);
       if (!key) throw Error();
       const provider = Reflect.get(registry, key);
