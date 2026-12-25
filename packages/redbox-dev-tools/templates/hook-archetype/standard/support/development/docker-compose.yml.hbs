@@ -47,6 +47,8 @@ services:
       /bin/bash -c "set -x;
       if [ -n \"$${HOOK_S3_BUCKET:-}\" ]; then bash /opt/redbox-portal/node_modules/{{packageName}}/support/prepare-minio.sh development || true; fi;
       cd /opt/redbox-portal &&
+      if [ -d /opt/core-views ]; then cp -R /opt/core-views/. views/; fi &&
+      if [ -d node_modules/{{packageName}}/views ]; then cp -R node_modules/{{packageName}}/views/. views/; fi &&
       cp -R /opt/hook-fixtures/. bootstrap-data/ &&
       node support/merge-language-defaults.cjs /opt/hook-language &&
       npm --prefix /opt/redbox-portal/node_modules/{{packageName}} run compile &&

@@ -216,6 +216,11 @@ describe('generateHookArchetype standard template', () => {
     expect(readGenerated('support/development/docker-compose.yml')).to.contain('minio:');
     const compose = readGenerated('support/development/docker-compose.core-mount.yml');
     expect(compose).to.contain('@researchdatabox/redbox-core');
+    expect(compose).to.contain('/views:/opt/core-views:ro');
+    expect(compose).not.to.contain(':/opt/redbox-portal/views:');
+    expect(readGenerated('support/development/docker-compose.yml')).to.match(
+      /cp -R \/opt\/core-views\/\. views\/[\s\S]*cp -R node_modules\/redbox-hook-demo-client\/views\/\. views\//
+    );
     for (const target of [
       'packages/redbox-hook-dev',
       'node_modules/redbox-hook-dev',
