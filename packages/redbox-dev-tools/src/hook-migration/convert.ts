@@ -1,3 +1,4 @@
+import { checkQueryPredicates } from './named-query-predicates';
 import { verifySmtp } from './smtp';
 import { mongoStorageMethods } from './storage-services';
 import { unsupportedVocab } from './lookup-review';
@@ -124,48 +125,6 @@ export async function verifyForms(
       if (error instanceof Blocked) throw error;
       throw new Blocked('FORM_VERIFICATION ' + id);
     }
-  }
-}
-
-// v4 renders parameter templates before applying missing-value rules. Model
-// that ordering with static path interpolation only, then let the real service
-// coerce and assemble both predicates (including shared range bounds).
-function checkParameterTemplates(core: Runtime, legacy: Config, registered: Config) {
-  const params = legacy.queryParams;
-  if (!object(params)) return;
-  const templates = Object.entries(params).filter(([, p]) => object(p) && p.template);
-  if (!templates.length) return;
-  const supplied = dictionary();
-  const optional: string[] = [];
-  for (const [name, param] of Object.entries(params)) {
-    if (!object(param) || typeof param.path !== 'string') throw new Blocked('NAMED_QUERY_PARAMETER_REVIEW');
-    supplied[name] = param.type === 'boolean' ? 'true' : param.type === 'object' ? '{}' : '2025';
-    if (!param.required) optional.push(name);
-  }
-  const service = new core.NamedQueryService.Services.NamedQueryService();
-  const resolve = (definitions: Config, values: Config) => service.setParamsInQuery(
-    structuredClone(registered.mongoQuery ?? {}) as Record<string, unknown>,
-    definitions as unknown as Parameters<typeof service.setParamsInQuery>[1], values
-  );
-  try {
-    for (const omitted of [[], optional, ...optional.map(key => [key])]) {
-      const sample = { ...supplied };
-      for (const key of omitted) delete sample[key];
-      const rendered = { ...sample };
-      const definitions = structuredClone(params);
-      for (const [key, param] of templates) {
-        const template = (param as Config).template;
-        if (typeof template !== 'string') throw new Error();
-        const context = { value: sample[key], queryParams: params, paramMap: sample };
-        rendered[key] = template.includes('<%') ? template.replace(/<%=\s*([\w.]+)\s*%>/g,
-          (_, path: string) => String(lookup(context, path.split('.')) ?? '')) : lookup(context, template.split('.'));
-        delete (definitions[key] as Config).template;
-      }
-      const actual = resolve(registered.queryParams as Config, sample);
-      if (!isEqual(actual, resolve(definitions, rendered))) throw new Error();
-    }
-  } catch {
-    throw new Blocked('NAMED_QUERY_PARAMETER_REVIEW');
   }
 }
 
@@ -862,7 +821,7 @@ export function verifyConfig(core: Runtime, review: Review, config: Config) {
             () => {
               const service = new core.NamedQueryService.Services.NamedQueryService();
               service.resolveBrandScope(actual.collectionName);
-              if (object(legacy)) checkParameterTemplates(core, legacy, actual);
+              if (object(legacy)) checkQueryPredicates(service, legacy, actual);
               for (const filter of actual.relatedRecordFilters ?? [])
                 if (filter.collectionName !== undefined) service.resolveBrandScope(filter.collectionName);
             },

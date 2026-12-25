@@ -77,6 +77,51 @@ describe('migrate-hook publication', function () {
     await assert.rejects(apply(planFile(), false, false), /CORE_DEFAULT_REVIEW agendaQueue.jobs/);
   });
 
+  it('blocks an untemplated operator that changes v4 numeric equality', async () => {
+    const source = file('old/config/query.js');
+    const write = (options: object) => fs.writeFileSync(source, 'exports.namedQuery=' + JSON.stringify({
+      byYear: { collectionName: 'record', mongoQuery: {}, resultObjectMapping: {},
+        queryParams: { year: { path: 'year', type: 'number', required: true, ...options } } },
+    }) + ';');
+    write({ queryType: '>=' });
+    plan();
+    await assert.rejects(apply(planFile(), false, false), /NAMED_QUERY_PARAMETER_REVIEW/);
+    assert(!fs.existsSync(file('review/manifest.json')));
+    write({});
+    plan();
+    await apply(planFile(), false, false);
+    const { review } = reviewed(planFile());
+    const { config } = await convert(review);
+    const registered = (config.namedQuery as any).queries.byYear;
+    registered.queryParams.year.queryType = '>=';
+    assert.throws(() => verifyConfig(require('@researchdatabox/redbox-core'), review, config), /NAMED_QUERY_PARAMETER_REVIEW/);
+  });
+
+  it('resolves stock relative dates and templated parameters against one fixed clock', async () => {
+    const core = require('@researchdatabox/redbox-core');
+    const { Settings } = require(require.resolve('luxon', { paths: [path.dirname(require.resolve('@researchdatabox/redbox-core'))] }));
+    const { now, defaultZone } = Settings;
+    const resolve = sinon.spy(core.NamedQueryService.Services.NamedQueryService.prototype, 'setParamsInQuery');
+    fs.writeFileSync(file('old/config/query.js'), `exports.namedQuery={inactive:{
+      collectionName:'record',brandIdFieldPath:'metaMetadata.brandId',resultObjectMapping:{},
+      mongoQuery:{'metaMetadata.type':'rdmp','workflow.stage':'draft'},
+      queryParams:{
+        lastSaveDateToCheck:{type:'date',path:'lastSaveDate',queryType:'<=',format:'days',whenUndefined:'defaultValue',defaultValue:'-365'},
+        title:{type:'string',path:'title',required:true,template:'<%= value %>'}
+      }
+    }};`);
+    plan();
+    const { review } = reviewed(planFile());
+    const { config } = await convert(review);
+    verifyConfig(core, review, config);
+    await apply(planFile(), false, false);
+    const defaults = resolve.getCalls().filter(c => !Object.hasOwn(c.args[2], 'lastSaveDateToCheck'));
+    assert(defaults.length >= 3);
+    for (const call of defaults) assert.equal(call.returnValue.lastSaveDate['<='], '2024-01-16T12:00:00.000Z');
+    assert.equal(Settings.now, now);
+    assert.equal(Settings.defaultZone, defaultZone);
+  });
+
   it('checks named query parameter rendering before missing-value handling', async () => {
     const source = file('old/config/query.js');
     const write = (end: object) => fs.writeFileSync(source, 'exports.namedQuery=' + JSON.stringify({
@@ -901,7 +946,7 @@ describe('migrate-hook publication', function () {
     );
     fs.writeFileSync(
       file('base/config/query.js'),
-      "exports.namedQuery={records:{collectionName:'record',mongoQuery:{},queryParams:{title:{type:'string'}},resultObjectMapping:{title:'Title'}}};exports.vocab={queries:{clientRecords:{querySource:'database',databaseQuery:{queryName:'records'},queryField:{type:'text',property:'title'}}}};"
+      "exports.namedQuery={records:{collectionName:'record',mongoQuery:{},queryParams:{title:{type:'string',path:'title'}},resultObjectMapping:{title:'Title'}}};exports.vocab={queries:{clientRecords:{querySource:'database',databaseQuery:{queryName:'records'},queryField:{type:'text',property:'title'}}}};"
     );
     fs.writeFileSync(
       file('old/config/query.js'),
@@ -2804,7 +2849,7 @@ describe('migrate-hook publication', function () {
   it('follows form lookup aliases to inherited database queries without shipping unrelated entries', async () => {
     fs.writeFileSync(
       file('base/config/query.js'),
-      `exports.namedQuery={records:{collectionName:'record',mongoQuery:{},queryParams:{title:{type:'string'}},resultObjectMapping:{title:'<%= record.metadata.title %>'}},unused:{collectionName:'record'}};
+      `exports.namedQuery={records:{collectionName:'record',mongoQuery:{},queryParams:{title:{type:'string',path:'title'}},resultObjectMapping:{title:'<%= record.metadata.title %>'}},unused:{collectionName:'record'}};
       exports.vocab={queries:{clientRecords:{querySource:'database',databaseQuery:{queryName:'records'},queryField:{type:'text',property:'title'}}}};`
     );
     fs.writeFileSync(
@@ -2822,7 +2867,7 @@ describe('migrate-hook publication', function () {
     fs.writeFileSync(
       file('old/config/query.js'),
       `exports.namedQuery={records:{collectionName:'record',mongoQuery:{},
-      queryParams:{title:{type:'string'}},resultObjectMapping:{title:'Title: <%= record.metadata.title %>'}}};
+      queryParams:{title:{type:'string',path:'title'}},resultObjectMapping:{title:'Title: <%= record.metadata.title %>'}}};
       exports.vocab={queries:{clientRecords:{querySource:'database',databaseQuery:{queryName:'records'},
         queryField:{type:'text',property:'title'}}}};`
     );
