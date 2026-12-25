@@ -1,3 +1,4 @@
+import { vocabularySlug } from '../vocabulary-slug';
 /// <reference path="../sails.ts" />
 import {
   Attr,
@@ -14,15 +15,6 @@ import type { VocabularyEntryAttributes } from './VocabularyEntry';
 
 const VALID_TYPES = new Set(['flat', 'tree']);
 const VALID_SOURCES = new Set(['local', 'rva', 'external']);
-
-const slugify = (value: string): string => value
-  .toLowerCase()
-  .trim()
-  .replace(/[^a-z0-9]+/g, '-')
-  .replace(/^-+|-+$/g, '')
-  .replace(/-\d{6,}$/g, '')
-  .replace(/^-+|-+$/g, '')
-  .replace(/--+/g, '-');
 
 const normalize = (record: Record<string, unknown>, isCreate: boolean): void => {
   const hasName = typeof record.name !== 'undefined';
@@ -59,7 +51,7 @@ const normalize = (record: Record<string, unknown>, isCreate: boolean): void => 
   if (hasSlug || hasName || isCreate) {
     const rawSlug = hasSlug ? String(record.slug).trim() : '';
     const slugSource = rawSlug && rawSlug !== '__AUTO__' ? rawSlug : name;
-    record.slug = slugify(slugSource);
+    record.slug = vocabularySlug(slugSource);
     if ((isCreate || hasSlug || hasName) && !String(record.slug ?? '').trim()) {
       throw new Error('Vocabulary.slug is required');
     }
