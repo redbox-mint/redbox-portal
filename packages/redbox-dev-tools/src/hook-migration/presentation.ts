@@ -6,7 +6,8 @@ import { json, safePath } from './files';
 import type { Contribution, Report } from './discovery';
 import { Config, credentialPath, credentialUrl, lookup, object, visitValues } from './static-config';
 import { textualCredential } from './port-checks';
-import { seeds } from './seed-inventory';
+import { vocabularySlug } from '@researchdatabox/redbox-core/dist/vocabulary-slug';
+import { seeds, stockLabel, testSeed } from './seed-inventory';
 import { renderTemplate } from './renderers';
 import { Blocked } from './bootstrap';
 
@@ -22,15 +23,16 @@ export function resource(file: string) {
   );
 }
 
-export function resourceCredential(text: string) {
-  if (textualCredential(text) || credentialUrl(text) || /BEGIN .*PRIVATE KEY/.test(text)) return true;
+export function resourceCredential(text: string, file = '') {
+  if (textualCredential(text, (key, value) => stockLabel(file, [key], value)) || credentialUrl(text) || /BEGIN .*PRIVATE KEY/.test(text)) return true;
   for (const [, key, value] of text.matchAll(/(?:^|[\s;,?&])([\w.-]+)\s*[:=]\s*([^\s,;<>]+)/g))
     if (credentialPath([key], value)) return true;
   return false;
 }
 
-function assertSafe(value: Config) {
+function assertSafe(value: Config, file = '') {
   visitValues(value, (keys, item) => {
+    if (stockLabel(file, keys, item)) return;
     if (
       keys.some(k => ['constructor', '__proto__', 'prototype'].includes(k)) ||
       credentialPath(keys, item) ||
@@ -160,7 +162,7 @@ export function resources(
     if (!/^(?:assets|views|locales|language-defaults|(?:support\/)?bootstrap-data)\//.test(file)) continue;
     const bytes = fs.readFileSync(safePath(path.join(from, file)));
     const text = bytes.toString('utf8');
-    if (resourceCredential(text)) {
+    if (resourceCredential(text, file)) {
       report(file, 'SECRET_REVIEW');
       continue;
     }
@@ -204,7 +206,7 @@ export function resources(
           .replace(/\/translation\.csv$/, '/translation.json');
         const data = file.endsWith('.csv') ? messages(text) : JSON.parse(text);
         if (!object(data) || !language.test(target)) throw Error();
-        assertSafe(data);
+        assertSafe(data, file);
         if (target.endsWith('/translation.json'))
           visitValues(data, (_, item) => {
             if (!object(item) && typeof item !== 'string') throw new Blocked('TRANSLATION_REVIEW');
@@ -217,7 +219,7 @@ export function resources(
         checkLanguage(target, value);
         add(file, target, json(value));
       } else if (seed.test(file)) {
-        if (!file.startsWith('support/') && /\/(?:demo|fixture|test)(?:[-_.]|s?\.)/i.test(file))
+        if (testSeed(file))
           throw new Blocked('TEST_SEED_REVIEW');
         const value = JSON.parse(text);
         if (!object(value)) throw Error();
@@ -244,7 +246,7 @@ export function resources(
             typeof value.name !== 'string' ||
             !value.name.trim() ||
             typeof value.slug !== 'string' ||
-            !/^[a-z0-9-]+$/.test(value.slug) ||
+            !value.slug || vocabularySlug(value.slug) !== value.slug ||
             !Array.isArray(value.entries) ||
             !value.entries.length ||
             !value.entries.every(
@@ -273,6 +275,10 @@ export function resources(
   if (links.length) files.set(head, links.join('\n') + '\n');
   for (const id of Object.keys(owned.reports ?? {})) {
     const target = 'bootstrap-data/reports/' + id + '.json';
+    if (testSeed(target)) {
+      report('config', 'TEST_SEED_REVIEW', 1, id, ['reports', id]);
+      continue;
+    }
     try {
       const value = structuredClone(lookup(config, ['reports', id]));
       if (!object(value) || !seed.test(target) || !/^[\w-]+$/.test(id)) throw Error();

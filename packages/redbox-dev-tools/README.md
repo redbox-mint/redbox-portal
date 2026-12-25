@@ -504,16 +504,25 @@ Restart after changing views.
   becomes `{{metadata.title}}`. Database reports require a named query, title,
   filter array and labelled columns. They ship as `bootstrap-data/reports/<id>.json`.
   Existing database definitions can take precedence on upgrade.
+  For `BOOTSTRAP_REVIEW dashboard targets`, put the intended columns in each
+  visible stage's `config.dashboard.table.rowConfig`. A profile alone can leave
+  cells blank. Verify uses the stage form fields and Angular dashboard imports.
 * Email bodies and subjects use strict Handlebars. Check
   `emailnotification.settings.additionalContextRoots` and `exposedConfigPaths`
   for `STRICT_EMAIL_REVIEW` or `BOOTSTRAP_REVIEW strict email`. Exercise representative
-  payloads before enabling delivery. Offline checks use synthetic field values.
+  payloads before enabling delivery. Offline checks pass sample
+  data through core email record curation. Paths such as `record.notification`
+  are unavailable after curation.
 * Vocabulary result mappings retain lodash. Use dotted output keys such as
   `"metadata.fullName": "<%= record.name %>"` and match each typeahead label
-  and value path. For `VOCAB_MAPPING_REVIEW`, verify the returned object is nested
+  and value path. The visitor takes the first nonempty label from
+  `titleFieldName`, `stringLabelToField` and `titleFieldArr[0]`. Set
+  `valueFieldName` for the stored value. For `VOCAB_MAPPING_REVIEW`, verify the returned object is nested
   and install a matching core with dotted mapping support. Flat local vocabulary
   files need a name, slug, type `flat` and unique labelled values. Keep test-only
-  seeds under `support/bootstrap-data/`. Review custom import manifests separately.
+  seeds under `support/bootstrap-data/`. For `VOCAB_SLUG_REVIEW`, use the
+  persisted slug in both the seed and form references. Core removes trailing
+  date suffixes such as `-202405`. Review custom import manifests separately.
 * Supply translation JSON under `locales/<language>/`, `assets/locales/<language>/`
   or `language-defaults/`. Legacy CSV uses Key and Message headers. Keep demo
   locales under `language-defaults/demo/`. Review HTML classes against

@@ -57,7 +57,7 @@ describe('migrate-hook presentation', function () {
     );
     write('assets/styles/_variables.scss', '$primary: #123456;');
     write('assets/styles/client.css', '.test { color: var(--rb-primary, #123456); }');
-    write('assets/locales/en/translation.json', '{"client-greeting":"Hello"}');
+    write('assets/locales/en/translation.json', '{"client-greeting":"Hello","manage-users-password":"Password"}');
     write(
       'config/site.js',
       `
@@ -71,6 +71,19 @@ describe('migrate-hook presentation', function () {
       exports.brandingConfigurationDefaults={menu:{showSearch:false}};
       exports.emailnotification={templates:{campus:{subject:'Hello <%= name %>',template:'campus'}}};`
     );
+    const workflow = file('old/config/rdmp-workflow.js');
+    const original = fs.readFileSync(workflow, 'utf8');
+    plan();
+    await assert.rejects(apply(planFile(), false, false), /DASHBOARD_PARITY|dashboard targets/);
+    fs.writeFileSync(workflow, original.replaceAll('config: {', `config: {
+      dashboard:{table:{rowConfig:[{title:'Title',variable:'title',template:'<%= data.metadata.title %>'}]}},`));
+    const supported = fs.readFileSync(workflow, 'utf8');
+    fs.writeFileSync(workflow, supported.replaceAll('data.metadata.title', 'data.unknown.title'));
+    plan();
+    await assert.rejects(apply(planFile(), false, false), /dashboard targets/);
+    fs.writeFileSync(workflow, supported);
+    write('legacy-form-config/title.js', `module.exports={class:'VocabField',definition:{name:'title',
+      sourceType:'query',vocabQueryId:'staff',titleFieldName:'metadata.fullName',valueFieldName:'metadata.email'}};`);
     write('views/emailTemplates/campus.ejs', '<p><%= name %> <%= sails.config.appUrl %></p>');
     plan();
     await apply(planFile(), false, false);
@@ -163,6 +176,29 @@ describe('migrate-hook presentation', function () {
       "exports.vocab={queries:{staff:{querySource:'solr',queryField:{type:'text',property:'name'},searchQuery:{searchCore:'people',baseQuery:'q=*:*'},resultObjectMapping:{fullName:'record.name'}}}};"
     );
     assert(plan().findings.some(f => f.code === 'VOCAB_MAPPING_REVIEW'));
+    // The stock party lookup gives titleFieldName precedence over titleFieldArr.
+    for (const [props, blocked] of [
+      ["titleFieldName:'title',titleFieldArr:['fullName']", true],
+      ["stringLabelToField:'title',titleFieldArr:['fullName']", true],
+      ["titleFieldArr:['fullName']", false],
+      ["stringLabelToField:'fullName'", false],
+    ] as const) {
+      write('legacy-form-config/title.js', `module.exports={class:'VocabField',definition:{
+        name:'title',sourceType:'query',vocabQueryId:'staff',valueFieldName:'fullName',${props}}};`);
+      assert.equal(plan().findings.some(f => f.code === 'VOCAB_MAPPING_REVIEW'), blocked, props);
+    }
+  });
+
+  it('blocks canonical slug collisions and test reports from both config and package contents', () => {
+    for (const slug of ['campus', 'campus-202405'])
+      write('bootstrap-data/vocabularies/' + slug + '.json', json({slug, name:'Campus', type:'flat', entries:[{label:'West',value:'west'}]}));
+    write('config/site.js', `exports.reports={'test-rdmp':{title:'Test',reportSource:'database',
+      databaseQuery:{queryName:'listRDMPRecords'},filter:[],columns:[{label:'Title',property:'title'}]}};`);
+    const codes = plan().findings.map(f => f.code);
+    for (const code of ['VOCAB_SLUG_REVIEW', 'BOOTSTRAP_SEED_COLLISION', 'TEST_SEED_REVIEW']) assert(codes.includes(code), code);
+    fs.mkdirSync(file('new/bootstrap-data/reports'), { recursive:true });
+    fs.writeFileSync(file('new/bootstrap-data/reports/test-rdmp.json'), '{}');
+    assert.throws(() => verifyPackage(file('new'), file('new')), /PACKAGE_CONTENTS/);
   });
 
   it('blocks missing core keys, collisions, hidden credentials and deferred presentation files', async () => {
@@ -194,6 +230,8 @@ describe('migrate-hook presentation', function () {
 
   it('blocks unsafe templates, CSS, integration secrets and wrong renderers without publishing', async () => {
     for (const [name, text, code] of [
+      ['views/emailTemplates/client.ejs', '<%= record.notification.state %>', /strict email|STRICT_EMAIL_REVIEW/],
+      ['locales/en/translation.json', '{"manage-users-password":"secret-value"}', /SECRET_REVIEW/],
       ['views/emailTemplates/client.ejs', '<%= sails.config.private %>', /strict email/],
       ['views/emailTemplates/client.ejs', '{{unknown.name}}', /strict email/],
       ['views/emailTemplates/client.ejs', '{{portal.missing}}', /STRICT_EMAIL_REVIEW/],

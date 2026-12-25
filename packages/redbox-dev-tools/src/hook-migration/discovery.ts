@@ -1,3 +1,4 @@
+import { stockLabel } from './seed-inventory';
 import { serviceProvider } from './service-names';
 import { credentialComment, credentialSink, publicMethods } from './port-checks';
 import { exportScopes } from './export-scopes';
@@ -209,7 +210,7 @@ export function discover(root: string, inputs: Input[], report: Report, base = f
       if (file.endsWith('.json')) {
         try {
           visitValues(JSON.parse(source), (keys, value) => {
-            if (credentialPath(keys, value) || credentialUrl(value)) report(file, 'SECRET_REVIEW');
+            if (!stockLabel(file, keys, value) && (credentialPath(keys, value) || credentialUrl(value))) report(file, 'SECRET_REVIEW');
           });
         } catch { report(file, 'parse'); }
       } else for (const match of source.matchAll(/([\w.-]+)["']?\s*[:=]\s*["']?([^\s"']+)/g)) {
@@ -588,8 +589,11 @@ export function fieldsOf(config: Config) {
       const lookupId = legacyLookupId(definition, source);
       const lookup = source !== 'static'
         ? { source, id: lookupId && !credentialUrl(lookupId) ? lookupId : undefined,
-          labelField: typeof definition.labelField === 'string' ? definition.labelField : undefined,
-          valueField: typeof definition.valueField === 'string' ? definition.valueField : undefined } : undefined;
+          labelField: source === 'namedQuery' ? [definition.titleFieldName, definition.stringLabelToField,
+            Array.isArray(definition.titleFieldArr) && definition.titleFieldArr[0]]
+            .map(v => typeof v === 'string' ? v.trim() : '').find(Boolean) || 'label' : typeof definition.labelField === 'string' ? definition.labelField : undefined,
+          valueField: source === 'namedQuery' ? String(definition.valueFieldName ?? definition.valueField ?? 'value').trim() || 'value'
+            : typeof definition.valueField === 'string' ? definition.valueField : undefined } : undefined;
       fields.push({ form, lookup, recordType: references.recordType, references: Object.keys(references).length ? references : undefined,
         path: typeof name === 'string' ? name : undefined, component,
         shape: component?.startsWith('Repeatable') ? 'array' : /^(TextField|TextArea)$/.test(component ?? '') ? 'string' : 'unknown',

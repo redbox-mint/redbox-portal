@@ -37,3 +37,12 @@ if (require.main === module) fs.writeFileSync(bundle, JSON.stringify(portalSeeds
 
 export const seeds: ReturnType<typeof portalSeeds> = __filename.endsWith('.ts')
   ? portalSeeds() : JSON.parse(fs.readFileSync(bundle, 'utf8'));
+
+export function stockLabel(file: string, keys: string[], value: unknown) {
+  return /^(?:(?:assets\/)?locales|language-defaults)\/en\/translation\.(json|csv)$/.test(file) &&
+    keys.length === 1 && Object.hasOwn(seeds.english, keys[0]) && seeds.english[keys[0]] === value;
+}
+
+export function testSeed(file: string) {
+  return /^bootstrap-data\/(reports|vocabularies|namedqueries)\/(demo|fixture|test)(?:[-_.]|s?\.)/i.test(file);
+}

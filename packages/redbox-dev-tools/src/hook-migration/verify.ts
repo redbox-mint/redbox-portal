@@ -1,6 +1,6 @@
 import { checkTheme, themeFile } from './theme';
 import { checkStyle, checkLanguage, resourceCredential } from './presentation';
-import { seeds } from './seed-inventory';
+import { stockLabel, testSeed } from './seed-inventory';
 import { createRequire } from 'node:module';
 import { verifyServiceRuntime } from './service-runtime';
 import { credentialComment, credentialExpression, credentialSink, propertyKey, textualCredential } from './port-checks';
@@ -112,7 +112,7 @@ function packedFiles(root: string) {
   const names: string[] = pack.files.map((entry: { path: string }) => entry.path);
   if (
     names.some(
-      n =>
+      n => testSeed(n) ||
         /(^|\/)(?:(?:support|legacy-form-config|tests?|fixtures?|review)\/|\.env|\.npmrc|Example(Service|Controller)|manifest\.json|plan\.json)/i.test(
           n
         ) || /\.(pem|key|p12|scss|sass)$/i.test(n)
@@ -129,8 +129,7 @@ function packedFiles(root: string) {
       const data = JSON.parse(source);
       visitValues(data, (keys, value) => {
         // Stock translation labels include credential field names.
-        if (name === 'language-defaults/en/translation.json' && keys.length === 1 &&
-            Object.hasOwn(seeds.english, keys[0]) && seeds.english[keys[0]] === value) return;
+        if (stockLabel(name, keys, value)) return;
         checkPackedUrls(name, value);
         if (credentialPath(keys, value) || providerCredential(value, true))
           throw new Blocked('PACKAGE_SECRET_REVIEW ' + name);

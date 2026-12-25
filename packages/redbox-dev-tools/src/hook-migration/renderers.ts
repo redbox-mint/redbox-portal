@@ -12,7 +12,7 @@ function safeField(field: string) {
 
 // Never pass legacy expressions to a JS evaluator. Only path interpolation
 // survives this grammar, including when the input already contains Handlebars.
-export function renderTemplate(source: string, email = false, exposed?: string[]) {
+export function renderTemplate(source: string, email = false, exposed?: string[], curate?: Runtime['EmailService']['curateEmailRecordData']) {
   const sample = dictionary();
   const pattern = /<%=\s*([\w.]+)\s*%>|\{\{\s*([\w.]+)\s*\}\}/g;
   const review = () => new Blocked(email ? 'STRICT_EMAIL_REVIEW' : 'LEGACY_TEMPLATE_REVIEW');
@@ -29,11 +29,12 @@ export function renderTemplate(source: string, email = false, exposed?: string[]
       (email && exposed && field.split('.')[0] === 'sailsConfig' && !exposed.includes(field.slice(12)))
     )
       throw review();
+    if (email && field.startsWith('record.relatedMetadata')) throw review();
     set(sample, field, 'sample');
     return '{{' + field + '}}';
   });
   try {
-    const result = Handlebars.compile(converted, { strict: true })(sample);
+    const result = Handlebars.compile(converted, { strict: true })(curate ? curate(sample) : sample);
     if (result !== converted.replace(pattern, 'sample')) throw review();
   } catch {
     throw review();
@@ -55,6 +56,7 @@ export function presentationConfig(key: string, input: Config) {
     }
     const email = key === 'emailnotification' && field === 'subject';
     const dashboard =
+      (key === 'workflow' && path.slice(2, 5).join('.') === 'config.dashboard.table') ||
       ['dashboardtype', 'dashboardview', 'adminDashboard'].includes(key) ||
       (key === 'brandingConfigurationDefaults' && path[0] === 'dashboardTableConfig');
     if (email || (dashboard && ['template', 'renderItemTemplate', 'evaluateRulesTemplate'].includes(field)))
@@ -63,7 +65,7 @@ export function presentationConfig(key: string, input: Config) {
   return config;
 }
 
-export function checkMappings(core: Runtime, queries: Config) {
+export function checkMappings(core: Runtime, queries: Config, forms: Record<string, unknown>) {
   for (const [id, query] of Object.entries(queries)) {
     if (!object(query) || !object(query.resultObjectMapping)) continue;
     const record = dictionary();
@@ -82,8 +84,32 @@ export function checkMappings(core: Runtime, queries: Config) {
     }
     const service = new core.FormVocabularyService.Services.FormVocabulary();
     const [row] = service.getResultObjectMappings({ records: [record] }, query as never);
+    // Inspect the converted component config consumed by TypeaheadDataService.
+    visitValues(forms as Config, (_, component) => {
+      if (!object(component) || component.class !== 'TypeaheadInputComponent' || !object(component.config)) return;
+      const fields = component.config;
+      if (fields.sourceType !== 'namedQuery' || fields.queryId !== id) return;
+      for (const path of [fields.labelField ?? 'label', fields.valueField ?? 'value'])
+        if (typeof path !== 'string' || !safeField(path) || get(row, path.split('.')) !== 'sample') throw invalid();
+    });
     for (const key of Object.keys(mapping))
       if (!row || get(row, key.split('.')) !== 'sample' || (key.includes('.') && Object.hasOwn(row, key)))
         throw invalid();
   }
+}
+
+// DashboardComponent.buildRowImports exposes selected staged-record fields.
+// Build metadata from the stage's form independently of the requested paths.
+export function checkDashboardRow(source: string, type: string, stage: string, paths: (string | undefined)[]) {
+  const metadata = dictionary();
+  for (const path of paths) if (path && safeField(path)) set(metadata, path, 'Sample field');
+  const context = {
+    metadata, recordType: type, packageType: type, metaMetadata: { type, createdOn: '2025-01-01', lastSaveDate: '2025-01-02' },
+    workflow: { stage, stageLabel: stage }, dateCreated: '2025-01-01', dateModified: '2025-01-02',
+    oid: 'sample-id', title: 'Sample title', dashboardTitle: 'Sample title', hasEditAccess: true,
+    branding: 'default', portal: 'default', rootContext: '/default/default', baseUrl: 'https://example.org',
+  };
+  const safe = renderTemplate(source);
+  if (safe !== source || !Handlebars.compile(safe, { strict: true })(context).trim())
+    throw new Blocked('DASHBOARD_PARITY');
 }

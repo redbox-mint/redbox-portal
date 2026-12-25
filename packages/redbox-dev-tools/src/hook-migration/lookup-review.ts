@@ -3,6 +3,7 @@ import { buildOfflineLookupInventory } from '@researchdatabox/redbox-core/dist/v
 import type { fieldsOf, Report } from './discovery';
 import { Input, readJson } from './files';
 import { Config, lookup, object } from './static-config';
+import { vocabularySlug } from '@researchdatabox/redbox-core/dist/vocabulary-slug';
 import { seeds } from './seed-inventory';
 
 // FormVocabularyService reads these three provider registries. The client
@@ -63,14 +64,15 @@ export function reviewLookups(config: Config, fields: ReturnType<typeof fieldsOf
       if (directory === 'namedqueries') namedQueries[file] = value;
     }
     if (directory === 'namedqueries') definitions[file] = value;
-    const slug = directory === 'vocabularies' && typeof value?.slug === 'string' ? value.slug.trim() : undefined;
+    const slug = directory === 'vocabularies' && typeof value?.slug === 'string' ? vocabularySlug(value.slug) : undefined;
+    if (directory === 'vocabularies' && slug !== value?.slug) report(input.file, 'VOCAB_SLUG_REVIEW');
     const duplicate = files.has(input.file) || (slug && vocabularyIds.has(slug));
     files.add(input.file);
     if (slug) {
       vocabularyIds.add(slug);
       slugs.add(slug);
     }
-    if (duplicate || (directory === 'vocabularies' ? seeds.vocabularyFiles.includes(file) || seeds.rvaRefs.includes(slug)
+    if (duplicate || (directory === 'vocabularies' ? seeds.vocabularyFiles.includes(file) || seeds.rvaRefs.includes(slug ?? '')
       : seedTarget(directory === 'reports' ? 'reports' : 'namedQuery', id))) {
       collisions.add(input.file);
       report(input.file, 'BOOTSTRAP_SEED_COLLISION');

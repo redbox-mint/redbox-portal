@@ -1,4 +1,4 @@
-import { checkMappings, presentationConfig, renderTemplate } from './renderers';
+import { checkDashboardRow, checkMappings, presentationConfig, renderTemplate } from './renderers';
 import { seeds } from './seed-inventory';
 import { basename } from 'node:path';
 import { verifyPathRules } from './path-rules';
@@ -81,6 +81,7 @@ function dashboardResult(core: Runtime, review: Review, source: Record<string, a
         name: stage,
         hidden: step.hidden,
         displayIndex: step.config?.displayIndex,
+        form: step.config?.form,
         table: step.config?.dashboard?.table,
       };
     }),
@@ -98,7 +99,7 @@ function dashboardResult(core: Runtime, review: Review, source: Record<string, a
     Object.fromEntries(
       ids.filter(id => Object.hasOwn(defaults?.[group] ?? {}, id)).map(id => [id, defaults[group][id]])
     );
-  const { targets, data } = core.convertLegacyDashboardConfiguration({
+  const { targets, data, findings } = core.convertLegacyDashboardConfiguration({
     recordTypes,
     dashboardTypes,
     views,
@@ -112,6 +113,23 @@ function dashboardResult(core: Runtime, review: Review, source: Record<string, a
         }
       : null,
   });
+  if (findings.some(f => f.code === 'preserved-empty-template')) throw new Blocked('DASHBOARD_PARITY');
+  for (const type of recordTypes) for (const step of type.steps) {
+    if (step.hidden) continue;
+    const entry = defaults?.recordTypes?.[type.name];
+    const override = entry?.steps?.[step.name] ?? entry?.default;
+    const profile = source.dashboardtype?.[override?.dashboardType ?? 'standard'];
+    const intended = override?.tableConfig?.rowConfig ?? step.table?.rowConfig ?? profile?.tableConfig?.rowConfig;
+    if (!Array.isArray(intended) || !intended.length) continue;
+    const rows = data.workflows[type.name]?.[step.name]?.tableConfig.rowConfig;
+    if (!rows || rows.length !== intended.length) throw new Blocked('DASHBOARD_PARITY');
+    for (const [i, row] of rows.entries()) {
+      if (row.variable !== intended[i].variable || !row.template?.trim() || row.template !== intended[i].template)
+        throw new Blocked('DASHBOARD_PARITY');
+      checkDashboardRow(row.template, type.name, step.name,
+        review.plan.fields.filter(field => field.form === step.form).map(field => field.path));
+    }
+  }
   return { targets, data };
 }
 
@@ -206,7 +224,7 @@ export async function verifyBootstrap(
     if (lookup(config, ['vocab', 'queries'])) {
       scope = 'vocab.queries';
       checkMappings(core, Object.fromEntries(Object.keys(lookup(config, ['vocab','queries']) ?? {})
-        .map(id => [id, merged.vocab.queries[id]])));
+        .map(id => [id, merged.vocab.queries[id]])), forms);
     }
     const reports = [...review.presentation.files].filter(([name]) => name.startsWith('bootstrap-data/reports/'));
     if (reports.length) {
@@ -424,7 +442,7 @@ export async function verifyBootstrap(
     if (config.recordtype || config.workflow || config.dashboardtype || config.dashboardview) {
       scope = 'dashboard targets';
       const legacy = { ...review.effective };
-      for (const key of ['dashboardtype', 'dashboardview', 'brandingConfigurationDefaults'])
+      for (const key of ['workflow', 'dashboardtype', 'dashboardview', 'brandingConfigurationDefaults'])
         if (legacy[key]) legacy[key] = presentationConfig(key, legacy[key] as Config);
       if (!isEqual(dashboardResult(core, review, legacy), dashboardResult(core, review, merged)))
         throw new Blocked('DASHBOARD_PARITY');
@@ -487,7 +505,7 @@ export async function verifyBootstrap(
         if (key !== 'appUrl' && lookup(merged, key.split('.')) === undefined) throw Error();
       const ids = new Set([...bodies.keys(), ...Object.keys(lookup(config, ['emailnotification','templates']) ?? {})]);
       const check = (subject: string, body: string, format: 'html' | 'text') => {
-        for (const text of [subject, body]) renderTemplate(text, true, settings.exposedConfigPaths);
+        for (const text of [subject, body]) renderTemplate(text, true, settings.exposedConfigPaths, core.EmailService.curateEmailRecordData);
         core.EmailTemplateService.validateEmailTemplate({ subject, body, format });
       };
       if (lookup(config, ['emailnotification','defaults','subject'])) check(defaults.subject, 'sample', defaults.format);
