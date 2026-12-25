@@ -1,5 +1,5 @@
 import { safeFieldKey } from './legacy-fields';
-import { upgradeFile, upgradeSchema } from './upgrade';
+import { validFormId, upgradeFile, upgradeSchema } from './upgrade';
 import { inventoryScript, liveEvidence } from './live-inventory';
 import { resources } from './presentation';
 import { appDefaults } from './app-defaults';
@@ -43,7 +43,7 @@ const decision = z.strictObject({
   ]),
 });
 const schema = z.strictObject({ version: z.literal(1), decisions: z.array(decision), upgrade: upgradeSchema.optional(),
-  readOnlyFields: z.array(z.strictObject({ form: z.string().refine(safeFieldKey), field: z.string().refine(safeFieldKey) })).optional(),
+  readOnlyFields: z.array(z.strictObject({ form: z.string().refine(validFormId), field: z.string().refine(safeFieldKey) })).optional(),
   records: z.array(z.strictObject({ evidence: z.string().regex(/^[a-f0-9]{64}$/), action: z.enum(['move','validate','manual']) })).optional() });
 const empty = { version: 1, decisions: [] };
 
@@ -771,8 +771,7 @@ export function planMigration(options: PlanOptions) {
   if (imageEnv.length || generated.Dockerfile) targets.add('Dockerfile');
   for (const file of registryFiles) targets.add(file);
   for (const { id, core } of registrations) {
-    if (!/^[a-zA-Z0-9_-][\w.-]*$/.test(id) ||
-        /(?:\.d|\.)$|^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i.test(id) || ['index', '_helpers'].includes(id.toLowerCase())) {
+    if (!validFormId(id)) {
       report('config', 'INVALID_FORM_ID');
     } else if (!core) targets.add('src/form-config/' + id + '.ts');
   }

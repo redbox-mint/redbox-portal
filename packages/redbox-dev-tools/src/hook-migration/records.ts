@@ -1,4 +1,4 @@
-import type { RuntimeSamples } from './record-runtime';
+import { missingOperations, type RuntimeSamples } from './record-runtime';
 import { domainOf } from './value-domain';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
@@ -418,8 +418,10 @@ export async function recordEvidence(
             try {
               candidate = core.transformReviewedRecord(original, [rule]).metadata;
             } catch (error) {
-              const ruleName = error instanceof Error && ['UNKNOWN_POPULATED_FIELD', 'RECORD_MOVE_REVIEW'].includes(error.message)
-                ? error.message : 'TRANSFORM_REVIEW';
+              const ruleName =
+                error instanceof Error && ['UNKNOWN_POPULATED_FIELD', 'RECORD_MOVE_REVIEW'].includes(error.message)
+                  ? error.message
+                  : 'TRANSFORM_REVIEW';
               transformIssues[ruleName] = (transformIssues[ruleName] ?? 0) + 1;
               unresolved++;
               continue;
@@ -435,7 +437,20 @@ export async function recordEvidence(
       throw new Blocked('RECORD_INPUT_REVIEW');
     }
   }
+  const missingProbes: string[] = [];
   if (runtime) {
+    for (const type of new Set(rules.map(rule => rule.to[0]))) {
+      missingProbes.push(
+        ...missingOperations(
+          type,
+          merged.workflow[type],
+          forms,
+          merged.recordtype?.[type]?.recordValidation?.operations,
+          runtime.cases
+        )
+      );
+    }
+    unresolved += missingProbes.length;
     for (const rule of rules) {
       const [type, step] = rule.to;
       if (!runtime.cases.some(c => c.type === type) || !runtime.records.some(r => r.type === type && r.step === step))
@@ -443,7 +458,7 @@ export async function recordEvidence(
     }
     for (const test of runtime.cases) {
       const samples = runtime.records.filter(r => r.type === test.type && r.step === test.from);
-      const validate = structuralChecks.get(json([test.type, test.to]));
+      const validate = structuralChecks.get(json([test.type, test.to ?? test.from]));
       if (
         !samples.some(r => r.deleted) ||
         !samples.some(r => !r.deleted) ||
@@ -466,7 +481,7 @@ export async function recordEvidence(
     fingerprint: plan.fingerprint,
     decisionHash: plan.decisionHash,
     contexts,
-    ...(runtime ? { scenarioHash: hash(json(runtime.cases)) } : {}),
+    ...(runtime ? { missingProbes, scenarioHash: hash(json(runtime.cases)) } : {}),
     downstream: rules.flatMap(r =>
       r.moves.map(m => ({
         context: r.from,
@@ -477,7 +492,15 @@ export async function recordEvidence(
     ),
     unresolved,
     ...(directory
-      ? { structural, business, transformIssues, malformed, unmapped, runtime: 'untested', inventoryIssues: plan.live?.issues }
+      ? {
+          structural,
+          business,
+          transformIssues,
+          malformed,
+          unmapped,
+          runtime: 'untested',
+          inventoryIssues: plan.live?.issues,
+        }
       : {}),
   };
   const body = json(report);

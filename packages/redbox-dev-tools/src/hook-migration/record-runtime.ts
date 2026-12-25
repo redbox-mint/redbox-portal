@@ -13,7 +13,7 @@ const scenarios = z
     z.strictObject({
       type: key,
       from: key,
-      to: key,
+      to: key.optional(),
       operation: key,
       allowed: key,
       denied: key,
@@ -38,7 +38,7 @@ export type RuntimeSamples = {
 
 // Build before sending private samples. No host ports, customer volumes,
 // credentials, Compose overrides or outbound network in the lifted project.
-export function runRecordPortal(build: string, samples: RuntimeSamples) {
+export function runRecordPortal(build: string, samples: RuntimeSamples, entrypoint = ['node', 'record-runtime.cjs']) {
   const project = 'records-' + randomUUID();
   const compose = path.join(build, '.' + project + '.json');
   const portal = '/opt/redbox-portal';
@@ -70,7 +70,7 @@ export function runRecordPortal(build: string, samples: RuntimeSamples) {
         build: '.',
         depends_on: { mongodb: { condition: 'service_healthy' }, solr: { condition: 'service_healthy' } },
         working_dir: portal,
-        entrypoint: ['node', 'record-runtime.cjs'],
+        entrypoint,
         volumes: [{ type: 'bind', source: script, target: portal + '/record-runtime.cjs', read_only: true }],
         logging: { driver: 'none' },
         environment: {
@@ -101,4 +101,51 @@ export function runRecordPortal(build: string, samples: RuntimeSamples) {
   } finally {
     docker(['down', '-v', '--remove-orphans', '--rmi', 'local']);
   }
+}
+
+// Buttons identify the source step. The linked destination form owns the
+// validation policy. Check both so a missing button cannot hide an operation.
+export function missingOperations(
+  type: string,
+  steps: Record<string, any>,
+  forms: Record<string, any>,
+  typeOperations: Record<string, any>,
+  cases: RuntimeSamples['cases']
+) {
+  const probes = cases.filter(c => c.type === type);
+  const missing = new Set<string>();
+  function requireProbe(from: string | undefined, operation: string, to?: string) {
+    if (!probes.some(c => (!from || c.from === from) && c.to === to && c.operation === operation))
+      missing.add(JSON.stringify([type, from, operation, to]));
+  }
+  function buttons(value: any, from: string) {
+    if (!value || typeof value !== 'object') return;
+    if (value.class === 'SaveButtonComponent' && value.config?.operation)
+      requireProbe(from, value.config.operation, value.config.targetStep || undefined);
+    for (const child of Object.values(value)) buttons(child, from);
+  }
+  const declared = new Set<string>();
+  for (const [step, stage] of Object.entries(steps)) {
+    const form = forms[stage.config?.form];
+    buttons(form?.componentDefinitions, step);
+    const policies = [form?.validationOperations, stage.config?.recordValidation?.operations];
+    for (const policy of policies)
+      for (const [operation, rule] of Object.entries<any>(policy ?? {})) {
+        declared.add(operation);
+        if (rule.allowedTargetSteps?.length) {
+          for (const target of rule.allowedTargetSteps) requireProbe(undefined, operation, target);
+        } else if (!['create', 'update'].includes(operation)) {
+          // A workflow override can refine the destination form's transition.
+          if (form?.validationOperations?.[operation]?.allowedTargetSteps?.length) continue;
+          requireProbe(step, operation);
+        }
+      }
+  }
+  for (const [operation, rule] of Object.entries(typeOperations ?? {})) {
+    if (rule.allowedTargetSteps?.length)
+      for (const target of rule.allowedTargetSteps) requireProbe(undefined, operation, target);
+    else if (!declared.has(operation) && !['create', 'update'].includes(operation))
+      for (const step of Object.keys(steps)) requireProbe(step, operation);
+  }
+  return [...missing];
 }

@@ -666,7 +666,15 @@ The probe requires an active starting-step sample. It checks creation, no-edit s
 outcomes. Successful transitions include the configured destination JSON-LD
 context when enabled. No-edit saves require exact equality. The probe first checks that clearing the selected text field passes the
 target schema. The server must then return a blocking validation error.
-Use one probe per transition. A workflow requiring another kind of negative
+Supply one probe for every linked transition and each named save operation.
+The shape report lists uncovered operations in `missingProbes`. Provide active
+and deleted samples at each probe's source step. To exercise an update without
+a transition, omit `to` and use `"operation":"update"` or the named save
+operation. This also works for a single-step workflow. The verifier checks
+edit access for both roles and exercises the business rule on the same step.
+All create, update and transition probes run pre-save and post-save triggers
+inside the isolated portal. A shadow result blocks verification even when
+the default mode is enforce. A workflow requiring another kind of negative
 test needs a hand-written integration test.
 
 Each field in the shape report has a `sampleCount` and `rejectedSamples`.

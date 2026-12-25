@@ -5,7 +5,11 @@ import { hash, json } from './files';
 import type { Review } from './convert';
 
 const identifier = z.string().regex(/^[a-zA-Z0-9_-]+$/);
-const context = z.tuple([identifier, identifier, identifier]);
+export const validFormId = (id: string) =>
+  /^[a-zA-Z0-9_-][\w.-]*$/.test(id) &&
+  !/(?:\.d|\.)$|^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i.test(id) &&
+  !['index', '_helpers'].includes(id.toLowerCase());
+const context = z.tuple([identifier, identifier, z.string().refine(validFormId)]);
 const digest = z.string().regex(/^[a-f0-9]{64}$/);
 export const upgradeSchema = z.strictObject({
   fingerprint: digest,

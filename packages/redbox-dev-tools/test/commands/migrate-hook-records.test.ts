@@ -1,10 +1,10 @@
-import { readScenarios } from '../../src/hook-migration/record-runtime';
-import { migrationSource } from '../../src/hook-migration/upgrade';
+import { missingOperations, readScenarios } from '../../src/hook-migration/record-runtime';
+import { migrationSource, validFormId, upgradeSchema } from '../../src/hook-migration/upgrade';
 import { LegacyFormGraph } from '@researchdatabox/redbox-core/dist/visitor/migration-contracts';
 import { summaryFields } from '../../src/hook-migration/legacy-fields';
 import { domainOf } from '../../src/hook-migration/value-domain';
 import { strict as assert } from 'node:assert';
-import { mkdtempSync, writeFileSync, unlinkSync, rmdirSync } from 'node:fs';
+import { readFileSync, mkdtempSync, writeFileSync, unlinkSync, rmdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { RecordContract, ContractNode } from '@researchdatabox/redbox-core';
@@ -257,19 +257,78 @@ describe('reviewed upgrade constraints', () => {
     const dir = mkdtempSync(join(tmpdir(), 'roles-'));
     const file = join(dir, 'scenarios.json');
     const probe = {
-      type: 'rdmp', from: 'draft', to: 'review', operation: 'submit-review',
-      allowed: 'Researcher', denied: 'Guest', locked: 'reserved', invalid: 'title',
+      type: 'rdmp',
+      from: 'draft',
+      to: 'review',
+      operation: 'submit-review',
+      allowed: 'Researcher',
+      denied: 'Guest',
+      locked: 'reserved',
+      invalid: 'title',
     };
     try {
       writeFileSync(file, JSON.stringify([probe]));
       assert.deepEqual(readScenarios(file), [probe]);
       for (const extra of [{ locked: '__proto__' }, { url: 'PRIVATE_SENTINEL' }, { invalid: 'token' }]) {
         writeFileSync(file, JSON.stringify([{ ...probe, ...extra }]));
-        assert.throws(() => readScenarios(file), e => e instanceof Error && e.message === 'RECORD_SCENARIOS_REVIEW');
+        assert.throws(
+          () => readScenarios(file),
+          e => e instanceof Error && e.message === 'RECORD_SCENARIOS_REVIEW'
+        );
       }
     } finally {
       unlinkSync(file);
       rmdirSync(dir);
     }
+  });
+});
+
+describe('runtime operation coverage', () => {
+  const draft = {
+    type: 'rdmp',
+    from: 'draft',
+    to: 'review',
+    operation: 'submit-review',
+    allowed: 'Researcher',
+    denied: 'Guest',
+    locked: 'reserved',
+    invalid: 'title',
+  };
+  const review = { ...draft, from: 'review', to: 'final', operation: 'submit-final' };
+  const button = ({ operation, to }: typeof draft) => ({
+    class: 'SaveButtonComponent',
+    config: { operation, targetStep: to },
+  });
+  const steps = Object.fromEntries(['draft', 'review', 'final'].map(form => [form, { config: { form } }]));
+  const forms = {
+    draft: { componentDefinitions: [button(draft)] },
+    review: { componentDefinitions: [button(review)] },
+    final: { validationOperations: { 'submit-final': { allowedTargetSteps: ['final'] } } },
+  };
+  it('requires the final transition even with a probe for the same record type', () => {
+    assert.match(JSON.stringify(missingOperations('rdmp', steps, forms, {}, [draft])), /submit-final/);
+    assert.deepEqual(missingOperations('rdmp', steps, forms, {}, [draft, review]), []);
+    assert.match(JSON.stringify(missingOperations('rdmp', steps, forms, { publish: {} }, [draft, review])), /publish/);
+  });
+  it('accepts an update-only probe and stock dotted form IDs', () => {
+    const update = { ...draft, to: undefined, operation: 'update' };
+    assert.deepEqual(missingOperations('rdmp', { draft: steps.draft }, { draft: {} }, {}, [update]), []);
+    const id = 'dataRecord-1.0-draft';
+    assert(validFormId(id));
+    assert(!validFormId('../draft'));
+    const context = ['rdmp', 'draft', id];
+    assert(
+      upgradeSchema.safeParse({
+        fingerprint: '0'.repeat(64),
+        contexts: [{ from: context, to: context }],
+        consumers: [],
+      }).success
+    );
+  });
+  it('enables both trigger phases for every create and update path', () => {
+    const source = readFileSync(join(__dirname, '../../templates/record-runtime.cjs'), 'utf8');
+    const calls = [...source.matchAll(/RecordsService\.(?:create|updateMeta)\(([^;]+?)\);/g)];
+    assert.equal(calls.length, 4);
+    for (const call of calls) assert.match(call[1], /true,\s*true/);
   });
 });

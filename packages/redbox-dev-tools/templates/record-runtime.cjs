@@ -6,8 +6,7 @@ const { firstValueFrom } = require('rxjs');
 const sails = require('sails');
 const { generateAllShims, createRecordSaveContext } = require('@researchdatabox/redbox-core');
 
-async function run() {
-  const { records, cases } = JSON.parse(await text(process.stdin));
+async function lift() {
   const { recordContractContributorState } = await generateAllShims(process.cwd());
   const options = {
     recordContractContributorState,
@@ -24,13 +23,16 @@ async function run() {
     security: { csrf: false },
   };
   await new Promise((resolve, reject) => sails.lift(options, e => (e ? reject(e) : resolve())));
+}
+
+async function exercise({ records, cases }) {
   const brand = BrandingService.getDefault();
   const actor = role => ({ username: 'rehearsal-' + role, roles: [RolesService.getRole(brand, role)] });
   for (const scenario of cases) {
     const { type, from, to, allowed, denied, operation, locked, invalid } = scenario;
     const definition = await firstValueFrom(RecordTypesService.get(brand, type));
     assert.equal(definition.definitionSettings.enforceFormWritePolicy, true);
-    const target = await firstValueFrom(WorkflowStepsService.get(definition, to));
+    const target = to ? await firstValueFrom(WorkflowStepsService.get(definition, to)) : undefined;
     const user = actor(allowed);
     assert(user.roles[0] && actor(denied).roles[0]);
     const samples = records.filter(r => r.type === type);
@@ -42,11 +44,19 @@ async function run() {
     };
     const createCheck = await RecordValidationService.resolve({
       candidate: { ...fresh, workflow: { stage: starting.step } },
-      writeKind: 'create', targetStep: starting.step, actor: { authenticated: true, roles: [allowed] },
+      writeKind: 'create',
+      targetStep: starting.step,
+      actor: { authenticated: true, roles: [allowed] },
     });
     assert.equal(createCheck.mode, 'enforce');
     assert.equal(createCheck.shouldBlock, false);
-    assert.equal((await RecordsService.create(brand, fresh, definition, user, false, false)).outcome, 'saved');
+    const created = await RecordsService.create(brand, fresh, definition, user, true, true);
+    assert.equal(created.outcome, 'saved');
+    const persisted = await RecordsService.getMeta(String(created.oid));
+    const expected = { ...starting.metadata };
+    if (sails.config.jsonld.addJsonLdContext)
+      expected['@context'] = sails.config.jsonld.contexts[starting.form] ?? null;
+    assert.deepEqual(persisted.metadata, expected);
     for (const sample of samples) {
       const initial = {
         metadata: structuredClone(sample.metadata),
@@ -93,6 +103,7 @@ async function run() {
           writeKind: transition ? 'transition' : 'update',
           currentStep: sample.step,
           ...(transition ? { targetStep: to, validationOperation: operation } : {}),
+          ...(!to && operation !== 'update' && sample.step === from ? { validationOperation: operation } : {}),
           actor: { authenticated: true, roles: [role] },
         });
         assert.equal(result.mode, 'enforce');
@@ -100,7 +111,7 @@ async function run() {
         if (bad) assert(result.blockingErrors.length);
       };
       await resolve(allowed, false);
-      const save = async (record, who) => RecordsService.updateMeta(brand, oid, record, who, false, false);
+      const save = async (record, who) => RecordsService.updateMeta(brand, oid, record, who, true, true);
       assert.equal((await save(await read(), user)).outcome, 'saved');
       await check(sample.step);
       const changed = await read();
@@ -108,6 +119,30 @@ async function run() {
       assert.equal((await save(changed, user)).outcome, 'saved');
       await check(sample.step);
       if (sample.step !== from) continue;
+      if (!to) {
+        const original = await read();
+        for (const [role, expected] of [
+          [allowed, true],
+          [denied, false],
+        ]) {
+          const who = actor(role);
+          assert.equal(RecordsService.hasEditAccess(brand, who, who.roles, original), expected);
+        }
+        await resolve(allowed, false, true);
+        const ctx = createRecordSaveContext({
+          operation: 'update',
+          routeFamily: 'internal',
+          validationOperation: operation === 'update' ? undefined : operation,
+        });
+        for (const bad of [true, false]) {
+          const candidate = await read();
+          if (bad) candidate.metadata[invalid] = '';
+          const result = await RecordsService.updateMeta(brand, oid, candidate, user, true, true, {}, undefined, ctx);
+          assert.equal(result.outcome, bad ? 'not-saved' : 'saved');
+          await check(from);
+        }
+        continue;
+      }
       for (const [role, bad] of [
         [denied, false],
         [allowed, true],
@@ -127,8 +162,8 @@ async function run() {
           oid,
           candidate,
           actor(role),
-          false,
-          false,
+          true,
+          true,
           target,
           undefined,
           ctx
@@ -140,7 +175,15 @@ async function run() {
     }
   }
 }
-run().then(
-  () => process.exit(0),
-  () => process.exit(1)
-);
+async function run() {
+  const samples = JSON.parse(await text(process.stdin));
+  await lift();
+  await exercise(samples);
+}
+
+module.exports = { lift, exercise };
+if (require.main === module)
+  run().then(
+    () => process.exit(0),
+    () => process.exit(1)
+  );
