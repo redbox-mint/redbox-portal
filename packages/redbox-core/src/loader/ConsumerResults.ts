@@ -16,18 +16,63 @@ export class ConsumerDifference extends Error {
   }
 }
 
+const fieldPath = /^[a-zA-Z_]\w*(?:\.[a-zA-Z_]\w*)*$/;
+
+function checkOperator(path: string, op: unknown) {
+  if (!fieldPath.test(path)) throw new ConsumerDifference('unsupported query path');
+  if (op === 'contains') throw new ConsumerDifference('contains on ' + path + ' is case-insensitive in v5');
+  if (op === 'startsWith' || op === 'endsWith')
+    throw new ConsumerDifference(op + ' on ' + path + ' has no native v5 translation');
+  if (typeof op !== 'string' || !['>=', '<=', '>', '<', '!='].includes(op))
+    throw new ConsumerDifference('unsupported query operator on ' + path);
+}
+
+function checkCriteria(criteria: Document) {
+  if (!criteria || typeof criteria !== 'object' || Array.isArray(criteria))
+    throw new ConsumerDifference('unsupported query criteria');
+  for (const [path, value] of Object.entries(criteria)) {
+    if (['$and', '$or', 'and', 'or'].includes(path)) {
+      if (!Array.isArray(value) || !value.length) throw new ConsumerDifference('invalid logical criteria');
+      for (const branch of value) checkCriteria(branch);
+      continue;
+    }
+    if (!fieldPath.test(path)) throw new ConsumerDifference('unsupported query path or operator');
+    if (value === null || typeof value !== 'object') continue;
+    if (Array.isArray(value) || !Object.keys(value).length)
+      throw new ConsumerDifference('unsupported criterion on ' + path);
+    for (const [operator, operand] of Object.entries(value)) {
+      checkOperator(path, operator);
+      if (operand === null || typeof operand === 'object')
+        throw new ConsumerDifference('unsupported operand on ' + path);
+    }
+  }
+}
+
+export function checkQueryDefinition(row: Document) {
+  const read = (value: unknown) => (typeof value === 'string' ? JSON.parse(value) : value);
+  checkSemantics(read(row.queryParams || {}));
+  checkCriteria(read(row.mongoQuery ?? {}));
+  const sort = read(row.sort || []);
+  if (!Array.isArray(sort)) throw new ConsumerDifference('unsupported query sort');
+  for (const entry of sort) {
+    if (!entry || typeof entry !== 'object' || Array.isArray(entry) || !Object.keys(entry).length)
+      throw new ConsumerDifference('unsupported query sort');
+    for (const [field, direction] of Object.entries(entry))
+      if (!fieldPath.test(field) || (direction !== 'ASC' && direction !== 'DESC'))
+        throw new ConsumerDifference('unsupported sort field or direction');
+  }
+}
+
 // Compare the pinned Waterline adapter in V4NamedQuery with v5's
 // setParamsInQuery and toNativeMongoCriteria before looking for witnesses.
 export function checkSemantics(parameters: Document) {
   for (const p of Object.values(parameters)) {
-    if (typeof p.path !== 'string' || !/^[a-zA-Z_]\w*(?:\.[a-zA-Z_]\w*)*$/.test(p.path)) throw Error();
+    if (typeof p.path !== 'string' || !fieldPath.test(p.path)) throw Error();
     const block = (cause: string) => {
       throw new ConsumerDifference(cause);
     };
     const op = p.queryType;
-    if (op === 'contains') block('contains on ' + p.path + ' is case-insensitive in v5');
-    if (op === 'startsWith' || op === 'endsWith') block(op + ' on ' + p.path + ' has no native v5 translation');
-    if (op && !['>=', '<=', '>', '<', '!='].includes(op)) block('unsupported query operator on ' + p.path);
+    if (op !== undefined && op !== '') checkOperator(p.path, op);
     if (p.type === 'date') block('date on ' + p.path + ' compares instants in v5');
     if (p.type !== 'string') block('parameter coercion on ' + p.path + ' requires review');
     if (!p.required && p.whenUndefined === 'defaultValue' && (!op || p.defaultValue == null))
@@ -80,10 +125,7 @@ export async function verifyResults(
   const records = storage.collection(table);
   service.getModel = () => ({ native: (cb: Function) => cb(null, records) });
   service.updateChronicle = () => {};
-  for (const row of [original, query]) {
-    const params = row.queryParams || {};
-    checkSemantics(typeof params === 'string' ? JSON.parse(params) : params);
-  }
+  for (const row of [original, query]) checkQueryDefinition(row);
   for (const rule of rules) validateConsumer(query, original, rule);
   const uncovered = new Set(rules);
   const config = readNamedQueryConfig(query);

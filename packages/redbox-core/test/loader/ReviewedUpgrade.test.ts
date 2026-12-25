@@ -1,4 +1,4 @@
-import { checkSemantics, parameterGrid } from '../../src/loader/ConsumerResults';
+import { checkQueryDefinition, checkSemantics, parameterGrid } from '../../src/loader/ConsumerResults';
 import { consumerImpact } from '../../src/loader/ConsumerImpact';
 import { strict as assert } from 'node:assert';
 import { transformReviewedRecord, type UpgradeRule } from '../../src/loader/ReviewedUpgrade';
@@ -7,6 +7,21 @@ import { reportTemplate } from '../../src/loader/ConsumerOutput';
 import { renderTemplate } from '../../src/loader/LegacyTemplate';
 
 describe('reviewed upgrades', () => {
+  it('checks fixed and nested operators before sampling and rejects unsupported sort expressions', () => {
+    const fixed = { 'metadata.title': { contains: 'River' } };
+    const nested = { $and: [{ 'metaMetadata.type': 'dataRecord' }, { $or: [{ x: 1 }, fixed] }] };
+    for (const mongoQuery of [fixed, nested, JSON.stringify(nested)]) {
+      assert.throws(
+        () => checkQueryDefinition({ mongoQuery }),
+        /CONSUMER_REVIEW contains on metadata.title is case-insensitive/
+      );
+    }
+    for (const mongoQuery of [{ $unknown: [] }, { field: { unknown: 1 } }, { field: { '>': { contains: 'River' } } }])
+      assert.throws(() => checkQueryDefinition({ mongoQuery }), /CONSUMER_REVIEW/);
+    for (const sort of [[{ field: { contains: 'River' } }], [{ $unknown: 'ASC' }], [{ field: 'sideways' }]])
+      assert.throws(() => checkQueryDefinition({ sort }), /CONSUMER_REVIEW/);
+    checkQueryDefinition({ mongoQuery: { 'metadata.title': { '!=': 'x' } }, sort: '[{"metadata.title":"ASC"}]' });
+  });
   it('enumerates the full small product and caps larger products deterministically', () => {
     const axes = new Map<string, (string | undefined)[]>([
       ['title', [undefined, 'River']],
