@@ -236,6 +236,11 @@ describe('migrate-hook code and lifecycle', function () {
       "'Basic ' + Buffer.from('client:private-value').toString('base64')",
       "Buffer.from(`client:${connection.password}`).toString('base64')",
       "Buffer.from(`${connection.username}:private-value`).toString('base64')",
+      "'Bearer ' + _.get(config,'client.apiKey','private-value')",
+      "lodash.get(config,'client.apiKey','private-value')",
+      "get(config,'client.apiKey','private-value')",
+      "Buffer.from(connection.username + ':' + 'private-value').toString('base64')",
+      "Buffer.from('private-value' + ':' + connection.password).toString('base64')",
       "btoa('client:private-value')",
       "encodeURIComponent(process.env.KEY ?? 'private-value')",
       "`Basic ${btoa('private-value')}`",
@@ -244,7 +249,10 @@ describe('migrate-hook code and lifecycle', function () {
       "enabled ? sails.config.token : 'private-value'",
       "'Bearer ' + ('private-' + 'value')",
     ]) {
-      const body = 'const h={Authorization:' + expression + '};';
+      const body = "const _=require('lodash');const h={Authorization:" + expression + '};';
+      write('old/' + source, body + ' module.exports={run(){return h}}');
+      assert(plan().findings.some(f => f.file === source && f.code === 'SECRET_REVIEW'));
+      write('old/' + source, 'module.exports={run(){return 1}};');
       write('new/' + target, body + ' export default {run(){return h}};');
       const result = reviewPorts({ [source]: target });
       assert(!json(result).includes('private-value'));
@@ -252,6 +260,26 @@ describe('migrate-hook code and lifecycle', function () {
       write('actual/dist/index.js', body);
       assert.throws(() => verifyPackage(file('actual'), file('clean')), /PACKAGE_SECRET_REVIEW/);
     }
+    const figshare = fs.readFileSync(
+      path.join(__dirname, '../../../redbox-core/src/services/figshare-v2/connection.ts'),
+      'utf8'
+    );
+    const token = figshare.match(/Authorization: ([^}]+\}`)/)?.[1];
+    assert(token);
+    const lookup = `function request(connection, config){
+      return [{Authorization:'Token '+this.APIToken},{Authorization:${token}},
+        {Authorization:'Basic '+Buffer.from(connection.username + ':' + connection.password).toString('base64')},
+        {apiKey: _.get(config,'client.apiKey')},{apiKey: sails.config.get('client.apiKey')},
+        {Authorization:'Bearer '+get(config,'client.apiKey',process.env.KEY)}];
+    }`;
+    write('old/' + source, lookup + ' module.exports={run(){return request()}}');
+    write('new/' + target, lookup + ' export default {run(){return request()}}');
+    assert.doesNotMatch(json(reviewPorts({ [source]: target })), /SECRET_REVIEW/);
+    write('old/' + source, 'module.exports={run(){return 1}};');
+    reviewPorts({ [source]: target });
+    await apply(saved(), false, false);
+    for (const dir of ['clean', 'actual']) write(dir + '/dist/index.js', lookup);
+    verifyPackage(file('actual'), file('clean'));
     const doi = fs.readFileSync(path.join(__dirname, '../../../redbox-core/src/services/doi-v2/connection.ts'), 'utf8');
     const auth = doi.split('\n').find(line => line.includes('Authorization:'));
     assert(auth);

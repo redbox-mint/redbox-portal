@@ -1,59 +1,85 @@
 import { literalText, memberPath, resolveLiteral } from './bindings';
 import * as ts from 'typescript';
-import { credentialHeader, credentialPath } from './static-config';
+import { credentialHeader, credentialPath, isDiscoveryList } from './static-config';
 
-// Shared by discovery, reviewed TypeScript and the actual npm publication set.
-// Walk only value-producing branches, never conditions or lookup property names.
-export function credentialExpression(keys: string[], expression: ts.Expression, seen = new Set<ts.Node>()): boolean {
-  const value = resolveLiteral(expression);
-  if (seen.has(value)) return false;
-  seen.add(value);
-  const key = keys.at(-1) ?? '';
-  const header = credentialHeader.test(key);
-  const secret = (part: string | undefined) => {
-    if (header && /^(?:Bearer|Basic)\s+$/i.test(part ?? '')) return false;
-    return credentialPath(header ? ['headers', key] : keys, part);
-  };
-  const check = (child: ts.Expression) => credentialExpression(keys, child, seen);
-  // Inspect encoder payloads without treating encoding labels as secrets.
-  if (ts.isCallExpression(value)) {
-    const callee = memberPath(value.expression).join('.');
-    if (
-      [
-        'Buffer.from',
-        'btoa',
-        'encodeURIComponent',
-        'encodeURI',
-        'window.btoa',
-        'globalThis.btoa',
-        'globalThis.encodeURIComponent',
-      ].includes(callee)
-    )
-      return !!value.arguments[0] && check(value.arguments[0]);
-    if (ts.isPropertyAccessExpression(value.expression) && value.expression.name.text === 'toString')
-      return check(value.expression.expression);
+// Follow only expressions that contribute to a credential value. Lookup keys,
+// encoding arguments and conditions describe how to obtain it.
+const encoders = new Set([
+  'Buffer.from',
+  'btoa',
+  'encodeURIComponent',
+  'encodeURI',
+  'window.btoa',
+  'globalThis.btoa',
+  'globalThis.encodeURIComponent',
+]);
+const scheme = /^(?:Basic|Bearer|Token|Digest|Negotiate|OAuth|DPoP|ApiKey|AWS4-HMAC-SHA256)\s+$/i;
+
+export function credentialExpression(keys: string[], expression: ts.Expression, extra?: (literal: string) => boolean) {
+  const header = credentialHeader.test(keys.at(-1) ?? '');
+  const path = header ? ['headers', keys.at(-1)!] : keys;
+  const active = new Set<ts.Node>();
+  function literal(text: string | undefined, before: boolean, after: boolean) {
+    if (!text) return false;
+    if (header && ((!before && scheme.test(text)) || (before && after && text === ':'))) return false;
+    return credentialPath(path, text) || !!extra?.(text);
   }
-  if (header && ts.isArrayLiteralExpression(value)) return value.elements.some(check);
-  if (ts.isConditionalExpression(value)) return check(value.whenTrue) || check(value.whenFalse);
-  if (ts.isBinaryExpression(value)) {
-    if (value.operatorToken.kind === ts.SyntaxKind.AmpersandAmpersandToken) return check(value.right);
-    if (
-      [ts.SyntaxKind.BarBarToken, ts.SyntaxKind.QuestionQuestionToken, ts.SyntaxKind.PlusToken].includes(
-        value.operatorToken.kind
-      )
-    )
-      return check(value.left) || check(value.right);
+  function check(expr: ts.Expression, before = false, after = false): boolean {
+    const value = resolveLiteral(expr);
+    if (active.has(value)) return false;
+    active.add(value);
+    try {
+      const branch = (child: ts.Expression) => check(child, before, after);
+      if (ts.isCallExpression(value)) {
+        // Keep the syntactic name when a CommonJS binding resolves to require(...).
+        const name = value.expression.getText();
+        const resolved = memberPath(value.expression).join('.');
+        const args = value.arguments;
+        if (encoders.has(name) || encoders.has(resolved)) return !!args[0] && check(args[0]);
+        if (ts.isPropertyAccessExpression(value.expression) && value.expression.name.text === 'toString')
+          return branch(value.expression.expression);
+        if (
+          [name, resolved].some(n => ['get', '_.get', 'lodash.get'].includes(n)) ||
+          /^\(0,\s*lodash_\d+\.get\)$/.test(name)
+        )
+          return !!args[2] && branch(args[2]);
+        if (name === 'sails.config.get') return !!args[1] && branch(args[1]);
+        return false;
+      }
+      if (ts.isConditionalExpression(value)) return branch(value.whenTrue) || branch(value.whenFalse);
+      if (ts.isBinaryExpression(value)) {
+        switch (value.operatorToken.kind) {
+          case ts.SyntaxKind.PlusToken:
+            return check(value.left, before, true) || check(value.right, true, after);
+          case ts.SyntaxKind.AmpersandAmpersandToken:
+            return branch(value.right);
+          case ts.SyntaxKind.BarBarToken:
+          case ts.SyntaxKind.QuestionQuestionToken:
+            return branch(value.left) || branch(value.right);
+        }
+      }
+      if (ts.isTemplateExpression(value))
+        return (
+          literal(value.head.text, before, true) ||
+          value.templateSpans.some(
+            (span, i) =>
+              check(
+                span.expression,
+                before || i > 0 || !!value.head.text,
+                after || i < value.templateSpans.length - 1 || !!span.literal.text
+              ) || literal(span.literal.text, true, after || i < value.templateSpans.length - 1)
+          )
+        );
+      if (ts.isArrayLiteralExpression(value))
+        return value.elements.some((item, i) =>
+          isDiscoveryList(keys.at(-1) ?? '') ? credentialPath([...keys, String(i)], literalText(item)) : branch(item)
+        );
+      return literal(literalText(value), before, after);
+    } finally {
+      active.delete(value);
+    }
   }
-  if (ts.isTemplateExpression(value))
-    return (
-      secret(value.head.text) ||
-      value.templateSpans.some((span, i) => {
-        // Only an interior Basic auth separator can separate two runtime values.
-        const separator = header && span.literal.text === ':' && i < value.templateSpans.length - 1;
-        return check(span.expression) || (!separator && secret(span.literal.text));
-      })
-    );
-  return secret(literalText(value));
+  return check(expression);
 }
 
 export function defaultExport(source: ts.SourceFile) {
@@ -75,45 +101,52 @@ export function asyncLifecycle(node: ts.Node, arity: 0 | 1) {
   );
 }
 
-export function credentialInCode(ast: ts.SourceFile) {
-  function inspect(node: ts.Node): boolean {
-    if ((ts.isStringLiteralLike(node) || ts.isTemplateHead(node)) && /^\s*(?:Bearer|Basic)\s+\S/i.test(node.text))
-      return true;
+export function credentialSink(node: ts.Node): boolean {
+  if ((ts.isStringLiteralLike(node) || ts.isTemplateHead(node)) && /^\s*(?:Bearer|Basic)\s+\S/i.test(node.text))
+    return true;
+  if (
+    ts.isCallExpression(node) &&
+    node.arguments.length >= 2 &&
+    ts.isStringLiteralLike(node.arguments[0]) &&
+    credentialHeader.test(node.arguments[0].text) &&
+    credentialExpression([node.arguments[0].text], node.arguments[1])
+  )
+    return true;
+  if (ts.isShorthandPropertyAssignment(node)) return credentialExpression([node.name.text], node.name);
+  if (
+    ts.isBinaryExpression(node) &&
+    node.operatorToken.kind >= ts.SyntaxKind.FirstAssignment &&
+    node.operatorToken.kind <= ts.SyntaxKind.LastAssignment
+  )
+    return credentialExpression(
+      ts.isIdentifier(node.left) ? [node.left.text] : memberPath(node.left).map(k => k ?? ''),
+      node.right
+    );
+  if (
+    ts.isPropertyAssignment(node) ||
+    ts.isPropertyDeclaration(node) ||
+    ts.isVariableDeclaration(node) ||
+    ts.isParameter(node) ||
+    ts.isBindingElement(node)
+  ) {
+    const name = node.name;
+    const key = ts.isComputedPropertyName(name) ? name.expression : name;
+    const value = node.initializer;
+    // Form authorization and session cookie objects are configuration, not HTTP header values.
     if (
-      ts.isCallExpression(node) &&
-      node.arguments.length >= 2 &&
-      ts.isStringLiteralLike(node.arguments[0]) &&
-      credentialHeader.test(node.arguments[0].text) &&
-      credentialExpression([node.arguments[0].text], node.arguments[1])
+      value &&
+      !ts.isObjectLiteralExpression(value) &&
+      (ts.isIdentifier(key) || ts.isStringLiteralLike(key)) &&
+      credentialExpression([key.text], value)
     )
       return true;
-    if (
-      ts.isPropertyAssignment(node) ||
-      ts.isPropertyDeclaration(node) ||
-      ts.isVariableDeclaration(node) ||
-      ts.isParameter(node) ||
-      ts.isBindingElement(node) ||
-      (ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.EqualsToken)
-    ) {
-      const name = ts.isBinaryExpression(node) ? node.left : node.name;
-      const key = ts.isComputedPropertyName(name)
-        ? name.expression
-        : ts.isPropertyAccessExpression(name)
-          ? name.name
-          : ts.isElementAccessExpression(name)
-            ? name.argumentExpression
-            : name;
-      const value = ts.isBinaryExpression(node) ? node.right : node.initializer;
-      // Form authorization and session cookie objects are configuration, not HTTP header values.
-      if (
-        value &&
-        !ts.isObjectLiteralExpression(value) &&
-        (ts.isIdentifier(key) || ts.isStringLiteralLike(key)) &&
-        credentialExpression([key.text], value)
-      )
-        return true;
-    }
-    return !!ts.forEachChild(node, inspect);
+  }
+  return false;
+}
+
+export function credentialInCode(ast: ts.SourceFile) {
+  function inspect(node: ts.Node): boolean {
+    return credentialSink(node) || !!ts.forEachChild(node, inspect);
   }
   return inspect(ast);
 }

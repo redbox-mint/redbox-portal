@@ -1,4 +1,4 @@
-import { credentialExpression } from './port-checks';
+import { credentialSink } from './port-checks';
 import { exportScopes } from './export-scopes';
 import { resolveLocal } from './local-module';
 import { checkArrayEntries } from './array-entries';
@@ -13,7 +13,7 @@ import { checkRegistryReferences, fieldLinks } from './references';
 import { isBuiltin } from 'node:module';
 import { Input, hash, readJson } from './files';
 import { inspect, labels, formGraph, ModuleInfo } from './scanner';
-import { Config, Value, credentialHeader, credentialUrl, credentialPath, providerCredential, urlLiteral, dictionary, literals, mergeV4, object, visitValues } from './static-config';
+import { Config, Value, credentialUrl, credentialPath, providerCredential, urlLiteral, dictionary, literals, mergeV4, object, visitValues } from './static-config';
 import { findForbiddenHookDeps } from '../hook-dependencies';
 import { isExactVersion } from '../templates/hook-archetype';
 
@@ -362,17 +362,11 @@ export function discover(root: string, inputs: Input[], report: Report, base = f
           }
         }
         if (ts.isBinaryExpression(node) && node.operatorToken.kind >= ts.SyntaxKind.FirstAssignment && node.operatorToken.kind <= ts.SyntaxKind.LastAssignment) {
-          const keys = memberPath(node.left);
           if (entry) add('assignment', line, end);
-          if (credentialExpression(keys.map(k => k ?? ''), node.right)) report(file, 'SECRET_REVIEW', line);
         }
-        if (credentialUrl(urlLiteral(node))) report(file, 'SECRET_REVIEW', line);
-        if (ts.isVariableDeclaration(node) && ts.isIdentifier(node.name) && node.initializer &&
-            credentialExpression([node.name.text], node.initializer)) report(file, 'SECRET_REVIEW', line);
+        if (credentialSink(node) || credentialUrl(urlLiteral(node))) report(file, 'SECRET_REVIEW', line);
         if (ts.isPropertyAssignment(node) || ts.isShorthandPropertyAssignment(node) || ts.isMethodDeclaration(node)) {
           const name = ts.isComputedPropertyName(node.name) ? literalText(node.name.expression) : node.name.getText().replace(/^['"]|['"]$/g, '');
-          if (name && ts.isPropertyAssignment(node) && credentialExpression(
-              credentialHeader.test(name) ? ['headers', name] : [name], node.initializer)) report(file, 'SECRET_REVIEW', line);
           if (entry && name === 'localFormName') {
             const value = ts.isPropertyAssignment(node) ? node.initializer : ts.isShorthandPropertyAssignment(node) ? node.name : undefined;
             lookups.push({ file, line, kind: 'form', id: value && literalText(value) });

@@ -1,5 +1,5 @@
 import { verifyServiceRuntime } from './service-runtime';
-import { credentialInCode } from './port-checks';
+import { credentialExpression, credentialSink } from './port-checks';
 import { withProviders } from './registrations';
 import { verifyBootstrap } from './bootstrap';
 import * as fs from 'node:fs';
@@ -14,7 +14,6 @@ import { checkSummary, reviewed } from './apply';
 import { Blocked, blockers, convert, verifyConfig, verifyForms } from './convert';
 import { hash, inventory, readJson, safePath } from './files';
 import {
-  credentialHeader,
   credentialPath,
   credentialUrl,
   isDiscoveryList,
@@ -69,6 +68,7 @@ function checkPackedConfig(name: string, source: string) {
   const module = /^dist\/config\/([^/]+)\.js$/.exec(name);
   if (!/\.[cm]?js$/i.test(name)) return;
   function inspect(node: ts.Node, keys: string[], endpoint?: string) {
+    if (!ts.isPropertyAssignment(node) && credentialSink(node)) throw new Blocked('PACKAGE_SECRET_REVIEW ' + name);
     if (ts.isObjectLiteralExpression(node) && keys.length === 3 && keys[0] === 'vocab' && keys[1] === 'external') {
       for (const property of node.properties) {
         if (!ts.isPropertyAssignment(property)) continue;
@@ -82,6 +82,10 @@ function checkPackedConfig(name: string, source: string) {
       if (module && !ts.isIdentifier(key) && !ts.isStringLiteralLike(key) && !ts.isNumericLiteral(key))
         throw new Blocked('PACKAGE_CONFIG_REVIEW ' + name);
       if (ts.isIdentifier(key) || ts.isStringLiteralLike(key) || ts.isNumericLiteral(key)) keys = [...keys, key.text];
+      const provider = endpoint && keys[3] === 'options' && keys.length === 5
+        ? (literal: string) => providerCredential({ url: endpoint, options: { [keys[4]]: literal } }, true)
+        : undefined;
+      if (credentialExpression(keys, node.initializer, provider)) throw new Blocked('PACKAGE_SECRET_REVIEW ' + name);
       inspect(node.initializer, keys, endpoint);
       return;
     }
@@ -91,22 +95,11 @@ function checkPackedConfig(name: string, source: string) {
     }
     const literal = ts.isNumericLiteral(node) ? node.text : urlLiteral(node);
     checkPackedUrls(name, literal);
-    if (
-      // Header values were checked as complete expressions. Inspecting
-      // isolated fragments here would mistake a bearer prefix for a token.
-      (!credentialHeader.test(keys.at(-1) ?? '') && credentialPath(keys, literal)) ||
-      (endpoint &&
-        keys[3] === 'options' &&
-        keys.length === 5 &&
-        providerCredential({ url: endpoint, options: { [keys[4]]: literal } }, true))
-    )
-      throw new Blocked('PACKAGE_SECRET_REVIEW ' + name);
     if (module && (ts.isTemplateExpression(node) || legacyTemplate(keys, literal)))
       throw new Blocked('LEGACY_TEMPLATE_REVIEW ' + name);
     ts.forEachChild(node, child => inspect(child, keys, endpoint));
   }
   const ast = ts.createSourceFile(name, source, ts.ScriptTarget.Latest, true, ts.ScriptKind.JS);
-  if (credentialInCode(ast)) throw new Blocked('PACKAGE_SECRET_REVIEW ' + name);
   inspect(ast, module ? [module[1]] : []);
 }
 
@@ -136,7 +129,7 @@ function packedFiles(root: string) {
     if (!/\.(?:[cm]?js|json)$/i.test(name)) for (const line of source.split(/\r?\n/)) checkPackedUrls(name, line);
     if (
       /BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY/.test(source) ||
-      [...source.matchAll(/["']?([\w.-]{1,120})["']?\s*[:=]\s*["']([^"'\n]+)["']/g)].some(([, key, value]) =>
+      !/\.(?:[cm]?js|json)$/i.test(name) && [...source.matchAll(/["']?([\w.-]{1,120})["']?\s*[:=]\s*["']([^"'\n]+)["']/g)].some(([, key, value]) =>
         credentialPath([key], value)
       )
     ) {
