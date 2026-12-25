@@ -92,14 +92,14 @@ describe('migrate-hook publication', function () {
     const source = file('old/Dockerfile');
     const starter = fs.readFileSync(file('new/Dockerfile'), 'utf8');
     const base = fs.readFileSync(source, 'utf8');
-    fs.appendFileSync(source, 'ENV sails_record__maxUploadSize=2097152\nARG sails_views__engine=ejs\n');
+    fs.appendFileSync(source, 'ENV sails_record__baseUrl__redbox=https://example.org\nARG sails_views__engine=ejs\n');
     const result = plan();
     assert.equal(result.imageSettings.length, 2);
-    assert(!JSON.stringify(result).includes('2097152'));
+    assert(!JSON.stringify(result).includes('https://example.org'));
     await apply(planFile(), false, false);
     const image = fs.readFileSync(file('new/Dockerfile'), 'utf8');
     assert(image.startsWith(starter.trimEnd()));
-    assert(image.includes('ENV sails_record__maxUploadSize=2097152'));
+    assert(image.includes('ENV sails_record__baseUrl__redbox=https://example.org'));
     assert(image.includes('ARG sails_views__engine=ejs\nENV sails_views__extension=${sails_views__engine}'));
     assert.deepEqual(await apply(planFile(), false, false), []);
     fs.writeFileSync(source, base);
@@ -109,17 +109,57 @@ describe('migrate-hook publication', function () {
   });
 
   it('inventories Compose and private env image settings and rejects drift', async () => {
-    fs.writeFileSync(file('old/docker-compose.yml'), 'services:\n  portal:\n    environment:\n      sails_record__maxUploadSize: 2097152\n');
-    fs.writeFileSync(file('old/.env'), 'sails_record__diskSpaceThreshold=3456789\n');
+    fs.writeFileSync(file('old/docker-compose.yml'), 'services:\n  portal:\n    environment:\n      sails_record__baseUrl__redbox: https://example.org\n');
+    fs.writeFileSync(file('old/.env'), 'sails_record__attachments__path=/uploads/3456789\n');
     plan();
-    fs.writeFileSync(file('old/.env'), 'sails_record__diskSpaceThreshold=3456790\n');
+    fs.writeFileSync(file('old/.env'), 'sails_record__attachments__path=/uploads/3456790\n');
     await assert.rejects(apply(planFile(), false, false), /Stale/);
     const result = plan();
     assert(!JSON.stringify(result).includes('3456790'));
     await apply(planFile(), false, false);
     const image = fs.readFileSync(file('new/Dockerfile'), 'utf8');
-    assert(image.includes('ENV sails_record__diskSpaceThreshold=3456790'));
-    assert(image.includes('ENV sails_record__maxUploadSize=2097152'));
+    assert(image.includes('ENV sails_record__attachments__path=/uploads/3456790'));
+    assert(image.includes('ENV sails_record__baseUrl__redbox=https://example.org'));
+  });
+
+  it('validates deployment strings with TUS and provider checks', async () => {
+    const source = file('old/Dockerfile');
+    const base = fs.readFileSync(source, 'utf8');
+    for (const [setting, reason] of [
+      ['maxUploadSize=2097152', /TUS_LIMIT_REVIEW/],
+      ['attachments__maxChunkSize=4096', /TUS_LIMIT_REVIEW/],
+      ['datastreamService=datastreamservice', /MISSING_SERVICE record.datastreamService/],
+      ['diskSpaceThreshold=123', /ENV_REVIEW/],
+    ] as const) {
+      fs.writeFileSync(source, base + 'ENV sails_record__' + setting + '\n');
+      plan();
+      await assert.rejects(apply(planFile(), false, false), reason);
+    }
+  });
+
+  it('runs Sails HTTP middleware validation on deployment overrides', async () => {
+    fs.appendFileSync(file('old/Dockerfile'), 'ENV sails_http__middleware__order__1=unknownMiddleware\n');
+    plan();
+    await assert.rejects(apply(planFile(), false, false), /HTTP_CONFIG_REVIEW/);
+  });
+
+  it('flags deployment overrides that change precedence after hook migration', async () => {
+    fs.writeFileSync(file('old/config/record.js'), 'exports.record={maxUploadSize:10485760};');
+    fs.appendFileSync(file('old/Dockerfile'), 'ENV sails_record__maxUploadSize=2097152\n');
+    assert(plan().findings.some(f => f.code === 'OVERRIDE_FLIPPED' && f.file === 'Dockerfile'));
+    await assert.rejects(apply(planFile(), false, false), /OVERRIDE_FLIPPED/);
+  });
+
+  it('reports development and test deployment inputs without baking them into the image', async () => {
+    fs.mkdirSync(file('old/support/development'), { recursive: true });
+    fs.writeFileSync(file('old/support/development/docker-compose.yml'),
+      'services:\n  portal:\n    environment:\n      sails_record__maxUploadSize: 2097152\n');
+    fs.writeFileSync(file('old/.env.test'), 'sails_record__datastreamService=datastreamservice\n');
+    const result = plan();
+    assert.equal(result.findings.filter(f => f.code === 'NON_PRODUCTION_ENV' && f.informational).length, 2);
+    assert.deepEqual(result.imageSettings, []);
+    await apply(planFile(), false, false);
+    assert(!fs.readFileSync(file('new/Dockerfile'), 'utf8').includes('sails_record__'));
   });
 
   it('blocks unknown, removed, unresolved and secret image settings', async () => {

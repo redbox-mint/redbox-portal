@@ -1,4 +1,4 @@
-import { environmentInputs } from './environment';
+import { environmentInputs, legacyEnvironment } from './environment';
 import { registryGraph } from './registry-graph';
 import { projectTargets } from './targets';
 import { Blocked } from './bootstrap';
@@ -240,7 +240,9 @@ export function planMigration(options: PlanOptions) {
   const registrySources: Contribution[] = [];
   let baseHash: string | undefined;
   let baseVersion: string | undefined;
-  const { assignments: imageEnv, composeFiles } = environmentInputs(from, inputs, report);
+  const { assignments: imageEnv, composeFiles, developmentFiles } = environmentInputs(from, inputs, report);
+  for (const file of developmentFiles) findings.push({ file, line: 1, code: 'NON_PRODUCTION_ENV', informational: true });
+  for (const { file, name } of imageEnv) overridesToCheck.push({ file, keys: name.slice(6).split('__') });
   const imageSettings = imageEnv.map(({ file, name, arg }) => ({ file, name, arg }));
   const imageHash = hash(json(imageEnv));
   const docker = inputs.find(i => i.file === 'Dockerfile' && i.hash);
@@ -306,6 +308,8 @@ export function planMigration(options: PlanOptions) {
   if (!baseVersion?.startsWith('4.') || image !== baseVersion) {
     checkArrayOverlays(data.config, image, replacements, report);
   }
+  // Deployment overrides precede hook layers in v4.
+  mergeV4(effective, legacyEnvironment(imageEnv));
   // Capture the matching v4 snapshot before mergeV4 applies hook edits by index.
   const baseSolr = structuredClone(effective.solr);
   const baseJobs = structuredClone(lookup(effective, ['agendaQueue', 'jobs']));
@@ -977,7 +981,7 @@ export function planMigration(options: PlanOptions) {
     'Review base dependencies and secrets first, then resolve config, form and runtime findings.',
     'The config group publishes configuration, forms, package metadata, registrations and their tests together.',
     'Custom code, runtime comparisons, existing records and operational readiness remain unverified.',
-    ...findings.map(f => '- ' + (f.informational ? '[stock only] ' : '') + f.code + ' ' + f.file + ':' + f.line + ' ' + (f.subject ?? '')),
+    ...findings.map(f => '- ' + (f.code === 'NON_PRODUCTION_ENV' ? '[development] ' : f.informational ? '[stock only] ' : '') + f.code + ' ' + f.file + ':' + f.line + ' ' + (f.subject ?? '')),
     '## Image settings', ...imageSettings.map(item => '- ' + item.file + ' ' + item.name),
     '## Proposed files', ...operations.map(o => '- ' + o.group + ' ' + o.action + ' ' + o.file),
     '## Contributions', ...contributions.map(c => '- ' + c.id + ' ' + c.file + ':' + c.line + ' ' + c.subject + ' ' + c.action + ' ' + (c.registration ?? '')),
@@ -1010,6 +1014,6 @@ export function planMigration(options: PlanOptions) {
     'Example decision with a manual target', json({ id: contributions[0].id, evidence: contributions[0].evidence,
       choice: { action: 'manual', target: 'src/index.ts' } }),
     'Available config keys', registry.join(', '), ''].join('\n');
-  return { plan, markdown, imageEnv, composeFiles, dockerStarter: scaffold.get('Dockerfile')!.toString(), hookConfig: data.config, production: data.production, bootstrapSeeds, touchedArrays, baseSolr, baseJobs, baseRules, ineffectiveDirectives, effective, owned, choices: parsed.data.decisions, reports: { 'plan.json': json(plan), 'plan.md': markdown,
+  return { plan, markdown, imageEnv, composeFiles, developmentFiles, dockerStarter: scaffold.get('Dockerfile')!.toString(), hookConfig: data.config, production: data.production, bootstrapSeeds, touchedArrays, baseSolr, baseJobs, baseRules, ineffectiveDirectives, effective, owned, choices: parsed.data.decisions, reports: { 'plan.json': json(plan), 'plan.md': markdown,
     'decisions.schema.json': json(z.toJSONSchema(schema)), 'decisions.md': guide, ...(!exists ? { 'decisions.json': json(empty) } : {}) } };
 }

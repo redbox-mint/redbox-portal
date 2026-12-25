@@ -1,4 +1,4 @@
-import { imageSettings } from './environment';
+import { imageSettings, legacyEnvironment } from './environment';
 import { normalizeQuery } from './named-query-subset';
 import { checkQueryPredicates } from './named-query-predicates';
 import { verifySmtp } from './smtp';
@@ -8,7 +8,7 @@ import { migrationTargets, schemaList } from './targets';
 import { Blocked, verifyBootstrap } from './bootstrap';
 import * as path from 'node:path';
 import { createRequire } from 'node:module';
-import { cloneDeep, isEqual, isPlainObject, set } from 'lodash';
+import { cloneDeep, merge, isEqual, isPlainObject, set } from 'lodash';
 import type { MigratedWorkflowForm, MigrationOverrides } from '@researchdatabox/redbox-core';
 import { assertJsonSafe } from '../commands/form-config';
 import { migrateHookDependencyContract } from '../hook-dependencies';
@@ -34,7 +34,7 @@ export type Review = ReturnType<typeof planMigration>;
 export type Runtime = typeof import('@researchdatabox/redbox-core');
 export { Blocked };
 
-export function blockers({ plan, choices, production, composeFiles }: Review, scoped: boolean) {
+export function blockers({ plan, choices, production, composeFiles, developmentFiles }: Review, scoped: boolean) {
   const independent = new Set(
     plan.contributions
       .filter(
@@ -58,6 +58,7 @@ export function blockers({ plan, choices, production, composeFiles }: Review, sc
   const covered = new Set([
     ...plan.imageSettings.map(item => item.file),
     ...composeFiles,
+    ...developmentFiles,
     ...plan.mergeOrder,
     ...plan.configDependencies,
     ...plan.registrations.flatMap(r => r.dependencies),
@@ -305,22 +306,6 @@ function configOf(review: Review, core: Runtime) {
     const previous = Array.isArray(parent._dontMerge) ? parent._dontMerge : [];
     parent._dontMerge = [...new Set([...previous, destination.at(-1)!])];
   }
-  // A service in the scaffold (notably ExampleService) is not a runtime
-  // provider. Resolve only methods actually exported by the core registry.
-  visitValues(config, (keys, value) => {
-    const key = keys.at(-1);
-    if (key !== 'function' && key !== 'fnName') return;
-    const match = typeof value === 'string' && /^(?:sails\.services\.)?([\w$]+)\.([\w$]+)$/.exec(value);
-    if (!match) throw new Blocked('DYNAMIC_REFERENCE');
-    const name = Object.keys(core.ServiceExports).find(n => n.toLowerCase() === match[1].toLowerCase());
-    try {
-      if (!name) throw Error();
-      const service = Reflect.get(core.ServiceExports, name);
-      if (!Object.hasOwn(service, match[2]) || typeof service[match[2]] !== 'function') throw Error();
-    } catch {
-      throw new Blocked(key === 'fnName' ? 'MISSING_JOB' : 'MISSING_TRIGGER');
-    }
-  });
   return { config, merged: verifyConfig(core, review, config) };
 }
 
@@ -679,9 +664,45 @@ function verifyHttp(http: Runtime['Config']['http']) {
 }
 
 export function verifyConfig(core: Runtime, review: Review, config: Config) {
+  const merged = effectiveConfig(core, config);
+  if (review.imageEnv?.length) {
+    // v5 applies deployment settings after the generated hook. Include both
+    // sides of each move in parity checks without publishing env in hook JS.
+    const { overrides, effective } = imageSettings(review.dockerStarter, review.imageEnv, merged);
+    Object.assign(merged, effective);
+    if (overrides.routes) throw new Blocked('UNRESOLVED_ROUTE');
+    if (overrides.auth?.defaultBrand && overrides.auth.defaultBrand !== 'default') throw new Blocked('BRAND_AUTH_REVIEW');
+    config = merge({}, config, overrides);
+    review = { ...review, owned: merge({}, review.owned, legacyEnvironment(review.imageEnv)) };
+  }
+  if (lookup(config, ['record', 'maxUploadSize']) !== undefined || lookup(config, ['record', 'attachments', 'maxChunkSize']) !== undefined) {
+    const load = createRequire(require.resolve('@researchdatabox/redbox-core'));
+    const { TusStorageManagerDataStore } = load('./storage/TusStorageManagerDataStore');
+    try {
+      new TusStorageManagerDataStore({
+        maxSize: merged.record.maxUploadSize, maxChunkSize: merged.record.attachments?.maxChunkSize,
+        prefix: 'migration', disk: {},
+      });
+    } catch { throw new Blocked('TUS_LIMIT_REVIEW'); }
+  }
+  // A service in the scaffold (notably ExampleService) is not a runtime
+  // provider. Resolve only methods actually exported by the core registry.
+  visitValues(config, (keys, value) => {
+    const key = keys.at(-1);
+    if (key !== 'function' && key !== 'fnName') return;
+    const match = typeof value === 'string' && /^(?:sails\.services\.)?([\w$]+)\.([\w$]+)$/.exec(value);
+    if (!match) throw new Blocked('DYNAMIC_REFERENCE');
+    const name = Object.keys(core.ServiceExports).find(n => n.toLowerCase() === match[1].toLowerCase());
+    try {
+      if (!name) throw Error();
+      const service = Reflect.get(core.ServiceExports, name);
+      if (!Object.hasOwn(service, match[2]) || typeof service[match[2]] !== 'function') throw Error();
+    } catch {
+      throw new Blocked(key === 'fnName' ? 'MISSING_JOB' : 'MISSING_TRIGGER');
+    }
+  });
   const unsupported = unsupportedVocab(config)[0] ?? unsupportedVocab(review.owned)[0];
   if (unsupported) throw new Blocked('NO_V5_READER vocab.' + unsupported);
-  const merged = effectiveConfig(core, config);
   if (object(config.http)) verifyHttp(merged.http);
   verifyProviders(core, config, merged);
   verifySmtp(review.owned, review.effective, merged);
@@ -917,7 +938,7 @@ export async function convert(review: Review) {
   const { config, merged } = configOf(review, core);
   const files = new Map<string, string>();
   if (plan.operations.some(op => op.file === 'Dockerfile' && op.action === 'replace'))
-    files.set('Dockerfile', imageSettings(review.dockerStarter, review.imageEnv, merged));
+    files.set('Dockerfile', imageSettings(review.dockerStarter, review.imageEnv, merged).dockerfile);
   const forms = new Map<string, MigratedWorkflowForm & { overrides: MigrationOverrides }>();
   const imports: string[] = [],
     entries: string[] = [];

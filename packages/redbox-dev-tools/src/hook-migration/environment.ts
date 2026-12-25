@@ -9,6 +9,7 @@ import { Input, safePath } from './files';
 import { Config, credentialPath, credentialUrl, lookup, object } from './static-config';
 
 export interface Assignment { file: string; name: string; value: string; arg: boolean }
+const development = /(^|[./_-])(?:dev|development|tests?|testing)(?:[./_-]|$)/i;
 const prefix = /^sails_/i;
 const safeValue = /^[\w./:@%+,=-]+$/;
 const safePart = (key: string) => /^\w+$/.test(key) && !['__proto__', 'prototype', 'constructor'].includes(key);
@@ -16,6 +17,7 @@ const safePart = (key: string) => /^\w+$/.test(key) && !['__proto__', 'prototype
 // Values stay in the in-memory review. Only names and source files go in the plan.
 export function environmentInputs(root: string, inputs: Input[], report: Report) {
   const assignments: Assignment[] = [];
+  const developmentFiles: string[] = [];
   const composeFiles: string[] = [];
   for (const input of inputs) {
     const file = input.file;
@@ -27,6 +29,10 @@ export function environmentInputs(root: string, inputs: Input[], report: Report)
     if (!fs.lstatSync(location).isFile()) { report(file, 'ENV_REVIEW'); continue; }
     const source = fs.readFileSync(location, 'utf8');
     if (!/sails_/i.test(source) && !(compose && /env_file\s*:/.test(source))) continue;
+    if (development.test(file)) {
+      developmentFiles.push(file);
+      continue;
+    }
     const fail = (line = 1) => report(file, 'ENV_REVIEW', line, undefined, []);
     function add(name: string, raw: unknown, line: number, arg = false) {
       if (!prefix.test(name)) return;
@@ -49,7 +55,7 @@ export function environmentInputs(root: string, inputs: Input[], report: Report)
           for (const ref of Array.isArray(refs) ? refs : refs ? [refs] : []) {
             if (typeof ref !== 'string') { fail(); continue; }
             const name = path.posix.join(path.posix.dirname(file), ref);
-            if (!inputs.some(item => item.file === name) || !/(^|\/|\.)env(?:\..*)?$/i.test(name)) fail();
+            if (development.test(name) || !inputs.some(item => item.file === name) || !/(^|\/|\.)env(?:\..*)?$/i.test(name)) fail();
             else referenced = true;
           }
           const env = service?.environment;
@@ -91,7 +97,11 @@ export function environmentInputs(root: string, inputs: Input[], report: Report)
       }
     });
   }
-  return { assignments, composeFiles };
+  return { assignments, composeFiles, developmentFiles };
+}
+
+export function legacyEnvironment(inputs: Assignment[]): Config {
+  return require('rc/lib/utils').env('sails_', Object.fromEntries(inputs.map(a => [a.name, a.value])));
 }
 
 export function imageSettings(starter: string, inputs: Assignment[], merged: Config) {
@@ -109,15 +119,16 @@ export function imageSettings(starter: string, inputs: Assignment[], merged: Con
         throw new Blocked('STAGING_DISK_REVIEW');
       return disk;
     }).map(parts => [...parts, ...keys.slice(move[0].split('.').length)]) : [keys];
-    if (keys.join('.') === 'record.maxUploadSize' && (!Number.isSafeInteger(Number(value)) || Number(value) <= 0))
-      throw new Blocked('ENV_REVIEW ' + name);
     if (arg) lines.push('ARG ' + name + '=' + value);
     for (const parts of destinations) {
       const target = 'sails_' + parts.join('__');
       const current = lookup(merged, parts);
-      if (!parts.every(safePart) || (current === undefined && (!move || keys.length > move[0].split('.').length)) || (current !== null && typeof current === 'object') ||
-          (typeof current === 'number' && !Number.isFinite(Number(value))) ||
-          (typeof current === 'boolean' && !['true', 'false'].includes(value)))
+      // rc never coerces a deployment string to a boolean or number.
+      // Let the TUS constructor validate upload limits below the config merge.
+      const upload = ['record.maxUploadSize', 'record.attachments.maxChunkSize'].includes(parts.join('.'));
+      const compression = parts.join('.') === 'http.compression.enabled' && ['true', 'false'].includes(value);
+      if (!parts.every(safePart) || (!compression && !upload && typeof current !== 'string' &&
+          !(current === undefined && move && keys.length === move[0].split('.').length)))
         throw new Blocked('ENV_REVIEW ' + name);
       if (expected.has(target) && expected.get(target) !== value) throw new Blocked('ENV_CONFLICT ' + target);
       expected.set(target, value);
@@ -138,5 +149,6 @@ export function imageSettings(starter: string, inputs: Assignment[], merged: Con
   const effective = merge({}, Object.fromEntries(Object.keys(overrides).map(key => [key, merged[key]])), overrides);
   for (const [name, value] of expected) if (lookup(effective, name.slice(6).split('__')) !== value)
     throw new Blocked('ENV_REVIEW ' + name);
-  return lines.length ? starter.trimEnd() + '\n\n' + lines.join('\n') + '\n' : starter;
+  const dockerfile = lines.length ? starter.trimEnd() + '\n\n' + lines.join('\n') + '\n' : starter;
+  return { dockerfile, overrides, effective };
 }

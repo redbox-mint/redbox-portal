@@ -401,9 +401,12 @@ Use `--dry-run --json` for stdout only.
 
 The plan lists `sails_*` assignments from the runtime Dockerfile stage, Compose
 environment sections and env files by name and source. Apply writes resolved,
-non-secret scalar defaults to the final image stage, maps moved paths and checks
+non-secret string defaults to the final image stage, maps moved paths and checks
 the result through the portal's `rc` environment parser. Build arguments need a
-literal default. Review `ENV_REVIEW` or `ENV_CONFLICT` before publishing.
+literal default. Development and test paths are reported as informational.
+The CLI replays production settings before v4 hook edits and after v5 hook edits.
+Numeric upload limits must be typed in hook config because rc supplies strings.
+Review `ENV_REVIEW` or `ENV_CONFLICT` before publishing.
 Values from env files become visible in the generated Dockerfile and image.
 Keep secrets and deployment-specific substitutions outside the hook.
 
