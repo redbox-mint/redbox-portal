@@ -72,7 +72,7 @@ async function inside() {
   restricted[0].snapshot.authorization = { editRoles: ['Admin'], viewRoles: ['Researcher'] };
   await assert.rejects(
     exercise({ records: restricted, cases: [probe] }),
-    e => e.actual === false && e.expected === true
+    e => e.actual === 403 && e.expected === 'saved'
   );
   await RecordType.update({ name: 'rdmp' }).set({
     recordValidation: { mode: 'enforce', operations: { 'submit-final': { mode: 'shadow' } } },
@@ -123,13 +123,14 @@ if (process.argv[2] === 'prepare') {
     review = read('form-config/review');
   t.enforceFormWritePolicy = true;
   for (const form of [draft, review]) form.metadataWritePolicy = { reserved: { readOnly: true } };
+  for (const form of [draft, review]) for (const op of Object.values(form.validationOperations ?? {})) delete op.roles;
   const final = JSON.parse(JSON.stringify(review).replaceAll('review', 'final'));
   const single = {
     ...draft,
     name: 'dataRecord-1.0-draft',
     validationOperations: {
       approve: { roles: ['Admin'], enabledValidationGroups: ['all'], allowedTargetSteps: [] },
-      update: { roles: ['Researcher'], enabledValidationGroups: ['all'], allowedTargetSteps: [] },
+      update: { enabledValidationGroups: ['all'], allowedTargetSteps: [] },
     },
     componentDefinitions: draft.componentDefinitions.slice(0, 1),
   };

@@ -345,7 +345,9 @@ describe('runtime operation coverage', () => {
   it('enables both trigger phases for every create and update path', () => {
     const source = readFileSync(join(__dirname, '../../templates/record-runtime.cjs'), 'utf8');
     const calls = [...source.matchAll(/RecordsService\.(?:create|updateMeta)\(([^;]+?)\);/g)];
-    assert.equal(calls.length, 5);
+    assert.equal(calls.length, 1);
+    assert.match(source, /controller\.stepTo\(/);
+    assert.match(source, /controller\.update\(/);
     for (const call of calls) assert.match(call[1], /true,\s*true/);
   });
 });

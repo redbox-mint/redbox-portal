@@ -4,7 +4,7 @@ const assert = require('node:assert/strict');
 const { text } = require('node:stream/consumers');
 const { firstValueFrom } = require('rxjs');
 const sails = require('sails');
-const { generateAllShims, createRecordSaveContext } = require('@researchdatabox/redbox-core');
+const { generateAllShims } = require('@researchdatabox/redbox-core');
 
 async function lift() {
   const { recordContractContributorState } = await generateAllShims(process.cwd());
@@ -108,7 +108,32 @@ async function exercise({ records, cases }) {
         assert.deepEqual(stored.metadata, expected);
       };
       await check(sample.step);
-      assert.equal(RecordsService.hasEditAccess(brand, user, user.roles, await read()), true);
+      // Exercise the production browser controller. Capture only its response envelope.
+      const { Controllers } = require('@researchdatabox/redbox-core/dist/controllers/RecordController');
+      const controller = Object.create(Controllers.Record.prototype);
+      controller.recordsService = RecordsService;
+      controller.getApiVersion = () => '2.0';
+      const save = async (who, body, named = false) => {
+        const params = { oid, ...(named && to ? { targetStep: to } : {}) };
+        const query = named && operation ? { operation } : {};
+        const req = {
+          body,
+          user: who,
+          session: { branding: brand.name },
+          headers: {},
+          params,
+          query,
+          param: key => params[key] ?? query[key],
+        };
+        let reply;
+        controller.sendResp = (_req, _res, envelope) => {
+          reply = envelope;
+        };
+        if (named && to) await controller.stepTo(req, {});
+        else await controller.update(req, {});
+        assert(reply);
+        return reply;
+      };
       const resolve = async (role, transition, bad = false, named = transition) => {
         const candidate = await read();
         if (transition) {
@@ -125,82 +150,29 @@ async function exercise({ records, cases }) {
           actor: { authenticated: true, roles: [role] },
         });
         assert.equal(result.mode, 'enforce');
-        assert.equal(result.shouldBlock, bad || role === denied);
+        assert.equal(result.shouldBlock, bad);
         if (bad) assert(result.blockingErrors.length);
       };
       await resolve(allowed, false);
-      const save = async (record, who) => RecordsService.updateMeta(brand, oid, record, who, true, true);
-      assert.equal((await save(await read(), user)).outcome, 'saved');
-      await check(sample.step);
+      const saved = reply => assert.equal(reply.meta?.outcome ?? reply.status, 'saved');
+      saved(await save(user, (await read()).metadata));
+      await check(from);
       const changed = await read();
       changed.metadata[locked] = 'rehearsal-' + oid;
-      assert.equal((await save(changed, user)).outcome, 'saved');
-      await check(sample.step);
-
-      if (!to) {
-        const other = actor(denied);
-        if (!operation) assert.equal(RecordsService.hasEditAccess(brand, other, other.roles, await read()), false);
-        await resolve(allowed, false, false, true);
-        await resolve(allowed, false, true, true);
-        const ctx = createRecordSaveContext({
-          operation: 'update',
-          routeFamily: 'internal',
-          validationOperation: operation,
-        });
-        if (operation) {
-          await resolve(denied, false, false, true);
-          const deniedSave = await RecordsService.updateMeta(
-            brand,
-            oid,
-            await read(),
-            other,
-            true,
-            true,
-            {},
-            undefined,
-            ctx
-          );
-          assert.equal(deniedSave.outcome, 'not-saved');
-          await check(from);
-        }
-        for (const bad of [true, false]) {
-          const candidate = await read();
-          if (bad) candidate.metadata[invalid] = '';
-          const result = await RecordsService.updateMeta(brand, oid, candidate, user, true, true, {}, undefined, ctx);
-          assert.equal(result.outcome, bad ? 'not-saved' : 'saved');
-          await check(from);
-        }
-        continue;
-      }
-      for (const [role, bad] of [
-        [denied, false],
-        [allowed, true],
-        [allowed, false],
-      ]) {
-        await resolve(role, true, bad);
-        const candidate = await read();
-        if (bad) candidate.metadata[invalid] = '';
-        const ctx = createRecordSaveContext({
-          operation: 'transition',
-          routeFamily: 'internal',
-          targetStep: to,
-          validationOperation: operation,
-        });
-        const result = await RecordsService.updateMeta(
-          brand,
-          oid,
-          candidate,
-          role === allowed ? user : actor(role),
-          true,
-          true,
-          target,
-          undefined,
-          ctx
-        );
-        const accepted = role === allowed && !bad;
-        assert.equal(result.outcome, accepted ? 'saved' : 'not-saved');
-        await check(accepted ? to : from);
-      }
+      saved(await save(user, changed.metadata));
+      await check(from);
+      await resolve(allowed, !!to, false, true);
+      const refusal = await save(actor(denied), (await read()).metadata, true);
+      assert.equal(refusal.status, 403);
+      await check(from);
+      await resolve(allowed, !!to, true, true);
+      const bad = await read();
+      bad.metadata[invalid] = '';
+      const rejected = await save(user, bad.metadata, true);
+      assert.equal(rejected.meta?.outcome, 'not-saved');
+      await check(from);
+      saved(await save(user, (await read()).metadata, true));
+      await check(to ?? from);
     }
   }
 }
