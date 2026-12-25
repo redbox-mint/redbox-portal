@@ -51,6 +51,9 @@ export class NamedQueryClass {
   public resultObjectMapping?: string | null;
 
   @Attr({ type: 'string', allowNull: true })
+  public titleMetadataKey?: string | null;
+
+  @Attr({ type: 'string', allowNull: true })
   public brandIdFieldPath?: string | null;
 
   @Attr({ type: 'string', allowNull: true })
@@ -68,6 +71,7 @@ export const NamedQueryWLDef = toWaterlineModelDef(NamedQueryClass);
 
 // Type interface for backwards compatibility
 export interface NamedQueryAttributes extends Sails.WaterlineAttributes {
+  titleMetadataKey?: string | null;
   brandIdFieldPath?: string | null;
   branding: string | number | BrandingConfigAttributes;
   collectionName?: string | null;

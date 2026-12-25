@@ -759,7 +759,8 @@ export namespace Services {
       sort: NamedQuerySortConfig | undefined = undefined,
       expandRelations: boolean = false,
       relatedRecordFilters: RelatedRecordFilter[] = [],
-      budget?: NamedQueryExecutionBudget
+      budget?: NamedQueryExecutionBudget,
+      titleMetadataKey?: string
     ): Promise<ListAPIResponse<NamedQueryResponseRecord>> {
       // A response timer cannot cancel Waterline/populate or hook database operations.
       // Refuse those paths before any I/O when running a draft preview budget.
@@ -946,7 +947,10 @@ export namespace Services {
 
         const responseRecord: NamedQueryResponseRecord = new NamedQueryResponseRecord({
           oid: recordItem.redboxOid ?? getIdentifierProperty(recordItem, 'id') ?? '',
-          title: getStringProperty(recordItem.metadata, 'title') ?? getStringProperty(defaultMetadata, 'title') ?? getStringProperty(recordItem, 'name') ?? getStringProperty(recordItem, 'title') ?? '',
+          title: getStringProperty(recordItem.metadata, 'title') ??
+            (collectionName === 'record' && _.isEmpty(resultObjectMapping) && titleMetadataKey && isRecordValue(defaultMetadata) && Object.hasOwn(defaultMetadata, titleMetadataKey)
+              ? getStringProperty(defaultMetadata, titleMetadataKey) : undefined) ??
+            getStringProperty(defaultMetadata, 'title') ?? getStringProperty(recordItem, 'name') ?? getStringProperty(recordItem, 'title') ?? '',
           metadata: defaultMetadata,
           lastSaveDate: recordItem.lastSaveDate ?? null,
           dateCreated: recordItem.dateCreated ?? null
@@ -1229,7 +1233,9 @@ export namespace Services {
       const sort = _.cloneDeep(_.get(config, 'sort', []) ?? []);
       const expandRelations = _.get(config, 'expandRelations', false) as boolean;
       const relatedRecordFilters = _.cloneDeep(_.get(config, 'relatedRecordFilters', []) ?? []) as RelatedRecordFilter[];
-      return await this.performNamedQuery('', resultObjectMapping, collectionName, mongoQuery, queryParams, paramMap, brand, start, rows, user, sort, expandRelations, relatedRecordFilters, budget);
+      const titleKey = _.get(config, 'titleMetadataKey');
+      return await this.performNamedQuery('', resultObjectMapping, collectionName, mongoQuery, queryParams, paramMap, brand, start, rows, user, sort, expandRelations, relatedRecordFilters, budget,
+        ...(typeof titleKey === 'string' && /^[a-zA-Z_]\w*$/.test(titleKey) ? [titleKey] : []));
     }
 
     public async performNamedQueryFromConfigResults(config: unknown, paramMap: Record<string, string>, brand: BrandingModel, queryName: string, start: number = 0, rows: number = 30, maxRecords: number = 100, user: unknown = undefined) {
@@ -1334,6 +1340,7 @@ export class NamedQueryConfig implements DatabaseNamedQueryDefinition {
   name: string;
   branding: string;
   metadata: unknown;
+  titleMetadataKey?: string;
   createdAt: string;
   updatedAt: string;
   key: string;
@@ -1353,6 +1360,7 @@ export class NamedQueryConfig implements DatabaseNamedQueryDefinition {
     this.name = values?.name ?? '';
     this.branding = values?.branding != null ? String(values.branding) : '';
     this.metadata = values?.metadata;
+    if (values?.titleMetadataKey) this.titleMetadataKey = values.titleMetadataKey;
     this.createdAt = values?.createdAt ?? '';
     this.updatedAt = values?.updatedAt ?? '';
     this.key = values?.key ?? '';

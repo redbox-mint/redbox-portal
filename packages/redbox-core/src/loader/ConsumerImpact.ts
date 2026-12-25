@@ -1,0 +1,39 @@
+import type { Document } from 'mongodb';
+import type { UpgradeRule } from './ReviewedUpgrade';
+
+const paths = ['metaMetadata.type', 'workflow.stage', 'metaMetadata.form', 'metaMetadata.packageType'];
+
+function values(rule: UpgradeRule, side: 'from' | 'to') {
+  return [
+    ...rule[side],
+    side === 'to' ? (rule.destination?.packageType ?? rule.sourcePackageType) : rule.sourcePackageType,
+  ];
+}
+
+// Scope the whole conjunction on each side separately. Already-published rows
+// must remain in scope on restart. Unknown package types cannot prove exclusion.
+export function consumerImpact(criteria: Document, rules: UpgradeRule[]) {
+  const matches = (rule: UpgradeRule, side: 'from' | 'to') =>
+    values(rule, side).every((value, i) => {
+      const filter = criteria[paths[i]];
+      return !value || typeof filter !== 'string' || filter === value;
+    });
+  const relevant = rules.filter(rule => rule.moves.length || rule.from.some((v, i) => v !== rule.to[i]));
+  const prior = relevant.filter(rule => matches(rule, 'from'));
+  const affected = relevant.filter(rule => prior.includes(rule) || matches(rule, 'to'));
+  const replacements = new Map<string, string>();
+  if (affected.length) {
+    // Complex predicates cannot safely be rewritten as literal equality.
+    if (Object.keys(criteria).some(k => k.startsWith('$') || ['metaMetadata', 'workflow'].includes(k))) throw Error();
+    paths.forEach((path, i) => {
+      if (criteria[path] == null) return;
+      if (typeof criteria[path] !== 'string') throw Error();
+      if (!prior.length) return;
+      const targets = new Set(rules.filter(r => matches(r, 'from')).map(r => values(r, 'to')[i] ?? criteria[path]));
+      if (targets.size !== 1) throw Error();
+      const [target] = targets;
+      if (target !== criteria[path]) replacements.set(path, target);
+    });
+  }
+  return { affected, replacements };
+}

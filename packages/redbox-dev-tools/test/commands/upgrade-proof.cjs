@@ -215,7 +215,7 @@ module.exports = async function proof(client, docker, id, checksum) {
         { ...saved, mongoQuery: JSON.stringify({ ...JSON.parse(saved.mongoQuery), 'workflow.stage': stage }) },
         { ...saved, resultObjectMapping: legacyQuery.resultObjectMapping },
         [{ before: { columns }, after: reportRow }],
-        consumers[0]
+        rules[1]
       );
     assert.deepEqual(JSON.parse(saved.sort), [{ 'metadata.planTitle': 'ASC' }]);
     assert(!JSON.stringify(saved).includes('metadata.title'));
@@ -309,6 +309,12 @@ module.exports = async function proof(client, docker, id, checksum) {
     assert.equal(await original.collection('record').countDocuments({ 'metaMetadata.type': 'legacy' }), 53);
     assert.equal(await original.collection('recordaudit').countDocuments(), 0);
     await dataRecordReport(db, portal, brand._id, models);
+    for (const [move, rename] of [
+      [true, false],
+      [false, true],
+      [true, true],
+    ])
+      await stockConsumers(resumed, move, rename);
     const edited = portal.collection('report');
     await edited.updateOne({ key: consumers[0].key }, { $set: { columns: [{ property: 'custom' }] } });
     await assert.rejects(run, /CONSUMER_REVIEW/);
@@ -398,4 +404,122 @@ async function dataRecordReport(db, portal, branding, models) {
   const persisted = await portal.collection('report').findOne({ key });
   assert.deepEqual(persisted.columns, after);
   assert(!JSON.stringify(persisted).includes('metadata.description'));
+}
+
+// Stock definitions from v4.6.1 config/namedQuery.js and config/report.js.
+async function stockConsumers(client, move, rename) {
+  const { queries, reports } = require('./stock-consumers-v4.json');
+  const { reportTemplate } = require('@researchdatabox/redbox-core/dist/loader/ConsumerOutput');
+  const db = client.db('stock-' + move + '-' + rename);
+  const branding = '012345678901234567890123';
+  const from = ['rdmp', 'draft', 'default-1.0-draft'];
+  const to = rename ? ['managementPlan', 'editing', 'planForm'] : from;
+  const rule = {
+    from,
+    to,
+    sourcePackageType: 'rdmp',
+    destination: rename ? { packageType: 'plan', workflow: { stage: to[1], stageLabel: 'Editing' } } : undefined,
+    known: [move ? 'planTitle' : 'title'],
+    moves: move ? [{ source: 'title', target: 'planTitle', shape: 'string' }] : [],
+  };
+  const consumers = [];
+  const approve = (model, key, field, src, dst) => {
+    if (src === dst) return;
+    consumers.push({
+      model,
+      key,
+      field,
+      source: move ? 'title' : 'rdmp',
+      target: move ? 'planTitle' : 'managementPlan',
+      before: digest(JSON.stringify(src)),
+      after: digest(JSON.stringify(dst)),
+    });
+  };
+  for (const [name, q] of Object.entries(queries)) {
+    const key = branding + '_' + name;
+    const row = { name, key, branding, ...q };
+    for (const field of ['mongoQuery', 'resultObjectMapping', 'queryParams', 'sort']) {
+      row[field] = JSON.stringify(q[field]) ?? '';
+      if (q.mongoQuery['metaMetadata.type'] !== 'rdmp') continue;
+      let next = row[field].replace(/<%=\s*([\w.]+)\s*%>/g, '{{{$1}}}');
+      if (move) next = next.replaceAll('metadata.title', 'metadata.planTitle');
+      if (rename && field === 'mongoQuery')
+        next = next.replace('"rdmp"', '"managementPlan"').replace('"draft"', '"editing"');
+      approve('namedquery', key, field, row[field], next);
+    }
+    if (move && name === 'listDraftInactiveRDMPRecords')
+      approve('namedquery', key, 'titleMetadataKey', null, 'planTitle');
+    await db.collection('namedquery').insertOne(row);
+  }
+  for (const [name, r] of Object.entries(reports)) {
+    const key = branding + '_' + name;
+    await db.collection('report').insertOne({ name, key, branding, ...r });
+    if (name === 'rdmpRecords')
+      approve(
+        'report',
+        key,
+        'columns',
+        r.columns,
+        r.columns.map(c => ({
+          ...c,
+          ...(c.template ? { template: reportTemplate(c.template, false) } : {}),
+          ...(c.exportTemplate ? { exportTemplate: reportTemplate(c.exportTemplate, true) } : {}),
+        }))
+      );
+  }
+  await db
+    .collection('record')
+    .insertOne({
+      redboxOid: '1',
+      metaMetadata: { type: 'rdmp', packageType: 'rdmp', form: from[2], brandId: branding },
+      workflow: { stage: 'draft' },
+      metadata: { title: 'River sample' },
+      dateCreated: '2020-01-01T00:00:00.000Z',
+      lastSaveDate: '2020-01-01T00:00:00.000Z',
+    });
+  const models = Object.fromEntries(
+    ['record', 'deletedrecord', 'recordaudit', 'brandingconfig'].map(tableName => [
+      tableName,
+      { tableName, getDatastore: () => ({ manager: db }) },
+    ])
+  );
+  let skipped;
+  const run = patches => {
+    const upgrade = upgradeSchema.parse({
+      contexts: rename ? [{ from, to, sourcePackageType: 'rdmp' }] : [],
+      fingerprint: 'a'.repeat(64),
+      consumers: patches,
+    });
+    const generated = compile(migrationSource({ identity: { name: 'fixture' }, upgrade }, [rule]).source);
+    return generated.recordMigration.up({ context: { models, log: { info: (_, counts) => (skipped = counts) } } });
+  };
+  await assert.rejects(run(consumers.filter(p => p.model !== 'report')), /CONSUMER_REVIEW/);
+  if (rename)
+    await assert.rejects(
+      run(consumers.filter(p => !p.key.endsWith('_listDraftInactiveRDMPRecords'))),
+      /CONSUMER_REVIEW/
+    );
+  if (move) await assert.rejects(run(consumers.filter(p => p.field !== 'titleMetadataKey')), /CONSUMER_REVIEW/);
+  await run(consumers);
+  assert.deepEqual(skipped, { skippedQueries: 5, skippedReports: 5 });
+  const hash = (await db.command({ dbHash: 1 })).md5;
+  await run(consumers);
+  assert.equal((await db.command({ dbHash: 1 })).md5, hash);
+  for (const p of consumers) {
+    const row = await db.collection(p.model).findOne({ key: p.key });
+    assert.equal(digest(JSON.stringify(row[p.field])), p.after);
+  }
+  if (rename && !move) {
+    const named = db.collection('namedquery');
+    const name = 'scopedDraft';
+    const key = branding + '_' + name;
+    const mongoQuery = JSON.stringify({ 'metaMetadata.packageType': 'rdmp', 'metaMetadata.form': from[2] });
+    const expected = JSON.stringify({ 'metaMetadata.packageType': 'plan', 'metaMetadata.form': to[2] });
+    const { _id, ...draft } = await named.findOne({ name: 'listDraftInactiveRDMPRecords' });
+    await named.insertOne({ ...draft, name, key, mongoQuery });
+    await assert.rejects(run(consumers), /CONSUMER_REVIEW/);
+    approve('namedquery', key, 'mongoQuery', mongoQuery, expected);
+    await run(consumers);
+    assert.equal((await named.findOne({ key })).mongoQuery, expected);
+  }
 }

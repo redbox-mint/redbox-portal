@@ -1,3 +1,4 @@
+import { consumerImpact } from '../../src/loader/ConsumerImpact';
 import { strict as assert } from 'node:assert';
 import { transformReviewedRecord, type UpgradeRule } from '../../src/loader/ReviewedUpgrade';
 
@@ -201,5 +202,41 @@ describe('consumer path coverage', () => {
     ]);
     assert.throws(() => moveSort([{ 'metadata.title': 'ASC' }, { 'metadata.planTitle': 'DESC' }], move));
     assert.throws(() => moveSort([{ 'metadata.title': 1 }], move));
+  });
+});
+
+describe('persisted query impact', () => {
+  const rule: UpgradeRule = {
+    from: ['rdmp', 'draft', 'oldForm'],
+    to: ['managementPlan', 'editing', 'newForm'],
+    sourcePackageType: 'rdmp',
+    destination: { packageType: 'plan', workflow: { stage: 'editing', stageLabel: 'Editing' } },
+    moves: [],
+    known: ['title'],
+  };
+  const criteria = {
+    'metaMetadata.type': 'rdmp',
+    'metaMetadata.packageType': 'rdmp',
+    'metaMetadata.form': 'oldForm',
+    'workflow.stage': 'draft',
+  };
+  it('requires all four reviewed replacements and recognizes the published criteria', () => {
+    const result = consumerImpact(criteria, [rule]);
+    assert.deepEqual(result.affected, [rule]);
+    const next = Object.fromEntries(result.replacements);
+    assert.deepEqual(next, {
+      'metaMetadata.type': 'managementPlan',
+      'metaMetadata.packageType': 'plan',
+      'metaMetadata.form': 'newForm',
+      'workflow.stage': 'editing',
+    });
+    assert.deepEqual(consumerImpact(next, [rule]), { affected: [rule], replacements: new Map() });
+  });
+  it('proves exclusions independently and refuses ambiguous or dynamic context changes', () => {
+    for (const key of Object.keys(criteria)) assert.deepEqual(consumerImpact({ [key]: 'other' }, [rule]).affected, []);
+    assert.throws(() => consumerImpact({ 'metaMetadata.type': { $in: ['rdmp'] } }, [rule]));
+    assert.throws(() =>
+      consumerImpact({ 'metaMetadata.type': 'rdmp' }, [rule, { ...rule, to: ['other', 'editing', 'newForm'] }])
+    );
   });
 });

@@ -343,7 +343,16 @@ export async function recordEvidence(
           throw new Blocked('DESTINATION_METADATA_REVIEW');
         destination = { packageType, workflow };
       }
-      rules.push({ from: mapping?.from ?? to, to, moves, known: Object.keys(contract.root.properties), destination });
+      rules.push({
+        sourcePackageType:
+          mapping?.sourcePackageType ??
+          (mapping && mapping.from[0] !== type ? undefined : merged.recordtype?.[type]?.packageType),
+        from: mapping?.from ?? to,
+        to,
+        moves,
+        known: Object.keys(contract.root.properties),
+        destination,
+      });
       checks.set(json([type, step]), async candidate => {
         candidate = { ...candidate };
         delete candidate['@context'];

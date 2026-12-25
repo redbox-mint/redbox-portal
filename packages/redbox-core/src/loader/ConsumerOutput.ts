@@ -5,7 +5,7 @@ import { DateTime } from 'luxon';
 import type { Db, Document } from 'mongodb';
 import { renderTemplate, safeField } from './LegacyTemplate';
 import { runV4Report, type Compiler } from './V4ReportRenderer';
-import type { ConsumerPatch } from './ReviewedUpgrade';
+import type { ConsumerPatch, UpgradeRule } from './ReviewedUpgrade';
 
 function check(ok: unknown): asserts ok {
   if (!ok) throw Error('CONSUMER_REVIEW');
@@ -57,7 +57,8 @@ const compileV4: Compiler = (input, display) => {
   const code = date
     ? `<%= DateTime.fromISO(get(data, "${date.field}")).toFormat("${date.format}") %>`
     : interpolate(input, (field, expression) => {
-        const lookup = expression.startsWith('_.get(') ? `get(data, "${field}")` : 'data.' + field;
+        const lookup =
+          input.includes('{{') || expression.startsWith('_.get(') ? `get(data, "${field}")` : 'data.' + field;
         return '<%= ' + lookup + ' %>';
       });
   return ({ imports: { data } }) =>
@@ -102,7 +103,7 @@ export async function verifyConsumerOutput(
   query: Document,
   original: Document,
   reports: { before: Document; after: Document }[],
-  patch: ConsumerPatch
+  rule: UpgradeRule
 ) {
   check(
     query.source !== 'graphql' &&
@@ -120,15 +121,18 @@ export async function verifyConsumerOutput(
   service.updateChronicle = () => {};
   const renderer = new reportServices.Reports();
   const brand = { id: String(query.branding) };
-  const { source, target } = patch;
-  auditPaths(query, source);
+  const [patch] = rule.moves;
+  const source = patch?.source;
+  const target = patch?.target;
+  if (patch) auditPaths(query, source);
   const criteria = parsed(query.mongoQuery);
   check(!Object.hasOwn(criteria, 'redboxOid'));
-  const type = criteria['metaMetadata.type'];
+  const [type, stage, form] = rule.to;
   const parameters = Object.entries(parsed(query.queryParams));
   for (const [, param] of parameters) check(!param.template && param.path !== 'metadata.' + source);
   for (const template of Object.values(parsed(query.resultObjectMapping))) {
     check(typeof template === 'string');
+    check(!/<%|\$\{/.test(template));
     renderTemplate(template, { plain: true });
   }
   const config = readNamedQueryConfig(query);
@@ -172,9 +176,11 @@ export async function verifyConsumerOutput(
   // decide eligibility, including default parameters and workflow restrictions.
   const candidates = records
     .find({
-      ...(typeof type === 'string' ? { 'metaMetadata.type': type } : {}),
+      'metaMetadata.type': type,
+      'workflow.stage': stage,
+      'metaMetadata.form': form,
       'metaMetadata.brandId': brand.id,
-      ['metadata.' + target]: { $exists: true, $nin: [null, ''] },
+      ...(patch ? { ['metadata.' + target]: { $exists: true, $nin: [null, ''] } } : {}),
     })
     .sort({ _id: 1 })
     .batchSize(100);
@@ -196,8 +202,13 @@ export async function verifyConsumerOutput(
     }
   }
   check(sample && row);
-  const metadata = { ...sample.metadata, [source]: sample.metadata[target] };
-  delete metadata[target];
+  const metadata = { ...sample.metadata };
+  for (const move of rule.moves) {
+    if (Object.hasOwn(metadata, move.target)) {
+      metadata[move.source] = metadata[move.target];
+      delete metadata[move.target];
+    }
+  }
   const record = { ...sample, metadata };
   const mapping = parsed(original.resultObjectMapping);
   const mapped: Document = {};
@@ -205,7 +216,7 @@ export async function verifyConsumerOutput(
     check(safeField(key) && typeof template === 'string');
     renderTemplate(template, { plain: true });
     // After an interrupted run the mapping column may already be converted.
-    const input = originalMapping(template, patch);
+    const input = rule.moves.reduce((text, move) => originalMapping(text, move), template);
     set(
       mapped,
       key,
@@ -225,7 +236,23 @@ export async function verifyConsumerOutput(
   const titleReport = { columns: [{ property: 'title' }] };
   check(renderer.getDataRows(titleReport, [row], options)[0][0] === before.title);
   for (const report of reports) {
-    const expected = renderV4Report(report.before, before, options);
+    // On resume a previously checked column may already use the v5 helper.
+    const columns = report.before.columns.map((column: Document) => {
+      const copy = { ...column };
+      for (const key of ['template', 'exportTemplate']) {
+        if (copy[key])
+          copy[key] = copy[key].replace(
+            /^\{\{formatDate ([\w.]+) "(dd\/MM\/yyyy(?: hh:mm a)?)"\}\}$/,
+            "${DateTime.fromISO(data.$1).toFormat('$2')}"
+          );
+      }
+      return copy;
+    });
+    const expected = renderV4Report(
+      { ...report.before, columns },
+      report.before.columns === report.after.columns ? row : before,
+      options
+    );
     for (const [index, column] of report.after.columns.entries()) {
       check(sameDisplay(renderer.getColValue(row, column, options, undefined, true), expected.display[index]));
     }

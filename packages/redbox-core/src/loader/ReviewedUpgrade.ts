@@ -1,3 +1,4 @@
+import { consumerImpact } from './ConsumerImpact';
 import { auditPaths, moveSort } from './ConsumerPaths';
 import { parsed, reportPath, reportTemplate, verifyConsumerOutput } from './ConsumerOutput';
 import { renderTemplate } from './LegacyTemplate';
@@ -10,12 +11,13 @@ export interface UpgradeRule {
   to: [string, string, string];
   moves: { source: string; target: string; shape: string }[];
   known: string[];
+  sourcePackageType?: string;
   destination?: { packageType: string; workflow: { stage: string; stageLabel: string; [key: string]: unknown } };
 }
 export interface ConsumerPatch {
   model: 'report' | 'namedquery';
   key: string;
-  field: 'columns' | 'resultObjectMapping' | 'mongoQuery' | 'queryParams' | 'sort';
+  field: 'columns' | 'resultObjectMapping' | 'mongoQuery' | 'queryParams' | 'sort' | 'titleMetadataKey';
   before: string;
   after: string;
   source: string;
@@ -42,6 +44,8 @@ export function transformReviewedRecord(record: Document, rules: UpgradeRule[]) 
     if (!alreadyMigrated && rules.some(r => r.from[0] === meta?.type)) throw Error('UNREVIEWED_RECORD_CONTEXT');
     return record;
   }
+  if (rule.sourcePackageType && meta.packageType != null && meta.packageType !== rule.sourcePackageType)
+    throw Error('UNREVIEWED_RECORD_CONTEXT');
   if (!metadata || typeof metadata !== 'object' || Array.isArray(metadata)) throw Error('INVALID_RECORD');
   const next = { ...metadata };
   for (const { source, target, shape } of rule.moves) {
@@ -76,16 +80,25 @@ export function transformReviewedRecord(record: Document, rules: UpgradeRule[]) 
   };
 }
 
-function prepare(row: Document, patch: ConsumerPatch, aliases: Document) {
+function prepare(
+  row: Document,
+  patch: ConsumerPatch,
+  aliases: Document,
+  replacements: Map<string, string>,
+  contextOnly: boolean
+) {
   const digest = (value: string) => createHash('sha256').update(value).digest('hex');
-  const old = JSON.stringify(row[patch.field]);
+  const old = JSON.stringify(patch.field === 'titleMetadataKey' ? (row[patch.field] ?? null) : row[patch.field]);
   if (!old) throw Error('CONSUMER_REVIEW');
   if (digest(old) === patch.after) return;
   let next: string;
   if (digest(old) !== patch.before) throw Error('CONSUMER_REVIEW');
-  if (patch.field === 'columns') {
+  if (patch.field === 'titleMetadataKey') {
+    if (patch.source !== 'title' || old !== 'null' || Object.keys(aliases).length) throw Error();
+    next = JSON.stringify(patch.target);
+  } else if (patch.field === 'columns') {
     // Columns address the response, so an unchanged alias wins over a storage move.
-    const move = Object.keys(aliases).length ? undefined : patch;
+    const move = contextOnly || Object.keys(aliases).length ? undefined : patch;
     const columns = JSON.parse(old);
     for (const column of columns) {
       column.property = reportPath(column.property, move);
@@ -97,10 +110,18 @@ function prepare(row: Document, patch: ConsumerPatch, aliases: Document) {
   } else if (patch.field === 'sort') {
     next = JSON.stringify(moveSort(row.sort, patch));
   } else {
-    next = old.replace(
-      new RegExp('(?<![\\w.])((?:record\\.)?metadata)\\.' + patch.source + '(?![\\w-])', 'g'),
-      '$1.' + patch.target
-    );
+    next = contextOnly
+      ? old
+      : old.replace(
+          new RegExp('(?<![\\w.])((?:record\\.)?metadata)\\.' + patch.source + '(?![\\w-])', 'g'),
+          '$1.' + patch.target
+        );
+  }
+  if (patch.field === 'mongoQuery' && replacements.size) {
+    const value = JSON.parse(next);
+    const criteria = parsed(value);
+    for (const [key, target] of replacements) criteria[key] = target;
+    next = JSON.stringify(typeof value === 'string' ? JSON.stringify(criteria) : criteria);
   }
   if (patch.field === 'resultObjectMapping') {
     const value = JSON.parse(next);
@@ -117,61 +138,72 @@ function prepare(row: Document, patch: ConsumerPatch, aliases: Document) {
 }
 
 async function patchConsumers(db: Db, storage: Db, table: string, patches: ConsumerPatch[], rules: UpgradeRule[]) {
+  if (!rules.some(r => r.moves.length || r.from.some((v, i) => v !== r.to[i]))) return;
   const changes: { row: Document; patch: ConsumerPatch; value: unknown }[] = [];
-  const groups = new Map<
-    string,
-    { original: Document; query: Document; reports: { before: Document; after: Document }[]; patch: ConsumerPatch }
-  >();
+  let skippedQueries = 0,
+    skippedReports = 0;
   try {
-    for (const patch of patches) {
-      const row = await db.collection(patch.model).findOne({ key: patch.key });
-      if (!row) continue;
-      const key = patch.model === 'report' ? row.branding + '_' + parsed(row.databaseQuery).queryName : patch.key;
-      if (!groups.has(key)) {
-        const original = await db.collection('namedquery').findOne({ key });
-        if (!original) throw Error();
-        groups.set(key, { original, query: { ...original }, reports: [], patch });
-      }
-      const group = groups.get(key)!;
-      if (group.patch.source !== patch.source || group.patch.target !== patch.target) throw Error();
-      const value = prepare(row, patch, parsed(group.original.resultObjectMapping));
-      if (value === undefined) continue;
-      if (patch.model === 'namedquery') group.query[patch.field] = value;
-      else group.reports.push({ before: row, after: { ...row, columns: value } });
-      changes.push({ row, patch, value });
+    const linked = new Map<string, Document[]>();
+    for await (const report of db.collection('report').find({})) {
+      const key = report.branding + '_' + parsed(report.databaseQuery).queryName;
+      const list = linked.get(key) ?? [];
+      list.push(report);
+      linked.set(key, list);
     }
-    // Include definitions omitted from the plan. Inspect the staged version
-    // of each row, before publishing any changes, even on an interrupted run.
-    if (groups.size || rules.some(rule => rule.moves.length)) {
-      const scopes = new Map<string, { sources: Set<string>; aliases: Document }>();
-      const stagedReports = new Map<string, Document>();
-      for (const group of groups.values()) {
-        for (const report of group.reports) stagedReports.set(report.after.key, report.after);
+    for await (const original of db.collection('namedquery').find({})) {
+      const reports = linked.get(original.key) ?? [];
+      linked.delete(original.key);
+      const { affected, replacements } =
+        original.collectionName === 'record'
+          ? consumerImpact(parsed(original.mongoQuery), rules)
+          : { affected: [], replacements: new Map<string, string>() };
+      if (!affected.length) {
+        skippedQueries++;
+        skippedReports += reports.length;
+        continue;
       }
-      for await (const stored of db.collection('namedquery').find({ collectionName: 'record' })) {
-        const group = groups.get(stored.key);
-        const query = group?.query ?? stored;
-        const type = parsed(query.mongoQuery)['metaMetadata.type'];
-        const sources = new Set(
-          rules
-            .filter(rule => typeof type !== 'string' || rule.from[0] === type || rule.to[0] === type)
-            .flatMap(rule => rule.moves.map(m => m.source))
-        );
-        if (group) sources.add(group.patch.source);
-        for (const source of sources) auditPaths(query, source);
-        scopes.set(stored.key, { sources, aliases: parsed(query.resultObjectMapping) });
+      const aliases = parsed(original.resultObjectMapping);
+      const moves = affected.flatMap(r => r.moves);
+      function stage(row: Document, model: ConsumerPatch['model']) {
+        const staged = { ...row };
+        for (const patch of patches.filter(p => p.model === model && p.key === row.key)) {
+          const contextOnly = !moves.some(m => m.source === patch.source && m.target === patch.target);
+          if (
+            contextOnly &&
+            !affected.some(r =>
+              [...r.from, r.sourcePackageType].some(
+                (v, i) =>
+                  v === patch.source && (r.to[i] ?? r.destination?.packageType) === patch.target && v !== patch.target
+              )
+            )
+          )
+            throw Error();
+          const value = prepare(row, patch, aliases, replacements, contextOnly);
+          if (value === undefined) continue;
+          staged[patch.field] = value;
+          changes.push({ row, patch, value });
+        }
+        return staged;
       }
-      for await (const stored of db.collection('report').find({})) {
-        const report = stagedReports.get(stored.key) ?? stored;
-        const name = parsed(report.databaseQuery).queryName;
-        const scope = scopes.get(report.branding + '_' + name);
-        if (!scope) continue;
-        for (const source of scope.sources) auditPaths(report, source, Object.hasOwn(scope.aliases, source));
+      const query = stage(original, 'namedquery');
+      const staged = reports.map(before => ({ before, after: stage(before, 'report') }));
+      if (consumerImpact(parsed(query.mongoQuery), rules).replacements.size) throw Error();
+      for (const { source } of moves) {
+        auditPaths(query, source);
+        for (const { after } of staged) auditPaths(after, source, Object.hasOwn(aliases, source));
+      }
+      for (const { after } of staged) {
+        for (const column of after.columns) {
+          if ([column.template, column.exportTemplate].some(t => t && /<%|\$\{/.test(t))) throw Error();
+        }
+      }
+      for (const rule of affected) {
+        await verifyConsumerOutput(storage, table, query, original, staged, rule);
       }
     }
-    for (const { original, query, reports, patch } of groups.values()) {
-      if (!reports.length && !changes.some(c => c.patch.key === query.key)) continue;
-      await verifyConsumerOutput(storage, table, query, original, reports, patch);
+    for (const reports of linked.values()) {
+      if (reports.some(row => parsed(row.databaseQuery).queryName)) throw Error();
+      skippedReports += reports.length;
     }
   } catch {
     throw Error('CONSUMER_REVIEW');
@@ -179,9 +211,13 @@ async function patchConsumers(db: Db, storage: Db, table: string, patches: Consu
   for (const { row, patch, value } of changes) {
     const result = await db
       .collection(patch.model)
-      .updateOne({ _id: row._id, [patch.field]: { $eq: row[patch.field] } }, { $set: { [patch.field]: value } });
+      .updateOne(
+        { _id: row._id, [patch.field]: { $eq: row[patch.field] ?? null } },
+        { $set: { [patch.field]: value } }
+      );
     if (!result.modifiedCount) throw Error('CONCURRENT_CONSUMER_EDIT');
   }
+  return { skippedQueries, skippedReports };
 }
 
 export function reviewedUpgrade(
@@ -248,13 +284,14 @@ export function reviewedUpgrade(
             await collection.updateOne({ _id: row._id, _pendingUpgrade: name }, { $unset: { _pendingUpgrade: '' } });
           }
         }
-        await patchConsumers(
+        const skipped = await patchConsumers(
           models.brandingconfig.getDatastore().manager as Db,
           db,
           models.record.tableName,
           patches,
           rules
         );
+        if (skipped) params?.context.log?.info('Record migration skipped unrelated consumers', skipped);
       } catch (error) {
         // Database exceptions may contain the entire document.
         const message = error instanceof Error ? error.message : '';

@@ -550,12 +550,29 @@ such as `${ _.get(data, 'metadata.title', '')}` to `{{metadata.title}}`
 for display or `{{{metadata.title}}}` for export. Stock RDMP date expressions
 use the v5 `formatDate` helper. Unsupported expressions block migration.
 
+Set `sourcePackageType` on each renamed context to the persisted v4 package
+type. For unchanged contexts the generator uses the registered package type.
+The migration checks literal `metaMetadata.type`, `metaMetadata.packageType`,
+`metaMetadata.form` and `workflow.stage` filters together. Include all their
+replacements in the reviewed `mongoQuery` digest, alongside any field move.
+For a context-only change, use one changed pair such as `"source":"rdmp"`
+and `"target":"managementPlan"` on each affected column. This also authorizes
+template conversion under the reviewed digest. Conflicting destinations block.
+
+If moving `title` in a query returning raw metadata, include a namedquery
+`titleMetadataKey` patch with the same move. Hash JSON null for an absent key
+and the JSON string of the new key for the destination. This preserves the
+top-level title without projecting away other metadata. Check inactive draft
+queries too, using an old enough sample to meet their date filter.
+
 Before writing these columns, the migration runs the proposed database query
 on a populated record in the restored brand. For sort changes it also compares
 the order of up to 32 matching records against the original sort, requiring
 at least two. Include a separate reviewed digest for the sort. Stale paths
 in other settings, including filters, labels and extension fields, block the
 migration. The check includes unlisted record queries and linked reports.
+The migration logs counts of skipped queries and reports whose collection or
+criteria exclude all migrated contexts. Unknown package scope cannot prove exclusion.
 It compares the mapped result,
 display templates and CSV cells against the pinned v4.6.1 report service and
 record-table methods in an isolated context. Those methods supply the column,
@@ -678,10 +695,16 @@ substituting the actual fingerprint. Re-plan and apply.
 
 ```json
 {"upgrade":{"fingerprint":"<plan fingerprint>","contexts":[
-  {"from":["legacy","start","oldDraft"],"to":["rdmp","draft","draft"]},
-  {"from":["legacy","end","oldReview"],"to":["rdmp","review","review"]}
+  {"sourcePackageType":"legacy","from":["legacy","start","oldDraft"],"to":["rdmp","draft","draft"]},
+  {"sourcePackageType":"legacy","from":["legacy","end","oldReview"],"to":["rdmp","review","review"]}
 ],"consumers":[]}}
 ```
+
+An empty consumer list assumes no affected definitions require changes.
+For example, if a persisted query filters on `"metaMetadata.type":"legacy"`,
+approve its `mongoQuery` column with `source` set to `legacy`, `target` set to
+`rdmp` and digests for both serialized versions. Include the linked report's
+`columns` when it still contains v4 templates.
 
 For a two-step workflow with a required string title, enable
 `enforceFormWritePolicy: true` and `recordValidation.mode: "enforce"` on the
@@ -891,6 +914,9 @@ do not test filesystem permissions or migrate existing attachments.
 * For `STALE_UPGRADE` compare the new fingerprint and review mappings again.
   For `AMBIGUOUS_CONTEXT` remove chains, cycles or duplicate source contexts.
   For `CONSUMER_REVIEW` compare the restored row with both reviewed digests.
+  Inspect omitted reports for `${...}` or `<%= ... %>` and review the query's
+  type, package, form and stage together. Confirm a populated record matches
+  each affected brand and context with the query's default parameters.
   For `UNKNOWN_POPULATED_FIELD` inspect the private export locally. The
   migration leaves that document unchanged. Resume after resolving the rule.
 * For `RECORD_PORTAL_BUILD_FAILED` check the image and package versions.

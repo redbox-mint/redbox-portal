@@ -1,0 +1,766 @@
+{
+  "queries": {
+    "listRDMPRecords": {
+      "collectionName": "record",
+      "brandIdFieldPath": "metaMetadata.brandId",
+      "resultObjectMapping": {
+        "oid": "<%= record.redboxOid%>",
+        "title": "<%= record.metadata.title %>",
+        "contributor_ci": "<%= record.metadata.contributor_ci.text_full_name %>",
+        "contributor_data_manager": "<%= record.metadata.contributor_data_manager.text_full_name %>"
+      },
+      "mongoQuery": {
+        "metaMetadata.type": "rdmp",
+        "metadata.title": null,
+        "dateCreated": null
+      },
+      "sort": [
+        {
+          "lastSaveDate": "DESC"
+        }
+      ],
+      "queryParams": {
+        "title": {
+          "type": "string",
+          "path": "metadata.title",
+          "queryType": "contains",
+          "whenUndefined": "defaultValue",
+          "defaultValue": ""
+        },
+        "dateCreatedBefore": {
+          "type": "string",
+          "path": "dateCreated",
+          "queryType": "<=",
+          "whenUndefined": "defaultValue",
+          "defaultValue": "3000-01-01T00:00:00.000Z"
+        },
+        "dateCreatedAfter": {
+          "type": "string",
+          "path": "dateCreated",
+          "queryType": ">=",
+          "whenUndefined": "defaultValue",
+          "defaultValue": "1900-01-01T00:00:00.000Z"
+        },
+        "dateModifiedBefore": {
+          "type": "string",
+          "path": "lastSaveDate",
+          "queryType": "<=",
+          "whenUndefined": "defaultValue",
+          "defaultValue": "3000-01-01T00:00:00.000Z"
+        },
+        "dateModifiedAfter": {
+          "type": "string",
+          "path": "lastSaveDate",
+          "queryType": ">=",
+          "whenUndefined": "defaultValue",
+          "defaultValue": "1900-01-01T00:00:00.000Z"
+        }
+      }
+    },
+    "listDRRecords": {
+      "collectionName": "record",
+      "brandIdFieldPath": "metaMetadata.brandId",
+      "resultObjectMapping": {},
+      "mongoQuery": {
+        "metaMetadata.type": "dataRecord",
+        "metadata.title": null,
+        "dateCreated": null
+      },
+      "queryParams": {
+        "title": {
+          "type": "string",
+          "path": "metadata.title",
+          "queryType": "contains",
+          "whenUndefined": "defaultValue",
+          "defaultValue": ""
+        },
+        "dateCreatedBefore": {
+          "type": "string",
+          "path": "dateCreated",
+          "queryType": "<=",
+          "whenUndefined": "defaultValue",
+          "defaultValue": "3000-01-01T00:00:00.000Z"
+        },
+        "dateCreatedAfter": {
+          "type": "string",
+          "path": "dateCreated",
+          "queryType": ">=",
+          "whenUndefined": "defaultValue",
+          "defaultValue": "1900-01-01T00:00:00.000Z"
+        },
+        "dateModifiedBefore": {
+          "type": "string",
+          "path": "lastSaveDate",
+          "queryType": "<=",
+          "whenUndefined": "defaultValue",
+          "defaultValue": "3000-01-01T00:00:00.000Z"
+        },
+        "dateModifiedAfter": {
+          "type": "string",
+          "path": "lastSaveDate",
+          "queryType": ">=",
+          "whenUndefined": "defaultValue",
+          "defaultValue": "1900-01-01T00:00:00.000Z"
+        }
+      }
+    },
+    "listDPRecords": {
+      "collectionName": "record",
+      "brandIdFieldPath": "metaMetadata.brandId",
+      "resultObjectMapping": {},
+      "mongoQuery": {
+        "metaMetadata.type": "dataPublication",
+        "metadata.title": null,
+        "dateCreated": null
+      },
+      "queryParams": {
+        "title": {
+          "type": "string",
+          "path": "metadata.title",
+          "queryType": "contains",
+          "whenUndefined": "defaultValue",
+          "defaultValue": ""
+        },
+        "dateCreatedBefore": {
+          "type": "string",
+          "path": "dateCreated",
+          "queryType": "<=",
+          "whenUndefined": "defaultValue",
+          "defaultValue": "3000-01-01T00:00:00.000Z"
+        },
+        "dateCreatedAfter": {
+          "type": "string",
+          "path": "dateCreated",
+          "queryType": ">=",
+          "whenUndefined": "defaultValue",
+          "defaultValue": "1900-01-01T00:00:00.000Z"
+        },
+        "dateModifiedBefore": {
+          "type": "string",
+          "path": "lastSaveDate",
+          "queryType": "<=",
+          "whenUndefined": "defaultValue",
+          "defaultValue": "3000-01-01T00:00:00.000Z"
+        },
+        "dateModifiedAfter": {
+          "type": "string",
+          "path": "lastSaveDate",
+          "queryType": ">=",
+          "whenUndefined": "defaultValue",
+          "defaultValue": "1900-01-01T00:00:00.000Z"
+        }
+      }
+    },
+    "listEmbargoedDPRecords": {
+      "collectionName": "record",
+      "brandIdFieldPath": "metaMetadata.brandId",
+      "resultObjectMapping": {},
+      "mongoQuery": {
+        "metaMetadata.type": "dataPublication",
+        "workflow.stage": "embargoed",
+        "metadata.title": null,
+        "metadata.embargoUntil": null,
+        "dateCreated": null
+      },
+      "queryParams": {
+        "title": {
+          "type": "string",
+          "path": "metadata.title",
+          "queryType": "contains",
+          "whenUndefined": "defaultValue",
+          "defaultValue": ""
+        },
+        "dateCreatedBefore": {
+          "type": "string",
+          "path": "dateCreated",
+          "queryType": "<=",
+          "whenUndefined": "defaultValue",
+          "defaultValue": "3000-01-01T00:00:00.000Z"
+        },
+        "dateCreatedAfter": {
+          "type": "string",
+          "path": "dateCreated",
+          "queryType": ">=",
+          "whenUndefined": "defaultValue",
+          "defaultValue": "1900-01-01T00:00:00.000Z"
+        },
+        "dateModifiedBefore": {
+          "type": "string",
+          "path": "lastSaveDate",
+          "queryType": "<=",
+          "whenUndefined": "defaultValue",
+          "defaultValue": "3000-01-01T00:00:00.000Z"
+        },
+        "dateModifiedAfter": {
+          "type": "string",
+          "path": "lastSaveDate",
+          "queryType": ">=",
+          "whenUndefined": "defaultValue",
+          "defaultValue": "1900-01-01T00:00:00.000Z"
+        },
+        "dateEmbargoedBefore": {
+          "type": "string",
+          "path": "metadata.embargoUntil",
+          "queryType": "<=",
+          "whenUndefined": "defaultValue",
+          "defaultValue": "3000-01-01T00:00:00.000Z"
+        },
+        "dateEmbargoedAfter": {
+          "type": "string",
+          "path": "metadata.embargoUntil",
+          "queryType": ">=",
+          "whenUndefined": "defaultValue",
+          "defaultValue": "1900-01-01T00:00:00.000Z"
+        }
+      }
+    },
+    "listWorkspaceRecords": {
+      "collectionName": "record",
+      "brandIdFieldPath": "metaMetadata.brandId",
+      "resultObjectMapping": {},
+      "mongoQuery": {
+        "metaMetadata.packageType": "workspace",
+        "metadata.title": null,
+        "dateCreated": null
+      },
+      "queryParams": {
+        "title": {
+          "type": "string",
+          "path": "metadata.title",
+          "queryType": "contains",
+          "whenUndefined": "defaultValue",
+          "defaultValue": ""
+        },
+        "dateCreatedBefore": {
+          "type": "string",
+          "path": "dateCreated",
+          "queryType": "<=",
+          "whenUndefined": "defaultValue",
+          "defaultValue": "3000-01-01T00:00:00.000Z"
+        },
+        "dateCreatedAfter": {
+          "type": "string",
+          "path": "dateCreated",
+          "queryType": ">=",
+          "whenUndefined": "defaultValue",
+          "defaultValue": "1900-01-01T00:00:00.000Z"
+        },
+        "dateModifiedBefore": {
+          "type": "string",
+          "path": "lastSaveDate",
+          "queryType": "<=",
+          "whenUndefined": "defaultValue",
+          "defaultValue": "3000-01-01T00:00:00.000Z"
+        },
+        "dateModifiedAfter": {
+          "type": "string",
+          "path": "lastSaveDate",
+          "queryType": ">=",
+          "whenUndefined": "defaultValue",
+          "defaultValue": "1900-01-01T00:00:00.000Z"
+        }
+      }
+    },
+    "listDraftInactiveRDMPRecords": {
+      "collectionName": "record",
+      "brandIdFieldPath": "metaMetadata.brandId",
+      "resultObjectMapping": {},
+      "mongoQuery": {
+        "metaMetadata.type": "rdmp",
+        "workflow.stage": "draft"
+      },
+      "queryParams": {
+        "lastSaveDateToCheck": {
+          "type": "date",
+          "path": "lastSaveDate",
+          "queryType": "<=",
+          "format": "days",
+          "whenUndefined": "defaultValue",
+          "defaultValue": "-365"
+        }
+      }
+    },
+    "listUsers": {
+      "collectionName": "user",
+      "resultObjectMapping": {
+        "type": "<%= record.type %>",
+        "name": "<%= record.name %>",
+        "email": "<%= record.email %>",
+        "username": "<%= record.username %>",
+        "lastLogin": "<%= record.lastLogin %>"
+      },
+      "mongoQuery": {},
+      "queryParams": {
+        "dateCreatedBefore": {
+          "type": "string",
+          "path": "createdAt",
+          "queryType": "<=",
+          "whenUndefined": "defaultValue",
+          "defaultValue": "3000-01-01T00:00:00.000Z"
+        },
+        "dateCreatedAfter": {
+          "type": "string",
+          "path": "createdAt",
+          "queryType": ">=",
+          "whenUndefined": "defaultValue",
+          "defaultValue": "1900-01-01T00:00:00.000Z"
+        },
+        "lastLoginBefore": {
+          "type": "string",
+          "path": "lastLogin",
+          "queryType": "<=",
+          "whenUndefined": "defaultValue",
+          "defaultValue": "3000-01-01T00:00:00.000Z"
+        },
+        "lastLoginAfter": {
+          "type": "string",
+          "path": "lastLogin",
+          "queryType": ">=",
+          "whenUndefined": "defaultValue",
+          "defaultValue": "1900-01-01T00:00:00.000Z"
+        },
+        "userType": {
+          "type": "string",
+          "path": "type",
+          "whenUndefined": "ignore"
+        }
+      }
+    }
+  },
+  "reports": {
+    "rdmpRecords": {
+      "title": "List RDMP records",
+      "reportSource": "database",
+      "databaseQuery": {
+        "queryName": "listRDMPRecords"
+      },
+      "filter": [
+        {
+          "paramName": "dateObjectModifiedRange",
+          "type": "date-range",
+          "message": "Filter by date modified",
+          "database": {
+            "fromProperty": "dateModifiedAfter",
+            "toProperty": "dateModifiedBefore"
+          }
+        },
+        {
+          "paramName": "dateObjectCreatedRange",
+          "type": "date-range",
+          "message": "Filter by date created",
+          "database": {
+            "fromProperty": "dateCreatedAfter",
+            "toProperty": "dateCreatedBefore"
+          }
+        },
+        {
+          "paramName": "title",
+          "type": "text",
+          "property": "title",
+          "message": "Filter by title"
+        }
+      ],
+      "columns": [
+        {
+          "label": "Id",
+          "property": "oid",
+          "hide": true
+        },
+        {
+          "label": "Title",
+          "property": "title",
+          "template": "<a href='${ data.optTemplateData.brandingAndPortalUrl }/record/view/${ data.oid }'>${ data.title }</a>",
+          "exportTemplate": "${data.title}"
+        },
+        {
+          "label": "External URL",
+          "property": "reportExternalURL",
+          "exportTemplate": "${ data.optTemplateData.brandingAndPortalUrl }/record/view/${ data.oid }",
+          "hide": true
+        },
+        {
+          "label": "Date Modified",
+          "property": "lastSaveDate",
+          "template": "${ DateTime.fromISO(data.lastSaveDate).toFormat('dd/MM/yyyy hh:mm a') }"
+        },
+        {
+          "label": "Date Created",
+          "property": "dateCreated",
+          "template": "${ DateTime.fromISO(data.dateCreated).toFormat('dd/MM/yyyy hh:mm a') }"
+        },
+        {
+          "label": "Chief Investigator",
+          "property": "metadata.contributor_ci.text_full_name",
+          "template": "${ _.get(data, 'metadata.contributor_ci', '')}"
+        },
+        {
+          "label": "Data Manager",
+          "property": "metadata.contributor_data_manager.text_full_name",
+          "template": "${ _.get(data, 'metadata.contributor_data_manager', '') }"
+        }
+      ]
+    },
+    "dataRecords": {
+      "title": "List archival data records",
+      "reportSource": "database",
+      "databaseQuery": {
+        "queryName": "listDRRecords"
+      },
+      "filter": [
+        {
+          "paramName": "dateObjectModifiedRange",
+          "type": "date-range",
+          "message": "Filter by date modified",
+          "database": {
+            "fromProperty": "dateModifiedAfter",
+            "toProperty": "dateModifiedBefore"
+          }
+        },
+        {
+          "paramName": "dateObjectCreatedRange",
+          "type": "date-range",
+          "message": "Filter by date created",
+          "database": {
+            "fromProperty": "dateCreatedAfter",
+            "toProperty": "dateCreatedBefore"
+          }
+        },
+        {
+          "paramName": "title",
+          "type": "text",
+          "property": "title",
+          "message": "Filter by title"
+        }
+      ],
+      "columns": [
+        {
+          "label": "Id",
+          "property": "oid",
+          "hide": true
+        },
+        {
+          "label": "Title",
+          "property": "title",
+          "template": "<a href='${ data.optTemplateData.brandingAndPortalUrl }/record/view/${ data.oid }'>${ data.title }</a>",
+          "exportTemplate": "${data.title}"
+        },
+        {
+          "label": "External URL",
+          "property": "reportExternalURL",
+          "exportTemplate": "${ data.optTemplateData.brandingAndPortalUrl }/record/view/${ data.oid }",
+          "hide": true
+        },
+        {
+          "label": "Date Modified",
+          "property": "lastSaveDate",
+          "template": "${ DateTime.fromISO(data.lastSaveDate).toFormat('dd/MM/yyyy hh:mm a') }"
+        },
+        {
+          "label": "Date Created",
+          "property": "dateCreated",
+          "template": "${ DateTime.fromISO(data.dateCreated).toFormat('dd/MM/yyyy hh:mm a') }"
+        },
+        {
+          "label": "Chief Investigator",
+          "property": "metadata.contributor_ci.text_full_name",
+          "template": "${ _.get(data, 'metadata.contributor_ci.text_full_name', '')}"
+        },
+        {
+          "label": "Data Manager",
+          "property": "metadata.contributor_data_manager.text_full_name",
+          "template": "${ _.get(data, 'metadata.contributor_data_manager.text_full_name', '') }"
+        }
+      ]
+    },
+    "dataPublications": {
+      "title": "List data publication records",
+      "reportSource": "database",
+      "databaseQuery": {
+        "queryName": "listDPRecords"
+      },
+      "filter": [
+        {
+          "paramName": "dateObjectModifiedRange",
+          "type": "date-range",
+          "message": "Filter by date modified",
+          "database": {
+            "fromProperty": "dateModifiedAfter",
+            "toProperty": "dateModifiedBefore"
+          }
+        },
+        {
+          "paramName": "dateObjectCreatedRange",
+          "type": "date-range",
+          "message": "Filter by date created",
+          "database": {
+            "fromProperty": "dateCreatedAfter",
+            "toProperty": "dateCreatedBefore"
+          }
+        },
+        {
+          "paramName": "title",
+          "type": "text",
+          "property": "title",
+          "message": "Filter by title"
+        }
+      ],
+      "columns": [
+        {
+          "label": "Id",
+          "property": "oid",
+          "hide": true
+        },
+        {
+          "label": "Title",
+          "property": "title",
+          "template": "<a href='${ data.optTemplateData.brandingAndPortalUrl }/record/view/${ data.oid }'>${ data.title }</a>",
+          "exportTemplate": "${data.title}"
+        },
+        {
+          "label": "External URL",
+          "property": "reportExternalURL",
+          "exportTemplate": "${ data.optTemplateData.brandingAndPortalUrl }/record/view/${ data.oid }",
+          "hide": true
+        },
+        {
+          "label": "Date Modified",
+          "property": "lastSaveDate",
+          "template": "${ DateTime.fromISO(data.lastSaveDate).toFormat('dd/MM/yyyy hh:mm a') }"
+        },
+        {
+          "label": "Date Created",
+          "property": "dateCreated",
+          "template": "${ DateTime.fromISO(data.dateCreated).toFormat('dd/MM/yyyy hh:mm a') }"
+        },
+        {
+          "label": "Chief Investigator",
+          "property": "metadata.contributor_ci.text_full_name",
+          "template": "${ _.get(data, 'metadata.contributor_ci.text_full_name', '')}"
+        },
+        {
+          "label": "Data Manager",
+          "property": "metadata.contributor_data_manager.text_full_name",
+          "template": "${ _.get(data, 'metadata.contributor_data_manager.text_full_name', '') }"
+        }
+      ]
+    },
+    "embargoedDataPublications": {
+      "title": "List embargoed data publication records",
+      "reportSource": "database",
+      "databaseQuery": {
+        "queryName": "listEmbargoedDPRecords"
+      },
+      "filter": [
+        {
+          "paramName": "dateEmbargoedRange",
+          "type": "date-range",
+          "message": "Filter by date embargoed",
+          "database": {
+            "fromProperty": "dateEmbargoedAfter",
+            "toProperty": "dateEmbargoedBefore"
+          }
+        },
+        {
+          "paramName": "dateObjectModifiedRange",
+          "type": "date-range",
+          "message": "Filter by date modified",
+          "database": {
+            "fromProperty": "dateModifiedAfter",
+            "toProperty": "dateModifiedBefore"
+          }
+        },
+        {
+          "paramName": "dateObjectCreatedRange",
+          "type": "date-range",
+          "message": "Filter by date created",
+          "database": {
+            "fromProperty": "dateCreatedAfter",
+            "toProperty": "dateCreatedBefore"
+          }
+        },
+        {
+          "paramName": "title",
+          "type": "text",
+          "property": "title",
+          "message": "Filter by title"
+        }
+      ],
+      "columns": [
+        {
+          "label": "Id",
+          "property": "oid",
+          "hide": true
+        },
+        {
+          "label": "Title",
+          "property": "title",
+          "template": "<a href='${ data.optTemplateData.brandingAndPortalUrl }/record/view/${ data.oid }'>${ data.title }</a>",
+          "exportTemplate": "${data.title}"
+        },
+        {
+          "label": "External URL",
+          "property": "reportExternalURL",
+          "exportTemplate": "${ data.optTemplateData.brandingAndPortalUrl }/record/view/${ data.oid }",
+          "hide": true
+        },
+        {
+          "label": "Date Modified",
+          "property": "lastSaveDate",
+          "template": "${ DateTime.fromISO(data.lastSaveDate).toFormat('dd/MM/yyyy hh:mm a') }"
+        },
+        {
+          "label": "Embargoed Until",
+          "property": "metadata.embargoUntil",
+          "template": "${ DateTime.fromISO(data.metadata.embargoUntil).toFormat('dd/MM/yyyy') }"
+        },
+        {
+          "label": "Chief Investigator",
+          "property": "metadata.contributor_ci.text_full_name",
+          "template": "${ _.get(data, 'metadata.contributor_ci.text_full_name', '')}"
+        },
+        {
+          "label": "Data Manager",
+          "property": "metadata.contributor_data_manager.text_full_name",
+          "template": "${ _.get(data, 'metadata.contributor_data_manager.text_full_name', '') }"
+        }
+      ]
+    },
+    "workspaces": {
+      "title": "List workspace records",
+      "reportSource": "database",
+      "databaseQuery": {
+        "queryName": "listWorkspaceRecords"
+      },
+      "filter": [
+        {
+          "paramName": "dateObjectModifiedRange",
+          "type": "date-range",
+          "message": "Filter by date modified",
+          "database": {
+            "fromProperty": "dateModifiedAfter",
+            "toProperty": "dateModifiedBefore"
+          }
+        },
+        {
+          "paramName": "dateObjectCreatedRange",
+          "type": "date-range",
+          "message": "Filter by date created",
+          "database": {
+            "fromProperty": "dateCreatedAfter",
+            "toProperty": "dateCreatedBefore"
+          }
+        },
+        {
+          "paramName": "title",
+          "type": "text",
+          "property": "title",
+          "message": "Filter by title"
+        }
+      ],
+      "columns": [
+        {
+          "label": "Id",
+          "property": "oid",
+          "hide": true
+        },
+        {
+          "label": "Title",
+          "property": "title",
+          "template": "<a href='${ data.optTemplateData.brandingAndPortalUrl }/record/view/${ data.oid }'>${ data.title }</a>",
+          "exportTemplate": "${data.title}"
+        },
+        {
+          "label": "External URL",
+          "property": "reportExternalURL",
+          "exportTemplate": "${ data.optTemplateData.brandingAndPortalUrl }/record/view/${ data.oid }",
+          "hide": true
+        },
+        {
+          "label": "Date Modified",
+          "property": "lastSaveDate",
+          "template": "${ DateTime.fromISO(data.lastSaveDate).toFormat('dd/MM/yyyy hh:mm a') }"
+        },
+        {
+          "label": "Date Created",
+          "property": "dateCreated",
+          "template": "${ DateTime.fromISO(data.dateCreated).toFormat('dd/MM/yyyy hh:mm a') }"
+        },
+        {
+          "label": "Chief Investigator",
+          "property": "metadata.contributor_ci.text_full_name",
+          "template": "${ _.get(data, 'metadata.contributor_ci.text_full_name', '')}"
+        },
+        {
+          "label": "Data Manager",
+          "property": "metadata.contributor_data_manager.text_full_name",
+          "template": "${ _.get(data, 'metadata.contributor_data_manager.text_full_name', '') }"
+        }
+      ]
+    },
+    "user": {
+      "title": "List users",
+      "reportSource": "database",
+      "databaseQuery": {
+        "queryName": "listUsers"
+      },
+      "filter": [
+        {
+          "paramName": "dateObjectModifiedRange",
+          "type": "date-range",
+          "message": "Filter by last login date",
+          "database": {
+            "fromProperty": "lastLoginAfter",
+            "toProperty": "lastLoginBefore"
+          }
+        },
+        {
+          "paramName": "dateObjectCreatedRange",
+          "type": "date-range",
+          "message": "Filter by date created",
+          "database": {
+            "fromProperty": "dateCreatedAfter",
+            "toProperty": "dateCreatedBefore"
+          }
+        },
+        {
+          "paramName": "userType",
+          "type": "text",
+          "property": "userType",
+          "message": "Filter by user type"
+        }
+      ],
+      "columns": [
+        {
+          "label": "Name",
+          "property": "name",
+          "template": "${ _.get(data, 'metadata.name', '')}"
+        },
+        {
+          "label": "Email",
+          "property": "oid",
+          "template": "${ _.get(data, 'metadata.email', '')}"
+        },
+        {
+          "label": "Username",
+          "property": "title",
+          "template": "${ _.get(data, 'metadata.username', '') }"
+        },
+        {
+          "label": "User Type",
+          "property": "userType",
+          "template": "${ _.get(data, 'metadata.type', '') }"
+        },
+        {
+          "label": "Date Last Login",
+          "property": "lastLogin",
+          "template": "${ DateTime.fromISO(_.get(data, 'metadata.lastLogin', '')).toFormat('dd/MM/yyyy hh:mm a') }"
+        },
+        {
+          "label": "Date Created",
+          "property": "dateCreated",
+          "template": "${ DateTime.fromISO(data.dateCreated).toFormat('dd/MM/yyyy hh:mm a') }"
+        }
+      ]
+    }
+  }
+}

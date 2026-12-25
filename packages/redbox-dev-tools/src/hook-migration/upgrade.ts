@@ -13,14 +13,14 @@ const context = z.tuple([identifier, identifier, z.string().refine(validFormId)]
 const digest = z.string().regex(/^[a-f0-9]{64}$/);
 export const upgradeSchema = z.strictObject({
   fingerprint: digest,
-  contexts: z.array(z.strictObject({ from: context, to: context })),
+  contexts: z.array(z.strictObject({ from: context, to: context, sourcePackageType: identifier.optional() })),
   consumers: z.array(
     z.strictObject({
       model: z.enum(['report', 'namedquery']),
       key: identifier,
-      field: z.enum(['columns', 'resultObjectMapping', 'mongoQuery', 'queryParams', 'sort']),
-      source: identifier,
-      target: identifier,
+      field: z.enum(['columns', 'resultObjectMapping', 'mongoQuery', 'queryParams', 'sort', 'titleMetadataKey']),
+      source: identifier.or(z.string().refine(validFormId)),
+      target: identifier.or(z.string().refine(validFormId)),
       before: digest,
       after: digest,
     })
@@ -43,8 +43,17 @@ export function migrationSource(plan: Review['plan'], rules: UpgradeRule[]) {
     const field = json([patch.model, patch.key, patch.field]);
     if (
       fields.has(field) ||
+      (patch.field === 'titleMetadataKey' && patch.source !== 'title') ||
       (patch.model === 'report') !== (patch.field === 'columns') ||
-      !rules.some(r => r.moves.some(m => m.source === patch.source && m.target === patch.target))
+      !rules.some(
+        r =>
+          r.moves.some(m => m.source === patch.source && m.target === patch.target) ||
+          (['columns', 'resultObjectMapping', 'mongoQuery'].includes(patch.field) &&
+            patch.source !== patch.target &&
+            [...r.from, r.sourcePackageType].some(
+              (v, i) => v === patch.source && (r.to[i] ?? r.destination?.packageType) === patch.target
+            ))
+      )
     )
       throw new Blocked('CONSUMER_REVIEW');
     fields.add(field);
