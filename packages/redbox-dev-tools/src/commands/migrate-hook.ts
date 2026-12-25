@@ -40,14 +40,17 @@ export function registerHookMigration(program: Command) {
       .command(operation)
       .description(
         operation === 'apply'
-          ? 'Stage and publish reviewed configuration, linked forms, code and registrations'
-          : 'Build and test the reviewed v5 hook with its installed dependencies'
+          ? 'Stage and publish reviewed configuration, forms, code, templates, assets and seeds'
+          : 'Check registrations, renderers, branding, translations, seeds, secrets and packed files'
       );
     if (operation === 'verify')
       command.option('--integration', 'Run the generated disposable Docker Compose integration suite');
     command
       .requiredOption('--plan <path>', 'Private plan.json from migrate-hook plan')
-      .option('--only <groups...>', 'Select the config group (includes linked forms, code and packaging)')
+      .option(
+        '--only <groups...>',
+        'Select config or presentation (includes its config dependencies and all hook resources)'
+      )
       .option('--json', 'Print machine-readable check status')
       .action(async (options: { plan: string; only?: string[]; json?: boolean; integration?: boolean }) => {
         const write = resultWriter(options.json);
@@ -70,31 +73,34 @@ export function registerHookMigration(program: Command) {
         const original = { ...console };
         try {
           for (const level of ['log', 'warn', 'debug', 'info', 'error'] as const) console[level] = () => {};
-          if (options.only?.some(name => name !== 'config'))
-            throw new Blocked('Unsupported group. Available group is config.');
+          if (options.only?.some(name => !['config', 'presentation'].includes(name)))
+            throw new Blocked('Unsupported group. Available groups are config and presentation.');
+          const scope = options.only?.includes('presentation') ? 'presentation' : !!options.only;
+          const suffix = scope ? ' --only ' + (scope === true ? 'config' : scope) : '';
           if (operation === 'apply') {
             const { apply }: typeof import('../hook-migration/apply') = require('../hook-migration/apply');
-            result.changes = await apply(options.plan, !!options.only, dryRun);
-            if (!dryRun) result.applied.push('config');
+            result.changes = await apply(options.plan, scope, dryRun);
+            if (!dryRun) result.applied.push('config', ...(scope === 'presentation' ? ['presentation'] : []));
             result.next =
               'redbox-dev-tools migrate-hook ' +
               (dryRun ? 'apply' : 'verify') +
               ' --plan ' +
               JSON.stringify(options.plan) +
-              (options.only ? ' --only config' : '');
+              suffix;
           } else {
             if (dryRun) throw new Error('verify does not support --dry-run');
             const { verify }: typeof import('../hook-migration/verify') = require('../hook-migration/verify');
-            await verify(options.plan, !!options.only, !!options.integration);
+            await verify(options.plan, scope, !!options.integration);
             result.hook = 'verified (config)';
             result.code = 'registration checks passed';
+            result.presentation = scope === true ? 'partial (config scope)' : 'offline checks passed';
             if (options.integration) result.runtime = 'registration tests passed';
             else
               result.next =
                 'redbox-dev-tools migrate-hook verify --plan ' +
                 JSON.stringify(options.plan) +
                 ' --integration' +
-                (options.only ? ' --only config' : '');
+                suffix;
           }
         } catch (error) {
           process.exitCode = error instanceof Blocked ? 2 : 1;

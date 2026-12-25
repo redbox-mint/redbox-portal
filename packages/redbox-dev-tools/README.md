@@ -434,14 +434,16 @@ Keep the original package name. Supply an explicit v4 `sails.hookName` with
 `--hook-name`. Otherwise init follows Sails and strips the npm scope and
 `sails-hook-` prefix, so `@org/sails-hook-client` registers as `client`.
 
-The `config` group includes the package, linked workflow forms, code, registration
-functions and their tests. Those files change together. The converter accepts
+The `config` group includes the package, linked workflow forms, code, supported
+presentation resources, registrations and their tests. Those files change together. The converter accepts
 literal data and selected code patterns without importing legacy modules. It blocks
 ambiguous collisions, unresolved lookups, unsupported lifecycle code and unsupported
-form rules. Port those separately. For independent development files, presentation
-assets, root documentation and ignore files, use `--only config` on both apply
-and verify. Those files stay in the inventory for review. This scope
-does not verify those files, data compatibility or production readiness.
+form rules. Port those separately. Use `--only config` to defer unsupported independent assets, views,
+development files and repository documentation. Use `--only presentation`
+to require presentation resources together with their config dependencies
+while deferring independent development and repository files. Keep the same
+scope for apply and verify. Neither scope establishes data compatibility or
+production readiness.
 
 A patch to an inherited form, its enabled JSON-LD context or its vocabulary
 query can bring the owning workflow and its other forms into the plan. Check
@@ -460,7 +462,11 @@ Make a disposable v4 fixture in a new parent directory. Its field is visible in
 both modes in v4 but marked as needing edit access. The first apply should stop.
 
 ```sh
-mkdir -p v4/config
+mkdir -p v4/config v4/locales/en v4/views/emailTemplates v4/assets/styles
+printf 'Key,Message\nclient-greeting,Welcome\n' > v4/locales/en/translation.csv
+echo '<p>Hello <%= name %></p>' > v4/views/emailTemplates/welcome.ejs
+echo '.client { color: var(--rb-primary, #345678); }' > v4/assets/styles/client.css
+echo '$primary: #345678;' > v4/assets/styles/_variables.scss
 echo '{"name":"sails-hook-example","sails":{"isHook":true,"hookName":"example"}}' > v4/package.json
 echo "ConfigService.mergeHookConfig('example', sails.config);" > v4/index.js
 cat > v4/config/form.js <<'JS'
@@ -484,6 +490,49 @@ redbox-dev-tools migrate-hook apply --plan review/plan.json
 (cd v5 && npm install --ignore-scripts)
 redbox-dev-tools migrate-hook verify --plan review/plan.json
 ```
+
+Check `views/emailTemplates/welcome.hbs` for `{{name}}` and the English
+translation file for both the core keys and `client-greeting`. The stylesheet
+loads after the portal theme through `layout/head-extra.ejs`. Core-mount
+development copies read-only core views first and overlays hook views at startup.
+Restart after changing views.
+
+### Presentation and integration checks
+
+* Use simple path interpolations. Report columns and dashboard row, view and
+  filter templates use root-level Handlebars, so `<%= data.metadata.title %>`
+  becomes `{{metadata.title}}`. Database reports require a named query, title,
+  filter array and labelled columns. They ship as `bootstrap-data/reports/<id>.json`.
+  Existing database definitions can take precedence on upgrade.
+* Email bodies and subjects use strict Handlebars. Check
+  `emailnotification.settings.additionalContextRoots` and `exposedConfigPaths`
+  for `STRICT_EMAIL_REVIEW` or `BOOTSTRAP_REVIEW strict email`. Exercise representative
+  payloads before enabling delivery. Offline checks use synthetic field values.
+* Vocabulary result mappings retain lodash. Use dotted output keys such as
+  `"metadata.fullName": "<%= record.name %>"` and match each typeahead label
+  and value path. For `VOCAB_MAPPING_REVIEW`, verify the returned object is nested
+  and install a matching core with dotted mapping support. Flat local vocabulary
+  files need a name, slug, type `flat` and unique labelled values. Keep test-only
+  seeds under `support/bootstrap-data/`. Review custom import manifests separately.
+* Supply translation JSON under `locales/<language>/`, `assets/locales/<language>/`
+  or `language-defaults/`. Legacy CSV uses Key and Message headers. Keep demo
+  locales under `language-defaults/demo/`. Review HTML classes against
+  `i18n.editor.allowedClasses` before porting rich text.
+* For `CSS_REVIEW` or `BRANDING_THEME_REVIEW`, separate flat CSS declarations
+  from one `assets/styles/_variables.scss` file containing only editable theme
+  variables with six-digit hex values. Sass stays out of the package. The generated
+  migration creates the default brand if absent and fills missing variables,
+  preserving existing colours. Resolve unpublished drafts and custom CSS first.
+  For `EJS_OVERRIDE_REVIEW`, compare the v4 and v5 layouts including CSP nonces,
+  language, preview and theme CSS, system messages and the current JS bundle.
+* Complete menu and home panel definitions can become per-brand defaults.
+  The supported Figshare subset produces disabled settings with an empty token.
+  For `APPCONFIG_REVIEW`, set publishing, analytics and email-domain settings
+  privately for each brand. Confirm `pdfgen.token` before removing startup patches.
+  For `SECRET_REVIEW`, rotate credentials and plan from a sanitized copy.
+  Never put production values in decisions, fixtures or generated files.
+  Check existing AppConfig, branding, report, vocabulary, named query, translation
+  and email rows on a restored snapshot before scheduling any data changes.
 
 The private summary records field paths and bindings. The manifest records
 output hashes and modes. Keep both beside the reviewed plan. Use `--json` in CI.
@@ -684,15 +733,14 @@ do not test filesystem permissions or migrate existing attachments.
 * For `STAGING_DISK_REVIEW`, check that the staging disk exists, uses the
   filesystem driver and is separate from the primary disk.
 * `FORM_SUBSTITUTION_REVIEW` identifies a form that needs manual presentation
-  migration in H4. H2 blocks the linked group before publication for legacy
+  migration. The CLI blocks the linked group before publication for legacy
   substitutions, including `@metadata[...]`, `@record[...]`, user, referrer,
   branding and custom tokens, substitution declarations and lodash/EJS templates.
   Check links, redirects and visibility with actual client controls, both with
   and without the related record, for each permitted role. A field override
   cannot waive this check.
 * For `LEGACY_TEMPLATE_REVIEW`, port remaining lodash or EJS templates manually.
-  Dashboard templates containing `<%` or `${metadata.title}` cannot be published
-  as Handlebars. External vocabulary URLs retain their v5 `${query}` placeholders.
+  Executable blocks and `${metadata.title}` need an explicit Handlebars port. External vocabulary URLs retain their v5 `${query}` placeholders.
 * For `NAMED_QUERY_TEMPLATE_REVIEW`, inspect each mapping and parameter template.
   Simple paths such as `<%= record.metadata.title %>` become Handlebars expressions.
   Functions and other executable expressions need manual conversion.

@@ -17,7 +17,7 @@ function getCompletionSpec(): CompletionSpec {
     'check': [],
     'completion': [],
     'init': ['--core-version', '--directory', '--hook-name'],
-    'migrate-hook': ['plan', 'apply', 'verify', '--plan', '--only', 'config', '--integration', '--from', '--to', '--out', '--env-names', '--decisions', '--v4-base', '--v4-base-version', '--json', '--dry-run'],
+    'migrate-hook': ['plan', 'apply', 'verify', '--plan', '--only', 'config', 'presentation', '--integration', '--from', '--to', '--out', '--env-names', '--decisions', '--v4-base', '--v4-base-version', '--json', '--dry-run'],
     'install-skills': [],
     'migrate-hook-dependencies': [],
     'skills': [],
@@ -136,7 +136,7 @@ function generateFishCompletion(): string {
   for (const command of ['init', 'migrate-hook']) {
     for (const option of spec.commandOptions[command]) {
       const flag = option.startsWith('--') ? '-l ' + option.slice(2) : '-a ' + option;
-      const value = ['plan', 'apply', 'verify', 'config', '--integration', '--dry-run', '--json'].includes(option) ? '' : ' -r';
+      const value = ['plan', 'apply', 'verify', 'config', 'presentation', '--integration', '--dry-run', '--json'].includes(option) ? '' : ' -r';
       lines.push(`complete -c $__rbhk_cmd -n "__fish_seen_subcommand_from ${command}" ${flag}${value}`);
     }
   }
