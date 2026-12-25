@@ -25,6 +25,16 @@ async function lift() {
   await new Promise((resolve, reject) => sails.lift(options, e => (e ? reject(e) : resolve())));
 }
 
+function isolated(sample, brand, step) {
+  const copy = structuredClone(sample.snapshot);
+  delete copy.id;
+  delete copy._id;
+  copy.redboxOid = require('node:crypto').randomUUID();
+  copy.metaMetadata.brandId = brand.id;
+  copy.authorization ??= step.config.authorization;
+  return copy;
+}
+
 async function exercise({ records, cases }) {
   const brand = BrandingService.getDefault();
   const actor = role => ({ username: 'rehearsal-' + role, roles: [RolesService.getRole(brand, role)] });
@@ -35,45 +45,39 @@ async function exercise({ records, cases }) {
     const target = to ? await firstValueFrom(WorkflowStepsService.get(definition, to)) : undefined;
     const user = actor(allowed);
     assert(user.roles[0] && actor(denied).roles[0]);
-    const samples = records.filter(r => r.type === type);
-    const starting = samples.find(r => !r.deleted && sails.config.workflow[type][r.step]?.starting === true);
-    assert(starting);
-    const fresh = {
-      metadata: structuredClone(starting.metadata),
-      metaMetadata: { type, brandId: brand.id, form: starting.form, attachmentFields: [] },
-    };
-    const createCheck = await RecordValidationService.resolve({
-      candidate: { ...fresh, workflow: { stage: starting.step } },
-      writeKind: 'create',
-      targetStep: starting.step,
-      actor: { authenticated: true, roles: [allowed] },
-    });
-    assert.equal(createCheck.mode, 'enforce');
-    assert.equal(createCheck.shouldBlock, false);
-    const created = await RecordsService.create(brand, fresh, definition, user, true, true);
-    assert.equal(created.outcome, 'saved');
-    const persisted = await RecordsService.getMeta(String(created.oid));
-    const expected = { ...starting.metadata };
-    if (sails.config.jsonld.addJsonLdContext)
-      expected['@context'] = sails.config.jsonld.contexts[starting.form] ?? null;
-    assert.deepEqual(persisted.metadata, expected);
-    for (const sample of samples) {
-      const initial = {
-        metadata: structuredClone(sample.metadata),
-        metaMetadata: { type, brandId: brand.id, form: sample.form, attachmentFields: [] },
+    const samples = records.filter(r => r.type === type && r.step === from);
+    assert(samples.length);
+    if (sails.config.workflow[type][from].starting) {
+      const starting = samples.find(r => !r.deleted && sails.config.workflow[type][r.step]?.starting === true);
+      assert(starting);
+      const fresh = {
+        metadata: structuredClone(starting.snapshot.metadata),
+        metaMetadata: { type, brandId: brand.id, form: starting.form, attachmentFields: [] },
       };
+      const createCheck = await RecordValidationService.resolve({
+        candidate: { ...fresh, workflow: { stage: starting.step } },
+        writeKind: 'create',
+        targetStep: starting.step,
+        actor: { authenticated: true, roles: [allowed] },
+      });
+      assert.equal(createCheck.mode, 'enforce');
+      assert.equal(createCheck.shouldBlock, false);
+      const created = await RecordsService.create(brand, fresh, definition, user, true, true);
+      assert.equal(created.outcome, 'saved');
+      const persisted = await RecordsService.getMeta(String(created.oid));
+      const expected = { ...starting.snapshot.metadata };
+      if (sails.config.jsonld.addJsonLdContext)
+        expected['@context'] = sails.config.jsonld.contexts[starting.form] ?? null;
+      assert.deepEqual(persisted.metadata, expected);
+    }
+    for (const sample of samples) {
       const step = await firstValueFrom(WorkflowStepsService.get(definition, sample.step));
       assert.equal(step.config.form, sample.form);
       const form = await firstValueFrom(FormsService.getFormByName(sample.form, true, brand.id));
       const rule = form.configuration.metadataWritePolicy?.[locked];
       assert(rule?.readOnly || (rule?.editRoles && !rule.editRoles.includes(allowed)));
-      const oid = require('node:crypto').randomUUID();
-      const snapshot = {
-        ...initial,
-        redboxOid: oid,
-        workflow: step.config.workflow,
-        authorization: sample.authorization ?? step.config.authorization,
-      };
+      const snapshot = isolated(sample, brand, step);
+      const oid = snapshot.redboxOid;
       const model = sample.deleted ? sails.models.deletedrecord : sails.models.record;
       if (sample.deleted) {
         await model.create({ redboxOid: oid, brandId: brand.id, deletedRecordMetadata: snapshot });
@@ -83,7 +87,7 @@ async function exercise({ records, cases }) {
       const check = async stage => {
         const stored = await read();
         assert.equal(stored.workflow.stage, stage);
-        const expected = { ...sample.metadata };
+        const expected = { ...sample.snapshot.metadata };
         // Only an actual transition sets the destination JSON-LD context.
         // Mongo stores the absent context mapping as null.
         if (stage !== sample.step && sails.config.jsonld.addJsonLdContext)
@@ -92,7 +96,7 @@ async function exercise({ records, cases }) {
       };
       await check(sample.step);
       assert.equal(RecordsService.hasEditAccess(brand, user, user.roles, await read()), true);
-      const resolve = async (role, transition, bad = false) => {
+      const resolve = async (role, transition, bad = false, named = transition) => {
         const candidate = await read();
         if (transition) {
           candidate.workflow.stage = to;
@@ -104,7 +108,7 @@ async function exercise({ records, cases }) {
           writeKind: transition ? 'transition' : 'update',
           currentStep: sample.step,
           ...(transition ? { targetStep: to, validationOperation: operation } : {}),
-          ...(!to && operation !== 'update' && sample.step === from ? { validationOperation: operation } : {}),
+          ...(!transition && named ? { validationOperation: operation } : {}),
           actor: { authenticated: true, roles: [role] },
         });
         assert.equal(result.mode, 'enforce');
@@ -119,7 +123,7 @@ async function exercise({ records, cases }) {
       changed.metadata[locked] = 'rehearsal-' + oid;
       assert.equal((await save(changed, user)).outcome, 'saved');
       await check(sample.step);
-      if (sample.step !== from) continue;
+
       if (!to) {
         const original = await read();
         for (const [role, expected] of [
@@ -129,11 +133,12 @@ async function exercise({ records, cases }) {
           const who = actor(role);
           assert.equal(RecordsService.hasEditAccess(brand, who, who.roles, original), expected);
         }
-        await resolve(allowed, false, true);
+        await resolve(allowed, false, false, true);
+        await resolve(allowed, false, true, true);
         const ctx = createRecordSaveContext({
           operation: 'update',
           routeFamily: 'internal',
-          validationOperation: operation === 'update' ? undefined : operation,
+          validationOperation: operation,
         });
         for (const bad of [true, false]) {
           const candidate = await read();
@@ -188,28 +193,27 @@ async function diagnose({ records, cases }) {
     await RecordType.update({ id: definition.id }).set({ recordValidation: policy });
   }
   for (const record of records) {
-    const { type, step, form, metadata, authorization } = record;
-    const probes = cases.filter(c => c.type === type);
+    const { type, step } = record;
+    const probes = cases.filter(c => c.type === type && c.from === step);
     const operations = [
-      { operation: 'update', allowed: probes[0].allowed },
-      ...probes.filter(c => c.from === step && (c.to || c.operation !== 'update')),
+      { operation: 'update', allowed: probes[0].allowed, unnamed: true },
+      ...probes.filter(c => c.operation),
     ];
     if (sails.config.workflow[type][step].starting)
-      operations.push({ operation: 'create', allowed: probes[0].allowed });
-    for (const { operation, allowed, to } of operations) {
+      operations.push({ operation: 'create', allowed: probes[0].allowed, unnamed: true });
+    for (const { operation, allowed, to, unnamed } of operations) {
       const writeKind = to ? 'transition' : operation === 'create' ? 'create' : 'update';
-      const candidate = {
-        metadata: structuredClone(metadata),
-        authorization,
-        workflow: { stage: to ?? step },
-        metaMetadata: { type, brandId: brand.id, form: to ? sails.config.workflow[type][to].config.form : form },
-      };
+      const candidate = isolated(record, brand, sails.config.workflow[type][step]);
+      if (to) {
+        candidate.workflow.stage = to;
+        candidate.metaMetadata.form = sails.config.workflow[type][to].config.form;
+      }
       const result = await RecordValidationService.resolve({
         candidate,
         writeKind,
         currentStep: step,
         targetStep: to ?? (writeKind === 'create' ? step : undefined),
-        validationOperation: !to && operation === writeKind ? undefined : operation,
+        validationOperation: unnamed ? undefined : operation,
         actor: { authenticated: true, roles: [allowed] },
       });
       assert.equal(result.mode, 'shadow');

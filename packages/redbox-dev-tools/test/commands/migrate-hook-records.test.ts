@@ -313,6 +313,14 @@ describe('runtime operation coverage', () => {
   it('accepts an update-only probe and stock dotted form IDs', () => {
     const update = { ...draft, to: undefined, operation: 'update' };
     assert.deepEqual(missingOperations('rdmp', { draft: steps.draft }, { draft: {} }, {}, [update]), []);
+    const explicit = { draft: { validationOperations: { update: {} } } };
+    assert.deepEqual(missingOperations('rdmp', { draft: steps.draft }, explicit, {}, [update]), []);
+    assert.match(
+      JSON.stringify(
+        missingOperations('rdmp', { draft: steps.draft }, explicit, {}, [{ ...update, operation: undefined }])
+      ),
+      /update/
+    );
     const id = 'dataRecord-1.0-draft';
     assert(validFormId(id));
     assert(!validFormId('../draft'));
@@ -355,7 +363,16 @@ describe('shadow diagnostic output', () => {
         const program = new Command();
         registerHookMigration(program);
         await program.parseAsync(
-          ['migrate-hook', 'verify', '--plan', 'plan.json', '--integration', '--records', 'samples', '--diagnostic-shadow'],
+          [
+            'migrate-hook',
+            'verify',
+            '--plan',
+            'plan.json',
+            '--integration',
+            '--records',
+            'samples',
+            '--diagnostic-shadow',
+          ],
           { from: 'user' }
         );
         assert.equal(process.exitCode, 2);

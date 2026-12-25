@@ -14,7 +14,7 @@ const scenarios = z
       type: key,
       from: key,
       to: key.optional(),
-      operation: key,
+      operation: key.optional(),
       allowed: key,
       denied: key,
       locked: key,
@@ -39,8 +39,7 @@ export type RuntimeSamples = {
     step: string;
     form: string;
     deleted: boolean;
-    authorization?: unknown;
-    metadata: Record<string, unknown>;
+    snapshot: { metadata: Record<string, unknown>; [key: string]: unknown };
   }[];
 };
 
@@ -173,7 +172,7 @@ export function missingOperations(
         declared.add(operation);
         if (rule.allowedTargetSteps?.length) {
           for (const target of rule.allowedTargetSteps) requireProbe(undefined, operation, target);
-        } else if (!['create', 'update'].includes(operation)) {
+        } else if (operation !== 'create') {
           // A workflow override can refine the destination form's transition.
           if (form?.validationOperations?.[operation]?.allowedTargetSteps?.length) continue;
           requireProbe(step, operation);
@@ -183,7 +182,7 @@ export function missingOperations(
   for (const [operation, rule] of Object.entries(typeOperations ?? {})) {
     if (rule.allowedTargetSteps?.length)
       for (const target of rule.allowedTargetSteps) requireProbe(undefined, operation, target);
-    else if (!declared.has(operation) && !['create', 'update'].includes(operation))
+    else if (!declared.has(operation) && operation !== 'create')
       for (const step of Object.keys(steps)) requireProbe(step, operation);
   }
   return [...missing];

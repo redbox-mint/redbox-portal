@@ -20,6 +20,7 @@ async function inside() {
   const cases = [
     probe,
     { ...probe, from: 'review', to: 'final', operation: 'submit-final' },
+    { ...probe, from: 'final', to: undefined, operation: undefined },
     { ...probe, type: 'single', to: undefined, operation: 'update' },
   ];
   const records = [];
@@ -36,9 +37,29 @@ async function inside() {
           form: type === 'single' ? 'dataRecord-1.0-draft' : step,
           metadata: { title: 'Synthetic' },
         });
+  for (const r of records)
+    r.snapshot = {
+      metaMetadata: { type: r.type, form: r.form, attachmentFields: [], createdBy: 'legacyuser' },
+      workflow: { stage: r.step },
+      metadata: r.metadata,
+    };
   await exercise({ records, cases });
+  const mixed = structuredClone(records);
+  for (const r of mixed.filter(r => r.step === 'review'))
+    r.snapshot.authorization = { editRoles: ['Admin'], viewRoles: ['Admin'] };
+  await exercise({
+    records: mixed,
+    cases: [probe, { ...probe, from: 'review', to: undefined, operation: undefined, allowed: 'Admin' }],
+  });
+  await RecordType.update({ name: 'single' }).set({
+    recordValidation: { mode: 'enforce', operations: { update: { mode: 'shadow' } } },
+  });
+  await assert.rejects(
+    exercise({ records, cases: [cases.at(-1)] }),
+    e => e.actual === 'shadow' && e.expected === 'enforce'
+  );
   const restricted = structuredClone(records);
-  restricted[0].authorization = { editRoles: ['Admin'], viewRoles: ['Researcher'] };
+  restricted[0].snapshot.authorization = { editRoles: ['Admin'], viewRoles: ['Researcher'] };
   await assert.rejects(
     exercise({ records: restricted, cases: [probe] }),
     e => e.actual === false && e.expected === true
@@ -58,10 +79,10 @@ async function inside() {
           {
             function: 'sails.services.triggerservice.validateFieldUsingRegex',
             options: {
-              fieldDBName: 'metadata.title',
+              fieldDBName: 'metaMetadata.createdBy',
               regexPattern: '^.{15,}$',
               errorLanguageCode: '@title-too-short',
-              allowNulls: false,
+              allowNulls: true,
             },
           },
         ],
@@ -70,7 +91,7 @@ async function inside() {
   });
   await assert.rejects(exercise({ records, cases: [probe] }), e => e.actual === 'not-saved' && e.expected === 'saved');
   const bad = structuredClone(records);
-  bad[0].metadata.title = '';
+  bad[0].snapshot.metadata.title = '';
   const counts = await diagnose({ records: bad, cases });
   assert(counts.some(row => row.operation === 'update' && row.count > 0));
   assert(!JSON.stringify(counts).includes('Synthetic'));
@@ -95,6 +116,7 @@ if (process.argv[2] === 'prepare') {
   const single = {
     ...draft,
     name: 'dataRecord-1.0-draft',
+    validationOperations: { update: { enabledValidationGroups: ['all'], allowedTargetSteps: [] } },
     componentDefinitions: draft.componentDefinitions.slice(0, 1),
   };
   review.componentDefinitions.push(

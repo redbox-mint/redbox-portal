@@ -506,7 +506,7 @@ For the authoritative check use `--integration --records samples
 --record-scenarios probes.json`. Supply exported tombstones as
 `{"deletedRecordMetadata":{…}}`. Omit the probes flag to use `record-scenarios.json` beside the plan. Without probes runtime verification stays
 untested and exits 2. The CLI builds the hook first, then sends transformed
-metadata on stdin to a disposable production portal on an internal Compose
+record snapshots on stdin to a disposable production portal on an internal Compose
 network. Docker needs the pinned MongoDB and Solr images and a compatible
 portal image. Keep samples outside the build context. The shape report records
 offline results only. Use the CLI runtime result for that invocation.
@@ -531,7 +531,7 @@ The shape report's `downstream` table lists path changes for reports, exports,
 integrations and API clients. Review consumers separately. For existing rows,
 add an entry to `upgrade.consumers` per changed column with `model` (report or
 namedquery), the exact persisted `key` (brand ID, underscore, name), `field`
-(columns for reports, mongoQuery or resultObjectMapping for named queries),
+(columns for reports, mongoQuery, queryParams or resultObjectMapping for named queries),
 `source` and `target` (bare keys of an approved move), and `before` and `after`
 (lowercase SHA-256 of UTF-8 `JSON.stringify(row[field])` before and after
 substituting the complete metadata path). Only exact digest matches update.
@@ -659,12 +659,14 @@ For a two-step workflow with a required string title, enable
 type. Before comparing shapes, add the top-level decision
 `"readOnlyFields":[{"form":"draft","field":"reserved"},{"form":"review","field":"reserved"}]`.
 This adds a read-only rule to each form. Re-plan and collect fresh evidence.
-Supply valid draft and review samples plus a deleted draft, including each old
+Supply active and deleted samples for both draft and review, including each old
 form in `metaMetadata.form`. In `probes.json` put the following array.
 
 ```json
 [{"type":"rdmp","from":"draft","to":"review","operation":"submit-review",
-  "allowed":"Researcher","denied":"Guest","locked":"reserved","invalid":"title"}]
+  "allowed":"Researcher","denied":"Guest","locked":"reserved","invalid":"title"},
+ {"type":"rdmp","from":"review","allowed":"Admin","denied":"Guest",
+  "locked":"reserved","invalid":"title"}]
 ```
 
 ```sh
@@ -675,11 +677,11 @@ The probe requires an active starting-step sample. It checks creation, no-edit s
 outcomes. Successful transitions include the configured destination JSON-LD
 context when enabled. No-edit saves require exact equality. The probe first checks that clearing the selected text field passes the
 target schema. The server must then return a blocking validation error.
-Supply one probe for every linked transition and each named save operation.
+Supply a probe for each source step with its own editor and locked field, and one for every linked transition and each named save operation.
 The shape report lists uncovered operations in `missingProbes`. Provide active
 and deleted samples at each probe's source step. To exercise an update without
-a transition, omit `to` and use `"operation":"update"` or the named save
-operation. This also works for a single-step workflow. The verifier checks
+a transition, omit `to`. Omit `operation` for an ordinary save. Supply the
+exact name for a named save, including `"operation":"update"` when declared. This also works for a single-step workflow. The verifier checks
 edit access for both roles and exercises the business rule on the same step.
 All create, update and transition probes run pre-save and post-save triggers
 inside the isolated portal. A shadow result blocks verification even when

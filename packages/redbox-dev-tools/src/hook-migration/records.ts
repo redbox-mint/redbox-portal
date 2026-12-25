@@ -428,11 +428,11 @@ export async function recordEvidence(
           }
           if (!record.metadata || typeof record.metadata !== 'object' || Array.isArray(record.metadata)) throw Error();
           const [type, step, form] = rule.to;
-          let candidate = record.metadata;
+          let snapshot = record;
           if (rule.moves.length || plan.upgrade || runtime) {
             const original = { ...record, metaMetadata: { ...record.metaMetadata, form: rule.from[2] } };
             try {
-              candidate = core.transformReviewedRecord(original, [rule]).metadata;
+              snapshot = core.transformReviewedRecord(original, [rule]);
             } catch (error) {
               const ruleName =
                 error instanceof Error && ['UNKNOWN_POPULATED_FIELD', 'RECORD_MOVE_REVIEW'].includes(error.message)
@@ -443,14 +443,13 @@ export async function recordEvidence(
               continue;
             }
           }
-          await check(candidate);
+          await check(snapshot.metadata);
           runtime?.records.push({
             type,
             step,
             form,
             deleted: !!payload.deletedRecordMetadata,
-            metadata: candidate,
-            authorization: record.authorization,
+            snapshot,
           });
         } catch {
           malformed++;
@@ -476,7 +475,10 @@ export async function recordEvidence(
     unresolved += missingProbes.length;
     for (const rule of rules) {
       const [type, step] = rule.to;
-      if (!runtime.cases.some(c => c.type === type) || !runtime.records.some(r => r.type === type && r.step === step))
+      if (
+        !runtime.cases.some(c => c.type === type && c.from === step) ||
+        !runtime.records.some(r => r.type === type && r.step === step)
+      )
         unresolved++;
     }
     for (const test of runtime.cases) {
@@ -488,13 +490,14 @@ export async function recordEvidence(
         !validate ||
         test.allowed === test.denied ||
         test.from === test.to ||
+        (test.to && !test.operation) ||
         test.invalid === test.locked ||
         samples.some(
           r =>
-            typeof r.metadata[test.invalid] !== 'string' ||
-            !r.metadata[test.invalid] ||
+            typeof r.snapshot.metadata[test.invalid] !== 'string' ||
+            !r.snapshot.metadata[test.invalid] ||
             !validate({
-              ...Object.fromEntries(Object.entries(r.metadata).filter(([k]) => k !== '@context')),
+              ...Object.fromEntries(Object.entries(r.snapshot.metadata).filter(([k]) => k !== '@context')),
               [test.invalid]: '',
             })
         )
