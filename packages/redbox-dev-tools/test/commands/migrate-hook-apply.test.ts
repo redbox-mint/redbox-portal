@@ -82,7 +82,14 @@ describe('migrate-hook publication', function () {
     this.timeout(90000);
     const archive = spawnSync(
       'git',
-      ['archive', '575b56ce3faeb1ec8c7c67b6173a712ec36b4b95', 'config/form.js', 'form-config'],
+      [
+        'archive',
+        '575b56ce3faeb1ec8c7c67b6173a712ec36b4b95',
+        'config/form.js',
+        'form-config',
+        'angular-legacy/shared/form/field-vocab.component.ts',
+        'angular-legacy/shared/form/field-map.component.ts',
+      ],
       { cwd: path.resolve(__dirname, '../../../..'), maxBuffer: 8 * 1024 * 1024 }
     );
     if (archive.status !== 0) return this.skip();
@@ -90,6 +97,38 @@ describe('migrate-hook publication', function () {
     assert.equal(spawnSync('tar', ['-x', '-C', file('stock')], { input: archive.stdout }).status, 0);
     fs.mkdirSync(file('stock/node_modules'));
     fs.symlinkSync(path.dirname(require.resolve('lodash/package.json')), file('stock/node_modules/lodash'), 'dir');
+    // Execute only these methods from the pinned release, without loading Angular or a client hook.
+    function componentMethods(fileName: string, className: string, names: string[]) {
+      const ts = require('typescript') as typeof import('typescript');
+      const source = ts.createSourceFile(
+        fileName,
+        fs.readFileSync(file('stock/angular-legacy/shared/form/' + fileName), 'utf8'),
+        ts.ScriptTarget.Latest,
+        true
+      );
+      const component = source.statements.filter(ts.isClassDeclaration).find(node => node.name?.text === className)!;
+      const methods = component.members.filter(member => member.name && names.includes(member.name.getText(source)));
+      assert.equal(methods.length, names.length);
+      const code = ts.transpile('class Writer {' + methods.map(method => method.getText(source)).join('\n') + '}', {
+        target: ts.ScriptTarget.ES2022,
+      });
+      return Function('_', code + ';return new Writer()')(require('lodash'));
+    }
+    const vocab = componentMethods('field-vocab.component.ts', 'VocabField', ['getValue', 'getFieldValuePair']);
+    const map = componentMethods('field-map.component.ts', 'MapField', ['setValue']);
+    let storedMap: unknown;
+    map.drawLayers = () => {};
+    map.formModel = {
+      patchValue(value: unknown) {
+        storedMap = value;
+      },
+      markAsDirty() {},
+      markAsTouched() {},
+    };
+    map.setValue({
+      type: 'FeatureCollection',
+      features: [{ type: 'Feature', properties: {}, geometry: { type: 'Point', coordinates: [135, -25] } }],
+    });
     const forms = require(file('stock/config/form.js')).form.forms;
     assert.equal(Object.keys(forms).length, 8);
     fs.writeFileSync(file('old/config/form.js'), 'exports.form=' + json({ forms }) + ';');
@@ -133,7 +172,8 @@ describe('migrate-hook publication', function () {
         if (d.required && ['TextField', 'TextArea'].includes(control.class)) metadata[d.name] = 'Example';
         if (control.class === 'DataLocation' || control.class === 'PublishDataLocationSelector')
           metadata[d.name] = [{ type: 'url', location: 'https://example.org', notes: '' }];
-        if (control.class === 'MapField') metadata[d.name] = { type: 'FeatureCollection', features: [] };
+        if (control.class === 'MapField')
+          metadata[d.name] = id.endsWith('draft') ? storedMap : { type: 'FeatureCollection', features: [] };
         if (control.class === 'ANDSVocab')
           metadata[d.name] = [{ notation: '30', name: '30 - Example', label: 'Example' }];
         if (control.class === 'RelatedFileUpload')
@@ -151,17 +191,19 @@ describe('migrate-hook publication', function () {
           ];
       }
       fs.writeFileSync(file('private/sample.json'), json({ metaMetadata: { type }, workflow: { stage }, metadata }));
-      const result = await recordEvidence(
-        core,
-        planned,
-        [{ id, fields, hash: hash(json(form)), rules: [], warnings: [] }],
-        { [id]: JSON.parse(json(form)) },
-        {
-          reusableFormDefinitions: core.Config.reusableFormDefinitions,
-          workflow: { [type]: { [stage!]: { config: { form: id } } } },
-        },
-        file('private')
-      );
+      const verifySample = () =>
+        recordEvidence(
+          core,
+          planned,
+          [{ id, fields, hash: hash(json(form)), rules: [], warnings: [] }],
+          { [id]: JSON.parse(json(form)) },
+          {
+            reusableFormDefinitions: core.Config.reusableFormDefinitions,
+            workflow: { [type]: { [stage!]: { config: { form: id } } } },
+          },
+          file('private')
+        );
+      const result = await verifySample();
       const context = readJson(file('review/' + result.name)).contexts[0];
       assert.equal(context.id, id);
       const rows = context.rows;
@@ -171,6 +213,41 @@ describe('migrate-hook publication', function () {
           assert(!rows.some((row: any) => row.path === f.path), id + ' ' + f.path);
       }
       assert.equal(context.rule, undefined, id);
+      for (const lookup of fields.filter(f => f.component === 'VocabField')) {
+        const row = rows.find((r: any) => r.path === lookup.path);
+        assert.equal(row.shape, 'object');
+        assert.equal(row.change, 'unresolved');
+        assert.equal(row.reviewed, false);
+        assert(!rows.some((r: any) => r.source.join('.') === row.source[0] && r.change === 'unchanged'));
+      }
+      if (id.startsWith('default')) {
+        const populated = { ...metadata };
+        for (const name of [
+          'foaf:fundedBy_foaf:Agent',
+          'foaf:fundedBy_vivo:Grant',
+          'people-lookup-in-index-based-of-record-title',
+        ]) {
+          const lookup = fields.find(f => f.component === 'VocabField' && f.source[0] === name)!;
+          const definition = visitor.graph.fields.get(lookup.path).raw.definition;
+          const item = Object.assign(Object.create(vocab), definition).getValue({
+            dc_title: 'PRIVATE_LOOKUP',
+            grant_number: 'PRIVATE_LOOKUP',
+            fullName: 'PRIVATE_LOOKUP',
+          });
+          assert(Object.values(item).includes('PRIVATE_LOOKUP'));
+          populated[name] = [item];
+          const row = rows.find((r: any) => r.path === lookup.path);
+          assert(Object.keys(item).every(key => row.vocabKeys.includes(key)));
+        }
+        fs.writeFileSync(
+          file('private/sample.json'),
+          json({ metaMetadata: { type }, workflow: { stage }, metadata: populated })
+        );
+        const full = await verifySample();
+        assert.equal(full.structural.failed, 1);
+        assert(full.blocked);
+        assert(!fs.readFileSync(file('review/' + full.name), 'utf8').includes('PRIVATE_LOOKUP'));
+      }
       if (!id.startsWith('existing')) {
         for (const key of ['dc:subject_anzsrc:for', 'dc:subject_anzsrc:seo']) {
           const vocab = rows.find((row: any) => row.source.join('.') === key);
@@ -179,6 +256,10 @@ describe('migrate-hook publication', function () {
         }
       }
       if (id.startsWith('dataPublication')) {
+        const geo = rows.find((row: any) => row.source[0] === 'geospatial');
+        assert.equal(geo.change, 'unresolved');
+        assert.equal(geo.reviewed, false);
+        assert.equal(geo.uncheckedPath, 'features.0.geometry.coordinates');
         assert.equal(result.business.unresolved, 1);
         assert(result.blocked);
       } else assert.equal(result.business.passed, 1, id);
@@ -192,7 +273,6 @@ describe('migrate-hook publication', function () {
             ? ['workspace-type-other_details', 'description', 'storage_locations', 'storage_locations.0']
             : [
                 'dataLocations',
-                'geospatial',
                 'finalKeywords.0',
                 'accessRights_url',
                 'license_identifier',

@@ -88,25 +88,30 @@ export function summaryFields(graph: LegacyFormGraph) {
     )
       covered.add(json(source));
   }
-  return [...graph.fields.values()].map(({ path, shape, bindings, name, raw, repeatableDescendant, rowTemplate }) => {
-    const { source, presentation } = paths.get(path)!;
-    return {
-      path,
-      shape,
-      bindings,
-      repeatableDescendant,
-      rowTemplate,
-      source,
-      checkbox: raw.class === 'SelectionField' && raw.definition?.controlType === 'checkbox',
-      presentation: presentation || (raw.class === 'LinkValueComponent' && !!name && covered.has(json(source))),
-      name: typeof name === 'string' && name.split('.').every(safeFieldKey) ? name : undefined,
-      component: typeof raw.class === 'string' && /^\w+$/.test(raw.class) ? raw.class : undefined,
-      required: raw.definition?.required === true,
-      options: Array.isArray(raw.definition?.options)
-        ? (raw.definition.options as unknown[]).map(option =>
-            hash(json(option && typeof option === 'object' && 'value' in option ? option.value : option))
-          )
-        : undefined,
-    };
-  });
+  return [...graph.fields.values()].map(
+    ({ path, shape, bindings, name, raw, repeatableDescendant, rowTemplate, vocabKeys }) => {
+      const { source, presentation } = paths.get(path)!;
+      return {
+        path,
+        shape,
+        ...(vocabKeys
+          ? { vocabKeys: vocabKeys.filter(key => typeof key === 'string' && key.split('.').every(safeFieldKey)) }
+          : {}),
+        bindings,
+        repeatableDescendant,
+        rowTemplate,
+        source,
+        checkbox: raw.class === 'SelectionField' && raw.definition?.controlType === 'checkbox',
+        presentation: presentation || (raw.class === 'LinkValueComponent' && !!name && covered.has(json(source))),
+        name: typeof name === 'string' && name.split('.').every(safeFieldKey) ? name : undefined,
+        component: typeof raw.class === 'string' && /^\w+$/.test(raw.class) ? raw.class : undefined,
+        required: raw.definition?.required === true,
+        options: Array.isArray(raw.definition?.options)
+          ? (raw.definition.options as unknown[]).map(option =>
+              hash(json(option && typeof option === 'object' && 'value' in option ? option.value : option))
+            )
+          : undefined,
+      };
+    }
+  );
 }

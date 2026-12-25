@@ -33,6 +33,23 @@ describe('compatibility evidence', () => {
     }
     const check = (properties: Record<string, ContractNode>) =>
       compareField(field, contract(properties), [field]).change;
+    const lookup = { ...field, component: 'VocabField' };
+    const labels = contract({ title: text });
+    assert.equal(compareField(lookup, labels, [lookup]).change, 'unchanged');
+    for (const shape of ['object', 'unknown'] as const) {
+      const projected = { ...lookup, shape, vocabKeys: ['dc_title'] };
+      assert.equal(compareField(projected, labels, [projected]).change, 'unresolved');
+    }
+    const map = { ...field, component: 'MapField', shape: 'object' as const };
+    const geo = compareField(
+      map,
+      contract({
+        title: { kind: 'object', properties: {}, nullable: true, unknownProperties: 'allow' } as ContractNode,
+      }),
+      [map]
+    );
+    assert.equal(geo.change, 'unresolved');
+    assert.equal(geo.uncheckedPath, 'features.0.geometry.coordinates');
     assert.equal(check({ title: text }), 'unchanged');
     assert.equal(check({ title: { ...text, enum: ['allowed'] } }), 'narrowed');
     assert.equal(check({ title: { ...text, scalarType: 'boolean' } }), 'reshaped');

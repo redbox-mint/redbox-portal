@@ -52,15 +52,6 @@ const structures = new Map<string, Record<string, string>>([
   ['RelatedFileUpload', attachment],
   // setParentTree actually spells this geneaology. Do not silently rename it.
   ['ANDSVocab', { '0.name': 'string', '0.label': 'string', '0.notation': 'string', '0.geneaology.0': 'string' }],
-  [
-    'MapField',
-    {
-      type: 'string',
-      'features.0.type': 'string',
-      'features.0.geometry.type': 'string',
-      'features.0.properties': 'object',
-    },
-  ],
 ]);
 
 export function compareField(field: Field, contract: RecordContract, fields: Field[]) {
@@ -89,6 +80,12 @@ export function compareField(field: Field, contract: RecordContract, fields: Fie
   function classify(): Change {
     if (
       field.shape === 'unknown' ||
+      // v4 lookup projections carry arbitrary provider values, even for known
+      // keys. Neither a label nor an option object proves complete coverage.
+      (field.component === 'VocabField' && field.shape !== 'string') ||
+      // Leaflet persists geometry.coordinates. The map contributor permits
+      // extra geometry keys but does not validate the nested coordinate arrays.
+      field.component === 'MapField' ||
       (!template && !field.name) ||
       !source.every(k => safeFieldKey(k) || k === '0') ||
       (!inferred && bindings.length !== 1) ||
@@ -112,6 +109,8 @@ export function compareField(field: Field, contract: RecordContract, fields: Fie
     if (node.kind !== 'scalar') {
       const children = fields.filter(f => f.path.startsWith(field.path + '/'));
       const object = node.kind === 'array' ? node.items : node;
+      if (children.some(child => child.rowTemplate && child.component === 'VocabField' && child.shape !== 'string'))
+        return 'unresolved';
       const structure = structures.get(field.component ?? '');
       if (structure) {
         if (node.kind === 'array' && ['scalar', 'array'].includes(node.items.kind)) return 'reshaped';
@@ -148,6 +147,8 @@ export function compareField(field: Field, contract: RecordContract, fields: Fie
   return {
     path: field.path,
     shape: field.shape as string,
+    ...(field.vocabKeys ? { vocabKeys: field.vocabKeys } : {}),
+    ...(field.component === 'MapField' ? { uncheckedPath: 'features.0.geometry.coordinates' } : {}),
     source: source.every(k => safeFieldKey(k) || k === '0') ? source : [],
     target: target.every(k => safeFieldKey(k) || /^\d+$/.test(k)) ? target : [],
     change: classify(),
