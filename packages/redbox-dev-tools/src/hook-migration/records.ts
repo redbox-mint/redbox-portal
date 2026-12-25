@@ -33,6 +33,36 @@ function unchecked(node: ContractNode, value: unknown): number {
   );
 }
 
+// Paths written by v4.6.1 angular-legacy/shared/form/field-*.component.ts.
+// These components construct objects internally, without child controls.
+const attachment = {
+  '0.type': 'string',
+  '0.location': 'string',
+  '0.notes': 'string',
+  '0.pending': 'boolean',
+  '0.mimeType': 'string',
+  '0.name': 'string',
+  '0.fileId': 'string',
+  '0.uploadUrl': 'string',
+};
+const location = { ...attachment, '0.isc': 'string', '0.size': 'number' };
+const structures = new Map<string, Record<string, string>>([
+  ['DataLocation', location],
+  ['PublishDataLocationSelector', { ...location, '0.selected': 'boolean' }],
+  ['RelatedFileUpload', attachment],
+  // setParentTree actually spells this geneaology. Do not silently rename it.
+  ['ANDSVocab', { '0.name': 'string', '0.label': 'string', '0.notation': 'string', '0.geneaology.0': 'string' }],
+  [
+    'MapField',
+    {
+      type: 'string',
+      'features.0.type': 'string',
+      'features.0.geometry.type': 'string',
+      'features.0.properties': 'object',
+    },
+  ],
+]);
+
 export function compareField(field: Field, contract: RecordContract, fields: Field[]) {
   const bindings = field.bindings.filter(b => !b.companion);
   const ancestors = fields.filter(f => field.path.startsWith(f.path + '/'));
@@ -46,16 +76,19 @@ export function compareField(field: Field, contract: RecordContract, fields: Fie
   const target = inferred
     ? [...arrayBindings[0].dataModel.map(String), '0']
     : (bindings[0]?.dataModel.map(String) ?? []);
-  const source = field.source ?? [
-    ...parents.flatMap(f => [f.name, ...(f.shape === 'array' ? ['0'] : [])]),
-    ...(template ? [] : [field.name]),
-  ].flatMap(n => n?.split('.') ?? []);
+  const source =
+    field.source ??
+    [
+      ...parents.flatMap(f => [f.name, ...(f.shape === 'array' ? ['0'] : [])]),
+      ...(template ? [] : [field.name]),
+    ].flatMap(n => n?.split('.') ?? []);
   function narrowed(values: string[] | undefined, allowed: readonly unknown[] | undefined) {
     return !!allowed && (!values?.length || values.some(o => !allowed.some(v => hash(json(v)) === o)));
   }
   const node = resolve(contract.root, target);
   function classify(): Change {
     if (
+      field.shape === 'unknown' ||
       (!template && !field.name) ||
       !source.every(k => safeFieldKey(k) || k === '0') ||
       (!inferred && bindings.length !== 1) ||
@@ -79,19 +112,27 @@ export function compareField(field: Field, contract: RecordContract, fields: Fie
     if (node.kind !== 'scalar') {
       const children = fields.filter(f => f.path.startsWith(field.path + '/'));
       const object = node.kind === 'array' ? node.items : node;
-      if (node.kind === 'array' && object.kind === 'scalar') {
+      const structure = structures.get(field.component ?? '');
+      if (structure) {
+        if (node.kind === 'array' && ['scalar', 'array'].includes(node.items.kind)) return 'reshaped';
+        for (const [path, expected] of Object.entries(structure)) {
+          const part = resolve(node, path.split('.'));
+          if (!part || ['any', 'conditional', 'union'].includes(part.kind)) return 'unresolved';
+          if ((part.kind === 'scalar' ? part.scalarType : part.kind) !== expected) return 'reshaped';
+        }
+      } else if (node.kind === 'array' && object.kind === 'scalar') {
         const templates = children.filter(
           c => c.rowTemplate && /^\/definition\/fields\/\d+$/.test(c.path.slice(field.path.length))
         );
         const item = templates.length === 1 ? templates[0] : undefined;
         const shape = field.checkbox ? 'string' : item?.shape;
-        if (!shape) return 'unresolved';
+        if (!shape || shape === 'unknown') return 'unresolved';
         if (object.scalarType !== shape) return 'reshaped';
         if (narrowed(item?.options ?? field.options, object.enum)) return 'narrowed';
       } else {
         if (object.kind !== 'object' || !children.length) return 'unresolved';
         if (Object.keys(object.properties).some(k => !children.some(c => !c.rowTemplate && c.name === k)))
-          return 'reshaped';
+          return 'unresolved';
       }
     }
     if (node.kind === 'scalar' && narrowed(field.options, node.enum)) return 'narrowed';

@@ -31,6 +31,12 @@ function layout(field: LegacyField, parent?: LegacyField) {
   )
     return true;
   if (raw.class !== 'Container') return false;
+  if (
+    raw.compClass === 'GenericGroupComponent' &&
+    !(d?.name ?? d?.id) &&
+    [d?.cssClasses, d?.cssClass].some(css => typeof css === 'string' && css.split(/\s+/).includes('form-inline'))
+  )
+    return true;
   // The visitor rewrites direct children of a tab to TabContentContainer.
   if (parent?.raw.class === 'TabOrAccordionContainer') return true;
   // Match the marker intentionally omitted by the v4 migration visitor.

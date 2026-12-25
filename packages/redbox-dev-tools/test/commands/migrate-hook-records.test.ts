@@ -36,6 +36,12 @@ describe('compatibility evidence', () => {
     assert.equal(check({ title: text }), 'unchanged');
     assert.equal(check({ title: { ...text, enum: ['allowed'] } }), 'narrowed');
     assert.equal(check({ title: { ...text, scalarType: 'boolean' } }), 'reshaped');
+    assert.equal(compareField({ ...field, shape: 'unknown' }, contract({ title: text }), [field]).change, 'unresolved');
+    const location = { ...field, component: 'DataLocation', shape: 'array' as const };
+    assert.equal(
+      compareField(location, contract({ title: { kind: 'array', items: text, nullable: false } }), [location]).change,
+      'reshaped'
+    );
     assert.equal(check({}), 'missing');
     assert.equal(check({ title: { kind: 'any', nullable: true } }), 'unresolved');
     const moved = compareField({ ...field, name: 'old' }, contract({ title: text }), [field]);

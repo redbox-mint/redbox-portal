@@ -117,11 +117,39 @@ describe('migrate-hook publication', function () {
       const fields = summaryFields(visitor.graph);
       const type = raw.type;
       const stage = id.split('-').at(-1);
-      const metadata = {
+      const metadata: Record<string, unknown> = {
         title: 'Sample',
         description: 'Example',
         ...(id.startsWith('existing') ? { storage_type: '@workspace-type-shared' } : { finalKeywords: ['test'] }),
       };
+      // Build the sample from the legacy controls, independently of the compiled contract.
+      for (const { raw: control } of visitor.graph.fields.values()) {
+        const d = control.definition;
+        if (!d?.name) continue;
+        if (d.required && control.class === 'SelectionField')
+          metadata[d.name] = d.options.find((option: any) => option.value)?.value;
+        if (d.required && control.class === 'ContributorField')
+          metadata[d.name] = { name: 'Example', email: 'example@example.org' };
+        if (d.required && ['TextField', 'TextArea'].includes(control.class)) metadata[d.name] = 'Example';
+        if (control.class === 'DataLocation' || control.class === 'PublishDataLocationSelector')
+          metadata[d.name] = [{ type: 'url', location: 'https://example.org', notes: '' }];
+        if (control.class === 'MapField') metadata[d.name] = { type: 'FeatureCollection', features: [] };
+        if (control.class === 'ANDSVocab')
+          metadata[d.name] = [{ notation: '30', name: '30 - Example', label: 'Example' }];
+        if (control.class === 'RelatedFileUpload')
+          metadata[d.name] = [
+            {
+              type: 'attachment',
+              pending: true,
+              location: 'example',
+              notes: '',
+              mimeType: 'text/plain',
+              name: 'example.txt',
+              fileId: 'example',
+              uploadUrl: 'https://example.org',
+            },
+          ];
+      }
       fs.writeFileSync(file('private/sample.json'), json({ metaMetadata: { type }, workflow: { stage }, metadata }));
       const result = await recordEvidence(
         core,
@@ -142,30 +170,42 @@ describe('migrate-hook publication', function () {
         if (original.raw.definition?.id === 'form-render-complete' || original.raw.definition?.id === 'welcome')
           assert(!rows.some((row: any) => row.path === f.path), id + ' ' + f.path);
       }
-      // Core rejects these two complete inputs before it can emit a schema.
-      if (['default-1.0-draft', 'dataRecord-1.0-draft'].includes(id)) {
-        assert.equal(context.rule, 'record-schema.invalid-contract');
-        assert(result.blocked);
-        continue;
+      assert.equal(context.rule, undefined, id);
+      if (!id.startsWith('existing')) {
+        for (const key of ['dc:subject_anzsrc:for', 'dc:subject_anzsrc:seo']) {
+          const vocab = rows.find((row: any) => row.source.join('.') === key);
+          assert.equal(vocab.shape, 'array');
+          assert.equal(vocab.change, 'unresolved'); // v4 geneaology vs v5 genealogy
+        }
       }
+      if (id.startsWith('dataPublication')) {
+        assert.equal(result.business.unresolved, 1);
+        assert(result.blocked);
+      } else assert.equal(result.business.passed, 1, id);
       assert.equal(result.structural.passed, 1, id);
       assert.equal(result.business.failed, 0, id);
-      const expected = id.startsWith('existing')
-        ? ['workspace-type-other_details', 'description', 'storage_locations', 'storage_locations.0']
-        : [
-            'finalKeywords.0',
-            'accessRights_url',
-            'license_identifier',
-            'startDate',
-            'endDate',
-            ...[
-              'related_publications',
-              'related_websites',
-              'related_metadata',
-              'related_data',
-              'related_services',
-            ].flatMap(group => ['related_url', 'related_title', 'related_notes'].map(key => group + '.0.' + key)),
-          ];
+      const expected = id.startsWith('default')
+        ? ['licences_agreements']
+        : id.startsWith('dataRecord')
+          ? ['dataLocations']
+          : id.startsWith('existing')
+            ? ['workspace-type-other_details', 'description', 'storage_locations', 'storage_locations.0']
+            : [
+                'dataLocations',
+                'geospatial',
+                'finalKeywords.0',
+                'accessRights_url',
+                'license_identifier',
+                'startDate',
+                'endDate',
+                ...[
+                  'related_publications',
+                  'related_websites',
+                  'related_metadata',
+                  'related_data',
+                  'related_services',
+                ].flatMap(group => ['related_url', 'related_title', 'related_notes'].map(key => group + '.0.' + key)),
+              ];
       for (const key of expected) {
         assert.deepEqual(
           rows.filter((row: any) => row.source.join('.') === key).map((row: any) => row.change),
@@ -173,7 +213,11 @@ describe('migrate-hook publication', function () {
           id + ' ' + key
         );
       }
-      assert(!rows.some((r: any) => r.change === 'moved'), id);
+      assert.deepEqual(
+        rows.filter((r: any) => ['moved', 'reshaped'].includes(r.change)).map((r: any) => r.source),
+        [],
+        id
+      );
       if (id.startsWith('dataPublication'))
         assert(
           rows.some((r: any) => r.source?.join('.') === 'license_other_url' && r.change === 'unresolved'),
@@ -184,6 +228,7 @@ describe('migrate-hook publication', function () {
 
   it('compares stock v4.6.1 draft and dataRecord controls against their compiled metadata', async () => {
     const fields = readJson(path.join(__dirname, '../resources/hook-migration/v4.6.1-record-fields.json'));
+    fields.push(...readJson(path.join(__dirname, '../resources/hook-migration/v4.6.1-location-toolbar.json')));
     const title = { class: 'TextField', definition: { name: 'title' } };
     fs.unlinkSync(file('old/legacy-form-config/title.js'));
     fs.writeFileSync(
@@ -211,6 +256,7 @@ describe('migrate-hook publication', function () {
         workflow: { stage: 'draft' },
         metadata: {
           title: 'test',
+          dataLocations: [{ type: 'url', location: 'https://example.org', notes: '' }],
           finalKeywords: ['example'],
           'dc:relation_bibo:Website': 'example',
           related_publications: [{ related_url: 'example', related_title: 'test' }],
@@ -222,6 +268,7 @@ describe('migrate-hook publication', function () {
     const rows = readJson(file('review/' + result.name)).contexts.find((c: any) => c.id === 'draft').rows;
     assert.equal(result.structural.passed, 1);
     assert.equal(result.business.passed, 1);
+    assert.equal(rows.find((row: any) => row.source[0] === 'dataLocations').change, 'unchanged');
     assert.deepEqual(
       rows.filter((r: any) => !['unchanged', 'narrowed'].includes(r.change)),
       []
@@ -230,6 +277,7 @@ describe('migrate-hook publication', function () {
       rows.map((r: any) => r.source.join('.')).sort(),
       [
         'title',
+        'dataLocations',
         'dc:relation_bibo:Website',
         'finalKeywords',
         'finalKeywords.0',
