@@ -22,6 +22,40 @@
 // Angular controls and omit UI callbacks, validators and console output.
 import _ from 'lodash';
 
+// Constructor defaults that affect stored values in FieldBase, field-simple,
+// field-vocab.component and field-datalocation.component at the pinned release.
+// Resolve aliases before sampling so branches and writers see identical options.
+export function legacyOptions(component: string, definition: Record<string, any> = {}): Record<string, any> {
+  const options = { controlType: '', required: false, ...definition };
+  switch (component) {
+    case 'Toggle':
+      return { type: 'checkbox', ...options };
+    case 'SelectionField':
+      return { options: [], storeValueAndLabel: false, ...options };
+    case 'VocabField':
+      return {
+        ...options,
+        disableEditAfterSelect: definition.disableEditAfterSelect ?? true,
+        restrictToSelection: definition.restrictToSelection ?? definition.forceLookupOnly ?? false,
+        storeLabelOnly: definition.storeLabelOnly || false,
+        storeFreeTextAsString: definition.storeFreeTextAsString ?? false,
+        stringLabelToField: definition.stringLabelToField || 'dc_title',
+        fieldNames: definition.fieldNames || [],
+      };
+    case 'DataLocation':
+      return {
+        ...options,
+        value: definition.value || [],
+        defaultSelect: definition.defaultSelect ?? 'confidential',
+        dataTypes: _.isEmpty(definition.dataTypes)
+          ? ['url', 'physical', 'file', 'attachment'].map(value => ({ value }))
+          : definition.dataTypes,
+      };
+    default:
+      return options;
+  }
+}
+
 class FormControl {
   constructor(readonly value: unknown) {}
 }
@@ -40,11 +74,11 @@ export class LegacyWriter {
     readonly options: Record<string, any>,
     readonly translationService: { t: (key: string) => unknown }
   ) {
-    this.storeLabelOnly = options.storeLabelOnly || false;
-    this.storeFreeTextAsString = options.storeFreeTextAsString || false;
-    this.stringLabelToField = options.stringLabelToField || 'dc_title';
-    this.fieldNames = options.fieldNames || [];
-    this.defaultSelect = options.defaultSelect ?? 'confidential';
+    this.storeLabelOnly = options.storeLabelOnly;
+    this.storeFreeTextAsString = options.storeFreeTextAsString;
+    this.stringLabelToField = options.stringLabelToField;
+    this.fieldNames = options.fieldNames;
+    this.defaultSelect = options.defaultSelect;
     this.value = this.getTranslated(options.value, undefined);
     const defaultValue = this.getTranslated(options.defaultValue, undefined);
     if (_.isEmpty(this.value) && !_.isUndefined(defaultValue)) this.value = defaultValue;

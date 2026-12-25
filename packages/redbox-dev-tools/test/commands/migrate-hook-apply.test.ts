@@ -78,6 +78,76 @@ describe('migrate-hook publication', function () {
     assert(result.blocked);
   });
 
+  it('accepts an omitted defaulted radio and a label-only lookup with default edit behaviour', async () => {
+    const title = { class: 'TextField', definition: { name: 'title' } };
+    const radio = {
+      class: 'SelectionField',
+      compClass: 'SelectionFieldComponent',
+      definition: {
+        name: 'visibility',
+        controlType: 'radio',
+        defaultValue: 'private',
+        options: [
+          { value: 'private', label: 'Private' },
+          { value: 'public', label: 'Public' },
+        ],
+      },
+    };
+    const lookup = {
+      class: 'VocabField',
+      definition: {
+        name: 'subject',
+        sourceType: 'vocab',
+        vocabId: 'anzsrc-2020-for',
+        fieldNames: ['label', 'notation'],
+        titleFieldArr: ['label'],
+        searchFields: 'label',
+        storeLabelOnly: true,
+      },
+    };
+    fs.unlinkSync(file('old/legacy-form-config/title.js'));
+    fs.writeFileSync(
+      file('old/config/form.js'),
+      'exports.form=' +
+        json({ forms: { draft: { fields: [title, radio, lookup] }, review: { fields: [title] } } }) +
+        ';'
+    );
+    plan();
+    await apply(planFile(), false, false);
+    const { review } = reviewed(planFile());
+    const core = require('@researchdatabox/redbox-core');
+    const converted = await convert(review);
+    fs.mkdirSync(file('private'));
+    const states = [
+      {},
+      { visibility: 'private', subject: '' },
+      { visibility: 'public', subject: 'Example' },
+      { visibility: 'public', subject: null },
+    ];
+    for (const [index, state] of states.entries()) {
+      fs.writeFileSync(
+        file('private/' + index + '.json'),
+        json({ metaMetadata: { type: 'rdmp' }, workflow: { stage: 'draft' }, metadata: { title: 'sample', ...state } })
+      );
+    }
+    const result = await recordEvidence(
+      core,
+      review.plan,
+      converted.summary,
+      converted.emitted,
+      verifyConfig(core, review, converted.config),
+      file('private')
+    );
+    const rows = readJson(file('review/' + result.name)).contexts.find((c: any) => c.id === 'draft').rows;
+    assert.deepEqual(
+      rows.map((row: any) => row.change),
+      ['unchanged', 'unchanged', 'unchanged']
+    );
+    assert.equal(result.structural.passed, states.length);
+    assert.equal(result.business.passed, states.length);
+    assert.equal(result.blocked, false);
+  });
+
   it('probes omitted controls with the v4 initial, cleared, translated and location values', async () => {
     const planned = plan();
     const core = require('@researchdatabox/redbox-core');

@@ -1,3 +1,6 @@
+import { LegacyFormGraph } from '@researchdatabox/redbox-core/dist/visitor/migration-contracts';
+import { summaryFields } from '../../src/hook-migration/legacy-fields';
+import { domainOf } from '../../src/hook-migration/value-domain';
 import { strict as assert } from 'node:assert';
 import { mkdtempSync, writeFileSync, unlinkSync, rmdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -8,6 +11,63 @@ import { runInNewContext } from 'node:vm';
 import { inventoryScript, liveEvidence } from '../../src/hook-migration/live-inventory';
 
 describe('compatibility evidence', () => {
+  function samples(component: string, definition: Record<string, unknown>) {
+    const graph = new LegacyFormGraph({ fields: [{ class: component, definition: { name: 'field', ...definition } }] });
+    return domainOf(summaryFields(graph)[0]);
+  }
+
+  it('samples omitted and explicit v4.6.1 defaults identically for every supported component', () => {
+    const defaults: Record<string, Record<string, unknown>> = {
+      TextField: { controlType: 'textbox', type: '' },
+      TextArea: { value: '' },
+      Toggle: { type: 'checkbox', value: false },
+      SelectionField: { controlType: '', storeValueAndLabel: false },
+      VocabField: {
+        disableEditAfterSelect: true,
+        restrictToSelection: false,
+        storeLabelOnly: false,
+        storeFreeTextAsString: false,
+        stringLabelToField: 'dc_title',
+        fieldNames: [],
+      },
+      DataLocation: {
+        value: [],
+        defaultSelect: 'confidential',
+        dataTypes: ['url', 'physical', 'file', 'attachment'].map(value => ({ value })),
+      },
+    };
+    for (const [component, explicit] of Object.entries(defaults)) {
+      const base = component === 'SelectionField' ? { options: [{ value: 'a' }, { value: 'b' }] } : {};
+      const omitted = samples(component, base);
+      assert(omitted.length > 0, component);
+      assert.deepEqual(omitted, samples(component, { ...base, required: false, ...explicit }), component);
+    }
+    const lookup = { storeLabelOnly: true };
+    const cleared = (options: Record<string, unknown>) =>
+      samples('VocabField', { ...lookup, ...options }).find(sample => sample.kind === 'cleared')!.value;
+    assert.equal(cleared({}), null);
+    assert.equal(cleared({ disableEditAfterSelect: true }), null);
+    assert.deepEqual(Object.keys(cleared({ disableEditAfterSelect: false }) as object), []);
+    assert.equal(cleared({ disableEditAfterSelect: false, forceLookupOnly: true }), null);
+  });
+
+  it('samples only reachable empty selections', () => {
+    for (const controlType of ['radio', 'dropdown']) {
+      const options = [{ value: 'private' }, { value: 'public' }];
+      const selected = { controlType, options, defaultValue: 'private' };
+      assert(!samples('SelectionField', selected).some(s => s.value === ''));
+      assert(samples('SelectionField', { controlType, options }).some(s => s.kind === 'initial' && s.value === ''));
+      assert(
+        samples('SelectionField', { ...selected, options: [...options, { value: '' }] }).some(s => s.value === '')
+      );
+    }
+    assert(
+      samples('SelectionField', { controlType: 'checkbox', options: [{ value: 'a' }] }).some(
+        s => s.kind === 'cleared' && Array.isArray(s.value) && !s.value.length
+      )
+    );
+  });
+
   it('compares nested array items, partial nodes, narrowing and missing bindings', () => {
     const text = { kind: 'scalar', scalarType: 'string', nullable: true } as const;
     const field = {

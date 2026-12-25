@@ -1,7 +1,7 @@
 // Value-producing portions of v4.6.1 (575b56ce3), angular-legacy/shared/form.
 // Keep these adapters local: never import or execute code from a source hook.
 import type { LegacyField } from '@researchdatabox/redbox-core';
-import { LegacyWriter } from './v4-writer';
+import { legacyOptions, LegacyWriter } from './v4-writer';
 import { seeds } from './seed-inventory';
 
 type Sample = { kind: string; value: unknown };
@@ -28,7 +28,7 @@ export function sampler(files?: Map<string, string | Buffer>) {
 }
 
 function samples(raw: LegacyField['raw'], labels: Bundle[]): Sample[] {
-  const d = raw.definition ?? {};
+  const d = legacyOptions(raw.class, raw.definition);
   const result: Sample[] = [];
   function add(kind: string, value: unknown) {
     result.push({ kind, value });
@@ -68,7 +68,9 @@ function samples(raw: LegacyField['raw'], labels: Bundle[]): Sample[] {
           if (selected !== key) add('translated', multiple ? [selected] : selected);
         }
         add('initial', multiple ? checked : initial || '');
-        add('cleared', multiple ? [] : '');
+        // Radio and dropdown controls have no clear action. An empty option
+        // or an untouched empty model is already covered above.
+        if (multiple) add('cleared', []);
         break;
       }
       case 'VocabField': {
@@ -76,7 +78,7 @@ function samples(raw: LegacyField['raw'], labels: Bundle[]): Sample[] {
         const data: Record<string, string> = Object.create(null);
 
         // VocabField.getValue / getFieldValuePair and VocabFieldComponent.onKeyup.
-        for (const mapping of d.fieldNames ?? []) {
+        for (const mapping of d.fieldNames) {
           const pairs = typeof mapping === 'string' ? { [mapping]: mapping } : mapping;
           for (const source of Object.values(pairs)) {
             if (typeof source !== 'string') return [];
@@ -84,19 +86,17 @@ function samples(raw: LegacyField['raw'], labels: Bundle[]): Sample[] {
           }
         }
         add('populated', writer.getValue(d.storeLabelOnly ? 'example' : data));
-        if (!(d.restrictToSelection ?? d.forceLookupOnly) && d.disableEditAfterSelect !== true) {
+        if (!d.restrictToSelection && !d.disableEditAfterSelect) {
           add('cleared', d.storeFreeTextAsString ? '' : writer.getValue(''));
           add('free-text', writer.getValue('example'));
         } else add('cleared', null);
         break;
       }
       case 'DataLocation': {
-        add('initial', d.value || []);
+        add('initial', d.value);
         add('cleared', []);
         // DataLocationField.addLocation pushes the configured type verbatim.
-        const types = d.dataTypes?.length
-          ? d.dataTypes
-          : ['url', 'physical', 'file', 'attachment'].map(value => ({ value }));
+        const types = d.dataTypes;
         if (!Array.isArray(types)) return [];
         for (const [i, type] of types.entries()) {
           if (typeof type?.value !== 'string') return [];
