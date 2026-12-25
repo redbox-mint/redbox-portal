@@ -222,15 +222,23 @@ export function discover(root: string, inputs: Input[], report: Report, base = f
     if (child && !path.extname(child) && !modules.has(child))
       modules.set(child, inspect(ts, child, fs.readFileSync(path.join(root, child)), label, code => report(child, code)));
   }
-  // An ordinary call on a provider is not a write through its require binding.
+  // An ordinary call on a provider is not a write through its import binding.
   // Check only the receiver's own import; arguments can still carry config.
   const surfaces = new Map<string, string[]>();
   function providerCall(node: ts.Node, ref: string, child: string) {
     if (!ts.isCallExpression(node) || !ts.isPropertyAccessExpression(node.expression) ||
         !/^(?:typescript\/)?api\/(?:services|controllers(?:\/webservice)?)\/\w+\.(?:js|ts)$/.test(child)) return false;
     const receiver = resolveLiteral(node.expression.expression);
-    if (!ts.isCallExpression(receiver) || receiver.expression.getText() !== 'require' ||
-        receiver.arguments.length !== 1 || literalText(receiver.arguments[0]) !== ref) return false;
+    const required = ts.isCallExpression(receiver) && receiver.expression.getText() === 'require' &&
+      receiver.arguments.length === 1 && literalText(receiver.arguments[0]) === ref;
+    const imported = ts.isIdentifier(receiver) && node.getSourceFile().statements.some(statement => {
+      if (!ts.isImportDeclaration(statement) || !ts.isStringLiteral(statement.moduleSpecifier) ||
+          statement.moduleSpecifier.text !== ref || !statement.importClause || statement.importClause.isTypeOnly) return false;
+      const { name, namedBindings } = statement.importClause;
+      return name?.text === receiver.text || (!!namedBindings && ts.isNamespaceImport(namedBindings) &&
+        namedBindings.name.text === receiver.text);
+    });
+    if (!required && !imported) return false;
     const ast = modules.get(child)?.ast;
     if (!ast) return false;
     if (!surfaces.has(child)) surfaces.set(child, publicMethods(ast) ?? []);
@@ -291,7 +299,7 @@ export function discover(root: string, inputs: Input[], report: Report, base = f
         const line = lineAt(write.node.getStart());
         for (const ref of write.imports) {
           const child = ref.startsWith('.') && resolveLocal(files, file, ref, root);
-          if (child && !write.mutator && providerCall(write.node, ref, child)) continue;
+          if (child && !write.argumentImports?.has(ref) && providerCall(write.node, ref, child)) continue;
           if (child) for (const scope of scopes(write.node) ?? [undefined]) report(file, 'DYNAMIC_WRITE', line, child, scope);
         }
         for (const path of write.config) for (const scope of scopes(write.node) ?? [undefined])

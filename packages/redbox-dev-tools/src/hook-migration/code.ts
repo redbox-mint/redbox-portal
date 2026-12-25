@@ -1,3 +1,4 @@
+import type { ServiceIdentity } from './commonjs-exports';
 import { asyncLifecycle, defaultExport, credentialInCode, implemented, publicMethods } from './port-checks';
 import * as ts from 'typescript';
 import * as fs from 'node:fs';
@@ -22,6 +23,7 @@ export type Provider = {
   name: string;
   methods: string[];
   manual?: string;
+  serviceIdentity?: ServiceIdentity;
   events?: string[];
 };
 
@@ -219,7 +221,9 @@ export function planCode(
         }
       }
       if (['Services', 'Controllers', 'WebserviceControllers'].includes(kind)) {
-        const expected = publicMethods(ast);
+        const identity: ServiceIdentity = {};
+        const expected = publicMethods(ast, identity);
+        if (kind === 'Services' && Object.keys(identity).length) provider.serviceIdentity = identity;
         if (!expected || expected.some(method => !provider.methods.includes(method)))
           report(file, 'PORT_METHOD_REVIEW');
       }

@@ -45,8 +45,11 @@ export async function verifyServiceRuntime(build: string, providers: Provider[],
     const ids = new Set<string>();
     for (const name of names) {
       const service = app.services[name.toLowerCase()];
+      const expected = providers.find(p => p.kind === 'Services' && p.name === name)?.serviceIdentity;
       if (
         !service ||
+        (expected?.identity && service.identity !== expected.identity.toLowerCase()) ||
+        (expected?.globalId && service.globalId !== expected.globalId) ||
         service !== require(build).ServiceExports[name] ||
         typeof service.globalId !== 'string' ||
         ids.has(service.globalId) ||

@@ -323,6 +323,73 @@ describe('migrate-hook code and lifecycle', function () {
     );
   });
 
+  it('checks the final CommonJS service object, including alias writes and literal identity', async () => {
+    const source = 'api/services/DirectoryService.js',
+      target = 'src/ports/directory.ts';
+    const read = (text: string) => publicMethods(ts.createSourceFile('service.js', text, ts.ScriptTarget.Latest, true));
+    const base =
+      "const service={identity:'directoryservice',globalId:'DirectoryService',sails:{},_config:{},available(){return true}};";
+    const legacy = base + 'service.lookup=function(doi){return doi}; module.exports=service;';
+    assert.deepEqual(read(legacy), ['available', 'lookup']);
+    assert.deepEqual(read(base + 'const alias=service; module.exports=service; alias.lookup=doi=>doi;'), [
+      'available',
+      'lookup',
+    ]);
+    for (const mutation of [
+      'service[key]=handler',
+      'Object.assign(service,extras)',
+      'if(enabled) service.lookup=handler',
+      'delete service.available',
+    ])
+      assert.equal(read(base + mutation + '; module.exports=service;'), undefined, mutation);
+    write('old/' + source, legacy);
+    write(
+      'new/' + target,
+      "export default {identity:'directoryservice',globalId:'DirectoryService',available(){return true}}"
+    );
+    reviewPorts({ [source]: target });
+    await assert.rejects(apply(saved(), false, false), /PORT_METHOD_REVIEW/);
+    write(
+      'new/' + target,
+      "export default {identity:'directoryservice',globalId:'DirectoryService',available(){return true},lookup(doi:string){return doi}}"
+    );
+    const result = reviewPorts({ [source]: target });
+    assert.deepEqual(result.providers.find(p => p.file === source)?.serviceIdentity, {
+      identity: 'directoryservice',
+      globalId: 'DirectoryService',
+    });
+    await apply(saved(), false, false);
+  });
+
+  it('separates ES and CommonJS provider receivers from writable call arguments', async () => {
+    const source = 'typescript/api/controllers/LocalController.ts',
+      target = 'src/ports/local.ts';
+    write(
+      'old/typescript/api/services/LocalService.ts',
+      'export default {run(){return 42},remove(){return true},push(){return true},set(){return true}}'
+    );
+    write('new/' + target, 'export default {read(){return require("../api/services/LocalService").default.run()}}');
+    for (const binding of [
+      "import LocalService from '../services/LocalService';",
+      "const LocalService=require('../services/LocalService');",
+    ]) {
+      const code =
+        binding +
+        'export default {read(){LocalService.remove();LocalService.set();LocalService.push();return LocalService.run()}}';
+      write('old/' + source, code);
+      const result = reviewPorts({ [source]: target });
+      assert(!result.findings.some(f => f.code === 'DYNAMIC_WRITE' && f.file === source));
+      await apply(saved(), false, false);
+      for (const arg of ['LocalService', "require('../../../config/settings')"]) {
+        write('old/' + source, code.replace('LocalService.remove()', 'LocalService.remove(' + arg + ')'));
+        assert(
+          plan().findings.some(f => f.code === 'DYNAMIC_WRITE' && f.file === source),
+          arg
+        );
+      }
+    }
+  });
+
   it('preserves bound exports and blocks opaque properties even beside known methods', async () => {
     const source = 'api/services/DirectoryService.js',
       target = 'src/ports/directory.ts';
@@ -795,6 +862,9 @@ describe('migrate-hook code and lifecycle', function () {
         function: 'sails.services.clientservice.run',
         fnName: 'clientservice.run',
       });
+      const expected = [{ ...providers[0], serviceIdentity: { identity: 'clientservice', globalId: 'ClientService' } }];
+      if (keep) await verifyServiceRuntime(file(dir), expected, {});
+      else await assert.rejects(verifyServiceRuntime(file(dir), expected, {}), /SERVICE_IDENTITY_REVIEW/);
       const checked = verifyServiceRuntime(file(dir), providers, { function: 'ClientService.run' });
       if (keep) await checked;
       else await assert.rejects(checked, /MISSING_TRIGGER/);

@@ -7,6 +7,7 @@ interface Write {
   names: Set<string>;
   arrays: Set<ts.ArrayLiteralExpression>;
   imports: Set<string>;
+  argumentImports?: Set<string>;
   config: Set<ConfigPath>;
   fields: boolean;
   mutator: boolean;
@@ -181,7 +182,13 @@ function analyze(ast: ts.SourceFile): Analysis {
         const parts = memberPath(target);
         if (!['module', 'exports'].includes(parts[0] ?? '') && parts.some(k => k === 'forms' || k === 'fields')) write.fields = true;
       }
-      resolve(targets, write);
+      // Keep argument origins separate from a method's receiver. A provider
+      // call can accept imported configuration, including through aliases.
+      if (ts.isCallExpression(node) && (ts.isPropertyAccessExpression(node.expression) || ts.isElementAccessExpression(node.expression))) {
+        resolve(targets.slice(0, -1), write);
+        write.argumentImports = new Set(write.imports);
+        resolve(targets.slice(-1), write);
+      } else resolve(targets, write);
     });
   }
   // Destructuring rebinds local names. Only member targets write through

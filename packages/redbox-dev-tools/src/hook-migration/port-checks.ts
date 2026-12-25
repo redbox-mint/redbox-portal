@@ -1,3 +1,4 @@
+import { commonJsExports, ServiceIdentity } from './commonjs-exports';
 import { hash } from './files';
 import { v4Exports } from './v4-exports';
 import { localFunction, memberPath, resolveLiteral } from './bindings';
@@ -450,7 +451,17 @@ function boundFunction(call: ts.CallExpression) {
 
 // Require an explicit public surface. Never infer that an opaque factory
 // or dynamic export list contributed no methods.
-export function publicMethods(ast: ts.SourceFile) {
+export function publicMethods(ast: ts.SourceFile, identity: ServiceIdentity = {}) {
+  for (const statement of ast.statements) {
+    if (!ts.isExpressionStatement(statement) || !ts.isBinaryExpression(statement.expression)) continue;
+    const { left, right } = statement.expression;
+    if (left.getText() !== 'module.exports') continue;
+    const target = resolveLiteral(right);
+    if (ts.isObjectLiteralExpression(target)) {
+      const names = commonJsExports(ast, target, boundFunction, identity);
+      return names?.length ? names : undefined;
+    }
+  }
   const methods = new Set<string>();
   let uncertain = false;
   function visit(node: ts.Node) {
