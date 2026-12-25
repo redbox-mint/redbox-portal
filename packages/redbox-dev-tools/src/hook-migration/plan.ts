@@ -170,7 +170,7 @@ export function planMigration(options: PlanOptions) {
       report('package-lock.json', 'LOCKFILE_REVIEW');
   }
   const recorded = destinations.some(i => i.file === starterFile && i.hash) ? readJson(path.join(to, starterFile)) : undefined;
-  const { assignments: imageEnv, composeFiles, developmentFiles, deploymentFiles } = environmentInputs(from, inputs, report);
+  const { assignments: imageEnv, developmentFiles, deploymentFiles } = environmentInputs(from, inputs, report);
   const data = discover(from, inputs, report, false, nodeVersions, deploymentFiles);
   const accesses = [...data.accesses];
   const retainForms = !data.staticEntry || !Object.keys(data.config).length || data.graph.targets.size > 0 ||
@@ -1019,6 +1019,6 @@ export function planMigration(options: PlanOptions) {
     'Example decision with a manual target', json({ id: contributions[0].id, evidence: contributions[0].evidence,
       choice: { action: 'manual', target: 'src/index.ts' } }),
     'Available config keys', registry.join(', '), ''].join('\n');
-  return { plan, markdown, imageEnv, composeFiles, developmentFiles, dockerStarter: scaffold.get('Dockerfile')!.toString(), hookConfig: data.config, production: data.production, bootstrapSeeds, touchedArrays, baseSolr, baseJobs, baseRules, ineffectiveDirectives, effective, owned, choices: parsed.data.decisions, reports: { 'plan.json': json(plan), 'plan.md': markdown,
+  return { plan, markdown, imageEnv, deploymentFiles, dockerStarter: scaffold.get('Dockerfile')!.toString(), hookConfig: data.config, production: data.production, bootstrapSeeds, touchedArrays, baseSolr, baseJobs, baseRules, ineffectiveDirectives, effective, owned, choices: parsed.data.decisions, reports: { 'plan.json': json(plan), 'plan.md': markdown,
     'decisions.schema.json': json(z.toJSONSchema(schema)), 'decisions.md': guide, ...(!exists ? { 'decisions.json': json(empty) } : {}) } };
 }

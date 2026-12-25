@@ -233,6 +233,36 @@ describe('migrate-hook publication', function () {
     await assert.rejects(apply(planFile(), false, false), /OVERRIDE_FLIPPED/);
   });
 
+  it('covers development deployment files with or without Sails comments in config-only scope', async () => {
+    const dir = 'support/development/';
+    fs.mkdirSync(file('old/' + dir), { recursive: true });
+    for (const comment of ['', '# sails_port\n']) {
+      const files = {
+        [dir + 'docker-compose.yml']: 'services:\n  portal:\n    env_file: [dev.env, ../../local.vars]\n    environment:\n      NODE_ENV: development\n',
+        [dir + 'dev.env']: 'NODE_ENV=development\n',
+        [dir + 'Dockerfile']: 'FROM node:24\n',
+        'local.vars': 'NODE_ENV=development\n',
+        'compose.test.yml': 'services:\n  portal:\n    environment:\n      NODE_ENV: test\n',
+      };
+      for (const [name, content] of Object.entries(files)) fs.writeFileSync(file('old/' + name), content + comment);
+      const result = plan();
+      const reported = result.findings.filter(f => f.code === 'NON_PRODUCTION_ENV' && f.informational);
+      assert.deepEqual(reported.map(f => f.file).sort(), Object.keys(files).sort());
+      assert.deepEqual(result.imageSettings, []);
+      assert((await apply(planFile(), true, true)).length > 0);
+    }
+    await apply(planFile(), true, false);
+    assert(!fs.readFileSync(file('new/Dockerfile'), 'utf8').includes('sails_port'));
+  });
+
+  it('covers production deployment files without any Sails assignments', async () => {
+    fs.writeFileSync(file('old/compose.yml'), 'services:\n  portal:\n    environment:\n      NODE_ENV: production\n');
+    fs.writeFileSync(file('old/production.env'), 'NODE_ENV=production\n');
+    fs.writeFileSync(file('old/Dockerfile.worker'), 'FROM node:24\n');
+    assert.deepEqual(plan().imageSettings, []);
+    await apply(planFile(), true, false);
+  });
+
   it('reports development and test deployment inputs without baking them into the image', async () => {
     fs.mkdirSync(file('old/support/development'), { recursive: true });
     fs.writeFileSync(file('old/support/development/docker-compose.yml'),

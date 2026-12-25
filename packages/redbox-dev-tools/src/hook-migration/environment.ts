@@ -30,7 +30,7 @@ const envName = /(^|\/|\.)env(?:\..*)?$/i;
 export function environmentInputs(root: string, inputs: Input[], report: Report) {
   const assignments: Assignment[] = [];
   const developmentFiles: string[] = [];
-  const composeFiles: string[] = [];
+  const developmentRefs = new Set<string>();
   const referenced = new Set<string>();
   const deploymentFiles = new Set<string>();
   const available = inputs.filter(input => input.hash || input.excluded === 'private input');
@@ -63,13 +63,13 @@ export function environmentInputs(root: string, inputs: Input[], report: Report)
   }
 
   // Resolve env_file first, independently of inventory ordering or filename.
-  const compose = available.filter(({ file }) => composeName.test(file) && !development.test(file));
+  const compose = available.filter(({ file }) => composeName.test(file));
+  const multiple = compose.filter(({ file }) => !development.test(file)).length > 1;
   for (const { file } of compose) {
+    const dev = development.test(file);
     const source = read(file);
-    if (!/sails_|env_file/i.test(source)) continue;
-    deploymentFiles.add(file);
-    composeFiles.push(file);
-    if (compose.length > 1) fail(file, 'Multiple Compose files require manual precedence review');
+    if (!dev && !/sails_|env_file/i.test(source.replace(/^\s*#.*$/gm, ''))) continue;
+    if (!dev && multiple) fail(file, 'Multiple Compose files require manual precedence review');
     try {
       const yaml = createRequire(require.resolve('@researchdatabox/redbox-core'))('yaml');
       const document = yaml.parseDocument(source);
@@ -78,13 +78,25 @@ export function environmentInputs(root: string, inputs: Input[], report: Report)
       yaml.visit(document, (_: unknown, node: { anchor?: string; key?: { value?: unknown } } | null) => {
         if (node?.anchor || yaml.isAlias(node) || node?.key?.value === '<<') indirect = true;
       });
-      if (indirect) {
+      if (!dev && indirect) {
         fail(file, 'Compose anchors, aliases and merge keys require manual review');
         continue;
       }
       const doc = document.toJS();
       if (!object(doc?.services)) throw Error();
       for (const service of Object.values(doc.services) as Config[]) {
+        if (dev) {
+          // A development Compose file can refer to a neutrally named file.
+          // Resolve literal paths for classification only, without evaluating
+          // development settings or overriding a production reference.
+          const refs = service?.env_file;
+          for (const ref of Array.isArray(refs) ? refs : [refs]) {
+            const value = object(ref) ? ref.path : ref;
+            if (typeof value === 'string' && !path.isAbsolute(value) && !value.includes('$'))
+              developmentRefs.add(path.posix.join(path.posix.dirname(file), value));
+          }
+          continue;
+        }
         if (!object(service)) throw Error();
         const { env_file: refs, environment: env } = service;
         for (const ref of Array.isArray(refs) ? refs : refs === undefined ? [] : [refs]) {
@@ -103,20 +115,23 @@ export function environmentInputs(root: string, inputs: Input[], report: Report)
         delete service.environment;
         delete service.env_file;
       }
-      if (/sails_|env_file/i.test(JSON.stringify(doc)))
+      if (!dev && /sails_|env_file/i.test(JSON.stringify(doc)))
         fail(file, 'Sails settings outside service environment or env_file, including build.args, require manual review');
-    } catch { fail(file, 'Expected literal Compose environment maps, lists and local env_file paths'); }
+    } catch {
+      if (!dev) fail(file, 'Expected literal Compose environment maps, lists and local env_file paths');
+    }
   }
   for (const { file } of available) {
     const docker = dockerName.test(file);
-    if (!docker && !envName.test(file) && !referenced.has(file) && !composeName.test(file)) continue;
+    const devRef = developmentRefs.has(file) && !referenced.has(file) && !docker && !composeName.test(file);
+    if (!docker && !envName.test(file) && !referenced.has(file) && !composeName.test(file) && !devRef) continue;
     deploymentFiles.add(file);
-    if (composeName.test(file) && !development.test(file)) continue;
-    const source = read(file);
-    if (development.test(file)) {
-      if (/sails_|env_file/i.test(source)) developmentFiles.push(file);
+    if (development.test(file) || devRef) {
+      developmentFiles.push(file);
       continue;
     }
+    if (composeName.test(file)) continue;
+    const source = read(file);
     const lines = source.split(/\r?\n/);
     const lastStage = lines.reduce((last, line, i) => /^\s*FROM\s/i.test(line) ? i : last, -1);
     lines.forEach((raw, i) => {
@@ -131,8 +146,7 @@ export function environmentInputs(root: string, inputs: Input[], report: Report)
       literal(file, match[1], i + 1);
     });
   }
-  composeFiles.push(...referenced);
-  return { assignments, composeFiles, developmentFiles, deploymentFiles };
+  return { assignments, developmentFiles, deploymentFiles };
 }
 
 export function legacyEnvironment(inputs: Assignment[]): Config {

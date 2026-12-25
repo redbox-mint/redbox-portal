@@ -34,7 +34,7 @@ export type Review = ReturnType<typeof planMigration>;
 export type Runtime = typeof import('@researchdatabox/redbox-core');
 export { Blocked };
 
-export function blockers({ plan, choices, production, composeFiles, developmentFiles }: Review, scoped: boolean) {
+export function blockers({ plan, choices, production, deploymentFiles }: Review, scoped: boolean) {
   const independent = new Set(
     plan.contributions
       .filter(
@@ -56,19 +56,15 @@ export function blockers({ plan, choices, production, composeFiles, developmentF
       f.code === 'FORM_SUBSTITUTION_REVIEW' ? substitutionReview(f.subject ?? f.file) : f.code + ' ' + f.file + (f.code === 'ENV_REVIEW' && f.subject ? ' ' + f.subject : '')
     );
   const covered = new Set([
-    ...plan.imageSettings.map(item => item.file),
-    ...composeFiles,
-    ...developmentFiles,
     ...plan.mergeOrder,
     ...plan.configDependencies,
     ...plan.registrations.flatMap(r => r.dependencies),
     'package.json',
-    'Dockerfile',
     '.nvmrc',
     'package-lock.json',
   ]);
   for (const c of plan.contributions) {
-    if (covered.has(c.file)) continue;
+    if (covered.has(c.file) || (c.group === 'packaging' && deploymentFiles.has(c.file))) continue;
     if (
       c.group === 'code' &&
       ['assignment', 'call.mergeHookConfig', 'code'].includes(c.subject) &&
