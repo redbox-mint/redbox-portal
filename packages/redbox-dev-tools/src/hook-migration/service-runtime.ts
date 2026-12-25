@@ -1,4 +1,4 @@
-import { serviceProvider, serviceNames } from './service-names';
+import { serviceCollisions, serviceProvider, serviceNames } from './service-names';
 import { createRequire } from 'node:module';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
@@ -9,8 +9,20 @@ import { Config, visitValues } from './static-config';
 // include-all derives globalId before lowercasing identity. A service that
 // explicitly sets identity can therefore lose its filename-based global.
 export async function verifyServiceRuntime(build: string, providers: Provider[], config: Config) {
-  const names = providers.filter(p => p.kind === 'Services').map(p => p.name);
+  const migrated = providers.filter(p => p.kind === 'Services');
+  const names = migrated.map(p => p.name);
   if (!names.length) return;
+  const registry = require(build).ServiceExports;
+  const actual = migrated.map(p => {
+    const service = registry?.[p.name];
+    if (
+      !service ||
+      [service.identity, service.globalId].some(id => id !== undefined && (typeof id !== 'string' || !id))
+    )
+      throw new Blocked('SERVICE_IDENTITY_REVIEW ' + p.name);
+    return { ...p, serviceIdentity: service };
+  });
+  for (const collision of serviceCollisions(actual)) throw new Blocked('SERVICE_IDENTITY_REVIEW ' + collision.name);
   const load = createRequire(require.resolve('@researchdatabox/redbox-core'));
   const root = fs.mkdtempSync(path.join(build, '.service-check-'));
   const generated = path.join(root, 'generated'),
@@ -44,7 +56,7 @@ export async function verifyServiceRuntime(build: string, providers: Provider[],
     // reviewed names, never arbitrary global keys supplied by a module.
     expose('sails', app);
     const ids = new Set<string>();
-    for (const provider of providers.filter(p => p.kind === 'Services')) {
+    for (const provider of migrated) {
       const name = provider.name;
       const expected = serviceNames(provider);
       const service = app.services[expected.identity];

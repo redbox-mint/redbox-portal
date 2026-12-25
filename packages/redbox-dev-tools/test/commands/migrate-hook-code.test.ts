@@ -355,6 +355,70 @@ describe('migrate-hook code and lifecycle', function () {
     await apply(saved(), false, false);
   });
 
+  it('rejects identity and global collisions with the installed core during planning and compiled verification', async () => {
+    const source = 'api/services/ClientVocabularyService.js',
+      target = 'src/ports/vocab.ts';
+    const core = require('@researchdatabox/redbox-core');
+    assert(Object.hasOwn(core.ServiceExports, 'VocabularyService'));
+    for (const [index, metadata] of [
+      "identity:'vocabularyservice',globalId:'ClientVocabularyService'",
+      "identity:'clientvocabularyservice',globalId:'VoCaBuLaRySeRvIcE'",
+    ].entries()) {
+      const body = '{' + metadata + ',lookup(term){return term}}';
+      write('old/' + source, 'module.exports=' + body);
+      assert(plan().findings.some(f => f.code === 'SERVICE_IDENTITY_REVIEW' && f.file === source));
+      write('new/' + target, 'export default ' + body.replace('(term)', '(term:string)'));
+      const result = reviewPorts({ [source]: target });
+      await assert.rejects(apply(saved(), false, false), /SERVICE_IDENTITY_REVIEW/);
+      const dir = 'build' + index;
+      write(dir + '/package.json', json({ name: 'test', main: 'dist/index.js' }));
+      write(dir + '/dist/index.js', 'exports.ServiceExports={ClientVocabularyService:' + body + '};');
+      // Check actual compiled metadata independently of the source inventory.
+      await assert.rejects(
+        verifyServiceRuntime(
+          file(dir),
+          result.providers.map(p => ({ ...p, serviceIdentity: undefined })),
+          {}
+        ),
+        /SERVICE_IDENTITY_REVIEW/
+      );
+      write('old/' + source, 'module.exports={lookup(term){return term}}');
+      assert(reviewPorts({ [source]: target }).findings.some(f => f.code === 'SERVICE_IDENTITY_REVIEW'));
+    }
+  });
+
+  it('blocks case-insensitive collisions between distinct service providers in either Sails namespace', async () => {
+    for (const key of ['identity', 'globalId']) {
+      const mapping: Record<string, string> = {};
+      const exports: string[] = [];
+      for (const [name, alias] of [
+        ['FirstService', 'SharedDirectory'],
+        ['SecondService', 'sharedDIRECTORY'],
+      ]) {
+        const other = key === 'identity' ? 'globalId' : 'identity';
+        const body = '{' + other + ':"' + name + '",' + key + ':"' + alias + '",lookup(){return true}}';
+        const src = 'api/services/' + name + '.js',
+          dest = 'src/ports/' + name + '.ts';
+        write('old/' + src, 'module.exports=' + body);
+        write('new/' + dest, 'export default ' + body);
+        mapping[src] = dest;
+        exports.push(name + ':' + body);
+      }
+      const result = reviewPorts(mapping);
+      assert.deepEqual(
+        result.findings
+          .filter(f => f.code === 'SERVICE_IDENTITY_REVIEW')
+          .map(f => f.file)
+          .sort(),
+        Object.keys(mapping)
+      );
+      await assert.rejects(apply(saved(), false, false), /SERVICE_IDENTITY_REVIEW/);
+      write(key + '/package.json', json({ name: 'test', main: 'dist/index.js' }));
+      write(key + '/dist/index.js', 'exports.ServiceExports={' + exports.join(',') + '};');
+      await assert.rejects(verifyServiceRuntime(file(key), result.providers, {}), /SERVICE_IDENTITY_REVIEW/);
+    }
+  });
+
   it('uses the explicit Sails identity for jobs and qualified triggers and the global for bare triggers', async () => {
     const source = 'api/services/DirectoryService.js',
       target = 'src/ports/directory.ts';

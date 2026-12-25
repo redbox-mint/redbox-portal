@@ -1,5 +1,14 @@
+import { serviceCollisions } from './service-names';
+import { resolveLiteral } from './bindings';
 import type { ServiceIdentity } from './commonjs-exports';
-import { asyncLifecycle, defaultExport, credentialInCode, implemented, publicMethods } from './port-checks';
+import {
+  asyncLifecycle,
+  defaultExport,
+  credentialInCode,
+  implemented,
+  propertyKey,
+  publicMethods,
+} from './port-checks';
 import * as ts from 'typescript';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
@@ -154,6 +163,18 @@ function automatic(ast: ts.SourceFile, provider: Provider, files: Set<string>, e
   return [...imports, 'export default ' + printer.printNode(ts.EmitHint.Expression, value, ast) + ';', ''].join('\n');
 }
 
+function literalIdentity(node: ts.Node | undefined): ServiceIdentity {
+  const result: ServiceIdentity = {};
+  if (node && ts.isObjectLiteralExpression(node))
+    for (const prop of node.properties) {
+      if (!ts.isPropertyAssignment(prop) && !ts.isShorthandPropertyAssignment(prop)) continue;
+      const key = propertyKey(prop.name);
+      const value = resolveLiteral(ts.isPropertyAssignment(prop) ? prop.initializer : prop.name);
+      if ((key === 'identity' || key === 'globalId') && ts.isStringLiteralLike(value)) result[key] = value.text;
+    }
+  return result;
+}
+
 export function planCode(
   from: string,
   to: string,
@@ -167,6 +188,8 @@ export function planCode(
   const files = new Set(inputs.filter(i => i.hash).map(i => i.file));
   const sources = new Map<string, string>();
   const providers: Provider[] = [];
+  const services: Provider[] = [];
+  const ports: Provider[] = [];
   const pending = new Set([...files].filter(file => /^(?:typescript\/)?api\//.test(file)));
   const ids = new Set<string>();
   for (const file of pending) {
@@ -201,6 +224,13 @@ export function planCode(
       const child = resolveLocal(files, file, ref);
       if (child && /^typescript\/(lib|helpers)\//.test(child)) pending.add(child);
     }
+    let expected: string[] | undefined;
+    if (kind === 'Services') {
+      const identity = literalIdentity(defaultExport(ast));
+      expected = publicMethods(ast, identity);
+      if (Object.keys(identity).length) provider.serviceIdentity = identity;
+      services.push(provider);
+    }
     if (port && /^src\/ports\/[A-Za-z][\w-]*\.ts$/.test(port)) {
       provider.target = port;
       provider.manual = id;
@@ -221,9 +251,8 @@ export function planCode(
         }
       }
       if (['Services', 'Controllers', 'WebserviceControllers'].includes(kind)) {
-        const identity: ServiceIdentity = {};
-        const expected = publicMethods(ast, identity);
-        if (kind === 'Services' && Object.keys(identity).length) provider.serviceIdentity = identity;
+        if (kind === 'Services') ports.push({ ...provider, serviceIdentity: literalIdentity(exp) });
+        else expected = publicMethods(ast);
         if (!expected || expected.some(method => !provider.methods.includes(method)))
           report(file, 'PORT_METHOD_REVIEW');
       }
@@ -248,6 +277,10 @@ export function planCode(
     if (kind !== 'Helper') item.registration = 'registerRedbox' + kind;
     providers.push(provider);
   }
+  const conflicts = new Set([...serviceCollisions(services)].map(p => p.file));
+  if (ports.length)
+    for (const p of serviceCollisions([...services.filter(p => !p.manual), ...ports])) conflicts.add(p.file);
+  for (const file of conflicts) report(file, 'SERVICE_IDENTITY_REVIEW');
   const graph = new Map<string, string[]>();
   for (const p of providers) {
     if (p.manual) continue;
