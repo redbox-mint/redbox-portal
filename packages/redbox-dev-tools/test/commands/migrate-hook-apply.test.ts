@@ -1,3 +1,4 @@
+import { summaryFields } from '../../src/hook-migration/legacy-fields';
 import { recordEvidence } from '../../src/hook-migration/records';
 import { strict as assert } from 'node:assert';
 import * as fs from 'node:fs';
@@ -41,6 +42,144 @@ describe('migrate-hook publication', function () {
   afterEach(() => {
     sinon.restore();
     fs.rmSync(root, { recursive: true, force: true });
+  });
+
+  it('keeps optional standalone links unresolved even without a stored value', async () => {
+    const layout = readJson(path.join(__dirname, '../resources/hook-migration/v4.6.1-layout.json'));
+    fs.writeFileSync(
+      file('old/config/form.js'),
+      `const title=require('../legacy-form-config/title');
+      exports.form={forms:{draft:{fields:[title,...${json(layout)},{class:'LinkValueComponent',definition:{name:'license_other_url',type:'text'}}]},review:{fields:[title]}}};`
+    );
+    plan();
+    await apply(planFile(), false, false);
+    const { review } = reviewed(planFile());
+    const core = require('@researchdatabox/redbox-core');
+    const converted = await convert(review);
+    fs.mkdirSync(file('private'));
+    fs.writeFileSync(
+      file('private/sample.json'),
+      json({ metaMetadata: { type: 'rdmp' }, workflow: { stage: 'draft' }, metadata: { title: 'sample' } })
+    );
+    const result = await recordEvidence(
+      core,
+      review.plan,
+      converted.summary,
+      converted.emitted,
+      verifyConfig(core, review, converted.config),
+      file('private')
+    );
+    const rows = readJson(file('review/' + result.name)).contexts.find((c: any) => c.id === 'draft').rows;
+    assert.deepEqual(
+      rows.map((row: any) => row.source),
+      [['title'], ['license_other_url']]
+    );
+    assert.equal(rows.find((r: any) => r.source[0] === 'license_other_url').change, 'unresolved');
+    assert(result.blocked);
+  });
+
+  it('plans all eight unmodified v4.6.1 forms and checks their record evidence independently of publication blockers', async function () {
+    this.timeout(90000);
+    const archive = spawnSync(
+      'git',
+      ['archive', '575b56ce3faeb1ec8c7c67b6173a712ec36b4b95', 'config/form.js', 'form-config'],
+      { cwd: path.resolve(__dirname, '../../../..'), maxBuffer: 8 * 1024 * 1024 }
+    );
+    if (archive.status !== 0) return this.skip();
+    fs.mkdirSync(file('stock'));
+    assert.equal(spawnSync('tar', ['-x', '-C', file('stock')], { input: archive.stdout }).status, 0);
+    fs.mkdirSync(file('stock/node_modules'));
+    fs.symlinkSync(path.dirname(require.resolve('lodash/package.json')), file('stock/node_modules/lodash'), 'dir');
+    const forms = require(file('stock/config/form.js')).form.forms;
+    assert.equal(Object.keys(forms).length, 8);
+    fs.writeFileSync(file('old/config/form.js'), 'exports.form=' + json({ forms }) + ';');
+    const planned = plan();
+    assert.equal(new Set(planned.fields.map(f => f.form)).size, 8);
+    const draft = planned.fields.filter(f => f.form === 'dataPublication-1.0-draft');
+    for (const prefix of [
+      'related_publications',
+      'related_websites',
+      'related_metadata',
+      'related_data',
+      'related_services',
+    ])
+      assert(
+        draft.some(f => f.path === prefix + '.0.related_url' && f.mapping === 'pending'),
+        prefix
+      );
+    assert(planned.fields.some(f => f.path === 'agls:protectiveMarking_dc:type' && f.shape === 'array'));
+    const core = require('@researchdatabox/redbox-core');
+    const { nothingLogger } = require('@researchdatabox/sails-ng-common');
+    fs.mkdirSync(file('private'));
+    for (const [id, raw] of Object.entries<any>(forms)) {
+      const visitor = new core.MigrationV4ToV5FormConfigVisitor(nothingLogger);
+      const form = await visitor.start({ data: raw });
+      const fields = summaryFields(visitor.graph);
+      const type = raw.type;
+      const stage = id.split('-').at(-1);
+      const metadata = {
+        title: 'Sample',
+        description: 'Example',
+        ...(id.startsWith('existing') ? { storage_type: '@workspace-type-shared' } : { finalKeywords: ['test'] }),
+      };
+      fs.writeFileSync(file('private/sample.json'), json({ metaMetadata: { type }, workflow: { stage }, metadata }));
+      const result = await recordEvidence(
+        core,
+        planned,
+        [{ id, fields, hash: hash(json(form)), rules: [], warnings: [] }],
+        { [id]: JSON.parse(json(form)) },
+        {
+          reusableFormDefinitions: core.Config.reusableFormDefinitions,
+          workflow: { [type]: { [stage!]: { config: { form: id } } } },
+        },
+        file('private')
+      );
+      const context = readJson(file('review/' + result.name)).contexts[0];
+      assert.equal(context.id, id);
+      const rows = context.rows;
+      for (const f of fields) {
+        const original = visitor.graph.fields.get(f.path);
+        if (original.raw.definition?.id === 'form-render-complete' || original.raw.definition?.id === 'welcome')
+          assert(!rows.some((row: any) => row.path === f.path), id + ' ' + f.path);
+      }
+      // Core rejects these two complete inputs before it can emit a schema.
+      if (['default-1.0-draft', 'dataRecord-1.0-draft'].includes(id)) {
+        assert.equal(context.rule, 'record-schema.invalid-contract');
+        assert(result.blocked);
+        continue;
+      }
+      assert.equal(result.structural.passed, 1, id);
+      assert.equal(result.business.failed, 0, id);
+      const expected = id.startsWith('existing')
+        ? ['workspace-type-other_details', 'description', 'storage_locations', 'storage_locations.0']
+        : [
+            'finalKeywords.0',
+            'accessRights_url',
+            'license_identifier',
+            'startDate',
+            'endDate',
+            ...[
+              'related_publications',
+              'related_websites',
+              'related_metadata',
+              'related_data',
+              'related_services',
+            ].flatMap(group => ['related_url', 'related_title', 'related_notes'].map(key => group + '.0.' + key)),
+          ];
+      for (const key of expected) {
+        assert.deepEqual(
+          rows.filter((row: any) => row.source.join('.') === key).map((row: any) => row.change),
+          ['unchanged'],
+          id + ' ' + key
+        );
+      }
+      assert(!rows.some((r: any) => r.change === 'moved'), id);
+      if (id.startsWith('dataPublication'))
+        assert(
+          rows.some((r: any) => r.source?.join('.') === 'license_other_url' && r.change === 'unresolved'),
+          id
+        );
+    }
   });
 
   it('compares stock v4.6.1 draft and dataRecord controls against their compiled metadata', async () => {

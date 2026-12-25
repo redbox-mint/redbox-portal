@@ -1,0 +1,77 @@
+[
+  {
+    "class": "TabOrAccordionContainer",
+    "compClass": "TabOrAccordionContainerComponent",
+    "definition": {
+      "id": "mainTab",
+      "accContainerClass": "view-accordion",
+      "expandAccordionsOnOpen": true,
+      "fields": [
+        {
+          "class": "Container",
+          "editOnly": true,
+          "definition": {
+            "id": "welcome",
+            "label": "@dmpt-welcome-tab",
+            "active": true,
+            "fields": [
+              {
+                "class": "Container",
+                "compClass": "TextBlockComponent",
+                "definition": {
+                  "value": "@dmpt-welcome-heading",
+                  "type": "h3"
+                }
+              },
+              {
+                "class": "Container",
+                "compClass": "TextBlockComponent",
+                "definition": {
+                  "value": "@dmpt-welcome-par1"
+                }
+              },
+              {
+                "class": "Container",
+                "compClass": "TextBlockComponent",
+                "definition": {
+                  "value": "@dmpt-welcome-par2"
+                }
+              },
+              {
+                "class": "Container",
+                "compClass": "TextBlockComponent",
+                "definition": {
+                  "value": "@dmpt-welcome-par3"
+                }
+              },
+              {
+                "class": "Container",
+                "compClass": "TextBlockComponent",
+                "definition": {
+                  "value": "@dmpt-welcome-par4"
+                }
+              }
+            ]
+          }
+        }
+      ]
+    }
+  },
+  {
+    "class": "Container",
+    "definition": {
+      "id": "form-render-complete",
+      "label": "Test",
+      "fields": [
+        {
+          "class": "Container",
+          "compClass": "TextBlockComponent",
+          "definition": {
+            "value": "will be empty",
+            "type": "span"
+          }
+        }
+      ]
+    }
+  }
+]

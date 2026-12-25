@@ -1,3 +1,5 @@
+import { LegacyFormGraph } from '@researchdatabox/redbox-core/dist/visitor/migration-contracts';
+import { legacyPaths } from './legacy-fields';
 import { stockLabel } from './seed-inventory';
 import { serviceProvider } from './service-names';
 import { credentialComment, credentialSink, publicMethods } from './port-checks';
@@ -560,15 +562,18 @@ export function discover(root: string, inputs: Input[], report: Report, base = f
 }
 
 export function fieldsOf(config: Config) {
-  const fields: { form: string; path?: string; component?: string; shape: string; validators: string[];
+  const fields: { form: string; pointer?: string; path?: string; component?: string; shape: string; validators: string[];
     lookup?: { source: string; id?: string; labelField?: string; valueField?: string };
     recordType?: string; references?: ReturnType<typeof fieldLinks>;
     activeValidators?: Record<string, string[]>; requiredIfHasValue?: string[]; targetStep?: string;
     options?: string; mapping: string }[] = [];
   const forms = object(config.form) ? config.form.forms : config.forms;
-  function walk(form: string, controls: Value) {
+  function walk(form: string, controls: Value, graph: LegacyFormGraph, paths: ReturnType<typeof legacyPaths>, parent = '') {
     if (!Array.isArray(controls)) return;
-    for (const field of controls) {
+    for (const [index, field] of controls.entries()) {
+      const pointer = parent + '/fields/' + index;
+      const legacy = graph.fields.get(pointer);
+      const entry = paths.get(pointer);
       if (!object(field)) {
         fields.push({ form, shape: 'unknown', validators: [], mapping: 'pending' });
         continue;
@@ -595,8 +600,8 @@ export function fieldsOf(config: Config) {
           valueField: source === 'namedQuery' ? String(definition.valueFieldName ?? definition.valueField ?? 'value').trim() || 'value'
             : typeof definition.valueField === 'string' ? definition.valueField : undefined } : undefined;
       fields.push({ form, lookup, recordType: references.recordType, references: Object.keys(references).length ? references : undefined,
-        path: typeof name === 'string' ? name : undefined, component,
-        shape: component?.startsWith('Repeatable') ? 'array' : /^(TextField|TextArea)$/.test(component ?? '') ? 'string' : 'unknown',
+        pointer, path: entry && !entry.presentation && (legacy?.rowTemplate || typeof name === 'string') ? entry.source.join('.') || undefined : undefined, component,
+        shape: legacy?.shape ?? 'unknown',
         validators: rules,
         activeValidators: object(definition.activeValidators) ? Object.fromEntries(
           Object.entries(definition.activeValidators).map(([scope, names]) => [scope,
@@ -606,11 +611,14 @@ export function fieldsOf(config: Config) {
         targetStep: typeof definition.targetStep === 'string' ? definition.targetStep : undefined,
         options: Array.isArray(definition.options) ? hash(JSON.stringify(definition.options)) : undefined, mapping: 'pending' });
       // Event mappings also have a fields property, but contain binding names.
-      walk(form, definition.fields ?? field.fields);
+      walk(form, definition.fields ?? field.fields, graph, paths, pointer + '/definition');
     }
   }
   if (object(forms)) for (const [form, definition] of Object.entries(forms)) {
-    if (object(definition)) walk(form, definition.fields);
+    if (object(definition)) {
+      const graph = new LegacyFormGraph(definition);
+      walk(form, definition.fields, graph, legacyPaths(graph));
+    }
   }
   return fields;
 }

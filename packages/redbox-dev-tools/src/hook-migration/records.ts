@@ -5,17 +5,12 @@ import { nothingLogger } from '@researchdatabox/sails-ng-common';
 import type { convert, Review, Runtime } from './convert';
 import { Blocked } from './bootstrap';
 import { hash, json, safePath, separate } from './files';
-import { credentialPath } from './static-config';
+import { safeFieldKey } from './legacy-fields';
 
 type Summary = Awaited<ReturnType<typeof convert>>['summary'];
-type Field = Summary[number]['fields'][number];
+type Field = Omit<Summary[number]['fields'][number], 'source'> & { source?: string[] };
 type Decision = Review['plan']['recordDecisions'][number];
 type Change = 'unchanged' | 'unresolved' | 'missing' | 'moved' | 'reshaped' | 'narrowed';
-export const safeFieldKey = (key: string) =>
-  /^[a-zA-Z_][\w-]*(?::[\w-]+)*$/.test(key) &&
-  !['__proto__', 'prototype', 'constructor'].includes(key) &&
-  !credentialPath([key], 'field');
-
 function resolve(root: ContractNode, keys: string[]): ContractNode | undefined {
   let node: ContractNode = root;
   for (const key of keys) {
@@ -51,7 +46,7 @@ export function compareField(field: Field, contract: RecordContract, fields: Fie
   const target = inferred
     ? [...arrayBindings[0].dataModel.map(String), '0']
     : (bindings[0]?.dataModel.map(String) ?? []);
-  const source = [
+  const source = field.source ?? [
     ...parents.flatMap(f => [f.name, ...(f.shape === 'array' ? ['0'] : [])]),
     ...(template ? [] : [field.name]),
   ].flatMap(n => n?.split('.') ?? []);
@@ -235,7 +230,7 @@ export async function recordEvidence(
           return { ...row, evidence, reviewed };
         });
       for (const item of plan.fields.filter(f => f.form === id)) {
-        if (item.path && !legacy.fields.some(f => f.name === item.path)) {
+        if (item.path && !legacy.fields.some(f => f.path === item.pointer)) {
           unresolved++;
           rows.push({
             path: '',
