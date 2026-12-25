@@ -26,3 +26,7 @@ tests {
     expect(body).to.contain(" case ");
   });
 }
+
+script:pre-request {
+  require("./bruno-helpers.js").guard(bru, req);
+}

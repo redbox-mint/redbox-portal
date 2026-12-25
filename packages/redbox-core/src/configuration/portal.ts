@@ -1,3 +1,6 @@
+import { reporting, reportingLimitsSchema } from '../config/reporting.config';
+import { generationDefaults } from '../config/generationDefaults';
+import { generationSchema, completeGenerationSchema } from './generation';
 import { z } from 'zod';
 import Ajv from 'ajv';
 import { DateTime } from 'luxon';
@@ -17,12 +20,12 @@ import { i18n } from '../config/i18n.config';
 import { vocab } from '../config/vocab.config';
 import { solr } from '../config/solr.config';
 import { search } from '../config/search.config';
+import { recordGraphql } from '../config/recordGraphql.config';
 import { namedQuery } from '../config/namedQuery.config';
 import { action } from '../config/action.config';
 import { jsonld } from '../config/jsonld.config';
 import { emailnotification } from '../config/emailnotification.config';
 import { appConfigSecrets } from '../config/appConfigSecrets.config';
-import { branding } from '../config/branding.config';
 import { brandingConfigurationDefaults } from '../config/brandingConfigurationDefaults.config';
 import { auth } from '../config/auth.config';
 import { csp } from '../config/csp.config';
@@ -38,7 +41,7 @@ import { orcid } from '../config/orcid.config';
 import { mint } from '../config/mint.config';
 import { peopleSearch } from '../config/peopleSearch.config';
 import { figshareDev } from '../config/figshareDev.config';
-import { agendaQueueDefaultJobs } from '../config/agendaQueueJobs';
+import { createAgendaJobs } from '../config/agendaQueueJobs';
 import {
   deploymentDefaults,
   deploymentSchema,
@@ -48,6 +51,8 @@ import {
 import { loadStartupConfiguration } from './loading';
 import {
   ConfigurationError,
+  own,
+  ownOptions,
   resolveStartupConfiguration,
   type ConfigurationLayer,
   type ConfigurationInput,
@@ -93,9 +98,34 @@ const sanitizer = z
     globalSettings: z.record(z.string(), z.boolean()),
   })
   .strict();
+const maxTimerMs = 2_147_483_647;
+function duration(unitMs: number, maximum = Number.MAX_SAFE_INTEGER) {
+  return z
+    .number()
+    .positive()
+    .refine(value => {
+      const ms = value * unitMs;
+      return Number.isSafeInteger(ms) && ms > 0 && ms <= maximum;
+    });
+}
 const pipeline = z
   .object({
-    auditing: z.object({ enabled: z.boolean(), recordAuditJobName: z.string().min(1) }).strict(),
+    calendarTimeZone: z
+      .string()
+      .min(1)
+      .refine(zone => DateTime.fromMillis(0, { zone }).isValid)
+      .optional(),
+    auditing: z
+      .object({
+        writeTimeoutMs: positive.max(maxTimerMs).optional(),
+        retryDelayMs: positive.max(maxTimerMs).optional(),
+        maxConcurrentWrites: positive.max(1024).optional(),
+        writeAttempts: positive.max(10).optional(),
+        recordAuditRecoveryJobName: z.string().min(1).optional(),
+        enabled: z.boolean(),
+        recordAuditJobName: z.string().min(1),
+      })
+      .strict(),
     baseUrl: z.object({ redbox: z.string(), mint: z.string() }).strict(),
     maxUploadSize: positive,
     mongodbDisk: z.string(),
@@ -124,12 +154,26 @@ const pipeline = z
         })
         .strict()
     ),
-    export: z.object({ maxRecords: positive }).strict(),
+    export: z
+      .object({
+        maxRecords: positive,
+        background: z
+          .object({
+            diskName: z.string().min(1).optional(),
+            retentionHours: duration(3_600_000).optional(),
+            maxRunMinutes: duration(60_000, maxTimerMs).optional(),
+            maxQueueMinutes: duration(60_000).optional(),
+          })
+          .strict()
+          .optional(),
+      })
+      .strict(),
     transfer: z.object({ maxRecordsPerPage: positive }).strict(),
     search: z.object({ returnFields: strings, maxRecordsPerPage: positive }).strict(),
     attachments: z
       .object({
         path: z.string(),
+        maxChunkSize: positive.optional(),
         store: z.enum(['file', 's3']).optional(),
         file: z.object({ directory: z.string() }).strict().optional(),
         s3: z
@@ -196,6 +240,8 @@ const sessionSchema = deploymentSchema.shape.redboxSession.unwrap();
 export const portalSchema = deploymentSchema
   .extend({
     redboxSession: z.object(sessionSchema.shape).partial().strict(),
+    generation: generationSchema,
+    reporting: z.strictObject({ enabled: z.boolean(), limits: reportingLimitsSchema.partial() }).partial(),
     auth: authBootstrap,
     logging: z.object({ level: z.enum(['trace', 'debug', 'info', 'warn', 'error', 'fatal', 'silent']) }).strict(),
     page: z.object({ landingPath: z.string().regex(/^\/(?!\/)/), noCache: strings }).strict(),
@@ -213,6 +259,7 @@ export const portalSchema = deploymentSchema
     appmode: z
       .object({
         bootstrapAlways: z.boolean(),
+        refreshConfiguredDefinitions: z.boolean().optional(),
         hidePlaceholderPages: z.boolean(),
         features: data.optional(),
         flags: data.optional(),
@@ -282,6 +329,14 @@ export const portalSchema = deploymentSchema
     solr: data,
     search: data,
     namedQuery: data,
+    recordGraphql: z.object({
+      enabled: z.boolean(), cacheEntries: z.number().int().min(1).max(64),
+      maxVariants: z.number().int().min(1).max(100), cursorSecret: z.string().min(32).max(4096).optional(),
+      reportExport: z.object({
+        maxRows: z.number().int().positive(), maxPages: z.number().int().positive(),
+        timeoutMs: z.number().int().positive(), maxBytes: z.number().int().positive(),
+      }).strict().optional(),
+    }).strict(),
     action: definitions,
     jsonld: z
       .object({ addJsonLdContext: z.boolean(), contexts: z.record(z.string(), z.record(z.string(), z.string())) })
@@ -335,6 +390,7 @@ export const portalSchema = deploymentSchema
         pdfPrefix: z.string(),
         readinessStrategy: z.enum(['networkIdle', 'selector', 'jsFlag', 'networkIdle+selector']),
         readinessTimeout: nonnegative,
+        waitForRelatedData: z.boolean().optional(),
         networkIdleTime: nonnegative,
         waitForSelector: z.string(),
         waitForFunction: z.string(),
@@ -407,27 +463,37 @@ export const portalSchema = deploymentSchema
     redbox: z.object({ apiKey: z.string().optional() }).strict(),
   })
   .strict();
-const completePortalSchema = portalSchema.extend({ redboxSession: sessionSchema });
+const completePortalSchema = portalSchema.extend({
+  redboxSession: sessionSchema, generation: completeGenerationSchema,
+  reporting: z.strictObject({ enabled: z.boolean(), limits: reportingLimitsSchema }),
+});
 export type PortalConfiguration = z.infer<typeof completePortalSchema> & PortalDomainConfiguration;
-const validateDomains = new Ajv({
-  strict: false,
-  allErrors: false,
-  formats: {
-    'date-time': (value: string) =>
-      /^\d{4}-\d{2}-\d{2}[Tt]\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:[Zz]|[+-]\d{2}:\d{2})$/.test(value) &&
-      DateTime.fromISO(value, { setZone: true }).isValid,
-  },
-}).compile<PortalDomainConfiguration>(domainSchema);
+function compileDomains() {
+  return new Ajv({
+    strict: false,
+    allErrors: false,
+    formats: {
+      'date-time': (value: string) =>
+        /^\d{4}-\d{2}-\d{2}[Tt]\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:[Zz]|[+-]\d{2}:\d{2})$/.test(value) &&
+        DateTime.fromISO(value, { setZone: true }).isValid,
+    },
+  }).compile<PortalDomainConfiguration>(domainSchema);
+}
+let domainValidator: ReturnType<typeof compileDomains> | undefined;
 
-/** Only known executable sanitizer hooks survive startup resolution. Validators are owned code, not configuration. */
+/** Only known sanitizer hooks and job backoffs survive startup resolution. Validators are owned code, not configuration. */
 const executablePaths = [
+  'agendaQueue.jobs.RecordsService-RecoverRecordAudit.options.backoff',
+  'agendaQueue.jobs.RecordsService-ReconcilePostCommitSave.options.backoff',
   'dompurify.hooks.afterSanitizeAttributes',
   'dompurify.hooks.beforeSanitizeElements',
   'dompurify.hooks.afterSanitizeElements',
 ] as const;
 
 /** Complete core data without importing the legacy config barrel, Pino logger or environment readers. */
-export function portalDefaults(environment = 'development'): ConfigurationLayer {
+function portalData(environment = 'development') {
+  // Branding loads the theme token catalogue. Keep it out of deployment-only imports.
+  const { branding } = require('../config/branding.config') as typeof import('../config/branding.config');
   const deployment = deploymentDefaults(environment);
   const profiles = Object.fromEntries(
     Object.entries(dompurify.profiles)
@@ -449,9 +515,11 @@ export function portalDefaults(environment = 'development'): ConfigurationLayer 
     source: 'core',
     values: {
       ...deployment.values,
+      generation: generationDefaults(),
+      reporting: { enabled: reporting.enabled, limits: { ...reporting.limits } },
       agendaQueue: {
         options: deployment.values.agendaQueue && Reflect.get(deployment.values.agendaQueue, 'options'),
-        jobs: agendaQueueDefaultJobs,
+        jobs: createAgendaJobs(),
       },
       redboxSession: { name: 'redbox.sid', adapter: 'mongo', mongoUrl: 'mongodb://mongodb:27017/sessions' },
       logging: { level: 'info' },
@@ -475,6 +543,7 @@ export function portalDefaults(environment = 'development'): ConfigurationLayer 
       solr,
       search,
       namedQuery,
+      recordGraphql,
       action,
       jsonld,
       emailnotification,
@@ -501,9 +570,25 @@ export function portalDefaults(environment = 'development'): ConfigurationLayer 
     },
   };
 }
+export function portalDefaults(environment = 'development'): ConfigurationLayer {
+  return portalData(environment);
+}
 const text = (path: string[]): ConfigurationInput => ({ path, parse: value => value });
 export const portalEnvironmentInputs: Readonly<Record<string, ConfigurationInput>> = {
   ...deploymentEnvironmentInputs,
+  REDBOX_GENERATION_ENABLED: {
+    path: ['generation', 'enabled'],
+    parse: value => z.stringbool({ truthy: ['true'], falsy: ['false'] }).parse(value),
+  },
+  REDBOX_GENERATION_ARTIFACTS_ENCRYPTION_KEY_REF: text(['generation', 'artifacts', 'encryptionKeyRef']),
+  REDBOX_GENERATION_QUEUE_CONCURRENCY: {
+    path: ['generation', 'queue', 'concurrency'],
+    parse: value => Number(z.string().regex(/^\d+$/).parse(value)),
+  },
+  REDBOX_GENERATION_QUEUE_LOCK_LIFETIME_MS: {
+    path: ['generation', 'queue', 'lockLifetimeMs'],
+    parse: value => Number(z.string().regex(/^\d+$/).parse(value)),
+  },
   REDBOX_ADMIN_USER: text(['brandingConfigurationDefaults', 'auth', 'local', 'default', 'adminUser']),
   REDBOX_ADMIN_PASSWORD: text(['brandingConfigurationDefaults', 'auth', 'local', 'default', 'adminPw']),
   REDBOX_ADMIN_EMAIL: text(['brandingConfigurationDefaults', 'auth', 'local', 'default', 'email']),
@@ -524,9 +609,24 @@ export async function loadPortalConfiguration(
     argv?: readonly string[];
   } = {}
 ): Promise<Readonly<PortalConfiguration>> {
+  options = ownOptions(options, 'startup');
+  const core = portalData(options.environment);
+  // Fresh opt-in native deployments need exact read grants alongside the
+  // Admin wildcard. Site overrides and existing persisted policy still win.
+  if (own(options.env ?? {}, 'RBPORTAL_MCP_ENABLED', 'environment inputs') === 'true' &&
+      options.extensions?.providers.some(p => own(p, 'name', 'extension') === '@researchdatabox/redbox-mcp')) {
+    core.values.auth = { ...auth, rules: [...auth.rules,
+      { path: '/:branding/:portal/admin/mcp', role: 'Librarians', can_read: true },
+      { path: '/:branding/:portal/admin/mcp/status', role: 'Librarians', can_read: true },
+    ] };
+  }
+  // Defer only the derived options. An explicit Agenda value, even one equal
+  // to the default, must take precedence over the selected generation queue.
+  const execute = core.values.generation.queue.executeJobName;
+  delete core.values.agendaQueue.jobs[execute].options;
   const snapshot = await loadStartupConfiguration({
     schema: portalSchema,
-    core: portalDefaults(options.environment),
+    core,
     extensions: options.extensions,
     files: options.files,
     env: options.env,
@@ -537,11 +637,23 @@ export async function loadPortalConfiguration(
   });
   // Inputs can fill a session section across layers. Complete validation is still
   // offline, before any client, logger worker, listener or domain construction.
+  const jobs = snapshot.agendaQueue.jobs;
+  const defaults = createAgendaJobs(snapshot.generation.queue)[execute].options;
   const configuration = resolveStartupConfiguration({
     schema: completePortalSchema,
-    core: { source: 'final portal configuration', values: snapshot },
+    core: {
+      source: 'final portal configuration',
+      values: {
+        ...snapshot,
+        agendaQueue: {
+          ...snapshot.agendaQueue,
+          jobs: { ...jobs, [execute]: { ...jobs[execute], options: { ...defaults, ...jobs[execute].options } } },
+        },
+      },
+    },
     executablePaths,
   });
+  const validateDomains = (domainValidator ??= compileDomains());
   if (!validateDomains(configuration)) {
     const error = validateDomains.errors?.[0];
     throw new ConfigurationError(

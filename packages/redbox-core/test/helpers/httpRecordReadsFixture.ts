@@ -1,9 +1,10 @@
 import * as sinon from 'sinon';
 import { httpRouteFixture } from './httpRouteFixture';
-import { mountRecordReadRoutes } from '../../src/http/express/recordReads';
+import { mountRecordReadRoutes, type RecordReadHttpInput } from '../../src/http/express/recordReads';
 
 /** Real record-read routes with explicit and independently observable domain ports. */
-export async function httpRecordReadsFixture() {
+export async function httpRecordReadsFixture(records?: Omit<RecordReadHttpInput['records'], 'getConsumerView'>, translate: RecordReadHttpInput['translate'] = key => key) {
+  const getConsumerView = sinon.stub();
   const storage = Object.fromEntries(
     [
       'getMeta',
@@ -29,6 +30,11 @@ export async function httpRecordReadsFixture() {
     mountRecordReadRoutes(router, {
       ...input,
       storage: storage as any,
+      records: Object.assign(records ?? {
+        getRecords: storage.getRecords,
+        getRecordsForDisplay: storage.getRecords,
+        getDeletedRecords: storage.getDeletedRecords,
+      }, { getConsumerView }),
       schemas,
       forms,
       audit,
@@ -37,8 +43,8 @@ export async function httpRecordReadsFixture() {
       search,
       returnFields: [],
       maxRows: 1000,
-      translate: key => key,
+      translate,
     })
   );
-  return { ...f, storage, schemas, forms, audit, contextVariables, recordTypes, search };
+  return { ...f, getConsumerView, storage, schemas, forms, audit, contextVariables, recordTypes, search };
 }

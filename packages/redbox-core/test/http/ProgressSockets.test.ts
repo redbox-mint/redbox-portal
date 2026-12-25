@@ -5,13 +5,13 @@ import type { AddressInfo } from 'node:net';
 import { io } from 'socket.io-client';
 import { of } from 'rxjs';
 import { ProgressSockets } from '../../src/http/express/progressSockets';
-import { initializePersistence, cleanupPersistence } from '../../src/persistence/runtime';
+import { initializeOwnedPersistence, cleanupPersistence } from '../../src/persistence/runtime';
 import type { RecordModel } from '../../src/model/storage/RecordModel';
 
 describe('progress socket handshake ownership', () => {
   it('does not deliver an authorized emit after unsubscribe has acknowledged', async () => {
     const owner = { config: {}, log: { warn() {} } };
-    await initializePersistence(owner);
+    await initializeOwnedPersistence(owner);
     const server = createServer();
     const actor = { id: 'user', username: 'user', roles: [{ id: 'role', brandId: 'brand' }] };
     const record = { redboxOid: 'record', metaMetadata: { brandId: 'brand' } } as RecordModel;
@@ -73,7 +73,7 @@ describe('progress socket handshake ownership', () => {
   });
   it('acknowledges concurrent subscriptions while the same room intent remains current', async () => {
     const owner = { config: {}, log: { warn() {} } };
-    await initializePersistence(owner);
+    await initializeOwnedPersistence(owner);
     const server = createServer();
     const actor = { id: 'user', username: 'user', roles: [{ id: 'role', brandId: 'brand' }] };
     const record = { redboxOid: 'record', metaMetadata: { brandId: 'brand' } } as RecordModel;
@@ -134,7 +134,7 @@ describe('progress socket handshake ownership', () => {
   });
   it('keeps an unsubscribe ahead of an older pending join and preserves a later join', async () => {
     const owner = { config: {}, log: { warn() {} } };
-    await initializePersistence(owner);
+    await initializeOwnedPersistence(owner);
     const server = createServer();
     const actor = { id: 'user', username: 'user', roles: [{ id: 'role', brandId: 'brand' }] };
     const record = { redboxOid: 'record', metaMetadata: { brandId: 'brand' } } as RecordModel;
@@ -203,7 +203,7 @@ describe('progress socket handshake ownership', () => {
   });
   it('retains no session binding when the client disconnects during authentication', async () => {
     const owner = { config: {}, log: { warn() {} } };
-    await initializePersistence(owner);
+    await initializeOwnedPersistence(owner);
     const server = createServer();
     const actor = { id: 'user', username: 'user', roles: [{ id: 'role', brandId: 'brand' }] };
     const authenticating = Promise.withResolvers<void>();

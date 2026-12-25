@@ -31,3 +31,7 @@ tests {
     expect(res.getBody().errors[0].code).to.equal("stale-revision");
   });
 }
+
+script:pre-request {
+  require("./bruno-helpers.js").guard(bru, req);
+}

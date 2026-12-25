@@ -19,7 +19,7 @@ describe('owned query reads on Mongo and Solr', () => {
     const text = await response.text();
     return { response, body: text ? JSON.parse(text) : {} };
   }
-  it('mounts exactly the accepted 25 declarations', () => assert.equal(queryReadRoutes.length, 25));
+  it('mounts exactly the accepted 28 declarations', () => assert.equal(queryReadRoutes.length, 28));
   it('reads persisted report configurations through API and admin variants', async () => {
     for (const prefix of ['/api', '/admin']) {
       const list = await read(prefix + '/report-config');
@@ -67,7 +67,15 @@ describe('owned query reads on Mongo and Solr', () => {
       headers: { ...f.headers, 'Content-Type': 'application/json' },
       body: JSON.stringify(body),
     });
+    const previewResponse = api.clone();
     assert.equal(api.status, 200, await api.text());
+    const preview = await previewResponse.json();
+    assert.equal(preview.valid, true);
+    assert.equal(preview.success, true);
+    assert.equal(preview.deadlineEnforced, true);
+    assert.equal(preview.total, 2);
+    assert.deepEqual(preview.records.map((row: { oid: string }) => row.oid).sort(), ['private-record', 'read-record']);
+    assert.ok(!JSON.stringify(preview.records).includes('other-record'));
     assert.equal(await f.reports.getConfig(Object.assign({}, f.brand) as never, 'preview'), null);
     const browser = await fetch(f.url + '/default/rdmp/admin/report-config/preview', {
       method: 'POST',

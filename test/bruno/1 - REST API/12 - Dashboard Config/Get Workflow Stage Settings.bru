@@ -33,3 +33,7 @@ tests {
     expect(data.settings.tableConfig).to.have.all.keys("rowConfig", "rowRulesConfig", "groupRowConfig", "groupRowRulesConfig", "formatRules");
   });
 }
+
+script:pre-request {
+  require("./bruno-helpers.js").guard(bru, req);
+}

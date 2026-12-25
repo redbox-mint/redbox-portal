@@ -21,7 +21,8 @@ const initial = (): FigshareSyncModel => ({
 });
 /** Exercise the actual typed plan construction with an offline runtime result boundary. */
 function fixture(read: () => object, write: () => Promise<object | null>) {
-  const client = createCorePrismaClient(new MongoClient('mongodb://192.0.2.1/unit'), 'unit');
+  const clientForTest = new MongoClient('mongodb://192.0.2.1/unit');
+  const client = createCorePrismaClient(clientForTest, 'unit');
   return prismaFigshareRepository({
     query: client.query,
     runtime: async () => ({
@@ -29,7 +30,7 @@ function fixture(read: () => object, write: () => Promise<object | null>) {
         return { toArray: async () => (plan.command.kind === 'aggregate' ? [{ state: read() }] : [await write()]) };
       },
     }),
-  } as unknown as CorePrismaClient);
+  } as unknown as CorePrismaClient, clientForTest.db('unit'));
 }
 describe('Figshare durable repository boundary', () => {
   it('bounds unmatched CAS retries and never treats contention as successful persistence', async () => {

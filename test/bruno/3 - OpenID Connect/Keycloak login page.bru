@@ -16,7 +16,6 @@ headers {
   Cache-Control: no-cache
   Connection: keep-alive
   Pragma: no-cache
-  Referer: {{host}}/default/rdmp/user/login
   Sec-Fetch-Dest: document
   Sec-Fetch-Mode: navigate
   Sec-Fetch-Site: same-origin
@@ -28,9 +27,6 @@ headers {
   sec-ch-ua-platform: "macOS"
 }
 
-script:post-response {
-  bru.setVar("kc_cookie",res.headers['set-cookie']);
-}
 
 tests {
   test("Status code is 200", function () {
@@ -43,6 +39,14 @@ tests {
         throw new Error('Could not determine Keycloak login form action');
       }
 
-      bru.setVar("kc_login_url", action);
+      bru.setVar("kc_login_url", require("./bruno-helpers.js").destination(bru, action, true));
   });
+}
+
+script:pre-request {
+  require("./bruno-helpers.js").guard(bru, req, true);
+}
+
+script:post-response {
+  require("./bruno-helpers.js").capture(bru, req, res, "kc_cookie", "rotate");
 }

@@ -31,6 +31,12 @@ export async function httpRouteFixture(
   app.set('query parser', 'extended');
   app.use(httpBodyParser());
   const router = express.Router();
+  router.get('/:branding/:portal/listDeletedRecords', (req, _res, next) => {
+    Reflect.set(req, 'session', { authenticationVersion: 6, passport: { user: context.actor.id } });
+    Reflect.set(req, 'user', context.actor);
+    Reflect.set(req, 'isAuthenticated', () => true);
+    next();
+  });
   const input = {
     policies: createHttpPolicies(context.input),
     policyConfiguration: { '*': ['brandingAndPortal', 'isWebServiceAuthenticated', 'brandActor', 'checkAuth'] },

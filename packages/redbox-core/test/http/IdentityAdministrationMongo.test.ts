@@ -1,10 +1,14 @@
+import { ensureConfigurationPersistenceIndexes } from '../../src/persistence/configuration/preflight';
+import { initializeOwnedConfigurationPersistence } from '../../src/persistence/configuration/runtime';
+import { SavedGridError } from '../../src/queries/savedGrid';
+import { queryPorts, reportPorts, queryErrors } from '../helpers/pageQueryPorts';
 import { mountVocabularyAdministrationRoutes } from '../../src/http/express/vocabularyAdministration';
 import { createServer } from 'node:http';
 import { once } from 'node:events';
 import { Services as Vocabulary } from '../../src/vocabulary/Vocabulary';
 import { Services as Rva } from '../../src/vocabulary/RvaImport';
 import { ensureVocabularyPersistenceIndexes } from '../../src/persistence/vocabulary/preflight';
-import { initializeVocabularyPersistence, getVocabularyRepositories } from '../../src/persistence/vocabulary/runtime';
+import { initializeOwnedVocabularyPersistence, getVocabularyRepositories } from '../../src/persistence/vocabulary/runtime';
 import { mountVocabularyIntegrationRoutes } from '../../src/http/express/vocabularyIntegrations';
 import type { PoliciesConfig } from '../../src/config/policies.config';
 import assert from 'node:assert/strict';
@@ -98,7 +102,7 @@ async function administrationFixture(denyAlias = false, failPreparation = false)
       const address = provider.address();
       assert(address && typeof address === 'object');
       await ensureVocabularyPersistenceIndexes(f.owner);
-      await initializeVocabularyPersistence(f.owner);
+      await initializeOwnedVocabularyPersistence(f.owner);
       const vocabularyRepository = getVocabularyRepositories(f.owner);
       vocabulary = new Vocabulary.VocabularyService({
         repository: vocabularyRepository,
@@ -193,11 +197,13 @@ async function administrationFixture(denyAlias = false, failPreparation = false)
         refreshBrand: async () => {},
         loadBrands: () => of(brand),
       });
+      await ensureConfigurationPersistenceIndexes(f.owner);
+      await initializeOwnedConfigurationPersistence(f.owner);
       const refs = getReferenceRepositories(f.owner);
       queries = new Queries.NamedQueryService({
+        ...queryPorts(f.owner),
         queries: refs.namedQueries,
         log: nothingLogger,
-        config: { namedQuery: { supportedCollections: ['user'] } },
         target: name => namedQueryTarget(f.owner, name),
         execute: (request, count) => executeNamedQuery(f.owner, request, count),
       });
@@ -209,11 +215,10 @@ async function administrationFixture(denyAlias = false, failPreparation = false)
             throw new Error('Not a query execution fixture');
           },
         },
-        config: {},
+        ...reportPorts,
         log: nothingLogger,
         portalUrl: () => '/default/rdmp',
       });
-      registerPersistenceResource(f.owner, 'administration-reports', { close: async () => reports.close() });
       const csrf = createHttpCsrf({
         origins: ['http://127.0.0.1'],
         authenticateBearer: token => f.identity.bearer(token),
@@ -239,6 +244,10 @@ async function administrationFixture(denyAlias = false, failPreparation = false)
         log: nothingLogger,
       });
       mountQueryWriteRoutes(router, {
+        validationError: queryErrors.validation, savedGridError: SavedGridError,
+        reportConfigError: Reports.ReportConfigServiceError,
+        canCreate: (brand, portal, user) => !!brand.id && !!portal && Array.isArray(user.roles) &&
+          user.roles.some(role => role.id === f.role.id && brand.id === f.brand.id),
         queries,
         reports,
         csrf,
@@ -863,10 +872,31 @@ describe('owned identity and query administration on Mongo HTTP', function () {
       });
       assert.equal(response.status, 403);
       await response.text();
+      const secondary = await blocked.identities.create('user', {
+        username: 'managed',
+        name: 'Managed',
+        email: 'managed@example.invalid',
+        type: 'local',
+        roles: [blocked.reader.id],
+      });
+      assert.notEqual(secondary.id, blocked.user.id);
+      const loadSecondary = () => blocked.identities.one('user', { id: secondary.id }, { populate: ['roles'] });
+      const before = await loadSecondary();
+      assert(before);
+      assert.equal(before.linkedPrimaryUserId, '');
+      assert.equal(before.accountLinkState, 'active');
+      assert.notEqual(before.loginDisabled, true);
+      assert.deepEqual((before.roles ?? []).map(role => (role as { id: string }).id), [blocked.reader.id]);
       await assert.rejects(
-        firstValueFrom(blocked.users.linkAccounts(blocked.user.id, 'missing', 'pilot-admin', blocked.brand.id)),
-        /owned record mutation provider/
+        firstValueFrom(blocked.users.linkAccounts(blocked.user.id, secondary.id, 'pilot-admin', blocked.brand.id)),
+        { name: 'Error', message: 'Account linking requires record storage and a mutation provider.' }
       );
+      const after = await loadSecondary();
+      assert(after);
+      assert.equal(after.linkedPrimaryUserId, before.linkedPrimaryUserId);
+      assert.equal(after.accountLinkState, before.accountLinkState);
+      assert.equal(after.loginDisabled, before.loginDisabled);
+      assert.deepEqual(after.roles, before.roles);
       assert.equal(await blocked.native.db().collection('userlink').countDocuments(), 0);
       assert.equal(blocked.providerCalls(), 0);
     } finally {

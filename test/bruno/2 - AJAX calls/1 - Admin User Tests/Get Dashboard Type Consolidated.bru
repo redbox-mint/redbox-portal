@@ -34,3 +34,7 @@ tests {
        expect(jsonData).to.have.property("formatRules");
   });
 }
+
+script:post-response {
+  require("./bruno-helpers.js").capture(bru, req, res, "cookie", "rotate");
+}

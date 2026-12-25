@@ -1,4 +1,12 @@
+import {
+  CheckboxWithDetailsComponentName,
+  CheckboxWithDetailsFormComponentDefinitionOutline,
+  CheckboxWithDetailsFieldComponentDefinitionOutline,
+  CheckboxWithDetailsFieldModelDefinitionOutline,
+} from '@researchdatabox/sails-ng-common';
+import { hydratedName, selectionPropertyNames } from '../utilities/FormEditProjection';
 import { cloneDeep as _cloneDeep } from 'lodash';
+import { projectViewMetadata } from '../ViewFormMetadata';
 import { FormConfigOutline } from '@researchdatabox/sails-ng-common';
 import {
   SimpleInputFieldComponentDefinitionOutline,
@@ -208,6 +216,7 @@ export class ClientFormConfigVisitor extends FormConfigVisitor {
   private formModeProvided: boolean;
   private userRoles: string[];
   private reusableFormDefs: ReusableFormDefinitions;
+  private relatedViewPhase?: 'defer' | 'complete';
 
   private constraintPath: FormConstraintConfig[];
 
@@ -245,12 +254,15 @@ export class ClientFormConfigVisitor extends FormConfigVisitor {
     formMode?: FormModesConfig;
     userRoles?: string[];
     reusableFormDefs?: ReusableFormDefinitions;
+    /** Keep only server-marked related models until authorized source hydration. */
+    deferRelatedViewTransforms?: boolean;
   }) {
     this.clientFormConfig = options.form;
     this.formMode = options.formMode ?? 'view';
     this.formModeProvided = options.formMode !== undefined;
     this.userRoles = options.userRoles ?? [];
     this.reusableFormDefs = options.reusableFormDefs ?? {};
+    this.relatedViewPhase = options.deferRelatedViewTransforms ? 'defer' : undefined;
 
     this.constraintPath = [];
     this.formPathHelper.reset();
@@ -259,6 +271,13 @@ export class ClientFormConfigVisitor extends FormConfigVisitor {
     this.applyPostPruningViewModeTransforms();
 
     return this.clientFormConfig;
+  }
+
+  /** Finish deferred fields without visiting already-rendered custom view widgets again. */
+  completeRelatedViewTransforms(): void {
+    this.relatedViewPhase = 'complete';
+    this.applyPostPruningViewModeTransforms();
+    this.relatedViewPhase = undefined;
   }
 
   protected applyPostPruningViewModeTransforms(): void {
@@ -271,6 +290,35 @@ export class ClientFormConfigVisitor extends FormConfigVisitor {
     this.clientFormConfig.componentDefinitions = this.applyPostPruningTransforms(
       this.clientFormConfig.componentDefinitions
     );
+    this.clientFormConfig.componentDefinitions.forEach(item => this.pruneRetainedViewGroupValues(item));
+  }
+
+  private pruneRetainedViewGroupValues(item: AvailableFormComponentDefinitionOutlines): void {
+    const config = item.component?.config as {
+      componentDefinitions?: AvailableFormComponentDefinitionOutlines[];
+      tabs?: AvailableFormComponentDefinitionOutlines[];
+      panels?: AvailableFormComponentDefinitionOutlines[];
+      elementTemplate?: AvailableFormComponentDefinitionOutlines;
+    } | undefined;
+    if (item.component?.class === GroupFieldComponentName) {
+      const group = item as GroupFormComponentDefinitionOutline;
+      const value = group.model?.config?.value;
+      if (group.model?.config) {
+        if (!value || typeof value !== 'object' || Array.isArray(value) ||
+          ![Object.prototype, null].includes(Object.getPrototypeOf(value))) {
+          delete group.model.config.value;
+        } else {
+          // Retained groups also deliver a model. Filter it through the final view
+          // definitions, including children that have become ContentComponents.
+          group.model.config.value = projectViewMetadata(value, {
+            componentDefinitions: config?.componentDefinitions ?? [],
+          });
+        }
+      }
+    }
+    [...(config?.componentDefinitions ?? []), ...(config?.tabs ?? []), ...(config?.panels ?? [])]
+      .forEach(child => this.pruneRetainedViewGroupValues(child));
+    if (config?.elementTemplate) this.pruneRetainedViewGroupValues(config.elementTemplate);
   }
 
   protected applyPostPruningTransforms(
@@ -280,7 +328,9 @@ export class ClientFormConfigVisitor extends FormConfigVisitor {
       .filter(item => !this.isExplicitlyDisallowedByFormMode(item))
       .map(item => {
         const result = this.applyPostPruningTransformToComponent(item);
-        this.removeServerOnlyProperties(result);
+        if (!(this.relatedViewPhase === 'defer' && this.isDeferredRelatedView(result))) {
+          this.removeServerOnlyProperties(result);
+        }
         return result;
       });
   }
@@ -293,6 +343,28 @@ export class ClientFormConfigVisitor extends FormConfigVisitor {
   protected applyPostPruningTransformToComponent(
     item: AvailableFormComponentDefinitionOutlines
   ): AvailableFormComponentDefinitionOutlines {
+    const deferred = this.isDeferredRelatedView(item);
+    if ((this.relatedViewPhase === 'defer' && deferred) || (this.relatedViewPhase === 'complete' && !deferred)) {
+      this.applyPostPruningTransformsToNestedChildren(item);
+      return item;
+    }
+    if (this.relatedViewPhase === 'complete' && deferred) {
+      const overrides = item.overrides as Record<string, any> | undefined;
+      const original = overrides?.__relatedViewOriginal;
+      if (overrides) {
+        delete overrides.__relatedViewOriginal;
+        const hidden = (item.component.config as { visible?: boolean; type?: string })?.visible === false &&
+          (item.component.config as { type?: string })?.type === 'hidden';
+        const visibleInputIdentity = original?.component === item.component.class && !hidden &&
+          !['GroupComponent', 'RepeatableComponent'].includes(item.component.class);
+        if (original && !visibleInputIdentity) overrides.formModeClasses.view = original;
+        else delete overrides.formModeClasses?.view;
+        // View-only declarations must not keep visible edit controls for linked
+        // display fields. Explicit hidden carriers and custom widgets remain valid.
+        overrides.__forceViewTransform = true;
+      }
+      delete (item.component.config as Record<string, unknown>).relatedViewPreserved;
+    }
     const className = item?.component?.class;
     const shouldSkipActionRowGroupTransform =
       className === GroupFieldComponentName && item?.layout?.class === ActionRowLayoutName;
@@ -302,7 +374,7 @@ export class ClientFormConfigVisitor extends FormConfigVisitor {
     const shouldTransform =
       !shouldSkipActionRowGroupTransform &&
       (hasDefaultViewTransform || hasExplicitViewTransform || shouldTransformInlineVocabOption);
-    const shouldSkipViewTransform = this.hasExplicitAllowedMode(item, 'view');
+    const shouldSkipViewTransform = className !== CheckboxWithDetailsComponentName && this.hasExplicitAllowedMode(item, 'view');
 
     if (shouldTransform) {
       if (shouldSkipViewTransform && !hasExplicitViewTransform) {
@@ -324,6 +396,10 @@ export class ClientFormConfigVisitor extends FormConfigVisitor {
     this.applyPostPruningTransformsToNestedChildren(item);
     this.removeServerOnlyProperties(item);
     return item;
+  }
+
+  private isDeferredRelatedView(item: AvailableFormComponentDefinitionOutlines): boolean {
+    return (item.component?.config as Record<string, unknown> | undefined)?.relatedViewPreserved === true;
   }
 
   protected isInlineVocabOptionComponent(item: AvailableFormComponentDefinitionOutlines): boolean {
@@ -886,6 +962,27 @@ export class ClientFormConfigVisitor extends FormConfigVisitor {
     this.processFormComponentDefinition(item);
   }
 
+  override async visitCheckboxWithDetailsFieldComponentDefinition(item: CheckboxWithDetailsFieldComponentDefinitionOutline): Promise<void> {
+    this.processFieldComponentDefinition(item);
+    for (const [index, child] of (item.config?.detailFields ?? []).entries()) {
+      await this.formPathHelper.acceptFormPath(child, { formConfig: ['config', 'detailFields', index] });
+    }
+    for (const [value, fields] of Object.entries(item.config?.detailFieldsByValue ?? {})) {
+      for (const [index, child] of fields.entries()) {
+        await this.formPathHelper.acceptFormPath(child, { formConfig: ['config', 'detailFieldsByValue', value, index] });
+      }
+    }
+  }
+
+  override async visitCheckboxWithDetailsFieldModelDefinition(item: CheckboxWithDetailsFieldModelDefinitionOutline): Promise<void> {
+    this.processFieldModelDefinition(item);
+  }
+
+  override async visitCheckboxWithDetailsFormComponentDefinition(item: CheckboxWithDetailsFormComponentDefinitionOutline): Promise<void> {
+    await this.acceptCheckConstraintsCurrentPath(item);
+    this.processFormComponentDefinition(item);
+  }
+
   /* Checkbox Tree */
 
   override async visitCheckboxTreeFieldComponentDefinition(item: CheckboxTreeFieldComponentDefinitionOutline): Promise<void> {
@@ -1325,7 +1422,7 @@ export class ClientFormConfigVisitor extends FormConfigVisitor {
     const schemaVisitor = new JsonTypeDefSchemaFormConfigVisitor(this.logger);
     const elementTemplateFormConfig = new FormConfig();
     elementTemplateFormConfig.componentDefinitions = _cloneDeep(elementTemplateCompConfig.componentDefinitions);
-    const elementTemplateSchema = await schemaVisitor.start({form: elementTemplateFormConfig});
+    const elementTemplateSchema = await schemaVisitor.start({form: elementTemplateFormConfig, forEditProjection: this.formMode === 'edit'});
     this.applyRepeatableComponentSchemaOverrides(elementTemplateSchema, elementTemplateCompConfig.componentDefinitions);
 
     // Remove any data model items that are not present in the schema.
@@ -1422,8 +1519,16 @@ export class ClientFormConfigVisitor extends FormConfigVisitor {
     schemaPath = schemaPath ?? [];
     valuePath = valuePath ?? [];
 
+    const typeaheadSelection = currentSchema['selection'] === 'typeahead';
+    const metadata = currentSchema['metadata'] as { freeTextValueMode?: 'string' } | undefined;
+    if (typeaheadSelection && currentValue === null) return currentValue;
+    if (typeof currentValue === 'string' && (typeaheadSelection || metadata?.freeTextValueMode === 'string')) {
+      return currentValue;
+    }
     let result: unknown = structuredClone(currentValue);
-    const schemaKeys = Object.keys(currentSchema);
+    const schemaKeys = Object.keys(currentSchema).filter(key =>
+      key !== 'metadata' && (!typeaheadSelection || key !== 'selection')
+    );
     const propKeys = ['properties', 'optionalProperties'];
 
     // For debugging:
@@ -1460,7 +1565,8 @@ export class ClientFormConfigVisitor extends FormConfigVisitor {
       // Remove properties not in the schema.
       const resultObj = (result ?? {}) as Record<string, unknown>;
       const resultKeys = Object.keys(resultObj);
-      const propSchemaKeys = [...Object.keys(propertiesSchema), ...Object.keys(optionalPropertiesSchema)];
+      const properties = [...Object.keys(propertiesSchema), ...Object.keys(optionalPropertiesSchema)];
+      const propSchemaKeys = typeaheadSelection ? selectionPropertyNames(resultObj, properties) : properties;
       for (const key of resultKeys) {
         // Remove names missing in the schema.
         if (!propSchemaKeys.includes(key) && Object.hasOwn(resultObj, key)) {
@@ -1506,7 +1612,8 @@ export class ClientFormConfigVisitor extends FormConfigVisitor {
     // Legacy schema allowed a single value where an object is now expected.
     // Convert the single value to the object key 'name' if able.
     const schemaNames = Object.keys(currentSchema);
-    const hasSchemaPropName = schemaNames.includes('name');
+    const nameSchema = currentSchema['name'] as { metadata?: { valueTypes?: unknown } } | undefined;
+    const hasSchemaPropName = schemaNames.includes('name') && nameSchema?.metadata?.valueTypes === undefined;
     const isCurrentValueNameType = ['string', 'timestamp', 'number', 'boolean'].includes(currentValueType);
     if (currentValueType !== 'object' && hasSchemaPropName && isCurrentValueNameType) {
       currentValueType = 'object';
@@ -1519,10 +1626,9 @@ export class ClientFormConfigVisitor extends FormConfigVisitor {
 
     // Legacy schema has value instead of name.
     // Add the value as the name if name is missing.
-    const isObjPropNameString = typeof result.name === 'string' && result.name.length > 0;
-    const isObjPropValueString = typeof result.value === 'string' && result.value.length > 0;
-    if (hasSchemaPropName && !isObjPropNameString && isObjPropValueString) {
-      result.name = result.value;
+    if (hasSchemaPropName) {
+      const name = hydratedName(result);
+      if (name !== undefined) result.name = name;
     }
 
     // Build each of the current value's properties matching the schema.

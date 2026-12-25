@@ -32,6 +32,10 @@ const WEB_ANALYTICS_CSP_SOURCES: Record<string, Record<string, string[] | undefi
   },
 };
 
+export function isAdminApiDocsReferencePath(pathname: string): boolean {
+  return /\/admin\/api-docs\/reference\/?$/.test(pathname);
+}
+
 export function pageCsp(input: {
   configuration?: CspConfig;
   pathname: string;
@@ -74,8 +78,10 @@ export function pageCsp(input: {
       : configuredExtras;
   const directives: Record<string, string[] | undefined> = Object.assign({}, defaults.directives, cfg.directives || {});
 
-  if (/\/admin\/api-docs(?:\/|$)/.test(input.pathname)) {
-    addNonceTo = [];
+  const reference = isAdminApiDocsReferencePath(input.pathname);
+  if (reference) {
+    addNonceTo = ['script-src'];
+    directives['frame-ancestors'] = ["'self'"];
 
     const styleSrc = new Set([...(directives['style-src'] ?? [])]);
     styleSrc.add("'unsafe-inline'");
@@ -87,7 +93,11 @@ export function pageCsp(input: {
     imgSrc.add('data:');
     imgSrc.add('https://cdn.redoc.ly');
     directives['img-src'] = Array.from(imgSrc);
-      directives['font-src'] = Array.from(new Set([...(directives['font-src'] ?? []), 'data:']));
+
+    // Redoc 3 inlines its icon font as a data: URI.
+    const fontSrc = new Set(directives['font-src']);
+    fontSrc.add('data:');
+    directives['font-src'] = Array.from(fontSrc);
 
     const workerSrc = new Set([...(directives['worker-src'] ?? [])]);
     workerSrc.add('blob:');
@@ -148,7 +158,7 @@ export function pageCsp(input: {
 
   // Set the appropriate CSP header; add trailing semicolon for readability consistency with previous code
   const headerName = reportOnly ? 'Content-Security-Policy-Report-Only' : 'Content-Security-Policy';
-  return { headerName, headerValue: `${headerValue};`, nonce: generatedNonce };
+  return { headerName, headerValue: `${headerValue};`, nonce: generatedNonce, frameOptions: reference ? 'SAMEORIGIN' : undefined };
 
   // provide the nonce to the view, so it can be set in the angular app and scripts
 }

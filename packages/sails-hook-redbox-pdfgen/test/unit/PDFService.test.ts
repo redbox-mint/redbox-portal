@@ -1,24 +1,31 @@
 const { Cause, Effect } = require('effect');
 const sinon = require('sinon');
 const { expect } = require('@researchdatabox/redbox-dev-tools/testing');
-const { pdfDependencies, waitForAssertion, navigationResponse, navigationRequest } = require('../support/pdfFixture');
+const {
+  clearPdfgenTestGlobals,
+  installPdfgenTestGlobals,
+  waitForAssertion,
+  navigationResponse,
+  navigationRequest,
+} = require('../support/globals');
+
+const globalAny = global as any;
 
 describe('PDFService Unit Tests', () => {
   let pdfService: any;
-  let input: any;
   let mockPage: any;
   let mockBrowser: any;
   let storageDiskPutStub: any;
   let storageDiskDeleteStub: any;
   let addDatastreamStub: any;
 
-  beforeEach(async function () {
+  beforeEach(function () {
     this.timeout(10000);
-    input = pdfDependencies();
-    const stagingDisk = input.stagingDisk();
+    installPdfgenTestGlobals();
+    const stagingDisk = globalAny.sails.services.storagemanagerservice.stagingDisk();
     storageDiskPutStub = stagingDisk.put;
     storageDiskDeleteStub = stagingDisk.delete;
-    addDatastreamStub = input.datastreams.addDatastream;
+    addDatastreamStub = globalAny.sails.services.standarddatastreamservice.addDatastream;
 
     const compiledServicePath = require.resolve('../../dist/api/services/PDFService.js');
     const requireCache = (require as NodeJS.Require & { cache?: Record<string, unknown> }).cache;
@@ -26,9 +33,8 @@ describe('PDFService Unit Tests', () => {
       delete requireCache[compiledServicePath];
     }
     const compiledService = require(compiledServicePath);
-    pdfService = new compiledService.Services.PDF(input);
-    await pdfService.initialize();
-    await pdfService.activate();
+    pdfService = new compiledService.Services.PDF();
+    pdfService.DatastreamService = globalAny.sails.services.standarddatastreamservice;
 
     mockPage = {
       setRequestInterception: sinon.stub().resolves(),
@@ -56,6 +62,7 @@ describe('PDFService Unit Tests', () => {
   afterEach(async () => {
     await pdfService?.shutdownPDFRetries();
     sinon.restore();
+    clearPdfgenTestGlobals();
   });
 
   it('should accept an assertion that passes on the final retry', async () => {
@@ -75,7 +82,8 @@ describe('PDFService Unit Tests', () => {
   });
 
   it('should fail fast if required services are missing', async () => {
-    input.stagingDisk.throws(new Error('Missing staging disk'));
+    delete globalAny.sails.services.storagemanagerservice;
+    delete globalAny.StorageManagerService;
 
     const service: any = pdfService;
     const exit = await Effect.runPromiseExit(
@@ -86,25 +94,32 @@ describe('PDFService Unit Tests', () => {
     expect((exit as any).cause).to.exist;
   });
 
-  it('should await PDF cleanup before completing owned close', async () => {
+  it('should await PDF cleanup before delegating to sails.lower', async () => {
     let finishCleanup!: () => void;
-    const cleanup = new Promise<void>(resolve => {
+    const cleanup = new Promise<void>((resolve) => {
       finishCleanup = resolve;
     });
+    const originalLower = sinon.stub();
+    const lowerOptions = { hardShutdown: true };
+    const lowerCallback = sinon.stub();
+    globalAny.sails.lower = originalLower;
+    sinon.stub(pdfService, 'registerSailsHook');
     const shutdownStub = sinon.stub(pdfService, 'shutdownPDFRetries').returns(cleanup);
-    let closed = false;
-    const closing = pdfService.close().then(() => {
-      closed = true;
-    });
-    await waitForAssertion(() => expect(shutdownStub.calledOnce).to.be.true);
-    expect(closed).to.be.false;
+
+    pdfService.init();
+    globalAny.sails.lower(lowerOptions, lowerCallback);
+
+    expect(shutdownStub.calledOnce).to.be.true;
+    expect(originalLower.called).to.be.false;
+
     finishCleanup();
-    await closing;
-    expect(closed).to.be.true;
+    await waitForAssertion(() => {
+      expect(originalLower.calledOnceWithExactly(lowerOptions, lowerCallback)).to.be.true;
+    });
   });
 
   it('should return the record and log in the background when its brand cannot be resolved', async () => {
-    input.brandById.returns(null);
+    globalAny.BrandingService.getBrandById.returns(null);
     const record = { metaMetadata: { brandId: 404 } };
 
     let observable: any;
@@ -118,7 +133,7 @@ describe('PDFService Unit Tests', () => {
 
     expect(result).to.equal(record);
     await waitForAssertion(() => {
-      expect(input.log.error.calledWithMatch(/Background PDF generation failed/)).to.be.true;
+      expect(globalAny.sails.log.error.calledWithMatch(/Background PDF generation failed/)).to.be.true;
     });
     expect(mockPage.goto.called).to.be.false;
   });
@@ -129,17 +144,10 @@ describe('PDFService Unit Tests', () => {
 
     await Effect.runPromise(service.attemptPDFGeneration('oid-branded', record, {}, { name: 'research' }, 1));
 
-    expect(
-      mockPage.goto.calledWith('http://localhost:1500/research/rdmp/record/view/oid-branded', {
-        waitUntil: 'domcontentloaded',
-      })
-    ).to.be.true;
-  });
-
-  it('navigates once through the canonical deployment root', async () => {
-    input.config.appUrl = 'http://localhost:1500/research';
-    await Effect.runPromise(pdfService.attemptPDFGeneration('oid-root', {}, {}, { name: 'default' }, 1));
-    expect(mockPage.goto.firstCall.args[0]).to.equal('http://localhost:1500/research/default/rdmp/record/view/oid-root');
+    expect(mockPage.goto.calledWith(
+      'http://localhost:1500/research/rdmp/record/view/oid-branded',
+      { waitUntil: 'domcontentloaded' }
+    )).to.be.true;
   });
 
   it('rejects a login redirect even when the final page returns HTTP 200', async () => {
@@ -192,7 +200,9 @@ describe('PDFService Unit Tests', () => {
     const intermediateUrl = 'http://localhost:1500/default/rdmp/record/resolve/oid-redirected';
     mockPage.goto.resolves(navigationResponse(recordUrl, 200, [recordUrl, intermediateUrl]));
 
-    await Effect.runPromise(pdfService.attemptPDFGeneration('oid-redirected', {}, {}, { name: 'default' }, 1));
+    await Effect.runPromise(
+      pdfService.attemptPDFGeneration('oid-redirected', {}, {}, { name: 'default' }, 1)
+    );
 
     expect(mockPage.pdf.calledOnce).to.be.true;
     expect(storageDiskPutStub.calledOnce).to.be.true;
@@ -212,9 +222,7 @@ describe('PDFService Unit Tests', () => {
       const failure = Cause.failureOption(exit.cause);
       expect(failure._tag).to.equal('Some');
       expect(failure.value._tag).to.equal('BrowserError');
-      expect(failure.value.cause.message).to.equal(
-        `Record navigation contained an invalid redirect URL: ${redirectUrl}`
-      );
+      expect(failure.value.cause.message).to.equal(`Record navigation contained an invalid redirect URL: ${redirectUrl}`);
       expect(mockPage.waitForNetworkIdle.called).to.be.false;
       expect(mockPage.pdf.called).to.be.false;
       expect(storageDiskPutStub.called).to.be.false;
@@ -310,7 +318,9 @@ describe('PDFService Unit Tests', () => {
   });
 
   it('renders a successful same-origin record response', async () => {
-    await Effect.runPromise(pdfService.attemptPDFGeneration('oid-success', {}, {}, { name: 'default' }, 1));
+    await Effect.runPromise(
+      pdfService.attemptPDFGeneration('oid-success', {}, {}, { name: 'default' }, 1)
+    );
 
     expect(mockPage.pdf.calledOnce).to.be.true;
     expect(storageDiskPutStub.calledOnce).to.be.true;
@@ -407,7 +417,9 @@ describe('PDFService Unit Tests', () => {
       request.response.returns(navigationResponse(recordUrl));
     });
 
-    await Effect.runPromise(pdfService.attemptPDFGeneration('oid-reload', {}, {}, { name: 'default' }, 1));
+    await Effect.runPromise(
+      pdfService.attemptPDFGeneration('oid-reload', {}, {}, { name: 'default' }, 1)
+    );
 
     expect(mockPage.pdf.calledOnce).to.be.true;
     expect(storageDiskPutStub.calledOnce).to.be.true;
@@ -421,16 +433,14 @@ describe('PDFService Unit Tests', () => {
         const onRequest = mockPage.on.withArgs('request').firstCall.args[1];
         onRequest(navigationRequest(recordUrl, mockPage.mainFrame(), navigationResponse(recordUrl)));
         onRequest({
-          ...navigationRequest(
-            recordUrl,
-            kind === 'iframe' ? {} : mockPage.mainFrame(),
-            navigationResponse(recordUrl, 500)
-          ),
+          ...navigationRequest(recordUrl, kind === 'iframe' ? {} : mockPage.mainFrame(), navigationResponse(recordUrl, 500)),
           isNavigationRequest: () => kind === 'iframe',
         });
       });
 
-      await Effect.runPromise(pdfService.attemptPDFGeneration('oid-reload', {}, {}, { name: 'default' }, 1));
+      await Effect.runPromise(
+        pdfService.attemptPDFGeneration('oid-reload', {}, {}, { name: 'default' }, 1)
+      );
 
       expect(mockPage.pdf.calledOnce).to.be.true;
       expect(storageDiskPutStub.calledOnce).to.be.true;
@@ -439,7 +449,8 @@ describe('PDFService Unit Tests', () => {
   }
 
   it('blocks off-origin navigation and keeps the bearer token on portal requests', async () => {
-    const handler = () => mockPage.on.getCalls().find((call: any) => call.args[0] === 'request')?.args[1];
+    const handler = () => mockPage.on.getCalls()
+      .find((call: any) => call.args[0] === 'request')?.args[1];
     const portalRequest = {
       url: () => 'http://localhost:1500/default/rdmp/record/view/oid-redirect',
       isNavigationRequest: () => true,
@@ -491,7 +502,7 @@ describe('PDFService Unit Tests', () => {
     await Effect.runPromise(service.attemptPDFGeneration('oid-1', record, options, { name: 'default' }, 1));
 
     expect(mockPage.waitForNetworkIdle.called).to.be.true;
-    expect(input.log.warn.calledWithMatch(/Unknown readinessStrategy/)).to.be.true;
+    expect(globalAny.sails.log.warn.calledWithMatch(/Unknown readinessStrategy/)).to.be.true;
   });
 
   it('awaits print media before loading and waiting for the printable form', async () => {
@@ -533,6 +544,60 @@ describe('PDFService Unit Tests', () => {
     expect(mockPage.close.calledOnce).to.be.true;
     expect(mockBrowser.close.calledOnce).to.be.true;
   });
+
+  it('does not require a related marker by default', async () => {
+    await Effect.runPromise(pdfService.attemptPDFGeneration('oid-legacy', {}, {}, { name: 'default' }, 1));
+    expect(mockPage.waitForFunction.called).to.be.false;
+  });
+
+  it('waits for related rendering after existing readiness and checks all markers', async () => {
+    await Effect.runPromise(pdfService.attemptPDFGeneration('oid-related', {},
+      { waitForRelatedData: true, readinessTimeout: 1234 }, { name: 'default' }, 1));
+    expect(mockPage.waitForNetworkIdle.calledBefore(mockPage.waitForFunction)).to.be.true;
+    const [predicate, options] = mockPage.waitForFunction.firstCall.args;
+    expect(options).to.deep.equal({ timeout: 1234, polling: 100 });
+    const evaluate = (states: string[]) => require('vm').runInNewContext(predicate, {
+      document: { querySelectorAll: () => states.map(state => ({ getAttribute: () => state })) },
+    });
+    expect(evaluate([])).to.equal(false);
+    expect(evaluate(['pending'])).to.equal(false);
+    expect(evaluate(['ready', 'pending'])).to.equal(false);
+    expect(evaluate(['ready', 'ready'])).to.equal(true);
+    expect(() => evaluate(['error'])).to.throw('Required related data unavailable');
+  });
+
+  it('renders a form without related sources when waiting is enabled for the branding', async () => {
+    globalAny.sails.config.brandingAware = () => ({ pdfgen: { token: 'test-token', waitForRelatedData: true } });
+    let state = 'pending';
+    mockPage.waitForFunction.callsFake(async (predicate: string) => {
+      const evaluate = () => require('vm').runInNewContext(predicate, {
+        document: { querySelectorAll: () => [{ getAttribute: () => state }] },
+      });
+      expect(evaluate()).to.equal(false);
+      expect(mockPage.pdf.called).to.be.false;
+      // FormComponent publishes ready after loading a form with no related sources.
+      state = 'ready';
+      expect(evaluate()).to.equal(true);
+    });
+    await Effect.runPromise(pdfService.attemptPDFGeneration('oid-legacy', {}, {}, { name: 'default' }, 1));
+    sinon.assert.callOrder(mockPage.waitForNetworkIdle, mockPage.waitForFunction, mockPage.pdf);
+    expect(mockPage.pdf.calledOnce).to.be.true;
+  });
+
+  for (const message of ['Waiting failed: timeout exceeded (missing marker)', 'Waiting failed: timeout exceeded (pending)', 'Required related data unavailable']) {
+    it(`maps related readiness failure to BrowserError: ${message}`, async () => {
+      mockPage.waitForFunction.rejects(new Error(message));
+      const exit = await Effect.runPromiseExit(pdfService.attemptPDFGeneration('oid-related-failure', {},
+        { waitForRelatedData: true }, { name: 'default' }, 1));
+      expect(exit._tag).to.equal('Failure');
+      const failure = Cause.failureOption(exit.cause);
+      expect(failure.value._tag).to.equal('BrowserError');
+      expect(failure.value.cause.message).to.equal(message);
+      expect(mockPage.pdf.called).to.be.false;
+      expect(mockPage.close.calledOnce).to.be.true;
+      expect(mockBrowser.close.calledOnce).to.be.true;
+    });
+  }
 
   it('should use selector strategy', async () => {
     const record = { metaMetadata: { brandId: 1 } };
@@ -711,7 +776,7 @@ describe('PDFService Unit Tests', () => {
 
     expect(mockBrowser.newPage.calledOnce).to.be.true;
     expect(mockPage.goto.called).to.be.false;
-    expect(input.log.warn.calledWithMatch(/already in progress/)).to.be.true;
+    expect(globalAny.sails.log.warn.calledWithMatch(/already in progress/)).to.be.true;
 
     releaseHeaders?.();
     await firstGeneration;
@@ -738,6 +803,17 @@ describe('PDFService Unit Tests', () => {
       expect(mockPage.goto.callCount).to.equal(2);
     });
   });
+
+  for (const { options, expected } of require('../support/pdfFixture').paperCases) {
+    it('renders without overriding paper options ' + JSON.stringify(options), async () => {
+      const PDFOptions = Object.freeze({ ...options, path: '/tmp/ignored.pdf' });
+      const record = { metaMetadata: { brandId: 1 } };
+      await Effect.runPromise(pdfService.attemptPDFGeneration('oid-1', record, { PDFOptions }, { name: 'default' }, 1));
+      sinon.assert.calledOnce(mockPage.pdf);
+      expect(mockPage.pdf.firstCall.args[0]).to.deep.equal({ printBackground: true, ...expected });
+      expect(PDFOptions).to.deep.equal({ ...options, path: '/tmp/ignored.pdf' });
+    });
+  }
 
   it('should omit PDFOptions path without mutating the provided options object', async () => {
     const record = { metaMetadata: { brandId: 1 } };
@@ -781,13 +857,10 @@ describe('PDFService Unit Tests', () => {
       markNavigationStarted = resolve;
     });
 
-    mockPage.goto.callsFake(
-      (url: string) =>
-        new Promise(resolve => {
-          markNavigationStarted?.();
-          releaseNavigation = () => resolve(navigationResponse(url));
-        })
-    );
+    mockPage.goto.callsFake((url: string) => new Promise(resolve => {
+      markNavigationStarted?.();
+      releaseNavigation = () => resolve(navigationResponse(url));
+    }));
 
     const observable = pdfService.createPDF('oid-1', record, {}, {});
     const result = await new Promise((resolve, reject) => {
@@ -819,7 +892,7 @@ describe('PDFService Unit Tests', () => {
     });
 
     await waitForAssertion(() => {
-      expect(input.log.warn.calledWithMatch(/Retry scheduled: true/)).to.be.true;
+      expect(globalAny.sails.log.warn.calledWithMatch(/Retry scheduled: true/)).to.be.true;
     });
 
     const secondObservable = pdfService.createPDF('oid-1', record, options, {});

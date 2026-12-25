@@ -1,0 +1,31 @@
+meta {
+  name: Background Exports - Repeat deletion
+  type: http
+  seq: 13
+}
+
+delete {
+  url: {{host}}/default/rdmp/export/jobs/{{backgroundExportId}}
+  body: none
+  auth: none
+}
+
+headers {
+  X-Source: jsclient
+  X-ReDBox-Api-Version: 2.0
+}
+
+script:pre-request {
+  require("./bruno-helpers.js").setCookies({ bru, req, bruCookieVar: "backgroundExportCookie" });
+  await require("./bruno-helpers.js").csrf({bru, req, session: "backgroundExportCookie"});
+}
+
+tests {
+  test("Repeating an export deletion is safe", function () {
+    expect(res.getStatus()).to.equal(204);
+  });
+}
+
+script:post-response {
+  require("./bruno-helpers.js").capture(bru, req, res, "backgroundExportCookie", "rotate");
+}

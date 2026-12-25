@@ -37,3 +37,7 @@ tests {
       bru.setEnvVar("secondaryApiUserId", jsonData.id);
   });
 }
+
+script:pre-request {
+  require("./bruno-helpers.js").guard(bru, req);
+}

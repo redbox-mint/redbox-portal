@@ -241,11 +241,10 @@ export namespace Services {
       await this.input.worker.importRecordIntent(store, fresh);
       const state = await store.get(oid);
       if (state?.nextActionAt != null) {
-        await this.input.queue.schedule(
-          'Figshare-SyncRecord',
-          `in ${Math.min(config.processing.coalesceMs, 900000)} milliseconds`,
-          { oid, brandId: fresh.metaMetadata.brandId }
-        );
+        // Pass a Date: Agenda's date.js misparses "in N milliseconds" as a clock time, which can land in the past.
+        const brandId = fresh.metaMetadata.brandId;
+        await this.input.queue.scheduleUnique('Figshare-SyncRecord',
+          new Date(Date.now() + Math.min(config.processing.coalesceMs, 900000)), { oid, brandId }, JSON.stringify([brandId, oid]));
       }
       return record;
     }

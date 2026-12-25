@@ -24,6 +24,67 @@ import {
 } from './utilities/RequestChronicle';
 import { CoreBase } from './CoreBase';
 
+// Transitional Sails boundary. Remove with this controller when the comparison host retires.
+interface SailsViewHost {
+  sails: { config: unknown };
+  BrandingService: {
+    getRootContext(): string;
+    getBrandAndPortalPath(req: Sails.Req): string;
+    getBrandNameFromReq(req: Sails.Req): string;
+    getBrand(name: string): unknown;
+    hasActiveCustomTypeface(name: string): boolean;
+  };
+  TranslationService: { t(key: string, context?: Record<string, unknown>): unknown };
+  CacheService: { getNgAppFileHash(app: string, prefix: string, before?: string, after?: string, evenEmpty?: boolean): string };
+}
+
+// Resolve services lazily. Error views and JSON fallbacks can run during startup.
+const sailsHost: SailsViewHost = {
+  get sails() { return sails; },
+  get BrandingService() { return BrandingService; },
+  get TranslationService() { return TranslationService; },
+  get CacheService() { return CacheService; },
+};
+
+function sailsViewPage(req: Sails.Req, host: SailsViewHost) {
+  const translator = req.options?.locals?.TranslationService as SailsViewHost['TranslationService'] | undefined;
+  return {
+    sailsView: true,
+    get root() { return host.BrandingService.getRootContext(); },
+    get base() { return host.BrandingService.getBrandAndPortalPath(req); },
+    get brand() { return host.BrandingService.getBrand(host.BrandingService.getBrandNameFromReq(req)); },
+    get reportBrand() {
+      const name = req.session?.branding;
+      if (typeof name !== 'string' || !name.trim()) throw new Error('Missing report session brand');
+      return host.BrandingService.getBrand(name);
+    },
+    get typeface() { return host.BrandingService.hasActiveCustomTypeface(host.BrandingService.getBrandNameFromReq(req)); },
+    get config() { return host.sails.config; },
+    t: (key: string, context?: Record<string, unknown>) => (translator ?? host.TranslationService).t(key, context),
+    param: (name: string) => req.param(name),
+    bundleHash: (app: string, prefix: string, before?: string, after?: string, evenEmpty?: boolean) =>
+      host.CacheService.getNgAppFileHash(app, prefix, before, after, evenEmpty),
+  };
+}
+
+type ViewHelper = (...args: unknown[]) => unknown;
+type HelperName = 'superPartial' | 'displayValue' | 'hasAdminRole' | 'hasRole';
+
+// EJS includes receive a shallow copy of locals. Bind the partial renderer from
+// functions.ejs through this render's closure, never through process globals.
+export function sailsViewLocals(req: Sails.Req, host: SailsViewHost = sailsHost) {
+  let helpers: Record<HelperName, ViewHelper>;
+  const forward = (name: HelperName) => (...args: unknown[]) => helpers[name](...args);
+  return {
+    page: sailsViewPage(req, host),
+    registerSailsHelpers: (value: Record<HelperName, ViewHelper>) => { helpers = value; },
+    superPartial: forward('superPartial'),
+    displayValue: forward('displayValue'),
+    hasAdminRole: forward('hasAdminRole'),
+    hasRole: forward('hasRole'),
+  };
+}
+
 export namespace Controllers.Core {
   type ResolvedViewFile = ResolvedHookFile;
 
@@ -352,6 +413,7 @@ export namespace Controllers.Core {
       // The merged locals are too large to record; the view path identifies what was rendered.
       this.updateChronicle(req, { view: sailsViewPath });
 
+      Object.assign(mergedLocal, sailsViewLocals(req));
       res.view(this.getRenderViewPath(resolvedView), mergedLocal);
     }
 

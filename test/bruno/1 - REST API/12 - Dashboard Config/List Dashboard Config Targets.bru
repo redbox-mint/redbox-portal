@@ -29,3 +29,7 @@ tests {
     expect(draft).to.have.property("hidden");
   });
 }
+
+script:pre-request {
+  require("./bruno-helpers.js").guard(bru, req);
+}

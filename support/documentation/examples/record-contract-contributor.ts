@@ -1,4 +1,4 @@
-import { type RecordContractComponentContributor } from '@researchdatabox/redbox-core';
+import { defineRedboxHook, type RecordContractComponentContributor } from '@researchdatabox/redbox-core';
 
 const exampleValueContract: RecordContractComponentContributor = {
   kind: 'component',
@@ -13,5 +13,6 @@ const exampleValueContract: RecordContractComponentContributor = {
   }),
 };
 
-// The selected application binds this contributor by its explicit declaration name.
-export default exampleValueContract;
+module.exports = defineRedboxHook({
+  registerRecordContractContributors: () => [exampleValueContract],
+});

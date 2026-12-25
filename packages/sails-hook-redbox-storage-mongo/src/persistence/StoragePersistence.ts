@@ -1,4 +1,4 @@
-import type { StorageService, DatastreamService } from '@researchdatabox/redbox-core';
+import type { StorageService, DatastreamService } from '@researchdatabox/redbox-core/extensions/storage';
 /** Existing capability contract, with concrete Prisma state confined to its owner. */
 export type StoragePersistence = StorageService & DatastreamService & { init(): Promise<void> };
 export const storageOperations = [
@@ -6,6 +6,12 @@ export const storageOperations = [
   'create',
   'updateMeta',
   'getCapabilities',
+  'executeReporting',
+  'executeRecordCollection',
+  'findRecordsByRelation',
+  'pendingSavedRevisionHooks',
+  'markSavedRevisionHooksReady',
+  'acknowledgeSavedRevisionHooks',
   'removeActiveRecord',
   'createTombstone',
   'updateTombstone',
@@ -15,6 +21,9 @@ export const storageOperations = [
   'getLifecycleTombstones',
   'getMeta',
   'setRecordFields',
+  'getFigshareAdminPreviewStore',
+  'figshareQueueRecords',
+  'hasFigshareArticleReference',
   'scanFigshareRecords',
   'findHarvestRecords',
   'findFigshareArticleRecords',

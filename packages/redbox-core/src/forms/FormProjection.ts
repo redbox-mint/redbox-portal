@@ -1,14 +1,18 @@
+import { firstValueFrom } from 'rxjs';
+import { projectViewMetadata } from '../ViewFormMetadata';
+import { type FormRowSave, mergeFormSaveMetadata } from '../utilities/FormSaveMetadata';
 import _ from 'lodash';
 import {
-  guessType,
-  diffRecordValues,
   arrayStartsWithArray,
-  type ILogger,
+  diffRecordValues,
   type FormConfigFrame,
+  type FormConfigOutline,
   type FormModesConfig,
-  type ReusableFormDefinitions,
-  type RecordValuePath,
+  guessType,
+  type ILogger,
   type RecordValueChange,
+  type RecordValuePath,
+  type ReusableFormDefinitions,
 } from '@researchdatabox/sails-ng-common';
 import { ConstructFormConfigVisitor } from '../visitor/construct.visitor';
 import { DataValueFormConfigVisitor } from '../visitor/data-value.visitor';
@@ -31,30 +35,69 @@ const requirePermittedChangesSchemaObject = (value: unknown): Record<string, unk
 };
 
 export class FormProjection {
-  public constructor(private readonly logger: ILogger) {}
+  public constructor(private readonly logger: ILogger, private readonly calendar: { readonly calendarTimeZone?: string } = {}) {}
+  public async mergeRecord(
+    changed: BasicRedboxRecord,
+    formMode: FormModesConfig,
+    input: {
+      getMeta(oid: string): Promise<BasicRedboxRecord>;
+      defaultBrandId(): string;
+      forms: Pick<import('./Forms').Forms, 'getFormByName' | 'buildClientFormConfig'>;
+    },
+    definitions?: ReusableFormDefinitions,
+  ): Promise<BasicRedboxRecord> {
+    const original = await input.getMeta(changed.redboxOid);
+    const name = String(changed.metaMetadata?.form ?? '');
+    const brand = String(changed.metaMetadata?.brandId ?? input.defaultBrandId());
+    const form = await firstValueFrom(input.forms.getFormByName(name, formMode === 'edit', brand));
+    if (!form?.configuration) throw new Error('Form configuration not found for form: ' + name);
+    const client = await input.forms.buildClientFormConfig(
+      form.configuration,
+      formMode,
+      undefined,
+      original.metadata,
+      definitions,
+    );
+    return this.mergeRecordClientFormConfig(original, changed, client, formMode, definitions);
+  }
+
   public async mergeRecordClientFormConfig(
     original: BasicRedboxRecord,
     changed: BasicRedboxRecord,
     clientFormConfig: FormConfigFrame,
     formMode: FormModesConfig,
-    reusableFormDefs?: ReusableFormDefinitions
+    reusableFormDefs?: ReusableFormDefinitions,
+    options?: { partialFormSave?: boolean; rows?: FormRowSave },
   ): Promise<BasicRedboxRecord> {
-    const schemaFormConfig = this.stripModelValuesFromFormConfig(clientFormConfig);
-    const permittedChanges = await this.buildSchemaForFormConfig(schemaFormConfig, formMode, reusableFormDefs);
+    const permittedChanges = options?.partialFormSave
+      ? await this.buildEditSaveSchema(clientFormConfig, reusableFormDefs)
+      : await this.buildSchemaForClientFormConfig(clientFormConfig, formMode, reusableFormDefs);
     const originalMetadata = original?.metadata ?? {};
     const changedMetadata = changed?.metadata ?? {};
-    const changes = this.compareRecords(original, changed);
     return {
       ...original,
       redboxOid: original?.redboxOid ?? '',
-      metadata: this.mergeRecordMetadataPermitted(originalMetadata, changedMetadata, permittedChanges, changes),
+      metadata: options?.partialFormSave
+        ? mergeFormSaveMetadata(originalMetadata, changedMetadata, permittedChanges, options.rows)
+        : this.mergeRecordMetadataPermitted(
+          originalMetadata,
+          changedMetadata,
+          permittedChanges,
+          this.compareRecords(original, changed),
+        ),
     };
   }
+
+  /** Saved values for the fields in a view form that has already passed the role and mode checks. */
+  public metadataForViewForm(metadata: Record<string, unknown>, viewForm: FormConfigFrame): Record<string, unknown> {
+    return projectViewMetadata(metadata, viewForm);
+  }
+
   public async projectMetadataClientFormConfig(
     metadata: Record<string, unknown>,
     clientFormConfig: FormConfigFrame,
     formMode: FormModesConfig,
-    reusableFormDefs?: ReusableFormDefinitions
+    reusableFormDefs?: ReusableFormDefinitions,
   ): Promise<Record<string, unknown>> {
     const projected = await this.mergeRecordClientFormConfig(
       {
@@ -67,7 +110,7 @@ export class FormProjection {
       },
       clientFormConfig,
       formMode,
-      reusableFormDefs
+      reusableFormDefs,
     );
     return projected.metadata;
   }
@@ -76,13 +119,13 @@ export class FormProjection {
     changed: object,
     permittedChanges: Record<string, unknown> | unknown,
     changes: FormRecordConsistencyChange[],
-    currentPath?: FormRecordConsistencyChangePath
+    currentPath?: FormRecordConsistencyChangePath,
   ): Record<string, unknown> {
     // ensure there is a current path
     currentPath = currentPath ?? [];
 
     // filter the changes to only those relevant to the current path
-    const relevantChanges = changes?.filter(i => {
+    const relevantChanges = changes?.filter((i) => {
       return !currentPath || arrayStartsWithArray(currentPath, i?.path);
     });
 
@@ -90,7 +133,7 @@ export class FormProjection {
     const { keys: originalKeys } = this.toKeysEntries(original);
     const { keys: changedKeys } = this.toKeysEntries(changed);
     const allKeys = new Set<string | number>(originalKeys);
-    changedKeys.forEach(i => allKeys.add(i));
+    changedKeys.forEach((i) => allKeys.add(i));
 
     // permittedChanged is in JSON Type Def format
     // permitted changes is always for an object (i.e. has property 'properties')
@@ -106,9 +149,9 @@ export class FormProjection {
     const permittedChangesProps = (
       'properties' in permittedChangesObj || 'optionalProperties' in permittedChangesObj
         ? {
-            ...((permittedChangesObj['properties'] ?? {}) as Record<string | number, unknown>),
-            ...((permittedChangesObj['optionalProperties'] ?? {}) as Record<string | number, unknown>),
-          }
+          ...((permittedChangesObj['properties'] ?? {}) as Record<string | number, unknown>),
+          ...((permittedChangesObj['optionalProperties'] ?? {}) as Record<string | number, unknown>),
+        }
         : permittedChangesObj
     ) as Record<string | number, unknown>;
 
@@ -135,23 +178,22 @@ export class FormProjection {
       const permittedChangesValueObj = isKeyInPermittedChange
         ? requirePermittedChangesSchemaObject(permittedChangesValue)
         : undefined;
-      const isPermittedChangeObject =
-        isKeyInPermittedChange &&
+      const isPermittedChangeObject = isKeyInPermittedChange &&
         !!permittedChangesValueObj &&
         ('properties' in permittedChangesValueObj || 'optionalProperties' in permittedChangesValueObj);
-      const isPermittedChangeArray =
-        isKeyInPermittedChange && !!permittedChangesValueObj && 'elements' in permittedChangesValueObj;
-      const isPermittedChangeType =
-        isKeyInPermittedChange && !!permittedChangesValueObj && 'type' in permittedChangesValueObj;
-      const isPermittedChangeEmpty =
-        isKeyInPermittedChange && !!permittedChangesValueObj && Object.keys(permittedChangesValueObj).length === 0;
+      const isPermittedChangeArray = isKeyInPermittedChange && !!permittedChangesValueObj &&
+        'elements' in permittedChangesValueObj;
+      const isPermittedChangeType = isKeyInPermittedChange && !!permittedChangesValueObj &&
+        'type' in permittedChangesValueObj;
+      const isPermittedChangeEmpty = isKeyInPermittedChange && !!permittedChangesValueObj &&
+        Object.keys(permittedChangesValueObj).every((key) => key === 'metadata');
       const originalValueForMerge = isKeyInOriginal
         ? originalValue
         : isPermittedChangeArray
-          ? []
-          : isPermittedChangeObject
-            ? {}
-            : undefined;
+        ? []
+        : isPermittedChangeObject
+        ? {}
+        : undefined;
       const originalValueForMergeType = guessType(originalValueForMerge);
 
       // ensure the permitted changes item is valid
@@ -166,7 +208,9 @@ export class FormProjection {
         Object.values(isPermittedChangeMatches).filter((i: boolean) => i === true).length !== 1
       ) {
         throw new Error(
-          `Invalid permittedChanges object, all definitions must have a property that is one of 'properties', 'elements', 'type', (none): ${JSON.stringify(isPermittedChangeMatches)} - ${JSON.stringify(permittedChangesValue)}`
+          `Invalid permittedChanges object, all definitions must have a property that is one of 'properties', 'elements', 'type', (none): ${
+            JSON.stringify(isPermittedChangeMatches)
+          } - ${JSON.stringify(permittedChangesValue)}`,
         );
       }
 
@@ -195,7 +239,7 @@ export class FormProjection {
             //       because that default is for new entries, not existing entries.
             const originalElement = {};
             const newPath = [...currentPath, key, index];
-            const keyChanges = relevantChanges?.filter(i => arrayStartsWithArray(newPath, i?.path));
+            const keyChanges = relevantChanges?.filter((i) => arrayStartsWithArray(newPath, i?.path));
             this.logger.verbose(`mergeRecordMetadataPermitted - array`, {
               originalElement: originalElement,
               changedElement: changedElement,
@@ -208,7 +252,7 @@ export class FormProjection {
               changedElement as object,
               newPermittedChanges,
               keyChanges,
-              newPath as FormRecordConsistencyChangePath
+              newPath as FormRecordConsistencyChangePath,
             );
           } else {
             // For anything that's not an object, there's nothing else to do, return it.
@@ -225,13 +269,13 @@ export class FormProjection {
         // Evaluate the properties of the object.
         const newPermittedChanges = permittedChangesValue as Record<string, unknown>;
         const newPath = [...currentPath, key];
-        const keyChanges = relevantChanges?.filter(i => arrayStartsWithArray(newPath, i?.path));
+        const keyChanges = relevantChanges?.filter((i) => arrayStartsWithArray(newPath, i?.path));
         result[key] = this.mergeRecordMetadataPermitted(
           originalValueForMerge as object,
           changedValue as object,
           newPermittedChanges,
           keyChanges,
-          newPath as FormRecordConsistencyChangePath
+          newPath as FormRecordConsistencyChangePath,
         );
       } else if (isKeyInPermittedChange && isKeyInChanged) {
         // The change is permitted and the key is in the changed.
@@ -259,29 +303,52 @@ export class FormProjection {
   public async buildDataModelDefaultForFormConfig(
     item: FormConfigFrame,
     formMode: FormModesConfig,
-    reusableFormDefs?: ReusableFormDefinitions
+    reusableFormDefs?: ReusableFormDefinitions,
   ): Promise<Record<string, unknown>> {
-    const constructor = new ConstructFormConfigVisitor(this.logger);
+    const constructor = new ConstructFormConfigVisitor(this.logger, this.calendar);
     const constructed = await constructor.start({ data: item, formMode, reusableFormDefs });
 
     const visitor = new DataValueFormConfigVisitor(this.logger);
     return await visitor.start({ form: constructed });
   }
+  public async buildSchemaForClientFormConfig(
+    item: FormConfigFrame,
+    formMode: FormModesConfig,
+    reusableFormDefs?: ReusableFormDefinitions,
+  ): Promise<Record<string, unknown>> {
+    // The client visitor has already pruned and transformed constructed forms.
+    // Reconstructing them would apply mode transforms a second time after constraints were removed.
+    if (typeof (item as Partial<FormConfigOutline>).accept === 'function') {
+      return new JsonTypeDefSchemaFormConfigVisitor(this.logger).start({ form: item as FormConfigOutline });
+    }
+    return this.buildSchemaForFormConfig(this.stripModelValuesFromFormConfig(item), formMode, reusableFormDefs);
+  }
+
+  /** Convert an authored form outline into a schema describing its data model. */
   public async buildSchemaForFormConfig(
     item: FormConfigFrame,
     formMode: FormModesConfig,
-    reusableFormDefs?: ReusableFormDefinitions
+    reusableFormDefs?: ReusableFormDefinitions,
+    forFormSave = false,
   ): Promise<Record<string, unknown>> {
-    const constructor = new ConstructFormConfigVisitor(this.logger);
+    const constructor = new ConstructFormConfigVisitor(this.logger, this.calendar);
     const constructed = await constructor.start({ data: item, formMode, reusableFormDefs });
 
     const visitor = new JsonTypeDefSchemaFormConfigVisitor(this.logger);
-    return await visitor.start({ form: constructed });
+    return await visitor.start({ form: constructed, forFormSave });
   }
+
+  public buildEditSaveSchema(
+    item: FormConfigFrame,
+    reusableFormDefs?: ReusableFormDefinitions,
+  ): Promise<Record<string, unknown>> {
+    return this.buildSchemaForFormConfig(this.stripModelValuesFromFormConfig(item), 'edit', reusableFormDefs, true);
+  }
+
   public compareRecords(
     original: unknown,
     changed: unknown,
-    path?: FormRecordConsistencyChangePath
+    path?: FormRecordConsistencyChangePath,
   ): FormRecordConsistencyChange[] {
     return diffRecordValues(original, changed, path);
   }
@@ -296,18 +363,28 @@ export class FormProjection {
       }
 
       const componentConfig = (component?.component as Record<string, unknown> | undefined)?.config as
-        Record<string, unknown> | undefined;
+        | Record<string, unknown>
+        | undefined;
       if (!componentConfig) {
         return;
       }
 
-      const nestedArrays = ['componentDefinitions', 'tabs', 'panels'];
-      nestedArrays.forEach(key => {
+      const nestedArrays = ['componentDefinitions', 'tabs', 'panels', 'headerActions', 'detailFields'];
+      nestedArrays.forEach((key) => {
         const nested = componentConfig[key];
         if (Array.isArray(nested)) {
-          nested.forEach(item => stripComponent(item as Record<string, unknown>));
+          nested.forEach((item) => stripComponent(item as Record<string, unknown>));
         }
       });
+
+      const detailFieldsByValue = componentConfig.detailFieldsByValue;
+      if (_.isPlainObject(detailFieldsByValue)) {
+        for (const fields of Object.values(detailFieldsByValue as Record<string, unknown>)) {
+          if (Array.isArray(fields)) {
+            fields.forEach((field) => stripComponent(field as Record<string, unknown>));
+          }
+        }
+      }
 
       const elementTemplate = componentConfig.elementTemplate;
       if (_.isPlainObject(elementTemplate)) {
@@ -317,7 +394,7 @@ export class FormProjection {
 
     const componentDefinitions = result.componentDefinitions;
     if (Array.isArray(componentDefinitions)) {
-      componentDefinitions.forEach(item => stripComponent(item as Record<string, unknown>));
+      componentDefinitions.forEach((item) => stripComponent(item as Record<string, unknown>));
     }
 
     return result as unknown as FormConfigFrame;
@@ -329,10 +406,10 @@ export class FormProjection {
     const guessedType = guessType(item);
     if (guessedType === 'object') {
       const entries = Object.entries(item as Record<string, unknown>);
-      return { entries: entries, keys: entries.map(i => i[0]) };
+      return { entries: entries, keys: entries.map((i) => i[0]) };
     } else if (guessedType === 'array') {
       const entries: [string | number, unknown][] = (item as Array<unknown>).map((value, index) => [index, value]);
-      return { entries: entries, keys: entries.map(i => i[0]) };
+      return { entries: entries, keys: entries.map((i) => i[0]) };
     } else {
       return { entries: [], keys: [] };
     }

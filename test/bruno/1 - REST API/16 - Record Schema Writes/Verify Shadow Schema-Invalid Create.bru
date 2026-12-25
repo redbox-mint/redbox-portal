@@ -21,3 +21,7 @@ tests {
     expect(res.getBody().text_1_event).to.equal(42);
   });
 }
+
+script:pre-request {
+  require("./bruno-helpers.js").guard(bru, req);
+}

@@ -29,3 +29,7 @@ tests {
     bru.setVar('preview_single_url', body.url);
   });
 }
+
+script:pre-request {
+  require("./bruno-helpers.js").guard(bru, req);
+}

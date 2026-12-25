@@ -1,6 +1,6 @@
 import { bootstrapFailureDetails } from './bootstrapDiagnostics';
 import _ from 'lodash';
-import { defer } from 'rxjs';
+import type { getIdentityRepositories, getConfigurationRepositories } from '../persistence/runtime';
 import type { ILogger } from '@researchdatabox/sails-ng-common';
 import type { ReferenceRepositories } from '../persistence/reference/ReferenceRepositories';
 import type {
@@ -12,13 +12,29 @@ import { recordServiceChronicle } from '../utilities/serviceChronicle';
 export interface NamedQueriesInput {
   readonly queries: ReferenceRepositories['namedQueries'];
   readonly log: ILogger;
-  readonly config: { bootstrap?: { bootstrapDataPath?: string }; namedQuery?: { supportedCollections?: string[] } };
+  readonly config: Pick<typeof sails.config, 'bootstrap' | 'namedQuery' | 'dashboardview' | 'vocab'> & { auth: { defaultPortal: string } };
+  readonly references: ReferenceRepositories;
+  readonly identities: Pick<ReturnType<typeof getIdentityRepositories>, 'list'>;
+  readonly dashboards: ReturnType<typeof getConfigurationRepositories>['dashboards'];
+  readonly graphql: Pick<typeof RecordGraphqlService, 'getBootstrapReadSchema'>;
+  readonly confirmationSecret?: string;
+  readonly savedGrids?: () => Pick<import('../persistence/saved-grid/SavedGridRepository').SavedGridRepository, 'read'>;
+  readonly graphExecution?: Pick<typeof RecordGraphqlService, 'getReadSchema' | 'execute'>;
+  readonly appConfig: Pick<typeof AppConfigService, 'getMaskedAppConfigurationForBrand'>;
+  readRecords<T>(read: (collection: NativeRecordCollection) => Promise<T>): Promise<T>;
   readonly records?: Pick<RecordsService, 'getRelatedRecords'>;
+  recordTypeSummary(brand: BrandingModel, type: string): Promise<{
+    relatedTo: import('../config/recordtype.config').RecordRelation[];
+  } | null>;
   target(name: string): NamedQueryTargetMetadata;
   execute(request: NamedQueryRequest, count?: boolean): Promise<NamedQueryPage>;
 }
-import { assertNamedQueryPath } from '../persistence/reference/NamedQueryExecution';
 
+import { assertRecordQueryIdentity } from '../persistence/storage/recordQueryIdentity';
+import { assertNamedQueryPath } from '../persistence/reference/NamedQueryExecution';
+import { validateExplorerReference } from '../services/named-query/owned-explorer';
+import type { NamedQueryUpdateReview } from '@researchdatabox/sails-ng-common';
+import { namedQueryBreakingChanges, updateConfirmation, NamedQueryUpdateConfirmationError, NamedQueryUpdateConflictError } from '../services/named-query/owned-review';
 // Copyright (c) 2017 Queensland Cyber Infrastructure Foundation (http://www.qcif.edu.au/)
 //
 // GNU GENERAL PUBLIC LICENSE
@@ -38,22 +54,70 @@ import { assertNamedQueryPath } from '../persistence/reference/NamedQueryExecuti
 // with this program; if not, write to the Free Software Foundation, Inc.,
 // 51 Franklin Street, Fifth Floor, Boston, MA 02110-1301 USA.
 
-import type { NamedQueryDefinition, NamedQueryParam } from '../config/namedQuery.config';
+import { normalizeRelatedReferences } from '../related-records/references';
+import { buildNamedQueryUsage, NamedQueryInUseError, NamedQueryUsage } from '../services/named-query/usage';
+import type { NamedQueryDefinition, NamedQueryParam, DatabaseNamedQueryDefinition } from '../config/namedQuery.config';
 import * as fs from 'node:fs/promises';
 import * as path from 'node:path';
 import { DateTime } from 'luxon';
 import { ListAPIResponse } from '../model/ListAPIResponse';
-import { firstValueFrom } from 'rxjs';
 import { BrandingModel } from '../model/storage/BrandingModel';
 import { RecordModel } from '../model/storage/RecordModel';
 import type { RecordsService } from '../RecordsService';
+import { UserAttributes } from '../persistence/rows';
 import { NamedQueryAttributes } from '../persistence/rows';
-import { handlebarsCompile } from '@researchdatabox/sails-ng-common';
+import { NamedQueryExecutionBudget, NAMED_QUERY_PREVIEW_LIMITS, NamedQueryAssistanceError, previewDeadlineIssue } from '../utilities/NamedQueryPreview';
+import {handlebarsCompile} from "@researchdatabox/sails-ng-common";
+import type { GraphqlNamedQueryOperation, InvalidNamedQueryCatalogueEntry, DatabaseNamedQueryResult, GraphqlNamedQueryResult } from '@researchdatabox/sails-ng-common';
+import { assertNamedQueryDefinition, DATABASE_NAMED_QUERY_FIELDS, NamedQueryDefinitionError, namedQuerySource, requireDatabaseNamedQuery } from '../services/named-query/definition';
+import type { GraphQLSchema } from 'graphql';
+import type { ReadCaller } from '../record-graphql/read-record';
+import { inspectGraphqlNamedQuery, validateGraphqlNamedQuery, graphqlDiagnostic, GraphqlNamedQueryValidationError } from '../services/named-query/owned-validation';
+import { executeGraphqlNamedQuery, type GraphqlNamedQueryRecord } from '../services/named-query/owned-execution';
+import { NamedQueryPreviewOutputLimitError, renderNamedQueryPreviewTemplate } from '../utilities/NamedQueryPreviewTemplate';
+import { assertNamedQueryParameterSafe, isNamedQueryOperator, NamedQueryParameterError } from '../queries/namedQueryParameters';
+
+// Retain schema locations only. Variable names and nested values are caller-controlled.
+const bootstrapFields = new Set<string>([
+  ...DATABASE_NAMED_QUERY_FIELDS, 'source', 'description', 'graphql', 'graphql.document',
+  'graphql.operationName', 'graphql.variables', 'graphql.resultPath', 'graphql.mappings',
+  'graphql.lookup', 'graphql.provenance',
+]);
+
+function bootstrapDiagnosticField(field: string): string {
+  const prefix = field.split('.', 2).join('.');
+  return bootstrapFields.has(prefix) ? prefix : 'definition';
+}
+
+function definitionFailureDetails(error: unknown) {
+  if (!(error instanceof NamedQueryDefinitionError)) return bootstrapFailureDetails(error);
+  const diagnostic = new NamedQueryDefinitionError(bootstrapDiagnosticField(error.field));
+  delete diagnostic.stack;
+  return diagnostic;
+}
 
 export type NamedQueryResponseMetadata = Record<string, unknown> | string | number | boolean | null;
 
 type AnyRecord = Record<string, unknown>;
-type BrandScope = { type: 'field'; fieldPath: string } | { type: 'userRoles'; fieldPath: '' };
+type BrandScope =
+  | { type: 'field'; fieldPath: string }
+  | { type: 'userRoles'; fieldPath: '' };
+type NativeRecordCollection = {
+  countDocuments: (criteria: Record<string, unknown>, options?: { maxTimeMS: number }) => Promise<number>;
+  find: (criteria: Record<string, unknown>, options?: { maxTimeMS: number }) => {
+    sort: (sort: Record<string, 1 | -1>) => NativeRecordCursor;
+    skip: (skip: number) => NativeRecordCursor;
+    limit: (limit: number) => NativeRecordCursor;
+    toArray: () => Promise<Record<string, unknown>[]>;
+  };
+};
+type NativeRecordCursor = {
+  sort: (sort: Record<string, 1 | -1>) => NativeRecordCursor;
+  skip: (skip: number) => NativeRecordCursor;
+  limit: (limit: number) => NativeRecordCursor;
+  toArray: () => Promise<Record<string, unknown>[]>;
+};
+
 const isRecordValue = (value: unknown): value is AnyRecord => typeof value === 'object' && value !== null;
 
 const getStringProperty = (value: unknown, propertyName: string): string | undefined => {
@@ -97,50 +161,33 @@ const parseSerializedValue = <T>(input: unknown, fallback: T): T => {
   return input as T;
 };
 
-const parseStoredValue = <T>(input: unknown, fallback: T): T => {
-  if (typeof input === 'string' && input.length > 0) {
-    try {
-      return JSON.parse(input) as T;
-    } catch {
-      throw new Error(
-        'Invalid stored named-query JSON. Repair the definition using the named-query API or restore the operator checkpoint before execution.'
-      );
-    }
-  }
-  return input === undefined || input === null || input === '' ? fallback : (input as T);
-};
-
 const parseObjectParamValue = (queryParamKey: string, value: unknown): Record<string, unknown> => {
-  if (_.isPlainObject(value)) {
-    return value as Record<string, unknown>;
+  const parsed = parseSerializedValue<unknown>(value, undefined);
+  if (_.isPlainObject(parsed)) {
+    return parsed as Record<string, unknown>;
   }
-
-  if (typeof value === 'string') {
-    try {
-      const parsed = JSON.parse(value) as unknown;
-      if (_.isPlainObject(parsed)) {
-        return parsed as Record<string, unknown>;
-      }
-    } catch (_error) {
-      throw Error(`${queryParamKey} must be a valid JSON object`);
-    }
-  }
-
-  throw Error(`${queryParamKey} must be a valid JSON object`);
+  throw new NamedQueryParameterError(`${queryParamKey} must be a valid JSON object`);
 };
+
+const containsOperatorKey = (value: unknown): boolean =>
+  Array.isArray(value)
+    ? value.some(containsOperatorKey)
+    : _.isPlainObject(value) &&
+      Object.entries(value as Record<string, unknown>).some(([key, item]) => key.startsWith('$') || containsOperatorKey(item));
 
 const DEFAULT_BOOTSTRAP_DATA_PATH = 'bootstrap-data';
 
 export namespace Services {
   type RecordLike = AnyRecord & Partial<RecordModel> & { createdAt?: string | Date; updatedAt?: string | Date };
+  type UserLike = AnyRecord & UserAttributes & { createdAt?: string | Date; updatedAt?: string | Date };
 
   /**
    * Named Query related functions...
    *
    */
   export class NamedQueryService {
-    public constructor(private readonly input: NamedQueriesInput) {}
-    private updateChronicle(
+    constructor(protected readonly input: NamedQueriesInput) {}
+    protected updateChronicle(
       info: Record<string, unknown>,
       errors: unknown[] = [],
       level: 'debug' | 'info' | 'warn' = 'debug'
@@ -156,20 +203,16 @@ export namespace Services {
       try {
         const fileEntries = await fileOps.readdir(bootstrapPath, { withFileTypes: true });
         fileNames = fileEntries
-          .filter(entry => entry.isFile() && entry.name.endsWith('.json'))
-          .map(entry => entry.name)
+          .filter((entry) => entry.isFile() && entry.name.endsWith('.json'))
+          .map((entry) => entry.name)
           .sort((a, b) => a.localeCompare(b));
       } catch (error) {
         const ioError = error as NodeJS.ErrnoException;
         if (ioError.code === 'ENOENT') {
           this.input.log.verbose(`Named query bootstrap data path not found: ${bootstrapPath}`);
-          return;
+        } else {
+          this.input.log.error(`Failed to read named query bootstrap data path: ${bootstrapPath}`, bootstrapFailureDetails(error));
         }
-        this.input.log.error(
-          `Failed to read named query bootstrap data path: ${bootstrapPath}`,
-          bootstrapFailureDetails(error)
-        );
-        return;
       }
 
       for (const fileName of fileNames) {
@@ -181,10 +224,9 @@ export namespace Services {
           }
 
           const name = fileName.replace(/\.json$/, '');
-          if (!name || typeof definition.collectionName !== 'string' || definition.collectionName.length === 0) {
-            this.input.log.error(
-              `Skipping named query bootstrap file with missing name or collectionName: ${fileName}`
-            );
+          assertNamedQueryDefinition(definition);
+          if (!name || (namedQuerySource(definition) === 'database' && (!definition.collectionName || typeof definition.collectionName !== 'string'))) {
+            this.input.log.error(`Skipping named query bootstrap file with missing name or collectionName: ${fileName}`);
             continue;
           }
 
@@ -194,13 +236,46 @@ export namespace Services {
             continue;
           }
 
-          await this.create(defBrand, name, definition);
+          if (definition.source === 'graphql') {
+            // Trusted files are imported without an execution identity. HTTP create
+            // remains caller-aware and cannot opt into this private persistence path.
+            let schema: GraphQLSchema;
+            try {
+              schema = await this.input.graphql.getBootstrapReadSchema(defBrand, this.input.config.auth.defaultPortal);
+            } catch {
+              throw new GraphqlNamedQueryValidationError([
+                graphqlDiagnostic('GRAPHQL_SCHEMA_UNAVAILABLE', 'graphql.document', 'The configured read schema is unavailable for import.'),
+              ]);
+            }
+            const { validation } = validateGraphqlNamedQuery(definition, schema);
+            if (!validation.valid) throw new GraphqlNamedQueryValidationError(validation.diagnostics);
+            await this.persistNewDefinition(defBrand, name, definition);
+          } else await this.create(defBrand, name, definition);
           this.input.log.verbose(`Bootstrapped named query: ${name}`);
         } catch (error) {
-          this.input.log.error(
-            `Failed to bootstrap named query from file: ${fileName}`,
-            bootstrapFailureDetails(error)
-          );
+          if (error instanceof GraphqlNamedQueryValidationError) {
+            // Emit actionable safe locations, never documents, defaults or values.
+            const details = error.diagnostics.slice(0, 10)
+              .map(item => `${item.code} at ${bootstrapDiagnosticField(item.field)} (${item.line}:${item.column})`).join('; ');
+            this.input.log.error(`Failed to bootstrap named query from file: ${fileName}`, details);
+          } else this.input.log.error(`Failed to bootstrap named query from file: ${fileName}`, definitionFailureDetails(error));
+        }
+      }
+
+      // File seeds run first. Config seeds never overwrite file or admin entries.
+      for (const [name, definition] of Object.entries(this.input.config.namedQuery?.queries ?? {})) {
+        try {
+          if (!name || !definition || typeof definition.collectionName !== 'string' || !definition.collectionName.length) {
+            this.input.log.error(`Skipping named query config seed with missing name or collectionName: ${name}`);
+            continue;
+          }
+          if (await this.input.queries.findByKey(`${defBrand.id}_${name}`)) {
+            this.input.log.verbose(`Skipping existing named query bootstrap data: ${name}`);
+            continue;
+          }
+          await this.create(defBrand, name, definition);
+        } catch (error) {
+          this.input.log.error(`Failed to bootstrap named query from config: ${name}`, definitionFailureDetails(error));
         }
       }
     }
@@ -219,16 +294,39 @@ export namespace Services {
         const content = await this.getBootstrapFileOps().readFile(filePath, 'utf8');
         return JSON.parse(content) as T;
       } catch (error) {
-        this.input.log.error(
-          `Failed to read named query bootstrap file: ${path.basename(filePath)}`,
-          bootstrapFailureDetails(error)
-        );
+        this.input.log.error(`Failed to read named query bootstrap file: ${path.basename(filePath)}`, bootstrapFailureDetails(error));
         return null;
       }
     }
 
-    private resolveBrandScope(collectionName: string): BrandScope {
+    public resolveBrandScope(collectionName: string): BrandScope {
       return this.input.target(collectionName).scope;
+    }
+
+    private hasRoleInBrand(user: UserLike, brandId: string): boolean {
+      return _.some(user.roles as unknown[] ?? [], (role: unknown) => {
+        const roleObj = role as AnyRecord;
+        const branding = roleObj?.branding;
+        const roleBrandId = _.isObject(branding) ? String((branding as AnyRecord).id ?? '') : String(branding ?? '');
+        return roleBrandId === brandId;
+      });
+    }
+
+    private async getLinkedSecondaryUserIds(brandId: string, budget?: NamedQueryExecutionBudget): Promise<Set<string>> {
+      const links = this.input.identities.list('userlink', { brandId, status: 'active' },
+        budget ? { limit: NAMED_QUERY_PREVIEW_LIMITS.scanRows + 1 } : {});
+      const activeLinks = (budget ? await budget.wait(links) : await links) as unknown as AnyRecord[];
+      budget?.scan(activeLinks.length);
+      return new Set(
+        _.map(activeLinks, (link: AnyRecord) => String(link.secondaryUserId ?? '')).filter((id: string) => id !== '')
+      );
+    }
+
+    private sanitizeUserForNamedQuery(user: UserLike): UserLike {
+      const sanitized = { ...user };
+      delete sanitized.password;
+      delete sanitized.token;
+      return sanitized;
     }
 
     private getMongoQueryValue(mongoQuery: Record<string, unknown>, path: string): unknown {
@@ -251,94 +349,281 @@ export namespace Services {
       }
     }
 
-    public async create(brand: BrandingModel, name: string, config: NamedQueryDefinition) {
-      const key = `${brand.id}_${name}`;
-      const existing = await this.input.queries.findByKey(key);
-      if (existing) {
-        throw new Error(`Named query '${name}' already exists`);
+    private unsetIgnoredQueryParameter(mongoQuery: Record<string, unknown>, queryParam: QueryParameterDefinition): void {
+      const existing = this.getMongoQueryValue(mongoQuery, queryParam.path);
+      if (queryParam.type === DataType.Date && queryParam.queryType && _.isPlainObject(existing)) {
+        // Date bounds can share a path. Remove only this parameter's comparison,
+        // retaining supplied sibling bounds and unrelated static operators.
+        const remaining = _.omit(existing as Record<string, unknown>, queryParam.queryType);
+        if (!_.isEmpty(remaining)) {
+          this.setMongoQueryValue(mongoQuery, queryParam.path, remaining);
+          return;
+        }
       }
-      const brandScope = this.resolveBrandScope(config.collectionName);
-      return firstValueFrom(
-        defer(() =>
-          this.input.queries.createDefinition({
-            name: name,
-            branding: brand.id,
-            mongoQuery: JSON.stringify(config.mongoQuery),
-            queryParams: JSON.stringify(config.queryParams),
-            collectionName: config.collectionName,
-            resultObjectMapping: JSON.stringify(config.resultObjectMapping),
-            brandIdFieldPath: brandScope.fieldPath,
-            sort:
-              config.sort !== undefined && Array.isArray(config.sort) && config.sort.length > 0
-                ? JSON.stringify(config.sort)
-                : '',
-            expandRelations: config.expandRelations === true,
-            relatedRecordFilters:
-              config.relatedRecordFilters !== undefined &&
-              Array.isArray(config.relatedRecordFilters) &&
-              config.relatedRecordFilters.length > 0
-                ? JSON.stringify(config.relatedRecordFilters)
-                : '',
-          })
-        )
-      );
+      this.unsetMongoQueryValue(mongoQuery, queryParam.path);
     }
 
-    public async list(brand: BrandingModel): Promise<NamedQueryDefinition[]> {
-      const records = (await this.input.queries.listForBrand(brand.id)) as NamedQueryAttributes[];
-      return records.map(r => ({
-        name: r.name,
-        collectionName: r.collectionName,
-        mongoQuery: parseStoredValue<Record<string, unknown>>(r.mongoQuery, {}),
-        queryParams: parseStoredValue<Record<string, NamedQueryParam>>(r.queryParams, {}),
-        resultObjectMapping: parseStoredValue<Record<string, string>>(r.resultObjectMapping, {}),
-        brandIdFieldPath: r.brandIdFieldPath || undefined,
-        sort: r.sort
-          ? (parseStoredValue<Array<Record<string, 'ASC' | 'DESC'>>>(r.sort, []) as Array<
-              Record<string, 'ASC' | 'DESC'>
-            >)
-          : undefined,
-        expandRelations: r.expandRelations || false,
-        relatedRecordFilters: r.relatedRecordFilters
-          ? parseStoredValue<RelatedRecordFilter[]>(r.relatedRecordFilters, [])
-          : undefined,
-      })) as unknown as NamedQueryDefinition[];
+    private flattenDeepTargetCriteria(criteria: Record<string, unknown>, prefix = ''): Record<string, unknown> {
+      const flattened: Record<string, unknown> = {};
+
+      for (const [key, value] of Object.entries(criteria)) {
+        const path = prefix ? `${prefix}.${key}` : key;
+
+        if (_.isPlainObject(value) && !Object.keys(value as Record<string, unknown>).some(isNamedQueryOperator)) {
+          Object.assign(flattened, this.flattenDeepTargetCriteria(value as Record<string, unknown>, path));
+        } else {
+          flattened[path] = value;
+        }
+      }
+
+      return flattened;
     }
 
-    public async update(brand: BrandingModel, name: string, config: NamedQueryDefinition) {
+    private toNativeMongoCriteria(
+      criteria: Record<string, unknown>,
+      queryParams: Record<string, QueryParameterDefinition>
+    ): Record<string, unknown> {
+      const mongoCriteria: Record<string, unknown> = {};
+      const datePaths = new Set(Object.values(queryParams).filter(param => param.type === DataType.Date).map(param => param.path));
+      const dateComparisons: Record<string, unknown>[] = [];
+      const dateOperators = new Set(['$gt', '$gte', '$lt', '$lte', '$eq', '$ne']);
+      const operatorMap: Record<string, string> = {
+        '>': '$gt',
+        '>=': '$gte',
+        '<': '$lt',
+        '<=': '$lte',
+        '!=': '$ne',
+        in: '$in',
+        nin: '$nin',
+      };
+
+      for (const [key, criterion] of Object.entries(criteria)) {
+        // A date parameter without queryType is an equality comparison. Leave
+        // null/undefined sentinels unchanged so omitted filters retain their meaning.
+        const value = datePaths.has(key) && criterion != null && !_.isPlainObject(criterion)
+          ? { $eq: criterion }
+          : criterion;
+        if (_.isPlainObject(value)) {
+          const mappedValue: Record<string, unknown> = {};
+          for (const [operator, operatorValue] of Object.entries(value as Record<string, unknown>)) {
+            const nativeOperator = operatorMap[operator] ?? operator;
+            if (datePaths.has(key) && dateOperators.has(nativeOperator)) {
+              // Stored UTC strings and offset ISO strings must compare as instants.
+              // Conversion also accepts BSON dates without rewriting stored records.
+              dateComparisons.push({
+                $let: {
+                  vars: {
+                    stored: { $convert: { input: `$${key}`, to: 'date', onError: null, onNull: null } },
+                    bound: { $convert: { input: { $literal: operatorValue }, to: 'date', onError: null, onNull: null } },
+                  },
+                  in: {
+                    $and: [
+                      { $ne: ['$$stored', null] },
+                      { $ne: ['$$bound', null] },
+                      { [nativeOperator]: ['$$stored', '$$bound'] },
+                    ],
+                  },
+                },
+              });
+            } else if (operator === 'contains') {
+              mappedValue.$regex = _.escapeRegExp(String(operatorValue ?? ''));
+              mappedValue.$options = 'i';
+            } else {
+              mappedValue[nativeOperator] = operatorValue;
+            }
+          }
+          if (!_.isEmpty(mappedValue)) mongoCriteria[key] = mappedValue;
+        } else {
+          mongoCriteria[key] = value;
+        }
+      }
+
+      return dateComparisons.length > 0
+        ? { $and: [mongoCriteria, { $expr: { $and: dateComparisons } }] }
+        : mongoCriteria;
+    }
+
+    private toNativeMongoSort(sort: NamedQuerySortConfig | undefined): Record<string, 1 | -1> {
+      const mongoSort: Record<string, 1 | -1> = {};
+
+      for (const sortEntry of sort ?? []) {
+        for (const [field, direction] of Object.entries(sortEntry)) {
+          mongoSort[field] = direction === 'DESC' ? -1 : 1;
+        }
+      }
+
+      return mongoSort;
+    }
+
+    private readRecords<T>(read: (collection: NativeRecordCollection) => Promise<T>): Promise<T> {
+      return this.input.readRecords(read);
+    }
+
+    /** Persist only the selected source, preserving untouched database JSON bytes. */
+    private serializeDefinition(brand: BrandingModel, name: string, config: NamedQueryDefinition, existing?: NamedQueryAttributes): Partial<NamedQueryAttributes> {
+      const common: Partial<NamedQueryAttributes> = {
+        name, branding: brand.id,
+        description: config.description ?? existing?.description ?? null,
+      };
+      if (config.source === 'graphql') {
+        return {
+          ...common, source: 'graphql', graphql: JSON.stringify(config.graphql),
+          collectionName: null, mongoQuery: null, queryParams: null,
+          resultObjectMapping: null, brandIdFieldPath: null, sort: null,
+          relatedRecordFilters: null, expandRelations: false,
+        };
+      }
+      // GraphQL has brand ownership through the association, not a database scope path.
+      const brandScope = this.resolveBrandScope(config.collectionName);
+      const replacing = existing?.source != null && existing.source !== 'database';
+      if (replacing) {
+        for (const field of ['mongoQuery', 'queryParams', 'resultObjectMapping'] as const) {
+          if (config[field] === undefined) throw new NamedQueryDefinitionError(field);
+        }
+      }
+      const serialize = (stored: string | null | undefined, value: unknown, changed = JSON.stringify(value)) =>
+        stored && _.isEqual(parseSerializedValue(stored, undefined), value) ? stored : changed;
+      const brandIdFieldPath = existing?.collectionName === config.collectionName &&
+        existing?.brandIdFieldPath === config.brandIdFieldPath ? existing?.brandIdFieldPath : brandScope.fieldPath;
+      return {
+        ...common,
+        // Preserve an explicit database source when a legacy editor omits it.
+        ...(config.source !== undefined ? { source: config.source } :
+          existing?.source === 'database' ? { source: 'database' } : replacing ? { source: null } : {}),
+        ...(replacing ? { graphql: null } : {}),
+        collectionName: config.collectionName,
+        mongoQuery: serialize(existing?.mongoQuery, config.mongoQuery),
+        queryParams: serialize(existing?.queryParams, config.queryParams),
+        resultObjectMapping: serialize(existing?.resultObjectMapping, config.resultObjectMapping),
+        brandIdFieldPath,
+        sort: serialize(existing?.sort, config.sort ?? [], Array.isArray(config.sort) && config.sort.length > 0 ? JSON.stringify(config.sort) : ''),
+        expandRelations: config.expandRelations === true,
+        relatedRecordFilters: serialize(existing?.relatedRecordFilters, config.relatedRecordFilters ?? [],
+          Array.isArray(config.relatedRecordFilters) && config.relatedRecordFilters.length > 0 ? JSON.stringify(config.relatedRecordFilters) : ''),
+      };
+    }
+
+    public async create(brand: BrandingModel, name: string, input: unknown, validationCaller?: ReadCaller) {
+      assertNamedQueryDefinition(input);
+      if (input.source === 'graphql') {
+        if (input.graphql.provenance?.explorerPortal) await validateExplorerReference(input, validationCaller, undefined, this.input.savedGrids);
+        const { validation } = await inspectGraphqlNamedQuery(input, validationCaller, String(brand.id), this.input.graphExecution);
+        if (!validation.valid) throw new GraphqlNamedQueryValidationError(validation.diagnostics);
+      }
+      return this.persistNewDefinition(brand, name, input);
+    }
+
+    private async persistNewDefinition(brand: BrandingModel, name: string, input: NamedQueryDefinition) {
       const key = `${brand.id}_${name}`;
       const existing = await this.input.queries.findByKey(key);
-      if (!existing) {
-        throw new Error(`Named query '${name}' not found`);
+      if (existing) throw new Error(`Named query '${name}' already exists`);
+      return this.input.queries.createDefinition(this.serializeDefinition(brand, name, input));
+    }
+
+    public async list(brand: BrandingModel) {
+      const records = await this.input.queries.listForBrand(brand.id) as NamedQueryAttributes[];
+      return records.map(r => {
+        try {
+          namedQuerySource({ source: r.source ?? undefined });
+        } catch (error) {
+          if (!(error instanceof NamedQueryDefinitionError)) throw error;
+          // Keep a damaged row identifiable/deletable without treating its stored
+          // execution fields as a database definition or hiding unrelated rows.
+          const invalid: InvalidNamedQueryCatalogueEntry = {
+            name: r.name, source: r.source, valid: false,
+            diagnostics: [{
+              code: 'INVALID_NAMED_QUERY_SOURCE', severity: 'error', capability: 'definition',
+              field: 'source', reason: 'The saved named query has an unsupported source.',
+              line: 0, column: 0,
+            }],
+          };
+          return invalid;
+        }
+        if (r.source === 'graphql') return {
+          name: r.name, source: 'graphql' as const,
+          ...(r.description != null ? { description: r.description } : {}),
+          graphql: parseSerializedValue<GraphqlNamedQueryOperation | undefined>(r.graphql, undefined),
+        };
+        return {
+          name: r.name,
+          ...(r.source === 'database' ? { source: 'database' as const } : {}),
+          ...(r.description != null ? { description: r.description } : {}),
+          collectionName: r.collectionName ?? '',
+          mongoQuery: parseSerializedValue<Record<string, unknown>>(r.mongoQuery, {}),
+          queryParams: parseSerializedValue<Record<string, NamedQueryParam>>(r.queryParams, {}),
+          resultObjectMapping: parseSerializedValue<Record<string, string>>(r.resultObjectMapping, {}),
+          brandIdFieldPath: r.brandIdFieldPath || undefined,
+          sort: r.sort ? parseSerializedValue<Array<Record<string, 'ASC' | 'DESC'>>>(r.sort, []) : undefined,
+          expandRelations: r.expandRelations || false,
+          relatedRecordFilters: r.relatedRecordFilters ? parseSerializedValue<RelatedRecordFilter[]>(r.relatedRecordFilters, []) : undefined,
+        };
+      });
+    }
+
+    /** Constant number of brand-scoped reads, shared by the whole list. */
+    public async getUsage(brand: BrandingModel): Promise<NamedQueryUsage> {
+      const refs = this.input.references;
+      const reports = await refs.reports.listForBrand(brand.id);
+      const dashboards = await this.input.dashboards.findForBrand(brand.id);
+      const dashboardTypes = await refs.dashboardTypes.listForBrand(brand.id);
+      const recordTypes = await refs.recordTypes.listForBrand(brand.id);
+      const workflowSteps = await refs.workflows.listForRecordTypes(recordTypes.map(type => type.id));
+      const forms = await refs.forms.list(brand.id);
+      // Use the same effective brand settings as runtime consumers: this includes
+      // defaults and excludes superseded duplicate rows, with secrets masked.
+      const appConfiguration = this.input.appConfig.getMaskedAppConfigurationForBrand(brand.name);
+      const appConfigs = Object.entries(appConfiguration && typeof appConfiguration === 'object' ? appConfiguration : {})
+        .map(([configKey, configData]) => ({ configKey, configData }));
+      return buildNamedQueryUsage({ reports, dashboards: dashboards?.configData, dashboardTypes,
+        recordTypes, workflowSteps, forms, appConfigs,
+        views: this.input.config.dashboardview ?? {}, vocabularies: this.input.config.vocab?.queries ?? {} });
+    }
+
+    public async reviewUpdate(brand: BrandingModel, name: string, input: unknown, validationCaller?: ReadCaller): Promise<NamedQueryUpdateReview> {
+      assertNamedQueryDefinition(input);
+      if (input.source === 'graphql') {
+        const { validation } = await inspectGraphqlNamedQuery(input, validationCaller, String(brand.id), this.input.graphExecution);
+        if (!validation.valid) throw new GraphqlNamedQueryValidationError(validation.diagnostics);
       }
-      const brandScope = this.resolveBrandScope(config.collectionName);
-      const updated = await firstValueFrom(
-        defer(() =>
-          this.input.queries.reviseDefinition(key, {
-            name: name,
-            branding: brand.id,
-            mongoQuery: JSON.stringify(config.mongoQuery),
-            queryParams: JSON.stringify(config.queryParams),
-            collectionName: config.collectionName,
-            resultObjectMapping: JSON.stringify(config.resultObjectMapping),
-            brandIdFieldPath: brandScope.fieldPath,
-            sort:
-              config.sort !== undefined && Array.isArray(config.sort) && config.sort.length > 0
-                ? JSON.stringify(config.sort)
-                : '',
-            expandRelations: config.expandRelations === true,
-            relatedRecordFilters:
-              config.relatedRecordFilters !== undefined &&
-              Array.isArray(config.relatedRecordFilters) &&
-              config.relatedRecordFilters.length > 0
-                ? JSON.stringify(config.relatedRecordFilters)
-                : '',
-          })
-        )
-      );
-      if (!updated) {
-        throw new Error(`Named query '${name}' not found`);
+      const existing = await this.input.queries.findByKey(`${brand.id}_${name}`);
+      if (!existing) throw new Error(`Named query '${name}' not found`);
+      await validateExplorerReference(input, validationCaller, existing, this.input.savedGrids);
+      const serialized = this.serializeDefinition(brand, name, input, existing);
+      const review = await this.updateReview(brand, name, input, existing);
+      return { ...review, ...(review.required ? { confirmation: updateConfirmation(existing, serialized, review, validationCaller, undefined, this.input.confirmationSecret) } : {}) };
+    }
+
+    private async updateReview(brand: BrandingModel, name: string, input: NamedQueryDefinition, existing: NamedQueryAttributes): Promise<NamedQueryUpdateReview> {
+      let previous: NamedQueryDefinition | undefined;
+      try { previous = readNamedQueryConfig(existing); } catch (error) {
+        if (!(error instanceof NamedQueryDefinitionError)) throw error;
       }
+      const changes = namedQueryBreakingChanges(previous, input);
+      return { required: changes.length > 0, changes, usageComplete: false,
+        usedBy: changes.length ? (await this.getUsage(brand))[name] ?? [] : [] };
+    }
+
+    public async update(brand: BrandingModel, name: string, input: unknown, validationCaller?: ReadCaller, confirmation?: string) {
+      assertNamedQueryDefinition(input);
+      if (input.source === 'graphql') {
+        const { validation } = await inspectGraphqlNamedQuery(input, validationCaller, String(brand.id), this.input.graphExecution);
+        if (!validation.valid) throw new GraphqlNamedQueryValidationError(validation.diagnostics);
+      }
+      const key = `${brand.id}_${name}`;
+      const existing = await this.input.queries.findByKey(key);
+      if (!existing) throw new Error(`Named query '${name}' not found`);
+      await validateExplorerReference(input, validationCaller, existing, this.input.savedGrids);
+      const serialized = this.serializeDefinition(brand, name, input, existing);
+      const review = await this.updateReview(brand, name, input, existing);
+      if (review.required && (!confirmation || !updateConfirmation(existing, serialized, review, validationCaller, confirmation, this.input.confirmationSecret)))
+        throw new NamedQueryUpdateConfirmationError(review);
+      // Match every stored execution field, including updatedAt when present: another
+      // writer cannot change the reviewed definition between the read and this write.
+      const criteria: Record<string, unknown> = { key };
+      for (const field of ['updatedAt', 'source', 'graphql', 'collectionName', 'mongoQuery', 'queryParams', 'resultObjectMapping', 'sort', 'relatedRecordFilters', 'expandRelations', 'brandIdFieldPath', 'description'] as const)
+        if (Object.hasOwn(existing, field)) criteria[field] = Reflect.get(existing, field);
+      const updated = await this.input.queries.reviseDefinition(key, serialized, criteria);
+      if (!updated) throw new NamedQueryUpdateConflictError();
       return updated;
     }
 
@@ -348,13 +633,15 @@ export namespace Services {
       if (!existing) {
         throw new Error(`Named query '${name}' not found`);
       }
-      return firstValueFrom(defer(() => this.input.queries.removeByKey(key)));
+      const consumers = (await this.getUsage(brand))[name] ?? [];
+      if (consumers.length) throw new NamedQueryInUseError(consumers);
+      return this.input.queries.removeByKey(key);
     }
 
-    async getNamedQueryConfig(brand: BrandingModel, namedQuery: string): Promise<NamedQueryConfig | null> {
-      const nQDBEntry = await this.input.queries.findByKey(brand.id + '_' + namedQuery);
+    async getNamedQueryConfig(brand: BrandingModel, namedQuery: string): Promise<ResolvedNamedQueryConfig | null> {
+      const nQDBEntry = await this.input.queries.findByKey(brand.id + "_" + namedQuery);
       if (nQDBEntry) {
-        return new NamedQueryConfig(nQDBEntry);
+        return readNamedQueryConfig(nQDBEntry)
       }
 
       return null;
@@ -363,6 +650,99 @@ export namespace Services {
     getSupportedCollections(): string[] {
       const collections = _.get(this.input.config, ['namedQuery', 'supportedCollections'], []) as unknown;
       return Array.isArray(collections) ? collections.filter((c): c is string => typeof c === 'string') : [];
+    }
+
+    /** Declared filters are trusted configuration; parameters can only replace literal leaves. */
+    private async declaredRelationCriteria(
+      filters: RelatedRecordFilter[], collectionName: string, queryParams: Record<string, QueryParameterDefinition>,
+      paramMap: Record<string, unknown>, brand: BrandingModel, user: unknown, sort: NamedQuerySortConfig | undefined
+    ): Promise<Record<string, unknown>[]> {
+      const principal = user as { username?: string; roles?: Array<{ name: string; branding: unknown }> };
+      if (collectionName !== 'record' || !principal?.username || !Array.isArray(principal.roles)) {
+        throw new Error('Declared relation filters require an authenticated record query');
+      }
+      const safePath = (path: string) => typeof path === 'string' && path.length > 0 &&
+        _.toPath(path).every(token => /^[A-Za-z_][A-Za-z0-9_]*$/.test(token)) &&
+        _.toPath(path).join('.') === path;
+      for (const entry of sort ?? []) for (const [field, direction] of Object.entries(entry)) {
+        if (!safePath(field) || !(field === 'redboxOid' || field === 'lastSaveDate' || field === 'dateCreated' ||
+          field.startsWith('metadata.') || field.startsWith('metaMetadata.')) || !['ASC', 'DESC'].includes(direction)) {
+          throw new Error('Unsupported declared relation sort');
+        }
+      }
+      const roles = principal.roles.filter(role => {
+        const brandingId = typeof role.branding === 'object' ? (role.branding as { id?: unknown })?.id : role.branding;
+        return brandingId != null && String(brandingId) === String(brand.id);
+      }).map(role => role.name);
+      const acl = { $or: [
+        { 'authorization.view': principal.username }, { 'authorization.edit': principal.username },
+        { 'authorization.viewRoles': { $in: roles } }, { 'authorization.editRoles': { $in: roles } }
+      ] };
+      const criteria: Record<string, unknown>[] = [acl];
+      const groups = new Map<string, RelatedRecordFilter[]>();
+      for (const filter of filters) {
+        if (!filter.rootRecordType || !filter.relationId ||
+          Object.keys(filter).some(key => !['rootRecordType', 'relationId', 'mongoQuery', 'collectionName', 'localField', 'foreignField'].includes(key))) {
+          throw new Error('Unsupported declared relation filter');
+        }
+        const key = JSON.stringify([filter.rootRecordType, filter.relationId]);
+        groups.set(key, [...(groups.get(key) ?? []), filter]);
+      }
+      for (const group of groups.values()) {
+        const { rootRecordType, relationId } = group[0];
+        const summary = await this.input.recordTypeSummary(brand, rootRecordType!);
+        const relations = summary?.relatedTo.filter(relation => relation.id === relationId) ?? [];
+        if (relations.length !== 1) throw new Error('Unknown declared relation');
+        const relation = relations[0];
+        const local = relation.localField || 'redboxOid';
+        if (!safePath(local) || !safePath(relation.foreignField) || (relation.oidProperty && !safePath(relation.oidProperty))) {
+          throw new Error('Unsupported literal-field relation query path');
+        }
+        const predicates = group.map(filter => {
+          const predicate = _.cloneDeep(filter.mongoQuery);
+          const params = _.pickBy(queryParams, param => this.getMongoQueryValue(predicate, param.path) !== undefined);
+          this.setParamsInQuery(predicate, params, paramMap, undefined, true);
+          const validate = (value: unknown): void => {
+            if (Array.isArray(value)) { value.forEach(validate); return; }
+            if (!_.isPlainObject(value)) return;
+            for (const [key, child] of Object.entries(value as Record<string, unknown>)) {
+              if (key.startsWith('$') && !['$and', '$or', '$nor', '$eq', '$ne', '$in', '$nin', '$gt', '$gte', '$lt', '$lte', '$exists', '$not', '$regex', '$options', '$elemMatch'].includes(key)) {
+                throw new Error('Unsupported relation aggregation or predicate');
+              }
+              if (!key.startsWith('$') && !['>', '>=', '<', '<=', '!='].includes(key) && !safePath(key)) throw new Error('Unsupported literal-field query path');
+              validate(child);
+            }
+          };
+          validate(predicate);
+          return this.toNativeMongoCriteria(this.flattenDeepTargetCriteria(predicate), params);
+        });
+        for (const predicate of predicates) assertRecordQueryIdentity(predicate, {});
+        const sources = await this.readRecords(native => native.find({ $and: [
+          { 'metaMetadata.brandId': brand.id, 'metaMetadata.type': relation.recordType }, acl, ...predicates
+        ] }, { maxTimeMS: 10_000 }).limit(1001).toArray());
+        if (sources.length > 1000) throw new Error('Declared relation source ID limit exceeded');
+        const ids = _.uniq(sources.flatMap(source => {
+          // Mongo dotted paths traverse object arrays; Lodash get alone does not.
+          // Walk those arrays, then reuse the resolver's reference normalization.
+          const read = (value: unknown, tokens: string[]): unknown[] => {
+            if (!tokens.length) return [value];
+            if (Array.isArray(value)) return value.flatMap(item => read(item, tokens));
+            return read(_.get(value, [tokens[0]]), tokens.slice(1));
+          };
+          return read(source, _.toPath(relation.foreignField)).flatMap(value => {
+            const references = normalizeRelatedReferences(value);
+            if (references.invalidIndices.length) throw new Error('Unsupported relation identifier');
+            return references.values;
+          });
+        }));
+        if (ids.length > 1000) throw new Error('Declared relation source ID limit exceeded');
+        // Objects and scalar references share the same authorized source set.
+        const reference = relation.oidProperty
+          ? { $or: [{ [local]: { $in: ids } }, { [`${local}.${relation.oidProperty}`]: { $in: ids } }] }
+          : { [local]: { $in: ids } };
+        criteria.push({ 'metaMetadata.type': rootRecordType }, reference);
+      }
+      return criteria;
     }
 
     async performNamedQuery(
@@ -378,50 +758,46 @@ export namespace Services {
       _user: unknown = undefined,
       sort: NamedQuerySortConfig | undefined = undefined,
       expandRelations: boolean = false,
-      relatedRecordFilters: RelatedRecordFilter[] = []
+      relatedRecordFilters: RelatedRecordFilter[] = [],
+      budget?: NamedQueryExecutionBudget
     ): Promise<ListAPIResponse<NamedQueryResponseRecord>> {
-      this.setParamsInQuery(mongoQuery, queryParams, paramMap);
+      // A response timer cannot cancel Waterline/populate or hook database operations.
+      // Refuse those paths before any I/O when running a draft preview budget.
+      // Declared relation filters are relatedRecordFilters, so they never reach the budget path.
+      if (budget && previewDeadlineIssue({ collectionName, expandRelations, relatedRecordFilters }))
+        throw new NamedQueryAssistanceError('PREVIEW_DEADLINE_UNSUPPORTED', 422);
+      const declared = relatedRecordFilters.filter(filter => filter.rootRecordType !== undefined || filter.relationId !== undefined);
+      const declaredCriteria = declared.length ? await this.declaredRelationCriteria(declared, collectionName, queryParams, paramMap, brand, _user, sort) : [];
+      if (declared.length && !(sort ?? []).some(entry => 'redboxOid' in entry)) sort = [...(sort ?? []), { redboxOid: 'ASC' }];
+      const rootQueryParams = declared.length
+        ? _.pickBy(queryParams, param => this.getMongoQueryValue(mongoQuery, param.path) !== undefined)
+        : queryParams;
+      if (budget) budget.run(() => this.setParamsInQuery(mongoQuery, rootQueryParams, paramMap, budget, declared.length > 0));
+      else this.setParamsInQuery(mongoQuery, rootQueryParams, paramMap, undefined, declared.length > 0);
+      if (budget?.outputTruncated) return new ListAPIResponse<NamedQueryResponseRecord>();
 
       if (relatedRecordFilters && relatedRecordFilters.length > 0) {
-        for (const filter of relatedRecordFilters) {
+        for (const filter of relatedRecordFilters.filter(filter => !declared.includes(filter))) {
           assertNamedQueryPath(filter.localField);
           assertNamedQueryPath(filter.foreignField);
+          this.input.target(filter.collectionName);
           const filterMongoQuery = _.cloneDeep(filter.mongoQuery);
-          const filterQueryParams = _.pickBy(queryParams, queryParam => _.has(filterMongoQuery, queryParam.path));
-          this.setParamsInQuery(filterMongoQuery, filterQueryParams, paramMap);
-          const { records: relatedRecords } = await this.input.execute(
-            {
-              target: filter.collectionName,
-              tenant: String(brand.id),
-              expression: filterMongoQuery,
-              start: 0,
-              select: [filter.foreignField],
-            },
-            false
-          );
-          const relatedIds = _.uniq(
-            relatedRecords
-              .map(relatedRecord => _.get(relatedRecord, filter.foreignField))
-              .filter(id => id != null && id !== '')
-          );
+          const filterQueryParams = _.pickBy(queryParams, (queryParam) => _.has(filterMongoQuery, queryParam.path));
+          if (budget) budget.run(() => this.setParamsInQuery(filterMongoQuery, filterQueryParams, paramMap, budget, declared.length > 0));
+          else this.setParamsInQuery(filterMongoQuery, filterQueryParams, paramMap, undefined, declared.length > 0);
+          if (budget) budget.run(() => budget.query(filterMongoQuery));
+          const scope = budget ? this.resolveBrandScope(filter.collectionName) : undefined;
+          const filterCriteria = budget ? this.flattenDeepTargetCriteria(filterMongoQuery) : filterMongoQuery;
+          if (scope?.type === 'field') this.setMongoQueryValue(filterCriteria, scope.fieldPath, brand.id);
+          if (budget) throw new NamedQueryAssistanceError('PREVIEW_DEADLINE_UNSUPPORTED', 422);
+          const relatedRecords = (await this.input.execute({ target: filter.collectionName, tenant: brand.id,
+            expression: filterCriteria, start: 0, select: [filter.foreignField] }, false)).records;
+          const relatedIds = _.uniq(relatedRecords.map((relatedRecord) => _.get(relatedRecord, filter.foreignField)).filter((id) => id != null && id !== ''));
           const existingLocalFieldFilter = this.getMongoQueryValue(mongoQuery, filter.localField);
-          const existingRelatedIds = _.isPlainObject(existingLocalFieldFilter)
-            ? _.get(existingLocalFieldFilter, '$in')
-            : undefined;
-          if (
-            existingLocalFieldFilter != null &&
-            !(
-              Array.isArray(existingRelatedIds) &&
-              Object.keys(existingLocalFieldFilter as Record<string, unknown>).length === 1
-            )
-          ) {
-            throw new Error(
-              'Unsupported stored named-query related-filter intersection. Move the existing local-field criterion to an explicit and/$and clause before using a related filter. See p3-r-operations.md.'
-            );
-          }
+          const existingRelatedIds = _.isPlainObject(existingLocalFieldFilter) ? _.get(existingLocalFieldFilter, '$in') : undefined;
           if (Array.isArray(existingRelatedIds)) {
             this.setMongoQueryValue(mongoQuery, filter.localField, {
-              $in: _.intersection(existingRelatedIds, relatedIds),
+              $in: _.intersection(existingRelatedIds, relatedIds)
             });
           } else {
             this.setMongoQueryValue(mongoQuery, filter.localField, { $in: relatedIds });
@@ -429,28 +805,54 @@ export namespace Services {
         }
       }
 
+      if (budget) budget.run(() => budget.query(mongoQuery));
       const brandScope = this.resolveBrandScope(collectionName);
       const that = this;
       if (brandScope.type === 'userRoles') {
-        return this.performUserNamedQuery(resultObjectMapping, mongoQuery, brand, start, rows, sort);
+        return this.performUserNamedQuery(resultObjectMapping, mongoQuery, brand, start, rows, sort, budget);
       }
 
-      const { total: totalItems, records: results } = await this.input.execute({
-        target: collectionName,
-        tenant: String(brand.id),
-        expression: mongoQuery,
-        start,
-        rows,
-        sort,
-      });
-      this.updateChronicle({
-        namedQueryCollection: collectionName,
-        namedQueryStart: start,
-        namedQueryRows: rows,
-        namedQueryTotalItems: totalItems,
-      });
+      this.setMongoQueryValue(mongoQuery, brandScope.fieldPath, brand.id);
+      const waterlineQuery = this.flattenDeepTargetCriteria(mongoQuery);
+      // Nested and dotted forms can collide during flattening. The final criterion is authoritative.
+      waterlineQuery[brandScope.fieldPath] = brand.id;
+      this.updateChronicle({ namedQueryCollection: collectionName, namedQueryStart: start, namedQueryRows: rows });
 
-      const responseRecords: NamedQueryResponseRecord[] = [];
+      // Get the total count of matching records
+      let totalItems = 0;
+      const target = collectionName !== 'record';
+      if (budget && target)
+        throw new NamedQueryAssistanceError('PREVIEW_DEADLINE_UNSUPPORTED', 422);
+      let results: Array<RecordLike | UserLike> = [];
+      if (target) {
+        const operation = this.input.execute({ target: collectionName, tenant: brand.id,
+          expression: waterlineQuery, start, rows, sort });
+        const page = await operation;
+        results = page.records;
+        totalItems = page.total;
+      } else if (collectionName === 'record') {
+        const rootCriteria = this.toNativeMongoCriteria(waterlineQuery, queryParams);
+        const nativeCriteria = declaredCriteria.length ? { $and: [rootCriteria, ...declaredCriteria] } : rootCriteria;
+        const nativeSort = this.toNativeMongoSort(sort);
+        assertRecordQueryIdentity(nativeCriteria, nativeSort);
+        const countOperation = this.readRecords(async collection => {
+          if (budget && (typeof collection?.find !== 'function' || typeof collection?.countDocuments !== 'function'))
+            throw new NamedQueryAssistanceError('PREVIEW_DEADLINE_UNSUPPORTED', 422);
+          return collection.countDocuments(nativeCriteria, budget ? { maxTimeMS: budget.remaining() } : undefined);
+        });
+        totalItems = budget ? await budget.wait(countOperation) : await countOperation;
+        if (totalItems > 0) {
+          const resultsOperation = this.readRecords(collection => {
+            let query = collection.find(nativeCriteria, budget ? { maxTimeMS: budget.remaining() } : undefined);
+            if (!_.isEmpty(nativeSort)) query = query.sort(nativeSort);
+            return query.skip(start).limit(rows).toArray();
+          });
+          results = (budget ? await budget.wait(resultsOperation) : await resultsOperation) as Array<RecordLike | UserLike>;
+        }
+      }
+      this.updateChronicle({ namedQueryTotalItems: totalItems });
+
+      const responseRecords: NamedQueryResponseRecord[] = []
       const recordsService = this.input.records;
       const expandRelationsActual = expandRelations === true && collectionName === 'record';
       if (expandRelations === true && collectionName !== 'record') {
@@ -459,14 +861,18 @@ export namespace Services {
 
       // 'user' collections are scoped and rendered separately via performUserNamedQuery,
       // so anything reaching this loop is a record-like (record or scoped dynamic) model.
-      for (const record of results) {
+      budget?.scan(results.length);
+      for (const record of (budget ? results.slice(0, rows) : results)) {
+        budget?.remaining();
         const recordItem = record as RecordLike;
 
         if (expandRelationsActual && recordsService && recordItem.redboxOid) {
           try {
-            const relationships = await recordsService.getRelatedRecords(recordItem.redboxOid, brand);
+            const relationOperation = recordsService.getRelatedRecords(recordItem.redboxOid, brand);
+            const relationships = budget ? await budget.wait(relationOperation) : await relationOperation;
             recordItem.relationships = relationships;
           } catch (err) {
+            if (budget && err instanceof NamedQueryAssistanceError) throw err;
             this.updateChronicle(
               { namedQueryRelationshipOid: recordItem.redboxOid, namedQueryRelationshipOutcome: 'failed' },
               [err]
@@ -478,42 +884,66 @@ export namespace Services {
         const variables: Record<string, unknown> = { record: recordItem };
         if (!_.isEmpty(resultObjectMapping)) {
           const resultMetadata = _.cloneDeep(resultObjectMapping);
-          _.forOwn(resultObjectMapping, function (value: unknown, key: string) {
-            _.set(resultMetadata, key, that.runTemplate(value as string, variables));
-          });
+          for (const [key, value] of Object.entries(resultObjectMapping)) {
+            let mapped: unknown;
+            try {
+              mapped = budget ? budget.run(() => that.runTemplate(value as string, variables, budget)) : that.runTemplate(value as string, variables);
+            } catch (error) {
+              if (!budget || !(error instanceof NamedQueryPreviewOutputLimitError || error instanceof RangeError)) throw error;
+              budget.outputTruncated = true;
+              break;
+            }
+            if (budget && !budget.output({ [key]: mapped })) break;
+            _.set(resultMetadata, key, mapped);
+          }
           defaultMetadata = resultMetadata as NamedQueryResponseMetadata;
         } else {
-          defaultMetadata =
-            collectionName === 'record'
-              ? (that.runTemplate('record.metadata', variables) as NamedQueryResponseMetadata)
-              : (recordItem as unknown as NamedQueryResponseMetadata);
+          defaultMetadata = collectionName === 'record'
+            ? that.runTemplate('record.metadata', variables) as NamedQueryResponseMetadata
+            : recordItem as unknown as NamedQueryResponseMetadata;
+          if (budget && !budget.output(defaultMetadata)) break;
         }
+        if (budget?.outputTruncated) break;
 
         const responseRecord: NamedQueryResponseRecord = new NamedQueryResponseRecord({
           oid: recordItem.redboxOid ?? getIdentifierProperty(recordItem, 'id') ?? '',
-          title:
-            getStringProperty(recordItem.metadata, 'title') ??
-            getStringProperty(recordItem, 'name') ??
-            getStringProperty(recordItem, 'title') ??
-            '',
+          title: getStringProperty(recordItem.metadata, 'title') ?? getStringProperty(recordItem, 'name') ?? getStringProperty(recordItem, 'title') ?? '',
           metadata: defaultMetadata,
           lastSaveDate: recordItem.lastSaveDate ?? null,
-          dateCreated: recordItem.dateCreated ?? null,
+          dateCreated: recordItem.dateCreated ?? null
         });
+        if (budget && !budget.output({ ...responseRecord, metadata: undefined })) break;
         responseRecords.push(responseRecord);
       }
       const response = new ListAPIResponse<NamedQueryResponseRecord>();
 
       const startIndex = start;
       const noItems = rows;
-      const pageNumber = Math.floor(startIndex / noItems + 1);
+      const pageNumber = Math.floor((startIndex / noItems) + 1);
 
       response.records = responseRecords;
-      response.summary.start = start;
-      response.summary.page = pageNumber;
+      response.summary.start = start
+      response.summary.page = pageNumber
       response.summary.numFound = totalItems;
 
       return response;
+    }
+
+    private async scopedUsers(
+      mongoQuery: Record<string, unknown>, brand: BrandingModel,
+      sort?: NamedQuerySortConfig, budget?: NamedQueryExecutionBudget
+    ): Promise<UserLike[]> {
+      const usersOperation = this.input.identities.list('user', mongoQuery, {
+        sort, populate: ['roles'], caseInsensitiveUserText: true, ...(budget ? { limit: NAMED_QUERY_PREVIEW_LIMITS.scanRows + 1 } : {})
+      });
+      const allUsers = (budget ? await budget.wait(Promise.resolve(usersOperation)) : await usersOperation) as unknown as UserLike[];
+      budget?.scan(allUsers.length);
+
+      const brandId = String(brand.id);
+      const linkedSecondaryUserIds = await this.getLinkedSecondaryUserIds(brandId, budget);
+      return allUsers
+        .filter((user) => this.hasRoleInBrand(user, brandId) || linkedSecondaryUserIds.has(String(user.id ?? '')))
+        .map((user) => this.sanitizeUserForNamedQuery(user));
     }
 
     private async performUserNamedQuery(
@@ -522,25 +952,21 @@ export namespace Services {
       brand: BrandingModel,
       start: number,
       rows: number,
-      sort: NamedQuerySortConfig | undefined = undefined
+      sort: NamedQuerySortConfig | undefined = undefined,
+      budget?: NamedQueryExecutionBudget
     ): Promise<ListAPIResponse<NamedQueryResponseRecord>> {
-      const { total: totalItems, records: pagedUsers } = await this.input.execute({
-        target: 'user',
-        tenant: String(brand.id),
-        expression: mongoQuery,
-        start,
-        rows,
-        sort,
-      });
+      const scopedUsers = await this.scopedUsers(mongoQuery, brand, sort, budget);
+      const pagedUsers = scopedUsers.slice(start, start + rows);
       const responseRecords: NamedQueryResponseRecord[] = [];
 
       for (const userRecord of pagedUsers) {
+        budget?.remaining();
         let defaultMetadata: NamedQueryResponseMetadata = {};
         const variables: Record<string, unknown> = { record: userRecord };
         if (!_.isEmpty(resultObjectMapping)) {
           const resultMetadata = _.cloneDeep(resultObjectMapping);
           _.forOwn(resultObjectMapping, (value: unknown, key: string) => {
-            _.set(resultMetadata, key, this.runTemplate(value as string, variables));
+            _.set(resultMetadata, key, budget ? budget.run(() => this.runTemplate(value as string, variables)) : this.runTemplate(value as string, variables));
           });
           defaultMetadata = resultMetadata as NamedQueryResponseMetadata;
         } else {
@@ -549,38 +975,40 @@ export namespace Services {
             name: this.runTemplate('record.name', variables),
             email: this.runTemplate('record.email', variables),
             username: this.runTemplate('record.username', variables),
-            lastLogin: this.runTemplate('record.lastLogin', variables),
+            lastLogin: this.runTemplate('record.lastLogin', variables)
           };
         }
 
-        responseRecords.push(
-          new NamedQueryResponseRecord({
-            oid: '',
-            title: '',
-            metadata: defaultMetadata,
-            lastSaveDate: typeof userRecord.updatedAt === 'string' ? userRecord.updatedAt : null,
-            dateCreated: typeof userRecord.createdAt === 'string' ? userRecord.createdAt : null,
-          })
-        );
+        responseRecords.push(new NamedQueryResponseRecord({
+          oid: '',
+          title: '',
+          metadata: defaultMetadata,
+          lastSaveDate: userRecord.updatedAt ?? null,
+          dateCreated: userRecord.createdAt ?? null
+        }));
       }
 
       const response = new ListAPIResponse<NamedQueryResponseRecord>();
       response.records = responseRecords;
       response.summary.start = start;
-      response.summary.page = Math.floor(start / rows + 1);
-      response.summary.numFound = totalItems;
+      response.summary.page = Math.floor((start / rows) + 1);
+      response.summary.numFound = scopedUsers.length;
       return response;
     }
 
-    setParamsInQuery(
-      mongoQuery: Record<string, unknown>,
-      queryParams: Record<string, QueryParameterDefinition>,
-      paramMap: Record<string, unknown>
-    ) {
+    setParamsInQuery(mongoQuery: Record<string, unknown>, queryParams: Record<string, QueryParameterDefinition>, paramMap: Record<string, unknown>, budget?: NamedQueryExecutionBudget, literalParameters = false) {
+      for (const [name, definition] of Object.entries(queryParams)) {
+        try {
+          assertNamedQueryPath(definition.path);
+        } catch (error) {
+          if (budget) throw new NamedQueryAssistanceError('PREVIEW_UNSAFE_QUERY', 422);
+          throw error;
+        }
+        assertNamedQueryParameterSafe(name, definition, paramMap[name]);
+      }
       for (const queryParamKey in queryParams) {
         let value = paramMap[queryParamKey];
         const queryParam: QueryParameterDefinition = queryParams[queryParamKey];
-        assertNamedQueryPath(queryParam.path);
 
         if (_.isUndefined(value) && queryParam.required === true) {
           throw Error(`${queryParamKey} is a required parameter`);
@@ -588,7 +1016,7 @@ export namespace Services {
 
         if (_.isUndefined(value)) {
           if (queryParam.whenUndefined == NamedQueryWhenUndefinedOptions.ignore) {
-            this.unsetMongoQueryValue(mongoQuery, queryParam.path);
+            this.unsetIgnoredQueryParameter(mongoQuery, queryParam);
             continue;
           }
 
@@ -597,24 +1025,18 @@ export namespace Services {
           }
         }
 
-        if (!_.isEmpty(queryParam.template)) {
-          value = this.runTemplate(queryParam.template, { value: value, queryParams: queryParams, paramMap: paramMap });
+        if (queryParam.template !== undefined && !_.isEmpty(queryParam.template)) {
+          value = this.runTemplate(queryParam.template, { value: value, queryParams: queryParams, paramMap: paramMap }, budget);
+          if (budget?.outputTruncated) return mongoQuery;
         }
 
-        if (queryParam.type == DataType.Number) {
-          if (!_.isUndefined(value) && value !== null && value !== '') {
-            value = _.toNumber(value);
-          }
-        }
-
-        if (queryParam.type == DataType.Boolean) {
-          if (!_.isUndefined(value)) {
-            if (typeof value === 'string') {
-              value = value.toLowerCase() === 'true';
-            } else {
-              value = Boolean(value);
-            }
-          }
+        // Validate the evaluated template result, including values selected from
+        // undeclared request parameters, before coercion can hide its shape.
+        const primitive = (item: unknown): boolean => item == null ||
+          ['string', 'number', 'boolean', 'undefined'].includes(typeof item);
+        if (literalParameters && !(primitive(value) ||
+          (queryParam.type === DataType.Array && Array.isArray(value) && value.every(primitive)))) {
+          throw new Error('Relation parameters must be literal values of the declared type');
         }
 
         if (queryParam.type == DataType.Array) {
@@ -639,19 +1061,53 @@ export namespace Services {
           value = parseObjectParamValue(queryParamKey, value);
         }
 
-        if (queryParam.type != DataType.Date && !_.isEmpty(queryParam.queryType)) {
-          const query: Record<string, unknown> = {};
-          if (
-            value != undefined ||
-            (value == undefined && queryParam.whenUndefined != NamedQueryWhenUndefinedOptions.ignore)
-          ) {
+        // Check decoded operands before scalar coercion or operator wrapping.
+        assertNamedQueryParameterSafe(queryParamKey, queryParam, value);
+        // Keep rejecting Mongo operator documents even in configured array operands.
+        if (Array.isArray(value) && value.some(containsOperatorKey)) {
+          throw new NamedQueryParameterError(`${queryParamKey} contains an unsafe query parameter`);
+        }
+
+        if (queryParam.type == DataType.Number) {
+          if (!_.isUndefined(value) && value !== null && value !== '') {
+            value = _.toNumber(value)
+          }
+        }
+
+        if (queryParam.type == DataType.Boolean) {
+          if (!_.isUndefined(value)) {
+            if (typeof value === 'string') {
+              value = value.toLowerCase() === 'true';
+            } else {
+              value = Boolean(value);
+            }
+          }
+        }
+
+        if (literalParameters && value != null) {
+          const type = queryParam.type || DataType.String;
+          const valid = type === DataType.String ? typeof value === 'string' :
+            type === DataType.Number ? typeof value === 'number' && Number.isFinite(value) :
+            type === DataType.Boolean ? typeof value === 'boolean' :
+            type === DataType.Array ? Array.isArray(value) && value.every(primitive) :
+            type === DataType.Date ? typeof value === 'string' ||
+              (queryParam.format === NamedQueryFormatOptions.days && typeof value === 'number' && Number.isFinite(value)) : false;
+          if (!valid) throw new Error('Relation parameters must be literal values of the declared type');
+        }
+
+        if (
+          queryParam.type != DataType.Date &&
+          queryParam.queryType !== undefined && !_.isEmpty(queryParam.queryType)
+        ) {
+          const query: Record<string, unknown> = {}
+          if (value != undefined || (value == undefined && queryParam.whenUndefined != NamedQueryWhenUndefinedOptions.ignore)) {
             query[queryParam.queryType] = value;
             value = query;
           }
         }
 
         if (queryParam.type == DataType.Date) {
-          if (!_.isEmpty(queryParam.queryType)) {
+          if (queryParam.queryType !== undefined && !_.isEmpty(queryParam.queryType)) {
             const query: Record<string, unknown> = {};
             if (queryParam.format == NamedQueryFormatOptions.days && !_.isUndefined(value)) {
               let days = _.toInteger(value);
@@ -674,9 +1130,9 @@ export namespace Services {
         }
 
         if (value == undefined && queryParam.whenUndefined == NamedQueryWhenUndefinedOptions.ignore) {
-          this.unsetMongoQueryValue(mongoQuery, queryParam.path);
+          this.unsetIgnoredQueryParameter(mongoQuery, queryParam);
         } else {
-          const existingValue = this.getMongoQueryValue(mongoQuery, queryParam.path);
+          const existingValue = this.getMongoQueryValue(mongoQuery, queryParam.path)
           if (_.isPlainObject(existingValue) && _.isPlainObject(value)) {
             _.merge(value, existingValue);
           }
@@ -686,14 +1142,24 @@ export namespace Services {
       return mongoQuery;
     }
 
-    runTemplate(templateOrPath: string, variables: Record<string, unknown>): unknown {
+    runTemplate(templateOrPath: string, variables: Record<string, unknown>, budget?: NamedQueryExecutionBudget): unknown {
       const templateVars = { ...variables };
 
       if (templateOrPath && templateOrPath.indexOf('{{') != -1) {
         try {
+          if (budget) return renderNamedQueryPreviewTemplate(templateOrPath, templateVars, budget.remainingOutputBytes());
           const compiledTemplate = handlebarsCompile(templateOrPath, { noEscape: true });
           return compiledTemplate(templateVars);
         } catch (err) {
+          if (budget && (err instanceof NamedQueryPreviewOutputLimitError || err instanceof RangeError)) {
+            budget.outputTruncated = true;
+            return undefined;
+          }
+          if (budget) {
+            // A helper can include draft or record values in any part of its exception.
+            this.updateChronicle({ namedQueryTemplateOutcome: 'failed' });
+            throw new NamedQueryAssistanceError('ASSISTANCE_UNAVAILABLE', 500);
+          }
           this.updateChronicle({ namedQueryTemplateOutcome: 'failed' }, [err]);
           throw err;
         }
@@ -701,14 +1167,11 @@ export namespace Services {
       return _.get(templateVars, templateOrPath);
     }
 
-    public async performNamedQueryFromConfig(
-      config: NamedQueryDefinition | NamedQueryConfig,
-      paramMap: Record<string, unknown>,
-      brand: BrandingModel,
-      start: number,
-      rows: number,
-      user?: unknown
-    ) {
+    public async performNamedQueryFromConfig(config: unknown, paramMap: Record<string, unknown>, brand: BrandingModel, start: number, rows: number, user?: unknown, budget?: NamedQueryExecutionBudget, caller?: ReadCaller): Promise<DatabaseNamedQueryResult<NamedQueryResponseRecord> | GraphqlNamedQueryResult<GraphqlNamedQueryRecord>> {
+      if (namedQuerySource(config) === 'graphql') {
+        return executeGraphqlNamedQuery(config, paramMap, brand, start, rows, caller, budget, true, undefined, this.input.graphExecution);
+      }
+      requireDatabaseNamedQuery(config);
       this.updateChronicle({ namedQueryBrandId: brand.id, namedQueryParameterCount: _.size(paramMap) });
       const collectionName = _.get(config, 'collectionName', '') ?? '';
       const resultObjectMapping = _.get(config, 'resultObjectMapping', {}) ?? {};
@@ -716,36 +1179,12 @@ export namespace Services {
       const queryParams = (_.get(config, 'queryParams', {}) ?? {}) as Record<string, QueryParameterDefinition>;
       const sort = _.cloneDeep(_.get(config, 'sort', []) ?? []);
       const expandRelations = _.get(config, 'expandRelations', false) as boolean;
-      const relatedRecordFilters = _.cloneDeep(
-        _.get(config, 'relatedRecordFilters', []) ?? []
-      ) as RelatedRecordFilter[];
-      return await this.performNamedQuery(
-        '',
-        resultObjectMapping,
-        collectionName,
-        mongoQuery,
-        queryParams,
-        paramMap,
-        brand,
-        start,
-        rows,
-        user,
-        sort,
-        expandRelations,
-        relatedRecordFilters
-      );
+      const relatedRecordFilters = _.cloneDeep(_.get(config, 'relatedRecordFilters', []) ?? []) as RelatedRecordFilter[];
+      return await this.performNamedQuery('', resultObjectMapping, collectionName, mongoQuery, queryParams, paramMap, brand, start, rows, user, sort, expandRelations, relatedRecordFilters, budget);
     }
 
-    public async performNamedQueryFromConfigResults(
-      config: NamedQueryConfig,
-      paramMap: Record<string, string>,
-      brand: BrandingModel,
-      queryName: string,
-      start: number = 0,
-      rows: number = 30,
-      maxRecords: number = 100,
-      user: unknown = undefined
-    ) {
+    public async performNamedQueryFromConfigResults(config: unknown, paramMap: Record<string, string>, brand: BrandingModel, queryName: string, start: number = 0, rows: number = 30, maxRecords: number = 100, user: unknown = undefined) {
+      requireDatabaseNamedQuery(config);
       const records = [];
       let requestCount = 0;
       this.updateChronicle({ namedQueryName: queryName, namedQueryMaxRecords: maxRecords });
@@ -754,6 +1193,7 @@ export namespace Services {
         // Keep going while there are more results.
 
         const response = await this.performNamedQueryFromConfig(config, paramMap, brand, start, rows, user);
+        if (response?.source === 'graphql') throw new Error('GraphQL named queries do not support offset accumulation');
         requestCount += 1;
 
         if (!response) {
@@ -804,45 +1244,30 @@ enum DataType {
 
 enum NamedQueryWhenUndefinedOptions {
   defaultValue = 'defaultValue',
-  ignore = 'ignore',
+  ignore = "ignore"
 }
 
 enum NamedQueryFormatOptions {
   days = 'days',
-  ISODate = 'ISODate',
+  ISODate = 'ISODate'
 }
 
-type NamedQuerySortConfig = Record<string, 'ASC' | 'DESC'>[];
+type NamedQuerySortConfig = Record<string, "ASC" | "DESC">[];
 
-class QueryParameterDefinition {
-  required: boolean = false;
-  type: DataType = DataType.String;
-  defaultValue: unknown = null;
-  queryType: string = '';
-  whenUndefined: NamedQueryWhenUndefinedOptions = NamedQueryWhenUndefinedOptions.ignore;
-  format: NamedQueryFormatOptions = NamedQueryFormatOptions.days;
-  path: string = '';
-  template: string = '';
-}
+type QueryParameterDefinition = NamedQueryParam;
 
 export class RelatedRecordFilter {
+  rootRecordType?: string;
+  relationId?: string;
   collectionName: string = '';
   mongoQuery: Record<string, unknown> = {};
   localField: string = '';
   foreignField: string = '';
 }
 
-type NamedQueryConfigInput = Omit<
-  Partial<NamedQueryAttributes>,
-  | 'branding'
-  | 'queryParams'
-  | 'mongoQuery'
-  | 'resultObjectMapping'
-  | 'sort'
-  | 'expandRelations'
-  | 'relatedRecordFilters'
-> & {
+type NamedQueryConfigInput = Omit<Partial<NamedQueryAttributes>, 'branding' | 'queryParams' | 'mongoQuery' | 'resultObjectMapping' | 'sort' | 'expandRelations' | 'relatedRecordFilters' | 'graphql'> & {
   branding?: unknown;
+  graphql?: unknown;
   metadata?: unknown;
   createdAt?: string;
   updatedAt?: string;
@@ -854,7 +1279,9 @@ type NamedQueryConfigInput = Omit<
   resultObjectMapping?: unknown;
 };
 
-export class NamedQueryConfig {
+export class NamedQueryConfig implements DatabaseNamedQueryDefinition {
+  source?: 'database';
+  description?: string;
   name: string;
   branding: string;
   metadata: unknown;
@@ -864,39 +1291,58 @@ export class NamedQueryConfig {
   queryParams: Record<string, QueryParameterDefinition>;
   mongoQuery: Record<string, unknown>;
   collectionName: string;
-  resultObjectMapping: Record<string, unknown>;
+  resultObjectMapping: Record<string, string>;
   brandIdFieldPath: string;
   sort: NamedQuerySortConfig | undefined;
   expandRelations: boolean;
   relatedRecordFilters: RelatedRecordFilter[];
 
   constructor(values: NamedQueryConfigInput | null | undefined) {
+    requireDatabaseNamedQuery({ source: values?.source ?? undefined });
+    if (values?.source === 'database') this.source = 'database';
+    if (values?.description != null) this.description = values.description;
     this.name = values?.name ?? '';
     this.branding = values?.branding != null ? String(values.branding) : '';
     this.metadata = values?.metadata;
     this.createdAt = values?.createdAt ?? '';
     this.updatedAt = values?.updatedAt ?? '';
     this.key = values?.key ?? '';
-    this.queryParams = parseStoredValue<Record<string, QueryParameterDefinition>>(values?.queryParams, {});
-    this.mongoQuery = parseStoredValue<Record<string, unknown>>(values?.mongoQuery, {});
+    this.queryParams = parseSerializedValue<Record<string, QueryParameterDefinition>>(values?.queryParams, {});
+    const expression = parseSerializedValue<unknown>(values?.mongoQuery, values?.mongoQuery ? undefined : {});
+    if (!_.isPlainObject(expression)) throw new Error('Invalid stored named-query expression');
+    this.mongoQuery = expression as Record<string, unknown>;
     this.collectionName = values?.collectionName ?? '';
-    this.resultObjectMapping = parseStoredValue<Record<string, unknown>>(values?.resultObjectMapping, {});
+    this.resultObjectMapping = parseSerializedValue<Record<string, string>>(values?.resultObjectMapping, {});
     this.brandIdFieldPath = values?.brandIdFieldPath ?? '';
-    this.sort = parseStoredValue<NamedQuerySortConfig>(values?.sort, []);
+    this.sort = parseSerializedValue<NamedQuerySortConfig>(values?.sort, []);
     this.expandRelations = values?.expandRelations === true || values?.expandRelations === 'true';
-    this.relatedRecordFilters = parseStoredValue<RelatedRecordFilter[]>(values?.relatedRecordFilters, []);
-    if (
-      !_.isPlainObject(this.mongoQuery) ||
-      !_.isPlainObject(this.queryParams) ||
-      !_.isPlainObject(this.resultObjectMapping) ||
-      !Array.isArray(this.sort) ||
-      !Array.isArray(this.relatedRecordFilters)
-    ) {
-      throw new Error(
-        'Invalid stored named-query structure. Migrate the stored definition through the named-query API before execution.'
-      );
-    }
+    this.relatedRecordFilters = parseSerializedValue<RelatedRecordFilter[]>(values?.relatedRecordFilters, []);
   }
+}
+
+/** A schema-drifted GraphQL record is still readable; T04 validates before save/use. */
+export class GraphqlNamedQueryConfig {
+  readonly source = 'graphql';
+  name: string;
+  branding: string;
+  key: string;
+  description?: string;
+  graphql: GraphqlNamedQueryOperation;
+  constructor(values: NamedQueryConfigInput) {
+    this.name = values.name ?? '';
+    this.branding = values.branding != null ? String(values.branding) : '';
+    this.key = values.key ?? '';
+    if (values.description != null) this.description = values.description;
+    // Keep the saved document editable without asking the current schema to accept it.
+    this.graphql = parseSerializedValue<GraphqlNamedQueryOperation>(values.graphql, {
+      document: '', variables: {}, resultPath: [],
+    });
+  }
+}
+export type ResolvedNamedQueryConfig = NamedQueryConfig | GraphqlNamedQueryConfig;
+export function readNamedQueryConfig(values: NamedQueryConfigInput): ResolvedNamedQueryConfig {
+  return namedQuerySource({ source: values.source ?? undefined }) === 'graphql'
+    ? new GraphqlNamedQueryConfig(values) : new NamedQueryConfig(values);
 }
 
 export class NamedQueryResponseRecord {
@@ -906,17 +1352,11 @@ export class NamedQueryResponseRecord {
   lastSaveDate: string | Date | null;
   dateCreated: string | Date | null;
 
-  constructor(values: {
-    oid: string;
-    title: string;
-    metadata: NamedQueryResponseMetadata;
-    lastSaveDate: string | Date | null;
-    dateCreated: string | Date | null;
-  }) {
-    this.oid = values.oid;
-    this.title = values.title;
-    this.metadata = values.metadata;
-    this.lastSaveDate = values.lastSaveDate;
-    this.dateCreated = values.dateCreated;
+  constructor(values: { oid: string; title: string; metadata: NamedQueryResponseMetadata; lastSaveDate: string | Date | null; dateCreated: string | Date | null }) {
+    this.oid = values.oid
+    this.title = values.title
+    this.metadata = values.metadata
+    this.lastSaveDate = values.lastSaveDate
+    this.dateCreated = values.dateCreated
   }
 }

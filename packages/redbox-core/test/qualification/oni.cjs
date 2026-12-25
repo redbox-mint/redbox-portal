@@ -1,3 +1,4 @@
+const { cleanup } = require('./provider-cleanup.cjs');
 const assert = require('node:assert/strict');
 const { test } = require('node:test');
 const { mkdtemp, rm, readdir, readFile } = require('node:fs/promises');
@@ -16,43 +17,38 @@ const { OniPublishing } = require('../../dist/configmodels/OniPublishing');
 const { IntegrationAuditAction, IntegrationAuditName } = require('../../dist/model/storage/IntegrationAuditModel');
 const { ApplicationRuntime } = require('../../dist/application');
 const runtime = require('../../dist/persistence/runtime');
-const storageHook = require('@researchdatabox/sails-hook-redbox-storage-mongo/extension');
+const { openStorage } = require('./provider-storage.cjs');
 
 for (const keyEncoding of [undefined, 'raw']) {
   test(
     `owned Oni writes actual ${keyEncoding ?? 'default encoded'} OCFL files and retains admitted publication through drain`,
     { timeout: 45000 },
     async () => {
-      assert.equal(process.version, 'v26.12.1');
+      assert.equal(process.version, 'v26.14.0');
       assert.equal(global.sails, undefined);
       const url = process.env.SR_ONI_MONGO_URL;
       assert(url, 'SR_ONI_MONGO_URL is required; qualification cannot skip');
       assert.equal(new URL(url).pathname, '/sr_p7_oni');
-      const native = await new MongoClient(url).connect();
-      const directory = await mkdtemp(join(tmpdir(), 'sr-p7-oni-'));
+      assert(['127.0.0.1', '[::1]', 'localhost'].includes(new URL(url).hostname));
+      let storage, audits, empty = false;
+      const native = new MongoClient(url);
+      let directory;
       const owner = { config: { datastores: { mongodb: { url }, redboxStorage: { url } } }, log };
       const entered = Promise.withResolvers(),
         release = Promise.withResolvers();
       let app;
+      let stopping, publishing;
       try {
+        await native.connect();
+        directory = await mkdtemp(join(tmpdir(), 'sr-p7-oni-'));
         assert.equal((await native.db().listCollections().toArray()).length, 0);
-        await runtime.initializePersistence(owner);
-        await storageHook.ensurePrismaStagedStorageIndexes(owner);
+        empty = true;
+        storage = await openStorage(url);
+        runtime.initializeOwnedPersistence(owner);
+        assert.equal(owner.config.beforeShutdown, undefined);
         const unexpected = () => {
           throw new Error('Unexpected unused collaborator');
         };
-        const storage = storageHook.createMongoStorageModule({
-          owner,
-          collaborators: {
-            log,
-            recordTypes: { get: unexpected },
-            forms: { getFormByName: unexpected },
-            disks: {},
-            translate: key => key,
-            exportMaxRecords: () => 100,
-          },
-        });
-        await storage.initialize();
         const disks = new Disks.StorageManager({
           owner,
           log,
@@ -91,8 +87,8 @@ for (const keyEncoding of [undefined, 'raw']) {
           },
         };
         const actual = createOniRepository({ storageManager: disks, log }, config, config.sites.qualified, datastream);
-        const audits = new Audits.IntegrationAuditService({
-          storage: storage.storage,
+        audits = new Audits.IntegrationAuditService({
+          storage,
           log,
           environment: 'integrationtest',
           enqueue: async () => {},
@@ -104,7 +100,13 @@ for (const keyEncoding of [undefined, 'raw']) {
           brand: () => ({ id: 'qualified-brand', name: 'qualified' }),
           brandName: () => 'qualified',
           creator: unexpected,
-          records: { updateMetaInternal: unexpected },
+          records: {
+            updateMetaInternal: unexpected,
+            getMeta: async oid => {
+              assert.equal(oid, record.metadata.dataRecord.oid);
+              return { ...record, redboxOid: oid };
+            },
+          },
           audit,
           createRepository: () => ({
             ensureStorageRoot: () => actual.ensureStorageRoot(),
@@ -138,7 +140,7 @@ for (const keyEncoding of [undefined, 'raw']) {
             citation_doi: '',
             dataRecord: { oid: 'qualified-data' },
             creators: [{ email: 'creator@example.invalid', text_full_name: 'Qualified Creator' }],
-            dataLocations: [{ type: 'attachment', selected: true, fileId: 'selected', name: 'data.csv' }],
+            dataLocations: [{ type: 'attachment', selected: true, isc: 'public', fileId: 'selected', name: 'data.csv' }],
           },
           metaMetadata: { brandId: 'qualified-brand', createdBy: 'creator', createdOn: '2026-10-24T00:00:00.000Z' },
         };
@@ -154,7 +156,7 @@ for (const keyEncoding of [undefined, 'raw']) {
           integrationName: IntegrationAuditName.oni,
           brandId: 'qualified-brand',
         });
-        const publishing = runtime.runAcceptedPersistenceWork(owner, async () => {
+        publishing = runtime.runAcceptedPersistenceWork(owner, async () => {
           const result = await oni.runPublishDataset(
             {
               oid: 'qualified-publication',
@@ -175,14 +177,16 @@ for (const keyEncoding of [undefined, 'raw']) {
         const outcome = await Promise.race([entered.promise.then(() => 'entered'), publishing.then(() => 'finished')]);
         assert.equal(outcome, 'entered');
         let stopped = false;
-        const stopping = app.stop().then(() => {
+        stopping = app.stop().then(() => {
           stopped = true;
         });
+        void stopping.catch(() => {});
         await new Promise(resolve => setImmediate(resolve));
         assert.equal(stopped, false);
         release.resolve();
         const result = await publishing;
         await stopping;
+        await storage.close();
         assert.equal(result.attachments.length, 1);
         const files = [];
         for (const relative of await readdir(directory, { recursive: true })) {
@@ -217,13 +221,23 @@ for (const keyEncoding of [undefined, 'raw']) {
         console.log(
           JSON.stringify({ ocflFiles: files.length, selectedBytes: bytes.length, auditRows, drainWaited: true })
         );
+      } catch {
+        throw new Error('Provider qualification failed');
       } finally {
-        release.resolve();
-        await app?.stop();
-        await runtime.cleanupPersistence(owner);
-        await native.db().dropDatabase();
-        await native.close();
-        await rm(directory, { recursive: true, force: true });
+        await cleanup(
+          () => release.resolve(),
+          () => publishing,
+          () => stopping ?? app?.stop(),
+          () => audits?.drain(),
+          () => audits?.close(),
+          () => assert.equal(owner.config.beforeShutdown, undefined),
+          () => runtime.cleanupPersistence(owner),
+          () => assert.equal(runtime.persistenceStatus(owner).pools, 0),
+          () => storage?.close(),
+          () => empty && native.db().dropDatabase(),
+          () => native.close(),
+          () => directory && rm(directory, { recursive: true, force: true }),
+        );
       }
     }
   );

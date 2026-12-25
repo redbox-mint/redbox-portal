@@ -1,5 +1,6 @@
 import { resolveSiteTitle } from './siteTitle';
 import { inspect } from 'node:util';
+import { sailsViewLocals } from '../CoreController';
 
 declare module 'express-serve-static-core' {
     interface Response {
@@ -55,6 +56,8 @@ export function created(this: { req: Sails.Req, res: Sails.Res }, data?: unknown
     // If a view was provided in options, serve it.
     // Otherwise try to guess an appropriate view, or if that doesn't
     // work, just send JSON.
+    res.locals = res.locals || {};
+    Object.assign(res.locals, sailsViewLocals(req));
     if (options.view) {
         return res.view(options.view, { data: viewData, title: siteTitle });
     }

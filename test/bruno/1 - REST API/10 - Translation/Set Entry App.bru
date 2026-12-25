@@ -37,5 +37,6 @@ tests {
 }
 
 script:pre-request {
+  require("./bruno-helpers.js").guard(bru, req);
   await require("./bruno-helpers.js").csrf({bru, req});
 }

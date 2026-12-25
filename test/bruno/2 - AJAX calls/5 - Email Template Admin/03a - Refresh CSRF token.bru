@@ -1,0 +1,33 @@
+meta {
+  name: Email templates - Refresh CSRF token after login
+  type: http
+  seq: 4
+}
+
+get {
+  url: {{host}}/csrfToken?branding=default&portal=rdmp
+  body: none
+  auth: none
+}
+
+headers {
+  X-Source: jsclient
+  Content-Type: application/json
+  Accept: application/json
+  X-CSRF-Token: {{emailAdminCsrf}}
+}
+
+script:pre-request {
+  require("./bruno-helpers.js").setCookies({ bru, req, bruCookieVar: "emailAdminCookie" });
+}
+
+tests {
+  test("CSRF token endpoint succeeds", () => {
+    expect(res.getStatus()).to.equal(200);
+    bru.setVar("emailAdminCsrf", res.getBody()._csrf || "");
+  });
+}
+
+script:post-response {
+  require("./bruno-helpers.js").capture(bru, req, res, "emailAdminCookie", "rotate");
+}

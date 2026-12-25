@@ -4,7 +4,7 @@ import type { I18nEntries } from '../../translations/I18nEntries';
 import type { Services as Dashboard } from '../../dashboards/DashboardConfig';
 import { SiemConfigurationError } from '../../configmodels/SiemConfiguration';
 import { BrandingModel } from '../../model/storage/BrandingModel';
-import { appConfigApiRoutes } from '../../api-routes/groups/appconfig';
+import { resetAppConfigByIdRoute, saveAppConfigByIdRoute } from '../../api-routes/groups/appconfig';
 import { translationApiRoutes } from '../../api-routes/groups/translation';
 import { dashboardConfigApiRoutes } from '../../api-routes/groups/dashboard-config';
 import { validateApiRouteRequest } from '../../api-routes/validation';
@@ -18,7 +18,8 @@ import { retiredDashboardOperation, sendDashboardError } from './dashboardRespon
 
 const dashboardWrites = dashboardConfigApiRoutes.filter(route => route.method !== 'get');
 export const configurationWriteRoutes = [
-  ...appConfigApiRoutes.filter(route => route.method !== 'get'),
+  resetAppConfigByIdRoute,
+  saveAppConfigByIdRoute,
   ...translationApiRoutes.filter(route => route.method !== 'get'),
   ...dashboardWrites,
   ...dashboardWrites
@@ -79,6 +80,7 @@ export function mountConfigurationWriteRoutes(router: Router, input: Configurati
             req.method === 'DELETE' || (route.action === 'updateBundleEnabled' && req.body === undefined)
               ? {}
               : object(req.body);
+          let params: Record<string, unknown> = req.params;
           let query: Record<string, unknown> = req.query;
           if ('request' in route) {
             const validated = validateApiRouteRequest(req, route as ApiRouteDefinition);
@@ -87,10 +89,11 @@ export function mountConfigurationWriteRoutes(router: Router, input: Configurati
               return;
             }
             if (validated.body !== undefined) body = object(validated.body);
+            params = validated.params;
             query = validated.query;
           }
           const scalar = (name: string) => {
-            const value = req.params[name];
+            const value = params[name];
             if (
               typeof value !== 'string' ||
               !value.trim() ||

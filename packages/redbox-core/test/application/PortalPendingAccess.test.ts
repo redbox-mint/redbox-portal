@@ -40,11 +40,11 @@ describe('production pending record access binding', () => {
         'figshare',
       ]) {
         const module = require(`../../src/persistence/${group}/runtime`);
-        sinon.stub(module, `initialize${group[0].toUpperCase() + group.slice(1)}Persistence`).resolves();
+        sinon.stub(module, `initializeOwned${group[0].toUpperCase() + group.slice(1)}Persistence`).resolves();
       }
       const boundary = new Error('identity binding observed');
       let binding: IdentityPersistenceInput | undefined;
-      sinon.stub(identity, 'initializeIdentityPersistence').callsFake(async (_owner, input) => {
+      sinon.stub(identity, 'initializeOwnedIdentityPersistence').callsFake(async (_owner, input) => {
         binding = input;
         throw boundary;
       });

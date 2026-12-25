@@ -17,7 +17,10 @@ export interface MongoStorageModule extends ApplicationModule {
   readonly storage: PrismaStorage;
 }
 export function createMongoStorageModule(input: MongoStorageInputs): MongoStorageModule {
-  const repository = new PrismaStorage(input.owner, input.collaborators);
+  const repository = new PrismaStorage(input.owner, {
+    ...input.collaborators,
+    get exportMaxRecords() { return input.collaborators.exportMaxRecords(); },
+  });
   return {
     storage: guardPrismaStorage(input.owner, repository),
     initialize: () => repository.init(),

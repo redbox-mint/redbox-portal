@@ -1,5 +1,5 @@
 import type { PersistenceOwner } from '../owner';
-import { initializePersistence, persistenceOperation } from '../runtime';
+import { prepareCachePreflight, persistenceOperation } from '../runtime';
 import { inspectPersistenceCollections } from '../indexPreflight';
 import { inspectPersistenceIndex, ensurePersistenceIndex } from '../indexes';
 import type { PersistenceIndex, PersistenceIndexInspection } from '../indexes';
@@ -38,7 +38,7 @@ export function requireCacheIndex(report: CacheIndexInspection): void {
 
 async function cacheIndex(app: PersistenceOwner, ensure: boolean): Promise<CacheIndexInspection> {
   try {
-    await initializePersistence(app);
+    prepareCachePreflight(app);
     return await persistenceOperation(app, async () => {
       const mongoMajor = await inspectPersistenceCollections(app, 'mongodb', ['cacheentry']);
       const report = await (ensure ? ensurePersistenceIndex : inspectPersistenceIndex)(app, cacheEntryIndex);

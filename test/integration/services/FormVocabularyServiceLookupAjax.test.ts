@@ -1,5 +1,3 @@
-const { portalFixture: fixture } = require("../../helpers/portalFixture.cjs");
-import { csrf } from '../../helpers/csrf';
 import supertest from "supertest";
 import sinon from "sinon";
 
@@ -7,6 +5,7 @@ describe("Form vocabulary service lookup AJAX routes", function () {
   this.timeout(30_000);
 
   let agent: supertest.Agent;
+  let csrf: string;
   let lookupStub: sinon.SinonStub | undefined;
 
   afterEach(function () {
@@ -15,13 +14,13 @@ describe("Form vocabulary service lookup AJAX routes", function () {
   });
 
   before(async function () {
-    const app = fixture.server;
+    const app = (sails as any).hooks.http.app;
     agent = supertest.agent(app);
 
-    const loginCsrf = await csrf(agent);
+    const loginCsrf = (await agent.get("/csrfToken?branding=default&portal=rdmp")).body._csrf;
     await agent
       .post("/user/login_local")
-      .set('X-CSRF-Token', loginCsrf)
+      .set("X-CSRF-Token", loginCsrf)
       .set("X-Source", "jsclient")
       .send({
         username: "admin",
@@ -30,10 +29,11 @@ describe("Form vocabulary service lookup AJAX routes", function () {
         portal: "rdmp"
       })
       .expect(200);
+    csrf = (await agent.get("/csrfToken?branding=default&portal=rdmp")).body._csrf;
   });
 
   it("returns service-backed typeahead results", async function () {
-    lookupStub = sinon.stub(fixture.services.DOIService, "lookupDataciteDois").resolves({
+    lookupStub = sinon.stub(sails.services.doiservice, "lookupDataciteDois").resolves({
       data: [
         {
           label: "DataCite Metadata Schema Documentation (10.5438/0014) - DataCite, 2017",
@@ -57,9 +57,9 @@ describe("Form vocabulary service lookup AJAX routes", function () {
 
     const response = await agent
       .post("/default/rdmp/service/vocab/dataciteDois")
-      .set('X-CSRF-Token', await csrf(agent))
       .set("X-Source", "jsclient")
       .set("X-ReDBox-Api-Version", "2.0")
+      .set("X-CSRF-Token", csrf)
       .send({
         search: "10.5438/0014",
         start: 0,
@@ -89,9 +89,9 @@ describe("Form vocabulary service lookup AJAX routes", function () {
   it("returns 400 for invalid paging params", async function () {
     const response = await agent
       .post("/default/rdmp/service/vocab/dataciteDois")
-      .set('X-CSRF-Token', await csrf(agent))
       .set("X-Source", "jsclient")
       .set("X-ReDBox-Api-Version", "2.0")
+      .set("X-CSRF-Token", csrf)
       .send({
         search: "10.5438/0014",
         start: -1,
@@ -105,9 +105,9 @@ describe("Form vocabulary service lookup AJAX routes", function () {
   it("returns 404 for missing service config", async function () {
     const response = await agent
       .post("/default/rdmp/service/vocab/notConfigured")
-      .set('X-CSRF-Token', await csrf(agent))
       .set("X-Source", "jsclient")
       .set("X-ReDBox-Api-Version", "2.0")
+      .set("X-CSRF-Token", csrf)
       .send({
         search: "smith",
         start: 0,
@@ -119,7 +119,7 @@ describe("Form vocabulary service lookup AJAX routes", function () {
   });
 
   it("returns 500 for invalid service responses", async function () {
-    lookupStub = sinon.stub(fixture.services.DOIService, "lookupDataciteDois").resolves({
+    lookupStub = sinon.stub(sails.services.doiservice, "lookupDataciteDois").resolves({
       data: [
         {
           label: "",
@@ -130,9 +130,9 @@ describe("Form vocabulary service lookup AJAX routes", function () {
 
     const response = await agent
       .post("/default/rdmp/service/vocab/dataciteDois")
-      .set('X-CSRF-Token', await csrf(agent))
       .set("X-Source", "jsclient")
       .set("X-ReDBox-Api-Version", "2.0")
+      .set("X-CSRF-Token", csrf)
       .send({
         search: "10.5438/broken",
         start: 0,
