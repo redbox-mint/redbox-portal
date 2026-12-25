@@ -559,7 +559,7 @@ For a context-only change, use one changed pair such as `"source":"rdmp"`
 and `"target":"managementPlan"` on each affected column. This also authorizes
 template conversion under the reviewed digest. Conflicting destinations block.
 
-If moving `title` in a query returning raw metadata, include a namedquery
+If moving `title`, include a namedquery
 `titleMetadataKey` patch with the same move. Hash JSON null for an absent key
 and the JSON string of the new key for the destination. This preserves the
 top-level title without projecting away other metadata. Check inactive draft
@@ -568,10 +568,19 @@ queries too, using an old enough sample to meet their date filter.
 Before writing these columns, the migration runs the proposed database query
 on each matching context in the restored brand, including unchanged steps.
 It compares the complete ordered record IDs and counts for default parameters
-against a read-only reconstruction of the v4 fields. It pages through every
+against the original v4 records. It pages through every
 linked report with ascending and descending title requests. Equal sort keys
 use the record ID as a tie breaker. Interactive title sorting follows the
-reviewed title key or direct title mapping and otherwise uses `metadata.title`.
+reviewed title key and otherwise uses `metadata.title`. Mapping a title alias
+alone does not opt a query into this behavior.
+
+Before changing active records, the migration saves their original documents
+in the target storage database under `upgradeBefore_<transform digest>_record`.
+Sibling collections hold the affected query and report definitions. Budget
+space for these copies and restrict access like the records themselves. Keep
+them through verification and any retries. Missing originals block review.
+After sign-off, include them in the site's data retention and deletion process.
+An unchanged row supplies its own baseline.
 A query spanning different storage paths for one field blocks until the
 contexts share a reviewed path or the query is split. A changed persisted
 sort needs at least two matches and its own reviewed digest. Stale paths

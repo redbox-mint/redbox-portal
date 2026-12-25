@@ -1,3 +1,4 @@
+import { consumerSnapshot, type ConsumerSnapshot } from './ConsumerSnapshot';
 import { verifyResults } from './ConsumerResults';
 import { consumerImpact } from './ConsumerImpact';
 import { auditPaths, moveSort } from './ConsumerPaths';
@@ -95,7 +96,7 @@ function prepare(
   let next: string;
   if (digest(old) !== patch.before) throw Error('CONSUMER_REVIEW');
   if (patch.field === 'titleMetadataKey') {
-    if (patch.source !== 'title' || old !== 'null' || Object.keys(aliases).length) throw Error();
+    if (patch.source !== 'title' || old !== 'null') throw Error();
     next = JSON.stringify(patch.target);
   } else if (patch.field === 'columns') {
     // Columns address the response, so an unchanged alias wins over a storage move.
@@ -138,7 +139,14 @@ function prepare(
   return JSON.parse(next);
 }
 
-async function patchConsumers(db: Db, storage: Db, table: string, patches: ConsumerPatch[], rules: UpgradeRule[]) {
+async function patchConsumers(
+  db: Db,
+  storage: Db,
+  table: string,
+  patches: ConsumerPatch[],
+  rules: UpgradeRule[],
+  snapshot: ConsumerSnapshot
+) {
   if (!rules.some(r => r.moves.length || r.from.some((v, i) => v !== r.to[i]))) return;
   const changes: { row: Document; patch: ConsumerPatch; value: unknown }[] = [];
   let skippedQueries = 0,
@@ -187,7 +195,26 @@ async function patchConsumers(db: Db, storage: Db, table: string, patches: Consu
         return staged;
       }
       const query = stage(original, 'namedquery');
-      const staged = reports.map(before => ({ before, after: stage(before, 'report') }));
+      const beforeRow = (model: ConsumerPatch['model'], row: Document) =>
+        snapshot.capture(
+          model,
+          row,
+          patches.some(
+            p =>
+              p.model === model &&
+              p.key === row.key &&
+              createHash('sha256')
+                .update(JSON.stringify(row[p.field] ?? null))
+                .digest('hex') === p.after
+          )
+        );
+      const baseline = await beforeRow('namedquery', original);
+      const staged = [];
+      for (const report of reports) {
+        const after = stage(report, 'report');
+        staged.push({ before: await beforeRow('report', report), after });
+      }
+      for (const move of moves) if (move.source === 'title' && query.titleMetadataKey !== move.target) throw Error();
       if (consumerImpact(parsed(query.mongoQuery), rules).replacements.size) throw Error();
       for (const { source } of moves) {
         auditPaths(query, source);
@@ -202,12 +229,13 @@ async function patchConsumers(db: Db, storage: Db, table: string, patches: Consu
         storage,
         table,
         query,
-        original,
+        baseline,
         staged.map(r => r.after),
-        affected
+        affected,
+        snapshot.records
       );
       for (const rule of affected) {
-        await verifyConsumerOutput(storage, table, query, original, staged, rule);
+        await verifyConsumerOutput(storage, table, query, baseline, staged, rule, snapshot.records);
       }
     }
     for (const reports of linked.values()) {
@@ -242,6 +270,7 @@ export function reviewedUpgrade(
       if (!models?.record || !models.deletedrecord || !models.recordaudit || !models.brandingconfig)
         throw Error('MISSING_PORTAL_MODELS');
       const db = models.record.getDatastore().manager as Db;
+      const snapshot = consumerSnapshot(db, rules);
       const audits = db.collection(models.recordaudit.tableName);
       try {
         for (const model of [models.record, models.deletedrecord]) {
@@ -252,10 +281,22 @@ export function reviewedUpgrade(
             const record = deleted ? row.deletedRecordMetadata : row;
             const transform = transforms.get(record?.metaMetadata?.type);
             if (Object.hasOwn(row, '_pendingUpgrade') && row._pendingUpgrade !== name) throw Error('PENDING_UPGRADE');
+            if (!deleted && rules.length) {
+              const migrated = rules.some(
+                r =>
+                  r.to[0] === record.metaMetadata?.type &&
+                  r.to[1] === record.workflow?.stage &&
+                  r.to[2] === record.metaMetadata?.form &&
+                  (r.from.some((v, i) => v !== r.to[i]) ||
+                    r.moves.some(m => Object.hasOwn(record.metadata ?? {}, m.target)))
+              );
+              if (row._pendingUpgrade || migrated) await snapshot.capture('record', row, true);
+            }
             if (!row._pendingUpgrade) {
               if (!transform) continue;
               const next = transform(record);
               if (next === record) continue;
+              if (!deleted) await snapshot.capture('record', row);
               const fields = (r: Document) =>
                 deleted
                   ? { deletedRecordMetadata: r }
@@ -298,7 +339,8 @@ export function reviewedUpgrade(
           db,
           models.record.tableName,
           patches,
-          rules
+          rules,
+          snapshot
         );
         if (skipped) params?.context.log?.info('Record migration skipped unrelated consumers', skipped);
       } catch (error) {

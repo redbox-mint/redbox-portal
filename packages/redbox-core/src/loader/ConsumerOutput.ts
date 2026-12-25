@@ -2,7 +2,7 @@ import domPurify = require('dompurify');
 import { auditPaths, moveSort } from './ConsumerPaths';
 import { get, isEqual, set, template as lodashTemplate } from 'lodash';
 import { DateTime } from 'luxon';
-import type { Db, Document } from 'mongodb';
+import type { Collection, Db, Document } from 'mongodb';
 import { renderTemplate, safeField } from './LegacyTemplate';
 import { runV4Report, type Compiler } from './V4ReportRenderer';
 import type { ConsumerPatch, UpgradeRule } from './ReviewedUpgrade';
@@ -103,7 +103,8 @@ export async function verifyConsumerOutput(
   query: Document,
   original: Document,
   reports: { before: Document; after: Document }[],
-  rule: UpgradeRule
+  rule: UpgradeRule,
+  originals: Collection
 ) {
   check(
     query.source !== 'graphql' &&
@@ -140,37 +141,8 @@ export async function verifyConsumerOutput(
     check(isEqual(moveSort(original.sort, patch), query.sort));
     const oldSort = parsed(original.sort);
     check(Array.isArray(oldSort));
-    // Break ties identically on both sides. Reconstruct the v4 key in a
-    // read-only Mongo aggregation over the exact rows the new query returned.
-    const tie = oldSort.some(entry => Object.hasOwn(entry, 'redboxOid')) ? [] : [{ redboxOid: 'ASC' }];
-    const ordered = await service.performNamedQueryFromConfig(
-      { ...config, sort: [...config.sort, ...tie] },
-      {},
-      brand,
-      0,
-      32
-    );
-    const ids = ordered.records.map((r: Document) => r.oid);
-    check(ids.length >= 2);
-    const sort = Object.fromEntries(
-      [...oldSort, ...tie].flatMap(entry =>
-        Object.entries(entry).map(([key, direction]) => [key, direction === 'DESC' ? -1 : 1])
-      )
-    );
-    const baseline = await records
-      .aggregate([
-        { $match: { 'metaMetadata.brandId': brand.id, redboxOid: { $in: ids } } },
-        { $set: { ['metadata.' + source]: '$metadata.' + target } },
-        { $sort: sort },
-        { $project: { redboxOid: 1 } },
-      ])
-      .toArray();
-    check(
-      isEqual(
-        ids,
-        baseline.map(item => item.redboxOid)
-      )
-    );
+    const ordered = await service.performNamedQueryFromConfig(config, {}, brand, 0, 2);
+    check(ordered.records.length >= 2);
   }
   // Bind moved-field parameters from populated records. Let the real service
   // decide eligibility, including default parameters and workflow restrictions.
@@ -202,32 +174,28 @@ export async function verifyConsumerOutput(
     }
   }
   check(sample && row);
-  const metadata = { ...sample.metadata };
-  for (const move of rule.moves) {
-    if (Object.hasOwn(metadata, move.target)) {
-      metadata[move.source] = metadata[move.target];
-      delete metadata[move.target];
-    }
-  }
-  const record = { ...sample, metadata };
+  const unchanged = !rule.moves.length && rule.from.every((v, i) => rule.to[i] === v);
+  const record = unchanged ? sample : await originals.findOne({ _id: sample._id });
+  check(record && record.redboxOid === sample.redboxOid);
+  const metadata = record.metadata;
   const mapping = parsed(original.resultObjectMapping);
   const mapped: Document = {};
   for (const [key, template] of Object.entries(mapping)) {
     check(safeField(key) && typeof template === 'string');
     renderTemplate(template, { plain: true });
-    // After an interrupted run the mapping column may already be converted.
-    const input = rule.moves.reduce((text, move) => originalMapping(text, move), template);
     set(
       mapped,
       key,
-      input.startsWith('record.')
-        ? get({ record }, input)
-        : interpolate(input, field => String(get({ record }, field) ?? ''))
+      template.startsWith('record.')
+        ? get({ record }, template)
+        : interpolate(template, field => String(get({ record }, field) ?? ''))
     );
   }
   const before = {
-    ...row,
-    title: metadata.title ?? sample.name ?? sample.title ?? '',
+    oid: record.redboxOid,
+    dateCreated: record.dateCreated,
+    lastSaveDate: record.lastSaveDate,
+    title: metadata.title ?? record.name ?? record.title ?? '',
     metadata: Object.keys(mapping).length ? mapped : metadata,
   };
   check(isEqual(row.metadata, Object.keys(mapping).length ? mapped : sample.metadata));
@@ -236,23 +204,7 @@ export async function verifyConsumerOutput(
   const titleReport = { columns: [{ property: 'title' }] };
   check(renderer.getDataRows(titleReport, [row], options)[0][0] === before.title);
   for (const report of reports) {
-    // On resume a previously checked column may already use the v5 helper.
-    const columns = report.before.columns.map((column: Document) => {
-      const copy = { ...column };
-      for (const key of ['template', 'exportTemplate']) {
-        if (copy[key])
-          copy[key] = copy[key].replace(
-            /^\{\{formatDate ([\w.]+) "(dd\/MM\/yyyy(?: hh:mm a)?)"\}\}$/,
-            "${DateTime.fromISO(data.$1).toFormat('$2')}"
-          );
-      }
-      return copy;
-    });
-    const expected = renderV4Report(
-      { ...report.before, columns },
-      report.before.columns === report.after.columns ? row : before,
-      options
-    );
+    const expected = renderV4Report(report.before, before, options);
     for (const [index, column] of report.after.columns.entries()) {
       check(sameDisplay(renderer.getColValue(row, column, options, undefined, true), expected.display[index]));
     }

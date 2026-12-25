@@ -125,6 +125,15 @@ module.exports = async function proof(client, docker, id, checksum) {
       });
     }
   }
+  consumers.push({
+    model: 'namedquery',
+    key: consumers[1].key,
+    field: 'titleMetadataKey',
+    source: 'title',
+    target: 'planTitle',
+    before: digest('null'),
+    after: digest(JSON.stringify('planTitle')),
+  });
   upgradeSchema.parse({ fingerprint: 'a'.repeat(64), contexts: [], consumers });
   for (const name of ['redbox-storage', 'redbox-portal']) {
     docker('exec', id, 'mongodump', '--quiet', '--db', name, '--out', '/tmp/snapshot');
@@ -219,7 +228,8 @@ module.exports = async function proof(client, docker, id, checksum) {
         { ...saved, mongoQuery: JSON.stringify({ ...JSON.parse(saved.mongoQuery), 'workflow.stage': stage }) },
         { ...saved, resultObjectMapping: legacyQuery.resultObjectMapping },
         [{ before: { columns }, after: reportRow }],
-        rules[1]
+        rules[1],
+        resumed.db('redbox-storage').collection('record')
       );
     assert.deepEqual(JSON.parse(saved.sort), [{ 'metadata.planTitle': 'ASC' }]);
     assert(!JSON.stringify(saved).includes('metadata.title'));
@@ -319,6 +329,7 @@ module.exports = async function proof(client, docker, id, checksum) {
       [true, true],
     ])
       await stockConsumers(resumed, move, rename);
+    await stockConsumers(resumed, false, true, true);
     const edited = portal.collection('report');
     await edited.updateOne({ key: consumers[0].key }, { $set: { columns: [{ property: 'custom' }] } });
     await assert.rejects(run, /CONSUMER_REVIEW/);
@@ -399,7 +410,13 @@ async function dataRecordReport(db, portal, branding, models) {
     after: digest(JSON.stringify(after)),
   };
   const rules = [
-    { from: context, to: context, sourcePackageType: 'dataRecord', known: ['title', 'summary', 'people'], moves: [{ ...move, shape: 'string' }] },
+    {
+      from: context,
+      to: context,
+      sourcePackageType: 'dataRecord',
+      known: ['title', 'summary', 'people'],
+      moves: [{ ...move, shape: 'string' }],
+    },
   ];
   const generated = compile(
     migrationSource({ identity: { name: 'fixture' }, upgrade: { consumers: [patch] } }, rules).source
@@ -411,10 +428,20 @@ async function dataRecordReport(db, portal, branding, models) {
 }
 
 // Stock definitions from v4.6.1 config/namedQuery.js and config/report.js.
-async function stockConsumers(client, move, rename) {
-  const { queries, reports } = require('./stock-consumers-v4.json');
+async function stockConsumers(client, move, rename, status = false) {
+  const { queries, reports } = structuredClone(require('./stock-consumers-v4.json'));
+  if (status) {
+    Object.assign(queries.listRDMPRecords.resultObjectMapping, {
+      status: '<%= record.workflow.stage %>',
+      statusLabel: '<%= record.workflow.stageLabel %>',
+    });
+    reports.rdmpRecords.columns.push(
+      { label: 'Status', property: 'metadata.status' },
+      { label: 'Status label', property: 'metadata.statusLabel' }
+    );
+  }
   const { reportTemplate } = require('@researchdatabox/redbox-core/dist/loader/ConsumerOutput');
-  const db = client.db('stock-' + move + '-' + rename);
+  const db = client.db('stock-' + move + '-' + rename + '-' + status);
   const branding = '012345678901234567890123';
   const from = ['rdmp', 'draft', 'default-1.0-draft'];
   const to = rename ? ['managementPlan', 'editing', 'planForm'] : from;
@@ -451,7 +478,7 @@ async function stockConsumers(client, move, rename) {
         next = next.replace('"rdmp"', '"managementPlan"').replace('"draft"', '"editing"');
       approve('namedquery', key, field, row[field], next);
     }
-    if (move && name === 'listDraftInactiveRDMPRecords')
+    if (move && ['listDraftInactiveRDMPRecords', 'listRDMPRecords'].includes(name))
       approve('namedquery', key, 'titleMetadataKey', null, 'planTitle');
     await db.collection('namedquery').insertOne(row);
   }
@@ -505,6 +532,11 @@ async function stockConsumers(client, move, rename) {
       /CONSUMER_REVIEW/
     );
   if (move) await assert.rejects(run(consumers.filter(p => p.field !== 'titleMetadataKey')), /CONSUMER_REVIEW/);
+  if (status) {
+    for (let i = 0; i < 2; i++) await assert.rejects(run(consumers), /CONSUMER_REVIEW/);
+    assert.equal(await db.collection('record').countDocuments({ 'workflow.stage': 'editing' }), 4);
+    return;
+  }
   await run(consumers);
   assert.deepEqual(skipped, { skippedQueries: 5, skippedReports: 5 });
   const hash = (await db.command({ dbHash: 1 })).md5;
@@ -535,9 +567,10 @@ async function stockConsumers(client, move, rename) {
           moves: stage === 'draft' ? rule.moves : [],
           known: [stage === 'draft' ? 'planTitle' : 'title'],
         });
-        const titles = type === 'dataRecord'
-          ? ['Zebra', 'Apple', 'Mango', ...Array.from({ length: 100 }, (_, i) => 'Sample ' + i)]
-          : [stage + ' paper'];
+        const titles =
+          type === 'dataRecord'
+            ? ['Zebra', 'Apple', 'Mango', ...Array.from({ length: 100 }, (_, i) => 'Sample ' + i)]
+            : [stage + ' paper'];
         for (const title of titles)
           await db.collection('record').insertOne({
             ...seed,
@@ -589,5 +622,10 @@ async function stockConsumers(client, move, rename) {
     approve('namedquery', key, 'mongoQuery', mongoQuery, expected);
     await run(consumers);
     assert.equal((await named.findOne({ key })).mongoQuery, expected);
+  }
+  if (move && rename) {
+    const { consumerSnapshot } = require('@researchdatabox/redbox-core/dist/loader/ConsumerSnapshot');
+    await consumerSnapshot(db, [rule]).records.deleteOne({ redboxOid: '1' });
+    await assert.rejects(run(consumers), /CONSUMER_REVIEW/);
   }
 }
