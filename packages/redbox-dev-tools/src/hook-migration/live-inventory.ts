@@ -40,7 +40,14 @@ async function capture(portal: any, storage: any, sourceVersion: string) {
     }
     return rows;
   }
-  const collections = await scan(portal, 'portal', ['brandingconfig', 'pathrule', 'role', 'agendaJobs']);
+  const collections = await scan(portal, 'portal', [
+    'brandingconfig',
+    'pathrule',
+    'role',
+    'agendaJobs',
+    'recordtype',
+    'workflowstep',
+  ]);
   collections.push(...(await scan(storage, 'storage', ['record', 'fs.files', 'fs.chunks'])));
   const brands = (await portal.brandingconfig.distinct('name')).map((v: unknown) => label(v));
   if (!brands.length) missing.push('brands');
@@ -49,11 +56,19 @@ async function capture(portal: any, storage: any, sourceVersion: string) {
     path: label(r.path, true),
     role: label(roles.get(String(r.role))),
   }));
+  // Group labels must come from definitions. Arbitrary strings in a corrupted
+  // record's type or stage are still record data.
+  const types = new Set(await portal.recordtype.distinct('name'));
+  const steps = new Set(await portal.workflowstep.distinct('name'));
   const records = (
     await storage.record
       .aggregate([{ $group: { _id: { type: '$metaMetadata.type', step: '$workflow.stage' }, count: { $sum: 1 } } }])
       .toArray()
-  ).map((r: any) => ({ type: label(r._id.type), step: label(r._id.step), count: r.count }));
+  ).map((r: any) => ({
+    type: label(types.has(r._id.type) ? r._id.type : null),
+    step: label(steps.has(r._id.step) ? r._id.step : null),
+    count: r.count,
+  }));
   const files = await storage
     .getCollection('fs.files')
     .aggregate([{ $group: { _id: null, count: { $sum: 1 }, bytes: { $sum: '$length' } } }])
@@ -128,13 +143,22 @@ export function liveEvidence(file: string, expected?: string, now = Date.now()) 
       'portal.role',
       'portal.pathrule',
       'portal.agendaJobs',
+      'portal.recordtype',
+      'portal.workflowstep',
       'storage.record',
       'storage.fs.files',
       'storage.fs.chunks',
     ];
     if (!data.brands.length || required.some(key => !data.collections.some(c => c.store + '.' + c.name === key)))
       issues.push('MISSING_STORE');
-    if (data.missing.length) issues.push('INCOMPLETE_INVENTORY');
+    const storageCount = (name: string) => data.collections.find(c => c.store === 'storage' && c.name === name)?.count;
+    if (
+      data.missing.length ||
+      data.attachments.count !== storageCount('fs.files') ||
+      data.records.reduce((n, row) => n + row.count, 0) !== storageCount('record') ||
+      data.collections.some(c => c.indexes.some(i => i.partial || i.collation))
+    )
+      issues.push('INCOMPLETE_INVENTORY');
     return {
       digest: hash(bytes),
       capturedAt: data.capturedAt,

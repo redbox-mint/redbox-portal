@@ -47,6 +47,24 @@ describe('migrate-hook plan', function () {
   });
   afterEach(() => fs.rmSync(root, { recursive: true, force: true }));
 
+  it('binds live inventory without copying it or replacing a locally edited script', () => {
+    const input = { version: 1, server: '9.0.4', sourceVersion: '4.6.1', capturedAt: '2025-01-01T00:00:00.000Z',
+      brands: ['privateBrand'], collections: [], rules: [], records: [], jobs: [], missing: ['storage.record'],
+      attachments: { store: 'fs', count: 0, bytes: 0 } };
+    write('review/live.json', JSON.stringify(input));
+    const opts = { ...options(), liveInventory: file('review/live.json') };
+    const result = planMigration(opts);
+    assert(result.plan.live?.issues.includes('MISSING_STORE'));
+    assert(result.plan.live?.issues.includes('STALE_INVENTORY'));
+    assert(!JSON.stringify(result.reports).includes('privateBrand'));
+    publish(file('review'), result.reports);
+    write('review/live.json', JSON.stringify({ ...input, jobs: ['job'] }));
+    assert.notEqual(planMigration(opts).plan.fingerprint, result.plan.fingerprint);
+    write('review/live-inventory.js', '// retained');
+    assert.throws(() => publish(file('review'), result.reports), /Edited inventory/);
+    assert.equal(fs.readFileSync(file('review/live-inventory.js'), 'utf8'), '// retained');
+  });
+
   it('limits stock v4.6.1 secret findings to populated credential settings', function () {
     const archive = spawnSync('git', ['archive', 'v4.6.1', 'config'], { cwd: path.resolve(__dirname, '../../../..'), maxBuffer: 8*1024*1024 });
     if (archive.status !== 0) return this.skip(); // Shallow checkout without release tags.

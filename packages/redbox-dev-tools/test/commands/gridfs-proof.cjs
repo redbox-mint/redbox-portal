@@ -55,7 +55,31 @@ async function proof() {
       primaryDisk: 'primary',
       disks: { primary: { driver: 'gridfs', config: { datastore: 'redboxStorage', bucketName: 'fs' } } },
     };
-    const disk = new GridFSDriver(storage.disks.primary.config);
+    const {
+      Services: { StorageManager },
+    } = require('@researchdatabox/redbox-core/dist/services/StorageManagerService');
+    const {
+      Services: { StandardDatastream },
+    } = require('@researchdatabox/redbox-core/dist/services/StandardDatastreamService');
+    const {
+      Controllers: { Record },
+    } = require('@researchdatabox/redbox-core/dist/controllers/RecordController');
+    const { nothingLogger } = require('@researchdatabox/sails-ng-common');
+    const { of } = require('rxjs');
+    global.sails.config.storage = {
+      ...storage,
+      stagingDisk: 'staging',
+      disks: { ...storage.disks, staging: { driver: 'fs', config: { root: dir } } },
+    };
+    global.sails.services = {};
+    global._ = require('lodash');
+    global.sails.log = nothingLogger;
+    global.BrandingService = { getBrandAndPortalPath: () => '' };
+    const manager = (global.StorageManagerService = new StorageManager());
+    await manager.processDynamicImports();
+    await manager.bootstrap();
+    const disk = manager.primaryDisk();
+    const streams = new StandardDatastream();
     const oid = 'fixture',
       bytes = Buffer.alloc(531000, 83);
     const metadata = { fileId: 'legacy', name: 'study notes.txt', mimeType: 'text/plain', size: bytes.length };
@@ -71,18 +95,38 @@ async function proof() {
     assert.equal(objects[0].contentType, undefined);
     assert.equal(objects[0].name, 'legacy');
     const secret = 'never-output-this';
-    await db
-      .collection('record')
-      .insertOne({
-        metaMetadata: { type: 'rdmp', attachmentFields: ['files'] },
-        workflow: { stage: 'draft' },
-        metadata: { files: [metadata], title: secret },
-      });
+    await db.collection('record').insertOne({
+      metaMetadata: { type: 'rdmp', attachmentFields: ['files'] },
+      workflow: { stage: 'draft' },
+      metadata: { files: [metadata], title: secret },
+    });
     // RecordController resolves response headers from attachmentFields, not the disk basename.
     const row = await db.collection('record').findOne({});
-    const download = row.metaMetadata.attachmentFields.flatMap(k => row.metadata[k]).find(f => f.fileId === 'legacy');
-    assert.equal(download.name, 'study notes.txt');
-    assert.equal(download.mimeType, 'text/plain');
+    const listing = await streams.listDatastreams(oid);
+    assert.equal(listing[0].filename, key);
+    assert.equal(listing[0].metadata.name, 'legacy');
+    const response = new (require('node:stream').PassThrough)();
+    const body = buffer(response);
+    const headers = {};
+    response.set = (name, value) => (headers[name] = value);
+    response.attachment = name => (headers.name = name);
+    await Record.prototype.doAttachment.call(
+      {
+        getReqBrand: () => ({}),
+        initTusServer() {},
+        logger: nothingLogger,
+        getRecord: () => of(row),
+        hasViewAccess: () => of(true),
+        datastreamService: streams,
+      },
+      { param: key => ({ oid, attachId: 'legacy' })[key], method: 'GET', url: '/record/fixture', headers: {} },
+      response
+    );
+    assert.equal(digest(await body), digest(bytes));
+    assert.equal(headers.name, 'study notes.txt');
+    assert.equal(headers['Content-Type'], 'text/plain');
+    await portal.collection('recordtype').insertOne({ name: 'rdmp' });
+    await portal.collection('workflowstep').insertOne({ name: 'draft' });
     await portal.collection('brandingconfig').insertOne({ name: 'default' });
     const role = await portal.collection('role').insertOne({ name: 'Researcher' });
     await portal.collection('pathrule').insertOne({ role: role.insertedId, path: '/read' });
@@ -116,7 +160,9 @@ async function proof() {
     assert.deepEqual(report.rules, [{ path: '/read', role: 'Researcher' }]);
     assert.deepEqual(report.jobs, ['queued']);
     const fresh = Buffer.from('new upload');
-    await disk.put(oid + '/fresh', fresh, { contentLength: fresh.length });
+    await manager.stagingDisk().put('fresh', fresh);
+    await streams.addDatastream(oid, { fileId: 'fresh', metadata: { name: 'new.txt', mimeType: 'text/plain' } });
+    assert.equal((await streams.listDatastreams(oid)).length, 2);
     for (const [fileId, expected] of [
       ['legacy', bytes],
       ['fresh', fresh],
