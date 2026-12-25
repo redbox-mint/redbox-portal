@@ -23,7 +23,10 @@ function portalSeeds() {
   const imports = read('vocabularies', 'rva-imports.json').imports;
   const rvaRefs = ['316', '317'].every(id => imports.some((entry: { rvaId: string }) => entry.rvaId === id))
     ? ['anzsrc-2020-for', 'anzsrc-2020-seo'] : [];
-  return { namedQueries, rvaRefs, reports: files('reports'), vocabularies, vocabularyFiles: files('vocabularies') };
+  const dockerfile = fs.readFileSync(path.join(root, '../Dockerfile'), 'utf8');
+  const portalNode = /^FROM node:(\d+\.\d+\.\d+)[^\s]* AS runtime\s*$/im.exec(dockerfile)?.[1];
+  if (!portalNode) throw Error('Cannot identify the portal runtime Node version');
+  return { portalNode, namedQueries, rvaRefs, reports: files('reports'), vocabularies, vocabularyFiles: files('vocabularies') };
 }
 
 if (require.main === module) fs.writeFileSync(bundle, JSON.stringify(portalSeeds()) + '\n');

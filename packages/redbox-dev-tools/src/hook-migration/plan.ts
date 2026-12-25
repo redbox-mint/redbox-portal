@@ -10,7 +10,7 @@ import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { isEqual, toPath } from 'lodash';
 import { z } from 'zod';
-import { builtInForms, checkReferences, Contribution, discover, fieldsOf, Finding, keyedRegistries, registryRoots, registryKeys, registryVersion, Report } from './discovery';
+import { builtInForms, checkReferences, Contribution, discover, fieldsOf, Finding, keyedRegistries, registryRoots, registryKeys, registryVersion, Report, supportsNode } from './discovery';
 import { checkArrayOverlays } from './array-overlays';
 import { stockRegistries } from './stock-registries';
 import { stockArrays } from './stock-arrays';
@@ -145,9 +145,13 @@ export function planMigration(options: PlanOptions) {
   const scaffold = renderArchetype({ cwd: to, packageName: target.name, hookName: target.sails.hookName,
     description: target.description, coreVersion });
   const expected = starterHashes(scaffold);
+  const devNode = scaffold.get('.nvmrc')!.toString().trim().replace(/^v/, '');
+  const nodeVersions = [devNode, seeds.portalNode];
   if (inputs.some(i => i.file === '.nvmrc' && i.hash)) {
     const version = fs.readFileSync(path.join(from, '.nvmrc'), 'utf8').trim().replace(/^v/, '');
-    if (!version || version !== scaffold.get('.nvmrc')?.toString().trim().replace(/^v/, '')) report('.nvmrc', 'NODE_VERSION_REVIEW');
+    // An exact scaffold pin selects the development toolchain. A declared
+    // range must also permit the Node runtime inside the portal image.
+    if (version !== devNode && !supportsNode(version, nodeVersions)) report('.nvmrc', 'NODE_VERSION_REVIEW');
   }
   if (inputs.some(i => i.file === 'package-lock.json' && i.hash)) {
     // npm install in the new scaffold resolves its own pinned dependencies.
@@ -165,7 +169,7 @@ export function planMigration(options: PlanOptions) {
       report('package-lock.json', 'LOCKFILE_REVIEW');
   }
   const recorded = destinations.some(i => i.file === starterFile && i.hash) ? readJson(path.join(to, starterFile)) : undefined;
-  const data = discover(from, inputs, report);
+  const data = discover(from, inputs, report, false, nodeVersions);
   const accesses = [...data.accesses];
   const retainForms = !data.staticEntry || !Object.keys(data.config).length || data.graph.targets.size > 0 ||
     data.lookups.length > 0 || ['form', 'forms', 'recordtype', 'workflow', 'workspacetype', 'routes'].some(key => Object.hasOwn(data.config, key));

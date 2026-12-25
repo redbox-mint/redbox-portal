@@ -547,8 +547,10 @@ do not test filesystem permissions or migrate existing attachments.
   also flags long, high-entropy query values on external URLs, even under
   unfamiliar names. Runtime placeholders, UUIDs and structured search expressions
   are excluded from entropy scoring. Use private deployment configuration for secrets.
-* The scaffold supplies its own Node pin. For `NODE_VERSION_REVIEW`, check the
-  exact version in the source `.nvmrc` against the scaffold. An empty npm lock
+* The scaffold supplies its own Node pin. A matching development pin in
+  `.nvmrc` is accepted. For `NODE_VERSION_REVIEW`, check that source ranges
+  in `engines.node` and `.nvmrc` support both the scaffold and the portal
+  runtime image. An empty npm lock
   matching the legacy manifest stays in the v4 tree. Running `npm install`
   in v5 generates the target lock from its own dependencies. For
   `LOCKFILE_REVIEW`, inspect dependency entries and package version drift.

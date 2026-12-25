@@ -33,7 +33,9 @@ const pure = new Set(['require', 'Array.isArray', 'Object.keys', '_.cloneDeep', 
 function analyze(ast: ts.SourceFile): Analysis {
   const cached = cache.get(ast);
   if (cached) return cached;
-  const sources = new Map<string, { value: ts.Expression; path: string[] }[]>();
+  // Rest creates a shallow copy. Array rest also offsets the source index.
+  type Rest = 'object' | number;
+  const sources = new Map<string, { value: ts.Expression; path: string[]; rest?: Rest }[]>();
   const writes: Write[] = [];
   const leaves = new Set<ts.Identifier>();
   const pending: (() => void)[] = [];
@@ -41,27 +43,32 @@ function analyze(ast: ts.SourceFile): Analysis {
     if (ts.isComputedPropertyName(name)) return literalText(name.expression) ?? '';
     return name.text;
   }
-  function bind(name: ts.Node, value: ts.Expression, path: string[] = []) {
+  function bind(name: ts.Node, value: ts.Expression, path: string[] = [], rest?: Rest) {
     if (ts.isIdentifier(name)) {
       if (path.length) leaves.add(name);
       const values = sources.get(name.text) ?? [];
-      values.push({ value, path });
+      values.push({ value, path, rest });
       sources.set(name.text, values);
     } else if (ts.isBindingElement(name)) {
       const key = name.propertyName ?? (ts.isIdentifier(name.name) ? name.name : undefined);
       bind(name.name, value, key && !name.dotDotDotToken && ts.isObjectBindingPattern(name.parent)
-        ? [...path, property(key)] : path);
+        ? [...path, property(key)] : path, name.dotDotDotToken && ts.isObjectBindingPattern(name.parent) ? 'object' : rest);
       if (name.initializer) bind(name.name, name.initializer);
     } else if (ts.isArrayBindingPattern(name) || ts.isObjectBindingPattern(name) || ts.isArrayLiteralExpression(name)) {
-      name.elements.forEach((element, i) => bind(element, value,
-        ts.isObjectBindingPattern(name) ? path : [...path, String(i)]));
+      name.elements.forEach((element, i) => {
+        const index = i + (typeof rest === 'number' ? rest : 0);
+        if (ts.isObjectBindingPattern(name)) bind(element, value, path);
+        else if ((ts.isBindingElement(element) && element.dotDotDotToken) || ts.isSpreadElement(element))
+          bind(element, value, path, index);
+        else bind(element, value, [...path, String(index)]);
+      });
     } else if (ts.isObjectLiteralExpression(name)) {
       for (const p of name.properties) {
         if (ts.isPropertyAssignment(p)) bind(p.initializer, value, [...path, property(p.name)]);
         if (ts.isShorthandPropertyAssignment(p)) bind(p.name, value, [...path, p.name.text]);
-        if (ts.isSpreadAssignment(p)) bind(p.expression, value, path);
+        if (ts.isSpreadAssignment(p)) bind(p.expression, value, path, 'object');
       }
-    } else if (ts.isSpreadElement(name)) bind(name.expression, value, path);
+    } else if (ts.isSpreadElement(name)) bind(name.expression, value, path, rest);
   }
   // Resolve the same property paths for both readers and writers. Only writes
   // need to follow objects passed through calls or embedded in containers.
@@ -94,7 +101,12 @@ function analyze(ast: ts.SourceFile): Analysis {
           }
         }
         write?.names.add(expr.text);
-        for (const source of sources.get(expr.text) ?? []) trace(source.value, [...source.path, ...path]);
+        for (const source of sources.get(expr.text) ?? []) {
+          if (source.rest !== undefined && !sharedValue(path)) continue;
+          const tail = typeof source.rest === 'number' && typeof path[0] === 'string' && /^\d+$/.test(path[0])
+            ? [String(source.rest + Number(path[0])), ...path.slice(1)] : path;
+          trace(source.value, [...source.path, ...tail]);
+        }
       } else if (ts.isPropertyAccessExpression(expr) || ts.isElementAccessExpression(expr)) {
         const part = ts.isPropertyAccessExpression(expr) ? expr.name.text : literalText(expr.argumentExpression);
         trace(expr.expression, [part, ...path]);

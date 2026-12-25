@@ -153,7 +153,13 @@ function staticEntryPoint(ast: ts.SourceFile, merges: Set<ts.CallExpression>) {
   return true;
 }
 
-export function discover(root: string, inputs: Input[], report: Report, base = false) {
+const satisfies: (version: string, range: string) => boolean = require('semver/functions/satisfies');
+export function supportsNode(range: unknown, versions: string[]) {
+  return typeof range === 'string' && !!range.trim() && versions.length > 0 &&
+    versions.every(version => satisfies(version, range));
+}
+
+export function discover(root: string, inputs: Input[], report: Report, base = false, nodeVersions: string[] = []) {
   const files = new Set(inputs.filter(i => i.hash).map(i => i.file));
   const emptyHash = hash('');
   const placeholders = new Set(inputs.filter(input => input.hash === emptyHash).map(input => input.file));
@@ -188,7 +194,7 @@ export function discover(root: string, inputs: Input[], report: Report, base = f
         }
       }
       for (const dep of findForbiddenHookDeps(pkg)) report(file, 'SHARED_DEPENDENCY', 1, dep);
-      if (pkg.engines?.node) report(file, 'NODE_VERSION_REVIEW');
+      if (pkg.engines?.node !== undefined && !supportsNode(pkg.engines.node, nodeVersions)) report(file, 'NODE_VERSION_REVIEW');
       for (const name of Object.keys(pkg.scripts ?? {})) report(file, 'SCRIPT_REVIEW', 1, name);
     }
     if (/\.[cm]?[jt]s$/.test(file)) {

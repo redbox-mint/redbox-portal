@@ -217,6 +217,55 @@ describe('migrate-hook publication', function () {
     assert.deepEqual(config.policies, { RecordController: { delete: ['noCache', 'checkAuth', 'isAuthenticated'] } });
   });
 
+  it('keeps writes to rest bindings local while tracking shared nested objects', async () => {
+    inheritWorkflow();
+    fs.writeFileSync(file('old/mail.json'), JSON.stringify({
+      from: 'info@example.edu', host: 'smtp.example.org', port: 25, tls: { rejectUnauthorized: true },
+    }));
+    fs.writeFileSync(file('old/list.json'), '[0,{"size":20},30]');
+    const source = file('old/config/site.js');
+    const imports = "const {from,...serverOptions}=require('../mail.json');const [, ...tail]=require('../list.json');";
+    fs.writeFileSync(source, imports + `
+      serverOptions.port=587;
+      const copy=tail;
+      copy[0]={size:42};
+      exports.emailnotification={settings:{serverOptions,from}};
+      exports.record={maxUploadSize:tail[0].size};
+    `);
+    assert(!plan().findings.some(f => f.code === 'DYNAMIC_WRITE'));
+    await apply(planFile(), false, false);
+    const { config } = await convert(reviewed(planFile()).review);
+    assert.deepEqual(config.record, { maxUploadSize: 42 });
+    assert.match(fs.readFileSync(file('new/src/config/emailnotification.ts'), 'utf8'), /587/);
+    for (const edit of ['serverOptions.tls.rejectUnauthorized=false;', 'tail[0].size=42;', 'const nested=tail[0];nested.size=42;']) {
+      fs.writeFileSync(source, imports + edit + 'exports.record={maxUploadSize:42};');
+      assert(plan().findings.some(f => f.code === 'DYNAMIC_WRITE'), edit);
+      await assert.rejects(apply(planFile(), true, false), /DYNAMIC_WRITE/);
+    }
+  });
+
+  it('checks Node requirements against both the scaffold and portal and keeps the target metadata', async () => {
+    const pkg = readJson(file('old/package.json'));
+    const target = readJson(file('new/package.json'));
+    const pin = fs.readFileSync(file('new/.nvmrc'), 'utf8');
+    const write = (node: unknown, nvmrc = pin) => {
+      fs.writeFileSync(file('old/package.json'), json({ ...pkg, engines: { node } }));
+      fs.writeFileSync(file('old/.nvmrc'), nvmrc);
+      return plan().findings.filter(f => f.code === 'NODE_VERSION_REVIEW');
+    };
+    assert.deepEqual(write('>=18.0.0'), []);
+    await apply(planFile(), false, false);
+    assert.equal(fs.readFileSync(file('new/.nvmrc'), 'utf8'), pin);
+    assert.deepEqual(readJson(file('new/package.json')).engines, target.engines);
+    assert.deepEqual(write('^24 || ^26', '>=18'), []);
+    for (const requirement of ['<20', '>=26', '<26', 'invalid', '', null, 24]) {
+      assert.deepEqual(write(requirement).map(f => f.file), ['package.json']);
+      await assert.rejects(apply(planFile(), false, false), /NODE_VERSION_REVIEW/);
+    }
+    for (const requirement of ['<26', '>=26', 'not-a-version', ''])
+      assert.deepEqual(write('>=18', requirement).map(f => f.file), ['.nvmrc']);
+  });
+
   it('publishes object rest from a JSON mail dependency in full and scoped migrations', async () => {
     inheritWorkflow();
     fs.writeFileSync(file('old/mail.json'), JSON.stringify({
