@@ -505,7 +505,9 @@ export async function verifyBootstrap(
         if (key !== 'appUrl' && lookup(merged, key.split('.')) === undefined) throw Error();
       const ids = new Set([...bodies.keys(), ...Object.keys(lookup(config, ['emailnotification','templates']) ?? {})]);
       const check = (subject: string, body: string, format: 'html' | 'text') => {
-        for (const text of [subject, body]) renderTemplate(text, true, settings.exposedConfigPaths, core.EmailService.curateEmailRecordData);
+        const options = { email: true, exposed: settings.exposedConfigPaths, curate: core.EmailService.curateEmailRecordData };
+        renderTemplate(subject, { ...options, plain: true });
+        renderTemplate(body, options);
         core.EmailTemplateService.validateEmailTemplate({ subject, body, format });
       };
       if (lookup(config, ['emailnotification','defaults','subject'])) check(defaults.subject, 'sample', defaults.format);

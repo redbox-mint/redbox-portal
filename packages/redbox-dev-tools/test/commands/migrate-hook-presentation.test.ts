@@ -43,6 +43,67 @@ describe('migrate-hook presentation', function () {
     fs.writeFileSync(file('old/' + name), data);
   }
 
+  for (const version of ['v4.6.1', 'v5']) it('accepts full stock translation bundles from ' + version, async () => {
+    const legacy = path.resolve(__dirname, '../resources/hook-migration/v4.6.1');
+    const defaults = path.resolve(__dirname, '../../../../language-defaults');
+    const locales = version === 'v4.6.1' ? fs.readdirSync(legacy).map(f => path.basename(f, '.json'))
+      : ['en', ...fs.readdirSync(path.join(defaults, 'demo'), { withFileTypes: true }).filter(d => d.isDirectory()).map(d => 'demo/' + d.name)];
+    for (const locale of locales) {
+      const source = version === 'v4.6.1' ? path.join(legacy, locale + '.json') : path.join(defaults, locale, 'translation.json');
+      write('assets/locales/' + locale + '/translation.json', fs.readFileSync(source));
+    }
+    plan();
+    await apply(planFile(), false, false);
+    for (const locale of locales) assert(fs.existsSync(file('new/language-defaults/' + locale + '/translation.json')));
+    fs.mkdirSync(file('new/dist'), { recursive: true });
+    fs.writeFileSync(file('new/dist/index.js'), 'module.exports = {};');
+    verifyPackage(file('new'), file('new'), [], locales.map(l => 'language-defaults/' + l + '/translation.json'));
+  });
+
+  it('preserves plain search terms and hardened subjects while escaping HTML through core', async () => {
+    const core = require('@researchdatabox/redbox-core');
+    const common = require('@researchdatabox/sails-ng-common');
+    fs.writeFileSync(file('base/config/dashboard.js'), 'exports.dashboardtype={standard:{formatRules:{filterBy:{}}}};');
+    write('config/site.js', `exports.dashboardtype={standard:{formatRules:{filterBy:{},queryFilters:{rdmp:[
+      {filterType:'text',filterFields:[{name:'Title',path:'metadata.title',template:'<%= value %>'}]}]}}}};
+      exports.emailnotification={templates:{campus:{subject:'Review <%= record.metadata.title %>',template:'campus'}}};`);
+    write('views/emailTemplates/campus.ejs', '<p><%= record.metadata.title %></p>');
+    plan();
+    await apply(planFile(), false, false);
+    function read(key: string) {
+      const source = fs.readFileSync(file('new/src/config/' + key + '.ts'), 'utf8');
+      return JSON.parse(source.slice(source.indexOf('{'), source.lastIndexOf('}') + 1));
+    }
+    const cwd = process.cwd();
+    const saved = ['sails', '_'].map(key => [key, Object.getOwnPropertyDescriptor(globalThis, key)] as const);
+    try {
+      const emailnotification = core.mergeRedboxConfig('emailnotification', core.Config.emailnotification, read('emailnotification'));
+      Object.assign(globalThis, { _: require('lodash'), sails: { config: { ...core.Config, emailnotification,
+        appUrl: 'https://example.org' }, services: {}, log: console } });
+      const { data } = core.convertLegacyDashboardConfiguration({ recordTypes: [{ name: 'rdmp', steps: [{ name: 'draft' }] }],
+        dashboardTypes: [{ name: 'standard', ...read('dashboardtype').standard }], views: {}, overrides: null });
+      const filter = data.workflows.rdmp.draft.tableConfig.formatRules.queryFilters.rdmp[0].filterFields[0];
+      const compiled = new core.TemplateService.Services.Template().buildClientHandlebars(filter.template);
+      const render = common.handlebarsInstance().template(new Function('return ' + compiled)());
+      const title = "O'Brien & <Smith>";
+      assert.equal(render({ value: title }), title);
+      process.chdir(file('new'));
+      const service = new core.EmailService.Services.Email();
+      service.updateChronicle = () => {};
+      const result = await require('rxjs').lastValueFrom(service.buildFromTemplate('campus',
+        { record: { metadata: { title: title + '\r\nInjected' } } }, {}));
+      assert.equal(result.status, 200);
+      assert.equal(result.subject, 'Review ' + title + 'Injected');
+      assert.equal(result.body, '<p>O&#x27;Brien &amp; &lt;Smith&gt;\r\nInjected</p>');
+    } finally {
+      process.chdir(cwd);
+      for (const [key, desc] of saved) {
+        if (desc) Object.defineProperty(globalThis, key, desc);
+        else Reflect.deleteProperty(globalThis, key);
+      }
+    }
+  });
+
   it('publishes nested typeaheads, reports, dashboard rows and strict mail with branded defaults', async () => {
     fs.writeFileSync(file('base/config/dashboard.js'), 'exports.dashboardtype={standard:{formatRules:{filterBy:{}}}};');
     write(
@@ -93,7 +154,7 @@ describe('migrate-hook presentation', function () {
     );
     assert.equal(readJson(file('new/bootstrap-data/reports/campus.json')).columns[0].template, '{{title}}');
     assert.match(fs.readFileSync(file('new/src/config/dashboardtype.ts'), 'utf8'), /{{metadata.title}}/);
-    assert.match(fs.readFileSync(file('new/src/config/emailnotification.ts'), 'utf8'), /Hello {{name}}/);
+    assert.match(fs.readFileSync(file('new/src/config/emailnotification.ts'), 'utf8'), /Hello {{{name}}}/);
     assert.equal(
       fs.readFileSync(file('new/views/emailTemplates/campus.hbs'), 'utf8'),
       '<p>{{name}} {{sailsConfig.appUrl}}</p>'

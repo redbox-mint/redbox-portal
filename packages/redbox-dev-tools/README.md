@@ -501,7 +501,11 @@ Restart after changing views.
 
 * Use simple path interpolations. Report columns and dashboard row, view and
   filter templates use root-level Handlebars, so `<%= data.metadata.title %>`
-  becomes `{{metadata.title}}`. Database reports require a named query, title,
+  becomes `{{metadata.title}}` in an HTML cell. Dashboard query filters, report
+  export templates and email subjects use plain text. For example, a filter's
+  `<%= value %>` becomes `{{{value}}}` so punctuation survives the search.
+  Email bodies and dashboard cells keep HTML escaping. Core strips header
+  control characters from rendered subjects. Database reports require a named query, title,
   filter array and labelled columns. They ship as `bootstrap-data/reports/<id>.json`.
   Existing database definitions can take precedence on upgrade.
   For `BOOTSTRAP_REVIEW dashboard targets`, put the intended columns in each
@@ -525,7 +529,9 @@ Restart after changing views.
   date suffixes such as `-202405`. Review custom import manifests separately.
 * Supply translation JSON under `locales/<language>/`, `assets/locales/<language>/`
   or `language-defaults/`. Legacy CSV uses Key and Message headers. Keep demo
-  locales under `language-defaults/demo/`. Review HTML classes against
+  locales under `language-defaults/demo/`. The credential scan checks individual
+  messages and recognises exact stock labels by locale, key and value from
+  v4.6.1 and v5. Review custom HTML classes against
   `i18n.editor.allowedClasses` before porting rich text.
 * For `CSS_REVIEW` or `BRANDING_THEME_REVIEW`, separate flat CSS declarations
   from one `assets/styles/_variables.scss` file containing only editable theme

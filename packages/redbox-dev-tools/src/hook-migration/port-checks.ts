@@ -265,9 +265,9 @@ function headerWriter(receiver: ts.Expression) {
     : /(?:headers|params|formData|form|req|res|request|response)$/i.test(receiver.getText());
 }
 
-export function textualCredential(source: string, exempt?: (key: string, value: string) => boolean) {
+export function textualCredential(source: string) {
   for (const [, key, value] of source.matchAll(/["']?([\w.-]{1,120})["']?\s*[:=]\s*["'`]([^"'`\n]+)["'`]/g))
-    if (credentialPath([key], value) && !redactions.has(value) && !exempt?.(key, value)) return true;
+    if (credentialPath([key], value) && !redactions.has(value)) return true;
   return false;
 }
 

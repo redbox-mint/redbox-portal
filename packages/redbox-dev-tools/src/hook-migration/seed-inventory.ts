@@ -27,10 +27,20 @@ function portalSeeds() {
   const portalNode = /^FROM node:(\d+\.\d+\.\d+)[^\s]* AS runtime\s*$/im.exec(dockerfile)?.[1];
   if (!portalNode) throw Error('Cannot identify the portal runtime Node version');
   const english = read('../language-defaults/en', 'translation.json');
+  // Verbatim v4.6.1 assets/locales/<locale>/translation.json fixtures.
+  const legacy = path.resolve(__dirname, '../../test/resources/hook-migration/v4.6.1');
+  const labels: Record<string, Record<string, unknown>[]> = Object.create(null);
+  for (const file of fs.readdirSync(legacy).filter(name => name.endsWith('.json')))
+    labels[path.basename(file, '.json')] = [JSON.parse(fs.readFileSync(path.join(legacy, file), 'utf8'))];
+  const defaults = path.resolve(root, '../language-defaults');
+  for (const dir of [defaults, path.join(defaults, 'demo')]) for (const locale of fs.readdirSync(dir)) {
+    const file = path.join(dir, locale, 'translation.json');
+    if (fs.existsSync(file)) (labels[locale] ??= []).push(JSON.parse(fs.readFileSync(file, 'utf8')));
+  }
   const assets = fs.readdirSync(path.join(root, '../assets'), { recursive: true, encoding: 'utf8' })
     .filter(name => /^(images|fonts)[/\\]/.test(name)).map(name => 'assets/' + name.split(path.sep).join('/')).sort();
   const emails = fs.readdirSync(path.join(root, '../views/emailTemplates')).filter(name => name.endsWith('.hbs')).sort();
-  return { english, assets, emails, portalNode, namedQueries, rvaRefs, reports: files('reports'), vocabularies, vocabularyFiles: files('vocabularies') };
+  return { english, labels, assets, emails, portalNode, namedQueries, rvaRefs, reports: files('reports'), vocabularies, vocabularyFiles: files('vocabularies') };
 }
 
 if (require.main === module) fs.writeFileSync(bundle, JSON.stringify(portalSeeds()) + '\n');
@@ -39,8 +49,9 @@ export const seeds: ReturnType<typeof portalSeeds> = __filename.endsWith('.ts')
   ? portalSeeds() : JSON.parse(fs.readFileSync(bundle, 'utf8'));
 
 export function stockLabel(file: string, keys: string[], value: unknown) {
-  return /^(?:(?:assets\/)?locales|language-defaults)\/en\/translation\.(json|csv)$/.test(file) &&
-    keys.length === 1 && Object.hasOwn(seeds.english, keys[0]) && seeds.english[keys[0]] === value;
+  const locale = /^(?:(?:assets\/)?locales|language-defaults)\/(?:demo\/)?([\w-]+)\/translation\.(json|csv)$/.exec(file)?.[1];
+  return !!locale && keys.length === 1 && Object.hasOwn(seeds.labels, locale) &&
+    seeds.labels[locale].some(bundle => Object.hasOwn(bundle, keys[0]) && bundle[keys[0]] === value);
 }
 
 export function testSeed(file: string) {

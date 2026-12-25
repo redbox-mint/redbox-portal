@@ -1,3 +1,4 @@
+import { handlebarsCompile } from '@researchdatabox/sails-ng-common';
 import * as Handlebars from 'handlebars';
 import { get, set, template } from 'lodash';
 import { Blocked } from './bootstrap';
@@ -12,13 +13,20 @@ function safeField(field: string) {
 
 // Never pass legacy expressions to a JS evaluator. Only path interpolation
 // survives this grammar, including when the input already contains Handlebars.
-export function renderTemplate(source: string, email = false, exposed?: string[], curate?: Runtime['EmailService']['curateEmailRecordData']) {
+type RenderOptions = {
+  email?: boolean;
+  plain?: boolean;
+  exposed?: string[];
+  curate?: Runtime['EmailService']['curateEmailRecordData'];
+};
+
+export function renderTemplate(source: string, { email, plain, exposed, curate }: RenderOptions = {}) {
   const sample = dictionary();
-  const pattern = /<%=\s*([\w.]+)\s*%>|\{\{\s*([\w.]+)\s*\}\}/g;
+  const pattern = /<%=\s*([\w.]+)\s*%>|\{\{\{\s*([\w.]+)\s*\}\}\}|\{\{\s*([\w.]+)\s*\}\}/g;
   const review = () => new Blocked(email ? 'STRICT_EMAIL_REVIEW' : 'LEGACY_TEMPLATE_REVIEW');
-  if (/<%|%>|\$\{|\{\{|\}\}|\{\{\{/.test(source.replace(pattern, '')) || /\{\{\{|\}\}\}/.test(source)) throw review();
-  const converted = source.replace(pattern, (_, legacy, current) => {
-    let field = String(legacy ?? current);
+  if (/<%|%>|\$\{|\{\{|\}\}|\{\{\{/.test(source.replace(pattern, '')) || (!plain && /\{\{\{|\}\}\}/.test(source))) throw review();
+  const converted = source.replace(pattern, (_, legacy, raw, current) => {
+    let field = String(legacy ?? raw ?? current);
     if (!email) field = field.replace(/^data\./, '');
     if (email) field = field.replace(/^sails\.config\./, 'sailsConfig.');
     if (
@@ -30,12 +38,13 @@ export function renderTemplate(source: string, email = false, exposed?: string[]
     )
       throw review();
     if (email && field.startsWith('record.relatedMetadata')) throw review();
-    set(sample, field, 'sample');
+    set(sample, field, "O'Brien & <Smith>");
+    if (plain) return '{{{' + field + '}}}';
     return '{{' + field + '}}';
   });
   try {
-    const result = Handlebars.compile(converted, { strict: true })(curate ? curate(sample) : sample);
-    if (result !== converted.replace(pattern, 'sample')) throw review();
+    const result = handlebarsCompile(converted, { strict: true })(curate ? curate(sample) : sample);
+    if (result !== converted.replace(pattern, plain ? "O'Brien & <Smith>" : Handlebars.escapeExpression("O'Brien & <Smith>"))) throw review();
   } catch {
     throw review();
   }
@@ -60,7 +69,7 @@ export function presentationConfig(key: string, input: Config) {
       ['dashboardtype', 'dashboardview', 'adminDashboard'].includes(key) ||
       (key === 'brandingConfigurationDefaults' && path[0] === 'dashboardTableConfig');
     if (email || (dashboard && ['template', 'renderItemTemplate', 'evaluateRulesTemplate'].includes(field)))
-      set(config, path, renderTemplate(value, email));
+      set(config, path, renderTemplate(value, { email, plain: email || path.includes('queryFilters') }));
   });
   return config;
 }
@@ -110,6 +119,6 @@ export function checkDashboardRow(source: string, type: string, stage: string, p
     branding: 'default', portal: 'default', rootContext: '/default/default', baseUrl: 'https://example.org',
   };
   const safe = renderTemplate(source);
-  if (safe !== source || !Handlebars.compile(safe, { strict: true })(context).trim())
+  if (safe !== source || !handlebarsCompile(safe, { strict: true })(context).trim())
     throw new Blocked('DASHBOARD_PARITY');
 }

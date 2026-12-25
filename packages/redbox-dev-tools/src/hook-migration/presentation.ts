@@ -23,8 +23,8 @@ export function resource(file: string) {
   );
 }
 
-export function resourceCredential(text: string, file = '') {
-  if (textualCredential(text, (key, value) => stockLabel(file, [key], value)) || credentialUrl(text) || /BEGIN .*PRIVATE KEY/.test(text)) return true;
+export function resourceCredential(text: string) {
+  if (textualCredential(text) || credentialUrl(text) || /BEGIN .*PRIVATE KEY/.test(text)) return true;
   for (const [, key, value] of text.matchAll(/(?:^|[\s;,?&])([\w.-]+)\s*[:=]\s*([^\s,;<>]+)/g))
     if (credentialPath([key], value)) return true;
   return false;
@@ -124,7 +124,7 @@ function reportData(value: Config, config: Config, queries: Set<string>) {
       throw Error();
     for (const field of ['template', 'exportTemplate']) {
       const template = column[field];
-      if (typeof template === 'string') column[field] = renderTemplate(template);
+      if (typeof template === 'string') column[field] = renderTemplate(template, { plain: field === 'exportTemplate' });
       else if (template !== undefined) throw Error();
     }
   }
@@ -162,7 +162,8 @@ export function resources(
     if (!/^(?:assets|views|locales|language-defaults|(?:support\/)?bootstrap-data)\//.test(file)) continue;
     const bytes = fs.readFileSync(safePath(path.join(from, file)));
     const text = bytes.toString('utf8');
-    if (resourceCredential(text, file)) {
+    const translation = /^(?:(?:assets\/)?locales|language-defaults)\//.test(file);
+    if (!translation && resourceCredential(text)) {
       report(file, 'SECRET_REVIEW');
       continue;
     }
@@ -199,8 +200,8 @@ export function resources(
           '<link rel="stylesheet" href="<%= BrandingService.getBrandAndPortalPath(req) %>/' + target.slice(7) + '">'
         );
       } else if (email.test(file.replace(/\.ejs$/, '.hbs'))) {
-        add(file, file.replace(/\.ejs$/, '.hbs'), renderTemplate(text, true));
-      } else if (/^(?:assets\/)?locales\/|^language-defaults\//.test(file)) {
+        add(file, file.replace(/\.ejs$/, '.hbs'), renderTemplate(text, { email: true }));
+      } else if (translation) {
         const target = file
           .replace(/^(?:assets\/)?locales\//, 'language-defaults/')
           .replace(/\/translation\.csv$/, '/translation.json');
@@ -211,8 +212,8 @@ export function resources(
           visitValues(data, (_, item) => {
             if (!object(item) && typeof item !== 'string') throw new Blocked('TRANSLATION_REVIEW');
           });
-        visitValues(data, (_, item) => {
-          if (typeof item === 'string' && /<[^>]+\bclass\s*=/i.test(item))
+        visitValues(data, (keys, item) => {
+          if (!stockLabel(file, keys, item) && typeof item === 'string' && /<[^>]+\bclass\s*=/i.test(item))
             throw new Blocked('I18N_ALLOWED_CLASSES_REVIEW');
         });
         const value = target === 'language-defaults/en/translation.json' ? merge({}, seeds.english, data) : data;
