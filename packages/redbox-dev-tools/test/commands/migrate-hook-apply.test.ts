@@ -159,6 +159,57 @@ describe('migrate-hook publication', function () {
     await assert.rejects(apply(planFile(), false, false), /CORE_DEFAULT_REVIEW/);
   });
 
+  it('keeps empty markers in the inventory without classifying them as contributions', async () => {
+    const markers = ['api/controllers/.gitkeep', 'bootstrap-data/.gitkeep', 'legacy-form-config/.gitkeep',
+      'data/.keep', 'bootstrap-data/namedqueries/empty.json', 'api/services/empty.js'];
+    for (const name of markers) {
+      const marker = file('old/' + name);
+      fs.mkdirSync(path.dirname(marker), { recursive: true });
+      fs.writeFileSync(marker, name === 'data/.keep' ? '\n' : '');
+    }
+    const result = plan();
+    for (const name of markers) {
+      assert(result.inputs.some(input => input.file === name && input.hash));
+      assert(!result.contributions.some(item => item.file === name));
+    }
+    await apply(planFile(), false, false);
+    fs.writeFileSync(file('old/api/controllers/.gitkeep'), 'runSideEffect();');
+    assert.notEqual(plan().fingerprint, result.fingerprint);
+    await assert.rejects(apply(planFile(), false, false), /UNSUPPORTED_CODE/);
+  });
+
+  it('moves the verified vocabulary policy target and checks both route and controller exports', async () => {
+    const source = file('old/config/policies.js');
+    fs.writeFileSync(source, "exports.policies={VocabController:{getRecords:'isAuthenticated'},DynamicAssetController:{get:'checkAuth'}};");
+    plan();
+    await apply(planFile(), false, false);
+    const { review } = reviewed(planFile());
+    const { config } = await convert(review);
+    const core = require('@researchdatabox/redbox-core');
+    const merged = verifyConfig(core, review, config);
+    assert.equal(merged.policies.FormVocabularyController.getRecords, 'isAuthenticated');
+    assert(!Object.hasOwn(merged.policies, 'VocabController'));
+    assert.throws(() => verifyConfig({ ...core, Config: { ...core.Config, routes: {} } }, review, config),
+      /UNRESOLVED_POLICY_TARGET/);
+    assert.throws(() => verifyConfig({ ...core, ControllerExports: {} }, review, config), /UNRESOLVED_POLICY_TARGET/);
+    assert.throws(() => verifyConfig(core, review, { ...config, policies: {} }), /CONFIG_PARITY/);
+  });
+
+  it('blocks unknown policy targets, unverified controller moves and conflicting rules', async () => {
+    for (const rule of [
+      "MissingController:{getRecords:'isAuthenticated'}",
+      "FormVocabularyController:{missing:'isAuthenticated'}",
+      "VocabController:{'*':'isAuthenticated'}",
+      "VocabController:{getMint:'isAuthenticated'}",
+      "VocabController:{getRecords:'isAuthenticated'},FormVocabularyController:{getRecords:false}",
+      "FormVocabularyController:{getRecords:'unknownPolicy'}",
+    ]) {
+      fs.writeFileSync(file('old/config/policies.js'), 'exports.policies={' + rule + '};');
+      plan();
+      await assert.rejects(apply(planFile(), false, false), /UNRESOLVED_POLICY|CONFIG_MOVE_CONFLICT/, rule);
+    }
+  });
+
   it('accepts placeholders and proven empty modules but rejects executable empty exports', async () => {
     fs.mkdirSync(file('old/form-config'));
     fs.writeFileSync(file('old/form-config/.gitkeep'), '');

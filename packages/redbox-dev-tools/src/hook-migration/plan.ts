@@ -649,7 +649,7 @@ export function planMigration(options: PlanOptions) {
   }
   for (const id of graph.ids('workspacetype')) if (!object(lookup(effective, ['workspacetype', id])))
     report('config', 'MISSING_V4_WORKSPACETYPE', 1, id, ['recordtype', id]);
-  const bootstrapSeeds = reviewLookups(effective, fields, owners, from, inputs, report, to, destinations);
+  const bootstrapSeeds = reviewLookups(effective, fields, owners, from, inputs.filter(input => !data.placeholders.has(input.file)), report, to, destinations);
   const collisionsWithSeeds = bootstrapSeeds.collisions;
   for (const { form, targetStep, references } of fields) {
     for (const [key, id] of Object.entries(references ?? {})) {

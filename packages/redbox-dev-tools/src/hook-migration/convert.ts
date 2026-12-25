@@ -13,6 +13,7 @@ import { brandedSettings, configDestinations, configMoves } from './config-moves
 import { seeds } from './seed-inventory';
 import {
   Config,
+  Value,
   dictionary,
   hasFormSubstitutions,
   legacyTemplate,
@@ -216,6 +217,8 @@ function moveSettings(config: Config, review: Review, core: Runtime) {
     }
     const parent = lookup(config, parts.slice(0, -1)) as Config;
     delete parent[parts.at(-1)!];
+    if (root === 'policies' && !Object.keys(parent).length && object(config.policies))
+      delete config.policies[property];
     for (const dest of paths) set(config, dest, value);
   }
 }
@@ -504,11 +507,46 @@ function verifyProviders(core: Runtime, config: Config, merged: Config) {
   }
 }
 
+function verifyPolicyTargets(core: Runtime, policies: Value, merged: Config) {
+  if (!object(policies)) return;
+  const routes = Object.values(merged.routes ?? {});
+  for (const [controller, rules] of Object.entries(policies)) {
+    if (controller === '_dontMerge') continue;
+    const actions = object(rules) ? rules : { '*': rules };
+    for (const [action, chain] of Object.entries(actions)) {
+      if (action === '_dontMerge') continue;
+      const target = controller + '.' + action;
+      if (controller === '*') {
+        if (action !== '*') throw new Blocked('UNRESOLVED_POLICY_TARGET ' + target);
+      } else {
+        const web = controller.startsWith('webservice/');
+        const registry = web ? core.WebserviceControllerExports : core.ControllerExports;
+        const name = web ? controller.slice('webservice/'.length) : controller;
+        const routed = Object.hasOwn(registry, name) && routes.some(route => {
+          const [owner, method] = typeof route === 'string' ? route.split('.') :
+            object(route) ? [route.controller, route.action] : [];
+          if (owner !== controller || typeof method !== 'string' || (action !== '*' && action !== method)) return false;
+          const exports = registry[name];
+          return !!exports && Object.hasOwn(exports, method) && typeof Reflect.get(exports, method) === 'function';
+        });
+        if (!routed) throw new Blocked('UNRESOLVED_POLICY_TARGET ' + target);
+      }
+      if (typeof chain !== 'boolean' && !(Array.isArray(chain) ? chain : [chain]).every(
+        policy => typeof policy === 'string' && Object.hasOwn(core.Policies, policy)))
+        throw new Blocked('UNRESOLVED_POLICY ' + target);
+      const path = object(rules) ? ['policies', controller, action] : ['policies', controller];
+      if (!isEqual(lookup(merged, path), chain)) throw new Blocked('CONFIG_PARITY ' + path.join('.'));
+    }
+  }
+}
+
 export function verifyConfig(core: Runtime, review: Review, config: Config) {
   const unsupported = unsupportedVocab(config)[0] ?? unsupportedVocab(review.owned)[0];
   if (unsupported) throw new Blocked('NO_V5_READER vocab.' + unsupported);
   const merged = effectiveConfig(core, config);
   verifyProviders(core, config, merged);
+  verifyPolicyTargets(core, config.policies, merged);
+  if (object(review.owned.policies) && !object(config.policies)) throw new Blocked('CONFIG_PARITY policies');
   // Check the replay directly, even if an entry went missing from the
   // projection. v5 keys workers by inherited name, not array position.
   const jobPath = ['agendaQueue', 'jobs'];

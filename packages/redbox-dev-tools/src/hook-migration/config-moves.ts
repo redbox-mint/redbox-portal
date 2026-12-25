@@ -2,6 +2,9 @@
 // A null destination marks a stock setting with no confirmed v5 reader.
 // Registry IDs and arbitrary hook-owned keys are never inferred from spelling.
 export const configMoves = {
+  // Both releases route GET /:branding/:portal/query/vocab/:queryId here.
+  // Other VocabController actions have different destinations or no v5 route.
+  'policies.VocabController.getRecords': 'policies.FormVocabularyController.getRecords',
   'auth.default': 'brandingConfigurationDefaults.auth',
   namedQuery: 'namedQuery.queries',
   'record.customFields': 'record.contextVariables',
