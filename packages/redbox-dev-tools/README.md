@@ -405,6 +405,10 @@ non-secret string defaults to the final image stage, maps moved paths and checks
 the result through the portal's `rc` environment parser. Build arguments need a
 literal default. Development and test paths are reported as informational.
 The CLI replays production settings before v4 hook edits and after v5 hook edits.
+Supported top-level settings are `appUrl`, `environment`, `port` (decimal 0–65535),
+`explicitHost` and the Sails alias `host`. When an image setting selects a logo
+or SMTP server, generated hook config preserves the required non-secret companions
+such as the content type or transport port. The image retains the setting itself.
 Numeric upload limits must be typed in hook config because rc supplies strings.
 Review `ENV_REVIEW` or `ENV_CONFLICT` before publishing.
 Values from env files become visible in the generated Dockerfile and image.

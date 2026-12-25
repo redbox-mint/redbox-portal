@@ -88,6 +88,45 @@ describe('migrate-hook publication', function () {
     await assert.rejects(apply(planFile(), false, false), /NAMED_QUERY_PARAMETER_REVIEW Required user field/);
   });
 
+  it('preserves top-level deployment strings through rc without generating hook modules', async () => {
+    const settings = { appUrl: 'https://campus.example.org', environment: 'production', port: '8080', explicitHost: '127.0.0.1', host: '127.0.0.1' };
+    for (const [key, value] of Object.entries(settings))
+      fs.appendFileSync(file('old/Dockerfile'), 'ENV sails_' + key + '=' + value + '\n');
+    plan();
+    await apply(planFile(), false, false);
+    const { review } = reviewed(planFile());
+    const { config } = await convert(review);
+    const merged = verifyConfig(require('@researchdatabox/redbox-core'), review, config);
+    const image = fs.readFileSync(file('new/Dockerfile'), 'utf8');
+    for (const [key, value] of Object.entries(settings)) {
+      assert.equal(merged[key], value);
+      assert(!Object.hasOwn(config, key));
+      assert(image.includes('ENV sails_' + key + '=' + value));
+    }
+  });
+
+  it('projects static asset and SMTP companions for deployment settings without duplicating image values', async () => {
+    fs.writeFileSync(file('base/config/static_assets.js'), "exports.static_assets={logoName:'stock.png',imageType:'image/png'};");
+    fs.writeFileSync(file('base/config/emailnotification.js'),
+      "exports.emailnotification={settings:{serverOptions:{host:'old.example.org',port:465,auth:{user:'xxxxxxx',pass:'xxxxxxx'}}}};");
+    fs.appendFileSync(file('old/Dockerfile'), 'ENV sails_static_assets__logoName=campus.png\n' +
+      'ENV sails_emailnotification__settings__serverOptions__host=smtp.campus.example\n');
+    const result = plan();
+    for (const key of ['static_assets', 'emailnotification'])
+      assert(result.operations.some(op => op.file === 'src/config/' + key + '.ts'));
+    await apply(planFile(), false, false);
+    const { review } = reviewed(planFile());
+    const { config } = await convert(review);
+    assert.deepEqual(Object.assign({}, config.static_assets), { imageType: 'image/png' });
+    assert.deepEqual(JSON.parse(JSON.stringify(config.emailnotification)), {
+      settings: { serverOptions: { port: 465, secure: true, tls: { rejectUnauthorized: true } } },
+    });
+    const image = fs.readFileSync(file('new/Dockerfile'), 'utf8');
+    assert(image.includes('ENV sails_static_assets__logoName=campus.png'));
+    assert(image.includes('ENV sails_emailnotification__settings__serverOptions__host=smtp.campus.example'));
+    assert.deepEqual(await apply(planFile(), false, false), []);
+  });
+
   it('preserves mapped and unchanged image settings in the final Dockerfile stage', async () => {
     const source = file('old/Dockerfile');
     const starter = fs.readFileSync(file('new/Dockerfile'), 'utf8');
@@ -166,6 +205,8 @@ describe('migrate-hook publication', function () {
     const source = file('old/Dockerfile');
     const base = fs.readFileSync(source, 'utf8');
     for (const [line, issue] of [
+      ['ENV sails_unknown=123', /ENV_REVIEW/],
+      ['ENV sails_port=65536', /ENV_REVIEW/],
       ['ENV sails_record__unknown=123', /ENV_REVIEW/],
       ['ENV sails_record__helpEmail=abc', /NO_V5_READER/],
       ['ARG sails_record__maxUploadSize', /ENV_REVIEW/],

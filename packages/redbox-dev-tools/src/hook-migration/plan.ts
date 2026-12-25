@@ -1,4 +1,4 @@
-import { environmentInputs, legacyEnvironment } from './environment';
+import { environmentInputs, legacyEnvironment, omitImageLeaves } from './environment';
 import { registryGraph } from './registry-graph';
 import { projectTargets } from './targets';
 import { Blocked } from './bootstrap';
@@ -9,7 +9,7 @@ import { examples, loadManifest, registryFiles } from './manifest';
 import { spawnSync } from 'node:child_process';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
-import { isEqual, toPath } from 'lodash';
+import { isEqual, merge, toPath } from 'lodash';
 import { z } from 'zod';
 import { builtInForms, checkReferences, Contribution, discover, fieldsOf, Finding, keyedRegistries, registryRoots, registryKeys, registryVersion, Report, supportsNode } from './discovery';
 import { checkArrayOverlays } from './array-overlays';
@@ -309,7 +309,8 @@ export function planMigration(options: PlanOptions) {
     checkArrayOverlays(data.config, image, replacements, report);
   }
   // Deployment overrides precede hook layers in v4.
-  mergeV4(effective, legacyEnvironment(imageEnv));
+  const deployment = legacyEnvironment(imageEnv);
+  mergeV4(effective, deployment);
   // Capture the matching v4 snapshot before mergeV4 applies hook edits by index.
   const baseSolr = structuredClone(effective.solr);
   const baseJobs = structuredClone(lookup(effective, ['agendaQueue', 'jobs']));
@@ -390,7 +391,7 @@ export function planMigration(options: PlanOptions) {
     }
   }
   const inventoryFields = fieldsOf(effective);
-  const graph = registryGraph(data.config, effective, inventoryFields, replacements);
+  const graph = registryGraph(imageEnv.length ? merge({}, deployment, data.config) : data.config, effective, inventoryFields, replacements);
   checkReferences(effective, to, destinations, report, { ...effective, ...data.config, recordtype: recordTypes, workflow: ownedWorkflows }, graph.reference);
   // Seed the graph from the final replay. The scanner also records forms
   // deleted by later layers, which are evidence rather than active roots.
@@ -602,12 +603,16 @@ export function planMigration(options: PlanOptions) {
   const owned = graph.definitions();
   for (const key of unsupportedVocab(owned, replacements))
     report('config', 'NO_V5_READER', 1, 'vocab.' + key, ['vocab', key]);
+  const companionRoots = new Set<string>();
   if (overridesToCheck.length || findings.some(f => f.file.startsWith('base/') && f.scope)) {
     // Use the same projection as conversion. Containers do not claim
     // unrelated siblings. Explicit replacements still own their subtree.
     let projected: Config = {};
     try {
       projected = projectTargets({ owned, effective, touchedArrays, baseSolr }, { solr } as unknown as Config);
+      omitImageLeaves(projected, imageEnv);
+      for (const root of Object.keys(deployment))
+        if (object(projected[root])) companionRoots.add(root);
     } catch (error) {
       if (!(error instanceof Blocked)) throw error;
       report('config', error.message.split(' ')[0]);
@@ -723,6 +728,7 @@ export function planMigration(options: PlanOptions) {
     }
   }
   const targets = new Set(data.contributions.map(c => c.target).filter((t): t is string => !!t));
+  for (const key of companionRoots) targets.add('src/config/' + key + '.ts');
   for (const key of registryRoots) if (!Object.hasOwn(data.config, key) && object(owned[key])) targets.add('src/config/' + key + '.ts');
   for (const [sourcePath, destinations] of Object.entries(configMoves)) {
     const parts = sourcePath.split('.');

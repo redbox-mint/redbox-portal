@@ -1,4 +1,4 @@
-import { imageSettings, legacyEnvironment } from './environment';
+import { imageSettings, omitImageLeaves } from './environment';
 import { normalizeQuery } from './named-query-subset';
 import { checkQueryPredicates } from './named-query-predicates';
 import { verifySmtp } from './smtp';
@@ -270,6 +270,7 @@ function* replacements(review: Review) {
 
 function configOf(review: Review, core: Runtime) {
   const owned = migrationTargets(review, core);
+  omitImageLeaves(owned, review.imageEnv);
   const config = dictionary();
   visitValues(owned, (keys, value) => {
     if (['_delete', '_dontMerge'].includes(keys.at(-1)!) || value === undefined) throw new Blocked('UNRESOLVED_MERGE');
@@ -673,7 +674,6 @@ export function verifyConfig(core: Runtime, review: Review, config: Config) {
     if (overrides.routes) throw new Blocked('UNRESOLVED_ROUTE');
     if (overrides.auth?.defaultBrand && overrides.auth.defaultBrand !== 'default') throw new Blocked('BRAND_AUTH_REVIEW');
     config = merge({}, config, overrides);
-    review = { ...review, owned: merge({}, review.owned, legacyEnvironment(review.imageEnv)) };
   }
   if (lookup(config, ['record', 'maxUploadSize']) !== undefined || lookup(config, ['record', 'attachments', 'maxChunkSize']) !== undefined) {
     const load = createRequire(require.resolve('@researchdatabox/redbox-core'));
@@ -795,6 +795,10 @@ export function verifyConfig(core: Runtime, review: Review, config: Config) {
     }
   }
   for (const key of Object.keys(config)) {
+    if (typeof targets[key] === 'string') {
+      if (merged[key] !== targets[key]) throw new Blocked('CONFIG_PARITY ' + key);
+      continue;
+    }
     const original = (projected[key] ?? targets[key] ?? {}) as Config;
     const expected = key === 'namedQuery' ? namedQueries(core, original, merged.namedQuery.queries) : original;
     const replace = lookup(config, [key, '_dontMerge']);

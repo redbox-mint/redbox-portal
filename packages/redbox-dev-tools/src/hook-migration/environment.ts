@@ -10,6 +10,14 @@ import { Config, credentialPath, credentialUrl, lookup, object } from './static-
 
 export interface Assignment { file: string; name: string; value: string; arg: boolean }
 const development = /(^|[./_-])(?:dev|development|tests?|testing)(?:[./_-]|$)/i;
+// Core reads appUrl directly. Sails consumes environment and forwards the
+// listen address and numeric port string to Node's HTTP server.
+function runtimeScalar(keys: string[], value: string) {
+  if (keys.length !== 1) return false;
+  if (keys[0] === 'port') return /^\d+$/.test(value) && Number(value) <= 65535;
+  return ['appUrl', 'environment', 'explicitHost', 'host'].includes(keys[0]);
+}
+
 const prefix = /^sails_/i;
 const safeValue = /^[\w./:@%+,=-]+$/;
 const safePart = (key: string) => /^\w+$/.test(key) && !['__proto__', 'prototype', 'constructor'].includes(key);
@@ -39,7 +47,7 @@ export function environmentInputs(root: string, inputs: Input[], report: Report)
       const keys = name.slice(6).split('__');
       if (!['string', 'number', 'boolean'].includes(typeof raw)) return fail(line);
       const value = String(raw);
-      if (!keys.every(safePart) || keys.length < 2) return fail(line);
+      if (!keys.every(safePart) || (keys.length === 1 && !runtimeScalar(keys, value))) return fail(line);
       if (credentialPath(keys, value) || credentialUrl(value)) return report(file, 'SECRET_REVIEW', line);
       if (!safeValue.test(value)) return fail(line);
       assignments.push({ file, name: 'sails_' + name.slice(6), value, arg });
@@ -104,6 +112,20 @@ export function legacyEnvironment(inputs: Assignment[]): Config {
   return require('rc/lib/utils').env('sails_', Object.fromEntries(inputs.map(a => [a.name, a.value])));
 }
 
+// Project coupled groups first, then keep deployment leaves exclusively in
+// the image. Remove only containers emptied by this operation.
+export function omitImageLeaves(projected: Config, inputs: Assignment[]) {
+  for (const { name } of inputs) {
+    const parts = name.slice(6).split('__');
+    for (let i = parts.length - 1; i >= 0; i--) {
+      const parent = lookup(projected, parts.slice(0, i));
+      if (!object(parent) || !Object.hasOwn(parent, parts[i])) break;
+      delete parent[parts[i]];
+      if (Object.keys(parent).length) break;
+    }
+  }
+}
+
 export function imageSettings(starter: string, inputs: Assignment[], merged: Config) {
   const lines: string[] = [];
   const expected = new Map<string, string>();
@@ -127,7 +149,7 @@ export function imageSettings(starter: string, inputs: Assignment[], merged: Con
       // Let the TUS constructor validate upload limits below the config merge.
       const upload = ['record.maxUploadSize', 'record.attachments.maxChunkSize'].includes(parts.join('.'));
       const compression = parts.join('.') === 'http.compression.enabled' && ['true', 'false'].includes(value);
-      if (!parts.every(safePart) || (!compression && !upload && typeof current !== 'string' &&
+      if (!parts.every(safePart) || (!runtimeScalar(parts, value) && !compression && !upload && typeof current !== 'string' &&
           !(current === undefined && move && keys.length === move[0].split('.').length)))
         throw new Blocked('ENV_REVIEW ' + name);
       if (expected.has(target) && expected.get(target) !== value) throw new Blocked('ENV_CONFLICT ' + target);
