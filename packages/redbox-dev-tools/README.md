@@ -519,6 +519,10 @@ release exporting `reviewedUpgrade` and `transformReviewedRecord`. To rename a
 workflow context add a top-level `upgrade` to decisions. Copy the plan
 fingerprint and list exact triples in type, step, form order. Each destination
 must match a compiled workflow. An omitted mapping retains the v5 triple.
+Renames require a destination package type and workflow stage label. The
+migration applies the configured workflow fields and preserves the stored
+JSON-LD `@context`. Include the original `authorization` in private samples
+for representative edit checks. Without it the probe uses step defaults.
 Changes apply across brands sharing these definitions. Review every secondary
 brand separately and provision its forms, rules and workflow before use.
 The disposable runtime check exercises the default brand only.
@@ -540,8 +544,13 @@ one instance and jobs and users stopped. Migrations run before bootstrap.
 Measure lift time and extend health-check limits if needed. A restart rescans
 100-row cursor batches, skips unchanged rows and completes pending audit writes.
 Keep the identical migration installed until it finishes. Reindex afterward.
-Use shadow mode for diagnosis, then repeat with enforce on every required
-operation. Restore the backup for rollback.
+Add `--diagnostic-shadow` to `verify --integration --records samples`
+with the same probes for a diagnostic rehearsal. The isolated portal switches
+its validation policies to shadow and evaluates the supplied records without
+saving them. It reports per-operation rejection counts by rule, grouping
+unrecognised validators under `blocking-validator`. Diagnostics always exit 2.
+Repeat without that flag with enforce enabled for every required operation.
+Restore the backup for rollback.
 
 **GridFS reuse is blocked pending metadata reconciliation.** On MongoDB 9.0.4,
 a primary disk with `driver: 'gridfs'`, `config: { datastore: 'redboxStorage',

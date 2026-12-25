@@ -47,6 +47,7 @@ export function registerHookMigration(program: Command) {
     if (operation === 'verify')
       command
         .option('--records <dir>', 'Check private records and deleted snapshots against reviewed transforms')
+        .option('--diagnostic-shadow', 'Report shadow rejection counts only (requires --integration --records, exits 2)')
         .option('--record-scenarios <file>', 'Role and transition probes (default review/record-scenarios.json)')
         .option('--integration', 'Run the generated disposable Docker Compose integration suite');
     command
@@ -57,7 +58,7 @@ export function registerHookMigration(program: Command) {
       )
       .option('--json', 'Print machine-readable check status')
       .action(
-        async (options: { plan: string; only?: string[]; json?: boolean; integration?: boolean; records?: string; recordScenarios?: string }) => {
+        async (options: { plan: string; only?: string[]; json?: boolean; integration?: boolean; records?: string; recordScenarios?: string; diagnosticShadow?: boolean }) => {
           const write = resultWriter(options.json);
           const { Blocked }: typeof import('../hook-migration/convert') = require('../hook-migration/convert');
           const dryRun = !!program.opts().dryRun;
@@ -96,8 +97,8 @@ export function registerHookMigration(program: Command) {
             } else {
               if (dryRun) throw new Error('verify does not support --dry-run');
               const { verify }: typeof import('../hook-migration/verify') = require('../hook-migration/verify');
-              if (options.recordScenarios && !(options.records && options.integration)) throw Error('Use --record-scenarios with --integration --records');
-              const evidence = await verify(options.plan, scope, !!options.integration, options.records, options.recordScenarios);
+              if ((options.recordScenarios || options.diagnosticShadow) && !(options.records && options.integration)) throw Error('Use --record-scenarios or --diagnostic-shadow with --integration --records');
+              const evidence = await verify(options.plan, scope, !!options.integration, options.records, options.recordScenarios, options.diagnosticShadow);
               result.shapes = evidence.name;
               if (options.records) {
                 result.data = evidence.blocked ? 'blocked' : 'offline checks passed';
@@ -108,7 +109,12 @@ export function registerHookMigration(program: Command) {
                   malformed: evidence.malformed,
                   unmapped: evidence.unmapped,
                 });
-                if (evidence.blocked || (options.integration && !evidence.runtimeChecked)) {
+                if (evidence.shadow) {
+                  process.exitCode = 2;
+                  result.runtime = 'shadow diagnostics only';
+                  result.issues.push('ENFORCE_REQUIRED');
+                  Object.assign(result, { shadow: evidence.shadow });
+                } else if (evidence.blocked || (options.integration && !evidence.runtimeChecked)) {
                   process.exitCode = 2;
                   if (evidence.blocked) result.issues.push('RECORD_REVIEW');
                   if (options.integration) result.issues.push('RUNTIME_RECORD_VALIDATION_UNTESTED');
@@ -143,7 +149,7 @@ export function registerHookMigration(program: Command) {
                     ([key, value]) =>
                       key +
                       ' ' +
-                      (Array.isArray(value)
+                      (Array.isArray(value) && key !== 'shadow'
                         ? value.join('\n')
                         : typeof value === 'object'
                           ? JSON.stringify(value)

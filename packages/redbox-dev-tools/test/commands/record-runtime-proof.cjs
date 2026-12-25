@@ -5,7 +5,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 
 async function inside() {
-  const { lift, exercise } = require('./runtime.cjs');
+  const { lift, exercise, diagnose } = require('./runtime.cjs');
   await lift();
   const probe = {
     type: 'rdmp',
@@ -37,6 +37,12 @@ async function inside() {
           metadata: { title: 'Synthetic' },
         });
   await exercise({ records, cases });
+  const restricted = structuredClone(records);
+  restricted[0].authorization = { editRoles: ['Admin'], viewRoles: ['Researcher'] };
+  await assert.rejects(
+    exercise({ records: restricted, cases: [probe] }),
+    e => e.actual === false && e.expected === true
+  );
   await RecordType.update({ name: 'rdmp' }).set({
     recordValidation: { mode: 'enforce', operations: { 'submit-final': { mode: 'shadow' } } },
   });
@@ -63,6 +69,12 @@ async function inside() {
     },
   });
   await assert.rejects(exercise({ records, cases: [probe] }), e => e.actual === 'not-saved' && e.expected === 'saved');
+  const bad = structuredClone(records);
+  bad[0].metadata.title = '';
+  const counts = await diagnose({ records: bad, cases });
+  assert(counts.some(row => row.operation === 'update' && row.count > 0));
+  assert(!JSON.stringify(counts).includes('Synthetic'));
+  return counts;
 }
 
 if (process.argv[2] === 'prepare') {
@@ -99,7 +111,7 @@ if (process.argv[2] === 'prepare') {
   );
 } else if (process.argv[2] === 'inside')
   inside().then(
-    () => process.exit(0),
+    counts => process.stdout.write('\nREDBOX_SHADOW ' + JSON.stringify(counts) + '\n', () => process.exit(0)),
     () => process.exit(1)
   );
 else {
@@ -117,7 +129,12 @@ COPY runtime.cjs proof.cjs ./
 RUN node proof.cjs prepare && LOAD_DEFAULT_FORMS=false NODE_ENV=production node -e "require('@researchdatabox/redbox-core').generateAllShims(process.cwd(),{forceRegenerate:true}).then(()=>process.exit(0)).catch(()=>process.exit(1))"
 `
     );
-    runtime.runRecordPortal(root, { cases: [], records: [] }, ['node', 'proof.cjs', 'inside']);
+    const counts = runtime.runRecordPortal(
+      root,
+      { diagnosticShadow: true, cases: [{ operation: 'submit-review' }, { operation: 'submit-final' }], records: [] },
+      ['node', 'proof.cjs', 'inside']
+    );
+    assert(counts.some(row => row.operation === 'update' && row.count > 0));
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }

@@ -332,3 +332,41 @@ describe('runtime operation coverage', () => {
     for (const call of calls) assert.match(call[1], /true,\s*true/);
   });
 });
+
+describe('shadow diagnostic output', () => {
+  it('prints counts and requires enforce even for a clean diagnostic pass', async () => {
+    const { Command } = require('commander');
+    const { registerHookMigration } = require('../../src/commands/migrate-hook');
+    const verification = require('../../src/hook-migration/verify');
+    const original = verification.verify;
+    const write = process.stdout.write;
+    const exit = process.exitCode;
+    try {
+      for (const shadow of [[], [{ operation: 'update', rule: 'required', count: 2 }]]) {
+        let output = '';
+        process.stdout.write = (chunk: string | Uint8Array) => {
+          output += chunk;
+          return true;
+        };
+        verification.verify = async (...args: unknown[]) => {
+          assert.equal(args[5], true);
+          return { shadow, runtimeChecked: false };
+        };
+        const program = new Command();
+        registerHookMigration(program);
+        await program.parseAsync(
+          ['migrate-hook', 'verify', '--plan', 'plan.json', '--integration', '--records', 'samples', '--diagnostic-shadow'],
+          { from: 'user' }
+        );
+        assert.equal(process.exitCode, 2);
+        assert(output.includes('ENFORCE_REQUIRED'));
+        assert(output.includes('shadow ' + JSON.stringify(shadow)));
+        assert(!output.includes('enforced record checks passed'));
+      }
+    } finally {
+      verification.verify = original;
+      process.stdout.write = write;
+      process.exitCode = exit;
+    }
+  });
+});

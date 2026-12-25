@@ -32,8 +32,16 @@ export function readScenarios(file: string) {
 }
 
 export type RuntimeSamples = {
+  diagnosticShadow?: boolean;
   cases: ReturnType<typeof readScenarios>;
-  records: { type: string; step: string; form: string; deleted: boolean; metadata: Record<string, unknown> }[];
+  records: {
+    type: string;
+    step: string;
+    form: string;
+    deleted: boolean;
+    authorization?: unknown;
+    metadata: Record<string, unknown>;
+  }[];
 };
 
 // Build before sending private samples. No host ports, customer volumes,
@@ -91,13 +99,44 @@ export function runRecordPortal(build: string, samples: RuntimeSamples, entrypoi
       cwd: build,
       input,
       timeout: args[0] === 'build' ? 600000 : 240000,
-      stdio: ['pipe', 'ignore', 'ignore'],
+      stdio: ['pipe', input && samples.diagnosticShadow ? 'pipe' : 'ignore', 'ignore'],
+      maxBuffer: 8 * 1024 * 1024,
     });
     if (result.status !== 0) throw new Blocked('RECORD_PORTAL_' + args[0].toUpperCase() + '_FAILED');
+    if (input && samples.diagnosticShadow) {
+      try {
+        const lines = result.stdout
+          .toString()
+          .split('\n')
+          .filter(line => line.startsWith('REDBOX_SHADOW '));
+        if (lines.length !== 1) throw Error();
+        const allowed = new Set(['create', 'update', ...samples.cases.map(c => c.operation)]);
+        return z
+          .array(
+            z.strictObject({
+              operation: z.string().refine(op => allowed.has(op)),
+              rule: z.enum([
+                'required',
+                'pattern',
+                'minLength',
+                'maxLength',
+                'email',
+                'regex',
+                'blocking-validator',
+                'unresolved',
+              ]),
+              count: z.number().int().positive(),
+            })
+          )
+          .parse(JSON.parse(lines[0].slice(14)));
+      } catch {
+        throw new Blocked('SHADOW_REPORT_INVALID');
+      }
+    }
   }
   try {
     docker(['build', 'portal']);
-    docker(['run', '--rm', '-T', 'portal'], JSON.stringify(samples));
+    return docker(['run', '--rm', '-T', 'portal'], JSON.stringify(samples));
   } finally {
     docker(['down', '-v', '--remove-orphans', '--rmi', 'local']);
   }

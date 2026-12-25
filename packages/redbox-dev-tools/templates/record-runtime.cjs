@@ -72,7 +72,7 @@ async function exercise({ records, cases }) {
         ...initial,
         redboxOid: oid,
         workflow: step.config.workflow,
-        authorization: step.config.authorization,
+        authorization: sample.authorization ?? step.config.authorization,
       };
       const model = sample.deleted ? sails.models.deletedrecord : sails.models.record;
       if (sample.deleted) {
@@ -91,6 +91,7 @@ async function exercise({ records, cases }) {
         assert.deepEqual(stored.metadata, expected);
       };
       await check(sample.step);
+      assert.equal(RecordsService.hasEditAccess(brand, user, user.roles, await read()), true);
       const resolve = async (role, transition, bad = false) => {
         const candidate = await read();
         if (transition) {
@@ -175,13 +176,71 @@ async function exercise({ records, cases }) {
     }
   }
 }
+// Diagnostic only. Change mode on the disposable database, preserving operation policy.
+async function diagnose({ records, cases }) {
+  const brand = BrandingService.getDefault();
+  const counts = new Map();
+  for (const type of new Set(records.map(r => r.type))) {
+    const definition = await firstValueFrom(RecordTypesService.get(brand, type));
+    const policy = structuredClone(definition.recordValidation ?? {});
+    policy.mode = 'shadow';
+    for (const op of Object.values(policy.operations ?? {})) op.mode = 'shadow';
+    await RecordType.update({ id: definition.id }).set({ recordValidation: policy });
+  }
+  for (const record of records) {
+    const { type, step, form, metadata, authorization } = record;
+    const probes = cases.filter(c => c.type === type);
+    const operations = [
+      { operation: 'update', allowed: probes[0].allowed },
+      ...probes.filter(c => c.from === step && (c.to || c.operation !== 'update')),
+    ];
+    if (sails.config.workflow[type][step].starting)
+      operations.push({ operation: 'create', allowed: probes[0].allowed });
+    for (const { operation, allowed, to } of operations) {
+      const writeKind = to ? 'transition' : operation === 'create' ? 'create' : 'update';
+      const candidate = {
+        metadata: structuredClone(metadata),
+        authorization,
+        workflow: { stage: to ?? step },
+        metaMetadata: { type, brandId: brand.id, form: to ? sails.config.workflow[type][to].config.form : form },
+      };
+      const result = await RecordValidationService.resolve({
+        candidate,
+        writeKind,
+        currentStep: step,
+        targetStep: to ?? (writeKind === 'create' ? step : undefined),
+        validationOperation: !to && operation === writeKind ? undefined : operation,
+        actor: { authenticated: true, roles: [allowed] },
+      });
+      assert.equal(result.mode, 'shadow');
+      const issues = result.blockingErrors.map(issue =>
+        ['required', 'pattern', 'minLength', 'maxLength', 'email', 'regex'].includes(issue.class)
+          ? issue.class
+          : 'blocking-validator'
+      );
+      if (result.status !== 'resolved') issues.push('unresolved');
+      for (const rule of new Set(issues)) {
+        const key = JSON.stringify([operation, rule]);
+        counts.set(key, (counts.get(key) ?? 0) + 1);
+      }
+    }
+  }
+  return [...counts].map(([key, count]) => {
+    const [operation, rule] = JSON.parse(key);
+    return { operation, rule, count };
+  });
+}
+
 async function run() {
   const samples = JSON.parse(await text(process.stdin));
   await lift();
-  await exercise(samples);
+  if (samples.diagnosticShadow) {
+    const counts = await diagnose(samples);
+    await new Promise(resolve => process.stdout.write('\nREDBOX_SHADOW ' + JSON.stringify(counts) + '\n', resolve));
+  } else await exercise(samples);
 }
 
-module.exports = { lift, exercise };
+module.exports = { lift, exercise, diagnose };
 if (require.main === module)
   run().then(
     () => process.exit(0),

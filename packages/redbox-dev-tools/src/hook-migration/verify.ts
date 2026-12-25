@@ -181,7 +181,8 @@ export function verifyPackage(to: string, build: string, modules: string[] = [],
     throw new Blocked('STALE_DIST');
 }
 
-export async function verify(file: string, scoped: boolean | 'presentation', integration: boolean, records?: string, scenarios?: string) {
+export async function verify(file: string, scoped: boolean | 'presentation', integration: boolean, records?: string, scenarios?: string, diagnosticShadow = false) {
+  let shadow;
   let evidence;
   const { review, manifest, applied } = reviewed(file);
   const { plan } = review;
@@ -285,9 +286,10 @@ export async function verify(file: string, scoped: boolean | 'presentation', int
     if (!isEqual(summary.forms, JSON.parse(JSON.stringify(expected.summary)))) throw new Blocked('STALE_SUMMARY');
     const probes = scenarios ?? path.join(out, 'record-scenarios.json');
     const runtime: RuntimeSamples | undefined = integration && records && (scenarios || fs.existsSync(probes))
-      ? { cases: readScenarios(probes), records: [] } : undefined;
+      ? { cases: readScenarios(probes), records: [], diagnosticShadow } : undefined;
     evidence = await recordEvidence(core, plan, expected.summary, forms, merged, records, false, runtime);
-    if (runtime && !evidence.blocked) runRecordPortal(build, runtime);
+    if (runtime && (!evidence.blocked || (diagnosticShadow && runtime.records.length)))
+      shadow = runRecordPortal(build, runtime);
     if (integration && !records) {
       const project = 'migration-' + randomUUID();
       try {
@@ -304,5 +306,5 @@ export async function verify(file: string, scoped: boolean | 'presentation', int
     fs.rmSync(build, { recursive: true, force: true });
   }
   if (!reviewed(file).applied) throw new Blocked('STALE_RESULT');
-  return { ...evidence, runtimeChecked: evidence.runtimeRequested && !evidence.blocked };
+  return { ...evidence, shadow, runtimeChecked: !diagnosticShadow && evidence.runtimeRequested && !evidence.blocked };
 }
