@@ -423,6 +423,31 @@ export function implemented(fn: ts.Node) {
   );
 }
 
+function boundFunction(call: ts.CallExpression) {
+  const callee = call.expression;
+  if (!ts.isPropertyAccessExpression(callee) || callee.name.text !== 'bind') return false;
+  const fn = resolveLiteral(callee.expression);
+  if (ts.isIdentifier(fn)) return localFunction(fn);
+  if (ts.isArrowFunction(fn) || ts.isFunctionExpression(fn)) return true;
+  if (!ts.isPropertyAccessExpression(fn)) return false;
+  const owner = resolveLiteral(fn.expression);
+  if (
+    !ts.isObjectLiteralExpression(owner) ||
+    owner.properties.some(prop => ts.isSpreadAssignment(prop) || (prop.name && ts.isComputedPropertyName(prop.name)))
+  )
+    return false;
+  const matches = owner.properties.filter(prop => prop.name && propertyKey(prop.name) === fn.name.text);
+  if (matches.length !== 1) return false;
+  const prop = matches[0];
+  if (ts.isMethodDeclaration(prop)) return !!prop.body;
+  if (ts.isShorthandPropertyAssignment(prop)) return localFunction(prop.name);
+  if (!ts.isPropertyAssignment(prop)) return false;
+  const target = resolveLiteral(prop.initializer);
+  return (
+    ts.isFunctionExpression(target) || ts.isArrowFunction(target) || (ts.isIdentifier(target) && localFunction(target))
+  );
+}
+
 // Require an explicit public surface. Never infer that an opaque factory
 // or dynamic export list contributed no methods.
 export function publicMethods(ast: ts.SourceFile) {
@@ -465,6 +490,7 @@ export function publicMethods(ast: ts.SourceFile) {
         } else if (value && !key.text.startsWith('_')) {
           const resolved = ts.isMethodDeclaration(value) ? value : resolveLiteral(value);
           if (
+            (ts.isCallExpression(resolved) && boundFunction(resolved)) ||
             ts.isMethodDeclaration(resolved) ||
             ts.isFunctionExpression(resolved) ||
             ts.isArrowFunction(resolved) ||
@@ -473,6 +499,7 @@ export function publicMethods(ast: ts.SourceFile) {
                 (ts.isBinaryExpression(node) && /^(?:module\.)?exports\./.test(node.left.getText()))))
           )
             methods.add(key.text);
+          else if (ts.isPropertyAssignment(node) || ts.isBinaryExpression(node)) uncertain = true;
         }
       } else uncertain = true;
     }
@@ -480,7 +507,8 @@ export function publicMethods(ast: ts.SourceFile) {
       if (node.objectAssignmentInitializer || !localFunction(node.name)) uncertain = true;
       else if (!node.name.text.startsWith('_')) methods.add(node.name.text);
     }
-    if (ts.isSpreadAssignment(node)) uncertain = true;
+    if (ts.isSpreadAssignment(node) || ts.isGetAccessorDeclaration(node) || ts.isSetAccessorDeclaration(node))
+      uncertain = true;
   }
   function exported(value: ts.Expression) {
     const target = resolveLiteral(value);

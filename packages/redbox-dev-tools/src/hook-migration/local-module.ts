@@ -33,5 +33,8 @@ export function resolveLocal(files: Set<string>, file: string, ref: string, root
     const candidate = first(source, 'typescript/' + source);
     if (candidate) return candidate;
   }
-  return index(base) ?? first(base + '.ts', base + '.cjs', base + '.mjs', base + '/index.ts');
+  const local = index(base) ?? first(base + '.ts', base + '.cjs', base + '.mjs', base + '/index.ts');
+  if (local || !code || manifests || path.posix.extname(base) || !base.startsWith('api/')) return local;
+  // v4 compiles typescript/api into api. Prefer every existing local candidate.
+  return first(...(!ref.endsWith('/') ? ['typescript/' + source] : []), 'typescript/' + base + '/index.ts');
 }

@@ -1,3 +1,4 @@
+import { resolveLocal } from '../../src/hook-migration/local-module';
 import * as ts from 'typescript';
 import { credentialInCode, publicMethods } from '../../src/hook-migration/port-checks';
 import { verifyServiceRuntime } from '../../src/hook-migration/service-runtime';
@@ -320,6 +321,75 @@ describe('migrate-hook code and lifecycle', function () {
         "new URLSearchParams([['client_secret',process.env.SECRET]]);new URLSearchParams('grant_type=password');"
       )
     );
+  });
+
+  it('preserves bound exports and blocks opaque properties even beside known methods', async () => {
+    const source = 'api/services/DirectoryService.js',
+      target = 'src/ports/directory.ts';
+    const legacy = `const directory={prefix:'org:',lookup(doi){return this.prefix+doi}};
+      module.exports={lookup:directory.lookup.bind(directory),available(){return true}};`;
+    const read = (code: string) => publicMethods(ts.createSourceFile('service.js', code, ts.ScriptTarget.Latest, true));
+    assert.deepEqual(read(legacy), ['lookup', 'available']);
+    for (const value of [
+      'factory()',
+      'external.lookup.bind(external)',
+      'directory.missing.bind(directory)',
+      'null',
+      'directory.lookup',
+    ])
+      assert.equal(read(legacy.replace('directory.lookup.bind(directory)', value)), undefined, value);
+    write('old/' + source, legacy);
+    write('new/' + target, 'export default {available(){return true}}');
+    reviewPorts({ [source]: target });
+    await assert.rejects(apply(saved(), false, false), /PORT_METHOD_REVIEW/);
+    write('new/' + target, 'export default {lookup(doi:string){return doi},available(){return true}}');
+    reviewPorts({ [source]: target });
+    await apply(saved(), false, false);
+  });
+
+  it('resolves provider calls with both v4 specifiers and retains imported write checks', async () => {
+    const source = 'api/controllers/LocalController.js',
+      target = 'src/ports/local.ts';
+    write('old/typescript/api/services/LocalService.ts', 'module.exports={run(){return 42}};');
+    write('new/' + target, 'export default {read(){return require("../api/services/LocalService").default.run()}}');
+    for (const extension of ['.js', '']) {
+      for (const [binding, call] of [
+        ['LocalService', 'LocalService.run()'],
+        ['{run}', 'run()'],
+      ]) {
+        write(
+          'old/' + source,
+          `const ${binding}=require('../services/LocalService${extension}');module.exports={read(){return ${call}}}`
+        );
+        const result = reviewPorts({ [source]: target });
+        assert(!result.findings.some(f => f.code === 'DYNAMIC_WRITE' || f.code === 'UNRESOLVED_IMPORT'));
+        await apply(saved(), false, false);
+      }
+    }
+    write('old/config/settings.js', 'module.exports={items:[]};');
+    for (const action of [
+      'service.run=other',
+      'service.unknown()',
+      'settings.items.push(1)',
+      'service.run(settings)',
+    ]) {
+      write(
+        'old/' + source,
+        `const service=require('../services/LocalService');const settings=require('../../config/settings');module.exports={read(){${action}}}`
+      );
+      assert(
+        plan().findings.some(f => f.code === 'DYNAMIC_WRITE' && f.file === source),
+        action
+      );
+    }
+    const typed = 'typescript/api/services/LocalService.ts';
+    for (const candidate of [
+      'api/services/LocalService',
+      'api/services/LocalService.js',
+      'api/services/LocalService.json',
+      'api/services/LocalService/index.js',
+    ])
+      assert.equal(resolveLocal(new Set([typed, candidate]), source, '../services/LocalService'), candidate);
   });
 
   it('requires shorthand exports of local functions on the manual service port', async () => {

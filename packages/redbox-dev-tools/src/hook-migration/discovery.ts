@@ -1,4 +1,4 @@
-import { credentialComment, credentialSink } from './port-checks';
+import { credentialComment, credentialSink, publicMethods } from './port-checks';
 import { exportScopes } from './export-scopes';
 import { resolveLocal } from './local-module';
 import { checkArrayEntries } from './array-entries';
@@ -222,6 +222,20 @@ export function discover(root: string, inputs: Input[], report: Report, base = f
     if (child && !path.extname(child) && !modules.has(child))
       modules.set(child, inspect(ts, child, fs.readFileSync(path.join(root, child)), label, code => report(child, code)));
   }
+  // An ordinary call on a provider is not a write through its require binding.
+  // Check only the receiver's own import; arguments can still carry config.
+  const surfaces = new Map<string, string[]>();
+  function providerCall(node: ts.Node, ref: string, child: string) {
+    if (!ts.isCallExpression(node) || !ts.isPropertyAccessExpression(node.expression) ||
+        !/^(?:typescript\/)?api\/(?:services|controllers(?:\/webservice)?)\/\w+\.(?:js|ts)$/.test(child)) return false;
+    const receiver = resolveLiteral(node.expression.expression);
+    if (!ts.isCallExpression(receiver) || receiver.expression.getText() !== 'require' ||
+        receiver.arguments.length !== 1 || literalText(receiver.arguments[0]) !== ref) return false;
+    const ast = modules.get(child)?.ast;
+    if (!ast) return false;
+    if (!surfaces.has(child)) surfaces.set(child, publicMethods(ast) ?? []);
+    return surfaces.get(child)!.includes(node.expression.name.text);
+  }
   const resolved = new Map<string, Set<string>>();
   const consumers = new Map<ts.SourceFile, ReturnType<typeof exportScopes>>();
   function scopes(node: ts.Node) {
@@ -277,6 +291,7 @@ export function discover(root: string, inputs: Input[], report: Report, base = f
         const line = lineAt(write.node.getStart());
         for (const ref of write.imports) {
           const child = ref.startsWith('.') && resolveLocal(files, file, ref, root);
+          if (child && !write.mutator && providerCall(write.node, ref, child)) continue;
           if (child) for (const scope of scopes(write.node) ?? [undefined]) report(file, 'DYNAMIC_WRITE', line, child, scope);
         }
         for (const path of write.config) for (const scope of scopes(write.node) ?? [undefined])
