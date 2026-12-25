@@ -20,7 +20,9 @@ export function consumerImpact(criteria: Document, rules: UpgradeRule[]) {
     });
   const relevant = rules.filter(rule => rule.moves.length || rule.from.some((v, i) => v !== rule.to[i]));
   const prior = relevant.filter(rule => matches(rule, 'from'));
-  const affected = relevant.filter(rule => prior.includes(rule) || matches(rule, 'to'));
+  const affected = relevant.some(rule => prior.includes(rule) || matches(rule, 'to'))
+    ? rules.filter(rule => matches(rule, 'from') || matches(rule, 'to'))
+    : [];
   const replacements = new Map<string, string>();
   if (affected.length) {
     // Complex predicates cannot safely be rewritten as literal equality.

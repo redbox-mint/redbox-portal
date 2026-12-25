@@ -7,6 +7,17 @@ const safePath = (value: string) =>
   /^[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-9_]*)*$/.test(value) &&
   !value.split('.').some(part => ['__proto__', 'prototype', 'constructor'].includes(part));
 
+function titlePath(query: NamedQueryConfig) {
+  const mapped = query.resultObjectMapping?.title;
+  const match =
+    typeof mapped === 'string' &&
+    /^(?:record\.(metadata\.\w+)|{{\s*record\.(metadata\.\w+)\s*}}|{{{\s*record\.(metadata\.\w+)\s*}}})$/.exec(mapped);
+  const path = query.titleMetadataKey
+    ? 'metadata.' + query.titleMetadataKey
+    : match && (match[1] ?? match[2] ?? match[3]);
+  return path && safePath(path) ? path : 'metadata.title';
+}
+
 /** Map report output columns to source fields; computed/template outputs are deliberately excluded. */
 export function reportSortFields(
   report: ReportConfig,
@@ -23,7 +34,7 @@ export function reportSortFields(
       const envelope: Record<string, string> = isUser
         ? { lastSaveDate: 'updatedAt', dateCreated: 'createdAt' }
         : query.collectionName === 'record'
-          ? { oid: 'redboxOid', title: 'metadata.title', lastSaveDate: 'lastSaveDate', dateCreated: 'dateCreated' }
+          ? { oid: 'redboxOid', title: titlePath(query), lastSaveDate: 'lastSaveDate', dateCreated: 'dateCreated' }
           : { lastSaveDate: 'lastSaveDate', dateCreated: 'dateCreated' };
       let source: string | undefined = envelope[property];
       if (property.startsWith('metadata.')) {

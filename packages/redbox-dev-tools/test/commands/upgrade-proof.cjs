@@ -33,7 +33,7 @@ module.exports = async function proof(client, docker, id, checksum) {
     redboxOid: String(i),
     metaMetadata: {
       type: stage === 'review' ? 'rdmp' : 'legacy',
-      packageType: stage === 'review' ? 'rdmp' : 'legacy',
+      packageType: 'rdmp',
       form: stage,
       brandId: String(brandId),
     },
@@ -52,6 +52,7 @@ module.exports = async function proof(client, docker, id, checksum) {
         // An empty draft precedes the populated draft and review records.
         'metadata.title': '',
         'metaMetadata.type': 'legacy',
+        'metaMetadata.packageType': 'rdmp',
         'metaMetadata.form': 'draft',
         'metaMetadata.brandId': String(brand._id),
       },
@@ -71,7 +72,10 @@ module.exports = async function proof(client, docker, id, checksum) {
   );
   const consumers = [];
   const { query, report } = require('./rdmp-v4.json');
-  const legacyQuery = { ...query, sort: [{ 'metadata.title': 'ASC' }] };
+  // This synthetic group spans both the legacy and rdmp source types.
+  const mongoQuery = { ...query.mongoQuery, 'metaMetadata.packageType': 'rdmp' };
+  delete mongoQuery['metaMetadata.type'];
+  const legacyQuery = { ...query, mongoQuery, sort: [{ 'metadata.title': 'ASC' }] };
   const { reportTemplate } = require('@researchdatabox/redbox-core/dist/loader/ConsumerOutput');
   const columns = [
     ...report.columns,
@@ -395,7 +399,7 @@ async function dataRecordReport(db, portal, branding, models) {
     after: digest(JSON.stringify(after)),
   };
   const rules = [
-    { from: context, to: context, known: ['title', 'summary', 'people'], moves: [{ ...move, shape: 'string' }] },
+    { from: context, to: context, sourcePackageType: 'dataRecord', known: ['title', 'summary', 'people'], moves: [{ ...move, shape: 'string' }] },
   ];
   const generated = compile(
     migrationSource({ identity: { name: 'fixture' }, upgrade: { consumers: [patch] } }, rules).source
@@ -467,16 +471,17 @@ async function stockConsumers(client, move, rename) {
         }))
       );
   }
-  await db
-    .collection('record')
-    .insertOne({
-      redboxOid: '1',
-      metaMetadata: { type: 'rdmp', packageType: 'rdmp', form: from[2], brandId: branding },
-      workflow: { stage: 'draft' },
-      metadata: { title: 'River sample' },
-      dateCreated: '2020-01-01T00:00:00.000Z',
-      lastSaveDate: '2020-01-01T00:00:00.000Z',
-    });
+  await db.collection('record').insertOne({
+    redboxOid: '1',
+    metaMetadata: { type: 'rdmp', packageType: 'rdmp', form: from[2], brandId: branding },
+    workflow: { stage: 'draft' },
+    metadata: { title: 'River sample' },
+    dateCreated: '2020-01-01T00:00:00.000Z',
+    lastSaveDate: '2020-01-01T00:00:00.000Z',
+  });
+  const { _id: seedId, ...seed } = await db.collection('record').findOne({});
+  for (const title of ['Zebra', 'Apple', 'Mango'])
+    await db.collection('record').insertOne({ ...seed, redboxOid: title, metadata: { title } });
   const models = Object.fromEntries(
     ['record', 'deletedrecord', 'recordaudit', 'brandingconfig'].map(tableName => [
       tableName,
@@ -484,13 +489,13 @@ async function stockConsumers(client, move, rename) {
     ])
   );
   let skipped;
-  const run = patches => {
+  const run = (patches, rules = [rule]) => {
     const upgrade = upgradeSchema.parse({
       contexts: rename ? [{ from, to, sourcePackageType: 'rdmp' }] : [],
       fingerprint: 'a'.repeat(64),
       consumers: patches,
     });
-    const generated = compile(migrationSource({ identity: { name: 'fixture' }, upgrade }, [rule]).source);
+    const generated = compile(migrationSource({ identity: { name: 'fixture' }, upgrade }, rules).source);
     return generated.recordMigration.up({ context: { models, log: { info: (_, counts) => (skipped = counts) } } });
   };
   await assert.rejects(run(consumers.filter(p => p.model !== 'report')), /CONSUMER_REVIEW/);
@@ -508,6 +513,69 @@ async function stockConsumers(client, move, rename) {
   for (const p of consumers) {
     const row = await db.collection(p.model).findOne({ key: p.key });
     assert.equal(digest(JSON.stringify(row[p.field])), p.after);
+  }
+  if (move && !rename) {
+    for (const [type, queryName, reportName, stages] of [
+      ['dataRecord', 'listDRRecords', 'dataRecords', ['draft']],
+      [
+        'dataPublication',
+        'listDPRecords',
+        'dataPublications',
+        ['draft', 'queued', 'embargoed', 'published', 'retired'],
+      ],
+    ]) {
+      consumers.length = 0;
+      const rules = [];
+      for (const stage of stages) {
+        const context = [type, stage, type + '-1.0-' + stage];
+        rules.push({
+          from: context,
+          to: context,
+          sourcePackageType: type,
+          moves: stage === 'draft' ? rule.moves : [],
+          known: [stage === 'draft' ? 'planTitle' : 'title'],
+        });
+        const titles = type === 'dataRecord'
+          ? ['Zebra', 'Apple', 'Mango', ...Array.from({ length: 100 }, (_, i) => 'Sample ' + i)]
+          : [stage + ' paper'];
+        for (const title of titles)
+          await db.collection('record').insertOne({
+            ...seed,
+            redboxOid: type + stage + title,
+            metadata: { title },
+            workflow: { stage },
+            metaMetadata: { type, packageType: type, form: context[2], brandId: branding },
+          });
+      }
+      const key = branding + '_' + queryName;
+      const query = await db.collection('namedquery').findOne({ key });
+      for (const field of ['queryParams', 'mongoQuery'])
+        approve(
+          'namedquery',
+          key,
+          field,
+          query[field],
+          query[field].replaceAll('metadata.title', 'metadata.planTitle')
+        );
+      approve('namedquery', key, 'titleMetadataKey', null, 'planTitle');
+      const columns = reports[reportName].columns;
+      approve(
+        'report',
+        branding + '_' + reportName,
+        'columns',
+        columns,
+        columns.map(c => ({
+          ...c,
+          ...(c.template ? { template: reportTemplate(c.template, false) } : {}),
+          ...(c.exportTemplate ? { exportTemplate: reportTemplate(c.exportTemplate, true) } : {}),
+        }))
+      );
+      for (let n = 0; n < 2; n++) {
+        if (stages.length > 1) await assert.rejects(run(consumers, rules), /CONSUMER_REVIEW/);
+        else await run(consumers, rules);
+      }
+      if (stages.length > 1) assert.deepEqual(await db.collection('namedquery').findOne({ key }), query);
+    }
   }
   if (rename && !move) {
     const named = db.collection('namedquery');

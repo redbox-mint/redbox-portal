@@ -56,6 +56,17 @@ const solr = Object.assign(new ReportConfig(), {
 });
 
 describe('Report server sorting', () => {
+  it('sorts raw and projected migrated titles and defaults to the stock field', () => {
+    for (const [config, expected] of [
+      [{}, 'metadata.title'],
+      [{ titleMetadataKey: 'recordTitle' }, 'metadata.recordTitle'],
+      [{ resultObjectMapping: { title: '{{{record.metadata.planTitle}}}' } }, 'metadata.planTitle'],
+      [{ resultObjectMapping: { title: '{{uppercase record.metadata.planTitle}}' } }, 'metadata.title'],
+    ] as const) {
+      const query = new NamedQueryConfig({ collectionName: 'record', ...config });
+      assert.equal(reportSortFields(db, query).get('title'), expected);
+    }
+  });
   beforeEach(() => {
     setupServiceTestGlobals(
       createMockSails({

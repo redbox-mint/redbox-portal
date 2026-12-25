@@ -566,9 +566,15 @@ top-level title without projecting away other metadata. Check inactive draft
 queries too, using an old enough sample to meet their date filter.
 
 Before writing these columns, the migration runs the proposed database query
-on a populated record in the restored brand. For sort changes it also compares
-the order of up to 32 matching records against the original sort, requiring
-at least two. Include a separate reviewed digest for the sort. Stale paths
+on each matching context in the restored brand, including unchanged steps.
+It compares the complete ordered record IDs and counts for default parameters
+against a read-only reconstruction of the v4 fields. It pages through every
+linked report with ascending and descending title requests. Equal sort keys
+use the record ID as a tie breaker. Interactive title sorting follows the
+reviewed title key or direct title mapping and otherwise uses `metadata.title`.
+A query spanning different storage paths for one field blocks until the
+contexts share a reviewed path or the query is split. A changed persisted
+sort needs at least two matches and its own reviewed digest. Stale paths
 in other settings, including filters, labels and extension fields, block the
 migration. The check includes unlisted record queries and linked reports.
 The migration logs counts of skipped queries and reports whose collection or

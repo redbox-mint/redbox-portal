@@ -680,6 +680,10 @@ export namespace Services {
       return params;
     }
 
+    private getNamedQueryService() {
+      return NamedQueryService;
+    }
+
     public async getResults(brand: BrandingModel, name = '', req: Sails.ReqParamProvider, start = 0, rows = 10, user?: Sails.Req['user'], caller?: ReadCaller) {
       const reportModel = this.getReportModel();
       const reportObs = super.getObservable<ReportModel | null>(reportModel.findOne({
@@ -695,7 +699,7 @@ export namespace Services {
         if (!report.databaseQuery) {
           throw new Error(`Report '${name}' is missing databaseQuery config`);
         }
-        const namedQueryConfig = await NamedQueryService.getNamedQueryConfig(brand, report.databaseQuery.queryName)
+        const namedQueryConfig = await this.getNamedQueryService().getNamedQueryConfig(brand, report.databaseQuery.queryName)
         if (!namedQueryConfig) {
           throw new Error(`Named query '${report.databaseQuery.queryName}' not found`);
         }
@@ -706,7 +710,7 @@ export namespace Services {
           return { total: null, pageNum: 1, recordsPerPage: page.records.length, records: page.records, pagination: page.pagination };
         }
         const paramMap = this.buildNamedQueryParamMap(req, report)
-        const dbResult = await NamedQueryService.performNamedQueryFromConfig(this.withReportSort(namedQueryConfig, report, req), paramMap, brand, start, rows, user);
+        const dbResult = await this.getNamedQueryService().performNamedQueryFromConfig(this.withReportSort(namedQueryConfig, report, req), paramMap, brand, start, rows, user);
         return this.getTranslateDatabaseResultToReportResult(dbResult as unknown as ListAPIResponse<Record<string, unknown>>, report);
       } else {
         if (!report.solrQuery) {

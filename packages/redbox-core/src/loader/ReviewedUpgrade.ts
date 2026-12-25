@@ -1,3 +1,4 @@
+import { verifyResults } from './ConsumerResults';
 import { consumerImpact } from './ConsumerImpact';
 import { auditPaths, moveSort } from './ConsumerPaths';
 import { parsed, reportPath, reportTemplate, verifyConsumerOutput } from './ConsumerOutput';
@@ -197,6 +198,14 @@ async function patchConsumers(db: Db, storage: Db, table: string, patches: Consu
           if ([column.template, column.exportTemplate].some(t => t && /<%|\$\{/.test(t))) throw Error();
         }
       }
+      await verifyResults(
+        storage,
+        table,
+        query,
+        original,
+        staged.map(r => r.after),
+        affected
+      );
       for (const rule of affected) {
         await verifyConsumerOutput(storage, table, query, original, staged, rule);
       }
