@@ -238,6 +238,8 @@ export interface RecordTypeDefinition {
   packageType: string;
   packageName?: string;
   searchable?: boolean;
+  searchCore?: string;
+  definitionSettings?: Record<string, unknown>;
   labels?: RecordTypeLabels;
   hooks?: RecordHooksConfig;
   relatedTo?: RecordRelation[];

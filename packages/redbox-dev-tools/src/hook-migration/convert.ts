@@ -127,6 +127,48 @@ export async function verifyForms(
   }
 }
 
+// v4 renders parameter templates before applying missing-value rules. Model
+// that ordering with static path interpolation only, then let the real service
+// coerce and assemble both predicates (including shared range bounds).
+function checkParameterTemplates(core: Runtime, legacy: Config, registered: Config) {
+  const params = legacy.queryParams;
+  if (!object(params)) return;
+  const templates = Object.entries(params).filter(([, p]) => object(p) && p.template);
+  if (!templates.length) return;
+  const supplied = dictionary();
+  const optional: string[] = [];
+  for (const [name, param] of Object.entries(params)) {
+    if (!object(param) || typeof param.path !== 'string') throw new Blocked('NAMED_QUERY_PARAMETER_REVIEW');
+    supplied[name] = param.type === 'boolean' ? 'true' : param.type === 'object' ? '{}' : '2025';
+    if (!param.required) optional.push(name);
+  }
+  const service = new core.NamedQueryService.Services.NamedQueryService();
+  const resolve = (definitions: Config, values: Config) => service.setParamsInQuery(
+    structuredClone(registered.mongoQuery ?? {}) as Record<string, unknown>,
+    definitions as unknown as Parameters<typeof service.setParamsInQuery>[1], values
+  );
+  try {
+    for (const omitted of [[], optional, ...optional.map(key => [key])]) {
+      const sample = { ...supplied };
+      for (const key of omitted) delete sample[key];
+      const rendered = { ...sample };
+      const definitions = structuredClone(params);
+      for (const [key, param] of templates) {
+        const template = (param as Config).template;
+        if (typeof template !== 'string') throw new Error();
+        const context = { value: sample[key], queryParams: params, paramMap: sample };
+        rendered[key] = template.includes('<%') ? template.replace(/<%=\s*([\w.]+)\s*%>/g,
+          (_, path: string) => String(lookup(context, path.split('.')) ?? '')) : lookup(context, template.split('.'));
+        delete (definitions[key] as Config).template;
+      }
+      const actual = resolve(registered.queryParams as Config, sample);
+      if (!isEqual(actual, resolve(definitions, rendered))) throw new Error();
+    }
+  } catch {
+    throw new Blocked('NAMED_QUERY_PARAMETER_REVIEW');
+  }
+}
+
 // Accept only static paths. Never evaluate legacy lodash expressions or helpers.
 function namedQueries(core: Runtime, definitions: Config, registered?: Config) {
   const queries = structuredClone(definitions);
@@ -783,7 +825,16 @@ export function verifyConfig(core: Runtime, review: Review, config: Config) {
           if (Array.isArray(child) && !isEqual(lookup(actual, parts), child))
             throw new Blocked('CONFIG_PARITY auth.default');
         });
+      } else if (key === 'recordtype' && object(value)) {
+        for (const field of ['id', '_id', 'name', 'key', 'branding', 'workflowSteps', 'refreshManaged', 'createdAt', 'updatedAt'])
+          if (Object.hasOwn(value, field)) throw new Blocked('NO_V5_READER recordtype.' + name + '.' + field);
+        if (value.searchCore !== undefined && typeof value.searchCore !== 'string')
+          throw new Blocked('CONFIG_REVIEW recordtype.' + name + '.searchCore');
       } else if (key === 'workflow') {
+        if (object(value)) for (const stage of Object.values(value)) {
+          if (object(stage) && Object.keys(stage).some(field => !['config', 'starting', 'hidden'].includes(field)))
+            throw new Blocked('NO_V5_READER workflow.' + name);
+        }
         if (
           !object(value) ||
           !isEqual(actual, value) ||
@@ -801,6 +852,7 @@ export function verifyConfig(core: Runtime, review: Review, config: Config) {
           throw new Blocked('INVALID_NAMED_QUERY');
         actual = merged.namedQuery.queries?.[name];
         if (actual?.collectionName !== value.collectionName) throw new Blocked('CONFIG_PARITY namedQuery.' + name);
+        const legacy = original[name];
         // Bootstrap uses resolveBrandScope, which also rejects registered
         // models lacking the branding attribute. Never infer scope from a name.
         const models = Object.fromEntries(Object.values(core.WaterlineModels).map(model => [model.identity, model]));
@@ -810,12 +862,14 @@ export function verifyConfig(core: Runtime, review: Review, config: Config) {
             () => {
               const service = new core.NamedQueryService.Services.NamedQueryService();
               service.resolveBrandScope(actual.collectionName);
+              if (object(legacy)) checkParameterTemplates(core, legacy, actual);
               for (const filter of actual.relatedRecordFilters ?? [])
                 if (filter.collectionName !== undefined) service.resolveBrandScope(filter.collectionName);
             },
             models
           );
-        } catch {
+        } catch (error) {
+          if (error instanceof Blocked) throw error;
           throw new Blocked('NAMED_QUERY_COLLECTION_REVIEW ' + name);
         }
       } else if (key === 'agendaQueue' && name === 'jobs') {
@@ -907,6 +961,16 @@ export async function convert(review: Review) {
       if (visitor.accessBlocks.length) throw new Blocked('EDIT_ACCESS ' + id + ' ' + visitor.accessBlocks.join(', '));
       throw new Blocked('FORM_CONVERSION ' + id);
     });
+    if (raw.attachmentFields !== undefined) {
+      if (!Array.isArray(raw.attachmentFields) || !raw.attachmentFields.every(field => typeof field === 'string'))
+        throw new Blocked('FORM_ATTACHMENT_REVIEW ' + id);
+      form.attachmentFields = [...raw.attachmentFields];
+    }
+    for (const key of ['customAngularApp', 'requiredFieldIndicator', 'messages']) {
+      const setting = lookup(review.hookConfig, ['form', 'forms', id, key]) ?? lookup(review.hookConfig, ['forms', id, key]);
+      if (object(setting) ? Object.values(setting).some(Boolean) : setting)
+        throw new Blocked('NO_V5_READER form.' + id + '.' + key);
+    }
     form.name = id;
     const variable = 'form' + forms.size;
     imports.push('import ' + variable + " from './" + id + "';");

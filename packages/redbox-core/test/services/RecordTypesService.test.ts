@@ -1,5 +1,6 @@
 let expect: Chai.ExpectStatic;
 import('chai').then(mod => (expect = mod.expect));
+import type { RecordTypeConfig } from '../../src/config/recordtype.config';
 import * as sinon from 'sinon';
 import { RecordTypeRecordSchemaConfigurationError, Services } from '../../src/services/RecordTypesService';
 import { setupServiceTestGlobals, cleanupServiceTestGlobals, createMockSails } from './testHelper';
@@ -89,6 +90,12 @@ describe('RecordTypesService', function () {
     it('should create default record types if missing', async function () {
       const brand = { id: 'brand1' };
 
+      const settings = {
+        packageType: 'pt',
+        searchCore: 'client',
+        definitionSettings: { enforceFormWritePolicy: true },
+      } satisfies RecordTypeConfig[string];
+      Object.assign(mockSails.config.recordtype.dataset, settings);
       const findStub = sinon.stub().resolves([]);
       (global as any).RecordType.find = findStub;
 
@@ -102,6 +109,8 @@ describe('RecordTypesService', function () {
 
       expect(result).to.have.length(1);
       expect(result[0]).to.have.property('name', 'dataset');
+      expect(result[0]).to.have.property('searchCore', 'client');
+      expect(result[0].definitionSettings).to.deep.equal({ enforceFormWritePolicy: true });
       // The cache must hold the created types, not a list of `undefined`.
       expect(service.getAllCache()).to.deep.equal(result);
       expect((global as any).RecordType.create.called).to.be.true;

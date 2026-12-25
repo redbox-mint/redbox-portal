@@ -77,6 +77,51 @@ describe('migrate-hook publication', function () {
     await assert.rejects(apply(planFile(), false, false), /CORE_DEFAULT_REVIEW agendaQueue.jobs/);
   });
 
+  it('checks named query parameter rendering before missing-value handling', async () => {
+    const source = file('old/config/query.js');
+    const write = (end: object) => fs.writeFileSync(source, 'exports.namedQuery=' + JSON.stringify({
+      yearRange: { collectionName: 'record', mongoQuery: { created: null }, resultObjectMapping: {},
+        queryParams: {
+          year: { type: 'string', path: 'created', queryType: '>=', required: true },
+          yearEnd: { type: 'string', path: 'created', queryType: '<=', template: '<%= paramMap.year %>', ...end },
+        } },
+    }) + ';');
+    write({ whenUndefined: 'ignore' });
+    plan();
+    await assert.rejects(apply(planFile(), false, false), /NAMED_QUERY_PARAMETER_REVIEW/);
+    assert(!fs.existsSync(file('review/manifest.json')));
+    write({ whenUndefined: 'defaultValue', defaultValue: '2020', template: '<%= value %>' });
+    plan();
+    await assert.rejects(apply(planFile(), false, false), /NAMED_QUERY_PARAMETER_REVIEW/);
+    write({});
+    plan();
+    const service = require('@researchdatabox/redbox-core').NamedQueryService.Services.NamedQueryService;
+    const resolve = sinon.spy(service.prototype, 'setParamsInQuery');
+    await convert(reviewed(planFile()).review);
+    const call = resolve.getCalls().find(c => c.args[2].year === '2025' && !Object.hasOwn(c.args[2], 'yearEnd'));
+    assert.deepEqual(call?.returnValue, { created: { '>=': '2025', '<=': '2025' } });
+    await apply(planFile(), false, false);
+  });
+
+  it('preserves the record type search core and form attachment fields', async () => {
+    fs.appendFileSync(file('old/config/rdmp-recordtype.js'), "exports.recordtype.rdmp.searchCore='default';");
+    fs.appendFileSync(file('old/config/form.js'), "exports.form.forms.draft.attachmentFields=['title'];");
+    plan();
+    await apply(planFile(), false, false);
+    assert.match(fs.readFileSync(file('new/src/config/recordtype.ts'), 'utf8'), /"searchCore": "default"/);
+    assert.match(fs.readFileSync(file('new/src/form-config/draft.ts'), 'utf8'), /attachmentFields/);
+  });
+
+  it('blocks unsupported legacy form presentation properties', async () => {
+    const source = file('old/config/form.js');
+    const original = fs.readFileSync(source, 'utf8');
+    for (const key of ['customAngularApp', 'requiredFieldIndicator', 'messages']) {
+      fs.writeFileSync(source, original.replace('draft: {', 'draft: {' + key + ":'site',"));
+      plan();
+      await assert.rejects(apply(planFile(), false, false), /NO_V5_READER form.draft/);
+    }
+  });
+
   it('checks the persisted file-first query and protects the destination seed', async () => {
     const query = (type: string) => ({
       collectionName: 'record',
