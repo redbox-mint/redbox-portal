@@ -365,9 +365,26 @@ export function mergeV4(base: Config, source: Config, replaced?: (path: string[]
 
 export const sensitive = /password|secret|token|(?:api|private|access|subscription)[_-]?key|(?:pw|pwd|pass|passphrase)$|credential/i;
 export const credentialHeader = /^(?:(?:proxy[-_]?)?authorization|(?:set[-_]?)?cookie2?|x[-_]?api[-_]?key)$/i;
-// OIDC discovery metadata identifies endpoints and authentication methods.
-// Never exempt a credential merely because its key has a metadata suffix.
-function oauthMetadata(key: string, value: Value) {
+// Only discovery fields matching the sensitive-key detector need exceptions.
+// Reuse the corresponding client setting validator for each advertised value.
+const discoverySettings = new Map([
+  ['token_endpoint_auth_methods_supported', 'token_endpoint_auth_method'],
+  ['token_endpoint_auth_signing_alg_values_supported', 'token_endpoint_auth_signing_alg'],
+  ['id_token_signing_alg_values_supported', 'id_token_signed_response_alg'],
+  ['id_token_encryption_alg_values_supported', 'id_token_encrypted_response_alg'],
+  ['id_token_encryption_enc_values_supported', 'id_token_encrypted_response_enc'],
+]);
+
+export function isDiscoveryList(key: string) {
+  return discoverySettings.has(key);
+}
+
+function oauthMetadata(key: string, value: Value, indexed: boolean) {
+  const setting = discoverySettings.get(key);
+  if (setting) {
+    if (!indexed) return false;
+    key = setting;
+  }
   if (typeof value !== 'string') return false;
   if (/_(?:signed_response_alg|signing_alg)$/i.test(key))
     return /^(?:none|(?:HS|RS|ES|PS)(?:256|384|512)|EdDSA|ES256K)$/.test(value);
@@ -398,7 +415,7 @@ function runtimePlaceholder(value: string) {
 export function credentialPath(keys: string[], value: Value) {
   if ((typeof value !== 'string' && typeof value !== 'number') || !String(value).trim() || runtimePlaceholder(String(value))) return false;
   return keys.some((key, i) =>
-    (sensitive.test(key) && !/Field$/i.test(key) && !oauthMetadata(key, value) &&
+    (sensitive.test(key) && !/Field$/i.test(key) && !oauthMetadata(key, value, i === keys.length - 2 && /^\d+$/.test(keys[i + 1])) &&
       (i === keys.length - 1 || /^credentials?$/i.test(key) || /^\d+$/.test(keys[i + 1]))) ||
     (i > 0 && /headers$/i.test(keys[i - 1]) && credentialHeader.test(key)) ||
     (i >= 4 && keys[i - 4] === 'vocab' && keys[i - 3] === 'external' &&

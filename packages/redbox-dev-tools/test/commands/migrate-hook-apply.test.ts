@@ -1455,12 +1455,13 @@ describe('migrate-hook publication', function () {
       fs.writeFileSync(file(root + '/dist/index.js'), 'module.exports={};');
       fs.writeFileSync(
         file(root + '/dist/config/auth.js'),
-        "exports.default={passwordField:'password',jsonWebTokenOptions:{issuer:'https://issuer',clockTolerance:30},client_secret:''};"
+        "exports.default={passwordField:'password',jsonWebTokenOptions:{issuer:'https://issuer',clockTolerance:30},issuer:{id_token_signing_alg_values_supported:['RS256']},client_secret:''};"
       );
     }
     const check = () => verifyPackage(file('new'), file('clean'));
     check();
     for (const source of [
+      "exports.default={issuer:{id_token_signing_alg_values_supported:['RS256','FAKE']}};",
       "exports.default={jsonWebTokenOptions:{secretOrKey:'FAKE'}};",
       'exports.default={url:`/select?q=${query}&fq=country:"Australia"&key=FAKE`};',
     ]) {
@@ -1478,6 +1479,32 @@ describe('migrate-hook publication', function () {
       fs.writeFileSync(file('old/config/places.js'), "exports.vocab={external:{maps:{method:'get'," + props + '}}};');
       assert(plan().findings.some(f => f.code === 'SECRET_REVIEW'));
       await assert.rejects(apply(planFile(), false, false), /SECRET_REVIEW/);
+    }
+  });
+
+  it('validates each advertised OIDC issuer method and algorithm without exempting credentials', async () => {
+    const write = (props: string) => fs.writeFileSync(file('old/config/oidc.js'),
+      'exports.auth={default:{oidc:{opts:{issuer:{' + props + '}}}}};');
+    write(`issuer:'https://login.example',token_endpoint:'https://login.example/token',
+      token_endpoint_auth_methods_supported:['client_secret_basic','client_secret_post'],
+      token_endpoint_auth_signing_alg_values_supported:['PS256'],
+      id_token_signing_alg_values_supported:['RS256'],
+      id_token_encryption_alg_values_supported:['RSA-OAEP-256'],
+      id_token_encryption_enc_values_supported:['A256GCM'],
+      scopes_supported:['openid','email'],response_types_supported:['code','id_token']`);
+    assert(!plan().findings.some(f => f.code === 'SECRET_REVIEW'));
+    await apply(planFile(), false, false);
+    for (const props of [
+      "client_secret:'client_secret_basic'",
+      "client_secret_supported:['RS256']",
+      "id_token_signing_alg_values_supported:'RS256'",
+      "id_token_signing_alg_values_supported:['RS256','FAKE']",
+      "token_endpoint_auth_methods_supported:['client_secret_basic','RS256']",
+      "id_token_encryption_enc_values_supported:['RSA-OAEP']",
+      "token_endpoint:'https://login.example/token?client_secret=FAKE'",
+    ]) {
+      write(props);
+      assert(plan().findings.some(f => f.code === 'SECRET_REVIEW'), props);
     }
   });
 

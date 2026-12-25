@@ -13,6 +13,7 @@ import { hash, inventory, readJson, safePath } from './files';
 import {
   credentialPath,
   credentialUrl,
+  isDiscoveryList,
   legacyTemplate,
   normalizeUrlPlaceholders,
   providerCredential,
@@ -69,6 +70,10 @@ function checkPackedConfig(name: string, source: string) {
         throw new Blocked('PACKAGE_CONFIG_REVIEW ' + name);
       if (ts.isIdentifier(key) || ts.isStringLiteralLike(key) || ts.isNumericLiteral(key)) keys = [...keys, key.text];
       inspect(node.initializer, keys, endpoint);
+      return;
+    }
+    if (ts.isArrayLiteralExpression(node) && isDiscoveryList(keys.at(-1) ?? '')) {
+      node.elements.forEach((child, index) => inspect(child, [...keys, String(index)], endpoint));
       return;
     }
     const literal = ts.isNumericLiteral(node) ? node.text : urlLiteral(node);
