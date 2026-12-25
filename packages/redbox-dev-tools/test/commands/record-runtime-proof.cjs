@@ -73,6 +73,12 @@ async function inside() {
     },
   });
   await assert.rejects(compareDates(), mismatch);
+  row.queryParams = JSON.stringify({ faculty: { type: 'string', path: 'metadata.faculty', required: true } });
+  const fixed = { 'metaMetadata.type': to[0], 'metadata.title': { contains: 'River' }, 'metadata.faculty': null };
+  for (const criterion of [fixed, { $and: [{ $or: [fixed] }] }]) {
+    row.mongoQuery = JSON.stringify(criterion);
+    await assert.rejects(compareDates(), mismatch);
+  }
   // Date-only bounds are independent of stock contains semantics.
   row.mongoQuery = JSON.stringify({ 'metaMetadata.type': to[0], 'metadata.startDate': null });
   row.queryParams = JSON.stringify({
@@ -108,7 +114,7 @@ async function inside() {
           step,
           deleted,
           form: type === 'single' ? 'dataRecord-1.0-draft' : step,
-          metadata: { title: 'Synthetic' },
+          metadata: type === 'rdmp' ? { title: 'Synthetic', ready: 'true' } : { title: 'Synthetic' },
         });
   for (const r of records)
     r.snapshot = {
@@ -135,12 +141,14 @@ async function inside() {
     workflowGuards: {},
     concurrentModification: { mode: 'last-write-wins' },
   });
-  await RecordType.update({ name: 'rdmp' }).set({
-    workflowGuards: {
-      saves: { review: { roles: ['Researcher'] } },
-      transitions: { ...transitions, review: { final: true, draft: { roles: ['Admin'] } } },
-    },
-  });
+  const setReviewGuard = rule =>
+    RecordType.update({ name: 'rdmp' }).set({
+      workflowGuards: {
+        saves: { review: rule },
+        transitions: { ...transitions, review: { final: true, draft: { roles: ['Admin'] } } },
+      },
+    });
+  await setReviewGuard({ roles: ['Researcher'] });
   await assert.rejects(exercise(all), /probes.some/);
   const reverse = {
     ...probe,
@@ -154,6 +162,11 @@ async function inside() {
   for (const r of editors.filter(r => r.step === 'review'))
     r.snapshot.authorization = { editRoles: ['Researcher', 'Admin'], viewRoles: ['Researcher', 'Admin'] };
   await exercise({ records: editors, cases: [...all.cases, reverse] });
+  for (const condition of ['<%= metadata.ready %>', "<%= user.username === 'rehearsal-Admin' %>"]) {
+    await setReviewGuard({ condition });
+    await exerciseProbes({ records: editors, cases: [reverse] });
+  }
+  await setReviewGuard({ roles: ['Researcher'] });
   for (const r of editors.filter(r => r.step === 'review'))
     r.snapshot.authorization = { edit: ['legacyuser'], editRoles: ['Admin'], viewRoles: ['Admin', 'Researcher'] };
   for (const actorSource of ['creator', 'firstEditor']) {
@@ -271,6 +284,10 @@ if (process.argv[2] === 'prepare') {
   for (const form of [draft, review]) form.metadataWritePolicy = { reserved: { readOnly: true } };
   for (const form of [draft, review]) for (const op of Object.values(form.validationOperations ?? {})) delete op.roles;
   draft.validationOperations = { save: { enabledValidationGroups: ['all'] } };
+  for (const form of [draft, review])
+    form.componentDefinitions.push(
+      JSON.parse(JSON.stringify(form.componentDefinitions[0]).replaceAll('title', 'ready'))
+    );
   const final = JSON.parse(JSON.stringify(review).replaceAll('review', 'final'));
   const single = {
     ...draft,

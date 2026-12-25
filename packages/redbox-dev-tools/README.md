@@ -574,7 +574,10 @@ top-level title without projecting away other metadata. Check inactive draft
 queries too, using an old enough sample to meet their date filter.
 
 Before writing these columns the migration checks the original and proposed
-parameters against the pinned v4.6.1 service and the v5 native MongoDB path.
+parameters, fixed criteria and sort entries against the pinned v4.6.1 service
+and the v5 native MongoDB path. Both definitions are checked before sampling,
+including branches inside `$and` and `$or`. Unknown operators and sort directions
+other than `ASC` and `DESC` block publication.
 A semantic difference blocks publication with `CONSUMER_REVIEW` even if every
 fixture result happens to match. Review the intended search behavior and
 migrate incompatible definitions separately. A changed digest cannot waive this check.
@@ -783,7 +786,9 @@ Include each source and destination pair declared in `workflowGuards.transitions
 Omit `operation` for an unnamed transition. Save guards apply independently
 of edit access on ordinary saves. If the transition actor cannot save in
 place, include an authorized editor among the roles for that source step.
-The rehearsal uses that editor to check locked fields.
+The rehearsal uses that editor to check locked fields. A save guard can
+specify a condition without roles. Core evaluates that condition for each
+actor who has edit access, and the rehearsal checks the controller response.
 Supply a probe for each source step with its own editor and locked field, and one for every linked transition and each named save operation.
 The shape report lists uncovered operations in `missingProbes`. Provide active
 and deleted samples at each probe's source step. To exercise an update without

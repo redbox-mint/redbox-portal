@@ -196,6 +196,9 @@ async function exercise(samples) {
 
 async function exerciseProbes({ records, cases }) {
   const brand = BrandingService.getDefault();
+  // Use the lifted version's own brand-role and condition evaluation.
+  const { Services } = require('@researchdatabox/redbox-core/dist/services/RecordsService');
+  const guards = Object.create(Services.Records.prototype);
   const actor = role => ({ username: 'rehearsal-' + role, roles: [RolesService.getRole(brand, role)] });
   for (const scenario of cases) {
     const { type, from, to, allowed, denied, operation, invalid } = scenario;
@@ -280,19 +283,27 @@ async function exerciseProbes({ records, cases }) {
         const { metadata } = current;
         const other = actor(denied);
         const ordinary = !write.operation && !write.to;
-        const guard = definition.workflowGuards?.saves?.[from] ?? true;
-        const maySave = (who, role) =>
-          RecordsService.hasEditAccess(brand, who, who.roles, current) &&
-          (guard === true || guard.roles.includes(role));
+        const saves = definition.workflowGuards?.saves;
+        const guard = saves && Object.hasOwn(saves, from) ? saves[from] : true;
+        const refusalStatus = who => {
+          if (!RecordsService.hasEditAccess(brand, who, who.roles, current)) return 403;
+          const decision = guards.authorizeWorkflowGuard(guard, brand, who, 'pre-save');
+          if (decision.problem) return 403;
+          const problem = guards.workflowConditionProblem(decision.rule, current, who, 'pre-save');
+          if (!problem) return undefined;
+          assert.equal(problem.kind, 'validation');
+          return 400;
+        };
         let editor = user;
         let editorProbe = scenario;
         // A transition role can be forbidden to edit in place. Prove that
         // denial, then check the ordinary save with an authorized editor.
-        if (ordinary && to && !maySave(user, allowed)) {
-          assert.equal((await save(user, metadata)).status, 403);
+        const refusal = ordinary && to ? refusalStatus(user) : undefined;
+        if (refusal) {
+          assert.equal((await save(user, metadata)).status, refusal);
           await check(from);
           const candidates = cases.filter(c => c.type === type && c.from === from);
-          editorProbe = candidates.find(c => maySave(resolveActor(c), c.allowed));
+          editorProbe = candidates.find(c => !refusalStatus(resolveActor(c)));
           assert(editorProbe, 'No authorized ordinary editor for this step');
           editor = resolveActor(editorProbe);
         }
@@ -305,7 +316,9 @@ async function exerciseProbes({ records, cases }) {
           await check(from);
         }
         const response = await save(other, metadata);
-        if (!ordinary || (!operation && !to) || !maySave(other, denied)) assert.equal(response.status, 403);
+        const expected = ordinary ? refusalStatus(other) : 403;
+        if (!operation && !to) assert(expected, 'Ordinary save probe needs a denied actor');
+        if (expected) assert.equal(response.status, expected);
         else saved(response);
         await check(from);
         const rejected = await save(editor, { ...metadata, [invalidField]: '' });
