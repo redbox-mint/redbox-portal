@@ -76,6 +76,7 @@ export class PDFGenConfig {
      * @default 60000
      */
     readinessTimeout: number = 60000;
+    waitForRelatedData: boolean = false;
 
     /**
      * Time in milliseconds to wait for network idle if strategy is networkIdle.
@@ -172,6 +173,11 @@ export const PDFGEN_CONFIG_SCHEMA = {
             description: 'Strategy to use to determine if the page is ready for PDF generation.',
             default: 'networkIdle',
             enum: ['networkIdle', 'selector', 'jsFlag', 'networkIdle+selector']
+        },
+        waitForRelatedData: {
+            type: 'boolean',
+            title: 'Wait for related data',
+            default: false
         },
         readinessTimeout: {
             type: 'number',

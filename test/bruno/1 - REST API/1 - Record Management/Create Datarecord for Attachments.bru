@@ -128,3 +128,7 @@ tests {
       bru.setEnvVar("attDataRecordOid", jsonData.oid);
   });
 }
+
+script:pre-request {
+  require("./bruno-helpers.js").guard(bru, req);
+}

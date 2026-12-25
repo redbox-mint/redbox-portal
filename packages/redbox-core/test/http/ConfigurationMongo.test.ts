@@ -15,7 +15,7 @@ import { ContextVariables } from '../../src/forms/ContextVariables';
 import { resolveRecordFormFingerprint } from '../../src/RecordFormFingerprint';
 import { mountFormDeliveryRoutes } from '../../src/http/express/formDelivery';
 import { ensureVocabularyPersistenceIndexes } from '../../src/persistence/vocabulary/preflight';
-import { initializeVocabularyPersistence, getVocabularyRepositories } from '../../src/persistence/vocabulary/runtime';
+import { initializeOwnedVocabularyPersistence, getVocabularyRepositories } from '../../src/persistence/vocabulary/runtime';
 import { dompurify } from '../../src/config/dompurify.config';
 import assert from 'node:assert/strict';
 import { mkdtemp, mkdir, writeFile, rm } from 'node:fs/promises';
@@ -46,7 +46,7 @@ import { BrandingModel } from '../../src/model/storage/BrandingModel';
 import type { RecordModel } from '../../src/model/storage/RecordModel';
 import { ensureConfigurationPersistenceIndexes } from '../../src/persistence/configuration/preflight';
 import {
-  initializeConfigurationPersistence,
+  initializeOwnedConfigurationPersistence,
   getConfigurationRepositories,
 } from '../../src/persistence/configuration/runtime';
 import { getReferenceRepositories } from '../../src/persistence/reference/runtime';
@@ -81,7 +81,7 @@ async function configurationFixture() {
     rootContext: '/portal',
     prepareRoutes: async (router, f, policies, recordTypes) => {
       await ensureConfigurationPersistenceIndexes(f.owner);
-      await initializeConfigurationPersistence(f.owner);
+      await initializeOwnedConfigurationPersistence(f.owner);
       const repository = getConfigurationRepositories(f.owner);
       const references = getReferenceRepositories(f.owner);
       const brands = [f.brand, f.otherBrand].map(row => Object.assign(new BrandingModel(), row));
@@ -166,12 +166,12 @@ async function configurationFixture() {
           .findOne({ redboxOid: oid }, { projection: { _id: 0 } });
       const workflowSteps = new WorkflowServices.WorkflowSteps({
         references,
-        config: { appmode: {}, workflow: {} },
+        config: { appmode: { bootstrapAlways: false, hidePlaceholderPages: false }, workflow: {}, recordtype: {} },
         log: nothingLogger,
         initialiseDashboardSettings: async () => {},
       });
       await ensureVocabularyPersistenceIndexes(f.owner);
-      await initializeVocabularyPersistence(f.owner);
+      await initializeOwnedVocabularyPersistence(f.owner);
       const vocabulary = new VocabularyDomain.VocabularyService({
         repository: getVocabularyRepositories(f.owner),
         config: {},
@@ -237,6 +237,7 @@ async function configurationFixture() {
         workflowSteps,
         validation,
         records: {
+        resolveRelatedMetadata: async () => { throw new Error('Unexpected related metadata request'); },
           hasViewAccess,
           hasEditAccess,
           hasTransitionRoleAuthorization,
@@ -395,7 +396,6 @@ async function configurationFixture() {
       });
       await dashboardConfig.migrateLegacyConfiguration();
       await dashboardConfig.initialiseAfterBootstrap();
-      registerPersistenceResource(f.owner, 'dashboardDomain', { close: () => dashboardConfig.close() });
       registerPersistenceResource(f.owner, 'schemaDomain', { close: () => schema.close() });
       const dashboardTypes = new DashboardServices.DashboardTypes({
         references,
@@ -430,6 +430,8 @@ async function configurationFixture() {
         },
       });
       mountFormDeliveryRoutes(router, {
+        translateFormError: (brand, language, key) => translationRuntime.t(key, undefined, language ?? 'en', brand),
+        log: nothingLogger,
         delivery: {
           forms,
           recordTypes,
@@ -797,7 +799,15 @@ describe('configuration, translations and forms on standalone Mongo HTTP', funct
   it('serves the AppConfig form contract with masked secrets and rejects unknown definitions safely', async () => {
     const form = await read('/default/rdmp/appconfig/form/doiPublishing');
     assert.equal(form.response.status, 200);
-    assert.deepEqual(Object.keys(form.body as object).sort(), ['fieldOrder', 'model', 'schema']);
+    assert.deepEqual(Object.keys(form.body as object).sort(), [
+      'descriptionKey', 'fieldOrder', 'hasOverride', 'model', 'schema', 'secretFields', 'title',
+    ]);
+    const info = new ConfigModelRegistry().getModelInfo('doiPublishing');
+    const metadata = form.body as Record<string, unknown>;
+    assert.equal(metadata.hasOverride, true);
+    assert.equal(metadata.title, info.title);
+    assert.equal(metadata.descriptionKey, info.descriptionKey);
+    assert.deepEqual(metadata.secretFields, info.secretFields);
     assert(!JSON.stringify(form.body).includes('synthetic-doi-password'));
     assert(JSON.stringify(form.body).includes(APP_CONFIG_SECRET_MASK));
     assert.equal((await read('/default/rdmp/appconfig/form/missing')).response.status, 500);

@@ -151,6 +151,7 @@ export interface RecordSchemaRolloutEvidenceOptions {
 // fixtures are added to the development hook's form registry.
 const DEFAULT_FORMS: readonly RecordSchemaRolloutEvidenceForm[] = Object.freeze(
   [
+    'checkbox-details-1.0',
     'dataPublication-1.0-draft',
     'dataPublication-1.0-embargoed',
     'dataPublication-1.0-published',
@@ -159,6 +160,10 @@ const DEFAULT_FORMS: readonly RecordSchemaRolloutEvidenceForm[] = Object.freeze(
     'dataRecord-1.0-draft',
     'default-1.0-draft',
     'existing-locations-1.0-draft',
+    'related-activity-1.0-draft',
+    'related-plan-1.0-draft',
+    'researchActivity-1.0-draft',
+    'demoRdmp-1.0-draft',
   ].map(id =>
     Object.freeze({
       id: `dev-hook/${id}`,
@@ -243,6 +248,14 @@ function nodeMetrics(node: ContractNode, depth = 0): NodeMetrics {
       const child = nodeMetrics(node.items, depth + 1);
       return { depth: Math.max(depth, child.depth), properties: child.properties };
     }
+    case 'union':
+      return node.alternatives.reduce(
+        (metrics, alternative) => {
+          const child = nodeMetrics(alternative, depth + 1);
+          return { depth: Math.max(metrics.depth, child.depth), properties: metrics.properties + child.properties };
+        },
+        { depth, properties: node.alternatives.length }
+      );
     case 'object': {
       let deepest = depth;
       let properties = Object.keys(node.properties).length;

@@ -1,6 +1,11 @@
 import _ from 'lodash';
+import { HarvestRunServiceError } from '../HarvestRunService';
+import { HarvestRunStatus } from '../model/storage/HarvestRunModel';
 import type { BrandingModel } from '../model/storage/BrandingModel';
 import type {
+  HarvestRunStatistics,
+  HarvestRunChunksQuery,
+  HarvestRunChunksResult,
   HarvestRunListQuery,
   HarvestRunListResult,
   HarvestRunDetailResult,
@@ -9,34 +14,67 @@ import type {
 } from '../model/storage/HarvestRunModel';
 import type {
   HarvestRepositories,
-  HarvestRunRow,
   HarvestRunFilter,
   HarvestEventFilter,
 } from '../persistence/harvest/HarvestRepositories';
 import { toRunModel, toChunkModel, toEventModel } from './harvestModels';
+
 export class HarvestHistory {
   public constructor(
     private readonly repository: {
-      runs: Pick<HarvestRepositories['runs'], 'countRuns' | 'listRuns' | 'findRun'>;
-      chunks: Pick<HarvestRepositories['chunks'], 'listForRun'>;
+      runs: Pick<HarvestRepositories['runs'], 'countRuns' | 'listRuns' | 'findRun' | 'latestSuccess'>;
+      chunks: Pick<HarvestRepositories['chunks'], 'listForRun' | 'countForRun'>;
       events: Pick<HarvestRepositories['events'], 'countEvents' | 'listEvents'>;
-    }
+    },
+    private readonly detailPages?: Partial<Pick<HarvestHistory, 'listRunChunks' | 'listRunEvents'>>
   ) {}
+
   private resolveBrandId(brand: BrandingModel | string): string {
     if (typeof brand === 'string') {
       return brand.trim();
     }
     return String(brand?.id ?? brand?.name ?? '').trim();
   }
+
   private parsePositiveInt(value: unknown, fallback: number): number {
     const parsed = Number.parseInt(String(value ?? ''), 10);
     return Number.isInteger(parsed) && parsed > 0 ? parsed : fallback;
   }
-  public async listRuns(brand: BrandingModel, params: Partial<HarvestRunListQuery>): Promise<HarvestRunListResult> {
-    const brandId = this.resolveBrandId(brand);
+
+  private pagination(params: Partial<HarvestRunChunksQuery>) {
     const page = this.parsePositiveInt(params.page, 1);
     const pageSize = Math.min(100, this.parsePositiveInt(params.pageSize, 20));
-    const skip = (page - 1) * pageSize;
+    return { skip: (page - 1) * pageSize, pageSize };
+  }
+
+  public async getStatistics(brand: BrandingModel): Promise<HarvestRunStatistics> {
+    const brandId = this.resolveBrandId(brand);
+    if (!brandId) {
+      throw new HarvestRunServiceError('Brand is required for harvest run statistics.');
+    }
+    const now = new Date();
+    const startedAt = {
+      '>=': new Date(now.getTime() - 7 * 24 * 60 * 60 * 1000).toISOString(),
+      '<=': now.toISOString(),
+    };
+    // Count in the database; fetch only the newest successful completion.
+    // Statuses match the list badges exactly, including the separate warning states.
+    const runs = this.repository.runs;
+    const runsLast7Days = await runs.countRuns({ brandId, startedAt });
+    const failedLast7Days = await runs.countRuns({ brandId, startedAt, status: HarvestRunStatus.failed });
+    const runningNow = await runs.countRuns({ brandId, status: HarvestRunStatus.running });
+    const last = await runs.latestSuccess(brandId, now.toISOString());
+    return {
+      runsLast7Days,
+      failedLast7Days,
+      runningNow,
+      lastSuccessfulRun: last ? { completedAt: last.completedAt!, sourceName: last.sourceName } : null,
+    };
+  }
+
+  public async listRuns(brand: BrandingModel, params: Partial<HarvestRunListQuery>): Promise<HarvestRunListResult> {
+    const brandId = this.resolveBrandId(brand);
+    const { skip, pageSize } = this.pagination(params);
     const where: HarvestRunFilter = { brandId };
     if (!_.isEmpty(params.status)) {
       where.status = String(params.status);
@@ -58,27 +96,35 @@ export class HarvestHistory {
       where.startedAt = startedAtFilters;
     }
 
-    const total = await this.repository.runs.countRuns(where);
-    const rows = (await this.repository.runs.listRuns(where, skip, pageSize)) as HarvestRunRow[];
+    const runs = this.repository.runs;
+    const total = await runs.countRuns(where);
+    const rows = await runs.listRuns(where, skip, pageSize);
     return {
-      rows: rows.map(row => toRunModel(row)),
+      rows: rows.map(toRunModel),
       total: Number(total ?? 0),
     };
   }
 
   public async getRun(brand: BrandingModel, runId: string): Promise<HarvestRunDetailResult | null> {
     const brandId = this.resolveBrandId(brand);
-    const run = (await this.repository.runs.findRun({ id: runId, brandId })) as HarvestRunRow | null;
+    const run = await this.repository.runs.findRun({ id: runId, brandId });
     if (!run) {
       return null;
     }
 
-    const chunks = await this.repository.chunks.listForRun(runId, brandId, 100);
-    const events = await this.repository.events.listEvents({ runId, brandId }, 0, 20);
+    // Resolve each override after the lookup. Default pages stay on the original brand and repository.
+    const [chunks, events] = await Promise.all([
+      this.detailPages?.listRunChunks?.(brand, runId, { page: 1, pageSize: 20 }) ??
+        this.listRunChunks(brandId, runId, { page: 1, pageSize: 20 }),
+      this.detailPages?.listRunEvents?.(brand, runId, { page: 1, pageSize: 20 }) ??
+        this.listRunEvents(brandId, runId, { page: 1, pageSize: 20 }),
+    ]);
     return {
       run: toRunModel(run),
-      chunks: chunks.map(row => toChunkModel(row)),
-      events: events.map(row => toEventModel(row)),
+      chunks: chunks.rows,
+      chunksTotal: chunks.total,
+      events: events.rows,
+      eventsTotal: events.total,
       aggregateCounts: {
         totalProcessed: Number(run.totalProcessed ?? 0),
         created: Number(run.created ?? 0),
@@ -94,23 +140,37 @@ export class HarvestHistory {
 
   public async runExists(brand: BrandingModel, runId: string): Promise<boolean> {
     const brandId = this.resolveBrandId(brand);
-    const run = (await this.repository.runs.findRun({ id: runId, brandId })) as HarvestRunRow | null;
+    const run = await this.repository.runs.findRun({ id: runId, brandId });
     return !_.isNil(run);
   }
 
+  public async listRunChunks(
+    brand: BrandingModel | string,
+    runId: string,
+    params: Partial<HarvestRunChunksQuery>
+  ): Promise<HarvestRunChunksResult> {
+    const { skip, pageSize } = this.pagination(params);
+    const brandId = this.resolveBrandId(brand);
+    const chunks = this.repository.chunks;
+    const total = await chunks.countForRun(runId, brandId);
+    const rows = await chunks.listForRun(runId, brandId, pageSize, skip);
+    return { rows: rows.map(row => toChunkModel(row)), total: Number(total ?? 0) };
+  }
+
   public async listRunEvents(
-    brand: BrandingModel,
+    brand: BrandingModel | string,
     runId: string,
     params: Partial<HarvestRunEventsQuery>
   ): Promise<HarvestRunEventsResult> {
     const brandId = this.resolveBrandId(brand);
-    const page = this.parsePositiveInt(params.page, 1);
-    const pageSize = Math.min(100, this.parsePositiveInt(params.pageSize, 20));
-    const skip = (page - 1) * pageSize;
+    const { skip, pageSize } = this.pagination(params);
     const where: HarvestEventFilter = {
       runId,
       brandId,
     };
+    if (!_.isEmpty(params.chunkId)) {
+      where.chunkId = String(params.chunkId);
+    }
     if (!_.isEmpty(params.outcome)) {
       where.outcome = String(params.outcome);
     }
@@ -124,10 +184,11 @@ export class HarvestHistory {
       where.oid = String(params.oid);
     }
 
-    const total = await this.repository.events.countEvents(where);
-    const rows = await this.repository.events.listEvents(where, skip, pageSize);
+    const events = this.repository.events;
+    const total = await events.countEvents(where);
+    const rows = await events.listEvents(where, skip, pageSize);
     return {
-      rows: rows.map(row => toEventModel(row)),
+      rows: rows.map(toEventModel),
       total: Number(total ?? 0),
     };
   }

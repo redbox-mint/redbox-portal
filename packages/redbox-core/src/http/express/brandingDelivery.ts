@@ -275,16 +275,14 @@ export class BrandingDelivery {
   }
 
   public renderApiB(req: DeliveryRequest, res: Response) {
-    res.contentType('text/plain');
-    return res.send(
-      buildMergedApiBlueprint(
-        {
-          branding: parameter(req, 'branding') as string | undefined,
-          portal: parameter(req, 'portal') as string | undefined,
-        },
-        this.input.apiConfiguration
-      )
-    );
+    const branding = parameter(req, 'branding');
+    const portal = parameter(req, 'portal');
+    if ([branding, portal].some(value => value !== undefined && !/^[A-Za-z0-9_-]+$/.test(value))) {
+      return res.status(400).end();
+    }
+    const blueprint = buildMergedApiBlueprint({ branding, portal }, this.input.apiConfiguration);
+    res.set('X-Content-Type-Options', 'nosniff');
+    return res.type('text/plain').send(Buffer.from(blueprint, 'utf8'));
   }
 
   public renderSwaggerJSON(req: DeliveryRequest, res: Response) {

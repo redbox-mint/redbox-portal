@@ -120,6 +120,7 @@ describe('Owned record API read contracts', function () {
   });
   it('returns an authorized tombstone with lifecycle revision and only safe operation fields', async function () {
     f.storage.getTombstone.resolves({
+      redboxOid: record().redboxOid,
       deletedRecordMetadata: record(),
       revision: 9,
       lifecycleState: 'recovery-required',
@@ -144,5 +145,81 @@ describe('Owned record API read contracts', function () {
       errorCode: 'active-removal-unknown',
     });
     expect(response.text).not.to.include('PRIVATE');
+  });
+
+  it('uses the original concurrency and discovery metadata when returning a consumer view', async function () {
+    const original = record();
+    f.storage.getMeta.resolves(original);
+    const snapshot = structuredClone(original);
+    f.getConsumerView.resolves({ ...original, revision: 99, metadata: { title: 'presented' } });
+    f.schemas.resolveUpdate.resolves({ kind: 'resolved', digest: 'a'.repeat(64) });
+    const response = await f.request(base + '/metadata/oid-1' + '?consumerView=true', { headers });
+    expect(response.status).to.equal(200);
+    expect(response.body.data).to.deep.equal({ title: 'presented' });
+    expect(response.body.meta.revision).to.equal(original.revision);
+    expect(response.headers.get('etag')).to.equal(formatRecordEntityTag(original.redboxOid, original.revision));
+    expect(response.headers.get('link')).to.include('a'.repeat(64));
+    expect(f.getConsumerView.firstCall.args[0]).to.equal(original);
+    expect(f.getConsumerView.firstCall.args[1].id).to.equal(f.brand.id);
+    expect(f.getConsumerView.firstCall.args[2].id).to.equal(f.actor.id);
+    expect(original).to.deep.equal(snapshot);
+    expect((await f.request(base + '/metadata/oid-1' + '?consumerView=false', { headers })).body.data).to.deep.equal(original.metadata);
+    expect(f.getConsumerView.calledOnce).to.equal(true);
+  });
+
+  it('rejects inaccessible records before presentation and sanitizes consumer failures', async function () {
+    f.storage.getMeta.resolves({ ...record(), metaMetadata: { brandId: 'other' } });
+    const path = base + '/metadata/oid-1' + '?consumerView=true';
+    expect((await f.request(path, { headers })).status).to.equal(404);
+    expect(f.getConsumerView.called).to.equal(false);
+    f.storage.getMeta.resolves(record());
+    f.getConsumerView.rejects(new Error('private transformation'));
+    const response = await f.request(path, { headers });
+    expect(response.status).to.equal(500);
+    expect(response.text).not.to.include('private transformation');
+    expect(f.schemas.resolveUpdate.called).to.equal(false);
+  });
+
+  it('authorizes before transformation and keeps relationship filtering on a consumer response', async function () {
+    f.storage.getMeta.resolves({ ...record(), authorization: {}, metadata: { secret: 'must-not-return' } });
+    const denied = await f.request(base + '/metadata/oid-1' + '?consumerView=true', { headers });
+    expect(denied.status).to.equal(403);
+    expect(f.getConsumerView.called).to.equal(false);
+    f.storage.getMeta.resolves(record());
+    f.getConsumerView.resolves({ ...record(), metadata: { title: 'consumer' } });
+    const root = record(),
+      visible = { ...record(), redboxOid: 'oid-2', title: 'Visible' },
+      hidden = { ...record(), redboxOid: 'oid-3', title: 'Hidden', authorization: { view: [] } };
+    f.storage.getRelatedRecords.resolves({
+      rootOid: 'oid-1',
+      relatedObjects: { dataset: [root, visible, hidden] },
+      edges: [
+        { sourceOid: 'oid-1', relationId: 'rel-1', targetOid: 'oid-2' },
+        { sourceOid: 'oid-1', relationId: 'rel-2', targetOid: 'oid-3' },
+      ],
+      omittedByAccess: {},
+    });
+    const response = await f.request(
+      base +
+        '/metadata/oid-1?consumerView=true&include=relationships&relationshipDepth=2&relationshipIds=rel-1,%20rel-2&recordTypes=dataset,publication&fields=summary',
+      { headers }
+    );
+    expect(response.status).to.equal(200);
+    expect(f.storage.getRelatedRecords.firstCall.args[2]).to.deep.equal({
+      depth: 2,
+      includeRelationIds: ['rel-1', 'rel-2'],
+      includeRecordTypes: ['dataset', 'publication'],
+      fields: 'summary',
+    });
+    expect(response.body.data).to.deep.equal({
+      metadata: { title: 'consumer' },
+      relationships: {
+        rootOid: 'oid-1',
+        relatedObjects: { dataset: [root, visible] },
+        edges: [{ sourceOid: 'oid-1', relationId: 'rel-1', targetOid: 'oid-2' }],
+        omittedByAccess: { 'rel-2': 1 },
+      },
+    });
+    expect(f.getConsumerView.calledOnce).to.equal(true);
   });
 });

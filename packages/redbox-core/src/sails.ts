@@ -10,19 +10,7 @@ import { RequestChronicleHelper } from './utilities/RequestChronicle';
 import type * as passportType from 'passport';
 import { ILogger } from '@researchdatabox/sails-ng-common';
 
-// Augment express-session to include Sails-specific session properties
-declare module 'express-session' {
-  interface SessionData {
-    branding: string;
-    portal: string;
-    user: globalThis.Record<string, unknown>;
-    redirUrl: string;
-    logoutUrl: string;
-    lang: string;
-    authenticated: boolean;
-    data: unknown;
-  }
-}
+import './http/express/sessionData';
 
 declare global {
   let sails: Sails.Application;

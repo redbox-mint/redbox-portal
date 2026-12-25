@@ -13,6 +13,7 @@ import type {
   ActionExecutionReport,
   ActionExecutionResult,
   ActionExecutionStatus,
+  ActionExecutionSupervisor,
   ActionFailureKind,
   ActionSkippedReason,
   SafeActionFailure,
@@ -341,7 +342,7 @@ export function createActionExecutionOperation(
  * Owns detached fibers for the lifetime of a service. Application drain can
  * join fibers and opaque asynchronous lifetimes before closing their datastores.
  */
-export function createActionExecutionSupervisor(): ActionExecutionDependencies['supervisor'] {
+export function createActionExecutionSupervisor(): Required<ActionExecutionSupervisor> {
   const fibers = new Set<Fiber.Fiber<unknown, unknown>>();
   const promises = new Set<Promise<unknown>>();
   return {
@@ -363,7 +364,6 @@ export function createActionExecutionSupervisor(): ActionExecutionDependencies['
     },
     interruptAll(): void {
       const active = Array.from(fibers);
-      fibers.clear();
       for (const fiber of active) {
         fiber.interruptUnsafe();
       }

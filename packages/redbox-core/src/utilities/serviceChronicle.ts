@@ -7,6 +7,16 @@ export function recordServiceChronicle(
   errors: unknown[] = [],
   level: 'debug' | 'info' | 'warn' = 'debug'
 ): void {
+  recordServiceChronicleWithLogger(() => log, info, errors, level);
+}
+
+/** Resolve only outside HTTP, inside each guarded write so a failed lookup can be retried. */
+export function recordServiceChronicleWithLogger(
+  logger: () => ILogger,
+  info: Record<string, unknown>,
+  errors: unknown[],
+  level: 'debug' | 'info' | 'warn'
+): void {
   const helper = currentRequestChronicle();
   let safeInfo: unknown;
   try {
@@ -17,7 +27,7 @@ export function recordServiceChronicle(
     } else {
       safeInfo = sanitizeChronicleValue(info);
       if (errors.length === 0 && Object.keys(info).length > 0) {
-        log[level](toChronicleLogRecord({ info: safeInfo }), 'Service operation');
+        logger()[level](toChronicleLogRecord({ info: safeInfo }), 'Service operation');
       }
     }
   } catch {
@@ -28,7 +38,7 @@ export function recordServiceChronicle(
       if (helper !== undefined) {
         helper.addError(error, helper.isRunning ? undefined : info);
       } else {
-        log.error(
+        logger().error(
           toChronicleLogRecord({
             ...(safeInfo !== undefined ? { info: safeInfo } : {}),
             error: toChronicleError(error),

@@ -1,6 +1,6 @@
 import { expect, test } from '../fixtures/test';
 import { createAuthenticatedContext } from '../fixtures/auth';
-import { field, saveForm } from '../helpers/forms';
+import { field, saveForm, waitForFormReload } from '../helpers/forms';
 
 test('F30 lifecycle-two-session-conflict reviews real stale changes and saves an explicit resolution', async ({ browser, adminPage, records, diagnostics }) => {
   const owned = await records.create('e2e-lifecycle-two-session-conflict', {
@@ -33,8 +33,12 @@ test('F30 lifecycle-two-session-conflict reviews real stale changes and saves an
     await expect(conflict.getByRole('button', { name: 'Save resolved changes', exact: true })).toBeDisabled();
     expect((await records.read(owned.oid)).body).toMatchObject({ title: 'Session A title', notes: 'Original shared notes' });
     await titleChoice.getByRole('radio', { name: /Mine/ }).check();
-    await conflict.getByRole('button', { name: 'Save resolved changes', exact: true }).click();
-    await expect(secondPage.locator('redbox-form-save-status .alert-success')).toBeVisible();
+    await Promise.all([
+      waitForFormReload(secondPage, field(secondPage, 'Title')),
+      conflict.getByRole('button', { name: 'Save resolved changes', exact: true }).click(),
+    ]);
+    await expect(field(secondPage, 'Title')).toHaveValue('Session B title');
+    await expect(conflict.getByRole('button', { name: 'Review changes', exact: true })).toHaveCount(0);
     expect((await records.read(owned.oid)).body).toMatchObject({ title: 'Session B title', notes: 'Session B non-conflicting notes' });
     const fresh = await createAuthenticatedContext(browser);
     diagnostics.attach(fresh.page);

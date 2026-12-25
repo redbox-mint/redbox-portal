@@ -1,3 +1,4 @@
+import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import path from 'node:path';
@@ -25,7 +26,7 @@ describe('existing Bruno record-type requests on standalone Mongo HTTP', () => {
         ],
         { cwd: collection, timeout: 30_000, maxBuffer: 1024 * 1024 }
       );
-      console.log(result.stdout);
+      assert(result.stdout.length > 0);
     } finally {
       await fixture.close();
     }

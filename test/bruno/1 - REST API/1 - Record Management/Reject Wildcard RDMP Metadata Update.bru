@@ -29,3 +29,7 @@ tests {
     expect(JSON.stringify(res.getBody())).to.include("record-if-match-invalid");
   });
 }
+
+script:pre-request {
+  require("./bruno-helpers.js").guard(bru, req);
+}

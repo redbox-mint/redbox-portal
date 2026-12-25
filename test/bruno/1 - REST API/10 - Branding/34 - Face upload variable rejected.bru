@@ -28,3 +28,7 @@ tests {
     expect(JSON.stringify(typeof raw === 'string' ? JSON.parse(raw) : raw)).to.contain('typeface-variable-font');
   });
 }
+
+script:pre-request {
+  require("./bruno-helpers.js").guard(bru, req);
+}

@@ -1,11 +1,10 @@
-const { portalFixture: fixture } = require("../../helpers/portalFixture.cjs");
 import assert from 'node:assert/strict';
 import { getHarvestRepositories, createRecordSaveContext } from '@researchdatabox/redbox-core';
 
 describe('J2 harvest lineage through the selected backend', () => {
   it('asserts independent selection and bypasses the loaded run model only for Prisma', async () => {
-    const repo = getHarvestRepositories(fixture.owner).runs,
-      brand = fixture.services.BrandingService.getDefault();
+    const repo = getHarvestRepositories(sails).runs,
+      brand = BrandingService.getDefault();
     const row = await repo.createRun({
       brandId: brand.id,
       recordType: 'data',
@@ -16,8 +15,8 @@ describe('J2 harvest lineage through the selected backend', () => {
     try { assert.equal((await repo.findRun({ id: row.id, brandId: brand.id }))?.id, row.id); } finally { await repo.removeRun(row.id!); }
   });
   it('keeps tracked failure/retry lineage and increments the duplicate count without reprocessing records', async () => {
-    const brand = fixture.services.BrandingService.getDefault();
-    const repos = getHarvestRepositories(fixture.owner);
+    const brand = BrandingService.getDefault();
+    const repos = getHarvestRepositories(sails);
     const body = {
       sourceRunId: `p5-lineage-${Date.now()}`,
       sourceName: 'p5-test',
@@ -25,7 +24,7 @@ describe('J2 harvest lineage through the selected backend', () => {
       chunk: { index: 1 },
       records: [{ harvestId: 'p5-invalid-operation', operation: 'invalid', metadata: { title: 'fixture' } }],
     };
-    const run = await fixture.services.HarvestRunService.submitChunk(
+    const run = await HarvestRunService.submitChunk(
       brand,
       { name: 'data' } as unknown as import('@researchdatabox/redbox-core').RecordTypeModel,
       body,
@@ -36,7 +35,7 @@ describe('J2 harvest lineage through the selected backend', () => {
       assert.equal(run.run.totalProcessed, 1);
       assert.equal(run.run.failed, 1);
       assert.equal(run.run.status, 'completed_with_errors');
-      const duplicate = await fixture.services.HarvestRunService.submitChunk(
+      const duplicate = await HarvestRunService.submitChunk(
         brand,
         { name: 'data' } as unknown as import('@researchdatabox/redbox-core').RecordTypeModel,
         body,

@@ -1,4 +1,5 @@
-const { portalFixture: fixture } = require("../../helpers/portalFixture.cjs");
+import { expect } from 'chai';
+
 describe('The TriggerService', function () {
     before(function (done) {
         done();
@@ -18,7 +19,7 @@ describe('The TriggerService', function () {
                 caseSensitive: false,
                 allowNulls: true,
             };
-            const result = await fixture.services.TriggerService.validateFieldUsingRegex(oid, record, options);
+            const result = await TriggerService.validateFieldUsingRegex(oid, record, options);
             expect(result).to.eql({'testing-field': [{'row-item': 'field-value'}]});
         });
         it('value with different case fails when case sensitive', async function () {
@@ -35,7 +36,7 @@ describe('The TriggerService', function () {
                 caseSensitive: true,
                 allowNulls: true,
             };
-            const result = await fixture.services.TriggerService.validateFieldUsingRegex(oid, record, options);
+            const result = await TriggerService.validateFieldUsingRegex(oid, record, options);
             expect(result).to.eql({'testing-field': [{'row-item': 'field-value'}]});
         });
         it('value with spaces fails when not trimmed', async function () {
@@ -53,14 +54,17 @@ describe('The TriggerService', function () {
                 forceRun: true
             };
             try {
-                await fixture.services.TriggerService.validateFieldUsingRegex(oid, record, options);
+                await TriggerService.validateFieldUsingRegex(oid, record, options);
                 expect.fail("Should have thrown error");
             } catch (err) {
                 expect(err).to.be.an('error');
                 expect(err.name).to.eq("RBValidationError");
-                expect(err.message).to.include(`Failed validating field using regex record ${record} options ${options}`);
+                expect(err.message).to.eq('Failed validating field using regex.');
                 expect(err.displayErrors).to.eql([{
+                    code: "field-validation",
+                    title: "@record-save-record-validation-failed",
                     detail: "Title is required Submission format is invalid",
+                    source: {pointer: "/testing-field"},
                     meta: {errorLanguageCode: "invalid-format", fieldLanguageCode: "title-required"}
                 }]);
             }
@@ -83,14 +87,17 @@ describe('The TriggerService', function () {
             };
 
             try {
-                await fixture.services.TriggerService.validateFieldUsingRegex(oid, record, options);
+                await TriggerService.validateFieldUsingRegex(oid, record, options);
                 expect.fail("Should have thrown error");
             } catch (err) {
                 expect(err).to.be.an('error');
                 expect(err.name).to.eq("RBValidationError");
-                expect(err.message).to.include(`Failed validating field using regex record ${record} options ${options}`);
+                expect(err.message).to.eq('Failed validating field using regex.');
                 expect(err.displayErrors).to.eql([{
+                    code: "field-validation",
+                    title: "@record-save-record-validation-failed",
                     detail: "Title is required Submission format is invalid",
+                    source: {pointer: "/testing-field"},
                     meta: {errorLanguageCode: "invalid-format", fieldLanguageCode: "title-required"}
                 }]);
             }
@@ -108,7 +115,7 @@ describe('The TriggerService', function () {
                 allowNulls: true,
                 forceRun: true
             };
-            const result = await fixture.services.TriggerService.validateFieldUsingRegex(oid, record, options);
+            const result = await TriggerService.validateFieldUsingRegex(oid, record, options);
             expect(result).to.eql(record);
         });
         it('empty value fails for allowNulls false field with RBValidationError', async function () {
@@ -125,14 +132,17 @@ describe('The TriggerService', function () {
                 forceRun: true
             };
             try {
-                await fixture.services.TriggerService.validateFieldUsingRegex(oid, record, options);
+                await TriggerService.validateFieldUsingRegex(oid, record, options);
                 expect.fail("Should have thrown error");
             } catch (err) {
                 expect(err).to.be.an('error');
                 expect(err.name).to.eq("RBValidationError");
-                expect(err.message).to.include(`Failed validating field using regex record ${record} options ${options}`);
+                expect(err.message).to.eq('Failed validating field using regex.');
                 expect(err.displayErrors).to.eql([{
+                    code: "field-validation",
+                    title: "@record-save-record-validation-failed",
                     detail: "Title is required Submission format is invalid",
+                    source: {pointer: "/testing-field"},
                     meta: {errorLanguageCode: "invalid-format", fieldLanguageCode: "title-required"}
                 }]);
             }
@@ -154,7 +164,7 @@ describe('The TriggerService', function () {
             };
 
             try {
-                const result = await fixture.services.TriggerService.validateFieldsUsingTemplate(oid, record, options);
+                const result = await TriggerService.validateFieldsUsingTemplate(oid, record, options);
                 expect(result).to.eql({'testing-field': 'valid-value'});
             } catch (err) {
                 expect.fail("Should not have thrown error");
@@ -174,32 +184,25 @@ describe('The TriggerService', function () {
                 forceRun: true
             };
             try {
-                await fixture.services.TriggerService.validateFieldsUsingTemplate(oid, record, options);
+                await TriggerService.validateFieldsUsingTemplate(oid, record, options);
                 expect.fail("Should have thrown error");
             } catch (err) {
                 expect(err).to.be.an('error');
                 expect(err.name).to.eq("RBValidationError");
-                // Template path packs JSON string or plain codes depending on translation availability
-                try {
-                    const errorMap = JSON.parse(err.message);
-                    expect(errorMap.errorFieldList[0].label).to.be.oneOf(["Title is required", "title-required"]);
-                } catch (e) {
-                    // Fallback plain text error path
-                    expect(err.message).to.include(`Field validation using template failed: errorMap`);
-                    expect(err.displayErrors).to.eql([{
-                        title: "Validation failed",
-                        meta: {
-                            altErrorMessage: [],
-                            errorFieldList: [
-                                {
-                                    error: "Submission format is invalid",
-                                    label: "Title is required",
-                                    name: "testing-field",
-                                }
-                            ]
-                        }
-                    }]);
-                }
+                expect(err.message).to.eq('Field validation using template failed.');
+                expect(err.displayErrors).to.eql([{
+                    title: "Validation failed",
+                    meta: {
+                        altErrorMessage: [],
+                        errorFieldList: [
+                            {
+                                error: "Submission format is invalid",
+                                label: "Title is required",
+                                name: "testing-field",
+                            }
+                        ]
+                    }
+                }]);
             }
 
         });

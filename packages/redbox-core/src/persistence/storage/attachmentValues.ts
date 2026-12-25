@@ -48,8 +48,10 @@ function journalRow(row: AttachmentMetadataInput): Partial<AttachmentMetadataInp
   if (mutationFileId) {
     journal.mutationFileId = mutationFileId;
   }
-  if (row.stagingActorId !== undefined) journal.stagingActorId = optionalIdentifier(row.stagingActorId);
-  if (row.stagingBrandId !== undefined) journal.stagingBrandId = optionalIdentifier(row.stagingBrandId);
+  const actorId = stagingIdentifier(row.stagingActorId);
+  const brandId = stagingIdentifier(row.stagingBrandId);
+  if (actorId) journal.stagingActorId = actorId;
+  if (brandId) journal.stagingBrandId = brandId;
   const coordinationToken = optionalIdentifier(row.coordinationToken);
   if (coordinationToken) {
     journal.coordinationToken = coordinationToken;
@@ -67,6 +69,10 @@ function journalRow(row: AttachmentMetadataInput): Partial<AttachmentMetadataInp
     journal.lastSafeErrorCode = lastSafeErrorCode;
   }
   return journal;
+}
+
+export function stagingIdentifier(value: unknown): string | undefined {
+  return typeof value === 'string' ? optionalIdentifier(value) : undefined;
 }
 
 export function optionalIdentifier(value: unknown): string | undefined {

@@ -16,6 +16,7 @@ headers {
 }
 
 script:pre-request {
+  require("./bruno-helpers.js").guard(bru, req);
   var preview = JSON.parse(bru.getVar("dashboardCopyPreview"));
   req.setBody({
     source: preview.source,

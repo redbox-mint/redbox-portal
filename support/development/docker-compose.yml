@@ -1,6 +1,23 @@
 x-rbportal-env: &rbportal-env
   # Build mode runs the rehearsal target's installed production graph.
   NODE_ENV: production
+  STARTUP_TIMING: '${STARTUP_TIMING:-false}'
+  WEBPACK_SKIP: 'true'
+  RBPORTAL_MCP_ENABLED: '${REDBOX_MCP_ENABLED:-false}'
+  AWS_BEARER_TOKEN_BEDROCK: '${AWS_BEARER_TOKEN_BEDROCK:-}'
+  AWS_REGION: '${AWS_REGION:-ap-southeast-2}'
+  AWS_DEFAULT_REGION: '${AWS_DEFAULT_REGION:-ap-southeast-2}'
+  AWS_ACCESS_KEY_ID: '${AWS_ACCESS_KEY_ID:-}'
+  AWS_SECRET_ACCESS_KEY: '${AWS_SECRET_ACCESS_KEY:-}'
+  AWS_SESSION_TOKEN: '${AWS_SESSION_TOKEN:-}'
+  RBPORTAL_GENERATION_DEVELOPMENT_KEY: '${REDBOX_GENERATION_DEVELOPMENT_KEY:-ExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExM=}'
+  REDBOX_GENERATION_ENABLED: '${REDBOX_GENERATION_ENABLED:-false}'
+  RBPORTAL_GENERATION_ADAPTERS: '${REDBOX_GENERATION_ADAPTERS:-bedrock,fake}'
+  RBPORTAL_GENERATION_PER_USER_CONCURRENT_RUNS: '${REDBOX_GENERATION_PER_USER_CONCURRENT_RUNS:-1000}'
+  RBPORTAL_GENERATION_PER_BRAND_CONCURRENT_RUNS: '${REDBOX_GENERATION_PER_BRAND_CONCURRENT_RUNS:-10000}'
+  RBPORTAL_GENERATION_PER_USER_DAILY_RUNS: '${REDBOX_GENERATION_PER_USER_DAILY_RUNS:-1000}'
+  RBPORTAL_GENERATION_PER_BRAND_DAILY_RUNS: '${REDBOX_GENERATION_PER_BRAND_DAILY_RUNS:-10000}'
+  REDBOX_GENERATION_ARTIFACTS_ENCRYPTION_KEY_REF: 'env:RBPORTAL_GENERATION_DEVELOPMENT_KEY'
   REDBOX_APPLICATION_CONFIG: /deployment/application.cjs
   REDBOX_PORT: 1500
   REDBOX_HOSTNAME: 0.0.0.0
@@ -33,6 +50,7 @@ x-rbportal-volumes: &rbportal-volumes
   - '../resources/development/bootstrap-data:/opt/redbox-portal/bootstrap-data:ro'
 
 x-rbportal-service: &rbportal-service
+  # Compose interpolates host .env values. Forward only the named inputs.
   environment: *rbportal-env
   ports:
     - '127.0.0.1:${RBPORTAL_HTTP_PORT:-1500}:1500'
@@ -87,7 +105,7 @@ services:
   mongodb:
     # New stacks only: see support/specs/prisma-cache-persistence/p4-validation.md
     # before reusing data from an older or newer server/FCV.
-    image: mongo:9.0.4@sha256:dc28ed5a9d0fc616903c3f463bb1e53b92b49f441721b91926e87d90bf957ce8
+    image: mongo:latest@sha256:dc28ed5a9d0fc616903c3f463bb1e53b92b49f441721b91926e87d90bf957ce8
     ulimits:
       nofile:
         soft: 64000
@@ -107,13 +125,13 @@ services:
     # The temporary init server binds loopback only. Probe the network alias so
     # healthy means all fresh-volume DDL completed and the final server started.
     healthcheck:
-      test: [CMD, mongosh, 'mongodb://mongodb:27017/admin?serverSelectionTimeoutMS=2000', --quiet, --eval, 'quit(db.adminCommand({ ping: 1 }).ok ? 0 : 1)']
+      test: ['CMD', 'mongosh', '--quiet', '--host', 'mongodb', '--eval', 'quit(db.adminCommand({ping:1}).ok === 1 ? 0 : 1)']
       interval: 5s
       timeout: 5s
       retries: 60
       start_period: 30s
   solr:
-    image: solr:10.0.0@sha256:c2a983cd9a5759c3b802b7b47f48b5cfae2b34d63a9444d62730fdbdb1b5308b
+    image: solr:latest@sha256:191a50019c34ed1893ff2d49d962ff6959f270107434e443139a249e911ddb8c
     expose:
       - '8983'
     ports:

@@ -1,77 +1,33 @@
-import { PassThrough } from 'node:stream';
-import { pipeline } from 'node:stream/promises';
-import { PersistenceError, persistenceOperation, RBValidationError } from '@researchdatabox/redbox-core';
-import { RecordSchemaPersistenceError } from './recordSchemaCodec';
-import { storageOperations } from './StoragePersistence';
-import { PrismaStorage } from './StorageProtocol';
-export { PrismaStorage } from './StorageProtocol';
+import { assertRelatedDisplayBatchAllowed } from '@researchdatabox/redbox-core/extensions/storage';
+import type { StorageOwner, StoragePorts } from './StorageProtocol';
+import { PrismaStorage as StorageProtocol } from './StorageProtocol';
+import { guardPrismaStorage } from './guardPrismaStorage';
+import { runtimeReportingRegistry } from '@researchdatabox/redbox-core';
 
-export async function createPrismaStorage(app: Sails.Application): Promise<PrismaStorage> {
-  const repository = new PrismaStorage(app);
-  await repository.init();
-  return guardPrismaStorage(app, repository);
+export { guardPrismaStorage };
+
+/** Sails comparison adapter. Resolve its services only when the operation needs them. */
+export class PrismaStorage extends StorageProtocol {
+  constructor(app: StorageOwner, ports?: StoragePorts) {
+    super(app, ports ?? {
+      preflightRelatedBatch: (type, rows) => assertRelatedDisplayBatchAllowed(type, rows),
+      queueAccess: {
+        hasViewAccess: (...args) => RecordsService.hasViewAccess(...args),
+        hasEditAccess: (...args) => RecordsService.hasEditAccess(...args),
+      },
+      get log() { return sails.log; },
+      get recordTypes() { return RecordTypesService; },
+      get forms() { return FormsService; },
+      get disks() { return StorageManagerService; },
+      translate: key => TranslationService.t(key),
+      get exportMaxRecords() { return sails.config.record.export.maxRecords; },
+      reportingRegistry: runtimeReportingRegistry,
+    });
+  }
 }
 
-/** Apply the deployed lifecycle and safe-error boundary to the concrete owner. @internal */
-export function guardPrismaStorage(app: Sails.Application, repository: PrismaStorage): PrismaStorage {
-  const guarded = Object.create(repository) as PrismaStorage;
-  const reads = new Set([
-    'getRecordSchemaArtifact',
-    'listRecordSchemaArtifacts',
-    'listRecordSchemaReferences',
-    'getRecordAudit',
-    'getIntegrationAudit',
-    'countIntegrationAudit',
-    'getMeta',
-    'getDeletedRecordMeta',
-    'exists',
-    'findHarvestRecords',
-  ]);
-  for (const name of storageOperations.filter(name => name !== 'init')) {
-    const method = Reflect.get(repository, name);
-    if (name === 'exportAllPlans') {
-      // Keep the synchronous Readable contract and own paged IO until the export
-      // ends or is destroyed. Returning the admission promise breaks pipeline().
-      Reflect.set(guarded, name, (...args: unknown[]) => {
-        const output = new PassThrough();
-        void persistenceOperation(app, async () => {
-          await pipeline(Reflect.apply(method, repository, args), output);
-        }).catch(error =>
-          output.destroy(
-            error instanceof PersistenceError
-              ? error
-              : new PersistenceError(
-                  'storage-read',
-                  'Storage export is unavailable. Review datastore connectivity and permissions.'
-                )
-          )
-        );
-        return output;
-      });
-      continue;
-    }
-    // updateDatastream remains a synchronous Observable factory; its subscribed
-    // form reads and individual byte operations already have their own owners.
-    if (name !== 'getCapabilities' && name !== 'updateDatastream')
-      Reflect.set(guarded, name, (...args: unknown[]) =>
-        persistenceOperation(app, () => Reflect.apply(method, repository, args)).catch((error: unknown) => {
-          if (
-            error instanceof PersistenceError ||
-            error instanceof RecordSchemaPersistenceError ||
-            error instanceof RBValidationError
-          )
-            throw error;
-          if (reads.has(name))
-            throw new PersistenceError(
-              'storage-read',
-              'Storage read is unavailable. Review datastore connectivity and permissions.'
-            );
-          throw new PersistenceError(
-            'storage-unknown',
-            'Storage operation failed. A dispatched write may have applied; reconcile before retrying.'
-          );
-        })
-      );
-  }
-  return guarded;
+export async function createPrismaStorage(app: StorageOwner, ports?: StoragePorts): Promise<PrismaStorage> {
+  const repository = new PrismaStorage(app, ports);
+  await repository.init();
+  return guardPrismaStorage(app, repository);
 }

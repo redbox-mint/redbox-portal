@@ -5,7 +5,11 @@ import { tmpdir } from 'node:os';
 import sinon from 'sinon';
 import { runIndexMaintenance } from '../../src/maintenance/indexes';
 import * as maintenance from '../../src/persistence/maintenance';
-import { persistenceStatus } from '../../src/persistence/runtime';
+import {
+  initializeOwnedPersistence,
+  registerPersistenceResource,
+  persistenceStatus,
+} from '../../src/persistence/runtime';
 import { deploymentSchema, portalDefaults } from '../../src/configuration';
 import { selectedAgendaMongoOptions } from '../../src/queues/indexes';
 
@@ -13,8 +17,17 @@ describe('standalone maintenance configuration selection', () => {
   for (const backend of ['mongodb', 'sqs']) {
     it(`keeps workflows offline and retains portal jobs with default backend ${backend}`, async () => {
       const directory = await mkdtemp(join(tmpdir(), 'sr-maintenance-config-'));
-      const boundary = new Error('Observed index preparation boundary');
-      const inspect = sinon.stub(maintenance, 'prepareSelectedPersistenceIndexes').rejects(boundary);
+      const boundary = new Error('private provider details');
+      let closed = 0;
+      const inspect = sinon.stub(maintenance, 'prepareSelectedPersistenceIndexes').callsFake(async (...args) => {
+        initializeOwnedPersistence(args[0]);
+        registerPersistenceResource(args[0], 'probe', {
+          async close() {
+            closed++;
+          },
+        });
+        throw boundary;
+      });
       try {
         const name = '@researchdatabox/sails-hook-redbox-storage-mongo';
         const installed = join(directory, 'node_modules', name);
@@ -46,15 +59,33 @@ describe('standalone maintenance configuration selection', () => {
         );
         await assert.rejects(
           runIndexMaintenance({ appPath: directory, mode: 'inspect', env: { REDBOX_AGENDA_BACKEND: backend } }),
-          error => error === boundary
+          /Index maintenance failed/
         );
         assert.equal(inspect.callCount, 1);
+        assert.equal(closed, 1);
         const owner = inspect.firstCall.args[0];
         assert.equal(Object.hasOwn(owner.config, 'workflow'), false);
         assert.equal(Object.hasOwn(owner.config, 'custom'), false);
         const config = deploymentSchema.parse(owner.config);
         const portalJobs = deploymentSchema.shape.agendaQueue.parse(portalDefaults().values.agendaQueue).jobs;
-        assert.deepEqual(config.agendaQueue.jobs, {
+        const jobs = config.agendaQueue.jobs;
+        for (const name of ['RecordsService-RecoverRecordAudit', 'RecordsService-ReconcilePostCommitSave']) {
+          const backoff = jobs[name].options!.backoff!;
+          const expected = portalJobs[name].options!.backoff!;
+          for (const attempt of [1, 4, 5, 100]) {
+            for (const reason of ['Error', 'PermanentAuditWriteError']) {
+              const context = {
+                attempt,
+                error: Object.assign(new Error(), { name: reason }),
+                jobName: name,
+                jobData: {},
+              };
+              assert.equal(backoff(context), expected(context));
+            }
+          }
+          portalJobs[name].options!.backoff = backoff;
+        }
+        assert.deepEqual(jobs, {
           ...portalJobs,
           maintenanceProbe: { fnName: 'unbound', schedule: { method: 'now' } },
         });

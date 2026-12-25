@@ -28,3 +28,7 @@ tests {
     expect(body.portal).to.eql("rdmp");
   });
 }
+
+script:pre-request {
+  require("./bruno-helpers.js").guard(bru, req);
+}

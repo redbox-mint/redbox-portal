@@ -16,6 +16,7 @@ headers {
 }
 
 script:pre-request {
+  require("./bruno-helpers.js").guard(bru, req);
   req.setBody({
     expectedRevision: Number(bru.getVar("dashboardConfigRevision")),
     settings: JSON.parse(bru.getVar("dashboardConfigDraftSettings")),

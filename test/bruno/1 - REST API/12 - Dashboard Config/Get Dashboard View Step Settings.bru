@@ -33,3 +33,7 @@ tests {
     expect(data.settings.tableConfig).to.have.property("rowConfig");
   });
 }
+
+script:pre-request {
+  require("./bruno-helpers.js").guard(bru, req);
+}

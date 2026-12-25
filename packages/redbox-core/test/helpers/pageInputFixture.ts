@@ -38,6 +38,8 @@ export async function pageInputFixture() {
     policyConfiguration: {},
     forms: {} as PagesHttpInput['forms'],
     recordTypes: {} as PagesHttpInput['recordTypes'],
+    pathRules: { ...f.input.pathRules, canWrite: sinon.stub().returns(false) },
+    dashboardContext: sinon.stub().resolves(undefined),
     dashboards: {} as PagesHttpInput['dashboards'],
     reports: {} as PagesHttpInput['reports'],
     loadRecord: async () => null,

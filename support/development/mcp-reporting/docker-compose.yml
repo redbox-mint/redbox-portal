@@ -1,0 +1,96 @@
+name: redbox-reporting-demo
+x-image: &image ${RBPORTAL_IMAGE:-redbox-portal:playwright-node24}
+services:
+  mongodb:
+    image: mongo:9.0.4@sha256:452bdaf2127b8ff851e31410a267809b9829eded219979f2210e7c7efb85a058
+    restart: unless-stopped
+    volumes:
+      - mongo9-data:/data/db
+      - ../../resources/mongodb-persistence-indexes.js:/opt/mongodb-persistence-indexes.js:ro
+      - ./prepare-indexes.sh:/docker-entrypoint-initdb.d/20-reporting-indexes.sh:ro
+    healthcheck:
+      test: [CMD, mongosh, --quiet, --host, mongodb, --eval, 'quit(db.adminCommand({ping:1}).ok === 1 ? 0 : 1)']
+      interval: 3s
+      timeout: 5s
+      retries: 20
+  solr:
+    image: solr:latest@sha256:d5d3e2445d6ecf634d81259f1d0c25ba7fd3d297bc31f0032aca16cdc6cbd8e5
+    restart: unless-stopped
+    volumes: [solr-mongo9-data:/var/solr]
+    entrypoint: [docker-entrypoint.sh, solr-precreate, redbox]
+  keycloak:
+    image: quay.io/keycloak/keycloak:26.7.4-0@sha256:82a77884f3af238beab1e7afd63b5f530e1b5c0590bd7aa60b40a40463e29b2c
+    restart: unless-stopped
+    environment:
+      KC_HOSTNAME: ${REDBOX_DEMO_URL}/auth
+      KC_HTTP_RELATIVE_PATH: /auth
+      KC_PROXY_HEADERS: xforwarded
+      KC_HTTP_ENABLED: 'true'
+      KC_BOOTSTRAP_ADMIN_USERNAME: admin
+      KC_BOOTSTRAP_ADMIN_PASSWORD: ${REDBOX_DEMO_ADMIN_PASSWORD}
+    volumes:
+      - ./.dev/realm.json:/opt/keycloak/data/import/redbox-reporting-realm.json:ro
+      - keycloak-data:/opt/keycloak/data
+    command: [start-dev, --import-realm, --features=resource-indicators]
+  portal:
+    image: *image
+    restart: unless-stopped
+    init: true
+    user: root
+    working_dir: /opt/redbox-portal
+    entrypoint: [node, --enable-source-maps, app.js]
+    environment:
+      NODE_ENV: mcpdemo
+      RBPORTAL_MCP_ENABLED: 'true'
+      REDBOX_APPLICATION_CONFIG: /opt/redbox-portal/support/development/mcp-reporting/application.cjs
+      REDBOX_PORT: 1500
+      REDBOX_HOSTNAME: 0.0.0.0
+      REDBOX_PUBLIC_URL: ${REDBOX_DEMO_URL}
+      REDBOX_ADMIN_PASSWORD: ${REDBOX_DEMO_ADMIN_PASSWORD}
+      RBPORTAL_DEMO_OIDC_SECRET: ${REDBOX_DEMO_OIDC_SECRET}
+      REDBOX_SESSION_SECRET: ${RBPORTAL_DEMO_SESSION_SECRET:-${sails__redboxSession_secret:-}}
+      REDBOX_MONGODB_URL: mongodb://mongodb:27017/reporting-demo-portal
+      REDBOX_STORAGE_MONGODB_URL: mongodb://mongodb:27017/reporting-demo-storage
+      REDBOX_SESSION_MONGODB_URL: mongodb://mongodb:27017/reporting-demo-sessions
+      REDBOX_AGENDA_MONGODB_URL: mongodb://mongodb:27017/reporting-demo-agenda
+      REDBOX_SOLR_HOST: solr
+    volumes:
+      - ./application.cjs:/opt/redbox-portal/support/development/mcp-reporting/application.cjs:ro
+      - ./hook/data.cjs:/opt/redbox-portal/support/development/mcp-reporting/hook/data.cjs:ro
+      - ../../../packages/redbox-core:/opt/redbox-portal/packages/redbox-core:ro
+      - ../../../packages/sails-ng-common:/opt/redbox-portal/packages/sails-ng-common:ro
+      - ../../../packages/rva-registry:/opt/redbox-portal/packages/rva-registry:ro
+      - ../../../node_modules/axios:/opt/redbox-portal/node_modules/axios:ro
+      - ../../../packages/redbox-mcp:/opt/redbox-portal/packages/redbox-mcp:ro
+      - ../../../packages/redbox-mcp:/opt/redbox-portal/node_modules/@researchdatabox/redbox-mcp:ro
+      - ../../../packages/sails-hook-redbox-storage-mongo:/opt/redbox-portal/packages/sails-hook-redbox-storage-mongo:ro
+      - ./.dev/package.json:/opt/redbox-portal/package.json:ro
+      - ./hook:/opt/redbox-portal/node_modules/redbox-hook-reporting-demo:ro
+      - attachments:/attachments
+    depends_on:
+      mongodb: { condition: service_healthy }
+      solr: { condition: service_started }
+      keycloak: { condition: service_started }
+    healthcheck:
+      test: [CMD, curl, --fail, --silent, http://localhost:1500/default/rdmp/home]
+      interval: 10s
+      timeout: 5s
+      start_period: 300s
+      retries: 10
+  proxy:
+    image: *image
+    restart: unless-stopped
+    init: true
+    healthcheck: { disable: true }
+    environment:
+      REDBOX_DEMO_URL: ${REDBOX_DEMO_URL}
+    entrypoint: [node, /opt/reporting-proxy.js]
+    volumes: [./proxy.js:/opt/reporting-proxy.js:ro]
+    ports: ['127.0.0.1:18080:8080']
+volumes:
+  mongo9-data:
+  mongo7-data:
+  solr-data:
+  solr-mongo9-data:
+  keycloak-data:
+  attachments:

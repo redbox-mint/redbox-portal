@@ -1,45 +1,57 @@
-import { expect } from 'chai';
 import * as sinon from 'sinon';
 import { of } from 'rxjs';
-import { Forms } from '../../../src/forms/Forms';
-import { BrandingModel } from '../../../src/model/storage/BrandingModel';
-import { nothingLogger } from '@researchdatabox/sails-ng-common';
-import { referenceFixtures } from '../../helpers/serviceRepositories';
-import { httpRouteFixture } from '../../helpers/httpRouteFixture';
-import { mountConfigurationReadRoutes } from '../../../src/http/express/configuration';
+
+import { Controllers } from '../../../src/controllers/webservice/FormManagementController';
+import { Services as FormsServices } from '../../../src/services/FormsService';
 import type { FormAttributes } from '../../../src/persistence/rows';
 
-describe('Form management discovery through owned HTTP and public projection', () => {
-  let formsService: Forms;
-  let loadRecord: sinon.SinonStub;
-  let f: Awaited<ReturnType<typeof httpRouteFixture>>;
-  beforeEach(async () => {
-    loadRecord = sinon.stub().resolves(null);
-    const brand = Object.assign(new BrandingModel(), { id: 'brand-1', name: 'default' });
-    formsService = new Forms({
-      repository: referenceFixtures(),
-      log: nothingLogger,
-      config: { appmode: {} },
-      records: {
-        getMeta: loadRecord,
-        hasViewAccess: () => true,
-        hasEditAccess: () => true,
-        hasTransitionRoleAuthorization: () => true,
-      },
-      validation: { discoverOperations: async () => [] },
-      recordTypes: { get: () => of(null!) },
-      workflowSteps: { getAllForRecordType: () => of([]) },
-      vocabulary: { getEntries: async () => null!, defaultBrand: () => 'default' },
-      formRegistry: () => ({}),
-      defaultBrand: () => brand,
-    });
-    f = await httpRouteFixture((router, input) =>
-      mountConfigurationReadRoutes(router, { ...input, forms: formsService, loadRecord } as any)
-    );
+let expect: Chai.ExpectStatic;
+
+describe('Webservice FormManagementController validation operation metadata', function () {
+  let controller: Controllers.FormManagement;
+  let formsService: FormsServices.Forms;
+  let priorSails: unknown;
+  let priorBrandingService: unknown;
+  let priorFormsService: unknown;
+
+  before(async function () {
+    expect = (await import('chai')).expect;
   });
-  afterEach(async () => {
-    await f.close();
+
+  beforeEach(function () {
+    priorSails = (global as any).sails;
+    priorBrandingService = (global as any).BrandingService;
+    priorFormsService = (global as any).FormsService;
+    (global as any).sails = {
+      config: {},
+      services: {},
+      log: {
+        verbose: sinon.stub(),
+        debug: sinon.stub(),
+        info: sinon.stub(),
+        warn: sinon.stub(),
+        error: sinon.stub(),
+        trace: sinon.stub(),
+      },
+    };
+    (global as any)._ = require('lodash');
+    (global as any).BrandingService = {
+      getBrandFromReq: sinon.stub().returns({ id: 'brand-1', name: 'default' }),
+      getDefault: sinon.stub().returns({ id: 'default-brand', name: 'default' }),
+    };
+    formsService = new FormsServices.Forms();
+    (global as any).FormsService = formsService;
+    controller = new Controllers.FormManagement();
+  });
+
+  afterEach(function () {
     sinon.restore();
+    if (priorSails === undefined) delete (global as any).sails;
+    else (global as any).sails = priorSails;
+    if (priorBrandingService === undefined) delete (global as any).BrandingService;
+    else (global as any).BrandingService = priorBrandingService;
+    if (priorFormsService === undefined) delete (global as any).FormsService;
+    else (global as any).FormsService = priorFormsService;
   });
 
   it('adds only safe discovery fields and strips the internal operation definition', async function () {
@@ -69,13 +81,20 @@ describe('Form management discovery through owned HTTP and public projection', (
         allowedTargetSteps: ['review'],
       },
     ]);
+    const respond = sinon.stub(controller as any, 'apiRespond');
+    const req = {
+      apiRequest: {
+        params: {},
+        query: { name: 'dataset-draft', editable: 'true', recordType: 'dataset' },
+        body: {},
+        files: {},
+      },
+      user: { username: 'alice', roles: [{ name: 'Researcher' }] },
+    } as unknown as Sails.Req;
 
-    const response = await f.request(
-      '/default/portal/api/forms/get?name=dataset-draft&editable=true&recordType=dataset'
-    );
+    await controller.getForm(req, {} as Sails.Res);
 
-    expect(response.status).to.equal(200);
-    const body = response.body;
+    const body = respond.firstCall.args[2];
     expect(body.configuration).not.to.have.property('validationOperations');
     expect(body.validationOperations).to.deep.equal([
       {
@@ -106,11 +125,14 @@ describe('Form management discovery through owned HTTP and public projection', (
         },
       ] as unknown as FormAttributes[])
     );
+    const respond = sinon.stub(controller as any, 'apiRespond');
+    const req = {
+      apiRequest: { params: {}, query: {}, body: {}, files: {} },
+    } as unknown as Sails.Req;
 
-    const response = await f.request('/default/portal/api/forms');
+    await controller.listForms(req, {} as Sails.Res);
 
-    expect(response.status).to.equal(200);
-    const body = response.body;
+    const body = respond.firstCall.args[2];
     expect(body.records[0].configuration).not.to.have.property('validationOperations');
     expect(body.records[0]).not.to.have.property('validationOperations');
     expect(JSON.stringify(body)).not.to.include('Admin');
@@ -127,15 +149,25 @@ describe('Form management discovery through owned HTTP and public projection', (
       })
     );
     const discover = sinon.stub(formsService, 'discoverValidationOperations').resolves([{ name: 'submit' }]);
-    loadRecord.rejects(new Error('raw storage failure'));
+    (global as any).sails.services.recordsservice = {
+      getMeta: sinon.stub().rejects(new Error('raw storage failure')),
+    };
+    const respond = sinon.stub(controller as any, 'apiRespond');
+    const req = {
+      apiRequest: {
+        params: {},
+        query: { name: 'dataset-draft', editable: 'true', oid: 'unavailable-record' },
+        body: {},
+        files: {},
+      },
+      user: { username: 'alice', roles: [] },
+    } as unknown as Sails.Req;
 
-    const response = await f.request(
-      '/default/portal/api/forms/get?name=dataset-draft&editable=true&oid=unavailable-record'
-    );
+    await controller.getForm(req, {} as Sails.Res);
 
     expect(discover.called).to.equal(false);
-    expect(response.body.validationOperations).to.deep.equal([]);
-    expect(JSON.stringify(response.body)).not.to.include('raw storage failure');
+    expect(respond.firstCall.args[2].validationOperations).to.deep.equal([]);
+    expect(JSON.stringify(respond.firstCall.args[2])).not.to.include('raw storage failure');
   });
 
   it('omits discovery when the loaded record belongs to another brand', async function () {
@@ -148,17 +180,27 @@ describe('Form management discovery through owned HTTP and public projection', (
       })
     );
     const discover = sinon.stub(formsService, 'discoverValidationOperations').resolves([{ name: 'submit' }]);
-    loadRecord.resolves({
-      redboxOid: 'other-brand-record',
-      metadata: {},
-      metaMetadata: { brandId: 'brand-2', type: 'dataset', form: 'dataset-draft' },
-    });
+    (global as any).sails.services.recordsservice = {
+      getMeta: sinon.stub().resolves({
+        redboxOid: 'other-brand-record',
+        metadata: {},
+        metaMetadata: { brandId: 'brand-2', type: 'dataset', form: 'dataset-draft' },
+      }),
+    };
+    const respond = sinon.stub(controller as any, 'apiRespond');
+    const req = {
+      apiRequest: {
+        params: {},
+        query: { name: 'dataset-draft', editable: 'true', oid: 'other-brand-record' },
+        body: {},
+        files: {},
+      },
+      user: { username: 'alice', roles: [] },
+    } as unknown as Sails.Req;
 
-    const response = await f.request(
-      '/default/portal/api/forms/get?name=dataset-draft&editable=true&oid=other-brand-record'
-    );
+    await controller.getForm(req, {} as Sails.Res);
 
     expect(discover.called).to.equal(false);
-    expect(response.body.validationOperations).to.deep.equal([]);
+    expect(respond.firstCall.args[2].validationOperations).to.deep.equal([]);
   });
 });

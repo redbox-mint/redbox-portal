@@ -33,3 +33,7 @@ tests {
       expect(jsonData.edit).to.not.include("user");
   });
 }
+
+script:pre-request {
+  require("./bruno-helpers.js").guard(bru, req);
+}

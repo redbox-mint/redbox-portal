@@ -25,3 +25,7 @@ tests {
       expect(jsonData.message).to.eql("Remove all records request added to message queue for processing")
   });
 }
+
+script:pre-request {
+  require("./bruno-helpers.js").guard(bru, req);
+}

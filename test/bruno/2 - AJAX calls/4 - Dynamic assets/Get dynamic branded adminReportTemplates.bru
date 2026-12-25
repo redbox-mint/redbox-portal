@@ -25,3 +25,7 @@ tests {
     expect(body).to.contain("switch (key)");
   });
 }
+
+script:pre-request {
+  require("./bruno-helpers.js").guard(bru, req);
+}

@@ -43,3 +43,7 @@ tests {
       expect(jsonData.componentDefinitions).to.be.an('array').that.is.not.empty
   });
 }
+
+script:post-response {
+  require("./bruno-helpers.js").capture(bru, req, res, "cookie", "rotate");
+}

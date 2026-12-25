@@ -1,6 +1,6 @@
 import * as sinon from 'sinon';
 import { of } from 'rxjs';
-import { httpRouteFixture } from './httpRouteFixture';
+import { identityRouteFixture } from './identityRouteFixture';
 import { mountIdentityLinkRoutes, identityLinkRoutes } from '../../src/http/express/identityLinks';
 import {
   mountIdentityAdministrationRoutes,
@@ -72,7 +72,7 @@ export async function httpIdentityFixture() {
   users.enrichUsersWithLinkMetadata = domain.enrichUsersWithLinkMetadata.bind(domain);
   users.enrichUsersWithEffectiveDisabledState = domain.enrichUsersWithEffectiveDisabledState.bind(domain);
   const roles = { getRolesWithBrand: sinon.stub().returns(of([])), createRoleWithBrand: sinon.stub() };
-  const f = await httpRouteFixture((router, input) => {
+  const f = await identityRouteFixture((router, input) => {
     mountIdentityLinkRoutes(router, { ...input, users: users as any });
     mountIdentityAdministrationRoutes(router, { ...input, users: users as any, roles });
   });

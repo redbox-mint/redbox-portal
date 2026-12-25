@@ -73,7 +73,7 @@ process.on('beforeExit', () => {
   );
   const command = path.join(
     path.dirname(require.resolve('@researchdatabox/redbox-core/package.json')),
-    'bin/persistence-indexes.cjs'
+    'bin/express-persistence-indexes.cjs'
   );
   const env = { ...process.env, REDBOX_AGENDA_COLLECTION: 'qualifiedJobs', NODE_PATH: '' };
   async function cli(args, expected, selectedConfig = config) {

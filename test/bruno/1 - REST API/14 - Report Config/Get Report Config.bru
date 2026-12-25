@@ -31,3 +31,7 @@ tests {
     expect(jsonData.data.columns).to.be.an("array").with.length(2);
   });
 }
+
+script:pre-request {
+  require("./bruno-helpers.js").guard(bru, req);
+}

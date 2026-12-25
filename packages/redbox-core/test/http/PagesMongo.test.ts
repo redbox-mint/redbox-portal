@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { createServer, request } from 'node:http';
@@ -9,15 +10,37 @@ import { pageRoutes } from '../../src/http/express/pages';
 describe('owned EJS pages on Mongo Express', function () {
   this.timeout(45000);
   let f: Awaited<ReturnType<typeof pageFixture>>;
+  let boundPages: import('../../src/http/express/pages').PagesHttpInput;
   let failErrorArtifact = false;
+  let syncEnabled = false;
+  let dashboardFilter: string | undefined;
+  let dashboardLocals: Record<string, unknown> = {};
   before(async () => {
     f = await pageFixture({
       pageBindings: pages => {
+        boundPages = pages;
+        const settings = pages.settings;
+        pages.settings = async brand => ({
+          ...await settings(brand),
+          figsharePublishing: { administrationEnabled: syncEnabled },
+        });
+        const resolveDashboard = pages.dashboardContext;
+        pages.dashboardContext = (brand, mode) => dashboardFilter
+          ? Promise.resolve({ recordTypeFilterBy: dashboardFilter })
+          : resolveDashboard(brand, mode);
+        const dashboard = pages.dashboards.getRecordTypeDashboardConfig.bind(pages.dashboards);
+        pages.dashboards.getRecordTypeDashboardConfig = async (brand, type) => {
+          const config = await dashboard(brand, type);
+          return dashboardFilter && type === 'party'
+            ? { ...config, adminDashboard: true, showAdminSideBar: true, titleKey: 'party-title' }
+            : config;
+        };
         const load = pages.loadRecord;
         pages.loadRecord = oid =>
           oid === 'provider-failure' ? Promise.reject(new Error('private backend details')) : load(oid);
         const render = pages.artifacts.render.bind(pages.artifacts);
         pages.artifacts.render = (file, locals) => {
+          if (locals.recordType === 'party' && 'dashboardType' in locals) dashboardLocals = locals;
           if (failErrorArtifact && path.basename(file) === '500.ejs') throw new Error('error artifact failed');
           return render(file, locals);
         };
@@ -60,6 +83,56 @@ describe('owned EJS pages on Mongo Express', function () {
     }
     assert.equal((await get('/default/rdmp/record/dataRecord/edit', { Cookie: cookie })).status, 403);
   });
+
+  it('limits sync administration to enabled authenticated browser sessions', async () => {
+    const password = crypto.randomUUID();
+    const user = await f.identities.create('user', {
+      username: crypto.randomUUID(),
+      type: 'local',
+      name: crypto.randomUUID(),
+      email: crypto.randomUUID() + '@example.invalid',
+      password,
+      roles: [f.role.id],
+    });
+    const login = await fetch(f.url + '/__test/login', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ username: user.username, password }),
+    });
+    await login.json();
+    const cookie = login.headers.get('set-cookie')!.split(';')[0];
+    const url = '/default/rdmp/admin/integrations/figshare/sync';
+    assert.equal((await get(url, { Cookie: cookie })).status, 404);
+    try {
+      syncEnabled = true;
+      assert.equal((await get(url, f.headers)).status, 404);
+      const response = await get(url, { Cookie: cookie });
+      assert.equal(response.status, 200);
+      assert.match(response.headers.get('cache-control')!, /no-store/);
+    } finally {
+      syncEnabled = false;
+    }
+  });
+
+  it('respects the requested party package and effective dashboard filter', async () => {
+    const url = '/default/rdmp/admin/parties';
+    try {
+      dashboardFilter = 'party';
+      assert.equal((await get(url, f.headers)).status, 200);
+      assert.equal(dashboardLocals.recordType, 'party');
+      assert.equal(dashboardLocals.adminDashboard, true);
+      assert.equal(dashboardLocals.showAdminSideBar, true);
+      assert.equal(dashboardLocals.adminDashboardTitleKey, 'party-title');
+      assert.equal((await get(url + '?packageType=other', f.headers)).status, 200);
+      assert.equal(dashboardLocals.packageType, 'other');
+      assert.equal(dashboardLocals.adminDashboard, undefined);
+      dashboardFilter = 'other';
+      assert.equal((await get(url, f.headers)).status, 200);
+      assert.equal(dashboardLocals.adminDashboard, undefined);
+    } finally {
+      dashboardFilter = undefined;
+    }
+  });
   it('renders public login and persisted create/edit pages with per-request CSP and canonical links', async () => {
     const login = await get('/default/rdmp/user/login');
     assert.equal(login.status, 200, await login.clone().text());
@@ -86,6 +159,47 @@ describe('owned EJS pages on Mongo Express', function () {
     assert.match(await french.text(), /Portail/);
     assert.match(french.headers.get('cache-control')!, /no-store/);
   });
+  it('applies the reference framing policy only to the embedded document and matches script nonces', async () => {
+    for (const suffix of ['api-docs', 'api-docs/reference', 'api-docs/reference/', 'data-grids']) {
+      const response = await get('/default/rdmp/admin/' + suffix, f.headers);
+      assert.equal(response.status, 200);
+      const policy = response.headers.get('content-security-policy')!;
+      const nonce = policy.match(/script-src[^;]*'nonce-([^']+)'/)?.[1];
+      assert(nonce);
+      assert((await response.text()).includes('nonce="' + nonce + '"'));
+      if (suffix.startsWith('api-docs/reference')) {
+        assert.equal(response.headers.get('x-frame-options'), 'SAMEORIGIN');
+        assert.match(policy, /frame-ancestors 'self'/);
+        assert.doesNotMatch(policy, /style-src[^;]*nonce-/);
+      } else {
+        assert.match(policy, /style-src[^;]*nonce-/);
+        assert.doesNotMatch(policy, /frame-ancestors 'self'/);
+      }
+    }
+  });
+  it('keeps reference-only framing when CSP is disabled', async () => {
+    const original = boundPages.csp;
+    try {
+      boundPages.csp = { ...original, enabled: false };
+      for (const suffix of ['api-docs', 'api-docs/reference', 'api-docs/reference/', 'data-grids']) {
+        const response = await get('/default/rdmp/admin/' + suffix, f.headers);
+        assert.equal(response.status, 200);
+        assert.equal(response.headers.has('content-security-policy'), false);
+        assert.equal(response.headers.has('content-security-policy-report-only'), false);
+        assert.equal(response.headers.get('x-frame-options') === 'SAMEORIGIN', suffix.startsWith('api-docs/reference'));
+      }
+    } finally {
+      boundPages.csp = original;
+    }
+  });
+  it('keeps the deployment prefix for the active overview, logo and language query', async () => {
+    const response = await get('/default/rdmp/admin?keep=yes', f.headers);
+    assert.equal(response.status, 200);
+    const html = await response.text();
+    assert.match(html, /rb-admin-sidebar-home[^>]*aria-current="page"/);
+    assert.match(html, /rb-admin-site-logo/);
+    assert(html.includes('/portal/default/rdmp/admin?keep=yes&amp;lng='));
+  });
   it('renders each installed page shell and preserves missing resources and redirect outcomes', async () => {
     for (const route of pageRoutes.filter(
       route => !route.path.includes(':oid') && route.action !== 'renderDashboardView'
@@ -96,9 +210,12 @@ describe('owned EJS pages on Mongo Express', function () {
         .replace(':name', 'example')
         .replace(':appConfigId', 'menu');
       const response = await get(url, f.headers);
-      const expected = route.action === 'redirectLegacyConsolidatedDashboard' ? 302 : 200;
+      const expected = route.action === 'figshareSyncIndex' ? 404 : route.action === 'redirectLegacyConsolidatedDashboard' ? 302 : 200;
       assert.equal(response.status, expected, url + ' ' + (await response.clone().text()));
       if (expected === 200) assert.match(response.headers.get('content-type')!, /html/);
+      if (route.path.includes('/admin/') && expected === 200) {
+        assert.match(response.headers.get('cache-control')!, /no-store/);
+      }
     }
     assert.equal((await get('/default/rdmp/admin/appconfig/edit/absent', f.headers)).status, 404);
     assert.equal((await get('/default/rdmp/dashboard-view/absent', f.headers)).status, 404);
@@ -112,11 +229,22 @@ describe('owned EJS pages on Mongo Express', function () {
   });
   it('retains deployment paths and private cache headers through a real trusted proxy', async () => {
     const proxy = createServer((req, res) => {
+      const origin = new URL(f.url);
+      const target = URL.parse(req.url ?? '/', origin);
+      if (!target) {
+        res.writeHead(400).end();
+        return;
+      }
+      if (target.origin !== origin.origin || target.username || target.password) {
+        res.writeHead(400).end();
+        return;
+      }
       const upstream = request(
-        new URL(req.url!, f.url),
+        origin,
         {
           method: req.method,
-          headers: { ...req.headers, 'x-forwarded-host': 'institution.example.invalid', 'x-forwarded-proto': 'https' },
+          path: target.pathname + target.search,
+          headers: { ...req.headers, host: origin.host, 'x-forwarded-host': 'institution.example.invalid', 'x-forwarded-proto': 'https' },
         },
         response => {
           res.writeHead(response.statusCode!, response.headers);
@@ -130,6 +258,13 @@ describe('owned EJS pages on Mongo Express', function () {
     await once(proxy, 'listening');
     try {
       const url = 'http://127.0.0.1:' + (proxy.address() as { port: number }).port;
+      const invalid = await new Promise<number | undefined>((resolve, reject) => {
+        request(url, { path: '//invalid.example/' }, response => {
+          response.resume();
+          resolve(response.statusCode);
+        }).on('error', reject).end();
+      });
+      assert.equal(invalid, 400);
       const page = await fetch(url + '/portal/default/rdmp/user/login');
       assert.equal(page.status, 200);
       const body = await page.text();
@@ -243,12 +378,25 @@ describe('owned EJS pages on Mongo Express', function () {
     const svg = Buffer.from(
       '<svg xmlns="http://www.w3.org/2000/svg" width="20" height="20"><rect width="20" height="20" fill="red"/></svg>'
     );
-    await f.logos.putLogo({ branding: 'default', portal: 'rdmp', fileBuffer: svg, contentType: 'image/svg+xml' });
-    await f.logos.putFavicon({ branding: 'default', portal: 'rdmp', fileBuffer: svg, contentType: 'image/svg+xml' });
+    const initial = await f.pageBranding.getAdminState('default');
+    const image = { branding: 'default', portal: 'rdmp', fileBuffer: svg, contentType: 'image/svg+xml' };
+    const logo = await f.logos.putLogo({ ...image, expectedDraftRevision: initial.draft.revision });
+    assert.equal(logo.state.draft.revision, initial.draft.revision + 1);
+    const favicon = await f.logos.putFavicon({ ...image, expectedDraftRevision: logo.state.draft.revision });
+    assert.equal(favicon.state.draft.revision, logo.state.draft.revision + 1);
+    assert.deepEqual(favicon.state.active.images, initial.active.images);
+    const published = await f.pageBranding.publish('default', 'rdmp', f.user, {
+      expectedVersion: favicon.state.active.version,
+      expectedDraftRevision: favicon.state.draft.revision,
+    });
+    assert.equal(published.state.active.images.logo?.storageKey, logo.storageKey);
+    assert.equal(published.state.active.images.favicon?.storageKey, favicon.storageKey);
     for (const name of ['logo', 'favicon']) {
       const response = await get('/default/rdmp/images/' + name);
       assert.equal(response.status, 200);
       assert.match(response.headers.get('content-type')!, /image\/svg/);
+      const bytes = Buffer.from(await response.clone().arrayBuffer());
+      assert.equal(createHash('sha256').update(bytes).digest('hex'), name === 'logo' ? logo.hash : favicon.hash);
       assert.match(await response.text(), /<svg/);
       assert.equal(
         (await get('/default/rdmp/images/' + name, { 'If-None-Match': response.headers.get('etag')! })).status,

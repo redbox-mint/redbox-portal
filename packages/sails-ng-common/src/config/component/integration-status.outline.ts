@@ -15,8 +15,19 @@ import {
 export const IntegrationStatusComponentName = "IntegrationStatusComponent" as const;
 export type IntegrationStatusComponentNameType = typeof IntegrationStatusComponentName;
 
+export interface VersionedPdfConfig {
+    prefix: string;
+    downloadLabel?: string;
+    fileName?: string;
+    /** Name of the existing form Save button whose action the panel can reuse. */
+    saveButton?: string;
+    /** Name of the form section containing the support links. */
+    supportField?: string;
+}
+
 export interface IntegrationStatusFieldComponentConfigFrame extends FieldComponentConfigFrame {
     integrationNames?: string[];
+    versionedPdf?: VersionedPdfConfig;
     pollIntervalMs?: number;
     maxPollAttempts?: number;
     // Duration (ms) after a save during which the panel rapid-polls for status,

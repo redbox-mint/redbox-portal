@@ -23,7 +23,7 @@ headers {
 script:pre-request {
   const bruHelper = require("./bruno-helpers.js");
   bruHelper.setCookies({bru, req});
-  await require("./bruno-helpers.js").csrf({bru, req});
+  await require("./bruno-helpers.js").csrf({bru, req, session: "cookie"});
 }
 
 tests {
@@ -32,4 +32,8 @@ tests {
     expect(res.getBody().status).to.equal('finished');
     expect(res.getBody().date_completed).to.be.a('string').and.not.equal('');
   });
+}
+
+script:post-response {
+  require("./bruno-helpers.js").capture(bru, req, res, "cookie", "rotate");
 }

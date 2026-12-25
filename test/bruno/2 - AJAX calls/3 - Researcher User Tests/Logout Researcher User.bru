@@ -25,11 +25,16 @@ headers {
 script:pre-request {
   const bruHelper = require("./bruno-helpers.js");
   bruHelper.setCookies({bru, req});
-  await require("./bruno-helpers.js").csrf({bru, req});
+  await require("./bruno-helpers.js").csrf({bru, req, session: "cookie"});
 }
 tests {
+  const finalResult = await require("./bruno-helpers.js").finalResponse(bru, req, res, "logout");
   test("Status code is 200", function () {
-      expect(res.getStatus()).to.equal(200);
+      expect(finalResult.status).to.equal(200);
   });
 
+}
+
+script:post-response {
+  require("./bruno-helpers.js").capture(bru, req, res, "cookie", "logout");
 }

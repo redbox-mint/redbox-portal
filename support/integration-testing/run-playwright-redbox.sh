@@ -3,16 +3,31 @@
 set -euo pipefail
 set -o xtrace
 
-cd /opt/redbox-portal
-
 mode="${RBPORTAL_PLAYWRIGHT_MODE:-image}"
-stamp_file=".tmp/playwright/build-stamp"
+if [[ "$0" == /mnt/source/* ]]; then
+  mode=mount
+  rm -f /mnt/results/build-stamp
+  state=/mnt/source/support/integration-testing/playwright-build-state.cjs
+  work=$(node "$state" stage playwright)
+  [[ "$work" =~ ^/tmp/redbox-portal-[[:alnum:]]+$ && -d "$work" && ! -L "$work" ]]
+  cd "$work"
+  export REDBOX_APPLICATION_CONFIG="$PWD/support/integration-testing/express-integration.config.cjs"
+  ln -s /mnt/source/support/resources/development/bootstrap-data bootstrap-data
+  ln -s /mnt/bundles.json playwright-application-bundles.json
+  mkdir -p /mnt/results/logs .tmp/playwright
+  ln -s /mnt/results/logs .tmp/playwright/logs
+else
+  [[ "$mode" == image ]]
+  cd /opt/redbox-portal
+fi
 
 workspace_bundle_directories() {
   node - <<'NODE'
 const fs = require('node:fs');
 const manifest = JSON.parse(fs.readFileSync('playwright-application-bundles.json', 'utf8'));
-if (!manifest.length || new Set(manifest.map(app => app.name)).size !== manifest.length) {
+if (!Array.isArray(manifest) || manifest.some(app => !app.name || typeof app.directory !== 'string' ||
+    !app.directory.startsWith('assets/angular/') || app.directory.split('/').includes('..')) ||
+    !manifest.length || new Set(manifest.map(app => app.name)).size !== manifest.length) {
   throw new Error('Invalid Angular application bundle manifest.');
 }
 for (const app of manifest) process.stdout.write(`${app.directory}\n`);
@@ -32,7 +47,7 @@ verify_bundles() {
   if [[ ! -f assets/js/index.bundle.js && ! -f .tmp/public/js/index.bundle.js && ! -f .tmp/public/default/default/js/index.bundle.js ]]; then
     missing+=("webpack:index.bundle.js")
   fi
-  for shared_asset in css js/jquery.min.js js/bootstrap.bundle.min.js; do
+  for shared_asset in css js/jquery.min.js js/bootstrap.bundle.min.js js/redoc.standalone.js; do
     case "$shared_asset" in
       css)
         candidates=(
@@ -64,22 +79,58 @@ if [[ "$mode" == "mount" ]]; then (
   # Compilers need more heap than the running portal. Keep its runtime limit.
   export NODE_OPTIONS=--max-old-space-size=4096
   npm ci --include=dev --ignore-scripts --strict-peer-deps --no-audit
-  # Build the mounted graph in dependency order using its committed locks.
-  # Remove generated output so renamed/deleted source files cannot survive.
+  # Install the shared compiler config and toolchain before any workspace build.
+  # The tools themselves import Core declarations and must compile after Core.
+  workspaces=(redbox-dev-tools agenda-sqs-backend raido rva-registry sails-ng-common redbox-core redbox-mcp sails-hook-redbox-storage-mongo redbox-hook-dev sails-hook-redbox-pdfgen)
+  for workspace in "${workspaces[@]}"; do
+    (
+      cd "packages/$workspace"
+      npm ci --include=dev --ignore-scripts --strict-peer-deps --no-audit
+    )
+  done
+  [[ -f packages/redbox-dev-tools/config/tsconfig.base.json ]]
+  [[ -f packages/redbox-dev-tools/node_modules/@tsconfig/node24/tsconfig.json ]]
   prepare_package() (
     cd "packages/$1"
-    npm ci --include=dev --ignore-scripts --strict-peer-deps --no-audit
     rm -rf dist
     npm run "$2"
   )
+  prepare_package agenda-sqs-backend build
   prepare_package raido build
   prepare_package rva-registry build
-  prepare_package agenda-sqs-backend build
   prepare_package sails-ng-common compile
+  (cd packages/redbox-core && npm run check:prisma)
   prepare_package redbox-core build
+  [[ -s packages/redbox-core/dist/index.d.ts && -s packages/redbox-core/dist/index.js ]]
+  prepare_package redbox-mcp build
+  prepare_package redbox-dev-tools build
+  [[ -s packages/redbox-dev-tools/dist/bin/run-hook-tsc.js ]]
   prepare_package sails-hook-redbox-storage-mongo build
   prepare_package redbox-hook-dev build
+  prepare_package sails-hook-redbox-pdfgen compile
   node_modules/.bin/tsc -p tsconfig.json
+  # The test image omits these workspace copies so the portal shares driver types.
+  # Move only the disposable stage's copies after compiling standalone packages.
+  [[ "$PWD" == "$work" && "$work" == /tmp/redbox-portal-* ]]
+  for workspace in redbox-core redbox-mcp sails-hook-redbox-storage-mongo; do
+    for module in mongodb bson; do
+      local_module="packages/$workspace/node_modules/$module"
+      if [[ -e "$local_module" ]]; then
+        mv "$local_module" ".standalone-$workspace-$module"
+      fi
+    done
+  done
+  node -e '
+    const { createRequire } = require("node:module");
+    const { resolve } = require("node:path");
+    const assert = require("node:assert/strict");
+    for (const name of ["redbox-core", "redbox-mcp", "sails-hook-redbox-storage-mongo"]) {
+      const local = createRequire(resolve("packages", name, "package.json"));
+      for (const driver of ["mongodb", "bson"]) assert.equal(local.resolve(driver), require.resolve(driver));
+    }
+    for (const pkg of ["@researchdatabox/redbox-core/portal", "@researchdatabox/sails-ng-common",
+        "redoc/package.json", "ts-node/register", "saxes", "mocha", "nyc"]) require.resolve(pkg);
+  '
   (
       angular_node_version="$(cat .nvmrc)"
       if [[ -x "/opt/redbox-build-node/v${angular_node_version}/bin/node" ]]; then
@@ -105,16 +156,12 @@ if [[ "$mode" == "mount" ]]; then (
   )
   rm -rf .tmp/public
   npm run webpack
-  mkdir -p "$(dirname "$stamp_file")"
-  node support/integration-testing/playwright-build-state.cjs write
   verify_bundles
+  node "$state" publish "$PWD" /mnt/results
 )
 else
   verify_bundles
 fi
-
-# Redoc is needed only while building the browser bundle.
-rm -rf node_modules/redoc
 
 export RBPORTAL_COVERAGE_DIR="${RBPORTAL_COVERAGE_DIR:-/tmp/coverage/playwright}"
 export NYC_OUTPUT="${NYC_OUTPUT:-/tmp/nyc_output_playwright}"
@@ -128,4 +175,4 @@ exec node_modules/.bin/nyc --no-clean \
   --temp-dir "$NYC_OUTPUT" \
   --report-dir "$RBPORTAL_COVERAGE_DIR" \
   --reporter=lcov --exclude-after-remap=false \
-  node app.integrationtest.js
+  node app.express.cjs

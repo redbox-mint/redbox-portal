@@ -1,22 +1,25 @@
-import { referenceFixtures } from '../helpers/serviceRepositories';
-const collaborators: any = {};
 import { repositoryFixtures } from '../helpers/repositoryFixtures';
+import assert from 'node:assert/strict';
 import { createSinonStubLogger } from '../logger.test';
 
 let expect: Chai.ExpectStatic;
 import('chai').then(mod => (expect = mod.expect));
 import * as sinon from 'sinon';
-import { installRepositoryFixtures, restoreRepositoryFixtures, createDomainFixture, createQueryObject } from './testHelper';
+import { setupServiceTestGlobals, cleanupServiceTestGlobals, createMockSails, createQueryObject } from './testHelper';
 import { of } from 'rxjs';
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { DateTime } from 'luxon';
+import { Readable } from 'node:stream';
+import csvParser = require('csv-parser');
 
 describe('ReportsService', function () {
-  let fixture: any;
+  let mockSails: any;
   let ReportsService: any;
   let mockReport: any;
 
   beforeEach(function () {
-    fixture = createDomainFixture({
+    mockSails = createMockSails({
       config: {
         appPath: '/app',
         search: {
@@ -24,7 +27,7 @@ describe('ReportsService', function () {
         },
       },
       log: createSinonStubLogger(sinon),
-      collaborators: {
+      services: {
         solrsearchservice: {
           searchAdvanced: sinon.stub().resolves({ response: { docs: [] } }),
         },
@@ -50,13 +53,14 @@ describe('ReportsService', function () {
       destroyOne: sinon.stub().resolves({ id: 'report-1' }),
     };
 
-    installRepositoryFixtures();
+    setupServiceTestGlobals(mockSails);
     repositoryFixtures.RBReport = mockReport;
-    collaborators.BrandingService = {
+    (global as any).BrandingService = {
       getFullPath: sinon.stub().returns('http://portal'),
     };
-    collaborators.NamedQueryService = {
-      getNamedQueryConfig: sinon.stub().resolves({}),
+    (global as any).NamedQueryService = {
+      getNamedQueryConfig: sinon.stub().resolves({ collectionName: 'record', mongoQuery: {}, queryParams: {}, resultObjectMapping: {} }),
+      resolveBrandScope: sinon.stub().returns({}),
       performNamedQueryFromConfig: sinon.stub().resolves({
         summary: { numFound: 1, start: 0, page: 1 },
         records: [{ title: 'Record 1', id: '1' }],
@@ -64,14 +68,20 @@ describe('ReportsService', function () {
     };
 
     const { Services } = require('../../src/services/ReportsService');
-    ReportsService = new Services.Reports({ reports: referenceFixtures().reports, get namedQueries() { return collaborators.NamedQueryService; }, get search() { return fixture.collaborators.solrsearchservice; }, config: fixture.config, log: fixture.log, portalUrl: parameters => collaborators.BrandingService.getFullPath(parameters.branding, parameters.portal) });
+    ReportsService = new Services.Reports();
+    const { Services: EditorServices } = require('../../src/services/NamedQueryEditorService');
+    Reflect.set(globalThis, 'NamedQueryEditorService', new EditorServices.NamedQueryEditor());
+    Reflect.set(globalThis, 'DomSanitizerService', { sanitizeWithProfile: (value: string) => value });
+    ReportsService.searchService = mockSails.services.solrsearchservice;
   });
 
   afterEach(function () {
-    restoreRepositoryFixtures();
+    cleanupServiceTestGlobals();
     delete repositoryFixtures.RBReport;
-    delete collaborators.BrandingService;
-    delete collaborators.NamedQueryService;
+    delete (global as any).BrandingService;
+    delete (global as any).NamedQueryService;
+    Reflect.deleteProperty(globalThis, 'NamedQueryEditorService');
+    Reflect.deleteProperty(globalThis, 'DomSanitizerService');
     sinon.restore();
   });
 
@@ -129,6 +139,40 @@ describe('ReportsService', function () {
 
       expect(createStub.called).to.be.false;
     });
+
+    it('repairs an unchanged stock RDMP report through bootstrap, guarded against concurrent edits', async function () {
+      const definition = JSON.parse(readFileSync(resolve(__dirname, '../../../../bootstrap-data/reports/rdmpRecords.json'), 'utf8'));
+      stubFileOps({ readdir: sinon.stub().resolves([{ name: 'rdmpRecords.json', isFile: () => true }]),
+        readFile: sinon.stub().resolves(JSON.stringify(definition)) });
+      const existing = { ...definition, name: 'rdmpRecords', key: 'brand-1_rdmpRecords', updatedAt: new Date('2026-01-01'),
+        columns: definition.columns.map((column: { property: string }) => column.property === 'lastSaveDate' ? { ...column, property: 'dateModified' } : column) };
+      mockReport.findOne.resolves(existing);
+      await ReportsService.bootstrapData({ id: 'brand-1' });
+      sinon.assert.calledOnceWithExactly(mockReport.updateOne, { key: existing.key, updatedAt: existing.updatedAt });
+      sinon.assert.calledOnceWithExactly(mockReport.updateOne.firstCall.returnValue.set, { columns: definition.columns });
+      expect(existing.columns.find((column: { label: string }) => column.label === 'Date Modified').property).to.equal('dateModified');
+      mockReport.updateOne.resetHistory();
+      mockReport.findOne.resolves({ ...existing, columns: definition.columns });
+      await ReportsService.bootstrapData({ id: 'brand-1' });
+      sinon.assert.notCalled(mockReport.updateOne);
+    });
+
+    for (const customisation of ['title', 'column', 'filter', 'query']) {
+      it(`preserves a customized stock RDMP report (${customisation})`, async function () {
+        const definition = JSON.parse(readFileSync(resolve(__dirname, '../../../../bootstrap-data/reports/rdmpRecords.json'), 'utf8'));
+        stubFileOps({ readdir: sinon.stub().resolves([{ name: 'rdmpRecords.json', isFile: () => true }]),
+          readFile: sinon.stub().resolves(JSON.stringify(definition)) });
+        const existing = { ...definition, name: 'rdmpRecords', key: 'brand-1_rdmpRecords', updatedAt: new Date(),
+          columns: definition.columns.map((column: { property: string }) => column.property === 'lastSaveDate' ? { ...column, property: 'dateModified' } : column) };
+        if (customisation === 'title') existing.title = 'Custom report';
+        if (customisation === 'column') existing.columns[0].label = 'Custom column';
+        if (customisation === 'filter') existing.filter = [];
+        if (customisation === 'query') existing.databaseQuery = { queryName: 'customQuery' };
+        mockReport.findOne.resolves(existing);
+        await ReportsService.bootstrapData({ id: 'brand-1' });
+        sinon.assert.notCalled(mockReport.updateOne);
+      });
+    }
 
     it('should be a no-op when the bootstrap data directory is missing', async function () {
       const defBrand = { id: 'brand-1' };
@@ -235,6 +279,20 @@ describe('ReportsService', function () {
       expect(result[1].readOnlyReason).to.equal('Solr reports are read-only in this version');
     });
 
+    it('does not write normalized optional properties during a no-op report save', async function () {
+      const existing = { ...databaseConfig, name: 'scu-rdmps',
+        filter: [{ type: 'text', paramName: 'title', message: 'Filter by title' }],
+        columns: [{ label: 'Title', property: 'title', customHookOption: 'retain' }],
+      };
+      mockReport.findOne.returns(createQueryObject(existing));
+      const draft = await ReportsService.getConfig(brand, existing.name);
+      const result = await ReportsService.updateConfig(brand, existing.name, draft);
+      expect(result).to.deep.equal(draft);
+      expect(mockReport.updateOne.called).to.be.false;
+      expect(existing.columns[0]).not.to.have.property('hide');
+      expect(existing.filter[0]).not.to.have.property('database');
+    });
+
     it('should normalize the legacy filter message typo', async function () {
       mockReport.find.returns(
         createQueryObject([
@@ -265,7 +323,7 @@ describe('ReportsService', function () {
 
       const result = await ReportsService.createConfig(brand, databaseConfig);
 
-      expect(collaborators.NamedQueryService.getNamedQueryConfig.calledWith(brand, 'testQuery')).to.be.true;
+      expect((global as any).NamedQueryService.getNamedQueryConfig.calledWith(brand, 'testQuery')).to.be.true;
       expect(mockReport.create.calledOnce).to.be.true;
       expect(mockReport.create.firstCall.args[0]).to.deep.include({
         name: 'database-report',
@@ -287,8 +345,25 @@ describe('ReportsService', function () {
       }
     });
 
+    it('preserves legacy saves with invalid templates, unknown columns and stale parameter bindings', async function () {
+      const legacy = {
+        ...databaseConfig,
+        filter: [{ type: 'date-range', paramName: 'dates', property: '', message: '',
+          database: { fromProperty: 'deletedParameter', toProperty: 'dateCreated' } }],
+        columns: [{ label: 'Hook output', property: 'metadata.hookOutput', template: '{{#each missing}}', exportTemplate: '{{broken' }],
+      };
+      const before = JSON.stringify(legacy);
+      mockReport.create.returns(createQueryObject({ id: 'legacy', ...legacy }));
+      await ReportsService.createConfig(brand, legacy);
+      mockReport.findOne.returns(createQueryObject({ id: 'legacy', ...legacy }));
+      await ReportsService.updateConfig(brand, legacy.name, { ...legacy, title: 'Updated legacy report' });
+      expect(mockReport.create.firstCall.args[0].columns[0]).to.deep.include(legacy.columns[0]);
+      expect(mockReport.updateOne.lastCall.returnValue.set.firstCall.args[0].filter).to.deep.equal(legacy.filter);
+      expect(JSON.stringify(legacy)).to.equal(before);
+    });
+
     it('should validate required fields and named query existence before persisting', async function () {
-      collaborators.NamedQueryService.getNamedQueryConfig.resolves(null);
+      (global as any).NamedQueryService.getNamedQueryConfig.resolves(null);
 
       try {
         await ReportsService.createConfig(brand, { ...databaseConfig, databaseQuery: { queryName: 'missingQuery' } });
@@ -320,7 +395,7 @@ describe('ReportsService', function () {
     });
 
     it('should return not found before validating a missing report update body', async function () {
-      collaborators.NamedQueryService.getNamedQueryConfig.resolves(null);
+      (global as any).NamedQueryService.getNamedQueryConfig.resolves(null);
 
       try {
         await ReportsService.updateConfig(brand, 'missing-report', {
@@ -333,7 +408,7 @@ describe('ReportsService', function () {
         expect(error.message).to.equal("Report 'missing-report' not found");
       }
 
-      expect(collaborators.NamedQueryService.getNamedQueryConfig.called).to.be.false;
+      expect((global as any).NamedQueryService.getNamedQueryConfig.called).to.be.false;
       expect(mockReport.updateOne.called).to.be.false;
     });
 
@@ -404,16 +479,16 @@ describe('ReportsService', function () {
       req.param.withArgs('dateRange_toDate').returns('2024-01-31T23:59:59.999Z');
       req.param.withArgs('title').returns('Test title');
 
-      const result = await ReportsService.previewConfig(brand, databaseConfig, req);
+      const result = await ReportsService.previewConfig(brand, databaseConfig, req, { portal: 'rdmp', caller: { brand, user: { username: 'author' } } });
 
-      expect(collaborators.NamedQueryService.performNamedQueryFromConfig.calledOnce).to.be.true;
-      expect(collaborators.NamedQueryService.performNamedQueryFromConfig.firstCall.args[1]).to.deep.equal({
+      expect((global as any).NamedQueryService.performNamedQueryFromConfig.calledOnce).to.be.true;
+      expect((global as any).NamedQueryService.performNamedQueryFromConfig.firstCall.args[1]).to.deep.equal({
         dateFrom: '2024-01-01T00:00:00.000Z',
         dateTo: '2024-01-31T23:59:59.999Z',
         title: 'Test title',
       });
-      expect(collaborators.NamedQueryService.performNamedQueryFromConfig.firstCall.args[3]).to.equal(0);
-      expect(collaborators.NamedQueryService.performNamedQueryFromConfig.firstCall.args[4]).to.equal(100);
+      expect((global as any).NamedQueryService.performNamedQueryFromConfig.firstCall.args[3]).to.equal(0);
+      expect((global as any).NamedQueryService.performNamedQueryFromConfig.firstCall.args[4]).to.equal(100);
       expect(result.success).to.equal(true);
       expect(result.records).to.deep.equal([{ title: 'Record 1', id: '1' }]);
     });
@@ -431,6 +506,25 @@ describe('ReportsService', function () {
     });
   });
 
+  describe('GraphQL report version and caller guards', () => {
+    const report = { name: 'graphql-report', title: 'GraphQL report', reportSource: 'database', databaseQuery: { queryName: 'graphql' }, columns: [], filter: [], solrQuery: null };
+    const brand = { id: 'brand-1' };
+    beforeEach(() => {
+      Reflect.get(globalThis, 'NamedQueryService').getNamedQueryConfig.resolves({ source: 'graphql', graphql: { document: 'query { records }', variables: {}, resultPath: [] } });
+      mockReport.findOne.returns(createQueryObject(report));
+    });
+    it('rejects unversioned definitions before create, update or preview', async () => {
+      for (const operation of [() => ReportsService.createConfig(brand, report), () => ReportsService.updateConfig(brand, report.name, report), () => ReportsService.previewConfig(brand, report, { param: sinon.stub() })])
+        await assert.rejects(operation, /REPORT_QUERY_CHANGED/);
+      expect(Reflect.get(globalThis, 'NamedQueryService').performNamedQueryFromConfig.called).to.equal(false);
+    });
+    it('requires a trusted caller before rows or CSV execution', async () => {
+      for (const operation of [() => ReportsService.getResults(brand, report.name, { param: sinon.stub() }), () => ReportsService.getCSVResult(brand, report.name, { param: sinon.stub() })])
+        await assert.rejects(operation, /GRAPHQL_CONTEXT_REQUIRED/);
+      expect(Reflect.get(globalThis, 'NamedQueryService').performNamedQueryFromConfig.called).to.equal(false);
+    });
+  });
+
   describe('getResults', function () {
     it('should get results from database', async function () {
       const brand = { id: 'brand-1' };
@@ -443,9 +537,10 @@ describe('ReportsService', function () {
       };
       mockReport.findOne.returns(createQueryObject(reportModel));
 
-      const result = await ReportsService.getResults(brand, 'report-1', req);
+      const result = await ReportsService.getResults(brand, 'report-1', req, 0, 10, { username: 'caller' });
+      expect((global as any).NamedQueryService.performNamedQueryFromConfig.firstCall.args[5]).to.deep.equal({ username: 'caller' });
 
-      expect(collaborators.NamedQueryService.performNamedQueryFromConfig.called).to.be.true;
+      expect((global as any).NamedQueryService.performNamedQueryFromConfig.called).to.be.true;
       expect(result.total).to.equal(1);
       expect(result.records).to.have.length(1);
     });
@@ -464,22 +559,53 @@ describe('ReportsService', function () {
       };
       mockReport.findOne.returns(createQueryObject(reportModel));
 
-      fixture.collaborators.solrsearchservice.searchAdvanced.resolves({
+      mockSails.services.solrsearchservice.searchAdvanced.resolves({
         response: { numFound: 5, start: 0, docs: [{}, {}, {}, {}, {}] },
       });
 
       const result = await ReportsService.getResults(brand, 'report-1', req);
 
-      expect(fixture.collaborators.solrsearchservice.searchAdvanced.called).to.be.true;
-      const params = fixture.collaborators.solrsearchservice.searchAdvanced.firstCall.args[2] as URLSearchParams;
+      expect(mockSails.services.solrsearchservice.searchAdvanced.called).to.be.true;
+      const params = mockSails.services.solrsearchservice.searchAdvanced.firstCall.args[2] as URLSearchParams;
       expect(params.getAll('fq')).to.deep.equal(['metaMetadata_brandId:brand-1', 'metadata_title:research & data*']);
       expect(result.total).to.equal(5);
       expect(result.records).to.have.length(5);
     });
   });
 
-  describe('getCSVResult', function () {
-    it('should return CSV string', async function () {
+  describe('getCSVResult', function() {
+    it('round-trips templated text through CSV while retaining formula protection and HTML escaping', async function() {
+      const special = 'A "quoted", café & <study>\nsecond line';
+      const template = '{{title}}';
+      mockReport.findOne.returns(createQueryObject({
+        reportSource: 'database',
+        databaseQuery: { queryName: 'testQuery' },
+        columns: [{ label: 'Title', property: 'title', exportTemplate: template }]
+      }));
+      NamedQueryService.performNamedQueryFromConfig = sinon.stub().resolves({
+        summary: { numFound: 2, start: 0, page: 1 },
+        records: [{ title: special }, { title: '=SUM(1,2)' }]
+      });
+      const escaped = 'A &quot;quoted&quot;, café &amp; &lt;study&gt;\nsecond line';
+      expect(ReportsService.runTemplate({ title: special }, { template })).to.equal(escaped);
+
+      const csv = await ReportsService.getCSVResult({ id: 'brand-1' }, 'report-1', { param: sinon.stub() });
+      const rows: Record<string, string>[] = [];
+      await new Promise<void>((resolve, reject) => {
+        Readable.from([csv]).pipe(csvParser())
+          .on('data', (row: Record<string, string>) => rows.push(row))
+          .on('end', resolve).on('error', reject);
+      });
+      expect(rows).to.deep.equal([{ Title: special }, { Title: "'=SUM(1,2)" }]);
+      expect(ReportsService.runTemplate({ title: special }, { template })).to.equal(escaped);
+      // Also protect the opposite compilation order from leaking CSV options.
+      const otherTemplate = '{{title}}!';
+      expect(ReportsService.getDataRows({ columns: [{ label: 'Title', property: 'title', template: otherTemplate }] }, [{ title: special }], {}))
+        .to.deep.equal([[special + '!']]);
+      expect(ReportsService.runTemplate({ title: special }, { template: otherTemplate })).to.equal(escaped + '!');
+    });
+
+    it('should return CSV string', async function() {
       const brand = { id: 'brand-1' };
       const req = { param: sinon.stub() };
 
@@ -493,7 +619,8 @@ describe('ReportsService', function () {
       };
       mockReport.findOne.returns(createQueryObject(reportModel));
 
-      const result = await ReportsService.getCSVResult(brand, 'report-1', req);
+      const result = await ReportsService.getCSVResult(brand, 'report-1', req, 0, 10, { username: 'caller' });
+      expect((global as any).NamedQueryService.performNamedQueryFromConfig.firstCall.args[5]).to.deep.equal({ username: 'caller' });
 
       expect(result).to.be.a('string');
       expect(result).to.include('Title,ID');
@@ -572,8 +699,27 @@ describe('ReportsService', function () {
     });
   });
 
-  describe('Handlebars Helpers', function () {
-    it('should support shared helpers like formatDate', function () {
+  describe('Handlebars Helpers', function() {
+    it('uses the explicit Sydney zone in exported rows while preserving text and source values', function() {
+      const template = '{{formatDate date_object_modified "dd/MM/yyyy hh:mm a" "Australia/Sydney"}}';
+      const report = { columns: [
+        { label: 'Modified', property: 'date_object_modified', template },
+        { label: 'Title', property: 'title' }
+      ] };
+      const data = [
+        { date_object_modified: '2028-01-01T00:01:00.000Z', title: 'A & B <research>, "quoted"' },
+        { date_object_modified: '2028-07-01T00:01:00.000Z', title: 'July' }
+      ];
+      const before = JSON.stringify(data);
+
+      expect(ReportsService.getDataRows(report, data, {})).to.deep.equal([
+        ['01/01/2028 11:01 AM', 'A & B <research>, "quoted"'],
+        ['01/07/2028 10:01 AM', 'July']
+      ]);
+      expect(JSON.stringify(data)).to.equal(before);
+    });
+
+    it('should support shared helpers like formatDate', function() {
       const report = {
         columns: [
           {
@@ -600,7 +746,7 @@ describe('ReportsService', function () {
 
   describe('exports', function () {
     it('should export all public methods', function () {
-      const exported = ReportsService;
+      const exported = ReportsService.exports();
 
       expect(exported).to.have.property('bootstrapData');
       expect(exported).to.have.property('create');

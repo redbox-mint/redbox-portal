@@ -44,3 +44,7 @@ tests {
       expect(actions).to.include("enable-user");
   });
 }
+
+script:post-response {
+  require("./bruno-helpers.js").capture(bru, req, res, "cookie", "rotate");
+}

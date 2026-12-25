@@ -1,8 +1,16 @@
 module.exports = function (config) {
   const isCI = process.env.CI === 'true';
+  const spinner = require('path').resolve(__dirname, '../../../../assets/images/loading.svg');
 
   config.set({
     basePath: './',
+    files: [
+      { pattern: spinner, included: false, served: true, watched: false },
+    ],
+    proxies: {
+      '/images/loading.svg': '/absolute' + spinner,
+      '/redbox/images/loading.svg': '/absolute' + spinner,
+    },
     frameworks: ['jasmine', '@angular-devkit/build-angular'],
     plugins: [
       require('karma-jasmine'),
@@ -41,10 +49,15 @@ module.exports = function (config) {
     junitReporter: {
       outputDir: require('path').join(__dirname, '../../../../.tmp/junit/frontend-form')
     },
-    reporters: ['progress', 'kjhtml', 'junit'],
+    // The interactive HTML reporter runs before Karma sends completion and coverage.
+    // Headless CI only needs terminal and JUnit results alongside code coverage.
+    reporters: isCI ? ['progress', 'junit'] : ['progress', 'kjhtml', 'junit'],
     port: 9876,
     colors: true,
     logLevel: config.LOG_INFO,
+    // CI can queue the multi-megabyte coverage packet behind console/results.
+    // Keep its heartbeat alive within the existing browser activity deadline.
+    pingTimeout: isCI ? 120000 : 5000,
     browserNoActivityTimeout: 120000,
     browserDisconnectTimeout: 10000,
     browserDisconnectTolerance: 2,

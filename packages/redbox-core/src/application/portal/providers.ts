@@ -1,4 +1,7 @@
 import { hasActiveHttpRequest, drainHttpRequests } from '../../middleware/requestLifetime';
+import { UserModel } from '../../model/storage/UserModel';
+import { getEmailRepository } from '../../persistence/email/runtime';
+import { emailTemplateDefinition, validateEmailTemplate, readEmailTemplateDefault, EmailTemplateError } from '../../integrations/EmailTemplates';
 import { firstValueFrom } from 'rxjs';
 import type { ILogger } from '@researchdatabox/sails-ng-common';
 import type { PortalConfiguration } from '../../configuration/portal';
@@ -65,7 +68,24 @@ export function portalProviderPlan(
     () => ({
       config: config.emailnotification,
       log,
-      templateContext: config,
+      templateContext: { ...config, appUrl: config.server.publicUrl, http: { rootContext: config.server.rootContext } },
+      brand: id => ref.branding.get().getBrandById(id),
+      enrich: (...args) => data.records.get().enrichWithRelatedMetadata(...args),
+      sanitize: body => ref.sanitizer.get().sanitizeEmail(body),
+      resolveTemplate: async (templateId, brandId) => {
+        const mail = config.emailnotification;
+        if (brandId === undefined) return readEmailTemplateDefault(templateId, mail);
+        if (!ref.branding.get().getBrandById(brandId)) throw new Error('Unknown email brand.');
+        emailTemplateDefinition(templateId, mail);
+        const row = await getEmailRepository(owner).live({ brandId, templateId });
+        if (!row) return readEmailTemplateDefault(templateId, mail);
+        validateEmailTemplate(row, true, undefined, mail);
+        if (row.brandId !== brandId || row.templateId !== templateId || row.uid !== JSON.stringify([brandId, templateId])
+          || !Number.isSafeInteger(row.revision) || row.revision < 1)
+          throw new EmailTemplateError('INVALID_TEMPLATE', 'Invalid stored template identity or revision.');
+        const { subject, body, format, id, revision } = row;
+        return { subject, body, format, templateId, brandId, id, revision, source: 'override' };
+      },
       resolveHook: input.resolveEmailHook,
       runAcceptedWork: operation => runAcceptedPersistenceWork(owner, operation),
       retainFollowup: work => {
@@ -175,6 +195,7 @@ export function portalProviderPlan(
         log,
         translate: key => ref.translation.get().t(key),
         configuration: {
+          resolveBrand: record => doiConfiguration.resolveDoiPublishingBrand(configuration, record),
           record: record => doiConfiguration.resolveDoiPublishingConfig(configuration, record),
           brand: brand => doiConfiguration.resolveDoiPublishingConfigForBrand(configuration, brand),
         },
@@ -252,6 +273,7 @@ export function portalProviderPlan(
       value instanceof FigshareVocabulary.FigshareVocabularyService,
     () => ({
       runAcceptedWork: operation => runAcceptedPersistenceWork(owner, operation),
+      claims: getCacheEntryRepository(owner),
       repository: getVocabularyRepositories(owner),
       log,
       brandName: id => {
@@ -279,9 +301,21 @@ export function portalProviderPlan(
     (value): value is ReturnType<typeof createFigshareProvider> =>
       dictionary(value) && value.service instanceof Figshare.FigshareService,
     () => ({
+      availableBrands: () => ref.branding.get().getAvailable(),
       configuration: figshareConfiguration,
+      webIdentity: {
+        async userById(id) {
+          const account = await firstValueFrom(data.users.get().getUserWithId(id));
+          return account && Object.assign(new UserModel(), account);
+        },
+        enabled: brand => appConfig(brand.name)?.figsharePublishing?.administrationEnabled === true,
+        adminId: brand => ref.roles.get().getAdmin(brand)?.id,
+      },
       records: data.records.get(),
-      user: name => firstValueFrom(data.users.get().getUserWithUsername(name)),
+      user: async name => {
+        const user = await firstValueFrom(data.users.get().getUserWithUsername(name));
+        return user && Object.assign(new UserModel(), user);
+      },
       recordType: (brand, name) => firstValueFrom(ref.types.get().get(brand, name)),
       workflowStep: (type, name) => firstValueFrom(ref.workflows.get().get(type, name)),
       eligible: (...args) => data.intents.currentExecutionEligible(...args),

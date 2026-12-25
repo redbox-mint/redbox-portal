@@ -1,5 +1,7 @@
+import '../../http/express/sessionData';
 export * from './application';
 export * from './host';
+export * from './startupFailure';
 export * from './http';
 export * from './domain';
 export { prepareSelectedPersistenceIndexes } from '../../persistence/maintenance';
