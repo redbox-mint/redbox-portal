@@ -46,7 +46,12 @@ export function credentialExpression(keys: string[], expression: ts.Expression, 
   }
   if (ts.isTemplateExpression(value))
     return (
-      secret(value.head.text) || value.templateSpans.some(span => check(span.expression) || secret(span.literal.text))
+      secret(value.head.text) ||
+      value.templateSpans.some((span, i) => {
+        // Only an interior Basic auth separator can separate two runtime values.
+        const separator = header && span.literal.text === ':' && i < value.templateSpans.length - 1;
+        return check(span.expression) || (!separator && secret(span.literal.text));
+      })
     );
   return secret(literalText(value));
 }
@@ -66,7 +71,7 @@ export function asyncLifecycle(node: ts.Node, arity: 0 | 1) {
     node.parameters.length === arity &&
     !node.parameters.some(p => p.dotDotDotToken || p.initializer || p.questionToken) &&
     node.modifiers?.some(m => m.kind === ts.SyntaxKind.AsyncKeyword) &&
-    !!node.body
+    implemented(node)
   );
 }
 
@@ -198,16 +203,18 @@ export function publicMethods(ast: ts.SourceFile) {
       target.expression.name.text === 'exports' &&
       ts.isNewExpression(target.expression.expression)
     ) {
-      // v4 core service factories expose the explicit list, not the class's
+      // v4 core factories expose the explicit list, not the class's
       // exports() adapter or other helpers. Resolve only the constructed class.
       const constructor = target.expression.expression.expression;
-      if (!ts.isPropertyAccessExpression(constructor) || constructor.expression.getText() !== 'Services') {
+      if (!ts.isPropertyAccessExpression(constructor) || !ts.isIdentifier(constructor.expression)) {
         uncertain = true;
         return;
       }
+      const namespace = constructor.expression.text;
       const classes = ast.statements.flatMap(statement =>
         ts.isModuleDeclaration(statement) &&
-        statement.name.text === 'Services' &&
+        ts.isIdentifier(statement.name) &&
+        statement.name.text === namespace &&
         statement.modifiers?.some(m => m.kind === ts.SyntaxKind.ExportKeyword) &&
         statement.body &&
         ts.isModuleBlock(statement.body)

@@ -185,7 +185,7 @@ export function planCode(
         ts.SyntaxKind.Identifier
     )
       report(file, 'INVALID_POLICY_NAME');
-    if (ids.has(target.toLowerCase()) || name in Object.prototype || name.toLowerCase() === 'index') {
+    if (ids.has(target.toLowerCase()) || name in Object.prototype || (match && name.toLowerCase() === 'index')) {
       report(file, 'CODE_COLLISION');
       continue;
     }
@@ -282,7 +282,7 @@ export function planCode(
       );
       if (credentialInCode(source)) report(port, 'SECRET_REVIEW');
       const exp = defaultExport(source);
-      if (!exp || !asyncLifecycle(exp, 1) || !implemented(exp)) report(port, 'PORT_EXPORT_REVIEW');
+      if (!exp || !asyncLifecycle(exp, 1)) report(port, 'PORT_EXPORT_REVIEW');
       providers.push({
         file: entry,
         target: port,

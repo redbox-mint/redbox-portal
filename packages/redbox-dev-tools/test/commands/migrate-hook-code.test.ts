@@ -64,6 +64,19 @@ describe('migrate-hook code and lifecycle', function () {
     await assert.rejects(apply(saved(), false, false), /CODE_PORT_REQUIRED/);
   });
 
+  it('resolves directory helpers while reserving registry index files', async () => {
+    write('old/typescript/lib/math/index.ts', 'export default (n:number)=>n*2;');
+    write(
+      'old/typescript/api/services/Local.ts',
+      "import double from '../../lib/math'; export default {run(n:number){return double(n)}};"
+    );
+    plan();
+    await apply(saved(), false, false);
+    assert(fs.existsSync(file('new/src/lib/math/index.ts')));
+    write('old/api/services/index.js', 'module.exports={run(){return true}}');
+    assert.match(json(plan()), /CODE_COLLISION/);
+  });
+
   it('resolves JS specifiers to typed modules once and protects edits on rerun', async () => {
     write('old/typescript/lib/double.ts', 'export default (n: number) => n * 2;');
     write(
@@ -221,6 +234,8 @@ describe('migrate-hook code and lifecycle', function () {
     for (const dir of ['clean', 'actual']) write(dir + '/package.json', json({ name: 'sample', version: '1.0.0' }));
     for (const expression of [
       "'Basic ' + Buffer.from('client:private-value').toString('base64')",
+      "Buffer.from(`client:${connection.password}`).toString('base64')",
+      "Buffer.from(`${connection.username}:private-value`).toString('base64')",
       "btoa('client:private-value')",
       "encodeURIComponent(process.env.KEY ?? 'private-value')",
       "`Basic ${btoa('private-value')}`",
@@ -237,6 +252,20 @@ describe('migrate-hook code and lifecycle', function () {
       write('actual/dist/index.js', body);
       assert.throws(() => verifyPackage(file('actual'), file('clean')), /PACKAGE_SECRET_REVIEW/);
     }
+    const doi = fs.readFileSync(path.join(__dirname, '../../../redbox-core/src/services/doi-v2/connection.ts'), 'utf8');
+    const auth = doi.split('\n').find(line => line.includes('Authorization:'));
+    assert(auth);
+    const runtime = 'function request(connection){return {headers:{' + auth + '}}}';
+    write('old/' + source, runtime + ' module.exports={run(connection){return request(connection)}}');
+    write(
+      'new/' + target,
+      runtime.replace('request(connection)', 'request(connection:any)') +
+        ' export default {run(connection:any){return request(connection)}}'
+    );
+    assert.doesNotMatch(json(reviewPorts({ [source]: target })), /SECRET_REVIEW/);
+    await apply(saved(), false, false);
+    for (const dir of ['clean', 'actual']) write(dir + '/dist/index.js', runtime);
+    verifyPackage(file('actual'), file('clean'));
     const body =
       "function headers(token){ return {headers:{Authorization:'Bearer ' + process.env.CLIENT_API_KEY,'x-api-key':encodeURIComponent(token),'Proxy-Authorization':'Basic ' + Buffer.from(token).toString('base64')},apiKey:sails.config.apiKey}; }";
     write(
@@ -256,6 +285,11 @@ describe('migrate-hook code and lifecycle', function () {
       path.join(__dirname, '../resources/hook-migration/v4.6.1-AsynchsService.ts.txt'),
       'utf8'
     );
+    const controller = fs.readFileSync(
+      path.join(__dirname, '../resources/hook-migration/v4.6.1-AsynchController.ts.txt'),
+      'utf8'
+    );
+    assert.deepEqual(read(controller), ['index', 'start', 'progress', 'stop', 'update', 'subscribe', 'unsubscribe']);
     assert.deepEqual(read(stock), ['start', 'update', 'finish', 'get']);
     const source = `export namespace Services {
       export class Other { protected _exportedMethods=['ignored']; }
@@ -296,6 +330,7 @@ describe('migrate-hook code and lifecycle', function () {
       "module.exports=function(sails){return {initialize(done){sails.after(['hook:orm:loaded'],done)}}}"
     );
     for (const fn of [
+      'async (sails:any)=>{}',
       'async function initialize(sails:any,done:()=>void){done()}',
       '(sails:any)=>{sails.ready=true}',
       'async (...args:any[])=>args[1]()',
@@ -307,13 +342,18 @@ describe('migrate-hook code and lifecycle', function () {
   });
 
   it('requires async zero-argument bootstrap and supports default declarations', async () => {
-    write('old/api/bootstrap.js', 'module.exports=function(){};');
-    for (const fn of ['(done:any)=>{done()}', 'async (done:any)=>done()', 'function bootstrap(){return true}']) {
+    write('old/api/bootstrap.js', 'module.exports=function(){ClientService.refreshCache()};');
+    for (const fn of [
+      'async function bootstrap(){}',
+      '(done:any)=>{done()}',
+      'async (done:any)=>done()',
+      'function bootstrap(){return true}',
+    ]) {
       write('new/src/ports/boot.ts', 'export default ' + fn);
       reviewPorts({ 'api/bootstrap.js': 'src/ports/boot.ts' });
       await assert.rejects(apply(saved(), false, false), /PORT_EXPORT_REVIEW/);
     }
-    write('new/src/ports/boot.ts', 'export default async function bootstrap(){}');
+    write('new/src/ports/boot.ts', 'export default async function bootstrap(){await Promise.resolve(true)}');
     reviewPorts({ 'api/bootstrap.js': 'src/ports/boot.ts' });
     await apply(saved(), false, false);
   });
@@ -378,7 +418,7 @@ describe('migrate-hook code and lifecycle', function () {
         "export default {read(req:any,res:any){return res.status(req.apiRoute && req.session.branding==='default' ? 200 : 500).send('read')}};",
       'api/policies/clientOnly.js':
         "export default (req:any,res:any,next:any)=>req.headers['x-client']==='yes' ? next() : res.status(403).send('denied');",
-      'api/bootstrap.js': 'export default async function bootstrap(){}',
+      'api/bootstrap.js': 'export default async function bootstrap(){await Promise.resolve(true)}',
       'index.js': 'export default async (sails:any) => {sails.ready = true};',
     };
     write('old/typescript/api/services/LocalService.ts', 'export default { run(){return 42} };');
