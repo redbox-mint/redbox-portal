@@ -599,6 +599,8 @@ optional parameters, defaults, extrema, up to eight distinct sorted values,
 prefixes, substrings, case variants and date subranges. Exclusive bounds move
 outward by a calendar day for `YYYY-MM-DD` or a millisecond for UTC timestamps.
 Each combination compares counts, membership and order across all pages.
+Each moved field needs a populated match in each applicable context. Different
+records can supply the evidence for different fields.
 This bounded sample cannot establish equivalence for every possible input.
 The baseline runs the pinned v4.6.1 named
 query methods through Waterline 0.15.2 and sails-mongo 2.1.2 on a read-only
@@ -781,7 +783,9 @@ redbox-dev-tools migrate-hook verify --plan review/plan.json --integration --rec
 The probe requires an active starting-step sample. It checks creation, no-edit saves, locked-field preservation, restore and transition
 outcomes. Successful transitions include the configured destination JSON-LD
 context when enabled. No-edit saves require exact equality. The probe first checks that clearing the selected text field passes the
-target schema. The server must then return a blocking validation error.
+target schema. Core resolves the effective validation groups for each operation.
+The controller must accept or reject the empty field accordingly. At least one
+probe must demonstrate a blocking validator in enforce mode.
 Include each source and destination pair declared in `workflowGuards.transitions`.
 Omit `operation` for an unnamed transition. Save guards apply independently
 of edit access on ordinary saves. If the transition actor cannot save in
@@ -985,6 +989,9 @@ do not test filesystem permissions or migrate existing attachments.
   For `UNKNOWN_POPULATED_FIELD` inspect the private export locally. The
   migration leaves that document unchanged. Resume after resolving the rule.
 * For `RECORD_PORTAL_BUILD_FAILED` check the image and package versions.
+  For `RECORD_NO_BLOCKING_VALIDATOR` none of the selected fields triggered a
+  blocking validator. Include an operation and field with an active blocking
+  rule, even when draft saves intentionally disable validation.
   For `RECORD_PORTAL_RUN_FAILED` check initial stages, role restrictions, form policy, operations discovered on persisted forms and
   validation mode on a synthetic fixture. Container output is suppressed to
   protect record values. Missing probes and incomplete coverage block sign-off.

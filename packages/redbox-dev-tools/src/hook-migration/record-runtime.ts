@@ -102,6 +102,7 @@ export function runRecordPortal(build: string, samples: RuntimeSamples, entrypoi
       stdio: ['pipe', input && samples.diagnosticShadow ? 'pipe' : 'ignore', 'ignore'],
       maxBuffer: 8 * 1024 * 1024,
     });
+    if (args[0] === 'run' && result.status === 42) throw new Blocked('RECORD_NO_BLOCKING_VALIDATOR');
     if (result.status !== 0) throw new Blocked('RECORD_PORTAL_' + args[0].toUpperCase() + '_FAILED');
     if (input && samples.diagnosticShadow) {
       try {

@@ -183,8 +183,11 @@ async function enforce(candidate, scenario, write) {
   }
   const bad = await resolve(allowed, true);
   assert.equal(bad.status, 'resolved');
-  assert(bad.shouldBlock && bad.blockingErrors.length);
-  return !!roles;
+  // Core has already evaluated the effective groups, including conditional
+  // membership and operation overrides. A draft may accept the empty field.
+  const blocks = bad.blockingErrors.length > 0;
+  assert.equal(bad.shouldBlock, blocks);
+  return { restricted: !!roles, blocks };
 }
 
 const saved = reply => assert.equal(reply.meta?.outcome ?? reply.status, 'saved');
@@ -194,7 +197,10 @@ async function exercise(samples) {
   await exerciseProbes(samples);
 }
 
+class NoBlockingProbe extends Error {}
+
 async function exerciseProbes({ records, cases }) {
+  let checkedBlockingValidator = false;
   const brand = BrandingService.getDefault();
   // Use the lifted version's own brand-role and condition evaluation.
   const { Services } = require('@researchdatabox/redbox-core/dist/services/RecordsService');
@@ -214,12 +220,12 @@ async function exerciseProbes({ records, cases }) {
       const starting = samples.find(r => !r.deleted);
       assert(starting);
       const fresh = isolated(starting, brand, sails.config.workflow[type][from]);
-      const restricted = await enforce(fresh, scenario, write);
+      const { restricted, blocks } = await enforce(fresh, scenario, write);
       const create = (who, data) => browser(brand, type, who, data, write);
       const before = await sails.models.record.count();
       if (restricted || (write.to && !RecordsService.hasTransitionRoleAuthorization(target, actor(denied), brand)))
         assert.equal((await create(actor(denied), fresh.metadata)).status, 403);
-      else {
+      else if (blocks) {
         // An edit-denied actor can still create when no create restriction applies.
         const invalidCreate = await create(actor(denied), { ...fresh.metadata, [invalid]: '' });
         assert.equal(invalidCreate.meta?.outcome, 'not-saved');
@@ -227,9 +233,13 @@ async function exerciseProbes({ records, cases }) {
       assert.equal(await sails.models.record.count(), before);
       const created = await create(creator, fresh.metadata);
       assert.equal(created.status === 403 ? 403 : created.meta?.outcome, 'saved');
-      const rejected = await create(creator, { ...fresh.metadata, [invalid]: '' });
-      assert.equal(rejected.meta?.outcome, 'not-saved');
-      assert.equal(await sails.models.record.count(), before + 1);
+      const empty = await create(creator, { ...fresh.metadata, [invalid]: '' });
+      if (blocks) {
+        assert.equal(empty.meta?.outcome, 'not-saved');
+        assert.equal(empty.status, 400);
+        checkedBlockingValidator = true;
+      } else saved(empty);
+      assert.equal(await sails.models.record.count(), before + (blocks ? 1 : 2));
       const persisted = await RecordsService.getMeta(String(created.meta.oid));
       assert.equal(persisted.workflow.stage, write.to ?? from);
       const expected = { ...starting.snapshot.metadata };
@@ -307,7 +317,7 @@ async function exerciseProbes({ records, cases }) {
           assert(editorProbe, 'No authorized ordinary editor for this step');
           editor = resolveActor(editorProbe);
         }
-        await enforce(current, editorProbe, write);
+        const { blocks } = await enforce(current, editorProbe, write);
         const { locked: protectedField, invalid: invalidField } = editorProbe;
         if (ordinary) {
           const rule = form.configuration.metadataWritePolicy?.[protectedField];
@@ -321,14 +331,26 @@ async function exerciseProbes({ records, cases }) {
         if (expected) assert.equal(response.status, expected);
         else saved(response);
         await check(from);
-        const rejected = await save(editor, { ...metadata, [invalidField]: '' });
-        assert.equal(rejected.meta?.outcome, 'not-saved');
+        const empty = { ...metadata, [invalidField]: '' };
+        if (blocks) {
+          const rejected = await save(editor, empty);
+          assert.equal(rejected.meta?.outcome, 'not-saved');
+          assert.equal(rejected.status, 400);
+          checkedBlockingValidator = true;
+        } else {
+          // An accepted submission may transition. Keep the no-edit
+          // round trip on its original record and workflow step.
+          const copy = isolated(sample, brand, step);
+          await sails.models.record.create(copy);
+          saved(await browser(brand, type, editor, empty, write, copy.redboxOid));
+        }
         await check(from);
         saved(await save(editor, metadata));
         await check(write.to ?? from);
       }
     }
   }
+  if (!checkedBlockingValidator) throw new NoBlockingProbe('RECORD_NO_BLOCKING_VALIDATOR');
 }
 // Diagnostic only. Change mode on the disposable database, preserving operation policy.
 async function diagnose({ records, cases }) {
@@ -392,5 +414,5 @@ module.exports = { lift, exercise, exerciseProbes, diagnose };
 if (require.main === module)
   run().then(
     () => process.exit(0),
-    () => process.exit(1)
+    error => process.exit(error instanceof NoBlockingProbe ? 42 : 1)
   );

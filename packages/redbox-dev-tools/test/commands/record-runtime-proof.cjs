@@ -86,6 +86,19 @@ async function inside() {
     startBefore: { type: 'string', path: 'metadata.startDate', queryType: '<', required: true },
   });
   await compareDates();
+  const collection = db.collection('queryproof');
+  const moves = [
+    { source: 'aim_project_name', target: 'projectName' },
+    { source: 'software_equipment', target: 'softwareEquipment' },
+  ];
+  const verifyMoves = () =>
+    verifyResults(db, 'queryproof', row, row, [], [{ to, from: to, moves }], db.collection('priorproof'));
+  row.mongoQuery = JSON.stringify({ 'metaMetadata.type': to[0] });
+  row.queryParams = '{}';
+  await collection.updateOne({ redboxOid: 'required-title' }, { $set: { 'metadata.projectName': 'Synthetic' } });
+  await assert.rejects(verifyMoves(), /CONSUMER_REVIEW/);
+  await collection.updateOne({ redboxOid: 'later' }, { $set: { 'metadata.softwareEquipment': 'Synthetic' } });
+  await verifyMoves();
   const probe = {
     type: 'rdmp',
     from: 'draft',
@@ -128,13 +141,34 @@ async function inside() {
   for (const r of shared.filter(r => r.type === 'single'))
     r.snapshot.authorization = { editRoles: ['Researcher', 'Admin'], viewRoles: ['Researcher', 'Admin'] };
   await assert.rejects(exercise({ records: shared, cases: [...cases, approve] }));
-  const all = { records: shared, cases: [...cases, approve, create, { ...probe, to: undefined, operation: 'save' }] };
+  const all = {
+    records: shared,
+    cases: [...cases, approve, create, { ...probe, to: undefined, operation: 'save-draft' }],
+  };
   const transitions = { draft: { review: true }, review: { final: true } };
   await RecordType.update({ name: 'rdmp' }).set({
     workflowGuards: { transitions, initialStages: ['draft', 'review'] },
+    recordValidation: { mode: 'enforce', operations: { 'save-draft': { enabledValidationGroups: ['none'] } } },
   });
   await RecordType.update({ name: 'single' }).set({ concurrentModification: { mode: 'strict' } });
   await exercise(all);
+  // The named draft override accepts empty titles on create, live update
+  // and restored update. Ordinary writes must still reject the same input.
+  assert.equal(
+    await db.collection(sails.models.record.tableName).countDocuments({
+      'metaMetadata.type': 'rdmp',
+      'workflow.stage': 'draft',
+      'metadata.title': '',
+    }),
+    3
+  );
+  await assert.rejects(
+    exerciseProbes({
+      records: shared,
+      cases: [{ ...probe, to: undefined, operation: 'save-draft', invalid: 'ready' }],
+    }),
+    /RECORD_NO_BLOCKING_VALIDATOR/
+  );
   await RecordType.update({ name: 'single' }).set({ workflowGuards: { saves: { draft: { roles: ['Admin'] } } } });
   await exerciseProbes({ records: shared, cases: [approve] });
   await RecordType.update({ name: 'single' }).set({
@@ -283,11 +317,13 @@ if (process.argv[2] === 'prepare') {
   t.enforceFormWritePolicy = true;
   for (const form of [draft, review]) form.metadataWritePolicy = { reserved: { readOnly: true } };
   for (const form of [draft, review]) for (const op of Object.values(form.validationOperations ?? {})) delete op.roles;
-  draft.validationOperations = { save: { enabledValidationGroups: ['all'] } };
+  draft.validationOperations = { 'save-draft': { enabledValidationGroups: ['all'] } };
   for (const form of [draft, review])
     form.componentDefinitions.push(
       JSON.parse(JSON.stringify(form.componentDefinitions[0]).replaceAll('title', 'ready'))
     );
+  for (const form of [draft, review])
+    form.componentDefinitions.find(c => c.name === 'ready').model.config.validators = [];
   const final = JSON.parse(JSON.stringify(review).replaceAll('review', 'final'));
   const single = {
     ...draft,
