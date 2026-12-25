@@ -1,0 +1,354 @@
+import * as fs from 'node:fs';
+import * as path from 'node:path';
+import type { ContractNode, RecordContract } from '@researchdatabox/redbox-core';
+import { nothingLogger } from '@researchdatabox/sails-ng-common';
+import type { convert, Review, Runtime } from './convert';
+import { Blocked } from './bootstrap';
+import { hash, json, safePath, separate } from './files';
+import { credentialPath } from './static-config';
+
+type Summary = Awaited<ReturnType<typeof convert>>['summary'];
+type Field = Summary[number]['fields'][number];
+type Decision = Review['plan']['recordDecisions'][number];
+type Change = 'unchanged' | 'unresolved' | 'missing' | 'moved' | 'reshaped' | 'narrowed';
+const safe = (key: string) =>
+  /^[a-zA-Z_][\w-]*$/.test(key) &&
+  !['__proto__', 'prototype', 'constructor'].includes(key) &&
+  !credentialPath([key], 'field');
+
+function resolve(root: ContractNode, keys: string[]): ContractNode | undefined {
+  let node: ContractNode = root;
+  for (const key of keys) {
+    if (node.kind === 'array' && /^\d+$/.test(key)) node = node.items;
+    else if (node.kind === 'object' && Object.hasOwn(node.properties, key)) node = node.properties[key];
+    else return undefined;
+  }
+  return node;
+}
+
+// A permissive schema may accept unknown keys. Never use those keys in a
+// diagnostic, even when a record uses a person's name as a map key.
+function unchecked(node: ContractNode, value: unknown): number {
+  if (node.kind === 'any' || node.kind === 'conditional' || node.kind === 'union') return 1;
+  if (node.kind === 'array' && Array.isArray(value)) return value.reduce((n, v) => n + unchecked(node.items, v), 0);
+  if (node.kind !== 'object' || !value || typeof value !== 'object' || Array.isArray(value)) return 0;
+  return Object.entries(value).reduce(
+    (n, [k, v]) => n + (Object.hasOwn(node.properties, k) ? unchecked(node.properties[k], v) : 1),
+    0
+  );
+}
+
+export function compareField(field: Field, contract: RecordContract, fields: Field[]) {
+  const bindings = field.bindings.filter(b => !b.companion);
+  const target = bindings[0]?.dataModel.map(String) ?? [];
+  const parents = fields.filter(f => field.path.startsWith(f.path + '/') && ['object', 'array'].includes(f.shape));
+  const source = [...parents.flatMap(f => [f.name, ...(f.shape === 'array' ? ['0'] : [])]), field.name].flatMap(
+    n => n?.split('.') ?? []
+  );
+  const node = resolve(contract.root, target);
+  function classify(): Change {
+    if (
+      !field.name ||
+      !source.every(k => safe(k) || k === '0') ||
+      bindings.length !== 1 ||
+      !target.length ||
+      target.some(k => !safe(k) && !/^\d+$/.test(k)) ||
+      parents.some(f => !f.name)
+    )
+      return 'unresolved';
+    if (!node) return contract.completeness === 'partial' ? 'unresolved' : 'missing';
+    if (
+      node.kind === 'any' ||
+      node.kind === 'union' ||
+      node.kind === 'conditional' ||
+      contract.diagnostics.some(d => d.pointer === '/' + target.join('/') && d.severity !== 'info')
+    )
+      return 'unresolved';
+    if ((node.kind === 'scalar' ? node.scalarType : node.kind) !== field.shape) return 'reshaped';
+    const owner = resolve(contract.root, target.slice(0, -1));
+    if (owner?.kind === 'object' && owner.required?.includes(target.at(-1)!) && !field.required) return 'narrowed';
+    // A container shape alone says nothing about its children or item type.
+    if (node.kind !== 'scalar') {
+      const children = fields.filter(f => f.path.startsWith(field.path + '/'));
+      const object = node.kind === 'array' ? node.items : node;
+      if (object.kind !== 'object' || !children.length) return 'unresolved';
+      if (Object.keys(object.properties).some(k => !children.some(c => c.name === k))) return 'reshaped';
+    }
+    if (
+      node.kind === 'scalar' &&
+      node.enum &&
+      (!field.options || field.options.some((o: string) => !node.enum!.some(v => hash(json(v)) === o)))
+    )
+      return 'narrowed';
+    if (
+      contract.validatorSummaries.some(
+        v => v.pointers.some(p => p === '/' + target.join('/')) && (v.code !== 'form.required' || !field.required)
+      )
+    )
+      return 'narrowed';
+    if (source.join('.') !== target.join('.')) return 'moved';
+    return 'unchanged';
+  }
+  return {
+    path: field.path,
+    shape: field.shape as string,
+    source: source.every(k => safe(k) || k === '0') ? source : [],
+    target: target.every(k => safe(k) || /^\d+$/.test(k)) ? target : [],
+    change: classify(),
+  };
+}
+
+type Row = ReturnType<typeof compareField> & { evidence: string; reviewed: boolean };
+export function transform(metadata: Record<string, unknown>, rows: Row[]) {
+  const copy = structuredClone(metadata);
+  for (const row of rows)
+    if (row.change === 'moved' && row.reviewed) {
+      const [from] = row.source,
+        [to] = row.target;
+      if (!Object.hasOwn(copy, from)) continue;
+      if (Object.hasOwn(copy, to)) throw Error('MOVE_COLLISION');
+      copy[to] = copy[from];
+      delete copy[from];
+    }
+  return copy;
+}
+
+function accepted(row: ReturnType<typeof compareField>, choice?: Decision) {
+  if (row.change === 'unchanged') return true;
+  if (row.change === 'narrowed') return choice?.action === 'validate' && json(row.source) === json(row.target);
+  return (
+    row.change === 'moved' &&
+    choice?.action === 'move' &&
+    ['string', 'boolean'].includes(row.shape) &&
+    row.source.length === 1 &&
+    row.target.length === 1
+  );
+}
+
+export async function recordEvidence(
+  core: Runtime,
+  plan: Review['plan'],
+  summary: Summary,
+  forms: Record<string, any>,
+  merged: Record<string, any>,
+  directory?: string
+) {
+  const registry = new core.RecordContractContributorRegistry(
+    core.createCoreRecordContractContributors().map(contributor => ({ contributor, source: 'core' as const }))
+  );
+  const limits = merged.recordSchema?.limits ?? core.Config.recordSchema.limits;
+  const compiler = new core.RecordContractCompiler(registry, limits);
+  const structural = { passed: 0, failed: 0, issues: {} as Record<string, number> };
+  const business = { passed: 0, failed: 0, unresolved: 0, issues: {} as Record<string, number> };
+  function unresolvedFields(legacy: Summary[number] | undefined) {
+    return (
+      legacy?.fields.map(({ path, shape }) => ({
+        path,
+        shape,
+        change: 'unresolved',
+        reviewed: false,
+        evidence: hash(json([plan.fingerprint, legacy.hash, path])),
+      })) ?? []
+    );
+  }
+  const contexts = [];
+  const checks = new Map<string, (metadata: Record<string, unknown>) => Promise<void>>();
+  const decisions = new Map(plan.recordDecisions.map(d => [d.evidence, d]));
+  let unresolved = 0;
+  for (const [type, steps] of Object.entries(merged.workflow ?? {}))
+    for (const [step, stage] of Object.entries(steps as Record<string, any>)) {
+      const id = stage.config?.form;
+      if (!Object.hasOwn(forms, id)) continue;
+      const form = forms[id];
+      const legacy = summary.find(s => s.id === id);
+      const context = {
+        brand: 'default',
+        portal: 'main',
+        kind: 'update' as const,
+        recordType: type,
+        workflowStep: step,
+        form: id,
+        operation: 'update',
+        enforcement: 'enforce' as const,
+        unknownProperties:
+          merged.recordtype?.[type]?.recordSchema?.unknownProperties ??
+          merged.recordSchema?.unknownProperties ??
+          'allow',
+      };
+      const compiled = await compiler.compile({
+        form,
+        context,
+        reusableFormDefinitions: merged.reusableFormDefinitions,
+      });
+      if (compiled.kind !== 'compiled' || !legacy) {
+        contexts.push({
+          type,
+          step,
+          id,
+          unresolved: true,
+          rows: unresolvedFields(legacy),
+          rule: compiled.kind === 'failed' ? compiled.code : 'missing-summary',
+        });
+        unresolved++;
+        continue;
+      }
+      const contract = compiled.contract;
+      const artifact = core.compileRecordJsonSchemaArtifact(core.renderRecordJsonSchema(contract), {
+        maxDocumentBytes: limits.maxDocumentBytes,
+        maxValidationErrors: limits.maxDiagnostics,
+      });
+      const rows: Row[] = legacy.fields
+        .filter(f => !['SaveButton', 'CancelButton', 'DeleteButton'].includes(f.component ?? ''))
+        .map(field => {
+          const row = compareField(field, contract, legacy.fields);
+          const evidence = hash(json([plan.fingerprint, legacy.hash, artifact.digest, row]));
+          const reviewed =
+            accepted(row, decisions.get(evidence)) &&
+            !(
+              row.change === 'moved' &&
+              legacy.fields.some(f => f !== field && (f.name === row.target[0] || f.name === row.source[0]))
+            );
+          decisions.delete(evidence);
+          if (!reviewed) unresolved++;
+          return { ...row, evidence, reviewed };
+        });
+      for (const item of plan.fields.filter(f => f.form === id)) {
+        if (item.path && !legacy.fields.some(f => f.name === item.path)) {
+          unresolved++;
+          rows.push({
+            path: '',
+            source: item.path.split('.').every(safe) ? item.path.split('.') : [],
+            target: [],
+            shape: 'unknown',
+            change: 'unresolved',
+            reviewed: false,
+            evidence: hash(json([plan.fingerprint, artifact.digest, item.path])),
+          });
+        }
+      }
+      if (contract.completeness !== 'complete' || contract.diagnostics.some(d => d.severity === 'error')) unresolved++;
+      contexts.push({
+        type,
+        step,
+        id,
+        rows,
+        completeness: contract.completeness,
+        diagnostics: contract.diagnostics.map(d => ({ path: d.pointer, rule: d.code })),
+        validators: contract.validatorSummaries.map(v => ({ paths: v.pointers, rule: v.code })),
+      });
+      checks.set(json([type, step]), async metadata => {
+        const candidate = transform(metadata, rows);
+        unresolved += unchecked(contract.root, candidate);
+        const result = artifact.validator.validate(candidate);
+        if (result.valid) structural.passed++;
+        else {
+          structural.failed++;
+          for (const issue of result.issues) {
+            // Unknown property names and array indices can originate in private data.
+            const pointer = issue.pointer.replace(/\/\d+(?=\/|$)/g, '/0');
+            const key = issue.code + (resolve(contract.root, pointer.split('/').slice(1)) ? pointer : '');
+            structural.issues[key] = (structural.issues[key] ?? 0) + 1;
+          }
+        }
+        try {
+          const constructed = await new core.ConstructFormConfigVisitor(nothingLogger).start({
+            data: form,
+            record: structuredClone(candidate),
+            formMode: 'edit',
+            reusableFormDefs: merged.reusableFormDefinitions,
+          });
+          const validation = await new core.ValidatorFormConfigVisitor(nothingLogger).startWithResult({
+            form: constructed,
+            validatorDefinitions: merged.validators?.definitions ?? core.Config.validators.definitions,
+            enabledValidationGroups: form.validationOperations?.update?.enabledValidationGroups ??
+              constructed.enabledValidationGroups ?? ['all'],
+          });
+          const errors = validation.summaries.flatMap(s => s.errors);
+          for (const error of errors) {
+            const rule = contract.validatorSummaries.find(v => v.code === 'form.' + error.class)?.code ?? 'form.custom';
+            business.issues[rule] = (business.issues[rule] ?? 0) + 1;
+          }
+          if (errors.length) business.failed++;
+          else if (validation.transformations.length) business.unresolved++;
+          else business.passed++;
+        } catch {
+          business.unresolved++;
+        }
+      });
+    }
+  for (const legacy of summary)
+    if (!contexts.some(c => c.id === legacy.id)) {
+      unresolved++;
+      contexts.push({ id: legacy.id, rows: unresolvedFields(legacy), unresolved: true, rule: 'missing-workflow' });
+    }
+  unresolved += decisions.size;
+  if (!checks.size) unresolved++;
+  const fingerprints: string[] = [];
+  let malformed = 0,
+    unmapped = 0;
+  if (directory !== undefined) {
+    try {
+      if (!directory.trim()) throw Error();
+      const root = safePath(directory);
+      separate(root, plan.from, plan.out, plan.to, ...(plan.base ? [plan.base] : []));
+      const files = fs.readdirSync(root, { withFileTypes: true });
+      if (!files.length) malformed++;
+      for (const file of files) {
+        if (!file.isFile() || !file.name.endsWith('.json')) {
+          malformed++;
+          continue;
+        }
+        try {
+          const bytes = fs.readFileSync(safePath(path.join(root, file.name)));
+          fingerprints.push(hash(bytes));
+          const record = JSON.parse(bytes.toString());
+          if (typeof record?.metaMetadata?.type !== 'string' || typeof record?.workflow?.stage !== 'string')
+            throw Error();
+          const check = checks.get(json([record.metaMetadata.type, record.workflow.stage]));
+          if (!check) {
+            unmapped++;
+            continue;
+          }
+          if (!record.metadata || typeof record.metadata !== 'object' || Array.isArray(record.metadata)) throw Error();
+          await check(record.metadata);
+        } catch {
+          malformed++;
+        }
+      }
+    } catch {
+      throw new Blocked('RECORD_INPUT_REVIEW');
+    }
+  }
+  const report = {
+    version: 1,
+    fingerprint: plan.fingerprint,
+    decisionHash: plan.decisionHash,
+    contexts,
+    unresolved,
+    ...(directory
+      ? { structural, business, malformed, unmapped, runtime: 'untested', inventoryIssues: plan.live?.issues }
+      : {}),
+  };
+  const body = json(report);
+  const name = 'shapes-' + hash(body + json(fingerprints.sort())) + '.json';
+  const file = safePath(path.join(plan.out, name));
+  if (!fs.existsSync(file)) fs.writeFileSync(file, body, { flag: 'wx', mode: 0o600 });
+  else if (fs.readFileSync(file, 'utf8') !== body) throw new Blocked('EDITED_SHAPE_REPORT');
+  return {
+    name,
+    unresolved,
+    structural,
+    business,
+    malformed,
+    unmapped,
+    blocked: !!(
+      unresolved ||
+      malformed ||
+      unmapped ||
+      structural.failed ||
+      business.failed ||
+      business.unresolved ||
+      plan.live?.issues.length
+    ),
+  };
+}

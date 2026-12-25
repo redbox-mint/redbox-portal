@@ -1062,7 +1062,16 @@ export async function convert(review: Review) {
       hash: hash(source),
       rules,
       warnings: [...new Set(reports.flatMap(r => r.warnings.map(w => w.id)))],
-      fields: [...graph.fields.values()].map(({ path, shape, bindings }) => ({ path, shape, bindings })),
+      fields: [...graph.fields.values()].map(({ path, shape, bindings, name, raw, repeatableDescendant }) => ({
+        path, shape, bindings, repeatableDescendant,
+        name: typeof name === 'string' && /^[\w.-]+$/.test(name) && !credentialPath([name], 'field') ? name : undefined,
+        component: typeof raw.class === 'string' && /^\w+$/.test(raw.class) ? raw.class : undefined,
+        required: raw.definition?.required === true,
+        options: Array.isArray(raw.definition?.options)
+          ? (raw.definition.options as unknown[]).map(option =>
+              hash(json(option && typeof option === 'object' && 'value' in option ? option.value : option)))
+          : undefined,
+      })),
     });
   }
   if (forms.size) files.set('src/form-config/_helpers.ts', core.migrationHelperSource);

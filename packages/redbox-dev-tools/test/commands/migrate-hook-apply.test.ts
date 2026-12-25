@@ -1,3 +1,4 @@
+import { recordEvidence } from '../../src/hook-migration/records';
 import { strict as assert } from 'node:assert';
 import * as fs from 'node:fs';
 import { spawnSync } from 'node:child_process';
@@ -40,6 +41,66 @@ describe('migrate-hook publication', function () {
   afterEach(() => {
     sinon.restore();
     fs.rmSync(root, { recursive: true, force: true });
+  });
+
+  it('checks private records with the compiled contract and real validators without copying payloads', async () => {
+    plan();
+    await apply(planFile(), false, false);
+    const original = fs.readFileSync(planFile(), 'utf8');
+    let { review } = reviewed(planFile());
+    const core = require('@researchdatabox/redbox-core');
+    const converted = await convert(review);
+    const merged = verifyConfig(core, review, converted.config);
+    const summary = readJson(file('review/summary.json')).forms;
+    fs.mkdirSync(file('private'));
+    const sentinel = 'PRIVATE_SENTINEL';
+    function write(metadata: unknown) {
+      fs.writeFileSync(
+        file('private/' + sentinel + '.json'),
+        json({ metaMetadata: { type: 'rdmp' }, workflow: { stage: 'draft' }, metadata })
+      );
+    }
+    const check = () => recordEvidence(core, review.plan, summary, converted.emitted, merged, file('private'));
+    write({ title: sentinel });
+    const valid = await check();
+    assert.equal(valid.structural.passed, 1, json(valid));
+    assert.equal(valid.business.passed, 1, json(readJson(file('review/' + valid.name))));
+    const report = readJson(file('review/' + valid.name));
+    assert(valid.blocked);
+    assert.equal(fs.readFileSync(planFile(), 'utf8'), original);
+    const records = report.contexts.flatMap((c: any) =>
+      c.rows.map((r: any) => ({ evidence: r.evidence, action: 'validate' }))
+    );
+    fs.writeFileSync(file('review/decisions.json'), json({ version: 1, decisions: [], records }));
+    plan();
+    await apply(planFile(), false, false);
+    review = reviewed(planFile()).review;
+    const approved = fs.readFileSync(planFile(), 'utf8');
+    assert.equal((await check()).blocked, false);
+    write({ title: sentinel, [sentinel]: sentinel });
+    assert((await check()).unresolved > 0);
+    write({ title: '' });
+    const invalid = await check();
+    assert.equal(invalid.structural.passed, 1);
+    assert.equal(invalid.business.failed, 1, json(invalid));
+    assert(invalid.blocked);
+    write({ title: { [sentinel]: sentinel } });
+    const wrong = await check();
+    assert.equal(wrong.structural.failed, 1);
+    const partialForms = JSON.parse(json(converted.emitted));
+    partialForms.draft.componentDefinitions[0].component.class = 'UnregisteredFixtureComponent';
+    const partial = await recordEvidence(core, review.plan, summary, partialForms, merged);
+    const partialContext = readJson(file('review/' + partial.name)).contexts.find((c: any) => c.id === 'draft');
+    assert.equal(partialContext.completeness, 'partial');
+    assert.equal(partialContext.rows[0].change, 'unresolved');
+    assert(partial.blocked);
+    summary[0].fields.push({ path: '/fields/99', name: 'lost', bindings: [], shape: 'string' });
+    assert((await check()).unresolved > 0);
+    fs.writeFileSync(file('private/' + sentinel + '.json'), sentinel);
+    assert.equal((await check()).malformed, 1);
+    assert.equal(fs.readFileSync(planFile(), 'utf8'), approved);
+    for (const name of fs.readdirSync(file('review')).filter(n => n.endsWith('.json')))
+      assert(!fs.readFileSync(file('review/' + name), 'utf8').includes(sentinel));
   });
 
   function inheritWorkflow() {
@@ -1124,6 +1185,24 @@ describe('migrate-hook publication', function () {
     assert.equal(verified.operation, 'verify');
     assert.equal(verified.hook, 'failed');
     assert.match(verified.issues[0], /Install @researchdatabox/);
+    assert(fs.existsSync(file('review/live-inventory.js')));
+    const deps = 'new/node_modules/@researchdatabox/';
+    const core = require.resolve('@researchdatabox/redbox-core/package.json');
+    fs.mkdirSync(file(deps + 'redbox-core'), { recursive: true });
+    fs.writeFileSync(file(deps + 'redbox-core/package.json'), json({ ...readJson(core), version: '5.1.2' }));
+    fs.symlinkSync(path.join(path.dirname(core), 'dist'), file(deps + 'redbox-core/dist'), 'dir');
+    fs.symlinkSync(tools, file(deps + 'redbox-dev-tools'), 'dir');
+    fs.symlinkSync(path.dirname(path.dirname(require.resolve('@types/node/package.json'))), file('new/node_modules/@types'), 'dir');
+    fs.mkdirSync(file('samples'));
+    fs.writeFileSync(file('samples/private.json'), json({
+      metaMetadata: { type: 'rdmp' }, workflow: { stage: 'draft' }, metadata: { title: '' },
+    }));
+    const checked = jsonCommand(['verify', '--plan', planFile(), '--records', file('samples'), '--integration'], 2);
+    assert.equal(checked.structural.passed, 1);
+    assert.equal(checked.business.failed, 1);
+    assert.equal(checked.runtime, 'untested');
+    assert(checked.issues.includes('RUNTIME_RECORD_VALIDATION_UNTESTED'));
+    assert(fs.existsSync(file('review/' + checked.shapes)));
     assert.match(fs.readFileSync(file('new/src/config/storage.ts'), 'utf8'), /mongostorageservice/);
   });
 

@@ -45,7 +45,9 @@ export function registerHookMigration(program: Command) {
           : 'Check registrations, renderers, branding, translations, seeds, secrets and packed files'
       );
     if (operation === 'verify')
-      command.option('--integration', 'Run the generated disposable Docker Compose integration suite');
+      command
+        .option('--records <dir>', 'Validate private record JSON files in memory')
+        .option('--integration', 'Run the generated disposable Docker Compose integration suite');
     command
       .requiredOption('--plan <path>', 'Private plan.json from migrate-hook plan')
       .option(
@@ -53,70 +55,98 @@ export function registerHookMigration(program: Command) {
         'Select config or presentation (includes its config dependencies and all hook resources)'
       )
       .option('--json', 'Print machine-readable check status')
-      .action(async (options: { plan: string; only?: string[]; json?: boolean; integration?: boolean }) => {
-        const write = resultWriter(options.json);
-        const { Blocked }: typeof import('../hook-migration/convert') = require('../hook-migration/convert');
-        const dryRun = !!program.opts().dryRun;
-        const result = {
-          operation,
-          applied: [] as string[],
-          changes: [] as string[],
-          issues: [] as string[],
-          hook: 'untested',
-          runtime: 'untested',
-          code: 'untested',
-          presentation: 'untested',
-          data: 'untested',
-          readiness: 'untested',
-          next: '',
-        };
-        // Core visitors can print legacy values. Keep them out of CI output and private reports.
-        const original = { ...console };
-        try {
-          for (const level of ['log', 'warn', 'debug', 'info', 'error'] as const) console[level] = () => {};
-          if (options.only?.some(name => !['config', 'presentation'].includes(name)))
-            throw new Blocked('Unsupported group. Available groups are config and presentation.');
-          const scope = options.only?.includes('presentation') ? 'presentation' : !!options.only;
-          const suffix = scope ? ' --only ' + (scope === true ? 'config' : scope) : '';
-          if (operation === 'apply') {
-            const { apply }: typeof import('../hook-migration/apply') = require('../hook-migration/apply');
-            result.changes = await apply(options.plan, scope, dryRun);
-            if (!dryRun) result.applied.push('config', ...(scope === 'presentation' ? ['presentation'] : []));
-            result.next =
-              'redbox-dev-tools migrate-hook ' +
-              (dryRun ? 'apply' : 'verify') +
-              ' --plan ' +
-              JSON.stringify(options.plan) +
-              suffix;
-          } else {
-            if (dryRun) throw new Error('verify does not support --dry-run');
-            const { verify }: typeof import('../hook-migration/verify') = require('../hook-migration/verify');
-            await verify(options.plan, scope, !!options.integration);
-            result.hook = 'verified (config)';
-            result.code = 'registration checks passed';
-            result.presentation = scope === true ? 'partial (config scope)' : 'offline checks passed';
-            if (options.integration) result.runtime = 'registration tests passed';
-            else
+      .action(
+        async (options: { plan: string; only?: string[]; json?: boolean; integration?: boolean; records?: string }) => {
+          const write = resultWriter(options.json);
+          const { Blocked }: typeof import('../hook-migration/convert') = require('../hook-migration/convert');
+          const dryRun = !!program.opts().dryRun;
+          const result = {
+            operation,
+            applied: [] as string[],
+            changes: [] as string[],
+            issues: [] as string[],
+            hook: 'untested',
+            runtime: 'untested',
+            code: 'untested',
+            presentation: 'untested',
+            data: 'untested',
+            shapes: '',
+            readiness: 'untested',
+            next: '',
+          };
+          // Core visitors can print legacy values. Keep them out of CI output and private reports.
+          const original = { ...console };
+          try {
+            for (const level of ['log', 'warn', 'debug', 'info', 'error'] as const) console[level] = () => {};
+            if (options.only?.some(name => !['config', 'presentation'].includes(name)))
+              throw new Blocked('Unsupported group. Available groups are config and presentation.');
+            const scope = options.only?.includes('presentation') ? 'presentation' : !!options.only;
+            const suffix = scope ? ' --only ' + (scope === true ? 'config' : scope) : '';
+            if (operation === 'apply') {
+              const { apply }: typeof import('../hook-migration/apply') = require('../hook-migration/apply');
+              result.changes = await apply(options.plan, scope, dryRun);
+              if (!dryRun) result.applied.push('config', ...(scope === 'presentation' ? ['presentation'] : []));
               result.next =
-                'redbox-dev-tools migrate-hook verify --plan ' +
+                'redbox-dev-tools migrate-hook ' +
+                (dryRun ? 'apply' : 'verify') +
+                ' --plan ' +
                 JSON.stringify(options.plan) +
-                ' --integration' +
                 suffix;
+            } else {
+              if (dryRun) throw new Error('verify does not support --dry-run');
+              const { verify }: typeof import('../hook-migration/verify') = require('../hook-migration/verify');
+              const evidence = await verify(options.plan, scope, !!options.integration, options.records);
+              result.shapes = evidence.name;
+              if (options.records) {
+                result.data = evidence.blocked ? 'blocked' : 'offline checks passed';
+                Object.assign(result, {
+                  structural: evidence.structural,
+                  business: evidence.business,
+                  unresolved: evidence.unresolved,
+                  malformed: evidence.malformed,
+                  unmapped: evidence.unmapped,
+                });
+                if (evidence.blocked || options.integration) {
+                  process.exitCode = 2;
+                  if (evidence.blocked) result.issues.push('RECORD_REVIEW');
+                  if (options.integration) result.issues.push('RUNTIME_RECORD_VALIDATION_UNTESTED');
+                }
+              }
+              result.hook = 'verified (config)';
+              result.code = 'registration checks passed';
+              result.presentation = scope === true ? 'partial (config scope)' : 'offline checks passed';
+              if (options.integration && !options.records) result.runtime = 'registration tests passed';
+              else if (!options.records)
+                result.next =
+                  'redbox-dev-tools migrate-hook verify --plan ' +
+                  JSON.stringify(options.plan) +
+                  ' --integration' +
+                  suffix;
+            }
+          } catch (error) {
+            process.exitCode = error instanceof Blocked ? 2 : 1;
+            result.issues = error instanceof Error ? error.message.split('\n') : ['Migration failed'];
+            if (operation === 'verify') result.hook = 'failed';
+          } finally {
+            Object.assign(console, original);
           }
-        } catch (error) {
-          process.exitCode = error instanceof Blocked ? 2 : 1;
-          result.issues = error instanceof Error ? error.message.split('\n') : ['Migration failed'];
-          if (operation === 'verify') result.hook = 'failed';
-        } finally {
-          Object.assign(console, original);
+          write(
+            options.json
+              ? JSON.stringify(result) + '\n'
+              : Object.entries(result)
+                  .map(
+                    ([key, value]) =>
+                      key +
+                      ' ' +
+                      (Array.isArray(value)
+                        ? value.join('\n')
+                        : typeof value === 'object'
+                          ? JSON.stringify(value)
+                          : value)
+                  )
+                  .join('\n') + '\n'
+          );
         }
-        write(
-          options.json
-            ? JSON.stringify(result) + '\n'
-            : Object.entries(result)
-                .map(([key, value]) => key + ' ' + (Array.isArray(value) ? value.join('\n') : value))
-                .join('\n') + '\n'
-        );
-      });
+      );
   }
 }

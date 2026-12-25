@@ -1,3 +1,4 @@
+import { recordEvidence } from './records';
 import { checkTheme, themeFile } from './theme';
 import { checkStyle, checkLanguage, resourceCredential } from './presentation';
 import { stockLabel, testSeed } from './seed-inventory';
@@ -178,7 +179,8 @@ export function verifyPackage(to: string, build: string, modules: string[] = [],
     throw new Blocked('STALE_DIST');
 }
 
-export async function verify(file: string, scoped: boolean | 'presentation', integration: boolean) {
+export async function verify(file: string, scoped: boolean | 'presentation', integration: boolean, records?: string) {
+  let evidence;
   const { review, manifest, applied } = reviewed(file);
   const { plan } = review;
   const { to, out } = plan;
@@ -277,7 +279,10 @@ export async function verify(file: string, scoped: boolean | 'presentation', int
       [...plan.providers.map(p => p.target), ...(review.presentation.theme ? [themeFile] : [])],
       [...review.presentation.files.keys()]
     );
-    if (integration) {
+    const summary = readJson(path.join(out, 'summary.json'));
+    if (!isEqual(summary.forms, JSON.parse(JSON.stringify(expected.summary)))) throw new Blocked('STALE_SUMMARY');
+    evidence = await recordEvidence(core, plan, summary.forms, forms, merged, records);
+    if (integration && !records) {
       const project = 'migration-' + randomUUID();
       try {
         npm(build, ['run', 'test:integration:mocha'], project);
@@ -293,4 +298,5 @@ export async function verify(file: string, scoped: boolean | 'presentation', int
     fs.rmSync(build, { recursive: true, force: true });
   }
   if (!reviewed(file).applied) throw new Blocked('STALE_RESULT');
+  return evidence;
 }

@@ -40,7 +40,8 @@ const decision = z.strictObject({
     z.strictObject({ action: z.literal('exclude'), reason: z.string().trim().min(1) }),
   ]),
 });
-const schema = z.strictObject({ version: z.literal(1), decisions: z.array(decision) });
+const schema = z.strictObject({ version: z.literal(1), decisions: z.array(decision),
+  records: z.array(z.strictObject({ evidence: z.string().regex(/^[a-f0-9]{64}$/), action: z.enum(['move','validate','manual']) })).optional() });
 const empty = { version: 1, decisions: [] };
 
 function hook(root: string) {
@@ -182,6 +183,8 @@ export function planMigration(options: PlanOptions) {
   const parsed = schema.safeParse(exists ? readJson(decisionPath) : empty);
   if (!parsed.success) throw Error('Invalid decisions file');
   const ports = destinations.filter(i => i.hash && i.file.startsWith('src/ports/'));
+  const records = parsed.data.records ?? [];
+  if (new Set(records.map(item => item.evidence)).size !== records.length) throw Error('Duplicate record decision');
   const code = planCode(from, to, inputs, data.contributions, report, parsed.data.decisions.filter(({choice}) =>
     choice.action === 'manual' && ports.some(p => p.file === choice.target)), data.entryFile!, hookName);
   const accesses = [...data.accesses];
@@ -1006,7 +1009,7 @@ export function planMigration(options: PlanOptions) {
   const manifestHash = hash(json(manifest ? { ...manifest, planHash: undefined } : null));
   const plan = { version: 2, destinationHash, decisionPath, envPath, livePath, live, snapshot: options.v4BaseVersion, overrides,
     manifestHash, registryVersion, identity: { name: source.name, hookName }, ...versions, from, to, out, base, baseHash, baseVersion, envNames, imageSettings, fingerprint,
-    providers: code.providers, decisionHash: hash(json(parsed.data)), decisions, inputs, destinations, contributions, operations,
+    recordDecisions: records, providers: code.providers, decisionHash: hash(json(parsed.data)), decisions, inputs, destinations, contributions, operations,
     findings, fields, retention, registrations, configRegistrations, unresolvedRegistrations, dependencies: data.dependencies, mergeOrder: data.order, configDependencies: data.configDependencies,
     knownConfig: comparison(effective), status: { hook: 'untested', data: 'untested', readiness: 'untested' } };
   const markdown = ['# Static hook migration plan', live ? 'Live inventory ' + live.capturedAt + ' ' + live.issues.join(' ') : 'Live inventory untested.', '', 'Hook, data and readiness checks remain untested.',
@@ -1034,6 +1037,8 @@ export function planMigration(options: PlanOptions) {
     'For CODE_PORT_REQUIRED, create a reviewed default export under src/ports/, re-plan and use the new contribution id and evidence with a manual choice. See the README for supported exports.',
     'For RXJS_PROMISE_REVIEW, review firstValueFrom versus lastValueFrom. For WATERLINE_REVIEW, port query completion and mutation results explicitly.',
     'Other mapping, collision and exclusion decisions require a reviewed static replacement.',
+    'For changed fields, add a top-level records array. Copy evidence from the shape report and choose action move, validate or manual.',
+    'Only proven scalar moves and validation of narrowed fields run offline. Manual work remains blocked.',
     'Decisions cannot waive verification. Recheck stale evidence before resubmitting.',
     'For field rules use overrides/<formId>.json in the migrate-form-config format.',
     'EDIT_ACCESS blocks publication. For a reviewed edit-only field, use a version 1 override with editOnly containing its /fields/N path.',
