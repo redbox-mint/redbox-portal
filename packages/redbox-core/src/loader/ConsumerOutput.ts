@@ -1,9 +1,8 @@
-import { verifyResults } from './ConsumerResults';
 import domPurify = require('dompurify');
 import { auditPaths, moveSort } from './ConsumerPaths';
 import { get, isEqual, template as lodashTemplate } from 'lodash';
 import { DateTime } from 'luxon';
-import type { Collection, Db, Document } from 'mongodb';
+import type { Document } from 'mongodb';
 import { renderTemplate, safeField } from './LegacyTemplate';
 import { runV4Report, type Compiler } from './V4ReportRenderer';
 import type { ConsumerPatch, UpgradeRule } from './ReviewedUpgrade';
@@ -73,15 +72,33 @@ const compileV4: Compiler = (input, display) => {
 
 let purifier: ReturnType<typeof domPurify> | undefined;
 
-export function sameDisplay(left: unknown, right: unknown) {
-  if (isEqual(left, right)) return true;
-  if (typeof left !== 'string' || typeof right !== 'string') return false;
+function displayDifference(left: unknown, right: unknown) {
+  if (isEqual(left, right)) return;
+  if (typeof left !== 'string' || typeof right !== 'string') return 'value';
   if (!purifier) {
     const { JSDOM } = require('jsdom') as typeof import('jsdom');
     purifier = domPurify(new JSDOM('').window);
   }
   const clean = (html: string) => purifier!.sanitize(html, { RETURN_DOM_FRAGMENT: true, USE_PROFILES: { html: true } });
-  return clean(left)?.isEqualNode(clean(right)) ?? false;
+  const actual = clean(left),
+    expected = clean(right);
+  check(actual && expected);
+  if (actual.isEqualNode(expected)) return;
+  // Identical elements and attributes with different text are value changes.
+  for (const fragment of [actual, expected]) {
+    const stripText = (node: Node) => {
+      for (const child of Array.from(node.childNodes)) {
+        if (child.nodeType === 3) node.removeChild(child);
+        else stripText(child);
+      }
+    };
+    stripText(fragment);
+  }
+  return actual.isEqualNode(expected) ? 'value' : 'markup';
+}
+
+export function sameDisplay(left: unknown, right: unknown) {
+  return !displayDifference(left, right);
 }
 
 export function renderV4Report(report: Document, row: Document, options: Document) {
@@ -98,16 +115,7 @@ export function parsed(value: unknown): Document {
   return typeof value === 'string' ? JSON.parse(value) : (value ?? {});
 }
 
-export async function verifyConsumerOutput(
-  storage: Db,
-  table: string,
-  query: Document,
-  original: Document,
-  reports: { before: Document; after: Document }[],
-  rule: UpgradeRule,
-  originals: Collection,
-  compare?: Awaited<ReturnType<typeof verifyResults>>
-) {
+export function validateConsumer(query: Document, original: Document, rule: UpgradeRule) {
   check(
     query.source !== 'graphql' &&
       query.collectionName === 'record' &&
@@ -115,22 +123,11 @@ export async function verifyConsumerOutput(
       !query.relatedRecordFilters?.length &&
       !query.graphql
   );
-  const { Services, readNamedQueryConfig } = require('../services/NamedQueryService');
-  const { Services: reportServices } = require('../services/ReportsService');
-  const records = storage.collection(table);
-  const service = new Services.NamedQueryService();
-  // Migrations run before bootstrap. Bind the real query service to this target datastore only.
-  service.getModel = () => ({ native: (callback: Function) => callback(null, records) });
-  service.updateChronicle = () => {};
-  const renderer = new reportServices.Reports();
-  const brand = { id: String(query.branding) };
   const [patch] = rule.moves;
   const source = patch?.source;
-  const target = patch?.target;
   if (patch) auditPaths(query, source);
   const criteria = parsed(query.mongoQuery);
   check(!Object.hasOwn(criteria, 'redboxOid'));
-  const [type, stage, form] = rule.to;
   const parameters = Object.entries(parsed(query.queryParams));
   for (const [, param] of parameters) check(!param.template && param.path !== 'metadata.' + source);
   for (const template of Object.values(parsed(query.resultObjectMapping))) {
@@ -138,73 +135,40 @@ export async function verifyConsumerOutput(
     check(!/<%|\$\{/.test(template));
     renderTemplate(template, { plain: true });
   }
-  const config = readNamedQueryConfig(query);
   if (!isEqual(query.sort, original.sort)) {
     check(isEqual(moveSort(original.sort, patch), query.sort));
     const oldSort = parsed(original.sort);
     check(Array.isArray(oldSort));
-    const ordered = await service.performNamedQueryFromConfig(config, {}, brand, 0, 2);
-    check(ordered.records.length >= 2);
   }
-  // Bind moved-field parameters from populated records. Let the real service
-  // decide eligibility, including default parameters and workflow restrictions.
-  const candidates = records
-    .find({
-      'metaMetadata.type': type,
-      'workflow.stage': stage,
-      'metaMetadata.form': form,
-      'metaMetadata.brandId': brand.id,
-      ...(patch ? { ['metadata.' + target]: { $exists: true, $nin: [null, ''] } } : {}),
-    })
-    .sort({ _id: 1 })
-    .batchSize(100);
-  const verifySet =
-    compare ??
-    (await verifyResults(
-      storage,
-      table,
-      query,
-      original,
-      reports.map(r => r.after),
-      [rule],
-      originals
-    ));
-  let before: Document | undefined;
-  let sample: Document | undefined;
-  let row: Document | undefined;
-  for await (const candidate of candidates) {
-    if (!candidate.redboxOid) continue;
-    const params = Object.fromEntries(
-      parameters
-        .filter(([, param]) => param.path === 'metadata.' + target)
-        .map(([key]) => [key, candidate.metadata[target]])
-    );
-    // The OID selects a display sample only after full ordered comparison.
-    const pair = await verifySet(params, candidate.redboxOid);
-    if (pair) {
-      ({ before, row } = pair);
-      sample = candidate;
-      break;
-    }
-  }
-  check(sample && row && before);
-  const unchanged = !rule.moves.length && rule.from.every((v, i) => rule.to[i] === v);
-  const record = unchanged ? sample : await originals.findOne({ _id: sample._id });
-  check(record && record.redboxOid === sample.redboxOid);
-  check(before && before.oid === row.oid);
-  check(
-    isEqual(row.metadata, Object.keys(parsed(original.resultObjectMapping)).length ? before.metadata : sample.metadata)
-  );
-  check(before.title === row.title);
+}
+
+export interface ReportPair {
+  before: Document;
+  after: Document;
+}
+
+export function compareCells(
+  renderer: Document,
+  report: ReportPair,
+  before: Document,
+  row: Document,
+  differences: Map<string, number>
+) {
   const options = { brandingAndPortalUrl: 'https://example.invalid' };
-  const titleReport = { columns: [{ property: 'title' }] };
-  check(renderer.getDataRows(titleReport, [row], options)[0][0] === before.title);
-  for (const report of reports) {
-    const expected = renderV4Report(report.before, before, options);
-    for (const [index, column] of report.after.columns.entries()) {
-      check(sameDisplay(renderer.getColValue(row, column, options, undefined, true), expected.display[index]));
+  const expected = renderV4Report(report.before, before, options);
+  const [csv] = renderer.getDataRows(report.after, [row], options);
+  check(csv.length === expected.csv.length && report.after.columns.length === expected.display.length);
+  for (const [index, column] of report.after.columns.entries()) {
+    const display = renderer.getColValue(row, column, options, undefined, true);
+    const prior = expected.csv[index];
+    const kinds = new Set<string>();
+    const kind = displayDifference(display, expected.display[index]);
+    if (kind) kinds.add(kind);
+    if (!isEqual(csv[index], prior))
+      kinds.add(typeof prior === 'string' && csv[index] === "'" + prior ? 'CSV escaping' : 'value');
+    for (const kind of kinds) {
+      const key = 'column ' + (index + 1) + ' ' + kind;
+      differences.set(key, (differences.get(key) ?? 0) + 1);
     }
-    const [actual] = renderer.getDataRows(report.after, [row], options);
-    check(isEqual(actual, expected.csv));
   }
 }

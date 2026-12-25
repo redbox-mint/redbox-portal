@@ -224,9 +224,9 @@ module.exports = async function proof(client, docker, id, checksum) {
     const saved = await named.findOne({ key: consumers[1].key });
     // The unrestricted migration above exercises the apostrophe in the first
     // populated draft. A review-only query must skip it and render the ampersand.
-    const { verifyConsumerOutput } = require('@researchdatabox/redbox-core/dist/loader/ConsumerOutput');
+    const { verifyResults } = require('@researchdatabox/redbox-core/dist/loader/ConsumerResults');
     const verifyStage = stage =>
-      verifyConsumerOutput(
+      verifyResults(
         db,
         'record',
         { ...saved, mongoQuery: JSON.stringify({ ...JSON.parse(saved.mongoQuery), 'workflow.stage': stage }) },
@@ -237,7 +237,7 @@ module.exports = async function proof(client, docker, id, checksum) {
           mongoQuery: { ...legacyQuery.mongoQuery, 'workflow.stage': stage },
         },
         [{ before: { columns }, after: reportRow }],
-        rules[1],
+        [rules[1]],
         require('@researchdatabox/redbox-core/dist/loader/ConsumerSnapshot').consumerSnapshot(db, rules).records
       );
     assert.deepEqual(JSON.parse(saved.sort), [{ 'metadata.planTitle': 'ASC' }]);
@@ -340,6 +340,8 @@ module.exports = async function proof(client, docker, id, checksum) {
     ])
       await stockConsumers(resumed, move, rename);
     await stockConsumers(resumed, true, false, 'populated');
+    for (const mode of ['display-first', 'display-last', 'csv-first', 'csv-last', 'csv-page'])
+      await stockConsumers(resumed, true, false, mode);
     for (const mode of ['status', 'contains', 'identity']) await stockConsumers(resumed, false, true, mode);
     const edited = portal.collection('report');
     await edited.updateOne({ key: consumers[0].key }, { $set: { columns: [{ property: 'custom' }] } });
@@ -511,17 +513,22 @@ async function stockConsumers(client, move, rename, status = false) {
         }))
       );
   }
-  await db.collection('record').insertOne({
-    redboxOid: '1',
+  const cell = /^(display|csv)-(first|last|page)$/.exec(status);
+  const changed = cell?.[1] === 'display' ? 'Effects of <i>Eucalyptus</i> on rainfall' : '+1.5°C warming projections';
+  const titles = cell
+    ? ['Sample', changed]
+    : ['River sample', 'Zebra', 'Apple', status === 'contains' ? 'river' : 'Mango'];
+  if (cell?.[2] === 'first') titles.reverse();
+  if (cell?.[2] === 'page') titles.unshift(...Array(100).fill('Sample'));
+  const seed = {
     metaMetadata: { type: 'rdmp', packageType: 'rdmp', form: from[2], brandId: branding },
     workflow: { stage: 'draft' },
-    metadata: { ...contacts, title: 'River sample' },
     dateCreated: '2020-01-01T00:00:00.000Z',
     lastSaveDate: '2020-01-01T00:00:00.000Z',
-  });
-  const { _id: seedId, ...seed } = await db.collection('record').findOne({});
-  for (const title of ['Zebra', 'Apple', status === 'contains' ? 'river' : 'Mango'])
-    await db.collection('record').insertOne({ ...seed, redboxOid: title, metadata: { ...contacts, title } });
+  };
+  await db
+    .collection('record')
+    .insertMany(titles.map((title, i) => ({ ...seed, redboxOid: String(i + 1), metadata: { ...contacts, title } })));
   if (status === 'populated') {
     // The case-sensitive counterexample is beyond both the first sample
     // and the first page. Defaults alone produce identical results.
@@ -557,13 +564,15 @@ async function stockConsumers(client, move, rename, status = false) {
       /CONSUMER_REVIEW/
     );
   if (move) await assert.rejects(run(consumers.filter(p => p.field !== 'titleMetadataKey')), /CONSUMER_REVIEW/);
-  if (status === 'populated') {
+  if (cell || status === 'populated') {
     const definitions = async () =>
       Promise.all(['namedquery', 'report'].map(model => db.collection(model).find().sort({ _id: 1 }).toArray()));
     const prior = await definitions();
     for (let i = 0; i < 2; i++) {
       await assert.rejects(run(consumers), {
-        message: 'CONSUMER_REVIEW case sensitivity of contains on metadata.title (v4 1, v5 2)',
+        message: cell
+          ? 'CONSUMER_REVIEW column 2 ' + (cell[1] === 'display' ? 'markup' : 'CSV escaping') + ' count 1'
+          : 'CONSUMER_REVIEW case sensitivity of contains on metadata.title (v4 1, v5 2)',
       });
       assert.deepEqual(await definitions(), prior);
     }

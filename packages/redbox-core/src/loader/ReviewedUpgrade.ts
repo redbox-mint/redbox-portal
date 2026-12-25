@@ -2,7 +2,7 @@ import { consumerSnapshot, type ConsumerSnapshot } from './ConsumerSnapshot';
 import { ConsumerDifference, verifyResults } from './ConsumerResults';
 import { consumerImpact } from './ConsumerImpact';
 import { auditPaths, moveSort } from './ConsumerPaths';
-import { parsed, reportPath, reportTemplate, verifyConsumerOutput } from './ConsumerOutput';
+import { parsed, reportPath, reportTemplate } from './ConsumerOutput';
 import { renderTemplate } from './LegacyTemplate';
 import { createHash } from 'node:crypto';
 import { ObjectId, type Db, type Document } from 'mongodb';
@@ -225,18 +225,7 @@ async function patchConsumers(
           if ([column.template, column.exportTemplate].some(t => t && /<%|\$\{/.test(t))) throw Error();
         }
       }
-      const compare = await verifyResults(
-        storage,
-        table,
-        query,
-        baseline,
-        staged.map(r => r.after),
-        affected,
-        snapshot.records
-      );
-      for (const rule of affected) {
-        await verifyConsumerOutput(storage, table, query, baseline, staged, rule, snapshot.records, compare);
-      }
+      await verifyResults(storage, table, query, baseline, staged, affected, snapshot.records);
     }
     for (const reports of linked.values()) {
       if (reports.some(row => parsed(row.databaseQuery).queryName)) throw Error();

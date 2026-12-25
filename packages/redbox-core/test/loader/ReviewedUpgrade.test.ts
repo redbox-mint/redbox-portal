@@ -108,7 +108,7 @@ describe('reviewed upgrades', () => {
 });
 
 describe('v4.6.1 report renderer', () => {
-  const { renderV4Report, originalMapping, sameDisplay } = require('../../src/loader/ConsumerOutput');
+  const { renderV4Report, originalMapping, sameDisplay, compareCells } = require('../../src/loader/ConsumerOutput');
   const { Reports } = require('../../src/services/ReportsService').Services;
   const stock = require('./report-columns-v4.json');
   const date = '2020-01-01T00:00:00.000Z';
@@ -151,6 +151,25 @@ describe('v4.6.1 report renderer', () => {
     assert.deepEqual(baseline, { csv: [title], display: [title] });
     assert(!sameDisplay(title, 'CO&lt;sub&gt;2&lt;/sub&gt; flux'));
     assert(sameDisplay("O'Brien & Land", 'O&#x27;Brien &amp; Land'));
+  });
+  it('counts cell differences by one-based column and kind without including values', () => {
+    const report = { columns: [{ property: 'title' }, { property: 'metadata.name' }, { property: 'oid' }] };
+    const counts = new Map();
+    const renderer = new Reports();
+    for (let i = 0; i < 2; i++)
+      compareCells(
+        renderer,
+        { before: report, after: report },
+        { title: '<i>private</i>', metadata: { name: '+private' }, oid: 'old' },
+        { title: '&lt;i&gt;private&lt;/i&gt;', metadata: { name: '+private' }, oid: 'new' },
+        counts
+      );
+    assert.deepEqual(Object.fromEntries(counts), {
+      'column 1 markup': 2,
+      'column 1 value': 2,
+      'column 2 CSV escaping': 2,
+      'column 3 value': 2,
+    });
   });
   it('blocks unsupported expressions and missing multivalue collections', () => {
     for (const col of [

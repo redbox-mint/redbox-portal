@@ -1,3 +1,4 @@
+import { compareCells, validateConsumer, type ReportPair } from './ConsumerOutput';
 import { legacyQuery } from './V4NamedQuery';
 import { cloneDeep, isEqual } from 'lodash';
 import type { Collection, Db, Document } from 'mongodb';
@@ -6,12 +7,14 @@ import { auditPaths } from './ConsumerPaths';
 
 // Only this error type may pass through the migration's redaction boundary.
 export class ConsumerDifference extends Error {
-  constructor(reason: string, path: string, oldCount: number, newCount: number) {
-    super('CONSUMER_REVIEW ' + reason + ' on ' + path + ' (v4 ' + oldCount + ', v5 ' + newCount + ')');
+  constructor(reason: string, path?: string, oldCount?: number, newCount?: number) {
+    super(
+      newCount === undefined
+        ? 'CONSUMER_REVIEW ' + reason
+        : 'CONSUMER_REVIEW ' + reason + ' on ' + path + ' (v4 ' + oldCount + ', v5 ' + newCount + ')'
+    );
   }
 }
-
-type Pair = { before: Document; row: Document };
 
 // Compare pre-write documents to live results. Keep a stable
 // tie breaker for pagination, including queries without a configured sort.
@@ -20,7 +23,7 @@ export async function verifyResults(
   table: string,
   query: Document,
   original: Document,
-  reports: Document[],
+  reports: ReportPair[],
   rules: UpgradeRule[],
   originals: Collection
 ) {
@@ -30,6 +33,8 @@ export async function verifyResults(
   const records = storage.collection(table);
   service.getModel = () => ({ native: (cb: Function) => cb(null, records) });
   service.updateChronicle = () => {};
+  for (const rule of rules) validateConsumer(query, original, rule);
+  const uncovered = new Set(rules);
   const config = readNamedQueryConfig(query);
   const legacy = await legacyQuery(records, originals, original);
   const priorSort = typeof original.sort === 'string' ? JSON.parse(original.sort || '[]') : original.sort;
@@ -40,7 +45,7 @@ export async function verifyResults(
       if (rules.some(r => !r.moves.some(m => m.source === source && m.target === target))) {
         // A single stored path cannot address different keys across contexts.
         auditPaths(query, target);
-        for (const report of reports) auditPaths(report, target);
+        for (const report of reports) auditPaths(report.after, target);
         if (source === 'title' || query.titleMetadataKey === target) throw Error();
       }
     }
@@ -48,8 +53,10 @@ export async function verifyResults(
     sort.some(s => Object.hasOwn(s, 'redboxOid')) ? sort : [...sort, { redboxOid: 'ASC' }];
   const oldParams: Document =
     typeof original.queryParams === 'string' ? JSON.parse(original.queryParams) : original.queryParams;
-  async function compare(bound: Document, sampleOid?: string, report?: Document, direction?: string) {
-    let pair: Pair | undefined;
+  async function compare(bound: Document, selected?: ReportPair, direction?: string) {
+    const report = selected?.after;
+    const differences = new Map<string, number>();
+    let valueMismatch = false;
     const renderer = new reportServices.Reports();
     renderer.getReportModel = () => ({ findOne: () => ({ exec: (cb: Function) => cb(null, cloneDeep(report)) }) });
     const perform = (input: Document, params: Document, b: Document, start: number, size: number) =>
@@ -94,24 +101,50 @@ export async function verifyResults(
       };
       if (total !== baseline.summary.numFound || page.records.length !== baseline.records.length)
         mismatch('result count');
+      if (!report && !Object.keys(bound).length && !isEqual(query.sort, original.sort) && total < 2)
+        throw Error('CONSUMER_REVIEW');
+      // Fetch at most one page of raw rows for context coverage and checks
+      // on unprojected metadata. Never constrain the compared queries by OID.
+      const projected = Object.keys(config.resultObjectMapping).length > 0;
+      const raw = new Map<string, Document>();
+      if (!report && (!projected || uncovered.size)) {
+        for await (const doc of records.find({
+          'metaMetadata.brandId': brand.id,
+          redboxOid: { $in: page.records.map((r: Document) => r.oid) },
+        }))
+          raw.set(doc.redboxOid, doc);
+      }
       for (const [i, row] of page.records.entries()) {
         const before = baseline.records[i];
         if (!row.oid || before.oid !== row.oid) mismatch('membership or order');
-        if (before.title !== row.title) throw Error('CONSUMER_REVIEW');
-        if (row.oid === sampleOid) pair = { before, row };
-        if (Object.keys(config.resultObjectMapping).length && !isEqual(before.metadata, row.metadata)) throw Error();
+        if (before.title !== row.title || (projected && !isEqual(before.metadata, row.metadata))) valueMismatch = true;
+        if (!report) {
+          const doc = raw.get(row.oid);
+          if (!projected && (!doc || !isEqual(doc.metadata, row.metadata))) throw Error('CONSUMER_REVIEW');
+          for (const rule of uncovered) {
+            const [type, stage, form] = rule.to;
+            if (
+              doc?.metaMetadata.type === type &&
+              doc.workflow.stage === stage &&
+              doc.metaMetadata.form === form &&
+              rule.moves.every(move => doc.metadata[move.target] != null && doc.metadata[move.target] !== '')
+            )
+              uncovered.delete(rule);
+          }
+        }
+        for (const pair of selected ? [selected] : reports) compareCells(renderer, pair, before, row, differences);
         offset++;
       }
       if (offset === total) break;
       if (!page.records.length || offset > total) throw Error();
     } while (true);
-    return pair;
+    if (differences.size)
+      throw new ConsumerDifference(Array.from(differences, ([key, count]) => key + ' count ' + count).join(', '));
+    if (valueMismatch) throw Error('CONSUMER_REVIEW');
   }
-  async function verifySet(bound: Document, sampleOid?: string) {
-    const pair = await compare(bound, sampleOid);
-    for (const report of reports)
-      for (const direction of ['asc', 'desc']) await compare(bound, undefined, report, direction);
-    return pair;
+  async function verifySet(bound: Document) {
+    await compare(bound);
+    for (const report of reports) for (const direction of ['asc', 'desc']) await compare(bound, report, direction);
   }
   await verifySet({});
   // Probe the distinct search terms in the restored contexts, including
@@ -153,5 +186,5 @@ export async function verifyResults(
       await verifySet({ [key]: value });
     }
   }
-  return verifySet;
+  if (uncovered.size) throw Error('CONSUMER_REVIEW');
 }

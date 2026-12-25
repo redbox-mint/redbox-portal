@@ -598,7 +598,10 @@ It compares the mapped result,
 display templates and CSV cells against the pinned v4.6.1 report service and
 record-table methods in an isolated context. Those methods supply the column,
 selected value and multivalue iteration. Only allowlisted lookups and stock
-date expressions can run. Display cells are compared as sanitized HTML and CSV cells as plain text. A renderer failure, missing sample, unsupported
+date expressions can run. Every row on every verified page is checked for sanitized display HTML and
+plain-text CSV output, including populated filters and interactive sorting.
+Cell differences report the one-based column number, kind and affected count
+for that comparison. A renderer failure, missing context, unsupported
 relation or GraphQL query, mismatched output or digest blocks the update. Review one field move per query group.
 Record transforms may already have run when a consumer check blocks.
 Missing rows rely on fresh bootstrap seeds. The variables-file migration fills
