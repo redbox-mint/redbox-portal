@@ -40,6 +40,25 @@ async function inside() {
   row.queryParams = JSON.stringify(filters);
   // A single timestamp still needs a nonempty open interval.
   await compareDates();
+  const stock = require('./data-record-v4.json').report;
+  const report = {
+    ...stock,
+    branding,
+    name: 'dataRecords',
+    filter: structuredClone(stock.filter[1]),
+    columns: [{ label: 'Title', property: 'title' }],
+  };
+  const originalReport = structuredClone(report);
+  await verifyResults(
+    db,
+    'queryproof',
+    row,
+    row,
+    [{ before: report, after: report }],
+    [{ to, from: to, moves: [] }],
+    db.collection('priorproof')
+  );
+  assert.deepEqual(report, originalReport);
   const early = await db.collection('queryproof').findOne({});
   delete early._id;
   await db.collection('queryproof').insertOne({
@@ -380,11 +399,18 @@ else {
         require.resolve('@researchdatabox/redbox-core/dist/loader/' + name),
         path.join(root, 'loader', name + '.js')
       );
+    // The base fixture predates ReportsService's staged named-query lookup.
+    // Use the built service alongside the current consumer verifier.
+    fs.copyFileSync(
+      require.resolve('@researchdatabox/redbox-core/dist/services/ReportsService'),
+      path.join(root, 'ReportsService.js')
+    );
     fs.copyFileSync(__filename, path.join(root, 'proof.cjs'));
     fs.writeFileSync(
       path.join(root, 'Dockerfile'),
       `FROM ${image}
 COPY runtime.cjs proof.cjs data-record-v4.json ./
+COPY ReportsService.js ./packages/redbox-core/dist/services/ReportsService.js
 COPY loader ./proof-core/loader
 COPY services ./proof-core/services
 RUN node proof.cjs prepare && LOAD_DEFAULT_FORMS=false NODE_ENV=production node -e "require('@researchdatabox/redbox-core').generateAllShims(process.cwd(),{forceRegenerate:true}).then(()=>process.exit(0)).catch(()=>process.exit(1))"

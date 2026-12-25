@@ -147,10 +147,11 @@ export async function verifyResults(
   const stable = (sort: Document[] = []) =>
     sort.some(s => Object.hasOwn(s, 'redboxOid')) ? sort : [...sort, { redboxOid: 'ASC' }];
   async function compare(bound: Document, selected?: ReportPair, direction?: string) {
-    const report = selected?.after;
+    const renderer = new reportServices.Reports();
+    // Conversion sets the legacy dateRange parameter name in place.
+    const report = selected ? renderer.convertLegacyReport(cloneDeep(selected.after)) : undefined;
     const differences = new Map<string, number>();
     let valueMismatch = false;
-    const renderer = new reportServices.Reports();
     renderer.getReportModel = () => ({ findOne: () => ({ exec: (cb: Function) => cb(null, cloneDeep(report)) }) });
     const perform = (input: Document, params: Document, b: Document, start: number, size: number) =>
       service.performNamedQueryFromConfig({ ...input, sort: stable(input.sort) }, params, b, start, size);

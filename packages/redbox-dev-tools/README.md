@@ -563,6 +563,10 @@ type. For unchanged contexts the generator uses the registered package type.
 The migration checks literal `metaMetadata.type`, `metaMetadata.packageType`,
 `metaMetadata.form` and `workflow.stage` filters together. Include all their
 replacements in the reviewed `mongoQuery` digest, alongside any field move.
+Only fixed literal filters can exclude a workflow context. Parameter paths,
+templates and overridable placeholders keep their queries and linked reports
+in scope. Verification converts legacy single date-range filters on a copy
+before binding parameters, leaving the stored filter unchanged.
 For a context-only change, use one changed pair such as `"source":"rdmp"`
 and `"target":"managementPlan"` on each affected column. This also authorizes
 template conversion under the reviewed digest. Conflicting destinations block.
