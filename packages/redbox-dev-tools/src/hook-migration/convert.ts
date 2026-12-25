@@ -1,3 +1,4 @@
+import { normalizeQuery } from './named-query-subset';
 import { checkQueryPredicates } from './named-query-predicates';
 import { verifySmtp } from './smtp';
 import { mongoStorageMethods } from './storage-services';
@@ -171,6 +172,10 @@ function namedQueries(core: Runtime, definitions: Config, registered?: Config) {
       throw new Blocked('NAMED_QUERY_TEMPLATE_REVIEW');
     set(queries, keys, converted);
   });
+  for (const query of Object.values(queries)) {
+    service ??= new core.NamedQueryService.Services.NamedQueryService();
+    normalizeQuery(service, query as Config);
+  }
   return queries;
 }
 
@@ -811,6 +816,8 @@ export function verifyConfig(core: Runtime, review: Review, config: Config) {
           throw new Blocked('INVALID_NAMED_QUERY');
         actual = merged.namedQuery.queries?.[name];
         if (actual?.collectionName !== value.collectionName) throw new Blocked('CONFIG_PARITY namedQuery.' + name);
+        if (!isEqual(actual, value))
+          throw new Blocked('NAMED_QUERY_PARAMETER_REVIEW Registered query differs from the normalized definition');
         const legacy = original[name];
         // Bootstrap uses resolveBrandScope, which also rejects registered
         // models lacking the branding attribute. Never infer scope from a name.

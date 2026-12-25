@@ -521,6 +521,14 @@ do not test filesystem permissions or migrate existing attachments.
   `connection.baseUrl`, `durableRetry.schedule` and `saveBodyInMeta` in
   `brandingConfigurationDefaults.raidPublishing`. Offline verification
   calls the RAiD service with fresh-install defaults and makes no HTTP calls.
+* `NAMED_QUERY_PARAMETER_REVIEW` blocks publication when an emitted query falls
+  outside the verified subset. Use explicit Mongo comparisons, membership
+  operators and logical branches. Optional parameters require
+  `whenUndefined: 'ignore'`. Use stored paths such as `record.redboxOid` or
+  `record.metadata.title` in result templates. Review Waterline identifiers,
+  array shorthand, relation filters and default values manually. The CLI
+  normalizes simple sorts such as `lastSaveDate DESC` and verifies the numeric
+  Mongo sort through the v5 service. Untouched stock queries stay in the snapshot.
 * For `BOOTSTRAP_SEED_COLLISION`, compare the production JSON files under
   `bootstrap-data/` with the proposed configuration. Named queries and reports
   use the filename as their key. Vocabulary slugs can collide across files.

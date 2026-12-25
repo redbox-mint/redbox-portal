@@ -77,6 +77,50 @@ describe('migrate-hook publication', function () {
     await assert.rejects(apply(planFile(), false, false), /CORE_DEFAULT_REVIEW agendaQueue.jobs/);
   });
 
+  it('restricts the named query subset to explicit omissions and native result fields', async () => {
+    const source = file('old/config/query.js');
+    for (const patch of [
+      { queryParams: { oid: { type: 'string', path: 'redboxOid' } } },
+      { queryParams: { oid: { type: 'string', path: 'id', required: true } } },
+      { resultObjectMapping: { oid: '<%= record.id %>' } },
+      { resultObjectMapping: { oid: 'record.id' } },
+      { resultObjectMapping: { oid: 'record[id]' } },
+      { resultObjectMapping: { oid: 'record.unknown' } },
+      { mongoQuery: { $or: [{ id: 'legacy' }] } },
+      { sort: ['id DESC'] },
+      { sort: ['lastSaveDate sideways'] },
+      { mongoQuery: { title: { unsupported: 'value' } } },
+    ]) {
+      const query = { collectionName: 'record', mongoQuery: {}, queryParams: {}, resultObjectMapping: {}, ...patch };
+      fs.writeFileSync(source, 'exports.namedQuery=' + JSON.stringify({ client: query }) + ';');
+      plan();
+      await assert.rejects(apply(planFile(), false, false), /NAMED_QUERY_PARAMETER_REVIEW .+/);
+      assert(!fs.existsSync(file('review/manifest.json')));
+    }
+  });
+
+  it('normalizes Waterline sort strings and verifies the native Mongo sort', async () => {
+    fs.writeFileSync(file('old/config/query.js'), `exports.namedQuery={client:{collectionName:'record',
+      mongoQuery:{},queryParams:{oid:{type:'string',path:'redboxOid',whenUndefined:'ignore'}},
+      resultObjectMapping:{oid:'<%= record.redboxOid %>'},sort:['lastSaveDate DESC',{redboxOid:1}]}};`);
+    plan();
+    const { review } = reviewed(planFile());
+    const { config } = await convert(review);
+    const sort = (config.namedQuery as any).queries.client.sort;
+    assert.deepEqual(sort, [{ lastSaveDate: 'DESC' }, { redboxOid: 'ASC' }]);
+    const service = new (require('@researchdatabox/redbox-core').NamedQueryService.Services.NamedQueryService)();
+    assert.deepEqual(service.toNativeMongoSort(sort), { lastSaveDate: -1, redboxOid: 1 });
+    await apply(planFile(), false, false);
+  });
+
+  it('leaves untouched stock v4.6.1 named queries outside the query subset checks', function () {
+    const stock = spawnSync('git', ['show', 'v4.6.1:config/namedQuery.js'], { encoding: 'utf8' });
+    if (stock.status !== 0) return this.skip();
+    fs.writeFileSync(file('base/config/namedQuery.js'), stock.stdout);
+    plan();
+    return apply(planFile(), false, false).then(() => assert(!fs.existsSync(file('new/src/config/namedQuery.ts'))));
+  });
+
   for (const [name, mongoQuery, queryParams] of [
     ['startsWith', {}, { title: { path: 'title', type: 'string', required: true, queryType: 'startsWith' } }],
     ['or', { or: [{ status: 'draft' }, { status: 'review' }] }, {}],
@@ -89,18 +133,18 @@ describe('migrate-hook publication', function () {
       plan();
       const { review } = reviewed(planFile());
       const core = require('@researchdatabox/redbox-core');
-      const native = sinon.spy(core.NamedQueryService.Services.NamedQueryService.prototype, 'toNativeMongoCriteria');
+
       assert.throws(() => verifyConfig(core, review, { namedQuery: { queries: structuredClone(queries) } } as any),
         /NAMED_QUERY_PARAMETER_REVIEW/);
-      assert(native.called);
+
       await assert.rejects(apply(planFile(), false, false), /NAMED_QUERY_PARAMETER_REVIEW/);
       assert(!fs.existsSync(file('review/manifest.json')));
     });
   }
 
-  it('accepts explicit Waterline membership and comparison operators translated by v5', async () => {
+  it('accepts explicit native Mongo membership, logical and comparison operators', async () => {
     fs.writeFileSync(file('old/config/query.js'), `exports.namedQuery={byStatus:{collectionName:'record',
-      mongoQuery:{status:{in:['draft','review']},year:{'>=':2025}},queryParams:{},resultObjectMapping:{}}};`);
+      mongoQuery:{$and:[{$or:[{status:{$in:['draft','review']}},{year:{$gte:2025}}]},{title:{$regex:'^Plan'}}]},queryParams:{},resultObjectMapping:{}}};`);
     plan();
     await apply(planFile(), false, false);
   });
@@ -125,7 +169,7 @@ describe('migrate-hook publication', function () {
     assert.throws(() => verifyConfig(require('@researchdatabox/redbox-core'), review, config), /NAMED_QUERY_PARAMETER_REVIEW/);
   });
 
-  it('resolves stock relative dates and templated parameters against one fixed clock', async () => {
+  it('resolves required relative dates and templated parameters against one fixed clock', async () => {
     const core = require('@researchdatabox/redbox-core');
     const { Settings } = require(require.resolve('luxon', { paths: [path.dirname(require.resolve('@researchdatabox/redbox-core'))] }));
     const { now, defaultZone } = Settings;
@@ -134,7 +178,7 @@ describe('migrate-hook publication', function () {
       collectionName:'record',brandIdFieldPath:'metaMetadata.brandId',resultObjectMapping:{},
       mongoQuery:{'metaMetadata.type':'rdmp','workflow.stage':'draft'},
       queryParams:{
-        lastSaveDateToCheck:{type:'date',path:'lastSaveDate',queryType:'<=',format:'days',whenUndefined:'defaultValue',defaultValue:'-365'},
+        lastSaveDateToCheck:{type:'date',path:'lastSaveDate',queryType:'$lte',format:'days',required:true},
         title:{type:'string',path:'title',required:true,template:'<%= value %>'}
       }
     }};`);
@@ -143,9 +187,9 @@ describe('migrate-hook publication', function () {
     const { config } = await convert(review);
     verifyConfig(core, review, config);
     await apply(planFile(), false, false);
-    const defaults = resolve.getCalls().filter(c => !Object.hasOwn(c.args[2], 'lastSaveDateToCheck'));
-    assert(defaults.length >= 3);
-    for (const call of defaults) assert.equal(call.returnValue.lastSaveDate['<='], '2024-01-16T12:00:00.000Z');
+    const samples = resolve.getCalls().filter(c => c.args[2].lastSaveDateToCheck === '2025');
+    assert(samples.length >= 3);
+    for (const call of samples) assert.equal(call.returnValue.lastSaveDate.$lte, new Date(Date.UTC(2025, 0, 15 + 2025, 12)).toISOString());
     assert.equal(Settings.now, now);
     assert.equal(Settings.defaultZone, defaultZone);
   });
@@ -155,8 +199,8 @@ describe('migrate-hook publication', function () {
     const write = (end: object) => fs.writeFileSync(source, 'exports.namedQuery=' + JSON.stringify({
       yearRange: { collectionName: 'record', mongoQuery: { created: null }, resultObjectMapping: {},
         queryParams: {
-          year: { type: 'string', path: 'created', queryType: '>=', required: true },
-          yearEnd: { type: 'string', path: 'created', queryType: '<=', template: '<%= paramMap.year %>', ...end },
+          year: { type: 'string', path: 'created', queryType: '$gte', required: true },
+          yearEnd: { type: 'string', path: 'created', queryType: '$lte', template: '<%= paramMap.year %>', ...end },
         } },
     }) + ';');
     write({ whenUndefined: 'ignore' });
@@ -166,13 +210,13 @@ describe('migrate-hook publication', function () {
     write({ whenUndefined: 'defaultValue', defaultValue: '2020', template: '<%= value %>' });
     plan();
     await assert.rejects(apply(planFile(), false, false), /NAMED_QUERY_PARAMETER_REVIEW/);
-    write({});
+    write({ required: true });
     plan();
     const service = require('@researchdatabox/redbox-core').NamedQueryService.Services.NamedQueryService;
     const resolve = sinon.spy(service.prototype, 'setParamsInQuery');
     await convert(reviewed(planFile()).review);
-    const call = resolve.getCalls().find(c => c.args[2].year === '2025' && !Object.hasOwn(c.args[2], 'yearEnd'));
-    assert.deepEqual(call?.returnValue, { created: { '>=': '2025', '<=': '2025' } });
+    const call = resolve.getCalls().find(c => c.args[2].year === '2025' && c.args[2].yearEnd === '2025');
+    assert.deepEqual(call?.returnValue, { created: { $gte: '2025', $lte: '2025' } });
     await apply(planFile(), false, false);
   });
 
@@ -200,7 +244,7 @@ describe('migrate-hook publication', function () {
       collectionName: 'record',
       mongoQuery: { 'metaMetadata.type': type },
       queryParams: {},
-      resultObjectMapping: { title: 'Title' },
+      resultObjectMapping: { title: 'record.metadata.title' },
     });
     fs.writeFileSync(
       file('old/config/query.js'),
@@ -974,11 +1018,11 @@ describe('migrate-hook publication', function () {
     );
     fs.writeFileSync(
       file('base/config/query.js'),
-      "exports.namedQuery={records:{collectionName:'record',mongoQuery:{},queryParams:{title:{type:'string',path:'title'}},resultObjectMapping:{title:'Title'}}};exports.vocab={queries:{clientRecords:{querySource:'database',databaseQuery:{queryName:'records'},queryField:{type:'text',property:'title'}}}};"
+      "exports.namedQuery={records:{collectionName:'record',mongoQuery:{},queryParams:{title:{type:'string',path:'title',whenUndefined:'ignore'}},resultObjectMapping:{title:'record.metadata.title'}}};exports.vocab={queries:{clientRecords:{querySource:'database',databaseQuery:{queryName:'records'},queryField:{type:'text',property:'title'}}}};"
     );
     fs.writeFileSync(
       file('old/config/query.js'),
-      "exports.namedQuery={records:{resultObjectMapping:{title:'Plan title'}}};"
+      "exports.namedQuery={records:{resultObjectMapping:{title:'record.metadata.planTitle'}}};"
     );
     assert.deepEqual(
       plan()
@@ -1890,11 +1934,11 @@ describe('migrate-hook publication', function () {
   it('keeps a dynamic sibling informational when patching a different named query in the same file', async () => {
     fs.writeFileSync(
       file('base/config/shared.js'),
-      "exports.namedQuery={other:{collectionName:resolveCollection()},local:{collectionName:'record',mongoQuery:{},queryParams:[],resultObjectMapping:{title:'Title'}}};"
+      "exports.namedQuery={other:{collectionName:resolveCollection()},local:{collectionName:'record',mongoQuery:{},queryParams:[],resultObjectMapping:{title:'record.metadata.title'}}};"
     );
     fs.writeFileSync(
       file('old/config/query.js'),
-      "exports.namedQuery={local:{resultObjectMapping:{title:'<%= record.title %>'}}};"
+      "exports.namedQuery={local:{resultObjectMapping:{title:'<%= record.metadata.title %>'}}};"
     );
     const result = plan();
     assert(result.findings.some(f => f.informational && f.code === 'DYNAMIC_VALUE' && f.scope?.[1] === 'other'));
@@ -2520,7 +2564,7 @@ describe('migrate-hook publication', function () {
       exports.auth={default:{local:{postLoginRedir:'client/home'}}};
       exports.views={engine:'ejs'};
       exports.record={customFields:{title:{source:'metadata',field:'title'}}};
-      exports.namedQuery={campus:{collectionName:'record',mongoQuery:{},queryParams:{},resultObjectMapping:{title:'Title'}}};
+      exports.namedQuery={campus:{collectionName:'record',mongoQuery:{},queryParams:{},resultObjectMapping:{title:'record.metadata.title'}}};
       exports.agendaQueue={_dontMerge:['jobs'],jobs:[{name:'campus-worker',fnName:'solrsearchservice.solrAddOrUpdate',options:{concurrency:2}}]};
     `
     );
@@ -2877,7 +2921,7 @@ describe('migrate-hook publication', function () {
   it('follows form lookup aliases to inherited database queries without shipping unrelated entries', async () => {
     fs.writeFileSync(
       file('base/config/query.js'),
-      `exports.namedQuery={records:{collectionName:'record',mongoQuery:{},queryParams:{title:{type:'string',path:'title'}},resultObjectMapping:{title:'<%= record.metadata.title %>'}},unused:{collectionName:'record'}};
+      `exports.namedQuery={records:{collectionName:'record',mongoQuery:{},queryParams:{title:{type:'string',path:'title',whenUndefined:'ignore'}},resultObjectMapping:{title:'<%= record.metadata.title %>'}},unused:{collectionName:'record'}};
       exports.vocab={queries:{clientRecords:{querySource:'database',databaseQuery:{queryName:'records'},queryField:{type:'text',property:'title'}}}};`
     );
     fs.writeFileSync(
@@ -2895,7 +2939,7 @@ describe('migrate-hook publication', function () {
     fs.writeFileSync(
       file('old/config/query.js'),
       `exports.namedQuery={records:{collectionName:'record',mongoQuery:{},
-      queryParams:{title:{type:'string',path:'title'}},resultObjectMapping:{title:'Title: <%= record.metadata.title %>'}}};
+      queryParams:{title:{type:'string',path:'title',whenUndefined:'ignore'}},resultObjectMapping:{title:'Title: <%= record.metadata.title %>'}}};
       exports.vocab={queries:{clientRecords:{querySource:'database',databaseQuery:{queryName:'records'},
         queryField:{type:'text',property:'title'}}}};`
     );

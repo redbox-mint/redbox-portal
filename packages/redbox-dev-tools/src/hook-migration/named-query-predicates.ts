@@ -54,7 +54,10 @@ const operators = new Map(Object.entries({
 function waterlineFilter(predicate: Config): Config {
   const filter = dictionary();
   for (const [field, criterion] of Object.entries(predicate)) {
-    if (field === 'or' || field === 'and') {
+    if (['$or', '$and', '$nor'].includes(field)) {
+      if (!Array.isArray(criterion) || !criterion.every(object)) throw new Error();
+      filter[field] = criterion.map(waterlineFilter);
+    } else if (field === 'or' || field === 'and') {
       if (!Array.isArray(criterion) || !criterion.every(object)) throw new Error();
       filter['$' + field] = criterion.map(waterlineFilter);
     } else if (Array.isArray(criterion)) filter[field] = { $in: criterion };
@@ -70,7 +73,7 @@ function waterlineFilter(predicate: Config): Config {
           constraint.$regex = '^' + pattern + '$';
           continue;
         }
-        const native = operators.get(operator);
+        const native = operator.startsWith('$') ? operator : operators.get(operator);
         if (!native || (['$in', '$nin'].includes(native) && !Array.isArray(operand))) throw new Error();
         constraint[native === '$ne' && Array.isArray(operand) ? '$nin' : native] = operand;
       }
@@ -83,7 +86,7 @@ function waterlineFilter(predicate: Config): Config {
 // v5 expresses date bounds as comparisons between converted instants. Extract
 // the actual field, operator and literal so UTC bounds compare across formats.
 function comparableFilter(native: Config): Config {
-  if (!Array.isArray(native.$and)) return native;
+  if (!Array.isArray(native.$and) || lookup(native.$and[1], ['$expr']) === undefined) return native;
   const [filter, expr] = native.$and;
   const comparisons = lookup(expr, ['$expr', '$and']);
   if (native.$and.length !== 2 || !object(filter) || !Array.isArray(comparisons)) throw new Error();
@@ -110,10 +113,10 @@ export function checkQueryPredicates(service: Service, legacy: Config, registere
   const params = legacy.queryParams ?? {};
   const supplied = dictionary();
   const optional: string[] = [];
-  if (!object(params) && !(Array.isArray(params) && !params.length)) throw new Blocked('NAMED_QUERY_PARAMETER_REVIEW');
+  if (!object(params) && !(Array.isArray(params) && !params.length)) throw new Blocked('NAMED_QUERY_PARAMETER_REVIEW Legacy and native predicates must agree for supplied and omitted parameters');
   for (const [name, param] of Object.entries(params)) {
     if (!object(param) || typeof param.path !== 'string' || !param.path)
-      throw new Blocked('NAMED_QUERY_PARAMETER_REVIEW');
+      throw new Blocked('NAMED_QUERY_PARAMETER_REVIEW Legacy and native predicates must agree for supplied and omitted parameters');
     supplied[name] = param.type === 'boolean' ? 'true' : param.type === 'object' ? '{}' : '2025';
     if (!param.required) optional.push(name);
   }
@@ -144,7 +147,7 @@ export function checkQueryPredicates(service: Service, legacy: Config, registere
       }
     }
   } catch {
-    throw new Blocked('NAMED_QUERY_PARAMETER_REVIEW');
+    throw new Blocked('NAMED_QUERY_PARAMETER_REVIEW Legacy and native predicates must agree for supplied and omitted parameters');
   } finally {
     Settings.now = now;
     Settings.defaultZone = defaultZone;
