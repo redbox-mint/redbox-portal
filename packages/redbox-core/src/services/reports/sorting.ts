@@ -8,13 +8,7 @@ const safePath = (value: string) =>
   !value.split('.').some(part => ['__proto__', 'prototype', 'constructor'].includes(part));
 
 function titlePath(query: NamedQueryConfig) {
-  const mapped = query.resultObjectMapping?.title;
-  const match =
-    typeof mapped === 'string' &&
-    /^(?:record\.(metadata\.\w+)|{{\s*record\.(metadata\.\w+)\s*}}|{{{\s*record\.(metadata\.\w+)\s*}}})$/.exec(mapped);
-  const path = query.titleMetadataKey
-    ? 'metadata.' + query.titleMetadataKey
-    : match && (match[1] ?? match[2] ?? match[3]);
+  const path = query.titleMetadataKey && 'metadata.' + query.titleMetadataKey;
   return path && safePath(path) ? path : 'metadata.title';
 }
 

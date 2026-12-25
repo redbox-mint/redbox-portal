@@ -628,6 +628,21 @@ describe('NamedQueryService', function() {
       expect(mockSails.models.custommodel.find.firstCall.args[0].where[path]).to.deep.equal({ '!=': operand });
     });
 
+    it('uses alternate response titles only for opted-in migrations', async function() {
+      mockRecordNativeCollection.countDocuments.resolves(1);
+      mockRecordNativeCollection.cursor.toArray.resolves([
+        { redboxOid: 'oid-1', metadata: { shortTitle: 'Untitled draft' } }
+      ]);
+      for (const titleMetadataKey of [undefined, 'shortTitle']) {
+        const result = await NamedQueryService.performNamedQueryFromConfig({
+          collectionName: 'record', titleMetadataKey,
+          resultObjectMapping: { title: '{{record.metadata.shortTitle}}' }
+        }, {}, { id: 'brand-1' }, 0, 10);
+        expect(result.records[0].title).to.equal(titleMetadataKey ? 'Untitled draft' : '');
+        expect(result.records[0].metadata.title).to.equal('Untitled draft');
+      }
+    });
+
     it('should perform query on Record model', async function() {
       const brand = { id: 'brand-1' };
       const mongoQuery = { type: 'test' };

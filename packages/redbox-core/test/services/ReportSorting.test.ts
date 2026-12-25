@@ -59,8 +59,9 @@ describe('Report server sorting', () => {
   it('sorts raw and projected migrated titles and defaults to the stock field', () => {
     for (const [config, expected] of [
       [{}, 'metadata.title'],
+      [{ resultObjectMapping: { title: '{{record.metadata.shortTitle}}' } }, 'metadata.title'],
       [{ titleMetadataKey: 'recordTitle' }, 'metadata.recordTitle'],
-      [{ resultObjectMapping: { title: '{{{record.metadata.planTitle}}}' } }, 'metadata.planTitle'],
+      [{ resultObjectMapping: { title: '{{{record.metadata.planTitle}}}' } }, 'metadata.title'],
       [{ resultObjectMapping: { title: '{{uppercase record.metadata.planTitle}}' } }, 'metadata.title'],
     ] as const) {
       const query = new NamedQueryConfig({ collectionName: 'record', ...config });

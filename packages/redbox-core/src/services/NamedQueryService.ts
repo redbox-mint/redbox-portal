@@ -948,9 +948,9 @@ export namespace Services {
         const responseRecord: NamedQueryResponseRecord = new NamedQueryResponseRecord({
           oid: recordItem.redboxOid ?? getIdentifierProperty(recordItem, 'id') ?? '',
           title: getStringProperty(recordItem.metadata, 'title') ??
-            (collectionName === 'record' && _.isEmpty(resultObjectMapping) && titleMetadataKey && isRecordValue(defaultMetadata) && Object.hasOwn(defaultMetadata, titleMetadataKey)
-              ? getStringProperty(defaultMetadata, titleMetadataKey) : undefined) ??
-            getStringProperty(defaultMetadata, 'title') ?? getStringProperty(recordItem, 'name') ?? getStringProperty(recordItem, 'title') ?? '',
+            (collectionName === 'record' && titleMetadataKey && isRecordValue(recordItem.metadata) && Object.hasOwn(recordItem.metadata, titleMetadataKey)
+              ? getStringProperty(recordItem.metadata, titleMetadataKey) : undefined) ??
+            getStringProperty(recordItem, 'name') ?? getStringProperty(recordItem, 'title') ?? '',
           metadata: defaultMetadata,
           lastSaveDate: recordItem.lastSaveDate ?? null,
           dateCreated: recordItem.dateCreated ?? null
