@@ -456,10 +456,16 @@ export function hasFormSubstitutions(form: Value, effective: Config) {
   return found;
 }
 
-// H2 does not evaluate lodash templates. External vocabulary URLs have their
+// Only the two documented lodash consumers may retain a path interpolation. URLs have their
 // own v5 placeholder grammar, validated by the offline lookup inventory.
 export function legacyTemplate(keys: string[], value: Value) {
   if (typeof value !== 'string') return false;
+  if (keys.length === 5 && keys[0] === 'vocab' && keys[1] === 'queries' && keys[3] === 'resultObjectMapping' &&
+      /^<%=\s*record(?:\.\w+)+\s*%>$/.test(value)) return false;
+  if (keys[0] === 'recordtype' && keys[2] === 'workflowGuards' && keys.at(-1) === 'condition' &&
+      ((keys[3] === 'saves' && keys.length === 6) || (keys[3] === 'transitions' && keys.length === 7)) &&
+      /^<%=\s*(?:today|(?:record|metadata|user)(?:\.[a-zA-Z_]\w*)+)\s*%>$/.test(value) &&
+      !/\.(?:constructor|prototype|__proto__)\b/.test(value)) return false;
   if (value.includes('<%')) return true;
   const vocabularyUrl = keys.length === 4 && keys[0] === 'vocab' && keys[1] === 'external' && keys[3] === 'url';
   return !vocabularyUrl && value.includes('${');

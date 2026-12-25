@@ -44,7 +44,7 @@ export function checkSummary(out: string, manifest: Manifest) {
     throw new Blocked('STALE_SUMMARY. Review and re-plan.');
 }
 
-export async function apply(file: string, scoped: boolean, dryRun: boolean) {
+export async function apply(file: string, scoped: boolean | 'presentation', dryRun: boolean) {
   const initial = reviewed(file);
   const { to, out } = initial.review.plan;
   const lock = lockPath(to);

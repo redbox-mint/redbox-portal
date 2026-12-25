@@ -1,3 +1,7 @@
+import { checkTheme, themeFile } from './theme';
+import { checkStyle, checkLanguage, resourceCredential } from './presentation';
+import { seeds } from './seed-inventory';
+import { createRequire } from 'node:module';
 import { verifyServiceRuntime } from './service-runtime';
 import { credentialComment, credentialExpression, credentialSink, propertyKey, textualCredential } from './port-checks';
 import { withProviders } from './registrations';
@@ -109,9 +113,9 @@ function packedFiles(root: string) {
   if (
     names.some(
       n =>
-        /(^|\/)(?:(?:support|legacy-form-config|test|review)\/|\.env|\.npmrc|Example(Service|Controller)|manifest\.json|plan\.json)/i.test(
+        /(^|\/)(?:(?:support|legacy-form-config|tests?|fixtures?|review)\/|\.env|\.npmrc|Example(Service|Controller)|manifest\.json|plan\.json)/i.test(
           n
-        ) || /\.(pem|key|p12|scss)$/i.test(n)
+        ) || /\.(pem|key|p12|scss|sass)$/i.test(n)
     )
   )
     throw new Blocked('PACKAGE_CONTENTS');
@@ -119,8 +123,14 @@ function packedFiles(root: string) {
     // Scan every shipped extension, including source maps and custom assets.
     const source = fs.readFileSync(safePath(path.join(root, name)), 'utf8');
     checkPackedConfig(name, source);
+    if (/^(?:assets|views)\//.test(name) && !name.endsWith('.json') && resourceCredential(source))
+      throw new Blocked('PACKAGE_SECRET_REVIEW ' + name);
     if (name.endsWith('.json')) {
-      visitValues(JSON.parse(source), (keys, value) => {
+      const data = JSON.parse(source);
+      visitValues(data, (keys, value) => {
+        // Stock translation labels include credential field names.
+        if (name === 'language-defaults/en/translation.json' && keys.length === 1 &&
+            Object.hasOwn(seeds.english, keys[0]) && seeds.english[keys[0]] === value) return;
         checkPackedUrls(name, value);
         if (credentialPath(keys, value) || providerCredential(value, true))
           throw new Blocked('PACKAGE_SECRET_REVIEW ' + name);
@@ -138,9 +148,21 @@ function packedFiles(root: string) {
 }
 
 // Inspect npm's real publication set, including files excluded from the build inventory.
-export function verifyPackage(to: string, build: string, modules: string[] = []) {
+export function verifyPackage(to: string, build: string, modules: string[] = [], resources: string[] = []) {
   const actual = packedFiles(to);
   const clean = packedFiles(build);
+  for (const file of resources) {
+    if (file.startsWith('support/')) continue;
+    if (!actual.includes(file) || !clean.includes(file)) throw new Blocked('PACKAGE_CONTENTS ' + file);
+    const bytes = fs.readFileSync(safePath(path.join(to, file)));
+    if (!bytes.equals(fs.readFileSync(safePath(path.join(build, file))))) throw new Blocked('RESOURCE_MISMATCH');
+    if (file.endsWith('.css')) checkStyle(bytes.toString());
+    if (file.startsWith('language-defaults/')) checkLanguage(file, JSON.parse(bytes.toString()));
+    if (file.endsWith('.ejs')) {
+      const ejs = createRequire(require.resolve('@researchdatabox/redbox-core'))('ejs');
+      try { ejs.compile(bytes.toString()); } catch { throw new Blocked('EJS_REVIEW'); }
+    }
+  }
   if (!clean.includes('dist/index.js') || modules.some(file => !clean.includes('dist/' + file.slice(4, -3) + '.js')))
     throw new Blocked('PACKAGE_CONTENTS');
   const dist = (names: string[]) => names.filter(n => n.startsWith('dist/')).sort();
@@ -157,7 +179,7 @@ export function verifyPackage(to: string, build: string, modules: string[] = [])
     throw new Blocked('STALE_DIST');
 }
 
-export async function verify(file: string, scoped: boolean, integration: boolean) {
+export async function verify(file: string, scoped: boolean | 'presentation', integration: boolean) {
   const { review, manifest, applied } = reviewed(file);
   const { plan } = review;
   const { to, out } = plan;
@@ -221,6 +243,7 @@ export async function verify(file: string, scoped: boolean, integration: boolean
       'registerRedboxModels',
       'registerRedboxBootstrap',
       'registerHookApiRoutes',
+      'registerRedboxMigrations',
     ];
     for (const key of Object.keys(hook))
       if (key.startsWith('register') && !permitted.includes(key)) throw new Blocked('UNEXPECTED_REGISTRATION');
@@ -244,6 +267,7 @@ export async function verify(file: string, scoped: boolean, integration: boolean
     for (const [id, form] of Object.entries(expected.emitted))
       if (!isEqual(forms[id], form)) throw new Blocked('FORM_MISMATCH ' + id);
     const core = withProviders(require('@researchdatabox/redbox-core'), plan.providers, hook, pkg);
+    await checkTheme(hook, pkg.sails.hasMigrations, review.presentation.theme, core);
     const merged = verifyConfig(core, review, config);
     await verifyServiceRuntime(build, plan.providers, config);
     await verifyForms(core, forms, merged, review.bootstrapSeeds);
@@ -251,7 +275,8 @@ export async function verify(file: string, scoped: boolean, integration: boolean
     verifyPackage(
       to,
       build,
-      plan.providers.map(p => p.target)
+      [...plan.providers.map(p => p.target), ...(review.presentation.theme ? [themeFile] : [])],
+      [...review.presentation.files.keys()]
     );
     if (integration) {
       const project = 'migration-' + randomUUID();

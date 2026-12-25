@@ -1,3 +1,4 @@
+import { checkMappings, presentationConfig, renderTemplate } from './renderers';
 import { seeds } from './seed-inventory';
 import { basename } from 'node:path';
 import { verifyPathRules } from './path-rules';
@@ -202,7 +203,45 @@ export async function verifyBootstrap(
         },
       },
     });
+    if (lookup(config, ['vocab', 'queries'])) {
+      scope = 'vocab.queries';
+      checkMappings(core, Object.fromEntries(Object.keys(lookup(config, ['vocab','queries']) ?? {})
+        .map(id => [id, merged.vocab.queries[id]])));
+    }
+    const reports = [...review.presentation.files].filter(([name]) => name.startsWith('bootstrap-data/reports/'));
+    if (reports.length) {
+      scope = 'reports';
+      for (const [, raw] of reports) {
+        const name = JSON.parse(String(raw)).databaseQuery.queryName;
+        if (!Object.hasOwn(seeds.namedQueries, name + '.json') &&
+            !Object.hasOwn(review.bootstrapSeeds.namedQueries, name + '.json') &&
+            !Object.hasOwn(merged.namedQuery?.queries ?? {}, name)) throw Error();
+      }
+      const store = persistence(models.report as Definition);
+      install('RBReport', store);
+      const service = new core.ReportsService.Services.Reports();
+      const files = new Map(reports.map(([file, data]) => [basename(file), data]));
+      Object.defineProperty(service, 'getBootstrapFileOps', { value: () => ({
+        readdir: async () => [...files.keys()].map(name => ({ name, isFile: () => true })),
+        readFile: async (file: string) => files.get(basename(file)),
+      }) });
+      await service.bootstrapData(brand);
+      await service.bootstrapData(brand);
+      if (store.rows.length !== reports.length || store.rows.some(row =>
+          !isEqual(row.columns, JSON.parse(String(files.get(row.name + '.json'))).columns))) throw Error();
+    }
     if (config.brandingConfigurationDefaults) {
+      scope = 'fresh branding';
+      const brands: Row[] = [];
+      install('BrandingConfig', {
+        findOne: () => query(Promise.resolve(brands[0])),
+        create: () => { brands.push(brand); return query(Promise.resolve(brand)); },
+        find: () => ({ populate: () => query(Promise.resolve(brands)) }),
+      });
+      const branding = new core.BrandingService.Services.Branding();
+      await firstValueFrom(branding.bootstrap());
+      await firstValueFrom(branding.bootstrap());
+      if (brands.length !== 1 || branding.getDefault().name !== brand.name) throw Error();
       scope = 'brandingConfigurationDefaults';
       const app = new core.AppConfigService.Services.AppConfigs();
       const resolved = app.getAppConfigurationForBrand(brand.name);
@@ -281,23 +320,36 @@ export async function verifyBootstrap(
         install
       );
     }
-    if (config.namedQuery) {
+    const fileQueries = [...review.presentation.files.keys()].filter(file => file.startsWith('bootstrap-data/namedqueries/'));
+    if (config.namedQuery || fileQueries.length) {
       scope = 'namedQuery';
       if (typeof models.namedquery?.beforeCreate !== 'function') throw new Blocked('BOOTSTRAP_REVIEW ' + scope);
       const service = new core.NamedQueryService.Services.NamedQueryService();
       // Run file-first bootstrap for each migrated name, without letting
       // unrelated portal seeds or live filesystem changes affect the check.
       const files = { ...seeds.namedQueries, ...review.bootstrapSeeds.namedQueries };
+      let selectedFile: string | undefined;
       Object.defineProperty(service, 'getBootstrapFileOps', {
         value: () => ({
           readdir: async () =>
             Object.keys(files)
-              .filter(file => Object.hasOwn(settings.namedQuery.queries, file.slice(0, -5)))
+              .filter(file => file === selectedFile || Object.hasOwn(settings.namedQuery.queries, file.slice(0, -5)))
               .map(name => ({ name, isFile: () => true })),
           readFile: async (file: string) => JSON.stringify(files[basename(file)]),
         }),
       });
-      for (const name of Object.keys((config.namedQuery as Config).queries ?? {})) {
+      for (const file of fileQueries) {
+        const name = basename(file, '.json');
+        scope = 'namedQuery.' + name;
+        // No fallback definition. A skipped file must fail the read-back.
+        settings.namedQuery.queries = {};
+        selectedFile = basename(file);
+        await service.bootstrapData(brand);
+        selectedFile = undefined;
+        const saved = await service.getNamedQueryConfig(brand, name);
+        if (!saved || saved.source === 'graphql' || !isEqual(saved.resultObjectMapping, (files[basename(file)] as Config).resultObjectMapping)) throw Error();
+      }
+      for (const name of Object.keys((config.namedQuery as Config)?.queries ?? {})) {
         scope = 'namedQuery.' + name;
         const definition = merged.namedQuery.queries[name];
         if (definition.source === 'graphql') throw new Blocked('BOOTSTRAP_REVIEW ' + scope);
@@ -371,7 +423,10 @@ export async function verifyBootstrap(
     }
     if (config.recordtype || config.workflow || config.dashboardtype || config.dashboardview) {
       scope = 'dashboard targets';
-      if (!isEqual(dashboardResult(core, review, review.effective), dashboardResult(core, review, merged)))
+      const legacy = { ...review.effective };
+      for (const key of ['dashboardtype', 'dashboardview', 'brandingConfigurationDefaults'])
+        if (legacy[key]) legacy[key] = presentationConfig(key, legacy[key] as Config);
+      if (!isEqual(dashboardResult(core, review, legacy), dashboardResult(core, review, merged)))
         throw new Blocked('DASHBOARD_PARITY');
     }
     if (config.dashboardtype) {
@@ -421,7 +476,28 @@ export async function verifyBootstrap(
         if (!form || form.name !== start?.config.form) throw new Blocked('UNREACHABLE_FORM ' + id);
       }
     }
-    if (config.emailnotification) {
+    const bodies = new Map([...review.presentation.files].filter(([name]) => name.startsWith('views/emailTemplates/'))
+      .map(([name, body]) => [basename(name, '.hbs'), String(body)]));
+    if (config.emailnotification || bodies.size) {
+      scope = 'strict email';
+      const { settings, templates, defaults } = merged.emailnotification;
+      if (settings.templateDir !== 'views/emailTemplates/') throw Error();
+      new core.EmailService.Services.Email().validateExposedConfig();
+      for (const key of settings.exposedConfigPaths)
+        if (key !== 'appUrl' && lookup(merged, key.split('.')) === undefined) throw Error();
+      const ids = new Set([...bodies.keys(), ...Object.keys(lookup(config, ['emailnotification','templates']) ?? {})]);
+      const check = (subject: string, body: string, format: 'html' | 'text') => {
+        for (const text of [subject, body]) renderTemplate(text, true, settings.exposedConfigPaths);
+        core.EmailTemplateService.validateEmailTemplate({ subject, body, format });
+      };
+      if (lookup(config, ['emailnotification','defaults','subject'])) check(defaults.subject, 'sample', defaults.format);
+      for (const id of ids) {
+        const entry = templates[id];
+        const name = entry?.template ?? id;
+        const body = bodies.get(name);
+        if (!body && !seeds.emails.includes(name + '.hbs')) throw Error();
+        check(entry?.subject ?? defaults.subject, body ?? 'sample', entry?.format ?? defaults.format);
+      }
       scope = 'emailnotification';
       install('EmailTemplate', { getDatastore: () => undefined });
       await new core.EmailTemplateService.Services.EmailTemplates().bootstrap();

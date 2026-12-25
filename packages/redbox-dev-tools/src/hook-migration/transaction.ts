@@ -3,7 +3,7 @@ import * as path from 'node:path';
 import { hash, json, publish, safePath } from './files';
 import { managed } from './manifest';
 
-export type Change = { file: string; before?: string; after?: string; mode: number; private?: boolean };
+export type Change = { file: string; before?: string; after?: string | Buffer; mode: number; private?: boolean };
 
 function current(file: string) {
   const stat = fs.lstatSync(safePath(file), { throwIfNoEntry: false });

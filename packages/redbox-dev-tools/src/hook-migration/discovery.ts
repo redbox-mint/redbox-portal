@@ -469,7 +469,7 @@ export function discover(root: string, inputs: Input[], report: Report, base = f
       for (const key of Object.keys(exported)) {
         const valid = keys.has(key) && !['form', 'datastores', 'bootstrap'].includes(key);
         const forms = key === 'form' || key === 'forms';
-        if (!valid && !forms && !base) report(file, 'NON_CORE_KEY', 1, key);
+        if (!valid && !forms && !base && key !== 'reports') report(file, 'NON_CORE_KEY', 1, key);
         if (key === 'form' && object(exported.form)) {
           const form = exported.form;
           for (const name of Object.keys(form)) {

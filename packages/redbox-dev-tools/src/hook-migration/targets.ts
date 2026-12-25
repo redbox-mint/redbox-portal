@@ -1,3 +1,4 @@
+import { brandedSettings } from './config-moves';
 import { projectSmtp, smtpPath } from './smtp';
 import { isEqual } from 'lodash';
 import { normalizeField } from './solr';
@@ -22,7 +23,14 @@ export function migrationTargets(review: Review, core: Runtime) {
     if (!Array.isArray(lookup(review.owned, path)) || !Array.isArray(lookup(review.effective, path)))
       throw new Blocked('SOLR_SCHEMA_REVIEW ' + path.join('.'));
   }
-  return projectTargets(review, core.Config as unknown as Config, replaced);
+  const targets = projectTargets(review, core.Config as unknown as Config, replaced);
+  for (const [key, value] of review.defaults) {
+    const defaults = targets.brandingConfigurationDefaults ??= dictionary();
+    if (!object(defaults)) throw new Blocked('APPCONFIG_REVIEW ' + key);
+    defaults[brandedSettings[key]] = value;
+    delete targets[key];
+  }
+  return targets;
 }
 
 export function projectTargets(

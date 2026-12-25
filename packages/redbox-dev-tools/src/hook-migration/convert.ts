@@ -1,3 +1,5 @@
+import { themeFile } from './theme';
+import { presentationConfig } from './renderers';
 import { serviceProvider } from './service-names';
 import { policyLookup, routeContracts } from './routes';
 import { registrations, withProviders } from './registrations';
@@ -37,12 +39,13 @@ export type Review = ReturnType<typeof planMigration>;
 export type Runtime = typeof import('@researchdatabox/redbox-core');
 export { Blocked };
 
-export function blockers({ plan, choices, production, deploymentFiles }: Review, scoped: boolean) {
+export function blockers({ plan, choices, production, deploymentFiles, presentation }: Review, scoped: boolean | 'presentation') {
   const independent = new Set(
     plan.contributions
       .filter(
         c =>
           !production.has(c.file) &&
+          (scoped !== 'presentation' || ['development', 'repository'].includes(c.group)) &&
           ['development', 'assets', 'views', 'locales', 'language-defaults', 'repository'].includes(c.group)
       )
       .map(c => c.file)
@@ -53,12 +56,13 @@ export function blockers({ plan, choices, production, deploymentFiles }: Review,
       f =>
         !f.informational &&
         !informational.includes(f.code) &&
-        !(scoped && independent.has(f.file) && !f.scope && !['SECRET_REVIEW', 'UNSAFE_SOURCE'].includes(f.code))
+        !(scoped && independent.has(f.file) && !f.scope && !['SECRET_REVIEW', 'UNSAFE_SOURCE', 'DESTINATION_CONFLICT'].includes(f.code))
     )
     .map(f =>
       f.code === 'FORM_SUBSTITUTION_REVIEW' ? substitutionReview(f.subject ?? f.file) : f.code + ' ' + f.file + (f.code === 'ENV_REVIEW' && f.subject ? ' ' + f.subject : '')
     );
   const covered = new Set([
+    ...presentation.sources,
     ...plan.providers.map(p => p.file),
     ...plan.mergeOrder,
     ...plan.configDependencies,
@@ -277,9 +281,9 @@ function configOf(review: Review, core: Runtime) {
     if (['_delete', '_dontMerge'].includes(keys.at(-1)!) || value === undefined) throw new Blocked('UNRESOLVED_MERGE');
   });
   for (const [key, value] of Object.entries(owned)) {
-    if (key === 'form' || key === 'forms') continue;
+    if (key === 'form' || key === 'forms' || key === 'reports') continue;
     if (!object(value) || !Object.hasOwn(core.Config, key)) throw new Blocked('CONFIG_REVIEW ' + key);
-    config[key] = key === 'namedQuery' ? namedQueries(core, value) : structuredClone(value);
+    config[key] = key === 'namedQuery' ? namedQueries(core, value) : presentationConfig(key, value);
   }
   // v5 reads bootstrap rules from auth, but resolves login settings through
   // ConfigService.getBrand. Never flatten a tenant-specific override globally.
@@ -746,6 +750,7 @@ export function verifyConfig(core: Runtime, review: Review, config: Config) {
       throw new Blocked('RAID_MAPPING_REVIEW ' + keys[0]);
   });
   for (const [legacy, reader] of Object.entries(brandedSettings)) {
+    if (review.defaults.has(legacy)) continue;
     if ([legacy, reader].some(key => Object.hasOwn(config, key) || Object.hasOwn(review.owned, key)))
       throw new Blocked('APPCONFIG_REVIEW ' + legacy + ' -> brandingConfigurationDefaults.' + reader);
   }
@@ -766,7 +771,7 @@ export function verifyConfig(core: Runtime, review: Review, config: Config) {
       const after = lookup(merged, keys);
       if (Array.isArray(before) ? !Array.isArray(after) : !object(after))
         throw new Blocked('CORE_DEFAULT_REVIEW ' + keys.join('.'));
-      if (Array.isArray(before) && keys[0] === 'brandingConfigurationDefaults')
+      if (Array.isArray(before) && keys[0] === 'brandingConfigurationDefaults' && !review.defaults.has(keys[1]))
         checkDefaults(before, after, keys.join('.'));
     }
   });
@@ -809,7 +814,7 @@ export function verifyConfig(core: Runtime, review: Review, config: Config) {
       continue;
     }
     const original = (projected[key] ?? targets[key] ?? {}) as Config;
-    const expected = key === 'namedQuery' ? namedQueries(core, original, merged.namedQuery.queries) : original;
+    const expected = key === 'namedQuery' ? namedQueries(core, original, merged.namedQuery.queries) : presentationConfig(key, original);
     const replace = lookup(config, [key, '_dontMerge']);
     if (Array.isArray(replace))
       for (const name of replace) {
@@ -949,7 +954,15 @@ export async function convert(review: Review) {
       .map(v => v.prototype)
   );
   const { config, merged } = configOf(review, core);
-  const files = new Map(review.codeSources);
+  const files = new Map<string, string | Buffer>(review.codeSources);
+  for (const [file, bytes] of review.presentation.files) {
+    if (file.startsWith('bootstrap-data/namedqueries/')) {
+      const name = path.basename(file, '.json');
+      const query = namedQueries(core, { [name]: JSON.parse(String(bytes)) })[name];
+      review.bootstrapSeeds.namedQueries[path.basename(file)] = query;
+      files.set(file, json(query));
+    } else files.set(file, bytes);
+  }
   if (plan.operations.some(op => op.file === 'Dockerfile' && op.action === 'replace'))
     files.set('Dockerfile', imageSettings(review.dockerStarter, review.imageEnv, merged).dockerfile);
   const forms = new Map<string, MigratedWorkflowForm & { overrides: MigrationOverrides }>();
@@ -1091,6 +1104,13 @@ export async function convert(review: Review) {
     return 'import config' + i + " from './config/" + key + "';";
   });
   const code = registrations(plan.providers, plan.identity.name);
+  if (review.presentation.theme) {
+    files.set(themeFile, review.presentation.theme.source);
+    header.push("import { MigrationExports, registerRedboxMigrations } from './migrations/branding';");
+    code.flags.hasMigrations = true;
+    code.extra.push('MigrationExports', 'registerRedboxMigrations');
+    code.tests.push('    assert.equal(hook.registerRedboxMigrations()[0].name, ' + JSON.stringify(review.presentation.theme.name) + ');');
+  }
   const apiRoutes = routeContracts(core, config, plan.providers);
   if (apiRoutes.length) {
     code.flags.hasApiRoutes = true;
@@ -1146,6 +1166,9 @@ export async function convert(review: Review) {
         ...code.tests,
         ...(integration
           ? [
+              ...[...review.presentation.files.keys()].filter(file => !file.startsWith('support/')).flatMap(file =>
+                [file, ...(file.startsWith('assets/') ? ['.tmp/public/' + file.slice(7)] : [])].map(name =>
+                  '    assert.ok(require("node:fs").existsSync(require("node:path").resolve(' + JSON.stringify(name) + ')));')),
               ...plan.registrations.map(
                 r => "    assert.ok(require(process.cwd() + '/api/form-config').forms[" + JSON.stringify(r.id) + ']);'
               ),

@@ -3212,6 +3212,8 @@ describe('migrate-hook publication', function () {
     const workflow = sinon.spy(core.WorkflowStepsService.Services.WorkflowSteps.prototype, 'bootstrap');
     const form = sinon.spy(core.FormsService.Services.Forms.prototype, 'bootstrapConfiguredForms');
     const email = sinon.spy(core.EmailTemplateService.Services.EmailTemplates.prototype, 'bootstrap');
+    fs.mkdirSync(file('old/views/emailTemplates'), { recursive: true });
+    fs.writeFileSync(file('old/views/emailTemplates/client.ejs'), 'Hello <%= name %>');
     fs.writeFileSync(
       file('old/config/extra.js'),
       `exports.dashboardtype={client:{formatRules:{filterBy:{}},tableConfig:{}}};

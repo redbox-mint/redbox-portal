@@ -68,7 +68,7 @@ export function reviewLookups(config: Config, fields: ReturnType<typeof fieldsOf
     files.add(input.file);
     if (slug) {
       vocabularyIds.add(slug);
-      if (root === to) slugs.add(slug);
+      slugs.add(slug);
     }
     if (duplicate || (directory === 'vocabularies' ? seeds.vocabularyFiles.includes(file) || seeds.rvaRefs.includes(slug)
       : seedTarget(directory === 'reports' ? 'reports' : 'namedQuery', id))) {
@@ -95,6 +95,11 @@ export function reviewLookups(config: Config, fields: ReturnType<typeof fieldsOf
       const codes = inventory.inspect(source, id, field).map(message => message.split(':')[0]);
       if (source === 'namedQuery') {
         const alias = lookup(entries, [id]);
+        const mapping = lookup(alias, ['resultObjectMapping']);
+        if (object(mapping)) for (const property of ['labelField', 'valueField']) {
+          const path = Reflect.get(field, property);
+          if (typeof path === 'string' && path && !Object.hasOwn(mapping, path)) codes.push('VOCAB_MAPPING_REVIEW');
+        }
         if (!completeQuery(alias)) codes.push('MISSING_V4_DEFINITION');
         const target = lookup(entries, [id, 'databaseQuery', 'queryName']);
         if (typeof target === 'string' && seedTarget('namedQuery', target, destination) && object(config.namedQuery) &&

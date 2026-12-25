@@ -1,3 +1,5 @@
+import { resources } from './presentation';
+import { appDefaults } from './app-defaults';
 import { planCode } from './code';
 import { environmentInputs, legacyEnvironment, omitImageLeaves } from './environment';
 import { registryGraph } from './registry-graph';
@@ -673,7 +675,9 @@ export function planMigration(options: PlanOptions) {
   }
   for (const id of graph.ids('workspacetype')) if (!object(lookup(effective, ['workspacetype', id])))
     report('config', 'MISSING_V4_WORKSPACETYPE', 1, id, ['recordtype', id]);
-  const bootstrapSeeds = reviewLookups(effective, fields, owners, from, inputs.filter(input => !data.placeholders.has(input.file)), report, to, destinations);
+  const presentation = resources(from, data.contributions, effective, owned, report, source.name);
+  const defaults = appDefaults(owned, effective, data.contributions, findings, report);
+  const bootstrapSeeds = reviewLookups(effective, fields, owners, from, inputs.filter(input => !data.placeholders.has(input.file)), report, to, destinations.filter(d => !manifest?.files[d.file]));
   const collisionsWithSeeds = bootstrapSeeds.collisions;
   for (const { form, targetStep, references } of fields) {
     for (const [key, id] of Object.entries(references ?? {})) {
@@ -721,7 +725,7 @@ export function planMigration(options: PlanOptions) {
       collisionsWithSeeds.add(seed);
     }
     const bootstrap = registry === 'reports' || !!seed;
-    const target = seed ?? (bootstrap ? 'bootstrap-data/reports' : 'src/config/' + path[0] + '.ts');
+    const target = seed ?? (bootstrap ? 'bootstrap-data/reports/' + id + '.json' : 'src/config/' + path[0] + '.ts');
     const targetPath = bootstrap ? [] : registry === 'namedQuery' ? [...configMoves.namedQuery.split('.'), id] : scope;
     configCandidates.push({ registry, id, scope, target, targetPath, files, consumers, forms: [...forms], counterpart,
       registration: bootstrap ? 'bootstrapData' : 'registerRedboxConfig', inherited: files.some(file => file.startsWith('base/')) });
@@ -735,9 +739,10 @@ export function planMigration(options: PlanOptions) {
     }
   }
   const targets = new Set(data.contributions.map(c => c.target).filter((t): t is string => !!t));
+  for (const file of presentation.files.keys()) targets.add(file);
   for (const port of ports) targets.delete(port.file);
   for (const key of new Set([...registryRoots, ...Object.keys(deployment)]))
-    if (!Object.hasOwn(data.config, key) && object(moduleProjection[key])) targets.add('src/config/' + key + '.ts');
+    if (key !== 'reports' && !Object.hasOwn(data.config, key) && object(moduleProjection[key])) targets.add('src/config/' + key + '.ts');
   for (const [sourcePath, destinations] of Object.entries(configMoves)) {
     const parts = sourcePath.split('.');
     if (!destinations || !object(data.config[parts[0]]) || lookup(data.config, parts) === undefined) continue;
@@ -878,7 +883,7 @@ export function planMigration(options: PlanOptions) {
   const configRegistrations = configCandidates.map(candidate => {
     const { id, counterpart, files, target } = candidate;
     const reasons = new Set<string>();
-    if (candidate.registry === 'reports') reasons.add('REPORT_BOOTSTRAP_REVIEW');
+    if (candidate.registry === 'reports' && !presentation.files.has(target)) reasons.add('REPORT_BOOTSTRAP_REVIEW');
     for (const finding of findings) {
       if (finding.informational) continue;
       const scope = finding.scope;
@@ -1003,7 +1008,10 @@ export function planMigration(options: PlanOptions) {
     knownConfig: comparison(effective), status: { hook: 'untested', data: 'untested', readiness: 'untested' } };
   const markdown = ['# Static hook migration plan', '', 'Hook, data and readiness checks remain untested.',
     'Review base dependencies and secrets first, then resolve config, form and runtime findings.',
-    'The config group publishes configuration, forms, package metadata, registrations and their tests together.',
+    'The config group publishes configuration, forms, presentation resources, package metadata and registrations together.',
+    'Check existing Report, NamedQuery, I18nEntry, EmailTemplate, AppConfig and branding rows separately. Seed files do not replace persisted edits.',
+    ...[...defaults.keys()].map(key => '- ' + key + ' → brandingConfigurationDefaults (fresh defaults only)'),
+    ...(presentation.theme ? ['- Branding migration ' + presentation.theme.name + ' creates a missing default brand and preserves existing colours.'] : []),
     'Custom code, runtime comparisons, existing records and operational readiness remain unverified.',
     ...findings.map(f => '- ' + (f.informational && developmentOnly.has(f.file) ? '[development] ' : f.informational && f.file === data.entryFile ? '[manual] ' : f.informational ? '[stock only] ' : '') + f.code + ' ' + f.file + ':' + f.line + ' ' + (f.subject ?? '')),
     '## Code registrations', ...code.providers.map(p => '- ' + p.kind + ' ' + p.file + ' → ' + p.target + (p.manual ? ' (manual)' : '')),
@@ -1035,12 +1043,18 @@ export function planMigration(options: PlanOptions) {
     'For MISSING_V4_DEPENDENCY, supply a matching --v4-base or identify a complete manual replacement.',
     'For OVERRIDE_FLIPPED, review the deployment override and select the intended value in the manual target.',
     'For BOOTSTRAP_SEED_COLLISION, review a replacement JSON file at the reported bootstrap path. A config override cannot replace a seeded definition.',
+    'For STRICT_EMAIL_REVIEW, use display roots and expose only required paths through emailnotification.settings.',
+    'For I18N_ALLOWED_CLASSES_REVIEW, review HTML classes against i18n.editor.allowedClasses.',
+    'For BRANDING_THEME_REVIEW, isolate editable hex colours in assets/styles/_variables.scss and port other rules to plain CSS.',
+    'For BRANDING_NAVIGATION_REVIEW, move menu and home overrides to brandingConfigurationDefaults.',
+    'For EJS_OVERRIDE_REVIEW, compare both core layouts, CSP nonces, language, theme and preview CSS, index.bundle.js and system messages.',
+    'For APPCONFIG_REVIEW, configure each brand privately. Check pdfgen.token before retiring token patches.',
     'For REPORT_BOOTSTRAP_REVIEW, migrate the report as a JSON definition under bootstrap-data/reports.',
     'For MISSING_TRIGGER, port the service method and verify its exported registration before saving records.',
     'For MODIFIED_STARTER, compare the destination with the scaffold and retain customer changes.',
     'Example decision with a manual target', json({ id: contributions[0].id, evidence: contributions[0].evidence,
       choice: { action: 'manual', target: 'src/index.ts' } }),
     'Available config keys', registry.join(', '), ''].join('\n');
-  return { plan, codeSources: code.sources, markdown, imageEnv, deploymentFiles, dockerStarter: scaffold.get('Dockerfile')!.toString(), hookConfig: data.config, production: data.production, bootstrapSeeds, touchedArrays, baseSolr, baseJobs, baseRules, ineffectiveDirectives, effective, owned, choices: parsed.data.decisions, reports: { 'plan.json': json(plan), 'plan.md': markdown,
+  return { plan, defaults, presentation, codeSources: code.sources, markdown, imageEnv, deploymentFiles, dockerStarter: scaffold.get('Dockerfile')!.toString(), hookConfig: data.config, production: data.production, bootstrapSeeds, touchedArrays, baseSolr, baseJobs, baseRules, ineffectiveDirectives, effective, owned, choices: parsed.data.decisions, reports: { 'plan.json': json(plan), 'plan.md': markdown,
     'decisions.schema.json': json(z.toJSONSchema(schema)), 'decisions.md': guide, ...(!exists ? { 'decisions.json': json(empty) } : {}) } };
 }
