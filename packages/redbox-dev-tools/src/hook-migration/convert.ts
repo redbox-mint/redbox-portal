@@ -510,6 +510,7 @@ function verifyProviders(core: Runtime, config: Config, merged: Config) {
 function verifyPolicyTargets(core: Runtime, policies: Value, merged: Config) {
   if (!object(policies)) return;
   const routes = Object.values(merged.routes ?? {});
+  const middleware = new Set(Object.keys(core.Policies).map(name => name.toLowerCase()));
   for (const [controller, rules] of Object.entries(policies)) {
     if (controller === '_dontMerge') continue;
     const actions = object(rules) ? rules : { '*': rules };
@@ -531,9 +532,14 @@ function verifyPolicyTargets(core: Runtime, policies: Value, merged: Config) {
         });
         if (!routed) throw new Blocked('UNRESOLVED_POLICY_TARGET ' + target);
       }
-      if (typeof chain !== 'boolean' && !(Array.isArray(chain) ? chain : [chain]).every(
-        policy => typeof policy === 'string' && Object.hasOwn(core.Policies, policy)))
-        throw new Blocked('UNRESOLVED_POLICY ' + target);
+      // Match Sails buildPolicyMap for static values without mutating the
+      // emitted config. A boolean replaces the whole middleware chain.
+      const entries = Array.isArray(chain) ? chain : [chain];
+      for (const policy of entries) {
+        if (typeof policy === 'boolean' && entries.length === 1) continue;
+        if (typeof policy !== 'string' || !middleware.has(policy.toLowerCase()))
+          throw new Blocked('UNRESOLVED_POLICY ' + target);
+      }
       const path = object(rules) ? ['policies', controller, action] : ['policies', controller];
       if (!isEqual(lookup(merged, path), chain)) throw new Blocked('CONFIG_PARITY ' + path.join('.'));
     }

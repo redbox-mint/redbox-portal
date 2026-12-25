@@ -195,6 +195,37 @@ describe('migrate-hook publication', function () {
     assert.throws(() => verifyConfig(core, review, { ...config, policies: {} }), /CONFIG_PARITY/);
   });
 
+  it('matches Sails buildPolicyMap for case-insensitive policy names and boolean chains', async () => {
+    const core = require('@researchdatabox/redbox-core');
+    const middleware = Object.fromEntries(Object.entries(core.Policies).map(([key, fn]) => [key.toLowerCase(), fn]));
+    const buildMap = (chain: unknown) => require('sails/lib/hooks/policies')({
+      on() {},
+      hooks: { policies: { middleware } },
+      config: { policies: { FormVocabularyController: { getRecords: chain } } },
+    }).buildPolicyMap();
+    const write = (chain: unknown) => {
+      fs.writeFileSync(file('old/config/policies.js'),
+        'exports.policies={VocabController:{getRecords:' + JSON.stringify(chain) + '}};');
+      plan();
+    };
+    for (const chain of ['isauthenticated', ['IsAuthenticated', 'CHECKAUTH'], true, false, [true], [false], []]) {
+      const expected = buildMap(chain)['formvocabulary/getrecords'];
+      write(chain);
+      await apply(planFile(), false, false);
+      const { review } = reviewed(planFile());
+      const { config } = await convert(review);
+      const emitted = verifyConfig(core, review, config).policies.FormVocabularyController.getRecords;
+      assert.deepEqual(emitted, chain);
+      const actual = buildMap(emitted)['formvocabulary/getrecords'];
+      assert.deepEqual(actual.map((fn: Function) => fn.name), expected.map((fn: Function) => fn.name));
+    }
+    for (const chain of [[false, 'checkAuth'], ['checkAuth', true], [false, false], ['UNKNOWN'], ' checkAuth ', null]) {
+      assert.throws(() => buildMap(chain), { code: 'E_INVALID_POLICY_CONFIG' });
+      write(chain);
+      await assert.rejects(apply(planFile(), false, false), /UNRESOLVED_POLICY /);
+    }
+  });
+
   it('blocks unknown policy targets, unverified controller moves and conflicting rules', async () => {
     for (const rule of [
       "MissingController:{getRecords:'isAuthenticated'}",
