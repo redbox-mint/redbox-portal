@@ -195,11 +195,75 @@ describe('migrate-hook publication', function () {
     assert.throws(() => verifyConfig(core, review, { ...config, policies: {} }), /CONFIG_PARITY/);
   });
 
+  it('blocks wildcard policies weakened by more specific v5 routes, including new actions', async () => {
+    const source = file('old/config/policies.js');
+    for (const rule of [
+      "RecordController:{'*':false}",
+      "'record/*':'isAuthenticated'",
+      "'webservice/RecordController':{'*':false}",
+      "'*':false",
+    ]) {
+      fs.writeFileSync(source, 'exports.policies={' + rule + '};');
+      plan();
+      await assert.rejects(apply(planFile(), false, false), /POLICY_PARITY /, rule);
+    }
+    fs.writeFileSync(source, "exports.policies={RecordController:{'*':false}};");
+    plan();
+    const { review } = reviewed(planFile());
+    const core = require('@researchdatabox/redbox-core');
+    const policies = { RecordController: { '*': false } };
+    assert.throws(() => verifyConfig(core, review, { policies }), /POLICY_PARITY record\//);
+    const runtime = { ...core, Config: { ...core.Config, policies: {}, routes: { '/delete': 'RecordController.delete' } } };
+    verifyConfig(runtime, review, { policies });
+    // A v4 action-specific exception already excluded from the deny may stay.
+    const exception = { RecordController: { delete: 'checkAuth' } };
+    const withException = { ...runtime, Config: { ...runtime.Config, policies: exception } };
+    assert.throws(() => verifyConfig(withException, review, { policies }), /POLICY_PARITY record\/delete/);
+    fs.writeFileSync(file('base/config/policies.js'), 'exports.policies=' + JSON.stringify(exception) + ';');
+    plan();
+    verifyConfig(withException, reviewed(planFile()).review, { policies });
+  });
+
+  it('preserves inherited SMTP transport settings without copying snapshot credentials', async () => {
+    const base = file('base/config/emailnotification.js');
+    fs.writeFileSync(base, `exports.emailnotification={settings:{serverOptions:{
+      host:'smtp.ethereal.email',port:587,auth:{user:'xxxxxxx',pass:'xxxxxxx'}}}};`);
+    fs.writeFileSync(file('old/config/mail.js'),
+      "exports.emailnotification={settings:{serverOptions:{host:'smtp.campus.example'}}};");
+    plan();
+    await apply(planFile(), false, false);
+    const { review } = reviewed(planFile());
+    const { config } = await convert(review);
+    const core = require('@researchdatabox/redbox-core');
+    const options = verifyConfig(core, review, config).emailnotification.settings.serverOptions;
+    assert.deepEqual(options, { host: 'smtp.campus.example', port: 587, secure: false, tls: { rejectUnauthorized: true } });
+    assert.doesNotMatch(fs.readFileSync(file('new/src/config/emailnotification.ts'), 'utf8'), /xxxxxxx|auth:/);
+    for (const field of ['port', 'tls']) {
+      const serverOptions: Record<string, any> = { ...options };
+      delete serverOptions[field];
+      assert.throws(() => verifyConfig(core, review, { ...config, emailnotification: { settings: { serverOptions } } }),
+        /SMTP_TRANSPORT_REVIEW/);
+    }
+    fs.writeFileSync(base, `exports.emailnotification={settings:{serverOptions:{
+      port:465,requireTLS:true,tls:{minVersion:'TLSv1.2'},auth:{user:process.env.USER,pass:process.env.PASS}}}};`);
+    plan();
+    await apply(planFile(), false, false);
+    const secure = reviewed(planFile()).review;
+    const next = verifyConfig(core, secure, (await convert(secure)).config).emailnotification.settings.serverOptions;
+    assert.equal(next.secure, true);
+    assert.equal(next.requireTLS, true);
+    assert.equal(next.tls.minVersion, 'TLSv1.2');
+    assert(!next.auth);
+    fs.writeFileSync(base, 'exports.emailnotification={settings:{serverOptions:{port:process.env.PORT}}};');
+    plan();
+    await assert.rejects(apply(planFile(), false, false), /SMTP_TRANSPORT_REVIEW|DYNAMIC_VALUE/);
+  });
+
   it('keeps flat Sails identities and wildcards effective after controller dictionaries expand', async () => {
     const core = require('@researchdatabox/redbox-core');
     const middleware = Object.fromEntries(Object.entries(core.Policies).map(([key, fn]) => [key.toLowerCase(), fn]));
     const source = file('old/config/policies.js');
-    const rules = { 'record/delete': false, 'record/*': ['isAuthenticated'], '*': false, 'WebService/*': 'checkAuth' };
+    const rules = { 'record/delete': false, 'record/*': [true], '*': true, 'WebService/*': true };
     fs.writeFileSync(source, 'exports.policies=' + JSON.stringify(rules) + ';');
     plan();
     await apply(planFile(), false, false);
@@ -212,9 +276,9 @@ describe('migrate-hook publication', function () {
       on() {}, hooks: { policies: { middleware } }, config: { policies: runtime },
     }).buildPolicyMap();
     assert.deepEqual(runtime['record/delete'], [false]);
-    assert.deepEqual(runtime['record/*'], ['isAuthenticated']);
-    assert.deepEqual(runtime['*'], [false]);
-    assert.deepEqual(runtime['webservice/*'], ['checkAuth']);
+    assert.deepEqual(runtime['record/*'], [true]);
+    assert.deepEqual(runtime['*'], [true]);
+    assert.deepEqual(runtime['webservice/*'], [true]);
     assert.throws(() => verifyConfig(core, review, { ...config, policies: rules }), /CONFIG_PARITY policies/);
   });
 

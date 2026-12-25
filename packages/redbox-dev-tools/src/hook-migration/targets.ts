@@ -1,3 +1,4 @@
+import { projectSmtp, smtpPath } from './smtp';
 import { isEqual } from 'lodash';
 import { normalizeField } from './solr';
 import { Blocked } from './bootstrap';
@@ -32,6 +33,10 @@ export function projectTargets(
   function project(patch: Value, path: string[]): Value {
     const target = lookup(review.effective, path);
     const key = path.join('.');
+    if (key === smtpPath.join('.')) {
+      if (!object(patch)) throw new Blocked('SMTP_TRANSPORT_REVIEW');
+      return projectSmtp(patch, target);
+    }
     // The hook alone may have numeric object keys. The replay against
     // the snapshot determines whether these were array index overrides.
     if (Array.isArray(patch) || (object(patch) && Array.isArray(target))) {

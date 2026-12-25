@@ -1,3 +1,4 @@
+import { verifySmtp } from './smtp';
 import { mongoStorageMethods } from './storage-services';
 import { unsupportedVocab } from './lookup-review';
 import { migrationTargets, schemaList } from './targets';
@@ -550,7 +551,55 @@ function alignPolicyAliases(core: Runtime, policies: Value) {
   }
 }
 
-function verifyPolicyTargets(core: Runtime, policies: Value, merged: Config) {
+// Sails buildPolicyMap expands dictionaries over flat entries, then excludes
+// more specific targets from each wildcard. Resolve the winning chain per
+// action without importing Sails or running middleware in the packaged CLI.
+function policyMap(policies: Config) {
+  const expanded = new Map(Object.entries(policies));
+  for (const [key, value] of Object.entries(policies)) {
+    if (object(value)) {
+      for (const [action, chain] of Object.entries(value))
+        expanded.set(controllerId(key) + '/' + action.toLowerCase(), chain);
+      expanded.delete(key);
+    } else if (key !== key.toLowerCase()) {
+      expanded.set(key.toLowerCase(), expanded.get(key));
+      expanded.delete(key);
+    }
+  }
+  return expanded;
+}
+
+function matchesPolicy(target: string, id: string) {
+  return target === '*' || target === id || (target.endsWith('/*') &&
+    (id === target.slice(0, -2) || id.startsWith(target.slice(0, -1))));
+}
+
+function actionChain(map: Map<string, Value>, id: string) {
+  if (map.has(id)) return map.get(id);
+  let winner = '*';
+  for (const target of map.keys())
+    if (target.length > winner.length && matchesPolicy(target, id)) winner = target;
+  return map.get(winner);
+}
+
+function retainsRestrictions(before: Value, after: Value) {
+  const chain = (value: Value) => (Array.isArray(value) ? value : [value])
+    .map(item => typeof item === 'string' ? item.toLowerCase() : item);
+  const required = chain(before), actual = chain(after);
+  if (actual.length === 1 && actual[0] === false) return true;
+  if (required.length === 1 && required[0] === true) return true;
+  // Additional middleware is allowed, but every legacy check must still
+  // run in order. In particular a deny cannot become an authentication check.
+  let start = 0;
+  return required.every(item => {
+    if (typeof item !== 'string') return false;
+    const index = actual.indexOf(item, start);
+    start = index + 1;
+    return index >= 0;
+  });
+}
+
+function verifyPolicyTargets(core: Runtime, policies: Value, merged: Config, legacy: Value) {
   if (!object(policies) || !object(merged.policies)) return;
   const routes = new Set<string>();
   for (const route of Object.values(merged.routes ?? {})) {
@@ -563,9 +612,8 @@ function verifyPolicyTargets(core: Runtime, policies: Value, merged: Config) {
   const middleware = new Set(Object.keys(core.Policies).map(name => name.toLowerCase()));
   const effective = [...policyEntries(merged.policies)];
   for (const { target, path, chain } of policyEntries(policies)) {
-    const wildcard = target.endsWith('/*');
     const routed = target === '*' || [...routes].some(id => {
-      if (id !== target && !(wildcard && (id === target.slice(0, -2) || id.startsWith(target.slice(0, -1))))) return false;
+      if (!matchesPolicy(target, id)) return false;
       const last = id.lastIndexOf('/');
       if (last < 1) return false;
       const owner = id.slice(0, last);
@@ -588,6 +636,16 @@ function verifyPolicyTargets(core: Runtime, policies: Value, merged: Config) {
         effective.some(rule => rule.target === target && !isEqual(rule.chain, chain)))
       throw new Blocked('CONFIG_PARITY policies.' + path.join('.'));
   }
+  if (!object(legacy)) throw new Blocked('POLICY_PARITY');
+  const before = policyMap(legacy);
+  const after = policyMap(merged.policies);
+  const selected = [...policyEntries(policies)].map(rule => rule.target);
+  for (const id of routes) {
+    if (!selected.some(target => matchesPolicy(target, id))) continue;
+    const source = id === 'formvocabulary/getrecords' && before.has('vocab/getrecords') ? 'vocab/getrecords' : id;
+    if (!retainsRestrictions(actionChain(before, source), actionChain(after, id)))
+      throw new Blocked('POLICY_PARITY ' + id);
+  }
 }
 
 export function verifyConfig(core: Runtime, review: Review, config: Config) {
@@ -595,7 +653,8 @@ export function verifyConfig(core: Runtime, review: Review, config: Config) {
   if (unsupported) throw new Blocked('NO_V5_READER vocab.' + unsupported);
   const merged = effectiveConfig(core, config);
   verifyProviders(core, config, merged);
-  verifyPolicyTargets(core, config.policies, merged);
+  verifySmtp(review.owned, review.effective, merged);
+  verifyPolicyTargets(core, config.policies, merged, review.effective.policies);
   if (object(review.owned.policies) && !object(config.policies)) throw new Blocked('CONFIG_PARITY policies');
   // Check the replay directly, even if an entry went missing from the
   // projection. v5 keys workers by inherited name, not array position.
