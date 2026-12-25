@@ -1661,6 +1661,26 @@ describe('migrate-hook publication', function () {
     assert.match(fs.readFileSync(file('new/src/config/session.ts'), 'utf8'), /3600000/);
   });
 
+  it('checks replayed HTTP middleware order with the Sails configurator before publication', async () => {
+    inheritWorkflow();
+    fs.copyFileSync(path.join(__dirname, '../resources/hook-migration/v4.6.1-http.js'), file('base/config/http.js'));
+    const source = file('old/config/site.js');
+    fs.writeFileSync(source, "exports.http={middleware:{order:['redirectNoCacheHeaders','cacheControl']}};");
+    plan();
+    await assert.rejects(apply(planFile(), false, false), /HTTP_CONFIG_REVIEW http.middleware.order/);
+    assert(!fs.existsSync(file('review/manifest.json')));
+    const core = require('@researchdatabox/redbox-core');
+    const order = [...core.Config.http.middleware.order, '404', '500'];
+    fs.writeFileSync(source, 'exports.http=' + JSON.stringify({ middleware: { order } }) + ';');
+    plan();
+    const { review } = reviewed(planFile());
+    const { config } = await convert(review);
+    assert.deepEqual(verifyConfig(core, review, config).http.middleware.order, order);
+    const unknown = { http: { middleware: { order: [...order, 'unknownMiddleware'] } } };
+    assert.throws(() => verifyConfig(core, review, unknown), /HTTP_CONFIG_REVIEW/);
+    await apply(planFile(), false, false);
+  });
+
   for (const [key, setting, value] of [
     ['http', 'trustProxy', true], ['http', 'rootContext', '/site'],
     ['log', 'inspect', true], ['log', 'level', 'warn'],

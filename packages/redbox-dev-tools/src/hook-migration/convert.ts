@@ -4,6 +4,7 @@ import { unsupportedVocab } from './lookup-review';
 import { migrationTargets, schemaList } from './targets';
 import { Blocked, verifyBootstrap } from './bootstrap';
 import * as path from 'node:path';
+import { createRequire } from 'node:module';
 import { cloneDeep, isEqual, isPlainObject, set } from 'lodash';
 import type { MigratedWorkflowForm, MigrationOverrides } from '@researchdatabox/redbox-core';
 import { assertJsonSafe } from '../commands/form-config';
@@ -650,10 +651,29 @@ function verifyPolicyTargets(core: Runtime, policies: Value, merged: Config, leg
   }
 }
 
+// Sails checks both directions of the middleware/order contract in configure.
+// Use core's installed hook without initializing Express or running middleware.
+// configure mutates paths and middleware, so give it a private config.
+function verifyHttp(http: Runtime['Config']['http']) {
+  const load = createRequire(require.resolve('@researchdatabox/redbox-core'));
+  const sails = { hooks: {}, config: {}, log: { debug() {} } };
+  const hook = load('sails/lib/hooks/http')(sails);
+  sails.hooks = { http: hook };
+  sails.config = { ...cloneDeep(hook.defaults), appPath: process.cwd(), http: cloneDeep(http) };
+  try {
+    hook.configure();
+  } catch (error) {
+    // Sails errors can contain arbitrary values from legacy configuration.
+    const field = error instanceof Error && error.message.includes('http.middleware.order') ? 'http.middleware.order' : 'http';
+    throw new Blocked('HTTP_CONFIG_REVIEW ' + field);
+  }
+}
+
 export function verifyConfig(core: Runtime, review: Review, config: Config) {
   const unsupported = unsupportedVocab(config)[0] ?? unsupportedVocab(review.owned)[0];
   if (unsupported) throw new Blocked('NO_V5_READER vocab.' + unsupported);
   const merged = effectiveConfig(core, config);
+  if (object(config.http)) verifyHttp(merged.http);
   verifyProviders(core, config, merged);
   verifySmtp(review.owned, review.effective, merged);
   verifyPolicyTargets(core, config.policies, merged, review.effective.policies);
