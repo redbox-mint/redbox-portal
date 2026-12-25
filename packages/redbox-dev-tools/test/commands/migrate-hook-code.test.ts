@@ -360,11 +360,67 @@ describe('migrate-hook code and lifecycle', function () {
     assert.equal(readJson(file('new/tsconfig.json')).compilerOptions.removeComments, true);
   });
 
+  it('shares credential value analysis across headers, returned objects, writers and form bodies', () => {
+    const blocked = (source: string) =>
+      credentialInCode(ts.createSourceFile('port.ts', source, ts.ScriptTarget.Latest, true));
+    const sinks = [
+      (value: string) => "const headers={Authorization:'Bearer '+(" + value + ')}',
+      (value: string) =>
+        "function oni(config){return {Authorization:'Bearer '+(" + value + "),Accept:'application/json'}}",
+      (value: string) => "params.set('client_secret'," + value + ')',
+      (value: string) => "params.append('password'," + value + ')',
+      (value: string) => 'const body=`client_id=${id}&client_secret=${' + value + '}`',
+      (value: string) => "const body='client_secret='+(" + value + ')',
+    ];
+    for (const sink of sinks) {
+      for (const value of [
+        "'fixture-token'",
+        "config.adminToken || 'fixture-token'",
+        "config.adminToken ?? 'fixture-token'",
+        "enabled ? config.adminToken : 'fixture-token'",
+        "`${config.adminToken || 'fixture-token'}`",
+        "config.adminToken + 'fixture-token'",
+        "(config.adminToken || 'fixture-token').trim()",
+      ])
+        assert(blocked(sink(value)), sink(value));
+      for (const value of [
+        'config.adminToken',
+        'config.adminToken ?? process.env.KEY',
+        'enabled ? config.adminToken : other.token',
+      ])
+        assert(!blocked(sink(value)), sink(value));
+    }
+    assert(blocked("return {Authorization:'Bearer '.concat(config.adminToken ?? 'fixture-token')}"));
+    assert(blocked("return {Authorization:'Bearer fixture-token'}"));
+  });
+
+  it('permits core redaction and metadata without hiding real credentials', () => {
+    const blocked = (source: string) =>
+      credentialInCode(ts.createSourceFile('port.ts', source, ts.ScriptTarget.Latest, true));
+    for (const file of [
+      'figshare-v2/http',
+      'AppConfigService',
+      'BrandingThemeCssService',
+      'GenerationModelService',
+      'generation/model-admin-validation',
+      'generation/providers/OpenRouterGenerationProvider',
+    ]) {
+      const src = fs.readFileSync(path.join(__dirname, '../../../redbox-core/src/services', file + '.ts'), 'utf8');
+      assert(!blocked(src), file);
+    }
+    assert(!blocked("const withoutToken=value.replace(token,'[MASKED]')"));
+    assert(blocked("const withoutToken='fixture-token'.replace(token,'[REDACTED]')"));
+    assert(blocked("const apiKey=raw.replace('placeholder','fixture-token')"));
+    assert(blocked("const secretRef=`appconfig:${brandId}:${fields.key || 'fixture-token'}`"));
+    assert(blocked("const compatTokenKeys=['fixture-token']"));
+  });
+
   it('checks keyed OAuth writes and transformed defaults across discovery, manual ports and npm output', async () => {
     const source = 'api/services/Local.js',
       target = 'src/ports/local.ts';
     for (const dir of ['clean', 'actual']) write(dir + '/package.json', json({ name: 'sample', version: '1.0.0' }));
     for (const body of [
+      "return {Authorization:'Bearer ' + (config.adminToken || 'fixture-token'),Accept:'application/json'}",
       "return {Authorization:'token fixture-00001111222233334444555566667777',Accept:'application/json'}",
       "return {Authorization:`Bearer ${config.adminToken || 'fixture'}`,Accept:'application/json'}",
       "// const password = 'fixture';\n return true;",

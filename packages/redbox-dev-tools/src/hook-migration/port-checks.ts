@@ -2,7 +2,7 @@ import { hash } from './files';
 import { v4Exports } from './v4-exports';
 import { memberPath, resolveLiteral } from './bindings';
 import * as ts from 'typescript';
-import { credentialHeader, credentialPath, isDiscoveryList } from './static-config';
+import { credentialHeader, credentialPath, isDiscoveryList, sensitive } from './static-config';
 
 // Follow only expressions that contribute to a credential value. Lookup keys,
 // encoding arguments and conditions describe how to obtain it.
@@ -56,13 +56,45 @@ export function propertyKey(name: ts.PropertyName) {
 
 const scheme = /^(?:Basic|Bearer|Token|Digest|Negotiate|OAuth|DPoP|ApiKey|AWS4-HMAC-SHA256)\s+$/i;
 
+const redactions = new Set([
+  '***',
+  'user-has-token-but-is-suppressed',
+  '[REDACTED]',
+  '__REDACTED__',
+  '__CLEAR_SECRET__',
+  '__REDACTED_FROM__:',
+]);
+const themeKeys = new Set(['primary', 'secondary', 'success', 'info', 'warning', 'danger', 'light', 'dark']);
+
+// Recognise the sink from the leading scheme, then inspect the entire expression
+// with the same value-flow rules as an explicit HTTP header.
+function authScheme(expr: ts.Expression): boolean {
+  let value = resolveLiteral(expr);
+  const seen = new Set<ts.Expression>();
+  while (!seen.has(value)) {
+    seen.add(value);
+    if (ts.isBinaryExpression(value) && value.operatorToken.kind === ts.SyntaxKind.PlusToken)
+      value = resolveLiteral(value.left);
+    else if (ts.isCallExpression(value) && ts.isPropertyAccessExpression(value.expression))
+      value = resolveLiteral(value.expression.expression);
+    else {
+      const text = ts.isTemplateExpression(value) ? value.head.text : ts.isStringLiteralLike(value) ? value.text : '';
+      return scheme.test(text) || (/^\S+\s+\S+$/.test(text) && scheme.test(text.slice(0, text.search(/\s/) + 1)));
+    }
+  }
+  return false;
+}
+
 export function credentialExpression(keys: string[], expression: ts.Expression, extra?: (literal: string) => boolean) {
   const key = keys.at(-1) ?? '';
   const header = credentialHeader.test(key) && (!/^authorization$/i.test(key) || /headers$/i.test(keys.at(-2) ?? ''));
   const path = header ? ['headers', key] : keys;
   const active = new Set<ts.Node>();
   function literal(text: string | undefined, before: boolean, after: boolean) {
-    if (!text || text === '***' || text === 'user-has-token-but-is-suppressed') return false;
+    if (!text || redactions.has(text)) return false;
+    if ((key === 'max_tokens' && text === 'maxOutputTokens') || (key === 'maxOutputTokens' && text === 'max_tokens'))
+      return false;
+    if (key === 'compatTokenKeys' && themeKeys.has(text)) return false;
     if ((!before && scheme.test(text)) || (before && after && text === ':')) return false;
     return credentialPath(path, text) || !!extra?.(text);
   }
@@ -72,6 +104,15 @@ export function credentialExpression(keys: string[], expression: ts.Expression, 
     active.add(value);
     try {
       const branch = (child: ts.Expression) => check(child, before, after);
+      if (
+        key === 'secretRef' &&
+        ts.isTemplateExpression(value) &&
+        value.head.text === 'appconfig:' &&
+        value.templateSpans.length === 2 &&
+        value.templateSpans[0].literal.text === ':' &&
+        !value.templateSpans[1].literal.text
+      )
+        return value.templateSpans.some(span => branch(span.expression));
       if (/headers$/i.test(key) && ts.isObjectLiteralExpression(value)) {
         return value.properties.some(prop => {
           if (ts.isSpreadAssignment(prop)) return branch(prop.expression);
@@ -100,6 +141,13 @@ export function credentialExpression(keys: string[], expression: ts.Expression, 
               check(callee.expression, before, after || !!args.length) ||
               args.some((arg, i) => check(arg, true, after || i < args.length - 1))
             );
+          if (
+            (method === 'replace' || method === 'replaceAll') &&
+            args[0] &&
+            sensitive.test(memberPath(args[0]).at(-1) ?? '') &&
+            stringValue(args[0]) === undefined
+          )
+            return branch(callee.expression);
           if (method === 'replace' || method === 'replaceAll' || method === 'padStart' || method === 'padEnd')
             return branch(callee.expression) || (!!args[1] && branch(args[1]));
         }
@@ -184,7 +232,7 @@ function formCredentials(value: ts.StringLiteralLike | ts.TemplateExpression) {
   for (const [key, part] of new URLSearchParams(text)) {
     const keys = ['headers', key];
     if (!spans.length) {
-      if (credentialPath(keys, part)) return true;
+      if (credentialExpression(keys, ts.factory.createStringLiteral(part))) return true;
       continue;
     }
     for (const match of part.matchAll(/\x00(\d+)\x00/g)) {
@@ -218,7 +266,7 @@ function headerWriter(receiver: ts.Expression) {
 
 export function textualCredential(source: string) {
   for (const [, key, value] of source.matchAll(/["']?([\w.-]{1,120})["']?\s*[:=]\s*["'`]([^"'`\n]+)["'`]/g))
-    if (credentialPath([key], value) && value !== '***' && value !== 'user-has-token-but-is-suppressed') return true;
+    if (credentialPath([key], value) && !redactions.has(value)) return true;
   return false;
 }
 
@@ -253,6 +301,16 @@ export function credentialComment(ast: ts.SourceFile): number | undefined {
 }
 
 export function credentialSink(node: ts.Node): boolean {
+  // A form field can also be completed by concatenation after its '='.
+  if (ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.PlusToken) {
+    const left = resolveLiteral(node.left);
+    const prefix = ts.isTemplateExpression(left) ? left.templateSpans.at(-1)?.literal.text : stringValue(left);
+    if (prefix?.endsWith('=')) {
+      const field = prefix.slice(prefix.lastIndexOf('&') + 1);
+      for (const key of new URLSearchParams(field).keys())
+        if (credentialExpression(['headers', key], node.right)) return true;
+    }
+  }
   // Form bodies can be posted directly or stored independently of the HTTP client.
   if (ts.isStringLiteralLike(node) || ts.isTemplateExpression(node)) {
     const first = ts.isTemplateExpression(node) ? node.head.text : node.text;
@@ -264,14 +322,25 @@ export function credentialSink(node: ts.Node): boolean {
     )
       return true;
   }
-  if (ts.isStringLiteralLike(node) || ts.isTemplateExpression(node)) {
-    const prefix = ts.isTemplateExpression(node) ? node.head.text : node.text;
-    const auth = /^(\S+\s+)(.*)$/s.exec(prefix.trimStart());
-    if (auth && scheme.test(auth[1])) {
-      if (ts.isTemplateExpression(node) && credentialExpression(['headers', 'authorization'], node)) return true;
-      const token = auth[2].trim();
-      if (/^[\w.~+\/-]{20,}=*$/.test(token)) return true;
-      if (/^basic\s/i.test(auth[1]) && /^[a-z0-9+/]+={0,2}$/i.test(token) && Buffer.from(token, 'base64').includes(58))
+  if (
+    ts.isTemplateExpression(node) ||
+    ts.isBinaryExpression(node) ||
+    ts.isCallExpression(node) ||
+    ts.isStringLiteralLike(node)
+  ) {
+    // Standalone prose is not a header. Require a credential-shaped token for
+    // isolated literals unless the property itself identifies the scheme.
+    if (authScheme(node)) {
+      const parent = node.parent;
+      const named = ts.isPropertyAssignment(parent) && /^authorization$/i.test(propertyKey(parent.name) ?? '');
+      const token = ts.isStringLiteralLike(node) ? node.text.trim().split(/\s+/)[1] : undefined;
+      if (
+        (!ts.isStringLiteralLike(node) ||
+          named ||
+          (token &&
+            (token.length >= 20 || (/^basic\s/i.test(node.text) && Buffer.from(token, 'base64').includes(58))))) &&
+        credentialExpression(['headers', 'authorization'], node)
+      )
         return true;
     }
   }
