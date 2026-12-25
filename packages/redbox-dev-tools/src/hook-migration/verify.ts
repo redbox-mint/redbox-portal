@@ -281,7 +281,7 @@ export async function verify(file: string, scoped: boolean | 'presentation', int
     );
     const summary = readJson(path.join(out, 'summary.json'));
     if (!isEqual(summary.forms, JSON.parse(JSON.stringify(expected.summary)))) throw new Blocked('STALE_SUMMARY');
-    evidence = await recordEvidence(core, plan, summary.forms, forms, merged, records);
+    evidence = await recordEvidence(core, plan, expected.summary, forms, merged, records);
     if (integration && !records) {
       const project = 'migration-' + randomUUID();
       try {

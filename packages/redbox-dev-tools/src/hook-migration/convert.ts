@@ -1063,7 +1063,7 @@ export async function convert(review: Review) {
       hash: hash(source),
       rules,
       warnings: [...new Set(reports.flatMap(r => r.warnings.map(w => w.id)))],
-      fields: summaryFields(graph),
+      fields: summaryFields(graph, review.presentation.files),
     });
   }
   if (forms.size) files.set('src/form-config/_helpers.ts', core.migrationHelperSource);

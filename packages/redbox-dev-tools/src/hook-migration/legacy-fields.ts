@@ -1,3 +1,4 @@
+import { sampler } from './value-domain';
 import type { LegacyField, LegacyFormGraph } from '@researchdatabox/redbox-core';
 import { credentialPath } from './static-config';
 import { hash, json } from './files';
@@ -75,7 +76,8 @@ export function legacyPaths(graph: LegacyFormGraph) {
   return entries;
 }
 
-export function summaryFields(graph: LegacyFormGraph) {
+export function summaryFields(graph: LegacyFormGraph, files?: Map<string, string | Buffer>) {
+  const register = sampler(files);
   const paths = legacyPaths(graph);
   const covered = new Set<string>();
   for (const field of graph.fields.values()) {
@@ -91,7 +93,7 @@ export function summaryFields(graph: LegacyFormGraph) {
   return [...graph.fields.values()].map(
     ({ path, shape, bindings, name, raw, repeatableDescendant, rowTemplate, vocabKeys }) => {
       const { source, presentation } = paths.get(path)!;
-      return {
+      const summary = {
         path,
         shape,
         ...(vocabKeys
@@ -112,6 +114,8 @@ export function summaryFields(graph: LegacyFormGraph) {
             )
           : undefined,
       };
+      register(summary, graph.fields.get(path)!);
+      return summary;
     }
   );
 }

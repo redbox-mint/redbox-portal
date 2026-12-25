@@ -591,6 +591,15 @@ Expect exit 2. Inspect the business failure separately from the schema count.
 Review any narrowed title rule, add its `validate` decision, correct the
 synthetic title and repeat plan, apply and verify.
 
+Each field in the shape report has a `sampleCount` and `rejectedSamples`.
+Verification checks representative v4.6.1 values against the compiled JSON
+Schema even when your records omit an optional field. A rejection such as
+`initial`, `cleared` or `translated` identifies the state to reproduce.
+`option:1` means the second configured option or location type. No sample
+values are written to the report. `unsupported` means the verifier cannot
+construct a reliable sample or locate its target. The field stays unresolved
+until coverage is available. These checks supplement private record validation.
+
 ### Presentation and integration checks
 
 * Use simple path interpolations. Report columns and dashboard row, view and

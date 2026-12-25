@@ -1,3 +1,4 @@
+import { domainOf } from './value-domain';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import type { ContractNode, RecordContract } from '@researchdatabox/redbox-core';
@@ -259,7 +260,26 @@ export async function recordEvidence(
       const rows: Row[] = legacy.fields
         .filter(f => !f.presentation)
         .map(field => {
-          const row = compareField(field, contract, legacy.fields);
+          const comparison = compareField(field, contract, legacy.fields);
+          const samples = domainOf(field);
+          const rejected = new Set<string>();
+          if (!samples.length || !comparison.target.length) rejected.add('unsupported');
+          else
+            for (const { kind, value } of samples) {
+              // Check actual nested paths and array items. A partial witness that cannot
+              // satisfy the contract is insufficient evidence, even for optional fields.
+              const candidate = comparison.target.reduceRight<unknown>(
+                (child, key) => (/^\d+$/.test(key) ? [child] : { [key]: child }),
+                value
+              );
+              if (!artifact.validator.validate(candidate as Record<string, unknown>).valid) rejected.add(kind);
+            }
+          const row = {
+            ...comparison,
+            sampleCount: samples.length,
+            rejectedSamples: [...rejected],
+            change: rejected.size ? ('unresolved' as const) : comparison.change,
+          };
           const evidence = hash(json([plan.fingerprint, legacy.hash, artifact.digest, row]));
           const reviewed =
             accepted(row, decisions.get(evidence)) &&

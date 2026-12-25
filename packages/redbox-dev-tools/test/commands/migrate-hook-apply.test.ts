@@ -78,6 +78,91 @@ describe('migrate-hook publication', function () {
     assert(result.blocked);
   });
 
+  it('probes omitted controls with the v4 initial, cleared, translated and location values', async () => {
+    const planned = plan();
+    const core = require('@researchdatabox/redbox-core');
+    const visitor = new core.MigrationV4ToV5FormConfigVisitor(
+      require('@researchdatabox/sails-ng-common').nothingLogger
+    );
+    const controls = [
+      {
+        class: 'Toggle',
+        compClass: 'ToggleComponent',
+        definition: { name: 'share', controlType: 'checkbox', defaultValue: false, label: 'Share' },
+      },
+      {
+        class: 'SelectionField',
+        compClass: 'SelectionFieldComponent',
+        definition: {
+          name: 'category',
+          controlType: 'radio',
+          options: [
+            { value: 'a', label: 'A' },
+            { value: 'b', label: 'B' },
+          ],
+        },
+      },
+      {
+        class: 'SelectionField',
+        compClass: 'SelectionFieldComponent',
+        definition: { name: 'choice', controlType: 'radio', options: [{ value: '@choice', label: 'Choice' }] },
+      },
+      {
+        class: 'VocabField',
+        definition: {
+          name: 'subject',
+          sourceType: 'vocab',
+          vocabId: 'anzsrc-2020-for',
+          fieldNames: ['label', 'notation'],
+          titleFieldArr: ['label'],
+          searchFields: 'label',
+          storeLabelOnly: true,
+          disableEditAfterSelect: false,
+        },
+      },
+      {
+        class: 'DataLocation',
+        compClass: 'DataLocationComponent',
+        definition: {
+          name: 'dataLocations',
+          dataTypes: [
+            { label: 'URL', value: 'url' },
+            { label: 'Repository', value: 'repository' },
+          ],
+          dataTypeLookup: { url: 'URL', repository: 'Repository' },
+        },
+      },
+    ];
+    const form = await visitor.start({ data: { name: 'draft', fields: controls } });
+    const files = new Map([['language-defaults/en/translation.json', json({ '@choice': 'PRIVATE_TRANSLATION' })]]);
+    const fields = summaryFields(visitor.graph, files);
+    const result = await recordEvidence(
+      core,
+      planned,
+      [{ id: 'draft', hash: hash(json(form)), fields, rules: [], warnings: [] }],
+      { draft: JSON.parse(json(form)) },
+      {
+        reusableFormDefinitions: core.Config.reusableFormDefinitions,
+        workflow: { rdmp: { draft: { config: { form: 'draft' } } } },
+      }
+    );
+    const report = readJson(file('review/' + result.name));
+    assert(!json(report).includes('PRIVATE_TRANSLATION'));
+    for (const [key, kind] of Object.entries({
+      share: 'initial',
+      category: 'initial',
+      choice: 'translated',
+      subject: 'cleared',
+      dataLocations: 'option:1',
+    })) {
+      const row = report.contexts[0].rows.find((r: any) => r.source?.[0] === key);
+      assert.equal(row?.change, 'unresolved', key);
+      assert(row.rejectedSamples.includes(kind), key + ' ' + json(row.rejectedSamples));
+      assert.equal(row.reviewed, false);
+    }
+    assert(result.blocked);
+  });
+
   it('plans all eight unmodified v4.6.1 forms and checks their record evidence independently of publication blockers', async function () {
     this.timeout(90000);
     const archive = spawnSync(
@@ -265,33 +350,37 @@ describe('migrate-hook publication', function () {
       } else assert.equal(result.business.passed, 1, id);
       assert.equal(result.structural.passed, 1, id);
       assert.equal(result.business.failed, 0, id);
-      const expected = id.startsWith('default')
-        ? ['licences_agreements']
+      // A missing sampler must not make this guard pass vacuously.
+      const covered = id.startsWith('dataPublication')
+        ? [
+            'accessRights_url',
+            ...[
+              'related_publications',
+              'related_websites',
+              'related_metadata',
+              'related_data',
+              'related_services',
+            ].flatMap(group => ['related_url', 'related_title', 'related_notes'].map(key => group + '.0.' + key)),
+          ]
         : id.startsWith('dataRecord')
           ? ['dataLocations']
           : id.startsWith('existing')
-            ? ['workspace-type-other_details', 'description', 'storage_locations', 'storage_locations.0']
-            : [
-                'dataLocations',
-                'finalKeywords.0',
-                'accessRights_url',
-                'license_identifier',
-                'startDate',
-                'endDate',
-                ...[
-                  'related_publications',
-                  'related_websites',
-                  'related_metadata',
-                  'related_data',
-                  'related_services',
-                ].flatMap(group => ['related_url', 'related_title', 'related_notes'].map(key => group + '.0.' + key)),
-              ];
-      for (const key of expected) {
-        assert.deepEqual(
-          rows.filter((row: any) => row.source.join('.') === key).map((row: any) => row.change),
-          ['unchanged'],
-          id + ' ' + key
+            ? ['description']
+            : ['dc:relation_bibo:Website'];
+      for (const path of covered) {
+        assert(
+          rows.some((r: any) => r.source.join('.') === path && r.change === 'unchanged'),
+          id + ' ' + path
         );
+      }
+      for (const row of rows.filter((r: any) => r.change === 'unchanged')) {
+        assert(row.sampleCount > 0);
+        assert.deepEqual(row.rejectedSamples, []);
+      }
+      if (id.startsWith('dataPublication')) {
+        const rights = rows.find((r: any) => r.source[0] === 'dc:accessRights');
+        assert.equal(rights.change, 'unresolved');
+        assert(rights.rejectedSamples.includes('translated'));
       }
       assert.deepEqual(
         rows.filter((r: any) => ['moved', 'reshaped'].includes(r.change)).map((r: any) => r.source),
@@ -327,7 +416,7 @@ describe('migrate-hook publication', function () {
     const core = require('@researchdatabox/redbox-core');
     const converted = await convert(review);
     const merged = verifyConfig(core, review, converted.config);
-    const summary = readJson(file('review/summary.json')).forms;
+    const summary = converted.summary;
     fs.mkdirSync(file('private'));
     fs.writeFileSync(
       file('private/draft.json'),
@@ -349,10 +438,10 @@ describe('migrate-hook publication', function () {
     assert.equal(result.structural.passed, 1);
     assert.equal(result.business.passed, 1);
     assert.equal(rows.find((row: any) => row.source[0] === 'dataLocations').change, 'unchanged');
-    assert.deepEqual(
-      rows.filter((r: any) => !['unchanged', 'narrowed'].includes(r.change)),
-      []
-    );
+    for (const row of rows) {
+      if (row.change === 'unresolved') assert(row.rejectedSamples.length > 0);
+      else assert(['unchanged', 'narrowed'].includes(row.change));
+    }
     assert.deepEqual(
       rows.map((r: any) => r.source.join('.')).sort(),
       [
@@ -379,7 +468,7 @@ describe('migrate-hook publication', function () {
     const core = require('@researchdatabox/redbox-core');
     const converted = await convert(review);
     const merged = verifyConfig(core, review, converted.config);
-    const summary = readJson(file('review/summary.json')).forms;
+    const summary = converted.summary;
     fs.mkdirSync(file('private'));
     const sentinel = 'PRIVATE_SENTINEL';
     function write(metadata: unknown) {
@@ -422,7 +511,7 @@ describe('migrate-hook publication', function () {
     assert.equal(partialContext.completeness, 'partial');
     assert.equal(partialContext.rows[0].change, 'unresolved');
     assert(partial.blocked);
-    summary[0].fields.push({ path: '/fields/99', name: 'lost', bindings: [], shape: 'string' });
+    (summary[0].fields as any[]).push({ path: '/fields/99', name: 'lost', bindings: [], shape: 'string' });
     assert((await check()).unresolved > 0);
     fs.writeFileSync(file('private/' + sentinel + '.json'), sentinel);
     assert.equal((await check()).malformed, 1);
