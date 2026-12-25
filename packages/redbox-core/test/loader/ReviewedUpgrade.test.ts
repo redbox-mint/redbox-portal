@@ -1,7 +1,16 @@
 import { strict as assert } from 'node:assert';
 import { transformReviewedRecord, type UpgradeRule } from '../../src/loader/ReviewedUpgrade';
 
+import { renderTemplate } from '../../src/loader/LegacyTemplate';
+
 describe('reviewed upgrades', () => {
+  it('converts stock plain mappings and blocks executable expressions', () => {
+    assert.equal(renderTemplate('<%= record.metadata.title %>', { plain: true }), '{{{record.metadata.title}}}');
+    assert.throws(
+      () => renderTemplate('<%= record.metadata.title.toUpperCase() %>', { plain: true }),
+      /LEGACY_TEMPLATE_REVIEW/
+    );
+  });
   const rule: UpgradeRule = {
     from: ['legacy', 'start', 'initial'],
     to: ['plan', 'draft', 'edit'],

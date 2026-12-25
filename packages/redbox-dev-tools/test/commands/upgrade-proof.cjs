@@ -68,7 +68,7 @@ module.exports = async function proof(client, docker, id, checksum) {
     const value =
       model === 'report'
         ? [{ property: 'metadata.oldTitle' }]
-        : JSON.stringify({ title: '{{record.metadata.oldTitle}}' });
+        : JSON.stringify({ title: '<%= record.metadata.oldTitle %>', oid: '<%= record.redboxOid%>' });
     await source.collection(model).insertOne({
       name: 'example',
       key,
@@ -76,8 +76,10 @@ module.exports = async function proof(client, docker, id, checksum) {
       ...(model === 'report'
         ? { title: 'Report', filter: {} }
         : {
-            mongoQuery: JSON.stringify({ 'metadata.oldTitle': '{{title}}' }),
-            queryParams: JSON.stringify({ title: { field: 'metadata.oldTitle' } }),
+            mongoQuery: JSON.stringify({ 'metadata.oldTitle': null }),
+            queryParams: JSON.stringify({
+              title: { type: 'string', path: 'metadata.oldTitle', queryType: 'contains' },
+            }),
             collectionName: 'record',
           }),
       [field]: value,
@@ -92,7 +94,7 @@ module.exports = async function proof(client, docker, id, checksum) {
         source: 'oldTitle',
         target: 'title',
         before: digest(old),
-        after: digest(old.replace('oldTitle', 'title')),
+        after: digest(old.replace('oldTitle', 'title').replace(/<%=\s*([\w.]+)\s*%>/g, '{{{$1}}}')),
       });
     }
   }
@@ -200,6 +202,22 @@ module.exports = async function proof(client, docker, id, checksum) {
       const row = await portal.collection(patch.model).findOne({ key: patch.key });
       assert.equal(digest(JSON.stringify(row[patch.field])), patch.after);
     }
+    const query = await portal.collection('namedquery').findOne({ key: consumers[1].key });
+    global._ = require('lodash');
+    const { NamedQueryService } = require('@researchdatabox/redbox-core/dist/services/NamedQueryService').Services;
+    const service = Object.create(NamedQueryService.prototype);
+    const criteria = service.setParamsInQuery(JSON.parse(query.mongoQuery), JSON.parse(query.queryParams), {
+      title: 'synthetic',
+    });
+    const record = await db
+      .collection('record')
+      .findOne(service.toNativeMongoCriteria(criteria, JSON.parse(query.queryParams)));
+    assert(record && criteria['metadata.title']);
+    const mapping = JSON.parse(query.resultObjectMapping);
+    assert.equal(service.runTemplate(mapping.title, { record }), 'synthetic');
+    assert.equal(service.runTemplate(mapping.oid, { record }), record.redboxOid);
+    record.metadata.title = "O'Brien & <Smith>";
+    assert.equal(service.runTemplate(mapping.title, { record }), record.metadata.title);
     const original = resumed.db('redbox-storage');
     assert.equal(await original.collection('record').countDocuments({ 'metaMetadata.type': 'legacy' }), 53);
     assert.equal(await original.collection('recordaudit').countDocuments(), 0);

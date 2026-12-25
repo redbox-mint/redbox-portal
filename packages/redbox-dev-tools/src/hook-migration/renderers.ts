@@ -1,54 +1,16 @@
 import { handlebarsCompile } from '@researchdatabox/sails-ng-common';
-import * as Handlebars from 'handlebars';
+import { safeField, renderTemplate as convertTemplate } from '@researchdatabox/redbox-core/dist/loader/LegacyTemplate';
 import { get, set, template } from 'lodash';
 import { Blocked } from './bootstrap';
 import type { Runtime } from './convert';
 import { Config, dictionary, object, visitValues } from './static-config';
 
-function safeField(field: string) {
-  return field
-    .split('.')
-    .every(part => /^[a-zA-Z_]\w*$/.test(part) && !['__proto__', 'constructor', 'prototype', 'this'].includes(part));
-}
-
-// Never pass legacy expressions to a JS evaluator. Only path interpolation
-// survives this grammar, including when the input already contains Handlebars.
-type RenderOptions = {
-  email?: boolean;
-  plain?: boolean;
-  exposed?: string[];
-  curate?: Runtime['EmailService']['curateEmailRecordData'];
-};
-
-export function renderTemplate(source: string, { email, plain, exposed, curate }: RenderOptions = {}) {
-  const sample = dictionary();
-  const pattern = /<%=\s*([\w.]+)\s*%>|\{\{\{\s*([\w.]+)\s*\}\}\}|\{\{\s*([\w.]+)\s*\}\}/g;
-  const review = () => new Blocked(email ? 'STRICT_EMAIL_REVIEW' : 'LEGACY_TEMPLATE_REVIEW');
-  if (/<%|%>|\$\{|\{\{|\}\}|\{\{\{/.test(source.replace(pattern, '')) || (!plain && /\{\{\{|\}\}\}/.test(source))) throw review();
-  const converted = source.replace(pattern, (_, legacy, raw, current) => {
-    let field = String(legacy ?? raw ?? current);
-    if (!email) field = field.replace(/^data\./, '');
-    if (email) field = field.replace(/^sails\.config\./, 'sailsConfig.');
-    if (
-      !safeField(field) ||
-      (email &&
-        field.startsWith('portal.') &&
-        !['portal.appUrl', 'portal.brandName', 'portal.brandUrl', 'portal.portalName'].includes(field)) ||
-      (email && exposed && field.split('.')[0] === 'sailsConfig' && !exposed.includes(field.slice(12)))
-    )
-      throw review();
-    if (email && field.startsWith('record.relatedMetadata')) throw review();
-    set(sample, field, "O'Brien & <Smith>");
-    if (plain) return '{{{' + field + '}}}';
-    return '{{' + field + '}}';
-  });
+export function renderTemplate(source: string, options: Parameters<typeof convertTemplate>[1] = {}) {
   try {
-    const result = handlebarsCompile(converted, { strict: true })(curate ? curate(sample) : sample);
-    if (result !== converted.replace(pattern, plain ? "O'Brien & <Smith>" : Handlebars.escapeExpression("O'Brien & <Smith>"))) throw review();
+    return convertTemplate(source, options);
   } catch {
-    throw review();
+    throw new Blocked(options.email ? 'STRICT_EMAIL_REVIEW' : 'LEGACY_TEMPLATE_REVIEW');
   }
-  return converted;
 }
 
 export function presentationConfig(key: string, input: Config) {

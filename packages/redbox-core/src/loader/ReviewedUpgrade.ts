@@ -1,3 +1,4 @@
+import { renderTemplate } from './LegacyTemplate';
 import { createHash } from 'node:crypto';
 import { ObjectId, type Db, type Document } from 'mongodb';
 import type { RedboxMigration } from './MigrationRunner';
@@ -81,11 +82,22 @@ async function patchConsumer(db: Db, patch: ConsumerPatch) {
   const old = JSON.stringify(row[patch.field]);
   if (!old) throw Error('CONSUMER_REVIEW');
   if (digest(old) === patch.after) return;
-  const next = old.replace(
+  let next = old.replace(
     new RegExp('(?<![\\w.])((?:record\\.)?metadata)\\.' + patch.source + '(?![\\w-])', 'g'),
     '$1.' + patch.target
   );
-  if (digest(old) !== patch.before || digest(next) !== patch.after || old === next) throw Error('CONSUMER_REVIEW');
+  if (digest(old) !== patch.before || old === next) throw Error('CONSUMER_REVIEW');
+  if (patch.field === 'resultObjectMapping') {
+    const value = JSON.parse(next);
+    const mapping = typeof value === 'string' ? JSON.parse(value) : value;
+    if (!mapping || typeof mapping !== 'object' || Array.isArray(mapping)) throw Error('CONSUMER_REVIEW');
+    for (const [key, template] of Object.entries(mapping)) {
+      if (typeof template !== 'string') throw Error('CONSUMER_REVIEW');
+      mapping[key] = renderTemplate(template, { plain: true });
+    }
+    next = JSON.stringify(typeof value === 'string' ? JSON.stringify(mapping) : mapping);
+  }
+  if (digest(next) !== patch.after || old === next) throw Error('CONSUMER_REVIEW');
   const result = await collection.updateOne(
     { _id: row._id, [patch.field]: { $eq: row[patch.field] } },
     { $set: { [patch.field]: JSON.parse(next) } }
