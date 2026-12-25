@@ -1,4 +1,5 @@
-import { serviceCollisions, serviceProvider, serviceNames } from './service-names';
+import { providerCollisions } from './provider-names';
+import { serviceProvider, serviceNames } from './service-names';
 import { createRequire } from 'node:module';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
@@ -22,7 +23,7 @@ export async function verifyServiceRuntime(build: string, providers: Provider[],
       throw new Blocked('SERVICE_IDENTITY_REVIEW ' + p.name);
     return { ...p, serviceIdentity: service };
   });
-  for (const collision of serviceCollisions(actual)) throw new Blocked('SERVICE_IDENTITY_REVIEW ' + collision.name);
+  for (const collision of providerCollisions(actual)) throw new Blocked('SERVICE_IDENTITY_REVIEW ' + collision.name);
   const load = createRequire(require.resolve('@researchdatabox/redbox-core'));
   const root = fs.mkdtempSync(path.join(build, '.service-check-'));
   const generated = path.join(root, 'generated'),

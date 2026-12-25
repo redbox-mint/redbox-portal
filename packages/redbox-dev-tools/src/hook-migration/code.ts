@@ -1,4 +1,4 @@
-import { serviceCollisions } from './service-names';
+import { providerCollisions, collisionCode } from './provider-names';
 import { resolveLiteral } from './bindings';
 import type { ServiceIdentity } from './commonjs-exports';
 import {
@@ -163,14 +163,23 @@ function automatic(ast: ts.SourceFile, provider: Provider, files: Set<string>, e
   return [...imports, 'export default ' + printer.printNode(ts.EmitHint.Expression, value, ast) + ';', ''].join('\n');
 }
 
-function literalIdentity(node: ts.Node | undefined): ServiceIdentity {
+function literalIdentity(node: ts.Node | undefined, uncertain?: () => void): ServiceIdentity {
   const result: ServiceIdentity = {};
   if (node && ts.isObjectLiteralExpression(node))
     for (const prop of node.properties) {
-      if (!ts.isPropertyAssignment(prop) && !ts.isShorthandPropertyAssignment(prop)) continue;
+      if (!prop.name || (ts.isComputedPropertyName(prop.name) && !ts.isStringLiteralLike(prop.name.expression))) {
+        uncertain?.();
+        continue;
+      }
       const key = propertyKey(prop.name);
+      if (key !== 'identity' && key !== 'globalId') continue;
+      if (!ts.isPropertyAssignment(prop) && !ts.isShorthandPropertyAssignment(prop)) {
+        uncertain?.();
+        continue;
+      }
       const value = resolveLiteral(ts.isPropertyAssignment(prop) ? prop.initializer : prop.name);
-      if ((key === 'identity' || key === 'globalId') && ts.isStringLiteralLike(value)) result[key] = value.text;
+      if (ts.isStringLiteralLike(value)) result[key] = value.text;
+      else uncertain?.();
     }
   return result;
 }
@@ -188,7 +197,7 @@ export function planCode(
   const files = new Set(inputs.filter(i => i.hash).map(i => i.file));
   const sources = new Map<string, string>();
   const providers: Provider[] = [];
-  const services: Provider[] = [];
+  const registered: Provider[] = [];
   const ports: Provider[] = [];
   const pending = new Set([...files].filter(file => /^(?:typescript\/)?api\//.test(file)));
   const ids = new Set<string>();
@@ -225,11 +234,20 @@ export function planCode(
       if (child && /^typescript\/(lib|helpers)\//.test(child)) pending.add(child);
     }
     let expected: string[] | undefined;
-    if (kind === 'Services') {
+    if (match) {
       const identity = literalIdentity(defaultExport(ast));
-      expected = publicMethods(ast, identity);
+      if (kind === 'Services' || kind.endsWith('Controllers')) expected = publicMethods(ast, identity);
+      else
+        for (const statement of ast.statements) {
+          if (
+            ts.isExpressionStatement(statement) &&
+            ts.isBinaryExpression(statement.expression) &&
+            statement.expression.left.getText() === 'module.exports'
+          )
+            Object.assign(identity, literalIdentity(statement.expression.right));
+        }
       if (Object.keys(identity).length) provider.serviceIdentity = identity;
-      services.push(provider);
+      registered.push(provider);
     }
     if (port && /^src\/ports\/[A-Za-z][\w-]*\.ts$/.test(port)) {
       provider.target = port;
@@ -250,9 +268,15 @@ export function planCode(
             report(port, 'PORT_METHOD_REVIEW');
         }
       }
+      if (match) {
+        let uncertain = false;
+        const metadata = literalIdentity(exp, () => {
+          uncertain = true;
+        });
+        if (uncertain) report(file, collisionCode(provider));
+        ports.push({ ...provider, serviceIdentity: metadata });
+      }
       if (['Services', 'Controllers', 'WebserviceControllers'].includes(kind)) {
-        if (kind === 'Services') ports.push({ ...provider, serviceIdentity: literalIdentity(exp) });
-        else expected = publicMethods(ast);
         if (!expected || expected.some(method => !provider.methods.includes(method)))
           report(file, 'PORT_METHOD_REVIEW');
       }
@@ -277,10 +301,11 @@ export function planCode(
     if (kind !== 'Helper') item.registration = 'registerRedbox' + kind;
     providers.push(provider);
   }
-  const conflicts = new Set([...serviceCollisions(services)].map(p => p.file));
+  const conflicts = providerCollisions(registered);
   if (ports.length)
-    for (const p of serviceCollisions([...services.filter(p => !p.manual), ...ports])) conflicts.add(p.file);
-  for (const file of conflicts) report(file, 'SERVICE_IDENTITY_REVIEW');
+    for (const p of providerCollisions([...registered.filter(p => !p.manual), ...ports]))
+      conflicts.add(registered.find(source => source.file === p.file)!);
+  for (const p of conflicts) report(p.file, collisionCode(p));
   const graph = new Map<string, string[]>();
   for (const p of providers) {
     if (p.manual) continue;

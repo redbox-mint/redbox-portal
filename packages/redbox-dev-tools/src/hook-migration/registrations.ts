@@ -3,13 +3,7 @@ import type { Provider } from './code';
 import type { Runtime } from './convert';
 import { Blocked } from './bootstrap';
 
-const maps = {
-  Services: 'ServiceExports',
-  Controllers: 'ControllerExports',
-  WebserviceControllers: 'WebserviceControllerExports',
-  Policies: 'Policies',
-  Models: 'WaterlineModels',
-} as const;
+import { maps, providerCollisions, collisionCode } from './provider-names';
 
 export function registrations(providers: Provider[], pkg: string) {
   const options: string[] = [],
@@ -70,6 +64,7 @@ export function registrations(providers: Provider[], pkg: string) {
 export function withProviders(core: Runtime, providers: Provider[], hook?: any, pkg?: any): Runtime {
   if (!providers.length && !hook) return core;
   const result = Object.create(core);
+  const compiled: Provider[] = [];
   for (const kind of Object.keys(maps) as (keyof typeof maps)[]) {
     const key = maps[kind];
     const entries = providers.filter(p => p.kind === kind);
@@ -110,9 +105,11 @@ export function withProviders(core: Runtime, providers: Provider[], hook?: any, 
         )
           throw new Blocked('PROVIDER_MISMATCH ' + p.name);
       }
+      if (hook) compiled.push({ ...p, serviceIdentity: value });
       Object.defineProperty(registry, p.name, { value, enumerable: true });
     }
   }
+  for (const p of providerCollisions(compiled, core)) throw new Blocked(collisionCode(p) + ' ' + p.file);
   if (hook) {
     const enabled = providers.some(p => p.kind === 'Bootstrap');
     const fn = enabled && hook.registerRedboxBootstrap?.();

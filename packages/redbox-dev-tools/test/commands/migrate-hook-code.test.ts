@@ -355,6 +355,79 @@ describe('migrate-hook code and lifecycle', function () {
     await apply(saved(), false, false);
   });
 
+  it('blocks the v4 Report model against the actual RBReport identity in plan, apply and compiled exports', async () => {
+    const source = 'api/models/Report.js',
+      target = 'src/ports/Report.ts';
+    const core = require('@researchdatabox/redbox-core');
+    assert.equal(core.WaterlineModels.RBReport.identity, 'report');
+    const body = '{attributes:{key:{type:"string",unique:true}}}';
+    write('old/' + source, 'module.exports=' + body);
+    write('new/' + target, 'export default ' + body);
+    const result = reviewPorts({ [source]: target });
+    assert(result.findings.some(f => f.file === source && f.code === 'MODEL_IDENTITY_REVIEW'));
+    await assert.rejects(apply(saved(), false, false), /MODEL_IDENTITY_REVIEW/);
+    const hook = { registerRedboxModels: () => ({ Report: { attributes: {} } }) };
+    assert.throws(
+      () => withProviders(core, result.providers, hook, { sails: { hasModels: true } }),
+      /MODEL_IDENTITY_REVIEW/
+    );
+    // The compiled port can introduce a collision invisible in the source inventory.
+    assert.throws(
+      () =>
+        withProviders(
+          core,
+          result.providers.map(p => ({ ...p, name: 'LocalReport' })),
+          { registerRedboxModels: () => ({ LocalReport: { identity: 'RePoRt' } }) },
+          { sails: { hasModels: true } }
+        ),
+      /MODEL_IDENTITY_REVIEW/
+    );
+  });
+
+  it('blocks shared and unresolved model identities in reviewed ports', () => {
+    const mapping: Record<string, string> = {};
+    for (const name of ['LocalOne', 'LocalTwo']) {
+      const source = 'api/models/' + name + '.js',
+        target = 'src/ports/' + name + '.ts';
+      mapping[source] = target;
+      write('old/' + source, 'module.exports={attributes:{}}');
+      write(
+        'new/' + target,
+        'export default {identity:"' + (name === 'LocalOne' ? 'Shared' : 'shared') + '",attributes:{}}'
+      );
+    }
+    assert.equal(reviewPorts(mapping).findings.filter(f => f.code === 'MODEL_IDENTITY_REVIEW').length, 2);
+    write('new/src/ports/LocalTwo.ts', 'export default {identity:process.env.MODEL_NAME, attributes:{}}');
+    assert(
+      reviewPorts(mapping).findings.some(f => f.file === 'api/models/LocalTwo.js' && f.code === 'MODEL_IDENTITY_REVIEW')
+    );
+  });
+
+  it('checks controller paths across directories and policy metadata against core', () => {
+    const core = require('@researchdatabox/redbox-core');
+    const source = 'api/controllers/LocalController.js',
+      target = 'src/ports/Local.ts';
+    const name = Object.keys(core.WebserviceControllerExports)[0];
+    write('old/' + source, 'module.exports={read(){return true}}');
+    write('new/' + target, 'export default {globalId:"webservice/' + name.toUpperCase() + '.js",read(){return true}}');
+    const result = reviewPorts({ [source]: target });
+    assert(result.findings.some(f => f.file === source && f.code === 'CONTROLLER_IDENTITY_REVIEW'));
+    const policy = Object.assign(() => {}, { identity: Object.keys(core.Policies)[0].toUpperCase() });
+    assert.throws(
+      () =>
+        withProviders(
+          core,
+          [{ kind: 'Policies', name: 'local', file: 'local.js', target: 'local.ts', methods: [] }],
+          {
+            Policies: { local: policy },
+            registerRedboxPolicies: () => ({ local: { module: 'client', exportName: 'local' } }),
+          },
+          { name: 'client', sails: { hasPolicies: true } }
+        ),
+      /POLICY_IDENTITY_REVIEW/
+    );
+  });
+
   it('rejects identity and global collisions with the installed core during planning and compiled verification', async () => {
     const source = 'api/services/ClientVocabularyService.js',
       target = 'src/ports/vocab.ts';
