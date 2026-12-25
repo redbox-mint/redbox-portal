@@ -13,6 +13,7 @@ async function inside() {
   const branding = String(BrandingService.getDefault().id);
   const { query } = require('./data-record-v4.json');
   query.queryParams.title.required = true;
+  query.queryParams.title.queryType = '>=';
   const row = {
     ...query,
     branding,
@@ -23,7 +24,7 @@ async function inside() {
   const to = ['dataRecord', 'draft', 'dataRecord-1.0-draft'];
   await db.collection('queryproof').insertOne({
     redboxOid: 'required-title',
-    metadata: { title: 'Synthetic' },
+    metadata: { title: 'River study', startDate: '2020-01-01' },
     workflow: { stage: to[1] },
     metaMetadata: { type: to[0], brandId: branding, form: to[2] },
     dateCreated: '2020-01-01T00:00:00.000Z',
@@ -41,14 +42,13 @@ async function inside() {
   await compareDates();
   const early = await db.collection('queryproof').findOne({});
   delete early._id;
-  await db
-    .collection('queryproof')
-    .insertOne({
-      ...early,
-      redboxOid: 'later',
-      metadata: { title: 'synthetic survey' },
-      dateCreated: '2021-01-01T00:00:00.000Z',
-    });
+  await db.collection('queryproof').insertOne({
+    ...early,
+    redboxOid: 'later',
+    metadata: { title: 'river survey', startDate: '2020-05-01' },
+    dateCreated: '2021-01-01T00:00:00.000Z',
+  });
+  filters.title.queryType = 'contains';
   row.queryParams = JSON.stringify({
     ...filters,
     dateCreatedAfter: {
@@ -60,7 +60,26 @@ async function inside() {
     },
     dateCreatedBefore: { ...filters.dateCreatedBefore, queryType: '<=' },
   });
-  await assert.rejects(compareDates(), /case sensitivity of contains/);
+  const mismatch = /contains on metadata.title is case-insensitive in v5/;
+  await assert.rejects(compareDates(), mismatch);
+  row.queryParams = JSON.stringify({
+    ...JSON.parse(row.queryParams),
+    dateCreatedBefore: {
+      ...filters.dateCreatedBefore,
+      queryType: '<=',
+      required: false,
+      whenUndefined: 'defaultValue',
+      defaultValue: '2020-06-01T00:00:00.000Z',
+    },
+  });
+  await assert.rejects(compareDates(), mismatch);
+  // Date-only bounds are independent of stock contains semantics.
+  row.mongoQuery = JSON.stringify({ 'metaMetadata.type': to[0], 'metadata.startDate': null });
+  row.queryParams = JSON.stringify({
+    startAfter: { type: 'string', path: 'metadata.startDate', queryType: '>', required: true },
+    startBefore: { type: 'string', path: 'metadata.startDate', queryType: '<', required: true },
+  });
+  await compareDates();
   const probe = {
     type: 'rdmp',
     from: 'draft',
@@ -135,6 +154,12 @@ async function inside() {
   for (const r of editors.filter(r => r.step === 'review'))
     r.snapshot.authorization = { editRoles: ['Researcher', 'Admin'], viewRoles: ['Researcher', 'Admin'] };
   await exercise({ records: editors, cases: [...all.cases, reverse] });
+  for (const r of editors.filter(r => r.step === 'review'))
+    r.snapshot.authorization = { edit: ['legacyuser'], editRoles: ['Admin'], viewRoles: ['Admin', 'Researcher'] };
+  for (const actorSource of ['creator', 'firstEditor']) {
+    const scoped = all.cases.map(c => (c.from === 'review' ? { ...c, actorSource } : c));
+    await exerciseProbes({ records: editors, cases: [...scoped.filter(c => c.from === 'review'), reverse] });
+  }
   await RecordType.update({ name: 'rdmp' }).set({ workflowGuards: { initialStages: ['draft'] } });
   await assert.rejects(exerciseProbes({ records, cases: [probe] }), e => e.actual === 403 && e.expected === 'saved');
   await RecordType.update({ name: 'rdmp' }).set({ workflowGuards: { initialStages: ['draft', 'review'] } });

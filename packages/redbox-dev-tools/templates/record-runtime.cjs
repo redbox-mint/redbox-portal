@@ -198,7 +198,7 @@ async function exerciseProbes({ records, cases }) {
   const brand = BrandingService.getDefault();
   const actor = role => ({ username: 'rehearsal-' + role, roles: [RolesService.getRole(brand, role)] });
   for (const scenario of cases) {
-    const { type, from, to, allowed, denied, operation, locked, invalid } = scenario;
+    const { type, from, to, allowed, denied, operation, invalid } = scenario;
     const definition = await firstValueFrom(RecordTypesService.get(brand, type));
     assert.equal(definition.definitionSettings.enforceFormWritePolicy, true);
     const target = to ? await firstValueFrom(WorkflowStepsService.get(definition, to)) : undefined;
@@ -238,21 +238,24 @@ async function exerciseProbes({ records, cases }) {
       const step = await firstValueFrom(WorkflowStepsService.get(definition, sample.step));
       assert.equal(step.config.form, sample.form);
       const form = await firstValueFrom(FormsService.getFormByName(sample.form, true, brand.id));
-      const rule = form.configuration.metadataWritePolicy?.[locked];
+
       const snapshot = isolated(sample, brand, step);
-      const user = actor(allowed);
-      // Only the isolated in-memory actor takes on the reviewed record identity.
-      if (scenario.actorSource) {
-        const editors = snapshot.authorization?.edit;
-        const username =
-          scenario.actorSource === 'creator'
-            ? snapshot.metaMetadata.createdBy
-            : Array.isArray(editors)
-              ? editors[0]
-              : undefined;
-        assert(typeof username === 'string' && username.trim());
-        user.username = username;
-      }
+      const resolveActor = probe => {
+        const user = actor(probe.allowed);
+        if (probe.actorSource) {
+          const editors = snapshot.authorization?.edit;
+          const username =
+            probe.actorSource === 'creator'
+              ? snapshot.metaMetadata.createdBy
+              : Array.isArray(editors)
+                ? editors[0]
+                : undefined;
+          assert(typeof username === 'string' && username.trim());
+          user.username = username;
+        }
+        return user;
+      };
+      const user = resolveActor(scenario);
       const oid = snapshot.redboxOid;
       const model = sample.deleted ? sails.models.deletedrecord : sails.models.record;
       if (sample.deleted) {
@@ -282,28 +285,30 @@ async function exerciseProbes({ records, cases }) {
           RecordsService.hasEditAccess(brand, who, who.roles, current) &&
           (guard === true || guard.roles.includes(role));
         let editor = user;
-        let role = allowed;
+        let editorProbe = scenario;
         // A transition role can be forbidden to edit in place. Prove that
         // denial, then check the ordinary save with an authorized editor.
         if (ordinary && to && !maySave(user, allowed)) {
           assert.equal((await save(user, metadata)).status, 403);
           await check(from);
-          const candidates = [denied, ...cases.filter(c => c.type === type && c.from === from).map(c => c.allowed)];
-          role = candidates.find(name => maySave(actor(name), name));
-          assert(role, 'No authorized ordinary editor for this step');
-          editor = actor(role);
+          const candidates = cases.filter(c => c.type === type && c.from === from);
+          editorProbe = candidates.find(c => maySave(resolveActor(c), c.allowed));
+          assert(editorProbe, 'No authorized ordinary editor for this step');
+          editor = resolveActor(editorProbe);
         }
-        await enforce(current, { ...scenario, allowed: role }, write);
+        await enforce(current, editorProbe, write);
+        const { locked: protectedField, invalid: invalidField } = editorProbe;
         if (ordinary) {
-          assert(rule?.readOnly || (rule?.editRoles && !rule.editRoles.includes(role)));
-          saved(await save(editor, { ...metadata, [locked]: 'rehearsal-' + oid }));
+          const rule = form.configuration.metadataWritePolicy?.[protectedField];
+          assert(rule?.readOnly || (rule?.editRoles && !rule.editRoles.includes(editorProbe.allowed)));
+          saved(await save(editor, { ...metadata, [protectedField]: 'rehearsal-' + oid }));
           await check(from);
         }
         const response = await save(other, metadata);
         if (!ordinary || (!operation && !to) || !maySave(other, denied)) assert.equal(response.status, 403);
         else saved(response);
         await check(from);
-        const rejected = await save(editor, { ...metadata, [invalid]: '' });
+        const rejected = await save(editor, { ...metadata, [invalidField]: '' });
         assert.equal(rejected.meta?.outcome, 'not-saved');
         await check(from);
         saved(await save(editor, metadata));
