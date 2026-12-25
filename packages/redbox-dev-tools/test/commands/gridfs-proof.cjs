@@ -132,23 +132,26 @@ async function proof() {
     await portal.collection('pathrule').insertOne({ role: role.insertedId, path: '/read' });
     await portal.collection('agendaJobs').insertOne({ name: 'queued', nextRunAt: new Date(), data: secret });
     await portal.collection('user').insertOne({ email: secret });
+    await db.createCollection('recordView', { viewOn: 'record', pipeline: [{ $project: { metadata: 1 } }] });
     const snapshot = async () => Promise.all([portal, db].map(async d => (await d.command({ dbHash: 1 })).md5));
     const before = await snapshot();
     const script = path.join(dir, 'inventory.js');
     fs.writeFileSync(script, inventoryScript());
     docker('cp', script, id + ':/inventory.js');
-    const output = docker(
-      'exec',
-      '-e',
-      'REDBOX_SOURCE_VERSION=4.6.1',
-      id,
-      'mongosh',
-      'redbox-portal',
-      '--quiet',
-      '--norc',
-      '--file',
-      '/inventory.js'
-    );
+    const capture = () =>
+      docker(
+        'exec',
+        '-e',
+        'REDBOX_SOURCE_VERSION=4.6.1',
+        id,
+        'mongosh',
+        'redbox-portal',
+        '--quiet',
+        '--norc',
+        '--file',
+        '/inventory.js'
+      );
+    const output = capture();
     assert(!output.includes(secret));
     assert.deepEqual(await snapshot(), before);
     const file = path.join(dir, 'snapshot.json');
@@ -159,6 +162,16 @@ async function proof() {
     assert.deepEqual(report.records, [{ type: 'rdmp', step: 'draft', count: 1 }]);
     assert.deepEqual(report.rules, [{ path: '/read', role: 'Researcher' }]);
     assert.deepEqual(report.jobs, ['queued']);
+    assert.deepEqual(report.views, [{ store: 'storage', name: 'recordView' }]);
+    const token = '1234abcd'.repeat(4);
+    await portal
+      .collection('pathrule')
+      .insertOne({ role: role.insertedId, path: '/:branding/:portal/webhook/' + token + '/customWord' });
+    const redacted = capture();
+    assert(!redacted.includes(token) && !redacted.includes('customWord'));
+    assert(JSON.parse(redacted).rules.some(r => r.path === '/:branding/:portal/webhook/redacted/redacted'));
+    fs.writeFileSync(file, redacted);
+    assert(liveEvidence(file, '4.6.1').issues.includes('INCOMPLETE_INVENTORY'));
     const fresh = Buffer.from('new upload');
     await manager.stagingDisk().put('fresh', fresh);
     await streams.addDatastream(oid, { fileId: 'fresh', metadata: { name: 'new.txt', mimeType: 'text/plain' } });
