@@ -1,4 +1,4 @@
-import { credentialInCode, implemented, publicMethods } from './port-checks';
+import { asyncBootstrap, defaultExport, credentialInCode, implemented, publicMethods } from './port-checks';
 import * as ts from 'typescript';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
@@ -209,9 +209,9 @@ export function planCode(
         true
       );
       if (credentialInCode(source)) report(port, 'SECRET_REVIEW');
-      const exp = source.statements.find(ts.isExportAssignment);
-      if (exp && ts.isObjectLiteralExpression(exp.expression)) {
-        for (const prop of exp.expression.properties) {
+      const exp = defaultExport(source);
+      if (exp && ts.isObjectLiteralExpression(exp)) {
+        for (const prop of exp.properties) {
           const fn = ts.isPropertyAssignment(prop) ? prop.initializer : prop;
           if (prop.name && ts.isIdentifier(prop.name) && implemented(fn)) provider.methods.push(prop.name.text);
           else if (ts.isMethodDeclaration(fn) || ts.isArrowFunction(fn) || ts.isFunctionExpression(fn))
@@ -225,10 +225,10 @@ export function planCode(
       }
       if (
         !exp ||
-        exp.isExportEquals ||
+        (kind === 'Bootstrap' && !asyncBootstrap(exp)) ||
         (['Services', 'Controllers', 'WebserviceControllers'].includes(kind) && !provider.methods.length) ||
-        (kind === 'Models' && (!ts.isObjectLiteralExpression(exp.expression) || !exp.expression.properties.length)) ||
-        (['Policies', 'Bootstrap', 'Helper'].includes(kind) && !implemented(exp.expression))
+        (kind === 'Models' && (!ts.isObjectLiteralExpression(exp) || !exp.properties.length)) ||
+        (['Policies', 'Helper'].includes(kind) && !implemented(exp))
       )
         report(port, 'PORT_EXPORT_REVIEW');
     } else {
@@ -281,8 +281,8 @@ export function planCode(
         true
       );
       if (credentialInCode(source)) report(port, 'SECRET_REVIEW');
-      const exp = source.statements.find(ts.isExportAssignment);
-      if (!exp || exp.isExportEquals || !implemented(exp.expression)) report(port, 'PORT_EXPORT_REVIEW');
+      const exp = defaultExport(source);
+      if (!exp || !implemented(exp)) report(port, 'PORT_EXPORT_REVIEW');
       providers.push({
         file: entry,
         target: port,

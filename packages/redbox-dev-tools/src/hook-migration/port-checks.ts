@@ -1,6 +1,55 @@
-import { resolveLiteral } from './bindings';
+import { literalText, resolveLiteral } from './bindings';
 import * as ts from 'typescript';
 import { credentialHeader, credentialPath } from './static-config';
+
+// Shared by discovery, reviewed TypeScript and the actual npm publication set.
+// Walk only value-producing branches, never conditions or lookup property names.
+export function credentialExpression(keys: string[], expression: ts.Expression, seen = new Set<ts.Node>()): boolean {
+  const value = resolveLiteral(expression);
+  if (seen.has(value)) return false;
+  seen.add(value);
+  const key = keys.at(-1) ?? '';
+  const header = credentialHeader.test(key);
+  const secret = (part: string | undefined) => {
+    if (header && /^(?:Bearer|Basic)\s+$/i.test(part ?? '')) return false;
+    return credentialPath(header ? ['headers', key] : keys, part);
+  };
+  const check = (child: ts.Expression) => credentialExpression(keys, child, seen);
+  if (header && ts.isArrayLiteralExpression(value)) return value.elements.some(check);
+  if (ts.isConditionalExpression(value)) return check(value.whenTrue) || check(value.whenFalse);
+  if (ts.isBinaryExpression(value)) {
+    if (value.operatorToken.kind === ts.SyntaxKind.AmpersandAmpersandToken) return check(value.right);
+    if (
+      [ts.SyntaxKind.BarBarToken, ts.SyntaxKind.QuestionQuestionToken, ts.SyntaxKind.PlusToken].includes(
+        value.operatorToken.kind
+      )
+    )
+      return check(value.left) || check(value.right);
+  }
+  if (ts.isTemplateExpression(value))
+    return (
+      secret(value.head.text) || value.templateSpans.some(span => check(span.expression) || secret(span.literal.text))
+    );
+  return secret(literalText(value));
+}
+
+export function defaultExport(source: ts.SourceFile) {
+  for (const statement of source.statements) {
+    if (ts.isExportAssignment(statement) && !statement.isExportEquals) return statement.expression;
+    if (ts.isFunctionDeclaration(statement) && statement.modifiers?.some(m => m.kind === ts.SyntaxKind.DefaultKeyword))
+      return statement;
+  }
+}
+
+export function asyncBootstrap(node: ts.Node) {
+  return (
+    (ts.isArrowFunction(node) || ts.isFunctionExpression(node) || ts.isFunctionDeclaration(node)) &&
+    !node.asteriskToken &&
+    node.parameters.length === 0 &&
+    node.modifiers?.some(m => m.kind === ts.SyntaxKind.AsyncKeyword) &&
+    !!node.body
+  );
+}
 
 export function credentialInCode(ast: ts.SourceFile) {
   function inspect(node: ts.Node): boolean {
@@ -11,13 +60,15 @@ export function credentialInCode(ast: ts.SourceFile) {
       node.arguments.length >= 2 &&
       ts.isStringLiteralLike(node.arguments[0]) &&
       credentialHeader.test(node.arguments[0].text) &&
-      ts.isStringLiteralLike(node.arguments[1])
+      credentialExpression([node.arguments[0].text], node.arguments[1])
     )
       return true;
     if (
       ts.isPropertyAssignment(node) ||
       ts.isPropertyDeclaration(node) ||
       ts.isVariableDeclaration(node) ||
+      ts.isParameter(node) ||
+      ts.isBindingElement(node) ||
       (ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.EqualsToken)
     ) {
       const name = ts.isBinaryExpression(node) ? node.left : node.name;
@@ -34,7 +85,7 @@ export function credentialInCode(ast: ts.SourceFile) {
         value &&
         !ts.isObjectLiteralExpression(value) &&
         (ts.isIdentifier(key) || ts.isStringLiteralLike(key)) &&
-        (credentialHeader.test(key.text) || (ts.isStringLiteralLike(value) && credentialPath([key.text], value.text)))
+        credentialExpression([key.text], value)
       )
         return true;
     }
@@ -44,7 +95,13 @@ export function credentialInCode(ast: ts.SourceFile) {
 }
 
 export function implemented(fn: ts.Node) {
-  if (!ts.isArrowFunction(fn) && !ts.isFunctionExpression(fn) && !ts.isMethodDeclaration(fn)) return false;
+  if (
+    !ts.isArrowFunction(fn) &&
+    !ts.isFunctionExpression(fn) &&
+    !ts.isMethodDeclaration(fn) &&
+    !ts.isFunctionDeclaration(fn)
+  )
+    return false;
   if (!fn.body) return false;
   if (!ts.isBlock(fn.body)) return fn.body.getText() !== 'undefined';
   return fn.body.statements.some(
@@ -101,8 +158,23 @@ export function publicMethods(ast: ts.SourceFile) {
       } else uncertain = true;
     }
     if (ts.isSpreadAssignment(node) || ts.isShorthandPropertyAssignment(node)) uncertain = true;
-    ts.forEachChild(node, visit);
   }
-  visit(ast);
+  function exported(value: ts.Expression) {
+    const target = resolveLiteral(value);
+    if (ts.isObjectLiteralExpression(target)) target.properties.forEach(visit);
+    else if (ts.isClassExpression(target)) target.members.forEach(visit);
+    else uncertain = true;
+  }
+  for (const statement of ast.statements) {
+    if (ts.isExportAssignment(statement)) exported(statement.expression);
+    if (ts.isClassDeclaration(statement) && statement.modifiers?.some(m => m.kind === ts.SyntaxKind.ExportKeyword))
+      statement.members.forEach(visit);
+    if (ts.isExpressionStatement(statement) && ts.isBinaryExpression(statement.expression)) {
+      const assignment = statement.expression;
+      const left = assignment.left.getText();
+      if (left === 'module.exports') exported(assignment.right);
+      else if (/^(?:module\.)?exports[.\[]/.test(left)) visit(assignment);
+    }
+  }
   return uncertain || !methods.size ? undefined : [...methods];
 }

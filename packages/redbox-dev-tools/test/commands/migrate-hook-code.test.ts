@@ -1,3 +1,4 @@
+import { verifyServiceRuntime } from '../../src/hook-migration/service-runtime';
 import { strict as assert } from 'node:assert';
 import * as fs from 'node:fs';
 import * as os from 'node:os';
@@ -211,6 +212,78 @@ describe('migrate-hook code and lifecycle', function () {
     assert.throws(() => verifyPackage(file('actual'), file('clean')), /^Error: PACKAGE_SECRET_REVIEW dist\/index.js$/);
   });
 
+  it('scans literal credential alternatives and allows runtime-only headers in source and npm output', async () => {
+    const source = 'api/services/Local.js',
+      target = 'src/ports/local.ts';
+    write('old/' + source, 'module.exports={run(id){return {id, info:{...id}}}};');
+    for (const dir of ['clean', 'actual']) write(dir + '/package.json', json({ name: 'sample', version: '1.0.0' }));
+    for (const expression of [
+      "process.env.CLIENT_API_KEY || 'private-value'",
+      "process.env.CLIENT_API_KEY ?? 'private-value'",
+      "enabled ? sails.config.token : 'private-value'",
+      "'Bearer ' + ('private-' + 'value')",
+    ]) {
+      const body = 'const h={Authorization:' + expression + '};';
+      write('new/' + target, body + ' export default {run(){return h}};');
+      const result = reviewPorts({ [source]: target });
+      assert(!json(result).includes('private-value'));
+      await assert.rejects(apply(saved(), false, false), /SECRET_REVIEW/);
+      write('actual/dist/index.js', body);
+      assert.throws(() => verifyPackage(file('actual'), file('clean')), /PACKAGE_SECRET_REVIEW/);
+    }
+    const body =
+      "function headers(token){ return {headers:{Authorization:'Bearer ' + process.env.CLIENT_API_KEY,'x-api-key':token},apiKey:sails.config.apiKey}; }";
+    write(
+      'new/' + target,
+      body.replace('token)', 'token:string)') + ' export default {run(){return headers(process.env.X!)}};'
+    );
+    reviewPorts({ [source]: target });
+    await apply(saved(), false, false);
+    for (const dir of ['clean', 'actual']) write(dir + '/dist/index.js', body);
+    verifyPackage(file('actual'), file('clean'));
+  });
+
+  it('requires async zero-argument bootstrap and supports default declarations', async () => {
+    write('old/api/bootstrap.js', 'module.exports=function(){};');
+    for (const fn of ['(done:any)=>{done()}', 'async (done:any)=>done()', 'function bootstrap(){return true}']) {
+      write('new/src/ports/boot.ts', 'export default ' + fn);
+      reviewPorts({ 'api/bootstrap.js': 'src/ports/boot.ts' });
+      await assert.rejects(apply(saved(), false, false), /PORT_EXPORT_REVIEW/);
+    }
+    write('new/src/ports/boot.ts', 'export default async function bootstrap(){}');
+    reviewPorts({ 'api/bootstrap.js': 'src/ports/boot.ts' });
+    await apply(saved(), false, false);
+  });
+
+  it('uses the Sails-loaded globalId for bare triggers and identity for jobs and explicit references', async () => {
+    const providers = [
+      {
+        kind: 'Services' as const,
+        file: 'api/services/ClientService.js',
+        name: 'ClientService',
+        methods: ['run'],
+        target: 'src/ports/client.ts',
+      },
+    ];
+    for (const keep of [true, false]) {
+      const dir = String(keep);
+      write(dir + '/package.json', json({ name: 'test', main: 'dist/index.js' }));
+      write(
+        dir + '/dist/index.js',
+        "exports.ServiceExports={ClientService:{identity:'clientservice'," +
+          (keep ? "globalId:'ClientService'," : '') +
+          'run(){return 42}}};'
+      );
+      await verifyServiceRuntime(file(dir), providers, {
+        function: 'sails.services.clientservice.run',
+        fnName: 'clientservice.run',
+      });
+      const checked = verifyServiceRuntime(file(dir), providers, { function: 'ClientService.run' });
+      if (keep) await checked;
+      else await assert.rejects(checked, /MISSING_TRIGGER/);
+    }
+  });
+
   it('checks real loader exports, policy outcomes, both route types, bootstrap and delayed initialization', async () => {
     const core = require('@researchdatabox/redbox-core');
     const { mergeContractApiPolicies } = require('@researchdatabox/redbox-core/dist/config/policies.config');
@@ -242,7 +315,7 @@ describe('migrate-hook code and lifecycle', function () {
         "export default {read(req:any,res:any){return res.status(req.apiRoute && req.session.branding==='default' ? 200 : 500).send('read')}};",
       'api/policies/clientOnly.js':
         "export default (req:any,res:any,next:any)=>req.headers['x-client']==='yes' ? next() : res.status(403).send('denied');",
-      'api/bootstrap.js': 'export default async () => true;',
+      'api/bootstrap.js': 'export default async function bootstrap(){}',
       'index.js': 'export default async (sails:any) => {sails.ready = true};',
     };
     write('old/typescript/api/services/LocalService.ts', 'export default { run(){return 42} };');
@@ -312,7 +385,7 @@ describe('migrate-hook code and lifecycle', function () {
     );
     const policies = { ...badRoute.policies, [route.controller]: { read: ['clientOnly'] } };
     assert.throws(() => verifyConfig(registry, reviewOfRoute, { ...badRoute, policies }), /CONTRACT_POLICY_REVIEW/);
-    assert.equal(await hook.registerRedboxBootstrap()(), true);
+    assert.equal(await hook.registerRedboxBootstrap()(), undefined);
     for (const loaded of [false, true]) {
       const sails = new (require('sails').Sails)();
       if (loaded) sails.emit('hook:orm:loaded');

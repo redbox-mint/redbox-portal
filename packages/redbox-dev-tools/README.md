@@ -540,11 +540,14 @@ you trust. The compiled hook and tests execute during verification.
 
 * Services and controllers use a default object with methods. Policy ports
   export a middleware function, models a non-empty definition object and
-  `api/bootstrap.js` an async function executed after core bootstrap.
+  `api/bootstrap.js` a zero-argument async function returning `Promise<void>`
+  after core bootstrap. Default function declarations are accepted.
   Preserve every public method, including names in `_exportedMethods`.
   Helpers can have their own manual decisions and default function exports.
   Trigger globals are case-sensitive. Use `ClientService.score` or
   `sails.services.clientservice.score`. Agenda uses `clientservice.score`.
+  If you set a lowercase service identity, preserve the original `globalId`
+  for bare triggers. Verification loads the service shims through Sails.
 * A single `initialize` containing only a literal `sails.after` wait on
   supported built-in hooks (orm, http, policies, views or services) accepts
   a manual default async function receiving Sails. Nested waits remain blocked. Port the work inside

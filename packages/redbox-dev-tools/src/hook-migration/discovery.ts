@@ -1,3 +1,4 @@
+import { credentialExpression } from './port-checks';
 import { exportScopes } from './export-scopes';
 import { resolveLocal } from './local-module';
 import { checkArrayEntries } from './array-entries';
@@ -117,18 +118,6 @@ const serviceLookups = new Map<string, ServiceLookup>([
   ['workflowstepsservice.getFirst', { kind: 'starting', index: 0 }],
   ['workflowstepsservice.getAllForRecordType', { kind: 'workflow', index: 0 }],
 ]);
-
-// Check each literal fallback without evaluating an environment lookup.
-function credentialExpression(keys: string[], expression: ts.Expression, seen = new Set<ts.Node>()): boolean {
-  const value = resolveLiteral(expression);
-  if (seen.has(value)) return false;
-  seen.add(value);
-  if (ts.isConditionalExpression(value))
-    return credentialExpression(keys, value.whenTrue, seen) || credentialExpression(keys, value.whenFalse, seen);
-  if (ts.isBinaryExpression(value) && [ts.SyntaxKind.BarBarToken, ts.SyntaxKind.QuestionQuestionToken].includes(value.operatorToken.kind))
-    return credentialExpression(keys, value.left, seen) || credentialExpression(keys, value.right, seen);
-  return credentialPath(keys, urlLiteral(value) ?? literalText(value));
-}
 
 // Consume only calls identified by the same traversal that determines merge
 // order. Comments are trivia and only leading string statements are directives.

@@ -49,7 +49,8 @@ export function registrations(providers: Provider[], pkg: string) {
   const bootstrap = providers.find(p => p.kind === 'Bootstrap');
   if (bootstrap) {
     flags.hasBootstrap = true;
-    extra.push('registerRedboxBootstrap: () => ' + load(bootstrap));
+    declarations.push('import bootstrap from ' + JSON.stringify('./' + bootstrap.target.slice(4, -3)) + ';');
+    extra.push('registerRedboxBootstrap: (): (() => Promise<void>) => bootstrap');
     tests.push("    assert.equal(typeof hook.registerRedboxBootstrap(), 'function');");
   }
   const init = providers.find(p => p.kind === 'Initialize');
@@ -114,10 +115,11 @@ export function withProviders(core: Runtime, providers: Provider[], hook?: any, 
   }
   if (hook) {
     const enabled = providers.some(p => p.kind === 'Bootstrap');
+    const fn = enabled && hook.registerRedboxBootstrap?.();
     if (
       !!pkg.sails.hasBootstrap !== enabled ||
       !!hook.registerRedboxBootstrap !== enabled ||
-      (enabled && typeof hook.registerRedboxBootstrap() !== 'function')
+      (enabled && (typeof fn !== 'function' || fn.length !== 0 || fn.constructor.name !== 'AsyncFunction'))
     )
       throw new Blocked('BOOTSTRAP_MISMATCH');
   }

@@ -1,3 +1,4 @@
+import { verifyServiceRuntime } from './service-runtime';
 import { credentialInCode } from './port-checks';
 import { withProviders } from './registrations';
 import { verifyBootstrap } from './bootstrap';
@@ -13,6 +14,7 @@ import { checkSummary, reviewed } from './apply';
 import { Blocked, blockers, convert, verifyConfig, verifyForms } from './convert';
 import { hash, inventory, readJson, safePath } from './files';
 import {
+  credentialHeader,
   credentialPath,
   credentialUrl,
   isDiscoveryList,
@@ -90,7 +92,9 @@ function checkPackedConfig(name: string, source: string) {
     const literal = ts.isNumericLiteral(node) ? node.text : urlLiteral(node);
     checkPackedUrls(name, literal);
     if (
-      credentialPath(keys, literal) ||
+      // Header values were checked as complete expressions. Inspecting
+      // isolated fragments here would mistake a bearer prefix for a token.
+      (!credentialHeader.test(keys.at(-1) ?? '') && credentialPath(keys, literal)) ||
       (endpoint &&
         keys[3] === 'options' &&
         keys.length === 5 &&
@@ -250,6 +254,7 @@ export async function verify(file: string, scoped: boolean, integration: boolean
       if (!isEqual(forms[id], form)) throw new Blocked('FORM_MISMATCH ' + id);
     const core = withProviders(require('@researchdatabox/redbox-core'), plan.providers, hook, pkg);
     const merged = verifyConfig(core, review, config);
+    await verifyServiceRuntime(build, plan.providers, config);
     await verifyForms(core, forms, merged, review.bootstrapSeeds);
     await verifyBootstrap(core, review, config, merged, forms);
     verifyPackage(
