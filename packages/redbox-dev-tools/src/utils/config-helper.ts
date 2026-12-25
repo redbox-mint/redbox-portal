@@ -1,5 +1,6 @@
 import * as path from 'path';
 import * as fs from 'fs';
+import { createHash } from 'node:crypto';
 import { Project, SyntaxKind, ObjectLiteralExpression, ArrayLiteralExpression } from 'ts-morph';
 import { RedboxPaths } from './paths';
 
@@ -143,17 +144,22 @@ export async function updateServiceIndex(params: {
   }
 }
 
-export async function updateRoutes(params: {
+type RouteOptions = {
   project: Project;
-  paths: RedboxPaths;
-  root: string;
   route: string;
   controllerName: string;
   action: string;
   webservice: boolean;
   csrf?: boolean;
   dryRun: boolean;
-}): Promise<void> {
+  paths: Pick<RedboxPaths, 'coreTypes'>;
+};
+
+export async function updateRoutes(
+  params: RouteOptions & ({ target: 'extension' } | { target?: 'sails'; root: string })
+): Promise<void> {
+  if (params.target === 'extension') return updateExtensionRoutes(params);
+
   const routesPath = path.join(params.paths.coreTypes, 'src', 'config', 'routes.config.ts');
   if (!fs.existsSync(routesPath)) return;
 
@@ -195,6 +201,59 @@ export async function updateRoutes(params: {
     await sourceFile.save();
     console.log(`  [UPDATE] ${path.relative(params.root, routesPath)}`);
   }
+}
+
+async function updateExtensionRoutes(params: RouteOptions): Promise<void> {
+  if (params.csrf === false)
+    throw new Error('Generated extension routes cannot disable CSRF. Bind the selected host policy explicitly.');
+  const [method, ...parts] = params.route.includes(' ') ? params.route.trim().split(/\s+/) : ['get', params.route];
+  const routePath = parts.join(' ');
+  if (
+    !['get', 'post', 'put', 'patch', 'delete', 'head', 'options'].includes(method.toLowerCase()) ||
+    !routePath.startsWith('/')
+  )
+    throw new Error('An extension route requires an explicit supported HTTP method and absolute path.');
+  const routesPath = path.join(params.paths.coreTypes, 'src', 'config', 'extensionRoutes.ts');
+  const sourceFile =
+    params.project.getSourceFile(routesPath) ??
+    params.project.addSourceFileAtPathIfExists(routesPath) ??
+    params.project.createSourceFile(
+      routesPath,
+      `import type { ExtensionRoute } from '@researchdatabox/redbox-core/extensions';\n// Include these declarations in registerRedboxExtension().routes and bind each named handler/policy.\nexport const routes: ExtensionRoute[] = [];\n`
+    );
+  const routes = sourceFile
+    .getVariableDeclarationOrThrow('routes')
+    .getInitializerIfKindOrThrow(SyntaxKind.ArrayLiteralExpression);
+  const handler = `${params.webservice ? 'api-' : ''}${params.controllerName}-${params.action}`;
+  if (!/^[A-Za-z][A-Za-z0-9_-]{0,99}$/.test(handler))
+    throw new Error('Generated route names must be bounded extension identifiers; provide a shorter named handler.');
+  const verb = method.toLowerCase();
+  const suffix = `-${verb}-${createHash('sha256').update(routePath).digest('hex').slice(0, 16)}`;
+  const name = handler.slice(0, 100 - suffix.length) + suffix;
+  const duplicate = routes
+    .getElements()
+    .some(
+      el =>
+        el.isKind(SyntaxKind.ObjectLiteralExpression) &&
+        getRouteString(el, 'method') === verb &&
+        getRouteString(el, 'path') === routePath &&
+        getRouteString(el, 'handler') === handler
+    );
+  const access = ['noCache', 'brandingAndPortal', 'isWebServiceAuthenticated', 'brandActor', 'checkAuth'];
+  if (!['get', 'head', 'options'].includes(method.toLowerCase())) access.push('csrf');
+  if (!duplicate)
+    routes.addElement(
+      `{ name: ${JSON.stringify(name)}, method: ${JSON.stringify(verb)}, path: ${JSON.stringify(routePath)}, handler: ${JSON.stringify(handler)}, access: ${JSON.stringify(access)} }`
+    );
+  sourceFile.formatText();
+  if (!params.dryRun) await sourceFile.save();
+}
+
+function getRouteString(obj: ObjectLiteralExpression, name: string): string | undefined {
+  const prop = obj.getProperty(name);
+  if (!prop || !prop.asKind(SyntaxKind.PropertyAssignment)) return undefined;
+  const initializer = prop.asKind(SyntaxKind.PropertyAssignment)!.getInitializer();
+  return initializer?.asKind(SyntaxKind.StringLiteral)?.getLiteralValue();
 }
 
 export async function updateAuth(params: {

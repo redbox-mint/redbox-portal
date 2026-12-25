@@ -5,12 +5,16 @@
  * Per R15.1–R15.17, naming convention: namespace.domain.action
  */
 
+import type { AbstractControl } from '@angular/forms';
 import { FormGroupStatus } from '../../form.component';
 import {
   FormFieldValidationGroup,
   formValidationGroupsChangeInitial as sharedFormValidationGroupsChangeInitial,
   FormValidationGroupsChangeInitial as SharedFormValidationGroupsChangeInitial,
   RecordSaveResult,
+  FormRuntimeAction,
+  GenerationRunPhase,
+  GenerationRunStatus,
 } from "@researchdatabox/sails-ng-common";
 
 /**
@@ -24,9 +28,13 @@ export interface FormComponentEventBase {
   readonly behaviourChain?: readonly number[];
   /** Expressions whose value writes caused this event; each expression skips events it caused. */
   readonly expressionChain?: readonly string[];
+  /** An asynchronous source can invalidate a notification superseded by a newer result. */
+  readonly isCurrent?: () => boolean;
   /** Identifies the form instance that owns the event. */
   readonly formScopeId?: string;
   readonly fieldId?: string;
+  readonly origin?: 'user' | 'generation' | 'system';
+  readonly correlationId?: string;
 }
 
 export interface FieldScopedEventBase extends FormComponentEventBase {
@@ -50,6 +58,9 @@ export interface RedirectLocationEventBase {
   readonly redirectDelaySeconds?: number;
 }
 
+// Symbol keys keep the completion promises out of the cloned JSONata event context.
+export const recordImportApplications = Symbol('recordImportApplications');
+
 /**
  * Field value changed event
  * Published when a field's value changes
@@ -58,6 +69,12 @@ export interface FieldValueChangedEvent extends FieldScopedEventBase {
   readonly type: 'field.value.changed';
   readonly value: any;
   readonly previousValue?: any;
+  readonly recordImport?: 'changed-selection' | 'same-selection' | 'metadata-refresh' | 'no-import';
+  readonly [recordImportApplications]?: {
+    readonly changedSelection: boolean;
+    readonly pending: Promise<void>[];
+    readonly isCurrent?: () => boolean;
+  };
 }
 
 /**
@@ -166,11 +183,14 @@ export interface FormValidationGroupsChangeRequestEvent extends FormComponentEve
 export interface FormStatusDirtyRequestEvent extends FormComponentEventBase {
   readonly type: 'form.status.dirty.request';
   readonly fieldId?: string;
+  /** Registered control that identifies both the edited field and its owning form. */
+  readonly control?: AbstractControl;
   readonly reason?: string;
 }
 
 export interface SaveRedirectEventConfig extends RedirectLocationEventBase {
   readonly closeOnSave?: boolean;
+  readonly focusTabOnCreate?: string;
 }
 
 export interface SaveOperationEventConfig {
@@ -219,6 +239,7 @@ export interface FormSaveSuccessEvent extends FormComponentEventBase, SaveRedire
  */
 export interface FormSaveFailureEvent extends FormComponentEventBase {
   readonly type: 'form.save.failure';
+  readonly kind?: 'client-validation' | 'server-sync-review';
   /** Whether the failed/uncertain save targeted a new or existing record. */
   readonly operation?: 'create' | 'update';
   readonly error?: string;
@@ -242,6 +263,7 @@ export interface FormDeleteSuccessEvent extends FormComponentEventBase, DeleteEv
   readonly type: 'form.delete.success';
   readonly oid?: string;
   readonly response?: any;
+  readonly requestId?: string;
 }
 
 export interface FormDeleteFailureEvent extends FormComponentEventBase {
@@ -265,10 +287,31 @@ export interface FieldItemSelectedEvent extends FieldScopedEventBase {
  */
 export interface FormRedirectRequestedEvent extends FormComponentEventBase, RedirectLocationEventBase {
   readonly type: 'form.redirect.requested';
+  readonly afterDelete?: boolean;
   /**
    * Allows using the History.go interface to move forward and backward in the browser's session history.
    */
   readonly historyDelta?: number;
+}
+
+export interface FormRuntimeActionInvokedEvent extends FormComponentEventBase {
+  readonly type: 'form.runtime-action.invoked';
+  readonly action: FormRuntimeAction;
+}
+
+export interface GenerationLifecycleChangedEvent extends FormComponentEventBase {
+  readonly type: 'generation.lifecycle.changed';
+  readonly runId?: string;
+  readonly status?: GenerationRunStatus;
+  readonly phase?: GenerationRunPhase;
+  readonly error?: string;
+}
+
+export interface GenerationPatchAppliedEvent extends FormComponentEventBase {
+  readonly type: 'generation.patch.applied';
+  readonly runId: string;
+  readonly changedFieldIds: string[];
+  readonly conflictFieldIds: string[];
 }
 
 /**
@@ -295,6 +338,9 @@ export type FormComponentEvent =
   | FormDefinitionReadyEvent
   | FieldItemSelectedEvent
   | FormRedirectRequestedEvent
+  | FormRuntimeActionInvokedEvent
+  | GenerationLifecycleChangedEvent
+  | GenerationPatchAppliedEvent
   ;
 
 /**
@@ -321,6 +367,9 @@ export const FormComponentEventType = {
   FORM_DELETE_FAILURE: 'form.delete.failure' as const,
   FIELD_ITEM_SELECTED: 'field.item.selected' as const,
   FORM_REDIRECT_REQUESTED: 'form.redirect.requested' as const,
+  FORM_RUNTIME_ACTION_INVOKED: 'form.runtime-action.invoked' as const,
+  GENERATION_LIFECYCLE_CHANGED: 'generation.lifecycle.changed' as const,
+  GENERATION_PATCH_APPLIED: 'generation.patch.applied' as const,
 } as const;
 
 export type FormComponentEventTypeValue = (typeof FormComponentEventType)[keyof typeof FormComponentEventType];
@@ -352,6 +401,9 @@ export interface FormComponentEventMap {
   'form.delete.failure': FormDeleteFailureEvent;
   'field.item.selected': FieldItemSelectedEvent;
   'form.redirect.requested': FormRedirectRequestedEvent;
+  'form.runtime-action.invoked': FormRuntimeActionInvokedEvent;
+  'generation.lifecycle.changed': GenerationLifecycleChangedEvent;
+  'generation.patch.applied': GenerationPatchAppliedEvent;
 }
 
 /** Shared options bag for event helper factories */
@@ -487,6 +539,24 @@ export function createFormSaveFailureEvent(
   options: FormComponentEventOptions<FormSaveFailureEvent> = {}
 ): FormComponentEventResult<FormSaveFailureEvent> {
   return createEventResult<FormSaveFailureEvent>(FormComponentEventType.FORM_SAVE_FAILURE, options);
+}
+
+export function createFormRuntimeActionInvokedEvent(
+  options: FormComponentEventOptions<FormRuntimeActionInvokedEvent>
+): FormComponentEventResult<FormRuntimeActionInvokedEvent> {
+  return createEventResult<FormRuntimeActionInvokedEvent>(FormComponentEventType.FORM_RUNTIME_ACTION_INVOKED, options);
+}
+
+export function createGenerationLifecycleChangedEvent(
+  options: FormComponentEventOptions<GenerationLifecycleChangedEvent>
+): FormComponentEventResult<GenerationLifecycleChangedEvent> {
+  return createEventResult<GenerationLifecycleChangedEvent>(FormComponentEventType.GENERATION_LIFECYCLE_CHANGED, options);
+}
+
+export function createGenerationPatchAppliedEvent(
+  options: FormComponentEventOptions<GenerationPatchAppliedEvent>
+): FormComponentEventResult<GenerationPatchAppliedEvent> {
+  return createEventResult<GenerationPatchAppliedEvent>(FormComponentEventType.GENERATION_PATCH_APPLIED, options);
 }
 
 export function createFormDeleteRequestedEvent(

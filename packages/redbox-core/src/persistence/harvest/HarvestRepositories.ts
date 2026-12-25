@@ -20,6 +20,8 @@ export interface HarvestRunRow extends Record<string, unknown> {
   failed?: number;
   chunksProcessed?: number;
   duplicateChunks?: number;
+  historyRetention?: import('../../model/storage/HarvestRunModel').HarvestHistoryRetention;
+  activeSubmissions?: number;
   metadata?: Record<string, unknown> | null;
 }
 export interface HarvestChunkRow extends Record<string, unknown> {
@@ -82,6 +84,7 @@ export interface HarvestRunFilter {
 export interface HarvestEventFilter {
   runId: string;
   brandId: string;
+  chunkId?: string;
   outcome?: string;
   operation?: string;
   harvestId?: string;
@@ -89,6 +92,8 @@ export interface HarvestEventFilter {
 }
 export interface HarvestRepositories {
   runs: {
+    guardSubmission(run: HarvestRunRow, delta: 1 | -1, now: string): Promise<boolean>;
+    latestSuccess(brandId: string, now: string): Promise<HarvestRunRow | null>;
     findRun(lookup: HarvestRunLookup): Promise<HarvestRunRow | null>;
     createRun(values: Record<string, unknown>): Promise<HarvestRunRow>;
     listRuns(filter: HarvestRunFilter, skip: number, limit: number): Promise<HarvestRunRow[]>;
@@ -104,7 +109,8 @@ export interface HarvestRepositories {
   };
   chunks: {
     findAttempts(runId: string, contentHash: string): Promise<HarvestChunkRow[]>;
-    listForRun(runId: string, brandId: string, limit: number): Promise<HarvestChunkRow[]>;
+    countForRun(runId: string, brandId: string): Promise<number>;
+    listForRun(runId: string, brandId: string, limit: number, skip?: number): Promise<HarvestChunkRow[]>;
     createAttempt(values: Record<string, unknown>): Promise<HarvestChunkRow>;
     reviseAttempt(id: string, values: Record<string, unknown>): Promise<HarvestChunkRow | null>;
     removeForRun(runId: string): Promise<void>;

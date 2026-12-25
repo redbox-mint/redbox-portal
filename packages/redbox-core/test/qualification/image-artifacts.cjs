@@ -7,7 +7,7 @@ const { execFileSync } = require('node:child_process');
 const { createRequire } = require('node:module');
 
 test('production image contains standalone exports, EJS views and every Angular application', async () => {
-  assert.equal(process.version, 'v26.12.1');
+  assert.equal(process.version, 'v26.14.0');
   const npm = execFileSync('npm', ['--version'], { encoding: 'utf8' }).trim();
   assert.equal(npm, '11.20.0');
   assert.equal(process.env.NODE_ENV, 'production');
@@ -33,9 +33,10 @@ test('production image contains standalone exports, EJS views and every Angular 
     assert(artifacts.layout('default', 'rdmp'));
     for (const page of ['homepage', 'record/edit', 'record/view', 'record/search', 'admin/home', 'admin/users'])
       assert(artifacts.view(page, 'default', 'rdmp'), 'Missing installed EJS view: ' + page);
-    // These are all 20 application projects in angular/angular.json at the
+    // These are all 26 application projects in angular/angular.json at the
     // qualified source. The two libraries are consumed by the application builds.
     const applications = [
+      'mcp-connect',
       'local-auth',
       'export',
       'dashboard',
@@ -45,14 +46,19 @@ test('production image contains standalone exports, EJS views and every Angular 
       'record-audit',
       'admin-vocabulary',
       'admin-figshare-vocabulary',
+      'admin-figshare-sync',
       'dashboard-config-editor',
       'named-query-editor',
       'manage-roles',
       'form',
       'app-config',
       'deleted-records',
+      'admin-ai-profiles',
+      'admin-ai-models',
       'harvest-runs',
       'branding',
+      'data-grids',
+      'email-templates',
       'translation',
       'record-search',
       'siem-admin',

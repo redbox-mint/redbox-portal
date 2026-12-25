@@ -11,7 +11,7 @@ import { ConstructFormConfigVisitor } from '../../src/visitor/construct.visitor'
 
 const secret = 'private-provider-credential-should-not-be-logged';
 function safe(log: ReturnType<typeof createSinonStubLogger>) {
-  const calls = ['error', 'warn', 'debug'].flatMap(name =>
+  const calls = (['error', 'warn', 'debug'] as const).flatMap(name =>
     (log[name] as sinon.SinonStub).getCalls().map(call => call.args)
   );
   assert(calls.length, 'Exercise the operational logging boundary');
@@ -98,9 +98,7 @@ describe('owned domain failure logging', () => {
       storage: {
         getMeta: sinon.stub().resolves({ authorization: { edit: ['alice'] } }),
         getRecordAudit: sinon.stub(),
-        createRecordAudit: sinon.stub(),
       },
-      createAudit: sinon.stub(),
       resolveUser: async () => {
         throw new Error(secret);
       },

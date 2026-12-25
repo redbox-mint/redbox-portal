@@ -1,3 +1,4 @@
+import { namedQuery } from './config/related-record-examples';
 import { dashboardtype } from './config/dashboardtype';
 import { dashboardview } from './config/dashboardview';
 import { workspacetype } from './config/workspacetype';
@@ -15,6 +16,7 @@ export function getDevelopmentRegistration(env: NodeJS.ProcessEnv = process.env)
   const scenario = getPlaywrightRegistration(env);
   return {
     config: {
+      namedQuery,
       recordtype: scenario.recordtype,
       workflow: scenario.workflow,
       ...(scenario.csp ? { csp: scenario.csp } : {}),

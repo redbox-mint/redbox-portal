@@ -2,9 +2,8 @@
 'use strict';
 const path = require('node:path');
 const pino = require('pino');
-const { ConfigurationError } = require('@researchdatabox/redbox-core/configuration');
-const { ExtensionError } = require('@researchdatabox/redbox-core/extensions');
 const {
+  reportStartupFailure,
   createPortalHost,
   createPortalApplication,
   prepareSelectedPersistenceIndexes,
@@ -94,20 +93,8 @@ let portal;
     log.info({ startupMs: Math.round(process.uptime() * 1000), address: portal.host.address() }, 'Express host ready.');
   }
 })().catch(async error => {
-  // Configuration and extension errors expose controlled identifiers and diagnostics.
-  // Arbitrary database/provider errors can contain credentials; retain lifecycle status only.
-  log.error(
-    {
-      name: error?.name,
-      ...(error instanceof ConfigurationError || error instanceof ExtensionError ? { message: error.message } : {}),
-      status: portal?.application.status(),
-    },
-    'Express startup or maintenance failed.'
-  );
-  try {
+  await reportStartupFailure(error, log.error, async () => {
     await (portal?.host?.stop() ?? portal?.application.stop());
-  } catch {
-    log.error('Cleanup failed; resources remain owned until process exit.');
-  }
+  });
   process.exit(1);
 });

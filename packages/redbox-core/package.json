@@ -4,338 +4,34 @@
   "description": "",
   "main": "dist/index.js",
   "types": "dist/index.d.ts",
-  "files": [
-    "dist",
-    "logfmt-transport.cjs",
-    "bin"
-  ],
-  "scripts": {
-    "test": "TS_NODE_PROJECT=test/tsconfig.json mocha",
-    "test:record-contracts": "prettier --check \"scripts/verify-record-contract-coverage.ts\" && npm run typecheck:record-contracts && npm run typecheck:record-schema-tests && TS_NODE_PROJECT=scripts/tsconfig.json node --no-experimental-strip-types -r ts-node/register/transpile-only scripts/verify-record-contract-coverage.ts",
-    "test:record-schema-rollout": "npm run test:record-schema-rollout:format && npm run typecheck:record-contracts && npm run test:record-schema-rollout:unit && npm run test:record-schema-rollout:disabled && npm run test:record-schema-rollout:runtime && npm run test:record-schema-rollout:evidence",
-    "test:record-schema-rollout:format": "prettier --check \"scripts/verify-record-schema-rollout.ts\" \"test/unit/record-contract/record-schema-rollout-evidence-command.test.ts\" \"test/snapshots/record-schema-shadow-rollout.json\" \"../../test/integration/services/RecordsService.test.ts\"",
-    "test:record-schema-rollout:unit": "TS_NODE_PROJECT=test/tsconfig.json mocha --no-config --node-option no-experimental-strip-types --require ts-node/register/transpile-only --require chai --require test/setup.ts --timeout 5000 test/unit/record-contract/record-schema-rollout-evidence-command.test.ts",
-    "test:record-schema-rollout:disabled": "TS_NODE_PROJECT=test/tsconfig.json mocha --no-config --fail-zero --node-option no-experimental-strip-types --require ts-node/register/transpile-only --require chai --require test/setup.ts --timeout 5000 test/services/RecordsService.test.ts --grep \"leaves the non-schema create chain unchanged while record schemas are disabled|preserves baseline update outputs and legacy structural validation while record schemas are disabled|preserves baseline transition outputs and workflow semantics while record schemas are disabled|preserves baseline browser merge and array replacement while record schemas are disabled\"",
-    "test:record-schema-rollout:runtime": "npm --prefix ../.. run test:record-schema-rollout:runtime",
-    "test:record-schema-rollout:evidence": "TS_NODE_PROJECT=scripts/tsconfig.json node --no-experimental-strip-types -r ts-node/register/transpile-only scripts/verify-record-schema-rollout.ts",
-    "build": "rm -rf dist && npm run generate:prisma && npm run check:portal-config && tsc && node scripts/prisma-contract.cjs copy",
-    "lint": "cd ../.. && oxlint packages/redbox-core/src packages/redbox-core/scripts",
-    "lint:fix": "cd ../.. && oxlint packages/redbox-core/src packages/redbox-core/scripts --fix",
-    "format": "prettier --write \"src/**/*.ts\" \"test/**/*.ts\"",
-    "format:check": "prettier --check \"src/**/*.ts\" \"test/**/*.ts\"",
-    "typecheck:record-contracts": "tsc --noEmit -p scripts/tsconfig.json",
-    "typecheck:record-schema-tests": "tsc --noEmit -p test/tsconfig.record-schema.json",
-    "typecheck:effect": "tsc --noEmit -p test/tsconfig.effect.json",
-    "typecheck:strict": "tsc --noEmit -p tsconfig.strict.json",
-    "generate-openapi": "ts-node --transpile-only scripts/generate-openapi.ts",
-    "doc:api": "npm run generate-openapi --",
-    "docs:serve": "npx serve ../../../support/docs/generated/api -p 8080",
-    "typecheck:persistence": "tsc --noEmit -p test/tsconfig.persistence.json",
-    "typecheck:application": "tsc --noEmit -p test/tsconfig.application.json",
-    "test:application": "TS_NODE_PROJECT=test/tsconfig.json mocha --no-config --node-option no-experimental-strip-types --require ts-node/register/transpile-only --timeout 5000 test/application/Application.test.ts",
-    "test:application:mongo": "TS_NODE_PROJECT=test/tsconfig.json mocha --no-config --node-option no-experimental-strip-types --require ts-node/register/transpile-only --timeout 30000 test/application/ApplicationMongo.test.ts",
-    "persistence:indexes": "node bin/persistence-indexes.cjs",
-    "generate:prisma": "node scripts/prisma-contract.cjs generate",
-    "check:prisma": "node scripts/prisma-contract.cjs check",
-    "prepack": "npm run check:prisma && npm run build",
-    "test:persistence": "bash test/persistence/run.sh",
-    "test:persistence-indexes": "npm run test:persistence",
-    "test:record-types:mongo": "TS_NODE_PROJECT=test/tsconfig.json mocha --no-config --node-option no-experimental-strip-types --require ts-node/register/transpile-only --timeout 30000 test/recordTypes/RecordTypesMongo.test.ts",
-    "test:http-host": "TS_NODE_PROJECT=test/tsconfig.json mocha --no-config --node-option no-experimental-strip-types --require ts-node/register/transpile-only --timeout 10000 test/http/ExpressHost.test.ts",
-    "test:lifecycle:mongo": "TS_NODE_PROJECT=test/tsconfig.json mocha --no-config --node-option no-experimental-strip-types --require ts-node/register/transpile-only --timeout 30000 test/application/InitializationMongo.test.ts test/queues/QueueMongo.test.ts",
-    "test:http-pilot:mongo": "TS_NODE_PROJECT=test/tsconfig.json mocha --no-config --node-option no-experimental-strip-types --require ts-node/register/transpile-only --timeout 30000 test/http/IdentityMongo.test.ts test/http/MiddlewareMongo.test.ts test/http/RecordTypesMongo.test.ts test/http/PilotFailuresMongo.test.ts test/http/CompiledPilotMongo.test.ts",
-    "test:http-bruno:mongo": "TS_NODE_PROJECT=test/tsconfig.json mocha --no-config --node-option no-experimental-strip-types --require ts-node/register/transpile-only --timeout 45000 test/http/BrunoPilotMongo.test.ts",
-    "test:http-configuration:mongo": "TS_NODE_PROJECT=test/tsconfig.json mocha --no-config --node-option no-experimental-strip-types --require ts-node/register/transpile-only --timeout 45000 test/http/ConfigurationMongo.test.ts",
-    "test:http-auth:mongo": "TS_NODE_PROJECT=test/tsconfig.json mocha --no-config --node-option no-experimental-strip-types --require ts-node/register/transpile-only --timeout 45000 test/http/AuthenticationMongo.test.ts test/http/OidcMongo.test.ts",
-    "test:http-csrf:mongo": "TS_NODE_PROJECT=test/tsconfig.json mocha --no-config --node-option no-experimental-strip-types --require ts-node/register/transpile-only --timeout 45000 test/http/CsrfMongo.test.ts",
-    "test:http-notifications:mongo": "TS_NODE_PROJECT=test/tsconfig.json mocha --no-config --node-option no-experimental-strip-types --require ts-node/register/transpile-only --timeout 45000 test/http/NotificationHooksMongo.test.ts",
-    "test:http-pages:mongo": "TS_NODE_PROJECT=test/tsconfig.json mocha --no-config --node-option no-experimental-strip-types --require ts-node/register/transpile-only --timeout 45000 test/http/PagesMongo.test.ts",
-    "generate:portal-config": "node scripts/portal-configuration-schema.cjs",
-    "check:portal-config": "node scripts/portal-configuration-schema.cjs --check",
-    "test:compiled-record-types:mongo": "TS_NODE_PROJECT=test/tsconfig.json mocha --no-config --node-option no-experimental-strip-types --require ts-node/register/transpile-only --timeout 30000 test/recordTypes/CompiledRecordTypesMongo.test.ts"
-  },
-  "author": "",
-  "license": "ISC",
-  "dependencies": {
-    "@agendajs/mongo-backend": "4.0.3",
-    "@apidevtools/swagger-parser": "13.1.0",
-    "@asteasolutions/zod-to-openapi": "9.1.0",
-    "@aws-sdk/client-secrets-manager": "3.1151.0",
-    "@aws-sdk/s3-request-presigner": "3.1150.0",
-    "@fastify/busboy": "3.2.4",
-    "@jsonjoy.com/json-pointer": "18.24.0",
-    "@ocfl/ocfl": "0.4.0",
-    "@opentelemetry/api": "1.9.1",
-    "@prisma/orm-mongo": "8.0.0-rc.19",
-    "@researchdatabox/agenda-sqs-backend": "file:../agenda-sqs-backend",
-    "@researchdatabox/raido-openapi-generated-node": "file:../raido",
-    "@researchdatabox/rva-registry-openapi-generated-node": "file:../rva-registry",
-    "@researchdatabox/sails-ng-common": "file:../sails-ng-common",
-    "@tus/file-store": "2.1.1",
-    "@tus/s3-store": "2.0.7",
-    "@tus/server": "2.4.5",
-    "@types/express": "5.0.6",
-    "@types/lodash": "4.17.24",
-    "@types/node": "24.12.4",
-    "@uppy/companion": "7.1.1",
-    "agenda": "6.2.6",
-    "ajv": "8.20.0",
-    "async": "3.2.6",
-    "axios": "1.20.0",
-    "bcryptjs": "3.0.3",
-    "case-anything": "3.1.7",
-    "check-disk-space": "3.4.0",
-    "clean-css": "5.3.3",
-    "compression": "1.8.2",
-    "connect-mongo": "6.0.0",
-    "copy-webpack-plugin": "14.0.0",
-    "csrf-sync": "4.2.1",
-    "css-loader": "7.1.5",
-    "css-minimizer-webpack-plugin": "8.0.0",
-    "csv-parser": "3.2.1",
-    "csv-stringify": "6.9.0",
-    "dompurify": "3.4.17",
-    "effect": "4.0.5",
-    "ejs": "7.0.1",
-    "express": "5.3.0",
-    "express-session": "1.19.0",
-    "flat": "6.0.1",
-    "flydrive": "2.2.0",
-    "fs-extra": "11.4.1",
-    "genson-js": "0.0.8",
-    "glob": "13.0.6",
-    "graceful-fs": "4.2.11",
-    "handlebars": "4.7.10",
-    "i18next": "26.4.4",
-    "import-meta-resolve": "4.2.0",
-    "js-yaml": "5.4.3",
-    "jsdom": "30.1.2",
-    "jsonata": "2.2.2",
-    "language-data-commons-vocabs": "1.0.1",
-    "lodash": "4.18.1",
-    "lucene-escape-query": "1.0.1",
-    "luxon": "3.7.2",
-    "mime-types": "3.0.2",
-    "mini-css-extract-plugin": "2.10.2",
-    "moment": "2.31.0",
-    "mongodb": "7.7.0",
-    "mongodb-connection-string-url": "7.0.2",
-    "node-cache": "5.1.2",
-    "node-schedule": "2.1.1",
-    "nodemailer": "10.1.1",
-    "numeral": "2.0.6",
-    "openid-client": "6.8.8",
-    "passport": "0.7.0",
-    "passport-http-bearer": "1.0.1",
-    "passport-jwt": "4.0.1",
-    "passport-local": "1.0.0",
-    "path-to-regexp": "8.4.2",
-    "pino": "10.4.0",
-    "pino-abstract-transport": "3.0.0",
-    "reflect-metadata": "0.2.2",
-    "resolve-url-loader": "5.0.0",
-    "ro-crate": "3.7.2",
-    "rxjs": "7.8.2",
-    "sass": "1.105.1",
-    "sass-loader": "17.0.1",
-    "socket.io": "4.8.4",
-    "typescript": "5.9.3",
-    "typescript-json-schema": "0.68.0",
-    "umzug": "3.8.3",
-    "url-pattern": "1.0.3",
-    "uuid": "14.0.2",
-    "wawoff2": "2.0.1",
-    "webpack": "5.111.1",
-    "wkt-parser-helper": "7.1.0",
-    "yaml": "2.9.1",
-    "zod": "4.6.7"
-  },
-  "overrides": {
-    "axios": "1.20.0",
-    "fast-xml-parser": "5.10.1",
-    "immutable": "5.1.8",
-    "srvx": "0.11.13",
-    "serialize-javascript": "7.0.5",
-    "svgo": "4.0.2",
-    "uuid": "14.0.2",
-    "@parcel/watcher": {
-      "picomatch": "4.0.4"
-    },
-    "tinyglobby": {
-      "picomatch": "4.0.4"
-    },
-    "anymatch": {
-      "picomatch": "2.3.2"
-    },
-    "ro-crate-modes": "git+https://github.com/Language-Research-Technology/ro-crate-modes.git#3d80adab4cf94c5e3df4756d0160a342b5e3d74e",
-    "@prisma/composer-cli": {
-      "@prisma/cli-engine": "0.9.0",
-      "effect": "4.0.5"
-    },
-    "@prisma/orm-toolchain": {
-      "@prisma/cli-engine": "0.9.0"
-    }
-  },
-  "devDependencies": {
-    "@tsconfig/node24": "24.0.4",
-    "@types/chai": "5.2.3",
-    "@types/ejs": "3.1.5",
-    "@types/express-session": "1.19.0",
-    "@types/fs-extra": "11.0.4",
-    "@types/graceful-fs": "4.1.9",
-    "@types/jsdom": "30.0.0",
-    "@types/luxon": "3.7.1",
-    "@types/mime-types": "3.0.1",
-    "@types/mocha": "10.0.10",
-    "@types/node-schedule": "2.1.8",
-    "@types/nodemailer": "8.0.2",
-    "@types/numeral": "2.0.5",
-    "@types/passport-http-bearer": "1.0.42",
-    "@types/passport-jwt": "4.0.1",
-    "@types/passport-local": "1.0.38",
-    "@types/sinon": "22.0.0",
-    "@types/ws": "8.18.2",
-    "chai": "6.2.2",
-    "mocha": "11.7.6",
-    "mocha-junit-reporter": "2.2.1",
-    "nyc": "18.0.0",
-    "oxlint": "1.87.0",
-    "prettier": "3.9.9",
-    "prisma": "8.0.0-rc.24",
-    "serialize-javascript": "7.0.5",
-    "sinon": "22.1.0",
-    "socket.io-client": "4.8.4",
-    "ts-node": "10.9.2",
-    "ws": "8.21.1"
-  },
-  "nyc": {
-    "all": true,
-    "include": [
-      "src/**/*.*"
-    ],
-    "reporter": [
-      "lcov",
-      "text"
-    ]
-  },
-  "packageManager": "npm@11.20.0",
   "exports": {
-    ".": {
-      "types": "./dist/index.d.ts",
-      "default": "./dist/index.js"
-    },
-    "./extensions": {
-      "types": "./dist/extensions/index.d.ts",
-      "default": "./dist/extensions/index.js"
-    },
-    "./extensions/storage": {
-      "types": "./dist/extensions/storage.d.ts",
-      "default": "./dist/extensions/storage.js"
-    },
-    "./extensions/config": {
-      "types": "./dist/extensions/config.d.ts",
-      "default": "./dist/extensions/config.js"
-    },
-    "./application": {
-      "types": "./dist/application/index.d.ts",
-      "default": "./dist/application/index.js"
-    },
-    "./record-types": {
-      "types": "./dist/recordTypes/index.d.ts",
-      "default": "./dist/recordTypes/index.js"
+    "./record-triggers": {"types": "./dist/records/RecordTriggers.d.ts", "default": "./dist/records/RecordTriggers.js"},
+    "./authentication": {"types": "./dist/authentication/index.d.ts", "default": "./dist/authentication/index.js"},
+    "./maintenance": {"types": "./dist/maintenance/indexes.d.ts", "default": "./dist/maintenance/indexes.js"},
+    "./dist/recordTypes": {"types": "./dist/recordTypes/index.d.ts", "default": "./dist/recordTypes/index.js"},
+    "./portal": {
+      "types": "./dist/application/portal/index.d.ts",
+      "default": "./dist/application/portal/index.js"
     },
     "./http/express": {
       "types": "./dist/http/express/index.d.ts",
       "default": "./dist/http/express/index.js"
     },
-    "./dist": {
-      "types": "./dist/index.d.ts",
-      "default": "./dist/index.js"
+    "./extensions/storage": {
+      "types": "./dist/extensions/storage.d.ts",
+      "default": "./dist/extensions/storage.js"
     },
-    "./dist/action-execution": {
-      "types": "./dist/action-execution/index.d.ts",
-      "default": "./dist/action-execution/index.js"
-    },
-    "./dist/api-routes": {
-      "types": "./dist/api-routes/index.d.ts",
-      "default": "./dist/api-routes/index.js"
-    },
-    "./dist/application": {
-      "types": "./dist/application/index.d.ts",
-      "default": "./dist/application/index.js"
-    },
-    "./dist/config": {
-      "types": "./dist/config/index.d.ts",
-      "default": "./dist/config/index.js"
-    },
-    "./dist/decorator": {
-      "types": "./dist/decorator/index.d.ts",
-      "default": "./dist/decorator/index.js"
-    },
-    "./dist/extensions": {
-      "types": "./dist/extensions/index.d.ts",
-      "default": "./dist/extensions/index.js"
-    },
-    "./dist/form-config": {
-      "types": "./dist/form-config/index.d.ts",
-      "default": "./dist/form-config/index.js"
-    },
-    "./dist/http/express": {
-      "types": "./dist/http/express/index.d.ts",
-      "default": "./dist/http/express/index.js"
-    },
-    "./dist/model/api": {
-      "types": "./dist/model/api/index.d.ts",
-      "default": "./dist/model/api/index.js"
-    },
-    "./dist/model/config": {
-      "types": "./dist/model/config/index.d.ts",
-      "default": "./dist/model/config/index.js"
-    },
-    "./dist/model": {
-      "types": "./dist/model/index.d.ts",
-      "default": "./dist/model/index.js"
-    },
-    "./dist/model/storage": {
-      "types": "./dist/model/storage/index.d.ts",
-      "default": "./dist/model/storage/index.js"
-    },
-    "./dist/persistence/rows": {
-      "types": "./dist/persistence/rows/index.d.ts",
-      "default": "./dist/persistence/rows/index.js"
-    },
-    "./dist/record-contract": {
-      "types": "./dist/record-contract/index.d.ts",
-      "default": "./dist/record-contract/index.js"
-    },
-    "./dist/recordTypes": {
+    "./record-types": {
       "types": "./dist/recordTypes/index.d.ts",
       "default": "./dist/recordTypes/index.js"
     },
-    "./dist/services": {
-      "types": "./dist/services/index.d.ts",
-      "default": "./dist/services/index.js"
+    "./identity": {
+      "types": "./dist/identity/index.d.ts",
+      "default": "./dist/identity/index.js"
     },
-    "./dist/*.js": "./dist/*.js",
-    "./dist/*.json": "./dist/*.json",
-    "./dist/*.d.ts": "./dist/*.d.ts",
-    "./dist/*.map": "./dist/*.map",
-    "./dist/*": {
-      "types": "./dist/*.d.ts",
-      "default": "./dist/*.js"
-    },
-    "./*": "./*",
-    "./maintenance": {
-      "types": "./dist/maintenance/indexes.d.ts",
-      "default": "./dist/maintenance/indexes.js"
-    },
-    "./queues": {
-      "types": "./dist/queues/index.d.ts",
-      "default": "./dist/queues/index.js"
-    },
-    "./configuration": {
-      "types": "./dist/configuration/index.d.ts",
-      "default": "./dist/configuration/index.js"
+    "./vocabulary": {
+      "types": "./dist/vocabulary/index.d.ts",
+      "default": "./dist/vocabulary/index.js"
     },
     "./forms": {
       "types": "./dist/forms/index.d.ts",
@@ -361,25 +57,407 @@
       "types": "./dist/recordSchema/index.d.ts",
       "default": "./dist/recordSchema/index.js"
     },
-    "./vocabulary": {
-      "types": "./dist/vocabulary/index.d.ts",
-      "default": "./dist/vocabulary/index.js"
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
     },
-    "./identity": {
-      "types": "./dist/identity/index.d.ts",
-      "default": "./dist/identity/index.js"
+    "./queues": {
+      "types": "./dist/queues/index.d.ts",
+      "default": "./dist/queues/index.js"
     },
-    "./record-triggers": {
-      "types": "./dist/records/RecordTriggers.d.ts",
-      "default": "./dist/records/RecordTriggers.js"
+    "./configuration": {
+      "types": "./dist/configuration/index.d.ts",
+      "default": "./dist/configuration/index.js"
     },
-    "./authentication": {
-      "types": "./dist/authentication/index.d.ts",
-      "default": "./dist/authentication/index.js"
+    "./extensions": {
+      "types": "./dist/extensions/index.d.ts",
+      "default": "./dist/extensions/index.js"
     },
-    "./portal": {
-      "types": "./dist/application/portal/index.d.ts",
-      "default": "./dist/application/portal/index.js"
+    "./extensions/config": {
+      "types": "./dist/extensions/config.d.ts",
+      "default": "./dist/extensions/config.js"
+    },
+    "./application": {
+      "types": "./dist/application/index.d.ts",
+      "default": "./dist/application/index.js"
+    },
+    "./testing": {
+      "types": "./testing.d.ts",
+      "default": "./testing.js"
+    },
+    "./package.json": "./package.json",
+    "./dist/action-execution": {
+      "types": "./dist/action-execution/index.d.ts",
+      "default": "./dist/action-execution/index.js"
+    },
+    "./dist/api-routes": {
+      "types": "./dist/api-routes/index.d.ts",
+      "default": "./dist/api-routes/index.js"
+    },
+    "./dist/queues": {
+      "types": "./dist/queues/index.d.ts",
+      "default": "./dist/queues/index.js"
+    },
+    "./dist/configuration": {
+      "types": "./dist/configuration/index.d.ts",
+      "default": "./dist/configuration/index.js"
+    },
+    "./dist/extensions": {
+      "types": "./dist/extensions/index.d.ts",
+      "default": "./dist/extensions/index.js"
+    },
+    "./dist/application": {
+      "types": "./dist/application/index.d.ts",
+      "default": "./dist/application/index.js"
+    },
+    "./dist/config": {
+      "types": "./dist/config/index.d.ts",
+      "default": "./dist/config/index.js"
+    },
+    "./dist/controllers": {
+      "types": "./dist/controllers/index.d.ts",
+      "default": "./dist/controllers/index.js"
+    },
+    "./dist/decorator": {
+      "types": "./dist/decorator/index.d.ts",
+      "default": "./dist/decorator/index.js"
+    },
+    "./dist/form-config": {
+      "types": "./dist/form-config/index.d.ts",
+      "default": "./dist/form-config/index.js"
+    },
+    "./dist/hooks": {
+      "types": "./dist/hooks/index.d.ts",
+      "default": "./dist/hooks/index.js"
+    },
+    "./dist": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./dist/loader": {
+      "types": "./dist/loader/index.d.ts",
+      "default": "./dist/loader/index.js"
+    },
+    "./dist/model/api": {
+      "types": "./dist/model/api/index.d.ts",
+      "default": "./dist/model/api/index.js"
+    },
+    "./dist/model/config": {
+      "types": "./dist/model/config/index.d.ts",
+      "default": "./dist/model/config/index.js"
+    },
+    "./dist/model/generation": {
+      "types": "./dist/model/generation/index.d.ts",
+      "default": "./dist/model/generation/index.js"
+    },
+    "./dist/model": {
+      "types": "./dist/model/index.d.ts",
+      "default": "./dist/model/index.js"
+    },
+    "./dist/model/storage": {
+      "types": "./dist/model/storage/index.d.ts",
+      "default": "./dist/model/storage/index.js"
+    },
+    "./dist/persistence/rows": {
+      "types": "./dist/persistence/rows/index.d.ts",
+      "default": "./dist/persistence/rows/index.js"
+    },
+    "./dist/policies": {
+      "types": "./dist/policies/index.d.ts",
+      "default": "./dist/policies/index.js"
+    },
+    "./dist/record-contract": {
+      "types": "./dist/record-contract/index.d.ts",
+      "default": "./dist/record-contract/index.js"
+    },
+    "./dist/reporting": {
+      "types": "./dist/reporting/index.d.ts",
+      "default": "./dist/reporting/index.js"
+    },
+    "./dist/responses": {
+      "types": "./dist/responses/index.d.ts",
+      "default": "./dist/responses/index.js"
+    },
+    "./dist/services": {
+      "types": "./dist/services/index.d.ts",
+      "default": "./dist/services/index.js"
+    },
+    "./dist/shims": {
+      "types": "./dist/shims/index.d.ts",
+      "default": "./dist/shims/index.js"
+    },
+    "./browser/redoc-standalone": "./browser/redoc-standalone.js",
+    "./dist/persistence/prisma/generated/contract": {
+      "types": "./dist/persistence/prisma/generated/contract.d.ts",
+      "default": "./dist/persistence/prisma/generated/contract.json"
+    },
+    "./dist/persistence/prisma/storage-generated/contract": {
+      "types": "./dist/persistence/prisma/storage-generated/contract.d.ts",
+      "default": "./dist/persistence/prisma/storage-generated/contract.json"
+    },
+    "./dist/*.js": "./dist/*.js",
+    "./dist/*.json": "./dist/*.json",
+    "./dist/*.d.ts": "./dist/*.d.ts",
+    "./dist/*.map": "./dist/*.map",
+    "./dist/*": {
+      "types": "./dist/*.d.ts",
+      "default": "./dist/*.js"
+    },
+    "./*": "./*"
+  },
+  "files": [
+    "dist",
+    "testing.js",
+    "testing.d.ts",
+    "logfmt-transport.cjs",
+    "redbox-loader-templates",
+    "browser",
+    "bin"
+  ],
+  "scripts": {
+    "typecheck:application": "tsc --noEmit -p test/tsconfig.application.json",
+    "test:application": "TS_NODE_PROJECT=test/tsconfig.application.json mocha --no-config --node-option no-experimental-strip-types --require ts-node/register/transpile-only test/application/Application.test.ts test/application/Initialization.test.ts test/application/Quiesce.test.ts test/application/PersistenceFailure.test.ts test/queues/ScheduledWork.test.ts test/application/ExecutableMaintenance.test.ts test/application/IndexMaintenanceConfiguration.test.ts test/application/IndexMaintenanceExtensions.test.ts",
+    "test:lifecycle:mongo": "TS_NODE_PROJECT=test/tsconfig.application.json mocha --no-config --node-option no-experimental-strip-types --require ts-node/register/transpile-only test/application/InitializationMongo.ts test/queues/QueueMongo.ts --forbid-pending --fail-zero",
+    "test:application:mongo": "TS_NODE_PROJECT=test/tsconfig.application.json mocha --no-config --node-option no-experimental-strip-types --require ts-node/register/transpile-only test/application/ApplicationMongo.ts test/application/InitializationMongo.ts test/queues/AgendaIndexesMongo.ts test/queues/QueueMongo.ts --forbid-pending --fail-zero",
+    "test:record-types:mongo": "TS_NODE_PROJECT=test/tsconfig.application.json mocha --no-config --node-option no-experimental-strip-types --require ts-node/register/transpile-only test/recordTypes/RecordTypesMongo.ts --forbid-pending --fail-zero",
+    "test:record-types:mongo:compiled": "TS_NODE_PROJECT=test/tsconfig.application.json mocha --no-config --node-option no-experimental-strip-types --require ts-node/register/transpile-only test/recordTypes/CompiledRecordTypesMongo.ts --forbid-pending --fail-zero",
+    "harvest:indexes:preflight": "node scripts/harvest-indexes-preflight.cjs",
+    "test": "TS_NODE_PROJECT=test/tsconfig.json mocha",
+    "test:record-contracts": "prettier --check \"scripts/verify-record-contract-coverage.ts\" && npm run typecheck:record-contracts && npm run typecheck:record-schema-tests && TS_NODE_PROJECT=scripts/tsconfig.json node --no-experimental-strip-types -r ts-node/register/transpile-only scripts/verify-record-contract-coverage.ts",
+    "test:record-schema-rollout": "npm run test:record-schema-rollout:format && npm run typecheck:record-contracts && npm run test:record-schema-rollout:unit && npm run test:record-schema-rollout:disabled && npm run test:record-schema-rollout:runtime && npm run test:record-schema-rollout:evidence",
+    "test:record-schema-rollout:format": "prettier --check \"scripts/verify-record-schema-rollout.ts\" \"test/unit/record-contract/record-schema-rollout-evidence-command.test.ts\" \"test/snapshots/record-schema-shadow-rollout.json\" \"../../test/integration/services/RecordsService.test.ts\"",
+    "test:record-schema-rollout:unit": "TS_NODE_PROJECT=test/tsconfig.json mocha --no-config --node-option no-experimental-strip-types --require ts-node/register/transpile-only --require chai --require test/setup.ts --timeout 5000 test/unit/record-contract/record-schema-rollout-evidence-command.test.ts",
+    "test:record-schema-rollout:disabled": "TS_NODE_PROJECT=test/tsconfig.json mocha --no-config --fail-zero --node-option no-experimental-strip-types --require ts-node/register/transpile-only --require chai --require test/setup.ts --timeout 5000 test/services/RecordsService.test.ts --grep \"leaves the non-schema create chain unchanged while record schemas are disabled|preserves baseline update outputs and legacy structural validation while record schemas are disabled|preserves baseline transition outputs and workflow semantics while record schemas are disabled|preserves baseline browser merge and array replacement while record schemas are disabled\"",
+    "test:record-schema-rollout:runtime": "npm --prefix ../.. run test:record-schema-rollout:runtime",
+    "test:record-schema-rollout:evidence": "TS_NODE_PROJECT=scripts/tsconfig.json node --no-experimental-strip-types -r ts-node/register/transpile-only scripts/verify-record-schema-rollout.ts",
+    "build": "rm -rf dist && npm run generate:prisma && npm run check:portal-config && tsc && node scripts/prisma-contract.cjs copy",
+    "lint": "cd ../.. && oxlint packages/redbox-core/src packages/redbox-core/scripts",
+    "lint:fix": "cd ../.. && oxlint packages/redbox-core/src packages/redbox-core/scripts --fix",
+    "format": "prettier --write \"src/**/*.ts\" \"test/**/*.ts\"",
+    "format:check": "prettier --check \"src/**/*.ts\" \"test/**/*.ts\"",
+    "typecheck:record-contracts": "tsc --noEmit -p scripts/tsconfig.json",
+    "typecheck:record-schema-tests": "tsc --noEmit -p test/tsconfig.record-schema.json",
+    "typecheck:effect": "tsc --noEmit -p test/tsconfig.effect.json",
+    "typecheck:strict": "tsc --noEmit -p tsconfig.strict.json",
+    "generate-openapi": "ts-node --transpile-only scripts/generate-openapi.ts",
+    "doc:api": "npm run generate-openapi --",
+    "docs:serve": "npx serve ../../../support/docs/generated/api -p 8080",
+    "test:record-graphql": "tsc --noEmit -p test/tsconfig.record-graphql.json && TS_NODE_PROJECT=test/tsconfig.json mocha --no-config --node-option no-experimental-strip-types --require ts-node/register/transpile-only --require chai --require test/setup.ts test/services/RecordGraphqlService.test.ts test/unit/record-graphql/**/*.test.ts",
+    "test:reporting": "npm run typecheck:reporting && TS_NODE_PROJECT=test/tsconfig.json mocha --no-config --exit --node-option no-experimental-strip-types --require ts-node/register/transpile-only --require chai --require test/setup.ts --timeout 15000 test/reporting/*.test.ts",
+    "typecheck:reporting": "tsc --noEmit -p test/tsconfig.reporting.json",
+    "typecheck:persistence": "tsc --noEmit -p test/tsconfig.persistence.json",
+    "persistence:indexes": "node bin/persistence-indexes.cjs",
+    "generate:prisma": "node scripts/prisma-contract.cjs generate",
+    "generate:portal-config": "node scripts/portal-configuration-schema.cjs",
+    "check:portal-config": "node scripts/portal-configuration-schema.cjs --check",
+    "check:prisma": "node scripts/prisma-contract.cjs check",
+    "prepack": "npm run check:prisma && npm run build",
+    "test:persistence": "bash test/persistence/run.sh",
+    "test:persistence-indexes": "npm run test:persistence"
+  },
+  "author": "",
+  "license": "ISC",
+  "dependencies": {
+    "@agendajs/mongo-backend": "4.0.5",
+    "@apidevtools/swagger-parser": "13.1.0",
+    "@aws-sdk/client-secrets-manager": "3.1182.0",
+    "@aws-sdk/s3-request-presigner": "3.1172.0",
+    "@jsonjoy.com/json-pointer": "18.30.0",
+    "@ocfl/ocfl": "0.4.0",
+    "@opentelemetry/api": "1.10.0",
+    "@researchdatabox/agenda-sqs-backend": "file:../agenda-sqs-backend",
+    "@researchdatabox/raido-openapi-generated-node": "file:../raido",
+    "@researchdatabox/rva-registry-openapi-generated-node": "file:../rva-registry",
+    "@researchdatabox/sails-ng-common": "file:../sails-ng-common",
+    "@tus/file-store": "2.1.2",
+    "@tus/s3-store": "2.1.0",
+    "@tus/server": "2.4.7",
+    "@types/express": "5.0.6",
+    "@types/lodash": "4.17.28",
+    "@types/node": "26.6.11",
+    "@uppy/companion": "7.2.4",
+    "agenda": "6.2.8",
+    "ajv": "8.20.0",
+    "async": "3.2.6",
+    "axios": "1.22.0",
+    "bcryptjs": "3.0.3",
+    "case-anything": "3.1.7",
+    "check-disk-space": "4.0.0",
+    "clean-css": "5.3.3",
+    "compression": "1.8.2",
+    "connect-mongo": "6.0.0",
+    "copy-webpack-plugin": "14.0.0",
+    "css-loader": "7.1.5",
+    "css-minimizer-webpack-plugin": "8.0.0",
+    "csv-parser": "3.2.1",
+    "csv-stringify": "6.9.0",
+    "dompurify": "3.5.1",
+    "effect": "4.2.1",
+    "ejs": "7.0.2",
+    "express": "5.3.0",
+    "express-session": "1.19.0",
+    "flat": "6.0.1",
+    "flydrive": "2.2.0",
+    "fs-extra": "11.4.1",
+    "genson-js": "0.0.8",
+    "glob": "15.0.3",
+    "graceful-fs": "4.2.12",
+    "graphql": "16.14.2",
+    "graphql-yoga": "6.1.1",
+    "handlebars": "4.7.10",
+    "i18next": "27.1.1",
+    "js-yaml": "5.5.1",
+    "jsdom": "31.0.1",
+    "jsonata": "2.3.1",
+    "language-data-commons-vocabs": "1.0.1",
+    "lodash": "4.18.1",
+    "lucene-escape-query": "1.0.1",
+    "luxon": "3.7.2",
+    "mime-types": "3.0.2",
+    "mini-css-extract-plugin": "2.10.2",
+    "moment": "2.31.0",
+    "mongodb": "7.10.0",
+    "node-cache": "5.1.2",
+    "node-schedule": "2.1.2",
+    "nodemailer": "10.6.4",
+    "numeral": "2.0.6",
+    "openid-client": "6.9.1",
+    "passport": "0.7.0",
+    "passport-http-bearer": "1.0.1",
+    "passport-jwt": "4.0.1",
+    "passport-local": "1.0.0",
+    "pino": "10.4.0",
+    "pino-abstract-transport": "3.0.0",
+    "reflect-metadata": "0.2.2",
+    "resolve-url-loader": "5.0.0",
+    "ro-crate": "3.7.2",
+    "ro-crate-html-lite": "0.0.8",
+    "rxjs": "7.8.2",
+    "sails": "1.5.18",
+    "sass": "1.108.2",
+    "sass-loader": "17.1.1",
+    "skipper": "0.9.8",
+    "typescript": "5.9.3",
+    "typescript-json-schema": "0.68.0",
+    "umzug": "3.8.3",
+    "url-pattern": "1.0.3",
+    "uuid": "14.0.3",
+    "wawoff2": "2.0.1",
+    "webpack": "5.113.0",
+    "wkt-parser-helper": "7.1.0",
+    "yaml": "2.9.1",
+    "zod": "4.6.7",
+    "@asteasolutions/zod-to-openapi": "9.1.0",
+    "mobx": "7.1.8",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "redoc": "3.3.0",
+    "react-router": "8.5.3",
+    "@ai-sdk/amazon-bedrock": "5.0.151",
+    "@ai-sdk/openai-compatible": "3.0.97",
+    "@aws-sdk/credential-provider-node": "3.972.100",
+    "ai": "7.1.1",
+    "mammoth": "1.13.0",
+    "pdfjs-dist": "6.5.438",
+    "mongodb-connection-string-url": "7.0.3",
+    "@prisma/orm-mongo": "8.0.0-rc.19",
+    "@fastify/busboy": "3.2.6",
+    "csrf-sync": "4.2.1",
+    "import-meta-resolve": "4.2.0",
+    "path-to-regexp": "8.4.2",
+    "socket.io": "4.8.4"
+  },
+  "overrides": {
+    "css-what": "8.1.0",
+    "axios": "1.22.0",
+    "fast-xml-parser": "5.12.1",
+    "immutable": "5.1.8",
+    "srvx": "0.11.13",
+    "serialize-javascript": "7.1.4",
+    "svgo": "4.1.0",
+    "uuid": "14.0.3",
+    "@parcel/watcher": {
+      "picomatch": "4.0.4"
+    },
+    "tinyglobby": {
+      "picomatch": "4.0.4"
+    },
+    "anymatch": {
+      "picomatch": "2.3.2"
+    },
+    "ro-crate-modes": "git+https://github.com/Language-Research-Technology/ro-crate-modes.git#3d80adab4cf94c5e3df4756d0160a342b5e3d74e",
+    "body-parser@1": "1.20.9",
+    "body-parser@2": "2.4.0",
+    "compression": "1.8.2",
+    "tmp": "0.2.7",
+    "follow-redirects": "1.16.2",
+    "qs": "6.17.1",
+    "form-data": "4.0.6",
+    "brace-expansion@1": "1.1.21",
+    "brace-expansion@2": "2.1.7",
+    "brace-expansion@5": "5.0.12",
+    "browserslist": "4.28.7",
+    "baseline-browser-mapping": "2.11.0",
+    "@babel/core": "7.29.6",
+    "nanoid@3": "3.3.18",
+    "redoc": {
+      "@opentelemetry/api": "1.9.1"
+    },
+    "glob@>=9 <14": "14.0.9",
+    "minimatch@>=7 <11": "11.0.13",
+    "unzipper": "0.12.5",
+    "cross-spawn": "7.1.2",
+    "ws": "8.23.1",
+    "@prisma/composer-cli": {
+      "@prisma/cli-engine": "0.9.0",
+      "effect": "4.0.5"
+    },
+    "@prisma/orm-toolchain": {
+      "@prisma/cli-engine": "0.9.0"
     }
-  }
+  },
+  "devDependencies": {
+    "@tsconfig/node24": "24.0.6",
+    "@types/chai": "5.2.3",
+    "@types/ejs": "3.1.5",
+    "@types/express-session": "1.19.0",
+    "@types/fs-extra": "11.0.4",
+    "@types/graceful-fs": "4.1.9",
+    "@types/jsdom": "30.0.0",
+    "@types/luxon": "3.7.6",
+    "@types/mime-types": "3.0.1",
+    "@types/mocha": "10.0.10",
+    "@types/node-schedule": "2.1.8",
+    "@types/nodemailer": "8.0.2",
+    "@types/numeral": "2.0.5",
+    "@types/passport-http-bearer": "1.0.42",
+    "@types/passport-jwt": "4.0.2",
+    "@types/passport-local": "1.0.38",
+    "@types/sinon": "22.0.2",
+    "chai": "6.3.0",
+    "express-rate-limit": "8.7.5",
+    "fast-check": "4.11.0",
+    "mocha": "12.0.3",
+    "nyc": "18.0.0",
+    "oxlint": "1.97.0",
+    "prettier": "3.10.2",
+    "serialize-javascript": "7.1.4",
+    "sinon": "22.1.0",
+    "ts-node": "10.9.2",
+    "prisma": "8.0.0-rc.24",
+    "@types/ws": "8.18.2",
+    "socket.io-client": "4.8.4",
+    "ws": "8.23.1"
+  },
+  "nyc": {
+    "all": true,
+    "include": [
+      "src/**/*.*"
+    ],
+    "reporter": [
+      "lcov",
+      "text"
+    ]
+  },
+  "packageManager": "npm@11.20.0"
 }

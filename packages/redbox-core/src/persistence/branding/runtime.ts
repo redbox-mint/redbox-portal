@@ -1,8 +1,9 @@
+import type { PersistenceOwner } from '../owner';
 import type { BrandingRepository } from './BrandingRepository';
 import { definePersistenceGroup } from '../groupRuntime';
 import { prismaDatabase } from '../runtime';
 
-const group = definePersistenceGroup<BrandingRepository>('branding', async app => {
+const group = definePersistenceGroup<BrandingRepository, PersistenceOwner>('branding', async app => {
   const { inspectBrandingPersistence } = require('./preflight') as typeof import('./preflight');
   const { requirePersistenceIndex } = require('../indexes') as typeof import('../indexes');
   (await inspectBrandingPersistence(app)).forEach(requirePersistenceIndex);
@@ -17,4 +18,5 @@ const group = definePersistenceGroup<BrandingRepository>('branding', async app =
 });
 
 export const initializeBrandingPersistence = group.initialize;
+export const initializeOwnedBrandingPersistence = group.initializeOwned;
 export const getBrandingRepository = group.get;

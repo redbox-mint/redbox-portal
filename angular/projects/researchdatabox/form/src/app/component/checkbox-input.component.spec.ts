@@ -12,10 +12,103 @@ describe('CheckboxInputComponent', () => {
     translationService.getCurrentLanguage = jasmine.createSpy('getCurrentLanguage').and.returnValue('en');
   });
 
+  it('applies expression option restrictions without clearing a checked disabled option', async () => {
+    const config: FormConfigFrame = {
+      name: 'option-lock',
+      componentDefinitions: [
+        {
+          name: 'choice',
+          model: { class: 'CheckboxInputModel', config: { value: ['a'] } },
+          component: {
+            class: 'CheckboxInputComponent',
+            config: {
+              multipleValues: true,
+              options: [
+                { label: 'A', value: 'a' },
+                { label: 'B', value: 'b' },
+              ],
+            },
+          },
+          expressions: [
+            {
+              name: 'allowed',
+              config: {
+                target: 'component.enabledOptionValues',
+                template: '["b"]',
+                hasTemplate: true,
+                runOnFormReady: true,
+              },
+            },
+          ],
+        },
+      ],
+    };
+    const { fixture, formComponent } = await createFormAndWaitForReady(config, { editMode: true }, undefined, {
+      entries: [
+        {
+          urlKeyStart: 'http://localhost/default/rdmp/dynamicAsset/formCompiledItems/rdmp/',
+          callable: () => ['b'],
+        },
+      ],
+    });
+    await new Promise<void>((resolve) => setTimeout(resolve, 0));
+    await fixture.whenStable();
+    fixture.detectChanges();
+    const inputs = (fixture.nativeElement as HTMLElement).querySelectorAll<HTMLInputElement>(
+      'input[type="checkbox"]',
+    );
+    expect(inputs[0].disabled).toBeTrue();
+    expect(inputs[0].checked).toBeTrue();
+    expect(inputs[1].disabled).toBeFalse();
+    expect(formComponent.form!.get('choice')!.value).toEqual(['a']);
+    fixture.destroy();
+  });
+
   it('should create component', () => {
     const fixture = TestBed.createComponent(CheckboxInputComponent);
     const component = fixture.componentInstance;
     expect(component).toBeDefined();
+  });
+
+  it('reveals only the unanswered checkbox group that loses focus', async () => {
+    const formConfig: FormConfigFrame = {
+      name: 'checkbox-blur-validation',
+      componentDefinitions: ['target', 'sibling'].map(name => ({
+        name,
+        component: { class: 'CheckboxInputComponent', config: { options: [
+          { label: 'Option 1', value: 'option1' },
+          { label: 'Option 2', value: 'option2' },
+        ] } },
+        model: { class: 'CheckboxInputModel', config: { value: [], validators: [{ class: 'required' }] } },
+        layout: { class: 'DefaultLayout', config: { label: name } },
+      })),
+    };
+    const { fixture, formComponent } = await createFormAndWaitForReady(formConfig, { oid: '', editMode: true });
+    const element: HTMLElement = fixture.nativeElement;
+    const targetInputs = element.querySelectorAll<HTMLInputElement>('input[name="target"]');
+    const siblingInputs = element.querySelectorAll<HTMLInputElement>('input[name="sibling"]');
+    const target = formComponent.form!.get('target')!;
+    const sibling = formComponent.form!.get('sibling')!;
+    expect(targetInputs.length).toBe(2);
+    expect(siblingInputs.length).toBe(2);
+    expect(target.invalid && sibling.invalid).toBeTrue();
+    expect(target.untouched && sibling.untouched).toBeTrue();
+    expect(element.querySelector('.rb-form-field-error-summary, .is-invalid')).toBeNull();
+
+    // Exercise the DOM binding without depending on headless browser focus state.
+    targetInputs[0].dispatchEvent(new FocusEvent('blur'));
+    await fixture.whenStable();
+    fixture.detectChanges();
+
+    expect(target.touched).toBeTrue();
+    expect(target.pristine).toBeTrue();
+    expect(target.value).toEqual([]);
+    expect(target.invalid).toBeTrue();
+    expect(sibling.untouched).toBeTrue();
+    expect(element.querySelector('input:checked')).toBeNull();
+    expect(element.querySelectorAll('.rb-form-field-error-summary').length).toBe(1);
+    expect(Array.from(targetInputs).every(input => input.classList.contains('is-invalid'))).toBeTrue();
+    expect(Array.from(siblingInputs).some(input => input.classList.contains('is-invalid'))).toBeFalse();
   });
 
   it('should render Checkbox input component', async () => {

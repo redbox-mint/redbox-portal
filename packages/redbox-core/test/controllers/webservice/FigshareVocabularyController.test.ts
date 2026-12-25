@@ -1,9 +1,5 @@
 import * as sinon from 'sinon';
-import { httpRouteFixture } from '../../helpers/httpRouteFixture';
-import {
-  mountFigshareAdministrationRoutes,
-  figshareAdministrationRoutes,
-} from '../../../src/http/express/figshareAdministration';
+import { Controllers } from '../../../src/controllers/webservice/FigshareVocabularyController';
 import {
   CatalogueInvalidError,
   CrosswalkRevisionError,
@@ -17,145 +13,153 @@ import {
 
 let expect: Chai.ExpectStatic;
 
+function makeReq(req: Record<string, unknown> = {}): Sails.Req {
+  return {
+    ...req,
+    apiRequest: {
+      params: (req.params ?? {}) as Record<string, unknown>,
+      query: (req.query ?? {}) as Record<string, unknown>,
+      body: req.body,
+      files: {},
+    },
+  } as unknown as Sails.Req;
+}
+
 describe('Webservice FigshareVocabularyController', () => {
-  let fixture: Awaited<ReturnType<typeof httpRouteFixture>>;
-  let response: Awaited<ReturnType<typeof fixture.request>>;
-  const makeReq = (value: any = {}) => value;
-  async function request(action: string, value: any) {
-    const route = figshareAdministrationRoutes.find(route => route.action === action)!;
-    const params = { branding: 'default', portal: 'portal', ...value.params };
-    const path = route.path.replace(/:([A-Za-z]+)/g, (_match, key) => encodeURIComponent(params[key] ?? 'missing'));
-    const query = new URLSearchParams(Object.entries(value.query ?? {}).map(([key, value]) => [key, String(value)]));
-    if (value.user)
-      fixture.authenticate.resolves({
-        ...fixture.actor,
-        ...value.user,
-        id: String(value.user.id),
-        username: value.user.username ?? String(value.user.id),
-        roles: [{ brandId: fixture.brand.id, name: 'Admin' }],
-      });
-    response = await fixture.request(path + '?' + query, {
-      method: route.method.toUpperCase(),
-      body: value.body,
-      headers: { 'X-ReDBox-Api-Version': '2.0' },
-    });
-  }
+  let controller: Controllers.FigshareVocabulary;
   let service: Record<string, sinon.SinonStub>;
+  let sendResp: sinon.SinonStub;
+  const res = {} as Sails.Res;
 
   before(async () => {
     const chai = await import('chai');
     expect = chai.expect;
   });
 
-  beforeEach(async () => {
+  beforeEach(() => {
     service = {
       discoverTaxonomies: sinon.stub().resolves([{ taxonomyId: 't1' }]),
-      listSources: sinon
-        .stub()
-        .resolves({ data: [{ id: '333333333333333333333333' }], meta: { total: 3, limit: 10, offset: 20 } }),
-      getSource: sinon.stub().resolves({ id: '333333333333333333333333', scope: 'institution', taxonomyId: 't1' }),
+      listSources: sinon.stub().resolves({ data: [{ id: 's1' }], meta: { total: 3, limit: 10, offset: 20 } }),
+      updateSource: sinon.stub().resolves({ id: 's1', settingsRevision: 1, syncSchedule: 'daily' }),
+      getSource: sinon.stub().resolves({ id: 's1', scope: 'institution', taxonomyId: 't1' }),
       listSourceCategories: sinon.stub().resolves({ data: [{ id: 'c1' }], meta: { total: 1, limit: 25, offset: 0 } }),
       cloneMirror: sinon.stub().resolves({ id: 'v-clone' }),
       listSyncRuns: sinon.stub().resolves({ data: [{ id: 'r1' }], meta: { total: 1, limit: 0, offset: 0 } }),
-      createPreview: sinon.stub().resolves({ runId: '222222222222222222222222' }),
-      getPreview: sinon.stub().resolves({ runId: '222222222222222222222222', proposals: [] }),
-      applyPreview: sinon.stub().resolves({ runId: '222222222222222222222222', applied: 2 }),
+      createPreview: sinon.stub().resolves({ runId: 'run-1' }),
+      getPreview: sinon.stub().resolves({ runId: 'run-1', proposals: [] }),
+      applyPreview: sinon.stub().resolves({ runId: 'run-1', applied: 2 }),
     };
 
-    fixture = await httpRouteFixture((router, input) =>
-      mountFigshareAdministrationRoutes(router, {
-        ...input,
-        vocabulary: service as any,
-        audit: sinon.stub().resolves(),
-      })
-    );
+    (global as any).sails = { log: { error: sinon.stub(), verbose: sinon.stub(), debug: sinon.stub() } };
+    (global as any).FigshareVocabularyService = service;
+    (global as any).BrandingService = {
+      getBrandNameFromReq: sinon.stub().returns('default'),
+      getBrand: sinon.stub().returns({ id: 'brand-1' }),
+    };
+
+    (global as any).RolesService = { getRoleByName: () => ({ id: 'role-admin' }) };
+    (global as any).UsersService = { hasRole: () => true };
+    controller = new Controllers.FigshareVocabulary();
+    sendResp = sinon.stub(controller as any, 'sendResp');
+    sinon.stub(controller as any, 'getNoCacheHeaders').returns({ 'Cache-Control': 'no-store' });
   });
 
-  afterEach(async () => {
-    await fixture.close();
+  afterEach(() => {
     sinon.restore();
+    delete (global as any).FigshareVocabularyService;
+    delete (global as any).BrandingService;
+    delete (global as any).sails;
+    delete (global as any).RolesService;
+    delete (global as any).UsersService;
+  });
+
+  it('uses the path brand Admin session for updates and rejects other-brand roles', async () => {
+    const req = makeReq({ params: { branding: 'default', sourceId: 's1' }, session: {}, user: { id: 'u1', username: 'admin' }, isAuthenticated: () => true, body: { expectedRevision: 0, displayName: 'New', scope: 'public', syncSchedule: 'daily', archived: false } });
+    await controller.updateSource(req, res);
+    expect(service.updateSource.firstCall.args[2]).to.deep.equal({ brandId: 'brand-1', userId: 'admin' });
+    expect(sendResp.firstCall.args[2].data.settingsRevision).to.equal(1);
+    (global as any).UsersService.hasRole = () => false;
+    await controller.updateSource(req, res);
+    expect(sendResp.lastCall.args[2].status).to.equal(403);
+    expect(service.updateSource.calledOnce).to.equal(true);
   });
 
   describe('listCatalogues', () => {
     it('passes the requested scope through to the service', async () => {
-      await request('listCatalogues', makeReq({ query: { scope: 'institution' } }));
+      await controller.listCatalogues(makeReq({ query: { scope: 'institution' } }), res);
 
       expect(service.discoverTaxonomies.calledOnce).to.be.true;
       expect(service.discoverTaxonomies.firstCall.args[0]).to.deep.equal({ scope: 'institution' });
-      expect(response.body.data).to.deep.equal([{ taxonomyId: 't1' }]);
-      expect(response.headers.get('Cache-Control')).to.equal('no-cache, private');
+      expect(sendResp.firstCall.args[2]?.data).to.deep.equal([{ taxonomyId: 't1' }]);
+      expect(sendResp.firstCall.args[2]?.headers).to.deep.equal({ 'Cache-Control': 'no-store' });
     });
 
-    it('requires a catalogue scope before domain access', async () => {
-      await request('listCatalogues', makeReq());
-      expect(response.status).to.equal(400);
-      expect(service.discoverTaxonomies.notCalled).to.equal(true);
+    it('coerces a missing scope to an empty string', async () => {
+      await controller.listCatalogues(makeReq(), res);
+
+      expect(service.discoverTaxonomies.firstCall.args[0]).to.deep.equal({ scope: '' });
     });
 
     it('maps service errors to an error response', async () => {
       service.discoverTaxonomies.rejects(new CatalogueInvalidError('bad catalogue'));
 
-      await request('listCatalogues', makeReq({ query: { scope: 'group' } }));
+      await controller.listCatalogues(makeReq({ query: { scope: 'group' } }), res);
 
-      expect(response.status).to.equal(422);
-      expect(response.body.errors).to.deep.equal([{ title: 'Unprocessable request', detail: 'bad catalogue' }]);
+      expect(sendResp.firstCall.args[2]?.status).to.equal(422);
+      expect(sendResp.firstCall.args[2]?.displayErrors).to.deep.equal([
+        { title: 'Unprocessable request', detail: 'bad catalogue' },
+      ]);
     });
 
     it('falls back to 400 for an unrecognised vocabulary error code', async () => {
       service.discoverTaxonomies.rejects(new FigshareVocabularyError('something-new' as any, 'unhandled'));
 
-      await request('listCatalogues', makeReq({ query: { scope: 'institution' } }));
+      await controller.listCatalogues(makeReq({ query: {} }), res);
 
-      expect(response.status).to.equal(400);
-      expect(response.body.errors).to.deep.equal([{ title: 'Bad request', detail: 'unhandled' }]);
+      expect(sendResp.firstCall.args[2]?.status).to.equal(400);
+      expect(sendResp.firstCall.args[2]?.displayErrors).to.deep.equal([{ title: 'Bad request', detail: 'unhandled' }]);
     });
 
-    it('sanitizes a non-Error rejection', async () => {
-      service.discoverTaxonomies.callsFake(async () => {
-        throw 'plain failure';
-      });
+    it('stringifies a non-Error rejection', async () => {
+      service.discoverTaxonomies.returns(Promise.reject('plain failure'));
 
-      await request('listCatalogues', makeReq({ query: { scope: 'institution' } }));
+      await controller.listCatalogues(makeReq({ query: {} }), res);
 
-      expect(response.status).to.equal(500);
+      expect(sendResp.firstCall.args[2]?.status).to.equal(400);
     });
   });
 
   describe('actor context', () => {
     it('prefers the username over the numeric id', async () => {
-      const req = makeReq({ query: { scope: 'institution' } });
+      const req = makeReq({ query: {} });
       (req as any).user = { id: 42, username: 'jane' };
 
-      await request('listCatalogues', req);
+      await controller.listCatalogues(req, res);
 
       expect(service.discoverTaxonomies.firstCall.args[1]).to.deep.equal({ brandId: 'brand-1', userId: 'jane' });
     });
 
     it('falls back to the user id when no username is present', async () => {
-      const req = makeReq({ query: { scope: 'institution' } });
+      const req = makeReq({ query: {} });
       (req as any).user = { id: 42 };
 
-      await request('listCatalogues', req);
+      await controller.listCatalogues(req, res);
 
       expect(service.discoverTaxonomies.firstCall.args[1]).to.deep.equal({ brandId: 'brand-1', userId: '42' });
     });
 
-    it('refuses unresolved brand and anonymous actor', async () => {
-      fixture.getBrand.resolves(undefined);
-      await request('listCatalogues', makeReq({ query: { scope: 'institution' } }));
-      expect(response.status).to.equal(404);
-      expect(service.discoverTaxonomies.notCalled).to.equal(true);
-      fixture.getBrand.resolves(fixture.brand);
-      fixture.authenticate.resolves(undefined);
-      await request('listCatalogues', makeReq({ query: { scope: 'institution' } }));
-      expect(response.status).to.equal(401);
-      expect(service.discoverTaxonomies.notCalled).to.equal(true);
+    it('falls back to unknown actor and empty brand when neither resolves', async () => {
+      (global as any).BrandingService.getBrand.returns(undefined);
+
+      await controller.listCatalogues(makeReq({ query: {} }), res);
+
+      expect(service.discoverTaxonomies.firstCall.args[1]).to.deep.equal({ brandId: '', userId: 'unknown' });
     });
   });
 
   describe('listSources', () => {
     it('forwards the filter and paging options', async () => {
-      await request('listSources', makeReq({ query: { q: 'anzsrc', scope: 'group', limit: 10, offset: 20 } }));
+      await controller.listSources(makeReq({ query: { q: 'anzsrc', scope: 'group', limit: 10, offset: 20 } }), res);
 
       expect(service.listSources.firstCall.args[0]).to.deep.equal({
         q: 'anzsrc',
@@ -166,10 +170,10 @@ describe('Webservice FigshareVocabularyController', () => {
     });
 
     it('wraps the result in a list response with a computed page number', async () => {
-      await request('listSources', makeReq({ query: {} }));
+      await controller.listSources(makeReq({ query: {} }), res);
 
-      const data = response.body.data;
-      expect(data.records).to.deep.equal([{ id: '333333333333333333333333' }]);
+      const data = sendResp.firstCall.args[2]?.data;
+      expect(data.records).to.deep.equal([{ id: 's1' }]);
       expect(data.summary.numFound).to.equal(3);
       expect(data.summary.start).to.equal(20);
       expect(data.summary.page).to.equal(3);
@@ -178,45 +182,45 @@ describe('Webservice FigshareVocabularyController', () => {
     it('maps service errors to an error response', async () => {
       service.listSources.rejects(new Error('boom'));
 
-      await request('listSources', makeReq({ query: {} }));
+      await controller.listSources(makeReq({ query: {} }), res);
 
-      expect(response.status).to.equal(500);
+      expect(sendResp.firstCall.args[2]?.status).to.equal(400);
     });
   });
 
   describe('getSource', () => {
     it('returns the requested source', async () => {
-      await request('getSource', makeReq({ params: { sourceId: '333333333333333333333333' } }));
+      await controller.getSource(makeReq({ params: { sourceId: 's1' } }), res);
 
-      expect(service.getSource.firstCall.args[0]).to.equal('333333333333333333333333');
-      expect(response.body.data).to.deep.include({ id: '333333333333333333333333' });
+      expect(service.getSource.firstCall.args[0]).to.equal('s1');
+      expect(sendResp.firstCall.args[2]?.data).to.deep.include({ id: 's1' });
     });
 
-    it('refuses an absent source identifier before domain access', async () => {
-      await request('getSource', makeReq({ params: {} }));
-      expect(response.status).to.equal(400);
-      expect(service.getSource.notCalled).to.equal(true);
+    it('coerces a missing source id to an empty string', async () => {
+      await controller.getSource(makeReq({ params: {} }), res);
+
+      expect(service.getSource.firstCall.args[0]).to.equal('');
     });
 
     it('returns 404 when the source crosses a relationship boundary', async () => {
       service.getSource.rejects(new RelationshipBoundaryError('not yours'));
 
-      await request('getSource', makeReq({ params: { sourceId: '333333333333333333333333' } }));
+      await controller.getSource(makeReq({ params: { sourceId: 's1' } }), res);
 
-      expect(response.status).to.equal(404);
+      expect(sendResp.firstCall.args[2]?.status).to.equal(404);
     });
   });
 
   describe('listSourceCategories', () => {
     it('converts the string flags to booleans', async () => {
       const req = makeReq({
-        params: { sourceId: '333333333333333333333333' },
+        params: { sourceId: 's1' },
         query: { q: 'bio', includeHistorical: 'true', selectableOnly: 'true', limit: 25, offset: 0 },
       });
 
-      await request('listSourceCategories', req);
+      await controller.listSourceCategories(req, res);
 
-      expect(service.listSourceCategories.firstCall.args[0]).to.equal('333333333333333333333333');
+      expect(service.listSourceCategories.firstCall.args[0]).to.equal('s1');
       expect(service.listSourceCategories.firstCall.args[1]).to.deep.equal({
         q: 'bio',
         includeHistorical: true,
@@ -227,7 +231,7 @@ describe('Webservice FigshareVocabularyController', () => {
     });
 
     it('defaults the flags to false when absent', async () => {
-      await request('listSourceCategories', makeReq({ params: { sourceId: '333333333333333333333333' }, query: {} }));
+      await controller.listSourceCategories(makeReq({ params: { sourceId: 's1' }, query: {} }), res);
 
       expect(service.listSourceCategories.firstCall.args[1]).to.deep.include({
         includeHistorical: false,
@@ -238,34 +242,34 @@ describe('Webservice FigshareVocabularyController', () => {
     it('maps service errors to an error response', async () => {
       service.listSourceCategories.rejects(new SnapshotTooLargeError('too big'));
 
-      await request('listSourceCategories', makeReq({ params: { sourceId: '333333333333333333333333' }, query: {} }));
+      await controller.listSourceCategories(makeReq({ params: { sourceId: 's1' }, query: {} }), res);
 
-      expect(response.status).to.equal(422);
-      expect(response.body.errors[0].title).to.equal('Catalogue too large');
+      expect(sendResp.firstCall.args[2]?.status).to.equal(422);
+      expect(sendResp.firstCall.args[2]?.displayErrors[0].title).to.equal('Catalogue too large');
     });
   });
 
   describe('createSourcePreview', () => {
     it('derives the scope and taxonomy from the stored source', async () => {
       const req = makeReq({
-        params: { sourceId: '333333333333333333333333' },
-        body: { crosswalkId: '111111111111111111111111', localVocabularyId: 'v-1' },
+        params: { sourceId: 's1' },
+        body: { crosswalkId: 'cw-1', localVocabularyId: 'v-1' },
       });
 
-      await request('createSourcePreview', req);
+      await controller.createSourcePreview(req, res);
 
       expect(service.createPreview.firstCall.args[0]).to.deep.equal({
         scope: 'institution',
         taxonomyId: 't1',
-        sourceId: '333333333333333333333333',
-        crosswalkId: '111111111111111111111111',
+        sourceId: 's1',
+        crosswalkId: 'cw-1',
         localVocabularyId: 'v-1',
       });
-      expect(response.status).to.equal(201);
+      expect(sendResp.firstCall.args[2]?.status).to.equal(201);
     });
 
     it('leaves the optional identifiers undefined when not supplied', async () => {
-      await request('createSourcePreview', makeReq({ params: { sourceId: '333333333333333333333333' }, body: {} }));
+      await controller.createSourcePreview(makeReq({ params: { sourceId: 's1' }, body: {} }), res);
 
       expect(service.createPreview.firstCall.args[0]).to.deep.include({
         crosswalkId: undefined,
@@ -274,10 +278,7 @@ describe('Webservice FigshareVocabularyController', () => {
     });
 
     it('treats a non-object body as an empty payload', async () => {
-      await request(
-        'createSourcePreview',
-        makeReq({ params: { sourceId: '333333333333333333333333' }, body: ['nope'] })
-      );
+      await controller.createSourcePreview(makeReq({ params: { sourceId: 's1' }, body: ['nope'] }), res);
 
       expect(service.createPreview.firstCall.args[0]).to.deep.include({ crosswalkId: undefined });
     });
@@ -285,33 +286,27 @@ describe('Webservice FigshareVocabularyController', () => {
     it('maps service errors to an error response', async () => {
       service.createPreview.rejects(new FigshareTransportError('figshare down', 503));
 
-      await request('createSourcePreview', makeReq({ params: { sourceId: '333333333333333333333333' }, body: {} }));
+      await controller.createSourcePreview(makeReq({ params: { sourceId: 's1' }, body: {} }), res);
 
-      expect(response.status).to.equal(502);
-      expect(response.body.errors[0].title).to.equal('Figshare unavailable');
+      expect(sendResp.firstCall.args[2]?.status).to.equal(502);
+      expect(sendResp.firstCall.args[2]?.displayErrors[0].title).to.equal('Figshare unavailable');
     });
   });
 
   describe('cloneSource', () => {
     it('creates the mirror clone and returns 201', async () => {
-      const req = makeReq({
-        params: { sourceId: '333333333333333333333333' },
-        body: { name: 'Local ANZSRC', slug: 'local-anzsrc' },
-      });
+      const req = makeReq({ params: { sourceId: 's1' }, body: { name: 'Local ANZSRC', slug: 'local-anzsrc' } });
 
-      await request('cloneSource', req);
+      await controller.cloneSource(req, res);
 
-      expect(service.cloneMirror.firstCall.args[0]).to.equal('333333333333333333333333');
+      expect(service.cloneMirror.firstCall.args[0]).to.equal('s1');
       expect(service.cloneMirror.firstCall.args[1]).to.deep.equal({ name: 'Local ANZSRC', slug: 'local-anzsrc' });
-      expect(response.status).to.equal(201);
-      expect(response.body.data).to.deep.equal({ id: 'v-clone' });
+      expect(sendResp.firstCall.args[2]?.status).to.equal(201);
+      expect(sendResp.firstCall.args[2]?.data).to.deep.equal({ id: 'v-clone' });
     });
 
     it('omits the slug when it is not supplied', async () => {
-      await request(
-        'cloneSource',
-        makeReq({ params: { sourceId: '333333333333333333333333' }, body: { name: 'Local' } })
-      );
+      await controller.cloneSource(makeReq({ params: { sourceId: 's1' }, body: { name: 'Local' } }), res);
 
       expect(service.cloneMirror.firstCall.args[1]).to.deep.equal({ name: 'Local', slug: undefined });
     });
@@ -319,39 +314,32 @@ describe('Webservice FigshareVocabularyController', () => {
     it('maps service errors to an error response', async () => {
       service.cloneMirror.rejects(new Error('duplicate slug'));
 
-      await request(
-        'cloneSource',
-        makeReq({ params: { sourceId: '333333333333333333333333' }, body: { name: 'Local' } })
-      );
+      await controller.cloneSource(makeReq({ params: { sourceId: 's1' }, body: { name: 'Local' } }), res);
 
-      expect(response.status).to.equal(500);
-      expect(response.body.errors[0].detail).to.equal('Review current state before retrying.');
+      expect(sendResp.firstCall.args[2]?.status).to.equal(400);
+      expect(sendResp.firstCall.args[2]?.displayErrors[0].detail).to.equal('duplicate slug');
     });
   });
 
   describe('listSyncRuns', () => {
     it('forwards the source filter and paging', async () => {
-      await request('listSyncRuns', makeReq({ query: { sourceId: '333333333333333333333333', limit: 5, offset: 5 } }));
+      await controller.listSyncRuns(makeReq({ query: { sourceId: 's1', limit: 5, offset: 5 } }), res);
 
-      expect(service.listSyncRuns.firstCall.args[0]).to.deep.equal({
-        sourceId: '333333333333333333333333',
-        limit: 5,
-        offset: 5,
-      });
+      expect(service.listSyncRuns.firstCall.args[0]).to.deep.equal({ sourceId: 's1', limit: 5, offset: 5 });
     });
 
     it('reports page 1 when the service returns a zero page size', async () => {
-      await request('listSyncRuns', makeReq({ query: {} }));
+      await controller.listSyncRuns(makeReq({ query: {} }), res);
 
-      expect(response.body.data.summary.page).to.equal(1);
+      expect(sendResp.firstCall.args[2]?.data.summary.page).to.equal(1);
     });
 
     it('maps service errors to an error response', async () => {
       service.listSyncRuns.rejects(new Error('nope'));
 
-      await request('listSyncRuns', makeReq({ query: {} }));
+      await controller.listSyncRuns(makeReq({ query: {} }), res);
 
-      expect(response.status).to.equal(500);
+      expect(sendResp.firstCall.args[2]?.status).to.equal(400);
     });
   });
 
@@ -361,8 +349,8 @@ describe('Webservice FigshareVocabularyController', () => {
         body: {
           scope: 'group',
           taxonomyId: 't9',
-          sourceId: '333333333333333333333333',
-          crosswalkId: '111111111111111111111111',
+          sourceId: 's1',
+          crosswalkId: 'cw-1',
           localVocabularyId: 'v-1',
           createLocalClone: true,
           localCloneName: 'Clone',
@@ -370,27 +358,27 @@ describe('Webservice FigshareVocabularyController', () => {
         },
       });
 
-      await request('createPreview', req);
+      await controller.createPreview(req, res);
 
       expect(service.createPreview.firstCall.args[0]).to.deep.equal({
         scope: 'group',
         taxonomyId: 't9',
-        sourceId: '333333333333333333333333',
-        crosswalkId: '111111111111111111111111',
+        sourceId: 's1',
+        crosswalkId: 'cw-1',
         localVocabularyId: 'v-1',
         createLocalClone: true,
         localCloneName: 'Clone',
         localCloneSlug: 'clone',
       });
-      expect(response.status).to.equal(201);
+      expect(sendResp.firstCall.args[2]?.status).to.equal(201);
     });
 
-    it('defaults every optional field with required scope and taxonomy', async () => {
-      await request('createPreview', makeReq({ body: { scope: 'institution', taxonomyId: 't1' } }));
+    it('defaults every optional field when the body is empty', async () => {
+      await controller.createPreview(makeReq({ body: {} }), res);
 
       expect(service.createPreview.firstCall.args[0]).to.deep.equal({
-        scope: 'institution',
-        taxonomyId: 't1',
+        scope: '',
+        taxonomyId: '',
         sourceId: undefined,
         crosswalkId: undefined,
         localVocabularyId: undefined,
@@ -403,16 +391,16 @@ describe('Webservice FigshareVocabularyController', () => {
     it('maps service errors to an error response', async () => {
       service.createPreview.rejects(new CatalogueInvalidError('empty catalogue'));
 
-      await request('createPreview', makeReq({ body: { scope: 'institution', taxonomyId: 't1' } }));
+      await controller.createPreview(makeReq({ body: {} }), res);
 
-      expect(response.status).to.equal(422);
+      expect(sendResp.firstCall.args[2]?.status).to.equal(422);
     });
   });
 
   describe('getPreview', () => {
     it('honours the diff view and filters', async () => {
       const req = makeReq({
-        params: { runId: '222222222222222222222222' },
+        params: { runId: 'run-1' },
         query: {
           view: 'diff',
           changeClass: 'added',
@@ -425,9 +413,9 @@ describe('Webservice FigshareVocabularyController', () => {
         },
       });
 
-      await request('getPreview', req);
+      await controller.getPreview(req, res);
 
-      expect(service.getPreview.firstCall.args[0]).to.equal('222222222222222222222222');
+      expect(service.getPreview.firstCall.args[0]).to.equal('run-1');
       expect(service.getPreview.firstCall.args[1]).to.deep.equal({
         view: 'diff',
         changeClass: 'added',
@@ -441,10 +429,7 @@ describe('Webservice FigshareVocabularyController', () => {
     });
 
     it('falls back to the proposals view and false flags', async () => {
-      await request(
-        'getPreview',
-        makeReq({ params: { runId: '222222222222222222222222' }, query: { view: 'anything' } })
-      );
+      await controller.getPreview(makeReq({ params: { runId: 'run-1' }, query: { view: 'anything' } }), res);
 
       expect(service.getPreview.firstCall.args[1]).to.deep.include({
         view: 'proposals',
@@ -456,17 +441,17 @@ describe('Webservice FigshareVocabularyController', () => {
     it('returns 410 once the preview has expired', async () => {
       service.getPreview.rejects(new PreviewExpiredError());
 
-      await request('getPreview', makeReq({ params: { runId: '222222222222222222222222' }, query: {} }));
+      await controller.getPreview(makeReq({ params: { runId: 'run-1' }, query: {} }), res);
 
-      expect(response.status).to.equal(410);
-      expect(response.body.errors[0].title).to.equal('Preview expired');
+      expect(sendResp.firstCall.args[2]?.status).to.equal(410);
+      expect(sendResp.firstCall.args[2]?.displayErrors[0].title).to.equal('Preview expired');
     });
   });
 
   describe('applyPreview', () => {
     it('normalises the approved proposals and manual mappings', async () => {
       const req = makeReq({
-        params: { runId: '222222222222222222222222' },
+        params: { runId: 'run-1' },
         body: {
           remoteHash: 'hash-1',
           expectedRevision: '4',
@@ -479,14 +464,9 @@ describe('Webservice FigshareVocabularyController', () => {
         },
       });
 
-      await request('applyPreview', req);
-      expect(response.status).to.equal(400);
-      expect(service.applyPreview.notCalled).to.equal(true);
-      req.body.approvedProposalIds = ['p1', '2'];
-      req.body.manualMappings = [{ localEntryId: 'e1', localEntryKey: 'key-1', figshareSourceIds: ['f1', '2'] }, {}];
-      await request('applyPreview', req);
+      await controller.applyPreview(req, res);
 
-      expect(service.applyPreview.firstCall.args[0]).to.equal('222222222222222222222222');
+      expect(service.applyPreview.firstCall.args[0]).to.equal('run-1');
       expect(service.applyPreview.firstCall.args[1]).to.deep.equal({
         remoteHash: 'hash-1',
         expectedRevision: 4,
@@ -494,19 +474,17 @@ describe('Webservice FigshareVocabularyController', () => {
         manualMappings: [
           { localEntryId: 'e1', localEntryKey: 'key-1', figshareSourceIds: ['f1', '2'] },
           { localEntryId: undefined, localEntryKey: undefined, figshareSourceIds: [] },
+          { localEntryId: undefined, localEntryKey: undefined, figshareSourceIds: [] },
         ],
       });
-      expect(response.body.data).to.deep.equal({ runId: '222222222222222222222222', applied: 2 });
+      expect(sendResp.firstCall.args[2]?.data).to.deep.equal({ runId: 'run-1', applied: 2 });
     });
 
     it('defaults the collections to empty arrays', async () => {
-      await request(
-        'applyPreview',
-        makeReq({ params: { runId: '222222222222222222222222' }, body: { remoteHash: 'hash' } })
-      );
+      await controller.applyPreview(makeReq({ params: { runId: 'run-1' }, body: {} }), res);
 
       expect(service.applyPreview.firstCall.args[1]).to.deep.equal({
-        remoteHash: 'hash',
+        remoteHash: '',
         expectedRevision: undefined,
         approvedProposalIds: [],
         manualMappings: [],
@@ -516,24 +494,18 @@ describe('Webservice FigshareVocabularyController', () => {
     it('returns 409 when the preview is stale', async () => {
       service.applyPreview.rejects(new StalePreviewError());
 
-      await request(
-        'applyPreview',
-        makeReq({ params: { runId: '222222222222222222222222' }, body: { remoteHash: 'hash' } })
-      );
+      await controller.applyPreview(makeReq({ params: { runId: 'run-1' }, body: {} }), res);
 
-      expect(response.status).to.equal(409);
+      expect(sendResp.firstCall.args[2]?.status).to.equal(409);
     });
 
     it('returns 409 when the crosswalk revision moved', async () => {
       service.applyPreview.rejects(new CrosswalkRevisionError());
 
-      await request(
-        'applyPreview',
-        makeReq({ params: { runId: '222222222222222222222222' }, body: { remoteHash: 'hash' } })
-      );
+      await controller.applyPreview(makeReq({ params: { runId: 'run-1' }, body: {} }), res);
 
-      expect(response.status).to.equal(409);
-      expect(response.body.errors[0].title).to.equal('Conflict');
+      expect(sendResp.firstCall.args[2]?.status).to.equal(409);
+      expect(sendResp.firstCall.args[2]?.displayErrors[0].title).to.equal('Conflict');
     });
   });
 });

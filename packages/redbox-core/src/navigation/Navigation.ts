@@ -50,6 +50,7 @@ import { BrandingModel } from '../model/storage/BrandingModel';
  * Context object containing request state for visibility checks
  */
 export interface ResolutionContext {
+  request?: unknown;
   isAuthenticated: boolean;
   user: unknown;
   brand: BrandingModel | null;
@@ -72,7 +73,11 @@ interface FilterableItem {
 }
 
 export interface NavigationInput {
-  context: ResolutionContext;
+  context: ResolutionContext | ((request: unknown) => ResolutionContext);
+  forBrand?(request: unknown): NavigationInput['configuration'];
+  appUrl?: string;
+  showMcp?(brand: BrandingModel | null): boolean;
+  showFigshare?(context: ResolutionContext): Promise<boolean>;
   configuration: { menu?: MenuConfigData; homePanels?: HomePanelConfigData; adminSidebar?: AdminSidebarConfigData };
   appmode: Record<string, unknown>;
   log: ILogger;
@@ -125,16 +130,14 @@ export namespace Services {
      */
     public async resolveMenu(_req?: unknown): Promise<ResolvedMenu> {
       try {
-        const context = this.input.context;
+        const context = typeof this.input.context === 'function' ? this.input.context(_req) : this.input.context;
 
         // Pull config from brandingAware or fall back to defaults
         let menuConfig: MenuConfigData = DEFAULT_MENU_CONFIG;
 
-        if (this.input.configuration) {
-          const brandingConfig = this.input.configuration;
-          if (brandingConfig?.menu?.items) {
-            menuConfig = this.mergeMenuWithDefaults(brandingConfig.menu);
-          }
+        const brandingConfig = this.input.forBrand ? this.input.forBrand(_req) : this.input.configuration;
+        if (brandingConfig?.menu?.items) {
+          menuConfig = this.mergeMenuWithDefaults(brandingConfig.menu);
         }
 
         // Filter and resolve menu items
@@ -162,16 +165,14 @@ export namespace Services {
      */
     public async resolveHomePanels(_req?: unknown): Promise<ResolvedHomePanels> {
       try {
-        const context = this.input.context;
+        const context = typeof this.input.context === 'function' ? this.input.context(_req) : this.input.context;
 
         // Pull config from brandingAware or fall back to defaults
         let homePanelConfig: HomePanelConfigData = DEFAULT_HOME_PANEL_CONFIG;
 
-        if (this.input.configuration) {
-          const brandingConfig = this.input.configuration;
-          if (brandingConfig?.homePanels?.panels) {
-            homePanelConfig = this.mergeHomePanelsWithDefaults(brandingConfig.homePanels);
-          }
+        const brandingConfig = this.input.forBrand ? this.input.forBrand(_req) : this.input.configuration;
+        if (brandingConfig?.homePanels?.panels) {
+          homePanelConfig = this.mergeHomePanelsWithDefaults(brandingConfig.homePanels);
         }
 
         // Resolve each panel
@@ -203,16 +204,14 @@ export namespace Services {
      */
     public async resolveAdminSidebar(_req?: unknown): Promise<ResolvedAdminSidebar> {
       try {
-        const context = this.input.context;
+        const context = typeof this.input.context === 'function' ? this.input.context(_req) : this.input.context;
 
         // Pull config from brandingAware or fall back to defaults
         let adminSidebarConfig: AdminSidebarConfigData = DEFAULT_ADMIN_SIDEBAR_CONFIG;
 
-        if (this.input.configuration) {
-          const brandingConfig = this.input.configuration;
-          if (brandingConfig?.adminSidebar?.sections) {
-            adminSidebarConfig = this.mergeAdminSidebarWithDefaults(brandingConfig.adminSidebar);
-          }
+        const brandingConfig = this.input.forBrand ? this.input.forBrand(_req) : this.input.configuration;
+        if (brandingConfig?.adminSidebar?.sections) {
+          adminSidebarConfig = this.mergeAdminSidebarWithDefaults(brandingConfig.adminSidebar);
         }
 
         // Resolve header
@@ -529,6 +528,7 @@ export namespace Services {
       item: AdminSidebarItem,
       context: ResolutionContext
     ): Promise<ResolvedAdminSidebarItem | null> {
+      if ((item.id === 'mcp-connect' || item.href === '/admin/mcp') && !this.input.showMcp?.(context.brand)) return null;
       // Check visibility rules (shared logic)
       const visibilityResult = this.checkItemVisibility(item, context);
       if (!visibilityResult.visible) {
@@ -537,16 +537,28 @@ export namespace Services {
 
       // Get the resolved href and external flag
       let href = visibilityResult.resolvedHref || item.href;
-      const external = visibilityResult.resolvedExternal ?? item.external === true;
+      const external = visibilityResult.resolvedExternal ?? (item.external === true);
 
       // URL building
       href = this.resolveUrl(href, context.brandPortalPath, external);
+
+      // Match the browser's destination even when a saved link uses a custom ID or dot segments.
+      const origin = URL.parse(this.input.appUrl ?? 'https://redbox.invalid')?.origin ?? 'https://redbox.invalid';
+      const target = URL.parse(href, origin);
+      const syncPath = context.brandPortalPath + '/admin/integrations/figshare/sync';
+      if (target?.origin === origin && target.pathname.replace(/\/$/, '').toLowerCase() === syncPath.toLowerCase() &&
+          !await this.input.showFigshare?.(context)) return null;
 
       // Build resolved item
       const resolved: ResolvedAdminSidebarItem = {
         label: visibilityResult.resolvedLabel,
         href,
         external,
+        active: !external && (this.isActive(href, context.currentPath) ||
+          ([context.brandPortalPath + '/admin/parties', context.brandPortalPath + '/dashboard/party'].includes(href) &&
+           [context.brandPortalPath + '/admin/parties', context.brandPortalPath + '/dashboard/party'].includes(context.currentPath)) ||
+          (href === context.brandPortalPath + '/admin/reports' &&
+           context.currentPath.startsWith(context.brandPortalPath + '/admin/report/')))
       };
 
       if (external) {

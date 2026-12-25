@@ -1,9 +1,7 @@
 import assert from 'node:assert/strict';
 import * as sinon from 'sinon';
-import { httpRouteFixture } from '../../helpers/httpRouteFixture';
-import { mountQueryReadRoutes } from '../../../src/http/express/queryReads';
-import { mountSiemWriteRoutes } from '../../../src/http/express/siemWrites';
-import { siemApiRoutes } from '../../../src/api-routes/groups/siem';
+import { Controllers } from '../../../src/controllers/webservice/SiemController';
+import type { BuildResponseType } from '../../../src/model/BuildResponse';
 
 import { validateApiRouteRequest } from '../../../src/api-routes/validation';
 import {
@@ -13,6 +11,14 @@ import {
   testSiemDestinationRoute,
 } from '../../../src/api-routes/groups/siem';
 import { normalizeSiemConfiguration, SiemConfigurationError } from '../../../src/configmodels/SiemConfiguration';
+import { createMockSails, setupServiceTestGlobals, cleanupServiceTestGlobals } from '../../services/testHelper';
+
+class TestSiemController extends Controllers.Siem {
+  public override sendResp(req: Sails.Req, res: Sails.Res, response?: BuildResponseType) {
+    return super.sendResp(req, res, response);
+  }
+}
+
 const destination = (id = 'one') => ({
   id,
   enabled: true,
@@ -42,7 +48,7 @@ describe('SIEM configuration and request boundary', () => {
   ];
   for (const [index, body] of invalid.entries()) {
     it(`rejects invalid configuration ${index} through request validation`, () => {
-      const req = Object.assign({}, { body, query: {}, params: {}, headers: {} });
+      const req = Object.assign(createMockSails(), { body, query: {}, params: {}, headers: {} });
       const result = validateApiRouteRequest(req, saveSiemConfigRoute);
       assert.equal(result.valid, false);
       assert.throws(() => normalizeSiemConfiguration(body), SiemConfigurationError);
@@ -50,7 +56,7 @@ describe('SIEM configuration and request boundary', () => {
   }
   it('accepts the minimum budget through request validation and normalization', () => {
     const body = { redaction: { maxPayloadBytes: 1024 } };
-    const req = Object.assign({}, { body, query: {}, params: {}, headers: {} });
+    const req = Object.assign(createMockSails(), { body, query: {}, params: {}, headers: {} });
     assert.equal(validateApiRouteRequest(req, saveSiemConfigRoute).valid, true);
     assert.equal(normalizeSiemConfiguration(body).redaction.maxPayloadBytes, 1024);
   });
@@ -69,7 +75,7 @@ describe('SIEM configuration and request boundary', () => {
   });
   for (const route of [getSiemEventsRoute, getSiemDeliveryStatusRoute]) {
     it(`validates and extracts page two for ${route.path}`, () => {
-      const req = Object.assign({}, { query: { limit: '25', offset: '25' }, params: {}, headers: {} });
+      const req = Object.assign(createMockSails(), { query: { limit: '25', offset: '25' }, params: {}, headers: {} });
       const result = validateApiRouteRequest(req, route);
       assert.equal(result.valid, true);
       if (!result.valid) throw new Error('Invalid page two');
@@ -83,32 +89,26 @@ describe('SIEM configuration and request boundary', () => {
       { endDate: '2026-02-30T00:00:00Z' },
     ]) {
       it(`rejects invalid query ${JSON.stringify(query)} for ${route.path}`, () => {
-        const req = Object.assign({}, { query, params: {}, headers: {} });
+        const req = Object.assign(createMockSails(), { query, params: {}, headers: {} });
         assert.equal(validateApiRouteRequest(req, route).valid, false);
       });
     }
   }
   it('validates destination test policy before dispatch', () => {
-    const req = Object.assign(
-      {},
-      {
-        body: { destination: destination(), redaction: { denylistedPaths: null } },
-        query: {},
-        params: {},
-        headers: {},
-      }
-    );
+    const req = Object.assign(createMockSails(), {
+      body: { destination: destination(), redaction: { denylistedPaths: null } },
+      query: {},
+      params: {},
+      headers: {},
+    });
     assert.equal(validateApiRouteRequest(req, testSiemDestinationRoute).valid, false);
   });
   it('accepts and extracts failed event state through the actual route boundary', () => {
-    const req = Object.assign(
-      {},
-      {
-        query: { deliveryState: 'failed', limit: '25', offset: '25' },
-        params: {},
-        headers: {},
-      }
-    );
+    const req = Object.assign(createMockSails(), {
+      query: { deliveryState: 'failed', limit: '25', offset: '25' },
+      params: {},
+      headers: {},
+    });
     const result = validateApiRouteRequest(req, getSiemEventsRoute);
     assert.equal(result.valid, true);
     if (!result.valid) throw new Error('Failed state rejected');
@@ -117,13 +117,14 @@ describe('SIEM configuration and request boundary', () => {
   });
 });
 
-describe('SIEM owned HTTP routes', () => {
-  let f: Awaited<ReturnType<typeof httpRouteFixture>>;
-  let response: Awaited<ReturnType<typeof f.request>>;
-  const brand = { id: 'brand-1', name: 'default' };
+describe('SIEM controller', () => {
+  let controller: TestSiemController;
+  let mockSails: ReturnType<typeof createMockSails>;
+  const brand = { id: 'brand-other', name: 'other' };
   const persist = sinon.stub().resolves();
   const readConfig = sinon.stub();
   const brandConfig = sinon.stub();
+  const getBrand = sinon.stub();
   const queryEvents = sinon.stub().resolves({ rows: [], total: 100 });
   const deliveryStatus = sinon.stub().resolves({ rows: [], total: 100 });
   const testDestination = sinon.stub().resolves({ status: 'success' });
@@ -132,96 +133,94 @@ describe('SIEM owned HTTP routes', () => {
       { ...destination(), token: 'stored-token', headers: { Authorization: 'stored-auth', 'X-Api-Key': 'stored-api' } },
     ],
   });
-  beforeEach(async () => {
-    persist.reset();
-    persist.resolves();
+  let response: unknown;
+  beforeEach(() => {
+    mockSails = createMockSails({
+      services: {
+        securityeventservice: { queryEvents },
+        siemforwardingservice: { getDeliveryStatus: deliveryStatus, testDestination },
+      },
+    });
+    setupServiceTestGlobals(mockSails);
+    getBrand.reset();
+    getBrand.returns(brand);
     readConfig.reset();
     readConfig.resolves(config);
     brandConfig.reset();
     brandConfig.returns({ siem: config });
+    response = undefined;
+    Reflect.set(global, 'BrandingService', { getBrand });
+    Reflect.set(global, 'AppConfigService', {
+      createOrUpdateConfig: persist,
+      getAppConfigByBrandAndKey: readConfig,
+      getAppConfigurationForBrand: brandConfig,
+    });
+    controller = new TestSiemController();
+    sinon.stub(controller, 'sendResp').callsFake((_req, _res, value) => {
+      response = value;
+      return _res;
+    });
+    persist.resetHistory();
+    persist.resolves();
     queryEvents.reset();
     queryEvents.resolves({ rows: [], total: 100 });
     deliveryStatus.reset();
     deliveryStatus.resolves({ rows: [], total: 100 });
-    testDestination.reset();
+    testDestination.resetHistory();
     testDestination.resolves({ status: 'success' });
-    f = await httpRouteFixture((router, input) => {
-      mountQueryReadRoutes(router, {
-        ...input,
-        siemConfig: () => readConfig(brand.id, 'siem'),
-        siem: { queryEvents, getDeliveryStatus: deliveryStatus },
-      } as any);
-      mountSiemWriteRoutes(router, {
-        ...input,
-        settings: {
-          createOrUpdateConfig: persist,
-          getAppConfigByBrandAndKey: readConfig,
-          getAppConfigurationForBrand: brandConfig,
-        },
-        forwarding: { testDestination },
-        audit: async () => {},
-      });
+  });
+  afterEach(() => {
+    sinon.restore();
+    cleanupServiceTestGlobals();
+    Reflect.deleteProperty(global, 'BrandingService');
+    Reflect.deleteProperty(global, 'AppConfigService');
+  });
+  const request = (body: unknown = {}, query = {}) =>
+    Object.assign(createMockSails(), {
+      session: { branding: 'other' },
+      apiRequest: { body, query, params: {}, headers: {}, files: {} },
     });
-  });
-  afterEach(async () => {
-    await f.close();
-  });
-  const request = (body: unknown = {}, query = {}) => ({ body, query });
-  async function invoke(action: string, input = request(), branding = 'default') {
-    const route = siemApiRoutes.find(route => route.action === action)!;
-    const path = route.path.replace(':branding', branding).replace(':portal', 'portal');
-    response = await f.request(
-      path + '?' + new URLSearchParams(Object.entries(input.query).map(([key, value]) => [key, String(value)])),
-      {
-        method: route.method.toUpperCase(),
-        ...(route.method === 'get' ? {} : { body: input.body }),
-      }
-    );
-    return response;
-  }
   it('rejects invalid saves before persistence', async () => {
-    await invoke('saveConfig', request({ delivery: { batchSize: -1 } }));
+    await controller.saveConfig(request({ delivery: { batchSize: -1 } }), mockSails);
     assert.equal(persist.called, false);
-    assert.equal(response.status, 400);
+    assert.equal(Reflect.get(Object(response), 'status'), 400);
   });
   it('rejects budgets below the minimum before persistence', async () => {
-    await invoke('saveConfig', request({ redaction: { maxPayloadBytes: 1023 } }));
+    await controller.saveConfig(request({ redaction: { maxPayloadBytes: 1023 } }), mockSails);
     assert.equal(persist.called, false);
-    assert.equal(response.status, 400);
+    assert.equal(Reflect.get(Object(response), 'status'), 400);
   });
   it('normalizes partial saves and scopes persistence to request brand', async () => {
-    await invoke('saveConfig', request({ enabled: false }));
-    assert.equal(persist.firstCall.args[0].id, brand.id);
-    assert.equal(persist.firstCall.args[0].name, brand.name);
+    await controller.saveConfig(request({ enabled: false }), mockSails);
+    assert.deepEqual(persist.firstCall.args[0], brand);
     assert.equal(persist.firstCall.args[2].delivery.retryDelayMs, 60000);
   });
   it('returns actionable 400 when persistence rejects masks for an edited credential target', async () => {
     persist.rejects(new SiemConfigurationError('Replace or explicitly clear every masked credential'));
-    await invoke(
-      'saveConfig',
+    await controller.saveConfig(
       request({
         destinations: [{ ...destination(), endpointUrl: 'https://edited.example/ingest', token: '__REDACTED__' }],
-      })
+      }),
+      mockSails
     );
-    assert.equal(response.status, 400);
-    assert.match(JSON.stringify(response.body), /Replace or explicitly clear/);
+    assert.equal(Reflect.get(Object(response), 'status'), 400);
+    assert.match(JSON.stringify(response), /Replace or explicitly clear/);
   });
   it('scopes page-two monitoring to request brand despite supplied brand filter', async () => {
     const req = request({}, { offset: 25, limit: 25, brandId: 'foreign' });
-    await invoke('getEvents', req);
-    await invoke('getDeliveryStatus', req);
+    await controller.getEvents(req, mockSails);
+    await controller.getDeliveryStatus(req, mockSails);
     for (const stub of [queryEvents, deliveryStatus])
       assert.deepEqual(stub.firstCall.args[0], { limit: 25, skip: 25, brandId: brand.id });
   });
   it('passes the validated failed event state to the query service', async () => {
-    await invoke('getEvents', request({}, { deliveryState: 'failed', offset: 25 }));
+    await controller.getEvents(request({}, { deliveryState: 'failed', offset: 25 }), mockSails);
     assert.equal(queryEvents.firstCall.args[0].deliveryState, 'failed');
     assert.equal(queryEvents.firstCall.args[0].skip, 25);
   });
   for (const changed of [{ endpointUrl: 'https://edited.example/ingest' }, { adapterType: 'leef' }]) {
     it(`rejects masked destination tests after target change ${JSON.stringify(changed)}`, async () => {
-      await invoke(
-        'testDestination',
+      await controller.testDestination(
         request({
           destination: {
             ...destination(),
@@ -229,22 +228,23 @@ describe('SIEM owned HTTP routes', () => {
             token: '__REDACTED__',
             headers: { 'X-Private': '__REDACTED__' },
           },
-        })
+        }),
+        mockSails
       );
       assert.equal(testDestination.called, false);
-      assert.equal(response.status, 400);
+      assert.equal(Reflect.get(Object(response), 'status'), 400);
     });
   }
   it('resolves masked test headers case-insensitively by destination ID', async () => {
-    await invoke(
-      'testDestination',
+    await controller.testDestination(
       request({
         destination: {
           ...destination(),
           token: '__REDACTED__',
           headers: { authorization: '__REDACTED__', 'x-api-key': '__REDACTED__' },
         },
-      })
+      }),
+      mockSails
     );
     assert.equal(testDestination.calledOnce, true);
     assert.equal(testDestination.firstCall.args[0].destination.token, 'stored-token');
@@ -255,79 +255,79 @@ describe('SIEM owned HTTP routes', () => {
   });
   it('sanitizes credentials echoed in test diagnostics', async () => {
     testDestination.resolves({ status: 'failed', errorSummary: { message: 'stored-token stored-auth stored-api' } });
-    await invoke(
-      'testDestination',
+    await controller.testDestination(
       request({
         destination: {
           ...destination(),
           token: '__REDACTED__',
           headers: { authorization: '__REDACTED__', 'x-api-key': '__REDACTED__' },
         },
-      })
+      }),
+      mockSails
     );
-    assert.equal(JSON.stringify(response.body).includes('stored-'), false);
+    assert.equal(JSON.stringify(response).includes('stored-'), false);
   });
   it('sanitizes thrown collector diagnostics before responding', async () => {
     testDestination.rejects(new Error('collector echoed stored-token'));
-    await invoke('testDestination', request({ destination: { ...destination(), token: '__REDACTED__' } }));
-    assert.equal(JSON.stringify(response.body).includes('stored-token'), false);
-    assert.equal(response.status, 400);
+    await controller.testDestination(request({ destination: { ...destination(), token: '__REDACTED__' } }), mockSails);
+    assert.equal(JSON.stringify(response).includes('stored-token'), false);
+    assert.equal(Reflect.get(Object(response), 'status'), 400);
   });
   it('rejects unconfigured destinations and changed URL queries before network access', async () => {
-    await invoke('testDestination', request({ destination: destination('foreign') }));
-    await invoke(
-      'testDestination',
-      request({ destination: { ...destination(), endpointUrl: 'https://collector.example/ingest?secret=x' } })
+    await controller.testDestination(request({ destination: destination('foreign') }), mockSails);
+    await controller.testDestination(
+      request({ destination: { ...destination(), endpointUrl: 'https://collector.example/ingest?secret=x' } }),
+      mockSails
     );
     assert.equal(testDestination.called, false);
   });
 
-  for (const branding of ['', 'unknown', '%20%20%20', '42']) {
-    for (const action of ['getConfig', 'saveConfig', 'getEvents', 'getDeliveryStatus', 'testDestination']) {
-      it(`rejects ${action} with invalid route branding ${JSON.stringify(branding)} before service access`, async () => {
-        f.getBrand.resolves(undefined);
-        await invoke(action, request({ destination: destination() }), branding);
-        assert.equal(response.status, 404);
-        for (const stub of [readConfig, brandConfig, persist, queryEvents, deliveryStatus, testDestination])
+  for (const session of [undefined, {}, { branding: '   ' }, { branding: 42 }]) {
+    for (const action of ['getConfig', 'saveConfig', 'getEvents', 'getDeliveryStatus', 'testDestination'] as const) {
+      it(`rejects ${action} with invalid branding session ${JSON.stringify(session)} before service access`, async () => {
+        const req = Object.assign(request({ destination: destination() }), { session });
+        await controller[action](req, mockSails);
+        assert.equal(Reflect.get(Object(response), 'status'), action === 'testDestination' ? 400 : 500);
+        assert.match(JSON.stringify(response), /Missing or invalid request branding session/);
+        for (const stub of [getBrand, readConfig, brandConfig, persist, queryEvents, deliveryStatus, testDestination]) {
           assert.equal(stub.called, false);
+        }
       });
     }
   }
   it('reads configuration for the request brand and defaults absent configuration', async () => {
     readConfig.resolves(null);
-    await invoke('getConfig', request());
-    assert.deepEqual(f.getBrand.firstCall.args, [{ name: 'default' }, true]);
+    await controller.getConfig(request(), mockSails);
+    assert.deepEqual(getBrand.firstCall.args, ['other']);
     assert.deepEqual(readConfig.firstCall.args, [brand.id, 'siem']);
-    assert.equal(response.status, 200);
-    assert.deepEqual(response.body, normalizeSiemConfiguration({}));
+    assert.equal(Reflect.get(Object(response), 'status'), 200);
+    assert.deepEqual(Reflect.get(Object(response), 'data'), normalizeSiemConfiguration({}));
   });
   it('returns the persisted configuration after a successful save', async () => {
     const saved = normalizeSiemConfiguration({ enabled: true });
     readConfig.resolves(saved);
-    await invoke('saveConfig', request({ enabled: true }));
+    await controller.saveConfig(request({ enabled: true }), mockSails);
     assert.equal(persist.calledOnce, true);
     assert.equal(persist.firstCall.args[1], 'siem');
     assert.deepEqual(readConfig.firstCall.args, [brand.id, 'siem']);
-    assert.equal(response.status, 200);
-    assert.deepEqual(response.body, saved);
+    assert.equal(Reflect.get(Object(response), 'status'), 200);
+    assert.deepEqual(Reflect.get(Object(response), 'data'), saved);
   });
   for (const action of ['getConfig', 'saveConfig'] as const) {
     it(`returns 500 when ${action} cannot read configuration`, async () => {
       readConfig.rejects(new Error('Configuration storage unavailable'));
-      await invoke(action, request({ enabled: true }));
-      assert.equal(response.status, 500);
-      assert.match(JSON.stringify(response.body), /Internal server error/);
-      assert(!JSON.stringify(response.body).includes('Configuration storage unavailable'));
+      await controller[action](request({ enabled: true }), mockSails);
+      assert.equal(Reflect.get(Object(response), 'status'), 500);
+      assert.match(JSON.stringify(response), /Configuration storage unavailable/);
       assert.equal(readConfig.calledOnce, true);
       assert.equal(persist.called, action === 'saveConfig');
     });
   }
   it('returns 500 for a persistence outage without reading back configuration', async () => {
     persist.rejects(new Error('Configuration write unavailable'));
-    await invoke('saveConfig', request({ enabled: true }));
-    assert.equal(response.status, 500);
-    assert.match(JSON.stringify(response.body), /Internal server error/);
-    assert(!JSON.stringify(response.body).includes('Configuration write unavailable'));
+    await controller.saveConfig(request({ enabled: true }), mockSails);
+    assert.equal(Reflect.get(Object(response), 'status'), 500);
+    assert.match(JSON.stringify(response), /Configuration write unavailable/);
     assert.equal(readConfig.called, false);
   });
   const monitoring = [
@@ -348,17 +348,17 @@ describe('SIEM owned HTTP routes', () => {
   ];
   for (const { action, service, filters, expected, dateField } of monitoring) {
     it(`normalizes ${action} offset date bounds to UTC before querying`, async () => {
-      await invoke(
-        action,
+      await controller[action](
         request(
           {},
           {
             startDate: '2026-10-14T10:00:00+10:00',
             endDate: '2026-10-13T21:00:00-05:00',
           }
-        )
+        ),
+        mockSails
       );
-      assert.equal(response.status, 200);
+      assert.equal(Reflect.get(Object(response), 'status'), 200);
       assert.deepEqual(service.firstCall.args, [
         {
           limit: 50,
@@ -374,12 +374,11 @@ describe('SIEM owned HTTP routes', () => {
       service.resolves(result);
       const startDate = '2026-10-01T00:00:00Z';
       const endDate = '2026-10-14T00:00:00Z';
-      await invoke(
-        action,
+      await controller[action](
         request(
           {},
           {
-            ...expected,
+            ...filters,
             startDate,
             endDate,
             limit: '10',
@@ -387,7 +386,8 @@ describe('SIEM owned HTTP routes', () => {
             brandId: 'foreign',
             unsupported: 'ignored',
           }
-        )
+        ),
+        mockSails
       );
       assert.deepEqual(service.firstCall.args, [
         {
@@ -399,12 +399,11 @@ describe('SIEM owned HTTP routes', () => {
           [`${dateField}End`]: '2026-10-14T00:00:00.000Z',
         },
       ]);
-      assert.equal(response.status, 200);
-      assert.deepEqual(response.body, result);
+      assert.equal(Reflect.get(Object(response), 'status'), 200);
+      assert.deepEqual(Reflect.get(Object(response), 'data'), result);
     });
-    it(`rejects malformed ${action} filters before default pagination is applied`, async () => {
-      await invoke(
-        action,
+    it(`defaults ${action} pagination and omits blank or non-string filters`, async () => {
+      await controller[action](
         request(
           {},
           {
@@ -414,13 +413,11 @@ describe('SIEM owned HTTP routes', () => {
             startDate: '',
             endDate: null,
           }
-        )
+        ),
+        mockSails
       );
-      assert.equal(response.status, 400);
-      assert.equal(service.called, false);
-      await invoke(action, request());
       assert.deepEqual(service.firstCall.args, [{ limit: 50, skip: 0, brandId: brand.id }]);
-      assert.equal(response.status, 200);
+      assert.equal(Reflect.get(Object(response), 'status'), 200);
     });
     for (const query of [
       { startDate: '2026-10-14T00:00:00Z', endDate: '2026-10-01T00:00:00Z' },
@@ -432,19 +429,21 @@ describe('SIEM owned HTTP routes', () => {
       { offset: 1.5 },
     ]) {
       it(`returns 400 for ${action} query ${JSON.stringify(query)} before querying the service`, async () => {
-        await invoke(action, request({}, query));
-        assert.equal(response.status, 400);
-        assert.match(JSON.stringify(response.body), /startDate|endDate|limit|offset|pagination/);
+        await controller[action](request({}, query), mockSails);
+        assert.equal(Reflect.get(Object(response), 'status'), 400);
+        assert.match(
+          JSON.stringify(response),
+          /startDate must precede endDate|valid ISO date string|Invalid pagination parameter/
+        );
         assert.equal(service.called, false);
       });
     }
     it(`returns 500 for ${action} service failures`, async () => {
       service.rejects(new Error('Monitoring storage unavailable'));
-      await invoke(action, request());
+      await controller[action](request(), mockSails);
       assert.equal(service.calledOnce, true);
-      assert.equal(response.status, 500);
-      assert.match(JSON.stringify(response.body), /Internal server error/);
-      assert(!JSON.stringify(response.body).includes('Monitoring storage unavailable'));
+      assert.equal(Reflect.get(Object(response), 'status'), 500);
+      assert.match(JSON.stringify(response), /Monitoring storage unavailable/);
     });
   }
   it('restores a masked password and removes a masked header absent from stored credentials before dispatch', async () => {
@@ -453,20 +452,20 @@ describe('SIEM owned HTTP routes', () => {
         destinations: [{ ...destination(), password: 'stored-password' }],
       }),
     });
-    await invoke(
-      'testDestination',
+    await controller.testDestination(
       request({
         destination: {
           ...destination(),
           password: '__REDACTED__',
           headers: { 'X-Missing': '__REDACTED__', 'X-Trace': 'trace-1' },
         },
-      })
+      }),
+      mockSails
     );
     assert.equal(testDestination.calledOnce, true);
     assert.equal(testDestination.firstCall.args[0].destination.password, 'stored-password');
     assert.deepEqual(testDestination.firstCall.args[0].destination.headers, { 'X-Trace': 'trace-1' });
     assert.deepEqual(brandConfig.firstCall.args, [brand.name]);
-    assert.equal(response.status, 200);
+    assert.equal(Reflect.get(Object(response), 'status'), 200);
   });
 });

@@ -1,11 +1,11 @@
 import { withTimeout } from '../utilities/withTimeout';
-import type { PersistenceOwner } from '../persistence/owner';
+import type { PersistenceOwner, PersistenceStatus } from '../persistence/owner';
 import type { PersistenceResource } from '../persistence/types';
 import {
   cleanupPersistence,
   quiescePersistence,
   runAcceptedPersistenceWork,
-  initializePersistence,
+  initializeOwnedPersistence,
   persistenceStatus,
   registerPersistenceResource,
 } from '../persistence/runtime';
@@ -53,7 +53,7 @@ export interface ApplicationStatus {
   readonly failure?: { readonly phase: 'initialize' | 'activate'; readonly module?: string; readonly stage?: string };
   readonly stopFailed: boolean;
   readonly cleanupPending: boolean;
-  readonly persistence: ReturnType<typeof persistenceStatus>;
+  readonly persistence: PersistenceStatus;
 }
 
 export interface Application {
@@ -161,7 +161,7 @@ export class ApplicationRuntime implements Application {
     const work = Promise.resolve().then(async () => {
       this.assertRunning();
       this.stage = 'persistence';
-      await initializePersistence(this.owner);
+      initializeOwnedPersistence(this.owner);
       this.assertRunning();
       if (this.initialization.preparePersistence)
         await runAcceptedPersistenceWork(this.owner, this.initialization.preparePersistence);

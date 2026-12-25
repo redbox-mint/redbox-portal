@@ -23,7 +23,7 @@ export const integrationOperationRoutes = [
 export interface IntegrationOperationsHttpInput {
   readonly records: Pick<RecordsService, 'getRecords' | 'getMeta'>;
   readonly search: Pick<Solr.SolrSearchService, 'index' | 'removeBrand'>;
-  readonly email: Pick<Email.Email, 'evaluateProperties' | 'sendMessage'>;
+  readonly email: Pick<Email.Email, 'evaluateProperties' | 'sendMessage' | 'notificationOptionsWithReplyTo'>;
   audit(actor: { id: string; username: string }, action: string, context: { brandId: string }): Promise<unknown>;
   readonly csrf: Pick<ReturnType<typeof createHttpCsrf>, 'apiProtect'>;
   readonly policies: Readonly<Record<string, RequestHandler>>;
@@ -62,6 +62,7 @@ export function mountIntegrationOperationRoutes(router: Router, input: Integrati
           } else if (route.action === 'indexAll') {
             let read = 0;
             while (true) {
+              if (req.destroyed && !req.complete || res.destroyed) return;
               const page = await input.records.getRecords(
                 undefined,
                 undefined,
@@ -75,11 +76,15 @@ export function mountIntegrationOperationRoutes(router: Router, input: Integrati
                 undefined
               );
               for (const record of page.items) {
-                const copy = { ...record };
+                const oid = record.redboxOid;
+                if (typeof oid !== 'string' || !oid) throw new Error('Invalid record identity');
+                const current = await input.records.getMeta(oid);
+                if (!current || current.metaMetadata?.brandId !== brand.id) throw new Error('Invalid record scope');
+                const copy = { ...current };
                 delete copy._id;
-                if (!(await input.search.index(String(copy.redboxOid ?? ''), copy)))
+                if (!(await input.search.index(oid, copy)))
                   throw new Error('Index request not accepted');
-              }
+                }
               read += page.items.length;
               if (read >= page.totalItems) break;
               if (!page.items.length) throw new Error('Record listing did not advance');
@@ -111,7 +116,8 @@ export function mountIntegrationOperationRoutes(router: Router, input: Integrati
                 template: body.template,
               },
               {},
-              body.data as Record<string, unknown> | undefined
+              body.data as Record<string, unknown> | undefined,
+              { brandId: brand.id }
             );
             if (!options.templateRendered) throw new Error('Template unavailable');
             const built = await singleHttpResult(options.templateRendered);
@@ -124,12 +130,12 @@ export function mountIntegrationOperationRoutes(router: Router, input: Integrati
               input.email.sendMessage(
                 options.toRendered,
                 String(built.body),
-                options.subjectRendered,
+                typeof built.subject === 'string' ? built.subject : options.subjectRendered,
                 options.fromRendered,
-                options.formatRendered,
+                typeof built.format === 'string' ? built.format : options.formatRendered,
                 options.ccRendered,
                 options.bccRendered,
-                typeof replyTo === 'string' ? { replyTo } : undefined
+                typeof replyTo === 'string' ? input.email.notificationOptionsWithReplyTo(replyTo) : undefined
               )
             );
             if (!result.success) {

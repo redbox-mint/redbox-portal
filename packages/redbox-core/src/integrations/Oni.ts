@@ -191,6 +191,7 @@ export namespace Services {
       return this.input.publish(input, config, runContext, repository, {
         auditContext,
         auditService: this.input.audit,
+        source: oid => this.input.records.getMeta(oid),
       });
     }
 
@@ -264,9 +265,12 @@ export namespace Services {
         String(optionsObj.triggerSource ?? 'exportDataset')
       );
       let auditCtx: IntegrationAuditContext | null = null;
+      const startedBy = typeof (user as { username?: unknown } | null)?.username === 'string'
+        ? String((user as { username: string }).username).trim() : '';
       auditCtx = this.input.audit.start(oid, IntegrationAuditAction.publishOniDataset, runContext, {
         site: siteName,
         triggerSource: runContext.triggerSource,
+        ...(startedBy ? { startedBy } : {}),
       });
 
       let result: OniPublishResult | undefined;

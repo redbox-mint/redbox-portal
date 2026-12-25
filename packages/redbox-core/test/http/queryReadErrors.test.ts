@@ -16,7 +16,7 @@ describe('Query HTTP failure boundaries', () => {
         throw error;
       });
       const f = await httpRouteFixture((router, input) =>
-        mountQueryReadRoutes(router, { ...input, reports: { getConfig } } as any)
+        mountQueryReadRoutes(router, { ...input, reportConfigError: Reports.ReportConfigServiceError, reports: { getConfig } } as any)
       );
       try {
         for (const version of ['1.0', '2.0']) {
@@ -43,7 +43,7 @@ describe('Query HTTP failure boundaries', () => {
       };
       const f = await httpRouteFixture((router, input) =>
         mountQueryReadRoutes(router, {
-          ...input,
+          ...input, reportConfigError: Reports.ReportConfigServiceError,
           reports: { getConfig: refuse },
           audit: { permissions: refuse },
         } as any)
@@ -60,7 +60,7 @@ describe('Query HTTP failure boundaries', () => {
   it('retains the report-results failure envelope while sanitizing unexpected messages', async () => {
     const f = await httpRouteFixture((router, input) =>
       mountQueryReadRoutes(router, {
-        ...input,
+        ...input, reportConfigError: Reports.ReportConfigServiceError,
         reports: {
           getResults: async () => {
             throw new Error('PRIVATE-BACKEND-FAILURE');

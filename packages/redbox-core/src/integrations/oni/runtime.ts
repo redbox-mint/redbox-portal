@@ -13,7 +13,8 @@ import type {
   OniRunContext,
   ResolvedOniPublishingConfigData,
 } from '../../services/oni-v2/types';
-import { buildOniRoCrate } from '../../services/oni-v2/crate';
+import { buildOniRoCrate, validateSourceAttachments } from '../../services/oni-v2/crate';
+import { RBValidationError } from '../../model/RBValidationError';
 import { makeOniAuditLayer, OniAuditService, OniAuditServiceTag } from './audit';
 import { runEffectProgram } from '../../services/integration-v2/runtime';
 
@@ -22,6 +23,7 @@ export const OniRunContextTag = Context.Service<OniRunContext>('redbox/OniRunCon
 export const OniRepositoryTag = Context.Service<OniOcflRepository>('redbox/OniRepository');
 
 export type OniRuntimeOptions = {
+  source?(oid: string): Promise<import('../../services/oni-v2/types').OniRecordModel>;
   auditContext?: IntegrationAuditContext | null;
   auditService: OniAuditService;
   operationTimeoutMs?: number;
@@ -113,26 +115,31 @@ export async function runPublishDatasetProgram(
           creator: input.creator,
           approver: input.user,
         }),
-      catch: error => error,
-    }).pipe(
-      Effect.tapError(error =>
-        Effect.promise(async () => {
-          await audit.fail(buildAudit, error, {
-            message: 'Oni RO-Crate build failed.',
-            responseSummary: { phase: 'build-ro-crate', site: resolvedRunContext.siteName },
-          });
-        })
-      )
-    );
-    yield* Effect.promise(async () => {
-      await audit.complete(buildAudit, {
-        message: 'Oni RO-Crate build completed.',
-        responseSummary: {
-          site: resolvedRunContext.siteName,
-          rootId: crate.rootId,
-          attachmentCount: crate.attachments.length,
-        },
-      });
+      catch: error => {
+        audit.fail(buildAudit, error, {
+          message: 'Oni RO-Crate build failed.',
+          responseSummary: { phase: 'build-ro-crate', site: resolvedRunContext.siteName },
+        });
+        return error;
+      },
+    });
+    const excluded = crate.excludedByClassification ?? 0;
+    const invalid = crate.invalidUrlCount ?? 0;
+    const warnings: string[] = [];
+    if (excluded) {
+      warnings.push(`Classification policy excluded ${excluded} selected data location${excluded === 1 ? '' : 's'} from the Oni RO-Crate.`);
+    }
+    if (invalid) warnings.push(`Oni excluded ${invalid} invalid URL${invalid === 1 ? '' : 's'}.`);
+    audit.complete(buildAudit, {
+      message: warnings.join(' ') || 'Oni RO-Crate build completed.',
+      responseSummary: {
+        ...(excluded ? { warning: 'oni-locations-excluded-by-classification', excludedByClassification: excluded } : {}),
+        ...(invalid ? { invalidUrlCount: invalid } : {}),
+        ...(invalid && !excluded ? { warning: 'oni-invalid-urls-excluded' } : {}),
+        site: resolvedRunContext.siteName,
+        rootId: crate.rootId,
+        attachmentCount: crate.attachments.length,
+      },
     });
 
     const writeAudit = audit.start(
@@ -148,6 +155,12 @@ export async function runPublishDatasetProgram(
     );
     const writeOperation = Effect.tryPromise({
       try: async () => {
+        // Recheck on every attempt, before creating a repository or writing any artifacts.
+        if (crate.attachments.length) {
+          if (!options.source) throw new Error("Missing attachment source reader");
+          const source = await options.source(crate.dataRecordOid);
+          validateSourceAttachments(crate, source, resolvedRunContext.brandId, resolvedConfig);
+        }
         await resolvedRepository.ensureStorageRoot();
         await resolvedRepository.ensureRootCollection(
           resolvedConfig,
@@ -160,14 +173,18 @@ export async function runPublishDatasetProgram(
       },
     }).pipe(
       Effect.timeout(`${options.operationTimeoutMs ?? 120_000} millis`),
-      Effect.retry(Schedule.max([Schedule.exponential('100 millis'), Schedule.recurs(2)])),
+      Effect.retry({
+        schedule: Schedule.exponential('100 millis'),
+        times: 2,
+        while: error => !(error instanceof RBValidationError),
+      }),
       Effect.tapError(error =>
         Effect.promise(async () => {
           await audit.fail(writeAudit, error, {
             message: 'Oni OCFL write failed.',
             responseSummary: { phase: 'write-ocfl', site: resolvedRunContext.siteName, rootId: crate.rootId },
           });
-        }).pipe(Effect.andThen(Effect.logError('Oni OCFL write failed after retries', error)))
+        }).pipe(Effect.andThen(Effect.logError('Oni OCFL write failed', error)))
       )
     );
     yield* writeOperation;

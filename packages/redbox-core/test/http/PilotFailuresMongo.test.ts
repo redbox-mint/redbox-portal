@@ -5,7 +5,7 @@ import { readFileSync } from 'node:fs';
 import sinon from 'sinon';
 import MongoStore from 'connect-mongo';
 import { recordTypeApiRoutes } from '../../src/api-routes/groups/recordtypes';
-import { pilotPolicyChain } from '../../src/http/express';
+import { pilotPolicyChain } from '../../src/http/express/policies';
 import { persistenceStatus } from '../../src/persistence/runtime';
 import { pilotFixture } from './pilotFixture';
 

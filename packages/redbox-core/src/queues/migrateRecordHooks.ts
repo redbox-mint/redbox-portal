@@ -1,7 +1,7 @@
 import { isDeepStrictEqual } from 'node:util';
-import type { AgendaQueueConfig } from '../config/agendaQueue.config';
+import type { AgendaQueueInput } from './AgendaQueue';
 import type { PersistenceOwner } from '../persistence/owner';
-import { mongoDatabase, mongoResourceDatabase } from '../persistence/runtime';
+import { agendaDatabase } from './indexes';
 import { convertBuiltinRecordHook } from '../recordTypes/RecordHookNames';
 import { validateRecordHookConfiguration, RecordHookConfigurationError } from '../services/record-hooks/coordinator';
 
@@ -17,7 +17,9 @@ export function convertQueuedRecordHookData(
   const triggerConfiguration = convertBuiltinRecordHook(data.triggerConfiguration);
   if (resolveOperation) {
     validateRecordHookConfiguration({ hooks: { queued: { pre: [triggerConfiguration] } } }, ['queued'], hook => {
-      const operation = resolveOperation(String((hook as { function?: unknown }).function ?? ''));
+      if (!hook || typeof hook !== 'object' || !('function' in hook) || typeof hook.function !== 'string')
+        throw new RecordHookConfigurationError('Invalid queued record operation');
+      const operation = resolveOperation(hook.function);
       if (typeof operation !== 'function')
         throw new RecordHookConfigurationError('Unregistered queued record operation');
       return (...args: unknown[]) => operation(...args);
@@ -29,21 +31,22 @@ export function convertQueuedRecordHookData(
 /** Claims/writers must be stopped. Validate all selected Mongo jobs before writing any. */
 export async function migrateQueuedRecordHooks(
   owner: PersistenceOwner,
-  config: AgendaQueueConfig,
+  config: AgendaQueueInput['config'],
   resolveOperation?: (name: string) => unknown
 ): Promise<number> {
   const options = config.options ?? {};
-  const names = Object.entries(config.jobs)
+  const jobs = Array.isArray(config.jobs)
+    ? config.jobs
+    : Object.entries(config.jobs).map(([name, job]) => ({ name, ...job }));
+  const names = jobs
     .filter(
-      ([, job]) =>
+      job =>
         job.fnName === 'rdmpservice.queuedTriggerSubscriptionHandler' &&
         (job.backend ?? options.backend ?? 'mongodb') === 'mongodb'
     )
-    .map(([name]) => name);
+    .map(job => job.name);
   if (!names.length) return 0;
-  const db = options.db
-    ? await mongoResourceDatabase(owner, 'agenda', { mongoUrl: options.db })
-    : await mongoDatabase(owner, 'mongodb');
+  const db = await agendaDatabase(owner, options);
   const collection = db.collection(options.collection || 'agendaJobs');
   const pending = [];
   for (const row of await collection.find({ name: { $in: names } }).toArray()) {
@@ -53,9 +56,7 @@ export async function migrateQueuedRecordHooks(
       if (!isDeepStrictEqual(original, converted.triggerConfiguration))
         pending.push({ id: row._id, original, converted: converted.triggerConfiguration });
     } catch {
-      throw new Error(
-        `Queued record hook conversion failed for job ID ${String(row._id)}; convert unsupported declarations before retrying.`
-      );
+      throw new Error('Queued record hook conversion failed; convert unsupported declarations before retrying.');
     }
   }
   for (const row of pending) {

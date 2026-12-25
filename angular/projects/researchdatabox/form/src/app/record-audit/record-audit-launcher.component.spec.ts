@@ -54,6 +54,18 @@ describe('RecordAuditLauncherComponent', () => {
     expect(component.isAdmin()).toBeTrue();
   });
 
+  it('hides the launcher while a modal makes its host inert and restores it on close', async () => {
+    createComponent({ roles: [{ name: 'Admin' }] });
+    await fixture.whenStable();
+    fixture.detectChanges();
+    const host: HTMLElement = fixture.nativeElement;
+    const button = host.querySelector('.rb-form-audit-launch')!;
+    host.inert = true;
+    expect(getComputedStyle(button).visibility).toBe('hidden');
+    host.inert = false;
+    expect(getComputedStyle(button).visibility).toBe('visible');
+  });
+
   it('shows the button for Librarian users when oid is present', async () => {
     createComponent({ oid: 'oid-123', roles: [{ name: 'Librarians' }] });
     await fixture.whenStable();

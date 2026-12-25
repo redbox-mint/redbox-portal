@@ -4,11 +4,19 @@
   "description": "ReDBox hook for PDF generation using Puppeteer",
   "type": "commonjs",
   "main": "dist/index.js",
+  "redbox": { "extension": "./extension" },
+  "exports": {".": "./dist/index.js", "./extension": {"types": "./dist/extension.d.ts", "default": "./dist/extension.js"}, "./package.json": "./package.json", "./dist/*.js": "./dist/*.js", "./dist/*.d.ts": "./dist/*.d.ts", "./dist/api/services": "./dist/api/services/index.js", "./dist/*": { "types": "./dist/*.d.ts", "default": "./dist/*.js" }},
   "files": [
     "dist",
     "src/api/configmodels",
     "README.md"
   ],
+  "sails": {
+    "isHook": true,
+    "hasServices": true,
+    "hasControllers": true,
+    "hasConfig": true
+  },
   "scripts": {
     "compile": "node ./node_modules/@researchdatabox/redbox-dev-tools/bin/run-hook-tsc.js -p tsconfig.json",
     "prepack": "npm run compile",
@@ -40,17 +48,5 @@
     "@researchdatabox/redbox-dev-tools": "file:../redbox-dev-tools",
     "@types/node": "24.12.4",
     "typescript": "5.9.3"
-  },
-  "redbox": {
-    "extension": "./extension"
-  },
-  "exports": {
-    ".": "./dist/index.js",
-    "./extension": {
-      "types": "./dist/extension.d.ts",
-      "default": "./dist/extension.js"
-    },
-    "./package.json": "./package.json",
-    "./dist/*": "./dist/*"
   }
 }

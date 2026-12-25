@@ -158,6 +158,7 @@ export function vocabularyCriteria(collection: string, criteria: object): Vocabu
             entries.map(([operator, v]) => {
               if (operator === 'contains') return ['$regex', String(v).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')];
               if (operator === 'in' && Array.isArray(v)) return ['$in', v.map(scalar)];
+              if (operator === '<=') return ['$lte', scalar(v)];
               if (operator === '<') return ['$lt', scalar(v)];
               throw new PersistenceError('scalar-validation', 'Unsupported vocabulary selection.');
             })

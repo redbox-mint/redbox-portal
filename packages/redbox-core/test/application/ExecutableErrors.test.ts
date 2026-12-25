@@ -16,7 +16,7 @@ describe('executable startup diagnostics', () => {
       const entries: unknown[] = [];
       let exitCode: number | undefined;
       const logger = { error: (...args: unknown[]) => entries.push(args) };
-      runInNewContext(readFileSync(path.resolve(__dirname, '../../../../app.express.cjs'), 'utf8'), {
+      runInNewContext(readFileSync(path.resolve(__dirname, 'fixtures/app.express.cjs.txt'), 'utf8'), {
         __dirname: path.resolve(__dirname, '../../../..'),
         require: (name: string) => {
           if (name === 'node:path') return path;

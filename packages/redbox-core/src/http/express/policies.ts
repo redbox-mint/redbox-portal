@@ -1,3 +1,4 @@
+import { denialResponses } from './responses';
 import { schemaProblem } from '../../api-routes/schemaDelivery';
 import type { Request, RequestHandler } from 'express';
 import type { ApiRouteDefinition } from '../../api-routes/types';
@@ -12,6 +13,10 @@ import {
   RECORD_SCHEMA_RESPONSE_CACHE_CONTROL,
   RECORD_SCHEMA_RESPONSE_VARY,
 } from '../../api-routes/record-schema-response';
+
+// Only authentication and authorization failures use this route-specific
+// representation. Missing scope, CSRF and unrelated routes keep their handlers.
+export const policyAuthFailures = new WeakMap<Request, (status: 401 | 403) => void>();
 
 export interface HttpRequestContext {
   readonly brand: BrandRow;
@@ -81,7 +86,9 @@ export function bindHttpPolicies(
 ): RequestHandler[] {
   return names.map(name => {
     if (name === false)
-      return (_req, res) => {
+      return (req, res) => {
+        if (policyAuthFailures.has(req)) return policyAuthFailures.get(req)!(403);
+        if (denialResponses.has(req)) return denialResponses.get(req)!();
         res.status(403).end();
       };
     const policy = policies[name];
@@ -123,6 +130,8 @@ export function createHttpPolicies(input: HttpPolicyInput): Readonly<Record<stri
       }
       const json = req.get('content-type')?.includes('application/json') === true;
       if (schema || actor || json) await input.emitRequestFailure(req, 'authorization.failure', 'AuthorizationPolicy');
+      if (policyAuthFailures.has(req)) return policyAuthFailures.get(req)!(403);
+      if (denialResponses.has(req)) return denialResponses.get(req)!();
       if (schema) {
         res
           .set({
@@ -154,6 +163,7 @@ export function createHttpPolicies(input: HttpPolicyInput): Readonly<Record<stri
     brandingandportal: async (req, res, next) => {
       const { branding, portal } = req.params;
       const missing = () => {
+        if (denialResponses.has(req)) return denialResponses.get(req)!();
         if (typeof req.route?.path === 'string' && req.route.path.includes('/api/records/schemas/'))
           res
             .set({ 'Cache-Control': RECORD_SCHEMA_RESPONSE_CACHE_CONTROL, Vary: RECORD_SCHEMA_RESPONSE_VARY })
@@ -201,6 +211,7 @@ export function createHttpPolicies(input: HttpPolicyInput): Readonly<Record<stri
       const actor = await input.authenticate(req);
       if (!actor) {
         res.setHeader('WWW-Authenticate', 'Bearer');
+        if (policyAuthFailures.has(req)) return policyAuthFailures.get(req)!(401);
         if (typeof req.route?.path === 'string' && req.route.path.includes('/api/records/schemas/'))
           res
             .set({ 'Cache-Control': RECORD_SCHEMA_RESPONSE_CACHE_CONTROL, Vary: RECORD_SCHEMA_RESPONSE_VARY })
@@ -216,6 +227,7 @@ export function createHttpPolicies(input: HttpPolicyInput): Readonly<Record<stri
     brandactor: (req, res, next) => {
       const { actor, brand } = requestContext(req);
       if (!actor?.roles.some(role => role.brandId === brand.id)) {
+        if (policyAuthFailures.has(req)) return policyAuthFailures.get(req)!(403);
         if (typeof req.route?.path === 'string' && req.route.path.includes('/api/records/schemas/'))
           res
             .set({ 'Cache-Control': RECORD_SCHEMA_RESPONSE_CACHE_CONTROL, Vary: RECORD_SCHEMA_RESPONSE_VARY })

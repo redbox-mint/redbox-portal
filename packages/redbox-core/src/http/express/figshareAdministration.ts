@@ -1,3 +1,4 @@
+import { updateFigshareSourceRoute } from '../../api-routes/groups/figshare-source-update';
 import { requireAdministrator } from './actors';
 import type { Router, RequestHandler } from 'express';
 import type { ILogger } from '@researchdatabox/sails-ng-common';
@@ -13,11 +14,11 @@ import type { createHttpCsrf } from './csrf';
 import { bindHttpPolicies, resolveEffectivePolicies, requestContext } from './policies';
 import { httpAction } from './middleware';
 import { sendApiData, sendApiErrors, sendApiValidationErrors } from './responses';
-export const figshareAdministrationRoutes = [...figshareCrosswalkApiRoutes, ...figshareVocabularyApiRoutes];
+export const figshareAdministrationRoutes = [...figshareCrosswalkApiRoutes, ...figshareVocabularyApiRoutes, updateFigshareSourceRoute];
 export interface FigshareAdministrationHttpInput {
   readonly vocabulary: Figshare.FigshareVocabularyService;
   audit(actor: { id: string; username: string }, action: string, context: { brandId: string }): Promise<unknown>;
-  readonly csrf: Pick<ReturnType<typeof createHttpCsrf>, 'apiProtect'>;
+  readonly csrf: Pick<ReturnType<typeof createHttpCsrf>, 'apiProtect' | 'protect'>;
   readonly policies: Readonly<Record<string, RequestHandler>>;
   readonly policyConfiguration: PoliciesConfig;
   readonly log: ILogger;
@@ -44,10 +45,17 @@ export function mountFigshareAdministrationRoutes(router: Router, input: Figshar
     router[route.method](
       route.path,
       ...policies,
-      ...(route.method === 'get' ? [] : [input.csrf.apiProtect]),
+      ...(route.method === 'get' ? [] : [route === updateFigshareSourceRoute ? input.csrf.protect : input.csrf.apiProtect]),
       httpAction(async (req, res) => {
         const { actor, brand } = requestContext(req);
         if (!requireAdministrator(req, res, actor, brand.id)) return;
+        if (route === updateFigshareSourceRoute && (
+          !req.isAuthenticated?.() || req.headers.authorization !== undefined ||
+          Reflect.get(Object(Reflect.get(Object(req.session), 'passport')), 'user') !== actor.id
+        )) {
+          res.status(403).end();
+          return;
+        }
         const validated = validateApiRouteRequest(req, route);
         if (!validated.valid) {
           sendApiValidationErrors(req, res, validated.issues);
@@ -201,7 +209,10 @@ export function mountFigshareAdministrationRoutes(router: Router, input: Figshar
                 );
                 return { data: asListResponse(result) };
               }
-              case 'getSource': {
+              case 'updateSource': {
+              return { data: await input.vocabulary.updateSource(String(params.sourceId), body, context) };
+            }
+            case 'getSource': {
                 const source = await input.vocabulary.getSource(String(params.sourceId ?? ''), context);
                 return { data: source };
               }

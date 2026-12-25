@@ -11,36 +11,69 @@ import { ownGridFSDownload } from '../storage/ownGridFSDownload';
 /**
  * BrandingLogoService
  * - sanitizeAndValidate(fileBuf, contentType)
- * - putLogo({branding, portal, fileBuf, contentType}) -> storage key `${branding}/${portal}/images/logo.(ext)`
+ * - putLogo / putFavicon stage immutable draft objects for the route brand.
  */
+
+class LegacyReader {
+  private readonly active = new Set<Promise<unknown>>();
+  private closing = false;
+
+  quiesce(): void {
+    this.closing = true;
+  }
+
+  async drain(): Promise<void> {
+    this.quiesce();
+    while (this.active.size) await Promise.allSettled(this.active);
+  }
+
+  async read(operation: () => Promise<Buffer | null>): Promise<Buffer | null> {
+    if (this.closing) throw new Error('Legacy logo reader is draining.');
+    const pending = operation();
+    this.active.add(pending);
+    try {
+      return await pending;
+    } finally {
+      this.active.delete(pending);
+    }
+  }
+}
 
 export namespace Services {
   export class BrandingLogo {
     constructor(
       protected readonly input: {
         repository: BrandingRepository;
-        disk(): Disks.IDisk;
+        disk(): Pick<Disks.IDisk, 'getBytes' | 'put' | 'delete' | 'listAll' | 'getMetaData'>;
+        registerLegacyReader?(resource: {
+          quiesce(): void;
+          drain(): Promise<void>;
+          close(): Promise<void>;
+        }): boolean;
         legacyDatabase(): Promise<Db | null>;
         sanitize: Sanitizer.DomSanitizer['sanitize'];
-        config: { logoCacheTtlMs?: number; logoMaxBytes?: number; faviconMaxBytes?: number };
+        uploadImage(input: Parameters<import('./Branding').Services.Branding['uploadImage']>[0]):
+          ReturnType<import('./Branding').Services.Branding['uploadImage']>;
+        config: { typefaceOrphanGraceMs?: number; logoCacheTtlMs?: number; logoMaxBytes?: number; faviconMaxBytes?: number };
         log: ILogger;
       }
     ) {}
 
     /** In-memory placeholder storage keyed by storage identifier. */
     private _binaryById: Record<string, { buffer: Buffer; sha256: string; storedAt: number }> = {};
-    private readonly active = new Set<Promise<unknown>>();
+    private reader?: LegacyReader;
     private closing = false;
-    private readonly timers = new Set<ReturnType<typeof setTimeout>>();
+
     quiesce(): void {
       this.closing = true;
-      for (const timer of this.timers) clearTimeout(timer);
-      this.timers.clear();
+      this.reader?.quiesce();
     }
+
     async drain(): Promise<void> {
       this.quiesce();
-      while (this.active.size) await Promise.allSettled(this.active);
+      await this.reader?.drain();
     }
+
     async close(): Promise<void> {
       await this.drain();
       this._binaryById = {};
@@ -48,7 +81,7 @@ export namespace Services {
 
     private getCacheTtlMs(): number {
       const DEFAULT_LOGO_CACHE_TTL_MS = 24 * 60 * 60 * 1000;
-      const configured = this.input.config.logoCacheTtlMs ?? DEFAULT_LOGO_CACHE_TTL_MS;
+      const configured = _.get(this.input.config, 'logoCacheTtlMs', DEFAULT_LOGO_CACHE_TTL_MS);
       if (typeof configured === 'number' && configured > 0) {
         return configured;
       }
@@ -82,35 +115,6 @@ export namespace Services {
         return null;
       }
       return entry.buffer;
-    }
-
-    private scheduleSupersededFaviconCleanup(brandId: string, storageKey: string): void {
-      const cleanupTimer = setTimeout(() => {
-        this.timers.delete(cleanupTimer);
-        const pending = (async () => {
-          try {
-            const currentBrand = await this.input.repository.getBrand({ id: brandId });
-            if (_.get(currentBrand, 'favicon.storageKey') === storageKey) {
-              return;
-            }
-            const disk = this.input.disk();
-            const retainedBytes = Buffer.from(await disk.getBytes(storageKey));
-            await disk.delete(storageKey);
-            // Keep a fresh in-process copy for another full TTL so a request that
-            // captured the superseded metadata before cleanup can still complete.
-            this.setCache(storageKey, retainedBytes);
-          } catch (_error) {
-            this.input.log.warn(`BrandingLogoService failed to remove superseded favicon ${storageKey}:`);
-          }
-        })();
-        this.active.add(pending);
-        void pending.then(
-          () => this.active.delete(pending),
-          () => this.active.delete(pending)
-        );
-      }, this.getCacheTtlMs());
-      this.timers.add(cleanupTimer);
-      cleanupTimer.unref?.();
     }
 
     private isStorageNotFoundError(err: unknown): boolean {
@@ -149,22 +153,12 @@ export namespace Services {
       }
     }
 
-    private logoStorageKey(branding: string, portal: string, contentType: string): string {
-      const ext = this.extForContentType(contentType);
-      return `${branding}/${portal}/images/logo.${ext}`;
-    }
-
-    private faviconStorageKey(branding: string, portal: string, contentType: string, sha256: string): string {
-      const ext = this.extForContentType(contentType);
-      return `${branding}/${portal}/images/favicon-${sha256}-${crypto.randomUUID()}.${ext}`;
-    }
-
     getMaxBytes(): number {
-      return this.input.config.logoMaxBytes ?? 512 * 1024;
+      return _.get(this.input.config, 'logoMaxBytes', 512 * 1024);
     }
 
     getFaviconMaxBytes(): number {
-      return this.input.config.faviconMaxBytes ?? 256 * 1024;
+      return _.get(this.input.config, 'faviconMaxBytes', 256 * 1024);
     }
 
     allowedContentTypes = new Set(['image/png', 'image/jpeg', 'image/svg+xml']);
@@ -235,105 +229,125 @@ export namespace Services {
       return { ok: true, sha256, sanitizedBuffer: outBuffer, warnings, finalContentType: finalCt };
     }
 
-    async putLogo(opts: { branding: string; portal: string; fileBuffer: Buffer; contentType: string }): Promise<{
-      hash: string;
-      gridFsId: string;
-      storageKey: string;
+    /** All upload callers stage immutable brand-scoped objects; never overwrite live bytes. */
+    async putLogo(opts: {
+      branding: string;
+      portal: string;
+      fileBuffer: Buffer;
       contentType: string;
-      updatedAt: string;
-    }> {
-      const brand = await this.input.repository.getBrand({ name: opts.branding });
-      if (!brand) throw new Error('branding-not-found');
-      const { ok, sha256, sanitizedBuffer, errors, finalContentType } = await this.sanitizeAndValidate(
-        opts.fileBuffer,
-        opts.contentType
-      );
-      const errorList = errors ?? [];
-      if (!ok) throw new Error('logo-invalid: ' + errorList.join(','));
+      expectedDraftRevision?: number;
+    }) {
+      return this.putDraftImage('logo', opts);
+    }
 
-      const resolvedContentType = finalContentType ?? opts.contentType;
-      const storageKey = this.logoStorageKey(opts.branding, opts.portal, resolvedContentType);
+    async putFavicon(opts: {
+      branding: string;
+      portal: string;
+      fileBuffer: Buffer;
+      contentType: string;
+      expectedDraftRevision?: number;
+    }) {
+      return this.putDraftImage('favicon', opts);
+    }
 
-      await this.input.disk().put(storageKey, sanitizedBuffer!, { contentType: resolvedContentType });
-
-      this.setCache(storageKey, sanitizedBuffer!);
-      const meta = {
-        gridFsId: storageKey,
-        storageKey,
-        sha256,
-        contentType: resolvedContentType,
-        updatedAt: new Date().toISOString(),
-      };
-      await this.input.repository.setBrandAssets(brand.id, { logo: meta });
+    private async putDraftImage(
+      kind: 'logo' | 'favicon',
+      opts: {
+        branding: string;
+        portal: string;
+        fileBuffer: Buffer;
+        contentType: string;
+        expectedDraftRevision?: number;
+      }
+    ) {
+      const state = await this.input.uploadImage({ ...opts, kind });
+      const image = state.draft.images[kind]!;
       return {
-        hash: sha256!,
-        gridFsId: storageKey,
-        storageKey,
-        contentType: resolvedContentType,
-        updatedAt: meta.updatedAt,
+        hash: image.sha256!,
+        gridFsId: image.storageKey!,
+        storageKey: image.storageKey!,
+        contentType: image.contentType!,
+        updatedAt: image.updatedAt!,
+        state,
       };
     }
 
-    async putFavicon(opts: { branding: string; portal: string; fileBuffer: Buffer; contentType: string }): Promise<{
-      hash: string;
-      gridFsId: string;
-      storageKey: string;
-      contentType: string;
-      updatedAt: string;
-    }> {
-      const brand = await this.input.repository.getBrand({ name: opts.branding });
-      if (!brand) throw new Error('branding-not-found');
-      const { ok, sha256, sanitizedBuffer, errors, finalContentType } = await this.sanitizeAndValidate(
-        opts.fileBuffer,
-        opts.contentType,
-        { allowed: this.faviconAllowedContentTypes, maxBytes: this.getFaviconMaxBytes() }
+    async storeDraftImage(brandId: string, kind: 'logo' | 'favicon', fileBuffer: Buffer, contentType: string) {
+      const result = await this.sanitizeAndValidate(
+        fileBuffer,
+        contentType,
+        kind === 'favicon'
+          ? { allowed: this.faviconAllowedContentTypes, maxBytes: this.getFaviconMaxBytes() }
+          : undefined
       );
-      const errorList = errors ?? [];
-      if (!ok) throw new Error('favicon-invalid: ' + errorList.join(','));
-
-      const resolvedContentType = finalContentType ?? opts.contentType;
-      const storageKey = this.faviconStorageKey(opts.branding, opts.portal, resolvedContentType, sha256!);
-
-      await this.input.disk().put(storageKey, sanitizedBuffer!, { contentType: resolvedContentType });
-
-      this.setCache(storageKey, sanitizedBuffer!);
-      const meta = {
-        gridFsId: storageKey,
+      if (!result.ok) throw new Error(kind + '-invalid: ' + (result.errors ?? []).join(','));
+      const resolvedContentType = result.finalContentType ?? contentType;
+      const storageKey = `branding-images/${brandId}/${kind}/${crypto.randomUUID()}.${this.extForContentType(resolvedContentType)}`;
+      await this.input.disk().put(storageKey, result.sanitizedBuffer!, {
+        contentType: resolvedContentType,
+      });
+      return {
         storageKey,
-        sha256,
+        gridFsId: storageKey,
+        sha256: result.sha256!,
         contentType: resolvedContentType,
         updatedAt: new Date().toISOString(),
       };
-      try {
-        await this.input.repository.setBrandAssets(brand.id, { favicon: meta });
-      } catch (error) {
+    }
+
+    /** Reclaim abandoned uploads and objects pruned out of history after the same
+     * grace period as fonts. A fresh reference read precedes each deletion. */
+    async reconcileAssets(options?: {
+      now?: number;
+      graceMs?: number;
+    }): Promise<{ deleted: number; failures: number }> {
+      const disk = this.input.disk();
+      const now = options?.now ?? Date.now();
+      const grace = options?.graceMs ?? _.get(this.input.config, 'typefaceOrphanGraceMs', 86400000);
+      const keys: string[] = [];
+      let paginationToken: string | undefined;
+      do {
+        const page = await disk.listAll('branding-images/', {
+          recursive: true,
+          ...(paginationToken ? { paginationToken } : {}),
+        });
+        for (const entry of page.objects)
+          keys.push(typeof entry === 'string' ? entry : String((entry as { key?: string }).key ?? ''));
+        paginationToken = page.paginationToken;
+      } while (paginationToken);
+      const result = { deleted: 0, failures: 0 };
+      for (const key of keys) {
+        const match = /^branding-images\/([^/]+)\/(logo|favicon)\/[a-f0-9-]+\.(png|jpg|svg|ico)$/.exec(key);
+        if (!match) continue;
         try {
-          await this.input.disk().delete(storageKey);
-          delete this._binaryById[storageKey];
-        } catch (_cleanupError) {
-          this.input.log.warn(`BrandingLogoService failed to remove unreferenced favicon ${storageKey}:`);
+          const metadata = await disk.getMetaData(key);
+          if (now - metadata.lastModified.getTime() < grace) continue;
+          const brand = await this.input.repository.getBrand({ id: match[1] });
+          const histories = await this.input.repository.listHistories(match[1]);
+          const images = [
+            brand?.logo,
+            brand?.favicon,
+            ...Object.values(brand?.draftImages ?? {}),
+            ...histories.flatMap(row => Object.values(row.images ?? {})),
+          ];
+          if (images.some(image => image?.storageKey === key)) continue;
+          await disk.delete(key);
+          result.deleted += 1;
+        } catch (error) {
+          if (this.isStorageNotFoundError(error)) continue;
+          result.failures += 1;
+          this.input.log.warn('Branding image reconciliation failed', error);
         }
-        throw error;
       }
-      const previousStorageKey = _.get(brand, 'favicon.storageKey') as string | undefined;
-      if (previousStorageKey && previousStorageKey !== storageKey) {
-        this.scheduleSupersededFaviconCleanup(brand.id, previousStorageKey);
-      }
-      return {
-        hash: sha256!,
-        gridFsId: storageKey,
-        storageKey,
-        contentType: resolvedContentType,
-        updatedAt: meta.updatedAt,
-      };
+      return result;
     }
 
     getBinary(id: string): Buffer | null {
       return this.getFromCache(id);
     }
 
-    async getBinaryAsync(id: string, expectedSha256?: string): Promise<Buffer | null> {
-      const mem = this.getFromCache(id, expectedSha256);
+    async getBinaryAsync(id: string, expectedSha256?: string, fresh = false): Promise<Buffer | null> {
+      const mem = fresh ? null : this.getFromCache(id, expectedSha256);
       if (mem) return mem;
 
       try {
@@ -348,7 +362,7 @@ export namespace Services {
         return buf;
       } catch (error) {
         if (!this.isStorageNotFoundError(error)) {
-          this.input.log.warn('BrandingLogoService.getBinaryAsync storage read failed:');
+          this.input.log.warn('BrandingLogoService.getBinaryAsync storage read failed:', error);
         }
         if (this.isLegacyGridFsObjectId(id)) {
           return this.getLegacyGridFsBinary(id);
@@ -386,13 +400,23 @@ export namespace Services {
 
     private async getLegacyGridFsBinary(id: string): Promise<Buffer | null> {
       if (this.closing) throw new Error('Legacy logo reader is draining.');
-      const pending = this.readLegacyGridFsBinary(id);
-      this.active.add(pending);
-      void pending.then(
-        () => this.active.delete(pending),
-        () => this.active.delete(pending)
-      );
-      return pending;
+      if (!this.reader) {
+        const reader = new LegacyReader();
+        // Registration is an admission boundary, outside the storage error handler.
+        if (this.input.registerLegacyReader && !this.input.registerLegacyReader({
+          quiesce: () => reader.quiesce(),
+          drain: () => reader.drain(),
+          close: async () => {
+            await reader.drain();
+            if (this.reader === reader) {
+              this._binaryById = {};
+              this.reader = undefined;
+            }
+          },
+        })) return null;
+        this.reader = reader;
+      }
+      return this.reader.read(() => this.readLegacyGridFsBinary(id));
     }
 
     private async readLegacyGridFsBinary(id: string): Promise<Buffer | null> {

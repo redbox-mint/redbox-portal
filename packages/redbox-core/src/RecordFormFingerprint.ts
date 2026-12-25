@@ -1,3 +1,8 @@
+import { get } from 'lodash';
+import type { FormConfigFrame, ReusableFormDefinitions } from '@researchdatabox/sails-ng-common';
+import type { FormAttributes } from './persistence/rows';
+import type { RecordRelation } from './config/recordtype.config';
+import { cachedRelatedDisplayDeclarations, bindRelatedDisplayContract } from './related-records/display-descriptors';
 import { createHash } from 'node:crypto';
 import { isRecordFormFingerprint, type RecordFormFingerprint } from '@researchdatabox/sails-ng-common';
 
@@ -9,6 +14,10 @@ const RECORD_FORM_FINGERPRINT_MAX_NODES = 50_000;
  * Accessors are never invoked and the serialized contract is never retained.
  */
 export function formatRecordFormFingerprint(value: unknown): RecordFormFingerprint | undefined {
+  return fingerprint(value).value;
+}
+
+function fingerprint(value: unknown): { value?: RecordFormFingerprint; bytes: number; nodes: number } {
   const hash = createHash('sha256');
   const seen = new WeakSet<object>();
   let bytes = 0;
@@ -92,9 +101,45 @@ export function formatRecordFormFingerprint(value: unknown): RecordFormFingerpri
   };
 
   walk(value);
-  if (!bounded) return undefined;
+  if (!bounded) return { bytes, nodes };
   const fingerprint = `sha256:${hash.digest('hex')}`;
-  return isRecordFormFingerprint(fingerprint) ? fingerprint : undefined;
+  return { value: isRecordFormFingerprint(fingerprint) ? fingerprint : undefined, bytes, nodes };
+}
+
+/** Compose individually bounded form contracts without treating a catalogue as one form.
+ * Even for scoped discovery, hash the full reusable-definition snapshot. Overrides
+ * and hook contributors can introduce reusable references during compilation, so
+ * the pre-compilation fingerprint has no complete dependency list to narrow.
+ */
+export function formatRecordFormCatalogueFingerprint(
+  candidates: readonly unknown[],
+  reusableFormDefinitions: unknown
+): RecordFormFingerprint | undefined {
+  if (candidates.length > 100) return undefined;
+  const reusable = formatRecordFormFingerprint(reusableFormDefinitions);
+  if (!reusable) return undefined;
+  const forms = candidates.map(candidate => formatRecordFormFingerprint(candidate));
+  if (forms.some(fingerprint => !fingerprint)) return undefined;
+  return formatRecordFormFingerprint({ forms, reusable });
+}
+
+/** Partition a grid snapshot into bounded fields/contracts before hashing its summary.
+ * Retains each 1 MiB/50k-node part bound and an aggregate 8 MiB/250k-node budget.
+ * Unlike a form, a catalogue may contain 1,000 fields across 100 read variants.
+ */
+export function formatRecordGridFingerprint(parts: readonly unknown[]): RecordFormFingerprint | undefined {
+  if (parts.length > 1104) return undefined;
+  let bytes = 0;
+  let nodes = 0;
+  const hashes: RecordFormFingerprint[] = [];
+  for (const part of parts) {
+    const result = fingerprint(part);
+    bytes += result.bytes;
+    nodes += result.nodes;
+    if (!result.value || bytes > 8_388_608 || nodes > 250_000) return undefined;
+    hashes.push(result.value);
+  }
+  return formatRecordFormFingerprint(hashes);
 }
 
 interface RecordFingerprintWorkflowStep {
@@ -103,18 +148,20 @@ interface RecordFingerprintWorkflowStep {
   hidden?: boolean;
   config?: unknown;
 }
+
 interface RecordFingerprintInput {
-  loadForm(name: string, brand: string): Promise<import('./persistence/rows').FormAttributes | null>;
+  loadForm(name: string, brand: string): Promise<FormAttributes | null>;
   loadWorkflowSteps(type: Record<string, unknown>): Promise<readonly RecordFingerprintWorkflowStep[]>;
   readonly reusableFormDefinitions?: unknown;
   readonly validatorDefinitions?: unknown;
 }
+
 /** Configuration composition shared by delivery and authoritative save checks. */
 export async function resolveRecordFormFingerprint(
   input: RecordFingerprintInput,
   record: Record<string, unknown>,
   recordType: Record<string, unknown>,
-  sourceForm?: import('./persistence/rows').FormAttributes
+  sourceForm?: FormAttributes
 ): Promise<string | undefined> {
   const metaMetadata = (
     record.metaMetadata && typeof record.metaMetadata === 'object' && !Array.isArray(record.metaMetadata)
@@ -133,31 +180,51 @@ export async function resolveRecordFormFingerprint(
   if (!form) return undefined;
   const workflowSteps = (await input.loadWorkflowSteps(recordType)) ?? [];
   const workflowFormContract = workflowSteps
-    .map(step => {
-      const workflowStep = step as unknown as RecordFingerprintWorkflowStep;
-      return {
-        name: String(workflowStep.name ?? '').trim(),
-        starting: workflowStep['starting'] === true,
-        hidden: workflowStep['hidden'] === true,
-        config: workflowStep.config ?? {},
-      };
-    })
+    .map(step => ({
+      name: String(step.name ?? '').trim(),
+      starting: step.starting === true,
+      hidden: step.hidden === true,
+      config: step.config ?? {},
+    }))
     .sort((first, second) => first.name.localeCompare(second.name));
-  return formatRecordFormFingerprint({
+  // The cache key and its declarations must observe the same provider values.
+  const sourceConfiguration = form.configuration;
+  const configuration = sourceConfiguration ? { ...sourceConfiguration } : sourceConfiguration;
+  if (configuration) {
+    configuration.type = String(configuration.type ?? '').trim() ||
+      String(metaMetadata.type ?? recordType.name ?? '').trim();
+  }
+  const reusableFormDefinitions = input.reusableFormDefinitions ?? {};
+  const fingerprintInput = {
     recordType: String(recordType.name ?? '').trim(),
     recordValidation: recordType.recordValidation,
     currentWorkflow: {
-      stage: String((record.workflow as Record<string, unknown> | undefined)?.stage ?? '').trim() || undefined,
+      stage: String(get(record, 'workflow.stage', '')).trim() || undefined,
       form: String(metaMetadata.form ?? '').trim(),
     },
     workflowFormContract,
     form: {
-      id: form.id,
+      // Bootstrap can replace this row with identical configuration.
       name: form.name,
       branding: form.branding,
-      configuration: form.configuration,
+      configuration,
     },
-    reusableFormDefinitions: input.reusableFormDefinitions ?? {},
+    reusableFormDefinitions,
     validatorDefinitions: input.validatorDefinitions ?? [],
-  });
+  };
+  const configurationFingerprint = formatRecordFormFingerprint(fingerprintInput);
+  if (!configurationFingerprint) return undefined;
+  const declarations = cachedRelatedDisplayDeclarations(
+    configurationFingerprint,
+    configuration as FormConfigFrame,
+    reusableFormDefinitions as ReusableFormDefinitions
+  );
+  // Legacy forms return the exact existing digest, without a second hash or compilation.
+  if (!declarations) return configurationFingerprint;
+  const relatedContract = bindRelatedDisplayContract(
+    declarations,
+    String(recordType.name ?? ''),
+    (recordType.relatedTo ?? []) as readonly RecordRelation[]
+  );
+  return formatRecordFormFingerprint({ ...fingerprintInput, relatedRecords: relatedContract });
 }

@@ -1,4 +1,3 @@
-import checkDiskSpace from 'check-disk-space';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import type { Request, Response, Router, RequestHandler } from 'express';
 import { Server as TusServer } from '@tus/server';
@@ -32,6 +31,8 @@ export interface ResumableUploadsInput {
   disk: Disks.IDisk;
   records: Pick<RecordsService, 'getMeta' | 'hasEditAccess'>;
   maxSize: number;
+  maxChunkSize?: number;
+  maxChunkBytes?: number;
   stagingFilesystem?: { root: string; reserveBytes: number };
   origins: readonly string[];
   rootContext?: string;
@@ -54,7 +55,9 @@ export class ResumableUploads {
     this.datastore = new TusStorageManagerDataStore({
       disk: input.disk,
       logger: input.log,
-      maxChunkBytes: 32 * 1024 * 1024,
+      maxSize: input.maxSize,
+      maxChunkSize: input.maxChunkSize,
+      maxChunkBytes: input.maxChunkBytes ?? 32 * 1024 * 1024,
     });
     const current = () => {
       const value = this.context.getStore();
@@ -96,7 +99,7 @@ export class ResumableUploads {
         return {};
       },
       onResponseError: (_req, error) => {
-        const code = 'status_code' in error ? error.status_code : 500;
+        const code = error && typeof error === 'object' && 'status_code' in error ? error.status_code : 500;
         return {
           status_code: code,
           body:
@@ -108,6 +111,10 @@ export class ResumableUploads {
         };
       },
     });
+  }
+  protected async checkDiskSpace(root: string): Promise<{ free: number }> {
+    const { checkDiskSpace } = await import('check-disk-space');
+    return checkDiskSpace(root);
   }
   handle(req: Request, res: Response): Promise<void> {
     if (this.closing) {
@@ -161,7 +168,7 @@ export class ResumableUploads {
     const length = req.headers['upload-length'];
     if (this.input.stagingFilesystem && length !== undefined && typeof length === 'string' && /^\d+$/.test(length)) {
       const { root, reserveBytes } = this.input.stagingFilesystem;
-      const { free } = await checkDiskSpace(root);
+      const { free } = await this.checkDiskSpace(root);
       if (free <= Number(length) + reserveBytes) {
         sendApiErrors(req, res, 500, [{ detail: 'not-enough-disk-space' }]);
         return;
@@ -170,6 +177,8 @@ export class ResumableUploads {
     const prefix =
       (this.input.rootContext ? '/' + this.input.rootContext.replace(/^\/+|\/+$/g, '') : '') +
       req.path.replace(/\/attach(?:\/[^/]+)?\/?$/, '');
+    // An asynchronous ownership or space check may outlive the connection.
+    if (req.aborted || res.destroyed) return;
     const original = req.url;
     req.url = '/attach' + (id ? '/' + encodeURIComponent(String(id)) : '');
     try {

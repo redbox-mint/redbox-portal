@@ -2,7 +2,7 @@ networks:
   main:
 
 x-bruno-service: &bruno-service
-  image: node:26.12.1-bookworm@sha256:5c4012d11d9857c42713ba511fbc19645cac1706bb710d51d42b0d301dff7f88
+  image: node:26.14.0-bookworm@sha256:9f86aa4ebc43c4d83c6c53ed61ec5b969a5204c6c59af9ff36a1d566b9b6218f
   pull_policy: 'missing'
   volumes:
     - "../../.tmp/junit/backend-bruno:/opt/junit/backend-bruno"
@@ -67,7 +67,7 @@ x-rbportal-service: &rbportal-service
     - "../../package-lock.json:/opt/redbox-portal/package-lock.json:ro"
   stop_grace_period: 30m
   healthcheck:
-    test: ["CMD-SHELL", "curl http://localhost:1500/default/rdmp/home"]
+    test: ["CMD-SHELL", "curl -fsS http://localhost:1500/readyz"]
     interval: '10s'
     timeout: '5s'
     retries: 10
@@ -114,7 +114,7 @@ services:
   mongodb:
     volumes:
       - '../resources/mongodb-persistence-indexes.js:/docker-entrypoint-initdb.d/20-persistence-indexes.js:ro'
-    image: mongo:9.0.4@sha256:dc28ed5a9d0fc616903c3f463bb1e53b92b49f441721b91926e87d90bf957ce8
+    image: mongo:9.0.4@sha256:452bdaf2127b8ff851e31410a267809b9829eded219979f2210e7c7efb85a058
     pull_policy: 'missing'
     networks:
       main:
@@ -122,7 +122,7 @@ services:
           - mongodb
     # No published ports needed in CI
     healthcheck:
-      test: [ 'CMD-SHELL', "echo 'db.runCommand(\"ping\").ok' | mongosh" ]
+      test: ['CMD', 'mongosh', '--quiet', '--host', 'mongodb', '--eval', 'quit(db.adminCommand({ping:1}).ok === 1 ? 0 : 1)']
       interval: '10s'
       timeout: '5s'
       retries: 10

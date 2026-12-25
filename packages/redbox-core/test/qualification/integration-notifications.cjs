@@ -4,24 +4,48 @@ const { createServer } = require('node:net');
 const path = require('node:path');
 const { MongoClient } = require('mongodb');
 const { nothingLogger: log } = require('@researchdatabox/sails-ng-common');
+assert.equal(global.sails, undefined);
 const { Services: Notifications } = require('../../dist/integrations/IntegrationNotifications');
 const { integrationNotificationState } = require('../../dist/integrations/IntegrationNotificationState');
 const { Services: Email } = require('../../dist/integrations/Email');
+const { Services: Core } = require('../../dist/CoreService');
+const { CoreBase } = require('../../dist/CoreBase');
+const { Services: Sanitizers } = require('../../dist/forms/DomSanitizer');
+const { dompurify } = require('../../dist/config/dompurify.config');
+const { readEmailTemplateDefault } = require('../../dist/services/EmailTemplateService');
 const { emailnotification } = require('../../dist/config/emailnotification.config');
 const runtime = require('../../dist/persistence/runtime');
-const { initializeCachePersistence, getCacheEntryRepository } = require('../../dist/persistence/cache/runtime');
+const { initializeOwnedCachePersistence, getCacheEntryRepository } = require('../../dist/persistence/cache/runtime');
 const { ensureCachePersistenceIndex } = require('../../dist/persistence/cache/preflight');
+
+function assertStandalone() {
+  assert.equal(global.sails, undefined);
+  assert.equal(Object.getPrototypeOf(Email.Email), Core.Core.Service);
+  assert.equal(Object.getPrototypeOf(Core.Core.Service), CoreBase);
+  const bases = new Set([require.resolve('../../dist/CoreService'), require.resolve('../../dist/CoreBase')]);
+  for (const file of Object.keys(require.cache)) {
+    assert(!/[/\\](?:node_modules[/\\]sails|compat[/\\]sails)(?:[/\\]|\.js$)/.test(file));
+    if (/[/\\]Core(?:Base|Service)\.js$/.test(file)) assert(bases.has(file));
+  }
+}
 
 test(
   'notifications await SMTP and durable throttle state, survive reconstruction and clear on recovery',
   { timeout: 30000 },
   async () => {
-    assert.equal(process.version, 'v26.12.1');
+    assert.equal(process.version, 'v26.14.0');
     assert.equal(global.sails, undefined);
     const url = process.env.SR_NOTIFICATIONS_MONGO_URL;
     assert(url, 'SR_NOTIFICATIONS_MONGO_URL is required; qualification cannot skip');
     assert.equal(new URL(url).pathname, '/sr_p7_notifications');
-    const native = await new MongoClient(url).connect();
+    const endpoint = new URL(url);
+    assert.equal(endpoint.protocol, 'mongodb:');
+    assert(['localhost', '127.0.0.1', '[::1]'].includes(endpoint.hostname));
+    assert(!endpoint.search);
+    const native = new MongoClient(url, { directConnection: true });
+    const sanitizer = new Sanitizers.DomSanitizer({ config: { dompurify }, log });
+    let ownsDatabase = false;
+    let pending;
     const owner = { config: { datastores: { mongodb: { url } } }, log };
     const messages = [];
     const received = Promise.withResolvers();
@@ -29,6 +53,7 @@ test(
     const sockets = new Set();
     const server = createServer(socket => {
       sockets.add(socket);
+      socket.on('error', () => socket.destroy());
       socket.on('close', () => sockets.delete(socket));
       socket.write('220 qualifier ESMTP\r\n');
       let pending = '',
@@ -57,23 +82,33 @@ test(
         }
       });
     });
-    await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
     try {
+      assertStandalone();
+      await native.connect();
+      await new Promise((resolve, reject) => {
+        server.once('error', reject);
+        server.listen(0, '127.0.0.1', resolve);
+      });
       assert.equal((await native.db().listCollections().toArray()).length, 0);
-      await runtime.initializePersistence(owner);
+      ownsDatabase = true;
+      runtime.initializeOwnedPersistence(owner);
       await ensureCachePersistenceIndex(owner);
-      await initializeCachePersistence(owner);
+      await initializeOwnedCachePersistence(owner);
       const repository = getCacheEntryRepository(owner);
-      const email = new Email.Email({
-        config: {
-          ...emailnotification,
-          settings: {
-            ...emailnotification.settings,
-            templateDir: path.resolve(__dirname, '../../../../views/emailTemplates') + '/',
-            serverOptions: { host: '127.0.0.1', port: server.address().port, secure: false },
-          },
+      const config = {
+        ...emailnotification,
+        settings: {
+          ...emailnotification.settings,
+          templateDir: path.resolve(__dirname, '../../../../views/emailTemplates') + '/',
+          serverOptions: { host: '127.0.0.1', port: server.address().port, secure: false },
         },
+      };
+      const email = new Email.Email({
+        config,
         log,
+        brand: id => ({ id, name: 'fixture' }),
+        resolveTemplate: async name => readEmailTemplateDefault(name, config),
+        sanitize: body => sanitizer.sanitizeEmail(body),
         templateContext: {},
         resolveHook: () => {
           throw new Error('Unexpected email hook');
@@ -82,6 +117,9 @@ test(
           throw new Error('Unexpected detached email');
         },
       });
+      assert.equal(email.logger, log);
+      assert.equal(email.hasInjectedLogger, true);
+      email.validateExposedConfig();
       const makeNotifications = () =>
         new Notifications.IntegrationNotificationService({
           log,
@@ -102,12 +140,12 @@ test(
         integrationAction: 'publish',
         status: 'failed',
       };
-      const pending = makeNotifications().dispatch({ attrs: { data: entry } });
+      pending = makeNotifications().dispatch({ attrs: { data: entry } });
       let complete = false;
-      void pending.then(() => {
+      const settled = pending.then(() => {
         complete = true;
       });
-      await received.promise;
+      await Promise.race([received.promise, settled]);
       assert.equal(complete, false, 'dispatch must await accepted SMTP I/O');
       const key = 'intnotif:qualified-brand:qualified-record:doi';
       assert.equal(await repository.findByName(key), null);
@@ -127,18 +165,29 @@ test(
       assert(messages[1].includes('Integration Recovery'));
       await repository.updateByName(key, { name: key, data: persisted.data, ts_added: 0 });
       assert.equal(await integrationNotificationState(repository, 31536000).get(key), null);
-      assert.equal(global.sails, undefined);
-      assert(!Object.keys(require.cache).some(file => /[/\\](CoreBase|CoreService|compat[/\\]sails[/\\])/.test(file)));
-      console.log(
-        JSON.stringify({ smtpDeliveries: messages.length, reconstructedSuppression: true, recoveryCleared: true })
-      );
+      assertStandalone();
     } finally {
       release.resolve();
-      await runtime.cleanupPersistence(owner);
-      for (const socket of sockets) socket.destroy();
-      await new Promise(resolve => server.close(resolve));
-      await native.db().dropDatabase();
-      await native.close();
+      const failures = [];
+      async function clean(operation) {
+        try { await operation(); } catch (error) { failures.push(error); }
+      }
+      await clean(async () => {
+        const stopped = server.listening ? new Promise((resolve, reject) => {
+          server.close(error => error ? reject(error) : resolve());
+        }) : undefined;
+        for (const socket of sockets) socket.destroy();
+        await stopped;
+      });
+      await clean(() => pending);
+      await clean(() => sanitizer.close());
+      if (ownsDatabase) {
+        await clean(() => runtime.cleanupPersistence(owner));
+        await clean(() => native.db().dropDatabase());
+      }
+      await clean(() => native.close());
+      await clean(assertStandalone);
+      if (failures.length) throw new AggregateError(failures, 'Notification fixture cleanup failed');
     }
   }
 );

@@ -1,3 +1,4 @@
+const { cleanup, listen, closeServer } = require('./provider-cleanup.cjs');
 const assert = require('node:assert/strict');
 const { test } = require('node:test');
 const { createServer } = require('node:http');
@@ -11,16 +12,18 @@ const programs = require('../../dist/integrations/doi/runtime');
 const { makeClientLayer } = require('../../dist/services/doi-v2/http');
 const { brandingConfigurationDefaults } = require('../../dist/config/brandingConfigurationDefaults.config');
 const { createDefaultBinding: binding } = require('../../dist/configmodels/DoiPublishing');
-const storageHook = require('@researchdatabox/sails-hook-redbox-storage-mongo/extension');
+const { openStorage } = require('./provider-storage.cjs');
 const runtime = require('../../dist/persistence/runtime');
 
 test('owned DOI sends actual HTTP and awaits durable nested audit completion', { timeout: 30000 }, async () => {
-  assert.equal(process.version, 'v26.12.1');
+  assert.equal(process.version, 'v26.14.0');
   assert.equal(global.sails, undefined);
   const url = process.env.SR_DOI_MONGO_URL;
   assert(url, 'SR_DOI_MONGO_URL is required; qualification cannot skip');
   assert.equal(new URL(url).pathname, '/sr_p7_doi');
-  const native = await new MongoClient(url).connect();
+  assert(['127.0.0.1', '[::1]', 'localhost'].includes(new URL(url).hostname));
+  let storage, audits, empty = false;
+  const native = new MongoClient(url);
   const owner = { config: { datastores: { mongodb: { url }, redboxStorage: { url } } }, log };
   const requested = Promise.withResolvers();
   const releaseHttp = Promise.withResolvers();
@@ -41,28 +44,20 @@ test('owned DOI sends actual HTTP and awaits durable nested audit completion', {
       )
     );
   });
-  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  let publishing, draining;
   try {
+    await native.connect();
+    await listen(server);
     assert.equal((await native.db().listCollections().toArray()).length, 0);
-    await runtime.initializePersistence(owner);
-    await storageHook.ensurePrismaStagedStorageIndexes(owner);
+    empty = true;
+    storage = await openStorage(url);
+    runtime.initializeOwnedPersistence(owner);
+    assert.equal(owner.config.beforeShutdown, undefined);
     const unexpected = () => {
       throw new Error('Unused provider collaborator invoked');
     };
-    const module = storageHook.createMongoStorageModule({
-      owner,
-      collaborators: {
-        log,
-        recordTypes: { get: unexpected },
-        forms: { getFormByName: unexpected },
-        disks: {},
-        translate: key => key,
-        exportMaxRecords: () => 100,
-      },
-    });
-    await module.initialize();
-    const audits = new Audits.IntegrationAuditService({
-      storage: module.storage,
+    audits = new Audits.IntegrationAuditService({
+      storage,
       log,
       environment: 'integrationtest',
       enqueue: async (name, entry) => {
@@ -122,10 +117,11 @@ test('owned DOI sends actual HTTP and awaits durable nested audit completion', {
       translate: key => key,
       audit,
       configuration: {
+        resolveBrand: record => configResolution.resolveDoiPublishingBrand(configurationInput, record),
         record: record => configResolution.resolveDoiPublishingConfig(configurationInput, record),
         brand: brand => configResolution.resolveDoiPublishingConfigForBrand(configurationInput, brand),
       },
-      records: { updateMetaInternal: unexpected },
+      records: { updateMetaInternal: unexpected, enrichWithRelatedMetadata: unexpected },
       programs: {
         create: (...args) => programs.runCreateDoiProgram(execution, ...args),
         update: (...args) => programs.runUpdateDoiProgram(execution, ...args),
@@ -134,20 +130,22 @@ test('owned DOI sends actual HTTP and awaits durable nested audit completion', {
       },
     });
     const record = { redboxOid: 'qualified-record', metaMetadata: { brandId: 'qualified-brand' }, metadata: {} };
-    const publishing = doi.publishDoi('qualified-record', record);
+    publishing = doi.publishDoi('qualified-record', record);
     let finished = false;
-    void publishing.then(() => {
-      finished = true;
-    });
-    await requested.promise;
+    const settled = publishing.then(
+      () => { finished = true; },
+      () => { finished = true; },
+    );
+    await Promise.race([requested.promise, settled]);
     assert.equal(finished, false, 'provider I/O must be awaited');
     releaseHttp.resolve();
-    await notified.promise;
+    await Promise.race([notified.promise, settled]);
     assert.equal(finished, false, 'audit notification submission must be awaited');
     let drained = false;
-    const draining = audits.drain().then(() => {
+    draining = audits.drain().then(() => {
       drained = true;
     });
+    void draining.catch(() => {});
     await new Promise(resolve => setImmediate(resolve));
     assert.equal(drained, false);
     releaseNotification.resolve();
@@ -164,6 +162,7 @@ test('owned DOI sends actual HTTP and awaits durable nested audit completion', {
     assert.equal(requests[0].data.data.attributes.event, 'publish');
     await assert.rejects(doi.publishDoi('qualified-record', record), /doi-error-creating/);
     await audits.close();
+    await storage.close();
     const failed = await native.db().collection('integrationaudit').countDocuments({ status: 'failed' });
     assert.equal(failed, 2);
     assert.equal(notifications.length, 4);
@@ -182,13 +181,24 @@ test('owned DOI sends actual HTTP and awaits durable nested audit completion', {
         drainWaited: true,
       })
     );
+  } catch {
+    throw new Error('Provider qualification failed');
   } finally {
-    releaseHttp.resolve();
-    releaseNotification.resolve();
-    await runtime.cleanupPersistence(owner);
-    server.closeAllConnections();
-    await new Promise(resolve => server.close(resolve));
-    await native.db().dropDatabase();
-    await native.close();
+    await cleanup(
+      () => releaseHttp.resolve(),
+      () => releaseNotification.resolve(),
+      () => publishing,
+      () => draining,
+      () => audits?.drain(),
+      () => audits?.close(),
+      () => assert.equal(owner.config.beforeShutdown, undefined),
+      () => runtime.cleanupPersistence(owner),
+      () => assert.equal(runtime.persistenceStatus(owner).pools, 0),
+      () => storage?.close(),
+      () => server.closeAllConnections(),
+      () => closeServer(server),
+      () => empty && native.db().dropDatabase(),
+      () => native.close(),
+    );
   }
 });

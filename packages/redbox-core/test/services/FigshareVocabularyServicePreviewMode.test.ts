@@ -1,6 +1,3 @@
-import { figshareVocabularyInput } from '../helpers/figshareVocabularyInput';
-import { createDomainFixture } from './testHelper';
-let environment: any;
 import { repositoryFixtures } from '../helpers/repositoryFixtures';
 import {stubVocabularyPersistence} from '../fixtures/vocabulary-stubs';
 let expect: Chai.ExpectStatic;
@@ -47,14 +44,14 @@ describe('FigshareVocabularyService preview mode resolution', function () {
     return FigshareVocabularyService.resolvePreviewMode(input, BRAND);
   }
 
-  // Repository spies are shared by these focused suites; restore each captured entry.
-  const savedFixtures = new Map<string, unknown>();
+  // The shared setup helper installs its own `sails` mock and then removes it, which would
+  // strip the global fixture other suites depend on. Snapshot and restore instead.
+  const savedGlobals = new Map<string, unknown>();
 
   beforeEach(function () {
     stubVocabularyPersistence();
-    environment = createDomainFixture();
     for (const name of MODEL_GLOBALS) {
-      savedFixtures.set(name, repositoryFixtures[name]);
+      savedGlobals.set(name, (name === 'Vocabulary' || name === 'VocabularyEntry' ? repositoryFixtures : global as any)[name]);
     }
 
     sourceFindOne = sinon.stub().resolves(null);
@@ -69,19 +66,19 @@ describe('FigshareVocabularyService preview mode resolution', function () {
 
     delete require.cache[require.resolve('../../src/services/FigshareVocabularyService')];
     const { Services } = require('../../src/services/FigshareVocabularyService');
-    FigshareVocabularyService = new Services.FigshareVocabularyService(figshareVocabularyInput(environment));
+    FigshareVocabularyService = new Services.FigshareVocabularyService();
   });
 
   afterEach(function () {
     for (const name of MODEL_GLOBALS) {
-      const previous = savedFixtures.get(name);
+      const previous = savedGlobals.get(name);
       if (previous === undefined) {
-        delete repositoryFixtures[name];
+        delete (name === 'Vocabulary' || name === 'VocabularyEntry' ? repositoryFixtures : global as any)[name];
       } else {
-        repositoryFixtures[name] = previous;
+        (name === 'Vocabulary' || name === 'VocabularyEntry' ? repositoryFixtures : global as any)[name] = previous;
       }
     }
-    savedFixtures.clear();
+    savedGlobals.clear();
     sinon.restore();
   });
 

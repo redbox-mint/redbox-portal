@@ -4,7 +4,7 @@ import { once } from 'node:events';
 import { io, type Socket } from 'socket.io-client';
 import { of } from 'rxjs';
 import { ProgressSockets } from '../../src/http/express/progressSockets';
-import { initializePersistence, cleanupPersistence, runAcceptedPersistenceWork } from '../../src/persistence/runtime';
+import { initializeOwnedPersistence, cleanupPersistence, runAcceptedPersistenceWork } from '../../src/persistence/runtime';
 import type { AuthenticatedActor } from '../../src/http/express/identity';
 import type { RecordModel } from '../../src/model/storage/RecordModel';
 
@@ -22,7 +22,7 @@ describe('progress server transition table', function () {
   this.timeout(8000);
   for (const scenario of scenarios) it(scenario, async () => {
     const owner = { config: {}, log: { warn() {} } };
-    await initializePersistence(owner);
+    await initializeOwnedPersistence(owner);
     const actor: AuthenticatedActor = { id: 'user', username: 'user', roles: [{ id: 'role', brandId: 'brand' }] };
     let authentication: () => Promise<AuthenticatedActor | false> = async () => actor;
     let view = true;

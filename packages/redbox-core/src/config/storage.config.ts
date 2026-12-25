@@ -1,6 +1,6 @@
 /**
  * Storage Config Interface
- * (configuration.storage)
+ * (sails.config.storage)
  *
  * Storage service configuration with Flydrive v2 disk support.
  */
@@ -13,11 +13,9 @@ export interface FSDriverOptions {
 }
 
 export interface S3DriverOptions {
-  /** Omit explicit credentials to use the AWS default credential provider chain. */
   key?: string;
   secret?: string;
   bucket: string;
-  /** Omit to use the AWS region provider chain. */
   region?: string;
   endpoint?: string;
   forcePathStyle?: boolean;
@@ -72,6 +70,14 @@ export const storage: StorageConfig = {
   primaryDisk: 'primary',
   keyPrefix: 'attachments/',
   disks: {
+    exports: {
+      driver: 'gridfs',
+      config: {
+        datastore: 'mongodb',
+        bucketName: 'adminExports',
+        visibility: 'private',
+      },
+    },
     staging: {
       driver: 'fs',
       config: {

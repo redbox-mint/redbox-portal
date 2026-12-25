@@ -1,7 +1,6 @@
-import './sessionData';
 import { finished } from 'node:stream';
 import type { PersistenceOwner } from '../../persistence/owner';
-import { initializePersistence, registerPersistenceResource, mongoSessionDatabase } from '../../persistence/runtime';
+import { initializeOwnedPersistence, registerPersistenceResource, mongoSessionDatabase } from '../../persistence/runtime';
 import {
   beginHttpRequest,
   hasActiveHttpRequest,
@@ -46,7 +45,12 @@ export function composeHttpSession(
   sessionConfig: session.SessionOptions & { [key: string]: unknown },
   app?: PersistenceOwner,
   hostOwnsRequests = false
-) {
+): {
+  middleware: RequestHandler;
+  ready: Promise<unknown>;
+  drain(): Promise<void>;
+  read(id: string): Promise<session.SessionData | null | undefined>;
+} {
   let ready: Promise<unknown> = Promise.resolve();
   sessionConfig = buildRedboxSessionOptions(sessionConfig);
   const configured = sessionConfig.cookie;
@@ -75,7 +79,8 @@ export function composeHttpSession(
         },
       });
     if (!app) throw new Error('Initialize application persistence before creating MongoDB sessions.');
-    const database = initializePersistence(app).then(() => mongoSessionDatabase(app, sessionConfig));
+    initializeOwnedPersistence(app);
+    const database = mongoSessionDatabase(app, sessionConfig);
     // connect-mongo closes even borrowed clients. Give it a close-only facade;
     // every database operation still uses the real runtime-owned client.
     const clientPromise = database.then(

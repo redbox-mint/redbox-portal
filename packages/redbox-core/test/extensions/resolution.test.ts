@@ -1,7 +1,12 @@
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
 import express, { type Request, type Response } from 'express';
-import { resolveExtensions, type ExtensionProvider, type RedboxExtension } from '../../src/extensions';
+import {
+  canonicalHttpRoutePath,
+  resolveExtensions,
+  type ExtensionProvider,
+  type RedboxExtension,
+} from '../../src/extensions';
 
 const makeModule = (name: string, requires?: string[]) => ({
   name,
@@ -177,5 +182,67 @@ describe('v6 extension declarations', () => {
     assert.equal(result.routes.length, 1);
     assert.equal(result.routes[0].provider, 'hook');
     assert.throws(() => resolveExtensions([provider('missingHandler', { routes: [route] })]), /missing HTTP handler/);
+  });
+
+  it('preserves root, slash-only and long trailing slash matcher identities', () => {
+    const suffix = '/'.repeat(100000);
+    assert.notEqual(canonicalHttpRoutePath('/'), canonicalHttpRoutePath('//'));
+    assert.equal(canonicalHttpRoutePath(suffix), canonicalHttpRoutePath('//'));
+    assert.equal(canonicalHttpRoutePath('/items' + suffix), canonicalHttpRoutePath('/items'));
+  });
+
+  it('places explicit HEAD policy before GET and protects owned methods', () => {
+    const handlers = [{ name: 'read', create: () => () => {} }];
+    const get = { name: 'list', method: 'get', path: '/list', handler: 'read', access: 'public' } as const;
+    const head = { ...get, method: 'head', name: 'inspect', access: ['admin'] } as const;
+    const result = resolveExtensions([provider('a', { handlers, routes: [get] }), provider('b', { routes: [head] })]);
+    assert.deepEqual(
+      result.routes.map(item => item.declaration),
+      [head, get]
+    );
+    assert.throws(
+      () =>
+        resolveExtensions(
+          [provider('a', { handlers, routes: [get] })],
+          [],
+          [{ ...get, name: 'reserved', method: 'all' }]
+        ),
+      /collision/
+    );
+    assert.throws(
+      () =>
+        resolveExtensions(
+          [provider('a', { handlers, routes: [{ ...get, replaces: true }] })],
+          [],
+          [{ ...get, method: 'post' }]
+        ),
+      /retain its method/
+    );
+    for (const invalid of [{ method: ['get'] }, { access: undefined }, { access: [null] }, { access: new Array(1) }]) {
+      const route = { ...get, ...invalid } as unknown as typeof get;
+      assert.throws(
+        () => resolveExtensions([provider('a', { handlers, routes: [route] })]),
+        /invalid route|explicit public/
+      );
+    }
+  });
+
+  it('checks priorities and module prerequisites before creating handlers', () => {
+    const handlers = [{ name: 'read', requires: ['privateValue'], create: () => () => {} }];
+    const hook = provider('hook', { handlers });
+    for (const priority of [['unknown'], [''], [null], 'hook'])
+      assert.throws(() => resolveExtensions([hook], priority as string[]), /hookLoadPriority/);
+    assert.throws(() => resolveExtensions([hook, hook]), /duplicate provider/);
+    for (const invalid of [hook, provider('hook', { modules: [makeModule('a', ['privateValue'])] })])
+      assert.throws(
+        () => resolveExtensions([invalid]),
+        error => error instanceof Error && /missing/.test(error.message) && !error.message.includes('privateValue')
+      );
+    const modules = [makeModule('consumer', ['privateValue']), makeModule('privateValue')];
+    const result = resolveExtensions([provider('core', { modules }), hook]);
+    assert.deepEqual(
+      result.modules.map(item => item.declaration.name),
+      ['privateValue', 'consumer']
+    );
   });
 });

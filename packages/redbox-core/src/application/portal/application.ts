@@ -1,3 +1,36 @@
+import { own } from '../../configuration/resolution';
+import { mcpProvider, selectMcp } from './mcpOwner';
+import { apiVersion } from '../../http/express/responses';
+import * as renditions from '../../record-rendition-job';
+import { initializeOwnedRenditionJobPersistence } from '../../persistence/rendition-job/runtime';
+import { requestContext } from '../../http/express/policies';
+import { BrandingModel } from '../../model/storage/BrandingModel';
+import { initializeOwnedGenerationProvenancePersistence } from '../../persistence/generation-provenance/runtime';
+import { portalGenerationLaunch } from './generationLaunch';
+import { portalGenerationBootstrap } from './generationBootstrap';
+import { portalGenerationProfiles } from './generationProfiles';
+import { portalGenerationModels } from './generationModels';
+import { portalGenerationWorker } from './generationWorker';
+import { initializeOwnedGenerationProfilePersistence } from '../../persistence/generation-profile/runtime';
+import { initializeOwnedGenerationModelPersistence } from '../../persistence/generation-model/runtime';
+import { initializeOwnedKnowledgePersistence } from '../../persistence/knowledge/runtime';
+import { portalGenerationExpiry } from './generationExpiry';
+import { initializeOwnedGenerationRunPersistence } from '../../persistence/generation-run/runtime';
+import { portalExports } from './exports';
+import { initializeOwnedExportJobPersistence } from '../../persistence/export-job/runtime';
+import { portalMaintenanceJobs } from './maintenanceJobs';
+import { initializeOwnedSavedGridPersistence } from '../../persistence/saved-grid/runtime';
+import { initializeOwnedEmailPersistence } from '../../persistence/email/runtime';
+import { initializeOwnedBrandingPersistence } from '../../persistence/branding/runtime';
+import { initializeOwnedVocabularyPersistence } from '../../persistence/vocabulary/runtime';
+import { initializeOwnedIdentityPersistence } from '../../persistence/identity/runtime';
+import { initializeOwnedFigsharePersistence } from '../../persistence/figshare/runtime';
+import { initializeOwnedSiemPersistence } from '../../persistence/siem/runtime';
+import { initializeOwnedHarvestPersistence } from '../../persistence/harvest/runtime';
+import { initializeOwnedProgressPersistence } from '../../persistence/progress/runtime';
+import { initializeOwnedConfigurationPersistence } from '../../persistence/configuration/runtime';
+import { initializeOwnedReferencePersistence } from '../../persistence/reference/runtime';
+import { initializeOwnedMigrationPersistence } from '../../persistence/migration/runtime';
 import { integrationModule } from '../../extensions/integrationModule';
 import path from 'node:path';
 import { retainHttpRequestFollowup } from '../../middleware/requestLifetime';
@@ -11,12 +44,13 @@ import { loadPortalConfiguration } from '../../configuration/portal';
 import { ConfigModelRegistry, type ConfigModelInfo } from '../../configuration/ConfigModelRegistry';
 import type { PersistenceOwner } from '../../persistence/owner';
 import * as persistence from '../../persistence/runtime';
-import { initializeCachePersistence } from '../../persistence/cache/runtime';
-import { initializeStoragePersistence } from '../../persistence/storage/runtime';
+import { initializeOwnedCachePersistence } from '../../persistence/cache/runtime';
+import { initializeOwnedStoragePersistence } from '../../persistence/storage/owned';
 import { prepareSelectedPersistenceIndexes, type StorageIndexPreparation } from '../../persistence/maintenance';
 import {
   loadInstalledExtensionProviders,
   resolveExtensions,
+  type ResolvedExtensions,
   type ExtensionFactory,
   type ExtensionWork,
   type ResolvedRegistration,
@@ -34,6 +68,7 @@ import {
 } from '../../queues/migrateRecordHooks';
 import type { RecordModel } from '../../model/storage/RecordModel';
 import { portalDataPlan } from './data';
+import { selectReportingDemo, runReportingDemo } from './reportingDemo';
 import { portalProviderPlan } from './providers';
 import { portalRecordOperations } from './recordOperations';
 import { FormConfigExports as coreForms } from '../../form-config';
@@ -42,7 +77,13 @@ import { FormConfigExports as coreForms } from '../../form-config';
 export interface PortalPdfInput {
   readonly config: { readonly appUrl: string; readonly loginPath: string };
   readonly log: ILogger;
-  readonly datastreams: Pick<ReturnType<ReturnType<typeof portalDataPlan>['datastream']['get']>, 'addDatastream'>;
+  readonly datastreams: Pick<ReturnType<ReturnType<typeof portalDataPlan>['datastream']['get']>, 'addDatastream' | 'listDatastreams' | 'removeDatastream'>;
+  readonly records: Pick<ReturnType<ReturnType<typeof portalDataPlan>['records']['get']>, 'getMeta' | 'getAttachments' | 'hasViewAccess'>;
+  readonly renditions: ReturnType<typeof ownedRenditions>;
+  readonly executablePath?: string;
+  wake(): Promise<void>;
+  readonly apiVersion: typeof apiVersion;
+  context(req: Parameters<RequestHandler>[0]): ReturnType<typeof pdfContext>;
   readonly audit: Pick<
     ReturnType<ReturnType<typeof portalProviderPlan>['audits']['get']>,
     'startAudit' | 'completeAudit' | 'failAudit'
@@ -52,7 +93,60 @@ export interface PortalPdfInput {
   optionsForBrand(name: string): Readonly<Record<string, unknown>>;
   stagingDisk(): ReturnType<ReturnType<ReturnType<typeof portalDataPlan>['disks']['get']>['stagingDisk']>;
 }
+function ownedRenditions(owner: PersistenceOwner) {
+  type Key = renditions.RecordRenditionJobKey;
+  return {
+    register: (key: Key, options: Record<string, unknown>) => renditions.registerRecordRenditionJob(key, options, owner),
+    get: (key: Key) => renditions.getRecordRenditionJob(key, owner),
+    previous: (key: Key) => renditions.listPreviousRecordRenditions(key, owner),
+    claim: (worker: string) => renditions.claimRecordRenditionJob(worker, owner),
+  };
+}
+function pdfContext(req: Parameters<RequestHandler>[0]) {
+  const { actor, brand } = requestContext(req);
+  if (!actor) return undefined;
+  const roles = actor.roles.map(role => ({ id: role.id, name: role.name, branding: { id: role.brandId } }));
+  return { brand: Object.assign(new BrandingModel(), brand), user: { ...actor, roles }, roles };
+}
+export function selectedPdfOwner(resolved: Pick<ResolvedExtensions, 'modules' | 'handlers' | 'routes' | 'providers'>) {
+  const owner = resolved.modules.find(item => item.declaration.name === 'pdf');
+  const handler = resolved.handlers.find(item => item.declaration.name === 'pdfStatus');
+  const route = resolved.routes.find(item => item.declaration.name === 'pdfStatus');
+  const contributors = resolved.providers.filter(item =>
+    Object.hasOwn(item.declaration.jobs ?? {}, 'PDFService-ProcessSavedRenditions') ||
+    Object.hasOwn(item.declaration.jobs ?? {}, 'PDFService-CreatePDF'));
+  if (!owner && !handler && !route && !contributors.length) return undefined;
+  if (!owner || handler?.provider !== owner.provider || route?.provider !== owner.provider ||
+      route.declaration.handler !== 'pdfStatus' || route.declaration.method !== 'get' ||
+      route.declaration.path !== '/:branding/:portal/record/pdfStatus/:oid' ||
+      route.declaration.access === 'public' ||
+      route.declaration.access.join(',') !== 'nocache,brandingandportal,iswebserviceauthenticated,checkauth' ||
+      contributors.length !== 1 || contributors[0]?.name !== owner.provider ||
+      !Object.hasOwn(contributors[0].declaration.jobs ?? {}, 'PDFService-ProcessSavedRenditions') ||
+      !Object.hasOwn(contributors[0].declaration.jobs ?? {}, 'PDFService-CreatePDF'))
+    throw new Error('PDF status and saved dispatcher require one selected PDF owner.');
+  return owner;
+}
+
+export function bindPdfWorker(
+  jobs: Record<string, AgendaJobHandler>,
+  definitions: Readonly<Record<string, { fnName: string }>>,
+  selected: () => Pick<PortalPdfModule, 'processSavedVersionPdf'> | undefined
+): void {
+  const operation = 'pdfservice.processSavedVersionPdf';
+  if (Object.hasOwn(jobs, operation)) throw new Error('Duplicate PDF worker binding.');
+  if (definitions['PDFService-ProcessSavedRenditions']?.fnName !== operation)
+    throw new Error('Missing saved PDF dispatcher.');
+  jobs[operation] = async () => {
+    const provider = selected();
+    if (!provider) throw new Error('The selected PDF extension is unavailable.');
+    await provider.processSavedVersionPdf();
+  };
+}
+
 export interface PortalPdfModule extends ApplicationModule {
+  processSavedVersionPdf(): Promise<void>;
+  queueSavedVersionPdf(oid: string, record: RecordModel, options: Record<string, unknown>, user: unknown, revision?: number): Promise<unknown>;
   createPDF(oid: string, record: RecordModel, options: Record<string, unknown>, user: unknown): Observable<unknown>;
 }
 
@@ -99,7 +193,7 @@ export async function createPortalApplication(options: PortalApplicationOptions)
     env: options.env ?? process.env,
     argv: options.argv,
   });
-  const owner: PersistenceOwner = { config, log: options.log };
+  const owner = { config, log: options.log } satisfies PersistenceOwner;
   const models = new ConfigModelRegistry();
   const forms: Record<string, unknown> = { ...coreForms };
   for (const provider of installed.providers) {
@@ -171,6 +265,10 @@ export async function createPortalApplication(options: PortalApplicationOptions)
   let pdf: PortalPdfModule | undefined;
   const recordOperations: Record<string, unknown> = {
     ...operations.operations,
+    'pdf.queueSavedVersion': (...args: Parameters<PortalPdfModule['queueSavedVersionPdf']>) => {
+      if (!pdf) throw new Error('The selected PDF extension is unavailable.');
+      return pdf.queueSavedVersionPdf(...args);
+    },
     'pdf.create': (...args: Parameters<PortalPdfModule['createPDF']>) => {
       if (!pdf) throw new Error('The selected PDF extension is unavailable.');
       return pdf.createPDF(...args);
@@ -180,7 +278,19 @@ export async function createPortalApplication(options: PortalApplicationOptions)
   function resolveHook(name: string): unknown {
     return lookup(recordOperations, name, 'record operation');
   }
+  const expiry = portalGenerationExpiry(owner);
+  const generationModels = portalGenerationModels(owner, data, options.env ?? process.env);
+  const backgroundExports = portalExports(owner, config, data);
   const jobs: Record<string, AgendaJobHandler> = {
+    ...backgroundExports.jobs,
+    ...expiry.jobs,
+    ...portalGenerationWorker(owner, data, options.env ?? process.env),
+    ...portalMaintenanceJobs({
+      harvest: () => data.harvest.get(),
+      records: () => data.records.get(),
+      vocabulary: () => providers.figshareVocabulary.get(),
+      logos: () => data.reference.logos.get(),
+    }),
     'solrsearchservice.solrAddOrUpdate': async job => {
       await data.search
         .get()
@@ -238,9 +348,8 @@ export async function createPortalApplication(options: PortalApplicationOptions)
     },
     ...options.bindings?.jobs,
   };
-  for (const job of Object.values(config.agendaQueue.jobs))
-    if (!Object.hasOwn(jobs, job.fnName)) throw new Error('Unregistered Agenda operation: ' + job.fnName);
   const plans = [...data.modules, ...providers.modules];
+  const ownedRoutes = portalOwnedHttpRoutes(config);
   const resolved = resolveExtensions(
     [
       {
@@ -248,11 +357,35 @@ export async function createPortalApplication(options: PortalApplicationOptions)
         root: options.appPath,
         declaration: { apiVersion: 1, modules: plans.map(plan => plan.declaration) },
       },
-      ...installed.providers,
+      ...installed.providers.map(provider => ({
+        ...provider,
+        declaration: {
+          ...provider.declaration,
+          ...(provider.declaration.modules ? {
+            modules: provider.declaration.modules.map(module => module.name === 'pdf'
+              ? { ...module, requires: [...new Set([...(module.requires ?? []), 'records', 'integrationAudits', 'appConfigs'])] }
+              : module),
+          } : {}),
+        },
+      })),
     ],
     installed.hookLoadPriority,
-    portalOwnedHttpRoutes(config)
+    ownedRoutes
   );
+  const mcp = selectMcp(resolved, installed.entrypoints, own(options.env ?? process.env, 'RBPORTAL_MCP_ENABLED', 'environment inputs'));
+  const pdfOwner = selectedPdfOwner(resolved);
+  if (pdfOwner) {
+    if (Object.hasOwn(options.bindings?.recordOperations ?? {}, 'pdf.queueSavedVersion'))
+      throw new Error('Duplicate saved PDF hook binding.');
+    bindPdfWorker(jobs, config.agendaQueue.jobs, () => pdf);
+  } else {
+    delete recordOperations['pdf.queueSavedVersion'];
+    if (Object.hasOwn(config.agendaQueue.jobs, 'PDFService-ProcessSavedRenditions') ||
+        Object.hasOwn(jobs, 'pdfservice.processSavedVersionPdf'))
+      throw new Error('Saved PDF dispatch requires a selected PDF owner.');
+  }
+  for (const job of Object.values(config.agendaQueue.jobs))
+    if (!Object.hasOwn(jobs, job.fnName)) throw new Error('Unregistered Agenda operation: ' + job.fnName);
   const storage = resolved.modules.find(item => item.declaration.name === 'storage');
   if (!storage) throw new Error('Select an installed storage extension.');
   const storageExports = installed.entrypoints.get(storage.provider);
@@ -264,6 +397,40 @@ export async function createPortalApplication(options: PortalApplicationOptions)
     throw new Error('Selected storage must export its explicit index preflight.');
   const preflight = storageExports as unknown as StorageIndexPreparation;
   const byName = new Map(plans.map(plan => [plan.declaration.name, plan]));
+  const pdfInput = (): PortalPdfInput => ({
+    config: { appUrl: config.server.publicUrl, loginPath: config.auth.loginPath },
+    log: options.log,
+    runAcceptedWork: operation => persistence.runAcceptedPersistenceWork(owner, operation),
+    apiVersion,
+    context: pdfContext,
+    executablePath: (options.env ?? process.env).PUPPETEER_EXECUTABLE_PATH,
+    renditions: ownedRenditions(owner),
+    wake: async () => { await data.queue.get().now('PDFService-ProcessSavedRenditions', undefined); },
+    records: {
+      getMeta: (...args) => data.records.get().getMeta(...args),
+      getAttachments: (...args) => data.records.get().getAttachments(...args),
+      hasViewAccess: (...args) => data.records.get().hasViewAccess(...args),
+    },
+    datastreams: {
+      addDatastream: (...args) => data.datastream.get().addDatastream(...args),
+      listDatastreams: (...args) => data.datastream.get().listDatastreams(...args),
+      removeDatastream: (...args) => data.datastream.get().removeDatastream(...args),
+    },
+    audit: {
+      startAudit: (...args) => providers.audits.get().startAudit(...args),
+      completeAudit: (...args) => providers.audits.get().completeAudit(...args),
+      failAudit: (...args) => providers.audits.get().failAudit(...args),
+    },
+    brandById: id => data.reference.branding.get().getBrandById(id),
+    optionsForBrand: name => {
+      const value: unknown = Reflect.get(
+        data.reference.appConfigs.get().getAppConfigurationForBrand(name),
+        'pdfgen'
+      );
+      return value && typeof value === 'object' ? { ...config.pdfgen, ...value } : { ...config.pdfgen };
+    },
+    stagingDisk: () => data.disks.get().stagingDisk(),
+  });
   const factories = resolved.modules.map(registration => {
     const plan = byName.get(registration.declaration.name);
     let create: () => ApplicationModule;
@@ -272,27 +439,8 @@ export async function createPortalApplication(options: PortalApplicationOptions)
     else if (registration.declaration.name === 'pdf')
       create = () => {
         const construct = registration.declaration.create as (input: PortalPdfInput) => PortalPdfModule;
-        const module = construct({
-          config: { appUrl: config.server.publicUrl, loginPath: config.auth.loginPath },
-          log: options.log,
-          runAcceptedWork: operation => persistence.runAcceptedPersistenceWork(owner, operation),
-          datastreams: { addDatastream: (...args) => data.datastream.get().addDatastream(...args) },
-          audit: {
-            startAudit: (...args) => providers.audits.get().startAudit(...args),
-            completeAudit: (...args) => providers.audits.get().completeAudit(...args),
-            failAudit: (...args) => providers.audits.get().failAudit(...args),
-          },
-          brandById: id => data.reference.branding.get().getBrandById(id),
-          optionsForBrand: name => {
-            const value: unknown = Reflect.get(
-              data.reference.appConfigs.get().getAppConfigurationForBrand(name),
-              'pdfgen'
-            );
-            return value && typeof value === 'object' ? { ...config.pdfgen, ...value } : { ...config.pdfgen };
-          },
-          stagingDisk: () => data.disks.get().stagingDisk(),
-        });
-        if (typeof module?.createPDF !== 'function') throw new Error('Selected PDF module has no PDF contract.');
+        const module = construct(pdfInput());
+        if (typeof module?.createPDF !== 'function' || typeof module.queueSavedVersionPdf !== 'function' || typeof module.processSavedVersionPdf !== 'function') throw new Error('Selected PDF module has no PDF contract.');
         pdf = module;
         return {
           initialize: () => module.initialize(),
@@ -329,12 +477,17 @@ export async function createPortalApplication(options: PortalApplicationOptions)
     },
     ...resolved.migrations.map(item => ({ name: item.declaration.name, source: item.provider, up: bindWork(item) })),
   ];
-  const extensionBootstrap = resolved.bootstrap.map(item => ({
+  const demo = selectReportingDemo(resolved, config, options, forms);
+  const extensionBootstrap = resolved.bootstrap.filter(item => item !== demo).map(item => ({
     name: item.declaration.name,
     requires: item.declaration.requires,
     run: bindWork(item),
   }));
-  const handlers = resolved.handlers.map(item => {
+  const handlers = resolved.handlers.filter(item => item.provider !== mcpProvider).map(item => {
+    if (item.declaration.name === 'pdfStatus' && item.provider === pdfOwner?.provider) {
+      const create = item.declaration.create as (input: PortalPdfInput) => RequestHandler;
+      return { name: item.declaration.name, create: () => create(pdfInput()) };
+    }
     if (!options.bindings?.handler) throw new Error('Bind extension HTTP handler: ' + item.declaration.name);
     return { name: item.declaration.name, create: options.bindings.handler(item) };
   });
@@ -386,23 +539,32 @@ export async function createPortalApplication(options: PortalApplicationOptions)
       if (!report.ready)
         throw new Error('Persistence indexes are not ready. Run explicit persistence:indexes maintenance.');
       for (const initialize of [
-        initializeCachePersistence,
-        persistence.initializeMigrationPersistence,
-        persistence.initializeReferencePersistence,
-        persistence.initializeConfigurationPersistence,
-        persistence.initializeProgressPersistence,
-        persistence.initializeHarvestPersistence,
-        persistence.initializeSiemPersistence,
-        persistence.initializeFigsharePersistence,
+        initializeOwnedCachePersistence,
+        initializeOwnedMigrationPersistence,
+        initializeOwnedReferencePersistence,
+        initializeOwnedConfigurationPersistence,
+        initializeOwnedProgressPersistence,
+        initializeOwnedHarvestPersistence,
+        initializeOwnedSiemPersistence,
+        initializeOwnedFigsharePersistence,
         (selectedOwner: PersistenceOwner) =>
-          persistence.initializeIdentityPersistence(selectedOwner, {
+          initializeOwnedIdentityPersistence(selectedOwner, {
             assignPendingAccess: user =>
               data.users.get().findAndAssignAccessToRecords(String(user.email), String(user.id)),
           }),
-        persistence.initializeVocabularyPersistence,
-        persistence.initializeBrandingPersistence,
+        initializeOwnedVocabularyPersistence,
+        initializeOwnedBrandingPersistence,
+        initializeOwnedEmailPersistence,
+        initializeOwnedSavedGridPersistence,
+        initializeOwnedExportJobPersistence,
+        ...(pdfOwner ? [initializeOwnedRenditionJobPersistence] : []),
+        initializeOwnedGenerationRunPersistence,
+        initializeOwnedGenerationProvenancePersistence,
+        initializeOwnedGenerationProfilePersistence,
+        initializeOwnedGenerationModelPersistence,
+        initializeOwnedKnowledgePersistence,
         (selectedOwner: PersistenceOwner) =>
-          initializeStoragePersistence(selectedOwner, {
+          initializeOwnedStoragePersistence(selectedOwner, {
             log: options.log,
             emitAccessEvent: entry => providers.security.get().emitFromAttachmentAudit({ ...entry }),
             retainFollowup: work => retainHttpRequestFollowup(owner, retainFollowup(work)),
@@ -419,11 +581,25 @@ export async function createPortalApplication(options: PortalApplicationOptions)
     coreBootstrap: data.reference.bootstrap,
     extensionBootstrap,
     postBootstrap: [
+      { name: 'generation-retention', run: expiry.bootstrap },
       ...data.reference.postBootstrap,
+      { name: 'generation-bootstrap', run: portalGenerationBootstrap(owner, data, generationModels, options.appPath) },
+      { name: 'background-exports', run: () => backgroundExports.service.init() },
       { name: 'figshare-vocabulary', run: () => providers.figshareVocabulary.get().bootstrapData() },
       ...(options.postBootstrap ?? []),
+      ...(demo ? [{
+        name: demo.declaration.name,
+        requires: demo.declaration.requires,
+        run: () => runReportingDemo(owner, data, forms['rdmp-reporting-demo'], demo.declaration.run, options.log),
+      }] : []),
     ],
   });
+  // Resolution already verified the canonical path and method of each named replacement.
+  const separateHeads = new Set(ownedRoutes.filter(route => route.separateHead).map(route => route.name));
+  const deferHead: RequestHandler = (req, _res, next) => {
+    if (req.method === 'HEAD') next('route');
+    else next();
+  };
   let handlerInstances: Map<string, RequestHandler> | undefined;
   return {
     application,
@@ -433,7 +609,12 @@ export async function createPortalApplication(options: PortalApplicationOptions)
     providers,
     models,
     resolved,
+    mcp,
     jobs,
+    generationLaunch: portalGenerationLaunch(owner, data, options.env ?? process.env, config.server.rootContext, undefined, retainFollowup),
+    generationModels,
+    generationProfiles: portalGenerationProfiles(owner, data, generationModels),
+    backgroundExports: backgroundExports.service,
     resolveHook,
     preflight,
     log: options.log,
@@ -458,10 +639,13 @@ export async function createPortalApplication(options: PortalApplicationOptions)
         for (const instance of integrations.values()) await instance.prepare(server);
         for (const { declaration: middleware } of resolved.middleware)
           if (middleware.stage === stage) router.use(handlerInstances.get(middleware.handler)!);
-        for (const { declaration: route } of resolved.routes) {
+        for (const { provider, declaration: route } of resolved.routes) {
+          // MCP has its own pre-parser and browser mounts. Never mount a generic alias.
+          if (provider === mcpProvider) continue;
           const boundPolicy = route.access === 'public' ? undefined : policy(route.access);
           router[route.method](
             route.path,
+            ...(separateHeads.has(route.name) ? [deferHead] : []),
             ...(boundPolicy
               ? [
                   httpAction(async (req, res, next) => {
