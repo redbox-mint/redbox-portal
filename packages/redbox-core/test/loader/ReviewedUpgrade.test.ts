@@ -18,6 +18,37 @@ describe('reviewed upgrades', () => {
     assert.equal(reportTemplate(lookup, true), '{{{metadata.title}}}');
     assert.throws(() => reportTemplate('${ data.title.toUpperCase() }', false), /LEGACY_TEMPLATE_REVIEW/);
   });
+  it('resolves stock report fields relative to the row and moves only complete metadata keys', () => {
+    const move = { source: 'description', target: 'summary' };
+    for (const field of [
+      'data.metadata.description',
+      "_.get(data, 'metadata.description')",
+      "_.get(data, 'metadata.description', '')",
+      'metadata.description',
+    ]) {
+      for (const input of ['${ ' + field + ' }', '<%= ' + field + ' %>']) {
+        assert.equal(reportTemplate(input, false, move), '{{metadata.summary}}');
+        assert.equal(reportTemplate(input, true, move), '{{{metadata.summary}}}');
+      }
+    }
+    assert.equal(reportTemplate('<%= data.title %>', false), '{{title}}');
+    assert.equal(
+      reportTemplate('metadata.description: ${data.metadata.descriptionExtra}', false, move),
+      'metadata.description: {{metadata.descriptionExtra}}'
+    );
+    assert.equal(
+      reportTemplate("${ DateTime.fromISO(data.metadata.embargoUntil).toFormat('dd/MM/yyyy') }", false),
+      '{{formatDate metadata.embargoUntil "dd/MM/yyyy"}}'
+    );
+    assert.equal(
+      reportTemplate(
+        "${ DateTime.fromISO(_.get(data, 'metadata.lastLogin', '')).toFormat('dd/MM/yyyy hh:mm a') }",
+        false
+      ),
+      '{{formatDate metadata.lastLogin "dd/MM/yyyy hh:mm a"}}'
+    );
+    assert.throws(() => reportTemplate('${ _.get(data, dynamicKey) }', false), /LEGACY_TEMPLATE_REVIEW/);
+  });
   const rule: UpgradeRule = {
     from: ['legacy', 'start', 'initial'],
     to: ['plan', 'draft', 'edit'],

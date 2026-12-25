@@ -5,35 +5,52 @@ import type { Db, Document } from 'mongodb';
 import { renderTemplate, safeField } from './LegacyTemplate';
 import type { ConsumerPatch } from './ReviewedUpgrade';
 
-const date = /^\$\{\s*DateTime\.fromISO\(data\.(lastSaveDate|dateCreated)\)\.toFormat\('dd\/MM\/yyyy hh:mm a'\)\s*\}$/;
-const path = /\$\{\s*(?:data\.([\w.]+)|_\.get\(data,\s*'([\w.]+)',\s*''\))\s*\}/g;
 function check(ok: unknown): asserts ok {
   if (!ok) throw Error('CONSUMER_REVIEW');
 }
 
-// Only the stock date expression and literal property lookups are supported.
-// Never evaluate persisted JavaScript, even when computing the v4 baseline.
-export function reportTemplate(input: string, plain: boolean) {
-  const match = date.exec(input);
-  if (match) return '{{formatDate ' + match[1] + ' "dd/MM/yyyy hh:mm a"}}';
+type Move = Pick<ConsumerPatch, 'source' | 'target'>;
+
+// In a v4 report, data is the row itself. Parse literal paths only.
+export function reportPath(expression: string, move?: Move) {
+  const lookup = /^_\.get\(\s*data\s*,\s*(['"])([\w.]+)\1(?:\s*,\s*(?:''|""))?\s*\)$/.exec(expression);
+  const field = lookup?.[2] ?? expression.replace(/^data\./, '');
+  if (!safeField(field)) throw Error('LEGACY_TEMPLATE_REVIEW');
+  const parts = field.split('.');
+  if (move && parts[0] === 'metadata' && parts[1] === move.source) parts[1] = move.target;
+  return parts.join('.');
+}
+
+function interpolate(input: string, value: (field: string) => string, move?: Move) {
+  return input.replace(
+    /\$\{\s*([^{}]+?)\s*\}|<%=\s*([^%]+?)\s*%>|\{\{\{\s*([\w.]+)\s*\}\}\}|\{\{\s*([\w.]+)\s*\}\}/g,
+    (_, direct, lodash, raw, current) => value(reportPath(direct ?? lodash ?? raw ?? current, move))
+  );
+}
+
+// Accept only the two stock Luxon formats. Never evaluate stored JavaScript.
+function reportDate(input: string, move?: Move) {
+  const match = /^\$\{\s*DateTime\.fromISO\((.+)\)\.toFormat\('(dd\/MM\/yyyy(?: hh:mm a)?)'\)\s*\}$/.exec(input);
+  return match && { field: reportPath(match[1], move), format: match[2] };
+}
+
+export function reportTemplate(input: string, plain: boolean, move?: Move) {
+  const date = reportDate(input, move);
+  if (date) return '{{formatDate ' + date.field + ' "' + date.format + '"}}';
+  if (!plain && input.includes('{{{')) throw Error('LEGACY_TEMPLATE_REVIEW');
   return renderTemplate(
-    input.replace(path, (_, direct, lookup) => '<%= ' + (direct ?? lookup) + ' %>'),
+    interpolate(input, field => '<%= ' + field + ' %>', move),
     { plain }
   );
 }
 
 function legacy(input: string, row: Document, display = false) {
-  const match = date.exec(input);
-  if (match) return DateTime.fromISO(row[match[1]]).toFormat('dd/MM/yyyy hh:mm a');
-  const value = (field: string) => {
-    check(safeField(field));
+  const date = reportDate(input);
+  if (date) return DateTime.fromISO(get(row, date.field)).toFormat(date.format);
+  return interpolate(input, field => {
     const text = String(get(row, field) ?? '');
     return display ? escapeExpression(text) : text;
-  };
-  return input.replace(
-    /\$\{\s*(?:data\.([\w.]+)|_\.get\(data,\s*'([\w.]+)',\s*''\))\s*\}|<%=\s*([\w.]+)\s*%>|\{\{\{?\s*([\w.]+)\s*\}\}\}?/g,
-    (_, direct, lookup, lodash, current) => value(direct ?? lookup ?? lodash ?? current)
-  );
+  });
 }
 
 export function parsed(value: unknown): Document {
@@ -128,7 +145,9 @@ export async function verifyConsumerOutput(
   for (const report of reports) {
     const expected = report.before.columns.map((column: Document) => {
       const template = column.exportTemplate || column.template;
-      return template ? legacy(template, { ...before, optTemplateData: options }) : get(before, column.property);
+      return template
+        ? legacy(template, { ...before, optTemplateData: options })
+        : get(before, reportPath(column.property));
     });
     for (const [index, column] of report.before.columns.entries()) {
       if (column.template) {

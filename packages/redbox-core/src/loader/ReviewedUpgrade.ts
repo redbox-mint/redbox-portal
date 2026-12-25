@@ -1,4 +1,4 @@
-import { parsed, reportTemplate, verifyConsumerOutput } from './ConsumerOutput';
+import { parsed, reportPath, reportTemplate, verifyConsumerOutput } from './ConsumerOutput';
 import { renderTemplate } from './LegacyTemplate';
 import { createHash } from 'node:crypto';
 import { ObjectId, type Db, type Document } from 'mongodb';
@@ -80,20 +80,24 @@ function prepare(row: Document, patch: ConsumerPatch, aliases: Document) {
   const old = JSON.stringify(row[patch.field]);
   if (!old) throw Error('CONSUMER_REVIEW');
   if (digest(old) === patch.after) return;
-  let next = old.replace(
-    new RegExp('(?<![\\w.])((?:record\\.)?metadata)\\.' + patch.source + '(?![\\w-])', 'g'),
-    '$1.' + patch.target
-  );
+  let next: string;
   if (digest(old) !== patch.before) throw Error('CONSUMER_REVIEW');
   if (patch.field === 'columns') {
     // Columns address the response, so an unchanged alias wins over a storage move.
-    const columns = JSON.parse(Object.keys(aliases).length ? old : next);
+    const move = Object.keys(aliases).length ? undefined : patch;
+    const columns = JSON.parse(old);
     for (const column of columns) {
+      column.property = reportPath(column.property, move);
       for (const key of ['template', 'exportTemplate']) {
-        if (column[key]) column[key] = reportTemplate(column[key], key === 'exportTemplate');
+        if (column[key]) column[key] = reportTemplate(column[key], key === 'exportTemplate', move);
       }
     }
     next = JSON.stringify(columns);
+  } else {
+    next = old.replace(
+      new RegExp('(?<![\\w.])((?:record\\.)?metadata)\\.' + patch.source + '(?![\\w-])', 'g'),
+      '$1.' + patch.target
+    );
   }
   if (patch.field === 'resultObjectMapping') {
     const value = JSON.parse(next);

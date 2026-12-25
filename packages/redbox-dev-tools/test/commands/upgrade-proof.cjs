@@ -274,6 +274,7 @@ module.exports = async function proof(client, docker, id, checksum) {
     const original = resumed.db('redbox-storage');
     assert.equal(await original.collection('record').countDocuments({ 'metaMetadata.type': 'legacy' }), 53);
     assert.equal(await original.collection('recordaudit').countDocuments(), 0);
+    await dataRecordReport(db, portal, brand._id, models);
     const edited = portal.collection('report');
     await edited.updateOne({ key: consumers[0].key }, { $set: { columns: [{ property: 'custom' }] } });
     await assert.rejects(run, /CONSUMER_REVIEW/);
@@ -283,3 +284,75 @@ module.exports = async function proof(client, docker, id, checksum) {
   }
   console.log('Restored multi-brand migration resumed, no duplicate writes, GridFS checksum unchanged.');
 };
+
+// v4.6.1 listDRRecords returns the whole metadata object, without RDMP aliases.
+async function dataRecordReport(db, portal, branding, models) {
+  const { query, report } = require('./data-record-v4.json');
+  const { reportTemplate } = require('@researchdatabox/redbox-core/dist/loader/ConsumerOutput');
+  const { queryName } = report.databaseQuery;
+  await portal.collection('namedquery').insertOne({
+    ...query,
+    name: queryName,
+    key: branding + '_' + queryName,
+    branding,
+    ...Object.fromEntries(['mongoQuery', 'queryParams', 'resultObjectMapping'].map(k => [k, JSON.stringify(query[k])])),
+  });
+  const key = branding + '_dataRecords';
+  const templates = [
+    '${data.metadata.description}',
+    "${ _.get(data, 'metadata.description', '')}",
+    "<%= _.get(data, 'metadata.description') %>",
+    '<%= data.metadata.description %>',
+    '<%= metadata.description %>',
+    '${metadata.description}',
+  ];
+  const columns = [
+    ...report.columns,
+    { label: 'Title', property: 'title', template: '<%= data.title %>' },
+    ...templates.map(template => ({
+      label: 'Description',
+      property: 'metadata.description',
+      template,
+      exportTemplate: template,
+    })),
+  ];
+  await portal.collection('report').insertOne({ ...report, branding, key, name: 'dataRecords', columns });
+  const context = ['dataRecord', 'draft', 'dataRecord-1.0-draft'];
+  await db.collection('record').insertOne({
+    metaMetadata: { brandId: String(branding), type: context[0], form: context[2] },
+    workflow: { stage: context[1] },
+    metadata: { title: "O'Brien", description: 'Water & Land' },
+    redboxOid: 'data-record',
+    dateCreated: '2020-01-01T00:00:00.000Z',
+    lastSaveDate: '2020-01-01T00:00:00.000Z',
+  });
+  const after = columns.map(c =>
+    c.property === 'metadata.description'
+      ? {
+          ...c,
+          property: 'metadata.summary',
+          template: '{{metadata.summary}}',
+          exportTemplate: '{{{metadata.summary}}}',
+        }
+      : {
+          ...c,
+          ...(c.template ? { template: reportTemplate(c.template, false) } : {}),
+          ...(c.exportTemplate ? { exportTemplate: reportTemplate(c.exportTemplate, true) } : {}),
+        }
+  );
+  const move = { source: 'description', target: 'summary' };
+  const patch = {
+    model: 'report',
+    key,
+    field: 'columns',
+    ...move,
+    before: digest(JSON.stringify(columns)),
+    after: digest(JSON.stringify(after)),
+  };
+  const rules = [{ from: context, to: context, known: ['title', 'summary'], moves: [{ ...move, shape: 'string' }] }];
+  const generated = compile(
+    migrationSource({ identity: { name: 'fixture' }, upgrade: { consumers: [patch] } }, rules).source
+  );
+  for (let i = 0; i < 2; i++) await generated.recordMigration.up({ context: { models } });
+  assert.deepEqual((await portal.collection('report').findOne({ key })).columns, after);
+}
