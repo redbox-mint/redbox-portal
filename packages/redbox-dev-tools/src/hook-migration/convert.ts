@@ -279,6 +279,7 @@ function configOf(review: Review, core: Runtime) {
     if (Object.hasOwn(auth, 'default') && !object(auth.default)) throw new Blocked('BRAND_AUTH_REVIEW');
   }
   moveSettings(config, review, core);
+  alignPolicyAliases(core, config.policies);
   for (const { destination } of replacements(review)) {
     const before = lookup(core.Config as unknown as Config, destination);
     if (before === undefined) continue;
@@ -507,11 +508,50 @@ function verifyProviders(core: Runtime, config: Config, merged: Config) {
   }
 }
 
-function verifyPolicyTargets(core: Runtime, policies: Value, merged: Config) {
+// Sails buildPolicyMap expands controller dictionaries and lowercases flat
+// identities. Retain the literal path for comparison with the emitted config.
+const controllerId = (name: string) => name.replace(/Controller$/, '').toLowerCase();
+
+function* policyEntries(policies: Config) {
+  for (const [key, value] of Object.entries(policies)) {
+    if (key === '_dontMerge') continue;
+    if (!object(value)) {
+      yield { target: key.toLowerCase(), path: [key], chain: value };
+      continue;
+    }
+    for (const [action, chain] of Object.entries(value)) {
+      if (action === '_dontMerge') continue;
+      yield { target: controllerId(key) + '/' + action.toLowerCase(), path: [key, action], chain };
+    }
+  }
+}
+
+function alignPolicyAliases(core: Runtime, policies: Value) {
   if (!object(policies)) return;
-  // Sails strips the conventional Controller suffix before lowercasing
-  // action identities. Keep original keys for export access and config parity.
-  const controllerId = (name: string) => name.replace(/Controller$/, '').toLowerCase();
+  const selected = new Map<string, Value>();
+  for (const { target, chain } of policyEntries(policies)) {
+    if (selected.has(target) && !isEqual(selected.get(target), chain))
+      throw new Blocked('CONFIG_MOVE_CONFLICT policies.' + target);
+    selected.set(target, chain);
+  }
+  // Sails expands stock dictionaries over identically named flat rules.
+  // Keep both keys in sync, including shorter chains that lodash would refill.
+  for (const { target, path, chain } of policyEntries(core.Config.policies as Config)) {
+    if (!selected.has(target)) continue;
+    const value = selected.get(target);
+    const parent = path.length === 1 ? policies : (policies[path[0]] ??= dictionary());
+    if (!object(parent)) throw new Blocked('CONFIG_MOVE_CONFLICT policies.' + target);
+    const key = path.at(-1)!;
+    parent[key] = structuredClone(value);
+    if (Array.isArray(chain) && Array.isArray(value) && value.length < chain.length) {
+      const previous = Array.isArray(parent._dontMerge) ? parent._dontMerge : [];
+      parent._dontMerge = [...new Set([...previous, key])];
+    }
+  }
+}
+
+function verifyPolicyTargets(core: Runtime, policies: Value, merged: Config) {
+  if (!object(policies) || !object(merged.policies)) return;
   const routes = new Set<string>();
   for (const route of Object.values(merged.routes ?? {})) {
     if (typeof route === 'string') routes.add(route.replace('Controller', '').replace(/\./g, '/').toLowerCase());
@@ -521,39 +561,32 @@ function verifyPolicyTargets(core: Runtime, policies: Value, merged: Config) {
     }
   }
   const middleware = new Set(Object.keys(core.Policies).map(name => name.toLowerCase()));
-  for (const [controller, rules] of Object.entries(policies)) {
-    if (controller === '_dontMerge') continue;
-    const actions = object(rules) ? rules : { '*': rules };
-    for (const [action, chain] of Object.entries(actions)) {
-      if (action === '_dontMerge') continue;
-      const target = controller + '.' + action;
-      if (controller === '*') {
-        if (action !== '*') throw new Blocked('UNRESOLVED_POLICY_TARGET ' + target);
-      } else {
-        const owner = controllerId(controller);
-        const web = owner.startsWith('webservice/');
-        const registry = web ? core.WebserviceControllerExports : core.ControllerExports;
-        const name = web ? owner.slice('webservice/'.length) : owner;
-        const key = Object.keys(registry).find(candidate => controllerId(candidate) === name);
-        const provider = key && registry[key];
-        const routed = provider && Object.keys(provider).some(method => {
-          const id = method.toLowerCase();
-          return (action === '*' || action.toLowerCase() === id) && routes.has(owner + '/' + id) &&
-            typeof Reflect.get(provider, method) === 'function';
-        });
-        if (!routed) throw new Blocked('UNRESOLVED_POLICY_TARGET ' + target);
-      }
-      // Match Sails buildPolicyMap for static values without mutating the
-      // emitted config. A boolean replaces the whole middleware chain.
-      const entries = Array.isArray(chain) ? chain : [chain];
-      for (const policy of entries) {
-        if (typeof policy === 'boolean' && entries.length === 1) continue;
-        if (typeof policy !== 'string' || !middleware.has(policy.toLowerCase()))
-          throw new Blocked('UNRESOLVED_POLICY ' + target);
-      }
-      const path = object(rules) ? ['policies', controller, action] : ['policies', controller];
-      if (!isEqual(lookup(merged, path), chain)) throw new Blocked('CONFIG_PARITY ' + path.join('.'));
+  const effective = [...policyEntries(merged.policies)];
+  for (const { target, path, chain } of policyEntries(policies)) {
+    const wildcard = target.endsWith('/*');
+    const routed = target === '*' || [...routes].some(id => {
+      if (id !== target && !(wildcard && (id === target.slice(0, -2) || id.startsWith(target.slice(0, -1))))) return false;
+      const last = id.lastIndexOf('/');
+      if (last < 1) return false;
+      const owner = id.slice(0, last);
+      const web = owner.startsWith('webservice/');
+      const registry = web ? core.WebserviceControllerExports : core.ControllerExports;
+      const name = web ? owner.slice('webservice/'.length) : owner;
+      const key = Object.keys(registry).find(candidate => controllerId(candidate) === name);
+      const provider = key && registry[key];
+      return !!provider && Object.keys(provider).some(method =>
+        method.toLowerCase() === id.slice(last + 1) && typeof Reflect.get(provider, method) === 'function');
+    });
+    if (!routed) throw new Blocked('UNRESOLVED_POLICY_TARGET ' + target);
+    const entries = Array.isArray(chain) ? chain : [chain];
+    for (const policy of entries) {
+      if (typeof policy === 'boolean' && entries.length === 1) continue;
+      if (typeof policy !== 'string' || !middleware.has(policy.toLowerCase()))
+        throw new Blocked('UNRESOLVED_POLICY ' + target);
     }
+    if (!isEqual(lookup(merged.policies, path), chain) ||
+        effective.some(rule => rule.target === target && !isEqual(rule.chain, chain)))
+      throw new Blocked('CONFIG_PARITY policies.' + path.join('.'));
   }
 }
 
@@ -606,7 +639,8 @@ export function verifyConfig(core: Runtime, review: Review, config: Config) {
   }
   // Even without a directive a scalar or null can replace a keyed registry.
   visitValues(config, (keys, value) => {
-    if (keys.length < 2 || object(value)) return;
+    // Policy chains are checked exactly above, including scalar overrides.
+    if (keys.length < 2 || object(value) || keys[0] === 'policies') return;
     const before = lookup(core.Config as unknown as Config, keys);
     if (isPlainObject(before) || Array.isArray(before)) {
       const after = lookup(merged, keys);
@@ -656,7 +690,7 @@ export function verifyConfig(core: Runtime, review: Review, config: Config) {
     if (Array.isArray(replace))
       for (const name of replace) {
         if (typeof name !== 'string') throw new Blocked('INVALID_REPLACEMENT');
-        checkDefaults(lookup(core.Config as unknown as Config, [key, name]), merged[key][name], key + '.' + name);
+        if (key !== 'policies') checkDefaults(lookup(core.Config as unknown as Config, [key, name]), merged[key][name], key + '.' + name);
       }
     for (const [name, value] of Object.entries(expected)) {
       const replacing = Array.isArray(replace) && replace.includes(name);

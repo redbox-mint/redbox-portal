@@ -195,6 +195,40 @@ describe('migrate-hook publication', function () {
     assert.throws(() => verifyConfig(core, review, { ...config, policies: {} }), /CONFIG_PARITY/);
   });
 
+  it('keeps flat Sails identities and wildcards effective after controller dictionaries expand', async () => {
+    const core = require('@researchdatabox/redbox-core');
+    const middleware = Object.fromEntries(Object.entries(core.Policies).map(([key, fn]) => [key.toLowerCase(), fn]));
+    const source = file('old/config/policies.js');
+    const rules = { 'record/delete': false, 'record/*': ['isAuthenticated'], '*': false, 'WebService/*': 'checkAuth' };
+    fs.writeFileSync(source, 'exports.policies=' + JSON.stringify(rules) + ';');
+    plan();
+    await apply(planFile(), false, false);
+    const { review } = reviewed(planFile());
+    const { config } = await convert(review);
+    const { policies } = verifyConfig(core, review, config);
+    for (const [key, chain] of Object.entries(rules)) assert.deepEqual(policies[key], chain);
+    const runtime = structuredClone(policies);
+    require('sails/lib/hooks/policies')({
+      on() {}, hooks: { policies: { middleware } }, config: { policies: runtime },
+    }).buildPolicyMap();
+    assert.deepEqual(runtime['record/delete'], [false]);
+    assert.deepEqual(runtime['record/*'], ['isAuthenticated']);
+    assert.deepEqual(runtime['*'], [false]);
+    assert.deepEqual(runtime['webservice/*'], ['checkAuth']);
+    assert.throws(() => verifyConfig(core, review, { ...config, policies: rules }), /CONFIG_PARITY policies/);
+  });
+
+  it('blocks unresolved flat Sails identities and conflicting legacy aliases', async () => {
+    for (const rule of [
+      "'record/not-an-action':false", "'missing/*':false", "'record*/delete':false",
+      "'record/delete':false,RecordController:{delete:true}",
+    ]) {
+      fs.writeFileSync(file('old/config/policies.js'), 'exports.policies={' + rule + '};');
+      plan();
+      await assert.rejects(apply(planFile(), false, false), /UNRESOLVED_POLICY_TARGET|CONFIG_MOVE_CONFLICT/, rule);
+    }
+  });
+
   it('matches the stock OIDC policy target to the differently cased v5 route and callable export', async () => {
     const core = require('@researchdatabox/redbox-core');
     const source = file('old/config/policies.js');
