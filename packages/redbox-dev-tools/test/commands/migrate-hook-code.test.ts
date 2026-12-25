@@ -1,5 +1,5 @@
 import * as ts from 'typescript';
-import { publicMethods } from '../../src/hook-migration/port-checks';
+import { credentialInCode, publicMethods } from '../../src/hook-migration/port-checks';
 import { verifyServiceRuntime } from '../../src/hook-migration/service-runtime';
 import { strict as assert } from 'node:assert';
 import * as fs from 'node:fs';
@@ -225,6 +225,92 @@ describe('migrate-hook code and lifecycle', function () {
       write(dir + '/dist/index.js', "const h={Authorization:'Bearer private-value'};");
     }
     assert.throws(() => verifyPackage(file('actual'), file('clean')), /^Error: PACKAGE_SECRET_REVIEW dist\/index.js$/);
+  });
+
+  it('follows string inputs through transformations, keyed writes and computed form properties', () => {
+    const blocked = (body: string) =>
+      credentialInCode(ts.createSourceFile('port.ts', body, ts.ScriptTarget.Latest, true));
+    for (const method of [
+      'trim()',
+      'trimEnd()',
+      'toUpperCase()',
+      'toLowerCase()',
+      'slice(1)',
+      'toString()',
+      "replace(/x/g,'')",
+      'padStart(10)',
+      'normalize()',
+    ]) {
+      assert(blocked("const apiKey=(process.env.KEY || 'fixture')." + method), method);
+      assert(!blocked('const apiKey=process.env.KEY.' + method), method);
+    }
+    for (const expr of [
+      "value.concat('fixture')",
+      "value.replace('search','fixture')",
+      "value.padStart(9,'fixture')",
+      "value.padEnd(9,'fixture')",
+    ])
+      assert(blocked('const password=' + expr), expr);
+    for (const sink of [
+      "params.set('client_secret',value)",
+      "params.append('password',value)",
+      "params['set'](field,value)",
+      'send({body:{[field]:value}})',
+      'send({query:{client_secret:value}})',
+      'new URLSearchParams({[field]:value})',
+    ]) {
+      const prefix = "const field='client_secret';";
+      assert(blocked(prefix + "const value='fixture';" + sink), sink);
+      assert(!blocked(prefix + 'const value=process.env.X;' + sink), sink);
+    }
+    assert(
+      !blocked(
+        "params.set('grant_type','password');const password=raw.replace('search','');const token=null; const secret=false;const apiKey=123;"
+      )
+    );
+  });
+
+  it('checks keyed OAuth writes and transformed defaults across discovery, manual ports and npm output', async () => {
+    const source = 'api/services/Local.js',
+      target = 'src/ports/local.ts';
+    for (const dir of ['clean', 'actual']) write(dir + '/package.json', json({ name: 'sample', version: '1.0.0' }));
+    for (const body of [
+      "params.set('client_secret','fixture');",
+      "params.append('password','fixture');",
+      "const field='client_secret';send({[field]:'fixture'});",
+      "return {Authorization:'Bearer '+(process.env.KEY || 'fixture').trim()};",
+    ]) {
+      const code = 'function oauth(params){' + body + '}';
+      write('old/' + source, code + 'module.exports={run(){return oauth()}}');
+      assert(
+        plan().findings.some(f => f.file === source && f.code === 'SECRET_REVIEW'),
+        body
+      );
+      write('old/' + source, 'module.exports={run(){return 1}}');
+      write('new/' + target, code + 'export default {run(){return oauth()}}');
+      reviewPorts({ [source]: target });
+      await assert.rejects(apply(saved(), false, false), /SECRET_REVIEW/);
+      write('actual/dist/index.js', code);
+      assert.throws(() => verifyPackage(file('actual'), file('clean')), /PACKAGE_SECRET_REVIEW/);
+    }
+    // v4.6.1 typescript/api/services/FigshareService.ts lines 178–183 and 1754–1759.
+    const fig = fs.readFileSync(
+      path.join(__dirname, '../resources/hook-migration/v4.6.1-FigshareService.headers.ts.txt'),
+      'utf8'
+    );
+    const mongo = fs.readFileSync(
+      path.join(__dirname, '../../../redbox-core/src/services/figshare-v2/admin-queue-mongo.ts'),
+      'utf8'
+    );
+    const projection = mongo.match(/const keyProjection = \{[^}]+\};/)?.[0];
+    assert(projection?.includes('authorization: 1'));
+    const safe = 'function request(){' + fig + projection + 'return figHeaders}';
+    write('old/' + source, safe + 'module.exports={run(){return request()}}');
+    write('new/' + target, safe + 'export default {run(){return request()}}');
+    assert.doesNotMatch(json(reviewPorts({ [source]: target })), /SECRET_REVIEW/);
+    await apply(saved(), false, false);
+    for (const dir of ['clean', 'actual']) write(dir + '/dist/index.js', safe);
+    verifyPackage(file('actual'), file('clean'));
   });
 
   it('scans literal credential alternatives and allows runtime-only headers in source and npm output', async () => {

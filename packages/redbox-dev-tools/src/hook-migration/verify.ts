@@ -1,5 +1,5 @@
 import { verifyServiceRuntime } from './service-runtime';
-import { credentialExpression, credentialSink } from './port-checks';
+import { credentialExpression, credentialSink, propertyKey } from './port-checks';
 import { withProviders } from './registrations';
 import { verifyBootstrap } from './bootstrap';
 import * as fs from 'node:fs';
@@ -78,10 +78,9 @@ function checkPackedConfig(name: string, source: string) {
       }
     }
     if (ts.isPropertyAssignment(node)) {
-      const key = ts.isComputedPropertyName(node.name) ? node.name.expression : node.name;
-      if (module && !ts.isIdentifier(key) && !ts.isStringLiteralLike(key) && !ts.isNumericLiteral(key))
-        throw new Blocked('PACKAGE_CONFIG_REVIEW ' + name);
-      if (ts.isIdentifier(key) || ts.isStringLiteralLike(key) || ts.isNumericLiteral(key)) keys = [...keys, key.text];
+      const key = propertyKey(node.name);
+      if (module && key === undefined) throw new Blocked('PACKAGE_CONFIG_REVIEW ' + name);
+      if (key !== undefined) keys = [...keys, key];
       const provider = endpoint && keys[3] === 'options' && keys.length === 5
         ? (literal: string) => providerCredential({ url: endpoint, options: { [keys[4]]: literal } }, true)
         : undefined;

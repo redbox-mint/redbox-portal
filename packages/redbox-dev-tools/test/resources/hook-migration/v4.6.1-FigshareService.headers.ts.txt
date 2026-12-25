@@ -1,0 +1,6 @@
+      let figAccessToken = 'token '+this.APIToken;
+
+      let figHeaders = {
+        'Content-Type': 'application/json',
+        'Authorization': figAccessToken
+      };

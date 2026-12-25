@@ -1,4 +1,4 @@
-import { literalText, memberPath, resolveLiteral } from './bindings';
+import { memberPath, resolveLiteral } from './bindings';
 import * as ts from 'typescript';
 import { credentialHeader, credentialPath, isDiscoveryList } from './static-config';
 
@@ -6,6 +6,10 @@ import { credentialHeader, credentialPath, isDiscoveryList } from './static-conf
 // encoding arguments and conditions describe how to obtain it.
 const encoders = new Set([
   'Buffer.from',
+  'String',
+  'atob',
+  'decodeURI',
+  'decodeURIComponent',
   'btoa',
   'encodeURIComponent',
   'encodeURI',
@@ -13,6 +17,41 @@ const encoders = new Set([
   'globalThis.btoa',
   'globalThis.encodeURIComponent',
 ]);
+// Only the receiver supplies output characters for these transformations.
+const receiverOnly = new Set([
+  'trim',
+  'trimStart',
+  'trimEnd',
+  'trimLeft',
+  'trimRight',
+  'toLowerCase',
+  'toUpperCase',
+  'toLocaleLowerCase',
+  'toLocaleUpperCase',
+  'toString',
+  'valueOf',
+  'slice',
+  'substring',
+  'substr',
+  'normalize',
+  'repeat',
+  'charAt',
+  'at',
+  'toWellFormed',
+]);
+
+function stringValue(node: ts.Expression) {
+  const value = resolveLiteral(node);
+  return ts.isStringLiteralLike(value) ? value.text : undefined;
+}
+
+export function propertyKey(name: ts.PropertyName) {
+  if (!ts.isComputedPropertyName(name))
+    return ts.isIdentifier(name) || ts.isStringLiteralLike(name) || ts.isNumericLiteral(name) ? name.text : undefined;
+  const key = name.expression;
+  return stringValue(key) ?? (ts.isIdentifier(key) || ts.isNumericLiteral(key) ? key.text : undefined);
+}
+
 const scheme = /^(?:Basic|Bearer|Token|Digest|Negotiate|OAuth|DPoP|ApiKey|AWS4-HMAC-SHA256)\s+$/i;
 
 export function credentialExpression(keys: string[], expression: ts.Expression, extra?: (literal: string) => boolean) {
@@ -21,7 +60,7 @@ export function credentialExpression(keys: string[], expression: ts.Expression, 
   const active = new Set<ts.Node>();
   function literal(text: string | undefined, before: boolean, after: boolean) {
     if (!text) return false;
-    if (header && ((!before && scheme.test(text)) || (before && after && text === ':'))) return false;
+    if ((!before && scheme.test(text)) || (before && after && text === ':')) return false;
     return credentialPath(path, text) || !!extra?.(text);
   }
   function check(expr: ts.Expression, before = false, after = false): boolean {
@@ -36,8 +75,20 @@ export function credentialExpression(keys: string[], expression: ts.Expression, 
         const resolved = memberPath(value.expression).join('.');
         const args = value.arguments;
         if (encoders.has(name) || encoders.has(resolved)) return !!args[0] && check(args[0]);
-        if (ts.isPropertyAccessExpression(value.expression) && value.expression.name.text === 'toString')
-          return branch(value.expression.expression);
+        const callee = value.expression;
+        if (ts.isPropertyAccessExpression(callee) || ts.isElementAccessExpression(callee)) {
+          const method = ts.isPropertyAccessExpression(callee)
+            ? callee.name.text
+            : stringValue(callee.argumentExpression);
+          if (method && receiverOnly.has(method)) return branch(callee.expression);
+          if (method === 'concat')
+            return (
+              check(callee.expression, before, after || !!args.length) ||
+              args.some((arg, i) => check(arg, true, after || i < args.length - 1))
+            );
+          if (method === 'replace' || method === 'replaceAll' || method === 'padStart' || method === 'padEnd')
+            return branch(callee.expression) || (!!args[1] && branch(args[1]));
+        }
         if (
           [name, resolved].some(n => ['get', '_.get', 'lodash.get'].includes(n)) ||
           /^\(0,\s*lodash_\d+\.get\)$/.test(name)
@@ -72,9 +123,9 @@ export function credentialExpression(keys: string[], expression: ts.Expression, 
         );
       if (ts.isArrayLiteralExpression(value))
         return value.elements.some((item, i) =>
-          isDiscoveryList(keys.at(-1) ?? '') ? credentialPath([...keys, String(i)], literalText(item)) : branch(item)
+          isDiscoveryList(keys.at(-1) ?? '') ? credentialPath([...keys, String(i)], stringValue(item)) : branch(item)
         );
-      return literal(literalText(value), before, after);
+      return literal(ts.isStringLiteralLike(value) ? value.text : undefined, before, after);
     } finally {
       active.delete(value);
     }
@@ -104,14 +155,17 @@ export function asyncLifecycle(node: ts.Node, arity: 0 | 1) {
 export function credentialSink(node: ts.Node): boolean {
   if ((ts.isStringLiteralLike(node) || ts.isTemplateHead(node)) && /^\s*(?:Bearer|Basic)\s+\S/i.test(node.text))
     return true;
-  if (
-    ts.isCallExpression(node) &&
-    node.arguments.length >= 2 &&
-    ts.isStringLiteralLike(node.arguments[0]) &&
-    credentialHeader.test(node.arguments[0].text) &&
-    credentialExpression([node.arguments[0].text], node.arguments[1])
-  )
-    return true;
+  if (ts.isCallExpression(node) && node.arguments.length >= 2) {
+    const key = stringValue(node.arguments[0]);
+    const callee = node.expression;
+    const method = ts.isPropertyAccessExpression(callee)
+      ? callee.name.text
+      : ts.isElementAccessExpression(callee)
+        ? stringValue(callee.argumentExpression)
+        : undefined;
+    if (key && (method === 'set' || method === 'append' || credentialHeader.test(key)))
+      return credentialExpression([key], node.arguments[1]);
+  }
   if (ts.isShorthandPropertyAssignment(node)) return credentialExpression([node.name.text], node.name);
   if (
     ts.isBinaryExpression(node) &&
@@ -130,16 +184,10 @@ export function credentialSink(node: ts.Node): boolean {
     ts.isBindingElement(node)
   ) {
     const name = node.name;
-    const key = ts.isComputedPropertyName(name) ? name.expression : name;
+    const key = ts.isObjectBindingPattern(name) || ts.isArrayBindingPattern(name) ? undefined : propertyKey(name);
     const value = node.initializer;
     // Form authorization and session cookie objects are configuration, not HTTP header values.
-    if (
-      value &&
-      !ts.isObjectLiteralExpression(value) &&
-      (ts.isIdentifier(key) || ts.isStringLiteralLike(key)) &&
-      credentialExpression([key.text], value)
-    )
-      return true;
+    if (value && !ts.isObjectLiteralExpression(value) && key && credentialExpression([key], value)) return true;
   }
   return false;
 }
