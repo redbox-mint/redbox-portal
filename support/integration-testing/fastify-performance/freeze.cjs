@@ -171,10 +171,16 @@ async function main() {
     const image = imageId(fs.readFileSync(path.join(destination, 'image.id'), 'utf8').trim());
     assert.equal(inspect(image), image);
     const imageLayers = layers(image);
-    assert.equal(imageLayers.length, baseLayers.length + 1, 'expected exactly one snapshot layer');
-    assert.deepEqual(imageLayers.slice(0, -1), baseLayers, 'unexpected base filesystem');
-    const snapshotLayer = imageLayers.at(-1);
+    // BuildKit may emit a canonical empty tar for WORKDIR after COPY.
+    const emptyTar = 'sha256:5f70bf18a086007016e948b04aed3b82103a36bea41755b6cddfaf10ace3c6ef';
+    assert.deepEqual(imageLayers.slice(0, baseLayers.length), baseLayers, 'unexpected base filesystem');
+    const added = imageLayers.slice(baseLayers.length);
+    assert(added.length === 1 || added.length === 2, 'expected COPY and at most one WORKDIR layer');
+    const snapshotLayer = added[0];
+    assert.notEqual(snapshotLayer, emptyTar, 'empty snapshot layer');
     assert(!baseLayers.includes(snapshotLayer), 'expected a new snapshot layer');
+    if (added.length === 2) assert.equal(added[1], emptyTar, 'unexpected WORKDIR layer');
+    const workdirLayer = added[1] ?? null;
     verifyRuntime(image);
     const probe = ['docker', 'run', '--rm', '--pull=never', '--network=none', ...probeLimits, '--no-healthcheck',
       '--user', user, '--entrypoint', 'node', image];
@@ -215,7 +221,9 @@ async function main() {
       baseImage,
       baseRef,
       baseLayers,
+      imageLayers,
       snapshotLayer,
+      workdirLayer,
       archive,
       archiveBytes: fs.statSync(archive).size,
       archiveSha256: digest.digest('hex'),

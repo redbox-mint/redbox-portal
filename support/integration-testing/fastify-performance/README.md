@@ -39,7 +39,10 @@ fi
 ```
 
 The freezer checks that exact tag before and after using it in FROM. It
-requires the approved base layers in order plus one new snapshot layer.
+requires the exact ordered base prefix and one new, nonempty COPY layer.
+The only permitted suffix is a single canonical empty tar diffID (1,024 zero
+bytes) that BuildKit may emit for WORKDIR. The artifact records the full
+imageLayers array, snapshotLayer and workdirLayer (null when absent).
 All disposable runtime and access probes have a one-CPU, 2 GiB limit.
 
 Supply absolute,
@@ -90,6 +93,14 @@ the existing `nothingLogger`, identically across samples. Node runs nonroot as t
 invoking UID/GID, with one CPU/2 GiB and `--max-old-space-size=1024`. Mongo and Solr
 have the exact FM-005 resource limits; Nginx is limited to 256 MiB. All share the
 two host CPUs, without CPU affinity. The generator is the host Node process.
+
+After the owner launches, a 180-second monotonic deadline covers readiness
+through seed admission. The harness verifies owned listeners and global
+`/readyz` (HTTP 200 and JSON `ready: true`) before the seed phase command
+and again immediately before seeding. Each startup HTTP probe is capped at
+five seconds or the remaining budget, whichever is shorter. The result field
+`startupElapsedMs` is diagnostic only. This wait remains inside the 600-second
+attempt limit and outside warmup, measurement and drain.
 
 Each attempt drops four guarded databases and the persisted Solr index, clears
 attachment disks, and starts a fresh portal owner. The real storage service creates 1,000 deterministic measured

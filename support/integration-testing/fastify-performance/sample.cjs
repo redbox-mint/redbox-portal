@@ -193,22 +193,58 @@ async function main() {
     image,
   ]);
   started = true;
-  const deadline = Date.now() + 90000;
-  let readinessPolls = 0;
-  while (true) {
-    try {
-      own.listeners('portal');
-      await control('phase', { phase: 'seed' });
-      ready = true;
-      break;
-    } catch (error) {
-      if (++readinessPolls % 4 === 0)
-        assert.equal(docker(['inspect', '-f', '{{.State.Running}}', name]), 'true', 'portal exited during readiness');
-      if (Date.now() > deadline) throw error;
-      await new Promise(resolve => setTimeout(resolve, 500));
-    }
+  const startupStart = performance.now();
+  const deadline = startupStart + 180000;
+  function remaining() {
+    const ms = Math.floor(deadline - performance.now());
+    assert(ms > 0, 'owner readiness deadline exceeded');
+    return ms;
   }
-  await startSampler();
+  async function probe(url, options = {}) {
+    const response = await fetch(url, {
+      ...options,
+      redirect: 'error',
+      signal: AbortSignal.timeout(Math.min(5000, remaining())),
+    });
+    if (response.status !== 200) await response.body?.cancel();
+    assert.equal(response.status, 200, 'startup probe failed');
+    const body = await response.json();
+    remaining();
+    return body;
+  }
+  async function requireReady() {
+    remaining();
+    own.listeners('portal');
+    const status = await probe(`http://127.0.0.1:${p.portalPort}/readyz`);
+    assert.equal(status.ready, true, 'global readiness required');
+  }
+  try {
+    let readinessPolls = 0;
+    while (true) {
+      remaining();
+      try {
+        await requireReady();
+        const ack = await probe(`http://127.0.0.1:${p.controlPort}`, {
+          method: 'POST',
+          body: JSON.stringify({ action: 'phase', phase: 'seed' }),
+        });
+        assert.equal(ack.phase, 'seed');
+        remaining();
+        ready = true;
+        break;
+      } catch (error) {
+        if (performance.now() >= deadline) throw error;
+        if (++readinessPolls % 4 === 0)
+          assert.equal(docker(['inspect', '-f', '{{.State.Running}}', name]), 'true', 'portal exited during readiness');
+        await new Promise(resolve => setTimeout(resolve, Math.min(500, remaining())));
+      }
+    }
+    await startSampler();
+    await requireReady();
+  } finally {
+    attempts.startupElapsedMs = performance.now() - startupStart;
+  }
+  remaining();
   const seed = await control('seed');
   console.log(JSON.stringify({ event: 'seed-ready', cell: cell.id, utc: new Date().toISOString() }));
   await fsp.writeFile(path.join(output, 'seed.json'), JSON.stringify(seed, null, 2) + '\n');
