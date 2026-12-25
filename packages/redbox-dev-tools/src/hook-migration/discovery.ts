@@ -1,3 +1,4 @@
+import { resolveLocal } from './local-module';
 import { checkArrayEntries } from './array-entries';
 import { resolveTypeaheadSourceType, legacyLookupId } from '@researchdatabox/redbox-core/dist/visitor/legacy-lookup';
 import * as ts from 'typescript';
@@ -10,7 +11,7 @@ import { checkRegistryReferences, fieldLinks } from './references';
 import { isBuiltin } from 'node:module';
 import { Input, hash, readJson } from './files';
 import { inspect, labels, formGraph, ModuleInfo } from './scanner';
-import { Config, Value, credentialHeader, credentialUrl, credentialPath, providerCredential, urlLiteral, dictionary, literals, mergeV4, object, resolveLocal, visitValues } from './static-config';
+import { Config, Value, credentialHeader, credentialUrl, credentialPath, providerCredential, urlLiteral, dictionary, literals, mergeV4, object, visitValues } from './static-config';
 import { findForbiddenHookDeps } from '../hook-dependencies';
 import { isExactVersion } from '../templates/hook-archetype';
 
@@ -212,6 +213,12 @@ export function discover(root: string, inputs: Input[], report: Report, base = f
       }
     }
   }
+  // Exact extensionless CommonJS files also need the normal AST checks.
+  for (const [file, info] of modules) for (const ref of info.imports) {
+    const child = resolveLocal(files, file, ref, root);
+    if (child && !path.extname(child) && !modules.has(child))
+      modules.set(child, inspect(ts, child, fs.readFileSync(path.join(root, child)), label, code => report(child, code)));
+  }
   const resolved = new Map<string, Set<string>>();
   const load = literals(root, files, modules, report, resolved);
   const entryFile = base ? undefined : (readJson(path.join(root, 'package.json')).main ?? 'index.js').replace(/^\.\//, '');
@@ -260,7 +267,7 @@ export function discover(root: string, inputs: Input[], report: Report, base = f
         const line = lineAt(write.node.getStart());
         if (write.fields) mutation(line);
         for (const ref of write.imports) {
-          const child = ref.startsWith('.') && resolveLocal(files, file, ref);
+          const child = ref.startsWith('.') && resolveLocal(files, file, ref, root);
           if (child) report(file, 'DYNAMIC_WRITE', line, child);
         }
         for (const path of write.config) accesses.push({ file, line, path, write: true });
@@ -377,7 +384,7 @@ export function discover(root: string, inputs: Input[], report: Report, base = f
       visit(ast);
       for (const ref of refs) {
         if (ref.startsWith('.')) {
-          const child = resolveLocal(files, file, ref);
+          const child = resolveLocal(files, file, ref, root);
           if (child) {
             info.imports.add(ref);
             const children = imports.get(file) ?? new Set<string>();
@@ -463,7 +470,7 @@ export function discover(root: string, inputs: Input[], report: Report, base = f
   }
   const roots = new Set<string>(order);
   if (entryFile) roots.add(entryFile);
-  const graph = formGraph(modules, () => {}, roots);
+  const graph = formGraph(modules, () => {}, roots, (file, ref) => resolveLocal(files, file, ref, root));
   const production = new Set<string>();
   // Sails loads API modules independently of the hook's main entry.
   const pending = [...roots, ...[...modules.keys()].filter(file => /^(?:typescript\/)?api\//.test(file))];

@@ -1,3 +1,4 @@
+import { resolveLocal } from './local-module';
 import * as ts from 'typescript';
 import * as path from 'node:path';
 import { ModuleInfo } from './scanner';
@@ -12,12 +13,6 @@ export const object = (value: Value): value is Config => !!value && typeof value
 export const arrayIndex = (key: string) => /^(0|[1-9]\d*)$/.test(key) && Number(key) < 0xffffffff;
 export const dictionary = (): Config => Object.create(null);
 const unsafe = new Set(['constructor', 'prototype', '__proto__']);
-
-export function resolveLocal(files: Set<string>, file: string, ref: string) {
-  const base = path.posix.join(path.posix.dirname(file), ref);
-  return [base, base + '.js', base + '.ts', base + '.cjs', base + '.mjs', base + '.json',
-    base + '/index.js', base + '/index.ts'].find(name => files.has(name));
-}
 
 // Attribute a local builder's writes only when every use can be traced to
 // literal CommonJS export paths. A shared or escaping alias stays unscoped.
@@ -150,12 +145,14 @@ export function literals(root: string, files: Set<string>, modules: Map<string, 
       if (ts.isCallExpression(node) && node.expression.getText() === 'require') {
         const ref = node.arguments[0] && literalText(node.arguments[0]);
         if (ref?.startsWith('.')) {
-          const child = resolveLocal(files, file, ref);
+          const manifests = new Set<string>();
+          const child = resolveLocal(files, file, ref, root, manifests);
           if (child && node.arguments.length === 1) {
             const value = load(child);
             if (complete.has(child)) {
               const dependencies = resolved.get(file) ?? new Set<string>();
               dependencies.add(child);
+              for (const manifest of manifests) dependencies.add(manifest);
               resolved.set(file, dependencies);
             } else literalModule = false;
             return value;

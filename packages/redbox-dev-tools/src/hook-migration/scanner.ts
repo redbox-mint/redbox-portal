@@ -1,5 +1,5 @@
 import { literalText, resolveLiteral } from './bindings';
-import * as path from 'node:path';
+import { resolveLocal } from './local-module';
 import { createHash } from 'node:crypto';
 import type * as TS from 'typescript';
 type Counts = Record<string, number>;
@@ -264,7 +264,9 @@ export function inspect(ts: typeof TS, file: string, source: Buffer, label: Retu
 
 const formFile = /(?:^|\/)(?:[\w-]+-)?form-config\//;
 
-export function formGraph(modules: Map<string, ModuleInfo>, issue: (file: string, code: string) => void, roots?: Set<string>) {
+export function formGraph(modules: Map<string, ModuleInfo>, issue: (file: string, code: string) => void, roots?: Set<string>,
+    resolve?: (file: string, ref: string) => string | undefined) {
+  const files = new Set(modules.keys());
   const forms = new Set<string>();
   const edges = new Map<string, string[]>();
   const targets = new Map<string, Set<string>>();
@@ -285,9 +287,7 @@ export function formGraph(modules: Map<string, ModuleInfo>, issue: (file: string
     const children: string[] = [];
     edges.set(file, children);
     for (const ref of info.imports) {
-      const base = path.posix.join(path.posix.dirname(file), ref);
-      const child = [base, base + '.js', base + '.ts', base + '.cjs', base + '.mjs',
-        path.posix.join(base, 'index.js'), path.posix.join(base, 'index.ts')].find(name => modules.has(name));
+      const child = resolve ? resolve(file, ref) : resolveLocal(files, file, ref);
       if (!child) {
         if (!ref.endsWith('.json')) issue(file + ' -> ' + ref, 'unresolved');
         continue;

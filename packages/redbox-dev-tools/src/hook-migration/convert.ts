@@ -457,10 +457,55 @@ function verifySolrSchemas(core: Runtime, cores: Config) {
 
 // Compare the loader's result with the v4 definitions at their runtime read paths.
 // Run this both before publication and against the compiled hook's registrations.
+// Direct sails.services lookups use lowercase registration keys. Only the
+// vocabulary reader also accepts mixed-case service names.
+function verifyProviders(core: Runtime, config: Config, merged: Config) {
+  function check(path: string[], methods: unknown[], fold = false) {
+    const name = lookup(merged, path);
+    try {
+      if (typeof name !== 'string') throw Error();
+      const id = fold ? name.trim().toLowerCase() : name;
+      const registry = id === 'mongostorageservice'
+        ? require('@researchdatabox/sails-hook-redbox-storage-mongo').registerRedboxServices()
+        : core.ServiceExports;
+      const key = Object.keys(registry).find(key => key.toLowerCase() === id);
+      if (!key) throw Error();
+      const provider = Reflect.get(registry, key);
+      for (const method of methods)
+        if (typeof method !== 'string' || !Object.hasOwn(provider, method) || typeof provider[method] !== 'function')
+          throw Error();
+    } catch {
+      throw new Blocked('MISSING_SERVICE ' + path.join('.'));
+    }
+  }
+  for (const [name, methods] of Object.entries({
+    'record.datastreamService': ['listDatastreams', 'updateDatastream', 'addDatastream', 'removeDatastream'],
+    'storage.serviceName': ['getMeta', 'create', 'updateMeta'],
+    'queue.serviceName': ['now', 'schedule'],
+    'search.serviceName': ['index', 'searchAdvanced'],
+  })) {
+    const path = name.split('.');
+    if (lookup(config, path) !== undefined) check(path, methods);
+  }
+  for (const [path, service, method] of [
+    [['action'], 'service', 'method'],
+    [['crontab', 'crons'], 'service', 'method'],
+    [['vocab', 'services'], 'serviceName', 'methodName'],
+  ] as const) {
+    const entries = lookup(config, [...path]);
+    if (!entries || typeof entries !== 'object') continue;
+    for (const id of Object.keys(entries)) {
+      if (id === '_dontMerge') continue;
+      check([...path, id, service], [lookup(merged, [...path, id, method])], service === 'serviceName');
+    }
+  }
+}
+
 export function verifyConfig(core: Runtime, review: Review, config: Config) {
   const unsupported = unsupportedVocab(config)[0] ?? unsupportedVocab(review.owned)[0];
   if (unsupported) throw new Blocked('NO_V5_READER vocab.' + unsupported);
   const merged = effectiveConfig(core, config);
+  verifyProviders(core, config, merged);
   // Check the replay directly, even if an entry went missing from the
   // projection. v5 keys workers by inherited name, not array position.
   const jobPath = ['agendaQueue', 'jobs'];

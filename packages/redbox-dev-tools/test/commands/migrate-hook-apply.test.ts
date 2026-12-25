@@ -159,6 +159,74 @@ describe('migrate-hook publication', function () {
     await assert.rejects(apply(planFile(), false, false), /CORE_DEFAULT_REVIEW/);
   });
 
+  it('checks configured service providers and their methods before publication and on verification', async () => {
+    const source = file('old/config/providers.js');
+    for (const setting of [
+      "record={datastreamService:'datastreamservice'}",
+      "record={datastreamService:'StandardDatastreamService'}",
+      "record={datastreamService:'formsservice'}",
+      "storage={serviceName:'missingstore'}",
+      "queue={serviceName:'missingqueue'}",
+      "search={serviceName:'missingsearch'}",
+      "action={run:{service:'formsservice',method:'missing'}}",
+    ]) {
+      fs.writeFileSync(source, 'exports.' + setting + ';');
+      plan();
+      await assert.rejects(apply(planFile(), false, false), /MISSING_SERVICE/, setting);
+    }
+    fs.writeFileSync(source, `exports.record={datastreamService:'standarddatastreamservice'};
+      exports.storage={serviceName:'mongostorageservice'};
+      exports.search={serviceName:'solrsearchservice'};
+      exports.queue={serviceName:'agendaqueueservice'};`);
+    plan();
+    await apply(planFile(), false, false);
+    const { review } = reviewed(planFile());
+    const { config } = await convert(review);
+    config.record = { datastreamService: 'datastreamservice' };
+    assert.throws(() => verifyConfig(require('@researchdatabox/redbox-core'), review, config), /MISSING_SERVICE/);
+  });
+
+  it('resolves CommonJS files, directory indexes and package main from the inventory', async () => {
+    inheritWorkflow();
+    fs.mkdirSync(file('old/data/upload'), { recursive: true });
+    fs.writeFileSync(file('old/config/record.js'), "exports.record=require('../data/upload');");
+    for (const [name, content, expected] of [
+      ['upload/index.json', '{"maxUploadSize":101}', 'upload/index.json'],
+      ['upload/package.json', '{"main":"./index.json"}', 'upload/index.json'],
+      ['upload/index.js', 'module.exports={maxUploadSize:102};', 'upload/index.js'],
+      ['upload.json', '{"maxUploadSize":103}', 'upload.json'],
+      ['upload.js', 'module.exports={maxUploadSize:104};', 'upload.js'],
+    ]) {
+      fs.writeFileSync(file('old/data/' + name), content);
+      const result = planMigration(options());
+      assert(result.plan.configDependencies.includes('data/' + expected), name);
+      if (name === 'upload/index.json' || name === 'upload/package.json') {
+        publish(result.plan.out, result.reports);
+        await apply(planFile(), false, false);
+        assert(fs.readFileSync(file('new/src/config/record.ts'), 'utf8').includes('101'));
+      }
+      if (name === 'upload/package.json') {
+        assert(result.plan.configDependencies.includes('data/' + name));
+        fs.unlinkSync(file('old/data/' + name));
+      }
+    }
+  });
+
+  it('prefers exact CommonJS files and resolves a package main before its directory index', async () => {
+    inheritWorkflow();
+    fs.mkdirSync(file('old/data/upload'), { recursive: true });
+    fs.writeFileSync(file('old/config/record.js'), "exports.record=require('../data/upload');");
+    fs.writeFileSync(file('old/data/upload/package.json'), '{"main":"./limits"}');
+    fs.writeFileSync(file('old/data/upload/limits'), 'module.exports={maxUploadSize:105};');
+    plan();
+    await apply(planFile(), false, false);
+    fs.writeFileSync(file('old/data/upload/limits.js'), 'module.exports={maxUploadSize:106};');
+    fs.writeFileSync(file('old/data/upload/index.js'), 'module.exports={maxUploadSize:107};');
+    const result = planMigration(options());
+    assert(result.plan.configDependencies.includes('data/upload/limits'));
+    assert(!result.plan.configDependencies.includes('data/upload/limits.js'));
+  });
+
   it('covers static dependencies outside config while checking the complete dependency for secrets and code', async () => {
     inheritWorkflow();
     fs.mkdirSync(file('old/data'));
