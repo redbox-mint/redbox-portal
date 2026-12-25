@@ -36,7 +36,7 @@
     "sails-hook-sockets": "3.0.2",
     "sails-mongo": "2.1.2",
     "ts-node": "10.9.2",
-    "typescript": "5.9.3",
+    "typescript": "7.1.2",
     "typescript-require": "0.3.0",
     "@researchdatabox/redbox-mcp": "file:packages/redbox-mcp"
   },
