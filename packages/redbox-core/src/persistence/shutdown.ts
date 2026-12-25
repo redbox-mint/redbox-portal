@@ -1,3 +1,4 @@
+import type { PersistenceOwner } from './owner';
 import { PersistenceError } from './errors';
 
 interface Shutdown {
@@ -5,15 +6,19 @@ interface Shutdown {
   signals?: object;
 }
 const key: unique symbol = Symbol.for('@researchdatabox/redbox-core/sails-shutdown/v1');
-type Owner = Sails.Application & { [key]?: Shutdown };
+/** The legacy cache entry also supports hosts without a lower method or error logger. */
+export type ShutdownHost = PersistenceOwner & {
+  config: { beforeShutdown?: (done: (error?: unknown) => void) => void };
+  log: { error?(message: string | { name: string; code: string; message: string }): void };
+  [key]?: Shutdown;
+};
 
 /** Sails continues teardown on beforeShutdown errors; admission must precede lower(). */
-export function guardSailsShutdown(app: Sails.Application): void {
-  const application = app as Owner;
+export function guardSailsShutdown(app: ShutdownHost): void {
   const report = (error: unknown) => {
-    app.log.error('Sails shutdown blocked; resources remain owned. Stop producers and retry shutdown.');
+    app.log.error?.('Sails shutdown blocked; resources remain owned. Stop producers and retry shutdown.');
     if (error instanceof PersistenceError)
-      app.log.error({ name: error.name, code: error.code, message: error.message });
+      app.log.error?.({ name: error.name, code: error.code, message: error.message });
   };
   const installSignals = (state: Shutdown) => {
     const listeners: unknown = Reflect.get(app, '_processListeners');
@@ -38,11 +43,11 @@ export function guardSailsShutdown(app: Sails.Application): void {
       process.on(event, listener);
     }
   };
-  if (!application[key]) {
+  if (!app[key]) {
     const lower: unknown = Reflect.get(app, 'lower');
     if (typeof lower !== 'function') return;
     const state: Shutdown = {};
-    Object.defineProperty(application, key, { value: state });
+    Object.defineProperty(app, key, { value: state });
     Reflect.set(app, 'lower', (...args: unknown[]) => {
       const callback = typeof args[0] === 'function' ? args[0] : typeof args[1] === 'function' ? args[1] : undefined;
       const options = typeof args[0] === 'function' ? undefined : args[0];
@@ -91,5 +96,5 @@ export function guardSailsShutdown(app: Sails.Application): void {
       });
     }
   }
-  installSignals(application[key]!);
+  installSignals(app[key]!);
 }

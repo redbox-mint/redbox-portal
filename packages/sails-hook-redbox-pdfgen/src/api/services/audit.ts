@@ -6,7 +6,7 @@ import type { IntegrationAuditAction, IntegrationAuditName } from '@researchdata
 // Hook-local labels — the source of truth for PDF audit identifiers. Other
 // hooks should follow the same `*Audit.ts` template; there is no central
 // registration step.
-export const PdfIntegrationAuditName = 'pdf' as const;
+export const PdfIntegrationAuditName = 'pdf' as IntegrationAuditName;
 
 export const PdfIntegrationAuditAction = {
   generatePdf: 'generatePdf', // emitted per attempt
@@ -14,50 +14,13 @@ export const PdfIntegrationAuditAction = {
 } as const;
 export type PdfIntegrationAuditAction = (typeof PdfIntegrationAuditAction)[keyof typeof PdfIntegrationAuditAction];
 
-// Widened type aliases that accept either the core-shipped enum values or
-// arbitrary strings supplied by hooks (the `string & {}` intersection
-// preserves enum autocomplete while still accepting any string).
-export type IntegrationAuditActionLike = IntegrationAuditAction | (string & {});
-export type IntegrationAuditNameLike = IntegrationAuditName | (string & {});
+import type { PDFDependencies } from '../../dependencies';
+type Audit = PDFDependencies['audit'];
+export type IntegrationAuditContext = ReturnType<Audit['startAudit']>;
+type StartAuditOpts = NonNullable<Parameters<Audit['startAudit']>[2]>;
 
-// Mirrors `IntegrationAuditContext` from redbox-core's IntegrationAuditService.
-export type IntegrationAuditContext = {
-  redboxOid: string;
-  brandId?: string;
-  integrationName: IntegrationAuditNameLike;
-  integrationAction: IntegrationAuditActionLike;
-  triggeredBy?: string;
-  traceId: string;
-  spanId: string;
-  parentSpanId?: string;
-  startedAt: string;
-  requestSummary?: Record<string, unknown>;
-};
-
-type StartAuditOpts = {
-  brandId?: string;
-  integrationName?: IntegrationAuditNameLike;
-  triggeredBy?: string;
-  requestSummary?: Record<string, unknown>;
-  message?: string;
-  httpStatusCode?: number;
-  traceId?: string;
-  spanId?: string;
-  parentSpanId?: string;
-};
-
-export type IntegrationAuditServiceShape = {
-  startAudit: (oid: string, action: IntegrationAuditActionLike, opts?: StartAuditOpts) => IntegrationAuditContext;
-  completeAudit: (ctx: IntegrationAuditContext | null | undefined, result?: Record<string, unknown>) => void;
-  failAudit: (
-    ctx: IntegrationAuditContext | null | undefined,
-    error: unknown,
-    details?: Record<string, unknown>
-  ) => void;
-};
-
-export function createPdfAudit(service?: IntegrationAuditServiceShape) {
-  function getAuditService(): IntegrationAuditServiceShape | undefined {
+export function createPdfAudit(service?: Audit) {
+  function getAuditService(): Audit | undefined {
     return service;
   }
 
@@ -68,7 +31,7 @@ export function createPdfAudit(service?: IntegrationAuditServiceShape) {
    */
   function startPdfAudit(
     oid: string,
-    action: IntegrationAuditActionLike,
+    action: PdfIntegrationAuditAction,
     opts: StartAuditOpts = {},
     parentAuditCtx?: IntegrationAuditContext | null
   ): IntegrationAuditContext | null {
@@ -77,7 +40,7 @@ export function createPdfAudit(service?: IntegrationAuditServiceShape) {
       return null;
     }
     const mergedOpts: StartAuditOpts = {
-      integrationName: PdfIntegrationAuditName,
+      integrationName: PdfIntegrationAuditName as IntegrationAuditName,
       ...opts,
     };
     if (parentAuditCtx != null) {
@@ -85,7 +48,7 @@ export function createPdfAudit(service?: IntegrationAuditServiceShape) {
       mergedOpts.parentSpanId = mergedOpts.parentSpanId ?? parentAuditCtx.spanId;
     }
     try {
-      return service.startAudit(oid, action, mergedOpts);
+      return service.startAudit(oid, action as IntegrationAuditAction, mergedOpts);
     } catch {
       return null;
     }
@@ -95,7 +58,7 @@ export function createPdfAudit(service?: IntegrationAuditServiceShape) {
     const service = getAuditService();
     if (typeof service?.completeAudit === 'function') {
       try {
-        service.completeAudit(ctx, details);
+        void Promise.resolve(service.completeAudit(ctx, details)).catch(() => {});
       } catch {
         // Audit failures must never turn a successful PDF generation into an error.
       }
@@ -110,7 +73,7 @@ export function createPdfAudit(service?: IntegrationAuditServiceShape) {
     const service = getAuditService();
     if (typeof service?.failAudit === 'function') {
       try {
-        service.failAudit(ctx, error, details);
+        void Promise.resolve(service.failAudit(ctx, error, details)).catch(() => {});
       } catch {
         // The original PDF error is the one callers should observe.
       }

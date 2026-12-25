@@ -6,6 +6,7 @@ import * as Context from 'effect/Context';
 import * as Effect from 'effect/Effect';
 import * as Layer from 'effect/Layer';
 import {
+  AnyRecord,
   OcflModuleAdapter,
   OcflStorageAdapter,
   OniCrateBuildResult,
@@ -13,8 +14,15 @@ import {
   OniPublishInput,
   ResolvedOniPublishingConfigData,
 } from '../../services/oni-v2/types';
-import { createStorageManagerOcflStoreClass } from '../../services/oni-v2/flydriveOcflStore';
+import { createStorageManagerOcflStoreClass, isMissingObjectError } from '../../services/oni-v2/flydriveOcflStore';
+import { CANONICAL_JSONLD_FILENAME, LEGACY_JSONLD_FILENAME, planOniOutputs, validateOutputPaths } from '../../services/oni-v2/outputPaths';
 import { createRootCollectionCrate } from '../../services/oni-v2/crate';
+import {
+  buildDatapubSnapshot,
+  parseRootDescriptor,
+  validateRootPreview,
+  writeCrateMetadataArtifacts,
+} from '../../services/oni-v2/artifacts';
 import { runEffectProgram } from '../../services/integration-v2/runtime';
 
 export const OniDatastreamServiceTag = Context.Service<DatastreamService>('redbox/OniDatastreamService');
@@ -28,7 +36,7 @@ function asError(error: unknown): Error {
 }
 
 async function resolveStorageDisk(
-  storageManager: StorageManagerServices.StorageManager,
+  storageManager: Pick<StorageManagerServices.StorageManager, 'isBootstrapped' | 'bootstrap' | 'disk'>,
   diskName: string
 ): Promise<StorageManagerServices.IDisk> {
   if (storageManager.isBootstrapped?.() === false && typeof storageManager.bootstrap === 'function') {
@@ -55,44 +63,15 @@ async function importOcflModule(): Promise<OcflModuleAdapter> {
   return candidate as unknown as OcflModuleAdapter;
 }
 
-function isInvalidStorageRootError(error: unknown): boolean {
-  return asError(error).message.toLowerCase().includes('invalid storage root');
-}
-
-function isMissingObjectError(error: unknown): boolean {
-  const err = error as NodeJS.ErrnoException;
-  const code = String(err.code ?? err.name ?? '').toUpperCase();
-  const message = asError(error).message.toLowerCase();
-  return (
-    code === 'ENOENT' ||
-    code.includes('NOT_FOUND') ||
-    code.includes('NOSUCHKEY') ||
-    message.includes('not found') ||
-    message.includes('no such file') ||
-    message.includes('does not exist')
-  );
-}
-
-async function ensureStorageRoot(storage: OcflStorageAdapter): Promise<void> {
-  try {
-    await storage.load();
-  } catch (error) {
-    if (!isInvalidStorageRootError(error)) {
-      throw error;
-    }
-    await storage.create();
-    await storage.load();
-  }
-}
-
 class FlydriveOniRepository implements OniOcflRepository {
+  private storageReadFailure?: Error;
   private storagePromise: Promise<OcflStorageAdapter> | null = null;
 
   constructor(
     private readonly config: ResolvedOniPublishingConfigData,
     private readonly site: OniPublishingSiteConfig,
     private readonly datastreamLayer: Layer.Layer<DatastreamService>,
-    private readonly storageManager: StorageManagerServices.StorageManager,
+    private readonly storageManager: Pick<StorageManagerServices.StorageManager, 'isBootstrapped' | 'bootstrap' | 'disk'>,
     private readonly log: { verbose(message: string): void },
     private readonly loadOcflModule: () => Promise<OcflModuleAdapter> = importOcflModule
   ) {}
@@ -110,7 +89,9 @@ class FlydriveOniRepository implements OniOcflRepository {
     this.storagePromise = (async () => {
       const ocfl = await this.loadOcflModule();
       const disk = await resolveStorageDisk(this.storageManager, storageConfig.diskName);
-      const storeClass = createStorageManagerOcflStoreClass(ocfl.OcflStore);
+      const storeClass = createStorageManagerOcflStoreClass(ocfl.OcflStore, error => {
+        this.storageReadFailure = asError(error);
+      });
       const storeOptions = {
         disk,
         root: storageConfig.rootPath,
@@ -141,32 +122,90 @@ class FlydriveOniRepository implements OniOcflRepository {
   }
 
   async ensureStorageRoot(): Promise<void> {
-    await ensureStorageRoot(await this.getStorage());
+    const storage = await this.getStorage();
+    // OCFL 0.4 uses allSettled for the root marker and layout. A denied
+    // or failed read can otherwise surface as just "Invalid storage root".
+    this.storageReadFailure = undefined;
+    try {
+      await storage.load();
+    } catch (error) {
+      if (this.storageReadFailure) throw this.storageReadFailure;
+      if (!(error instanceof Error) || error.message !== 'Invalid storage root') throw error;
+      await storage.create();
+      await storage.load();
+    }
+    if (this.storageReadFailure) throw this.storageReadFailure;
   }
 
   async ensureRootCollection(config: ResolvedOniPublishingConfigData, _site?: OniPublishingSiteConfig): Promise<void> {
+    const plan = planOniOutputs(config.metadata);
     const storage = await this.getStorage();
-    const rootCollectionObject = storage.object(config.rootCollection.rootCollectionId);
+    const root = storage.object(config.rootCollection.rootCollectionId);
     try {
-      await rootCollectionObject.load();
-      return;
+      await root.load();
     } catch (error) {
-      if (!isMissingObjectError(error)) {
-        throw error;
-      }
+      if (!isMissingObjectError(error)) throw error;
     }
-    const crateJson = JSON.stringify(createRootCollectionCrate(config), null, 2);
-    await rootCollectionObject.update(async transaction => {
-      await transaction.write(config.metadata.jsonldFilename, crateJson, 'utf8');
-    }, 'REPLACE');
+
+    // @ocfl/ocfl 0.4 also resolves load() with no inventory for a new object.
+    const existing = new Set(Array.from(root.inventory?.files() ?? [], file => file.logicalPath));
+    const missing = plan.cratePaths.filter(path => !existing.has(path));
+    validateOutputPaths(missing, existing);
+
+    // Verify every configured artifact, even if no additions are needed. Read
+    // failures must propagate separately from malformed or unrelated content.
+    const rootId = config.rootCollection.rootCollectionId;
+    const read = async (path: string) => {
+      const file = root.getFile(path);
+      if (!file) throw new Error(`Missing OCFL inventory entry for '${path}'`);
+      return file.text();
+    };
+    let source: string | undefined;
+    let published: AnyRecord | undefined;
+    for (const path of plan.descriptors) {
+      if (!existing.has(path)) continue;
+      const descriptor = parseRootDescriptor(await read(path), path, rootId);
+      source ??= path;
+      published ??= descriptor;
+    }
+    if (plan.preview && existing.has(plan.preview)) {
+      validateRootPreview(await read(plan.preview), plan.preview, rootId);
+    }
+    if (!missing.length) return;
+
+    // A renamed descriptor can still inherit edits from the previous standard name.
+    if (!source) {
+      source = [CANONICAL_JSONLD_FILENAME, LEGACY_JSONLD_FILENAME].find(path => existing.has(path));
+      if (source) published = parseRootDescriptor(await read(source), source, rootId);
+    }
+    const rootCrate = published ?? createRootCollectionCrate(config);
+    await root.update(async transaction => {
+      await writeCrateMetadataArtifacts(
+        (filename, contents) => transaction.write(filename, contents, 'utf8'),
+        rootCrate,
+        plan,
+        existing,
+        source
+      );
+    }, root.inventory ? 'MERGE' : 'REPLACE');
   }
 
   async writeDatasetObject(crate: OniCrateBuildResult, input: OniPublishInput): Promise<void> {
+    const plan = planOniOutputs(this.config.metadata, crate.attachments);
     const storage = await this.getStorage();
     const object = storage.object(crate.rootId);
-    const crateJson = JSON.stringify(crate.crateJson, null, 2);
+    const datapubJson = plan.snapshot
+      ? buildDatapubSnapshot(crate, input, this.config.writeBack?.doiUrlPlaceholder ?? '')
+      : undefined;
     await object.update(async transaction => {
-      await transaction.write(this.config.metadata.jsonldFilename, crateJson, 'utf8');
+      await writeCrateMetadataArtifacts(
+        (filename, contents) => transaction.write(filename, contents, 'utf8'),
+        crate.crateJson,
+        plan
+      );
+      if (plan.snapshot && datapubJson !== undefined) {
+        await transaction.write(plan.snapshot, datapubJson, 'utf8');
+      }
       for (const attachment of crate.attachments) {
         const datastream = await runEffectProgram(
           Effect.gen(function* () {
@@ -178,11 +217,12 @@ class FlydriveOniRepository implements OniOcflRepository {
           }).pipe(Effect.provide(this.datastreamLayer))
         );
         if (datastream.readstream != null) {
-          const stream =
-            datastream.readstream instanceof Readable
-              ? datastream.readstream
-              : new Readable().wrap(datastream.readstream);
-          await transaction.write(attachment.logicalPath, Readable.toWeb(stream));
+          // StandardDatastreamService uses zero when the attachment length is unknown.
+          await transaction.write(
+            attachment.logicalPath,
+            Readable.toWeb(datastream.readstream instanceof Readable ? datastream.readstream : new Readable().wrap(datastream.readstream)),
+            typeof datastream.size === 'number' && datastream.size > 0 ? { contentLength: datastream.size } : undefined
+          );
         } else {
           const body = datastream.body ?? '';
           await transaction.write(
@@ -197,7 +237,7 @@ class FlydriveOniRepository implements OniOcflRepository {
 }
 
 export function createOniRepository(
-  input: { storageManager: StorageManagerServices.StorageManager; log: { verbose(message: string): void } },
+  input: { storageManager: Pick<StorageManagerServices.StorageManager, 'isBootstrapped' | 'bootstrap' | 'disk'>; log: { verbose(message: string): void } },
   config: ResolvedOniPublishingConfigData,
   site: OniPublishingSiteConfig,
   datastreamService: DatastreamService,

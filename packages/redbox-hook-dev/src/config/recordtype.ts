@@ -1,5 +1,6 @@
 import { manualRecordTypes } from '../form-config/pw-remaining-manual';
 import type { RecordTypeConfig } from '@researchdatabox/redbox-core';
+import { relatedPlanEmail, relatedPlanDoi } from './related-record-examples';
 
 /**
  * Demo record type definitions.
@@ -10,6 +11,12 @@ import type { RecordTypeConfig } from '@researchdatabox/redbox-core';
  */
 export const recordtype: RecordTypeConfig = {
   ...manualRecordTypes,
+  'checkbox-details-demo': {
+    packageType: 'checkbox-details-demo',
+    labels: { name: 'Checkbox details demo', namePlural: 'Checkbox details demos' },
+    recordValidation: { mode: 'enforce' },
+  },
+
 
   'pw-12-conflict-resolution': {
     packageType: 'pw-12-conflict-resolution',
@@ -51,7 +58,7 @@ export const recordtype: RecordTypeConfig = {
       onUpdate: {
         pre: [
           {
-            function: 'record.runTemplates',
+            function: 'sails.services.rdmpservice.runTemplates',
             options: {
               parseObject: false,
               templates: [
@@ -120,13 +127,58 @@ export const recordtype: RecordTypeConfig = {
       namePlural: 'PW-01 chained calculated field records',
     },
   },
+  researchActivity: {
+    packageType: 'researchActivity',
+    labels: { name: 'Research Activity', namePlural: 'Research Activities' },
+    relatedTo: [{ recordType: 'demoRdmp', foreignField: 'metadata.researchActivity.oid' }],
+    searchFilters: [],
+  },
+  demoRdmp: {
+    packageType: 'demoRdmp',
+    labels: { name: 'AI-assisted RDMP', namePlural: 'AI-assisted RDMPs' },
+    relatedTo: [
+      { recordType: 'researchActivity', localField: 'metadata.researchActivity.oid', foreignField: 'redboxOid' },
+    ],
+    searchFilters: [],
+  },
+  'related-activity': {
+    packageType: 'related-activity',
+    labels: { name: 'Related activity', namePlural: 'Related activities' },
+  },
+  'related-plan': {
+    packageType: 'related-plan',
+    labels: { name: 'Related plan', namePlural: 'Related plans' },
+    relatedTo: [
+      {
+        id: 'primaryActivity',
+        recordType: 'related-activity',
+        localField: 'metadata.primaryActivity',
+        foreignField: 'redboxOid',
+        cardinality: 'one',
+        direction: 'outbound',
+        resolution: { metadataFields: ['/title', '/startDate', '/endDate'] },
+      },
+      {
+        id: 'activities',
+        recordType: 'related-activity',
+        localField: 'metadata.activities',
+        foreignField: 'redboxOid',
+        oidProperty: 'oid',
+        cardinality: 'many',
+        direction: 'outbound',
+        resolution: { metadataFields: ['/title', '/startDate', '/endDate'] },
+      },
+    ],
+    // Explicit root operations only; no source-change hooks. Outputs are off by default.
+    hooks: { onUpdate: { post: [relatedPlanEmail, relatedPlanDoi] } },
+  },
   rdmp: {
     packageType: 'rdmp',
     hooks: {
       onCreate: {
         pre: [
           {
-            function: 'record.runTemplates',
+            function: 'sails.services.rdmpservice.runTemplates',
             options: {
               parseObject: false,
               templates: [
@@ -138,7 +190,7 @@ export const recordtype: RecordTypeConfig = {
             },
           },
           {
-            function: 'record.assignPermissions',
+            function: 'sails.services.rdmpservice.assignPermissions',
             options: {
               emailProperty: 'email',
               editContributorProperties: [
@@ -161,7 +213,7 @@ export const recordtype: RecordTypeConfig = {
       onUpdate: {
         pre: [
           {
-            function: 'record.runTemplates',
+            function: 'sails.services.rdmpservice.runTemplates',
             options: {
               parseObject: false,
               templates: [
@@ -173,7 +225,7 @@ export const recordtype: RecordTypeConfig = {
             },
           },
           {
-            function: 'record.assignPermissions',
+            function: 'sails.services.rdmpservice.assignPermissions',
             options: {
               emailProperty: 'email',
               editContributorProperties: [
@@ -191,7 +243,7 @@ export const recordtype: RecordTypeConfig = {
             },
           },
           {
-            function: 'record.checkTotalSizeOfFilesInRecord',
+            function: 'sails.services.rdmpservice.checkTotalSizeOfFilesInRecord',
             options: {
               triggerCondition:
                 '<%= _.isEqual(record.workflow.stage, "draft") || _.isEqual(record.workflow.stage, "queued") || _.isEqual(record.workflow.stage, "published") %>',
@@ -350,7 +402,7 @@ export const recordtype: RecordTypeConfig = {
       onCreate: {
         pre: [
           {
-            function: 'record.assignPermissions',
+            function: 'sails.services.rdmpservice.assignPermissions',
             options: {
               emailProperty: 'email',
               editContributorProperties: [
@@ -372,7 +424,7 @@ export const recordtype: RecordTypeConfig = {
       onUpdate: {
         pre: [
           {
-            function: 'record.assignPermissions',
+            function: 'sails.services.rdmpservice.assignPermissions',
             options: {
               emailProperty: 'email',
               editContributorProperties: [
@@ -438,7 +490,7 @@ export const recordtype: RecordTypeConfig = {
       onCreate: {
         pre: [
           {
-            function: 'workflow.transition',
+            function: 'sails.services.triggerservice.transitionWorkflow',
             options: {
               triggerCondition:
                 "<%= _.isEqual(workflow.stage, 'queued') && metadata.embargoByDate?.toString() === 'true' %>",
@@ -448,7 +500,7 @@ export const recordtype: RecordTypeConfig = {
             },
           },
           {
-            function: 'record.updateNotificationLog',
+            function: 'sails.services.recordsservice.updateNotificationLog',
             options: {
               name: 'Set Notification to Draft',
               triggerCondition: "<%= typeof record.notification == 'undefined'%>",
@@ -458,7 +510,7 @@ export const recordtype: RecordTypeConfig = {
             },
           },
           {
-            function: 'record.assignPermissions',
+            function: 'sails.services.rdmpservice.assignPermissions',
             options: {
               emailProperty: 'email',
               editContributorProperties: ['metadata.creators'],
@@ -468,14 +520,14 @@ export const recordtype: RecordTypeConfig = {
           },
 
           {
-            function: 'record.stripUserBasedPermissions',
+            function: 'sails.services.rdmpservice.stripUserBasedPermissions',
             options: {
               triggerCondition:
                 "<%= record.workflow.stage=='published' ||  record.workflow.stage=='queued' || record.workflow.stage=='embargoed' %>",
             },
           },
           {
-            function: 'record.restoreUserBasedPermissions',
+            function: 'sails.services.rdmpservice.restoreUserBasedPermissions',
             options: {
               triggerCondition: "<%= record.workflow.stage=='draft' %>",
             },
@@ -483,7 +535,7 @@ export const recordtype: RecordTypeConfig = {
         ],
         post: [
           {
-            function: 'email.sendRecordNotification',
+            function: 'sails.services.emailservice.sendRecordNotification',
             options: {
               triggerCondition:
                 "<%= record.notification != null && record.notification.state == 'draft' && record.workflow.stage == 'queued' %>",
@@ -492,7 +544,7 @@ export const recordtype: RecordTypeConfig = {
               template: 'publicationStaged',
               onNotifySuccess: [
                 {
-                  function: 'email.sendRecordNotification',
+                  function: 'sails.services.emailservice.sendRecordNotification',
                   options: {
                     forceRun: true,
                     to: 'notifications-reviewer@dev.local',
@@ -501,7 +553,7 @@ export const recordtype: RecordTypeConfig = {
                   },
                 },
                 {
-                  function: 'record.updateNotificationLog',
+                  function: 'sails.services.recordsservice.updateNotificationLog',
                   options: {
                     name: 'Set Notification to Emailed-Reviewing',
                     forceRun: true,
@@ -515,7 +567,7 @@ export const recordtype: RecordTypeConfig = {
             },
           },
           {
-            function: 'email.sendRecordNotification',
+            function: 'sails.services.emailservice.sendRecordNotification',
             options: {
               triggerCondition:
                 "<%= record.notification != null && record.notification.state == 'emailed-reviewing' && record.workflow.stage == 'published' %>",
@@ -524,7 +576,7 @@ export const recordtype: RecordTypeConfig = {
               template: 'publicationPublished',
               onNotifySuccess: [
                 {
-                  function: 'record.updateNotificationLog',
+                  function: 'sails.services.recordsservice.updateNotificationLog',
                   options: {
                     name: 'Set Notification to Emailed-Published',
                     forceRun: true,
@@ -538,7 +590,7 @@ export const recordtype: RecordTypeConfig = {
             },
           },
           {
-            function: 'doi.publish',
+            function: 'sails.services.doiservice.publishDoiTrigger',
             options: {
               forceRun: true,
               triggerCondition: "<%= record.workflow.stage=='draft' %>",
@@ -550,7 +602,7 @@ export const recordtype: RecordTypeConfig = {
       onUpdate: {
         pre: [
           {
-            function: 'workflow.transition',
+            function: 'sails.services.triggerservice.transitionWorkflow',
             options: {
               triggerCondition:
                 "<%= _.isEqual(workflow.stage, 'published') && metadata.embargoByDate?.toString() === 'true' %>",
@@ -560,7 +612,7 @@ export const recordtype: RecordTypeConfig = {
             },
           },
           {
-            function: 'record.updateNotificationLog',
+            function: 'sails.services.recordsservice.updateNotificationLog',
             options: {
               name: 'Set Notification to Draft',
               triggerCondition: "<%= typeof record.notification == 'undefined'%>",
@@ -570,7 +622,7 @@ export const recordtype: RecordTypeConfig = {
             },
           },
           {
-            function: 'record.assignPermissions',
+            function: 'sails.services.rdmpservice.assignPermissions',
             options: {
               emailProperty: 'email',
               editContributorProperties: ['metadata.creators'],
@@ -580,14 +632,14 @@ export const recordtype: RecordTypeConfig = {
           },
 
           {
-            function: 'record.stripUserBasedPermissions',
+            function: 'sails.services.rdmpservice.stripUserBasedPermissions',
             options: {
               triggerCondition:
                 "<%= record.workflow.stage=='published' ||  record.workflow.stage=='queued' || record.workflow.stage=='embargoed' %>",
             },
           },
           {
-            function: 'record.restoreUserBasedPermissions',
+            function: 'sails.services.rdmpservice.restoreUserBasedPermissions',
             options: {
               triggerCondition: "<%= record.workflow.stage=='draft' %>",
             },
@@ -595,7 +647,7 @@ export const recordtype: RecordTypeConfig = {
         ],
         post: [
           {
-            function: 'email.sendRecordNotification',
+            function: 'sails.services.emailservice.sendRecordNotification',
             options: {
               triggerCondition:
                 "<%= record.notification != null && record.notification.state == 'draft' && record.workflow.stage == 'queued' %>",
@@ -604,7 +656,7 @@ export const recordtype: RecordTypeConfig = {
               template: 'publicationStaged',
               onNotifySuccess: [
                 {
-                  function: 'email.sendRecordNotification',
+                  function: 'sails.services.emailservice.sendRecordNotification',
                   options: {
                     forceRun: true,
                     to: 'notifications-reviewer@dev.local',
@@ -613,7 +665,7 @@ export const recordtype: RecordTypeConfig = {
                   },
                 },
                 {
-                  function: 'record.updateNotificationLog',
+                  function: 'sails.services.recordsservice.updateNotificationLog',
                   options: {
                     name: 'Set Notification to Emailed-Reviewing',
                     forceRun: true,
@@ -628,7 +680,7 @@ export const recordtype: RecordTypeConfig = {
           },
 
           {
-            function: 'email.sendRecordNotification',
+            function: 'sails.services.emailservice.sendRecordNotification',
             options: {
               triggerCondition:
                 "<%= record.notification != null && record.notification.state == 'emailed-reviewing' && record.workflow.stage == 'published' %>",
@@ -637,7 +689,7 @@ export const recordtype: RecordTypeConfig = {
               template: 'publicationPublished',
               onNotifySuccess: [
                 {
-                  function: 'record.updateNotificationLog',
+                  function: 'sails.services.recordsservice.updateNotificationLog',
                   options: {
                     name: 'Set Notification to Emailed-Published',
                     forceRun: true,
@@ -651,7 +703,7 @@ export const recordtype: RecordTypeConfig = {
             },
           },
           {
-            function: 'doi.updateSync',
+            function: 'sails.services.doiservice.updateDoiTriggerSync',
             options: {
               forceRun: true,
               triggerCondition: "<%= record.workflow.stage=='draft' %>",
@@ -685,7 +737,7 @@ export const recordtype: RecordTypeConfig = {
         pre: [],
         postSync: [
           {
-            function: 'record.addWorkspaceToRecord',
+            function: 'sails.services.rdmpservice.addWorkspaceToRecord',
             options: {},
           },
         ],
@@ -706,7 +758,7 @@ export const recordtype: RecordTypeConfig = {
       onCreate: {
         pre: [
           {
-            function: 'record.runTemplates',
+            function: 'sails.services.rdmpservice.runTemplates',
             options: {
               parseObject: false,
               templates: [
@@ -727,7 +779,7 @@ export const recordtype: RecordTypeConfig = {
       onUpdate: {
         pre: [
           {
-            function: 'record.runTemplates',
+            function: 'sails.services.rdmpservice.runTemplates',
             options: {
               parseObject: false,
               templates: [

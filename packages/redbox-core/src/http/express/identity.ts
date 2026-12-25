@@ -7,6 +7,7 @@ export interface AuthenticatedActor {
   readonly username: string;
   readonly type?: string;
   readonly name?: string;
+  readonly displayName?: string;
   readonly email?: string;
   readonly roles: readonly { readonly id: string; readonly brandId: string; readonly name?: string }[];
 }
@@ -69,6 +70,7 @@ export class HttpIdentity {
   private async actor(candidate: User | null): Promise<AuthenticatedActor | false> {
     const user = await this.effectiveUser(candidate);
     if (!user) return false;
+    const displayName = Reflect.get(user, 'displayName');
     const roles = (user.roles ?? []).flatMap(role => {
       if (!role || typeof role !== 'object') return [];
       const roleId = id(role);
@@ -83,6 +85,7 @@ export class HttpIdentity {
       username: user.username,
       type: user.type,
       name: user.name,
+      ...(typeof displayName === 'string' ? { displayName } : {}),
       email: user.email,
       roles: Object.freeze(roles),
     });

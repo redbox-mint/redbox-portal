@@ -1,25 +1,38 @@
 let expect: Chai.ExpectStatic;
 import * as sinon from 'sinon';
-import { ObjectId } from 'mongodb';
+import { MongoClient, ObjectId } from 'mongodb';
+import { PassThrough, Readable, Writable } from 'node:stream';
+import { setImmediate as nextTurn } from 'node:timers/promises';
 import * as runtime from '../../src/persistence/runtime';
-import { Readable, Writable } from 'node:stream';
 import { GridFSDriver } from '../../src/storage/GridFSDriver';
-import { restoreRepositoryFixtures, createDomainFixture, installRepositoryFixtures } from './testHelper';
+import { cleanupServiceTestGlobals, createMockSails, setupServiceTestGlobals } from './testHelper';
 
 type StoredFile = {
   _id: ObjectId;
   filename: string;
   length: number;
+  chunkSize: number;
   uploadDate: Date;
   metadata?: Record<string, unknown>;
   buffer: Buffer;
 };
 
+type PendingUpload = {
+  _id: ObjectId;
+  filename: string;
+  startedAt: Date;
+  metadata: Record<string, unknown>;
+};
+
+type StoredChunk = { files_id: ObjectId; data: Buffer };
+
 class FakeGridFSBucket {
   public readonly files: StoredFile[];
+  public readonly chunks: StoredChunk[];
 
-  public constructor(files: StoredFile[]) {
+  public constructor(files: StoredFile[], chunks: StoredChunk[] = []) {
     this.files = files;
+    this.chunks = chunks;
   }
 
   public find(filter?: Record<string, unknown>) {
@@ -36,14 +49,19 @@ class FakeGridFSBucket {
     };
   }
 
-  public openUploadStream(filename: string, options?: { metadata?: Record<string, unknown> }) {
+  public openUploadStreamWithId(
+    uploadId: ObjectId,
+    filename: string,
+    options?: { metadata?: Record<string, unknown>; chunkSizeBytes?: number }
+  ) {
     const chunks: Buffer[] = [];
     const files = this.files;
-    const uploadId = new ObjectId();
+    const storedChunks = this.chunks;
 
     const writable = new Writable({
       write(chunk, _encoding, callback) {
         chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
+        storedChunks.push({ files_id: uploadId, data: Buffer.from(chunk) });
         callback();
       },
       final(callback) {
@@ -52,6 +70,7 @@ class FakeGridFSBucket {
           _id: uploadId,
           filename,
           length: buffer.length,
+          chunkSize: options?.chunkSizeBytes ?? 255 * 1024,
           uploadDate: new Date(),
           metadata: options?.metadata,
           buffer,
@@ -88,8 +107,13 @@ class FakeGridFSBucket {
 }
 
 describe('GridFSDriver', function () {
-  let fixture: any;
+  let mockSails: any;
   let files: StoredFile[];
+  let pending: PendingUpload[];
+  let chunks: StoredChunk[];
+  let failChunkDeletion: boolean;
+  let insertChunk: (chunk: StoredChunk) => Promise<void>;
+  let insertFile: (file: Omit<StoredFile, 'buffer'>) => Promise<void>;
 
   before(async function () {
     ({ expect } = await import('chai'));
@@ -97,23 +121,72 @@ describe('GridFSDriver', function () {
 
   beforeEach(async function () {
     files = [];
-    fixture = createDomainFixture();
-    await runtime.initializePersistence(fixture);
-    installRepositoryFixtures();
+    pending = [];
+    chunks = [];
+    failChunkDeletion = false;
+    insertChunk = async chunk => {
+      chunks.push(chunk);
+    };
+    insertFile = async file => {
+      files.push({
+        ...file,
+        buffer: Buffer.concat(chunks.filter(chunk => chunk.files_id.equals(file._id)).map(chunk => chunk.data)),
+      });
+    };
+    mockSails = createMockSails();
+    setupServiceTestGlobals(mockSails);
+    await runtime.initializePersistence(mockSails);
   });
 
   afterEach(async function () {
-    await runtime.cleanupPersistence(fixture);
-    restoreRepositoryFixtures();
+    await runtime.cleanupPersistence(mockSails);
+    cleanupServiceTestGlobals();
     sinon.restore();
   });
 
   function createDriver() {
     return new GridFSDriver(
       { datastore: 'mongodb', bucketName: 'fs', visibility: 'private' },
-      () => new FakeGridFSBucket(files) as any,
-      async () => ({}) as any
+      () => new FakeGridFSBucket(files, chunks),
+      async () => createDatabase()
     );
+  }
+
+  function createDatabase() {
+    // A real Db-shaped instance avoids weakening the production driver's injected Db contract.
+    return Object.assign(new MongoClient('mongodb://unused.test:27017').db('unit'), {
+      collection(name: string) {
+        return {
+          insertOne: async (document: PendingUpload | Omit<StoredFile, 'buffer'> | StoredChunk) => {
+            if ('files_id' in document) await insertChunk(document);
+            else if ('startedAt' in document) pending.push(document);
+            else await insertFile(document);
+          },
+          // An existing file lets the real GridFS stream skip index creation.
+          findOne: async () => ({ _id: new ObjectId() }),
+          find(filter: { filename?: string | { $regex?: string } }) {
+            return {
+              toArray: async () =>
+                (name.endsWith('.uploads') ? pending : files).filter(upload => {
+                  if (typeof filter.filename === 'string') return upload.filename === filter.filename;
+                  return !filter.filename?.$regex || new RegExp(filter.filename.$regex).test(upload.filename);
+                }),
+            };
+          },
+          async deleteOne(filter: { _id: ObjectId }) {
+            const entries = name.endsWith('.uploads') ? pending : files;
+            const index = entries.findIndex(entry => entry._id.equals(filter._id));
+            if (index >= 0) entries.splice(index, 1);
+          },
+          async deleteMany(filter: { files_id: ObjectId }) {
+            if (failChunkDeletion) throw new Error('Chunk deletion unavailable');
+            for (let index = chunks.length - 1; index >= 0; index--) {
+              if (chunks[index].files_id.equals(filter.files_id)) chunks.splice(index, 1);
+            }
+          },
+        };
+      },
+    });
   }
 
   it('writes and reads bytes, streams, and metadata', async function () {
@@ -141,6 +214,7 @@ describe('GridFSDriver', function () {
       contentLength: 11,
       visibility: 'private',
     });
+    expect(pending).to.have.length(0);
   });
 
   it('overwrites same filename and supports copy, move, list, and delete operations', async function () {
@@ -165,6 +239,118 @@ describe('GridFSDriver', function () {
     expect(Array.from((await driver.listAll('attachments/oid-1/', { recursive: true })).objects)).to.have.length(0);
   });
 
+  it("preserves another driver's active upload when overwriting the same key", async function () {
+    const key = 'attachments/concurrent.csv';
+    const firstDriver = new GridFSDriver({ bucketName: 'fs' }, undefined, async () => createDatabase());
+    const secondDriver = new GridFSDriver({ bucketName: 'fs' }, undefined, async () => createDatabase());
+    let releaseSource!: () => void;
+    let notifyChunk!: () => void;
+    const blocked = new Promise<void>(resolve => {
+      releaseSource = resolve;
+    });
+    const chunkWritten = new Promise<void>(resolve => {
+      notifyChunk = resolve;
+    });
+    insertChunk = async chunk => {
+      chunks.push(chunk);
+      notifyChunk();
+    };
+    const firstUpload = firstDriver.putStream(
+      key,
+      Readable.from(
+        (async function* () {
+          yield Buffer.alloc(255 * 1024, 'a');
+          await blocked;
+          yield Buffer.from('tail');
+        })()
+      )
+    );
+    let activeMappingPreserved: boolean;
+    let activeChunkPreserved: boolean;
+    try {
+      await chunkWritten;
+      expect(await secondDriver.exists(key)).to.equal(false);
+      expect(Array.from((await secondDriver.listAll('attachments/')).objects)).to.have.length(0);
+      const uploadId = pending[0]._id;
+      await secondDriver.put(key, 'replacement');
+      activeMappingPreserved = pending.some(upload => upload._id.equals(uploadId));
+      activeChunkPreserved = chunks.some(chunk => chunk.files_id.equals(uploadId));
+    } finally {
+      releaseSource();
+      await firstUpload;
+    }
+    expect(activeMappingPreserved, 'overwrite must retain the active upload mapping').to.equal(true);
+    expect(activeChunkPreserved, 'overwrite must retain chunks already written by the active upload').to.equal(true);
+    expect(pending).to.have.length(0);
+    const firstFile = files.find(file => file.length === 255 * 1024 + 4);
+    expect(firstFile?.buffer).to.deep.equal(Buffer.concat([Buffer.alloc(255 * 1024, 'a'), Buffer.from('tail')]));
+  });
+
+  it('keeps the previous file readable while a replacement is pending and after it fails', async function () {
+    const driver = createDriver();
+    const key = 'attachments/replacement.csv';
+    await driver.put(key, 'original', { contentType: 'text/plain' });
+    const originalId = files[0]._id;
+    let releaseSource!: () => void;
+    let notifyStarted!: () => void;
+    const released = new Promise<void>(resolve => {
+      releaseSource = resolve;
+    });
+    const started = new Promise<void>(resolve => {
+      notifyStarted = resolve;
+    });
+    const replacement = driver
+      .putStream(
+        key,
+        Readable.from(
+          (async function* () {
+            yield 'partial replacement';
+            notifyStarted();
+            await released;
+            throw new Error('Replacement source failed');
+          })()
+        )
+      )
+      .then(
+        () => null,
+        error => error
+      );
+    try {
+      await started;
+      expect(await driver.get(key)).to.equal('original');
+      expect(await driver.exists(key)).to.equal(true);
+    } finally {
+      releaseSource();
+    }
+    expect(await replacement).to.have.property('message', 'Replacement source failed');
+    expect(await driver.get(key)).to.equal('original');
+    expect(await driver.getMetaData(key)).to.have.property('contentType', 'text/plain');
+    expect(files).to.have.length(1);
+    expect(files[0]._id.equals(originalId)).to.equal(true);
+    expect(chunks.every(chunk => chunk.files_id.equals(originalId))).to.equal(true);
+    expect(pending).to.have.length(0);
+  });
+
+  it('keeps a successful replacement when deleting the previous version fails', async function () {
+    const driver = createDriver();
+    const key = 'attachments/replacement.csv';
+    await driver.put(key, 'original');
+    failChunkDeletion = true;
+    try {
+      await driver.put(key, 'replacement');
+      expect.fail('Retiring the previous file should report its deletion failure.');
+    } catch (error) {
+      expect(error).to.have.property('message', 'Chunk deletion unavailable');
+    }
+    expect(await driver.get(key)).to.equal('replacement');
+    expect(files).to.have.length(2);
+    expect(pending).to.have.length(0);
+    failChunkDeletion = false;
+    await driver.delete(key);
+    expect(files).to.have.length(0);
+    expect(chunks).to.have.length(0);
+  });
+
   it('returns ENOENT-style errors for missing objects', async function () {
     const driver = createDriver();
 
@@ -174,6 +360,208 @@ describe('GridFSDriver', function () {
     } catch (error: any) {
       expect(error.code).to.equal('ENOENT');
     }
+  });
+
+  it('persists the key mapping before consuming the first upload chunk', async function () {
+    const driver = createDriver();
+    const key = 'exports/first-chunk.csv';
+    const source = new Readable({
+      read() {
+        expect(pending).to.have.length(1);
+        expect(pending[0].filename).to.equal(key);
+        this.push('csv');
+        this.push(null);
+      },
+    });
+    await driver.putStream(key, source);
+    expect(pending).to.have.length(0);
+    expect(await driver.get(key)).to.equal('csv');
+  });
+
+  it('discovers and deletes a crashed chunk-only upload through a reconstructed driver', async function () {
+    const uploadId = new ObjectId();
+    const key = 'exports/crashed/attempt.csv';
+    const startedAt = new Date(Date.now() - 600000);
+    pending.push({ _id: uploadId, filename: key, startedAt, metadata: { visibility: 'private' } });
+    chunks.push({ files_id: uploadId, data: Buffer.from('partial CSV') });
+    const driver = createDriver();
+
+    expect(await driver.exists(key)).to.equal(false);
+    expect(Array.from((await driver.listAll('exports/')).objects)).to.have.length(0);
+    const listed = await driver.listIncompleteUploads('exports/');
+    expect(listed.map(object => object.key)).to.deep.equal([key]);
+    expect(listed[0].lastModified).to.equal(startedAt);
+    for (const operation of [driver.getStream(key), driver.getMetaData(key)]) {
+      try {
+        await operation;
+        expect.fail('An unfinished upload must not be readable.');
+      } catch (error) {
+        expect(error).to.have.property('code', 'ENOENT');
+      }
+    }
+
+    failChunkDeletion = true;
+    try {
+      await driver.delete(key);
+      expect.fail('Deletion should fail for retry.');
+    } catch (error) {
+      expect(error).to.have.property('message', 'Chunk deletion unavailable');
+    }
+    expect(pending).to.have.length(1);
+    expect(chunks).to.have.length(1);
+    failChunkDeletion = false;
+    await driver.delete(key);
+    await driver.delete(key);
+    expect(pending).to.have.length(0);
+    expect(chunks).to.have.length(0);
+    expect(await driver.exists(key)).to.equal(false);
+    expect(Array.from((await driver.listAll('exports/')).objects)).to.have.length(0);
+  });
+
+  it('retains a failed upload mapping when cleanup fails and supports deletion by prefix', async function () {
+    const driver = createDriver();
+    const key = 'exports/failed/attempt.csv';
+    failChunkDeletion = true;
+    const source = Readable.from(
+      (async function* () {
+        yield 'partial CSV';
+        throw new Error('Source failed');
+      })()
+    );
+    try {
+      await driver.putStream(key, source);
+      expect.fail('Upload should fail.');
+    } catch (error) {
+      expect(error).to.have.property('message', 'Source failed');
+    }
+    expect(pending).to.have.length(1);
+    expect(await driver.exists(key)).to.equal(false);
+    failChunkDeletion = false;
+    await driver.deleteAll('exports/failed/');
+    expect(pending).to.have.length(0);
+    expect(chunks).to.have.length(0);
+  });
+
+  it('drains a real GridFS chunk insert before rejecting a source failure and allowing immediate deletion', async function () {
+    const driver = new GridFSDriver({ bucketName: 'fs' }, undefined, async () => createDatabase());
+    const key = 'exports/source-error/attempt.csv';
+    let releaseInsert!: () => void;
+    let notifyStarted!: () => void;
+    const blocked = new Promise<void>(resolve => {
+      releaseInsert = resolve;
+    });
+    const started = new Promise<void>(resolve => {
+      notifyStarted = resolve;
+    });
+    insertChunk = async chunk => {
+      notifyStarted();
+      await blocked;
+      chunks.push(chunk);
+    };
+    const source = new PassThrough();
+    let settled = false;
+    const result = driver.putStream(key, source).then(
+      () => {
+        settled = true;
+        return null;
+      },
+      error => {
+        settled = true;
+        return error;
+      }
+    );
+    source.write(Buffer.alloc(300 * 1024));
+    try {
+      await started;
+      source.destroy(new Error('Source failed during insert'));
+      await nextTurn();
+      expect(settled).to.equal(false);
+      expect(pending).to.have.length(1);
+    } finally {
+      releaseInsert();
+    }
+    expect(await result).to.have.property('message', 'Source failed during insert');
+    // ExportService calls disk.delete immediately after putStream fails.
+    await driver.delete(key);
+    await nextTurn();
+    expect(files).to.have.length(0);
+    expect(chunks).to.have.length(0);
+    expect(pending).to.have.length(0);
+    expect(await driver.exists(key)).to.equal(false);
+  });
+
+  it('bounds real GridFS writes so one rejected insert cannot leave delayed sibling inserts', async function () {
+    const driver = new GridFSDriver({ bucketName: 'fs' }, undefined, async () => createDatabase());
+    const key = 'exports/insert-error/attempt.csv';
+    let insertCalls = 0;
+    let releaseInsert!: () => void;
+    const blocked = new Promise<void>(resolve => {
+      releaseInsert = resolve;
+    });
+    insertChunk = async chunk => {
+      insertCalls += 1;
+      if (insertCalls === 1) {
+        await nextTurn();
+        throw new Error('Chunk insert failed');
+      }
+      await blocked;
+      chunks.push(chunk);
+    };
+    const error = await driver.putStream(key, Readable.from([Buffer.alloc(800 * 1024)])).then(
+      () => null,
+      error => error
+    );
+    await driver.delete(key);
+    releaseInsert();
+    await nextTurn();
+    expect(error).to.have.property('message', 'Chunk insert failed');
+    expect(insertCalls).to.equal(1);
+    expect(files).to.have.length(0);
+    expect(chunks).to.have.length(0);
+    expect(pending).to.have.length(0);
+  });
+
+  it('waits for the real GridFS final file insert before cleaning a failed upload', async function () {
+    const driver = new GridFSDriver({ bucketName: 'fs' }, undefined, async () => createDatabase());
+    const key = 'exports/final-error/attempt.csv';
+    let releaseInsert!: () => void;
+    let notifyStarted!: () => void;
+    const blocked = new Promise<void>(resolve => {
+      releaseInsert = resolve;
+    });
+    const started = new Promise<void>(resolve => {
+      notifyStarted = resolve;
+    });
+    insertFile = async () => {
+      notifyStarted();
+      await blocked;
+      throw new Error('File insert failed');
+    };
+    let settled = false;
+    const result = driver.putStream(key, Readable.from(['small CSV'])).then(
+      () => {
+        settled = true;
+        return null;
+      },
+      error => {
+        settled = true;
+        return error;
+      }
+    );
+    try {
+      await started;
+      await nextTurn();
+      expect(settled).to.equal(false);
+      expect(pending).to.have.length(1);
+      expect(chunks).to.have.length(1);
+    } finally {
+      releaseInsert();
+    }
+    expect(await result).to.have.property('message', 'File insert failed');
+    await driver.delete(key);
+    expect(files).to.have.length(0);
+    expect(chunks).to.have.length(0);
+    expect(pending).to.have.length(0);
   });
 
   it('encodes synthetic URLs and throws for unsupported visibility changes', async function () {
@@ -198,9 +586,9 @@ describe('GridFSDriver', function () {
     const shared = { databaseName: 'redbox-gridfs-test' };
     const acquire = sinon.stub(runtime, 'mongoDatabase').resolves(shared as any);
     const bucketFactory = sinon.stub().returns(new FakeGridFSBucket(files) as any);
-    const driver = new GridFSDriver({ datastore: 'mongodb', bucketName: 'fs' }, bucketFactory as any, undefined, fixture);
+    const driver = new GridFSDriver({ datastore: 'mongodb', bucketName: 'fs' }, bucketFactory as any, undefined, mockSails);
     await driver.exists('attachments/oid-1/file-1');
-    expect(acquire.calledOnceWithExactly(fixture, 'mongodb')).to.equal(true);
+    expect(acquire.calledOnceWithExactly(mockSails, 'mongodb')).to.equal(true);
     expect(bucketFactory.firstCall.args[0]).to.equal(shared);
   });
 
@@ -223,14 +611,17 @@ describe('GridFSDriver', function () {
         started = resolve;
       });
       const bucket = new FakeGridFSBucket(files);
-      sinon.stub(bucket, 'delete').callsFake(async id => {
+      const db = createDatabase();
+      const collection = db.collection('fs.chunks');
+      sinon.stub(db, 'collection').returns(collection as any);
+      sinon.stub(collection, 'deleteMany').callsFake(async ({ files_id: id }) => {
         if (first.equals(id as ObjectId)) throw failure;
         started();
         await held;
       });
-      sinon.stub(runtime, 'mongoDatabase').resolves({} as any);
-      fixture.config.datastores = { mongodb: { url: 'mongodb://localhost:27017/gridfs-drain' } };
-      const driver = new GridFSDriver({}, () => bucket, undefined, fixture);
+      sinon.stub(runtime, 'mongoDatabase').resolves(db);
+      mockSails.config.datastores = { mongodb: { url: 'mongodb://localhost:27017/gridfs-drain' } };
+      const driver = new GridFSDriver({}, () => bucket, undefined, mockSails);
       const operation = driver[method](method === 'delete' ? 'attachments/file' : 'attachments/').then(
         () => undefined,
         error => error
@@ -238,7 +629,7 @@ describe('GridFSDriver', function () {
       await entered;
       expect(await operation).to.equal(failure);
       let disposed = false;
-      const disposal = GridFSDriver.dispose(fixture).then(() => {
+      const disposal = GridFSDriver.dispose(mockSails).then(() => {
         disposed = true;
       });
       try {
@@ -258,22 +649,22 @@ describe('GridFSDriver', function () {
         const driver = new GridFSDriver(
           {},
           () => bucket,
-          async () => ({}) as any,
-          fixture
+          async () => createDatabase(),
+          mockSails
         );
         await driver.put('source', 'original');
         await driver.put('destination', 'previous');
         const download = sinon.spy(bucket, 'openDownloadStreamByName');
         const failure = new Error('destination preparation failed');
-        if (stage === 'destination deletion') sinon.stub(bucket, 'delete').rejects(failure);
-        else sinon.stub(bucket, 'openUploadStream').throws(failure);
+        if (stage === 'destination deletion') sinon.stub(driver as any, 'deleteUpload').rejects(failure);
+        else sinon.stub(bucket, 'openUploadStreamWithId').throws(failure);
         const error = await driver[method]('source', 'destination').then(
           () => undefined,
           error => error
         );
         const stream = download.firstCall.returnValue;
         let disposed = false;
-        const disposal = GridFSDriver.dispose(fixture).then(() => {
+        const disposal = GridFSDriver.dispose(mockSails).then(() => {
           disposed = true;
         });
         try {
@@ -299,8 +690,8 @@ describe('GridFSDriver', function () {
       const driver = new GridFSDriver(
         {},
         () => bucket,
-        async () => ({}) as any,
-        fixture
+        async () => createDatabase(),
+        mockSails
       );
       await driver.put('source', 'original');
       const stream = Readable.from([Buffer.from('original')]);
@@ -320,7 +711,7 @@ describe('GridFSDriver', function () {
       if (outcome === 'complete') download.resume();
       else download.destroy(outcome === 'error' ? marker : undefined);
       let disposed = false;
-      const disposal = GridFSDriver.dispose(fixture).then(() => {
+      const disposal = GridFSDriver.dispose(mockSails).then(() => {
         disposed = true;
       });
       try {
@@ -339,8 +730,7 @@ describe('GridFSDriver', function () {
   it('throws when GridFS is configured without a MongoDB URL', async function () {
     const driver = new GridFSDriver(
       { datastore: 'mongodb', bucketName: 'fs' },
-      () => new FakeGridFSBucket(files) as any,
-      undefined, fixture
+      () => new FakeGridFSBucket(files) as any
     );
 
     try {

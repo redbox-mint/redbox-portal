@@ -62,7 +62,7 @@ export function assertCacheEntryRecord(entry: unknown): asserts entry is CacheEn
     typeof fields.ts_added.value !== 'number' ||
     !Number.isFinite(fields.ts_added.value)
   ) {
-    throw new InvalidCacheEntryError('Cache ts_added must be finite numeric epoch seconds');
+    throw new InvalidCacheEntryError('Cache ts_added must be a finite numeric timestamp');
   }
   if (fields.data) {
     if (!('value' in fields.data)) throw new InvalidCacheEntryError('Cache data must be a data property');

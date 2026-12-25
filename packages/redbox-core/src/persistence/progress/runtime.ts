@@ -2,7 +2,7 @@ import type { ProgressRepositories } from './ProgressRepositories';
 import { definePersistenceGroup } from '../groupRuntime';
 import { prismaDatabase } from '../runtime';
 
-const group = definePersistenceGroup<ProgressRepositories>('progress', async app => {
+const group = definePersistenceGroup<ProgressRepositories, import('../owner').PersistenceOwner>('progress', async app => {
   const { inspectProgressPersistence }: typeof import('./preflight') = require('./preflight');
   const { requirePersistenceIndex }: typeof import('../indexes') = require('../indexes');
   (await inspectProgressPersistence(app)).forEach(requirePersistenceIndex);
@@ -13,5 +13,6 @@ const group = definePersistenceGroup<ProgressRepositories>('progress', async app
   return repositories;
 });
 
+export const initializeOwnedProgressPersistence = group.initializeOwned;
 export const initializeProgressPersistence = group.initialize;
 export const getProgressRepositories = group.get;

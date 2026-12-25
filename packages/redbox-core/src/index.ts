@@ -1,4 +1,9 @@
-import './http/express/sessionData';
+export { assertRelatedDisplayBatchAllowed } from './related-records/normalize-display-writes';
+export { normalizeRelatedReferences } from './related-records/references';
+export { withoutRuntimeRecordProperties } from './related-records/runtime-record';
+export type { RelatedRecordReadContext, RelatedRelationResolutionConfig } from './related-records/types';
+export type { RelatedResolutionStatus, RelatedMetadataRecord, RelatedResolutionIssue, RelatedMetadataEntry, RelatedMetadata, RelatedMetadataSelection, RelatedMetadataRequest } from '@researchdatabox/sails-ng-common';
+
 export type { ILogger } from '@researchdatabox/sails-ng-common';
 export type {
   JsonValue,
@@ -8,10 +13,17 @@ export type {
 } from './persistence/cache/CacheEntryRepository';
 export { assertJsonValue, assertCacheEntryWrite, InvalidCacheEntryError } from './persistence/cache/validation';
 export { getCacheEntryRepository } from './persistence/cache/runtime';
+import './sails';
 
 export { Attachment } from './Attachment';
+export { Controllers } from './CoreController';
 export { Services } from './CoreService';
 export { Datastream } from './Datastream';
+export {
+  claimRecordRenditionJob, getRecordRenditionJob, listPreviousRecordRenditions,
+  recordRenditionJobKey, registerRecordRenditionJob,
+  type RecordRenditionJobKey, type RecordRenditionJobRow, type RecordRenditionJobState
+} from './record-rendition-job';
 export { StorageServiceResponse, StorageMutationResponse } from './StorageServiceResponse';
 export {
   RecordSaveResponse,
@@ -127,6 +139,7 @@ export { DatastreamService } from './DatastreamService';
 export { QueueService } from './QueueService';
 export { RecordsService, createRecordMetadataDelta } from './RecordsService';
 export { HarvestRunService } from './HarvestRunService';
+export type { HarvestHistoryRetentionOptions, HarvestHistoryRetentionResult } from './HarvestRunService';
 export type {
   RecordRelationshipExpandOptions,
   RecordRelationshipGraph,
@@ -143,8 +156,15 @@ export {
   StorageService,
   RECORD_SCHEMA_STORAGE_CAPABILITY_METHODS,
   getMissingRecordSchemaStorageCapabilities,
+  isRecordFilterFieldPath,
 } from './StorageService';
-export type { RecordSchemaStorageCapabilityMethod } from './StorageService';
+export type {
+  FigshareArticleScope,
+  RecordQueryOptions,
+  RecordRelationQuery,
+  RecordRelationQueryResult,
+  RecordSchemaStorageCapabilityMethod,
+} from './StorageService';
 export { RecordAuditParams } from './RecordAuditParams';
 export { IntegrationAuditParams } from './IntegrationAuditParams';
 export type {
@@ -161,9 +181,30 @@ export * from './decorator';
 export { buildInvalidNewRecordError, buildInvalidUpdateRecordError } from './persistence/validationErrors';
 export type * from './persistence/rows';
 
+export {
+  compareHookPrecedence,
+  discoverRedboxHookPackages,
+  getHookPrecedenceOrder,
+  getHookProcessingOrder,
+  readHookLoadPriority,
+} from './hooks/hookDiscovery';
+export type {
+  RedboxHookDiscoveryOptions,
+  RedboxHookOrderConfig,
+  RedboxHookPackageMetadata,
+} from './hooks/hookDiscovery';
+export {
+  discoverRedboxHookResources,
+  getHookAssetRoots,
+  getHookViewRoots,
+  resolveHookAssetFile,
+  resolveHookViewFile,
+} from './hooks/hookResources';
+export type { RedboxHookResource, ResolvedHookFile } from './hooks/hookResources';
+
 export * from './transformers/ExportJSONTransformer';
 
-export * from './configuration/ConfigModelRegistry';
+export * from './configmodels/ConfigModels';
 export * from './configmodels/DashboardSettings';
 export * from './services/DashboardLegacyConversion';
 export * from './configmodels/MenuConfig';
@@ -207,18 +248,56 @@ export * from './configmodels/AppConfig.interface';
 export * from './configmodels/AuthorizedDomainsEmails';
 export * from './configmodels/SystemMessage';
 
+export { Policies } from './policies';
+
 export { FormConfigExports } from './form-config';
 
+import * as Middleware from './middleware/redboxSession';
+export { Middleware };
+
+import * as Responses from './responses';
+export { Responses };
+
 // Config types and default values
+export * from './model/generation/types';
+export type { GenerationModelConnectionAttributes, GenerationModelDeploymentAttributes, NewConnection as NewGenerationModelConnection, NewDeployment as NewGenerationModelDeployment } from './model/generation/GenerationModels';
+export * from './model/generation/errors';
+export { canonicalHash, canonicalJson as canonicalGenerationJson } from './model/generation/canonical';
+export * from './model/generation/json-pointer';
 export * from './config';
 export * from './action-execution';
-export { Config } from './config';
+export { Config, SailsConfig } from './config';
+
+// Bootstrap functions
+export { coreBootstrap, preLiftSetup, BootstrapProvider } from './bootstrap';
+export { initializeCachePersistence, cleanupCachePersistence } from './persistence/cache/runtime';
+export { inspectCachePersistence, ensureCachePersistenceIndex } from './persistence/cache/preflight';
+export type { CacheIndexInspection } from './persistence/cache/preflight';
+export { CachePersistenceError, DuplicateCacheEntryError } from './persistence/cache/errors';
+export { discoverRecordContractContributorRegistry, generateAllShims, mergeRedboxConfig } from './loader/index';
+export type { LoaderOptions, GenerateAllShimsResult, RedboxMigration } from './loader/index';
+export { createGeneratedBootstrap } from './loader/bootstrapShimRuntime';
+export type { GeneratedHookBootstrap } from './loader/bootstrapShimRuntime';
+export { runPendingMigrations } from './loader/MigrationRunner';
 
 // Shims for backward compatibility
 export * from './shims';
 
+// Sails hooks
+export * from './hooks';
+
 // Services
+export { ServiceExports } from './services';
 export * from './services';
+
+// Controllers
+export {
+  ControllerExports,
+  WebserviceControllerExports,
+  ControllerNames,
+  WebserviceControllerNames,
+} from './controllers';
+export * from './controllers';
 
 // Visitors
 export * from './visitor/attachment-fields.visitor';
@@ -235,11 +314,11 @@ export * from './utilities/ContextVariableUtils';
 export * from './visitor/visitor-helpers';
 export * from './api-routes';
 
+export * from './reporting';
 export * from './RecordWriteOptions';
 export * from './model/storage/FigshareSyncModel';
 
 export type { PersistenceId, LogicalDatastore, PersistenceGroup, PersistenceResource } from './persistence/types';
-export type { PersistenceOwner, PersistenceConfiguration } from './persistence/owner';
 export { initializePersistence, cleanupPersistence, registerPersistenceResource } from './persistence/runtime';
 export {
   initializeReferencePersistence,
@@ -380,11 +459,54 @@ export type {
 } from './persistence/vocabulary/VocabularyRepositories';
 
 export {
+  initializeSavedGridPersistence,
+  getSavedGridRepository,
+  initializeGenerationProfilePersistence,
+  initializeGenerationRunPersistence,
+  initializeGenerationProvenancePersistence,
+  initializeKnowledgePersistence,
+  initializeGenerationModelPersistence,
+  initializeRenditionJobPersistence,
+  initializeExportJobPersistence,
+  getGenerationProfileRepository,
+  getGenerationRunRepository,
+  getGenerationProvenanceRepository,
+  getKnowledgeRepository,
+  getGenerationModelRepository,
+  getRenditionJobRepository,
+  getExportJobRepository,
+  inspectGenerationProfilePersistence,
+  inspectGenerationRunPersistence,
+  inspectGenerationProvenancePersistence,
+  inspectKnowledgePersistence,
+  inspectGenerationModelPersistence,
+  inspectRenditionJobPersistence,
+  inspectExportJobPersistence,
+  ensureGenerationProfilePersistenceIndexes,
+  ensureGenerationRunPersistenceIndexes,
+  ensureGenerationProvenancePersistenceIndexes,
+  ensureKnowledgePersistenceIndexes,
+  ensureGenerationModelPersistenceIndexes,
+  ensureRenditionJobPersistenceIndexes,
+  ensureExportJobPersistenceIndexes,
+  initializeEmailPersistence,
+  getEmailRepository,
+  inspectEmailPersistence,
+  ensureEmailPersistenceIndexes,
   initializeBrandingPersistence,
   getBrandingRepository,
   inspectBrandingPersistence,
   ensureBrandingPersistenceIndexes,
 } from './persistence/runtime';
+export type { GenerationProfileRepository } from './persistence/generation-profile/GenerationProfileRepository';
+export type { GenerationRunRepository } from './persistence/generation-run/GenerationRunRepository';
+export type { GenerationProvenanceRepository } from './persistence/generation-provenance/GenerationProvenanceRepository';
+export type { KnowledgeRepository } from './persistence/knowledge/KnowledgeRepository';
+export type { GenerationModelRepository } from './persistence/generation-model/GenerationModelRepository';
+export type { RenditionJobRepository } from './persistence/rendition-job/RenditionJobRepository';
+export type { ExportJobRepository, ExportScope, ExportFailureTarget } from './persistence/export-job/ExportJobRepository';
+export type { SavedGridRepository, StoredGrid } from './persistence/saved-grid/SavedGridRepository';
+export type { EmailRepository, Live as EmailLiveRow, DraftRow as EmailDraftRow, EmailHistoryRow } from './persistence/email/EmailRepository';
 export type { BrandingRepository, BrandRow, BrandingHistoryRow } from './persistence/branding/BrandingRepository';
 
 // First-party concrete S adapters; no query handles enter storage capability contracts.
@@ -392,6 +514,7 @@ export type { StoragePrismaClient } from './persistence/prisma/client';
 export {
   prismaRecordSnapshot,
   prismaRecordValues,
+  decodeRecordMetadata,
   prismaRecordFieldOperations,
   prismaModelFilter,
   persistenceCollections,
@@ -408,3 +531,17 @@ export {
 export type { IdentityRepositories, IdentityRows, IdentityRead } from './persistence/identity/IdentityRepositories';
 
 export { prismaModelRow } from './persistence/prisma/modelRow';
+
+export { ensureFigshareQueueIndexes } from './services/figshare-v2/admin-queue-indexes';
+export { figshareArticleReference } from './services/figshare-v2/binding-identity';
+export { QueueBoundaryUnavailable, mongoQueueRecords, type QueueRead as FigshareQueueRead } from './services/figshare-v2/admin-queue-mongo';
+export { MongoFigshareAdminPreviewStore, type FigshareAdminPreviewStore } from './services/figshare-v2/admin-preview-store';
+export { EmailTemplateError, EmailTemplateConflictError } from './services/EmailTemplateService';
+export type { EmailTemplateContent, ResolvedEmailTemplate, EmailTemplateErrorCode } from './services/EmailTemplateService';
+export type { EmailRenderContext } from './services/EmailService';
+
+export { isGridQueryError } from './record-graphql/catalogue';
+export { MongoRecordCollectionProvider, compileCollectionPipeline } from './record-graphql/mongo';
+export type { GridStorageRequest, GridStoragePage, RecordCollectionStorage } from './record-graphql/grid-types';
+export type { GenerationRunAttributes, GenerationRunArtifactAttributes } from './model/generation/GenerationRuns';
+export type { GenerationFieldProvenanceAttributes } from './model/generation/GenerationProvenance';

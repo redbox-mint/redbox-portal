@@ -6,31 +6,40 @@ const { MongoClient } = require('mongodb');
 const { ApplicationRuntime } = require('../../dist/application');
 const runtime = require('../../dist/persistence/runtime');
 const { ensureBrandingPersistenceIndexes } = require('../../dist/persistence/branding/preflight');
-const { bootstrapDefaultAdministrator, bootstrapPathRules } = require('../../dist/identity');
+const branding = require('../../dist/persistence/branding/runtime');
+const identity = require('../../dist/persistence/identity/runtime');
+const { UserAdministration, Roles, bootstrapDefaultAdministrator, bootstrapPathRules } = require('../../dist/identity');
+const bootstrap = require('../../dist/identity/bootstrap');
 
 test(
   'owned identity bootstrap: awaited membership, restart, credentials and stored policy',
   { timeout: 30000 },
   async () => {
     assert.equal(global.sails, undefined);
+    assert.equal(UserAdministration.Users, require('../../dist/identity/Users').Services.Users);
+    assert.equal(Roles.Roles, require('../../dist/identity/Roles').Services.Roles);
+    assert.equal(bootstrapDefaultAdministrator, bootstrap.bootstrapDefaultAdministrator);
+    assert.equal(bootstrapPathRules, bootstrap.bootstrapPathRules);
     const url = process.env.SR_IDENTITY_BOOTSTRAP_MONGO_URL;
     assert(url, 'SR_IDENTITY_BOOTSTRAP_MONGO_URL is required; this qualification cannot skip');
     assert.equal(new URL(url).pathname, '/sr_p7_identity_bootstrap');
     const native = await new MongoClient(url).connect();
     const owner = { config: { datastores: { mongodb: { url }, redboxStorage: { url } } }, log: console };
+    let fresh = false;
     let app;
     let releaseMembership;
     try {
       assert.equal((await native.db().listCollections().toArray()).length, 0, 'use a fresh disposable database');
-      await runtime.initializePersistence(owner);
+      fresh = true;
+      runtime.initializeOwnedPersistence(owner);
       await ensureBrandingPersistenceIndexes(owner);
-      await runtime.initializeBrandingPersistence(owner);
+      await branding.initializeOwnedBrandingPersistence(owner);
       const effects = [];
-      await runtime.initializeIdentityPersistence(owner, {
+      await identity.initializeOwnedIdentityPersistence(owner, {
         assignPendingAccess: async user => effects.push(user.username),
       });
-      const repository = runtime.getIdentityRepositories(owner);
-      const brand = await runtime.getBrandingRepository(owner).createBrand({ name: 'default' });
+      const repository = identity.getIdentityRepositories(owner);
+      const brand = await branding.getBrandingRepository(owner).createBrand({ name: 'default' });
       const roles = [];
       for (const name of ['Admin', 'Librarians', 'Researcher', 'Guest'])
         roles.push(await repository.create('role', { name, branding: brand.id }));
@@ -135,7 +144,7 @@ test(
             name: 'identityPersistence',
             create: () => ({
               initialize: () =>
-                runtime.initializeIdentityPersistence(nextOwner, {
+                identity.initializeOwnedIdentityPersistence(nextOwner, {
                   assignPendingAccess: async user => effects.push('restart:' + user.username),
                 }),
               close: async () => {},
@@ -147,7 +156,7 @@ test(
             {
               name: 'identity',
               run: async () => {
-                const active = runtime.getIdentityRepositories(nextOwner);
+                const active = identity.getIdentityRepositories(nextOwner);
                 user = await bootstrapDefaultAdministrator({
                   ...input,
                   repository: active,
@@ -172,7 +181,7 @@ test(
       app = next;
       await next.initialize();
       await next.activate();
-      const active = runtime.getIdentityRepositories(nextOwner);
+      const active = identity.getIdentityRepositories(nextOwner);
       assert.equal((await active.one('user', { id: user.id }, { populate: ['roles'] })).roles.length, 1);
       assert.equal(await native.db().collection('role_users__user_roles').countDocuments(), 1);
       const credentialsAfter = await native.db().collection('user').findOne({ username: 'bootstrap-admin' });
@@ -200,7 +209,7 @@ test(
       assert.equal(await active.verifyPassword(unrelated.id, 'unrelated-password'), true);
       assert.deepEqual(effects, ['restart:unrelated']);
       await assert.rejects(
-        runtime.initializeIdentityPersistence(nextOwner, { assignPendingAccess: async () => {} }),
+        identity.initializeOwnedIdentityPersistence(nextOwner, { assignPendingAccess: async () => {} }),
         /already bound/
       );
       await next.stop();
@@ -214,7 +223,7 @@ test(
       releaseMembership?.();
       const stops = await Promise.allSettled([app?.stop(), runtime.cleanupPersistence(owner)]);
       try {
-        await native.db().dropDatabase();
+        if (fresh) await native.db().dropDatabase();
       } finally {
         await native.close();
       }

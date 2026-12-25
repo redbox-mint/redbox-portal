@@ -1,6 +1,7 @@
 import { figshareExecution, workerClient, transportGuardedMethods } from './execution';
 import type { FigshareOperation } from '../../configmodels/FigsharePublishing';
-import axios, { AxiosError, type AxiosResponse } from 'axios';
+import { figshareConnectionOptions } from './connection';
+import axios, { AxiosError, type AxiosRequestConfig, type AxiosResponse } from 'axios';
 import * as Context from 'effect/Context';
 import * as Layer from 'effect/Layer';
 import { FigsharePublishingConfigData } from '../../configmodels/FigsharePublishing';
@@ -22,16 +23,21 @@ import {
 import { logEventWithLogger, withSpan } from '../../integrations/FigshareObservability';
 import { type ILogger, nothingLogger } from '@researchdatabox/sails-ng-common';
 import { redactObject } from '../../utilities/RedactionUtils';
+import { sanitizeFigshareEndpoint, sanitizeFigshareResponse } from './diagnostics';
 
 export class FigshareHttpError extends Error {
   statusCode?: number;
   responseBody?: unknown;
+  method?: string;
+  endpoint?: string;
 
-  constructor(message: string, options: { statusCode?: number; responseBody?: unknown; cause?: unknown } = {}) {
+  constructor(message: string, options: { statusCode?: number; responseBody?: unknown; cause?: unknown; method?: string; endpoint?: string; secrets?: string[] } = {}) {
     super(message);
     this.name = 'FigshareHttpError';
     this.statusCode = options.statusCode;
-    this.responseBody = options.responseBody;
+    this.responseBody = sanitizeFigshareResponse(options.responseBody, options.secrets);
+    this.method = options.method;
+    this.endpoint = sanitizeFigshareEndpoint(options.endpoint, options.secrets);
     if (options.cause != null) {
       (this as Error & { cause?: unknown }).cause = options.cause;
     }
@@ -142,12 +148,21 @@ type FigshareResponseLike = {
   headers?: FigshareResponseHeaders;
 };
 
-async function requestWithRetry<T = Record<string, unknown>>(
-  config: FigsharePublishingConfigData,
-  runContext: FigshareRunContext,
-  options: RequestOptions,
-  logger: ILogger
-): Promise<T> {
+// Preserve providers that canonicalise /account to /account/. No admin read
+// may change API context, switch resources or drop an impersonation query.
+function adminRedirects(path: string, url: string): Pick<AxiosRequestConfig, 'maxRedirects' | 'beforeRedirect'> {
+  if (path !== '/account') return { maxRedirects: 0 };
+  const account = new URL(url);
+  return {
+    maxRedirects: 1,
+    beforeRedirect(_options, { headers }) {
+      if (new URL(headers.location, account).href !== account.href + '/')
+        throw new Error('Unexpected Figshare account redirect');
+    }
+  };
+}
+
+async function requestWithRetry<T = Record<string, unknown>>(config: FigsharePublishingConfigData, runContext: FigshareRunContext, options: RequestOptions, logger: ILogger): Promise<T> {
   const execution = figshareExecution.getStore();
   const retryConfig = config.connection.retry;
   const method = options.method;
@@ -204,63 +219,55 @@ async function requestWithRetry<T = Record<string, unknown>>(
     if (execution && methodLower !== 'get' && !url.includes('/institution/accounts/search'))
       await execution.guard(operation);
     try {
-      return await withSpan(
-        `figshare.http.${method.toLowerCase()}`,
-        runContext,
-        {
-          'http.method': method,
-          'http.url': url,
-        },
-        async () => {
-          const sanitizedPayload = sanitizePayloadForLogging(options.payload, options.headers);
-          logEventWithLogger(logger, 'debug', `Figshare V2 request ${method} ${path}`, runContext, {
-            attempt,
-            payload: sanitizedPayload,
-          });
-          const response = await axios({
-            method,
-            url,
-            headers: {
-              'Content-Type': 'application/json',
-              ...(options.anonymous === true || !accountApi
-                ? {}
-                : { Authorization: `token ${config.connection.token}` }),
-              ...(options.headers || {}),
-            },
-            timeout: options.timeoutMs ?? config.connection.timeoutMs,
-            data: payload,
-            params,
-            signal: execution?.signal,
-            maxContentLength: options.maxContentLength,
-            maxBodyLength: options.maxBodyLength,
-          });
-          return options.responseMapper != null ? options.responseMapper<T>(response) : (response.data as T);
-        }
-      );
+      return await withSpan(`figshare.http.${method.toLowerCase()}`, runContext, {
+        'http.method': method,
+        'http.url': url
+      }, async () => {
+        const sanitizedPayload = sanitizePayloadForLogging(options.payload, options.headers);
+        logEventWithLogger(logger, 'debug', `Figshare V2 request ${method} ${path}`, runContext, { attempt, payload: sanitizedPayload });
+        const response = await axios({
+          method,
+          url,
+          headers: {
+            ...figshareConnectionOptions(config.connection).headers,
+            ...(options.anonymous === true || !accountApi ? { Authorization: undefined } : {}),
+            ...(options.headers || {})
+          },
+          timeout: options.timeoutMs ?? figshareConnectionOptions(config.connection).timeout,
+          data: payload,
+          params,
+          signal: execution?.signal,
+          ...(execution?.rejectRedirects ? { maxRedirects: 0 } :
+            runContext.triggerSource === 'admin' ? adminRedirects(path, url) : {}),
+          maxContentLength: options.maxContentLength,
+          maxBodyLength: options.maxBodyLength
+        });
+        return options.responseMapper != null ? options.responseMapper<T>(response) : response.data as T;
+      });
     } catch (error) {
       const axiosErr = error as AxiosError;
       const status = axiosErr?.response?.status;
       const retryableStatus = status == null || retryConfig.retryOnStatusCodes.includes(Number(status));
       const retryableMethod = retryOnMethods.includes(methodLower);
       const retryable = retryableStatus && retryableMethod;
-      logEventWithLogger(
-        logger,
-        retryable && attempt < attempts ? 'warn' : 'error',
-        `Figshare V2 request failed ${method} ${path}`,
-        runContext,
-        {
-          attempt,
-          status,
-          ...describeFigshareHttpFailure(axiosErr, config.connection.token),
-        }
-      );
+      logEventWithLogger(logger, retryable && attempt < attempts ? 'warn' : 'error', `Figshare V2 request failed ${method} ${path}`, runContext, {
+        attempt,
+        status,
+        // Administrative reads can echo private article details, provisional titles and creation tokens.
+        ...(runContext.triggerSource === 'admin' ? {} :
+          describeFigshareHttpFailure(axiosErr, config.connection.token))
+      });
       if (!retryable || attempt === attempts) {
         // Wrap instead of rethrowing the raw AxiosError: axios errors carry the full
         // request config (including the Authorization header) and must not propagate.
-        throw new FigshareHttpError(`Figshare HTTP request failed for ${method} ${path || url}`, {
+        const endpoint = sanitizeFigshareEndpoint(path || url, [config.connection.token]);
+        throw new FigshareHttpError(`Figshare HTTP request failed for ${method} ${endpoint}`, {
           statusCode: status == null ? undefined : Number(status),
-          responseBody: axiosErr?.response?.data,
-          cause: error,
+          responseBody: axiosErr?.response?.data ?? (status == null ? { code: axiosErr?.code, message: axiosErr?.message } : undefined),
+          method,
+          endpoint,
+          secrets: [config.connection.token],
+          cause: error
         });
       }
       await new Promise(resolve =>
@@ -309,35 +316,28 @@ export function mapCreateArticleResponse<T>(response: FigshareResponseLike): T {
 
 export function makeFixtureClient(config: ResolvedFigsharePublishingConfigData): FigshareClient {
   const fixtures = config.runtime.fixtures;
+  // Keep writes local to this client so the worker can read back its provisional draft.
+  const configuredArticle = fixtures?.article as FigshareArticle | undefined;
+  let article = configuredArticle;
   return {
-    async getAccount() {
-      return { id: 101, user_id: 201 };
-    },
-    async listArticles(page = 1) {
-      return page === 1 && fixtures?.article ? [fixtures.article as FigshareArticle] : [];
-    },
-    async getPublicArticle(articleId) {
-      return { ...fixtures?.article, id: articleId } as FigshareArticle;
-    },
+    async getAccount() { return { id: 101, user_id: 201 }; },
+    async listArticles(page = 1) { return page === 1 && article ? [{ ...article }] : []; },
+    async getPublicArticle(articleId) { return { ...fixtures?.article, id: articleId } as FigshareArticle; },
     async createArticle(payload: FigshareArticlePayload): Promise<FigshareArticle> {
-      return {
-        id: fixtures?.article?.id ?? 'fixture-article-id',
-        ...(fixtures?.article ?? {}),
+      article = {
+        account_id: figshareExecution.getStore()?.binding?.ownerId ?? 101,
+        ...configuredArticle,
         ...payload,
+        id: configuredArticle?.id ?? 51
       } as FigshareArticle;
+      return { ...article };
     },
     async updateArticle(articleId: string, payload: FigshareArticlePayload): Promise<FigshareArticle> {
-      return {
-        id: articleId || fixtures?.article?.id || 'fixture-article-id',
-        ...(fixtures?.article ?? {}),
-        ...payload,
-      } as FigshareArticle;
+      article = { ...article, ...payload, id: articleId || article?.id || 51 } as FigshareArticle;
+      return { ...article };
     },
     async getArticle(articleId: string): Promise<FigshareArticle> {
-      return {
-        id: articleId || fixtures?.article?.id || 'fixture-article-id',
-        ...(fixtures?.article ?? {}),
-      } as FigshareArticle;
+      return { id: articleId || 51, ...article };
     },
     async listArticleFiles(_articleId: string, _page: number = 1, _pageSize: number = 20): Promise<FigshareFile[]> {
       return (fixtures?.articleFiles ?? []) as FigshareFile[];

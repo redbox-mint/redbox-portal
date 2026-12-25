@@ -1,3 +1,15 @@
+import { reportingRoutes } from './reporting';
+import { adminUserRoutes } from './adminUsers';
+import { figshareRecordRoutes } from './figshareRecords';
+import { translationAdminRoutes } from './translationAdmin';
+import { queryExplorerRoutes } from './queryExplorer';
+import { queryAssistanceRoutes } from './queryAssistance';
+import { generationLaunchRoutes } from './generationLaunch';
+import { generationModelAdminRoutes, generationProfileAdminRoutes } from './generationModels';
+import { exportJobRoutes } from './exportJobs';
+import { bulkDeletedRecordsRoute } from './bulkDeletedRecords';
+import { partyImportRoutes, relatedRoutes } from './recordActions';
+import { recordGraphqlRoutes } from './recordGraphql';
 /** Offline API coverage. This manifest never dispatches requests or constructs providers. */
 import { recordTypeApiRoutes } from '../../api-routes/groups/recordtypes';
 import { metadataReadRoutes } from './metadata';
@@ -9,8 +21,8 @@ import { queryWriteRoutes } from './queryWrites';
 import { recordReadRoutes } from './recordReads';
 import { recordMutationRoutes } from './recordMutations';
 import { harvestMutationRoutes } from './harvestMutations';
-import { identityAdministrationRoutes } from './identityAdministration';
-import { identityLinkRoutes } from './identityLinks';
+import { portalIdentityAdministrationRoutes } from './identityAdministration';
+import { portalIdentityLinkRoutes } from './identityLinks';
 import { vocabularyIntegrationRoutes } from './vocabularyIntegrations';
 import { vocabularyAdministrationRoutes } from './vocabularyAdministration';
 import { siemWriteRoutes } from './siemWrites';
@@ -25,16 +37,26 @@ import { datastreamWriteRoutes } from './datastreamWrites';
 export const ownedHttpDeclarations = [
   ...recordTypeApiRoutes,
   ...metadataReadRoutes,
+  ...translationAdminRoutes,
   ...configurationReadRoutes,
   ...configurationWriteRoutes,
   ...formDeliveryRoutes,
+  ...queryExplorerRoutes,
+  ...queryAssistanceRoutes,
   ...queryReadRoutes,
   ...queryWriteRoutes,
   ...recordReadRoutes,
+  ...exportJobRoutes,
+  ...generationLaunchRoutes,
+  ...generationModelAdminRoutes,
+  ...generationProfileAdminRoutes,
   ...recordMutationRoutes,
+  bulkDeletedRecordsRoute,
   ...harvestMutationRoutes,
-  ...identityAdministrationRoutes,
-  ...identityLinkRoutes,
+  ...reportingRoutes,
+  ...adminUserRoutes,
+  ...portalIdentityAdministrationRoutes,
+  ...portalIdentityLinkRoutes,
   ...vocabularyIntegrationRoutes,
   ...vocabularyAdministrationRoutes,
   ...siemWriteRoutes,
@@ -42,9 +64,15 @@ export const ownedHttpDeclarations = [
   ...brandingOperationRoutes,
   ...brandingUploadRoutes,
   ...figshareAdministrationRoutes,
+  ...figshareRecordRoutes,
   ...integrationOperationRoutes,
   ...datastreamReadRoutes,
   ...datastreamWriteRoutes,
+  ...recordGraphqlRoutes,
+  ...partyImportRoutes,
+  ...relatedRoutes,
 ];
 
-export const apiHttpDeclarations = ownedHttpDeclarations.filter(route => route.path.includes('/api/'));
+// Coverage compares the registry against concrete mount declarations, including
+// browser aliases. Selection by URL or schema metadata would hide real handlers.
+export const apiHttpDeclarations = ownedHttpDeclarations;

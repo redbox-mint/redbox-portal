@@ -1,6 +1,7 @@
 import {
   prismaModelFilter,
   prismaRecordFieldOperations,
+  decodeRecordMetadata,
   prismaRecordValues,
   prismaRecordSnapshot,
 } from '@researchdatabox/redbox-core/extensions/storage';
@@ -18,22 +19,46 @@ export function prismaRecordDocuments(
   name: 'record' | 'deletedrecord' | 'recordidentity'
 ): RecordDocuments {
   const model = client.orm[name];
+  const decode = <T extends Document | null>(row: T) => (name === 'recordidentity' ? row : decodeRecordMetadata(row));
   const list: RecordDocuments['list'] = async <T = Document>(
     where: Document,
     options: Parameters<RecordDocuments['list']>[1] = {}
   ): Promise<T[]> => {
     const { sort: order, limit } = options;
-    if (order && Object.keys(order).some(field => !/^[A-Za-z_][A-Za-z0-9_]*$/.test(field))) {
-      // RC19's model orderBy accepts root fields only. Its model-aware
-      // typed builder supports the same Json paths and literal quoted keys
-      // (historically missing-field sorts) without raw.
-      const sorted = client.query
-        .from(name)
-        .match(prismaModelFilter(where, ['_id']))
-        .sort(order as Record<string, 1 | -1>);
+    if (name !== 'recordidentity' || (order && Object.keys(order).some(field => !/^[A-Za-z_][A-Za-z0-9_]*$/.test(field)))) {
+      // The typed builder supports dotted sorts and preserves the declared field codecs.
+      const matched = client.query.from(name).match(prismaModelFilter(where, ['_id']));
+      const sorted = order ? matched.sort(order as Record<string, 1 | -1>) : matched;
       const skipped = options.skip ? sorted.skip(options.skip) : sorted;
       const bounded = limit ? skipped.limit(limit) : skipped;
-      return (await (await client.runtime()).query(bounded.build()).toArray()) as T[];
+      let plan = bounded.build();
+      if (name !== 'recordidentity') {
+        // Preserve absent wrapper fields without suppressing explicit nulls or bypassing field codecs.
+        const shape = plan.resultShape;
+        if (shape?.kind !== 'document' || shape.fields.revision?.kind !== 'leaf') {
+          throw new TypeError('Record lists require a declared revision field.');
+        }
+        const fields = { ...shape.fields };
+        fields.revision = { ...shape.fields.revision, nullable: false };
+        if (name === 'deletedrecord') {
+          const brand = shape.fields.brandId;
+          if (brand?.kind !== 'leaf') throw new TypeError('Expected a deleted record brand leaf');
+          fields.brandId = { ...brand, nullable: false };
+        }
+        plan = { ...plan, resultShape: { ...shape, fields } };
+      }
+      const rows = await (await client.runtime()).query(plan).toArray();
+      return rows.map(row => {
+        const missingRevision = name !== 'recordidentity' && 'revision' in row && row.revision === undefined;
+        const missingBrand = name === 'deletedrecord' && 'brandId' in row && row.brandId === undefined;
+        if (missingRevision || missingBrand) {
+          const copy: Document = { ...row };
+          if (missingRevision) delete copy.revision;
+          if (missingBrand) delete copy.brandId;
+          return decode(copy);
+        }
+        return decode(row);
+      }) as T[];
     }
     let query = model.where(prismaModelFilter(where));
     if (order) query = query.orderBy(order as Record<string, 1 | -1>);
@@ -41,16 +66,21 @@ export function prismaRecordDocuments(
     if (limit) query = query.limit(limit);
     // Only the declared model fields can be returned. T is private protocol
     // projection typing, never an alternative database representation.
-    return (await query.all().toArray()) as T[];
+    return (await query.all().toArray()).map(decode) as T[];
   };
   return {
     list,
-    findOne: where => model.where(prismaModelFilter(where)).first(),
+    findOne: async where =>
+      name === 'deletedrecord'
+        ? (await list(where, { limit: 1 }))[0] ?? null
+        : decode(await model.where(prismaModelFilter(where)).first()),
     insertOne: values => model.create(prismaRecordValues(values)),
-    findOneAndUpdate: (where, update) =>
-      model.where(prismaModelFilter(where)).update(() => prismaRecordFieldOperations(update)),
-    findOneAndDelete: where =>
-      name === 'record' ? prismaRecordSnapshot(client, where, true) : model.where(prismaModelFilter(where)).delete(),
+    findOneAndUpdate: async (where, update) =>
+      decode(await model.where(prismaModelFilter(where)).update(() => prismaRecordFieldOperations(update))),
+    findOneAndDelete: async where =>
+      name === 'record'
+        ? prismaRecordSnapshot(client, where, true)
+        : decode(await model.where(prismaModelFilter(where)).delete()),
     async updateOne(where, update) {
       const row = await model.where(prismaModelFilter(where)).update(() => prismaRecordFieldOperations(update));
       return { matchedCount: row ? 1 : 0 };

@@ -12,9 +12,35 @@ export function portalHttpPolicies(): PoliciesConfig {
     controller[route.action] = true;
     config[route.controller] = controller;
   }
+  config['webservice/NamedQueryController'] = {
+    savedExplorations: ['noCache', 'brandingAndPortal', 'browserActor', 'checkAuth'],
+    prepareSavedExploration: ['noCache', 'brandingAndPortal', 'browserActor', 'checkAuth'],
+    preparePromotion: ['noCache', 'brandingAndPortal', 'browserActor', 'checkAuth'],
+  };
+  config['webservice/FigshareAdminController'] = {
+    '*': ['noCache', 'brandingAndPortal', 'browserActor', 'figshareAdminSession', 'checkAuth'],
+  };
+  config.EmailTemplateAdminController = {
+    page: true, '*': ['noCache', 'brandingAndPortal', 'browserActor', 'emailTemplateAdmin', 'checkAuth'],
+  };
+  config.SavedGridController = {
+    '*': ['noCache', 'brandingAndPortal', 'browserActor', 'namedQueryMutationCsrf', 'checkAuth'],
+  };
+  config.GenerationController = { '*': ['noCache', 'brandingAndPortal', 'browserActor', 'checkAuth'] };
+  config.GenerationModelAdminController = {
+    page: true, '*': ['noCache', 'brandingAndPortal', 'browserActor', 'generationModelAdmin', 'checkAuth'],
+  };
+  config.GenerationProfileAdminController = { ...config.GenerationModelAdminController };
   config.DynamicAssetController = { '*': true };
   config.BrandingController = { '*': true, createPreview: [...pilotPolicyChain] };
   config.TranslationController = {
+    languageSummaries: ['noCache', 'brandingAndPortal', 'browserActor', 'checkAuth'],
+    editorEntries: ['noCache', 'brandingAndPortal', 'browserActor', 'checkAuth'],
+    updateDisplayName: ['noCache', 'brandingAndPortal', 'browserActor', 'checkAuth'],
+    revertEntry: ['noCache', 'brandingAndPortal', 'browserActor', 'checkAuth'],
+    exportBundle: ['noCache', 'brandingAndPortal', 'browserActor', 'checkAuth'],
+    previewImport: ['noCache', 'brandingAndPortal', 'browserActor', 'checkAuth'],
+    applyImport: ['noCache', 'brandingAndPortal', 'browserActor', 'checkAuth'],
     getNamespace: ['noCache', 'brandingAndPortal', 'browserActor', 'checkAuth'],
   };
   config['webservice/RecordSchemaController'] = {

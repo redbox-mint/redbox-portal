@@ -21,11 +21,12 @@ export class SimpleInputModel extends FormFieldModel<string> {
     template: `
     @if (isVisible) {
       <ng-container *ngTemplateOutlet="getTemplateRef('before')" />
-      <input [type]="inputType" [formControl]="formControl"
+      <input [type]="inputType" [formControl]="formControl" [attr.id]="labelableControlId"
             class="form-control"
             [class.is-valid]="showValidState"
-            [class.is-invalid]="!isValid"
+            [class.is-invalid]="showInvalidState"
             [readonly]="isReadonly"
+            [attr.maxlength]="maxLength"
             [title]="tooltip | i18next"
             [placeholder]="placeholder | i18next" />
       <ng-container *ngTemplateOutlet="getTemplateRef('after')" />
@@ -40,6 +41,11 @@ export class SimpleInputComponent extends FormFieldBaseComponent<string> {
   public inputType:string = 'text';
   public placeholder: string | undefined = '';
 
+  get maxLength(): number | null {
+    const maxLength = (this.componentDefinition?.config as SimpleInputFieldComponentConfig | undefined)?.maxLength;
+    return typeof maxLength === 'number' && Number.isInteger(maxLength) && maxLength > 0 ? maxLength : null;
+  }
+
   /**
    * Override to set additional properties required by the wrapper component.
    *
@@ -53,6 +59,14 @@ export class SimpleInputComponent extends FormFieldBaseComponent<string> {
     const cfg = (_isUndefined(simpleInputConfig) || _isEmpty(simpleInputConfig)) ? defaultConfig : simpleInputConfig;
     this.inputType = cfg.type || defaultConfig.type || 'text';
     this.placeholder = cfg.placeholder || defaultConfig.placeholder;
+  }
+
+  public override setProperty(name: string, value: unknown): void {
+    super.setProperty(name, value);
+    if (name === 'type') {
+      // Keep the native type and the layout's label eligibility in sync.
+      this.inputType = this.getStringProperty('type') || 'text';
+    }
   }
 
   /**

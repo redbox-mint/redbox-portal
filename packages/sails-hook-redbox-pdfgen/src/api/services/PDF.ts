@@ -6,7 +6,7 @@ import * as fs from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'path';
-import { Datastream, DatastreamService } from '@researchdatabox/redbox-core/extensions/storage';
+import { Datastream, metTriggerCondition, recordRepresentationRevision, recordRenditionJobKey, type RecordRenditionJobKey } from '@researchdatabox/redbox-core/extensions/storage';
 import type { BrandingModel } from '@researchdatabox/redbox-core/extensions/storage';
 import { Duration, Effect, Fiber } from 'effect';
 import type { PdfgenConfig, PdfgenPDFOptions } from '../../config/pdfgen';
@@ -16,11 +16,15 @@ import {
   InvalidReadinessOptionError,
   MissingBrandError,
   MissingTokenError,
+  SupersededPdfError,
   PDFError,
   PDFRenderError,
 } from './PDFErrors';
 import { IntegrationAuditContext, PdfIntegrationAuditAction, PdfIntegrationAuditName, createPdfAudit } from './audit';
 
+import { randomUUID } from 'node:crypto';
+import { PDF_PREFIX_PATTERN, PDF_RENDITION_WORKER, pdfRendition } from './record-pdf-status';
+type RenditionLease = NonNullable<Awaited<ReturnType<PDFDependencies['renditions']['claim']>>>;
 type PDFGenerationResult =
   | {
       outcome: 'generated';
@@ -83,10 +87,12 @@ export namespace Services {
     public quiesce(): void {
       this.active = false;
       this.stopping = true;
+      for (const render of this.renders) render.abort();
     }
     public async drain(): Promise<void> {
       this.quiesce();
       await this.shutdownPDFRetries();
+      await Promise.allSettled([...this.workers]);
       for (const [resource, close] of this.retainedCleanups) {
         await close();
         this.retainedCleanups.delete(resource);
@@ -117,7 +123,6 @@ export namespace Services {
       }
     > = new Map();
     private generationTasks: Set<Fiber.RuntimeFiber<void, never>> = new Set();
-    private DatastreamService?: Pick<DatastreamService, 'addDatastream'>;
     public async shutdownPDFRetries(): Promise<void> {
       await Promise.all(Array.from(this.generationTasks).map(fiber => Effect.runPromise(Fiber.interrupt(fiber))));
       await Promise.all(
@@ -161,46 +166,53 @@ export namespace Services {
       return launch(options);
     }
 
-    private async waitForPageReady(
-      page: Page,
-      brand: BrandingModel,
-      options: PdfOptions,
-      readinessStrategy: string
-    ): Promise<void> {
+    private async waitForPageReady(page: Page, brand: BrandingModel, options: PdfOptions, readinessStrategy: string): Promise<void> {
       const timeout = this.getOption(brand, options, 'readinessTimeout', 60000);
 
       switch (readinessStrategy) {
         case 'networkIdle':
           await page.waitForNetworkIdle({
             idleTime: this.getOption(brand, options, 'networkIdleTime', 2000),
-            timeout,
+            timeout
           });
           break;
         case 'selector':
-          await page.waitForSelector(this.getOption<string>(brand, options, 'waitForSelector') ?? '', { timeout });
+          await page.waitForSelector(
+            this.getOption<string>(brand, options, 'waitForSelector') ?? '', { timeout }
+          );
           break;
         case 'jsFlag':
-          await page.waitForFunction(this.getOption<string>(brand, options, 'waitForFunction') ?? '', {
-            timeout,
-            polling: 500,
-          });
+          await page.waitForFunction(
+            this.getOption<string>(brand, options, 'waitForFunction') ?? '',
+            { timeout, polling: 500 }
+          );
           break;
         case 'networkIdle+selector':
           await page.waitForNetworkIdle({
             idleTime: this.getOption(brand, options, 'networkIdleTime', 2000),
-            timeout,
+            timeout
           });
-          await page.waitForSelector(this.getOption<string>(brand, options, 'waitForSelector') ?? '', { timeout });
+          await page.waitForSelector(
+            this.getOption<string>(brand, options, 'waitForSelector') ?? '', { timeout }
+          );
           break;
         default:
-          this.dependencies.log.warn(
-            `PDFService::Unknown readinessStrategy '${readinessStrategy}', falling back to networkIdle`
-          );
+          this.dependencies.log.warn(`PDFService::Unknown readinessStrategy '${readinessStrategy}', falling back to networkIdle`);
           await page.waitForNetworkIdle({
             idleTime: this.getOption(brand, options, 'networkIdleTime', 2000),
-            timeout,
+            timeout
           });
           break;
+      }
+      if (this.getOption<boolean>(brand, options, 'waitForRelatedData', false)) {
+        await page.waitForFunction(`(() => {
+          const forms = Array.from(document.querySelectorAll('redbox-form[data-rb-related-state]'));
+          if (!forms.length) return false;
+          if (forms.some(form => form.getAttribute('data-rb-related-state') === 'error')) {
+            throw new Error('Required related data unavailable');
+          }
+          return forms.every(form => form.getAttribute('data-rb-related-state') === 'ready');
+        })()`, { timeout, polling: 100 });
       }
     }
 
@@ -210,7 +222,9 @@ export namespace Services {
       options: PdfOptions,
       brand: BrandingModel,
       attempt: number,
-      parentAuditCtx?: IntegrationAuditContext | null
+      parentAuditCtx?: IntegrationAuditContext | null,
+      savedVersion?: RecordRenditionJobKey,
+      lease?: RenditionLease
     ): Effect.Effect<PDFGenerationResult, PDFError> {
       // Resolve URL / option metadata up-front so that the audit `requestSummary`
       // describes what we're about to attempt regardless of whether the browser
@@ -219,313 +233,301 @@ export namespace Services {
       const pdfgenAppUrlOverride = this.getOption(brand, options, 'appUrlOverride');
       const baseUrl = pdfgenAppUrlOverride || this.dependencies.config.appUrl;
       const currentURL = `${baseUrl}${sourceUrlBase}/${oid}`;
+      const processKey = savedVersion ? `${currentURL}#revision=${savedVersion.revision}&rendition=${savedVersion.rendition}` : currentURL;
       const readinessStrategy = this.getOption<string>(brand, options, 'readinessStrategy', 'networkIdle');
       const pdfPrefix = this.getOption(brand, options, 'pdfPrefix', 'pdf');
 
-      const work = Effect.scoped(
-        Effect.gen(this, function* () {
-          if (readinessStrategy === 'selector' || readinessStrategy === 'networkIdle+selector') {
-            const waitForSelector = this.getOption(brand, options, 'waitForSelector');
-            if (typeof waitForSelector !== 'string' || waitForSelector.trim() === '') {
-              return yield* Effect.fail(new InvalidReadinessOptionError(oid, readinessStrategy, 'waitForSelector'));
-            }
+      const work = Effect.scoped(Effect.gen(this, function* () {
+        if (readinessStrategy === 'selector' || readinessStrategy === 'networkIdle+selector') {
+          const waitForSelector = this.getOption(brand, options, 'waitForSelector');
+          if (typeof waitForSelector !== 'string' || waitForSelector.trim() === '') {
+            return yield* Effect.fail(new InvalidReadinessOptionError(oid, readinessStrategy, 'waitForSelector'));
           }
+        }
 
-          if (readinessStrategy === 'jsFlag') {
-            const waitForFunction = this.getOption(brand, options, 'waitForFunction');
-            if (typeof waitForFunction !== 'string' || waitForFunction.trim() === '') {
-              return yield* Effect.fail(new InvalidReadinessOptionError(oid, readinessStrategy, 'waitForFunction'));
-            }
+        if (readinessStrategy === 'jsFlag') {
+          const waitForFunction = this.getOption(brand, options, 'waitForFunction');
+          if (typeof waitForFunction !== 'string' || waitForFunction.trim() === '') {
+            return yield* Effect.fail(new InvalidReadinessOptionError(oid, readinessStrategy, 'waitForFunction'));
           }
+        }
 
-          yield* Effect.sync(() =>
-            this.dependencies.log.verbose(`PDFService::Creating PDF for: ${oid} (Attempt ${attempt})`)
-          );
+        yield* Effect.sync(() => this.dependencies.log.verbose(`PDFService::Creating PDF for: ${oid} (Attempt ${attempt})`));
 
-          const token = this.getOption(brand, options, 'token');
-          if (!token) {
-            yield* this.logWarn(`PDFService::API token for PDF generation is not set. Skipping generation: ${oid}`);
-            return yield* Effect.fail(new MissingTokenError(oid));
-          }
+        const token = this.getOption(brand, options, 'token');
+        if (!token) {
+          yield* this.logWarn(`PDFService::API token for PDF generation is not set. Skipping generation: ${oid}`);
+          return yield* Effect.fail(new MissingTokenError(oid));
+        }
 
-          const claimedRequest = yield* Effect.acquireRelease(
-            Effect.sync(() => {
-              if (this.processMap.has(currentURL)) {
-                return false;
-              }
-              this.processMap.add(currentURL);
-              return true;
-            }),
-            claimed =>
-              claimed
-                ? Effect.sync(() => {
-                    this.processMap.delete(currentURL);
-                  })
-                : Effect.void
-          );
-
-          if (!claimedRequest) {
-            yield* this.logWarn(
-              `PDFService::PDF generation already in progress for record ${oid}, skipping duplicate request.`
-            );
-            return {
-              outcome: 'duplicateSuppressed' as const,
-            };
-          }
-
-          const tmpUserDataDir = yield* Effect.acquireRelease(
-            Effect.tryPromise({
-              try: () => fs.mkdtemp(path.join(os.tmpdir(), 'pdfgen')),
-              catch: cause => new BrowserError(oid, '', cause),
-            }),
-            dir => Effect.promise(() => this.releaseOwned(dir, () => fs.rm(dir, { recursive: true, force: true })))
-          );
-
-          const executablePath =
-            process.env.PUPPETEER_EXECUTABLE_PATH ||
-            ['/usr/bin/chromium', '/usr/bin/chromium-browser', '/usr/bin/google-chrome-stable'].find(candidate =>
-              existsSync(candidate)
-            );
-
-          const browser = yield* Effect.acquireRelease(
-            Effect.tryPromise({
-              try: () =>
-                this.launchBrowser({
-                  headless: true,
-                  executablePath,
-                  args: ['--no-sandbox', `--user-data-dir=${tmpUserDataDir}`],
-                }),
-              catch: cause => new BrowserError(oid, '', cause),
-            }),
-            instance => Effect.promise(() => this.releaseOwned(instance, () => instance.close()))
-          );
-
-          const page = yield* Effect.acquireRelease(
-            Effect.tryPromise({
-              try: () => browser.newPage(),
-              catch: cause => new BrowserError(oid, '', cause),
-            }),
-            instance => Effect.promise(() => this.releaseOwned(instance, () => instance.close()))
-          );
-
-          const expectedUrl = yield* Effect.try({
-            try: () => new URL(currentURL),
-            catch: cause => new BrowserError(oid, currentURL, cause),
-          });
-          const isRecordUrl = (url: string): boolean => {
-            try {
-              const candidate = new URL(url);
-              return (
-                candidate.origin === expectedUrl.origin &&
-                candidate.pathname === expectedUrl.pathname &&
-                candidate.search === expectedUrl.search
-              );
-            } catch {
+        const claimedRequest = yield* Effect.acquireRelease(
+          Effect.sync(() => {
+            if (this.processMap.has(processKey)) {
               return false;
             }
+            this.processMap.add(processKey);
+            return true;
+          }),
+          (claimed) => claimed
+            ? Effect.sync(() => {
+                this.processMap.delete(processKey);
+              })
+            : Effect.void
+        );
+
+        if (!claimedRequest) {
+          yield* this.logWarn(`PDFService::PDF generation already in progress for record ${oid}, skipping duplicate request.`);
+          return {
+            outcome: 'duplicateSuppressed' as const
           };
-          const loginPath = `/${(this.dependencies.config.loginPath || 'user/login').replace(/^\/+|\/+$/g, '')}`;
-          const isAuthenticationRedirect = (url: URL): boolean => {
-            const pathname = url.pathname.replace(/\/+$/, '');
-            return (
-              pathname === loginPath ||
-              pathname.endsWith(loginPath) ||
-              /^\/user\/(?:login(?:_[^/]*)?|begin_oidc)$/.test(pathname)
-            );
-          };
-          let blockedNavigationUrl: string | undefined;
-          let latestNavigationRequest: HTTPRequest | undefined;
+        }
 
-          // A page-wide Authorization header follows redirects and can reach other
-          // origins. Attach the token only to requests for this portal instead.
-          yield* Effect.tryPromise({
-            try: async () => {
-              page.on('request', request => {
-                const requestUrl = new URL(request.url());
-                if (request.isNavigationRequest() && request.frame() === page.mainFrame()) {
-                  latestNavigationRequest = request;
-                  if (requestUrl.origin !== expectedUrl.origin) {
-                    blockedNavigationUrl = request.url();
-                    void request.abort('blockedbyclient').catch((_error: unknown) => {
-                      this.dependencies.log.warn('PDFService::Failed to block off-origin navigation.');
-                    });
-                    return;
-                  }
-                }
+        const tmpUserDataDir = yield* Effect.acquireRelease(
+          Effect.tryPromise({
+            try: () => fs.mkdtemp(path.join(os.tmpdir(), 'pdfgen')),
+            catch: cause => new BrowserError(oid, '', cause),
+          }),
+          dir => Effect.promise(() => this.releaseOwned(dir, () => fs.rm(dir, { recursive: true, force: true })))
+        );
 
-                const headers = request.headers();
-                for (const name of Object.keys(headers)) {
-                  if (name.toLowerCase() === 'authorization') {
-                    delete headers[name];
-                  }
-                }
-                if (requestUrl.origin === expectedUrl.origin) {
-                  headers['Authorization'] = `Bearer ${token}`;
-                }
-                void request.continue({ headers }).catch((_error: unknown) => {
-                  this.dependencies.log.warn('PDFService::Failed to continue PDF page request.');
-                });
-              });
-              await page.setRequestInterception(true);
-            },
-            catch: cause => new BrowserError(oid, currentURL, cause),
-          });
+        const executablePath =
+          this.dependencies.executablePath ||
+          ['/usr/bin/chromium', '/usr/bin/chromium-browser', '/usr/bin/google-chrome-stable'].find(candidate =>
+            existsSync(candidate)
+          );
 
-          const enableLogging = this.getOption(brand, options, 'enableChromeLogging');
-          if (enableLogging === true || enableLogging === 'true') {
-            yield* Effect.sync(() => {
-              page.on('console', () => {
-                this.dependencies.log.verbose('PDFService::Chrome console activity.');
-              });
-              page.on('pageerror', () => {
-                this.dependencies.log.error('PDFService::Chrome page error.');
-              });
-              page.on('response', response => {
-                this.dependencies.log.verbose(`PDFService::Chrome response status: ${response.status()}`);
-              });
-              page.on('requestfailed', () => {
-                this.dependencies.log.error('PDFService::Chrome request failed.');
+        const browser = yield* Effect.acquireRelease(
+          Effect.tryPromise({
+            try: () =>
+              this.launchBrowser({
+                headless: true,
+                executablePath,
+                args: ['--no-sandbox', `--user-data-dir=${tmpUserDataDir}`],
+              }),
+            catch: cause => new BrowserError(oid, '', cause),
+          }),
+          instance => Effect.promise(() => this.releaseOwned(instance, () => instance.close()))
+        );
+
+        const page = yield* Effect.acquireRelease(
+          Effect.tryPromise({
+            try: () => browser.newPage(),
+            catch: cause => new BrowserError(oid, '', cause),
+          }),
+          instance => Effect.promise(() => this.releaseOwned(instance, () => instance.close()))
+        );
+
+        const expectedUrl = yield* Effect.try({
+          try: () => new URL(currentURL),
+          catch: (cause) => new BrowserError(oid, currentURL, cause)
+        });
+        const isRecordUrl = (url: string): boolean => {
+          try {
+            const candidate = new URL(url);
+            return candidate.origin === expectedUrl.origin && candidate.pathname === expectedUrl.pathname
+              && candidate.search === expectedUrl.search;
+          } catch {
+            return false;
+          }
+        };
+        const loginPath = `/${(this.dependencies.config.loginPath || 'user/login').replace(/^\/+|\/+$/g, '')}`;
+        const isAuthenticationRedirect = (url: URL): boolean => {
+          const pathname = url.pathname.replace(/\/+$/, '');
+          return pathname === loginPath || pathname.endsWith(loginPath)
+            || /^\/user\/(?:login(?:_[^/]*)?|begin_oidc)$/.test(pathname);
+        };
+        let blockedNavigationUrl: string | undefined;
+        let latestNavigationRequest: HTTPRequest | undefined;
+
+        // A page-wide Authorization header follows redirects and can reach other
+        // origins. Attach the token only to requests for this portal instead.
+        yield* Effect.tryPromise({
+          try: async () => {
+            page.on('request', (request) => {
+              const requestUrl = new URL(request.url());
+              if (request.isNavigationRequest() && request.frame() === page.mainFrame()) {
+                latestNavigationRequest = request;
+                if (requestUrl.origin !== expectedUrl.origin) {
+                  blockedNavigationUrl = request.url();
+                  void request.abort('blockedbyclient').catch((error: unknown) => {
+                    this.dependencies.log.warn('PDFService::Failed to block off-origin navigation.');
+                  });
+                  return;
+                }
+              }
+
+              const headers = request.headers();
+              for (const name of Object.keys(headers)) {
+                if (name.toLowerCase() === 'authorization') {
+                  delete headers[name];
+                }
+              }
+              if (requestUrl.origin === expectedUrl.origin) {
+                headers['Authorization'] = `Bearer ${token}`;
+              }
+              void request.continue({ headers }).catch((error: unknown) => {
+                this.dependencies.log.warn('PDFService::Failed to continue PDF page request.');
               });
             });
+            await page.setRequestInterception(true);
+          },
+          catch: (cause) => new BrowserError(oid, currentURL, cause)
+        });
+
+        const enableLogging = this.getOption(brand, options, 'enableChromeLogging');
+        if (enableLogging === true || enableLogging === 'true') {
+          yield* Effect.sync(() => {
+            page.on('console', () => {
+              this.dependencies.log.verbose('PDFService::Chrome console activity.');
+            });
+            page.on('pageerror', () => {
+              this.dependencies.log.error('PDFService::Chrome page error.');
+            });
+            page.on('response', response => {
+              this.dependencies.log.verbose(`PDFService::Chrome response status: ${response.status()}`);
+            });
+            page.on('requestfailed', () => {
+              this.dependencies.log.error('PDFService::Chrome request failed.');
+            });
+          });
+        }
+
+        yield* this.logDebug(`PDFService::Chromium loading record: ${oid}`);
+
+        yield* Effect.tryPromise({ try: () => page.emulateMediaType('print'), catch: cause => new BrowserError(oid, currentURL, cause) });
+        const initialNavigationResponse = yield* Effect.tryPromise({
+          try: () => page.goto(currentURL, { waitUntil: 'domcontentloaded' }),
+          catch: (cause) => new BrowserError(oid, currentURL, blockedNavigationUrl
+            ? new Error(`Blocked navigation outside the portal: ${blockedNavigationUrl}`)
+            : cause)
+        }).pipe(Effect.withSpan('navigatePage', { attributes: { oid, attempt } }));
+
+        const validateNavigation = () => {
+          if (blockedNavigationUrl) {
+            throw new Error(`Blocked navigation outside the portal: ${blockedNavigationUrl}`);
           }
-
-          yield* this.logDebug(`PDFService::Chromium loading record: ${oid}`);
-
-          yield* Effect.tryPromise({ try: () => page.emulateMediaType('print'), catch: cause => new BrowserError(oid, currentURL, cause) });
-
-          const initialNavigationResponse = yield* Effect.tryPromise({
-            try: () => page.goto(currentURL, { waitUntil: 'domcontentloaded' }),
-            catch: cause =>
-              new BrowserError(
-                oid,
-                currentURL,
-                blockedNavigationUrl
-                  ? new Error(`Blocked navigation outside the portal: ${blockedNavigationUrl}`)
-                  : cause
-              ),
-          }).pipe(Effect.withSpan('navigatePage', { attributes: { oid, attempt } }));
-
-          const validateNavigation = () => {
-            if (blockedNavigationUrl) {
-              throw new Error(`Blocked navigation outside the portal: ${blockedNavigationUrl}`);
+          // A reload can replace the document without changing its URL. A pending
+          // navigation must not fall back to an earlier successful response.
+          const navigationResponse = latestNavigationRequest
+            ? latestNavigationRequest.response()
+            : initialNavigationResponse;
+          if (navigationResponse == null) {
+            throw new Error('Record navigation returned no response');
+          }
+          if (navigationResponse.status() < 200 || navigationResponse.status() >= 300) {
+            throw new Error(`Record navigation returned HTTP ${navigationResponse.status()}`);
+          }
+          const redirectUrls = navigationResponse.request().redirectChain().map(request => request.url());
+          for (const url of redirectUrls) {
+            let redirectUrl: URL;
+            try {
+              redirectUrl = new URL(url);
+            } catch (cause) {
+              throw new Error(`Record navigation contained an invalid redirect URL: ${url}`, { cause });
             }
-            // A reload can replace the document without changing its URL. A pending
-            // navigation must not fall back to an earlier successful response.
-            const navigationResponse = latestNavigationRequest
-              ? latestNavigationRequest.response()
-              : initialNavigationResponse;
-            if (navigationResponse == null) {
-              throw new Error('Record navigation returned no response');
+            if (redirectUrl.origin !== expectedUrl.origin) {
+              throw new Error(`Record navigation left the portal origin: ${url}`);
             }
-            if (navigationResponse.status() < 200 || navigationResponse.status() >= 300) {
-              throw new Error(`Record navigation returned HTTP ${navigationResponse.status()}`);
+            if (isAuthenticationRedirect(redirectUrl)) {
+              throw new Error(`Record navigation redirected through authentication: ${url}`);
             }
-            const redirectUrls = navigationResponse
-              .request()
-              .redirectChain()
-              .map(request => request.url());
-            for (const url of redirectUrls) {
-              let redirectUrl: URL;
-              try {
-                redirectUrl = new URL(url);
-              } catch (cause) {
-                throw new Error(`Record navigation contained an invalid redirect URL: ${url}`, { cause });
+          }
+          for (const url of [navigationResponse.url(), page.url()]) {
+            if (!isRecordUrl(url)) {
+              throw new Error(`Record navigation left the expected record route: ${url}`);
+            }
+          }
+        };
+
+        yield* Effect.try({
+          try: validateNavigation,
+          catch: (cause) => new BrowserError(oid, currentURL, cause)
+        });
+
+        yield* Effect.tryPromise({
+          try: () => this.waitForPageReady(page, brand, options, readinessStrategy),
+          catch: (cause) => new BrowserError(oid, currentURL, cause)
+        }).pipe(Effect.withSpan('waitForPageReady', {
+          attributes: {
+            oid,
+            attempt,
+            strategy: readinessStrategy
+          }
+        }));
+
+        // The page can navigate again while the readiness strategy is waiting.
+        yield* Effect.try({
+          try: validateNavigation,
+          catch: (cause) => new BrowserError(oid, currentURL, cause)
+        });
+
+        const verifyRenderedVersion = Effect.tryPromise({
+          try: () => this.verifyRenderedVersion(page, savedVersion!),
+          catch: cause => cause instanceof SupersededPdfError ? cause : new BrowserError(oid, currentURL, cause)
+        });
+        if (savedVersion) yield* verifyRenderedVersion;
+
+        yield* Effect.sync(() => this.dependencies.log.verbose(`PDFService::Page ready: ${oid}, generating PDF...`));
+
+        const date = DateTime.now().toMillis();
+        const suffix = savedVersion ? `${date}-${randomUUID()}` : String(date);
+        const fileId = `${pdfPrefix ? `${pdfPrefix}-` : ''}${oid}-${suffix}.pdf`;
+
+        const rawPdfOptions = this.getOption<PdfgenRuntimePDFOptions>(brand, options, 'PDFOptions') || {};
+        const { path: _ignoredPath, ...pdfOptions } = rawPdfOptions;
+
+        const defaultPDFOptions: PuppeteerPDFOptions = {
+          printBackground: true,
+          ...pdfOptions,
+          ...(pdfOptions.format === undefined && pdfOptions.width === undefined && pdfOptions.height === undefined
+            ? { format: 'A4' as const }
+            : {})
+        };
+
+        const pdfBuffer = yield* Effect.tryPromise({
+          try: () => page.pdf(defaultPDFOptions),
+          catch: (cause) => new PDFRenderError(oid, cause)
+        }).pipe(Effect.withSpan('renderPDFBuffer', { attributes: { oid, attempt } }));
+
+        if (savedVersion) yield* verifyRenderedVersion;
+        yield* this.logDebug(`PDFService::Generated PDF buffer`);
+        yield* Effect.sync(() => this.dependencies.log.verbose(`PDFService::Saving PDF: ${oid}`));
+
+        if (lease && !(yield* Effect.promise(() => lease.reserveArtifact(fileId)))) {
+          return { outcome: 'duplicateSuppressed' as const };
+        }
+        const stagingDisk = this.dependencies.stagingDisk();
+        const datastream = new Datastream({ fileId, name: fileId });
+        const promoted = yield* Effect.tryPromise({
+          try: async () => {
+            let promoted = false;
+            try {
+              await stagingDisk.put(fileId, pdfBuffer);
+              if (lease && !await lease.renew()) return false;
+              await this.dependencies.datastreams.addDatastream(oid, datastream, stagingDisk);
+              if (savedVersion && !(await this.dependencies.datastreams.listDatastreams(oid, fileId)).length) {
+                throw new Error('The generated PDF is not available in the record datastream.');
               }
-              if (redirectUrl.origin !== expectedUrl.origin) {
-                throw new Error(`Record navigation left the portal origin: ${url}`);
-              }
-              if (isAuthenticationRedirect(redirectUrl)) {
-                throw new Error(`Record navigation redirected through authentication: ${url}`);
-              }
+              promoted = true;
+              return true;
+            } finally {
+              // The UUID belongs to this attempt, so even a stale worker can
+              // clean up its own staging file without touching its successor.
+              if (!promoted) await this.releaseOwned(fileId, async () => { await stagingDisk.delete(fileId); });
             }
-            for (const url of [navigationResponse.url(), page.url()]) {
-              if (!isRecordUrl(url)) {
-                throw new Error(`Record navigation left the expected record route: ${url}`);
-              }
-            }
-          };
+          },
+          catch: cause => new DatastreamSaveError(oid, cause)
+        }).pipe(Effect.uninterruptible, Effect.withSpan('saveToDatastream', { attributes: { oid, attempt, fileId } }));
+        if (!promoted) return { outcome: 'duplicateSuppressed' as const };
 
-          yield* Effect.try({
-            try: validateNavigation,
-            catch: cause => new BrowserError(oid, currentURL, cause),
-          });
+        yield* this.logDebug(`PDFService::Saved PDF to storage: ${oid}`);
 
-          yield* Effect.tryPromise({
-            try: () => this.waitForPageReady(page, brand, options, readinessStrategy),
-            catch: cause => new BrowserError(oid, currentURL, cause),
-          }).pipe(
-            Effect.withSpan('waitForPageReady', {
-              attributes: {
-                oid,
-                attempt,
-                strategy: readinessStrategy,
-              },
-            })
-          );
-
-          // The page can navigate again while the readiness strategy is waiting.
-          yield* Effect.try({
-            try: validateNavigation,
-            catch: cause => new BrowserError(oid, currentURL, cause),
-          });
-
-          yield* Effect.sync(() =>
-            this.dependencies.log.verbose(`PDFService::Record ready: ${oid}, generating PDF...`)
-          );
-
-          const date = DateTime.now().toMillis();
-          const fileId = `${pdfPrefix ? `${pdfPrefix}-` : ''}${oid}-${date}.pdf`;
-
-          const rawPdfOptions = this.getOption<PdfgenRuntimePDFOptions>(brand, options, 'PDFOptions') || {};
-          const { path: _ignoredPath, ...pdfOptions } = rawPdfOptions;
-
-          const defaultPDFOptions: PuppeteerPDFOptions = {
-            format: 'A4',
-            printBackground: true,
-            ...pdfOptions,
-          };
-
-          const pdfBuffer = yield* Effect.tryPromise({
-            try: () => page.pdf(defaultPDFOptions),
-            catch: cause => new PDFRenderError(oid, cause),
-          }).pipe(Effect.withSpan('renderPDFBuffer', { attributes: { oid, attempt } }));
-
-          yield* this.logDebug(`PDFService::Generated PDF buffer`);
-          yield* Effect.sync(() => this.dependencies.log.verbose(`PDFService::Saving PDF: ${oid}`));
-
-          const stagingDisk = this.dependencies.stagingDisk();
-          yield* Effect.tryPromise({
-            try: () => stagingDisk.put(fileId, pdfBuffer),
-            catch: cause => new DatastreamSaveError(oid, cause),
-          }).pipe(
-            Effect.uninterruptible,
-            Effect.withSpan('saveToDatastream', { attributes: { oid, attempt, fileId } })
-          );
-
-          const datastream = new Datastream({ fileId: fileId, name: fileId });
-          yield* Effect.tryPromise({
-            try: () =>
-              (this.DatastreamService ?? this.dependencies.datastreams).addDatastream(oid, datastream, stagingDisk),
-            catch: cause => new DatastreamSaveError(oid, cause),
-          }).pipe(
-            Effect.uninterruptible,
-            Effect.catchAll(error =>
-              Effect.promise(() => stagingDisk.delete(fileId)).pipe(
-                Effect.catchAll(() => Effect.void),
-                Effect.zipRight(Effect.fail(error))
-              )
-            )
-          );
-
-          yield* this.logDebug(`PDFService::Saved PDF to storage: ${oid}`);
-
-          return {
-            outcome: 'generated' as const,
-            fileId,
-            pdfBufferSize: (pdfBuffer as Buffer | Uint8Array | { length?: number })?.length ?? 0,
-          };
-        })
-      ).pipe(Effect.withSpan('generatePDF', { attributes: { oid, attempt, brand: brand.name } }));
+        return {
+          outcome: 'generated' as const,
+          fileId,
+          pdfBufferSize: (pdfBuffer as Buffer | Uint8Array | { length?: number })?.length ?? 0
+        };
+      })).pipe(Effect.withSpan('generatePDF', { attributes: { oid, attempt, brand: brand.name } }));
 
       // Audit lifecycle wrapper. `startPdfAudit` returns null when the injected
       // `IntegrationAuditService` is absent, so the helpers no-op gracefully
@@ -671,6 +673,162 @@ export namespace Services {
       return typeof configuredSourceUrlBase === 'string' && configuredSourceUrlBase.trim() !== ''
         ? configuredSourceUrlBase
         : `/${brand.name}/rdmp/record/view`;
+    }
+
+    private async verifyRenderedVersion(page: Page, job: RecordRenditionJobKey): Promise<void> {
+      const rendered = await page.$eval('.rb-form-shell__main', element =>
+        element.getAttribute('data-rb-record-revision')
+      );
+      if (rendered === String(job.revision)) return;
+      if (rendered !== null && /^\d+$/.test(rendered) && Number(rendered) > job.revision) {
+        throw new SupersededPdfError(job.oid);
+      }
+      throw new Error('The PDF source did not render the requested revision.');
+    }
+
+    public async queueSavedVersionPdf(
+      oid: string,
+      record: PdfRecord,
+      options: Record<string, unknown>,
+      user: unknown,
+      savedRevision?: number
+    ) {
+      if (!this.active) throw new Error('PDF processing requires active application admission.');
+      if (savedRevision === undefined) throw new Error('Saved PDF delivery requires a committed revision.');
+      if (record.revision !== savedRevision) return record;
+      if (options.triggerCondition && metTriggerCondition(oid, record, options, user) !== 'true') return record;
+      const trigger = options.triggerConfiguration as { options?: PdfOptions } | undefined;
+      const renderOptions = (options.pdfOptions ?? trigger?.options ?? {}) as PdfOptions;
+      const brand = await Effect.runPromise(this.getBrandingEffect(record));
+      const prefix = this.getOption(brand, renderOptions, 'pdfPrefix', 'pdf');
+      if (typeof prefix !== 'string' || !PDF_PREFIX_PATTERN.test(prefix)) throw new Error('Invalid tracked PDF prefix.');
+      const key = recordRenditionJobKey(pdfRendition(prefix), oid, record);
+      if (await this.dependencies.renditions.register(key, { ...renderOptions, pdfPrefix: prefix })) {
+        try {
+          await this.dependencies.wake();
+        } catch (error) {
+          this.dependencies.log.warn('PDF rendition wake-up failed. The dispatcher will pick up the saved job.');
+        }
+      }
+      return record;
+    }
+
+    private readonly workers = new Set<Promise<void>>();
+    private readonly renders = new Set<AbortController>();
+
+    public async processSavedVersionPdf(): Promise<void> {
+      if (!this.active) throw new Error('PDF processing requires active application admission.');
+      const pending = this.dependencies.runAcceptedWork(() => this.dispatch());
+      this.workers.add(pending);
+      try {
+        await pending;
+      } finally {
+        this.workers.delete(pending);
+      }
+    }
+
+    private async dispatch(): Promise<void> {
+      if (this.stopping) return;
+      const lease = await this.dependencies.renditions.claim(PDF_RENDITION_WORKER);
+      if (!lease) return;
+      const { renderOptions: options } = lease;
+      let renewal: Promise<void> | undefined;
+      const heartbeat = setInterval(() => {
+        if (renewal) return;
+        renewal = lease.renew().then(() => {}, () => {
+          this.dependencies.log.warn('Could not renew PDF rendition claim.');
+        }).finally(() => { renewal = undefined; });
+      }, 30_000);
+      try {
+        await this.generateSavedVersion(lease, options);
+      } finally {
+        clearInterval(heartbeat);
+        await renewal;
+      }
+    }
+
+    private async generateSavedVersion(lease: RenditionLease, options: PdfOptions): Promise<void> {
+      const { key: job, artifactId } = lease;
+      const { oid, brandId } = job;
+      const brandResult = await Effect.runPromise(Effect.either(this.getBrandingEffect({ oid, metaMetadata: { brandId } })));
+      if (brandResult._tag === 'Left') {
+        await this.finishUnpublishedRendition(lease, 'failed');
+        return;
+      }
+      const brand = brandResult.right;
+      const records = this.dependencies.records;
+      const current = await records.getMeta(oid);
+      if (!current || String(current.metaMetadata?.brandId) !== brandId) {
+        await this.finishUnpublishedRendition(lease, 'superseded');
+        return;
+      }
+
+      // A worker may have promoted the PDF and stopped before recording
+      // readiness. Promotion is only attempted after verifying the rendered
+      // revision, so the recorded artifact can be adopted without re-rendering.
+      if (artifactId && (await this.dependencies.datastreams.listDatastreams(oid, artifactId)).length) {
+        await this.publishRendition(lease, artifactId);
+        return;
+      }
+      if (recordRepresentationRevision(current) !== job.revision) {
+        await this.finishUnpublishedRendition(lease, 'superseded');
+        return;
+      }
+
+      const maxRetries = this.getOption(brand, options, 'maxRetries', 2);
+      const attempt = lease.attempts + 1;
+      if (attempt > maxRetries + 1) {
+        await this.finishUnpublishedRendition(lease, 'failed');
+        return;
+      }
+      if (this.stopping || !await lease.startAttempt()) return;
+
+      if (this.stopping) return;
+      const controller = new AbortController();
+      this.renders.add(controller);
+      const result = await Effect.runPromise(Effect.either(
+        this.attemptPDFGeneration(oid, current as unknown as PdfRecord, options, brand, attempt, null, job, lease)
+      ), { signal: controller.signal }).finally(() => this.renders.delete(controller));
+      if (result._tag === 'Right') {
+        if (result.right.outcome === 'generated') await this.publishRendition(lease, result.right.fileId);
+        return;
+      }
+      if (result.left instanceof SupersededPdfError) {
+        await this.finishUnpublishedRendition(lease, 'superseded');
+      } else if (!this.isRetryable(result.left) || attempt > maxRetries) {
+        this.dependencies.log.error(`PDF generation failed for ${oid} revision ${job.revision}.`);
+        await this.finishUnpublishedRendition(lease, 'failed');
+      } else {
+        const delay = this.getOption(brand, options, 'retryDelayMs', 5000);
+        const multiplier = this.getOption(brand, options, 'retryBackoffMultiplier', 2);
+        await lease.retryAt(Date.now() + delay * Math.pow(multiplier, attempt - 1));
+      }
+    }
+
+    private async removeRenditionArtifacts(oid: string, fileIds: readonly string[]): Promise<void> {
+      for (const fileId of fileIds) {
+        await this.dependencies.datastreams.removeDatastream(oid, new Datastream({ fileId }));
+      }
+    }
+
+    private async publishRendition(lease: RenditionLease, fileId: string): Promise<void> {
+      // All retired IDs are from earlier attempts. They can never be selected
+      // by another worker once the reservation has changed.
+      await this.removeRenditionArtifacts(lease.key.oid, lease.retiredArtifactIds);
+      if (await lease.update('ready', fileId)) return;
+      const current = await this.dependencies.renditions.get(lease.key);
+      if (current && current.fileId !== fileId && current.artifactId !== fileId) {
+        await this.removeRenditionArtifacts(lease.key.oid, [fileId]);
+      }
+      this.dependencies.log.info('PDF rendition lease expired before publication.');
+    }
+
+    private async finishUnpublishedRendition(
+      lease: RenditionLease, status: 'failed' | 'superseded'
+    ): Promise<void> {
+      if (!await lease.update(status)) return;
+      const artifacts = lease.artifactId ? [...lease.retiredArtifactIds, lease.artifactId] : lease.retiredArtifactIds;
+      await this.removeRenditionArtifacts(lease.key.oid, artifacts);
     }
 
     public createPDF(oid: string, record: PdfRecord, options: PdfOptions, _user: unknown) {
@@ -825,6 +983,11 @@ export namespace Services {
                   yield* Effect.sync(() => {
                     void this.dependencies
                       .runAcceptedWork(async () => {
+                        if (this.stopping) {
+                          this.retryTasks.delete(currentURL);
+                          closeParent('failed', createShutdownInterruptionError(oid));
+                          return;
+                        }
                         const fiber = Effect.runFork(retryEffect);
                         const retryTask = this.retryTasks.get(currentURL);
                         if (retryTask?.token === retryToken) retryTask.fiber = fiber;
@@ -859,6 +1022,7 @@ export namespace Services {
 
       void this.dependencies
         .runAcceptedWork(async () => {
+          if (this.stopping) return;
           const generationFiber = Effect.runFork(
             effect.pipe(
               Effect.catchAllCause(_cause => this.logError(`PDFService::Background PDF generation failed for ${oid}.`)),

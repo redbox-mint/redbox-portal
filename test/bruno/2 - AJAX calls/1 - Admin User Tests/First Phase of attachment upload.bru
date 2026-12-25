@@ -30,7 +30,7 @@ headers {
 script:pre-request {
   const bruHelper = require("./bruno-helpers.js");
   bruHelper.setCookies({bru, req});
-  await require("./bruno-helpers.js").csrf({bru, req});
+  await require("./bruno-helpers.js").csrf({bru, req, session: "cookie"});
 }
 
 tests {
@@ -43,4 +43,8 @@ tests {
       expect(attachmentId).to.match(/^[a-f0-9]{32}$/);
       bru.setEnvVar("attachmentId", attachmentId);
   });
+}
+
+script:post-response {
+  require("./bruno-helpers.js").capture(bru, req, res, "cookie", "rotate");
 }

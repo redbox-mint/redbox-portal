@@ -4,6 +4,7 @@ export * from './record-concurrency.model';
 export * from './record-diff';
 export * from './record-save.model';
 export * from './report.model';
+export * from './export.model';
 export * from './status.model';
 export * from './template.outline';
 export * from './date-format-helpers';
@@ -137,3 +138,25 @@ export * from './validation/validators-support';
 export * from './translation-html';
 
 export * from './siem.model';
+
+export * from './email-template-admin.model';
+export * from './email-context-json';
+export * from './schema-assist.model';
+export * from './schema-utils';
+export * from './template-path';
+export * from './schema-fields';
+export * from './query-report-context';
+export * from './named-query-assist.model';
+
+export * from './related-records.model';
+export * from './related-display-projection';
+export * from './related-reference-values';
+export * from './generation/index';
+export * from './named-query.model';
+export * from './record-grid-query';
+export * from './record-grid-filter';
+export * from './report-display';
+
+export * from './config/component/checkbox-with-details.outline';
+export * from './config/component/checkbox-with-details.model';
+export * from './config/component/checkbox-with-details.helper';

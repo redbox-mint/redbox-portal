@@ -1,7 +1,7 @@
 import { csrfSync } from 'csrf-sync';
 import type { Request, RequestHandler, Router } from 'express';
 import { httpAction } from './middleware';
-import { sendApiErrors } from './responses';
+import { denialResponses, sendApiErrors } from './responses';
 
 export const csrfTokenRoute = { method: 'get' as const, path: '/csrfToken', action: 'token' };
 export interface HttpCsrfInput {
@@ -10,7 +10,12 @@ export interface HttpCsrfInput {
   /** Only explicitly exempt REST mounts may use independently verified bearer authentication. */
   authenticateBearer?(token: string): Promise<unknown | false>;
 }
-export function createHttpCsrf(input: HttpCsrfInput) {
+export function createHttpCsrf(input: HttpCsrfInput): {
+  protect: RequestHandler;
+  apiProtect: RequestHandler;
+  token: RequestHandler;
+  generateToken: ReturnType<typeof csrfSync>['generateToken'];
+} {
   const origins = new Set(input.origins);
   if (!origins.size || [...origins].some(value => URL.parse(value)?.origin !== value))
     throw new TypeError('CSRF requires explicit canonical browser origins.');
@@ -28,7 +33,7 @@ export function createHttpCsrf(input: HttpCsrfInput) {
     return site !== 'cross-site' && site !== 'same-site' && (origin === undefined || origins.has(origin));
   };
   const denyOrigin: RequestHandler = (req, res) =>
-    sendApiErrors(req, res, 403, [{ detail: 'Cross-origin request denied' }]);
+    denialResponses.has(req) ? denialResponses.get(req)!() : sendApiErrors(req, res, 403, [{ detail: 'Cross-origin request denied' }]);
   const protect: RequestHandler = (req, res, next) => {
     if (!originAllowed(req)) {
       denyOrigin(req, res, next);
@@ -36,7 +41,7 @@ export function createHttpCsrf(input: HttpCsrfInput) {
     }
     implementation.csrfSynchronisedProtection(req, res, error => {
       if (error === implementation.invalidCsrfTokenError)
-        sendApiErrors(req, res, 403, [{ detail: 'Invalid CSRF token' }]);
+        return denialResponses.has(req) ? denialResponses.get(req)!() : sendApiErrors(req, res, 403, [{ detail: 'Invalid CSRF token' }]);
       else next(error);
     });
   };

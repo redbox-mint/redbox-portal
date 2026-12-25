@@ -27,3 +27,7 @@ tests {
       expect(data.data._meta["hello-world"].category).to.equal("test");
   });
 }
+
+script:pre-request {
+  require("./bruno-helpers.js").guard(bru, req);
+}

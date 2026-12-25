@@ -29,13 +29,36 @@ type PackageManifest = {
   hookLoadPriority?: string[];
 };
 
+function record(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+async function installationManifest(url: URL): Promise<PackageManifest> {
+  let manifest: unknown;
+  try {
+    manifest = JSON.parse(await readFile(url, 'utf8'));
+  } catch {
+    throw new ExtensionError('installation', 'cannot read package manifest');
+  }
+  if (!record(manifest)) throw new ExtensionError('installation', 'invalid package manifest');
+  for (const field of ['dependencies', 'devDependencies']) {
+    const entries = manifest[field];
+    if (
+      entries !== undefined &&
+      (!record(entries) || Object.values(entries).some(version => typeof version !== 'string'))
+    )
+      throw new ExtensionError('installation', 'invalid dependency metadata');
+  }
+  return manifest;
+}
+
 /** Direct installed dependencies are the installation's extension allowlist. No source-tree fallback/cache. */
 export async function discoverInstalledExtensions(
   appPath: string,
   options: { includeDevDependencies?: boolean } = {}
 ): Promise<{ extensions: InstalledExtension[]; hookLoadPriority: string[] }> {
   const parentURL = pathToFileURL(path.resolve(appPath, 'package.json')).href;
-  const manifest = JSON.parse(await readFile(new URL(parentURL), 'utf8')) as PackageManifest;
+  const manifest = await installationManifest(new URL(parentURL));
   const resolve = createRequire(parentURL);
   const extensions: InstalledExtension[] = [];
   const dependencies = {
@@ -43,7 +66,10 @@ export async function discoverInstalledExtensions(
     ...(options.includeDevDependencies ? manifest.devDependencies : {}),
   };
   for (const name of Object.keys(dependencies).sort()) {
-    if (!/^(?:@[a-z0-9._-]+\/)?[a-z0-9._-]+$/i.test(name))
+    if (
+      name.split('/').some(part => part === '.' || part === '..') ||
+      !/^(?:@[a-z0-9._-]+\/)?[a-z0-9._-]+$/i.test(name)
+    )
       throw new ExtensionError('installation', 'invalid dependency package name');
     // Reading the installed manifest directly deliberately does not require a
     // public package.json export. Entrypoints below still use public exports.
@@ -53,6 +79,8 @@ export async function discoverInstalledExtensions(
       root = path.join(directory, name);
       try {
         installed = JSON.parse(await readFile(path.join(root, 'package.json'), 'utf8')) as PackageManifest;
+        if (!record(installed) || (installed.redbox !== undefined && !record(installed.redbox)))
+          throw new ExtensionError(name, 'invalid package metadata');
         break;
       } catch (error) {
         if ((error as NodeJS.ErrnoException).code !== 'ENOENT')
@@ -66,10 +94,19 @@ export async function discoverInstalledExtensions(
       throw new ExtensionError(name, 'redbox.extension must name a public package export ("." or "./extension")');
     extensions.push({ name, root, specifier: name + (entry === '.' ? '' : entry.slice(1)), parentURL });
   }
-  const priority = manifest.hookLoadPriority ?? [];
-  if (!Array.isArray(priority) || priority.some(name => typeof name !== 'string' || !name.trim()))
-    throw new ExtensionError('installation', 'hookLoadPriority must contain package names');
-  return { extensions, hookLoadPriority: [...new Set(priority.map(name => name.trim()))] };
+  return { extensions, hookLoadPriority: normalizeHookLoadPriority(manifest.hookLoadPriority) };
+}
+
+/** Preserve the first (highest-priority) occurrence across manifest and offline callers. */
+export function normalizeHookLoadPriority(value: unknown = []): string[] {
+  const names = new Set<string>();
+  if (!Array.isArray(value)) throw new ExtensionError('installation', 'hookLoadPriority must be an array');
+  for (const name of value) {
+    if (typeof name !== 'string' || !name.trim())
+      throw new ExtensionError('installation', 'hookLoadPriority must contain package names');
+    names.add(name.trim());
+  }
+  return [...names];
 }
 
 /** Native import preserves TLA and ESM-only dependencies; no require() interop shortcut. */
@@ -93,13 +130,21 @@ export async function loadExtensionModule(extension: InstalledExtension): Promis
 }
 
 export function extensionRegistration(module: Record<string, unknown>, provider: string): () => unknown {
-  const named = module.registerRedboxExtension;
-  const fallback =
-    typeof module.default === 'function'
-      ? module.default
-      : module.default && typeof module.default === 'object'
-        ? Reflect.get(module.default, 'registerRedboxExtension')
-        : undefined;
+  let named: unknown;
+  let fallback: unknown;
+  try {
+    named = module.registerRedboxExtension;
+    const defaultExport = module.default;
+    fallback =
+      typeof defaultExport === 'function'
+        ? defaultExport
+        : defaultExport && typeof defaultExport === 'object'
+          ? Reflect.get(defaultExport, 'registerRedboxExtension')
+          : undefined;
+  } catch {
+    // Export getters execute package code, even when they throw our own error type.
+    throw new ExtensionError(provider, 'could not read registerRedboxExtension exports');
+  }
   if (named && fallback && named !== fallback)
     throw new ExtensionError(provider, 'ambiguous named/default registerRedboxExtension exports');
   const registration = named ?? fallback;

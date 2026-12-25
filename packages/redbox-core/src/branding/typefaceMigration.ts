@@ -53,10 +53,6 @@ const LEGACY_EDITABLE_KEYS = new Set([
   'dark',
 ]);
 
-function isMissing(value: unknown) {
-  return value === undefined || value === null;
-}
-
 function snapshotKey(value: unknown) {
   return JSON.stringify(value === undefined ? null : value);
 }
@@ -72,12 +68,17 @@ function effectiveHash(brand: BrandRow) {
   );
 }
 
-function activeMatchesHistory(brand: BrandRow, history: BrandingHistoryRow) {
+function activeMatchesHistory(brand: BrandRow, history: Pick<BrandingHistoryRow, 'css' | 'hash'>) {
   return snapshotKey(brand.css) === snapshotKey(history.css) && effectiveHash(brand) === history.hash;
 }
 
 function readHistoryMaxVersions(input: BrandingTypefaceMigrationInput): number {
-  const configured = input.historyMaxVersions;
+  let configured: unknown;
+  try {
+    configured = input.historyMaxVersions;
+  } catch {
+    // Unreadable deployment configuration uses the same safe retention as invalid values.
+  }
   if (typeof configured === 'number' && Number.isSafeInteger(configured) && configured > 0) return configured;
   input.log.info('Branding typeface backfill: Invalid historyMaxVersions; using safe default 3.');
   return DEFAULT_HISTORY_MAX_VERSIONS;
@@ -96,16 +97,6 @@ function isUniqueViolation(error: unknown) {
       ? String(Reflect.get(error, 'message'))
       : '';
   return code === 'E_UNIQUE' || /E_UNIQUE|unique|duplicate key/i.test(code + ' ' + message);
-}
-
-async function backfillBrandFields(BrandingConfig: BrandingRepository, brand: BrandRow) {
-  await BrandingConfig.backfillBrandTypeface(brand.id);
-}
-
-async function backfillHistoryTypeface(BrandingConfigHistory: BrandingRepository, histories: BrandingHistoryRow[]) {
-  for (const history of histories) {
-    await BrandingConfigHistory.backfillHistoryTypeface(history.id);
-  }
 }
 
 // `variables` on the brand is the independent draft, never publication evidence.
@@ -127,16 +118,15 @@ function publishedVariables(brand: BrandRow, histories: BrandingHistoryRow[]) {
 }
 
 async function preserveActiveState(
-  BrandingConfig: BrandingRepository,
-  BrandingConfigHistory: BrandingRepository,
   input: BrandingTypefaceMigrationInput,
   brand: BrandRow,
   maxVersion: number,
   histories: BrandingHistoryRow[]
 ) {
+  const { repository } = input;
   const activeVersion = typeof brand.version === 'number' ? brand.version : 0;
   const nextVersion = Math.max(maxVersion, activeVersion) + 1;
-  // BrandingConfigHistory.hash is required and rejects empty strings, so a
+  // History hash is required and rejects empty strings, so a
   // never-published brand (empty hash) is preserved under the deterministic
   // effective content hash (see effectiveHash) instead of ''.
   const preservedHash = effectiveHash(brand);
@@ -149,60 +139,47 @@ async function preserveActiveState(
     typeface: null,
   };
   try {
-    await BrandingConfigHistory.insertHistory(preserved);
+    await repository.insertHistory(preserved);
   } catch (error) {
     if (!isUniqueViolation(error)) {
       throw error;
     }
     // A concurrent migration runner may have won the same preservation.
     // Converge only when the existing row is the same preserved snapshot.
-    const existing = await BrandingConfigHistory.getHistory({ branding: brand.id, version: nextVersion });
+    const existing = await repository.getHistory({ branding: brand.id, version: nextVersion });
     if (!existing || !activeMatchesHistory(brand, existing)) {
       throw error;
     }
     input.log.verbose(`Branding typeface backfill: concurrent preservation of brand ${brand.id} converged.`);
   }
   // Conditional move so a concurrent winner is never overwritten blindly.
-  const updated = await BrandingConfig.publishBrand(brand.id, brand.version, undefined, {
+  const updated = await repository.publishBrand(brand.id, brand.version, undefined, {
     version: nextVersion,
   });
-  if (updated) {
-    brand.version = nextVersion;
-  } else {
-    const reread = await BrandingConfig.getBrand({ id: brand.id });
-    if (!reread || reread.version !== nextVersion) {
+  if (!updated) {
+    const reread = await repository.getBrand({ id: brand.id });
+    if (!reread || reread.version !== nextVersion || !activeMatchesHistory(reread, preserved)) {
       throw new Error(`Branding typeface backfill: concurrent brand update conflict for brand ${brand.id}`);
     }
-    brand.version = reread.version;
   }
-  return nextVersion;
 }
 
-async function pruneHistories(BrandingConfigHistory: BrandingRepository, brandId: string, retain: number) {
-  const histories = await BrandingConfigHistory.listHistories(brandId, 'DESC');
+async function pruneHistories(repository: BrandingRepository, brandId: string, retain: number) {
+  const histories = await repository.listHistories(brandId, 'DESC');
   const excess = histories.slice(retain);
   for (const history of excess) {
-    await BrandingConfigHistory.removeHistory(history.id);
+    await repository.removeHistory(history.id);
   }
   return excess.length;
 }
 
 async function migrateBrand(input: BrandingTypefaceMigrationInput, brand: BrandRow, retain: number) {
-  const BrandingConfig = input.repository;
-  const BrandingConfigHistory = input.repository;
-  const stats: { brandBackfilled: boolean; preservedVersion: number | null; pruned: number } = {
-    brandBackfilled: false,
-    preservedVersion: null,
-    pruned: 0,
-  };
-
-  const needsBackfill =
-    brand.typeface === undefined || brand.draftTypeface === undefined || isMissing(brand.draftRevision);
-  await backfillBrandFields(BrandingConfig, brand);
-  stats.brandBackfilled = needsBackfill;
-
-  let histories = await BrandingConfigHistory.listHistories(brand.id, 'ASC');
-  await backfillHistoryTypeface(BrandingConfigHistory, histories);
+  const { repository } = input;
+  await repository.backfillBrandTypeface(brand.id);
+  const histories = await repository.listHistories(brand.id, 'ASC');
+  for (const history of histories) {
+    await repository.backfillHistoryTypeface(history.id);
+  }
 
   const maxVersion = histories.reduce((max, history) => Math.max(max, history.version), 0);
   const activeVersion = brand.version || 0;
@@ -215,19 +192,10 @@ async function migrateBrand(input: BrandingTypefaceMigrationInput, brand: BrandR
     (activeVersion === 0 && maxVersion === 0) ||
     (activeVersion === maxVersion && maxRow !== undefined && activeMatchesHistory(brand, maxRow));
   if (!activeRepresented) {
-    stats.preservedVersion = await preserveActiveState(
-      BrandingConfig,
-      BrandingConfigHistory,
-      input,
-      brand,
-      maxVersion,
-      histories
-    );
-    histories = await BrandingConfigHistory.listHistories(brand.id, 'ASC');
+    await preserveActiveState(input, brand, maxVersion, histories);
   }
 
-  stats.pruned = await pruneHistories(BrandingConfigHistory, brand.id, retain);
-  return stats;
+  return { preserved: !activeRepresented, pruned: await pruneHistories(repository, brand.id, retain) };
 }
 
 export async function migrateBrandingTypefaces(input: BrandingTypefaceMigrationInput): Promise<void> {
@@ -237,7 +205,7 @@ export async function migrateBrandingTypefaces(input: BrandingTypefaceMigrationI
   let pruned = 0;
   for (const brand of brands) {
     const stats = await migrateBrand(input, brand, retain);
-    if (stats.preservedVersion !== null && stats.preservedVersion !== undefined) {
+    if (stats.preserved) {
       preserved += 1;
     }
     pruned += stats.pruned;

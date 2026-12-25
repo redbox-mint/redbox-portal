@@ -6,7 +6,9 @@ set -o xtrace
 cd /opt/redbox-portal
 
 # Install dependencies when running against a mounted writable checkout.
-bash /opt/redbox-portal/support/integration-testing/install-redbox-dependencies-if-writable.sh
+if [[ -f packages/redbox-core/scripts/prisma-contract.cjs ]]; then
+  npm run compile:server
+fi
 
 # Remove the output from any previous tests
 rm -rf /opt/redbox-portal/coverage/bruno-general/* || true

@@ -21,9 +21,9 @@ failure outcomes. They do not become transactions or exactly-once operations.
 Stop writers/migration runners and retain matching database, byte, hook and config
 checkpoints. Follow [index preparation](Persistence-Index-Preparation.md): inspect,
 review every selected report, explicitly ensure, then inspect again. S requires
-**35 scopes** across nine indexed collections: seven attachment/Counter scopes in logical
-`mongodb`, and 28 record/deletedrecord/recordidentity/schema/audit scopes in
-`redboxStorage`. All defaults select **99 scopes across 40 collections**.
+**40 scopes** across nine indexed collections: seven attachment/Counter scopes in logical
+`mongodb`, and 33 record/deletedrecord/recordidentity/schema/audit scopes in
+`redboxStorage`. All defaults select **158 descriptors across 61 collections (151 secondary indexes and seven implicit identity indexes)**.
 IntegrationAudit has no secondary index. All selected storage collections require
 simple collation. Startup is inspect-only; fresh-volume scripts and generated
 hook templates prepare the same indexes. Existing volumes require explicit ensure.
@@ -88,3 +88,18 @@ do not assume a returned RxJS subscription includes nested subscriptions or asyn
 observer callbacks. Custom raw Express handlers need the same explicit ownership
 when they bypass the exported controller seam. No timeout declares unfinished
 accepted database writes complete.
+
+## Legacy metadata dates
+
+Legacy records and deleted snapshots can contain BSON dates inside `metadata`,
+including nested arrays. Reads return ISO 8601 UTC strings for these dates. A
+read or a workflow-only patch leaves the stored dates unchanged. A full save
+of returned metadata or a restore writes the returned strings as JSON. This
+can change BSON type ordering and type-sensitive queries on the saved values.
+Back up before bulk re-saves and check any date-dependent filters.
+
+The exception applies only to `record.metadata` and
+`deletedrecord.deletedRecordMetadata.metadata`. Authorization, lifecycle and
+revision fields keep their normal contracts. Other unsupported BSON values in
+metadata fail decoding. Repair such data explicitly before retrying a mutation
+and check the stored revision if the outcome was unknown.

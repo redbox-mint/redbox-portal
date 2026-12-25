@@ -70,6 +70,13 @@ export function mountBrandingUploadRoutes(
                 }
               );
               if (!files.valid) throw new MultipartError(400, 'Invalid ' + field + ' upload');
+              const revision = received.fields.expectedDraftRevision;
+              if (
+                field !== 'face' && revision !== undefined &&
+                (!/^\d+$/.test(revision) || !Number.isSafeInteger(Number(revision)))
+              ) {
+                throw new MultipartError(400, 'Invalid draft revision');
+              }
               const body = {
                 ...received.fields,
                 ...(received.fields.expectedDraftRevision === undefined
@@ -97,11 +104,12 @@ export function mountBrandingUploadRoutes(
                   branding: brand.name ?? '',
                   portal: portal ?? '',
                   fileBuffer: bytes,
+                  expectedDraftRevision: (validated.body as { expectedDraftRevision?: number }).expectedDraftRevision,
                   contentType: file.mimeType,
                 };
                 const result =
                   route.action === 'logo' ? await input.logos.putLogo(options) : await input.logos.putFavicon(options);
-                data = { hash: result.hash };
+                data = route.path.includes('/api/') ? { hash: result.hash } : result.state;
               }
               await input.audit(actor, 'branding-upload-' + field, { brandId: brand.id });
               return data;

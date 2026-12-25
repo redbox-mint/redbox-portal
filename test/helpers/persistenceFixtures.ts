@@ -1,8 +1,8 @@
-const { portalFixture: fixture } = require("./portalFixture.cjs");
 import { escapeRegExp } from 'lodash';
 import {
   prismaDatabase,
   getIdentityRepositories,
+  getReferenceRepositories,
   getVocabularyRepositories,
   getBrandingRepository,
   getConfigurationRepositories,
@@ -14,22 +14,17 @@ import { prismaModelFilter } from '../../packages/redbox-core/src/persistence/pr
 const aliases: Record<string, string> = { RBReport: 'report' };
 const collection = (name: string) => aliases[name] ?? name.toLowerCase();
 async function model(name: string): Promise<any> {
-  return (
-    await prismaDatabase(
-      fixture.owner,
-      [
-        'IntegrationAudit',
-        'BrandingConfigHistory',
-        'RecordAudit',
-        'Record',
-        'DeletedRecord',
-        'RecordSchemaArtifact',
-        'RecordSchemaReference',
-      ].includes(name)
-        ? 'redboxStorage'
-        : 'mongodb'
-    )
-  ).orm[collection(name)];
+  const storage = [
+    'IntegrationAudit',
+    'BrandingConfigHistory',
+    'RecordAudit',
+    'Record',
+    'DeletedRecord',
+    'RecordSchemaArtifact',
+    'RecordSchemaReference',
+  ].includes(name);
+  const client = storage ? await prismaDatabase(sails, 'redboxStorage') : await prismaDatabase(sails, 'mongodb');
+  return client.orm[collection(name)];
 }
 function predicate(input: any = {}): any {
   if (typeof input === 'string') return { _id: input };
@@ -37,6 +32,7 @@ function predicate(input: any = {}): any {
     Object.entries(input.where ?? input).map(([key, value]: [string, any]) => {
       if (['or', 'and'].includes(key)) return ['$' + key, value.map(predicate)];
       if (Array.isArray(value)) value = { $in: value };
+      else if (value && typeof value.startsWith === 'string') value = { $regex: '^' + escapeRegExp(value.startsWith) };
       else if (value && typeof value === 'object' && typeof value.contains === 'string')
         value = { $regex: escapeRegExp(value.contains) };
       else if (value && typeof value === 'object' && !(value instanceof Date))
@@ -76,8 +72,8 @@ function order(value: any): any {
   );
 }
 export async function fixtureRows(name: string, where: any = {}, options: any = {}): Promise<any[]> {
-  if (options.populate && ['User', 'Role'].includes(name))
-    return getIdentityRepositories(fixture.owner).list(collection(name) as any, where, { populate: [options.populate] });
+  if (options.populate && ['User', 'Role', 'PathRule'].includes(name))
+    return getIdentityRepositories().list(collection(name) as any, where, { populate: [options.populate] });
   let query = (await model(name)).where(prismaModelFilter(predicate(where)));
   if (options.sort ?? where.sort) query = query.orderBy(order(options.sort ?? where.sort));
   if (options.skip) query = query.offset(options.skip);
@@ -91,12 +87,16 @@ export async function fixtureCount(name: string, where: any = {}): Promise<numbe
   return (await fixtureRows(name, where)).length;
 }
 export async function fixtureCreate(name: string, values: any): Promise<any> {
-  if (name === 'User') return getIdentityRepositories(fixture.owner).create('user', values);
-  if (name === 'BrandingConfig') return getBrandingRepository(fixture.owner).createBrand(values);
-  if (name === 'BrandingConfigHistory') return getBrandingRepository(fixture.owner).insertHistory(values);
-  if (name === 'Vocabulary') return getVocabularyRepositories(fixture.owner).createVocabulary(values);
-  if (name === 'VocabularyEntry') return getVocabularyRepositories(fixture.owner).createEntry(values);
-  if (name === 'I18nTranslation') return getConfigurationRepositories(fixture.owner).translations.createEntry(values);
+  if (name === 'NamedQuery') return getReferenceRepositories().namedQueries.createDefinition(values);
+  if (name === 'RBReport') return getReferenceRepositories().reports.createDefinition(values);
+  if (name === 'Role' || name === 'PathRule')
+    return getIdentityRepositories().create(name === 'Role' ? 'role' : 'pathrule', values);
+  if (name === 'User') return getIdentityRepositories().create('user', values);
+  if (name === 'BrandingConfig') return getBrandingRepository().createBrand(values);
+  if (name === 'BrandingConfigHistory') return getBrandingRepository().insertHistory(values);
+  if (name === 'Vocabulary') return getVocabularyRepositories().createVocabulary(values);
+  if (name === 'VocabularyEntry') return getVocabularyRepositories().createEntry(values);
+  if (name === 'I18nTranslation') return getConfigurationRepositories().translations.createEntry(values);
   const { id, ...data } = values;
   return snapshot(
     await (
@@ -112,7 +112,7 @@ export async function fixtureCreate(name: string, values: any): Promise<any> {
 export async function fixturePatch(name: string, where: any, values: any): Promise<any[]> {
   const rows = await fixtureRows(name, where);
   if (name === 'BrandingConfig')
-    return Promise.all(rows.map(row => getBrandingRepository(fixture.owner).reviseBrand(row.id, values)));
+    return Promise.all(rows.map(row => getBrandingRepository().reviseBrand(row.id, values)));
   const entity = await model(name),
     result = [];
   for (const row of rows) result.push(snapshot(await entity.where(prismaModelFilter({ _id: row.id })).update(values)));
@@ -129,4 +129,8 @@ export async function fixtureRemove(name: string, where: any): Promise<any[]> {
 }
 export async function fixtureRemoveOne(name: string, where: any): Promise<any> {
   return (await fixtureRemove(name, where))[0] ?? null;
+}
+
+export async function fixtureCreateMany(name: string, rows: readonly object[]): Promise<void> {
+  for (const row of rows) await fixtureCreate(name, row);
 }

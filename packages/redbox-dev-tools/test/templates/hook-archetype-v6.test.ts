@@ -60,7 +60,7 @@ describe('v6 hook archetype', () => {
       await assert.rejects(instance.greet(), /not accepting/);
       await instance.activate!();
       const accepted = instance.greet();
-      await instance.drain!();
+      await instance.drain!({});
       assert.equal(await accepted, 'hello');
       await assert.rejects(instance.greet(), /not accepting/);
       await instance.close();

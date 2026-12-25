@@ -70,7 +70,7 @@ describe('Aggregate maximum-length form validation', () => {
         { name: 'validation', component: { class: 'ValidationSummaryComponent' } },
       ],
     };
-    const { fixture, formComponent } = await createFormAndWaitForReady(config);
+    const { fixture, formComponent } = await createFormAndWaitForReady(config, { editMode: true });
     const element: HTMLElement = fixture.nativeElement;
     const repeatable = formComponent.componentDefArr[0].component as RepeatableComponent;
     const control = repeatable.model!.formControl!;
@@ -80,6 +80,7 @@ describe('Aggregate maximum-length form validation', () => {
       const input = element.querySelectorAll<HTMLInputElement>('input[type="text"]')[index];
       input.value = value;
       input.dispatchEvent(new Event('input', { bubbles: true }));
+      input.dispatchEvent(new Event('blur'));
       await fixture.whenStable();
     };
 

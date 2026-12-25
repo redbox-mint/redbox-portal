@@ -1,3 +1,4 @@
+import { brandRoleNames } from '../../BrandRoleAuthorization';
 import type { Router, RequestHandler } from 'express';
 import _ from 'lodash';
 import type { ILogger, ReusableFormDefinitions } from '@researchdatabox/sails-ng-common';
@@ -98,6 +99,7 @@ export interface RecordMutationHttpInput {
   readonly csrf: Pick<ReturnType<typeof createHttpCsrf>, 'protect' | 'apiProtect'>;
   readonly policies: Readonly<Record<string, RequestHandler>>;
   readonly policyConfiguration: PoliciesConfig;
+  readonly calendarTimeZone?: string;
   readonly log: ILogger;
 }
 class RecordMutationError extends Error {
@@ -135,7 +137,7 @@ function legacySaveBody(result: RecordSaveResponse): Record<string, unknown> {
 }
 /** Protected transport for the shared save pipeline; no storage write or hook dispatch lives here. */
 export function mountRecordMutationRoutes(router: Router, input: RecordMutationHttpInput): void {
-  const projection = new FormProjection(input.log);
+  const projection = new FormProjection(input.log, input);
   const bindings = recordMutationRoutes.map(route => ({
     route,
     policies: bindHttpPolicies(resolveEffectivePolicies(route, input.policyConfiguration), input.policies),
@@ -159,6 +161,7 @@ export function mountRecordMutationRoutes(router: Router, input: RecordMutationH
           const brand = Object.assign(new BrandingModel(), snapshot);
           const user = userFromActor(actor);
           let body = object(req.body ?? {});
+          let params: Record<string, unknown> = req.params;
           let query: Record<string, unknown> = req.query;
           if ('request' in route) {
             const valid = validateApiRouteRequest(req, route as ApiRouteDefinition);
@@ -167,13 +170,14 @@ export function mountRecordMutationRoutes(router: Router, input: RecordMutationH
               return;
             }
             if (valid.body !== undefined) body = object(valid.body);
+            params = valid.params;
             query = valid.query;
           }
           // Browser token is a transport field, never persisted as metadata.
           if (browser) body = Object.fromEntries(Object.entries(body).filter(([key]) => key !== '_csrf'));
-          const oid = scalar(req.params.oid);
+          const oid = scalar(params.oid);
           const targetStep = scalar(
-            req.params.targetStep ??
+            params.targetStep ??
               query.targetStep ??
               (action === 'create' && !browser ? body.workflowStage : undefined)
           );
@@ -222,7 +226,7 @@ export function mountRecordMutationRoutes(router: Router, input: RecordMutationH
             validationOperation: operation.value,
             recordSchemaIfMatch: schemaIfMatch,
             concurrency: concurrency.context,
-            validationRequestParameters: normalizeRecordValidationRequestFacts(req.params, query),
+            validationRequestParameters: normalizeRecordValidationRequestFacts(params, query),
           });
           const load = async (id: string, deleted = false): Promise<RecordModel | null> => {
             const record = deleted
@@ -244,7 +248,7 @@ export function mountRecordMutationRoutes(router: Router, input: RecordMutationH
             const client = await input.forms.buildClientFormConfig(
               form.configuration,
               mode,
-              user.roles.map(r => r.name).filter(Boolean),
+              brandRoleNames(brand, user),
               record.metadata,
               input.reusableFormDefinitions,
               brand.name,
@@ -253,13 +257,14 @@ export function mountRecordMutationRoutes(router: Router, input: RecordMutationH
                   user,
                   session: req.session,
                   headers: req.headers,
-                  param: name => req.params[name] ?? req.query[name],
+                  param: name => params[name] ?? query[name],
                   get: name => req.get(name),
                 },
                 record
               ),
-              { user, brand }
+              { brand, user, record }, false, false
             );
+            if (mode === 'view') return projection.metadataForViewForm(record.metadata, client);
             return projection.projectMetadataClientFormConfig(
               record.metadata,
               client,
@@ -272,7 +277,7 @@ export function mountRecordMutationRoutes(router: Router, input: RecordMutationH
           const permission = /^(add|remove)(User|Role)(View|Edit)$/.test(action);
           let result: RecordSaveResponse;
           if (action === 'create') {
-            const type = await singleHttpResult(input.recordTypes.get(brand, scalar(req.params.recordType)));
+            const type = await singleHttpResult(input.recordTypes.get(brand, scalar(params.recordType)));
             if (!type) throw new RecordMutationError(400, 'Record Type provided is not valid');
             const raw = _.cloneDeep(browser ? body : body.metadata == null ? body : object(body.metadata));
             if (!browser && body.metadata == null && !input.schemaEnabled) raw.authorization = [];

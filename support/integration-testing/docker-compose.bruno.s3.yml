@@ -2,19 +2,66 @@ networks:
   main:
 
 x-bruno-service: &bruno-service
-  image: node:26.12.1-bookworm@sha256:5c4012d11d9857c42713ba511fbc19645cac1706bb710d51d42b0d301dff7f88
+  image: node:26.14.0-bookworm@sha256:9f86aa4ebc43c4d83c6c53ed61ec5b969a5204c6c59af9ff36a1d566b9b6218f
   pull_policy: 'missing'
   volumes:
     - '../../.tmp/junit/backend-bruno:/opt/junit/backend-bruno'
-    - '../../test/bruno/bruno.json:/opt/bruno-tests/bruno.json'
-    - '../../test/bruno/package.json:/opt/bruno-tests/package.json'
-    - '../../test/bruno/package-lock.json:/opt/bruno-tests/package-lock.json'
-    - '../../test/bruno/attachment.png:/opt/bruno-tests/attachment.png'
-    - '../../test/bruno/environments:/opt/bruno-tests/environments'
-    - '../../test/bruno/7 - S3 Attachment Storage:/opt/bruno-tests/7 - S3 Attachment Storage'
-    - '../../test/bruno/bruno-helpers.js:/opt/bruno-tests/bruno-helpers.js'
-    - '../../support/integration-testing/run-bruno-s3.sh:/opt/bruno-tests/run-bruno-s3.sh'
-    - '../../test/bruno/validate-bruno-files.js:/opt/bruno-tests/validate-bruno-files.js'
+    - type: bind
+      source: ../../test/bruno/7 - S3 Attachment Storage
+      target: /opt/bruno-tests/7 - S3 Attachment Storage
+      read_only: true
+      bind:
+        create_host_path: false
+    - type: bind
+      source: ../../test/bruno/attachment.png
+      target: /opt/bruno-tests/attachment.png
+      read_only: true
+      bind:
+        create_host_path: false
+    - type: bind
+      source: ../../test/bruno/bruno-helpers.js
+      target: /opt/bruno-tests/bruno-helpers.js
+      read_only: true
+      bind:
+        create_host_path: false
+    - type: bind
+      source: ../../test/bruno/bruno.json
+      target: /opt/bruno-tests/bruno.json
+      read_only: true
+      bind:
+        create_host_path: false
+    - type: bind
+      source: ../../test/bruno/environments
+      target: /opt/bruno-tests/environments
+      read_only: true
+      bind:
+        create_host_path: false
+    - type: bind
+      source: ../../test/bruno/package-lock.json
+      target: /opt/bruno-tests/package-lock.json
+      read_only: true
+      bind:
+        create_host_path: false
+    - type: bind
+      source: ../../test/bruno/package.json
+      target: /opt/bruno-tests/package.json
+      read_only: true
+      bind:
+        create_host_path: false
+    - type: bind
+      source: ../../test/bruno/validate-bruno-files.js
+      target: /opt/bruno-tests/validate-bruno-files.js
+      read_only: true
+      bind:
+        create_host_path: false
+    - type: bind
+      source: ../../support/integration-testing/run-bruno-s3.sh
+      target: /opt/bruno-tests/run-bruno-s3.sh
+      read_only: true
+      bind:
+        create_host_path: false
+  environment:
+    - BRUNO_POST_SLEEP_SECONDS=${BRUNO_POST_SLEEP_SECONDS:-30}
   working_dir: /opt/bruno-tests
   stop_grace_period: 30m
   networks:
@@ -35,7 +82,6 @@ x-rbportal-env: &rbportal-env
   - NODE_OPTIONS=--max-old-space-size=1024
   - 'RBPORTAL_REMOTE_DEBUG=${RBPORTAL_REMOTE_DEBUG:-}'
   - LOAD_DEFAULT_FORMS=true
-  - 'BRUNO_POST_SLEEP_SECONDS=${BRUNO_POST_SLEEP_SECONDS:-30}'
 
 x-rbportal-depends: &rbportal-depends
   keycloak:
@@ -64,7 +110,7 @@ x-rbportal-service: &rbportal-service
     - '../../package-lock.json:/opt/redbox-portal/package-lock.json:ro'
   stop_grace_period: 30m
   healthcheck:
-    test: ['CMD-SHELL', 'curl http://localhost:1500/default/rdmp/home']
+    test: ['CMD-SHELL', 'curl -fsS http://localhost:1500/readyz']
     interval: '10s'
     timeout: '5s'
     retries: 30
@@ -108,7 +154,7 @@ services:
       - '../../.tmp/attachments:/attachments'
       - '../resources/development/bootstrap-data:/opt/redbox-portal/bootstrap-data:ro'
     healthcheck:
-      test: ['CMD-SHELL', 'curl http://localhost:1500/default/rdmp/home']
+      test: ['CMD-SHELL', 'curl -fsS http://localhost:1500/readyz']
       interval: '10s'
       timeout: '5s'
       retries: 30
@@ -116,14 +162,14 @@ services:
   mongodb:
     volumes:
       - '../resources/mongodb-persistence-indexes.js:/docker-entrypoint-initdb.d/20-persistence-indexes.js:ro'
-    image: mongo:9.0.4@sha256:dc28ed5a9d0fc616903c3f463bb1e53b92b49f441721b91926e87d90bf957ce8
+    image: mongo:9.0.4@sha256:452bdaf2127b8ff851e31410a267809b9829eded219979f2210e7c7efb85a058
     pull_policy: 'missing'
     networks:
       main:
         aliases:
           - mongodb
     healthcheck:
-      test: ['CMD-SHELL', 'echo ''db.runCommand("ping").ok'' | mongosh']
+      test: ['CMD', 'mongosh', '--quiet', '--host', 'mongodb', '--eval', 'quit(db.adminCommand({ping:1}).ok === 1 ? 0 : 1)']
       interval: '10s'
       timeout: '5s'
       retries: 10

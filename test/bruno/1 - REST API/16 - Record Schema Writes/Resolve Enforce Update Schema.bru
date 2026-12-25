@@ -39,3 +39,7 @@ tests {
     bru.setEnvVar("recordSchemaEnforceStaleEtag", `"sha256:${staleDigest}"`);
   });
 }
+
+script:pre-request {
+  require("./bruno-helpers.js").guard(bru, req);
+}

@@ -99,6 +99,34 @@ describe('owned streaming multipart with real HTTP and disk', function () {
     data.append('last', 'after');
     return data;
   }
+  it('waits for finalization and cleanup before returning the completed response', async () => {
+    const entered = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    finalize = async result => {
+      entered.resolve();
+      await release.promise;
+      return { count: result.files.length };
+    };
+    let returned = false;
+    const response = fetch(url, { method: 'POST', body: form('staged') }).then(result => {
+      returned = true;
+      return result;
+    });
+    try {
+      await entered.promise;
+      assert.equal(returned, false);
+      assert.equal((await readdir(directory)).length, 1);
+      uploads.quiesce();
+    } finally {
+      release.resolve();
+    }
+    const completed = await response;
+    assert.equal(completed.status, 200);
+    assert.deepEqual(await completed.json(), { count: 1 });
+    await uploads.drain();
+    assert.deepEqual(await readdir(directory), []);
+  });
+
   it('streams files and fields in either order and cleans staging after finalization', async () => {
     const result = await fetch(url, { method: 'POST', body: form() });
     assert.equal(result.status, 200);

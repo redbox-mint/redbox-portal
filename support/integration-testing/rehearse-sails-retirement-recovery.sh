@@ -4,7 +4,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 task_root=$PWD
-node --eval 'require("node:assert/strict").equal(process.version, "v26.12.1")'
+node --eval 'require("node:assert/strict").equal(process.version, "v26.14.0")'
 task_state=$(mktemp -d "${SR_P7_SCRATCH_ROOT:?Set a writable scratch directory with at least 6 GiB free}/sr-p7-recovery.XXXXXX")
 task_logs="${SR_P7_RECOVERY_LOGS:-$task_root/.tmp/sails-retirement/p7/recovery-$(date -u +%Y%m%dT%H%M%SZ)}"
 mkdir -p "$task_logs" "$task_state/state/attachments/primary" "$task_state/state/attachments/staging" "$task_state/state/configuration" "$task_state/checkpoint" "$task_state/tools"
@@ -125,7 +125,7 @@ cat > "$task_state/deployment.cjs" <<CONFIG
 module.exports = { datastores: { mongodb: { url: '$SR_REHEARSAL_CORE_URL' }, redboxStorage: { url: '$SR_REHEARSAL_STORAGE_URL' } }, agendaQueue: { options: { db: '$SR_REHEARSAL_CORE_URL', collection: 'agendaJobs' } } };
 CONFIG
 set +e
-node packages/redbox-core/bin/persistence-indexes.cjs --config "$task_state/deployment.cjs" > "$task_logs/index-before.json" 2> "$task_logs/index-before-error.log"
+node packages/redbox-core/bin/express-persistence-indexes.cjs --config "$task_state/deployment.cjs" > "$task_logs/index-before.json" 2> "$task_logs/index-before-error.log"
 task_inspect=$?
 set -e
 [[ "$task_inspect" == 0 || "$task_inspect" == 2 ]]
@@ -133,8 +133,8 @@ set -e
 # exact definition and zero duplicates before this separate operator action;
 # maintenance itself continues to refuse conflicting definitions without DDL.
 fixture review-source-index "$task_logs/index-before.json" > "$task_logs/review-source-index.log" 2>&1
-node packages/redbox-core/bin/persistence-indexes.cjs --ensure --config "$task_state/deployment.cjs" > "$task_logs/index-ensure.json" 2> "$task_logs/index-ensure-error.log"
-node packages/redbox-core/bin/persistence-indexes.cjs --inspect --config "$task_state/deployment.cjs" > "$task_logs/index-after.json" 2> "$task_logs/index-after-error.log"
+node packages/redbox-core/bin/express-persistence-indexes.cjs --ensure --config "$task_state/deployment.cjs" > "$task_logs/index-ensure.json" 2> "$task_logs/index-ensure-error.log"
+node packages/redbox-core/bin/express-persistence-indexes.cjs --inspect --config "$task_state/deployment.cjs" > "$task_logs/index-after.json" 2> "$task_logs/index-after-error.log"
 # Run the same installed candidate commands as the operator procedure. Each
 # maintenance process exits before the next starts; the sole portal owns signals.
 cat > "$task_state/state/configuration/v6.cjs" <<'CONFIG'

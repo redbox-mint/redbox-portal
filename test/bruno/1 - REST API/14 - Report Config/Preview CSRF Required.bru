@@ -1,0 +1,61 @@
+meta {
+  name: Preview CSRF Required
+  type: http
+  seq: 14
+}
+
+post {
+  url: {{host}}/default/rdmp/api/report-config/preview
+  body: json
+  auth: none
+}
+
+headers {
+  Authorization: Bearer {{token}}
+  X-ReDBox-Api-Version: 2.0
+  Content-Type: application/json
+}
+
+body:json {
+  {
+    "name": "unsaved",
+    "title": "Unsaved",
+    "reportSource": "database",
+    "databaseQuery": {
+      "queryName": "listRDMPRecords"
+    },
+    "filter": [
+      {
+        "type": "text",
+        "paramName": "deletedQueryParameter",
+        "property": ""
+      }
+    ],
+    "columns": [
+      {
+        "label": "Missing",
+        "property": "absentEnvelope",
+        "template": "{{#each broken}}"
+      }
+    ]
+  }
+}
+
+script:pre-request {
+  if (bru.getVar("reportEditorAuthenticated") !== true) throw new Error("Editor login required");
+  require("./bruno-helpers.js").setCookies({ bru, req, bruCookieVar: "reportEditorCookie" });
+  if (!req.headers.Cookie?.split("; ").some(pair => pair.startsWith("redbox.sid="))) {
+    throw new Error("Editor session required");
+  }
+}
+
+tests {
+  test("Rejects preview without CSRF", () => {
+    expect(res.getStatus()).to.equal(403);
+    expect(res.getBody().errors[0].detail).to.equal("Invalid CSRF token");
+  });
+}
+
+script:post-response {
+  require("./bruno-helpers.js").capture(bru, req, res, "reportEditorCookie", "rotate");
+}

@@ -111,14 +111,22 @@ describe('Pre-retirement browser record response and side-effect contracts (R14)
 
   for (const alias of ['api', 'admin'])
     for (const conflict of [false, true])
-      it(`retains POST preview body filter values before query values (${alias}, conflict=${conflict})`, async () => {
+      it(`preview reads only query filters and keeps draft configuration (${alias}, conflict=${conflict})`, async () => {
         const previewConfig = async (
           _brand: unknown,
-          _config: unknown,
+          config: Record<string, unknown>,
           parameters: { param(name: string): unknown }
         ) => ({
-          owner: parameters.param('owner'),
-          date: parameters.param('changed_fromDate'),
+          draft: config,
+          filters: {
+            owner: parameters.param('owner'),
+            date: parameters.param('changed_fromDate'),
+            empty: parameters.param('title'),
+            queryOnly: parameters.param('queryOnly'),
+            draftOnly: parameters.param('name'),
+            branding: parameters.param('branding'),
+            portal: parameters.param('portal')
+          }
         });
         const f = await httpRouteFixture((router, input) =>
           mountQueryReadRoutes(router, {
@@ -127,21 +135,31 @@ describe('Pre-retirement browser record response and side-effect contracts (R14)
           } as never)
         );
         try {
+          const draft = {
+            name: 'preview',
+            title: 'Preview',
+            reportSource: 'database',
+            owner: 'body-owner',
+            changed_fromDate: '2026-01-02',
+          };
           const response = await f.request(
-            base + '/' + alias + '/report-config/preview' + (conflict ? '?owner=query-owner' : ''),
+            base + '/' + alias + '/report-config/preview' +
+              '?changed_fromDate=2026-03-04&title=&queryOnly=selected' + (conflict ? '&owner=query' : ''),
             {
               method: 'POST',
-              body: {
-                name: 'preview',
-                title: 'Preview',
-                reportSource: 'database',
-                owner: 'body-owner',
-                changed_fromDate: '2026-01-02',
-              },
+              body: draft,
             }
           );
           assert.equal(response.status, 200);
-          assert.deepEqual(response.body, { owner: 'body-owner', date: '2026-01-02' });
+          assert.deepEqual(response.body, {
+            draft,
+            filters: {
+              ...(conflict ? { owner: 'query' } : {}),
+              date: '2026-03-04',
+              empty: '',
+              queryOnly: 'selected'
+            }
+          });
         } finally {
           await f.close();
         }

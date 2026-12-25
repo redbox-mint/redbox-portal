@@ -154,7 +154,8 @@ Services are instantiated via `new ServiceClass().exports()` which provides meth
 | `ContrastService` | Color contrast calculations |
 | `DashboardTypesService` | Dashboard type definitions |
 | `DoiService` | DataCite DOI registration |
-| `EmailService` | Email delivery via nodemailer |
+| `EmailService` | Brand-aware template rendering and email delivery |
+| `EmailTemplateService` | Per-brand persisted email overrides and revision-checked management |
 | `FigshareService` | Figshare repository integration |
 | `FormRecordConsistencyService` | Form-record validation |
 | `FormsService` | Dynamic form management |

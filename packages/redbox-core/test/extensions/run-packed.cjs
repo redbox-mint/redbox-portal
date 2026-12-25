@@ -4,11 +4,16 @@ const path = require('node:path');
 const crypto = require('node:crypto');
 const { execFileSync } = require('node:child_process');
 const repo = path.resolve(__dirname, '../../../..');
-const maintenance = process.argv.includes('--maintenance-mongo');
+const args = process.argv.slice(2);
+if (args.length > 1 || (args.length && args[0] !== '--maintenance-mongo'))
+  throw Error('Usage: node run-packed.cjs [--maintenance-mongo]');
+const maintenance = args.length === 1;
+if (maintenance && !process.env.LIFECYCLE_TEST_MONGO_URL) throw Error('Disposable maintenance Mongo URL required');
 const output = path.join(
   repo,
   maintenance ? '.tmp/sails-retirement/p3-maintenance-pack' : '.tmp/sails-retirement/p2-pack'
 );
+if (fs.existsSync(output)) throw Error('Packed output must be fresh');
 fs.mkdirSync(output, { recursive: true });
 const sandbox = fs.mkdtempSync(path.join(os.tmpdir(), maintenance ? 'redbox-p3-packed-' : 'redbox-p2-packed-'));
 const packages = [
@@ -17,6 +22,7 @@ const packages = [
   'raido',
   'rva-registry',
   'redbox-core',
+  'redbox-mcp',
   'sails-hook-redbox-storage-mongo',
   'sails-hook-redbox-pdfgen',
   'redbox-hook-dev',
@@ -96,6 +102,21 @@ const summary = {
   artifacts,
   result: JSON.parse(result.trim().split('\n').at(-1)),
 };
+const assert = require('node:assert/strict');
+assert.equal(artifacts.length, maintenance ? 14 : 13);
+assert.equal(new Set(artifacts.map(item => item.name)).size, artifacts.length);
+if (maintenance) {
+  const proof = summary.result;
+  assert.equal(proof.commands, 10);
+  assert.equal(proof.agendaScopes, 3);
+  assert(proof.scopes > proof.agendaScopes);
+  assert.equal(proof.explicitBackfill, '1 then 0');
+  for (const name of ['poolCount', 'pending', 'failures']) assert.equal(proof[name], 0);
+} else {
+  assert.equal(summary.result.checks, 20);
+  for (const name of ['esmOnly','topLevelAwait','offline','isolated','expressHost','development','compiledScaffold','installedMcp','maintenanceEntry'])
+    assert.equal(summary.result[name], true);
+}
 fs.writeFileSync(path.join(output, 'result.json'), JSON.stringify(summary, null, 2) + '\n');
 console.log(JSON.stringify(summary, null, 2));
 fs.rmSync(sandbox, { recursive: true, force: true });

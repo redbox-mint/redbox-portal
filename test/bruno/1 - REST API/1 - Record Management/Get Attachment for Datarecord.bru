@@ -28,3 +28,7 @@ tests {
     expect(res.headers['content-type']).to.eql('image/png');
   });
 }
+
+script:pre-request {
+  require("./bruno-helpers.js").guard(bru, req);
+}

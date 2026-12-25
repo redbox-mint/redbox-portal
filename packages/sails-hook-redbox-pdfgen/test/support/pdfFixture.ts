@@ -59,4 +59,12 @@ function pdfDependencies(overrides: Record<string, unknown> = {}) {
   };
 }
 
-module.exports = { pdfDependencies, waitForAssertion, navigationResponse, navigationRequest };
+const paperCases = [
+  { options: {}, expected: { format: 'A4' } },
+  { options: { width: '8in' }, expected: { width: '8in' } },
+  { options: { height: 480 }, expected: { height: 480 } },
+  { options: { width: 960, height: 480 }, expected: { width: 960, height: 480 } },
+  { options: { format: 'legal', width: 960, height: 480 }, expected: { format: 'legal', width: 960, height: 480 } },
+];
+
+module.exports = { paperCases, pdfDependencies, waitForAssertion, navigationResponse, navigationRequest };

@@ -173,6 +173,10 @@ export function prismaBrandingRepository(
         if (order) cursor = cursor.orderBy({ version: order === 'DESC' ? -1 : 1 });
         return (await cursor.all().toArray()).map(row => decodeBranding<BrandingHistoryRow>(row, true)!);
       }),
+    backfillHistoryImages: (id, images) => operation(async () => {
+      await storage.orm.brandingconfighistory.where(modelCriteria({ id }))
+        .where(MongoFieldFilter.eq('images', null)).update(prepare({ images }, true, true));
+    }),
     insertHistory: values => operation(() => create<BrandingHistoryRow>(values, true)),
     removeHistory: id =>
       operation(async () => {

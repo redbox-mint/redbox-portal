@@ -4,25 +4,26 @@ import { Readable } from 'node:stream';
 import { GridFSBucket, MongoClient, ObjectId } from 'mongodb';
 import * as runtime from '../../src/persistence/runtime';
 import { Services } from '../../src/services/BrandingLogoService';
-import { restoreRepositoryFixtures, createDomainFixture, installRepositoryFixtures } from './testHelper';
+import { cleanupServiceTestGlobals, createMockSails, setupServiceTestGlobals } from './testHelper';
 
 describe('legacy branding GridFS download ownership', () => {
   afterEach(() => {
-    restoreRepositoryFixtures();
+    cleanupServiceTestGlobals();
+    Reflect.deleteProperty(globalThis, 'StorageManagerService');
     sinon.restore();
   });
 
   it('keeps an errored read tracked until its chunk cursor closes', async () => {
-    const app = createDomainFixture();
+    const app = createMockSails();
     app.config.datastores = { mongodb: { url: 'mongodb://fixture/logos' } };
-    installRepositoryFixtures();
-    const disks = {
+    setupServiceTestGlobals(app);
+    Reflect.set(globalThis, 'StorageManagerService', {
       primaryDisk: () => ({
         getBytes: async () => {
           throw new Error('ENOENT');
         },
       }),
-    };
+    });
     await runtime.initializePersistence(app);
     sinon.stub(runtime, 'mongoDatabase').resolves(new MongoClient('mongodb://fixture/logos').db());
     let release!: () => void, entered!: () => void;
@@ -52,7 +53,7 @@ describe('legacy branding GridFS download ownership', () => {
     sinon
       .stub(GridFSBucket.prototype, 'openDownloadStream')
       .returns(stream as unknown as ReturnType<GridFSBucket['openDownloadStream']>);
-    const service = new Services.BrandingLogo({ repository: require('../helpers/serviceRepositories').brandingFixtures(), disk: () => disks.primaryDisk(), legacyDatabase: () => runtime.mongoDatabase(app), sanitize: value => value, config: {}, log: app.log });
+    const service = new Services.BrandingLogo();
     let completed = false,
       drained = false;
     const read = service.getBinaryAsync(new ObjectId().toHexString()).then(value => {
@@ -60,7 +61,7 @@ describe('legacy branding GridFS download ownership', () => {
       return value;
     });
     await closing;
-    const cleanup = service.close().then(() => runtime.cleanupPersistence(app)).then(() => {
+    const cleanup = runtime.cleanupPersistence(app).then(() => {
       drained = true;
     });
     try {

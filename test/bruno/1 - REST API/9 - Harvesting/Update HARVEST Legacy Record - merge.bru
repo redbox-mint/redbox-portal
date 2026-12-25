@@ -56,3 +56,7 @@ tests {
         expect(jsonData[0].harvestId).to.equal('s123456');
   });
 }
+
+script:pre-request {
+  require("./bruno-helpers.js").guard(bru, req);
+}
