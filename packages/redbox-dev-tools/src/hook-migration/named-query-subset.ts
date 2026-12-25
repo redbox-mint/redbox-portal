@@ -94,9 +94,11 @@ export function normalizeQuery(service: Service, query: Config) {
     }
   }
   if (query.sort === undefined) return;
-  const entries = Array.isArray(query.sort) ? query.sort : [query.sort];
+  if (!Array.isArray(query.sort))
+    review('v4.6.1 ignored non-array sorts. Remove sort to preserve the original query order.');
+  if (!query.sort.length) return;
   const expected = new Map<string, number>();
-  for (const entry of entries) {
+  for (const entry of query.sort) {
     const match = typeof entry === 'string' && /^([\w.]+)\s+(ASC|DESC)$/i.exec(entry.trim());
     const pairs = match ? [[match[1], match[2].toUpperCase()]] : object(entry) ? Object.entries(entry) : [];
     if (!pairs.length) review('Expected a field ASC or field DESC sort');

@@ -387,6 +387,24 @@ describe('migrate-hook publication', function () {
     }
   });
 
+  it('blocks non-array sorts ignored by v4.6.1 and preserves an empty sort array', async () => {
+    const query = { collectionName: 'record', brandIdFieldPath: 'metaMetadata.brandId',
+      mongoQuery: {}, queryParams: {}, resultObjectMapping: {} };
+    function writeSort(sort: unknown) {
+      fs.writeFileSync(file('old/config/query.js'), 'exports.namedQuery=' + JSON.stringify({ client: { ...query, sort } }) + ';');
+      plan();
+    }
+    for (const sort of ['lastSaveDate DESC', { lastSaveDate: 'DESC' }, null, false]) {
+      writeSort(sort);
+      await assert.rejects(apply(planFile(), false, false), /NAMED_QUERY_PARAMETER_REVIEW v4\.6\.1 ignored non-array sorts/);
+      assert(!fs.existsSync(file('review/manifest.json')));
+    }
+    writeSort([]);
+    const { config } = await convert(reviewed(planFile()).review);
+    assert.deepEqual((config.namedQuery as any).queries.client.sort, []);
+    await apply(planFile(), false, false);
+  });
+
   it('normalizes Waterline sort strings and verifies the native Mongo sort', async () => {
     fs.writeFileSync(file('old/config/query.js'), `exports.namedQuery={client:{collectionName:'record',brandIdFieldPath:'metaMetadata.brandId',
       mongoQuery:{},queryParams:{oid:{type:'string',path:'redboxOid',whenUndefined:'ignore'}},
