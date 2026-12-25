@@ -83,7 +83,9 @@ export function effectiveConfig(core: Runtime, config: Config) {
   const result: Record<string, any> = { ...core.Config };
   for (const [key, value] of Object.entries(config)) {
     if (!object(value) || !Object.hasOwn(core.Config, key)) throw new Blocked('CONFIG_REVIEW ' + key);
-    result[key] = core.mergeRedboxConfig(key, result[key], value);
+    // generateConfigShims uses Config.<key> || {} for every hook merge.
+    // Disabled defaults such as session are false until a hook supplies settings.
+    result[key] = core.mergeRedboxConfig(key, result[key] || {}, value);
   }
   return result;
 }

@@ -1648,6 +1648,19 @@ describe('migrate-hook publication', function () {
     await assert.rejects(apply(planFile(), false, false), /DYNAMIC_WRITE|DYNAMIC_VALUE/);
   });
 
+  it('publishes session settings over the disabled core default using the generated shim fallback', async () => {
+    inheritWorkflow();
+    fs.writeFileSync(file('old/config/site.js'), 'exports.session={cookie:{maxAge:3600000}};');
+    plan();
+    const { review } = reviewed(planFile());
+    const { config } = await convert(review);
+    const core = require('@researchdatabox/redbox-core');
+    assert.equal(core.Config.session, false);
+    assert.deepEqual(verifyConfig(core, review, config).session, { cookie: { maxAge: 3600000 } });
+    await apply(planFile(), false, false);
+    assert.match(fs.readFileSync(file('new/src/config/session.ts'), 'utf8'), /3600000/);
+  });
+
   it('publishes session and email settings independently of dynamic snapshot credentials', async () => {
     fs.writeFileSync(file('base/config/redboxSession.js'),
       'exports.redboxSession={secret:process.env.SECRET,adapter:adapter(),mongoUrl:process.env.MONGO,cookie:{maxAge:1}};');
