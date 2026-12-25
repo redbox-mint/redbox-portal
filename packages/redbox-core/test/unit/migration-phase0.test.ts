@@ -16,6 +16,19 @@ const Field = require('../resources/v4-migration/field-base.cjs');
 const fixtures = require('../resources/v4-migration/fixtures.cjs');
 
 describe('v4.6.1 behavioural reference', () => {
+  it('uses v4 lookup defaults, target keys and mixed free-text storage', () => {
+    const graph = new LegacyFormGraph({
+      fields: [
+        { fieldNames: ['id', { label: 'metadata.title' }] },
+        { storeLabelOnly: true },
+        { storeFreeTextAsString: true },
+      ].map(definition => ({ class: 'VocabField', definition })),
+    });
+    const fields = [...graph.fields.values()];
+    assert.deepEqual(fields.map(field => field.shape), ['object', 'string', 'unknown']);
+    assert.deepEqual(fields[0].vocabKeys, ['id', 'label', 'dc_title']);
+  });
+
   it('distinguishes specialist shapes from an unsupported control with an empty default', () => {
     const classes = ['DataLocation', 'RelatedFileUpload', 'ANDSVocab', 'PublishDataLocationSelector', 'MapField', 'Custom'];
     const graph = new LegacyFormGraph({

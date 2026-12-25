@@ -62,6 +62,7 @@ export interface LegacyField {
   hasVisibilityCriteria: boolean;
   publishesValueUpdate: boolean;
   shape: 'array' | 'string' | 'boolean' | 'object' | 'unknown';
+  vocabKeys?: string[];
   unmatchedGroup?: boolean;
   textCollection?: 'required' | 'optional';
   rowTemplate: boolean;
@@ -69,10 +70,28 @@ export interface LegacyField {
   bindings: { pointer: string; dataModel: (string | number)[]; companion: boolean }[];
 }
 
+// v4.6.1 VocabField.getFieldValuePair assigns literal target keys. Source
+// paths can contain dots and need not have the same name as the target.
+function vocabKeys(d: Legacy): string[] {
+  const keys = new Set<string>();
+  for (const entry of Array.isArray(d.fieldNames) ? d.fieldNames : []) {
+    if (typeof entry === 'string') keys.add(entry);
+    else if (entry && typeof entry === 'object') Object.keys(entry).forEach(key => keys.add(key));
+  }
+  if (!(d.restrictToSelection ?? d.forceLookupOnly) && !d.storeFreeTextAsString)
+    keys.add(d.stringLabelToField || 'dc_title');
+  return [...keys];
+}
+
 function legacyShape(raw: Legacy, type: string): LegacyField['shape'] {
   const d = raw.definition ?? {};
   const control = String(d.controlType ?? '').toLowerCase();
   const value = d.value ?? d.defaultValue ?? d.options?.[0]?.value;
+  if (raw.class === 'VocabField') {
+    if (d.storeLabelOnly === true) return 'string';
+    if (d.storeLabelOnly || d.storeFreeTextAsString) return 'unknown';
+    return 'object';
+  }
   if (['DataLocation', 'RelatedFileUpload', 'ANDSVocab', 'PublishDataLocationSelector'].includes(raw.class))
     return 'array';
   if (raw.class === 'MapField') return 'object';
@@ -96,7 +115,6 @@ function legacyShape(raw: Legacy, type: string): LegacyField['shape'] {
       'DateTime',
       'SelectionField',
       'LinkValueComponent',
-      'VocabField',
     ].includes(raw.class)
   )
     return 'string';
@@ -313,6 +331,7 @@ export class LegacyFormGraph {
         repeatableDescendant: repeatable,
         bindings: [],
         shape: legacyShape(raw, type),
+        ...(raw.class === 'VocabField' && !d.storeLabelOnly ? { vocabKeys: vocabKeys(d) } : {}),
       };
       this.fields.set(path, field);
       for (const [map, key] of [
