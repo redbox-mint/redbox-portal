@@ -1,3 +1,5 @@
+import { routeContracts } from './routes';
+import { registrations, withProviders } from './registrations';
 import { imageSettings, omitImageLeaves } from './environment';
 import { normalizeQuery } from './named-query-subset';
 import { checkQueryPredicates } from './named-query-predicates';
@@ -56,6 +58,7 @@ export function blockers({ plan, choices, production, deploymentFiles }: Review,
       f.code === 'FORM_SUBSTITUTION_REVIEW' ? substitutionReview(f.subject ?? f.file) : f.code + ' ' + f.file + (f.code === 'ENV_REVIEW' && f.subject ? ' ' + f.subject : '')
     );
   const covered = new Set([
+    ...plan.providers.map(p => p.file),
     ...plan.mergeOrder,
     ...plan.configDependencies,
     ...plan.registrations.flatMap(r => r.dependencies),
@@ -74,7 +77,8 @@ export function blockers({ plan, choices, production, deploymentFiles }: Review,
     if (scoped && independent.has(c.file)) continue;
     issues.push('UNSUPPORTED_' + c.group.toUpperCase() + ' ' + c.file);
   }
-  for (const { choice } of choices) if (choice.action !== 'drop-form') issues.push('MANUAL_DECISION_REVIEW');
+  for (const { id, choice } of choices)
+    if (choice.action !== 'drop-form' && !plan.providers.some(p => p.manual === id)) issues.push('MANUAL_DECISION_REVIEW');
   if (plan.unresolvedRegistrations.length) issues.push('UNRESOLVED_FORMS');
   if (plan.operations.some(o => o.action === 'conflict')) issues.push('FILE_CONFLICT');
   if (plan.dependencies.some(d => d.section !== 'dependencies' || d.file !== 'package.json'))
@@ -274,8 +278,6 @@ function configOf(review: Review, core: Runtime) {
   for (const [key, value] of Object.entries(owned)) {
     if (key === 'form' || key === 'forms') continue;
     if (!object(value) || !Object.hasOwn(core.Config, key)) throw new Blocked('CONFIG_REVIEW ' + key);
-    // Controller/action resolution needs the runtime registry introduced in H3.
-    if (key === 'routes' && Object.keys(value).length) throw new Blocked('UNRESOLVED_ROUTE');
     config[key] = key === 'namedQuery' ? namedQueries(core, value) : structuredClone(value);
   }
   // v5 reads bootstrap rules from auth, but resolves login settings through
@@ -662,6 +664,7 @@ function verifyHttp(http: Runtime['Config']['http']) {
 
 export function verifyConfig(core: Runtime, review: Review, config: Config) {
   const merged = effectiveConfig(core, config);
+  routeContracts(core, config, review.plan.providers);
   if (review.imageEnv?.length) {
     // v5 applies deployment settings after the generated hook. Include both
     // sides of each move in parity checks without publishing env in hook JS.
@@ -682,7 +685,7 @@ export function verifyConfig(core: Runtime, review: Review, config: Config) {
     } catch { throw new Blocked('TUS_LIMIT_REVIEW'); }
   }
   // A service in the scaffold (notably ExampleService) is not a runtime
-  // provider. Resolve only methods actually exported by the core registry.
+  // provider. Check the merged registry, including verified hook exports.
   visitValues(config, (keys, value) => {
     const key = keys.at(-1);
     if (key !== 'function' && key !== 'fnName') return;
@@ -928,7 +931,7 @@ export function verifyConfig(core: Runtime, review: Review, config: Config) {
 
 export async function convert(review: Review) {
   const { plan, effective } = review;
-  const core: Runtime = require('@researchdatabox/redbox-core');
+  const core = withProviders(require('@researchdatabox/redbox-core'), plan.providers);
   const common = require('@researchdatabox/sails-ng-common');
   const records = new Set(
     Object.values(common)
@@ -936,7 +939,7 @@ export async function convert(review: Review) {
       .map(v => v.prototype)
   );
   const { config, merged } = configOf(review, core);
-  const files = new Map<string, string>();
+  const files = new Map(review.codeSources);
   if (plan.operations.some(op => op.file === 'Dockerfile' && op.action === 'replace'))
     files.set('Dockerfile', imageSettings(review.dockerStarter, review.imageEnv, merged).dockerfile);
   const forms = new Map<string, MigratedWorkflowForm & { overrides: MigrationOverrides }>();
@@ -1077,7 +1080,15 @@ export async function convert(review: Review) {
     files.set('src/config/' + key + '.ts', 'export default ' + source + annotation + ';\n');
     return 'import config' + i + " from './config/" + key + "';";
   });
+  const code = registrations(plan.providers, plan.identity.name);
+  const apiRoutes = routeContracts(core, config, plan.providers);
+  if (apiRoutes.length) {
+    code.flags.hasApiRoutes = true;
+    code.options.push('registerHookApiRoutes: () => ' + JSON.stringify(apiRoutes));
+    code.tests.push('    assert.deepEqual(hook.registerHookApiRoutes(), ' + JSON.stringify(apiRoutes) + ');');
+  }
   const hasForms = entries.length > 0;
+  if (hasForms) code.extra.unshift('FormConfigExports');
   const hasConfig = configKeys.length > 0;
   if (hasForms) header.push("import { FormConfigExports } from './form-config';");
   files.set(
@@ -1085,7 +1096,9 @@ export async function convert(review: Review) {
     [
       "import { defineRedboxHook } from '@researchdatabox/redbox-core';",
       ...header,
+      ...code.declarations,
       'module.exports = defineRedboxHook({',
+      ...code.options.map(option => '  ' + option + ','),
       ...(hasConfig
         ? [
             '  registerRedboxConfig: () => ({ ' +
@@ -1094,14 +1107,15 @@ export async function convert(review: Review) {
           ]
         : []),
       ...(hasForms
-        ? ['  registerRedboxFormConfigs: () => FormConfigExports,', '  additionalExports: { FormConfigExports },']
+        ? ['  registerRedboxFormConfigs: () => FormConfigExports,']
         : []),
+      ...(code.extra.length ? ['  additionalExports: { ' + code.extra.join(', ') + ' },'] : []),
       '});',
       '',
     ].join('\n')
   );
   const pkg = readJson(path.join(plan.to, 'package.json'));
-  pkg.sails = { isHook: true, hookName: plan.identity.hookName, hasConfig, hasFormConfigs: hasForms };
+  pkg.sails = { isHook: true, hookName: plan.identity.hookName, hasConfig, hasFormConfigs: hasForms, ...code.flags };
   pkg.dependencies = Object.fromEntries(plan.dependencies.map(d => [d.name, d.version]));
   files.set('package.json', json(migrateHookDependencyContract(pkg, plan.redboxCoreVersion)));
   for (const integration of [false, true]) {
@@ -1119,6 +1133,7 @@ export async function convert(review: Review) {
         '    assert.deepEqual(Object.keys(hook.registerRedboxFormConfigs?.() ?? {}), ' +
           JSON.stringify(plan.registrations.map(r => r.id)) +
           ');',
+        ...code.tests,
         ...(integration
           ? [
               ...plan.registrations.map(
@@ -1140,5 +1155,5 @@ export async function convert(review: Review) {
       ].join('\n')
     );
   }
-  return { files, summary, config, emitted: registry };
+  return { files, summary, config, emitted: registry, apiRoutes };
 }

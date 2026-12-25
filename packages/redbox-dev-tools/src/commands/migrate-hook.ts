@@ -40,14 +40,14 @@ export function registerHookMigration(program: Command) {
       .command(operation)
       .description(
         operation === 'apply'
-          ? 'Stage and publish reviewed static configuration, linked forms and package registrations'
+          ? 'Stage and publish reviewed configuration, linked forms, code and registrations'
           : 'Build and test the reviewed v5 hook with its installed dependencies'
       );
     if (operation === 'verify')
       command.option('--integration', 'Run the generated disposable Docker Compose integration suite');
     command
       .requiredOption('--plan <path>', 'Private plan.json from migrate-hook plan')
-      .option('--only <groups...>', 'Select the config group (includes linked forms and packaging)')
+      .option('--only <groups...>', 'Select the config group (includes linked forms, code and packaging)')
       .option('--json', 'Print machine-readable check status')
       .action(async (options: { plan: string; only?: string[]; json?: boolean; integration?: boolean }) => {
         const write = resultWriter(options.json);
@@ -60,7 +60,7 @@ export function registerHookMigration(program: Command) {
           issues: [] as string[],
           hook: 'untested',
           runtime: 'untested',
-          code: 'unsupported',
+          code: 'untested',
           presentation: 'untested',
           data: 'untested',
           readiness: 'untested',
@@ -87,6 +87,7 @@ export function registerHookMigration(program: Command) {
             const { verify }: typeof import('../hook-migration/verify') = require('../hook-migration/verify');
             await verify(options.plan, !!options.only, !!options.integration);
             result.hook = 'verified (config)';
+            result.code = 'registration checks passed';
             if (options.integration) result.runtime = 'registration tests passed';
             else
               result.next =

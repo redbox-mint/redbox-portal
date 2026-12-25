@@ -1,3 +1,4 @@
+import { withProviders } from './registrations';
 import { verifyBootstrap } from './bootstrap';
 import * as fs from 'node:fs';
 import { randomUUID } from 'node:crypto';
@@ -8,7 +9,7 @@ import * as ts from 'typescript';
 import { checkHookDependencies } from '../hook-dependencies';
 import { isExactVersion } from '../templates/hook-archetype';
 import { checkSummary, reviewed } from './apply';
-import { Blocked, blockers, convert, verifyConfig, Runtime, verifyForms } from './convert';
+import { Blocked, blockers, convert, verifyConfig, verifyForms } from './convert';
 import { hash, inventory, readJson, safePath } from './files';
 import {
   credentialPath,
@@ -35,7 +36,16 @@ function npm(cwd: string, args: string[], project?: string) {
       NODE_ENV: 'development',
     },
   });
-  if (result.status !== 0) throw new Blocked('CHECK_FAILED npm ' + args.join(' '));
+  if (result.status !== 0) {
+    // Compiler prose can include values from source. Keep only file coordinates and diagnostic IDs.
+    const diagnostics =
+      args[1] === 'compile'
+        ? [...(result.stdout ?? '').matchAll(/^(src\/[\w./-]+\.ts)\((\d+),(\d+)\): error (TS\d+):/gm)]
+            .slice(0, 20)
+            .map(([, file, line, column, code]) => code + ' ' + file + ':' + line + ':' + column)
+        : [];
+    throw new Blocked(['CHECK_FAILED npm ' + args.join(' '), ...diagnostics].join('\n'));
+  }
   return result.stdout;
 }
 
@@ -133,10 +143,11 @@ function packedFiles(root: string) {
 }
 
 // Inspect npm's real publication set, including files excluded from the build inventory.
-export function verifyPackage(to: string, build: string) {
+export function verifyPackage(to: string, build: string, modules: string[] = []) {
   const actual = packedFiles(to);
   const clean = packedFiles(build);
-  if (!clean.includes('dist/index.js')) throw new Blocked('PACKAGE_CONTENTS');
+  if (!clean.includes('dist/index.js') || modules.some(file => !clean.includes('dist/' + file.slice(4, -3) + '.js')))
+    throw new Blocked('PACKAGE_CONTENTS');
   const dist = (names: string[]) => names.filter(n => n.startsWith('dist/')).sort();
   const present = dist(actual);
   // A fresh target can still be uncompiled. Existing output must be complete and current.
@@ -204,12 +215,26 @@ export async function verify(file: string, scoped: boolean, integration: boolean
     npm(build, ['run', 'compile']);
     npm(build, ['run', 'test:unit']);
     const hook = require(path.join(build, 'dist/index.js'));
-    const permitted = ['registerRedboxConfig', 'registerRedboxFormConfigs', 'registerFormConfig'];
+    const permitted = [
+      'registerRedboxConfig',
+      'registerRedboxFormConfigs',
+      'registerFormConfig',
+      'registerRedboxServices',
+      'registerRedboxControllers',
+      'registerRedboxWebserviceControllers',
+      'registerRedboxPolicies',
+      'registerRedboxModels',
+      'registerRedboxBootstrap',
+      'registerHookApiRoutes',
+    ];
     for (const key of Object.keys(hook))
       if (key.startsWith('register') && !permitted.includes(key)) throw new Blocked('UNEXPECTED_REGISTRATION');
     const config = hook.registerRedboxConfig?.() ?? {};
     const forms = hook.registerRedboxFormConfigs?.() ?? {};
     if (
+      !!pkg.sails.hasApiRoutes !== !!expected.apiRoutes.length ||
+      !!hook.registerHookApiRoutes !== !!expected.apiRoutes.length ||
+      !isEqual(hook.registerHookApiRoutes?.() ?? [], expected.apiRoutes) ||
       pkg.sails.hasConfig !== !!hook.registerRedboxConfig ||
       pkg.sails.hasFormConfigs !== !!hook.registerRedboxFormConfigs ||
       !isEqual(config, expected.config) ||
@@ -223,11 +248,15 @@ export async function verify(file: string, scoped: boolean, integration: boolean
       throw new Blocked('REGISTRATION_MISMATCH');
     for (const [id, form] of Object.entries(expected.emitted))
       if (!isEqual(forms[id], form)) throw new Blocked('FORM_MISMATCH ' + id);
-    const core: Runtime = require('@researchdatabox/redbox-core');
+    const core = withProviders(require('@researchdatabox/redbox-core'), plan.providers, hook, pkg);
     const merged = verifyConfig(core, review, config);
     await verifyForms(core, forms, merged, review.bootstrapSeeds);
     await verifyBootstrap(core, review, config, merged, forms);
-    verifyPackage(to, build);
+    verifyPackage(
+      to,
+      build,
+      plan.providers.map(p => p.target)
+    );
     if (integration) {
       const project = 'migration-' + randomUUID();
       try {
