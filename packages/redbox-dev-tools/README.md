@@ -543,6 +543,9 @@ you trust. The compiled hook and tests execute during verification.
   `api/bootstrap.js` a zero-argument async function returning `Promise<void>`
   after core bootstrap. Default function declarations are accepted.
   Preserve every public method, including names in `_exportedMethods`.
+  For v4.6.1 `@PopulateExportedMethods` classes without an explicit list,
+  include all own prototype methods. The decorator also exposes TypeScript
+  private and protected methods after compilation.
   Helpers can have their own manual decisions and default function exports.
   Trigger globals are case-sensitive. Use `ClientService.score` or
   `sails.services.clientservice.score`. Agenda uses `clientservice.score`.

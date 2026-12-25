@@ -210,7 +210,7 @@ describe('migrate-hook code and lifecycle', function () {
       target = 'src/ports/local.ts';
     write('old/' + source, 'module.exports={run(){return 1}};');
     for (const key of ['Authorization', 'x-api-key', 'Proxy-Authorization']) {
-      write('new/' + target, "const h={'" + key + "':'private-value'}; export default {run(){return h}};");
+      write('new/' + target, "const headers={'" + key + "':'private-value'}; export default {run(){return headers}};");
       const result = reviewPorts({ [source]: target });
       assert(!json(result).includes('private-value'));
       await assert.rejects(apply(saved(), false, false), /SECRET_REVIEW/);
@@ -222,7 +222,7 @@ describe('migrate-hook code and lifecycle', function () {
     }
     for (const dir of ['clean', 'actual']) {
       write(dir + '/package.json', json({ name: 'sample', version: '1.0.0' }));
-      write(dir + '/dist/index.js', "const h={Authorization:'Bearer private-value'};");
+      write(dir + '/dist/index.js', "const headers={Authorization:'Bearer private-value'};");
     }
     assert.throws(() => verifyPackage(file('actual'), file('clean')), /^Error: PACKAGE_SECRET_REVIEW dist\/index.js$/);
   });
@@ -270,15 +270,70 @@ describe('migrate-hook code and lifecycle', function () {
     );
   });
 
+  it('uses the v4 decorator prototype surface for TriggerService and RenderViewController', () => {
+    const stock = (name: string) =>
+      publicMethods(
+        ts.createSourceFile(
+          name + '.ts',
+          fs.readFileSync(path.join(__dirname, '../resources/hook-migration/v4.6.1-' + name + '.ts.txt'), 'utf8'),
+          ts.ScriptTarget.Latest,
+          true
+        )
+      );
+    assert.deepEqual(stock('TriggerService'), [
+      'transitionWorkflow',
+      'runHooksSync',
+      'applyFieldLevelPermissions',
+      'userHasRoleEditPermission',
+      'validateFieldUsingRegex',
+      'validateFieldsUsingTemplate',
+      'validateFieldMapUsingRegex',
+      'runTemplatesOnRelatedRecord',
+    ]);
+    assert.deepEqual(stock('RenderViewController'), ['render']);
+  });
+
+  it('distinguishes record authorization from HTTP writers and parameter containers', () => {
+    const blocked = (body: string) =>
+      credentialInCode(ts.createSourceFile('port.ts', body, ts.ScriptTarget.Latest, true));
+    const core = (name: string) =>
+      fs.readFileSync(path.join(__dirname, '../../../redbox-core/src', name + '.ts'), 'utf8');
+    const mode = core('StorageService').match(/authorization\?: ('record-view')/)?.[1];
+    const problem = core('controllers/RecordController').match(/recordSaveProblem\(\s*'authorization',[^)]+\)/)?.[0];
+    assert(mode && problem);
+    assert(!blocked('const options:RecordQueryOptions={authorization:' + mode + '};' + problem));
+    assert(!blocked("const map=new Map();map.set('authorization','record-view');"));
+    for (const code of [
+      "const h=new Headers();h.append('authorization','fixture')",
+      "res.setHeader('authorization','fixture')",
+      "const headers={};headers.authorization='fixture'",
+      "req.headers.authorization='fixture'",
+      "fetch(url,{headers:{authorization:'fixture'}})",
+      "const h={authorization:'fixture'};axios.get(url,{headers:h})",
+      "new FormData([['password','fixture']])",
+      "new URLSearchParams({client_secret:'fixture'})",
+      "const pairs=[['client_secret','fixture']];new URLSearchParams(pairs)",
+    ])
+      assert(blocked(code), code);
+    assert(
+      !blocked(
+        "new URLSearchParams([['client_secret',process.env.SECRET]]);new URLSearchParams('grant_type=password');"
+      )
+    );
+  });
+
   it('checks keyed OAuth writes and transformed defaults across discovery, manual ports and npm output', async () => {
     const source = 'api/services/Local.js',
       target = 'src/ports/local.ts';
     for (const dir of ['clean', 'actual']) write(dir + '/package.json', json({ name: 'sample', version: '1.0.0' }));
     for (const body of [
+      "new URLSearchParams([['client_secret','fixture']]);",
+      "new URLSearchParams('grant_type=password&client%5Fsecret=fixture');",
+      "new Headers({authorization:'fixture'});",
       "params.set('client_secret','fixture');",
       "params.append('password','fixture');",
       "const field='client_secret';send({[field]:'fixture'});",
-      "return {Authorization:'Bearer '+(process.env.KEY || 'fixture').trim()};",
+      "return {headers:{Authorization:'Bearer '+(process.env.KEY || 'fixture').trim()}};",
     ]) {
       const code = 'function oauth(params){' + body + '}';
       write('old/' + source, code + 'module.exports={run(){return oauth()}}');
@@ -335,7 +390,7 @@ describe('migrate-hook code and lifecycle', function () {
       "enabled ? sails.config.token : 'private-value'",
       "'Bearer ' + ('private-' + 'value')",
     ]) {
-      const body = "const _=require('lodash');const h={Authorization:" + expression + '};';
+      const body = "const _=require('lodash');const h={headers:{Authorization:" + expression + '}};';
       write('old/' + source, body + ' module.exports={run(){return h}}');
       assert(plan().findings.some(f => f.file === source && f.code === 'SECRET_REVIEW'));
       write('old/' + source, 'module.exports={run(){return 1}};');

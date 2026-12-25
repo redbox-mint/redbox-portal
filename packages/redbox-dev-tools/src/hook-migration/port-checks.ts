@@ -55,8 +55,9 @@ export function propertyKey(name: ts.PropertyName) {
 const scheme = /^(?:Basic|Bearer|Token|Digest|Negotiate|OAuth|DPoP|ApiKey|AWS4-HMAC-SHA256)\s+$/i;
 
 export function credentialExpression(keys: string[], expression: ts.Expression, extra?: (literal: string) => boolean) {
-  const header = credentialHeader.test(keys.at(-1) ?? '');
-  const path = header ? ['headers', keys.at(-1)!] : keys;
+  const key = keys.at(-1) ?? '';
+  const header = credentialHeader.test(key) && (!/^authorization$/i.test(key) || /headers$/i.test(keys.at(-2) ?? ''));
+  const path = header ? ['headers', key] : keys;
   const active = new Set<ts.Node>();
   function literal(text: string | undefined, before: boolean, after: boolean) {
     if (!text) return false;
@@ -69,6 +70,17 @@ export function credentialExpression(keys: string[], expression: ts.Expression, 
     active.add(value);
     try {
       const branch = (child: ts.Expression) => check(child, before, after);
+      if (/headers$/i.test(key) && ts.isObjectLiteralExpression(value)) {
+        return value.properties.some(prop => {
+          if (ts.isSpreadAssignment(prop)) return branch(prop.expression);
+          if (ts.isShorthandPropertyAssignment(prop))
+            return credentialExpression(['headers', prop.name.text], prop.name);
+          return (
+            ts.isPropertyAssignment(prop) &&
+            credentialExpression(['headers', propertyKey(prop.name) ?? ''], prop.initializer)
+          );
+        });
+      }
       if (ts.isCallExpression(value)) {
         // Keep the syntactic name when a CommonJS binding resolves to require(...).
         const name = value.expression.getText();
@@ -152,9 +164,36 @@ export function asyncLifecycle(node: ts.Node, arity: 0 | 1) {
   );
 }
 
+const httpContainers = new Set(['URLSearchParams', 'Headers', 'FormData']);
+
+function constructorCredentials(input: ts.Expression) {
+  const value = resolveLiteral(input);
+  if (ts.isStringLiteralLike(value)) {
+    const fields = new URLSearchParams(value.text);
+    for (const [key, part] of fields) if (credentialPath(['headers', key], part)) return true;
+  }
+  if (ts.isArrayLiteralExpression(value))
+    return value.elements.some(element => {
+      const pair = resolveLiteral(element);
+      if (!ts.isArrayLiteralExpression(pair) || pair.elements.length < 2) return false;
+      const key = stringValue(pair.elements[0]);
+      return !!key && credentialExpression(['headers', key], pair.elements[1]);
+    });
+  return credentialExpression(['headers'], value);
+}
+
+function headerWriter(receiver: ts.Expression) {
+  const value = resolveLiteral(receiver);
+  return ts.isNewExpression(value)
+    ? httpContainers.has(value.expression.getText())
+    : /(?:headers|params|formData|form|req|res|request|response)$/i.test(receiver.getText());
+}
+
 export function credentialSink(node: ts.Node): boolean {
   if ((ts.isStringLiteralLike(node) || ts.isTemplateHead(node)) && /^\s*(?:Bearer|Basic)\s+\S/i.test(node.text))
     return true;
+  if (ts.isNewExpression(node) && node.arguments?.length && httpContainers.has(node.expression.getText()))
+    return constructorCredentials(node.arguments[0]);
   if (ts.isCallExpression(node) && node.arguments.length >= 2) {
     const key = stringValue(node.arguments[0]);
     const callee = node.expression;
@@ -163,19 +202,34 @@ export function credentialSink(node: ts.Node): boolean {
       : ts.isElementAccessExpression(callee)
         ? stringValue(callee.argumentExpression)
         : undefined;
-    if (key && (method === 'set' || method === 'append' || credentialHeader.test(key)))
-      return credentialExpression([key], node.arguments[1]);
+    const write = method === 'set' || method === 'append';
+    const http =
+      method === 'setHeader' ||
+      method === 'appendHeader' ||
+      method === 'header' ||
+      (write &&
+        (ts.isPropertyAccessExpression(callee) || ts.isElementAccessExpression(callee)) &&
+        headerWriter(callee.expression));
+    if (key && (write || http || credentialHeader.test(key)))
+      return credentialExpression(http ? ['headers', key] : [key], node.arguments[1]);
   }
   if (ts.isShorthandPropertyAssignment(node)) return credentialExpression([node.name.text], node.name);
   if (
     ts.isBinaryExpression(node) &&
     node.operatorToken.kind >= ts.SyntaxKind.FirstAssignment &&
     node.operatorToken.kind <= ts.SyntaxKind.LastAssignment
-  )
-    return credentialExpression(
-      ts.isIdentifier(node.left) ? [node.left.text] : memberPath(node.left).map(k => k ?? ''),
-      node.right
-    );
+  ) {
+    const left = node.left;
+    const keys = ts.isIdentifier(left) ? [left.text] : memberPath(left).map(k => k ?? '');
+    // Resolving a local headers object to its initializer loses the binding name.
+    if (
+      (ts.isPropertyAccessExpression(left) || ts.isElementAccessExpression(left)) &&
+      ts.isIdentifier(left.expression) &&
+      /headers$/i.test(left.expression.text)
+    )
+      return credentialExpression(['headers', keys.at(-1) ?? ''], node.right);
+    return credentialExpression(keys, node.right);
+  }
   if (
     ts.isPropertyAssignment(node) ||
     ts.isPropertyDeclaration(node) ||
@@ -186,8 +240,7 @@ export function credentialSink(node: ts.Node): boolean {
     const name = node.name;
     const key = ts.isObjectBindingPattern(name) || ts.isArrayBindingPattern(name) ? undefined : propertyKey(name);
     const value = node.initializer;
-    // Form authorization and session cookie objects are configuration, not HTTP header values.
-    if (value && !ts.isObjectLiteralExpression(value) && key && credentialExpression([key], value)) return true;
+    if (value && key && credentialExpression([key], value)) return true;
   }
   return false;
 }
@@ -284,8 +337,7 @@ export function publicMethods(ast: ts.SourceFile) {
       target.expression.name.text === 'exports' &&
       ts.isNewExpression(target.expression.expression)
     ) {
-      // v4 core factories expose the explicit list, not the class's
-      // exports() adapter or other helpers. Resolve only the constructed class.
+      // Resolve only the constructed class and its v4 export mechanism.
       const constructor = target.expression.expression.expression;
       if (!ts.isPropertyAccessExpression(constructor) || !ts.isIdentifier(constructor.expression)) {
         uncertain = true;
@@ -311,8 +363,28 @@ export function publicMethods(ast: ts.SourceFile) {
       const lists = classes.flatMap(cls =>
         cls.members.filter(ts.isPropertyDeclaration).filter(prop => prop.name.getText() === '_exportedMethods')
       );
-      if (classes.length !== 1 || lists.length !== 1) uncertain = true;
-      else visit(lists[0]);
+      if (classes.length !== 1 || lists.length > 1) uncertain = true;
+      else if (lists.length) visit(lists[0]);
+      else if (
+        ts
+          .getDecorators(classes[0])
+          ?.some(d => ts.isIdentifier(d.expression) && d.expression.text === 'PopulateExportedMethods')
+      ) {
+        // v4.6.1 core/src/decorator/PopulateExportedMethods.decorator.ts enumerates
+        // own prototype functions, including TS private methods after erasure.
+        for (const member of classes[0].members) {
+          if (
+            !ts.isMethodDeclaration(member) ||
+            !member.body ||
+            ts.isPrivateIdentifier(member.name) ||
+            member.modifiers?.some(m => m.kind === ts.SyntaxKind.StaticKeyword)
+          )
+            continue;
+          const name = propertyKey(member.name);
+          if (!name || ts.isComputedPropertyName(member.name)) uncertain = true;
+          else if (name !== 'constructor') methods.add(name);
+        }
+      } else uncertain = true;
     } else uncertain = true;
   }
   for (const statement of ast.statements) {
