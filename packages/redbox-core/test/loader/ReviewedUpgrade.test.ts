@@ -1,3 +1,4 @@
+import { checkSemantics, parameterGrid } from '../../src/loader/ConsumerResults';
 import { consumerImpact } from '../../src/loader/ConsumerImpact';
 import { strict as assert } from 'node:assert';
 import { transformReviewedRecord, type UpgradeRule } from '../../src/loader/ReviewedUpgrade';
@@ -6,6 +7,36 @@ import { reportTemplate } from '../../src/loader/ConsumerOutput';
 import { renderTemplate } from '../../src/loader/LegacyTemplate';
 
 describe('reviewed upgrades', () => {
+  it('enumerates the full small product and caps larger products deterministically', () => {
+    const axes = new Map<string, (string | undefined)[]>([
+      ['title', [undefined, 'River']],
+      ['year', ['2020', '2021']],
+    ]);
+    assert.deepEqual(
+      [...parameterGrid(axes)],
+      [{ year: '2020' }, { title: 'River', year: '2020' }, { year: '2021' }, { title: 'River', year: '2021' }]
+    );
+    axes.set(
+      'other',
+      Array.from({ length: 100 }, (_, i) => String(i))
+    );
+    const first = [...parameterGrid(axes)];
+    assert.equal(first.length, 32);
+    assert.deepEqual(first, [...parameterGrid(axes)]);
+    assert.deepEqual(first.at(-1), { title: 'River', year: '2021', other: '99' });
+  });
+  it('blocks incompatible parameters independently of witnesses', () => {
+    const param = { type: 'string', path: 'metadata.title', required: true };
+    for (const queryType of ['contains', 'startsWith', 'endsWith', 'regex'])
+      assert.throws(() => checkSemantics({ title: { ...param, queryType } }), /CONSUMER_REVIEW .*metadata.title/);
+    for (const type of ['date', 'boolean', 'number', 'array', 'object'])
+      assert.throws(() => checkSemantics({ field: { ...param, type } }), /CONSUMER_REVIEW/);
+    assert.throws(
+      () => checkSemantics({ field: { ...param, required: false, whenUndefined: 'defaultValue', defaultValue: 'x' } }),
+      /default or null/
+    );
+    for (const queryType of [undefined, '!=', '>', '<', '>=', '<=']) checkSemantics({ title: { ...param, queryType } });
+  });
   it('converts stock plain mappings and blocks executable expressions', () => {
     assert.equal(renderTemplate('<%= record.metadata.title %>', { plain: true }), '{{{record.metadata.title}}}');
     assert.throws(

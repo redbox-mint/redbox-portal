@@ -573,13 +573,31 @@ and the JSON string of the new key for the destination. This preserves the
 top-level title without projecting away other metadata. Check inactive draft
 queries too, using an old enough sample to meet their date filter.
 
-Before writing these columns, the migration runs the proposed database query
-on each matching context in the restored brand, including unchanged steps.
-It compares the complete ordered record IDs and counts against the original
-v4 records, with default and populated parameters. Each distinct populated
-`contains` term in the affected contexts triggers a full paginated check,
-so allow additional time for large fixtures. Other scalar parameters use
-representative values from the restored records. The baseline runs the pinned v4.6.1 named
+Before writing these columns the migration checks the original and proposed
+parameters against the pinned v4.6.1 service and the v5 native MongoDB path.
+A semantic difference blocks publication with `CONSUMER_REVIEW` even if every
+fixture result happens to match. Review the intended search behavior and
+migrate incompatible definitions separately. A changed digest cannot waive this check.
+
+| Parameter or behavior | Comparison and decision |
+| --- | --- |
+| String `contains` | Waterline generates a case-sensitive pattern. V5 escapes the literal and adds the case-insensitive flag. Block, including stock title searches. |
+| `startsWith`, `endsWith` | Waterline translates these to anchored patterns. The v5 native operator map has no equivalent. Block. |
+| Raw regex and other unsupported operators | Outside the pinned adapter's allowlist. Block. |
+| String equality, `!=`, `<`, `<=`, `>`, `>=` | Compare scalar values with MongoDB equality, inequality or ordered comparisons. Probe supported string bindings. ISO strings retain lexical ordering. |
+| Typed dates | V4 binds values through Waterline. V5 converts stored values and bounds to instants and excludes invalid or null conversions. Block, including relative day filters. |
+| Numbers, booleans, arrays and objects | V4 coerces numbers before binding and only wraps string and date operators. V5 parses additional types and wraps non-date operators. Block pending review. |
+| Missing and null | V4 checks required values with loose null equality. V5 checks undefined. Supply non-null strings for required fields. Block ambiguous omission, null defaults and equality defaults, which v4 skips. Probe explicit omission for optional `ignore` and supported operator defaults. |
+| Sorting | Neither service requests a different collation. Compare the complete ordered ID sequence on the same restored collection, with an ID tie breaker. |
+
+For compatible queries the verifier samples up to 32 evenly spaced combinations
+from the Cartesian product, plus a full-range check. Candidates include omitted
+optional parameters, defaults, extrema, up to eight distinct sorted values,
+prefixes, substrings, case variants and date subranges. Exclusive bounds move
+outward by a calendar day for `YYYY-MM-DD` or a millisecond for UTC timestamps.
+Each combination compares counts, membership and order across all pages.
+This bounded sample cannot establish equivalence for every possible input.
+The baseline runs the pinned v4.6.1 named
 query methods through Waterline 0.15.2 and sails-mongo 2.1.2 on a read-only
 adapter. This preserves v4 filter semantics and the original Waterline `id`.
 Unsupported parameter templates or mappings block review. It pages through every
@@ -952,12 +970,11 @@ do not test filesystem permissions or migrate existing attachments.
   For `AMBIGUOUS_CONTEXT` remove chains, cycles or duplicate source contexts.
   For `CONSUMER_REVIEW` compare the restored row with both reviewed digests.
   A case-sensitivity difference on a `contains` path means the v5 search can
-  include additional matches. Compare the reported counts locally and review
-  the search contract before retrying. Search values stay out of diagnostics.
+  include additional matches. Review the search contract before retrying. Search values stay out of diagnostics.
   Inspect omitted reports for `${...}` or `<%= ... %>` and review the query's
   type, package, form and stage together. Confirm a populated record matches
   each affected brand and context with the query's default parameters or
-  a complete set of required filters. Verification checks every search term over
+  a complete set of required filters. Verification samples combinations over
   the full required date range and narrower intervals. Exclusive bounds extend
   beyond the selected timestamps.
   For `UNKNOWN_POPULATED_FIELD` inspect the private export locally. The

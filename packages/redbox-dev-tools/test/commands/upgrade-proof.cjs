@@ -75,7 +75,9 @@ module.exports = async function proof(client, docker, id, checksum) {
     { $set: { dateCreated: '2020-01-01T00:00:00.000Z', lastSaveDate: '2020-01-01T00:00:00.000Z' } }
   );
   const consumers = [];
-  const { query, report } = require('./rdmp-v4.json');
+  const { query, report } = structuredClone(require('./rdmp-v4.json'));
+  // Positive fixtures use a compatible range instead of stock contains.
+  query.queryParams.title.queryType = '>=';
   // This synthetic group spans both the legacy and rdmp source types.
   const mongoQuery = { ...query.mongoQuery, 'metaMetadata.packageType': 'rdmp' };
   delete mongoQuery['metaMetadata.type'];
@@ -357,6 +359,7 @@ module.exports = async function proof(client, docker, id, checksum) {
 async function dataRecordReport(db, portal, branding, models) {
   const { query, report } = structuredClone(require('./data-record-v4.json'));
   query.queryParams.title.required = true;
+  query.queryParams.title.queryType = '>=';
   const { reportTemplate } = require('@researchdatabox/redbox-core/dist/loader/ConsumerOutput');
   const { queryName } = report.databaseQuery;
   await portal.collection('namedquery').insertOne({
@@ -444,6 +447,16 @@ async function dataRecordReport(db, portal, branding, models) {
 // Stock definitions from v4.6.1 config/namedQuery.js and config/report.js.
 async function stockConsumers(client, move, rename, status = false) {
   const { queries, reports } = structuredClone(require('./stock-consumers-v4.json'));
+  // Keep stock search semantics for the static rejection cases only.
+  for (const q of Object.values(queries))
+    if (q.queryParams?.title && !['contains', 'populated'].includes(status)) q.queryParams.title.queryType = '>=';
+  queries.listDraftInactiveRDMPRecords.queryParams.lastSaveDateToCheck = {
+    type: 'string',
+    queryType: '<=',
+    path: 'lastSaveDate',
+    whenUndefined: 'defaultValue',
+    defaultValue: '2021-01-01T00:00:00.000Z',
+  };
   if (status === 'contains') queries.listRDMPRecords.queryParams.title.defaultValue = 'River';
   if (status === 'identity') queries.listRDMPRecords.resultObjectMapping.identity = '<%= record.id %>';
   if (status === 'status') {
@@ -573,7 +586,7 @@ async function stockConsumers(client, move, rename, status = false) {
       await assert.rejects(run(consumers), {
         message: cell
           ? 'CONSUMER_REVIEW column 2 ' + (cell[1] === 'display' ? 'markup' : 'CSV escaping') + ' count 1'
-          : 'CONSUMER_REVIEW case sensitivity of contains on metadata.title (v4 1, v5 2)',
+          : 'CONSUMER_REVIEW contains on metadata.title is case-insensitive in v5',
       });
       assert.deepEqual(await definitions(), prior);
     }

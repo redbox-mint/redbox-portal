@@ -16,6 +16,53 @@ export class ConsumerDifference extends Error {
   }
 }
 
+// Compare the pinned Waterline adapter in V4NamedQuery with v5's
+// setParamsInQuery and toNativeMongoCriteria before looking for witnesses.
+export function checkSemantics(parameters: Document) {
+  for (const p of Object.values(parameters)) {
+    if (typeof p.path !== 'string' || !/^[a-zA-Z_]\w*(?:\.[a-zA-Z_]\w*)*$/.test(p.path)) throw Error();
+    const block = (cause: string) => {
+      throw new ConsumerDifference(cause);
+    };
+    const op = p.queryType;
+    if (op === 'contains') block('contains on ' + p.path + ' is case-insensitive in v5');
+    if (op === 'startsWith' || op === 'endsWith') block(op + ' on ' + p.path + ' has no native v5 translation');
+    if (op && !['>=', '<=', '>', '<', '!='].includes(op)) block('unsupported query operator on ' + p.path);
+    if (p.type === 'date') block('date on ' + p.path + ' compares instants in v5');
+    if (p.type !== 'string') block('parameter coercion on ' + p.path + ' requires review');
+    if (!p.required && p.whenUndefined === 'defaultValue' && (!op || p.defaultValue == null))
+      block('default or null handling differs on ' + p.path);
+    if (!p.required && !['ignore', 'defaultValue'].includes(p.whenUndefined))
+      block('missing value handling requires review on ' + p.path);
+  }
+}
+
+const DAY = 86400000;
+function dateValue(value: string) {
+  const dateOnly = /^\d{4}-\d\d-\d\d$/.test(value);
+  const time = Date.parse(value);
+  const format = (t: number) => new Date(t).toISOString().slice(0, dateOnly ? 10 : 24);
+  if (!Number.isFinite(time) || format(time) !== value) return;
+  return { time, format, unit: dateOnly ? DAY : 1 };
+}
+
+// Use evenly spaced indexes into the mixed-radix product. This includes
+// both endpoints and avoids exhausting the budget on the last axis.
+export function* parameterGrid(axes: Map<string, (string | undefined)[]>) {
+  const size = [...axes.values()].reduce((n, axis) => n * BigInt(axis.length), 1n);
+  const count = size > 32n ? 32n : size;
+  for (let i = 0n; i < count; i++) {
+    let index = count === 1n ? 0n : (i * (size - 1n)) / (count - 1n);
+    const entries: [string, string][] = [];
+    for (const [name, axis] of axes) {
+      const value = axis[Number(index % BigInt(axis.length))];
+      index /= BigInt(axis.length);
+      if (value !== undefined) entries.push([name, value]);
+    }
+    yield Object.fromEntries(entries);
+  }
+}
+
 // Compare pre-write documents to live results. Keep a stable
 // tie breaker for pagination, including queries without a configured sort.
 export async function verifyResults(
@@ -33,6 +80,10 @@ export async function verifyResults(
   const records = storage.collection(table);
   service.getModel = () => ({ native: (cb: Function) => cb(null, records) });
   service.updateChronicle = () => {};
+  for (const row of [original, query]) {
+    const params = row.queryParams || {};
+    checkSemantics(typeof params === 'string' ? JSON.parse(params) : params);
+  }
   for (const rule of rules) validateConsumer(query, original, rule);
   const uncovered = new Set(rules);
   const config = readNamedQueryConfig(query);
@@ -51,8 +102,6 @@ export async function verifyResults(
     }
   const stable = (sort: Document[] = []) =>
     sort.some(s => Object.hasOwn(s, 'redboxOid')) ? sort : [...sort, { redboxOid: 'ASC' }];
-  const oldParams: Document =
-    typeof original.queryParams === 'string' ? JSON.parse(original.queryParams) : original.queryParams;
   async function compare(bound: Document, selected?: ReportPair, direction?: string) {
     const report = selected?.after;
     const differences = new Map<string, number>();
@@ -87,17 +136,7 @@ export async function verifyResults(
         : await perform(config, params, brand, offset, 100);
       const total = report ? page.total : page.summary.numFound;
       const mismatch = (reason: string): never => {
-        const filters = Object.entries(oldParams ?? {}).filter(
-          ([k, p]) => p.queryType === 'contains' && (params[k] ?? p.defaultValue)
-        );
-        const path = filters.length === 1 ? filters[0][1].path : undefined;
-        const valid = typeof path === 'string' && /^[a-zA-Z_]\w*(?:\.[a-zA-Z_]\w*)*$/.test(path);
-        throw new ConsumerDifference(
-          valid && total > baseline.summary.numFound ? 'case sensitivity of contains' : reason,
-          valid ? path : 'redboxOid',
-          baseline.summary.numFound,
-          total
-        );
+        throw new ConsumerDifference(reason, 'redboxOid', baseline.summary.numFound, total);
       };
       if (total !== baseline.summary.numFound || page.records.length !== baseline.records.length)
         mismatch('result count');
@@ -147,7 +186,6 @@ export async function verifyResults(
     for (const report of reports) for (const direction of ['asc', 'desc']) await compare(bound, report, direction);
   }
   const params = Object.entries(config.queryParams as Document);
-  for (const [, param] of params) if (!/^[a-zA-Z_]\w*(?:\.[a-zA-Z_]\w*)*$/.test(param.path)) throw Error();
   const eligible = {
     'metaMetadata.brandId': brand.id,
     $or: rules.map(({ to }) => ({
@@ -156,89 +194,58 @@ export async function verifyResults(
       'metaMetadata.form': to[2],
     })),
   };
-  const required = params.filter(([, param]) => param.required === true);
-  const isBound = (p: Document) => ['>', '>=', '<', '<='].includes(p.queryType);
-  const equalities = required.filter(([, p]) => !isBound(p));
-  const limits = required.filter(([, p]) => isBound(p));
-  const populated = (p: Document) => ({ [p.path]: { $exists: true, $nin: [null, ''] } });
-  const options = { allowDiskUse: true, collation: { locale: 'simple' } };
-  function binding(p: Document, value: any, pad = 0) {
-    if (p.type === 'date' && p.format === 'days') {
-      const days = (Date.parse(value) - Date.now()) / 86400000;
-      if (!Number.isFinite(days)) throw Error();
-      return String((p.queryType.startsWith('>') ? Math.floor(days) : Math.ceil(days)) + pad);
-    }
-    if (typeof value === 'number') return value + pad;
-    if (pad) {
-      const date = new Date(value);
-      if (date.toISOString() !== value) throw Error('CONSUMER_REVIEW');
-      return new Date(date.getTime() + pad).toISOString();
-    }
-    if (typeof value !== 'string' && typeof value !== 'boolean') throw Error();
-    return value;
-  }
-
-  // Keep the broadest interval first. Narrow one endpoint at a time so
-  // independent filters never collapse the only probe to an empty interval.
+  const axes = new Map<string, (string | undefined)[]>();
   const full: Document = {};
-  const slices: Document[] = [];
-  for (const [key, p] of limits) {
+  for (const [key, p] of params) {
+    const axis = new Set<string | undefined>();
+    if (!p.required) axis.add(undefined);
+    if (typeof p.defaultValue === 'string') axis.add(p.defaultValue);
     const path = '$' + p.path;
+    const match = { $match: { $and: [eligible, { [p.path]: { $exists: true, $nin: [null, ''] } }] } };
+    const options = { allowDiskUse: true, collation: { locale: 'simple' } };
     const span = await records
-      .aggregate(
-        [
-          { $match: { $and: [eligible, populated(p)] } },
-          { $group: { _id: null, first: { $min: path }, last: { $max: path } } },
-        ],
-        options
-      )
+      .aggregate([match, { $group: { _id: null, first: { $min: path }, last: { $max: path } } }], options)
       .next();
-    if (!span) throw Error('CONSUMER_REVIEW');
-    const lower = p.queryType.startsWith('>');
-    const pad = p.queryType === '>' ? -1 : p.queryType === '<' ? 1 : 0;
-    full[key] = binding(p, lower ? span.first : span.last, pad);
-    if (span.first === span.last) continue;
-    slices.push({ [key]: binding(p, lower ? span.last : span.first, pad) });
-    // Probe a prefix or suffix as well as the boundary bucket.
-    const first = Date.parse(span.first);
-    const last = Date.parse(span.last);
-    if (typeof span.first === 'string' && last - first > 1) {
-      const middle = new Date(Math.floor((first + last) / 2)).toISOString();
-      slices.push({ [key]: binding(p, middle, pad) });
-    }
-  }
-  async function probe(base: Document) {
-    await verifySet(base);
-    for (const [key, p] of params) {
-      if (p.required === true) continue;
-      // A term from an early row can match a later one. Never derive the
-      // required interval from the row that supplied this optional term.
+    if (span) {
+      if (typeof span.first !== 'string' || typeof span.last !== 'string') throw Error('CONSUMER_REVIEW');
+      const first = dateValue(span.first);
+      const last = dateValue(span.last);
+      const lower = ['>', '>='].includes(p.queryType);
+      const edge = lower ? span.first : span.last;
+      if (first && last && first.unit === last.unit) {
+        const pad = p.queryType === '>' ? -first.unit : p.queryType === '<' ? first.unit : 0;
+        full[key] = first.format((lower ? first.time : last.time) + pad);
+        axis.add(full[key]);
+        axis.add(first.format((first.time + last.time) / 2));
+        axis.add(first.format((lower ? last.time : first.time) + pad));
+      } else full[key] = edge;
+      axis.add(span.first);
+      axis.add(span.last);
       const terms = records.aggregate(
-        [
-          { $match: { $and: [eligible, populated(p)] } },
-          ...(p.queryType === 'contains' ? [] : [{ $sort: { _id: 1 } }, { $limit: 1 }]),
-          { $group: { _id: '$' + p.path } },
-        ],
+        [match, { $group: { _id: path } }, { $sort: { _id: 1 } }, { $limit: 8 }],
         options
       );
-      for await (const term of terms) await verifySet({ ...base, [key]: binding(p, term._id) });
+      for await (const { _id: value } of terms) {
+        if (typeof value !== 'string') throw Error('CONSUMER_REVIEW');
+        axis.add(value);
+        if (!dateValue(value)) {
+          const chars = Array.from(value);
+          axis.add(chars.slice(0, Math.ceil(chars.length / 2)).join(''));
+          axis.add(chars.slice(Math.floor(chars.length / 3)).join(''));
+          axis.add(value.toUpperCase());
+          axis.add(value.toLowerCase());
+        }
+      }
     }
+    if (!axis.size) throw Error('CONSUMER_REVIEW');
+    axes.set(key, [...axis]);
   }
-  async function ranges(bound: Document) {
-    await probe({ ...bound, ...full });
-    for (const slice of slices) await probe({ ...bound, ...full, ...slice });
-  }
-  if (!equalities.length) await ranges({});
-  else {
-    const tuples = records.aggregate(
-      [
-        { $match: { ...eligible, $and: equalities.map(([, p]) => populated(p)) } },
-        { $group: { _id: equalities.map(([, p]) => '$' + p.path) } },
-      ],
-      options
-    );
-    for await (const tuple of tuples)
-      await ranges(Object.fromEntries(equalities.map(([key, p], i) => [key, binding(p, tuple._id[i])])));
+  const seen = new Set<string>();
+  for (const bound of [full, ...parameterGrid(axes)]) {
+    const signature = JSON.stringify(bound);
+    if (seen.has(signature)) continue;
+    seen.add(signature);
+    await verifySet(bound);
   }
   if (uncovered.size) throw Error('CONSUMER_REVIEW');
 }
