@@ -188,6 +188,7 @@ async function proof() {
       [key]
     );
     assert.equal((await v4.listDatastreams(oid, 'fresh')).length, 1);
+    await require('./upgrade-proof.cjs')(client, docker, id, digest(bytes));
     console.log('Inventory unchanged. GridFS bytes round-trip. Metadata and rollback listing require review.');
   } finally {
     try {
