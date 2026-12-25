@@ -1661,6 +1661,48 @@ describe('migrate-hook publication', function () {
     assert.match(fs.readFileSync(file('new/src/config/session.ts'), 'utf8'), /3600000/);
   });
 
+  for (const [key, setting, value] of [
+    ['http', 'trustProxy', true], ['http', 'rootContext', '/site'],
+    ['log', 'inspect', true], ['log', 'level', 'warn'],
+  ] as const) {
+    it('isolates stock runtime diagnostics from ' + key + '.' + setting, async () => {
+      inheritWorkflow();
+      fs.copyFileSync(path.join(__dirname, '../resources/hook-migration/v4.6.1-' + key + '.js'), file('base/config/' + key + '.js'));
+      fs.writeFileSync(file('old/config/site.js'), 'exports.' + key + '=' + JSON.stringify({ [setting]: value }) + ';');
+      const findings = plan().findings.filter(f => f.file === 'base/config/' + key + '.js');
+      assert(findings.some(f => f.code === (key === 'http' ? 'MISSING_V4_DEPENDENCY' : 'DYNAMIC_V4_DEPENDENCY')));
+      assert(findings.some(f => f.code === 'DYNAMIC_WRITE'));
+      assert.deepEqual(findings.filter(f => !f.informational), []);
+      await apply(planFile(), false, false);
+      assert(fs.readFileSync(file('new/src/config/' + key + '.ts'), 'utf8').includes(setting));
+    });
+  }
+
+  it('follows snapshot imports only for settings that consume them', () => {
+    fs.mkdirSync(file('base/form-config'), { recursive: true });
+    fs.writeFileSync(file('base/form-config/helper.js'), 'exports.run=function(){return sails.config.missing.value};');
+    fs.writeFileSync(file('base/config/http.js'), "exports.http={middleware:require('../form-config/helper'),rootContext:''};");
+    for (const selected of [false, true]) {
+      fs.writeFileSync(file('old/config/site.js'), selected ? 'exports.http={middleware:{run:true}};' : 'exports.http={trustProxy:true};');
+      const missing = plan().findings.find(f => f.file === 'base/form-config/helper.js' && f.code === 'MISSING_V4_DEPENDENCY');
+      assert(missing);
+      assert.equal(!!missing.informational, !selected);
+    }
+  });
+
+  it('blocks shared helper dependencies on overlapping snapshot paths', () => {
+    fs.writeFileSync(file('base/config/http.js'), `
+      function helper() { return sails.config.missing.value; }
+      exports.http={other:helper,middleware:{custom:helper}};
+    `);
+    for (const patch of ['{middleware:false}', '{middleware:{custom:true}}', '{middleware:{custom:{flag:true}}}']) {
+      fs.writeFileSync(file('old/config/site.js'), 'exports.http=' + patch + ';');
+      const missing = plan().findings.filter(f => f.code === 'MISSING_V4_DEPENDENCY');
+      assert(missing.some(f => f.informational && f.scope?.[1] === 'other'));
+      assert(missing.some(f => !f.informational && f.scope?.[1] === 'middleware'), patch);
+    }
+  });
+
   it('publishes session and email settings independently of dynamic snapshot credentials', async () => {
     fs.writeFileSync(file('base/config/redboxSession.js'),
       'exports.redboxSession={secret:process.env.SECRET,adapter:adapter(),mongoUrl:process.env.MONGO,cookie:{maxAge:1}};');

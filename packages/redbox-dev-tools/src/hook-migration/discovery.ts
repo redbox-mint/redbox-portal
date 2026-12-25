@@ -1,3 +1,4 @@
+import { exportScopes } from './export-scopes';
 import { resolveLocal } from './local-module';
 import { checkArrayEntries } from './array-entries';
 import { resolveTypeaheadSourceType, legacyLookupId } from '@researchdatabox/redbox-core/dist/visitor/legacy-lookup';
@@ -233,11 +234,19 @@ export function discover(root: string, inputs: Input[], report: Report, base = f
       modules.set(child, inspect(ts, child, fs.readFileSync(path.join(root, child)), label, code => report(child, code)));
   }
   const resolved = new Map<string, Set<string>>();
-  const load = literals(root, files, modules, report, resolved);
+  const consumers = new Map<ts.SourceFile, ReturnType<typeof exportScopes>>();
+  function scopes(node: ts.Node) {
+    if (!base) return undefined;
+    const ast = node.getSourceFile();
+    if (!consumers.has(ast)) consumers.set(ast, exportScopes(ast));
+    return consumers.get(ast)!(node);
+  }
+  const load = literals(root, files, modules, report, resolved, scopes);
   const entryFile = base ? undefined : (readJson(path.join(root, 'package.json')).main ?? 'index.js').replace(/^\.\//, '');
   const lookups: { file: string; line: number; kind: ServiceLookup['kind']; id?: string; stage?: string }[] = [];
-  const accesses: { file: string; line: number; path: ConfigPath; write?: boolean }[] = [];
+  const accesses: { file: string; line: number; path: ConfigPath; write?: boolean; scope?: string[] }[] = [];
   const imports = new Map<string, Set<string>>();
+  const importScopes = new Map<string, (string[] | undefined)[]>();
   const defaults = base ? ['config'] : ['form-config', 'config'];
   const directories: string[] = [];
   let explicitMerge = false;
@@ -259,6 +268,7 @@ export function discover(root: string, inputs: Input[], report: Report, base = f
     if (group === 'unclassified') unclassified.add(file);
     const info = modules.get(file);
     const refs = new Set<string>();
+    const uses = new Map<string, (string[] | undefined)[]>();
     const portalMerges = new Set<string>();
     const before = contributions.length;
     function add(subject: string, line = 1, endLine = line, target?: string, registration?: string) {
@@ -275,12 +285,14 @@ export function discover(root: string, inputs: Input[], report: Report, base = f
         const line = lineAt(write.node.getStart());
         for (const ref of write.imports) {
           const child = ref.startsWith('.') && resolveLocal(files, file, ref, root);
-          if (child) report(file, 'DYNAMIC_WRITE', line, child);
+          if (child) for (const scope of scopes(write.node) ?? [undefined]) report(file, 'DYNAMIC_WRITE', line, child, scope);
         }
-        for (const path of write.config) accesses.push({ file, line, path, write: true });
+        for (const path of write.config) for (const scope of scopes(write.node) ?? [undefined])
+          accesses.push({ file, line, path, write: true, scope });
       }
       function dependency(root: ts.Expression, line: number) {
-        for (const path of configPaths(root)) if (path.length) accesses.push({ file, line, path });
+        for (const path of configPaths(root)) if (path.length) for (const scope of scopes(root) ?? [undefined])
+          accesses.push({ file, line, path, scope });
       }
       function visit(node: ts.Node) {
         const line = lineAt(node.getStart());
@@ -294,7 +306,10 @@ export function discover(root: string, inputs: Input[], report: Report, base = f
           if (configReaders.has(callee) && first && node.arguments[1]) dependency(node, line);
           if ((callee === 'require' || callee === 'import') && first) {
             const ref = literalText(first);
-            if (ref) refs.add(ref);
+            if (ref) {
+              refs.add(ref);
+              if (base) uses.set(ref, [...(uses.get(ref) ?? []), ...(scopes(node) ?? [undefined])]);
+            }
           }
           const parts = memberPath(node.expression);
           const method = parts.at(-1);
@@ -393,13 +408,19 @@ export function discover(root: string, inputs: Input[], report: Report, base = f
         if (ref.startsWith('.')) {
           const child = resolveLocal(files, file, ref, root);
           if (child) {
+            if (base) {
+              const edge = JSON.stringify([file, child]);
+              importScopes.set(edge, [...(importScopes.get(edge) ?? []), ...(uses.get(ref) ?? [undefined])]);
+            }
             info.imports.add(ref);
             const children = imports.get(file) ?? new Set<string>();
             children.add(child);
             imports.set(file, children);
-          } else if (!portalMerges.has(ref)) report(file, 'UNRESOLVED_IMPORT', 1, /^[\w./-]+$/.test(ref) ? ref : undefined);
+          } else if (!portalMerges.has(ref)) for (const scope of uses.get(ref) ?? [undefined])
+            report(file, 'UNRESOLVED_IMPORT', 1, /^[\w./-]+$/.test(ref) ? ref : undefined, scope);
         } else if (!isBuiltin(ref) && !packages.has(ref.split('/').slice(0, ref.startsWith('@') ? 2 : 1).join('/'))) {
-          report(file, 'UNDECLARED_IMPORT', 1, /^[\w@./-]+$/.test(ref) ? ref : undefined);
+          for (const scope of uses.get(ref) ?? [undefined])
+            report(file, 'UNDECLARED_IMPORT', 1, /^[\w@./-]+$/.test(ref) ? ref : undefined, scope);
         }
       }
     }
@@ -473,10 +494,10 @@ export function discover(root: string, inputs: Input[], report: Report, base = f
         if (credentialPath(parts, value) || credentialUrl(value) ||
             (parts[0] === 'vocab' && parts[1] === 'external' && parts.length === 3 && providerCredential(value))) report(file, 'SECRET_REVIEW');
         if (['recordValidation.mode', 'enforceFormWritePolicy', 'appmode.refreshConfiguredDefinitions'].some(key => parts.join('.').endsWith(key))) {
-          report(file, 'POLICY_CHOICE', 1, parts.join('.'));
+          report(file, 'POLICY_CHOICE', 1, parts.join('.'), base ? parts : undefined);
         }
         if (value === undefined) report(file, 'DYNAMIC_VALUE', 1, parts.join('.'), parts);
-        if (['_delete', '_dontMerge'].includes(parts.at(-1)!)) report(file, 'MERGE_DIRECTIVE', 1, parts.join('.'));
+        if (['_delete', '_dontMerge'].includes(parts.at(-1)!)) report(file, 'MERGE_DIRECTIVE', 1, parts.join('.'), base ? parts : undefined);
       });
       layers.push(exported);
     }
@@ -494,7 +515,8 @@ export function discover(root: string, inputs: Input[], report: Report, base = f
     const ast = modules.get(file)?.ast;
     if (ast) for (const write of writesOf(ast)) {
       if (write.fields && !load.localAssignments.has(write.node))
-        report(file, 'FORM_TARGET_UNKNOWN', ast.getLineAndCharacterOfPosition(write.node.getStart()).line + 1);
+        for (const scope of scopes(write.node) ?? [undefined])
+          report(file, 'FORM_TARGET_UNKNOWN', ast.getLineAndCharacterOfPosition(write.node.getStart()).line + 1, undefined, scope);
     }
     pending.push(...(imports.get(file) ?? []));
   }
@@ -523,7 +545,7 @@ export function discover(root: string, inputs: Input[], report: Report, base = f
   }
   const entryAst = entryFile && modules.get(entryFile)?.ast;
   const staticEntry = !!entryAst && staticEntryPoint(entryAst, staticMerges);
-  return { staticEntry, placeholders, configDependencies, accesses, lookups, contributions, dependencies, config, order, graph, layers, environment, imports, entryFile, production };
+  return { staticEntry, placeholders, configDependencies, accesses, lookups, contributions, dependencies, config, order, graph, layers, environment, imports, importScopes, entryFile, production };
 }
 
 export function fieldsOf(config: Config) {

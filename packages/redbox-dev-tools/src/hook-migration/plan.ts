@@ -356,7 +356,7 @@ export function planMigration(options: PlanOptions) {
     if (data.production.has(file) && (dynamic || access.write) &&
         (!keys.length || keys[0] === 'form' || keys[0] === 'forms' || keys[0] === 'workflow')) unresolvedFormRead = true;
     if (access.write) {
-      report(file, 'DYNAMIC_WRITE', line, undefined, keys.slice(0, 1));
+      report(file, 'DYNAMIC_WRITE', line, undefined, access.scope ?? keys.slice(0, 1));
       continue;
     }
     const form = keys[0] === 'form' && keys[1] === 'forms' ? keys[2] : keys[0] === 'forms' ? keys[1] : undefined;
@@ -365,10 +365,10 @@ export function planMigration(options: PlanOptions) {
       const registry = keys[0] === 'forms' || (keys[0] === 'form' && keys[1] === 'forms');
       if (registry && (!form || dynamic || lookup(effective, keys) === undefined)) unresolvedFormRead = true;
     }
-    if (dynamic) { report(file, 'DYNAMIC_V4_DEPENDENCY', line); continue; }
+    if (dynamic) { report(file, 'DYNAMIC_V4_DEPENDENCY', line, undefined, access.scope); continue; }
     const subject = keys.map((key, i) => /^[\w$-]+$/.test(key) ? (i ? '.' : '') + key : '[' + JSON.stringify(key) + ']').join('');
-    report(file, 'V4_DEPENDENCY', line, subject);
-    if (lookup(effective, keys) === undefined) report(file, 'MISSING_V4_DEPENDENCY', line, subject);
+    report(file, 'V4_DEPENDENCY', line, subject, access.scope);
+    if (lookup(effective, keys) === undefined) report(file, 'MISSING_V4_DEPENDENCY', line, subject, access.scope);
   }
   // A directive can be the only mention of an inherited workflow. Its ID
   // disappears from the merged hook layer, but still owns the affected forms.
@@ -594,7 +594,7 @@ export function planMigration(options: PlanOptions) {
   const owned = graph.definitions();
   for (const key of unsupportedVocab(owned, replacements))
     report('config', 'NO_V5_READER', 1, 'vocab.' + key, ['vocab', key]);
-  if (overridesToCheck.length || findings.some(f => f.file.startsWith('base/') && f.code === 'DYNAMIC_VALUE')) {
+  if (overridesToCheck.length || findings.some(f => f.file.startsWith('base/') && f.scope)) {
     // Use the same projection as conversion. Containers do not claim
     // unrelated siblings. Explicit replacements still own their subtree.
     let projected: Config = {};
@@ -918,20 +918,26 @@ export function planMigration(options: PlanOptions) {
     const entry = entryScope(scope);
     return !!entry && lookup(owned, entry) !== undefined;
   };
+  const selectedScope = (scope: string[]) => relevant(scope) || directives.some(path => overlaps(path, scope)) ||
+    movedPaths.some(({ source, destination }) => overlaps(source, scope) || overlaps(destination, scope));
+  const inheritedImports = new Set<string>();
   for (const registration of registrations) for (const file of registration.dependencies) baseDependencies.add(file);
   if (snapshot) for (const item of snapshot.contributions) {
-    if (!item.paths?.some(relevant) && !Object.hasOwn(owned, item.subject)) continue;
-    for (const file of dependenciesOf(item.file, snapshot.imports)) baseDependencies.add('base/' + file);
+    if (!item.paths?.some(selectedScope) && !Object.hasOwn(owned, item.subject)) continue;
+    baseDependencies.add('base/' + item.file);
+    for (const child of snapshot.imports.get(item.file) ?? []) {
+      const uses = snapshot.importScopes.get(JSON.stringify([item.file, child]));
+      if (uses && !uses.some(scope => !scope || selectedScope(scope))) continue;
+      // A helper's exports are relative to its consumer, not the config root.
+      for (const file of dependenciesOf(child, snapshot.imports)) inheritedImports.add('base/' + file);
+    }
   }
   for (const finding of findings) {
     if (finding.code === 'OVERRIDE_FLIPPED') continue;
     // A snapshot file can supply both a selected setting and unrelated
     // dynamic defaults. Check the replay and projection at path granularity.
-    if (finding.file.startsWith('base/') && finding.code === 'DYNAMIC_VALUE' && finding.scope) {
-      const scope = finding.scope;
-      if (!relevant(scope) && !directives.some(path => overlaps(path, scope)) &&
-          !movedPaths.some(({ source, destination }) => overlaps(source, scope) || overlaps(destination, scope)))
-        finding.informational = true;
+    if (finding.file.startsWith('base/') && finding.scope && finding.code !== 'SECRET_REVIEW') {
+      if (!inheritedImports.has(finding.file) && !selectedScope(finding.scope)) finding.informational = true;
       continue;
     }
     if (finding.scope && (finding.file === 'config' || finding.file.startsWith('base/'))) {
@@ -949,7 +955,7 @@ export function planMigration(options: PlanOptions) {
     // checks the projected values and emitted forms before publication.
     if (finding.code === 'SECRET_REVIEW' && (finding.file.startsWith('base/') ||
         (finding.file === 'config' && finding.scope && !relevant(finding.scope)))) finding.informational = true;
-    if (finding.file.startsWith('base/') && !baseDependencies.has(finding.file) &&
+    if (finding.file.startsWith('base/') && !baseDependencies.has(finding.file) && !inheritedImports.has(finding.file) &&
         !Object.hasOwn(owned, path.basename(finding.file, path.extname(finding.file)))) finding.informational = true;
     if (finding.file === 'config' && finding.scope && !relevant(finding.scope) &&
         lookup(effective, [finding.scope[0]]) !== undefined && !Object.hasOwn(data.config, finding.scope[0]))

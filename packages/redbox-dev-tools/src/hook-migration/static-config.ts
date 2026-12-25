@@ -75,7 +75,7 @@ function staticParams(ast: ts.SourceFile, name: ts.Identifier) {
 
 // Deliberately small CommonJS subset. No loader, VM, property getters or hook-provided functions.
 export function literals(root: string, files: Set<string>, modules: Map<string, ModuleInfo>, issue: (file: string, code: string, line: number, subject?: string, scope?: string[]) => void,
-    resolved = new Map<string, Set<string>>()) {
+    resolved = new Map<string, Set<string>>(), scopes: (node: ts.Node) => string[][] | undefined = () => undefined) {
   const cache = new Map<string, Value>();
   const complete = new Set<string>();
   const localAssignments = new WeakSet<ts.Node>();
@@ -237,7 +237,7 @@ export function literals(root: string, files: Set<string>, modules: Map<string, 
     const imported = new WeakSet<object>();
     const unresolved = (node: ts.Node) => {
       const line = ast.getLineAndCharacterOfPosition(node.getStart()).line + 1;
-      const paths = builderScopes(ast, node);
+      const paths = scopes(node) ?? builderScopes(ast, node);
       if (!paths.length) issue(file, 'DYNAMIC_WRITE', line);
       for (const path of paths) issue(file, 'DYNAMIC_WRITE', line, undefined, path);
     };
