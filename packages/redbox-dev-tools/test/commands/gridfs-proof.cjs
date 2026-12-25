@@ -1,0 +1,145 @@
+// Standalone opt-in integration test. Only the random disposable container is writable.
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const { execFileSync } = require('node:child_process');
+const { createHash } = require('node:crypto');
+const { buffer } = require('node:stream/consumers');
+const { MongoClient, GridFSBucket } = require('mongodb');
+const { GridFSDriver } = require('@researchdatabox/redbox-core/dist/storage/GridFSDriver');
+const { inventoryScript, liveEvidence } = require('../../dist/hook-migration/live-inventory');
+const digest = bytes => createHash('sha256').update(bytes).digest('hex');
+const docker = (...args) => execFileSync('docker', args, { encoding: 'utf8', timeout: 60000 }).trim();
+const dir = fs.mkdtempSync(path.join(process.argv[2], 'proof-'));
+// v4.6.1 lockfile, @researchdatabox/sails-hook-redbox-storage-mongo 1.4.10.
+// Load the released implementation with inert Sails startup and unrelated export dependencies.
+const source = fs.readFileSync(path.join(process.argv[2], 'package/api/services/MongoStorageService.js'));
+assert.equal(digest(source), 'fe1e0221054f43b591ab00f69c4df24ab7dadc8972576ab79c1f13131c47284a');
+const legacy = { exports: {} };
+require('node:vm').runInNewContext(source.toString(), {
+  exports: legacy.exports,
+  module: legacy,
+  _: require('lodash'),
+  sails: { on() {}, log: { verbose() {} }, config: { record: { attachments: { stageDir: dir } } } },
+  require(id) {
+    if (id === '@researchdatabox/redbox-core-types')
+      return {
+        Services: {
+          Core: {
+            Service: class {
+              exports() {
+                return this;
+              }
+            },
+          },
+        },
+        Attachment: class {},
+      };
+    if (id === 'json2csv') return { transforms: {} };
+    return ['fs', 'util', 'stream', 'mongodb'].includes(id) ? require(id) : {};
+  },
+});
+async function proof() {
+  const id = docker('run', '-d', '--rm', '-p', '127.0.0.1::27017', 'mongo:9.0.4');
+  let client;
+  try {
+    const url = 'mongodb://' + docker('port', id, '27017/tcp') + '/redbox-storage';
+    global.sails = { config: { datastores: { redboxStorage: { url } } } };
+    client = await MongoClient.connect(url);
+    const db = client.db(),
+      portal = client.db('redbox-portal');
+    const v4 = legacy.exports;
+    v4.gridFsBucket = new GridFSBucket(db);
+    const storage = {
+      keyPrefix: '',
+      primaryDisk: 'primary',
+      disks: { primary: { driver: 'gridfs', config: { datastore: 'redboxStorage', bucketName: 'fs' } } },
+    };
+    const disk = new GridFSDriver(storage.disks.primary.config);
+    const oid = 'fixture',
+      bytes = Buffer.alloc(531000, 83);
+    const metadata = { fileId: 'legacy', name: 'study notes.txt', mimeType: 'text/plain', size: bytes.length };
+    fs.writeFileSync(path.join(dir, metadata.fileId), bytes);
+    await v4.addDatastream(oid, { fileId: metadata.fileId, metadata });
+    const key = storage.keyPrefix + oid + '/legacy';
+    const objects = [...(await disk.listAll(oid + '/')).objects];
+    assert.deepEqual(
+      objects.map(o => o.key),
+      [key]
+    );
+    assert.equal(digest(await disk.getBytes(key)), digest(bytes));
+    assert.equal(objects[0].contentType, undefined);
+    assert.equal(objects[0].name, 'legacy');
+    const secret = 'never-output-this';
+    await db
+      .collection('record')
+      .insertOne({
+        metaMetadata: { type: 'rdmp', attachmentFields: ['files'] },
+        workflow: { stage: 'draft' },
+        metadata: { files: [metadata], title: secret },
+      });
+    // RecordController resolves response headers from attachmentFields, not the disk basename.
+    const row = await db.collection('record').findOne({});
+    const download = row.metaMetadata.attachmentFields.flatMap(k => row.metadata[k]).find(f => f.fileId === 'legacy');
+    assert.equal(download.name, 'study notes.txt');
+    assert.equal(download.mimeType, 'text/plain');
+    await portal.collection('brandingconfig').insertOne({ name: 'default' });
+    const role = await portal.collection('role').insertOne({ name: 'Researcher' });
+    await portal.collection('pathrule').insertOne({ role: role.insertedId, path: '/read' });
+    await portal.collection('agendaJobs').insertOne({ name: 'queued', nextRunAt: new Date(), data: secret });
+    await portal.collection('user').insertOne({ email: secret });
+    const snapshot = async () => Promise.all([portal, db].map(async d => (await d.command({ dbHash: 1 })).md5));
+    const before = await snapshot();
+    const script = path.join(dir, 'inventory.js');
+    fs.writeFileSync(script, inventoryScript());
+    docker('cp', script, id + ':/inventory.js');
+    const output = docker(
+      'exec',
+      '-e',
+      'REDBOX_SOURCE_VERSION=4.6.1',
+      id,
+      'mongosh',
+      'redbox-portal',
+      '--quiet',
+      '--norc',
+      '--file',
+      '/inventory.js'
+    );
+    assert(!output.includes(secret));
+    assert.deepEqual(await snapshot(), before);
+    const file = path.join(dir, 'snapshot.json');
+    fs.writeFileSync(file, output);
+    assert.deepEqual(liveEvidence(file, '4.6.1').issues, []);
+    const report = JSON.parse(output);
+    assert.deepEqual(report.attachments, { store: 'fs', count: 1, bytes: bytes.length });
+    assert.deepEqual(report.records, [{ type: 'rdmp', step: 'draft', count: 1 }]);
+    assert.deepEqual(report.rules, [{ path: '/read', role: 'Researcher' }]);
+    assert.deepEqual(report.jobs, ['queued']);
+    const fresh = Buffer.from('new upload');
+    await disk.put(oid + '/fresh', fresh, { contentLength: fresh.length });
+    for (const [fileId, expected] of [
+      ['legacy', bytes],
+      ['fresh', fresh],
+    ]) {
+      assert.equal(digest(await buffer((await v4.getDatastream(oid, fileId)).readstream)), digest(expected));
+    }
+    // A key-only mapping is insufficient for rollback discovery.
+    assert.deepEqual(
+      (await v4.listDatastreams(oid)).map(f => f.filename),
+      [key]
+    );
+    assert.equal((await v4.listDatastreams(oid, 'fresh')).length, 1);
+    console.log('Inventory unchanged. GridFS bytes round-trip. Metadata and rollback listing require review.');
+  } finally {
+    try {
+      await GridFSDriver.dispose();
+      await client?.close();
+    } finally {
+      docker('container', 'rm', '-fv', id);
+    }
+  }
+}
+proof().catch(error => {
+  console.error(error);
+  process.exitCode = 1;
+});

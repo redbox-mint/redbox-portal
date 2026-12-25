@@ -19,6 +19,7 @@ export function reviewed(file: string) {
     v4Base: saved.base,
     v4BaseVersion: saved.snapshot,
     envNames: saved.envPath,
+    liveInventory: saved.livePath,
   });
   const { plan } = review;
   const manifest = loadManifest(plan.out, plan.from, plan.to);

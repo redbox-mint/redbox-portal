@@ -1,3 +1,4 @@
+import { inventoryScript, liveEvidence } from './live-inventory';
 import { resources } from './presentation';
 import { appDefaults } from './app-defaults';
 import { planCode } from './code';
@@ -26,7 +27,7 @@ import { Config, arrayIndex, comparison, dictionary, hasFormSubstitutions, looku
 import { implicitHookName, isExactVersion, renderArchetype, resolveHookVersions, starterFile, starterHashes } from '../templates/hook-archetype';
 
 export interface PlanOptions {
-  from: string; to: string; out: string; v4Base?: string; v4BaseVersion?: string; envNames?: string; decisions?: string;
+  from: string; to: string; out: string; v4Base?: string; v4BaseVersion?: string; envNames?: string; liveInventory?: string; decisions?: string;
 }
 
 const decision = z.strictObject({
@@ -128,8 +129,9 @@ export function planMigration(options: PlanOptions) {
   separate(...roots, out);
   const decisionPath = safePath(options.decisions ?? path.join(out, 'decisions.json'));
   const envPath = options.envNames && safePath(options.envNames);
-  const outputs = ['plan.json', 'plan.md', 'decisions.schema.json', 'decisions.md', 'manifest.json', 'summary.json', 'journal.json'].map(name => path.join(out, name));
-  separate(...roots, decisionPath, ...outputs, ...(envPath ? [envPath] : []));
+  const livePath = options.liveInventory && safePath(options.liveInventory);
+  const outputs = ['live-inventory.js', 'plan.json', 'plan.md', 'decisions.schema.json', 'decisions.md', 'manifest.json', 'summary.json', 'journal.json'].map(name => path.join(out, name));
+  separate(...roots, decisionPath, ...(livePath ? [livePath] : []), ...outputs, ...(envPath ? [envPath] : []));
   const manifest = loadManifest(out, from, to);
   const overridesRoot = safePath(path.join(out, 'overrides'));
   const overrides = fs.existsSync(overridesRoot) ? inventory(overridesRoot) : [];
@@ -535,7 +537,8 @@ export function planMigration(options: PlanOptions) {
   // Contribution evidence survives publication. The reviewed plan separately
   // binds the original destination state and the external ownership manifest.
   const destinationHash = hash(json(destinations));
-  const fingerprint = hash(json({ versions, registryVersion, seeds, stockArrays, stockRegistries, inputs, ...(ports.length ? {ports} : {}), overrides, baseHash, baseVersion, envNames, imageHash }));
+  const live = livePath ? liveEvidence(livePath, baseVersion || image || undefined) : undefined;
+  const fingerprint = hash(json({ liveDigest: live?.digest, versions, registryVersion, seeds, stockArrays, stockRegistries, inputs, ...(ports.length ? {ports} : {}), overrides, baseHash, baseVersion, envNames, imageHash }));
   // Missing references are not evidence that an inherited form is unused.
   // Keep a separate, fingerprinted decision for each inherited ID and the
   // starter placeholder, independent of source contribution exclusions.
@@ -1001,12 +1004,12 @@ export function planMigration(options: PlanOptions) {
   }
   // Hash ownership, excluding the back-reference to the preceding plan.
   const manifestHash = hash(json(manifest ? { ...manifest, planHash: undefined } : null));
-  const plan = { version: 2, destinationHash, decisionPath, envPath, snapshot: options.v4BaseVersion, overrides,
+  const plan = { version: 2, destinationHash, decisionPath, envPath, livePath, live, snapshot: options.v4BaseVersion, overrides,
     manifestHash, registryVersion, identity: { name: source.name, hookName }, ...versions, from, to, out, base, baseHash, baseVersion, envNames, imageSettings, fingerprint,
     providers: code.providers, decisionHash: hash(json(parsed.data)), decisions, inputs, destinations, contributions, operations,
     findings, fields, retention, registrations, configRegistrations, unresolvedRegistrations, dependencies: data.dependencies, mergeOrder: data.order, configDependencies: data.configDependencies,
     knownConfig: comparison(effective), status: { hook: 'untested', data: 'untested', readiness: 'untested' } };
-  const markdown = ['# Static hook migration plan', '', 'Hook, data and readiness checks remain untested.',
+  const markdown = ['# Static hook migration plan', live ? 'Live inventory ' + live.capturedAt + ' ' + live.issues.join(' ') : 'Live inventory untested.', '', 'Hook, data and readiness checks remain untested.',
     'Review base dependencies and secrets first, then resolve config, form and runtime findings.',
     'The config group publishes configuration, forms, presentation resources, package metadata and registrations together.',
     'Check existing Report, NamedQuery, I18nEntry, EmailTemplate, AppConfig and branding rows separately. Seed files do not replace persisted edits.',
@@ -1055,6 +1058,6 @@ export function planMigration(options: PlanOptions) {
     'Example decision with a manual target', json({ id: contributions[0].id, evidence: contributions[0].evidence,
       choice: { action: 'manual', target: 'src/index.ts' } }),
     'Available config keys', registry.join(', '), ''].join('\n');
-  return { plan, defaults, presentation, codeSources: code.sources, markdown, imageEnv, deploymentFiles, dockerStarter: scaffold.get('Dockerfile')!.toString(), hookConfig: data.config, production: data.production, bootstrapSeeds, touchedArrays, baseSolr, baseJobs, baseRules, ineffectiveDirectives, effective, owned, choices: parsed.data.decisions, reports: { 'plan.json': json(plan), 'plan.md': markdown,
+  return { plan, defaults, presentation, codeSources: code.sources, markdown, imageEnv, deploymentFiles, dockerStarter: scaffold.get('Dockerfile')!.toString(), hookConfig: data.config, production: data.production, bootstrapSeeds, touchedArrays, baseSolr, baseJobs, baseRules, ineffectiveDirectives, effective, owned, choices: parsed.data.decisions, reports: { 'live-inventory.js': inventoryScript(), 'plan.json': json(plan), 'plan.md': markdown,
     'decisions.schema.json': json(z.toJSONSchema(schema)), 'decisions.md': guide, ...(!exists ? { 'decisions.json': json(empty) } : {}) } };
 }

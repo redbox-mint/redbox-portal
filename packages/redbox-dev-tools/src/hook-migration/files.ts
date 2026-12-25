@@ -76,6 +76,7 @@ export function publish(out: string, reports: Record<string, string>) {
   fs.mkdirSync(out, { recursive: true, mode: 0o700 });
   for (const name of Object.keys(reports)) {
     const stat = fs.lstatSync(safePath(path.join(out, name)), { throwIfNoEntry: false });
+    if (name === 'live-inventory.js' && stat?.isFile() && fs.readFileSync(path.join(out, name), 'utf8') !== reports[name]) throw Error('Edited inventory script. Preserve it before re-planning.');
     if (stat && (!stat.isFile() || stat.nlink !== 1)) throw Error('Unsafe report destination');
   }
   for (const [name, contents] of Object.entries(reports)) {
