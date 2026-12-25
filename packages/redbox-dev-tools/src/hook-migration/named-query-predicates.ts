@@ -1,5 +1,5 @@
 import { createRequire } from 'node:module';
-import { get, isEqual, isObject, merge, set, toInteger, toNumber } from 'lodash';
+import { escapeRegExp, get, isEqual, isObject, merge, set, toInteger, toNumber } from 'lodash';
 import { Blocked } from './bootstrap';
 import type { Runtime } from './convert';
 import { Config, dictionary, lookup, object } from './static-config';
@@ -42,6 +42,70 @@ function legacyPredicate(query: Config, params: Config, sample: Config) {
   return predicate;
 }
 
+// Waterline normalize-constraint and sails-mongo 2.1.2 build-mongo-where-clause.
+// Keep implicit conjunctions as one dictionary, like the native v5 builder.
+// Unsupported modifiers must not silently become literal document matches.
+const operators = new Map(Object.entries({
+  '<': '$lt', '<=': '$lte', '>': '$gt', '>=': '$gte', '!=': '$ne', in: '$in', nin: '$nin',
+  lessThan: '$lt', lessThanOrEqual: '$lte', greaterThan: '$gt', greaterThanOrEqual: '$gte',
+  not: '$ne', '!': '$ne', '!==': '$ne',
+}));
+
+function waterlineFilter(predicate: Config): Config {
+  const filter = dictionary();
+  for (const [field, criterion] of Object.entries(predicate)) {
+    if (field === 'or' || field === 'and') {
+      if (!Array.isArray(criterion) || !criterion.every(object)) throw new Error();
+      filter['$' + field] = criterion.map(waterlineFilter);
+    } else if (Array.isArray(criterion)) filter[field] = { $in: criterion };
+    else if (!object(criterion)) filter[field] = criterion;
+    else {
+      const constraint = dictionary();
+      for (const [operator, operand] of Object.entries(criterion)) {
+        if (['startsWith', 'endsWith', 'contains', 'like'].includes(operator)) {
+          if (typeof operand !== 'string') throw new Error();
+          const escaped = escapeRegExp(operand);
+          const pattern = operator === 'like' ? escaped.replace(/(^|[^\\])%/g, '$1.*').replace(/\\%/g, '%')
+            : (operator === 'startsWith' ? '' : '.*') + escaped + (operator === 'endsWith' ? '' : '.*');
+          constraint.$regex = '^' + pattern + '$';
+          continue;
+        }
+        const native = operators.get(operator);
+        if (!native || (['$in', '$nin'].includes(native) && !Array.isArray(operand))) throw new Error();
+        constraint[native === '$ne' && Array.isArray(operand) ? '$nin' : native] = operand;
+      }
+      filter[field] = constraint;
+    }
+  }
+  return filter;
+}
+
+// v5 expresses date bounds as comparisons between converted instants. Extract
+// the actual field, operator and literal so UTC bounds compare across formats.
+function comparableFilter(native: Config): Config {
+  if (!Array.isArray(native.$and)) return native;
+  const [filter, expr] = native.$and;
+  const comparisons = lookup(expr, ['$expr', '$and']);
+  if (native.$and.length !== 2 || !object(filter) || !Array.isArray(comparisons)) throw new Error();
+  for (const comparison of comparisons) {
+    const field = lookup(comparison, ['$let', 'vars', 'stored', '$convert', 'input']);
+    const bound = lookup(comparison, ['$let', 'vars', 'bound', '$convert', 'input', '$literal']);
+    const condition = lookup(comparison, ['$let', 'in', '$and', '2']);
+    if (typeof field !== 'string' || !field.startsWith('$') || !object(condition)) throw new Error();
+    const [op] = Object.keys(condition);
+    if (!isEqual(condition[op], ['$$stored', '$$bound'])) throw new Error();
+    const path = field.slice(1);
+    if (op === '$eq') filter[path] = bound;
+    else {
+      const constraints = filter[path] ?? dictionary();
+      if (!object(constraints)) throw new Error();
+      constraints[op] = bound;
+      filter[path] = constraints;
+    }
+  }
+  return filter;
+}
+
 export function checkQueryPredicates(service: Service, legacy: Config, registered: Config) {
   const params = legacy.queryParams ?? {};
   const supplied = dictionary();
@@ -66,11 +130,18 @@ export function checkQueryPredicates(service: Service, legacy: Config, registere
       const sample = { ...supplied };
       for (const key of omitted) delete sample[key];
       const expected = legacyPredicate((legacy.mongoQuery ?? {}) as Config, params as Config, sample);
+      const definitions = (registered.queryParams ?? {}) as unknown as Parameters<Service['setParamsInQuery']>[1];
       const actual = service.setParamsInQuery(
         structuredClone(registered.mongoQuery ?? {}) as Record<string, unknown>,
-        (registered.queryParams ?? {}) as unknown as Parameters<Service['setParamsInQuery']>[1], sample
+        definitions, sample
       );
       if (!isEqual(actual, expected)) throw new Error();
+      // Only record queries bypass Waterline in the v5 execution path.
+      if (registered.collectionName === 'record') {
+        const flattened = service['flattenDeepTargetCriteria'](actual);
+        const native = service['toNativeMongoCriteria'](flattened, definitions);
+        if (!isEqual(waterlineFilter(expected), comparableFilter(native as Config))) throw new Error();
+      }
     }
   } catch {
     throw new Blocked('NAMED_QUERY_PARAMETER_REVIEW');

@@ -77,6 +77,34 @@ describe('migrate-hook publication', function () {
     await assert.rejects(apply(planFile(), false, false), /CORE_DEFAULT_REVIEW agendaQueue.jobs/);
   });
 
+  for (const [name, mongoQuery, queryParams] of [
+    ['startsWith', {}, { title: { path: 'title', type: 'string', required: true, queryType: 'startsWith' } }],
+    ['or', { or: [{ status: 'draft' }, { status: 'review' }] }, {}],
+    ['array shorthand', { status: ['draft', 'review'] }, {}],
+  ] as const) {
+    it('blocks Waterline ' + name + ' when the v5 native record filter differs', async () => {
+      inheritWorkflow();
+      const queries = { byStatus: { collectionName: 'record', mongoQuery, queryParams, resultObjectMapping: {} } };
+      fs.writeFileSync(file('old/config/query.js'), 'exports.namedQuery=' + JSON.stringify(queries) + ';');
+      plan();
+      const { review } = reviewed(planFile());
+      const core = require('@researchdatabox/redbox-core');
+      const native = sinon.spy(core.NamedQueryService.Services.NamedQueryService.prototype, 'toNativeMongoCriteria');
+      assert.throws(() => verifyConfig(core, review, { namedQuery: { queries: structuredClone(queries) } } as any),
+        /NAMED_QUERY_PARAMETER_REVIEW/);
+      assert(native.called);
+      await assert.rejects(apply(planFile(), false, false), /NAMED_QUERY_PARAMETER_REVIEW/);
+      assert(!fs.existsSync(file('review/manifest.json')));
+    });
+  }
+
+  it('accepts explicit Waterline membership and comparison operators translated by v5', async () => {
+    fs.writeFileSync(file('old/config/query.js'), `exports.namedQuery={byStatus:{collectionName:'record',
+      mongoQuery:{status:{in:['draft','review']},year:{'>=':2025}},queryParams:{},resultObjectMapping:{}}};`);
+    plan();
+    await apply(planFile(), false, false);
+  });
+
   it('blocks an untemplated operator that changes v4 numeric equality', async () => {
     const source = file('old/config/query.js');
     const write = (options: object) => fs.writeFileSync(source, 'exports.namedQuery=' + JSON.stringify({
