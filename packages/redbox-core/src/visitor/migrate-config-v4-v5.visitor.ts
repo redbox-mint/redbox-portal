@@ -2804,6 +2804,7 @@ export class MigrationV4ToV5FormConfigVisitor extends FormConfigVisitor {
     if (isLegacyInlineContainer && currentData.component.class === GroupFieldComponentName) {
       currentData.overrides = {
         ...(currentData.overrides ?? {}),
+        ...(!name ? { replaceName: '' } : {}),
         formModeClasses: {
           ...(currentData.overrides?.formModeClasses ?? {}),
           view: {

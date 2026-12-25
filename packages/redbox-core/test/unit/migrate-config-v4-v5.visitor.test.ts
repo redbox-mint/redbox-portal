@@ -1646,6 +1646,23 @@ describe('Migrate v4 to v5 Visitor', async () => {
     );
   });
 
+  it('keeps anonymous inline rows outside the metadata model', async function () {
+    const visitor = new MigrationV4ToV5FormConfigVisitor(testingLogger);
+    const migrated = await visitor.start({
+      data: {
+        name: 'toolbar',
+        fields: [
+          {
+            class: 'Container',
+            compClass: 'GenericGroupComponent',
+            definition: { cssClass: 'form-inline', fields: [{ class: 'TextField', definition: { name: 'title' } }] },
+          },
+        ],
+      },
+    });
+    expect(migrated.componentDefinitions[0].overrides?.replaceName).to.equal('');
+  });
+
   it('maps legacy form-inline groups to ActionRowLayout with InlineLayout children', async function () {
     const visitor = new MigrationV4ToV5FormConfigVisitor(testingLogger);
     const migrated = await visitor.start({

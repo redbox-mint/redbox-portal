@@ -16,6 +16,15 @@ const Field = require('../resources/v4-migration/field-base.cjs');
 const fixtures = require('../resources/v4-migration/fixtures.cjs');
 
 describe('v4.6.1 behavioural reference', () => {
+  it('distinguishes specialist shapes from an unsupported control with an empty default', () => {
+    const classes = ['DataLocation', 'RelatedFileUpload', 'ANDSVocab', 'PublishDataLocationSelector', 'MapField', 'Custom'];
+    const graph = new LegacyFormGraph({
+      fields: classes.map(name => ({ class: name, definition: { name, defaultValue: '' } })),
+    });
+    assert.deepEqual([...graph.fields.values()].map(field => field.shape),
+      ['array', 'array', 'array', 'array', 'object', 'unknown']);
+  });
+
   it('compares legacy subscription output with migrated v5 JSONata', async () => {
     const visitor = new MigrationV4ToV5FormConfigVisitor(logger);
     const migrated = await visitor.start({ data: fixtures.metadata });

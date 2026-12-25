@@ -61,7 +61,7 @@ export interface LegacyField {
   id?: string;
   hasVisibilityCriteria: boolean;
   publishesValueUpdate: boolean;
-  shape: 'array' | 'string' | 'boolean' | 'object';
+  shape: 'array' | 'string' | 'boolean' | 'object' | 'unknown';
   unmatchedGroup?: boolean;
   textCollection?: 'required' | 'optional';
   rowTemplate: boolean;
@@ -73,6 +73,9 @@ function legacyShape(raw: Legacy, type: string): LegacyField['shape'] {
   const d = raw.definition ?? {};
   const control = String(d.controlType ?? '').toLowerCase();
   const value = d.value ?? d.defaultValue ?? d.options?.[0]?.value;
+  if (['DataLocation', 'RelatedFileUpload', 'ANDSVocab', 'PublishDataLocationSelector'].includes(raw.class))
+    return 'array';
+  if (raw.class === 'MapField') return 'object';
   if (/Toggle/.test(type) || control === 'toggle') return 'boolean';
   // SelectionField creates a FormArray even for a single checkbox option.
   if (
@@ -84,7 +87,20 @@ function legacyShape(raw: Legacy, type: string): LegacyField['shape'] {
     return 'array';
   if (d.storeValueAndLabel || /Group|RelatedObject|MetadataRetriever|Contributor/.test(type)) return 'object';
   if (/Checkbox/i.test(type) || control === 'checkbox' || typeof value === 'boolean') return 'boolean';
-  return value && typeof value === 'object' ? 'object' : 'string';
+  if (value && typeof value === 'object') return 'object';
+  if (
+    [
+      'TextField',
+      'TextArea',
+      'MarkdownTextArea',
+      'DateTime',
+      'SelectionField',
+      'LinkValueComponent',
+      'VocabField',
+    ].includes(raw.class)
+  )
+    return 'string';
+  return 'unknown';
 }
 
 export interface MigrationTransition {
