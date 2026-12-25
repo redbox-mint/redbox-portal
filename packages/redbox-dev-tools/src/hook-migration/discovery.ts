@@ -1,4 +1,4 @@
-import { credentialSink } from './port-checks';
+import { credentialComment, credentialSink } from './port-checks';
 import { exportScopes } from './export-scopes';
 import { resolveLocal } from './local-module';
 import { checkArrayEntries } from './array-entries';
@@ -269,6 +269,9 @@ export function discover(root: string, inputs: Input[], report: Report, base = f
     if (info) {
       const { ast } = info;
       const lineAt = (pos: number) => ast.getLineAndCharacterOfPosition(pos).line + 1;
+      // The read-only v4 base contributes effective settings only. Its comments never ship.
+      const comment = base ? undefined : credentialComment(ast);
+      if (comment !== undefined) report(file, 'SECRET_REVIEW', lineAt(comment));
       const entry = file === entryFile;
       for (const write of writesOf(ast)) {
         const line = lineAt(write.node.getStart());

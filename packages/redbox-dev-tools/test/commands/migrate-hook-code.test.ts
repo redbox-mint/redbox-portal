@@ -322,11 +322,52 @@ describe('migrate-hook code and lifecycle', function () {
     );
   });
 
+  it('requires explicitly exported v4 core methods on the registered port', async () => {
+    const source = 'typescript/api/controllers/ClientController.ts',
+      target = 'src/ports/client.ts';
+    const legacy = `import {Controllers as controllers} from '@researchdatabox/redbox-core-types';
+      export module Controllers {export class Client extends controllers.Core.Controller {
+        protected _exportedMethods=['info','respond'];
+        public info(req,res){return this.respond(req,res)}
+      }} module.exports=new Controllers.Client().exports();`;
+    const read = (code: string) => publicMethods(ts.createSourceFile('client.ts', code, ts.ScriptTarget.Latest, true));
+    assert.deepEqual(read(legacy), ['info', 'respond']);
+    assert.equal(read(legacy.replace('controllers.Core.Controller', 'other.Core.Controller')), undefined);
+    write(
+      'old/package.json',
+      json({ ...readJson(file('old/package.json')), dependencies: { '@researchdatabox/redbox-core-types': '4.6.1' } })
+    );
+    assert.deepEqual(read(legacy.replace('export class', '@PopulateExportedMethods export class')), ['info']);
+    write('old/' + source, legacy);
+    write('new/' + target, 'export default {info(){return true}}');
+    reviewPorts({ [source]: target });
+    await assert.rejects(apply(saved(), false, false), /PORT_METHOD_REVIEW/);
+    write('new/' + target, 'export default {info(){return true},respond(){return true}}');
+    reviewPorts({ [source]: target });
+    await apply(saved(), false, false);
+  });
+
+  it('allows runtime ONI headers and stock AdminController redactions but scans comments', () => {
+    const check = (src: string) => credentialInCode(ts.createSourceFile('port.ts', src, ts.ScriptTarget.Latest, true));
+    const oni = fs.readFileSync(path.join(__dirname, '../../../redbox-core/src/services/oni-v2/connection.ts'), 'utf8');
+    assert(!check(oni));
+    assert(check(oni.replace('config.adminToken', "config.adminToken || 'fixture'")));
+    assert(!check('user.token = _.isEmpty(user.token) ? null : "user-has-token-but-is-suppressed";'));
+    assert(!check("user.token='***';user.password='';"));
+    assert(check("user.token='user-has-token-but-is-suppressed-extra';"));
+    assert(check("const a=1; /* password: 'fixture' */"));
+    assert(!check(`const sample="// password = 'fixture'";`));
+    assert.equal(readJson(file('new/tsconfig.json')).compilerOptions.removeComments, true);
+  });
+
   it('checks keyed OAuth writes and transformed defaults across discovery, manual ports and npm output', async () => {
     const source = 'api/services/Local.js',
       target = 'src/ports/local.ts';
     for (const dir of ['clean', 'actual']) write(dir + '/package.json', json({ name: 'sample', version: '1.0.0' }));
     for (const body of [
+      "return {Authorization:'token fixture-00001111222233334444555566667777',Accept:'application/json'}",
+      "return {Authorization:`Bearer ${config.adminToken || 'fixture'}`,Accept:'application/json'}",
+      "// const password = 'fixture';\n return true;",
       "new URLSearchParams([['client_secret','fixture']]);",
       "new URLSearchParams('grant_type=password&client%5Fsecret=fixture');",
       'fetch(url,{method:"POST",body:`grant_type=client_credentials&client_id=${process.env.ID}&client_secret=fixture`});',

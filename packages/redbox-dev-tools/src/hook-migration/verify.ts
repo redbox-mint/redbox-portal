@@ -1,5 +1,5 @@
 import { verifyServiceRuntime } from './service-runtime';
-import { credentialExpression, credentialSink, propertyKey } from './port-checks';
+import { credentialComment, credentialExpression, credentialSink, propertyKey, textualCredential } from './port-checks';
 import { withProviders } from './registrations';
 import { verifyBootstrap } from './bootstrap';
 import * as fs from 'node:fs';
@@ -99,6 +99,7 @@ function checkPackedConfig(name: string, source: string) {
     ts.forEachChild(node, child => inspect(child, keys, endpoint));
   }
   const ast = ts.createSourceFile(name, source, ts.ScriptTarget.Latest, true, ts.ScriptKind.JS);
+  if (credentialComment(ast) !== undefined) throw new Blocked('PACKAGE_SECRET_REVIEW ' + name);
   inspect(ast, module ? [module[1]] : []);
 }
 
@@ -128,9 +129,7 @@ function packedFiles(root: string) {
     if (!/\.(?:[cm]?js|json)$/i.test(name)) for (const line of source.split(/\r?\n/)) checkPackedUrls(name, line);
     if (
       /BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY/.test(source) ||
-      !/\.(?:[cm]?js|json)$/i.test(name) && [...source.matchAll(/["']?([\w.-]{1,120})["']?\s*[:=]\s*["']([^"'\n]+)["']/g)].some(([, key, value]) =>
-        credentialPath([key], value)
-      )
+      !/\.(?:[cm]?js|json)$/i.test(name) && textualCredential(source)
     ) {
       throw new Blocked('PACKAGE_SECRET_REVIEW ' + name);
     }

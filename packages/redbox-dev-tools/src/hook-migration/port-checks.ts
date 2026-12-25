@@ -1,3 +1,4 @@
+import { hash } from './files';
 import { v4Exports } from './v4-exports';
 import { memberPath, resolveLiteral } from './bindings';
 import * as ts from 'typescript';
@@ -61,7 +62,7 @@ export function credentialExpression(keys: string[], expression: ts.Expression, 
   const path = header ? ['headers', key] : keys;
   const active = new Set<ts.Node>();
   function literal(text: string | undefined, before: boolean, after: boolean) {
-    if (!text) return false;
+    if (!text || text === '***' || text === 'user-has-token-but-is-suppressed') return false;
     if ((!before && scheme.test(text)) || (before && after && text === ':')) return false;
     return credentialPath(path, text) || !!extra?.(text);
   }
@@ -215,6 +216,42 @@ function headerWriter(receiver: ts.Expression) {
     : /(?:headers|params|formData|form|req|res|request|response)$/i.test(receiver.getText());
 }
 
+export function textualCredential(source: string) {
+  for (const [, key, value] of source.matchAll(/["']?([\w.-]{1,120})["']?\s*[:=]\s*["'`]([^"'`\n]+)["'`]/g))
+    if (credentialPath([key], value) && value !== '***' && value !== 'user-has-token-but-is-suppressed') return true;
+  return false;
+}
+
+// Exact example-response comments in v4.6.1 FigshareService.ts, lines 1774 and 1807.
+// A changed response or another comment in the same trivia still needs review.
+const sampleReplies = new Set([
+  'e116132e0e63acf1767b88f4f29b7a69fd812851115c69bf69d12713cbc4b2dd',
+  'e46c517e774cbd4fb39e73451e256c9825fc0793054ff5f2381e965e5eb01d19',
+]);
+
+// Use parser token boundaries so comment markers in strings and regular
+// expressions cannot hide real comments or turn source text into a comment.
+export function credentialComment(ast: ts.SourceFile): number | undefined {
+  if (!ast.text.includes('//') && !ast.text.includes('/*')) return;
+  function visit(node: ts.Node): number | undefined {
+    if (node.kind <= ts.SyntaxKind.LastToken) {
+      const trivia = ast.text.slice(node.pos, node.getStart(ast));
+      if (textualCredential(trivia)) {
+        const remaining = trivia.replace(/\/\*[\s\S]*?\*\//g, comment =>
+          sampleReplies.has(hash(comment.replace(/\r\n/g, '\n'))) ? '' : comment
+        );
+        if (textualCredential(remaining)) return node.pos;
+      }
+      return;
+    }
+    for (const child of node.getChildren(ast)) {
+      const hit = visit(child);
+      if (hit !== undefined) return hit;
+    }
+  }
+  return visit(ast);
+}
+
 export function credentialSink(node: ts.Node): boolean {
   // Form bodies can be posted directly or stored independently of the HTTP client.
   if (ts.isStringLiteralLike(node) || ts.isTemplateExpression(node)) {
@@ -227,10 +264,16 @@ export function credentialSink(node: ts.Node): boolean {
     )
       return true;
   }
-  if (ts.isStringLiteralLike(node)) {
-    const basic = /^Basic\s+([a-z0-9+/]+={0,2})$/i.exec(node.text.trim());
-    if (basic && Buffer.from(basic[1], 'base64').includes(58)) return true;
-    if (/^Bearer\s+[\w.~+\/-]{20,}=*$/i.test(node.text.trim())) return true;
+  if (ts.isStringLiteralLike(node) || ts.isTemplateExpression(node)) {
+    const prefix = ts.isTemplateExpression(node) ? node.head.text : node.text;
+    const auth = /^(\S+\s+)(.*)$/s.exec(prefix.trimStart());
+    if (auth && scheme.test(auth[1])) {
+      if (ts.isTemplateExpression(node) && credentialExpression(['headers', 'authorization'], node)) return true;
+      const token = auth[2].trim();
+      if (/^[\w.~+\/-]{20,}=*$/.test(token)) return true;
+      if (/^basic\s/i.test(auth[1]) && /^[a-z0-9+/]+={0,2}$/i.test(token) && Buffer.from(token, 'base64').includes(58))
+        return true;
+    }
   }
   if (ts.isNewExpression(node) && node.arguments?.length && httpContainers.has(node.expression.getText()))
     return constructorCredentials(node.arguments[0]);
@@ -289,7 +332,7 @@ export function credentialInCode(ast: ts.SourceFile) {
   function inspect(node: ts.Node): boolean {
     return credentialSink(node) || !!ts.forEachChild(node, inspect);
   }
-  return inspect(ast);
+  return credentialComment(ast) !== undefined || inspect(ast);
 }
 
 export function implemented(fn: ts.Node) {

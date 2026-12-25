@@ -53,6 +53,70 @@ class Core {
 }
 `;
 
+// Own prototype methods captured from v4.6.1 core/src/Core{Controller,Service}.ts.
+// Only explicitly requested inherited methods belong to the hook contract.
+const bases = {
+  Controller: [
+    'processDynamicImports',
+    'onDynamicImportsCompleted',
+    'exports',
+    '_handleRequest',
+    'index',
+    '_getResolvedView',
+    '_getResolvedLayout',
+    'sendView',
+    'respond',
+    'isAjax',
+    'ajaxOk',
+    'ajaxFail',
+    'apiFail',
+    'apiRespond',
+    'ajaxRespond',
+    'getNg2Apps',
+  ],
+  Service: [
+    'getObservable',
+    'exec',
+    'processDynamicImports',
+    'onDynamicImportsCompleted',
+    'exports',
+    'metTriggerCondition',
+    'sleep',
+    'convertToType',
+  ],
+};
+
+function inheritedMethods(cls: ts.ClassDeclaration): string[] {
+  const base = cls.heritageClauses?.find(h => h.token === ts.SyntaxKind.ExtendsKeyword)?.types[0].expression;
+  if (
+    !base ||
+    !ts.isPropertyAccessExpression(base) ||
+    !ts.isPropertyAccessExpression(base.expression) ||
+    base.expression.name.text !== 'Core' ||
+    !ts.isIdentifier(base.expression.expression)
+  )
+    return [];
+  const name = base.name.text;
+  if (name !== 'Controller' && name !== 'Service') return [];
+  const alias = base.expression.expression.text;
+  for (const statement of cls.getSourceFile().statements) {
+    if (
+      !ts.isImportDeclaration(statement) ||
+      !ts.isStringLiteral(statement.moduleSpecifier) ||
+      statement.moduleSpecifier.text !== '@researchdatabox/redbox-core-types'
+    )
+      continue;
+    const bindings = statement.importClause?.namedBindings;
+    if (
+      bindings &&
+      ts.isNamedImports(bindings) &&
+      bindings.elements.some(el => el.name.text === alias && (el.propertyName ?? el.name).text === name + 's')
+    )
+      return bases[name];
+  }
+  return [];
+}
+
 // Compile a declaration-only copy. Never evaluate hook expressions, constructors,
 // imports, method bodies or decorators. Only JSON-quoted names enter the script.
 export function v4Exports(cls: ts.ClassDeclaration) {
@@ -85,11 +149,21 @@ export function v4Exports(cls: ts.ClassDeclaration) {
       }
     }
   }
-  if (!decorated && (!explicit || explicit.some(name => !prototype.includes(name) && !fields.includes(name)))) return;
+  const base = inheritedMethods(cls);
+  const inherited = decorated ? [] : (explicit?.filter(name => base.includes(name)) ?? []);
+  if (
+    !decorated &&
+    (!explicit ||
+      explicit.some(name => !prototype.includes(name) && !fields.includes(name) && !inherited.includes(name)))
+  )
+    return;
   const source =
     runtime +
     `
-    class Hook extends Core {
+    class Base extends Core {
+      ${inherited.map(name => '[' + JSON.stringify(name) + ']() {}').join('\n')}
+    }
+    class Hook extends Base {
       _exportedMethods = ${JSON.stringify(explicit ?? [])};
       ${fields.map(name => '[' + JSON.stringify(name) + '] = () => {};').join('\n')}
       ${prototype.map(name => '[' + JSON.stringify(name) + ']() {}').join('\n')}
