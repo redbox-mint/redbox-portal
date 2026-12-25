@@ -217,6 +217,61 @@ describe('migrate-hook publication', function () {
     assert.deepEqual(config.policies, { RecordController: { delete: ['noCache', 'checkAuth', 'isAuthenticated'] } });
   });
 
+  it('publishes object rest from a JSON mail dependency in full and scoped migrations', async () => {
+    inheritWorkflow();
+    fs.writeFileSync(file('old/mail.json'), JSON.stringify({
+      from: 'info@example.edu', host: 'smtp.example.org', port: 25, secure: false,
+    }));
+    fs.writeFileSync(file('old/config/mail.js'), `
+      const { from, ...serverOptions } = require('../mail.json');
+      exports.emailnotification={settings:{serverOptions},defaults:{from}};
+    `);
+    for (const scoped of [false, true]) {
+      assert.deepEqual(plan().configDependencies, ['mail.json']);
+      await apply(planFile(), scoped, false);
+      const { config } = await convert(reviewed(planFile()).review);
+      assert.deepEqual(config.emailnotification, {
+        settings: { serverOptions: { host: 'smtp.example.org', port: 25, secure: false, tls: { rejectUnauthorized: true } } },
+        defaults: { from: 'info@example.edu' },
+      });
+    }
+  });
+
+  it('handles nested destructuring rest, computed renames, elisions and assignment defaults', async () => {
+    fs.unlinkSync(file('old/config/settings.js'));
+    fs.writeFileSync(file('old/config/site.js'), `
+      const key='group';
+      const { [key]: { name: title, missing: count = 3, ...details }, ...outer } =
+        {group:{name:'test', missing:undefined, keep:false}, extra:42};
+      const [, ...[first=2, ...tail]] = [1,undefined,3,4];
+      const [letter,...letters] = 'abc';
+      const {0: zero, length, ...indices} = [7,8];
+      let id, remaining, value, more;
+      ({id=42, ...remaining} = {active:true});
+      [value, ...more] = [0,1,2];
+      exports.appmode={title,count,details,outer,first,tail,letter,letters,zero,length,indices,id,remaining,value,more};
+    `);
+    plan();
+    await apply(planFile(), false, false);
+    const { config } = await convert(reviewed(planFile()).review);
+    assert.deepEqual(config.appmode, {
+      title: 'test', count: 3, details: { keep: false }, outer: { extra: 42 }, first: 2, tail: [3, 4],
+      letter: 'a', letters: ['b', 'c'], zero: 7, length: 2, indices: { 1: 8 },
+      id: 42, remaining: { active: true }, value: 0, more: [1, 2],
+    });
+  });
+
+  it('blocks dynamic destructuring rest and unsafe exclusions', async () => {
+    for (const decl of [
+      '{[key]:removed,...rest}={keep:1}', '{constructor:removed,...rest}={keep:1}',
+      '{...rest}={keep:process.env.VALUE}', '[,...rest]=[0,readValue()]', '[...rest]=unknown()',
+    ]) {
+      fs.writeFileSync(file('old/config/site.js'), 'const ' + decl + ';exports.appmode={rest};');
+      assert(plan().findings.some(f => f.code === 'DYNAMIC_VALUE'), decl);
+      await assert.rejects(apply(planFile(), true, false), /DYNAMIC_VALUE/);
+    }
+  });
+
   it('keeps destructuring defaults from masking unresolved inputs or unsafe keys', async () => {
     const source = file('old/config/site.js');
     for (const decl of [

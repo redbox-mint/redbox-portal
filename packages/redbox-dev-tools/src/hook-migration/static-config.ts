@@ -78,6 +78,15 @@ export function literals(root: string, files: Set<string>, modules: Map<string, 
     resolved = new Map<string, Set<string>>()) {
   const cache = new Map<string, Value>();
   const complete = new Set<string>();
+  // The evaluator also uses undefined for unknown expressions. Record only
+  // proven undefined slots so defaults cannot conceal a dynamic initializer.
+  const definedMissing = new WeakMap<object, Set<string>>();
+  function markMissing(container: object, key: string, missing: boolean) {
+    if (!missing) return definedMissing.get(container)?.delete(key);
+    const keys = definedMissing.get(container) ?? new Set<string>();
+    keys.add(key);
+    definedMissing.set(container, keys);
+  }
   function load(file: string): Value {
     if (cache.has(file)) return cache.get(file);
     cache.set(file, undefined);
@@ -108,6 +117,18 @@ export function literals(root: string, files: Set<string>, modules: Map<string, 
       const value = decode(node);
       if (value === undefined) literalModule = false;
       return value;
+    }
+    function literalSlot(container: object, key: string, expr: ts.Expression) {
+      const missing = ts.isIdentifier(expr) && expr.text === 'undefined' && !bindings.has('undefined');
+      markMissing(container, key, missing);
+      return missing ? undefined : evaluate(expr);
+    }
+    function append(items: Value[], source: Value[], start = 0) {
+      for (let i = start; i < source.length; i++) {
+        if (!Object.hasOwn(source, i) || definedMissing.get(source)?.has(String(i)))
+          markMissing(items, String(items.length), true);
+        items.push(source[i]);
+      }
     }
     function decode(node: ts.Expression): Value {
       if (ts.isParenthesizedExpression(node) || ts.isAsExpression(node)) return evaluate(node.expression);
@@ -149,8 +170,8 @@ export function literals(root: string, files: Set<string>, modules: Map<string, 
           else if (ts.isSpreadElement(item)) {
             const source = evaluate(item.expression);
             if (!Array.isArray(source)) return undefined;
-            for (const child of source) items.push(child);
-          } else items.push(evaluate(item));
+            append(items, source);
+          } else items.push(literalSlot(items, String(items.length), item));
         }
         return items;
       }
@@ -160,6 +181,8 @@ export function literals(root: string, files: Set<string>, modules: Map<string, 
           if (ts.isSpreadAssignment(item)) {
             const source = evaluate(item.expression);
             if (object(source)) {
+              for (const key of Object.keys(source))
+                markMissing(value, key, !!definedMissing.get(source)?.has(key));
               Object.assign(value, source);
               continue;
             }
@@ -167,7 +190,7 @@ export function literals(root: string, files: Set<string>, modules: Map<string, 
             issue(file, 'DYNAMIC_PROPERTY', ast.getLineAndCharacterOfPosition(item.getStart()).line + 1);
           } else if ((ts.isPropertyAssignment(item) || ts.isShorthandPropertyAssignment(item))
               && (ts.isIdentifier(item.name) || ts.isStringLiteralLike(item.name) || ts.isNumericLiteral(item.name)) && !unsafe.has(item.name.text)) {
-            value[item.name.text] = evaluate(ts.isPropertyAssignment(item) ? item.initializer : item.name);
+            value[item.name.text] = literalSlot(value, item.name.text, ts.isPropertyAssignment(item) ? item.initializer : item.name);
           } else issue(file, 'DYNAMIC_PROPERTY', ast.getLineAndCharacterOfPosition(item.getStart()).line + 1);
         }
         return value;
@@ -228,6 +251,7 @@ export function literals(root: string, files: Set<string>, modules: Map<string, 
       let cyclic = false;
       visitValues(value, (_, child) => { if (child === parent) cyclic = true; });
       if (cyclic) return false;
+      markMissing(parent, key, false);
       (parent as Config)[key] = value;
       return true;
     }
@@ -255,33 +279,80 @@ export function literals(root: string, files: Set<string>, modules: Map<string, 
         if (lookup(target[index], [left.name.text]) === expected) target.splice(index, 1);
       }
     }
-    function bind(name: ts.BindingName, source: Value) {
-      if (ts.isIdentifier(name)) {
+    // Binding declarations and assignment patterns have different TS nodes
+    // but consume the same keys, iterator positions and lazy defaults.
+    function bind(name: ts.BindingName | ts.Expression, source: Value, declaration = true): boolean {
+      if (ts.isIdentifier(name) && declaration) {
         bindings.set(name.text, source);
-        return;
+        return true;
       }
-      const array = ts.isArrayBindingPattern(name);
-      if (!source || typeof source !== 'object' || array !== Array.isArray(source)) {
-        literalModule = false;
-        return;
-      }
-      for (const [index, element] of name.elements.entries()) {
+      const array = ts.isArrayBindingPattern(name) || ts.isArrayLiteralExpression(name);
+      if (!array && !ts.isObjectBindingPattern(name) && !ts.isObjectLiteralExpression(name))
+        return assign(name, source);
+      if (source == null) return false;
+      const items = Array.isArray(source) ? source : typeof source === 'string' ? Array.from(source) : undefined;
+      if (array && !items) return false;
+      // Object patterns use own string indices, whereas array patterns iterate
+      // strings by code point. Never read inherited properties or accessors.
+      const data: Config = Object(array ? items : source);
+      const consumed = new Set<string>();
+      const elements = ts.isObjectLiteralExpression(name) ? name.properties : name.elements;
+      for (const [index, element] of elements.entries()) {
         if (ts.isOmittedExpression(element)) continue;
-        const property = element.propertyName ?? element.name;
-        const key = array ? String(index) :
-          ts.isIdentifier(property) || ts.isStringLiteralLike(property) || ts.isNumericLiteral(property)
-            ? property.text : undefined;
-        if (element.dotDotDotToken || key === undefined || unsafe.has(key) ||
-            (!Object.hasOwn(source, key) && Object.hasOwn(Object.prototype, key))) {
-          literalModule = false;
-          continue;
+        let target: ts.BindingName | ts.Expression;
+        let property: ts.PropertyName | undefined;
+        let fallback: ts.Expression | undefined;
+        const rest = ts.isSpreadAssignment(element) || ts.isSpreadElement(element);
+        if (ts.isBindingElement(element)) {
+          target = element.name;
+          property = element.propertyName;
+          fallback = element.initializer;
+        } else if (rest) target = element.expression;
+        else if (ts.isPropertyAssignment(element)) {
+          property = element.name;
+          target = element.initializer;
+        } else if (ts.isShorthandPropertyAssignment(element)) {
+          target = element.name;
+          fallback = element.objectAssignmentInitializer;
+        } else if (ts.isExpression(element)) target = element;
+        else return false;
+        if (ts.isBinaryExpression(target) && target.operatorToken.kind === ts.SyntaxKind.EqualsToken) {
+          fallback = target.right;
+          handled.add(target);
+          target = target.left;
         }
-        // An own undefined is also the evaluator's marker for an unresolved
-        // expression. Never hide it behind a default intended for missing data.
-        const value = element.initializer && !Object.hasOwn(source, key)
-          ? evaluate(element.initializer) : lookup(source, [key]);
-        bind(element.name, value);
+        if (rest || (ts.isBindingElement(element) && element.dotDotDotToken)) {
+          if (index !== elements.length - 1 || fallback) return false;
+          if (array && items) {
+            const tail: Value[] = [];
+            append(tail, items, index);
+            return bind(target, tail, declaration);
+          }
+          const remaining = dictionary();
+          for (const key of Object.keys(data)) {
+            if (unsafe.has(key)) return false;
+            if (consumed.has(key)) continue;
+            remaining[key] = data[key];
+            if (definedMissing.get(data)?.has(key)) markMissing(remaining, key, true);
+          }
+          return bind(target, remaining, declaration);
+        }
+        let key: string;
+        if (array) key = String(index);
+        else if (property && ts.isComputedPropertyName(property)) {
+          const computed = evaluate(property.expression);
+          if (computed === undefined || (computed !== null && typeof computed === 'object')) return false;
+          key = String(computed);
+        } else if (property) key = property.text;
+        else if (ts.isIdentifier(target)) key = target.text;
+        else return false;
+        if (unsafe.has(key) || (!Object.hasOwn(data, key) && (key in data || Object.hasOwn(Object.prototype, key)))) return false;
+        consumed.add(key);
+        const missing = !Object.hasOwn(data, key) || definedMissing.get(data)?.has(key);
+        const value = missing ? fallback && evaluate(fallback) : data[key];
+        if (!bind(target, value, declaration)) return false;
       }
+      return true;
     }
     for (const stmt of ast.statements) {
       if (ts.isVariableStatement(stmt)) {
@@ -294,13 +365,15 @@ export function literals(root: string, files: Set<string>, modules: Map<string, 
             params.set(decl.name.text, new URLSearchParams());
             continue;
           }
-          bind(decl.name, decl.initializer && evaluate(decl.initializer));
+          if (!bind(decl.name, decl.initializer && evaluate(decl.initializer))) literalModule = false;
         }
         continue;
       }
       if (!ts.isExpressionStatement(stmt)) { literalModule = false; continue; }
       if (ts.isStringLiteralLike(stmt.expression)) continue;
-      if (!ts.isBinaryExpression(stmt.expression)) {
+      let expression = stmt.expression;
+      while (ts.isParenthesizedExpression(expression)) expression = expression.expression;
+      if (!ts.isBinaryExpression(expression)) {
         const call = stmt.expression;
         if (ts.isCallExpression(call) && ts.isPropertyAccessExpression(call.expression) &&
             ts.isIdentifier(call.expression.expression)) {
@@ -321,8 +394,8 @@ export function literals(root: string, files: Set<string>, modules: Map<string, 
         if (ts.isCallExpression(stmt.expression)) modelEdit(stmt.expression);
         continue;
       }
-      const { left, right, operatorToken } = stmt.expression;
-      if (operatorToken.kind === ts.SyntaxKind.EqualsToken && assign(left, evaluate(right))) handled.add(stmt.expression);
+      const { left, right, operatorToken } = expression;
+      if (operatorToken.kind === ts.SyntaxKind.EqualsToken && bind(left, evaluate(right), false)) handled.add(expression);
       else literalModule = false;
     }
     for (const write of writesOf(ast)) {
