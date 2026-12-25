@@ -1,3 +1,4 @@
+import { v4Exports } from './v4-exports';
 import { memberPath, resolveLiteral } from './bindings';
 import * as ts from 'typescript';
 import { credentialHeader, credentialPath, isDiscoveryList } from './static-config';
@@ -168,9 +169,32 @@ const httpContainers = new Set(['URLSearchParams', 'Headers', 'FormData']);
 
 function constructorCredentials(input: ts.Expression) {
   const value = resolveLiteral(input);
-  if (ts.isStringLiteralLike(value)) {
-    const fields = new URLSearchParams(value.text);
-    for (const [key, part] of fields) if (credentialPath(['headers', key], part)) return true;
+  if (ts.isStringLiteralLike(value) || ts.isTemplateExpression(value)) {
+    // Keep interpolation boundaries through form decoding. A runtime value
+    // is safe only if its own contributing expressions are also safe.
+    const spans = ts.isTemplateExpression(value) ? value.templateSpans : [];
+    // Reserve NUL for interpolation boundaries, including after percent decoding.
+    if (
+      ts.isTemplateExpression(value) &&
+      [value.head, ...spans.map(span => span.literal)].some(part => /%00|\x00/.test(part.text))
+    )
+      return true;
+    const text = ts.isTemplateExpression(value)
+      ? value.head.text + spans.map((span, i) => '\x00' + i + '\x00' + span.literal.text).join('')
+      : value.text;
+    for (const [key, part] of new URLSearchParams(text)) {
+      const keys = ['headers', key];
+      if (!spans.length) {
+        if (credentialPath(keys, part)) return true;
+        continue;
+      }
+      for (const match of part.matchAll(/\x00(\d+)\x00/g)) {
+        const span = spans[Number(match[1])];
+        if (!span || credentialExpression(keys, span.expression)) return true;
+      }
+      if (credentialPath(keys, part.replace(/\x00\d+\x00/g, ''))) return true;
+    }
+    return false;
   }
   if (ts.isArrayLiteralExpression(value))
     return value.elements.some(element => {
@@ -190,8 +214,11 @@ function headerWriter(receiver: ts.Expression) {
 }
 
 export function credentialSink(node: ts.Node): boolean {
-  if ((ts.isStringLiteralLike(node) || ts.isTemplateHead(node)) && /^\s*(?:Bearer|Basic)\s+\S/i.test(node.text))
-    return true;
+  if (ts.isStringLiteralLike(node)) {
+    const basic = /^Basic\s+([a-z0-9+/]+={0,2})$/i.exec(node.text.trim());
+    if (basic && Buffer.from(basic[1], 'base64').includes(58)) return true;
+    if (/^Bearer\s+[\w.~+\/-]{20,}=*$/i.test(node.text.trim())) return true;
+  }
   if (ts.isNewExpression(node) && node.arguments?.length && httpContainers.has(node.expression.getText()))
     return constructorCredentials(node.arguments[0]);
   if (ts.isCallExpression(node) && node.arguments.length >= 2) {
@@ -360,31 +387,9 @@ export function publicMethods(ast: ts.SourceFile) {
               )
           : []
       );
-      const lists = classes.flatMap(cls =>
-        cls.members.filter(ts.isPropertyDeclaration).filter(prop => prop.name.getText() === '_exportedMethods')
-      );
-      if (classes.length !== 1 || lists.length > 1) uncertain = true;
-      else if (lists.length) visit(lists[0]);
-      else if (
-        ts
-          .getDecorators(classes[0])
-          ?.some(d => ts.isIdentifier(d.expression) && d.expression.text === 'PopulateExportedMethods')
-      ) {
-        // v4.6.1 core/src/decorator/PopulateExportedMethods.decorator.ts enumerates
-        // own prototype functions, including TS private methods after erasure.
-        for (const member of classes[0].members) {
-          if (
-            !ts.isMethodDeclaration(member) ||
-            !member.body ||
-            ts.isPrivateIdentifier(member.name) ||
-            member.modifiers?.some(m => m.kind === ts.SyntaxKind.StaticKeyword)
-          )
-            continue;
-          const name = propertyKey(member.name);
-          if (!name || ts.isComputedPropertyName(member.name)) uncertain = true;
-          else if (name !== 'constructor') methods.add(name);
-        }
-      } else uncertain = true;
+      const names = classes.length === 1 ? v4Exports(classes[0]) : undefined;
+      if (!names?.length) uncertain = true;
+      else names.forEach(name => methods.add(name));
     } else uncertain = true;
   }
   for (const statement of ast.statements) {

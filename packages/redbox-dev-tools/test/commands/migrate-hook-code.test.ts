@@ -215,8 +215,8 @@ describe('migrate-hook code and lifecycle', function () {
       assert(!json(result).includes('private-value'));
       await assert.rejects(apply(saved(), false, false), /SECRET_REVIEW/);
     }
-    for (const scheme of ['Basic', 'Bearer']) {
-      write('new/' + target, "export default {run(){return '" + scheme + " private-value'}};");
+    for (const credential of ['Basic Y2xpZW50OnNlY3JldA==', 'Bearer fixture-token-0123456789']) {
+      write('new/' + target, "export default {run(){return '" + credential + "'}};");
       reviewPorts({ [source]: target });
       await assert.rejects(apply(saved(), false, false), /SECRET_REVIEW/);
     }
@@ -329,6 +329,8 @@ describe('migrate-hook code and lifecycle', function () {
     for (const body of [
       "new URLSearchParams([['client_secret','fixture']]);",
       "new URLSearchParams('grant_type=password&client%5Fsecret=fixture');",
+      'new URLSearchParams(`client_id=${id}&client_secret=fixture`);',
+      "new URLSearchParams(`client_secret=${process.env.KEY || 'fixture'}&client_id=${id}`);",
       "new Headers({authorization:'fixture'});",
       "params.set('client_secret','fixture');",
       "params.append('password','fixture');",
@@ -359,7 +361,11 @@ describe('migrate-hook code and lifecycle', function () {
     );
     const projection = mongo.match(/const keyProjection = \{[^}]+\};/)?.[0];
     assert(projection?.includes('authorization: 1'));
-    const safe = 'function request(){' + fig + projection + 'return figHeaders}';
+    const safe =
+      'const labels=["Basic project details","Basic information","Bearer of the letter"];new URLSearchParams(`client_secret=${process.env.KEY}&client_id=${id}`);function request(){' +
+      fig +
+      projection +
+      'return figHeaders}';
     write('old/' + source, safe + 'module.exports={run(){return request()}}');
     write('new/' + target, safe + 'export default {run(){return request()}}');
     assert.doesNotMatch(json(reviewPorts({ [source]: target })), /SECRET_REVIEW/);
@@ -445,6 +451,31 @@ describe('migrate-hook code and lifecycle', function () {
     await apply(saved(), false, false);
     for (const dir of ['clean', 'actual']) write(dir + '/dist/index.js', body);
     verifyPackage(file('actual'), file('clean'));
+  });
+
+  it('checks the v4 runtime surface when the decorator replaces an explicit list', async () => {
+    const source = 'typescript/api/services/ClientService.ts',
+      target = 'src/ports/client.ts';
+    const legacy = `export namespace Services {
+      @PopulateExportedMethods export class Client {
+        protected _exportedMethods=['read'];
+        constructor(){throw Error('never execute legacy constructors')}
+        read(){return true}
+        save(){return true}
+        private _normalize(){return true}
+      }
+    } module.exports=new Services.Client().exports();`;
+    assert.deepEqual(publicMethods(ts.createSourceFile('client.ts', legacy, ts.ScriptTarget.Latest, true)), [
+      'read',
+      'save',
+    ]);
+    write('old/' + source, legacy);
+    write('new/' + target, 'export default {read(){return true}}');
+    reviewPorts({ [source]: target });
+    await assert.rejects(apply(saved(), false, false), /PORT_METHOD_REVIEW/);
+    write('new/' + target, 'export default {read(){return true},save(){return true}}');
+    reviewPorts({ [source]: target });
+    await apply(saved(), false, false);
   });
 
   it('reads the actual v4.6.1 service module and only the selected namespace export list', () => {
