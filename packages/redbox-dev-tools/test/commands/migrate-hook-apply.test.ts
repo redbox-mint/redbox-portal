@@ -131,7 +131,7 @@ describe('migrate-hook publication', function () {
     const source = file('old/Dockerfile');
     const starter = fs.readFileSync(file('new/Dockerfile'), 'utf8');
     const base = fs.readFileSync(source, 'utf8');
-    fs.appendFileSync(source, 'ENV sails_record__baseUrl__redbox=https://example.org\nARG sails_views__engine=ejs\n');
+    fs.appendFileSync(source, 'ENV sails_record__baseUrl__redbox=https://example.org\nENV sails_views__engine=ejs\n');
     const result = plan();
     assert.equal(result.imageSettings.length, 2);
     assert(!JSON.stringify(result).includes('https://example.org'));
@@ -139,7 +139,7 @@ describe('migrate-hook publication', function () {
     const image = fs.readFileSync(file('new/Dockerfile'), 'utf8');
     assert(image.startsWith(starter.trimEnd()));
     assert(image.includes('ENV sails_record__baseUrl__redbox=https://example.org'));
-    assert(image.includes('ARG sails_views__engine=ejs\nENV sails_views__extension=${sails_views__engine}'));
+    assert(image.includes('ENV sails_views__extension=ejs'));
     assert.deepEqual(await apply(planFile(), false, false), []);
     fs.writeFileSync(source, base);
     plan();
@@ -147,8 +147,52 @@ describe('migrate-hook publication', function () {
     assert.equal(fs.readFileSync(file('new/Dockerfile'), 'utf8'), starter);
   });
 
+  it('rejects indirect Compose settings even alongside literal environment entries', async () => {
+    for (const source of [
+      'x-env: &defaults\n  sails_appUrl: https://old.example\nservices:\n  portal:\n    environment:\n      <<: *defaults\n      sails_port: 8080',
+      'services:\n  portal:\n    build:\n      args:\n        sails_port: 8080\n    environment:\n      sails_appUrl: https://example.org',
+      'services:\n  portal:\n    environment:\n      - sails_appUrl=${URL}',
+      'services:\n  portal:\n    environment:\n      sails_port: ${PORT}',
+    ]) {
+      fs.writeFileSync(file('old/compose.yml'), source);
+      assert(plan().findings.some(f => f.code === 'ENV_REVIEW' && f.subject));
+      await assert.rejects(apply(planFile(), false, false), /ENV_REVIEW/);
+    }
+    fs.writeFileSync(file('old/compose.yml'), 'services:\n  portal:\n    environment: [sails_port=8080]');
+    fs.writeFileSync(file('old/compose.override.yml'), 'services:\n  portal:\n    environment: [sails_port=9000]');
+    plan();
+    await assert.rejects(apply(planFile(), false, false), /Multiple Compose files/);
+  });
+
+  it('blocks ARG-backed Dockerfile settings and unreferenced env files', async () => {
+    const source = file('old/Dockerfile');
+    const base = fs.readFileSync(source, 'utf8');
+    fs.appendFileSync(source, 'ARG sails_port=8080\nENV sails_port=$sails_port\n');
+    plan();
+    await assert.rejects(apply(planFile(), false, false), /ENV_REVIEW/);
+    fs.writeFileSync(source, base);
+    fs.writeFileSync(file('old/production.env'), 'sails_port=8080\n');
+    plan();
+    await assert.rejects(apply(planFile(), false, false), /must be referenced/);
+  });
+
+  it('classifies Compose env files and skips deployment-only vocab modules', async () => {
+    fs.writeFileSync(file('old/compose.yml'),
+      'services:\n  portal:\n    env_file: [production.env, runtime.vars]\n    environment:\n      - sails_port=8080\n');
+    fs.writeFileSync(file('old/production.env'), 'sails_vocab__clientUri=lookup\n');
+    fs.writeFileSync(file('old/runtime.vars'), 'sails_vocab__userRootUri=campus/find\n');
+    const result = plan();
+    assert(!result.findings.some(f => f.code === 'UNCLASSIFIED_FILE'));
+    assert(!result.operations.some(op => op.file === 'src/config/vocab.ts'));
+    await apply(planFile(), false, false);
+    const image = fs.readFileSync(file('new/Dockerfile'), 'utf8');
+    for (const setting of ['sails_vocab__clientUri=lookup', 'sails_vocab__userRootUri=campus/find', 'sails_port=8080'])
+      assert(image.includes('ENV ' + setting));
+    assert(!fs.existsSync(file('new/src/config/vocab.ts')));
+  });
+
   it('inventories Compose and private env image settings and rejects drift', async () => {
-    fs.writeFileSync(file('old/docker-compose.yml'), 'services:\n  portal:\n    environment:\n      sails_record__baseUrl__redbox: https://example.org\n');
+    fs.writeFileSync(file('old/docker-compose.yml'), 'services:\n  portal:\n    env_file: .env\n    environment:\n      sails_record__baseUrl__redbox: https://example.org\n');
     fs.writeFileSync(file('old/.env'), 'sails_record__attachments__path=/uploads/3456789\n');
     plan();
     fs.writeFileSync(file('old/.env'), 'sails_record__attachments__path=/uploads/3456790\n');

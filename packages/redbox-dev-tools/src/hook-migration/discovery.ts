@@ -160,7 +160,7 @@ export function supportsNode(range: unknown, versions: string[]) {
     versions.every(version => satisfies(version, range));
 }
 
-export function discover(root: string, inputs: Input[], report: Report, base = false, nodeVersions: string[] = []) {
+export function discover(root: string, inputs: Input[], report: Report, base = false, nodeVersions: string[] = [], deploymentFiles = new Set<string>()) {
   const files = new Set(inputs.filter(i => i.hash).map(i => i.file));
   const emptyHash = hash('');
   const placeholders = new Set(inputs.filter(input => input.hash === emptyHash).map(input => input.file));
@@ -264,7 +264,7 @@ export function discover(root: string, inputs: Input[], report: Report, base = f
   for (const file of ordered) {
     if (base && !/^(config|form-config)\//.test(file)) continue;
     if (placeholders.has(file) && file !== entryFile) continue;
-    const group = file === entryFile ? 'code' : groupFor(file, explicitMerge ? directories : defaults);
+    const group = file === entryFile ? 'code' : deploymentFiles.has(file) ? 'packaging' : groupFor(file, explicitMerge ? directories : defaults);
     if (group === 'unclassified') unclassified.add(file);
     const info = modules.get(file);
     const refs = new Set<string>();

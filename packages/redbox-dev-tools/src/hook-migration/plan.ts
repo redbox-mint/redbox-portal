@@ -170,7 +170,8 @@ export function planMigration(options: PlanOptions) {
       report('package-lock.json', 'LOCKFILE_REVIEW');
   }
   const recorded = destinations.some(i => i.file === starterFile && i.hash) ? readJson(path.join(to, starterFile)) : undefined;
-  const data = discover(from, inputs, report, false, nodeVersions);
+  const { assignments: imageEnv, composeFiles, developmentFiles, deploymentFiles } = environmentInputs(from, inputs, report);
+  const data = discover(from, inputs, report, false, nodeVersions, deploymentFiles);
   const accesses = [...data.accesses];
   const retainForms = !data.staticEntry || !Object.keys(data.config).length || data.graph.targets.size > 0 ||
     data.lookups.length > 0 || ['form', 'forms', 'recordtype', 'workflow', 'workspacetype', 'routes'].some(key => Object.hasOwn(data.config, key));
@@ -240,10 +241,9 @@ export function planMigration(options: PlanOptions) {
   const registrySources: Contribution[] = [];
   let baseHash: string | undefined;
   let baseVersion: string | undefined;
-  const { assignments: imageEnv, composeFiles, developmentFiles } = environmentInputs(from, inputs, report);
   for (const file of developmentFiles) findings.push({ file, line: 1, code: 'NON_PRODUCTION_ENV', informational: true });
   for (const { file, name } of imageEnv) overridesToCheck.push({ file, keys: name.slice(6).split('__') });
-  const imageSettings = imageEnv.map(({ file, name, arg }) => ({ file, name, arg }));
+  const imageSettings = imageEnv.map(({ file, name }) => ({ file, name }));
   const imageHash = hash(json(imageEnv));
   const docker = inputs.find(i => i.file === 'Dockerfile' && i.hash);
   const image = docker && portalImage(fs.readFileSync(path.join(from, docker.file), 'utf8'));
@@ -603,7 +603,7 @@ export function planMigration(options: PlanOptions) {
   const owned = graph.definitions();
   for (const key of unsupportedVocab(owned, replacements))
     report('config', 'NO_V5_READER', 1, 'vocab.' + key, ['vocab', key]);
-  const companionRoots = new Set<string>();
+  let moduleProjection = owned;
   if (overridesToCheck.length || findings.some(f => f.file.startsWith('base/') && f.scope)) {
     // Use the same projection as conversion. Containers do not claim
     // unrelated siblings. Explicit replacements still own their subtree.
@@ -611,8 +611,7 @@ export function planMigration(options: PlanOptions) {
     try {
       projected = projectTargets({ owned, effective, touchedArrays, baseSolr }, { solr } as unknown as Config);
       omitImageLeaves(projected, imageEnv);
-      for (const root of Object.keys(deployment))
-        if (object(projected[root])) companionRoots.add(root);
+      moduleProjection = projected;
     } catch (error) {
       if (!(error instanceof Blocked)) throw error;
       report('config', error.message.split(' ')[0]);
@@ -728,8 +727,8 @@ export function planMigration(options: PlanOptions) {
     }
   }
   const targets = new Set(data.contributions.map(c => c.target).filter((t): t is string => !!t));
-  for (const key of companionRoots) targets.add('src/config/' + key + '.ts');
-  for (const key of registryRoots) if (!Object.hasOwn(data.config, key) && object(owned[key])) targets.add('src/config/' + key + '.ts');
+  for (const key of new Set([...registryRoots, ...Object.keys(deployment)]))
+    if (!Object.hasOwn(data.config, key) && object(moduleProjection[key])) targets.add('src/config/' + key + '.ts');
   for (const [sourcePath, destinations] of Object.entries(configMoves)) {
     const parts = sourcePath.split('.');
     if (!destinations || !object(data.config[parts[0]]) || lookup(data.config, parts) === undefined) continue;

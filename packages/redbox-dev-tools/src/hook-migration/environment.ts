@@ -8,7 +8,7 @@ import type { Report } from './discovery';
 import { Input, safePath } from './files';
 import { Config, credentialPath, credentialUrl, lookup, object } from './static-config';
 
-export interface Assignment { file: string; name: string; value: string; arg: boolean }
+export interface Assignment { file: string; name: string; value: string }
 const development = /(^|[./_-])(?:dev|development|tests?|testing)(?:[./_-]|$)/i;
 // Core reads appUrl directly. Sails consumes environment and forwards the
 // listen address and numeric port string to Node's HTTP server.
@@ -22,90 +22,117 @@ const prefix = /^sails_/i;
 const safeValue = /^[\w./:@%+,=-]+$/;
 const safePart = (key: string) => /^\w+$/.test(key) && !['__proto__', 'prototype', 'constructor'].includes(key);
 
+const composeName = /(^|\/)(?:docker-)?compose(?:[.-].*)?\.ya?ml$/i;
+const dockerName = /(^|\/)Dockerfile(?:\..*)?$/i;
+const envName = /(^|\/|\.)env(?:\..*)?$/i;
+
 // Values stay in the in-memory review. Only names and source files go in the plan.
 export function environmentInputs(root: string, inputs: Input[], report: Report) {
   const assignments: Assignment[] = [];
   const developmentFiles: string[] = [];
   const composeFiles: string[] = [];
-  for (const input of inputs) {
-    const file = input.file;
-    const docker = /(^|\/)Dockerfile(?:\..*)?$/i.test(file);
-    const compose = /(^|\/)(?:docker-)?compose(?:[.-].*)?\.ya?ml$/i.test(file);
-    if (!docker && !compose && !/(^|\/|\.)env(?:\..*)?$/i.test(file)) continue;
-    if (!input.hash && input.excluded !== 'private input') continue;
+  const referenced = new Set<string>();
+  const deploymentFiles = new Set<string>();
+  const available = inputs.filter(input => input.hash || input.excluded === 'private input');
+  function read(file: string) {
     const location = safePath(path.join(root, file));
-    if (!fs.lstatSync(location).isFile()) { report(file, 'ENV_REVIEW'); continue; }
-    const source = fs.readFileSync(location, 'utf8');
-    if (!/sails_/i.test(source) && !(compose && /env_file\s*:/.test(source))) continue;
-    if (development.test(file)) {
-      developmentFiles.push(file);
-      continue;
+    if (!fs.lstatSync(location).isFile()) {
+      fail(file, 'Expected a regular deployment file');
+      return '';
     }
-    const fail = (line = 1) => report(file, 'ENV_REVIEW', line, undefined, []);
-    function add(name: string, raw: unknown, line: number, arg = false) {
-      if (!prefix.test(name)) return;
-      const keys = name.slice(6).split('__');
-      if (!['string', 'number', 'boolean'].includes(typeof raw)) return fail(line);
-      const value = String(raw);
-      if (!keys.every(safePart) || (keys.length === 1 && !runtimeScalar(keys, value))) return fail(line);
-      if (credentialPath(keys, value) || credentialUrl(value)) return report(file, 'SECRET_REVIEW', line);
-      if (!safeValue.test(value)) return fail(line);
-      assignments.push({ file, name: 'sails_' + name.slice(6), value, arg });
+    return fs.readFileSync(location, 'utf8');
+  }
+  const fail = (file: string, reason: string, line = 1) => report(file, 'ENV_REVIEW', line, reason, []);
+  function add(file: string, name: string, raw: unknown, line = 1) {
+    if (!prefix.test(name)) {
+      if (/sails_/i.test(name + String(raw))) fail(file, 'Unsupported Sails reference', line);
+      return;
     }
-    if (compose) {
-      try {
-        const load = createRequire(require.resolve('@researchdatabox/redbox-core'));
-        const doc = load('yaml').parse(source);
-        const before = assignments.length;
-        let referenced = false;
-        for (const service of Object.values(doc?.services ?? {}) as Config[]) {
-          const refs = service?.env_file;
-          for (const ref of Array.isArray(refs) ? refs : refs ? [refs] : []) {
-            if (typeof ref !== 'string') { fail(); continue; }
-            const name = path.posix.join(path.posix.dirname(file), ref);
-            if (development.test(name) || !inputs.some(item => item.file === name) || !/(^|\/|\.)env(?:\..*)?$/i.test(name)) fail();
-            else referenced = true;
-          }
-          const env = service?.environment;
-          if (object(env)) for (const [name, value] of Object.entries(env)) add(name, value, 1);
-          else if (Array.isArray(env)) for (const entry of env) {
-            if (typeof entry !== 'string') continue;
-            const [name, ...tail] = entry.split('=');
-            add(name, tail.join('='), 1);
-          }
+    const keys = name.slice(6).split('__');
+    const value = String(raw);
+    if (credentialPath(keys, value) || credentialUrl(value)) return report(file, 'SECRET_REVIEW', line);
+    if (!['string', 'number', 'boolean'].includes(typeof raw) || !safeValue.test(value) ||
+        !keys.every(safePart) || (keys.length === 1 && !runtimeScalar(keys, value)))
+      return fail(file, 'Expected a supported Sails key and literal value without interpolation', line);
+    assignments.push({ file, name: 'sails_' + name.slice(6), value });
+  }
+  function literal(file: string, entry: string, line: number) {
+    const match = /^([A-Za-z_]\w*)=(.*)$/.exec(entry);
+    if (!match) return fail(file, 'Expected a literal KEY=VALUE assignment', line);
+    add(file, match[1], match[2].replace(/^(["'])(.*)\1$/, '$2'), line);
+  }
+
+  // Resolve env_file first, independently of inventory ordering or filename.
+  const compose = available.filter(({ file }) => composeName.test(file) && !development.test(file));
+  for (const { file } of compose) {
+    const source = read(file);
+    if (!/sails_|env_file/i.test(source)) continue;
+    deploymentFiles.add(file);
+    composeFiles.push(file);
+    if (compose.length > 1) fail(file, 'Multiple Compose files require manual precedence review');
+    try {
+      const yaml = createRequire(require.resolve('@researchdatabox/redbox-core'))('yaml');
+      const document = yaml.parseDocument(source);
+      if (document.errors.length || document.warnings.length) throw Error();
+      let indirect = false;
+      yaml.visit(document, (_: unknown, node: { anchor?: string; key?: { value?: unknown } } | null) => {
+        if (node?.anchor || yaml.isAlias(node) || node?.key?.value === '<<') indirect = true;
+      });
+      if (indirect) {
+        fail(file, 'Compose anchors, aliases and merge keys require manual review');
+        continue;
+      }
+      const doc = document.toJS();
+      if (!object(doc?.services)) throw Error();
+      for (const service of Object.values(doc.services) as Config[]) {
+        if (!object(service)) throw Error();
+        const { env_file: refs, environment: env } = service;
+        for (const ref of Array.isArray(refs) ? refs : refs === undefined ? [] : [refs]) {
+          if (typeof ref !== 'string' || !/^[\w./-]+$/.test(ref) || path.isAbsolute(ref)) throw Error();
+          const name = path.posix.join(path.posix.dirname(file), ref);
+          if (development.test(name) || !available.some(input => input.file === name) ||
+              dockerName.test(name) || composeName.test(name)) throw Error();
+          referenced.add(name);
         }
-        if (before === assignments.length && !referenced) fail();
-        if (referenced) composeFiles.push(file);
-      } catch { fail(); }
+        if (object(env)) for (const [key, value] of Object.entries(env)) add(file, key, value);
+        else if (Array.isArray(env)) for (const entry of env) {
+          if (typeof entry !== 'string') throw Error();
+          if (/sails_/i.test(entry)) literal(file, entry, 1);
+        }
+        else if (env !== undefined) throw Error();
+        delete service.environment;
+        delete service.env_file;
+      }
+      if (/sails_|env_file/i.test(JSON.stringify(doc)))
+        fail(file, 'Sails settings outside service environment or env_file, including build.args, require manual review');
+    } catch { fail(file, 'Expected literal Compose environment maps, lists and local env_file paths'); }
+  }
+  for (const { file } of available) {
+    const docker = dockerName.test(file);
+    if (!docker && !envName.test(file) && !referenced.has(file) && !composeName.test(file)) continue;
+    deploymentFiles.add(file);
+    if (composeName.test(file) && !development.test(file)) continue;
+    const source = read(file);
+    if (development.test(file)) {
+      if (/sails_|env_file/i.test(source)) developmentFiles.push(file);
       continue;
     }
-    const lines = source.replace(/\\\r?\n/g, ' ').split(/\r?\n/);
+    const lines = source.split(/\r?\n/);
     const lastStage = lines.reduce((last, line, i) => /^\s*FROM\s/i.test(line) ? i : last, -1);
-    lines.forEach((line, i) => {
-      if (/^\s*#/.test(line) || !/sails_/i.test(line)) return;
-      if (!docker) {
-        const match = /^\s*(?:export\s+)?(sails_\w+)\s*=\s*(.*?)\s*(?:\s+#.*)?$/i.exec(line);
-        if (match) add(match[1], match[2].replace(/^(["'])(.*)\1$/, '$2'), i + 1);
-        else fail(i + 1);
-        return;
-      }
-      const instruction = /^\s*(ENV|ARG)\s+(.+)$/i.exec(line);
-      if (!instruction || i < lastStage || file !== 'Dockerfile') return fail(i + 1);
-      const arg = instruction[1].toUpperCase() === 'ARG';
-      const body = instruction[2].trim().replace(/^(sails_\w+)\s+/i, '$1=');
-      for (const token of body.split(/\s+/)) {
-        if (!token.includes('=')) return fail(i + 1);
-        if (!/sails_/i.test(token)) continue;
-        const match = /^(sails_\w+)=(.*)$/i.exec(token);
-        if (!match) return fail(i + 1);
-        const value = match[2].replace(/^(["'])(.*)\1$/, '$2');
-        if (!arg && (value === '$' + match[1] || value === '${' + match[1] + '}') &&
-            assignments.some(a => a.arg && a.name === match[1])) continue;
-        add(match[1], value, i + 1, arg);
-      }
+    lines.forEach((raw, i) => {
+      const line = raw.trim();
+      if (!line || line.startsWith('#')) return;
+      if (referenced.has(file)) return literal(file, line, i + 1);
+      if (!/sails_/i.test(line)) return;
+      if (!docker) return fail(file, 'Sails env files must be referenced by Compose env_file', i + 1);
+      const match = /^ENV\s+(sails_\w+=\S+)$/i.exec(line);
+      if (!match || i < lastStage || file !== 'Dockerfile' || (i && lines[i - 1].trimEnd().endsWith('\\')))
+        return fail(file, 'Expected literal final-stage ENV key=value without ARG or interpolation', i + 1);
+      literal(file, match[1], i + 1);
     });
   }
-  return { assignments, composeFiles, developmentFiles };
+  composeFiles.push(...referenced);
+  return { assignments, composeFiles, developmentFiles, deploymentFiles };
 }
 
 export function legacyEnvironment(inputs: Assignment[]): Config {
@@ -129,7 +156,7 @@ export function omitImageLeaves(projected: Config, inputs: Assignment[]) {
 export function imageSettings(starter: string, inputs: Assignment[], merged: Config) {
   const lines: string[] = [];
   const expected = new Map<string, string>();
-  for (const { name, value, arg } of inputs) {
+  for (const { name, value } of inputs) {
     const keys = name.slice(6).split('__');
     const move = Object.entries(configMoves).find(([source]) =>
       source.split('.').every((part, i) => keys[i] === part));
@@ -141,7 +168,6 @@ export function imageSettings(starter: string, inputs: Assignment[], merged: Con
         throw new Blocked('STAGING_DISK_REVIEW');
       return disk;
     }).map(parts => [...parts, ...keys.slice(move[0].split('.').length)]) : [keys];
-    if (arg) lines.push('ARG ' + name + '=' + value);
     for (const parts of destinations) {
       const target = 'sails_' + parts.join('__');
       const current = lookup(merged, parts);
@@ -154,18 +180,14 @@ export function imageSettings(starter: string, inputs: Assignment[], merged: Con
         throw new Blocked('ENV_REVIEW ' + name);
       if (expected.has(target) && expected.get(target) !== value) throw new Blocked('ENV_CONFLICT ' + target);
       expected.set(target, value);
-      lines.push('ENV ' + target + '=' + (arg ? '${' + name + '}' : value));
+      lines.push('ENV ' + target + '=' + value);
     }
   }
   // Replay the generated instructions through the portal's rc environment parser.
-  const args = new Map<string, string>();
   const env: Record<string, string> = {};
   for (const line of lines) {
-    const [kind, entry] = line.split(' ');
-    const split = entry.indexOf('=');
-    const name = entry.slice(0, split), value = entry.slice(split + 1);
-    if (kind === 'ARG') args.set(name, value);
-    else env[name] = value.startsWith('${') ? args.get(value.slice(2, -1))! : value;
+    const split = line.indexOf('=');
+    env[line.slice(4, split)] = line.slice(split + 1);
   }
   const overrides = require('rc/lib/utils').env('sails_', env);
   const effective = merge({}, Object.fromEntries(Object.keys(overrides).map(key => [key, merged[key]])), overrides);

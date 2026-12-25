@@ -399,11 +399,14 @@ also checks `record.attachments.file.directory` and the selected staging
 disk's root. Resolve `OVERRIDE_FLIPPED` findings before applying the plan.
 Use `--dry-run --json` for stdout only.
 
-The plan lists `sails_*` assignments from the runtime Dockerfile stage, Compose
-environment sections and env files by name and source. Apply writes resolved,
-non-secret string defaults to the final image stage, maps moved paths and checks
-the result through the portal's `rc` environment parser. Build arguments need a
-literal default. Development and test paths are reported as informational.
+The plan lists literal `sails_*` assignments by name and source. Supported inputs
+are final-stage Dockerfile `ENV key=value` lines, one Compose file with service
+`environment` maps or lists, and `KEY=VALUE` files referenced by `env_file`.
+Build arguments, interpolation, YAML anchors or merges, Compose overrides and
+unreferenced env files with Sails settings require manual review (`ENV_REVIEW`).
+Development and test paths are informational. Apply writes non-secret string
+defaults to the final image stage, maps moved paths and checks the result
+through the portal's `rc` environment parser.
 The CLI replays production settings before v4 hook edits and after v5 hook edits.
 Supported top-level settings are `appUrl`, `environment`, `port` (decimal 0–65535),
 `explicitHost` and the Sails alias `host`. When an image setting selects a logo

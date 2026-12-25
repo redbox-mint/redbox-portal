@@ -53,7 +53,7 @@ export function blockers({ plan, choices, production, composeFiles, developmentF
         !(scoped && independent.has(f.file) && !f.scope && !['SECRET_REVIEW', 'UNSAFE_SOURCE'].includes(f.code))
     )
     .map(f =>
-      f.code === 'FORM_SUBSTITUTION_REVIEW' ? substitutionReview(f.subject ?? f.file) : f.code + ' ' + f.file
+      f.code === 'FORM_SUBSTITUTION_REVIEW' ? substitutionReview(f.subject ?? f.file) : f.code + ' ' + f.file + (f.code === 'ENV_REVIEW' && f.subject ? ' ' + f.subject : '')
     );
   const covered = new Set([
     ...plan.imageSettings.map(item => item.file),
