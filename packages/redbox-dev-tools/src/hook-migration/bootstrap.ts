@@ -311,6 +311,7 @@ export async function verifyBootstrap(
           !saved ||
           saved.source === 'graphql' ||
           saved.collectionName !== expected.collectionName ||
+          saved.brandIdFieldPath !== expected.brandIdFieldPath ||
           !isEqual(saved.mongoQuery, expected.mongoQuery) ||
           !isEqual(saved.queryParams, expected.queryParams) ||
           !isEqual(saved.resultObjectMapping, expected.resultObjectMapping) ||

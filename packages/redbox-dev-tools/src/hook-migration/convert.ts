@@ -827,7 +827,11 @@ export function verifyConfig(core: Runtime, review: Review, config: Config) {
             merged,
             () => {
               const service = new core.NamedQueryService.Services.NamedQueryService();
-              service.resolveBrandScope(actual.collectionName);
+              const scope = service.resolveBrandScope(actual.collectionName);
+              // v4 omitted the brand filter for an absent or empty path. v5
+              // always scopes the query, including role-based user queries.
+              if (scope.type !== 'field' || scope.fieldPath !== value.brandIdFieldPath)
+                throw new Blocked('NAMED_QUERY_PARAMETER_REVIEW Legacy brand filter differs from the v5 collection scope');
               if (object(legacy)) checkQueryPredicates(service, legacy, actual);
               for (const filter of actual.relatedRecordFilters ?? [])
                 if (filter.collectionName !== undefined) service.resolveBrandScope(filter.collectionName);

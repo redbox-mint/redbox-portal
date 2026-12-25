@@ -523,7 +523,11 @@ do not test filesystem permissions or migrate existing attachments.
   calls the RAiD service with fresh-install defaults and makes no HTTP calls.
 * `NAMED_QUERY_PARAMETER_REVIEW` blocks publication when an emitted query falls
   outside the verified subset. Use explicit Mongo comparisons, membership
-  operators and logical branches. Optional parameters require
+  operators and logical branches. The legacy brand filter must match the v5
+  collection scope. Record queries require `brandIdFieldPath: 'metaMetadata.brandId'`.
+  Unscoped queries and user queries that gain role-based scoping need manual review.
+  Record operands must match the v4 storage model. For example, `harvestId`
+  requires a string while `metadata.year` can hold a number. Optional parameters require
   `whenUndefined: 'ignore'`. Use stored paths such as `record.redboxOid` or
   `record.metadata.title` in result templates. Review Waterline identifiers,
   array shorthand, relation filters and default values manually. The CLI

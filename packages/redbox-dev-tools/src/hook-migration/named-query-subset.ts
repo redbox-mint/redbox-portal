@@ -7,8 +7,20 @@ type Service = InstanceType<Runtime['NamedQueryService']['Services']['NamedQuery
 const comparisons = new Set(['$eq', '$ne', '$gt', '$gte', '$lt', '$lte', '$regex']);
 const lists = new Set(['$in', '$nin']);
 const logical = new Set(['$and', '$or', '$nor']);
-const recordFields = new Set(['redboxOid', 'metadata', 'metaMetadata', 'workflow', 'authorization',
-  'dateCreated', 'lastSaveDate', 'harvestId', 'recordVersion', 'revision', 'incarnationId']);
+// Record.js attributes from @researchdatabox/sails-hook-redbox-storage-mongo
+// 1.4.10 (v4.6.1). JSON deep targets bypass Waterline scalar coercion.
+const recordAttributes = new Map(Object.entries({
+  redboxOid: 'string', harvestId: 'string', dateCreated: 'string', lastSaveDate: 'string',
+  metadata: 'json', metaMetadata: 'json', workflow: 'json', authorization: 'json',
+}));
+
+export function checkRecordOperand(path: string, operand: Value) {
+  const [root, ...tail] = path.split('.');
+  const type = recordAttributes.get(root);
+  if (type === 'json') return;
+  if (!type || tail.length) review('Unknown v4 record field or invalid deep target');
+  if (typeof operand !== type) review('Record filter operand would be coerced by v4 Waterline');
+}
 
 function review(reason: string): never {
   throw new Blocked('NAMED_QUERY_PARAMETER_REVIEW ' + reason);
@@ -77,7 +89,7 @@ export function normalizeQuery(service: Service, query: Config) {
       : [mapping];
     for (const path of paths) {
       const [source, root] = field(path).split('.');
-      if (source !== 'record' || !root || root === 'id' || root === '_id' || (query.collectionName === 'record' && !recordFields.has(root)))
+      if (source !== 'record' || !root || root === 'id' || root === '_id' || (query.collectionName === 'record' && !recordAttributes.has(root)))
         review('Result mapping must reference a stored field such as record.redboxOid or record.metadata.title');
     }
   }

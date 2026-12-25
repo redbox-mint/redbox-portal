@@ -1,5 +1,6 @@
 import { createRequire } from 'node:module';
 import { escapeRegExp, get, isEqual, isObject, merge, set, toInteger, toNumber } from 'lodash';
+import { checkRecordOperand } from './named-query-subset';
 import { Blocked } from './bootstrap';
 import type { Runtime } from './convert';
 import { Config, dictionary, lookup, object } from './static-config';
@@ -61,10 +62,15 @@ function waterlineFilter(predicate: Config): Config {
       if (!Array.isArray(criterion) || !criterion.every(object)) throw new Error();
       filter['$' + field] = criterion.map(waterlineFilter);
     } else if (Array.isArray(criterion)) filter[field] = { $in: criterion };
-    else if (!object(criterion)) filter[field] = criterion;
+    else if (!object(criterion)) {
+      checkRecordOperand(field, criterion);
+      filter[field] = criterion;
+    }
     else {
       const constraint = dictionary();
       for (const [operator, operand] of Object.entries(criterion)) {
+        if (Array.isArray(operand)) operand.forEach(item => checkRecordOperand(field, item));
+        else checkRecordOperand(field, operand);
         if (['startsWith', 'endsWith', 'contains', 'like'].includes(operator)) {
           if (typeof operand !== 'string') throw new Error();
           const escaped = escapeRegExp(operand);
@@ -146,7 +152,8 @@ export function checkQueryPredicates(service: Service, legacy: Config, registere
         if (!isEqual(waterlineFilter(expected), comparableFilter(native as Config))) throw new Error();
       }
     }
-  } catch {
+  } catch (error) {
+    if (error instanceof Blocked) throw error;
     throw new Blocked('NAMED_QUERY_PARAMETER_REVIEW Legacy and native predicates must agree for supplied and omitted parameters');
   } finally {
     Settings.now = now;
