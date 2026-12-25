@@ -150,8 +150,10 @@ async function exercise({ records, cases }) {
           actor: { authenticated: true, roles: [role] },
         });
         assert.equal(result.mode, 'enforce');
+        if (role === denied) return result;
         assert.equal(result.shouldBlock, bad);
         if (bad) assert(result.blockingErrors.length);
+        return result;
       };
       await resolve(allowed, false);
       const saved = reply => assert.equal(reply.meta?.outcome ?? reply.status, 'saved');
@@ -161,9 +163,12 @@ async function exercise({ records, cases }) {
       changed.metadata[locked] = 'rehearsal-' + oid;
       saved(await save(user, changed.metadata));
       await check(from);
-      await resolve(allowed, !!to, false, true);
+      const policy = (await resolve(allowed, !!to, false, true)).operationPolicy;
       const refusal = await save(actor(denied), (await read()).metadata, true);
       assert.equal(refusal.status, 403);
+      // The controller may have refused the record before operation checks.
+      if (operation && policy?.roles?.length && !policy.roles.includes(denied))
+        assert.equal((await resolve(denied, !!to, false, true)).shouldBlock, true);
       await check(from);
       await resolve(allowed, !!to, true, true);
       const bad = await read();
