@@ -148,6 +148,11 @@ async function patchConsumers(
   snapshot: ConsumerSnapshot
 ) {
   if (!rules.some(r => r.moves.length || r.from.some((v, i) => v !== r.to[i]))) return;
+  function impact(row: Document) {
+    const { readNamedQueryConfig } = require('../services/NamedQueryService');
+    const config = readNamedQueryConfig(row);
+    return consumerImpact(config.mongoQuery, rules, config);
+  }
   const changes: { row: Document; patch: ConsumerPatch; value: unknown }[] = [];
   let skippedQueries = 0,
     skippedReports = 0;
@@ -164,7 +169,7 @@ async function patchConsumers(
       linked.delete(original.key);
       const { affected, replacements } =
         original.collectionName === 'record'
-          ? consumerImpact(parsed(original.mongoQuery), rules)
+          ? impact(original)
           : { affected: [], replacements: new Map<string, string>() };
       if (!affected.length) {
         skippedQueries++;
@@ -215,7 +220,7 @@ async function patchConsumers(
         staged.push({ before: await beforeRow('report', report), after });
       }
       for (const move of moves) if (move.source === 'title' && query.titleMetadataKey !== move.target) throw Error();
-      if (consumerImpact(parsed(query.mongoQuery), rules).replacements.size) throw Error();
+      if (impact(query).replacements.size) throw Error();
       for (const { source } of moves) {
         auditPaths(query, source);
         for (const { after } of staged) auditPaths(after, source, Object.hasOwn(aliases, source));

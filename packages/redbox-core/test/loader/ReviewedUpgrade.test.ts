@@ -297,6 +297,29 @@ describe('persisted query impact', () => {
     });
     assert.deepEqual(consumerImpact(next, [rule]), { affected: [rule], replacements: new Map() });
   });
+  it('does not use overridable context placeholders to exclude or rewrite consumers', () => {
+    for (const path of Object.keys(criteria)) {
+      for (const required of [true, false]) {
+        const params = { selection: { path, type: 'string', required } };
+        const result = consumerImpact({ [path]: 'other' }, [rule], { queryParams: params });
+        assert.deepEqual(result.affected, [rule]);
+        assert.equal(result.replacements.size, 0);
+      }
+      for (const config of [{ brandIdFieldPath: path }, { relatedRecordFilters: [{ localField: path }] }])
+        assert.deepEqual(consumerImpact({ [path]: 'other' }, [rule], config).affected, [rule]);
+      for (const placeholder of ['', '<%= value %>', '${value}', '{{value}}'])
+        assert.deepEqual(consumerImpact({ [path]: placeholder }, [rule]), {
+          affected: [rule],
+          replacements: new Map(),
+        });
+    }
+    assert.deepEqual(
+      consumerImpact({ 'metaMetadata.type': 'other', 'workflow.stage': '' }, [rule], {
+        queryParams: { stage: { path: 'workflow.stage' } },
+      }).affected,
+      []
+    );
+  });
   it('proves exclusions independently and refuses ambiguous or dynamic context changes', () => {
     for (const key of Object.keys(criteria)) assert.deepEqual(consumerImpact({ [key]: 'other' }, [rule]).affected, []);
     assert.throws(() => consumerImpact({ 'metaMetadata.type': { $in: ['rdmp'] } }, [rule]));

@@ -358,6 +358,11 @@ module.exports = async function proof(client, docker, id, checksum) {
 // v4.6.1 listDRRecords returns the whole metadata object, without RDMP aliases.
 async function dataRecordReport(db, portal, branding, models) {
   const { query, report } = structuredClone(require('./data-record-v4.json'));
+  // A caller can replace or omit this placeholder. The report patch below
+  // must still be applied even though the stored stage excludes the draft.
+  query.mongoQuery['workflow.stage'] = 'other';
+  query.queryParams.stage = { type: 'string', path: 'workflow.stage', whenUndefined: 'ignore' };
+  report.filter.push({ type: 'text', paramName: 'stage' });
   query.queryParams.title.required = true;
   query.queryParams.title.queryType = '>=';
   const { reportTemplate } = require('@researchdatabox/redbox-core/dist/loader/ConsumerOutput');
