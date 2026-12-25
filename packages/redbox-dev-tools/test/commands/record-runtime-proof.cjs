@@ -30,6 +30,37 @@ async function inside() {
     lastSaveDate: '2020-01-01T00:00:00.000Z',
   });
   await verifyResults(db, 'queryproof', row, row, [], [{ to, from: to, moves: [] }], db.collection('priorproof'));
+  const compareDates = () =>
+    verifyResults(db, 'queryproof', row, row, [], [{ to, from: to, moves: [] }], db.collection('priorproof'));
+  const filters = query.queryParams;
+  delete filters.title.required;
+  filters.dateCreatedAfter = { type: 'string', path: 'dateCreated', queryType: '>', required: true };
+  filters.dateCreatedBefore = { type: 'string', path: 'dateCreated', queryType: '<', required: true };
+  row.queryParams = JSON.stringify(filters);
+  // A single timestamp still needs a nonempty open interval.
+  await compareDates();
+  const early = await db.collection('queryproof').findOne({});
+  delete early._id;
+  await db
+    .collection('queryproof')
+    .insertOne({
+      ...early,
+      redboxOid: 'later',
+      metadata: { title: 'synthetic survey' },
+      dateCreated: '2021-01-01T00:00:00.000Z',
+    });
+  row.queryParams = JSON.stringify({
+    ...filters,
+    dateCreatedAfter: {
+      type: 'string',
+      path: 'dateCreated',
+      queryType: '>=',
+      whenUndefined: 'defaultValue',
+      defaultValue: '1900-01-01T00:00:00.000Z',
+    },
+    dateCreatedBefore: { ...filters.dateCreatedBefore, queryType: '<=' },
+  });
+  await assert.rejects(compareDates(), /case sensitivity of contains/);
   const probe = {
     type: 'rdmp',
     from: 'draft',
@@ -86,7 +117,10 @@ async function inside() {
     concurrentModification: { mode: 'last-write-wins' },
   });
   await RecordType.update({ name: 'rdmp' }).set({
-    workflowGuards: { transitions: { ...transitions, review: { final: true, draft: { roles: ['Admin'] } } } },
+    workflowGuards: {
+      saves: { review: { roles: ['Researcher'] } },
+      transitions: { ...transitions, review: { final: true, draft: { roles: ['Admin'] } } },
+    },
   });
   await assert.rejects(exercise(all), /probes.some/);
   const reverse = {
@@ -152,10 +186,7 @@ async function inside() {
   );
   const restricted = structuredClone(records);
   restricted[0].snapshot.authorization = { editRoles: ['Admin'], viewRoles: ['Researcher'] };
-  await assert.rejects(
-    exerciseProbes({ records: restricted, cases: [probe] }),
-    e => e.actual === 403 && e.expected === 'saved'
-  );
+  await assert.rejects(exerciseProbes({ records: restricted, cases: [probe] }), /No authorized ordinary editor/);
   await RecordType.update({ name: 'rdmp' }).set({
     recordValidation: { mode: 'enforce', operations: { 'submit-final': { mode: 'shadow' } } },
   });

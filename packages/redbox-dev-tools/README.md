@@ -763,7 +763,9 @@ context when enabled. No-edit saves require exact equality. The probe first chec
 target schema. The server must then return a blocking validation error.
 Include each source and destination pair declared in `workflowGuards.transitions`.
 Omit `operation` for an unnamed transition. Save guards apply independently
-of edit access on ordinary saves.
+of edit access on ordinary saves. If the transition actor cannot save in
+place, include an authorized editor among the roles for that source step.
+The rehearsal uses that editor to check locked fields.
 Supply a probe for each source step with its own editor and locked field, and one for every linked transition and each named save operation.
 The shape report lists uncovered operations in `missingProbes`. Provide active
 and deleted samples at each probe's source step. To exercise an update without
@@ -955,8 +957,9 @@ do not test filesystem permissions or migrate existing attachments.
   Inspect omitted reports for `${...}` or `<%= ... %>` and review the query's
   type, package, form and stage together. Confirm a populated record matches
   each affected brand and context with the query's default parameters or
-  a complete set of required filters. Verification binds required values from
-  the same restored row when testing optional filters.
+  a complete set of required filters. Verification checks every search term over
+  the full required date range and narrower intervals. Exclusive bounds extend
+  beyond the selected timestamps.
   For `UNKNOWN_POPULATED_FIELD` inspect the private export locally. The
   migration leaves that document unchanged. Resume after resolving the rule.
 * For `RECORD_PORTAL_BUILD_FAILED` check the image and package versions.

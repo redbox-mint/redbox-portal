@@ -239,7 +239,6 @@ async function exerciseProbes({ records, cases }) {
       assert.equal(step.config.form, sample.form);
       const form = await firstValueFrom(FormsService.getFormByName(sample.form, true, brand.id));
       const rule = form.configuration.metadataWritePolicy?.[locked];
-      assert(rule?.readOnly || (rule?.editRoles && !rule.editRoles.includes(allowed)));
       const snapshot = isolated(sample, brand, step);
       const user = actor(allowed);
       // Only the isolated in-memory actor takes on the reviewed record identity.
@@ -274,26 +273,40 @@ async function exerciseProbes({ records, cases }) {
       await check(sample.step);
       for (const write of writes.filter(w => w.writeKind !== 'create')) {
         const save = (who, body) => browser(brand, type, who, body, write, oid);
-        const { metadata } = await read();
-        await enforce(await read(), scenario, write);
-        if (!write.operation && !write.to) {
-          saved(await save(user, { ...metadata, [locked]: 'rehearsal-' + oid }));
+        const current = await read();
+        const { metadata } = current;
+        const other = actor(denied);
+        const ordinary = !write.operation && !write.to;
+        const guard = definition.workflowGuards?.saves?.[from] ?? true;
+        const maySave = (who, role) =>
+          RecordsService.hasEditAccess(brand, who, who.roles, current) &&
+          (guard === true || guard.roles.includes(role));
+        let editor = user;
+        let role = allowed;
+        // A transition role can be forbidden to edit in place. Prove that
+        // denial, then check the ordinary save with an authorized editor.
+        if (ordinary && to && !maySave(user, allowed)) {
+          assert.equal((await save(user, metadata)).status, 403);
+          await check(from);
+          const candidates = [denied, ...cases.filter(c => c.type === type && c.from === from).map(c => c.allowed)];
+          role = candidates.find(name => maySave(actor(name), name));
+          assert(role, 'No authorized ordinary editor for this step');
+          editor = actor(role);
+        }
+        await enforce(current, { ...scenario, allowed: role }, write);
+        if (ordinary) {
+          assert(rule?.readOnly || (rule?.editRoles && !rule.editRoles.includes(role)));
+          saved(await save(editor, { ...metadata, [locked]: 'rehearsal-' + oid }));
           await check(from);
         }
-        // An operation-only denial may still have ordinary edit permission.
-        const other = actor(denied);
-        const canEdit = RecordsService.hasEditAccess(brand, other, other.roles, await read());
         const response = await save(other, metadata);
-        const guard = definition.workflowGuards?.saves?.[from] ?? true;
-        const maySave = guard === true || guard.roles.includes(denied);
-        if (write.operation || write.to || (!operation && !to) || !canEdit || !maySave)
-          assert.equal(response.status, 403);
+        if (!ordinary || (!operation && !to) || !maySave(other, denied)) assert.equal(response.status, 403);
         else saved(response);
         await check(from);
-        const rejected = await save(user, { ...metadata, [invalid]: '' });
+        const rejected = await save(editor, { ...metadata, [invalid]: '' });
         assert.equal(rejected.meta?.outcome, 'not-saved');
         await check(from);
-        saved(await save(user, metadata));
+        saved(await save(editor, metadata));
         await check(write.to ?? from);
       }
     }

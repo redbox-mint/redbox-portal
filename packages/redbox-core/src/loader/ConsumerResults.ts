@@ -147,46 +147,98 @@ export async function verifyResults(
     for (const report of reports) for (const direction of ['asc', 'desc']) await compare(bound, report, direction);
   }
   const params = Object.entries(config.queryParams as Document);
-  for (const [, param] of params)
-    if (!/^[a-zA-Z_]\w*(?:\.[a-zA-Z_]\w*)*$/.test(param.path)) throw Error();
+  for (const [, param] of params) if (!/^[a-zA-Z_]\w*(?:\.[a-zA-Z_]\w*)*$/.test(param.path)) throw Error();
+  const eligible = {
+    'metaMetadata.brandId': brand.id,
+    $or: rules.map(({ to }) => ({
+      'metaMetadata.type': to[0],
+      'workflow.stage': to[1],
+      'metaMetadata.form': to[2],
+    })),
+  };
   const required = params.filter(([, param]) => param.required === true);
-  if (!required.length) await verifySet({});
-  // Bind required filters together from a single matching row. Independent
-  // samples can create impossible combinations and silently compare empty pages.
-  const probes = params.filter(([, param]) => param.required !== true).map(entry => [...required, entry]);
-  if (required.length) probes.unshift(required);
-  for (const fields of probes) {
-    const terms = records.aggregate(
-      [
-        {
-          $match: {
-            'metaMetadata.brandId': brand.id,
-            $or: rules.map(({ to }) => ({
-              'metaMetadata.type': to[0],
-              'workflow.stage': to[1],
-              'metaMetadata.form': to[2],
-            })),
-            $and: fields.map(([, param]) => ({ [param.path]: { $exists: true, $nin: [null, ''] } })),
-          },
-        },
-        ...(required.length || fields[0][1].queryType === 'contains' ? [] : [{ $sort: { _id: 1 } }, { $limit: 1 }]),
-        { $group: { _id: fields.map(([, param]) => '$' + param.path) } },
-      ],
-      { allowDiskUse: true, collation: { locale: 'simple' } }
-    );
-    for await (const term of terms) {
-      const bound = fields.map(([key, param], index) => {
-        let value = term._id[index];
-        if (!['string', 'number', 'boolean'].includes(typeof value)) throw Error();
-        if (param.type === 'date' && param.format === 'days') {
-          const delta = Date.parse(value) - Date.now();
-          if (!Number.isFinite(delta)) throw Error();
-          value = String(Math.ceil(delta / 86400000));
-        }
-        return [key, value];
-      });
-      await verifySet(Object.fromEntries(bound));
+  const isBound = (p: Document) => ['>', '>=', '<', '<='].includes(p.queryType);
+  const equalities = required.filter(([, p]) => !isBound(p));
+  const limits = required.filter(([, p]) => isBound(p));
+  const populated = (p: Document) => ({ [p.path]: { $exists: true, $nin: [null, ''] } });
+  const options = { allowDiskUse: true, collation: { locale: 'simple' } };
+  function binding(p: Document, value: any, pad = 0) {
+    if (p.type === 'date' && p.format === 'days') {
+      const days = (Date.parse(value) - Date.now()) / 86400000;
+      if (!Number.isFinite(days)) throw Error();
+      return String((p.queryType.startsWith('>') ? Math.floor(days) : Math.ceil(days)) + pad);
     }
+    if (typeof value === 'number') return value + pad;
+    if (pad) {
+      const date = new Date(value);
+      if (date.toISOString() !== value) throw Error('CONSUMER_REVIEW');
+      return new Date(date.getTime() + pad).toISOString();
+    }
+    if (typeof value !== 'string' && typeof value !== 'boolean') throw Error();
+    return value;
+  }
+
+  // Keep the broadest interval first. Narrow one endpoint at a time so
+  // independent filters never collapse the only probe to an empty interval.
+  const full: Document = {};
+  const slices: Document[] = [];
+  for (const [key, p] of limits) {
+    const path = '$' + p.path;
+    const span = await records
+      .aggregate(
+        [
+          { $match: { $and: [eligible, populated(p)] } },
+          { $group: { _id: null, first: { $min: path }, last: { $max: path } } },
+        ],
+        options
+      )
+      .next();
+    if (!span) throw Error('CONSUMER_REVIEW');
+    const lower = p.queryType.startsWith('>');
+    const pad = p.queryType === '>' ? -1 : p.queryType === '<' ? 1 : 0;
+    full[key] = binding(p, lower ? span.first : span.last, pad);
+    if (span.first === span.last) continue;
+    slices.push({ [key]: binding(p, lower ? span.last : span.first, pad) });
+    // Probe a prefix or suffix as well as the boundary bucket.
+    const first = Date.parse(span.first);
+    const last = Date.parse(span.last);
+    if (typeof span.first === 'string' && last - first > 1) {
+      const middle = new Date(Math.floor((first + last) / 2)).toISOString();
+      slices.push({ [key]: binding(p, middle, pad) });
+    }
+  }
+  async function probe(base: Document) {
+    await verifySet(base);
+    for (const [key, p] of params) {
+      if (p.required === true) continue;
+      // A term from an early row can match a later one. Never derive the
+      // required interval from the row that supplied this optional term.
+      const terms = records.aggregate(
+        [
+          { $match: { $and: [eligible, populated(p)] } },
+          ...(p.queryType === 'contains' ? [] : [{ $sort: { _id: 1 } }, { $limit: 1 }]),
+          { $group: { _id: '$' + p.path } },
+        ],
+        options
+      );
+      for await (const term of terms) await verifySet({ ...base, [key]: binding(p, term._id) });
+    }
+  }
+  async function ranges(bound: Document) {
+    await probe({ ...bound, ...full });
+    for (const slice of slices) await probe({ ...bound, ...full, ...slice });
+  }
+  if (!equalities.length) await ranges({});
+  else {
+    const tuples = records.aggregate(
+      [
+        { $match: { ...eligible, $and: equalities.map(([, p]) => populated(p)) } },
+        { $group: { _id: equalities.map(([, p]) => '$' + p.path) } },
+      ],
+      options
+    );
+    for await (const tuple of tuples)
+      await ranges(Object.fromEntries(equalities.map(([key, p], i) => [key, binding(p, tuple._id[i])])));
   }
   if (uncovered.size) throw Error('CONSUMER_REVIEW');
 }
