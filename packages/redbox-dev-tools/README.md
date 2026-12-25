@@ -456,6 +456,68 @@ the mint trigger cannot select a profile from a legacy `request.mint.fields`
 string. Set `request.mappingProfile` in the ported trigger and verify that
 the selected profile exists. Integration conversion requires manual review.
 
+#### Private compatibility review
+
+Plan writes `review/live-inventory.js`. Run it yourself with an authenticated
+read-only mongosh session on the portal database and read access to the storage
+database on the same server. Set `REDBOX_STORAGE_DB` for a different database
+name. Supply the deployed version, independent of the MongoDB server version.
+Use a private directory outside both hooks. For example, with local shell
+authentication already configured, run
+
+```sh
+umask 077
+REDBOX_SOURCE_VERSION=4.6.1 REDBOX_STORAGE_DB=redbox-storage \
+  mongosh redbox-portal --quiet --norc --file review/live-inventory.js > review/live.json
+redbox-dev-tools migrate-hook plan --from v4 --to v5 --out review --live-inventory review/live.json
+```
+
+Keep the same plan options on reruns, including the matching portal base when
+needed. Inspect the capture for brands, counts, ordered index keys and options,
+PathRule roles, record types and stages, GridFS totals and queued jobs. Partial
+filter values and collation details require inspection on the restored copy.
+The plan binds the capture digest. Missing stores, future timestamps, captures
+over 24 hours old and unknown or mismatched releases need review. Omit the
+option for hook-only work. Separate hosts, custom stores and cloud keys require
+independent evidence.
+
+After apply, verify writes a private `shapes-<digest>.json` beside the plan.
+Its filename binds the report and any record sample. Compare each workflow
+step and field with its source and target paths. An array index of zero
+represents the item template. In `decisions.json`, add a top-level `records`
+array alongside `decisions`. For each change, supply an object with the
+reported `evidence` digest and `action`. Choose `validate` for a narrowed
+field on the same path or `move` for an unambiguous top-level scalar rename.
+Use `manual` to track remaining work. Missing, reshaped and unresolved fields,
+partial contracts, stale choices and collisions still block record verification.
+Re-plan, apply and verify after editing decisions. No decision waives validation.
+
+Use one UTF-8 JSON record per file in a separate directory. Include
+`metaMetadata.type`, `workflow.stage` and an object in `metadata`. The CLI
+applies reviewed moves to a copy and reports structural schema checks separately
+from the core edit-form validator pass. Undeclared data needs review even when
+the schema permits extra properties. This checks default-brand update forms.
+It does not exercise authoritative group selection, transitions, related records,
+permissions or save/restore. Combining `--integration` and `--records` exits 2
+until the runtime record harness is available. Run hook integration separately.
+
+**GridFS reuse is blocked pending metadata reconciliation.** On MongoDB 9.0.4,
+a primary disk with `driver: 'gridfs'`, `config: { datastore: 'redboxStorage',
+bucketName: 'fs' }` and `storage.keyPrefix: ''` reads v4.6.1 keys and bytes.
+Keep the other disks configured. The disk sees the file ID and lacks the v4
+MIME type. Downloads rely on preserved record attachment fields for the name
+and content type. v4 can read new uploads by key after rollback, but its
+record-wide listing filters on `metadata.redboxOid`, which v5 omits. Rehearse
+metadata repair and restore before enabling edits. To repeat the synthetic
+proof from a built dev-tools source checkout, use an empty scratch directory
+and Docker, then run
+
+```sh
+npm pack @researchdatabox/sails-hook-redbox-storage-mongo@1.4.10 --ignore-scripts --pack-destination "$SCRATCH"
+tar -xzf "$SCRATCH"/researchdatabox-sails-hook-redbox-storage-mongo-1.4.10.tgz -C "$SCRATCH"
+node test/commands/gridfs-proof.cjs "$SCRATCH"
+```
+
 #### Worked example
 
 Make a disposable v4 fixture in a new parent directory. Its field is visible in
@@ -500,6 +562,29 @@ a portal mounted at `/redbox` serves `assets/styles/client-branding.css` at
 and asset bytes against the Docker public directory layout. Core-mount
 development copies read-only core views first and overlays hook views at startup.
 Restart after changing views.
+
+To exercise the record check, link the example form to a draft workflow and
+supply a structurally valid sample with an empty required title.
+
+```sh
+cat > v4/config/intake.js <<'JS'
+exports.recordtype = { plan: { packageType: 'plan', labels: { name: 'Plan', namePlural: 'Plans' },
+  recordValidation: { mode: 'enforce' } } };
+exports.workflow = { plan: { draft: { starting: true, config: {
+  workflow: { stage: 'draft', stageLabel: 'Draft' }, form: 'intake',
+  authorization: { viewRoles: ['Researcher'], editRoles: ['Researcher'] }
+} } } };
+JS
+mkdir -m 700 samples
+echo '{"metaMetadata":{"type":"plan"},"workflow":{"stage":"draft"},"metadata":{"title":""}}' > samples/draft.json
+redbox-dev-tools migrate-hook plan --from v4 --to v5 --out review
+redbox-dev-tools migrate-hook apply --plan review/plan.json
+redbox-dev-tools migrate-hook verify --plan review/plan.json --records samples --json
+```
+
+Expect exit 2. Inspect the business failure separately from the schema count.
+Review any narrowed title rule, add its `validate` decision, correct the
+synthetic title and repeat plan, apply and verify.
 
 ### Presentation and integration checks
 
@@ -662,6 +747,14 @@ destination or merge directive also requires review. Upload directory checks
 do not test filesystem permissions or migrate existing attachments.
 
 #### Troubleshooting and history
+
+* For `RECORD_REVIEW`, inspect the named shape report. Match the type and stage
+  against the registered workflow. Resolve every partial field and recapture a
+  stale inventory. Keep the sample directory outside the review and hook trees.
+  Malformed files, subdirectories and symlinks cannot pass. Never paste private
+  records into an issue. Preserve edited scripts or reports before regenerating.
+* For `STALE_SUMMARY`, re-plan and apply using the matching core and source.
+  Keep existing reports for comparison. A hook-only pass leaves data untested.
 
 * For a positional override, supply the matching `--v4-base` snapshot.
   A numeric object such as `jobs: {'4': {schedule: {intervalOrSchedule: '1 day'}}}`
