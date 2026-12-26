@@ -400,7 +400,14 @@ export function cutover(file: string, evidence?: string, dry = false, scenarios?
     'Pending jobs — ' + (before ? before.jobs.map(display).join(', ') || 'none' : 'unknown'),
     ...(before
       ? candidates(before).map(i => {
-          const d = last?.indexes.find(d => d.name === i.name);
+          if (!i.definition && i.name === 'redboxOid_1' && i.keys[0]?.[0] === 'redboxOid') {
+            const approval = last?.indexes.find(d => d.collection === 'storage.record' && d.name === i.name);
+            return '- storage.record.redboxOid_1 — non-unique → unique. Duplicate OID groups ' +
+              (before.duplicateOidGroups ?? 'unchecked') + '. Replacement ' +
+              (approval?.approved ? 'approved' : 'unapproved') + '. Backup rollback ' +
+              (approval?.rollbackTested ? 'tested' : 'unverified');
+          }
+          const d = last?.indexes.find(d => !d.collection && d.name === i.name);
           return (
             '- Form index ' +
             (sensitive.test(i.name) ? 'redacted' : JSON.stringify(i.definition ?? i.name)) +

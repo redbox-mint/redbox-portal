@@ -1203,8 +1203,20 @@ elsewhere before regenerating. The CLI never starts, stops, backs up or connects
    inventory checks the published settings and migration provenance by digest. A missing
    document or bootstrap defaults block cutover. Extra targets from refreshed definitions
    must match the brand, target and settings fingerprints recorded at initialisation. For an index replacement, specify the approved name, which can reuse the
-   original name. The supported definition is a plain unique ascending compound index on
+   original name. For Form the supported definition is a plain unique ascending compound index on
    `name` then `branding`, without sparse, partial, hidden, TTL or collation options.
+   For the stock v4.6.1 Mongo adapter, follow the [storage procedure](../../support/wiki/Concurrent-Record-Modifications.md#storage-adapters-and-hooks).
+   On an isolated restore reproduce error 86. Stop every writer and back up all stores.
+   Resolve duplicates privately and recapture zero `duplicateOidGroups` before proceeding.
+   With explicit approval remove only the v2 non-unique `storage.record.redboxOid_1`
+   with key `{redboxOid:1}` and no extra options. Keep the descending index.
+   Lift one v5 instance and verify that only `unique:true` changed on this index.
+   Rehearse restoring the backup and v4 images, verifying the original definition and v4 reads.
+   Only after those checks include this decision in both the approval file and trial indexes.
+
+   ```json
+   {"collection":"storage.record","name":"redboxOid_1","decision":"replace","replacement":"redboxOid_1","approved":true,"reproduced":true,"rollback":"restore-v4-backup","rollbackTested":true}
+   ```
 3. Follow the printed sequence. During run N (starting at 1), redirect the complete stdout of
    `redbox-dev-tools migrate-hook verify --plan review/plan.json --integration --records /private/samples --json`
    into `private/N.verify.json`. Use the reviewed record scenarios and enforce mode. A live inventory

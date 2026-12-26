@@ -1,3 +1,4 @@
+import { oidIndex, oidName } from '../../src/hook-migration/portal-indexes';
 import { applyBlockers, blockers } from '../../src/hook-migration/convert';
 import { dashboardProof } from '../../src/hook-migration/dashboard-proof';
 import { publicationHash } from '../../src/hook-migration/verify';
@@ -443,6 +444,35 @@ describe('cutover rehearsal evidence', function () {
       assert(!check().ready);
       write('review/index-decisions.json', []);
       assert(check().ready);
+
+      const withOid = (base: Capture, unique: boolean): Capture => {
+        const capture = structuredClone(base);
+        capture.duplicateOidGroups = 0;
+        capture.jobs = [];
+        const record = capture.collections.find(c => c.store === 'storage' && c.name === 'record')!;
+        if ('indexes' in record) record.indexes.push(oidIndex(unique) as (typeof record.indexes)[number]);
+        return capture;
+      };
+      const oldStore = withOid(before, false);
+      const newStore = withOid(post as Capture, true);
+      const approved: Trial['indexes'][number] = {
+        name: oidName,
+        collection: 'storage.record',
+        decision: 'replace',
+        replacement: oidName,
+        reproduced: true,
+        approved: true,
+        rollbackTested: true,
+        rollback: 'restore-v4-backup',
+      };
+      const compareOid = (indexes: Trial['indexes'], source = oldStore, target = newStore) =>
+        deployment(source, target, { ...runs[0], indexes }, undefined, dashboardReview(reviewedPlan)!.expected);
+      assert.deepEqual(compareOid([approved]), []);
+      assert(compareOid([]).includes('INDEX_DECISIONS'));
+      assert(compareOid([{ ...approved, rollback: undefined }]).includes('INDEX_DECISIONS'));
+      assert(compareOid([approved], { ...oldStore, duplicateOidGroups: 1 }).includes('INDEX_DECISIONS'));
+      assert(compareOid([approved], oldStore, withOid(post as Capture, false)).includes('INDEX_DECISIONS'));
+      assert.deepEqual(compareOid([], withOid(before, true)), []);
 
       const legacy = {
         name: 'legacy',

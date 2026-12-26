@@ -97,3 +97,28 @@ export const shipped = [
 export function indexOwner(store: string, collection: string, index: string, queue: string) {
   return store === 'portal' && collection === queue && index === 'agenda_pending_delivery' ? 'agendaJobs' : collection;
 }
+
+// Strict EJSON as emitted by getIndexes(). v4.6.1 storage 1.4.10 used the
+// same key and generated name as v5 storage.mongodb.indices, without unique.
+export const oidName = 'redboxOid_1';
+export function oidIndex(unique: boolean) {
+  const definitionHash = hash(
+    JSON.stringify({
+      v: { $numberInt: '2' },
+      key: { redboxOid: { $numberInt: '1' } },
+      name: oidName,
+      ...(unique ? { unique: true } : {}),
+    })
+  );
+  return {
+    name: oidName,
+    definitionHash,
+    keys: [['redboxOid', 1]],
+    unique,
+    sparse: false,
+    hidden: false,
+    ttl: null,
+    partial: false,
+    collation: false,
+  };
+}

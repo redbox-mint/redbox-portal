@@ -2,7 +2,8 @@ import { dashboardProof } from './dashboard-proof';
 import { sailsPath } from './sails-path';
 import { seeds } from './seed-inventory';
 import { validRoleName, isRoleName } from './role-name';
-import { shipped, indexOwner } from './portal-indexes';
+import { isDeepStrictEqual as equal } from 'node:util';
+import { shipped, indexOwner, oidIndex, oidName } from './portal-indexes';
 import { sensitive } from './static-config';
 import { readFileSync } from 'node:fs';
 import { z } from 'zod';
@@ -71,6 +72,7 @@ async function capture(
       return [];
     }
   }
+  let inspectOids = false;
   async function scan(database: any, store: string, required: string[]) {
     const namespaces = await read(store + '.namespaces', async () => database.getCollectionInfos({}, true, true));
     const names: string[] = [];
@@ -85,6 +87,7 @@ async function capture(
       try {
         const collection = database.getCollection(name);
         const indexes = (await collection.getIndexes()).map((i: any) => {
+          if (store === 'storage' && name === 'record' && i.name === 'redboxOid_1') inspectOids = true;
           const checksum = (v: unknown) =>
             require('crypto').createHash('sha256').update(JSON.stringify(v)).digest('hex');
           const filterHash = i.partialFilterExpression && checksum(i.partialFilterExpression);
@@ -362,6 +365,13 @@ async function capture(
         } : {}) });
     }
   }
+  // Keep the OIDs server-side. Missing and null values share a unique index key.
+  const oidGroups = inspectOids
+    ? await read('oid-summary', async () => storage.record.aggregate([
+        { $group: { _id: { $ifNull: ['$redboxOid', null] }, n: { $sum: 1 } } },
+        { $match: { n: { $gt: 1 } } }, { $count: 'groups' }
+      ], { allowDiskUse: true }).toArray())
+    : undefined;
   const forms = await read('form-summary', async () => [
     await portal.form.countDocuments({ branding: null }),
     ...(await portal.form
@@ -369,6 +379,7 @@ async function capture(
       .toArray()),
   ]);
   return {
+    ...(oidGroups && !missing.includes('oid-summary') ? { duplicateOidGroups: oidGroups[0]?.groups ?? 0 } : {}),
     ...(forms.length ? { unbrandedForms: forms[0], duplicateFormNames: forms[1]?.groups ?? 0 } : {}),
     version: 1,
     sourceVersion,
@@ -514,6 +525,7 @@ export const inventorySchema = z.strictObject({
   unverifiedJobs: z.array(z.strictObject({ name, count })).optional(),
   unbrandedForms: count.optional(),
   duplicateFormNames: count.optional(),
+  duplicateOidGroups: count.optional(),
   missing: z.array(name),
 });
 
@@ -592,6 +604,13 @@ export function liveEvidence(file: string, expected?: string, now = Date.now()) 
         ? c.indexes.filter(i => i.unique && !i.partial && i.keys.length === 1 && i.keys[0][0] === 'name')
         : []
     );
+    const oid = data.collections.flatMap(c => c.store === 'storage' && c.name === 'record' && 'indexes' in c
+      ? c.indexes.filter(i => i.name === oidName) : [])[0];
+    if (oid && !equal(oid, oidIndex(true))) {
+      if (equal(oid, oidIndex(false))) blockers.push('REPLACE_STORAGE_OID_INDEX');
+      else issues.push('STORAGE_OID_INDEX_REVIEW');
+      if (data.duplicateOidGroups !== 0) issues.push('STORAGE_OID_DUPLICATES_OR_UNCHECKED');
+    }
     if (candidates.length) blockers.push('REPRODUCE_FORM_INDEX_ON_COPY');
     return {
       portal: {
@@ -601,6 +620,7 @@ export function liveEvidence(file: string, expected?: string, now = Date.now()) 
         duplicateFormNames: data.duplicateFormNames,
         pendingUnverifiedJobNames: unverified,
         formIndexCandidates: candidates.length,
+        ...(oid ? { storageOidIndex: oid.unique ? 'unique' : 'review', duplicateOidGroups: data.duplicateOidGroups } : {}),
       },
       digest: hash(bytes),
       capturedAt: data.capturedAt,
@@ -616,7 +636,9 @@ export function liveEvidence(file: string, expected?: string, now = Date.now()) 
 export const portalGuidance = [
   'On a restored copy verify boolean appmode.portalUpgrade=true, refreshConfiguredDefinitions=true and bootstrapAlways=false before migrations. The string "false" is unsafe.',
   'Block access until every brand passes anonymous and per-role path checks. Retain unbranded forms through rollback. Refresh default definitions in place. For each other brand in the private inventory separately review and refresh record types, workflows and forms. Core fills missing rules and dashboards per brand. Review dashboard edits in place by ID.',
-  'Preserve every index including refresh_managed_definition. A unique form.name may reject the new branded row. Only an E11000 for that exact index during restored refresh confirms the conflict. Compare getIndexes() with the definition in the private inventory. Require explicit operator approval to remove it or replace it with reviewed scoped uniqueness.',
+  'Follow support/wiki/Concurrent-Record-Modifications.md (Storage adapters and hooks). Reproduce MongoDB error 86 on a restored copy. Drain every writer, stop all instances and back up both stores. Resolve duplicate active redboxOid values and recapture zero duplicate groups. With explicit approval, remove only the exact non-unique storage.record redboxOid_1 (v2, redboxOid ascending, no other options). Lift one v5 instance and verify the same definition with unique true. Keep redboxOid_-1.',
+  'Test rollback with writers stopped. Restore the full backup and v4 images, compare getIndexes() with the original non-unique definition and verify v4 reads before reopening access.',
+  'Preserve every other index including refresh_managed_definition. A unique form.name may reject the new branded row. Only an E11000 for that exact index during restored refresh confirms the conflict. Compare getIndexes() with the definition in the private inventory. Require explicit operator approval to remove it or replace it with reviewed scoped uniqueness.',
   'Rollback before opening access by restoring the pre-upgrade backup and v4 images. Verify getIndexes() against the saved definition. For index-only recovery first check duplicateFormNames (including null and missing names). Any duplicates block recreation. Restore original rows before recreating the exact saved index and verifying it.',
   'Drain agendaJobs first. Review names in the private inventory unverifiedJobs list and payloads locally against v5 handlers. Upgrade MongoDB separately through each major version to at least 4.4. Rebuild Solr from scratch.',
   'Time one instance on a full-size copy and raise health check limits beyond the migration time (default about 3.5 minutes). Rehearse interruption and repeat the lift.',

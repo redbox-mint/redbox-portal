@@ -1,3 +1,4 @@
+import { oidIndex, oidName } from './portal-indexes';
 import { isRoleName } from './role-name';
 import { isDeepStrictEqual as equal } from 'node:util';
 import { z } from 'zod';
@@ -55,6 +56,8 @@ const trial = z.strictObject({
       reproduced: flag,
       rollbackTested: flag,
       replacement: label.optional(),
+      collection: z.literal('storage.record').optional(),
+      rollback: z.literal('restore-v4-backup').optional(),
     })
   ),
 });
@@ -65,9 +68,11 @@ export type Plan = Review['plan'];
 
 export function candidates(data: Capture) {
   return data.collections.flatMap(c =>
-    c.store === 'portal' && c.name === 'form' && 'indexes' in c
-      ? c.indexes.filter(i => i.unique && !i.partial && i.keys.length === 1 && i.keys[0][0] === 'name')
-      : []
+    c.store === 'storage' && c.name === 'record' && 'indexes' in c
+      ? c.indexes.filter(i => equal(i, oidIndex(false)))
+      : c.store === 'portal' && c.name === 'form' && 'indexes' in c
+        ? c.indexes.filter(i => i.unique && !i.partial && i.keys.length === 1 && i.keys[0][0] === 'name')
+        : []
   );
 }
 
@@ -206,7 +211,23 @@ export function deployment(
         if (!retained) issues.add('INDEX_LOSS');
         continue;
       }
-      const decision = run.indexes.find(d => d.name === i.name);
+      if (c.store === 'storage') {
+        const approval = run.indexes.find(d => d.collection === 'storage.record' && d.name === oidName);
+        if (
+          before.duplicateOidGroups !== 0 ||
+          after.duplicateOidGroups !== 0 ||
+          !approval?.approved ||
+          !approval.reproduced ||
+          !approval.rollbackTested ||
+          approval.rollback !== 'restore-v4-backup' ||
+          approval.decision !== 'replace' ||
+          approval.replacement !== oidName ||
+          !post.indexes.some(p => equal(p, oidIndex(true)))
+        )
+          issues.add('INDEX_DECISIONS');
+        continue;
+      }
+      const decision = run.indexes.find(d => !d.collection && d.name === i.name);
       if (
         !decision?.approved ||
         !i.definition ||

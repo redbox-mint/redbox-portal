@@ -116,9 +116,26 @@ const run = {
   adminCustomisations: true,
   dashboardPreflight: true,
   samples: [],
-  indexes: [{ name: 'legacy_name', decision: 'remove', approved: true, reproduced: true, rollbackTested: true }],
+  indexes: [{collection:'storage.record',name:'redboxOid_1',decision:'replace',replacement:'redboxOid_1',
+    approved:true,reproduced:true,rollbackTested:true,rollback:'restore-v4-backup'}, { name: 'legacy_name', decision: 'remove', approved: true, reproduced: true, rollbackTested: true }],
 };
 const issues = deployment(before, after, run);
+for (const patch of [{approved:false},{rollbackTested:false},{rollback:undefined},{collection:undefined},
+  {reproduced:false},{decision:'retain'},{replacement:'other'}]) {
+  const indexes = [{...run.indexes[0],...patch},run.indexes[1]];
+  assert(deployment(before,after,{...run,indexes}).includes('INDEX_DECISIONS'));
+}
+for (const duplicateOidGroups of [undefined,1])
+  assert(deployment({...before,duplicateOidGroups},after,run).includes('INDEX_DECISIONS'));
+const oid = data => data.collections.find(c=>c.store==='storage'&&c.name==='record').indexes.find(i=>i.name==='redboxOid_1');
+for (const patch of [{unique:false},{sparse:true},{hidden:true},{definitionHash:'a'.repeat(64)}]) {
+  const modified = structuredClone(after);
+  Object.assign(oid(modified),patch);
+  assert(deployment(before,modified,run).includes('INDEX_DECISIONS'));
+}
+const customOid = structuredClone(before);
+oid(customOid).sparse = true;
+assert(deployment(customOid,after,run).includes('INDEX_LOSS'));
 const changed = structuredClone(after);
 const custom = changed.grants.find(r => r.brand === 'default' && r.path.endsWith('/workspaces(/*)') && !r.can_update);
 assert(custom);
@@ -145,5 +162,6 @@ const report = cli(2, 'cutover', '--plan', 'review/plan.json', '--evidence', 'tr
 const [trial] = JSON.parse(fs.readFileSync(file('review/cutover.json'))).evidence.results;
 assert.deepEqual(trial.issues.sort(), [...issues, 'HOOK_VERIFY', 'REHEARSAL_CONDITIONS', 'ENFORCED_RECORD_VERIFY'].sort());
 assert(report.includes('rdmp / draft') && report.includes('legacy_name') && report.includes('Cutover — blocked'));
+assert(report.includes('storage.record.redboxOid_1') && report.includes('Duplicate OID groups 0'));
 assert(!report.includes('private-value'));
 console.log('Offline fixture verified. Expected deployment blockers confirmed. Live cutover remains blocked.');
