@@ -66,7 +66,7 @@ export const newlyProtectedPaths = [...new Set(coreAuth.rules.map(rule => rule.p
 });
 
 /** Only seed previously uncovered paths. Include narrower customer rules in the overlap check. */
-export function uncoveredCorePaths(stored: string[]): Set<string> {
+export function uncoveredCorePaths(stored: string[], brandName?: string): Set<string> {
   const paths = [...new Set(stored.map(normalizeRulePath))];
   const existing = paths.map(path => new UrlPattern(path));
   const candidates = newlyProtectedPaths.map(path => ({ path, pattern: new UrlPattern(normalizeRulePath(path)) }));
@@ -74,7 +74,7 @@ export function uncoveredCorePaths(stored: string[]): Set<string> {
   const partitions = [...paths, ...newlyProtectedPaths.map(normalizeRulePath)].map(runtimePatterns);
   if (partitions.some(parts => !parts.length)) return new Set();
   const patterns = partitions.flat();
-  for (const sample of probes(patterns)) {
+  for (const sample of probes(patterns, brandName)) {
     if (!existing.some(pattern => pattern.match(sample))) continue;
     for (const candidate of candidates) if (candidate.pattern.match(sample)) uncovered.delete(candidate.path);
   }
@@ -264,7 +264,7 @@ export namespace Services {
       let differences = 0;
       let retained = 0;
       let hookDifferences = 0;
-      for (const path of probes(patterns)) {
+      for (const path of probes(patterns, brand.name)) {
         const expected = fresh.getRulesFromPath(path, brand);
         const actual = this.getRulesFromPath(path, brand);
         const required = newlyProtected.some(pattern => pattern.match(path));

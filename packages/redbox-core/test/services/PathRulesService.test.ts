@@ -145,6 +145,7 @@ describe('PathRulesService', function() {
             (row.role.id === librarian.id && row.path === recordPath));
           const before = structuredClone(evidence());
           const models = {
+            brandingconfig: { find: async () => [brand] },
             role: { find: async () => roles.map(role => ({ ...role, branding: brand.id })) },
             pathrule: {
               find: async () => rows.map(row => ({ ...row, role: row.role.id, branding: brand.id })),

@@ -9,6 +9,7 @@ function seed(roles: { id: string; name: string; branding: string }[]) {
     .map(rule => ({ ...rule, role: role.id, branding: role.branding })));
 }
 
+const brandingconfig = { find: async () => ['a', 'b'].map(id => ({ id, name: id })) };
 const migration = require('../../../../api/migrations/20261224T000000-core-path-rules');
 
 describe('core migration prerequisites', () => {
@@ -20,6 +21,23 @@ describe('core migration prerequisites', () => {
     assert(!paths.has('/:branding/:portal/recordmeta(/*)'));
     assert(!paths.has('/:branding/:portal/api/users/:id/links'));
     assert(paths.has('/:branding/:portal/app/branding(/*)'));
+  });
+
+  it('fixes the brand while varying portal names and descendants', () => {
+    const patterns = [
+      '/:branding/:portal/app/branding(/*)',
+      '/default/rdmp/app/branding/draft',
+      '/second/other/app/branding/preview',
+    ].flatMap(runtimePatterns);
+    const paths = probes(patterns, 'Default');
+    assert([...paths].every(path => path.startsWith('/default/')));
+    assert(paths.has('/default/rdmp/app/branding/draft'));
+    assert(paths.has('/default/probe/app/branding/probe'));
+    assert(!paths.has('/default/other/app/branding/preview'));
+    const update = '/:branding/:portal/user/update';
+    const literal = ['/default/:portal/user/update'];
+    assert(!uncoveredCorePaths(literal, 'default').has(update));
+    assert(uncoveredCorePaths(literal, 'second').has(update));
   });
 
   it('distinguishes mandatory tails and expands optional embedded parameters', () => {
@@ -40,6 +58,7 @@ describe('core migration prerequisites', () => {
     const rows: Array<Record<string, unknown>> = [];
     const roles = ['a', 'b'].map(branding => ({ branding, name: 'Admin', id: branding + '-admin' }));
     const models = {
+      brandingconfig,
       role: { find: async () => roles },
       pathrule: { find: async () => rows, create: async (row: Record<string, unknown>) => rows.push(row) },
     };
@@ -67,6 +86,7 @@ describe('core migration prerequisites', () => {
     const initial = rows.slice();
     let interrupt = true;
     const run = (portalUpgrade = true) => complete.up({ context: { config: { appmode: { portalUpgrade } }, models: {
+      brandingconfig,
       role: { find: async () => roles },
       pathrule: {
         find: async () => rows,

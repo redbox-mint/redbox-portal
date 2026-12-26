@@ -267,6 +267,14 @@ async function proof() {
     assert.equal(rows[0].path, '/:branding/:portal/workspaces(/*)');
     rows[0].can_update = false;
     rows[0].can_read = true;
+    // The default brand already has equivalent protection through a literal URL.
+    const literal = {
+      branding: brands[0]._id,
+      role: roles.find(r => r.name === 'Admin' && r.branding.equals(brands[0]._id))._id,
+      path: '/default/:portal/user/update',
+      can_update: true,
+    };
+    await paths.insertOne(literal);
     await paths.insertMany(rows);
     const dashboards = db.collection('dashboardtype');
     const edited = brands.flatMap(b =>
@@ -348,6 +356,9 @@ async function proof() {
     await form.dropIndex('legacy_name');
     for (let i = 0; i < 2; i++) {
       assert.deepEqual(await lift(db, url + 'portal'), [reference, reference]);
+      assert.deepEqual(await paths.findOne({ _id: literal._id }), literal);
+      assert.equal(await paths.countDocuments({ branding: brands[0]._id, path: '/:branding/:portal/user/update' }), 0);
+      assert.equal(await paths.countDocuments({ branding: brands[1]._id, path: '/:branding/:portal/user/update' }), 1);
       for (const name of ['default', 'second']) {
         const brand = BrandingService.getBrand(name);
         const librarian = brand.roles.find(role => role.name === 'Librarians');

@@ -51,7 +51,7 @@ export function runtimePatterns(path: string): RoutePattern[] {
 // Partition overlapping routes at each literal segment, plus a fresh value
 // for parameters and wildcard tails. A single example per pattern misses
 // grants on more specific descendants.
-export function probes(patterns: RoutePattern[]) {
+export function probes(patterns: RoutePattern[], brandName?: string) {
   const paths = new Set<string>();
   let visited = 0;
   function walk(prefix: string[], candidates: RoutePattern[]) {
@@ -82,6 +82,14 @@ export function probes(patterns: RoutePattern[]) {
         })
       );
   }
-  walk([], patterns);
+  if (brandName === undefined) {
+    walk([], patterns);
+  } else {
+    // The router has already selected this brand. Only vary the portal and
+    // descendant segments, including literal overrides under this brand.
+    if (!brandName || brandName.includes('/')) throw Error('Cannot probe an invalid brand segment.');
+    const brand = brandName.toLowerCase();
+    walk([brand], patterns.filter(({ parts }) => parts[0]?.startsWith(':') || parts[0]?.toLowerCase() === brand));
+  }
   return paths;
 }
