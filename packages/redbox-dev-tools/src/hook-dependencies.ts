@@ -28,7 +28,7 @@ export function migrateHookDependencyContract(pkg: HookPackage, coreVersion?: st
     peerDependencies: { ...pkg.peerDependencies },
   };
 
-  for (const finding of findForbiddenHookDeps(pkg)) {
+  for (const finding of findForbiddenHookDeps(pkg, true)) {
     const dot = finding.indexOf('.');
     const section = finding.slice(0, dot) as keyof typeof allowedSharedHookDeps;
     delete nextPkg[section][finding.slice(dot + 1)];
@@ -50,7 +50,7 @@ export function migrateHookDependencyContract(pkg: HookPackage, coreVersion?: st
   return nextPkg;
 }
 
-export function findForbiddenHookDeps(pkg: HookPackage): string[] {
+export function findForbiddenHookDeps(pkg: HookPackage, includeNull = false): string[] {
   const sections = ['dependencies', 'devDependencies', 'peerDependencies'] as const;
   const findings: string[] = [];
 
@@ -64,7 +64,7 @@ export function findForbiddenHookDeps(pkg: HookPackage): string[] {
     }
 
     for (const depName of forbiddenHookDeps) {
-      if (deps[depName] != null) {
+      if (includeNull ? Object.hasOwn(deps, depName) : deps[depName] != null) {
         findings.push(`${section}.${depName}`);
       }
     }
