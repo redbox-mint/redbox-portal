@@ -237214,48 +237214,52 @@
     ],
     "packages/redbox-core/src/http/express/recordReads.ts": [
       {
-        "expression": "req.query.start",
+        "expression": "req.params",
         "line": 148
       },
       {
         "expression": "req.query",
-        "line": 148
-      },
-      {
-        "expression": "req.query.rows",
         "line": 149
       },
       {
-        "expression": "req.params",
+        "expression": "req.headers",
+        "line": 150
+      },
+      {
+        "expression": "req.body",
         "line": 151
       },
       {
-        "expression": "req.headers",
-        "line": 234
+        "expression": "req.query.start",
+        "line": 164
+      },
+      {
+        "expression": "req.query.rows",
+        "line": 165
       },
       {
         "expression": "query.start",
-        "line": 260
+        "line": 276
       },
       {
         "expression": "query.rows",
-        "line": 261
+        "line": 277
       },
       {
         "expression": "query.editOnly",
-        "line": 284
+        "line": 300
       },
       {
         "expression": "query.page",
-        "line": 336
+        "line": 352
       },
       {
         "expression": "query.consumerView",
-        "line": 408
+        "line": 424
       },
       {
         "expression": "query.relationshipDepth",
-        "line": 421
+        "line": 437
       }
     ],
     "packages/redbox-core/src/http/express/recordSchemaReads.ts": [
@@ -237432,84 +237436,84 @@
     ],
     "packages/redbox-core/src/http/express/recordMutations.ts": [
       {
-        "expression": "req.body",
-        "line": 177
-      },
-      {
         "expression": "req.params",
-        "line": 178
+        "line": 176
       },
       {
         "expression": "req.query",
+        "line": 177
+      },
+      {
+        "expression": "req.headers",
+        "line": 178
+      },
+      {
+        "expression": "req.body",
         "line": 179
       },
       {
         "expression": "params.oid",
-        "line": 192
+        "line": 208
       },
       {
         "expression": "params.targetStep",
-        "line": 194
+        "line": 210
       },
       {
         "expression": "query.targetStep",
-        "line": 195
+        "line": 211
       },
       {
         "expression": "body.workflowStage",
-        "line": 196
+        "line": 212
       },
       {
         "expression": "query.operation",
-        "line": 198
+        "line": 214
       },
       {
         "expression": "query.permanent",
-        "line": 200
-      },
-      {
-        "expression": "req.headers",
-        "line": 217
+        "line": 216
       },
       {
         "expression": "req.headers[RECORD_SCHEMA_WRITE_PRECONDITION_HEADER.toLowerCase()]",
-        "line": 231
+        "line": 247
       },
       {
         "expression": "query.formSave",
-        "line": 240
+        "line": 256
       },
       {
         "expression": "query.rowEdits",
-        "line": 241
+        "line": 257
       },
       {
         "expression": "query.formName",
-        "line": 242
+        "line": 258
       },
       {
         "expression": "params.recordType",
-        "line": 323
+        "line": 339
       },
       {
         "expression": "body.metadata",
-        "line": 325
+        "line": 341
       },
       {
         "expression": "body.authorization",
-        "line": 330
+        "line": 346
       },
       {
         "expression": "body.authorization.length",
-        "line": 330
+        "line": 346
       },
       {
         "expression": "body.pendingUsers",
-        "line": 417
+        "line": 433
       },
       {
         "expression": "query.merge",
-        "line": 425
+        "line": 441
       }
     ],
     "packages/redbox-core/src/http/express/bulkDeletedRecords.ts": [
@@ -238029,12 +238033,16 @@
     ],
     "packages/redbox-core/src/http/express/datastreamWrites.ts": [
       {
-        "expression": "req.headers",
-        "line": 75
+        "expression": "req.params",
+        "line": 25
       },
       {
-        "expression": "req.headers[RECORD_SCHEMA_WRITE_PRECONDITION_HEADER.toLowerCase()]",
-        "line": 80
+        "expression": "req.query",
+        "line": 25
+      },
+      {
+        "expression": "req.headers",
+        "line": 25
       }
     ],
     "packages/redbox-core/src/http/express/recordGraphql.ts": [],
@@ -238462,12 +238470,16 @@
     ],
     "packages/redbox-core/src/http/express/progressOperations.ts": [
       {
-        "expression": "req.headers.authorization",
-        "line": 76
+        "expression": "req.params",
+        "line": 66
+      },
+      {
+        "expression": "req.query",
+        "line": 67
       },
       {
         "expression": "req.headers",
-        "line": 76
+        "line": 68
       },
       {
         "expression": "req.body",
@@ -238475,10 +238487,6 @@
       },
       {
         "expression": "req.query.fq",
-        "line": 97
-      },
-      {
-        "expression": "req.query",
         "line": 97
       },
       {
@@ -244916,9 +244924,9 @@
   "provenance": {
     "baseline": "68c076c07b7fd91408505f2b26882462c2e56d67",
     "baselineDigest": "7d44c19338fb2d10aca8f0a579ed6387cfabfa7a0fa99ea58b043847bf1868b6",
-    "candidateDigest": "74044da1455d386a76253b4f3153c50d877f2ce9c895bc5531111282469508b4",
+    "candidateDigest": "dd50ff0d1542284e2eec9facee6e4a66c3950126be4435a730af18448109d49b",
     "generator": "9736fae9c3de7453f7ce700f47fe4c330c2f6197d55bc69b5b5e8765db7d6050",
-    "lock": "8c7083152a775d09469a6445d8049d3b52028251faf6095859ecff4768b6c82d",
+    "lock": "5de2c7210ead935b4f1bac34f27137467f13d5fab1a10107f86ddac98d9b6b1a",
     "routes": "28825b20e2262f252cc3b197ab6029df86389af1766f8fd16b6c5658cb9335cd",
     "historical": "26379eb3098e3bfe88cc64610e9c340651b2d7156c669f4b34f2092bcd2071dd"
   }

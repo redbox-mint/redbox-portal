@@ -289,11 +289,11 @@
     "packages/redbox-core/src/api-routes/schemas/named-query.ts": "c6219b5ee136c5c97856d36e8eeac3e7172e00a571dc320709b956e8b05e8b43",
     "packages/redbox-core/src/api-routes/schemas/responses.ts": "a6d8d1944343ded3e61d85eb98d4638c47bd14dd58981d64d03c88d5b259d5a7",
     "packages/redbox-core/src/api-routes/types.ts": "017c7493cbbef538c60e4028939aeac64247752d9c085b3218407b1e4be3c18c",
-    "packages/redbox-core/src/api-routes/validation.ts": "d368029b2b90be2d1444e9a87f0364ec1c74bb1ca5095f9735fdd8c6bb79641c",
+    "packages/redbox-core/src/api-routes/validation.ts": "a146ca6d9d3a8948e69f22359cca9298247cd01740fb34c63009897c3be9f6c6",
     "packages/redbox-core/src/api-routes/zod-openapi.ts": "3845710357431cec23ccacab48bae4ed6b8fffeea7245a4dae01e1d653858b1e",
     "packages/redbox-core/src/application/Application.ts": "157b02c9bd91d9729ec0f5e512223c18e54e956fd37df63aa87836260538d9f1",
     "packages/redbox-core/src/application/migrations.ts": "cd852b577d76e94b52ba8ce05751b75d7a919778197e404cc75b4b309b03678d",
-    "packages/redbox-core/src/application/portal/application.ts": "2ce3a3bea69c72b4152495c0ce62c86a7e2edc660202861e43d81e929bc08dc4",
+    "packages/redbox-core/src/application/portal/application.ts": "6aca45291449233a50cb4c80812b4fb725f75e4853f916a62457762fc6268cb6",
     "packages/redbox-core/src/application/portal/data.ts": "e520b79d47f4907cd055f789b79f3d3b536e2bd8d841362cc07734e34aaca280",
     "packages/redbox-core/src/application/portal/defaultBrandingImage.ts": "257765015cbfdb0f5155311de4aebb337b5ce3d01efc2e248a9c55981523c256",
     "packages/redbox-core/src/application/portal/domain.ts": "da897dd73bbd95355192ec2e9bd25372d5495ed066ea6f79ba8aeba20809fa4c",
@@ -305,8 +305,10 @@
     "packages/redbox-core/src/application/portal/generationModels.ts": "586532b69ca5770cc8ad9dae9771c4e702d6468e50a5d5007bca86ae088ae50d",
     "packages/redbox-core/src/application/portal/generationProfiles.ts": "183b17c9c759a155041d56a1f35cf47826728725cca1d9ec514b9865392c635b",
     "packages/redbox-core/src/application/portal/generationWorker.ts": "afd0676fa94e1987463c11450808272f234f526c92a41d1dbb67a935d43bdcc4",
-    "packages/redbox-core/src/application/portal/http.ts": "f70bebf9cc073fcc683126b72990695b9a88f2f7e34a2bdb2cf460cd42bba380",
+    "packages/redbox-core/src/application/portal/http.ts": "e5d8bbd998badff6c7043a3dac880c2a73c985644f6c8dbc9578dc24b36d9e66",
+    "packages/redbox-core/src/application/portal/httpPlan.ts": "12551e56ac5f5b921e144acf77650295f733b8542f3f76d01a61035e91624f17",
     "packages/redbox-core/src/application/portal/httpPolicies.ts": "f2d77ea613fa112eda204da7b1d12d96b70336272471c2adc46740cbc410fd47",
+    "packages/redbox-core/src/application/portal/installation.ts": "892245c3b1a244626c1c9cced4c4bc6e9ef6ef637e7a00abb6f7cf83e3ec4864",
     "packages/redbox-core/src/application/portal/maintenanceJobs.ts": "1cccfcbce6e6a3bb462558f80bd4f3a85e1f1592f4ebb679ebdee96f7f40acd8",
     "packages/redbox-core/src/application/portal/mcpHttp.ts": "b1bab277df3887afb1ca45ba907ca64ddbb50d93cd4cd2275c4c8d63dc25feef",
     "packages/redbox-core/src/application/portal/mcpOwner.ts": "1119d440fd88ffcf2b760f99fd5375f12b88292f06ce17821ed96431bcc5e995",
@@ -314,6 +316,7 @@
     "packages/redbox-core/src/application/portal/probe.ts": "217f2998f6f7f2772830644b785e9967828c33e4b39fa4088f2ecb555a0a8bf4",
     "packages/redbox-core/src/application/portal/providers.ts": "90bcc08baf950694403fefdfce9c88e60233d34738b194eb19a5b27c97bdb398",
     "packages/redbox-core/src/application/portal/queryDestination.ts": "b28f05fda87ecdccd39a946ded8e11fc85d91c7aaf15942976a20bfe2121d2c1",
+    "packages/redbox-core/src/application/portal/rawHttp.ts": "f2b163d9e8f9c1869cecd74cab2215966a107149147a7b82f5e7ded269ab889b",
     "packages/redbox-core/src/application/portal/recordOperations.ts": "a7379086d95a222254cdd3b6fcfab5b66082edc2d634209f892e247d6ddeba3a",
     "packages/redbox-core/src/application/portal/reference.ts": "6c8e82092c7558b5bd2dbc622969c6c66bc0c4953f041069ccd0db23571824d8",
     "packages/redbox-core/src/application/portal/reporting.ts": "0165d8ce7f6c4e747fd27c43a7dd77a4329ec81b74451eac088eb4f7f8c8290a",
@@ -338,7 +341,7 @@
     "packages/redbox-core/src/config/branding.config.ts": "fd3c1b5e6afd20ec5895d130678ad654191ff88990f07ff76fbd55b306e98da5",
     "packages/redbox-core/src/config/brandingConfigurationDefaults.config.ts": "905dfa4b11fce2928779290bdcbd492e7bd1340a4d57cbcd3df0ea050350406f",
     "packages/redbox-core/src/config/companion.config.ts": "3622e6b9dfb298b3734a7fe900fb53b297ab44df1d5e6181bc34ac32cb9ef8b6",
-    "packages/redbox-core/src/config/companionDefaults.ts": "35169d289c13cf3ec6457593fd937437c70165b643316f80de198b98667812f0",
+    "packages/redbox-core/src/config/companionDefaults.ts": "829ac3c0122374c724abd33b402e6832a1c90d829eae99b683b36dfc22ebd41a",
     "packages/redbox-core/src/config/csp.config.ts": "542de937005e1edd87953d2d3e2e80498af05da8cd12bb5aea80de8509ed0366",
     "packages/redbox-core/src/config/custom.config.ts": "d96bf4c909a6eb4607df43099102b02a9a66fdc39c880209225ebed490193198",
     "packages/redbox-core/src/config/custom_cache.config.ts": "05ef005fbf00eb00a3c32f22a0a42f569b207d44edd74ae4c4de56d8cc4cda91",
@@ -403,20 +406,22 @@
     "packages/redbox-core/src/configuration/deployment.ts": "37308449eecce1db3049811899c2d3da15d490f87ab5abfdb12c54894b4b9b95",
     "packages/redbox-core/src/configuration/generation.ts": "3f14522963707c119940e896b460ef038e77d39b386be87d4d88bfe2041d9e47",
     "packages/redbox-core/src/configuration/loading.ts": "1a02f4fa023996446cf1b077bcbaf866d0bcff249900d2d5eedf5bf13a9b9c33",
-    "packages/redbox-core/src/configuration/portal.ts": "e1f71074466e8fce9e5eae8a8b6b2a72bfad727b46f9e434dd305689953cdc54",
-    "packages/redbox-core/src/configuration/resolution.ts": "39ee501b522ffff3fc360cdc2732e7384f162f2dbcf4a22f2dd723ef1750129a",
+    "packages/redbox-core/src/configuration/portal-domains.schema.json": "7d51223ffb12ad483c5e256263afafc1e5b5dd424e6bf1410a1acf4a1363785c",
+    "packages/redbox-core/src/configuration/portal.ts": "303a2e6619a34c26ebcce54b7bc368b68bd0dd4e36cd8008070ff70ca1c143a8",
+    "packages/redbox-core/src/configuration/resolution.ts": "c9dff7c9763b07d03e3eb1ee8b02d078be9a3358381ce8fe1ae573a2550ea458",
     "packages/redbox-core/src/dashboards/DashboardConfig.ts": "d26d02519ee7e34de30615aaebce49c261e5b58f5b839cc477994d3961f86119",
     "packages/redbox-core/src/dashboards/DashboardLegacyConversion.ts": "6987a52a432ffece7c83a397226b4c6cd07bc5def680f8e9d5b038bc2a7d7366",
     "packages/redbox-core/src/dashboards/DashboardTypes.ts": "5dcb16733492adf8ded8fe91799e0487a83cecd9e181456f21a1e296abb3696b",
     "packages/redbox-core/src/exports/BackgroundExports.ts": "0e895ef36111217aeb0d2b38ce55b4b04e7fd73df9f323fcbc76b9cd3460a82f",
     "packages/redbox-core/src/exports/destroyExportSource.ts": "6766ba7a9fa7afbe1e5a822f1f13cdba2120377cd2b67f9146d3de67e28fe2b5",
     "packages/redbox-core/src/extensions/composition.ts": "448143ae805717cf3e9687de0f51f70f2b603c509f4e43b3fc80ef5335de9098",
-    "packages/redbox-core/src/extensions/contract.ts": "d4f59d5386c72b6806e5106eff5ce14ea1e99c333fc625d4c4837a310e4dc625",
+    "packages/redbox-core/src/extensions/contract.ts": "fabd98aebd84df9b8b27530ef1f3679de8f7c4bbaa72ecb00cbed5eb3b21e157",
     "packages/redbox-core/src/extensions/exports.ts": "52248700fa015cfb08685662b790876a55a8ab05bf1babb0d493f37d779301f9",
-    "packages/redbox-core/src/extensions/index.ts": "a12a26c5f7ae598254064abd0d5168bf80ebcc51f0f3b299cf1ead3eeda72deb",
+    "packages/redbox-core/src/extensions/index.ts": "8d9d4734d7542d876bba5687de2359513639bda1800f5fd2f1b9ead31f3bf098",
     "packages/redbox-core/src/extensions/integrationModule.ts": "eb6df3af0bc7baf56c4d0011c263024b97b2b8474827705ed23cfc7213878dc2",
-    "packages/redbox-core/src/extensions/loading.ts": "a7334b47e3e7f4870999029550c1b1214e6f6b3e3f60c78d8fc666ccdbe6176a",
-    "packages/redbox-core/src/extensions/resolution.ts": "71d544468543773b8eeb3b555f253f80f6c21c4f08c3e2ff83fa58bdc8f5b591",
+    "packages/redbox-core/src/extensions/loading.ts": "9ba56bc4bb23333fcb3072db6ca64e92654ad22ce92b6660d1c0edc9201fbab1",
+    "packages/redbox-core/src/extensions/resolution.ts": "78509ee6d9178d833e13f8525db800c02da678002323ab21ca2c45462cf91a73",
+    "packages/redbox-core/src/extensions/v2.ts": "15b784e062b44afaa5b9b5183f02e044cdb21f268579f36e67e31e44678fe08b",
     "packages/redbox-core/src/form-config/generated-view-only.ts": "97214aa0362baf5fe7a1bc175f05b218d3346992fcd321922abf33d90ecac21b",
     "packages/redbox-core/src/form-config/index.ts": "b466070a3baf75235fadb75859129ff0a642999d6401d46f901f31dba11c1ced",
     "packages/redbox-core/src/form-config/party-1.0-draft.ts": "df99ace46a0ca7662d4640888092f8f6735841a1e551a4fd781a2c03fbb45d57",
@@ -429,9 +434,20 @@
     "packages/redbox-core/src/forms/RecordValidation.ts": "d1a35bba275a8558d26e68e304a3ba996620d5da594456e7d349f237c5a23f35",
     "packages/redbox-core/src/forms/ValidatorFormConfigVisitor.ts": "97fd2f7d376dd0ed4707ab1f4463d3dda0a6dda14057e80bf0335220f79f3da9",
     "packages/redbox-core/src/forms/VocabInlineFormConfigVisitor.ts": "30e9c75ce16b3a67a133035ce8d5a7b284099059915c55da8bd6afcde0561d11",
+    "packages/redbox-core/src/http/actions/actionReply.ts": "9510da7400f9d830e77fa0f2dc8005adf6c2e299382ebfb5c854a51b9942d212",
+    "packages/redbox-core/src/http/actions/datastreamUpload.ts": "9549c3cf4b09d1d461eedde22dcfc915ca1b8f981b60415b54261ccfba90ccf9",
+    "packages/redbox-core/src/http/actions/progressGrant.ts": "84016e801361bee902d869a29855b869e8bfde38f984eb10906d101200ec0397",
+    "packages/redbox-core/src/http/actions/recordMetadata.ts": "f781b32f66dadee7ba00982fa4ac5b4910b2420119da9c8ed58c478a16887cc2",
+    "packages/redbox-core/src/http/actors.ts": "f3bbf8f73707e116e27f53038f52c6b42f68f4d19ba64e5a8d534107264092ed",
+    "packages/redbox-core/src/http/apiResponses.ts": "1ac0e609b96da940e3e9da7cbea724bff54075cb2410c36f79d6d8ed80c4c7aa",
+    "packages/redbox-core/src/http/context.ts": "f0b15b9456a8ebb91b238ddb4354b6265549b91ba564b0ab61a7c43a3e5b37af",
+    "packages/redbox-core/src/http/controllers.ts": "4295649161b5d152609c007a22727d683f386a51210e29131bbbf3a7bb856ba3",
+    "packages/redbox-core/src/http/controllers/ProgressController.ts": "e1dba5e6771bb39f34c6f59275783caa60ad6f3d9c560cafb5299b215bdccb53",
+    "packages/redbox-core/src/http/controllers/webservice/DatastreamController.ts": "f12be3b87082563b2935e10b2fa73d8d919dae70c7ef0513733ed0539ec3be6a",
+    "packages/redbox-core/src/http/controllers/webservice/RecordController.ts": "3444635aedd80052ea69fb7f5398719d78f56a7a718d10f3a592c17f0ed1928d",
     "packages/redbox-core/src/http/express/ExpressHost.ts": "c3ffd21d0e14f4d2d0cb11c8cfb7c52eecaeec2b5d9db10f006772c0166ca522",
     "packages/redbox-core/src/http/express/action.ts": "1633ec42ffe7dc18d7f839a1dfdd7bf191ec506ca4f1d4a80f48436af44c5114",
-    "packages/redbox-core/src/http/express/actors.ts": "a8cb8d9b27c3bd7ff9560e03d61b67ff20ebebe67efad007bb4c9d8bc041d0f8",
+    "packages/redbox-core/src/http/express/actors.ts": "35db0233e7e97f3e5c81d60d9015dd21a3df6b354f58bd6b7daeeb9041f8dd6b",
     "packages/redbox-core/src/http/express/adminOperations.ts": "bc550fc0025216930043d508d7f699aad3510e60ae59461d3ea2352c56be51c6",
     "packages/redbox-core/src/http/express/adminUsers.ts": "c5248b31d64881c7eac8454a90644a06fdbc5a1db92f58243d273c38be8932f5",
     "packages/redbox-core/src/http/express/apiManifest.ts": "4685fab199136e454d8f98acaa68b3bee226ae99a76f06a88acef05a1cc59c8f",
@@ -441,16 +457,15 @@
     "packages/redbox-core/src/http/express/brandingUploads.ts": "d126f96a69c9df3c105ae3fa353b742f8b7e4a79c3fce0bf9a555d36cea0fc6e",
     "packages/redbox-core/src/http/express/browserFormSave.ts": "a71692d60423844b15c245f83f3cfed49f0b8c44af13f81017ff58a327e0b1aa",
     "packages/redbox-core/src/http/express/bulkDeletedRecords.ts": "acb32a310665e21dc6e4e9366182d80a0615b05d454bf07dd1f79a840f3d7707",
-    "packages/redbox-core/src/http/express/companion.ts": "7f1818453493bfa377aa168c3c26692e4395557983211800597d692a2b938c7d",
-    "packages/redbox-core/src/http/express/companionLogging.ts": "d6b6308f4c651bb8715a152e08b48357071719b36c51164d1ba10ad2e2388d84",
-    "packages/redbox-core/src/http/express/companionSendToken.ts": "b5c45e3ccae28a18b62fec00cd951543f84c36540c8456252afcd6dfd73bc9bb",
+    "packages/redbox-core/src/http/express/companion.ts": "0b442c13b2fb9b30da55a7e32b2b64f7f915e914061180404117a655c92eb0ff",
+    "packages/redbox-core/src/http/express/companionSendToken.ts": "ee64b109fc115ca938880ebaf2258c396831e1975461ce73bf76a8019d42090a",
     "packages/redbox-core/src/http/express/configuration.ts": "2c6ab9c044426e3780b4ed82d7f4377956b84128e88ebd14087b9b9ab12d6138",
     "packages/redbox-core/src/http/express/configurationWrites.ts": "8f22ab4366037ff458f045cd3dfb78db8c08cf31aee4917da62fd0fc5d6fac7d",
     "packages/redbox-core/src/http/express/configuredActions.ts": "2724e91bb5e3d7b032be9d4cba2fecb5d716d8792da7f07434cd2bedebda87f3",
     "packages/redbox-core/src/http/express/csrf.ts": "a16c9c6f904d85122f7baf409eada5f6ee09d3a4ba29aa707b8ea2e9a9dc4d64",
     "packages/redbox-core/src/http/express/dashboardResponses.ts": "56514b6baec8135bd440817e936cfac14691a50718c80b6958918d2d748e18af",
     "packages/redbox-core/src/http/express/datastreamReads.ts": "9c0180669a7343d393328a9c64dc2a4a8710838a86695f920b3eb0a0166da677",
-    "packages/redbox-core/src/http/express/datastreamWrites.ts": "594544833d48ae760f8423491f5319f65d7606dd42a1f7e67a42a6727e29c97f",
+    "packages/redbox-core/src/http/express/datastreamWrites.ts": "02ad25e7e6ba0ee26ffc92a7aa7f307e29f3f731964a0618234f091af866d3fb",
     "packages/redbox-core/src/http/express/emailTemplates.ts": "a5f267ef957f9022489e4253004236179b221b7ef633f96e1ad3f64946fe837f",
     "packages/redbox-core/src/http/express/exportJobs.ts": "d6516fed207b9f7db87e18ba4c3baf60a2b785d9ec60e8739040d0ced365db4d",
     "packages/redbox-core/src/http/express/figshareAdministration.ts": "a153720c4b1cf072c2ba7ecd9b155124457d204223e5310feeda7f7b2c84664e",
@@ -472,14 +487,14 @@
     "packages/redbox-core/src/http/express/login.ts": "71f4c40485072b8c2cfd6c0549cf8f1ccd92d2399eae03ba8d39af54ee1def52",
     "packages/redbox-core/src/http/express/metadata.ts": "034b4c3fe0327ed0c84c3d268577af296cf93c9ff2e6ca4f5f364b1a75e22b3f",
     "packages/redbox-core/src/http/express/middleware.ts": "7edf26ef3670633a2e5ba383d41387b06ce33368690bf4c4bd44bc11c53bf760",
-    "packages/redbox-core/src/http/express/multipart.ts": "4b203ea5a6890108a9716f096134683dcbaacb9f23d100dcc0129f32a9778a2c",
+    "packages/redbox-core/src/http/express/multipart.ts": "78afe9a4d39e919923bbcde10527c65b666b94dcb78963bb996af64b803c5d39",
     "packages/redbox-core/src/http/express/ownedRoutes.ts": "886e669e2d2c900cd6b31d267f92c529730440d90a2d64099558b58fce6666f8",
     "packages/redbox-core/src/http/express/pageAssets.ts": "cf4815acc370e97ac78211ece23a392ff1f04aa447b3b76bee2ed3d616399c35",
     "packages/redbox-core/src/http/express/pageHeaders.ts": "c52cdccc66f16138898d3c4b46e5b3e72c03b05a4784a7996c797e40ede35457",
     "packages/redbox-core/src/http/express/pages.ts": "cd385e10764dd806a29f8fc9cc1b6faab848b16aa5ed0f29701c31524d2cbe15",
-    "packages/redbox-core/src/http/express/policies.ts": "e2217f69f862d48361a58c538a6a748aa4e0dd0779c93c97da0060290c1a9fd1",
-    "packages/redbox-core/src/http/express/progressOperations.ts": "c0d8656ce73ba70fe4b961be3f92c5d81b0ec3395217ed46ce70698aeb7f032d",
-    "packages/redbox-core/src/http/express/progressSockets.ts": "a468b7582e937ec28e9d36c1748cf435b7b145c12fcb3dec295c7fd0d6466c35",
+    "packages/redbox-core/src/http/express/policies.ts": "d64d379147a73e32b04f4dafe9d9e765361bcbe774ee576111c2541ca25c33d5",
+    "packages/redbox-core/src/http/express/progressOperations.ts": "8cba7261d11bf655a47dba8a1d786e8654fb4ac2c5c93b385d28b434614d05d8",
+    "packages/redbox-core/src/http/express/progressSockets.ts": "d77bb8ddfac931ad3dd26bd5f98fc1de11aa6e26ff684f2d8af3dff485acae3a",
     "packages/redbox-core/src/http/express/queryAssistance.ts": "ec857e468c741a95c893480c621bf4859c7aa9100f6c887a0d796de48cb649a5",
     "packages/redbox-core/src/http/express/queryContext.ts": "4dfc52d48ff255dd3f053ebfa0c6a033ddf0c77cb335968d8725937998fd90dd",
     "packages/redbox-core/src/http/express/queryExplorer.ts": "7842f12ab4cc0723419dfd1cd77094a9fa2ab1ea71936af22864768c31c62d32",
@@ -487,12 +502,12 @@
     "packages/redbox-core/src/http/express/queryWrites.ts": "aa2d686b6f9186815e2aa03d21dc47bf6b667727637da3c782fadec7016ed8c3",
     "packages/redbox-core/src/http/express/recordActions.ts": "dce26e9147d8ff838bed524f0729f8e4ed30feb201c48217c016bb8b4d553995",
     "packages/redbox-core/src/http/express/recordGraphql.ts": "b9a57372811c97d1736ea49f20866d816771d1a55c07269ca6e26cd043b42b44",
-    "packages/redbox-core/src/http/express/recordMutations.ts": "fd8f5a69b4d8ee7e5d9a47d676476ca4441640208e422be2887675e157c2d8ba",
-    "packages/redbox-core/src/http/express/recordReads.ts": "5faaa6629c2e6857b54e99b7352686f28155298af1f31c9c312a596293dcd4ad",
+    "packages/redbox-core/src/http/express/recordMutations.ts": "64a9cfc3dd98039c381cca8e1e9bcef2c6e115bd1f38c8950614ef9be0ca8314",
+    "packages/redbox-core/src/http/express/recordReads.ts": "ec3f3120227de5165837522079f415c5f4fd7b3c802e6ce2e8e53179d30433a0",
     "packages/redbox-core/src/http/express/recordSchemaReads.ts": "dc19e77ff9213695f490a0604a9cc24cd844a0ff9e531d0111d8d86415de3ecf",
     "packages/redbox-core/src/http/express/recordTypes.ts": "2b947b0e623309600b5107fad0dc12c2f5be77b323fa0ed95051c753998dcff2",
     "packages/redbox-core/src/http/express/reporting.ts": "c7532eb237f714cd476f60ab740624eb7d13ddf69735ee053a1ee5836fa2748e",
-    "packages/redbox-core/src/http/express/responses.ts": "efcd47ea205ac4a03ad97cb4445e0194f47ac4c30d167fc46ca754e7ed074d94",
+    "packages/redbox-core/src/http/express/responses.ts": "8db163ee101f739ecc6a17a51d98030d435ea391ff60b1f3d40a07edadb02497",
     "packages/redbox-core/src/http/express/resumableUploads.ts": "e1881b0a5ec118fb0c297598651370c709d1c47a4d308264fe3fb5fb59653ac5",
     "packages/redbox-core/src/http/express/routeFormGrants.ts": "2f41f870ac1a429e3be31ba461b3c656bae044389297c2b5cb4a30510c2285d3",
     "packages/redbox-core/src/http/express/savedGrids.ts": "9db87267c698b1933e875a3e1aa1e2d57bb5fd62ca76ad6028daff7a8e9a7ad6",
@@ -502,6 +517,33 @@
     "packages/redbox-core/src/http/express/translationAdmin.ts": "07f87e1ad5edcd34c424fc1331ef50b81d050560f02ab7b384b3b224d85605e0",
     "packages/redbox-core/src/http/express/vocabularyAdministration.ts": "2254f7ab8c0b8388d64cc00c90c1fa3d803b7baae2999bc5e6942c2df24ec9bf",
     "packages/redbox-core/src/http/express/vocabularyIntegrations.ts": "71771a50abfee67fc2670b47c9eafd126f920d9cd7bbac92cd4fe3dc9689b996",
+    "packages/redbox-core/src/http/fastify/actionReply.ts": "49fd0f32e55a234a38dc6aae6d2b908e21989de747186a93e3616b3d5f47df2e",
+    "packages/redbox-core/src/http/fastify/adminBodies.ts": "09edc68e2bfd1afafbbe735f1a0305772c342780395f365cbfd8ca095526a10b",
+    "packages/redbox-core/src/http/fastify/coreNamespaces.ts": "435c74e66d35b1218d957af31920d19ec47fb392b58918ed88b349ceec22acda",
+    "packages/redbox-core/src/http/fastify/csrf.ts": "8dced1d5c254ab98026dbf1611313875f142cdfc47d264e9aeefee34cfdaa51d",
+    "packages/redbox-core/src/http/fastify/datastreamUploads.ts": "89184ebf6e2ff25a6b7439c19013abbd3889135ed65752d6584b207cdc9f9585",
+    "packages/redbox-core/src/http/fastify/errorBoundary.ts": "d64873856b89f6228831f8acb18afbcc9d32695d8892159c5cbcf303206aab19",
+    "packages/redbox-core/src/http/fastify/fallbacks.ts": "8220c4b6862d880e6cb8a782212d28b85abcf24500906934d26e471c3652662a",
+    "packages/redbox-core/src/http/fastify/hooks.ts": "bea4a4d7c4ca29f3ef78172cf729bde2f718197ee67f6ac254f5230f18d072e8",
+    "packages/redbox-core/src/http/fastify/logging.ts": "7715b5d0a6223b045d47aebacb41d9c8d3a34cb4a7f1b52f4d4997e65e851b9b",
+    "packages/redbox-core/src/http/fastify/policies.ts": "fd823f130afe6effc2c858c6c6a940f7189efbf14e8805bb52e6a33160563393",
+    "packages/redbox-core/src/http/fastify/precedence.ts": "f5c5cae053479cf7ff0d2c6a40487eb26b122e70faba9880347ca2867d50475c",
+    "packages/redbox-core/src/http/fastify/rawMultipart.ts": "bf33f81da4065fdc242b143dfed453248ac01f0056761ba8336e23e8ec864a1d",
+    "packages/redbox-core/src/http/fastify/registration.ts": "0f1c7a4f7430d99730ddea74a3a3751e7bd679d7af38b28ee8541e8656811189",
+    "packages/redbox-core/src/http/fastify/registry.ts": "12d367d5cda0871608ed1ca184e681e3937bcdda3875f22e896150d7adbd0dc3",
+    "packages/redbox-core/src/http/fastify/responses.ts": "e9648edcbfba53efbff720605b30e366b73151cc693fb8b783610150b66dc8d0",
+    "packages/redbox-core/src/http/fastify/router.ts": "ebd24d2918410ef99013a0ddc370c5ca3f822bb8a22777ec3503bbccd9221c26",
+    "packages/redbox-core/src/http/fastify/routes.ts": "83cc5cb463d4207804169c502b8935391b2851a95d7cf9413559a791ae773d22",
+    "packages/redbox-core/src/http/fastify/session.ts": "eb24c918a9dfb5ed0e9c84166d3c1d0b258e2bb1adb712e83597ea035c868055",
+    "packages/redbox-core/src/http/fastify/targetNames.ts": "17b7eb243aab350a84fd1fa0ac4d38a9a5bd6425fbb3a0f5f37c2c45a60625d5",
+    "packages/redbox-core/src/http/fastify/validation.ts": "83e03cbd92be82209f9fcac8c5adfd9220815ff93ede845e838e9ee2d5d42ed0",
+    "packages/redbox-core/src/http/integrations/companion/actions.ts": "ba833386dd007739ce75a4f95ef4b68148ce938c4bfe4a4b216d08242540a303",
+    "packages/redbox-core/src/http/integrations/companion/companionLogging.ts": "d6b6308f4c651bb8715a152e08b48357071719b36c51164d1ba10ad2e2388d84",
+    "packages/redbox-core/src/http/integrations/companion/companionSendToken.ts": "b5c45e3ccae28a18b62fec00cd951543f84c36540c8456252afcd6dfd73bc9bb",
+    "packages/redbox-core/src/http/integrations/companion/fastify.ts": "077d9d8777570ac90420703cdcf3380dbbd18a092dcd928f5e82c23588dba0e9",
+    "packages/redbox-core/src/http/integrations/companion/uploads.ts": "6bfa028a992d59baac5426bbc3adc9504d658c972d880b11fdb69bca069270e7",
+    "packages/redbox-core/src/http/policyConfiguration.ts": "a4d9223d24f2c2e978f1d984f4120eed3866766f0722b6a90a19e2cec3662c54",
+    "packages/redbox-core/src/http/requestValues.ts": "852282c8423c4391d3873e633aa12851042e918a404e7d9cbe8046d7f57999a2",
     "packages/redbox-core/src/identity/Roles.ts": "fcc8afd07b54c23bbbc14b63ff99b988cf416737979c9591ca1dcea585f7033b",
     "packages/redbox-core/src/identity/Users.ts": "5fe22d43f1873227a2f83b72cdaa0a175f02ac1c7364fe4bb93c0e3523a40781",
     "packages/redbox-core/src/identity/bootstrap.ts": "3e02e2391b896032336bd091a0492fba2dfcaa210872e1f48f4c4b6df04b9beb",
@@ -554,7 +596,7 @@
     "packages/redbox-core/src/integrations/oni/repository.ts": "fbe0eb5fd097dbbc377659d24f5cbf31514418e2eb1a1de0c8838efc4fba9073",
     "packages/redbox-core/src/integrations/oni/runtime.ts": "4624e0262ce8dcb04d16b04e534a122a40489699d752a6fff7e4ffe0f0b62e73",
     "packages/redbox-core/src/integrations/raid/http.ts": "7be2a63503b491c26320e989062cdfb7586093dc40cd436067ba470b401817ad",
-    "packages/redbox-core/src/middleware/requestLifetime.ts": "554e10310d33a7fbbc7c6ab26691564eff0dbdd5e35f48a7703bcc484f722b0b",
+    "packages/redbox-core/src/middleware/requestLifetime.ts": "f0b5a5b6af9b421610e66ca2d4a81da7bebf66cfb22b0dea174adabe9d5b5e7c",
     "packages/redbox-core/src/model/APIActionResponse.ts": "ef914af1c222b9d434d8fba2a7daed7bdceb73c409701999cfbdce9f480654d9",
     "packages/redbox-core/src/model/APIErrorResponse.ts": "9cea1c4b553c75423552afae0f020532bd8ddcd00871b5f95cdcaf4d2dc790a0",
     "packages/redbox-core/src/model/APIHarvestResponse.ts": "dc07e66b89fa86cc998a20e98a0c6280ccd0d4991f20a9aa4e83368be4a134f3",
@@ -897,11 +939,11 @@
     "packages/redbox-core/src/utilities/HarvestHistoryRetention.ts": "623d68e77527fc632c1abbee2505ae2129f99218fe286b28d3d329bd9258d971",
     "packages/redbox-core/src/utilities/NamedQueryPreview.ts": "b559b948a246226d89920c618212b0e283305a3a3e43109ce86fd0d9adb0bb9d",
     "packages/redbox-core/src/utilities/NamedQueryPreviewTemplate.ts": "1483388e58e759443b80e954a1c749934eee5abc235ee98d77bec62ff74951bf",
-    "packages/redbox-core/src/utilities/PinoLoggerUtils.ts": "70b3b9729d8ed0327668df66d97f99e5e0ff9dc7266edab6196a1e4112572aca",
+    "packages/redbox-core/src/utilities/PinoLoggerUtils.ts": "b9aa85f8893191a26cceb66e53e9aac3dd0fd511bdbbdde07bbf4c55807c7e62",
     "packages/redbox-core/src/utilities/PromiseUtils.ts": "2b8d26a4aa4af458d9942276ae2e08ad380fcdd0f18a96f1e972f7a8d5688c32",
     "packages/redbox-core/src/utilities/RedactionUtils.ts": "349d4d137a94b956689b3fd5229108051ecf12bc600acc2b9c317d9ee918cf6b",
     "packages/redbox-core/src/utilities/ReportConfigAssistance.ts": "a7354648a9140e52453ae71325bbd15bf8e648ff2e2776b981947d46803f52fc",
-    "packages/redbox-core/src/utilities/RequestChronicle.ts": "5bd07ea31d3e01e18df9aa93d46deb958d2a7c71a3bb28470d4a0d1b150c9346",
+    "packages/redbox-core/src/utilities/RequestChronicle.ts": "c1775e2fa2dc473c441d34d35d9f07ece58d0202b4ea1e4db0d914147bd2e358",
     "packages/redbox-core/src/utilities/RequestChronicleContext.ts": "95008d0193d3f8fa3b545887109d75d20a28dbbc64a91dd25cb4434eec9b560e",
     "packages/redbox-core/src/utilities/RequestChronicleSettings.ts": "bc08828b84905adc2d2e4827007f5eba452ff6e2bfde302dc8805e3487820ad3",
     "packages/redbox-core/src/utilities/TranslationHtml.ts": "c6fc13032c44cd8ddc47edc4e27581989db13201339c42a4ffc9d19af8ac6556",
@@ -1013,7 +1055,7 @@
     "packages/sails-hook-redbox-storage-mongo/src/persistence/schemaConstants.ts": "3de282c87fdd6d3b35f5f2af34a709e40ef432f803cf8a029f549dce2d057c10",
     "packages/sails-ng-common/src/siem.model.ts": "46dbc853c564cb6d7dd5122762402d49f441c781785ea1a77e89ae962505ecc2",
     "support/documentation/examples/hook-override.ts": "5b7b8be9d47a350db6a6448e18203d41271efaedaba2e80b3ce3d408ec82934c",
-    "support/specs/fastify-migration/evidence/generate-FM-002.cjs": "67522358d86c824e3bb65bf7592f2433a2a5818b7e225fb2a2bcafd3d507a236"
+    "support/specs/fastify-migration/evidence/generate-FM-002.cjs": "788bc1ed34ef743e9fd1ee03e5b2a1df6d2116adb31585c4e99ec14ed31fca52"
   },
   "counts": {
     "routes": 450,
@@ -29971,7 +30013,7 @@
       "source": {
         "file": "packages/redbox-core/src/http/express/recordReads.ts",
         "export": "recordReadRoutes",
-        "line": 70,
+        "line": 71,
         "index": 0
       },
       "apiDeclaration": {
@@ -30145,7 +30187,7 @@
       "source": {
         "file": "packages/redbox-core/src/http/express/recordReads.ts",
         "export": "recordReadRoutes",
-        "line": 70,
+        "line": 71,
         "index": 1
       },
       "apiDeclaration": {
@@ -30322,7 +30364,7 @@
       "source": {
         "file": "packages/redbox-core/src/http/express/recordReads.ts",
         "export": "recordReadRoutes",
-        "line": 70,
+        "line": 71,
         "index": 2
       },
       "apiDeclaration": {
@@ -30517,7 +30559,7 @@
       "source": {
         "file": "packages/redbox-core/src/http/express/recordReads.ts",
         "export": "recordReadRoutes",
-        "line": 70,
+        "line": 71,
         "index": 3
       },
       "apiDeclaration": {
@@ -30700,7 +30742,7 @@
       "source": {
         "file": "packages/redbox-core/src/http/express/recordReads.ts",
         "export": "recordReadRoutes",
-        "line": 70,
+        "line": 71,
         "index": 4
       },
       "apiDeclaration": {
@@ -30884,7 +30926,7 @@
       "source": {
         "file": "packages/redbox-core/src/http/express/recordReads.ts",
         "export": "recordReadRoutes",
-        "line": 70,
+        "line": 71,
         "index": 5
       },
       "apiDeclaration": {
@@ -31068,7 +31110,7 @@
       "source": {
         "file": "packages/redbox-core/src/http/express/recordReads.ts",
         "export": "recordReadRoutes",
-        "line": 70,
+        "line": 71,
         "index": 6
       },
       "apiDeclaration": {
@@ -31252,7 +31294,7 @@
       "source": {
         "file": "packages/redbox-core/src/http/express/recordReads.ts",
         "export": "recordReadRoutes",
-        "line": 70,
+        "line": 71,
         "index": 7
       },
       "apiDeclaration": {
@@ -31403,7 +31445,7 @@
       "source": {
         "file": "packages/redbox-core/src/http/express/recordReads.ts",
         "export": "recordReadRoutes",
-        "line": 70,
+        "line": 71,
         "index": 8
       },
       "apiDeclaration": {
@@ -31573,7 +31615,7 @@
       "source": {
         "file": "packages/redbox-core/src/http/express/recordReads.ts",
         "export": "recordReadRoutes",
-        "line": 70,
+        "line": 71,
         "index": 9
       },
       "apiDeclaration": null,
@@ -31614,7 +31656,7 @@
         "reference": {
           "file": "packages/redbox-core/src/http/express/recordReads.ts",
           "export": "recordReadRoutes",
-          "line": 70
+          "line": 71
         },
         "owner": "route adapter and selected domain; Zod references retain executable semantics"
       },
@@ -31665,7 +31707,7 @@
       "source": {
         "file": "packages/redbox-core/src/http/express/recordReads.ts",
         "export": "recordReadRoutes",
-        "line": 70,
+        "line": 71,
         "index": 10
       },
       "apiDeclaration": null,
@@ -31706,7 +31748,7 @@
         "reference": {
           "file": "packages/redbox-core/src/http/express/recordReads.ts",
           "export": "recordReadRoutes",
-          "line": 70
+          "line": 71
         },
         "owner": "route adapter and selected domain; Zod references retain executable semantics"
       },
@@ -31757,7 +31799,7 @@
       "source": {
         "file": "packages/redbox-core/src/http/express/recordReads.ts",
         "export": "recordReadRoutes",
-        "line": 70,
+        "line": 71,
         "index": 11
       },
       "apiDeclaration": null,
@@ -31798,7 +31840,7 @@
         "reference": {
           "file": "packages/redbox-core/src/http/express/recordReads.ts",
           "export": "recordReadRoutes",
-          "line": 70
+          "line": 71
         },
         "owner": "route adapter and selected domain; Zod references retain executable semantics"
       },
@@ -31849,7 +31891,7 @@
       "source": {
         "file": "packages/redbox-core/src/http/express/recordReads.ts",
         "export": "recordReadRoutes",
-        "line": 70,
+        "line": 71,
         "index": 12
       },
       "apiDeclaration": null,
@@ -31890,7 +31932,7 @@
         "reference": {
           "file": "packages/redbox-core/src/http/express/recordReads.ts",
           "export": "recordReadRoutes",
-          "line": 70
+          "line": 71
         },
         "owner": "route adapter and selected domain; Zod references retain executable semantics"
       },
@@ -31941,7 +31983,7 @@
       "source": {
         "file": "packages/redbox-core/src/http/express/recordReads.ts",
         "export": "recordReadRoutes",
-        "line": 70,
+        "line": 71,
         "index": 13
       },
       "apiDeclaration": null,
@@ -31982,7 +32024,7 @@
         "reference": {
           "file": "packages/redbox-core/src/http/express/recordReads.ts",
           "export": "recordReadRoutes",
-          "line": 70
+          "line": 71
         },
         "owner": "route adapter and selected domain; Zod references retain executable semantics"
       },
@@ -32033,7 +32075,7 @@
       "source": {
         "file": "packages/redbox-core/src/http/express/recordReads.ts",
         "export": "recordReadRoutes",
-        "line": 70,
+        "line": 71,
         "index": 14
       },
       "apiDeclaration": null,
@@ -32074,7 +32116,7 @@
         "reference": {
           "file": "packages/redbox-core/src/http/express/recordReads.ts",
           "export": "recordReadRoutes",
-          "line": 70
+          "line": 71
         },
         "owner": "route adapter and selected domain; Zod references retain executable semantics"
       },
@@ -32125,7 +32167,7 @@
       "source": {
         "file": "packages/redbox-core/src/http/express/recordReads.ts",
         "export": "recordReadRoutes",
-        "line": 70,
+        "line": 71,
         "index": 15
       },
       "apiDeclaration": {
@@ -32309,7 +32351,7 @@
       "source": {
         "file": "packages/redbox-core/src/http/express/recordReads.ts",
         "export": "recordReadRoutes",
-        "line": 70,
+        "line": 71,
         "index": 16
       },
       "apiDeclaration": null,
@@ -32438,7 +32480,7 @@
         "reference": {
           "file": "packages/redbox-core/src/http/express/recordReads.ts",
           "export": "recordReadRoutes",
-          "line": 70
+          "line": 71
         },
         "owner": "route adapter and selected domain; Zod references retain executable semantics"
       },
@@ -32489,7 +32531,7 @@
       "source": {
         "file": "packages/redbox-core/src/http/express/recordReads.ts",
         "export": "recordReadRoutes",
-        "line": 70,
+        "line": 71,
         "index": 17
       },
       "apiDeclaration": {
@@ -32832,7 +32874,7 @@
       "source": {
         "file": "packages/redbox-core/src/http/express/recordReads.ts",
         "export": "recordReadRoutes",
-        "line": 70,
+        "line": 71,
         "index": 18
       },
       "apiDeclaration": {
@@ -33175,7 +33217,7 @@
       "source": {
         "file": "packages/redbox-core/src/http/express/recordReads.ts",
         "export": "recordReadRoutes",
-        "line": 70,
+        "line": 71,
         "index": 19
       },
       "apiDeclaration": {
@@ -33503,7 +33545,7 @@
       "source": {
         "file": "packages/redbox-core/src/http/express/recordReads.ts",
         "export": "recordReadRoutes",
-        "line": 70,
+        "line": 71,
         "index": 20
       },
       "apiDeclaration": null,
@@ -33544,7 +33586,7 @@
         "reference": {
           "file": "packages/redbox-core/src/http/express/recordReads.ts",
           "export": "recordReadRoutes",
-          "line": 70
+          "line": 71
         },
         "owner": "route adapter and selected domain; Zod references retain executable semantics"
       },
@@ -33615,7 +33657,7 @@
       "source": {
         "file": "packages/redbox-core/src/http/express/recordMutations.ts",
         "export": "recordMutationRoutes",
-        "line": 80,
+        "line": 81,
         "index": 0
       },
       "apiDeclaration": {
@@ -33829,7 +33871,7 @@
       "source": {
         "file": "packages/redbox-core/src/http/express/recordMutations.ts",
         "export": "recordMutationRoutes",
-        "line": 80,
+        "line": 81,
         "index": 1
       },
       "apiDeclaration": {
@@ -34131,7 +34173,7 @@
       "source": {
         "file": "packages/redbox-core/src/http/express/recordMutations.ts",
         "export": "recordMutationRoutes",
-        "line": 80,
+        "line": 81,
         "index": 2
       },
       "apiDeclaration": {
@@ -34390,7 +34432,7 @@
       "source": {
         "file": "packages/redbox-core/src/http/express/recordMutations.ts",
         "export": "recordMutationRoutes",
-        "line": 80,
+        "line": 81,
         "index": 3
       },
       "apiDeclaration": {
@@ -34652,7 +34694,7 @@
       "source": {
         "file": "packages/redbox-core/src/http/express/recordMutations.ts",
         "export": "recordMutationRoutes",
-        "line": 80,
+        "line": 81,
         "index": 4
       },
       "apiDeclaration": {
@@ -34914,7 +34956,7 @@
       "source": {
         "file": "packages/redbox-core/src/http/express/recordMutations.ts",
         "export": "recordMutationRoutes",
-        "line": 80,
+        "line": 81,
         "index": 5
       },
       "apiDeclaration": {
@@ -35183,7 +35225,7 @@
       "source": {
         "file": "packages/redbox-core/src/http/express/recordMutations.ts",
         "export": "recordMutationRoutes",
-        "line": 80,
+        "line": 81,
         "index": 6
       },
       "apiDeclaration": {
@@ -35444,7 +35486,7 @@
       "source": {
         "file": "packages/redbox-core/src/http/express/recordMutations.ts",
         "export": "recordMutationRoutes",
-        "line": 80,
+        "line": 81,
         "index": 7
       },
       "apiDeclaration": {
@@ -35705,7 +35747,7 @@
       "source": {
         "file": "packages/redbox-core/src/http/express/recordMutations.ts",
         "export": "recordMutationRoutes",
-        "line": 80,
+        "line": 81,
         "index": 8
       },
       "apiDeclaration": {
@@ -35966,7 +36008,7 @@
       "source": {
         "file": "packages/redbox-core/src/http/express/recordMutations.ts",
         "export": "recordMutationRoutes",
-        "line": 80,
+        "line": 81,
         "index": 9
       },
       "apiDeclaration": {
@@ -36227,7 +36269,7 @@
       "source": {
         "file": "packages/redbox-core/src/http/express/recordMutations.ts",
         "export": "recordMutationRoutes",
-        "line": 80,
+        "line": 81,
         "index": 10
       },
       "apiDeclaration": {
@@ -36487,7 +36529,7 @@
       "source": {
         "file": "packages/redbox-core/src/http/express/recordMutations.ts",
         "export": "recordMutationRoutes",
-        "line": 80,
+        "line": 81,
         "index": 11
       },
       "apiDeclaration": {
@@ -36747,7 +36789,7 @@
       "source": {
         "file": "packages/redbox-core/src/http/express/recordMutations.ts",
         "export": "recordMutationRoutes",
-        "line": 80,
+        "line": 81,
         "index": 12
       },
       "apiDeclaration": {
@@ -37007,7 +37049,7 @@
       "source": {
         "file": "packages/redbox-core/src/http/express/recordMutations.ts",
         "export": "recordMutationRoutes",
-        "line": 80,
+        "line": 81,
         "index": 13
       },
       "apiDeclaration": {
@@ -37267,7 +37309,7 @@
       "source": {
         "file": "packages/redbox-core/src/http/express/recordMutations.ts",
         "export": "recordMutationRoutes",
-        "line": 80,
+        "line": 81,
         "index": 14
       },
       "apiDeclaration": {
@@ -37535,7 +37577,7 @@
       "source": {
         "file": "packages/redbox-core/src/http/express/recordMutations.ts",
         "export": "recordMutationRoutes",
-        "line": 80,
+        "line": 81,
         "index": 15
       },
       "apiDeclaration": null,
@@ -37576,7 +37618,7 @@
         "reference": {
           "file": "packages/redbox-core/src/http/express/recordMutations.ts",
           "export": "recordMutationRoutes",
-          "line": 80
+          "line": 81
         },
         "owner": "route adapter and selected domain; Zod references retain executable semantics"
       },
@@ -37623,7 +37665,7 @@
       "source": {
         "file": "packages/redbox-core/src/http/express/recordMutations.ts",
         "export": "recordMutationRoutes",
-        "line": 80,
+        "line": 81,
         "index": 16
       },
       "apiDeclaration": null,
@@ -37664,7 +37706,7 @@
         "reference": {
           "file": "packages/redbox-core/src/http/express/recordMutations.ts",
           "export": "recordMutationRoutes",
-          "line": 80
+          "line": 81
         },
         "owner": "route adapter and selected domain; Zod references retain executable semantics"
       },
@@ -37711,7 +37753,7 @@
       "source": {
         "file": "packages/redbox-core/src/http/express/recordMutations.ts",
         "export": "recordMutationRoutes",
-        "line": 80,
+        "line": 81,
         "index": 17
       },
       "apiDeclaration": null,
@@ -37752,7 +37794,7 @@
         "reference": {
           "file": "packages/redbox-core/src/http/express/recordMutations.ts",
           "export": "recordMutationRoutes",
-          "line": 80
+          "line": 81
         },
         "owner": "route adapter and selected domain; Zod references retain executable semantics"
       },
@@ -37799,7 +37841,7 @@
       "source": {
         "file": "packages/redbox-core/src/http/express/recordMutations.ts",
         "export": "recordMutationRoutes",
-        "line": 80,
+        "line": 81,
         "index": 18
       },
       "apiDeclaration": null,
@@ -37840,7 +37882,7 @@
         "reference": {
           "file": "packages/redbox-core/src/http/express/recordMutations.ts",
           "export": "recordMutationRoutes",
-          "line": 80
+          "line": 81
         },
         "owner": "route adapter and selected domain; Zod references retain executable semantics"
       },
@@ -37887,7 +37929,7 @@
       "source": {
         "file": "packages/redbox-core/src/http/express/recordMutations.ts",
         "export": "recordMutationRoutes",
-        "line": 80,
+        "line": 81,
         "index": 19
       },
       "apiDeclaration": null,
@@ -37928,7 +37970,7 @@
         "reference": {
           "file": "packages/redbox-core/src/http/express/recordMutations.ts",
           "export": "recordMutationRoutes",
-          "line": 80
+          "line": 81
         },
         "owner": "route adapter and selected domain; Zod references retain executable semantics"
       },
@@ -37975,7 +38017,7 @@
       "source": {
         "file": "packages/redbox-core/src/http/express/recordMutations.ts",
         "export": "recordMutationRoutes",
-        "line": 80,
+        "line": 81,
         "index": 20
       },
       "apiDeclaration": null,
@@ -38016,7 +38058,7 @@
         "reference": {
           "file": "packages/redbox-core/src/http/express/recordMutations.ts",
           "export": "recordMutationRoutes",
-          "line": 80
+          "line": 81
         },
         "owner": "route adapter and selected domain; Zod references retain executable semantics"
       },
@@ -54332,7 +54374,7 @@
       "source": {
         "file": "packages/redbox-core/src/http/express/datastreamWrites.ts",
         "export": "datastreamWriteRoutes",
-        "line": 29,
+        "line": 9,
         "index": 0
       },
       "apiDeclaration": {
@@ -63228,7 +63270,7 @@
       "source": {
         "file": "packages/redbox-core/src/http/express/progressOperations.ts",
         "export": "progressOperationRoutes",
-        "line": 12,
+        "line": 13,
         "index": 0
       },
       "apiDeclaration": null,
@@ -63269,7 +63311,7 @@
         "reference": {
           "file": "packages/redbox-core/src/http/express/progressOperations.ts",
           "export": "progressOperationRoutes",
-          "line": 12
+          "line": 13
         },
         "owner": "route adapter and selected domain; Zod references retain executable semantics"
       },
@@ -63316,7 +63358,7 @@
       "source": {
         "file": "packages/redbox-core/src/http/express/progressOperations.ts",
         "export": "progressOperationRoutes",
-        "line": 12,
+        "line": 13,
         "index": 1
       },
       "apiDeclaration": null,
@@ -63357,7 +63399,7 @@
         "reference": {
           "file": "packages/redbox-core/src/http/express/progressOperations.ts",
           "export": "progressOperationRoutes",
-          "line": 12
+          "line": 13
         },
         "owner": "route adapter and selected domain; Zod references retain executable semantics"
       },
@@ -63404,7 +63446,7 @@
       "source": {
         "file": "packages/redbox-core/src/http/express/progressOperations.ts",
         "export": "progressOperationRoutes",
-        "line": 12,
+        "line": 13,
         "index": 2
       },
       "apiDeclaration": null,
@@ -63445,7 +63487,7 @@
         "reference": {
           "file": "packages/redbox-core/src/http/express/progressOperations.ts",
           "export": "progressOperationRoutes",
-          "line": 12
+          "line": 13
         },
         "owner": "route adapter and selected domain; Zod references retain executable semantics"
       },
@@ -63492,7 +63534,7 @@
       "source": {
         "file": "packages/redbox-core/src/http/express/progressOperations.ts",
         "export": "progressOperationRoutes",
-        "line": 12,
+        "line": 13,
         "index": 3
       },
       "apiDeclaration": null,
@@ -63533,7 +63575,7 @@
         "reference": {
           "file": "packages/redbox-core/src/http/express/progressOperations.ts",
           "export": "progressOperationRoutes",
-          "line": 12
+          "line": 13
         },
         "owner": "route adapter and selected domain; Zod references retain executable semantics"
       },
@@ -63584,7 +63626,7 @@
       "source": {
         "file": "packages/redbox-core/src/http/express/progressOperations.ts",
         "export": "progressOperationRoutes",
-        "line": 12,
+        "line": 13,
         "index": 4
       },
       "apiDeclaration": null,
@@ -63625,7 +63667,7 @@
         "reference": {
           "file": "packages/redbox-core/src/http/express/progressOperations.ts",
           "export": "progressOperationRoutes",
-          "line": 12
+          "line": 13
         },
         "owner": "route adapter and selected domain; Zod references retain executable semantics"
       },
@@ -63676,7 +63718,7 @@
       "source": {
         "file": "packages/redbox-core/src/http/express/progressOperations.ts",
         "export": "progressOperationRoutes",
-        "line": 12,
+        "line": 13,
         "index": 5
       },
       "apiDeclaration": null,
@@ -63717,7 +63759,7 @@
         "reference": {
           "file": "packages/redbox-core/src/http/express/progressOperations.ts",
           "export": "progressOperationRoutes",
-          "line": 12
+          "line": 13
         },
         "owner": "route adapter and selected domain; Zod references retain executable semantics"
       },
@@ -63764,7 +63806,7 @@
       "source": {
         "file": "packages/redbox-core/src/http/express/progressOperations.ts",
         "export": "progressSocketGrantRoute",
-        "line": 32
+        "line": 33
       },
       "apiDeclaration": null,
       "original": {
@@ -63804,7 +63846,7 @@
         "reference": {
           "file": "packages/redbox-core/src/http/express/progressOperations.ts",
           "export": "progressSocketGrantRoute",
-          "line": 32
+          "line": 33
         },
         "owner": "route adapter and selected domain; Zod references retain executable semantics"
       },
@@ -65288,7 +65330,7 @@
       "ownerSelection": {
         "file": "packages/redbox-core/src/application/portal/application.ts",
         "export": "selectedPdfOwner",
-        "line": 111
+        "line": 133
       },
       "stage": "beforeRoutes",
       "handler": "pdfStatus",
@@ -65964,7 +66006,7 @@
       "source": {
         "file": "packages/redbox-core/src/http/express/progressSockets.ts",
         "export": "ProgressSockets",
-        "line": 30
+        "line": 41
       },
       "method": "provider HTTP + upgrade",
       "path": "${rootContext}/portal-socket.io",
@@ -66001,7 +66043,7 @@
       "source": {
         "file": "packages/redbox-core/src/http/express/companion.ts",
         "export": "mountCompanionRoutes",
-        "line": 256
+        "line": 12
       },
       "method": "all",
       "path": "${companion.route}",
@@ -66047,7 +66089,7 @@
       "source": {
         "file": "packages/redbox-core/src/http/express/companion.ts",
         "export": "mountCompanionRoutes",
-        "line": 256
+        "line": 12
       },
       "method": "all",
       "path": "${companion.route}/{*companionPath}",
@@ -66091,9 +66133,9 @@
       "kind": "conditional-upgrade",
       "provider": "@researchdatabox/redbox-core",
       "source": {
-        "file": "packages/redbox-core/src/http/express/companion.ts",
+        "file": "packages/redbox-core/src/http/integrations/companion/uploads.ts",
         "export": "CompanionUploads",
-        "line": 33
+        "line": 50
       },
       "method": "upgrade",
       "path": [
@@ -66136,10 +66178,10 @@
         "sharedSecret": "not a user identity"
       },
       "csrf": "HTTP upgrade capability checks",
-      "validation": "api token must belong to a tracked transfer; auth-callback token uses [A-Za-z0-9_-]{16,256}",
+      "validation": "case-insensitive mount prefix, exact token path without query; api token must belong to a tracked transfer; auth-callback token uses [A-Za-z0-9_-]{16,256}",
       "responses": "pinned Companion WebSocket protocol or denial",
       "head": "not applicable",
-      "replacement": "single owned server with unlistened dedicated bridge"
+      "replacement": "single owned server with event-only provider bridge"
     },
     {
       "name": "core-authentication-providers",
@@ -66260,7 +66302,7 @@
       "source": {
         "file": "packages/redbox-core/src/extensions/contract.ts",
         "export": "ExtensionRoute",
-        "line": 23
+        "line": 25
       },
       "method": "declared method",
       "path": "installed extension declarations",
