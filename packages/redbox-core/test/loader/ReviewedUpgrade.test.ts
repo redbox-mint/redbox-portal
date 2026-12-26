@@ -1,14 +1,24 @@
 import { checkQueryDefinition, checkSemantics, dateValue, parameterGrid } from '../../src/loader/ConsumerResults';
 import { consumerImpact } from '../../src/loader/ConsumerImpact';
 import { strict as assert } from 'node:assert';
-import { transformReviewedRecord, type UpgradeRule } from '../../src/loader/ReviewedUpgrade';
+import { checkSolrReport, transformReviewedRecord, type UpgradeRule } from '../../src/loader/ReviewedUpgrade';
 
 import { reportTemplate, validateConsumer } from '../../src/loader/ConsumerOutput';
 import { renderTemplate } from '../../src/loader/LegacyTemplate';
 
 describe('reviewed upgrades', () => {
   it('pads v4 calendar boundaries without normalizing offsets or fractional seconds', () => {
-    for (const suffix of ['', 'T00:00:00Z', 'T00:00:00.000Z', 'T00:00:00+10:30', 'T00:00:00.123456-04:00']) {
+    for (const suffix of [
+      '',
+      'T00:00',
+      'T00:00+10:30',
+      'T00:00Z',
+      'T00:00:00',
+      'T00:00:00Z',
+      'T00:00:00.000Z',
+      'T00:00:00+10:30',
+      'T00:00:00.123456-04:00',
+    ]) {
       const edge = dateValue('2020-03-01' + suffix)!;
       assert.equal(edge.format(edge.time - 86400000), '2020-02-29' + suffix);
       assert.equal(edge.format(edge.time + 86400000), '2020-03-02' + suffix);
@@ -110,6 +120,21 @@ describe('reviewed upgrades', () => {
     destination: { packageType: 'plans', workflow: { stage: 'draft', stageLabel: 'Draft' } },
     moves: [{ source: 'old', target: 'title', shape: 'string' }],
   };
+  it('blocks affected Solr reports before named-query linking without logging filters', () => {
+    const solr = { reportSource: 'solr', name: 'plans' };
+    for (const part of [
+      { solrQuery: { baseQuery: 'q=metaMetadata_type%3Alegacy&fq=PRIVATE' } },
+      { filter: [{ property: 'metadata_old_s' }] },
+      { columns: [{ template: '<%= data.name %>' }] },
+      { columns: [{ exportTemplate: '${data.name}' }] },
+    ])
+      assert.throws(
+        () => checkSolrReport({ ...solr, ...part }, [rule]),
+        /CONSUMER_REVIEW Solr report plans .*Migrate manually/
+      );
+    checkSolrReport({ ...solr, solrQuery: { baseQuery: 'q=metaMetadata_type:unrelated' } }, [rule]);
+    checkSolrReport({ reportSource: 'database', columns: [{ template: '<%= data.name %>' }] }, [rule]);
+  });
   it('validates all moved paths independently of the reviewed move order', () => {
     const moves: UpgradeRule['moves'] = [
       { source: 'aim_project_name', target: 'projectName', shape: 'string' },

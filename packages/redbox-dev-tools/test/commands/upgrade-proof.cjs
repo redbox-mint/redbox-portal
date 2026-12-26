@@ -218,6 +218,18 @@ module.exports = async function proof(client, docker, id, checksum, fullMatrix =
     db = resumed.db('target-redbox-storage');
     portal = resumed.db('target-redbox-portal');
     stop = '';
+    const solr = {
+      name: 'legacyPlans',
+      key: brand._id + '_legacyPlans',
+      branding: brand._id,
+      reportSource: 'solr',
+      solrQuery: { baseQuery: 'q=metaMetadata_type:legacy', searchCore: 'default' },
+      columns: [{ property: 'title', template: '${data.title}' }],
+    };
+    const { insertedId: solrId } = await portal.collection('report').insertOne(solr);
+    await assert.rejects(run, /CONSUMER_REVIEW Solr report legacyPlans .*Migrate manually/);
+    assert.deepEqual(await portal.collection('report').findOne({ _id: solrId }), solr);
+    await portal.collection('report').deleteOne({ _id: solrId });
     await run();
     const reportRow = await portal.collection('report').findOne({ key: consumers[0].key });
     await portal.collection('report').updateOne({ _id: reportRow._id }, { $set: { columns } });
@@ -738,6 +750,9 @@ async function dateExtrema(db) {
     moves: [],
   }));
   for (const [table, format] of Object.entries({
+    localSeconds: date => date.local().format('YYYY-MM-DDTHH:mm:ss'),
+    localMinutes: date => date.local().format('YYYY-MM-DDTHH:mm'),
+    zonedMinutes: date => date.utcOffset(630).format('YYYY-MM-DDTHH:mmZ'),
     offset: date => date.utcOffset(630).format(),
     utc: date => date.utc().format(),
     millis: date => date.toISOString(),
@@ -774,6 +789,9 @@ async function dateExtrema(db) {
     }
     await records.updateOne({ redboxOid: 'oid11' }, { $set: { 'metadata.title': '+1.5°C warming projections' } });
     await assert.rejects(verify, /CSV escaping/);
+    // This interior value is beyond the first eight distinct samples.
+    await records.updateOne({ redboxOid: 'oid9' }, { $set: { 'metaMetadata.createdOn': '2020-01-10Tinvalid' } });
+    await assert.rejects(verify, /unsupported date range format/);
   }
 }
 

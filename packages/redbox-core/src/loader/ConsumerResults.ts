@@ -87,8 +87,14 @@ const DAY = 86400000;
 // the local calendar date, retaining the exact offset and fractional precision.
 // Converting to UTC could move a boundary inside the stored string range.
 export function dateValue(value: string) {
-  const iso = /^(\d{4}-\d{2}-\d{2})(T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:?\d{2}))?$/.exec(value);
-  if (!iso || !Number.isFinite(Date.parse(value))) return;
+  // v4.6.1 angular-legacy/shared/form/field-simple.ts DateTime.formatValue
+  // delegates to Moment with configurable valueFormat (default YYYY-MM-DD).
+  // Accept local minute/second precision as well as Moment's zoned output.
+  const iso =
+    /^(\d{4}-\d{2}-\d{2})([T ](?:[01]\d|2[0-3]):[0-5]\d(?::[0-5]\d(?:\.\d+)?)?(?:Z|[+-](?:[01]\d|2[0-3]):?[0-5]\d)?)?$/.exec(
+      value
+    );
+  if (!iso || !Number.isFinite(Date.parse(iso[1]))) return;
   const time = Date.parse(iso[1]);
   const format = (t: number) => {
     const date = new Date(t).toISOString();
@@ -270,7 +276,9 @@ export async function verifyResults(
   };
   const axes = new Map<string, (string | undefined)[]>();
   const full: Document = {};
-  const ranges = new Set<string>();
+  // Coverage is selected by operators, never by successful date parsing.
+  const ranges = new Set(params.filter(([, p]) => ['>', '>=', '<', '<='].includes(p.queryType)).map(([key]) => key));
+  const checkedDates = new Set<string>();
   for (const [key, p] of params) {
     const axis = new Set<string | undefined>();
     if (!p.required) axis.add(undefined);
@@ -287,12 +295,27 @@ export async function verifyResults(
       const last = dateValue(span.last);
       const lower = ['>', '>='].includes(p.queryType);
       const edge = lower ? span.first : span.last;
-      if (first && last && ['>', '>=', '<', '<='].includes(p.queryType)) {
+      // Inclusive text comparisons (e.g. title >=) can use the actual
+      // edge. Exclusive comparisons must never silently drop an endpoint.
+      const dateRange =
+        ranges.has(key) &&
+        (first ||
+          last ||
+          ['>', '<'].includes(p.queryType) ||
+          params.some(([other, sibling]) => other !== key && ranges.has(other) && sibling.path === p.path) ||
+          /date|createdOn|modifiedOn/i.test(p.path));
+      if (dateRange) {
+        if (!first || !last) throw new ConsumerDifference('unsupported date range format');
+        if (!checkedDates.has(p.path)) {
+          for await (const row of records.aggregate([match, { $project: { _id: 0, value: path } }], options))
+            if (typeof row.value !== 'string' || !dateValue(row.value))
+              throw new ConsumerDifference('unsupported date range format');
+          checkedDates.add(p.path);
+        }
         const boundary = lower ? first : last;
         const pad = lower ? -DAY : DAY;
         full[key] = boundary.format(boundary.time + pad);
         if (lower ? full[key] >= edge : full[key] <= edge) throw Error('CONSUMER_REVIEW');
-        ranges.add(key);
         axis.add(full[key]);
         axis.add(first.format((first.time + last.time) / 2));
         const opposite = lower ? last : first;

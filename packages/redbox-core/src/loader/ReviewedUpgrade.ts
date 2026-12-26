@@ -139,6 +139,41 @@ function prepare(
   return JSON.parse(next);
 }
 
+// Solr indexes and templates cannot be verified by the Mongo comparison.
+export function checkSolrReport(report: Document, rules: UpgradeRule[]) {
+  if (report.reportSource !== 'solr' && (report.reportSource || !report.solrQuery)) return;
+  const name = typeof report.name === 'string' && /^[\w.-]{1,100}$/.test(report.name) ? report.name : '(unnamed)';
+  const block = (cause: string) => {
+    throw new ConsumerDifference('Solr report ' + name + ' ' + cause + '. Migrate manually');
+  };
+  const text = JSON.stringify([
+    report.solrQuery?.baseQuery ?? report.solrQuery,
+    report.filter,
+    report.columns,
+    report.sort,
+  ]);
+  let decoded: string;
+  try {
+    decoded = text.replace(/(?:%[0-9a-f]{2})+/gi, encoded => decodeURIComponent(encoded));
+  } catch {
+    throw new ConsumerDifference('Solr report ' + name + ' has unsupported encoding. Migrate manually');
+  }
+  const tokens = new Set(decoded.split(/[^\w-]+/));
+  for (const rule of rules) {
+    if (!rule.moves.length && rule.from.every((value, i) => value === rule.to[i])) continue;
+    for (const context of [...rule.from, ...rule.to, rule.sourcePackageType, rule.destination?.packageType])
+      if (context && tokens.has(context)) block('references a migrated record context');
+    for (const { source, target } of rule.moves)
+      for (const key of [source, target])
+        if (
+          tokens.has(key) ||
+          [...tokens].some(token => token.startsWith('metadata_' + key) || token.startsWith(key + '_'))
+        )
+          block('references a migrated field');
+  }
+  if (/<%|\$\{/.test(decoded)) block('uses legacy template syntax');
+}
+
 async function patchConsumers(
   db: Db,
   storage: Db,
@@ -147,7 +182,7 @@ async function patchConsumers(
   rules: UpgradeRule[],
   snapshot: ConsumerSnapshot
 ) {
-  if (!rules.some(r => r.moves.length || r.from.some((v, i) => v !== r.to[i]))) return;
+  const changed = rules.some(r => r.moves.length || r.from.some((v, i) => v !== r.to[i]));
   function impact(row: Document) {
     const { readNamedQueryConfig } = require('../services/NamedQueryService');
     const config = readNamedQueryConfig(row);
@@ -159,11 +194,14 @@ async function patchConsumers(
   try {
     const linked = new Map<string, Document[]>();
     for await (const report of db.collection('report').find({})) {
+      checkSolrReport(report, rules);
+      if (!changed) continue;
       const key = report.branding + '_' + parsed(report.databaseQuery).queryName;
       const list = linked.get(key) ?? [];
       list.push(report);
       linked.set(key, list);
     }
+    if (!changed) return;
     for await (const original of db.collection('namedquery').find({})) {
       const reports = linked.get(original.key) ?? [];
       linked.delete(original.key);

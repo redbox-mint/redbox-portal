@@ -589,6 +589,12 @@ parameters, fixed criteria and sort entries against the pinned v4.6.1 service
 and the v5 native MongoDB path. Both definitions are checked before sampling,
 including branches inside `$and` and `$or`. Unknown operators and sort directions
 other than `ASC` and `DESC` block publication.
+For date ranges, the verifier compares the full result with an independent
+count of eligible records. It accepts ISO calendar dates and local or zoned
+timestamps with minute or second precision, including fractional seconds.
+Review custom Moment formats before migrating. Affected Solr reports require
+manual migration of their filters and templates before reindexing.
+
 A semantic difference blocks publication with `CONSUMER_REVIEW` even if every
 fixture result happens to match. Review the intended search behavior and
 migrate incompatible definitions separately. A changed digest cannot waive this check.
