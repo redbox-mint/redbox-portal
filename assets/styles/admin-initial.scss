@@ -5,6 +5,7 @@ $include-legacy-components: false;
 @import "default-colors";
 @import "default-variables";
 @import "custom-variables";
+@import "bootstrap-sass-compat";
 @import "~bootstrap/scss/functions";
 @import "~bootstrap/scss/variables";
 @import "~bootstrap/scss/variables-dark";
