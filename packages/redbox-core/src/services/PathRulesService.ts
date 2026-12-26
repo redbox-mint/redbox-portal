@@ -236,22 +236,22 @@ export namespace Services {
       const fresh = new PathRules();
       const newlyProtected = newlyProtectedPaths.map(path => new UrlPattern(normalizeRulePath(path)));
       const hooks: UrlPattern[] = [];
+      const unresolved: UrlPattern[] = [];
       const patterns = this.pathRules.filter(rule => rule.branding.id === brand.id)
         .flatMap(rule => runtimePatterns(normalizeRulePath(rule.path ?? '')));
       for (const rule of sails.config.auth.rules) {
-        const hook = !corePaths.has(normalizeRulePath(rule.path));
-        if (hook) hooks.push(new UrlPattern(normalizeRulePath(rule.path)));
+        const path = normalizeRulePath(rule.path);
+        const pattern = new UrlPattern(path);
+        if (!corePaths.has(path)) hooks.push(pattern);
+        // Include unresolved routes in the partition so a narrower hook rule
+        // inside a protected wildcard cannot escape the mandatory checks.
+        patterns.push(...runtimePatterns(path));
         const roles = brand.roles.filter(role => role.name === rule.role);
         if (roles.length !== 1) {
-          if (!hook) throw Error('Portal upgrade requires a unique brand role for every configured rule.');
-          sails.log.warn('Hook path role requires manual review.');
+          unresolved.push(pattern);
           continue;
         }
-        fresh.rulePatterns.push({
-          pattern: new UrlPattern(normalizeRulePath(rule.path)),
-          rule: { ...rule, branding: brand, role: roles[0] }
-        });
-        patterns.push(...runtimePatterns(normalizeRulePath(rule.path)));
+        fresh.rulePatterns.push({ pattern, rule: { ...rule, branding: brand, role: roles[0] } });
       }
       for (const path of newlyProtectedPaths) {
         if (!sails.config.auth.rules.some(rule => normalizeRulePath(rule.path) === normalizeRulePath(path)))
@@ -267,8 +267,15 @@ export namespace Services {
       for (const path of probes(patterns)) {
         const expected = fresh.getRulesFromPath(path, brand);
         const actual = this.getRulesFromPath(path, brand);
-        if (!expected && !actual) continue;
         const required = newlyProtected.some(pattern => pattern.match(path));
+        if (required && unresolved.some(pattern => pattern.match(path)))
+          throw Error('Cannot resolve a unique brand role for a newly protected portal path.');
+        if (!expected && !actual) continue;
+        if (actual?.some(rule => !rule.role?.id)) {
+          if (required) throw Error('Unresolved stored role on a newly protected portal path.');
+          retained++;
+          continue;
+        }
         for (const actor of [undefined, ...brand.roles]) {
           if (!expected || !actual ||
               this.canRead(actual, [actor ?? guest], brand.name) !== fresh.canRead(expected, [actor ?? freshGuest], brand.name) ||
@@ -279,6 +286,7 @@ export namespace Services {
           }
         }
       }
+      if (unresolved.length) sails.log.warn('Legacy or hook path roles require manual review: ' + unresolved.length);
       if (hookDifferences) sails.log.warn('Retained hook path differences for review: ' + hookDifferences);
       if (retained) sails.log.warn('Retained legacy portal access differences for review: ' + retained);
       if (differences) throw Error('Portal upgrade blocked by access mismatches: ' + differences);

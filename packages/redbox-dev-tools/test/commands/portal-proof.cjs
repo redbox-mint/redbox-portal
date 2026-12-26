@@ -400,7 +400,10 @@ async function proof() {
     // Brand one narrowed metadata to rdmp. Brand two withdrew Researcher access.
     const editedDb = client.db('metadata');
     await editedDb.collection('brandingconfig').insertMany(brands);
-    await editedDb.collection('role').insertMany(roles);
+    await editedDb
+      .collection('role')
+      .insertMany(roles.filter(r => r.name !== 'Custom' || r.branding.equals(brands[0]._id)));
+    const reports = { path: '/:branding/:portal/admin/reports', role: 'Custom', can_read: true };
     const scoped = rows.map(row =>
       row.branding.equals(brands[1]._id) && row.path.includes('recordmeta') ? { ...row, can_update: false } : row
     );
@@ -412,10 +415,28 @@ async function proof() {
     });
     const clientPath = '/:branding/:portal/client(/*)';
     scoped.push({ branding: brands[0]._id, role: librarianIds[0], path: clientPath, can_update: true });
+    scoped.push({ ...reports, branding: brands[0]._id, role: roles.find(r => r.name === 'Custom')._id });
     await editedDb.collection('pathrule').insertMany(scoped);
-    sails.config.auth = { ...auth, rules: [...auth.rules, { path: clientPath, role: 'Researcher', can_update: true }] };
+    sails.config.auth = {
+      ...auth,
+      rules: [...auth.rules, reports, { path: clientPath, role: 'Researcher', can_update: true }],
+    };
     for (let i = 0; i < 2; i++) {
-      await lift(editedDb, url + 'metadata');
+      const logger = sails.log;
+      let warned = false;
+      sails.log = Object.create(logger, {
+        warn: {
+          value(message) {
+            if (String(message).includes('path roles require manual review')) warned = true;
+          },
+        },
+      });
+      try {
+        await lift(editedDb, url + 'metadata');
+        assert(warned, 'missing brand-specific legacy role should be reported');
+      } finally {
+        sails.log = logger;
+      }
       for (const name of ['default', 'second']) {
         const brand = BrandingService.getBrand(name);
         const librarian = brand.roles.find(role => role.name === 'Librarians');
@@ -426,6 +447,9 @@ async function proof() {
           );
         }
         if (name === 'default') {
+          const custom = brand.roles.find(role => role.name === 'Custom');
+          assert(custom);
+          assert.equal(policy(brand, '/default/rdmp/admin/reports', custom), 200);
           assert.equal(policy(brand, '/default/rdmp/client/example', librarian), 200);
           assert.equal(
             policy(
@@ -437,6 +461,12 @@ async function proof() {
           );
         }
       }
+    }
+    const second = BrandingService.getBrand('second');
+    assert(!second.roles.some(role => role.name === 'Custom'));
+    for (const path of ['/:branding/:portal/app/branding/draft', '/:branding/:portal/app(/*)']) {
+      sails.config.auth = { ...auth, rules: [...auth.rules, { ...reports, path }] };
+      assert.throws(() => PathRulesService.verifyUpgradeAccess(second), /unique brand role for a newly protected/);
     }
     sails.config.auth = auth;
     assert.equal(inventory().duplicateFormNames, 1);
