@@ -123,20 +123,18 @@ export function validateConsumer(query: Document, original: Document, rule: Upgr
       !query.relatedRecordFilters?.length &&
       !query.graphql
   );
-  const [patch] = rule.moves;
-  const source = patch?.source;
-  if (patch) auditPaths(query, source);
+  for (const { source } of rule.moves) auditPaths(query, source);
   const criteria = parsed(query.mongoQuery);
   check(!Object.hasOwn(criteria, 'redboxOid'));
   const parameters = Object.entries(parsed(query.queryParams));
-  for (const [, param] of parameters) check(!param.template && param.path !== 'metadata.' + source);
+  for (const [, param] of parameters) check(!param.template);
   for (const template of Object.values(parsed(query.resultObjectMapping))) {
     check(typeof template === 'string');
     check(!/<%|\$\{/.test(template));
     renderTemplate(template, { plain: true });
   }
   if (!isEqual(query.sort, original.sort)) {
-    check(isEqual(moveSort(original.sort, patch), query.sort));
+    check(isEqual(moveSort(original.sort, rule.moves), query.sort));
     const oldSort = parsed(original.sort);
     check(Array.isArray(oldSort));
   }

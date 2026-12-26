@@ -3,7 +3,8 @@ import type { ConsumerPatch } from './ReviewedUpgrade';
 
 type Move = Pick<ConsumerPatch, 'source' | 'target'>;
 
-export function moveSort(value: unknown, { source, target }: Move) {
+export function moveSort(value: unknown, moves: Move | Move[]) {
+  const targets = new Map((Array.isArray(moves) ? moves : [moves]).map(({ source, target }) => [source, target]));
   const sort = typeof value === 'string' ? JSON.parse(value) : value;
   if (!Array.isArray(sort)) throw Error('CONSUMER_REVIEW');
   const seen = new Set<string>();
@@ -12,7 +13,8 @@ export function moveSort(value: unknown, { source, target }: Move) {
     return Object.fromEntries(
       Object.entries(entry).map(([path, direction]) => {
         const parts = path.split('.');
-        if (parts[0] === 'metadata' && parts[1] === source) parts[1] = target;
+        const target = targets.get(parts[1]);
+        if (parts[0] === 'metadata' && target !== undefined) parts[1] = target;
         const key = parts.join('.');
         if (seen.has(key) || (direction !== 'ASC' && direction !== 'DESC')) throw Error('CONSUMER_REVIEW');
         seen.add(key);

@@ -3,7 +3,7 @@ import { consumerImpact } from '../../src/loader/ConsumerImpact';
 import { strict as assert } from 'node:assert';
 import { transformReviewedRecord, type UpgradeRule } from '../../src/loader/ReviewedUpgrade';
 
-import { reportTemplate } from '../../src/loader/ConsumerOutput';
+import { reportTemplate, validateConsumer } from '../../src/loader/ConsumerOutput';
 import { renderTemplate } from '../../src/loader/LegacyTemplate';
 
 describe('reviewed upgrades', () => {
@@ -103,6 +103,39 @@ describe('reviewed upgrades', () => {
     destination: { packageType: 'plans', workflow: { stage: 'draft', stageLabel: 'Draft' } },
     moves: [{ source: 'old', target: 'title', shape: 'string' }],
   };
+  it('validates all moved paths independently of the reviewed move order', () => {
+    const moves: UpgradeRule['moves'] = [
+      { source: 'aim_project_name', target: 'projectName', shape: 'string' },
+      { source: 'software_equipment', target: 'softwareEquipment', shape: 'string' },
+    ];
+    for (const order of [moves, [...moves].reverse()]) {
+      const reviewed = { ...rule, moves: order };
+      for (const text of [false, true]) {
+        const encode = (sort: object[]) => (text ? JSON.stringify(sort) : sort);
+        const original = {
+          sort: encode([{ 'metadata.software_equipment.name': 'ASC' }, { 'metadata.aim_project_name': 'DESC' }]),
+        };
+        const query = {
+          collectionName: 'record',
+          sort: encode([{ 'metadata.softwareEquipment.name': 'ASC' }, { 'metadata.projectName': 'DESC' }]),
+        };
+        validateConsumer(query, original, reviewed);
+        assert.throws(
+          () => validateConsumer({ ...query, sort: encode([{ 'metadata.unreviewed': 'ASC' }]) }, original, reviewed),
+          /CONSUMER_REVIEW/
+        );
+        for (const { source } of moves) {
+          const path = 'metadata.' + source;
+          for (const stale of [
+            { queryParams: { field: { path } } },
+            { mongoQuery: { [path]: true } },
+            { resultObjectMapping: { field: 'record.' + path } },
+          ])
+            assert.throws(() => validateConsumer({ ...query, ...stale }, original, reviewed), /CONSUMER_REVIEW/);
+        }
+      }
+    }
+  });
   const input = {
     metaMetadata: { type: 'legacy', form: 'initial', brandId: 'other' },
     workflow: { stage: 'start' },
