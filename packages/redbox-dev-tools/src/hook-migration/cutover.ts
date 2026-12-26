@@ -9,7 +9,7 @@ import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { z } from 'zod';
 import { reviewed, checkSummary } from './apply';
-import { blockers, blockingReason } from './convert';
+import { applyBlockers } from './convert';
 import { brandedSettings, configMoves } from './config-moves';
 import { candidates, deployment, logSchema, Plan, Trial } from './deployment';
 import { inventorySchema, liveEvidence, portalGuidance } from './live-inventory';
@@ -83,7 +83,7 @@ function mapping(plan: Plan, name: string) {
   };
 }
 
-function dispositions(plan: Plan, verified: boolean) {
+function dispositions(plan: Plan, verified: boolean, blocked: Set<string>) {
   const counts = {
     automaticallyConverted: 0,
     manuallyResolved: 0,
@@ -98,7 +98,7 @@ function dispositions(plan: Plan, verified: boolean) {
       : choice?.action === 'exclude' || choice?.action === 'drop-form'
         ? 'intentionallyExcluded'
         : !verified
-          ? c.reasons.some(blockingReason)
+          ? blocked.has(c.id)
             ? 'blocked'
             : 'unverified'
           : choice
@@ -182,7 +182,8 @@ export function cutover(file: string, evidence?: string, dry = false, scenarios?
   if (!applied || !manifest) hook.add('APPLY_REQUIRED');
   else checkSummary(out, manifest);
   if (fs.existsSync(lockPath(plan.to)) || fs.existsSync(path.join(out, 'journal.json'))) hook.add('APPLY_IN_PROGRESS');
-  if (blockers(review, false).length) hook.add('PLAN_REVIEW');
+  const blockers = applyBlockers(review, false);
+  if (blockers.issues.length) hook.add('PLAN_REVIEW');
   if (!plan.envPath) portal.add('DEPLOYED_ENV_NAMES');
   for (const issue of live?.portal.blockers ?? [])
     if (['MONGODB_BELOW_4_4', 'FORM_CAPTURE_REQUIRED'].includes(issue)) portal.add(issue);
@@ -318,7 +319,7 @@ export function cutover(file: string, evidence?: string, dry = false, scenarios?
       outboundBlocked,
       startedAt,
       finishedAt,
-      ...dispositions(plan, verified),
+      ...dispositions(plan, verified, blockers.contributions),
     };
   });
   const pair = results.slice(-2);

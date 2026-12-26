@@ -842,6 +842,7 @@ export function planMigration(options: PlanOptions) {
     report('config', 'COLLISION_REVIEW', 1, scope.join('.'), scope);
   }
   const occurrences = new Map<string, number>();
+  const affects = new Map<string, (finding: Finding) => boolean>();
   const contributions = data.contributions.map((item, order) => {
     const identity = json([item.file, item.subject]);
     const occurrence = occurrences.get(identity) ?? 0;
@@ -864,7 +865,7 @@ export function planMigration(options: PlanOptions) {
         });
       }
     }
-    const reasons = findings.filter(f => {
+    const matches = (f: Finding) => {
       if (f.informational) return false;
       if (f.scope) {
         if (f.code === 'DYNAMIC_WRITE') {
@@ -873,7 +874,7 @@ export function planMigration(options: PlanOptions) {
           if (['form', 'forms'].includes(f.scope[0])) return ['form', 'forms', 'workflow', 'recordtype'].includes(item.subject);
         }
         if (f.code === 'OVERRIDE_FLIPPED' && item.replacedPaths?.some(parts => overlaps(parts, f.scope!))) return true;
-        return item.paths?.some(parts => overlaps(parts, f.scope!));
+        return !!item.paths?.some(parts => overlaps(parts, f.scope!));
       }
       if (f.file === item.file || f.file === item.target) return true;
       if (!item.registration) return false;
@@ -888,7 +889,9 @@ export function planMigration(options: PlanOptions) {
         return related.has(f.file);
       }
       return related.has(f.file) && /^(?:DYNAMIC_|MISSING_|UNRESOLVED_|UNDECLARED_IMPORT|UNSUPPORTED_CONFIG|parse|dynamicRequire|SECRET_REVIEW)/.test(f.code);
-    }).map(f => f.code);
+    };
+    affects.set(id, matches);
+    const reasons = findings.filter(matches).map(f => f.code);
     return { ...item, id, order, evidence: hash(json([fingerprint, item.group === 'code' ? { ...item, target: undefined, registration: undefined } : item])), reasons: [...new Set(reasons)],
       action: reasons.length ? 'review' : item.target ? 'propose' : 'manual review',
       check: item.registration ? 'Compare effective registration with v4' : 'Verify retained behaviour' };
@@ -1073,6 +1076,9 @@ export function planMigration(options: PlanOptions) {
     'Example decision with a manual target', json({ id: contributions[0].id, evidence: contributions[0].evidence,
       choice: { action: 'manual', target: 'src/index.ts' } }),
     'Available config keys', registry.join(', '), ''].join('\n');
-  return { plan, defaults, presentation, codeSources: code.sources, markdown, imageEnv, deploymentFiles, dockerStarter: scaffold.get('Dockerfile')!.toString(), hookConfig: data.config, production: data.production, bootstrapSeeds, touchedArrays, baseSolr, baseJobs, baseRules, ineffectiveDirectives, effective, owned, choices: parsed.data.decisions, reports: { 'live-inventory.js': inventoryScript(), 'plan.json': json(plan), 'plan.md': markdown,
+  // Registry proposals retain snapshot diagnostics. Apply and cutover need
+  // attribution after all decision and dependency severity adjustments.
+  const contributionFindings = new Map(contributions.map(c => [c.id, findings.filter(affects.get(c.id)!)]));
+  return { plan, contributionFindings, defaults, presentation, codeSources: code.sources, markdown, imageEnv, deploymentFiles, dockerStarter: scaffold.get('Dockerfile')!.toString(), hookConfig: data.config, production: data.production, bootstrapSeeds, touchedArrays, baseSolr, baseJobs, baseRules, ineffectiveDirectives, effective, owned, choices: parsed.data.decisions, reports: { 'live-inventory.js': inventoryScript(), 'plan.json': json(plan), 'plan.md': markdown,
     'decisions.schema.json': json(z.toJSONSchema(schema)), 'decisions.md': guide, ...(!exists ? { 'decisions.json': json(empty) } : {}) } };
 }

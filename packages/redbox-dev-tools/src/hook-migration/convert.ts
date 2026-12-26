@@ -44,11 +44,13 @@ export type Runtime = typeof import('@researchdatabox/redbox-core');
 export { Blocked };
 
 const informational = ['FORM_RETAINED', 'POLICY_CHOICE', 'V4_DEPENDENCY', 'MERGE_DIRECTIVE', 'SHARED_DEPENDENCY'];
-export function blockingReason(code: string) {
-  return !informational.includes(code);
+
+export function blockers(review: Review, scoped: boolean | 'presentation') {
+  return applyBlockers(review, scoped).issues;
 }
 
-export function blockers({ plan, choices, production, deploymentFiles, presentation }: Review, scoped: boolean | 'presentation') {
+export function applyBlockers({ plan, contributionFindings, choices, production, deploymentFiles, presentation }: Review, scoped: boolean | 'presentation') {
+  const contributions = new Set<string>();
   const independent = new Set(
     plan.contributions
       .filter(
@@ -59,14 +61,14 @@ export function blockers({ plan, choices, production, deploymentFiles, presentat
       )
       .map(c => c.file)
   );
-  const issues = plan.findings
+  const active = new Set(plan.findings
     .filter(
       f =>
         !f.informational &&
-        blockingReason(f.code) &&
+        !informational.includes(f.code) &&
         !(scoped && independent.has(f.file) && !f.scope && !['SECRET_REVIEW', 'UNSAFE_SOURCE', 'DESTINATION_CONFLICT'].includes(f.code))
-    )
-    .map(f =>
+    ));
+  const issues = [...active].map(f =>
       f.code === 'FORM_SUBSTITUTION_REVIEW' ? substitutionReview(f.subject ?? f.file) : f.code + ' ' + f.file + (f.code === 'ENV_REVIEW' && f.subject ? ' ' + f.subject : '')
     );
   const covered = new Set([
@@ -80,6 +82,7 @@ export function blockers({ plan, choices, production, deploymentFiles, presentat
     'package-lock.json',
   ]);
   for (const c of plan.contributions) {
+    if (contributionFindings.get(c.id)?.some(f => active.has(f))) contributions.add(c.id);
     if (covered.has(c.file) || (c.group === 'packaging' && deploymentFiles.has(c.file))) continue;
     if (
       c.group === 'code' &&
@@ -88,15 +91,19 @@ export function blockers({ plan, choices, production, deploymentFiles, presentat
     )
       continue;
     if (scoped && independent.has(c.file)) continue;
+    contributions.add(c.id);
     issues.push('UNSUPPORTED_' + c.group.toUpperCase() + ' ' + c.file);
   }
   for (const { id, choice } of choices)
-    if (choice.action !== 'drop-form' && !plan.providers.some(p => p.manual === id)) issues.push('MANUAL_DECISION_REVIEW');
+    if (choice.action !== 'drop-form' && !plan.providers.some(p => p.manual === id)) {
+      contributions.add(id);
+      issues.push('MANUAL_DECISION_REVIEW');
+    }
   if (plan.unresolvedRegistrations.length) issues.push('UNRESOLVED_FORMS');
   if (plan.operations.some(o => o.action === 'conflict')) issues.push('FILE_CONFLICT');
   if (plan.dependencies.some(d => d.section !== 'dependencies' || d.file !== 'package.json'))
     issues.push('DEPENDENCY_REVIEW');
-  return [...new Set(issues)];
+  return { issues: [...new Set(issues)], contributions };
 }
 
 export function effectiveConfig(core: Runtime, config: Config) {

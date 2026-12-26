@@ -1,3 +1,4 @@
+import { applyBlockers, blockers } from '../../src/hook-migration/convert';
 import { dashboardProof } from '../../src/hook-migration/dashboard-proof';
 import { publicationHash } from '../../src/hook-migration/verify';
 import { strict as assert } from 'node:assert';
@@ -79,6 +80,92 @@ describe('cutover rehearsal evidence', function () {
     assert(!gate([clean, clean, failed]));
     assert(gate([failed, clean, clean]));
     assert(!gate([clean, clean].map(r => ({ ...r, restart: 'untested' }))));
+  });
+
+  it('counts only final apply blockers after a manual initializer port', async () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'initializer-'));
+    const file = (name: string) => path.join(root, name);
+    try {
+      fs.cpSync(path.join(__dirname, '../resources/hook-migration/two-step'), root, { recursive: true });
+      sinon.stub(require('../../src/hook-migration/discovery'), 'registryVersion').value('5.1.2');
+      generateHookArchetype({
+        cwd: file('new'),
+        packageName: '@org/client',
+        hookName: 'client',
+        coreVersion: '5.1.2',
+        recordStarter: true,
+      });
+      fs.writeFileSync(
+        file('old/index.js'),
+        "module.exports=function(sails){return {initialize(done){sails.after(['hook:orm:loaded'],done)}}}"
+      );
+      fs.mkdirSync(file('new/src/ports'), { recursive: true });
+      fs.writeFileSync(file('new/src/ports/init.ts'), 'export default async (sails:any) => {sails.ready = true};');
+      const opts = { from: file('old'), to: file('new'), out: file('review'), v4Base: file('base') };
+      const plan = file('review/plan.json');
+      const log = file('trials.json');
+      const interrupted: Trial = {
+        startedAt: new Date(Date.now() - 1000).toISOString(),
+        finishedAt: new Date().toISOString(),
+        manualFixes: null,
+        migrationSeconds: null,
+        reindexSeconds: null,
+        restoreSeconds: null,
+        outageSeconds: null,
+        restart: 'untested',
+        v4Restore: 'untested',
+        solrBefore: null,
+        solrAfter: null,
+        samples: [],
+        indexes: [],
+        fullSizeRestored: false,
+        outboundBlocked: false,
+        portalUpgrade: false,
+        refreshConfiguredDefinitions: false,
+        bootstrapAlways: false,
+        environmentReviewed: false,
+        secretsConfigured: false,
+        definitionsAllBrands: false,
+        dashboardPreflight: false,
+        adminCustomisations: false,
+        allRolePaths: false,
+        anonymous: false,
+        researcher: false,
+        administrator: false,
+        attachmentsVerified: false,
+        reindexComplete: false,
+        dataVerified: false,
+        portalVerified: false,
+      };
+      fs.writeFileSync(log, json({ windowSeconds: null, runs: [interrupted] }));
+      const check = () => {
+        const { review } = reviewed(plan);
+        const expected = applyBlockers(review, false);
+        const trial = cutover(plan, log, true).results[0];
+        assert.deepEqual(
+          new Set(trial.items.filter(item => item.status === 'blocked').map(item => item.id)),
+          expected.contributions
+        );
+        assert.equal(trial.counts.blocked > 0, blockers(review, false).length > 0);
+        return trial.counts;
+      };
+      const initial = planMigration(opts);
+      publish(opts.out, initial.reports);
+      assert(check().blocked > 0);
+      const { id, evidence } = initial.plan.contributions.find(c => c.subject === 'initialize')!;
+      fs.writeFileSync(
+        file('review/decisions.json'),
+        json({ version: 1, decisions: [{ id, evidence, choice: { action: 'manual', target: 'src/ports/init.ts' } }] })
+      );
+      publish(opts.out, planMigration(opts).reports);
+      await apply(plan, false, false);
+      const counts = check();
+      assert.equal(counts.blocked, 0);
+      assert.equal(counts.unverified, 15);
+    } finally {
+      sinon.restore();
+      fs.rmSync(root, { recursive: true, force: true });
+    }
   });
 
   it('binds two distinct clean trials to an applied plan, preserves edits and fails closed', async () => {
