@@ -307,6 +307,10 @@ async function proof() {
       await start();
       await start();
       await addBrand(brands[1], legacyBrand);
+      await later.collection('role').deleteOne({ branding: brands[1]._id, name: 'Custom' });
+      const legacyGrant = { path: '/:branding/:portal/admin/reports', role: 'Custom', can_read: true };
+      sails.config.auth = { ...auth, rules: [...auth.rules, legacyGrant] };
+      if (!legacyBrand) process.env.REDBOX_SKIP_MIGRATIONS = 'true';
       for (let i = 0; i < 2; i++) {
         await start();
         for (const brand of brands) {
@@ -318,6 +322,16 @@ async function proof() {
         }
         for (const stage of ['seed', 'bootstrap', 'backfill']) {
           assert.equal(await later.collection('migration').countDocuments({ name: new RegExp(':' + stage + ':') }), 2);
+        }
+      }
+      delete process.env.REDBOX_SKIP_MIGRATIONS;
+      sails.config.auth = auth;
+      if (!legacyBrand) {
+        const filter = { branding: brands[1]._id, path: '/:branding/:portal/user/update' };
+        assert.equal((await later.collection('pathrule').deleteOne(filter)).deletedCount, 1);
+        for (let i = 0; i < 2; i++) {
+          await assert.rejects(start(), /access mismatches/);
+          assert.equal(await later.collection('pathrule').countDocuments(filter), 0);
         }
       }
     }

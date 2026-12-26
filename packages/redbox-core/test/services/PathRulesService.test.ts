@@ -71,6 +71,23 @@ describe('PathRulesService', function() {
       expect(result).to.deep.equal(existingRules);
     });
 
+    it('reports absent hook roles and blocks overlaps with protected paths before completing a seed', async function() {
+      const brand = (global as any).BrandingService.getDefault();
+      (global as any).BrandingService.getAvailable = () => [brand.name];
+      (global as any).BrandingService.getBrand = () => brand;
+      (global as any).RolesService.getRoleWithName.returns(undefined);
+      const query: any = { populate: () => query, exec: (cb: any) => cb(null, []) };
+      (global as any).PathRule.find = () => query;
+      mockSails.config.appmode = { portalUpgrade: true };
+      mockSails.config.auth.rules = ['/client/reports', '/app/branding/draft'].map(path => ({
+        path: '/:branding/:portal' + path, role: 'Custom', can_read: true
+      }));
+      await require('node:assert/strict').rejects(firstValueFrom(service.bootstrap(null, [])), /unique brand role/);
+      expect(mockSails.log.warn.calledOnce).to.equal(true);
+      expect(await mockSails.models.migration.findOne({ name: 'core-path-rules:v5:seed:brand1' })).to.equal(undefined);
+      expect((global as any).PathRule.create.called).to.equal(false);
+    });
+
     it('resumes at every configured grant and completion write without collapsing hook permissions', async function() {
       const brand = { id: 'brand1', name: 'default', roles: [{ id: 'role1', name: 'Researcher' }] };
       const base = { role: 'Researcher', path: '/:branding/:portal/query/vocab(/*)' };
@@ -78,7 +95,7 @@ describe('PathRulesService', function() {
         { ...base, can_update: true, custom: 'hook' }];
       mockSails.config.auth.rules = grants;
       // Each cut simulates a crash immediately before a row or marker is persisted.
-      for (let cut = 0; cut < grants.length + 2; cut++) {
+      for (let cut = 0; cut < grants.length + 3; cut++) {
         let writes = 0;
         const stop = () => { if (writes++ === cut) throw Error('interrupt'); };
         const rows: any[] = [];

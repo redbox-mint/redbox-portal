@@ -154,9 +154,9 @@ export function createBundleLockCollection() {
 }
 
 export function createRuleLedger() {
-  const completed = new Set<string>();
+  const completed = new Map<string, { name: string; source?: string }>();
   return {
-    findOne: async ({ name }: { name: string }) => completed.has(name) ? { name } : undefined,
-    create: async ({ name }: { name: string }) => completed.add(name),
+    findOne: async ({ name }: { name: string }) => completed.get(name),
+    create: async (entry: { name: string; source?: string }) => completed.set(entry.name, entry),
   };
 }

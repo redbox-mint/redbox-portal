@@ -83,6 +83,8 @@ export function uncoveredCorePaths(stored: string[], brandName?: string): Set<st
 }
 
 // The existing bootstrap marker records only the legacy metadata repair.
+const fullSeedSource = 'PathRulesService:configured';
+const backfillCompletion = (brandId: string) => 'core-path-rules:v5:backfill:' + brandId;
 const seedCompletion = (brandId: string) => 'core-path-rules:v5:seed:' + brandId;
 export const pathRuleCompletion = (brandId: string) => 'core-path-rules:v5:bootstrap:' + brandId;
 
@@ -128,12 +130,19 @@ export async function backfillBrandPaths(
   rows: Grant[], source: string
 ): Promise<boolean> {
   const branding = brand.id;
-  const name = 'core-path-rules:v5:backfill:' + branding;
+  const name = backfillCompletion(branding);
   const ledger = models.migration!;
   if (await ledger.findOne({ name })) return false;
-  // Bootstrap owns empty brands and interrupted configured seeds.
-  if (!rows.length || (rows.some(row => row.seedMigration === seedCompletion(branding)) &&
-      !await ledger.findOne({ name: seedCompletion(branding) }))) return false;
+  // A full seed already supplied the configured grants. Recover a crash between
+  // the two marker writes without recreating grants since withdrawn by an admin.
+  const seed = seedCompletion(branding);
+  const completed = await ledger.findOne({ name: seed }) as { source?: string } | undefined;
+  const seededRows = rows.some(row => row.seedMigration === seed);
+  if (completed && (completed.source === fullSeedSource || seededRows)) {
+    await ledger.create({ name, source: fullSeedSource, ranAt: Date.now() });
+    return false;
+  }
+  if (!rows.length || seededRows) return false;
   const prior = rows.filter(row => row.seedMigration !== source);
   const coverage = uncoveredCorePaths(prior.map(row => row.path), brand.name);
   const keys = new Set(rows.map(grantKey));
@@ -196,14 +205,24 @@ export namespace Services {
         const seed = seedCompletion(brand.id);
         const repair = pathRuleCompletion(brand.id);
         const repaired = await ledger.findOne({ name: repair });
-        if (!await ledger.findOne({ name: seed })) {
+        let seeded = await ledger.findOne({ name: seed }) as { source?: string } | undefined;
+        if (!seeded) {
           const rows = stored();
           // Older bootstrap markers also protect deliberate removal of every grant.
-          if (!repaired && (!rows.length || rows.some(row => row.seedMigration === seed))) {
+          const full = !repaired && (!rows.length || rows.some(row => row.seedMigration === seed));
+          if (full) {
             const keys = new Set(rows.map(grantKey));
             for (const rule of sails.config.auth.rules) {
               const role = RolesService.getRoleWithName(roles as RoleModel[], rule.role);
-              if (!role) throw Error('Cannot seed path rule without its configured brand role.');
+              if (!role) {
+                if (!sails.config.appmode?.portalUpgrade)
+                  throw Error('Cannot seed path rule without its configured brand role.');
+                // Reject even partial overlap with a mandatory core route before marking the seed done.
+                if (uncoveredCorePaths([rule.path], brand.name).size !== newlyProtectedPaths.length)
+                  throw Error('Cannot resolve a unique brand role for a newly protected portal path.');
+                sails.log.warn('Skipped a configured path grant because its role is absent from this brand.');
+                continue;
+              }
               const grant = { ...rule, role: role.id, branding: brand.id, seedMigration: seed };
               const key = grantKey(grant);
               if (keys.has(key)) continue;
@@ -212,7 +231,12 @@ export namespace Services {
             }
             rules = await firstValueFrom(this.loadRules());
           }
-          await ledger.create({ name: seed, source: 'PathRulesService', ranAt: Date.now() });
+          seeded = { source: full ? fullSeedSource : 'PathRulesService' };
+          await ledger.create({ name: seed, source: seeded.source, ranAt: Date.now() });
+        }
+        if (seeded.source === fullSeedSource) {
+          const name = backfillCompletion(brand.id);
+          if (!await ledger.findOne({ name })) await ledger.create({ name, source: fullSeedSource, ranAt: Date.now() });
         }
         if (!repaired) {
           rules = await firstValueFrom(this.repairLibrarianMetadataDefault(rules, roles, brand));
