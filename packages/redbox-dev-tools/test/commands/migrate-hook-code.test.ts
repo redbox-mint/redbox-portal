@@ -1,10 +1,10 @@
+import { migrationFixture, installFixture } from './migration-fixture';
 import { resolveLocal } from '../../src/hook-migration/local-module';
 import * as ts from 'typescript';
 import { credentialInCode, publicMethods } from '../../src/hook-migration/port-checks';
 import { verifyServiceRuntime } from '../../src/hook-migration/service-runtime';
 import { strict as assert } from 'node:assert';
 import * as fs from 'node:fs';
-import * as os from 'node:os';
 import * as path from 'node:path';
 import * as sinon from 'sinon';
 import { spawnSync } from 'node:child_process';
@@ -14,7 +14,6 @@ import { verifyConfig } from '../../src/hook-migration/convert';
 import { withProviders } from '../../src/hook-migration/registrations';
 import { json, publish, readJson } from '../../src/hook-migration/files';
 import { planMigration } from '../../src/hook-migration/plan';
-import { generateHookArchetype } from '../../src/templates/hook-archetype';
 
 describe('migrate-hook code and lifecycle', function () {
   this.timeout(120000);
@@ -31,16 +30,7 @@ describe('migrate-hook code and lifecycle', function () {
     return result.plan;
   }
   beforeEach(() => {
-    root = fs.mkdtempSync(path.join(os.tmpdir(), 'code-'));
-    fs.cpSync(path.join(__dirname, '../resources/hook-migration/two-step'), root, { recursive: true });
-    sinon.stub(require('../../src/hook-migration/discovery'), 'registryVersion').value('5.1.2');
-    generateHookArchetype({
-      cwd: file('new'),
-      packageName: '@org/client',
-      hookName: 'client',
-      coreVersion: '5.1.2',
-      recordStarter: true,
-    });
+    root = migrationFixture('code-');
   });
   afterEach(() => {
     sinon.restore();
@@ -1204,16 +1194,7 @@ describe('migrate-hook code and lifecycle', function () {
     );
     const result = plan();
     await apply(saved(), false, false);
-    const deps = 'new/node_modules/@researchdatabox/';
-    const coreManifest = require.resolve('@researchdatabox/redbox-core/package.json');
-    write(deps + 'redbox-core/package.json', json({ ...readJson(coreManifest), version: '5.1.2' }));
-    fs.symlinkSync(path.join(path.dirname(coreManifest), 'dist'), file(deps + 'redbox-core/dist'), 'dir');
-    fs.symlinkSync(path.resolve(__dirname, '../..'), file(deps + 'redbox-dev-tools'), 'dir');
-    fs.symlinkSync(
-      path.dirname(path.dirname(require.resolve('@types/node/package.json'))),
-      file('new/node_modules/@types'),
-      'dir'
-    );
+    installFixture(file);
     const build = spawnSync('npm', ['run', 'compile'], { cwd: file('new'), encoding: 'utf8', timeout: 60000 });
     assert.equal(build.status, 0, build.stdout + build.stderr);
     const hook = require(file('new/dist/index.js'));

@@ -1,9 +1,9 @@
+import { migrationFixture, installFixture } from './migration-fixture';
 import { summaryFields } from '../../src/hook-migration/legacy-fields';
 import { recordEvidence } from '../../src/hook-migration/records';
 import { strict as assert } from 'node:assert';
 import * as fs from 'node:fs';
 import { spawnSync } from 'node:child_process';
-import * as os from 'node:os';
 import * as path from 'node:path';
 import * as sinon from 'sinon';
 import { verifyBootstrap } from '../../src/hook-migration/bootstrap';
@@ -17,6 +17,7 @@ import { generateHookArchetype } from '../../src/templates/hook-archetype';
 
 describe('migrate-hook publication', function () {
   this.timeout(60000);
+  const core = require('@researchdatabox/redbox-core');
   let root: string;
   const file = (name: string) => path.join(root, name);
   const planFile = () => file('review/plan.json');
@@ -26,18 +27,17 @@ describe('migrate-hook publication', function () {
     publish(result.plan.out, result.reports);
     return result.plan;
   }
+  async function planAndApply() {
+    const result = plan();
+    await apply(planFile(), false, false);
+    return result;
+  }
+  async function expectApplyBlocked(reason: RegExp, message?: string) {
+    plan();
+    await assert.rejects(apply(planFile(), false, false), reason, message);
+  }
   beforeEach(() => {
-    root = fs.mkdtempSync(path.join(os.tmpdir(), 'apply-'));
-    fs.cpSync(path.join(__dirname, '../resources/hook-migration/two-step'), root, { recursive: true });
-    // The workspace core has a release placeholder. Model an installed release.
-    sinon.stub(require('../../src/hook-migration/discovery'), 'registryVersion').value('5.1.2');
-    generateHookArchetype({
-      cwd: file('new'),
-      packageName: '@org/client',
-      hookName: 'client',
-      coreVersion: '5.1.2',
-      recordStarter: true,
-    });
+    root = migrationFixture('apply-');
   });
   afterEach(() => {
     sinon.restore();
@@ -54,10 +54,8 @@ describe('migrate-hook publication', function () {
         readOnlyFields: ['draft', 'review'].map(form => ({ form, field: 'reserved' })),
       })
     );
-    const first = plan();
-    await apply(planFile(), false, false);
+    const first = await planAndApply();
     const { review } = reviewed(planFile());
-    const core = require('@researchdatabox/redbox-core');
     const { summary, emitted, config } = await convert(review);
     assert.deepEqual(emitted.draft.metadataWritePolicy, { reserved: { readOnly: true } });
     const result = await recordEvidence(core, first, summary, emitted, verifyConfig(core, review, config));
@@ -84,7 +82,7 @@ describe('migrate-hook publication', function () {
     assert.match(mode, /"portalUpgrade": true/);
     const migration = file('new/src/migrations/records.ts');
     const source = fs.readFileSync(migration, 'utf8');
-    assert(source.includes('transform0') && !source.includes('transform1'));
+    assert(source.match(/export function transform/g)?.length === 1);
     assert.equal(readJson(file('new/package.json')).sails.hasMigrations, true);
     assert.deepEqual(await apply(planFile(), false, false), []);
     fs.mkdirSync(file('private'));
@@ -109,8 +107,7 @@ describe('migrate-hook publication', function () {
     assert.equal(evidence.blocked, false);
     decisions.upgrade.fingerprint = '0'.repeat(64);
     fs.writeFileSync(file('review/decisions.json'), json(decisions));
-    plan();
-    await assert.rejects(apply(planFile(), false, false), /STALE_UPGRADE/);
+    await expectApplyBlocked(/STALE_UPGRADE/);
     fs.appendFileSync(migration, '// manual');
     assert(plan().findings.some(f => f.code === 'EDITED_OUTPUT'));
     assert(fs.readFileSync(migration, 'utf8').endsWith('// manual'));
@@ -123,10 +120,8 @@ describe('migrate-hook publication', function () {
       `const title=require('../legacy-form-config/title');
       exports.form={forms:{draft:{fields:[title,...${json(layout)},{class:'LinkValueComponent',definition:{name:'license_other_url',type:'text'}}]},review:{fields:[title]}}};`
     );
-    plan();
-    await apply(planFile(), false, false);
+    await planAndApply();
     const { review } = reviewed(planFile());
-    const core = require('@researchdatabox/redbox-core');
     const converted = await convert(review);
     fs.mkdirSync(file('private'));
     fs.writeFileSync(
@@ -184,10 +179,8 @@ describe('migrate-hook publication', function () {
         json({ forms: { draft: { fields: [title, radio, lookup] }, review: { fields: [title] } } }) +
         ';'
     );
-    plan();
-    await apply(planFile(), false, false);
+    await planAndApply();
     const { review } = reviewed(planFile());
-    const core = require('@researchdatabox/redbox-core');
     const converted = await convert(review);
     fs.mkdirSync(file('private'));
     const states = [
@@ -222,7 +215,6 @@ describe('migrate-hook publication', function () {
 
   it('probes omitted controls with the v4 initial, cleared, translated and location values', async () => {
     const planned = plan();
-    const core = require('@researchdatabox/redbox-core');
     const visitor = new core.MigrationV4ToV5FormConfigVisitor(
       require('@researchdatabox/sails-ng-common').nothingLogger
     );
@@ -374,7 +366,6 @@ describe('migrate-hook publication', function () {
         prefix
       );
     assert(planned.fields.some(f => f.path === 'agls:protectiveMarking_dc:type' && f.shape === 'array'));
-    const core = require('@researchdatabox/redbox-core');
     const { nothingLogger } = require('@researchdatabox/sails-ng-common');
     fs.mkdirSync(file('private'));
     for (const [id, raw] of Object.entries<any>(forms)) {
@@ -552,10 +543,8 @@ describe('migrate-hook publication', function () {
           },
         })
     );
-    plan();
-    await apply(planFile(), false, false);
+    await planAndApply();
     const { review } = reviewed(planFile());
-    const core = require('@researchdatabox/redbox-core');
     const converted = await convert(review);
     const merged = verifyConfig(core, review, converted.config);
     const summary = converted.summary;
@@ -603,11 +592,9 @@ describe('migrate-hook publication', function () {
   });
 
   it('checks private records with the compiled contract and real validators without copying payloads', async () => {
-    plan();
-    await apply(planFile(), false, false);
+    await planAndApply();
     const original = fs.readFileSync(planFile(), 'utf8');
     let { review } = reviewed(planFile());
-    const core = require('@researchdatabox/redbox-core');
     const converted = await convert(review);
     const merged = verifyConfig(core, review, converted.config);
     const summary = converted.summary;
@@ -631,8 +618,7 @@ describe('migrate-hook publication', function () {
       c.rows.map((r: any) => ({ evidence: r.evidence, action: 'validate' }))
     );
     fs.writeFileSync(file('review/decisions.json'), json({ version: 1, decisions: [], records }));
-    plan();
-    await apply(planFile(), false, false);
+    await planAndApply();
     review = reviewed(planFile()).review;
     const approved = fs.readFileSync(planFile(), 'utf8');
     assert.equal((await check()).blocked, false);
@@ -684,8 +670,7 @@ describe('migrate-hook publication', function () {
       ['SolrSearchService-CreateOrUpdateIndex', /lockLimit: 1,/],
     ] as const) {
       fs.writeFileSync(file('old/config/jobs.js'), source.replace(pattern, ''));
-      plan();
-      await assert.rejects(apply(planFile(), false, false), new RegExp('CONFIG_PARITY agendaQueue.jobs.' + key));
+      await expectApplyBlocked(new RegExp('CONFIG_PARITY agendaQueue.jobs.' + key));
       assert(!fs.existsSync(file('review/manifest.json')));
     }
   });
@@ -693,8 +678,7 @@ describe('migrate-hook publication', function () {
   it('rejects a worker removed by a whole-list replacement when core would restore it', async () => {
     fs.copyFileSync(path.join(__dirname, '../resources/hook-migration/v4.6.1-jobs.js'), file('base/config/jobs.js'));
     fs.writeFileSync(file('old/config/jobs.js'), "exports.agendaQueue={_dontMerge:['jobs'],jobs:[]};");
-    plan();
-    await assert.rejects(apply(planFile(), false, false), /CORE_DEFAULT_REVIEW agendaQueue.jobs/);
+    await expectApplyBlocked(/CORE_DEFAULT_REVIEW agendaQueue.jobs/);
   });
 
   it('blocks required query parameters supplied by a nullable user field', async () => {
@@ -704,19 +688,17 @@ describe('migrate-hook publication', function () {
     }};
     exports.vocab={queries:{ownerLookup:{querySource:'database',databaseQuery:{queryName:'byOwner'},
       queryField:{type:'text',property:'search'},userQueryFields:[{property:'owner',userValueProperty:'email'}]}}};`);
-    plan();
-    await assert.rejects(apply(planFile(), false, false), /NAMED_QUERY_PARAMETER_REVIEW Required user field/);
+    await expectApplyBlocked(/NAMED_QUERY_PARAMETER_REVIEW Required user field/);
   });
 
   it('preserves top-level deployment strings through rc without generating hook modules', async () => {
     const settings = { appUrl: 'https://campus.example.org', environment: 'production', port: '8080', explicitHost: '127.0.0.1', host: '127.0.0.1' };
     for (const [key, value] of Object.entries(settings))
       fs.appendFileSync(file('old/Dockerfile'), 'ENV sails_' + key + '=' + value + '\n');
-    plan();
-    await apply(planFile(), false, false);
+    await planAndApply();
     const { review } = reviewed(planFile());
     const { config } = await convert(review);
-    const merged = verifyConfig(require('@researchdatabox/redbox-core'), review, config);
+    const merged = verifyConfig(core, review, config);
     const image = fs.readFileSync(file('new/Dockerfile'), 'utf8');
     for (const [key, value] of Object.entries(settings)) {
       assert.equal(merged[key], value);
@@ -762,8 +744,7 @@ describe('migrate-hook publication', function () {
     assert(image.includes('ENV sails_views__extension=ejs'));
     assert.deepEqual(await apply(planFile(), false, false), []);
     fs.writeFileSync(source, base);
-    plan();
-    await apply(planFile(), false, false);
+    await planAndApply();
     assert.equal(fs.readFileSync(file('new/Dockerfile'), 'utf8'), starter);
   });
 
@@ -780,20 +761,17 @@ describe('migrate-hook publication', function () {
     }
     fs.writeFileSync(file('old/compose.yml'), 'services:\n  portal:\n    environment: [sails_port=8080]');
     fs.writeFileSync(file('old/compose.override.yml'), 'services:\n  portal:\n    environment: [sails_port=9000]');
-    plan();
-    await assert.rejects(apply(planFile(), false, false), /Multiple Compose files/);
+    await expectApplyBlocked(/Multiple Compose files/);
   });
 
   it('blocks ARG-backed Dockerfile settings and unreferenced env files', async () => {
     const source = file('old/Dockerfile');
     const base = fs.readFileSync(source, 'utf8');
     fs.appendFileSync(source, 'ARG sails_port=8080\nENV sails_port=$sails_port\n');
-    plan();
-    await assert.rejects(apply(planFile(), false, false), /ENV_REVIEW/);
+    await expectApplyBlocked(/ENV_REVIEW/);
     fs.writeFileSync(source, base);
     fs.writeFileSync(file('old/production.env'), 'sails_port=8080\n');
-    plan();
-    await assert.rejects(apply(planFile(), false, false), /must be referenced/);
+    await expectApplyBlocked(/must be referenced/);
   });
 
   it('classifies Compose env files and skips deployment-only vocab modules', async () => {
@@ -835,15 +813,13 @@ describe('migrate-hook publication', function () {
       ['diskSpaceThreshold=123', /ENV_REVIEW/],
     ] as const) {
       fs.writeFileSync(source, base + 'ENV sails_record__' + setting + '\n');
-      plan();
-      await assert.rejects(apply(planFile(), false, false), reason);
+      await expectApplyBlocked(reason);
     }
   });
 
   it('runs Sails HTTP middleware validation on deployment overrides', async () => {
     fs.appendFileSync(file('old/Dockerfile'), 'ENV sails_http__middleware__order__1=unknownMiddleware\n');
-    plan();
-    await assert.rejects(apply(planFile(), false, false), /HTTP_CONFIG_REVIEW/);
+    await expectApplyBlocked(/HTTP_CONFIG_REVIEW/);
   });
 
   it('flags deployment overrides that change precedence after hook migration', async () => {
@@ -957,8 +933,7 @@ describe('migrate-hook publication', function () {
     ]) {
       const query = { collectionName, brandIdFieldPath, mongoQuery: {}, queryParams: {}, resultObjectMapping: {} };
       fs.writeFileSync(source, 'exports.namedQuery=' + JSON.stringify({ scoped: query }) + ';');
-      plan();
-      await assert.rejects(apply(planFile(), false, false), /NAMED_QUERY_PARAMETER_REVIEW Legacy brand filter/);
+      await expectApplyBlocked(/NAMED_QUERY_PARAMETER_REVIEW Legacy brand filter/);
       assert(!fs.existsSync(file('review/manifest.json')));
     }
   });
@@ -1001,8 +976,7 @@ describe('migrate-hook publication', function () {
     ]) {
       const query = { collectionName: 'record', brandIdFieldPath: 'metaMetadata.brandId', mongoQuery: {}, queryParams: {}, resultObjectMapping: {}, ...patch };
       fs.writeFileSync(source, 'exports.namedQuery=' + JSON.stringify({ client: query }) + ';');
-      plan();
-      await assert.rejects(apply(planFile(), false, false), /NAMED_QUERY_PARAMETER_REVIEW .+/);
+      await expectApplyBlocked(/NAMED_QUERY_PARAMETER_REVIEW .+/);
       assert(!fs.existsSync(file('review/manifest.json')));
     }
   });
@@ -1034,7 +1008,7 @@ describe('migrate-hook publication', function () {
     const { config } = await convert(review);
     const sort = (config.namedQuery as any).queries.client.sort;
     assert.deepEqual(sort, [{ lastSaveDate: 'DESC' }, { redboxOid: 'ASC' }]);
-    const service = new (require('@researchdatabox/redbox-core').NamedQueryService.Services.NamedQueryService)();
+    const service = new (core.NamedQueryService.Services.NamedQueryService)();
     assert.deepEqual(service.toNativeMongoSort(sort), { lastSaveDate: -1, redboxOid: 1 });
     await apply(planFile(), false, false);
   });
@@ -1058,7 +1032,6 @@ describe('migrate-hook publication', function () {
       fs.writeFileSync(file('old/config/query.js'), 'exports.namedQuery=' + JSON.stringify(queries) + ';');
       plan();
       const { review } = reviewed(planFile());
-      const core = require('@researchdatabox/redbox-core');
 
       assert.throws(() => verifyConfig(core, review, { namedQuery: { queries: structuredClone(queries) } } as any),
         /NAMED_QUERY_PARAMETER_REVIEW/);
@@ -1071,8 +1044,7 @@ describe('migrate-hook publication', function () {
   it('accepts explicit native Mongo membership, logical and comparison operators', async () => {
     fs.writeFileSync(file('old/config/query.js'), `exports.namedQuery={byStatus:{collectionName:'record',brandIdFieldPath:'metaMetadata.brandId',
       mongoQuery:{$and:[{$or:[{'workflow.stage':{$in:['draft','review']}},{'metadata.year':{$gte:2025}}]},{'metadata.title':{$regex:'^Plan'}}]},queryParams:{},resultObjectMapping:{}}};`);
-    plan();
-    await apply(planFile(), false, false);
+    await planAndApply();
   });
 
   it('blocks an untemplated operator that changes v4 numeric equality', async () => {
@@ -1082,21 +1054,18 @@ describe('migrate-hook publication', function () {
         queryParams: { year: { path: 'metadata.year', type: 'number', required: true, ...options } } },
     }) + ';');
     write({ queryType: '>=' });
-    plan();
-    await assert.rejects(apply(planFile(), false, false), /NAMED_QUERY_PARAMETER_REVIEW/);
+    await expectApplyBlocked(/NAMED_QUERY_PARAMETER_REVIEW/);
     assert(!fs.existsSync(file('review/manifest.json')));
     write({});
-    plan();
-    await apply(planFile(), false, false);
+    await planAndApply();
     const { review } = reviewed(planFile());
     const { config } = await convert(review);
     const registered = (config.namedQuery as any).queries.byYear;
     registered.queryParams.year.queryType = '>=';
-    assert.throws(() => verifyConfig(require('@researchdatabox/redbox-core'), review, config), /NAMED_QUERY_PARAMETER_REVIEW/);
+    assert.throws(() => verifyConfig(core, review, config), /NAMED_QUERY_PARAMETER_REVIEW/);
   });
 
   it('resolves required relative dates and templated parameters against one fixed clock', async () => {
-    const core = require('@researchdatabox/redbox-core');
     const { Settings } = require(require.resolve('luxon', { paths: [path.dirname(require.resolve('@researchdatabox/redbox-core'))] }));
     const { now, defaultZone } = Settings;
     const resolve = sinon.spy(core.NamedQueryService.Services.NamedQueryService.prototype, 'setParamsInQuery');
@@ -1130,15 +1099,13 @@ describe('migrate-hook publication', function () {
         } },
     }) + ';');
     write({ whenUndefined: 'ignore' });
-    plan();
-    await assert.rejects(apply(planFile(), false, false), /NAMED_QUERY_PARAMETER_REVIEW/);
+    await expectApplyBlocked(/NAMED_QUERY_PARAMETER_REVIEW/);
     assert(!fs.existsSync(file('review/manifest.json')));
     write({ whenUndefined: 'defaultValue', defaultValue: '2020', template: '<%= value %>' });
-    plan();
-    await assert.rejects(apply(planFile(), false, false), /NAMED_QUERY_PARAMETER_REVIEW/);
+    await expectApplyBlocked(/NAMED_QUERY_PARAMETER_REVIEW/);
     write({ required: true });
     plan();
-    const service = require('@researchdatabox/redbox-core').NamedQueryService.Services.NamedQueryService;
+    const service = core.NamedQueryService.Services.NamedQueryService;
     const resolve = sinon.spy(service.prototype, 'setParamsInQuery');
     await convert(reviewed(planFile()).review);
     const call = resolve.getCalls().find(c => c.args[2].year === '2025' && c.args[2].yearEnd === '2025');
@@ -1149,8 +1116,7 @@ describe('migrate-hook publication', function () {
   it('preserves the record type search core and form attachment fields', async () => {
     fs.appendFileSync(file('old/config/rdmp-recordtype.js'), "exports.recordtype.rdmp.searchCore='default';");
     fs.appendFileSync(file('old/config/form.js'), "exports.form.forms.draft.attachmentFields=['title'];");
-    plan();
-    await apply(planFile(), false, false);
+    await planAndApply();
     assert.match(fs.readFileSync(file('new/src/config/recordtype.ts'), 'utf8'), /"searchCore": "default"/);
     assert.match(fs.readFileSync(file('new/src/form-config/draft.ts'), 'utf8'), /attachmentFields/);
   });
@@ -1160,8 +1126,7 @@ describe('migrate-hook publication', function () {
     const original = fs.readFileSync(source, 'utf8');
     for (const key of ['customAngularApp', 'requiredFieldIndicator', 'messages']) {
       fs.writeFileSync(source, original.replace('draft: {', 'draft: {' + key + ":'site',"));
-      plan();
-      await assert.rejects(apply(planFile(), false, false), /NO_V5_READER form.draft/);
+      await expectApplyBlocked(/NO_V5_READER form.draft/);
     }
   });
 
@@ -1179,7 +1144,6 @@ describe('migrate-hook publication', function () {
     plan();
     const { review } = reviewed(planFile());
     const { config, emitted } = await convert(review);
-    const core = require('@researchdatabox/redbox-core');
     const merged = verifyConfig(core, review, config);
     const seed = 'bootstrap-data/namedqueries/campusRecords.json';
     const target = file('new/' + seed);
@@ -1224,7 +1188,6 @@ describe('migrate-hook publication', function () {
     plan();
     const { review } = reviewed(planFile());
     assert(!Object.hasOwn(review.effective.agendaQueue as object, 'jobs'));
-    const core = require('@researchdatabox/redbox-core');
     assert(Object.keys(core.Config.agendaQueue.jobs).length);
     assert.throws(() => verifyConfig(core, review, { agendaQueue: {} }), /CORE_DEFAULT_REVIEW agendaQueue.jobs/);
     await assert.rejects(apply(planFile(), true, false), /CORE_DEFAULT_REVIEW agendaQueue.jobs/);
@@ -1237,7 +1200,7 @@ describe('migrate-hook publication', function () {
     plan();
     const { review } = reviewed(planFile());
     assert.throws(
-      () => verifyConfig(require('@researchdatabox/redbox-core'), review, {}),
+      () => verifyConfig(core, review, {}),
       /CORE_DEFAULT_REVIEW storage.disks.primary/
     );
     fs.unlinkSync(file('old/config/storage.js'));
@@ -1429,8 +1392,7 @@ describe('migrate-hook publication', function () {
       [value, ...more] = [0,1,2];
       exports.appmode={title,count,details,outer,first,tail,letter,letters,zero,length,indices,id,remaining,value,more};
     `);
-    plan();
-    await apply(planFile(), false, false);
+    await planAndApply();
     const { config } = await convert(reviewed(planFile()).review);
     assert.deepEqual(config.appmode, {
       title: 'test', count: 3, details: { keep: false }, outer: { extra: 42 }, first: 2, tail: [3, 4],
@@ -1478,19 +1440,16 @@ describe('migrate-hook publication', function () {
     await apply(planFile(), false, false);
     for (const expr of ["{...unknownRules(),delete:false}", "{delete:['noCache',...process.env.POLICIES]}"]) {
       fs.writeFileSync(source, 'exports.policies={RecordController:' + expr + '};');
-      plan();
-      await assert.rejects(apply(planFile(), false, false), /DYNAMIC_PROPERTY|DYNAMIC_VALUE/);
+      await expectApplyBlocked(/DYNAMIC_PROPERTY|DYNAMIC_VALUE/);
     }
   });
 
   it('moves the verified vocabulary policy target and checks both route and controller exports', async () => {
     const source = file('old/config/policies.js');
     fs.writeFileSync(source, "exports.policies={VocabController:{getRecords:'isAuthenticated'},DynamicAssetController:{get:'checkAuth'}};");
-    plan();
-    await apply(planFile(), false, false);
+    await planAndApply();
     const { review } = reviewed(planFile());
     const { config } = await convert(review);
-    const core = require('@researchdatabox/redbox-core');
     const merged = verifyConfig(core, review, config);
     assert.equal(merged.policies.FormVocabularyController.getRecords, 'isAuthenticated');
     assert(!Object.hasOwn(merged.policies, 'VocabController'));
@@ -1509,13 +1468,11 @@ describe('migrate-hook publication', function () {
       "'*':false",
     ]) {
       fs.writeFileSync(source, 'exports.policies={' + rule + '};');
-      plan();
-      await assert.rejects(apply(planFile(), false, false), /POLICY_PARITY /, rule);
+      await expectApplyBlocked(/POLICY_PARITY /, rule);
     }
     fs.writeFileSync(source, "exports.policies={RecordController:{'*':false}};");
     plan();
     const { review } = reviewed(planFile());
-    const core = require('@researchdatabox/redbox-core');
     const policies = { RecordController: { '*': false } };
     assert.throws(() => verifyConfig(core, review, { policies }), /POLICY_PARITY record\//);
     const runtime = { ...core, Config: { ...core.Config, policies: {}, routes: { '/delete': 'RecordController.delete' } } };
@@ -1535,11 +1492,9 @@ describe('migrate-hook publication', function () {
       host:'smtp.ethereal.email',port:587,auth:{user:'xxxxxxx',pass:'xxxxxxx'}}}};`);
     fs.writeFileSync(file('old/config/mail.js'),
       "exports.emailnotification={settings:{serverOptions:{host:'smtp.campus.example'}}};");
-    plan();
-    await apply(planFile(), false, false);
+    await planAndApply();
     const { review } = reviewed(planFile());
     const { config } = await convert(review);
-    const core = require('@researchdatabox/redbox-core');
     const options = verifyConfig(core, review, config).emailnotification.settings.serverOptions;
     assert.deepEqual(options, { host: 'smtp.campus.example', port: 587, secure: false, tls: { rejectUnauthorized: true } });
     assert.doesNotMatch(fs.readFileSync(file('new/src/config/emailnotification.ts'), 'utf8'), /xxxxxxx|auth:/);
@@ -1551,8 +1506,7 @@ describe('migrate-hook publication', function () {
     }
     fs.writeFileSync(base, `exports.emailnotification={settings:{serverOptions:{
       port:465,requireTLS:true,tls:{minVersion:'TLSv1.2'},auth:{user:process.env.USER,pass:process.env.PASS}}}};`);
-    plan();
-    await apply(planFile(), false, false);
+    await planAndApply();
     const secure = reviewed(planFile()).review;
     const next = verifyConfig(core, secure, (await convert(secure)).config).emailnotification.settings.serverOptions;
     assert.equal(next.secure, true);
@@ -1560,18 +1514,15 @@ describe('migrate-hook publication', function () {
     assert.equal(next.tls.minVersion, 'TLSv1.2');
     assert(!next.auth);
     fs.writeFileSync(base, 'exports.emailnotification={settings:{serverOptions:{port:process.env.PORT}}};');
-    plan();
-    await assert.rejects(apply(planFile(), false, false), /SMTP_TRANSPORT_REVIEW|DYNAMIC_VALUE/);
+    await expectApplyBlocked(/SMTP_TRANSPORT_REVIEW|DYNAMIC_VALUE/);
   });
 
   it('keeps flat Sails identities and wildcards effective after controller dictionaries expand', async () => {
-    const core = require('@researchdatabox/redbox-core');
     const middleware = Object.fromEntries(Object.entries(core.Policies).map(([key, fn]) => [key.toLowerCase(), fn]));
     const source = file('old/config/policies.js');
     const rules = { 'record/delete': false, 'record/*': [true], '*': true, 'WebService/*': true };
     fs.writeFileSync(source, 'exports.policies=' + JSON.stringify(rules) + ';');
-    plan();
-    await apply(planFile(), false, false);
+    await planAndApply();
     const { review } = reviewed(planFile());
     const { config } = await convert(review);
     const { policies } = verifyConfig(core, review, config);
@@ -1593,17 +1544,14 @@ describe('migrate-hook publication', function () {
       "'record/delete':false,RecordController:{delete:true}",
     ]) {
       fs.writeFileSync(file('old/config/policies.js'), 'exports.policies={' + rule + '};');
-      plan();
-      await assert.rejects(apply(planFile(), false, false), /UNRESOLVED_POLICY_TARGET|CONFIG_MOVE_CONFLICT/, rule);
+      await expectApplyBlocked(/UNRESOLVED_POLICY_TARGET|CONFIG_MOVE_CONFLICT/, rule);
     }
   });
 
   it('matches the stock OIDC policy target to the differently cased v5 route and callable export', async () => {
-    const core = require('@researchdatabox/redbox-core');
     const source = file('old/config/policies.js');
     fs.writeFileSync(source, "exports.policies={UserController:{openidConnectLogin:['noCache','setLang']}};");
-    plan();
-    await apply(planFile(), false, false);
+    await planAndApply();
     const { review } = reviewed(planFile());
     const { config } = await convert(review);
     const merged = verifyConfig(core, review, config);
@@ -1618,12 +1566,10 @@ describe('migrate-hook publication', function () {
       ...runtime, ControllerExports: { UserController: { openIdConnectLogin: true } },
     }, review, config), /UNRESOLVED_POLICY_TARGET/);
     fs.writeFileSync(source, "exports.policies={uSeRController:{OPENIDCONNECTLOGIN:['noCache','setLang']}};");
-    plan();
-    await apply(planFile(), false, false);
+    await planAndApply();
   });
 
   it('matches Sails buildPolicyMap for case-insensitive policy names and boolean chains', async () => {
-    const core = require('@researchdatabox/redbox-core');
     const middleware = Object.fromEntries(Object.entries(core.Policies).map(([key, fn]) => [key.toLowerCase(), fn]));
     const buildMap = (chain: unknown) => require('sails/lib/hooks/policies')({
       on() {},
@@ -1663,8 +1609,7 @@ describe('migrate-hook publication', function () {
       "FormVocabularyController:{getRecords:'unknownPolicy'}",
     ]) {
       fs.writeFileSync(file('old/config/policies.js'), 'exports.policies={' + rule + '};');
-      plan();
-      await assert.rejects(apply(planFile(), false, false), /UNRESOLVED_POLICY|CONFIG_MOVE_CONFLICT/, rule);
+      await expectApplyBlocked(/UNRESOLVED_POLICY|CONFIG_MOVE_CONFLICT/, rule);
     }
   });
 
@@ -1676,8 +1621,7 @@ describe('migrate-hook publication', function () {
     fs.writeFileSync(file('old/config/empty.json'), '{}');
     const optional = file('old/config/optional.js');
     fs.writeFileSync(optional, '// Optional campus overrides\nmodule.exports = {};');
-    plan();
-    await apply(planFile(), false, false);
+    await planAndApply();
     for (const source of ['runSideEffect(); module.exports={};', 'const unused=process.env.VALUE; module.exports={};']) {
       fs.writeFileSync(optional, source);
       assert(plan().findings.some(f => f.file === 'config/optional.js' && f.code === 'DYNAMIC_EXPORT'));
@@ -1745,13 +1689,7 @@ describe('migrate-hook publication', function () {
     assert.equal(verified.hook, 'failed');
     assert.match(verified.issues[0], /Install @researchdatabox/);
     assert(fs.existsSync(file('review/live-inventory.js')));
-    const deps = 'new/node_modules/@researchdatabox/';
-    const core = require.resolve('@researchdatabox/redbox-core/package.json');
-    fs.mkdirSync(file(deps + 'redbox-core'), { recursive: true });
-    fs.writeFileSync(file(deps + 'redbox-core/package.json'), json({ ...readJson(core), version: '5.1.2' }));
-    fs.symlinkSync(path.join(path.dirname(core), 'dist'), file(deps + 'redbox-core/dist'), 'dir');
-    fs.symlinkSync(tools, file(deps + 'redbox-dev-tools'), 'dir');
-    fs.symlinkSync(path.dirname(path.dirname(require.resolve('@types/node/package.json'))), file('new/node_modules/@types'), 'dir');
+    installFixture(file);
     fs.mkdirSync(file('samples'));
     fs.writeFileSync(file('samples/private.json'), json({
       metaMetadata: { type: 'rdmp' }, workflow: { stage: 'draft' }, metadata: { title: '' },
@@ -1802,19 +1740,17 @@ describe('migrate-hook publication', function () {
       "action={run:{service:'formsservice',method:'missing'}}",
     ]) {
       fs.writeFileSync(source, 'exports.' + setting + ';');
-      plan();
-      await assert.rejects(apply(planFile(), false, false), /MISSING_SERVICE/, setting);
+      await expectApplyBlocked(/MISSING_SERVICE/, setting);
     }
     fs.writeFileSync(source, `exports.record={datastreamService:'standarddatastreamservice'};
       exports.storage={serviceName:'mongostorageservice'};
       exports.search={serviceName:'solrsearchservice'};
       exports.queue={serviceName:'agendaqueueservice'};`);
-    plan();
-    await apply(planFile(), false, false);
+    await planAndApply();
     const { review } = reviewed(planFile());
     const { config } = await convert(review);
     config.record = { datastreamService: 'datastreamservice' };
-    assert.throws(() => verifyConfig(require('@researchdatabox/redbox-core'), review, config), /MISSING_SERVICE/);
+    assert.throws(() => verifyConfig(core, review, config), /MISSING_SERVICE/);
   });
 
   it('resolves CommonJS files, directory indexes and package main from the inventory', async () => {
@@ -1849,8 +1785,7 @@ describe('migrate-hook publication', function () {
     fs.writeFileSync(file('old/config/record.js'), "exports.record=require('../data/upload');");
     fs.writeFileSync(file('old/data/upload/package.json'), '{"main":"./limits"}');
     fs.writeFileSync(file('old/data/upload/limits'), 'module.exports={maxUploadSize:105};');
-    plan();
-    await apply(planFile(), false, false);
+    await planAndApply();
     fs.writeFileSync(file('old/data/upload/limits.js'), 'module.exports={maxUploadSize:106};');
     fs.writeFileSync(file('old/data/upload/index.js'), 'module.exports={maxUploadSize:107};');
     const result = planMigration(options());
@@ -1948,7 +1883,7 @@ describe('migrate-hook publication', function () {
       fs.writeFileSync(file('old/config/form.js'), 'exports.form={' + patch + '};');
       plan();
       const { review } = reviewed(planFile());
-      assert.throws(() => verifyConfig(require('@researchdatabox/redbox-core'), review, {}), /INEFFECTIVE_DIRECTIVE/);
+      assert.throws(() => verifyConfig(core, review, {}), /INEFFECTIVE_DIRECTIVE/);
       await assert.rejects(apply(planFile(), false, false), /INEFFECTIVE_DIRECTIVE/);
     }
   });
@@ -1965,7 +1900,6 @@ describe('migrate-hook publication', function () {
       await apply(planFile(), false, false);
       const { review } = reviewed(planFile());
       const { config, emitted } = await convert(review);
-      const core = require('@researchdatabox/redbox-core');
       assert.deepEqual(
         Object.keys(emitted),
         registrations.map(r => r.id)
@@ -2024,7 +1958,6 @@ describe('migrate-hook publication', function () {
       await apply(planFile(), false, false);
       const { review } = reviewed(planFile());
       const { config, emitted } = await convert(review);
-      const core = require('@researchdatabox/redbox-core');
       const merged = verifyConfig(core, review, config);
       assert.equal(merged.workflow.rdmp.review.config.form, 'review');
       if (kind.startsWith('delete')) assert(!Object.hasOwn(emitted.review, 'messages'));
@@ -2042,8 +1975,7 @@ describe('migrate-hook publication', function () {
       file('old/config/raid.js'),
       "exports.raid={mapping:{dmp:{title_text:{src:'metadata.projectTitle'}}}};"
     );
-    plan();
-    await assert.rejects(apply(planFile(), false, false), /RAID_MAPPING_REVIEW/);
+    await expectApplyBlocked(/RAID_MAPPING_REVIEW/);
   });
 
   it('blocks RAiD mint field strings ignored by v5 profile selection', async () => {
@@ -2058,8 +1990,7 @@ describe('migrate-hook publication', function () {
         )
     );
     fs.writeFileSync(file('base/config/raid.js'), 'exports.raid={mapping:{project:{}}};');
-    plan();
-    await assert.rejects(apply(planFile(), false, false), /RAID_PROFILE_REVIEW/);
+    await expectApplyBlocked(/RAID_PROFILE_REVIEW/);
   });
 
   it('uses the discovered static entry statements for both planning and apply', async () => {
@@ -2141,8 +2072,7 @@ describe('migrate-hook publication', function () {
   it('converges after recording ownership, including the plan and manifest', async () => {
     const cycles = [];
     for (let i = 0; i < 3; i++) {
-      plan();
-      await apply(planFile(), false, false);
+      await planAndApply();
       cycles.push([planFile(), file('review/manifest.json')].map(name => hash(fs.readFileSync(name))));
     }
     assert.deepEqual(cycles[2], cycles[1]);
@@ -2200,8 +2130,7 @@ describe('migrate-hook publication', function () {
       file('old/config/query.js'),
       "exports.namedQuery={a:{collectionName:'records',brandIdFieldPath:'metaMetadata.brandId',mongoQuery:{},queryParams:{},resultObjectMapping:{}},c:{collectionName:'role',brandIdFieldPath:'branding',mongoQuery:{},queryParams:{},resultObjectMapping:{}}};"
     );
-    plan();
-    await apply(planFile(), false, false);
+    await planAndApply();
     const source = fs.readFileSync(file('new/src/config/namedQuery.ts'), 'utf8');
     for (const identity of ['record', 'role']) assert(source.includes('"' + identity + '"'));
   });
@@ -2209,8 +2138,7 @@ describe('migrate-hook publication', function () {
   it('blocks missing models and models without a brand scope before publication', async () => {
     for (const identity of ['unknowncollection', 'cacheentry']) {
       fs.writeFileSync(file('old/config/query.js'), "exports.namedQuery={a:{collectionName:'" + identity + "'}};");
-      plan();
-      await assert.rejects(apply(planFile(), false, false), /NAMED_QUERY_COLLECTION_REVIEW a/);
+      await expectApplyBlocked(/NAMED_QUERY_COLLECTION_REVIEW a/);
       assert(!fs.existsSync(file('review/manifest.json')));
     }
   });
@@ -2263,8 +2191,7 @@ describe('migrate-hook publication', function () {
       file('old/config/extra.js'),
       "exports.vocab={external:{places:{method:'get',url:'https://client.azurewebsites.net/run?code=${query}&key=${query}'}}};"
     );
-    plan();
-    await apply(planFile(), false, false);
+    await planAndApply();
     fs.cpSync(file('new'), file('clean'), { recursive: true });
     fs.mkdirSync(file('clean/dist'), { recursive: true });
     fs.writeFileSync(file('clean/dist/index.js'), 'module.exports = {};');
@@ -2292,13 +2219,12 @@ describe('migrate-hook publication', function () {
       file('old/config/query.js'),
       "exports.namedQuery={records:{collectionName:'record',brandIdFieldPath:'metaMetadata.brandId',mongoQuery:{},queryParams:{},resultObjectMapping:{}}};"
     );
-    plan();
-    await apply(planFile(), false, false);
+    await planAndApply();
     const source = fs.readFileSync(file('new/src/config/namedQuery.ts'), 'utf8');
     assert.match(source, /"queries":\s*\{\s*"records"/);
     const { review } = reviewed(planFile());
     assert.throws(
-      () => verifyConfig(require('@researchdatabox/redbox-core'), review, { namedQuery: review.effective.namedQuery }),
+      () => verifyConfig(core, review, { namedQuery: review.effective.namedQuery }),
       /CONFIG_PARITY/
     );
   });
@@ -2330,11 +2256,9 @@ describe('migrate-hook publication', function () {
       source,
       "exports.workflow={rdmp:{draft:{config:{workflow:{stageLabel:'Custom'},authorization:{viewRoles:['Researcher'],editRoles:['Researcher']}}}}};"
     );
-    plan();
-    await apply(planFile(), false, false);
+    await planAndApply();
     const { review } = reviewed(planFile());
     const { config } = await convert(review);
-    const core = require('@researchdatabox/redbox-core');
     const draft = verifyConfig(core, review, config).workflow.rdmp.draft;
     assert.equal(draft.starting, true);
     assert.deepEqual(draft.config.authorization.viewRoles, ['Researcher', 'Librarians']);
@@ -2352,11 +2276,9 @@ describe('migrate-hook publication', function () {
       'exports.solr=' + JSON.stringify({ cores: { default: { schema: { 'add-field': [entry] } } } }) + ';';
     fs.writeFileSync(file('base/config/search.js'), schema(field));
     fs.writeFileSync(file('old/config/search.js'), schema({ type: 'text_en' }));
-    plan();
-    await apply(planFile(), false, false);
+    await planAndApply();
     const { review } = reviewed(planFile());
     const { config } = await convert(review);
-    const core = require('@researchdatabox/redbox-core');
     const fields = verifyConfig(core, review, config).solr.cores.default.schema['add-field'];
     assert.deepEqual(
       fields.find((f: any) => f.name === 'full_text'),
@@ -2365,8 +2287,7 @@ describe('migrate-hook publication', function () {
     assert.deepEqual(fields[0], core.Config.solr.cores.default.schema['add-field'][0]);
     fs.writeFileSync(file('base/config/search.js'), schema({ ...field, name: 'legacy_custom' }));
     fs.writeFileSync(file('old/config/search.js'), schema({ name: 'redbox_acl2_view', type: 'text_en' }));
-    plan();
-    await assert.rejects(apply(planFile(), false, false), /BOOTSTRAP_REVIEW solr.schema/);
+    await expectApplyBlocked(/BOOTSTRAP_REVIEW solr.schema/);
   });
 
   for (const numericFirst of [true, false]) {
@@ -2379,11 +2300,9 @@ describe('migrate-hook publication', function () {
       ];
       if (!numericFirst) patches.reverse();
       patches.forEach((source, index) => fs.writeFileSync(file('old/config/layer-' + index + '.js'), source));
-      plan();
-      await apply(planFile(), false, false);
+      await planAndApply();
       const { review } = reviewed(planFile());
       const { config } = await convert(review);
-      const core = require('@researchdatabox/redbox-core');
       const merged = verifyConfig(core, review, config);
       const expected = require('lodash').merge(
         require('lodash').cloneDeep(review.baseJobs),
@@ -2420,7 +2339,6 @@ describe('migrate-hook publication', function () {
   it('resolves sparse and numeric worker patches by inherited name against all seven stock jobs', async () => {
     fs.copyFileSync(path.join(__dirname, '../resources/hook-migration/v4.6.1-jobs.js'), file('base/config/jobs.js'));
     const edit = "{schedule:{intervalOrSchedule:'1 day'}}";
-    const core = require('@researchdatabox/redbox-core');
     const lodash = require('lodash');
     for (const patch of [
       "{'4':" + edit + '}',
@@ -2429,8 +2347,7 @@ describe('migrate-hook publication', function () {
       '[{},{},{},{},' + edit + ']',
     ]) {
       fs.writeFileSync(file('old/config/jobs.js'), 'exports.agendaQueue={jobs:' + patch + '};');
-      plan();
-      await apply(planFile(), false, false);
+      await planAndApply();
       const { review } = reviewed(planFile());
       const expected = lodash.merge(lodash.cloneDeep(review.baseJobs), {
         4: { schedule: { intervalOrSchedule: '1 day' } },
@@ -2448,11 +2365,10 @@ describe('migrate-hook publication', function () {
     fs.writeFileSync(file('base/config/login.js'), "exports.auth={default:{active:['local','aaf','oidc']}};");
     for (const patch of ["{1:'local'}", "[,'local']"]) {
       fs.writeFileSync(file('old/config/login.js'), 'exports.auth={default:{active:' + patch + '}};');
-      plan();
-      await apply(planFile(), false, false);
+      await planAndApply();
       const { review } = reviewed(planFile());
       const { config } = await convert(review);
-      const merged = verifyConfig(require('@researchdatabox/redbox-core'), review, config);
+      const merged = verifyConfig(core, review, config);
       assert.deepEqual(merged.brandingConfigurationDefaults.auth.active, ['local', 'local', 'oidc']);
     }
   });
@@ -2488,11 +2404,9 @@ describe('migrate-hook publication', function () {
       apply(planFile(), false, false),
       /CORE_DEFAULT_REVIEW agendaQueue.jobs.MoveCompletedJobsToHistory/
     );
-    const core = require('@researchdatabox/redbox-core');
     const startup = sinon.spy(core.AgendaQueueService.Services.AgendaQueue.prototype, 'runConfiguredStartupSchedules');
     fs.writeFileSync(source, "exports.agendaQueue={jobs:[{},{},{},{},{schedule:{intervalOrSchedule:'1 day'}}]};");
-    plan();
-    await apply(planFile(), false, false);
+    await planAndApply();
     const definitions = startup.firstCall.args[0];
     const history = definitions.filter((job: any) => job.fnName === 'agendaqueueservice.moveCompletedJobsToHistory');
     assert.equal(history.length, 1);
@@ -2505,8 +2419,7 @@ describe('migrate-hook publication', function () {
       "exports.agendaQueue={jobs:[{name:'MoveCompletedJobsToHistory',fnName:'agendaqueueservice.moveCompletedJobsToHistory'}]};"
     );
     fs.writeFileSync(file('old/config/jobs.js'), 'exports.agendaQueue={jobs:[{options:{concurrency:2}}]};');
-    plan();
-    await assert.rejects(apply(planFile(), false, false), /JOB_SCHEDULE_REVIEW/);
+    await expectApplyBlocked(/JOB_SCHEDULE_REVIEW/);
   });
 
   it('blocks legacy operational settings shadowed by branded AppConfig readers', async () => {
@@ -2514,11 +2427,9 @@ describe('migrate-hook publication', function () {
       file('old/config/raid.js'),
       "exports.raid={basePath:'https://api.raid.org.au',retryJobSchedule:'in 1 hour',saveBodyInMeta:false};"
     );
-    plan();
-    await assert.rejects(apply(planFile(), false, false), /APPCONFIG_REVIEW raid/);
+    await expectApplyBlocked(/APPCONFIG_REVIEW raid/);
     assert(!fs.existsSync(file('review/manifest.json')));
     fs.unlinkSync(file('old/config/raid.js'));
-    const core = require('@researchdatabox/redbox-core');
     const review = planMigration(options());
     for (const key of [
       'datacite',
@@ -2541,10 +2452,8 @@ describe('migrate-hook publication', function () {
       file('old/config/publishing.js'),
       "exports.brandingConfigurationDefaults={raidPublishing:{connection:{baseUrl:'https://api.raid.org.au'},durableRetry:{schedule:'in 1 hour'},saveBodyInMeta:false}};"
     );
-    const core = require('@researchdatabox/redbox-core');
     const resolve = sinon.spy(core.RaidService.Services.Raid.prototype, 'resolveConfig');
-    plan();
-    await apply(planFile(), false, false);
+    await planAndApply();
     const resolved = resolve.firstCall.returnValue.config;
     assert.equal(resolved.connection.baseUrl, 'https://api.raid.org.au');
     assert.equal(resolved.durableRetry.schedule, 'in 1 hour');
@@ -2558,7 +2467,6 @@ describe('migrate-hook publication', function () {
       options: { lockLifetime: 3000 },
     };
     fs.writeFileSync(file('base/config/queue.js'), 'exports.agendaQueue=' + JSON.stringify({ jobs: [job] }) + ';');
-    const core = require('@researchdatabox/redbox-core');
     const define = sinon.spy(core.AgendaQueueService.Services.AgendaQueue.prototype, 'defineJobs');
     for (const name of [undefined, 'Client-IndexRecord']) {
       const patch = {
@@ -2595,11 +2503,10 @@ describe('migrate-hook publication', function () {
       file('old/config/site.js'),
       "exports.record={customFields:{'@user_name':{field:'username'}}};exports.auth={_dontMerge:['active'],default:{active:['oidc']}};"
     );
-    plan();
-    await apply(planFile(), false, false);
+    await planAndApply();
     const { review } = reviewed(planFile());
     const { config } = await convert(review);
-    const merged = verifyConfig(require('@researchdatabox/redbox-core'), review, config);
+    const merged = verifyConfig(core, review, config);
     assert.deepEqual(merged.record.contextVariables['@user_name'], {
       source: 'request',
       type: 'user',
@@ -2631,7 +2538,6 @@ describe('migrate-hook publication', function () {
     assert.deepEqual(config.solr, solr);
     assert.deepEqual(config.auth, { loginPath: 'site/login' });
     assert(!Object.hasOwn(config.appmode as object, 'legacy'));
-    const core = require('@researchdatabox/redbox-core');
     const merged = verifyConfig(core, review, config);
     assert.deepEqual(merged.solr.cores.default.schema, core.Config.solr.cores.default.schema);
     for (const key of ['add-field', 'add-dynamic-field', 'add-field-type']) {
@@ -2652,9 +2558,7 @@ describe('migrate-hook publication', function () {
     };
     const source = file('base/config/jsonld.js');
     fs.writeFileSync(source, 'exports.jsonld=' + JSON.stringify({ addJsonLdContext: true, contexts }) + ';');
-    plan();
-    await apply(planFile(), false, false);
-    const core = require('@researchdatabox/redbox-core');
+    await planAndApply();
     const { review } = reviewed(planFile());
     const { config, emitted } = await convert(review);
     const merged = verifyConfig(core, review, config);
@@ -2668,8 +2572,7 @@ describe('migrate-hook publication', function () {
     delete merged.jsonld.contexts.review;
     await assert.rejects(verifyBootstrap(core, review, config, merged, emitted), /BOOTSTRAP_REVIEW jsonld rdmp.review/);
     fs.writeFileSync(source, 'exports.jsonld=' + JSON.stringify({ addJsonLdContext: false, contexts }) + ';');
-    plan();
-    await apply(planFile(), false, false);
+    await planAndApply();
     assert.deepEqual((await convert(reviewed(planFile()).review)).config.jsonld, { addJsonLdContext: false });
   });
 
@@ -2680,11 +2583,9 @@ describe('migrate-hook publication', function () {
       exports.brandingConfigurationDefaults={dashboardTableConfig:{recordTypes:{rdmp:{steps:{review:{dashboardType:'local'}}}}}};
       exports.dashboardtype={local:{formatRules:{filterBy:{},filterWorkflowStepsBy:[]},tableConfig:{}}};`
     );
-    plan();
-    await apply(planFile(), false, false);
+    await planAndApply();
     const { review } = reviewed(planFile());
     const { config, emitted } = await convert(review);
-    const core = require('@researchdatabox/redbox-core');
     const merged = verifyConfig(core, review, config);
     assert.deepEqual(config.adminDashboard, { rdmp: { titleKey: 'site-title' } });
     assert.equal(
@@ -2751,11 +2652,9 @@ describe('migrate-hook publication', function () {
       },
     };
     fs.writeFileSync(file('base/config/dashboard.js'), 'exports.dashboardtype=' + JSON.stringify(dashboard) + ';');
-    plan();
-    await apply(planFile(), false, false);
+    await planAndApply();
     const { review } = reviewed(planFile());
     const { config, emitted } = await convert(review);
-    const core = require('@researchdatabox/redbox-core');
     const merged = verifyConfig(core, review, config);
     const actual = core.convertLegacyDashboardConfiguration({
       recordTypes: [{ name: 'rdmp', steps: [{ name: 'draft' }, { name: 'review' }] }],
@@ -2795,8 +2694,7 @@ describe('migrate-hook publication', function () {
       'places',
     ]);
     fs.writeFileSync(fileName, "exports.vocab={external:{'geo.names':{method:'get'}}};");
-    plan();
-    await assert.rejects(apply(planFile(), false, false), /DYNAMIC_WRITE|DYNAMIC_VALUE/);
+    await expectApplyBlocked(/DYNAMIC_WRITE|DYNAMIC_VALUE/);
   });
 
   it('publishes session settings over the disabled core default using the generated shim fallback', async () => {
@@ -2805,7 +2703,6 @@ describe('migrate-hook publication', function () {
     plan();
     const { review } = reviewed(planFile());
     const { config } = await convert(review);
-    const core = require('@researchdatabox/redbox-core');
     assert.equal(core.Config.session, false);
     assert.deepEqual(verifyConfig(core, review, config).session, { cookie: { maxAge: 3600000 } });
     await apply(planFile(), false, false);
@@ -2817,10 +2714,8 @@ describe('migrate-hook publication', function () {
     fs.copyFileSync(path.join(__dirname, '../resources/hook-migration/v4.6.1-http.js'), file('base/config/http.js'));
     const source = file('old/config/site.js');
     fs.writeFileSync(source, "exports.http={middleware:{order:['redirectNoCacheHeaders','cacheControl']}};");
-    plan();
-    await assert.rejects(apply(planFile(), false, false), /HTTP_CONFIG_REVIEW http.middleware.order/);
+    await expectApplyBlocked(/HTTP_CONFIG_REVIEW http.middleware.order/);
     assert(!fs.existsSync(file('review/manifest.json')));
-    const core = require('@researchdatabox/redbox-core');
     const order = [...core.Config.http.middleware.order, '404', '500'];
     fs.writeFileSync(source, 'exports.http=' + JSON.stringify({ middleware: { order } }) + ';');
     plan();
@@ -2934,7 +2829,6 @@ describe('migrate-hook publication', function () {
     assert.deepEqual(result.registrations.map(r => r.id).sort(), ['draft', 'review']);
     await apply(planFile(), false, false);
     const { config } = await convert(reviewed(planFile()).review);
-    const core = require('@researchdatabox/redbox-core');
     const merged = verifyConfig(core, reviewed(planFile()).review, config);
     const actual = core.convertLegacyDashboardConfiguration({
       recordTypes: Object.keys(merged.recordtype).map(name => ({
@@ -2954,11 +2848,9 @@ describe('migrate-hook publication', function () {
       file('base/config/workspace.js'),
       "exports.workspacetype={local:{name:'rdmp',label:'Site',subtitle:'Plans',description:'Data',logo:'logo.png'}};"
     );
-    const core = require('@researchdatabox/redbox-core');
     const service = core.WorkspaceTypesService.Services.WorkspaceTypes.prototype;
     const list = sinon.spy(service, 'get');
-    plan();
-    await apply(planFile(), false, false);
+    await planAndApply();
     assert(list.called);
     assert.match(fs.readFileSync(file('new/src/config/workspacetype.ts'), 'utf8'), /"label": "Site"/);
     list.restore();
@@ -2972,8 +2864,7 @@ describe('migrate-hook publication', function () {
       "exports.auth={default:{local:{default:{adminPw:'sensitive-value'}}}};"
     );
     fs.writeFileSync(file('old/config/auth.js'), "exports.auth={default:{local:{postLoginRedir:'portal/home'}}};");
-    plan();
-    await apply(planFile(), false, false);
+    await planAndApply();
     const source = fs.readFileSync(file('new/src/config/brandingConfigurationDefaults.ts'), 'utf8');
     assert.match(source, /portal\/home/);
     assert(!source.includes('sensitive-value'));
@@ -2982,8 +2873,7 @@ describe('migrate-hook publication', function () {
       "exports.agendaQueue={jobs:[{name:'site',fnName:'solrsearchservice.solrAddOrUpdate',options:{password:'sensitive-value'}}]};"
     );
     fs.writeFileSync(file('old/config/worker.js'), 'exports.agendaQueue={jobs:[{options:{concurrency:2}}]};');
-    plan();
-    await assert.rejects(apply(planFile(), false, false), /UNSAFE_CONFIGURATION|SECRET_REVIEW/);
+    await expectApplyBlocked(/UNSAFE_CONFIGURATION|SECRET_REVIEW/);
     assert(!fs.existsSync(file('new/src/config/agendaQueue.ts')));
   });
 
@@ -2995,7 +2885,7 @@ describe('migrate-hook publication', function () {
       "exports.workspacetype={site:{name:'rdmp',label:'Plan',subtitle:'Plans',description:'Data',logo:'logo.png'}};exports.form={forms:{draft:{fields:[]}}};"
     );
     fs.writeFileSync(file('old/config/workspace.js'), "exports.workspacetype={site:{label:'Site'}};");
-    const service = require('@researchdatabox/redbox-core').FormsService.Services.Forms.prototype;
+    const service = core.FormsService.Services.Forms.prototype;
     const read = sinon.spy(service, 'getFormByStartingWorkflowStep');
     const result = plan();
     for (const registry of ['recordtype', 'workflow'])
@@ -3040,7 +2930,6 @@ describe('migrate-hook publication', function () {
   });
 
   it('preserves omitted Solr field flags on additions and checks explicit flags and type', async () => {
-    const core = require('@researchdatabox/redbox-core');
     const stock = core.Config.solr.cores.default.schema;
     const schema = (entries: object) =>
       'exports.solr=' + JSON.stringify({ cores: { default: { schema: entries } } }) + ';';
@@ -3052,8 +2941,7 @@ describe('migrate-hook publication', function () {
     }));
     const source = file('old/config/search.js');
     fs.writeFileSync(source, schema({ 'add-field': { 1: field }, 'add-dynamic-field': { 1: dynamic } }));
-    plan();
-    await apply(planFile(), false, false);
+    await planAndApply();
     const { review } = reviewed(planFile());
     const { config } = await convert(review);
     const merged = verifyConfig(core, review, config).solr.cores.default.schema;
@@ -3061,8 +2949,7 @@ describe('migrate-hook publication', function () {
     assert.deepEqual(merged['add-dynamic-field'], [...stock['add-dynamic-field'], dynamic]);
     for (const invalid of [{ name: 'campus_id' }, { ...field, indexed: 'yes' }, { ...field, stored: null }]) {
       fs.writeFileSync(source, schema({ 'add-field': { 1: invalid } }));
-      plan();
-      await assert.rejects(apply(planFile(), false, false), /MISSING_V4_DEFINITION/);
+      await expectApplyBlocked(/MISSING_V4_DEFINITION/);
     }
   });
 
@@ -3077,14 +2964,12 @@ describe('migrate-hook publication', function () {
         'exports.solr=' + JSON.stringify({ cores: { default: { schema: { [key]: entries } } } }) + ';';
       fs.writeFileSync(file('base/config/search.js'), schema([original]));
       fs.writeFileSync(file('old/config/search.js'), schema(patch));
-      plan();
-      await assert.rejects(apply(planFile(), false, false), /SOLR_SCHEMA_REVIEW/);
+      await expectApplyBlocked(/SOLR_SCHEMA_REVIEW/);
       assert(!fs.existsSync(file('new/src/config/solr.ts')));
     }
   });
 
   it('blocks schema sections and rules omitted by the v5 Solr request builder', async () => {
-    const core = require('@researchdatabox/redbox-core');
     const source = file('old/config/search.js');
     const schema = {
       'add-field-type': [{ name: 'title_sort_type', class: 'solr.TextField' }],
@@ -3115,7 +3000,6 @@ describe('migrate-hook publication', function () {
   });
 
   it('projects lossless Solr list replacements and normalizes quoted flags without changing defaults', async () => {
-    const core = require('@researchdatabox/redbox-core');
     const stock = core.Config.solr.cores.default.schema;
     const field = stock['add-field'].find((f: any) => f.name === 'full_text');
     const copy = stock['add-copy-field'][0];
@@ -3129,8 +3013,7 @@ describe('migrate-hook publication', function () {
     const source = file('old/config/search.js');
     fs.writeFileSync(file('base/config/search.js'), schema([field], [copy], false));
     fs.writeFileSync(source, schema([extra, { ...field, indexed: 'true' }], [rule, copy]));
-    plan();
-    await apply(planFile(), false, false);
+    await planAndApply();
     const { review } = reviewed(planFile());
     const { config } = await convert(review);
     const merged = verifyConfig(core, review, config).solr.cores.default.schema;
@@ -3143,13 +3026,11 @@ describe('migrate-hook publication', function () {
       schema([field, extra], [{ ...copy, maxChars: 8 }, rule]),
     ]) {
       fs.writeFileSync(source, invalid);
-      plan();
-      await assert.rejects(apply(planFile(), false, false), /SOLR_SCHEMA_REVIEW/);
+      await expectApplyBlocked(/SOLR_SCHEMA_REVIEW/);
     }
   });
 
   it('expands Solr copy destinations after replay and verifies each rule and ACL boundary', async () => {
-    const core = require('@researchdatabox/redbox-core');
     const stock = core.Config.solr.cores.default.schema['add-copy-field'];
     const schema = (entries: object) =>
       'exports.solr=' + JSON.stringify({ cores: { default: { schema: { 'add-copy-field': entries } } } }) + ';';
@@ -3157,8 +3038,7 @@ describe('migrate-hook publication', function () {
     const rule = { source: 'project_title', dest: ['project_title_sort', 'project_title_facet'], maxChars: 64 };
     fs.writeFileSync(file('base/config/search.js'), schema([{ ...stock[0], dest: [stock[0].dest] }]));
     fs.writeFileSync(source, schema({ 1: rule }));
-    plan();
-    await apply(planFile(), false, false);
+    await planAndApply();
     const { review } = reviewed(planFile());
     const { config } = await convert(review);
     const merged = verifyConfig(core, review, config).solr.cores.default.schema;
@@ -3174,13 +3054,11 @@ describe('migrate-hook publication', function () {
       [{ dest: ['ok', 'redbox_acl2_view'] }, /BOOTSTRAP_REVIEW solr.schema/],
     ] as const) {
       fs.writeFileSync(source, schema({ 1: { ...rule, ...patch } }));
-      plan();
-      await assert.rejects(apply(planFile(), false, false), error);
+      await expectApplyBlocked(error);
     }
   });
 
   it('matches copy fields by source and destination, preserving v5 entries and rejecting ACL writes', async () => {
-    const core = require('@researchdatabox/redbox-core');
     const stock = core.Config.solr.cores.default.schema['add-copy-field'];
     const schema = (entries: object[]) =>
       'exports.solr=' + JSON.stringify({ cores: { default: { schema: { 'add-copy-field': entries } } } }) + ';';
@@ -3188,15 +3066,13 @@ describe('migrate-hook publication', function () {
     const source = file('old/config/search.js');
     const extra = { source: 'grant_number_name', dest: 'text_title' };
     fs.writeFileSync(source, schema([{}, {}, extra]));
-    plan();
-    await apply(planFile(), false, false);
+    await planAndApply();
     const { review } = reviewed(planFile());
     const { config } = await convert(review);
     const merged = verifyConfig(core, review, config);
     assert.deepEqual(merged.solr.cores.default.schema['add-copy-field'], [...stock, extra]);
     fs.writeFileSync(source, schema([{}, {}, { ...extra, dest: 'redbox_acl2_view' }]));
-    plan();
-    await assert.rejects(apply(planFile(), false, false), /BOOTSTRAP_REVIEW solr.schema/);
+    await expectApplyBlocked(/BOOTSTRAP_REVIEW solr.schema/);
   });
 
   for (const [patch, inherited] of [
@@ -3209,11 +3085,9 @@ describe('migrate-hook publication', function () {
       fs.writeFileSync(file('base/config/static_assets.js'),
         "exports.static_assets={logoName:'logo.png',imageType:'image/png',faviconName:'base.ico',faviconType:'image/x-icon'};");
       fs.writeFileSync(file('old/config/site.js'), 'exports.static_assets=' + JSON.stringify(patch) + ';');
-      plan();
-      await apply(planFile(), false, false);
+      await planAndApply();
       const { review } = reviewed(planFile());
       const { config } = await convert(review);
-      const core = require('@researchdatabox/redbox-core');
       const expected = { ...patch, ...inherited };
       assert.deepEqual(Object.assign({}, config.static_assets), expected);
       const merged = verifyConfig(core, review, config);
@@ -3224,8 +3098,7 @@ describe('migrate-hook publication', function () {
 
   it('requires a known static asset content type and detects overrides of the inherited type', async () => {
     fs.writeFileSync(file('old/config/site.js'), "exports.static_assets={logoName:'blank.png'};");
-    plan();
-    await assert.rejects(apply(planFile(), false, false), /STATIC_ASSET_REVIEW/);
+    await expectApplyBlocked(/STATIC_ASSET_REVIEW/);
     fs.writeFileSync(file('base/config/static_assets.js'), "exports.static_assets={imageType:'image/png'};");
     fs.writeFileSync(file('names'), 'sails_static_assets__imageType');
     const result = planMigration({ ...options(), envNames: file('names') });
@@ -3245,11 +3118,9 @@ describe('migrate-hook publication', function () {
       file('old/config/auth.js'),
       'exports.auth=' + JSON.stringify({ default: { oidc: { opts: { client } } } }) + ';'
     );
-    plan();
-    await apply(planFile(), false, false);
+    await planAndApply();
     const { review } = reviewed(planFile());
     const { config } = await convert(review);
-    const core = require('@researchdatabox/redbox-core');
     for (const key of Object.keys(client)) {
       const defaults = require('lodash').cloneDeep(core.Config.brandingConfigurationDefaults);
       defaults.auth.oidc.opts.client[key] = ['https://existing.example/callback'];
@@ -3277,7 +3148,6 @@ describe('migrate-hook publication', function () {
     assert.equal(brandingConfigurationDefaults.auth.local.postLoginRedir, 'client/home');
     assert.equal(brandingConfigurationDefaults.auth.aaf.defaultRole, 'Researcher');
     const { review } = reviewed(planFile());
-    const core = require('@researchdatabox/redbox-core');
     const spy = sinon.spy(core.ConfigService.Services.Config.prototype, 'getBrand');
     verifyConfig(core, review, { auth, brandingConfigurationDefaults });
     assert(spy.calledWith('default', 'auth'));
@@ -3286,8 +3156,7 @@ describe('migrate-hook publication', function () {
 
   it('blocks tenant auth overrides instead of changing every brand', async () => {
     fs.writeFileSync(file('old/config/auth.js'), "exports.auth={campus:{local:{postLoginRedir:'campus/home'}}};");
-    plan();
-    await assert.rejects(apply(planFile(), false, false), /BRAND_AUTH_REVIEW/);
+    await expectApplyBlocked(/BRAND_AUTH_REVIEW/);
   });
 
   it('accepts auth metadata in packed config and rejects secrets under options and quoted templates', () => {
@@ -3356,8 +3225,7 @@ describe('migrate-hook publication', function () {
     write(
       "token_endpoint:'https://login.example/token',token_endpoint_auth_method:'client_secret_post',id_token_signed_response_alg:'RS256',id_token_encrypted_response_alg:'RSA-OAEP-256',id_token_encrypted_response_enc:'A256GCM',token_endpoint_auth_signing_alg:'PS256'"
     );
-    plan();
-    await apply(planFile(), false, false);
+    await planAndApply();
     for (const props of [
       "client_secret:'FAKE'",
       "id_token_signed_response_alg:'FAKE'",
@@ -3384,10 +3252,8 @@ describe('migrate-hook publication', function () {
       attachments:{stageDir:'/client/staging',path:'/client/upload'}};`
     );
     fs.writeFileSync(file('old/config/views.js'), "exports.views={engine:'ejs'};");
-    const core = require('@researchdatabox/redbox-core');
     const spy = sinon.spy(core.ContextVariableUtils, 'evaluateContextVariables');
-    plan();
-    await apply(planFile(), false, false);
+    await planAndApply();
     const read = (name: string) =>
       JSON.parse(fs.readFileSync(file('new/src/config/' + name + '.ts'), 'utf8').slice('export default '.length, -2));
     const record = read('record');
@@ -3423,7 +3289,7 @@ describe('migrate-hook publication', function () {
     await assert.rejects(apply(planFile(), true, false), /NO_V5_READER/);
     const { review } = reviewed(planFile());
     assert.throws(
-      () => verifyConfig(require('@researchdatabox/redbox-core'), review, { vocab: review.owned.vocab }),
+      () => verifyConfig(core, review, { vocab: review.owned.vocab }),
       /NO_V5_READER vocab.nonAnds/
     );
     assert(!fs.existsSync(file('review/manifest.json')));
@@ -3447,8 +3313,7 @@ describe('migrate-hook publication', function () {
       source,
       "exports.vocab={external:{places:{method:'get',url:'https://places.example/search?q=${query}'}}};"
     );
-    plan();
-    await apply(planFile(), false, false);
+    await planAndApply();
     assert(!fs.readFileSync(file('new/src/config/vocab.ts'), 'utf8').includes('unused'));
   });
 
@@ -3607,7 +3472,6 @@ describe('migrate-hook publication', function () {
     const record = read('record');
     const moved = read('storage');
     assert.equal(moved.disks.incoming.config.root, directory);
-    const core = require('@researchdatabox/redbox-core');
     const { review } = reviewed(planFile());
     assert.throws(
       () =>
@@ -3749,8 +3613,7 @@ describe('migrate-hook publication', function () {
       ['vocab={clientCacheExpiry:42}', /NO_V5_READER/],
     ] as const) {
       fs.writeFileSync(file('old/config/legacy.js'), 'exports.' + source + ';');
-      plan();
-      await assert.rejects(apply(planFile(), false, false), code);
+      await expectApplyBlocked(code);
     }
   });
 
@@ -3783,13 +3646,11 @@ describe('migrate-hook publication', function () {
       ],
     ] as const) {
       fs.writeFileSync(source, config);
-      plan();
-      await assert.rejects(apply(planFile(), false, false), code);
+      await expectApplyBlocked(code);
       assert(!fs.existsSync(file('review/manifest.json')));
     }
     fs.writeFileSync(source, "exports.vocab={external:{places:{method:'get',url:'https://example.org/?q=${query}'}}};");
-    plan();
-    await apply(planFile(), false, false);
+    await planAndApply();
     assert(fs.readFileSync(file('new/src/config/vocab.ts'), 'utf8').includes('${query}'));
   });
 
@@ -3825,13 +3686,11 @@ describe('migrate-hook publication', function () {
       file('old/config/dashboard.js'),
       "exports.dashboardtype={client:{formatRules:{filterBy:{}},tableConfig:{rowTemplate:'<%= metadata.title %>'}}};"
     );
-    plan();
-    await assert.rejects(apply(planFile(), false, false), /LEGACY_TEMPLATE_REVIEW/);
+    await expectApplyBlocked(/LEGACY_TEMPLATE_REVIEW/);
     assert(!fs.existsSync(file('new/src/config/dashboardtype.ts')));
   });
 
   it('blocks incomplete database seeds and service validation errors before publication', async () => {
-    const core = require('@researchdatabox/redbox-core');
     const model = Object.values(core.WaterlineModels as Record<string, any>).find(m => m.identity === 'namedquery');
     const beforeCreate = sinon.spy(model, 'beforeCreate');
     const bootstrap = sinon.spy(core.NamedQueryService.Services.NamedQueryService.prototype, 'bootstrapData');
@@ -3849,8 +3708,7 @@ describe('migrate-hook publication', function () {
         file('old/config/query.js'),
         'exports.namedQuery=' + JSON.stringify({ records: definition }) + ';'
       );
-      plan();
-      await assert.rejects(apply(planFile(), false, false), /BOOTSTRAP_REVIEW namedQuery.records/);
+      await expectApplyBlocked(/BOOTSTRAP_REVIEW namedQuery.records/);
       assert.deepEqual(Object.getOwnPropertyDescriptor(globalThis, 'NamedQuery'), previous);
       assert(!fs.existsSync(file('review/manifest.json')));
     }
@@ -3864,13 +3722,11 @@ describe('migrate-hook publication', function () {
       record,
       fs.readFileSync(record, 'utf8').replace('packageType:', "concurrentModification:{mode:'unknown'},packageType:")
     );
-    plan();
-    await assert.rejects(apply(planFile(), false, false), /BOOTSTRAP_REVIEW recordtype/);
+    await expectApplyBlocked(/BOOTSTRAP_REVIEW recordtype/);
     assert(!fs.existsSync(file('review/manifest.json')));
   });
 
   it('exercises the installed bootstrap services for additional emitted registries', async () => {
-    const core = require('@researchdatabox/redbox-core');
     const dashboard = sinon.spy(core.DashboardTypesService.Services.DashboardTypes.prototype, 'bootstrap');
     const workflow = sinon.spy(core.WorkflowStepsService.Services.WorkflowSteps.prototype, 'bootstrap');
     const form = sinon.spy(core.FormsService.Services.Forms.prototype, 'bootstrapConfiguredForms');
@@ -3884,8 +3740,7 @@ describe('migrate-hook publication', function () {
       exports.auth={roles:[{name:'Admin'}]};
       exports.emailnotification={templates:{client:{description:'Example'}}};`
     );
-    plan();
-    await apply(planFile(), false, false);
+    await planAndApply();
     for (const spy of [dashboard, workflow, form, email]) assert(spy.called);
   });
 
@@ -3899,8 +3754,7 @@ describe('migrate-hook publication', function () {
       file('old/legacy-form-config/title.js'),
       "module.exports={class:'VocabField',definition:{name:'title',sourceType:'query',vocabQueryId:'clientRecords'}};"
     );
-    plan();
-    await apply(planFile(), false, false);
+    await planAndApply();
     const { config } = await convert(reviewed(planFile()).review);
     assert.deepEqual(Object.keys((config.namedQuery as any).queries), ['records']);
     assert.equal((config.vocab as any).queries.clientRecords.databaseQuery.queryName, 'records');
@@ -3918,11 +3772,10 @@ describe('migrate-hook publication', function () {
       file('old/legacy-form-config/title.js'),
       "module.exports={class:'VocabField',definition:{name:'title',sourceType:'query',vocabQueryId:'clientRecords'}};"
     );
-    plan();
-    await apply(planFile(), false, false);
+    await planAndApply();
     const source = fs.readFileSync(file('new/src/config/namedQuery.ts'), 'utf8');
     assert.match(source, /Title: {{record.metadata.title}}/);
-    const service = new (require('@researchdatabox/redbox-core').NamedQueryService.Services.NamedQueryService)();
+    const service = new (core.NamedQueryService.Services.NamedQueryService)();
     const mapping = JSON.parse(source.slice('export default '.length, -2)).queries.records.resultObjectMapping;
     assert.equal(service.runTemplate(mapping.title, { record: { metadata: { title: 'A & B' } } }), 'Title: A & B');
   });
@@ -3932,8 +3785,7 @@ describe('migrate-hook publication', function () {
       file('old/config/query.js'),
       "exports.namedQuery={records:{collectionName:'record',resultObjectMapping:{title:'<%= record.title.trim() %>'}}};"
     );
-    plan();
-    await assert.rejects(apply(planFile(), false, false), /NAMED_QUERY_TEMPLATE_REVIEW/);
+    await expectApplyBlocked(/NAMED_QUERY_TEMPLATE_REVIEW/);
   });
 
   for (const name of ['sails-hook-client', '@org/sails-hook-client', '@org/client']) {
@@ -3950,12 +3802,11 @@ describe('migrate-hook publication', function () {
 
   it('allows inherited option siblings but checks each supplied leaf', async () => {
     fs.writeFileSync(file('old/config/queue.js'), "exports.agendaQueue={options:{processEvery:'30 seconds'}};");
-    plan();
-    await apply(planFile(), false, false);
+    await planAndApply();
     const { review } = reviewed(planFile());
     assert.throws(
       () =>
-        verifyConfig(require('@researchdatabox/redbox-core'), review, {
+        verifyConfig(core, review, {
           agendaQueue: { options: { processEvery: '60 seconds' } },
         }),
       /CONFIG_PARITY/
@@ -3964,8 +3815,7 @@ describe('migrate-hook publication', function () {
 
   it('blocks removed controllers before publication', async () => {
     fs.writeFileSync(file('old/config/routes.js'), "exports.routes={'GET /hook-status':'ExampleController.index'};");
-    plan();
-    await assert.rejects(apply(planFile(), false, false), /UNRESOLVED_ROUTE/);
+    await expectApplyBlocked(/UNRESOLVED_ROUTE/);
     assert(fs.existsSync(file('new/src/api/controllers/ExampleController.ts')));
   });
 
@@ -4032,13 +3882,11 @@ describe('migrate-hook publication', function () {
       { path: '/:branding/:portal/user(/*)', role: 'Librarians', can_read: true },
     ]) {
       fs.writeFileSync(file('old/config/auth.js'), 'exports.auth=' + JSON.stringify({ rules: [rule] }) + ';');
-      plan();
-      await assert.rejects(apply(planFile(), false, false), /BOOTSTRAP_REVIEW auth.rules/);
+      await expectApplyBlocked(/BOOTSTRAP_REVIEW auth.rules/);
       assert(!fs.existsSync(file('review/manifest.json')));
     }
     fs.writeFileSync(file('old/config/auth.js'), 'exports.auth=' + JSON.stringify({ rules: [base] }) + ';');
-    plan();
-    await apply(planFile(), false, false);
+    await planAndApply();
   });
 
   it('classifies explicit merge directories before inventorying their files', async () => {
@@ -4081,7 +3929,6 @@ describe('migrate-hook publication', function () {
     fs.copyFileSync(path.join(__dirname, '../resources/hook-migration/v4.6.1-jobs.js'), file('old/config/jobs.js'));
     plan();
     await apply(planFile(), true, false);
-    const core = require('@researchdatabox/redbox-core');
     const queue = JSON.parse(
       fs.readFileSync(file('new/src/config/agendaQueue.ts'), 'utf8').slice('export default '.length, -2)
     );
@@ -4144,16 +3991,14 @@ describe('migrate-hook publication', function () {
     const record =
       "exports.recordtype={project:{packageType:'project',labels:{name:'Project',namePlural:'Projects'}}};";
     fs.writeFileSync(shared, record + workflow);
-    plan();
-    await apply(planFile(), false, false);
+    await planAndApply();
     const original = fs.readFileSync(file('new/src/form-config/draft.ts'), 'utf8');
     assert.match(original, /Researcher/);
     fs.writeFileSync(
       shared,
       record + workflow.replace("transitionRoles: ['Researcher']", "transitionRoles: ['Librarians']")
     );
-    plan();
-    await assert.rejects(apply(planFile(), false, false), /SHARED_WORKFLOW_FORM/);
+    await expectApplyBlocked(/SHARED_WORKFLOW_FORM/);
     assert.equal(fs.readFileSync(file('new/src/form-config/draft.ts'), 'utf8'), original);
   });
 
@@ -4167,8 +4012,7 @@ describe('migrate-hook publication', function () {
       file('old/config/auth.js'),
       "exports.auth={rules:[{role:'Researcher',path:'/client',can_update:true}]};"
     );
-    plan();
-    await apply(planFile(), false, false);
+    await planAndApply();
     assert(fs.existsSync(file('new/src/config/agendaQueue.ts')));
     assert(fs.existsSync(file('new/src/config/auth.ts')));
   });
@@ -4180,8 +4024,7 @@ describe('migrate-hook publication', function () {
   });
 
   it('only removes a manifest-owned obsolete file with matching contents', async () => {
-    plan();
-    await apply(planFile(), false, false);
+    await planAndApply();
     fs.unlinkSync(file('old/config/settings.js'));
     assert.equal(plan().operations.find(o => o.file === 'src/config/appmode.ts')?.action, 'remove');
     await apply(planFile(), false, false);
@@ -4204,8 +4047,7 @@ describe('migrate-hook publication', function () {
         decisions: [{ id, evidence, choice: { action: 'drop-form', reason: 'The standalone workflow was retired' } }],
       })
     );
-    plan();
-    await apply(planFile(), false, false);
+    await planAndApply();
     assert(!fs.existsSync(file('new/src/form-config/retired.ts')));
     assert.doesNotMatch(fs.readFileSync(file('new/src/form-config/index.ts'), 'utf8'), /retired/);
   });
@@ -4237,8 +4079,7 @@ describe('migrate-hook publication', function () {
     await assert.rejects(apply(planFile(), false, false), /EEXIST/);
     fs.unlinkSync(lockPath(file('new')));
     fs.symlinkSync(file('old/index.js'), file('new/src/config/workflow.ts'));
-    plan();
-    await assert.rejects(apply(planFile(), false, false), /UNSAFE_DESTINATION/);
+    await expectApplyBlocked(/UNSAFE_DESTINATION/);
   });
 
   it('rolls back completed writes with their modes if later publication fails', () => {
@@ -4272,8 +4113,7 @@ describe('migrate-hook publication', function () {
   it('blocks dynamic patches and does not execute legacy code', async () => {
     const entry = fs.readFileSync(file('old/index.js'));
     fs.appendFileSync(file('old/index.js'), "sails.config.form.forms[id].fields.push(extra); throw Error('legacy');");
-    plan();
-    await assert.rejects(apply(planFile(), false, false), /FORM_TARGET_UNKNOWN/);
+    await expectApplyBlocked(/FORM_TARGET_UNKNOWN/);
     assert(!fs.existsSync(file('review/manifest.json')));
     // A developer resolves the target explicitly in a disposable legacy snapshot.
     fs.writeFileSync(file('old/index.js'), entry);
@@ -4283,8 +4123,7 @@ describe('migrate-hook publication', function () {
       oldForms,
       input.replace(/fields:\s*\[title\]/, "fields:[title,{class:'TextField',definition:{name:'extra'}}]")
     );
-    plan();
-    await apply(planFile(), false, false);
+    await planAndApply();
     const forms = readJson(file('review/summary.json')).forms;
     assert.deepEqual(forms.find((f: { id: string }) => f.id === 'review').fields[1].bindings[0].dataModel, ['extra']);
   });
