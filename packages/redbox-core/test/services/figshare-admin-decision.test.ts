@@ -17,7 +17,7 @@ describe('Figshare administration command validation', () => {
       error instanceof FigshareAdminError && error.code === 'invalid_input');
   }
 
-  it('accepts only the closed action set and rejects CLI aliases and abandonment', () => {
+  it('accepts only the closed action set and rejects CLI aliases and abandonment', async () => {
     const examples: FigshareAdminCommand[] = [
       { action: 'inspect', oid: oid.noRow }, { action: 'reconcile', oid: oid.draft },
       { action: 'resume', oid: oid.metadata }, { action: 'confirm-metadata-settlement', oid: oid.metadata, attempt: 'put' },
@@ -26,13 +26,13 @@ describe('Figshare administration command validation', () => {
     ];
     for (const input of examples) assert.deepEqual(parseFigshareAdminCommand(input), input);
     const actions = new Set<string>(examples.map(e => e.action));
-    fc.assert(fc.property(fc.string().filter(action => !actions.has(action)), action => invalid({ action, oid: oid.draft })), budget());
+    await fc.assert(fc.property(fc.string().filter(action => !actions.has(action)), action => invalid({ action, oid: oid.draft })), budget());
     for (const action of ['abandon', 'abandon-create', 'reset-publish', 'constructor', '__proto__']) invalid({ action, oid: oid.draft });
   });
 
-  it('rejects extra fields and action-specific arguments on unrelated commands', () => {
+  it('rejects extra fields and action-specific arguments on unrelated commands', async () => {
     const resume = { action: 'resume', oid: oid.draft };
-    fc.assert(fc.property(fc.string().filter(k => !['oid', 'action'].includes(k)), fc.jsonValue(),
+    await fc.assert(fc.property(fc.string().filter(k => !['oid', 'action'].includes(k)), fc.jsonValue(),
       (key, value) => invalid({ ...resume, [key]: value })), budget());
     for (const field of ['apply', 'username', 'roles', 'brandId', 'receipt', 'ownerId', 'articleId', 'attempt', 'submittedAt', 'settledMetadata'])
       invalid({ ...resume, [field]: 'untrusted' });
@@ -44,7 +44,7 @@ describe('Figshare administration command validation', () => {
     }
   });
 
-  it('requires positive, bounded digit strings without coercing article, owner or file IDs', () => {
+  it('requires positive, bounded digit strings without coercing article, owner or file IDs', async () => {
     const checkInvalid = (value: unknown) => {
       invalid({ ...link, articleId: value });
       invalid({ ...link, ownerId: value });
@@ -53,7 +53,7 @@ describe('Figshare administration command validation', () => {
     };
     for (const value of ['9007199254740992', '9007199254740993', '99999999999999999999']) invalid({ ...link, articleId: value });
     for (const value of ['0', '-2', ' 7', '8\n', '1e2', '1.0', '1'.repeat(21), null, true, ['1'], 9]) checkInvalid(value);
-    fc.assert(fc.property(fc.oneof(fc.string(), fc.integer(), fc.stringMatching(/^[1-9][0-9]{0,25}$/)), value => {
+    await fc.assert(fc.property(fc.oneof(fc.string(), fc.integer(), fc.stringMatching(/^[1-9][0-9]{0,25}$/)), value => {
       if (typeof value !== 'string' || value.length > 20 || !value.length || value[0] === '0' ||
           [...value].some(c => c < '0' || c > '9')) return checkInvalid(value);
       if (!Number.isSafeInteger(Number(value))) invalid({ ...link, articleId: value });
