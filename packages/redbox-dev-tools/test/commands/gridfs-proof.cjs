@@ -10,6 +10,8 @@ const { GridFSDriver } = require('@researchdatabox/redbox-core/dist/storage/Grid
 const { inventoryScript, liveEvidence } = require('../../dist/hook-migration/live-inventory');
 const digest = bytes => createHash('sha256').update(bytes).digest('hex');
 const docker = (...args) => execFileSync('docker', args, { encoding: 'utf8', timeout: 60000 }).trim();
+const matrix = process.argv[3] ?? '--quick';
+assert(['--quick', '--full'].includes(matrix), 'Choose --quick or --full for the report matrix');
 const dir = fs.mkdtempSync(path.join(process.argv[2], 'proof-'));
 // v4.6.1 lockfile, @researchdatabox/sails-hook-redbox-storage-mongo 1.4.10.
 // Load the released implementation with inert Sails startup and unrelated export dependencies.
@@ -188,7 +190,8 @@ async function proof() {
       [key]
     );
     assert.equal((await v4.listDatastreams(oid, 'fresh')).length, 1);
-    await require('./upgrade-proof.cjs')(client, docker, id, digest(bytes));
+    await require('./upgrade-proof.cjs')(client, docker, id, digest(bytes), matrix === '--full');
+    console.log('Report matrix', matrix);
     console.log('Inventory unchanged. GridFS bytes round-trip. Metadata and rollback listing require review.');
   } finally {
     try {

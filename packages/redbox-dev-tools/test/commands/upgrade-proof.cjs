@@ -17,7 +17,7 @@ function compile(source) {
   return exports;
 }
 
-module.exports = async function proof(client, docker, id, checksum) {
+module.exports = async function proof(client, docker, id, checksum, fullMatrix = true) {
   const source = client.db('redbox-portal');
   const storage = client.db('redbox-storage');
   const brand = await source.collection('brandingconfig').findOne({ name: 'default' });
@@ -335,16 +335,20 @@ module.exports = async function proof(client, docker, id, checksum) {
     assert.equal(await original.collection('recordaudit').countDocuments(), 0);
     await dataRecordReport(db, portal, brand._id, models);
     await stockBaseline(resumed);
-    for (const [move, rename] of [
-      [true, false],
-      [false, true],
-      [true, true],
-    ])
-      await stockConsumers(resumed, move, rename);
-    await stockConsumers(resumed, true, false, 'populated');
-    for (const mode of ['display-first', 'display-last', 'csv-first', 'csv-last', 'csv-page'])
-      await stockConsumers(resumed, true, false, mode);
-    for (const mode of ['status', 'contains', 'identity']) await stockConsumers(resumed, false, true, mode);
+    if (fullMatrix) {
+      for (const [move, rename] of [
+        [true, false],
+        [false, true],
+        [true, true],
+      ])
+        await stockConsumers(resumed, move, rename);
+      await stockConsumers(resumed, true, false, 'populated');
+      for (const mode of ['display-first', 'display-last', 'csv-first', 'csv-last', 'csv-page'])
+        await stockConsumers(resumed, true, false, mode);
+      for (const mode of ['status', 'contains', 'identity']) await stockConsumers(resumed, false, true, mode);
+    } else {
+      await stockConsumers(resumed, true, true);
+    }
     const edited = portal.collection('report');
     await edited.updateOne({ key: consumers[0].key }, { $set: { columns: [{ property: 'custom' }] } });
     await assert.rejects(run, /CONSUMER_REVIEW/);

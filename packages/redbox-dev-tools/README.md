@@ -533,18 +533,17 @@ entity tag. Offline bootstrap cannot establish native MongoDB index readiness
 for source-configured strict concurrency and blocks with `BOOTSTRAP_REVIEW recordtype`.
 Persisted strict policies are checked by the lifted portal.
 On a starting form it submits each button both before and after the first save.
-Check that the destination is an allowed initial stage when creating directly
-there. Both `allowed` and `denied` accept a role name or a nonempty array
+Both `allowed` and `denied` accept a role name or a nonempty array
 of distinct roles held by one user, such as `["Researcher","Admin"]`.
 Actors may share a role. For example, set both roles to `Researcher` and
 `actorSource` to `creator` to test a creator-only condition. Use separate
 probes for operation roles, edit access and workflow guards. A user can
 pass one check and fail another. Coverage is combined across probes.
-For each submitted payload, a separate core service evaluates the save
-through pre-save hooks and stops before the attachment journal. The real
-controller must match that decision. Refusals must preserve metadata and
-workflow stage. Successful saves must persist the expected metadata.
-Pre-save hooks can run twice, so use only the isolated rehearsal environment.
+The rehearsal captures core's decision during the controller save so each
+submission runs its hooks once. Each sample needs its own successful no-edit
+round trip. For a denied actor, submit unchanged metadata. An invalid-field
+response cannot cover that denial. Prohibited initial stages must refuse
+direct creation even when a later transition to the stage is allowed.
 Changes apply across brands sharing these definitions. Review every secondary
 brand separately and provision its forms, rules and workflow before use.
 The disposable runtime check exercises the default brand only.
@@ -681,6 +680,10 @@ npm pack @researchdatabox/sails-hook-redbox-storage-mongo@1.4.10 --ignore-script
 tar -xzf "$SCRATCH"/researchdatabox-sails-hook-redbox-storage-mongo-1.4.10.tgz -C "$SCRATCH"
 node test/commands/gridfs-proof.cjs "$SCRATCH"
 ```
+
+The default `--quick` run checks a combined field move and rename alongside the
+report baseline. Append `--full` for the complete report and export matrix.
+Allow up to 400 seconds for the full proof on a constrained machine.
 
 The proof also dumps and restores the synthetic portal and storage databases.
 It runs generated migrations against the restored collections, interrupts before

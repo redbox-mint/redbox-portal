@@ -113,86 +113,64 @@ async function coverage({ records, cases }) {
   }
 }
 
-// Use a separate instance so the real controller always has its normal storage.
-// Core reaches the journal only after hooks, validation, policy and conditions.
-// Stop before journal or primary writes, including on an attachment-free save.
-async function decision(controller, req, brand, type, oid, operation, to) {
-  const { Services } = require('@researchdatabox/redbox-core/dist/services/RecordsService');
+// Observe the real save at the service boundary, before the controller maps
+// it to a browser response. Never replay pre-save hooks to predict a result.
+async function observe(controller, method, req) {
   const { recordSaveFailureStatus } = require('@researchdatabox/redbox-core/dist/RecordSaveResponse');
-  const service = new Services.Records();
-  service.getServices();
   const validations = [];
-  service.resolveRecordValidationService = () => ({
-    async resolve(input) {
-      const result = await RecordValidationService.resolve(input);
+  const resolve = RecordValidationService.resolve;
+  const services = Object.create(RecordsService);
+  let status;
+  const mutation = method === 'create' ? 'create' : 'updateMeta';
+  services[mutation] = async (...args) => {
+    const result = await RecordsService[mutation](...args);
+    status = result.wasPersisted() ? 'saved' : recordSaveFailureStatus(result);
+    return result;
+  };
+  controller.recordsService = services;
+  const access = RecordsService.hasEditAccess;
+  services.hasEditAccess = (...args) => {
+    const permitted = access.apply(RecordsService, args);
+    if (!permitted) status = 403;
+    return permitted;
+  };
+  const matches = controller.saveFormNameMatches.bind(controller);
+  controller.saveFormNameMatches = (...args) => {
+    const permitted = matches(...args);
+    if (!permitted) status = 409;
+    return permitted;
+  };
+  // The isolated runner serializes controller calls. Restore the resolver
+  // even when a hook throws or the controller rejects the request.
+  let reply;
+  try {
+    RecordValidationService.resolve = async function (input) {
+      const result = await resolve.call(this, input);
       validations.push(result);
       return result;
-    },
-  });
-  let accepted = false;
-  service.prepareAttachmentJournal = async () => {
-    accepted = true;
-    throw new Error('Rehearsal decision complete');
-  };
-  service.markAttachmentPlanState = async () => {};
-  service.createStorageCandidate = service.updateStorageCandidate = async () => {
-    throw new Error('Unexpected persistence');
-  };
-  const request = await controller.mutationSaveContext(
-    req,
-    oid,
-    to ? 'transition' : oid ? 'update' : 'create',
-    operation,
-    to,
-    true
-  );
-  assert(request.valid);
-  const definition = await firstValueFrom(RecordTypesService.get(brand, type));
-  const user = req.user;
-  let result;
-  if (oid) {
-    const current = await firstValueFrom(controller.getRecord(oid));
-    if (!(await firstValueFrom(controller.hasEditAccess(brand, user, current)))) return { status: 403 };
-    if (!controller.saveFormNameMatches(req, current, request.context)) return { status: 409 };
-    const target = to ? await firstValueFrom(WorkflowStepsService.get(definition, to)) : null;
-    const metadata = await controller.mergeFormSaveMetadata(
-      req,
-      brand,
-      current,
-      req.body,
-      request.context.routeForm?.formName ?? current.metaMetadata.form
-    );
-    result = await service.updateMeta(
-      brand,
-      oid,
-      current,
-      user,
-      true,
-      true,
-      target,
-      { metadata, mode: 'replace' },
-      request.context
-    );
-  } else {
-    const record = {
-      metaMetadata: {},
-      authorization: { view: [user.username], edit: [user.username] },
-      metadata: req.body,
     };
-    result = await service.create(brand, record, definition, user, true, true, to, request.context);
+    // create returns void. Both routes finish through sendResp.
+    reply = await new Promise((done, reject) => {
+      controller.sendResp = (_req, _res, envelope) => done(envelope);
+      Promise.resolve(controller[method](req, {})).catch(reject);
+    });
+  } finally {
+    RecordValidationService.resolve = resolve;
   }
   for (const validation of validations) assert.equal(validation.mode, 'enforce');
-  if (accepted && (!oid || to)) assert(validations.length);
-  const status = accepted ? 'saved' : recordSaveFailureStatus(result);
   assert(status === 'saved' || status < 500);
+  if (status === 'saved' && (method === 'create' || req.query.targetStep)) assert(validations.length);
   return {
-    status,
-    restricted: validations.some(v => v.resolved?.operationPolicy?.roles?.length),
-    blocking: validations.some(v => v.shouldBlock && v.blockingErrors?.length),
+    reply,
+    prediction: {
+      status,
+      restricted: validations.some(v => v.resolved?.operationPolicy?.roles?.length),
+      blocking: validations.some(v => v.shouldBlock && v.blockingErrors?.length),
+    },
   };
 }
 
-async function browser(brand, type, user, body, { operation, to }, oid) {
+async function browser(brand, type, user, body, { operation, to }, oid, capture = true) {
   const { Controllers } = require('@researchdatabox/redbox-core/dist/controllers/RecordController');
   const controller = Object.create(Controllers.Record.prototype);
   controller.recordsService = RecordsService;
@@ -210,21 +188,8 @@ async function browser(brand, type, user, body, { operation, to }, oid) {
         param: key => params[key] ?? query[key],
       };
       controller.sendResp = (_req, _res, envelope) => resolve(envelope);
-      if (method === 'getForm') return Promise.resolve(controller[method](req, {})).catch(reject);
-      decision(
-        controller,
-        { ...req, body: structuredClone(body), user: structuredClone(user) },
-        brand,
-        type,
-        oid,
-        operation,
-        to
-      )
-        .then(prediction => {
-          controller.sendResp = (_req, _res, reply) => resolve({ reply, prediction });
-          return controller[method](req, {});
-        })
-        .catch(reject);
+      if (method === 'getForm' || !capture) return Promise.resolve(controller[method](req, {})).catch(reject);
+      observe(controller, method, req).then(resolve, reject);
     });
   const opened = await call('getForm', { name: type, oid }, { edit: 'true', rowEdits: 'true' });
   const { formFingerprint, entityTag, formName } = opened.meta ?? {};
@@ -262,12 +227,12 @@ async function validation(candidate, from, write, role) {
 
 async function exercise(samples) {
   await coverage(samples);
-  await exerciseProbes(samples);
+  await exerciseProbes(samples, true);
 }
 
 class NoBlockingProbe extends Error {}
 
-async function exerciseProbes({ records, cases }) {
+async function exerciseProbes({ records, cases }, includeImplicitDenials = false) {
   const brand = BrandingService.getDefault();
   const outcomes = new Map();
   let checkedBlockingValidator = false;
@@ -281,7 +246,7 @@ async function exerciseProbes({ records, cases }) {
     for (const write of submissions(scenario)) {
       const creating = write.writeKind === 'create';
       const destination = write.to ? await firstValueFrom(WorkflowStepsService.get(definition, write.to)) : step;
-      for (const sample of creating ? samples.filter(r => !r.deleted).slice(0, 1) : samples) {
+      for (const sample of creating ? samples.filter(r => !r.deleted) : samples) {
         assert.equal(step.config.form, sample.form);
         const actor = (value, source) => {
           const names = roleNames(value);
@@ -298,16 +263,21 @@ async function exerciseProbes({ records, cases }) {
         };
         const user = actor(allowed, creating ? undefined : scenario.actorSource);
         const other = actor(denied, creating ? undefined : scenario.deniedActorSource);
-        const key = JSON.stringify([type, from, write, sample.deleted]);
+        const key = JSON.stringify([type, from, write, records.indexOf(sample)]);
+        const initial = definition.workflowGuards?.initialStages;
+        const prohibited = creating && initial && !initial.includes(destination.name);
         if (!outcomes.has(key))
           outcomes.set(key, {
             saved: false,
             refused: false,
             locked: false,
             ordinary: !creating && !write.operation && !write.to,
-            needsRefusal: !creating,
+            prohibited,
+            needsRefusal: false,
           });
         const coverage = outcomes.get(key);
+        if (!creating && (includeImplicitDenials || !coverage.ordinary || (!scenario.operation && !scenario.to)))
+          coverage.needsRefusal = true;
         const run = async (who, variant) => {
           const snapshot = isolated(sample, brand, step);
           const oid = creating ? undefined : snapshot.redboxOid;
@@ -342,7 +312,8 @@ async function exerciseProbes({ records, cases }) {
             assert.deepEqual(stored.metadata, saved ? expected : sample.snapshot.metadata);
           }
           if (prediction.restricted) coverage.needsRefusal = true;
-          if (!saved) coverage.refused = true;
+          if (prohibited) assert.equal(actual, 403);
+          if (variant === 'negative' && !saved) coverage.refused = true;
           if (variant === 'valid' && saved) coverage.saved = true;
           if (variant === 'locked' && saved) coverage.locked = true;
           if (variant === 'empty' && actual === 400 && prediction.blocking) checkedBlockingValidator = true;
@@ -360,6 +331,10 @@ async function exerciseProbes({ records, cases }) {
     }
   }
   for (const result of outcomes.values()) {
+    if (result.prohibited) {
+      assert(result.refused);
+      continue;
+    }
     if (result.ordinary) assert(result.locked, 'No authorized ordinary editor for this step');
     assert(result.saved, 'No permitted save for this operation');
     if (result.needsRefusal) assert(result.refused, 'No refused save for this operation');
@@ -424,7 +399,7 @@ async function run() {
   } else await exercise(samples);
 }
 
-module.exports = { lift, exercise, exerciseProbes, diagnose };
+module.exports = { browser, lift, exercise, exerciseProbes, diagnose };
 if (require.main === module)
   run().then(
     () => process.exit(0),

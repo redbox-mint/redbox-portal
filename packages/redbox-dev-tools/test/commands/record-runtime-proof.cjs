@@ -5,7 +5,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 
 async function inside() {
-  const { lift, exercise, exerciseProbes, diagnose } = require('./runtime.cjs');
+  const { browser, lift, exercise, exerciseProbes, diagnose } = require('./runtime.cjs');
   await lift();
   // Run the current migration verifier against this portal's native datastore.
   const { verifyResults } = require('./proof-core/loader/ConsumerResults');
@@ -177,6 +177,10 @@ async function inside() {
     /Missing in-place operation probe/
   );
   await exercise(all);
+  await assert.rejects(
+    exerciseProbes({ records: shared, cases: [{ ...inReview, denied: inReview.allowed }] }),
+    /No refused save/
+  );
   // The named draft override accepts empty titles on create, live update
   // and restored update. Ordinary writes must still reject the same input.
   assert.equal(
@@ -267,7 +271,7 @@ async function inside() {
     await exerciseProbes({ records: editors, cases: [...scoped.filter(c => c.from === 'review'), reverse] });
   }
   await RecordType.update({ name: 'rdmp' }).set({ workflowGuards: { initialStages: ['draft'] } });
-  await assert.rejects(exerciseProbes({ records, cases: [probe] }), /No permitted save/);
+  await exerciseProbes({ records, cases: [probe] });
   await RecordType.update({ name: 'rdmp' }).set({ workflowGuards: { initialStages: ['draft', 'review'] } });
   await RecordType.update({ name: 'single' }).set({
     recordValidation: { mode: 'enforce', operations: { create: { mode: 'shadow' } } },
@@ -347,6 +351,51 @@ async function inside() {
     },
   });
   await assert.rejects(exerciseProbes({ records, cases: [probe] }), /No authorized ordinary editor|No permitted save/);
+  const good = structuredClone(records.find(r => r.step === 'review' && !r.deleted));
+  good.snapshot.metaMetadata.createdBy = 'long-enough-creator';
+  await assert.rejects(
+    exerciseProbes({ records: [good, ...records], cases: [inReview] }),
+    /No authorized ordinary editor|No permitted save/
+  );
+  await RecordType.update({ name: 'rdmp' }).set({
+    hooks: {
+      onCreate: {
+        pre: [
+          {
+            function: 'sails.services.rdmpservice.processRecordCounters',
+            options: { counters: [{ field_name: 'ready', strategy: 'global', prefix: '' }] },
+          },
+        ],
+      },
+    },
+  });
+  const brand = BrandingService.getDefault();
+  const actor = { username: 'rehearsal-Researcher', roles: [RolesService.getRole(brand, 'Researcher')] };
+  const storage = sails.models.record.getDatastore().manager;
+  const changes = async capture => {
+    await Counter.destroy({ name: 'ready' });
+    // Compare every storage collection delta, including audit and hook rows.
+    const counts = async () => {
+      const result = {};
+      for (const { name } of await storage.listCollections({ type: 'collection' }).toArray())
+        result[name] = await storage.collection(name).countDocuments();
+      return result;
+    };
+    const before = await counts();
+    const response = await browser(brand, 'rdmp', actor, { title: 'Synthetic', ready: '1' }, {}, undefined, capture);
+    const reply = capture ? response.reply : response;
+    assert.equal(reply.meta.outcome, 'saved');
+    const counter = await Counter.findOne({ name: 'ready' });
+    assert.equal(Number(counter.value), 1);
+    const delta = {};
+    for (const [name, count] of Object.entries(await counts())) {
+      const added = count - (before[name] ?? 0);
+      if (added) delta[name] = added;
+    }
+    assert.equal(delta[sails.models.record.tableName], 1);
+    return [(await RecordsService.getMeta(String(reply.meta.oid))).metadata.ready, counter.value, delta];
+  };
+  assert.deepEqual(await changes(true), await changes(false));
   const bad = structuredClone(records);
   bad[0].snapshot.metadata.title = '';
   const unresolved = await diagnose({
