@@ -531,7 +531,8 @@ The rehearsal calls the browser controller for creates, updates and transitions.
 Form retrieval must succeed for a permitted round trip. A 403 counts as an
 access denial. Missing forms and failed vocabulary lookups block verification.
 Untouched updates submit the opened form’s resolved model values, including
-dropdown defaults. `RECORD_METADATA_DRIFT` lists changed top-level fields.
+dropdown defaults inside model-less groups, tabs and accordion panels.
+`RECORD_METADATA_DRIFT` lists changed top-level fields.
 Review the form defaults and the transformed active or restored sample before retrying.
 Before each mutation it opens the form and sends the returned fingerprint and
 entity tag. Offline bootstrap cannot establish native MongoDB index readiness

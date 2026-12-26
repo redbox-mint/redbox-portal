@@ -461,6 +461,38 @@ describe('untouched form submissions', () => {
     assert.equal(submit(dropdown(undefined, [])), null);
   });
 
+  it('flattens enabled controls through model-less tabs, groups and accordion panels', () => {
+    const note = 'redbox:retentionPeriod_dc:date_skos:note';
+    const container = (name: string, config: object) => ({ name, component: { config } });
+    const pane = (...componentDefinitions: unknown[]) => container('pane', { componentDefinitions });
+    const field = (value: unknown) => ({ ...dropdown(value, ['']), name: note });
+    for (const value of [undefined, 'heritage']) {
+      const group = container('group', {
+        componentDefinitions: [
+          field(value),
+          container('inactive', { disabled: true, componentDefinitions: [dropdown('hidden', [])] }),
+          container('', { componentDefinitions: [dropdown('unnamed', [])] }),
+        ],
+      });
+      const accordion = container('accordion', { panels: [pane(group)] });
+      const tabs = container('tabs', { tabs: [{}, pane(accordion), pane(field('duplicate'))] });
+      const submitted = untouchedBody({ componentDefinitions: [tabs] });
+      assert.deepEqual(submitted, { [note]: value ?? '' });
+      const before = value === undefined ? {} : { [note]: value };
+      assert.deepEqual(new MetadataDrift(before, submitted).fields, value === undefined ? [note] : []);
+    }
+  });
+
+  it('retains the boundary of a modeled container', () => {
+    const value = { visibility: 'saved' };
+    const group = {
+      name: 'details',
+      component: { config: { componentDefinitions: [dropdown(undefined, [''])] } },
+      model: { config: { value } },
+    };
+    assert.deepEqual(untouchedBody({ componentDefinitions: [group] }), { details: value });
+  });
+
   it('omits disabled and presentation controls and reports only changed field names', () => {
     const disabled = { ...dropdown('private', []), name: 'locked' };
     Object.assign(disabled.model.config, { disabled: true });

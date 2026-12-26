@@ -198,18 +198,39 @@ async function observe(controller, method, req) {
 // Match FormFieldModel's empty control and DropdownInputComponent.setDefaultSelection.
 function untouchedBody({ componentDefinitions }) {
   assert(Array.isArray(componentDefinitions));
-  const entries = [];
+  const controls = new Map();
   for (const { name, component, model } of componentDefinitions) {
-    if (!model || model.config.disabled || component.config.disabled) continue;
+    // FormService.groupComponentsByName skips unnamed entries. The server
+    // also empties restricted panes in place. Only model-less boundaries
+    // promote their controls into the enclosing group.
+    if (!component || !name || model?.config.disabled || component.config.disabled) continue;
+    if (!model) {
+      const { tabs, panels, componentDefinitions: children } = component.config;
+      if (children) {
+        for (const [key, value] of Object.entries(untouchedBody({ componentDefinitions: children })))
+          controls.set(key, value);
+      }
+      // Pane wrappers are instantiated directly, including inactive panes.
+      // TabComponent keeps the first scalar control across repeated tabs.
+      const panes = new Map();
+      for (const pane of tabs ?? panels ?? []) {
+        if (!pane?.component || pane.component.config.disabled) continue;
+        const nested = untouchedBody({ componentDefinitions: pane.component.config.componentDefinitions ?? [] });
+        for (const [key, value] of Object.entries(nested))
+          if (!tabs || !panes.has(key)) panes.set(key, value);
+      }
+      for (const [key, value] of panes) controls.set(key, value);
+      continue;
+    }
     let value = model.config.value ?? null;
     if (component.class === 'DropdownInputComponent' && (value === null || value === '')) {
       const { options, placeholder } = component.config;
       if (placeholder || options.some(option => option.value === '')) value = '';
       else if (options.length) value = options[0].value;
     }
-    entries.push([name, value]);
+    controls.set(name, value);
   }
-  return Object.fromEntries(entries);
+  return Object.fromEntries(controls);
 }
 
 class MetadataDrift extends Error {
