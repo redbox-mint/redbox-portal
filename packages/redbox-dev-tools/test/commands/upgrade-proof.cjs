@@ -8,6 +8,15 @@ const ts = require('typescript');
 const contacts = { contributor_ci: { text_full_name: 'C' }, contributor_data_manager: { text_full_name: 'D' } };
 const digest = value => createHash('sha256').update(value).digest('hex');
 
+const { reportTemplate } = require('@researchdatabox/redbox-core/dist/loader/ConsumerOutput');
+function convertColumn(c) {
+  return {
+    ...c,
+    ...(c.template ? { template: reportTemplate(c.template, false) } : {}),
+    ...(c.exportTemplate ? { exportTemplate: reportTemplate(c.exportTemplate, true) } : {}),
+  };
+}
+
 function compile(source) {
   const exports = {};
   const body = ts.transpileModule(source, {
@@ -75,14 +84,14 @@ module.exports = async function proof(client, docker, id, checksum, fullMatrix =
     { $set: { dateCreated: '2020-01-01T00:00:00.000Z', lastSaveDate: '2020-01-01T00:00:00.000Z' } }
   );
   const consumers = [];
-  const { query, report } = structuredClone(require('./rdmp-v4.json'));
+  const stock = require('./stock-consumers-v4.json');
+  const { query, report } = structuredClone({ query: stock.queries.listRDMPRecords, report: stock.reports.rdmpRecords });
   // Positive fixtures use a compatible range instead of stock contains.
   query.queryParams.title.queryType = '>=';
   // This synthetic group spans both the legacy and rdmp source types.
   const mongoQuery = { ...query.mongoQuery, 'metaMetadata.packageType': 'rdmp' };
   delete mongoQuery['metaMetadata.type'];
   const legacyQuery = { ...query, mongoQuery, sort: [{ 'metadata.title': 'ASC' }] };
-  const { reportTemplate } = require('@researchdatabox/redbox-core/dist/loader/ConsumerOutput');
   const columns = [
     ...report.columns,
     { label: 'Alias', property: 'metadata.title', template: "${ _.get(data, 'metadata.title', '')}" },
@@ -118,11 +127,7 @@ module.exports = async function proof(client, docker, id, checksum, fullMatrix =
           model === 'report'
             ? digest(
                 JSON.stringify(
-                  columns.map(c => ({
-                    ...c,
-                    ...(c.template ? { template: reportTemplate(c.template, false) } : {}),
-                    ...(c.exportTemplate ? { exportTemplate: reportTemplate(c.exportTemplate, true) } : {}),
-                  }))
+                  columns.map(convertColumn)
                 )
               )
             : digest(
@@ -398,7 +403,6 @@ async function dataRecordReport(db, portal, branding, models) {
   report.filter.push({ type: 'text', paramName: 'stage' });
   query.queryParams.title.required = true;
   query.queryParams.title.queryType = '>=';
-  const { reportTemplate } = require('@researchdatabox/redbox-core/dist/loader/ConsumerOutput');
   const { queryName } = report.databaseQuery;
   await portal.collection('namedquery').insertOne({
     ...query,
@@ -445,11 +449,7 @@ async function dataRecordReport(db, portal, branding, models) {
   });
   const after = columns.map(c => {
     if (c.property !== 'metadata.description')
-      return {
-        ...c,
-        ...(c.template ? { template: reportTemplate(c.template, false) } : {}),
-        ...(c.exportTemplate ? { exportTemplate: reportTemplate(c.exportTemplate, true) } : {}),
-      };
+      return convertColumn(c);
     const property = 'metadata.summary';
     if (c.label === 'Value') return { ...c, property, exportTemplate: '{{{recordTableMeta.val}}}' };
     if (!c.exportTemplate) return { ...c, property, template: '{{recordTableMeta.col.label}} - {{metadata.summary}}' };
@@ -507,7 +507,6 @@ async function stockConsumers(client, move, rename, status = false) {
       { label: 'Status label', property: 'metadata.statusLabel' }
     );
   }
-  const { reportTemplate } = require('@researchdatabox/redbox-core/dist/loader/ConsumerOutput');
   const db = client.db('stock-' + move + '-' + rename + '-' + status);
   const branding = '012345678901234567890123';
   const from = ['rdmp', 'draft', 'default-1.0-draft'];
@@ -558,11 +557,7 @@ async function stockConsumers(client, move, rename, status = false) {
         key,
         'columns',
         r.columns,
-        r.columns.map(c => ({
-          ...c,
-          ...(c.template ? { template: reportTemplate(c.template, false) } : {}),
-          ...(c.exportTemplate ? { exportTemplate: reportTemplate(c.exportTemplate, true) } : {}),
-        }))
+        r.columns.map(convertColumn)
       );
   }
   const cell = /^(display|csv)-(first|last|page)$/.exec(status);
@@ -695,11 +690,7 @@ async function stockConsumers(client, move, rename, status = false) {
         branding + '_' + reportName,
         'columns',
         columns,
-        columns.map(c => ({
-          ...c,
-          ...(c.template ? { template: reportTemplate(c.template, false) } : {}),
-          ...(c.exportTemplate ? { exportTemplate: reportTemplate(c.exportTemplate, true) } : {}),
-        }))
+        columns.map(convertColumn)
       );
       for (let n = 0; n < 2; n++) {
         if (stages.length > 1) await assert.rejects(run(consumers, rules), /CONSUMER_REVIEW/);
@@ -733,7 +724,6 @@ async function stockConsumers(client, move, rename, status = false) {
 async function dateExtrema(db) {
   const moment = require('moment');
   const { verifyResults } = require('@researchdatabox/redbox-core/dist/loader/ConsumerResults');
-  const { reportTemplate } = require('@researchdatabox/redbox-core/dist/loader/ConsumerOutput');
   const branding = '012345678901234567890123';
   const path = 'metaMetadata.createdOn';
   const query = {

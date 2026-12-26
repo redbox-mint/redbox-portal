@@ -7,7 +7,8 @@ const { MongoClient, ObjectId } = require('mongodb');
 const { firstValueFrom, of } = require('rxjs');
 const Waterline = require('waterline');
 const normalize = require('sails-hook-orm/lib/validate-model-def');
-const { inventoryScript, liveEvidence } = require('../../dist/hook-migration/live-inventory');
+const inventoryCapture = require('./inventory-capture.cjs');
+const { liveEvidence } = require('../../dist/hook-migration/live-inventory');
 const core = file => require('@researchdatabox/redbox-core/dist/' + file);
 const { auth } = core('config/auth.config');
 const { probes, runtimePatterns } = core('services/pathRuleProbes');
@@ -383,23 +384,9 @@ async function proof() {
       { name: 'ExportService-Maintenance', data: {}, nextRunAt: new Date() },
       { name: 'ExportService-Maintenance', data: { unexpected: 'private-value' }, lockedAt: new Date() },
     ]);
-    const script = path.join(scratch, 'inventory.js');
-    fs.writeFileSync(script, inventoryScript());
-    docker('cp', script, id + ':/inventory.js');
+    const captureInventory = inventoryCapture(docker, id, scratch, 'portal');
     function inventory(queue) {
-      const output = docker(
-        'exec',
-        '-e',
-        'REDBOX_SOURCE_VERSION=4.6.1',
-        ...(queue ? ['-e',queue+'=portalJobs'] : []),
-        id,
-        'mongosh',
-        'portal',
-        '--quiet',
-        '--norc',
-        '--file',
-        '/inventory.js'
-      );
+      const output = captureInventory(queue);
       assert(!output.includes('private-value'));
       const file = path.join(scratch, 'capture.json');
       fs.writeFileSync(file, output);

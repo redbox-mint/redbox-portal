@@ -23,6 +23,11 @@
     "README.md"
   ],
   "scripts": {
+    "proof:upgrade": "node test/commands/gridfs-proof.cjs --full",
+    "proof:portal": "node test/commands/portal-proof.cjs",
+    "proof:records": "node test/commands/record-runtime-proof.cjs",
+    "proof:gridfs": "node test/commands/gridfs-proof.cjs",
+    "proof:cutover": "node test/commands/cutover-proof.cjs",
     "build": "tsc && node dist/hook-migration/seed-inventory.js",
     "test": "TS_NODE_PROJECT=test/tsconfig.json node --no-experimental-strip-types -r ts-node/register ./node_modules/mocha/bin/mocha.js --config .mocharc.js --exit"
   },

@@ -7,15 +7,17 @@ const { createHash } = require('node:crypto');
 const { buffer } = require('node:stream/consumers');
 const { MongoClient, GridFSBucket } = require('mongodb');
 const { GridFSDriver } = require('@researchdatabox/redbox-core/dist/storage/GridFSDriver');
-const { inventoryScript, liveEvidence } = require('../../dist/hook-migration/live-inventory');
+const inventoryCapture = require('./inventory-capture.cjs');
+const { liveEvidence } = require('../../dist/hook-migration/live-inventory');
 const digest = bytes => createHash('sha256').update(bytes).digest('hex');
 const docker = (...args) => execFileSync('docker', args, { encoding: 'utf8', timeout: 60000 }).trim();
-const matrix = process.argv[3] ?? '--quick';
+const [scratch, matrix = '--quick'] = process.argv[2] === '--full'
+  ? [process.argv[3], '--full'] : process.argv.slice(2);
 assert(['--quick', '--full'].includes(matrix), 'Choose --quick or --full for the report matrix');
-const dir = fs.mkdtempSync(path.join(process.argv[2], 'proof-'));
+const dir = fs.mkdtempSync(path.join(scratch, 'proof-'));
 // v4.6.1 lockfile, @researchdatabox/sails-hook-redbox-storage-mongo 1.4.10.
 // Load the released implementation with inert Sails startup and unrelated export dependencies.
-const source = fs.readFileSync(path.join(process.argv[2], 'package/api/services/MongoStorageService.js'));
+const source = fs.readFileSync(path.join(scratch, 'package/api/services/MongoStorageService.js'));
 assert.equal(digest(source), 'fe1e0221054f43b591ab00f69c4df24ab7dadc8972576ab79c1f13131c47284a');
 const legacy = { exports: {} };
 require('node:vm').runInNewContext(source.toString(), {
@@ -137,22 +139,7 @@ async function proof() {
     await db.createCollection('recordView', { viewOn: 'record', pipeline: [{ $project: { metadata: 1 } }] });
     const snapshot = async () => Promise.all([portal, db].map(async d => (await d.command({ dbHash: 1 })).md5));
     const before = await snapshot();
-    const script = path.join(dir, 'inventory.js');
-    fs.writeFileSync(script, inventoryScript());
-    docker('cp', script, id + ':/inventory.js');
-    const capture = () =>
-      docker(
-        'exec',
-        '-e',
-        'REDBOX_SOURCE_VERSION=4.6.1',
-        id,
-        'mongosh',
-        'redbox-portal',
-        '--quiet',
-        '--norc',
-        '--file',
-        '/inventory.js'
-      );
+    const capture = inventoryCapture(docker, id, dir, 'redbox-portal');
     const output = capture();
     assert(!output.includes(secret));
     assert.deepEqual(await snapshot(), before);

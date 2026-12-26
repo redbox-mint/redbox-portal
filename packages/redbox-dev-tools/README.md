@@ -1326,3 +1326,15 @@ both stores to fresh namespaces for released v4 attachment reads. The runtime pr
 a locally built two-step fixture image. The cutover fixture uses the workspace core as a
 simulated installed release and records incomplete evidence. Its expected cutover exit is 2.
 No local test replaces a full customer rehearsal or a functioning restored v4 portal.
+
+### Manual migration regression checks
+
+Run these from the dev-tools package in a checkout with workspace dependencies installed and core and dev-tools built. Use the repository Node version and an absolute path to a writable disposable directory. The database proofs require Docker with MongoDB 9.0.4. Keep the portal output until the cutover check finishes.
+
+| Command | When to run and what it checks |
+| --- | --- |
+| `npm run proof:gridfs -- <scratch>` | After storage changes, check v4 attachment reads, inventory, a quick upgrade and restore. Unpack `@researchdatabox/sails-hook-redbox-storage-mongo@1.4.10` into `<scratch>/package` first. |
+| `npm run proof:upgrade -- <scratch>` | After changing migrations or consumers, run the same GridFS setup with the full query and report matrix, including restart and resume. |
+| `npm run proof:portal -- <scratch>` | After bootstrap, dashboard or access changes, check portal migration and capture before and after inventories. Build the Mongo storage hook first. |
+| `npm run proof:cutover -- <portal-directory>` | After changing rehearsal checks, replay the preceding proof’s `portal-*` output and verify that incomplete evidence blocks cutover. |
+| `npm run proof:records -- <portal-image>` | After record validation or workflow changes, exercise updates and transitions against a locally available ReDBox portal Docker image with MongoDB and Solr. |

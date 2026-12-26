@@ -264,7 +264,7 @@ describe('reviewed upgrades', () => {
 describe('v4.6.1 report renderer', () => {
   const { renderV4Report, displayDifference, compareCells } = require('../../src/loader/ConsumerOutput');
   const { Reports } = require('../../src/services/ReportsService').Services;
-  const stock = require('./report-columns-v4.json');
+  const { reports: stock } = require('../../../redbox-dev-tools/test/commands/stock-consumers-v4.json');
   const date = '2020-01-01T00:00:00.000Z';
   const person = { text_full_name: 'Investigator' };
   const row = {
@@ -286,7 +286,7 @@ describe('v4.6.1 report renderer', () => {
   const options = { brandingAndPortalUrl: 'https://example.invalid' };
   for (const name of Object.keys(stock))
     it('compares both stock output paths for ' + name, () => {
-      const columns = stock[name];
+      const { columns } = stock[name];
       const expected = renderV4Report({ columns }, row, options);
       const converted = columns.map((c: any) => ({
         ...c,
