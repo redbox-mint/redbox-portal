@@ -87,7 +87,7 @@ export function uncoveredCorePaths(stored: string[], brandName?: string): Set<st
 const fullSeedSource = 'PathRulesService:configured';
 const backfillCompletion = (brandId: string) => 'core-path-rules:v5:backfill:' + brandId;
 const seedCompletion = (brandId: string) => 'core-path-rules:v5:seed:' + brandId;
-export const pathRuleCompletion = (brandId: string) => 'core-path-rules:v5:bootstrap:' + brandId;
+const pathRuleCompletion = (brandId: string) => 'core-path-rules:v5:bootstrap:' + brandId;
 
 type PathRuleModel = {
   seedMigration?: string;
@@ -314,11 +314,6 @@ export namespace Services {
       }
     }
 
-    /** Use the same matcher and grant logic as checkAuth, rejecting gaps in protected coverage. */
-    public verifyUpgradeAccess(brand: BrandingModel): void {
-      this.compareAccess(brand, false);
-    }
-
     /** Replay redacted inventory grants with the same matcher as the lifted portal. */
     public static verifyCapturedAccess(name: string, roles: string[], rows: {
       path: string; role: string; can_read: boolean; can_update: boolean;
@@ -328,10 +323,10 @@ export namespace Services {
       const service = new PathRules();
       service.pathRules = rows.map(row => ({ ...row, role: { id: row.role }, branding: brand }));
       service.rulePatterns = service.pathRules.map(rule => ({ rule, pattern: new UrlPattern(normalizeRulePath(rule.path!)) }));
-      service.compareAccess(brand, true);
+      service.verifyUpgradeAccess(brand, true);
     }
 
-    private compareAccess(brand: BrandingModel, offline: boolean): void {
+    public verifyUpgradeAccess(brand: BrandingModel, offline = false): void {
       const configured = offline ? coreAuth.rules : sails.config.auth.rules;
       const fresh = new PathRules();
       const newlyProtected = newlyProtectedPaths.map(path => new UrlPattern(normalizeRulePath(path)));

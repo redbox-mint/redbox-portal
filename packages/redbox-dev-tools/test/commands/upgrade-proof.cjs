@@ -261,7 +261,7 @@ module.exports = async function proof(client, docker, id, checksum, fullMatrix =
         },
         [{ before: { columns }, after: reportRow }],
         [rules[1]],
-        require('@researchdatabox/redbox-core/dist/loader/ConsumerSnapshot').consumerSnapshot(db, rules).records
+        require('@researchdatabox/redbox-core/dist/loader/ReviewedUpgrade').consumerSnapshot(db, rules).records
       );
     assert.deepEqual(JSON.parse(saved.sort), [{ 'metadata.planTitle': 'ASC' }]);
     assert(!JSON.stringify(saved).includes('metadata.title'));
@@ -722,7 +722,7 @@ async function stockConsumers(client, move, rename, status = false) {
     assert.equal((await named.findOne({ key })).mongoQuery, expected);
   }
   if (move && rename) {
-    const { consumerSnapshot } = require('@researchdatabox/redbox-core/dist/loader/ConsumerSnapshot');
+    const { consumerSnapshot } = require('@researchdatabox/redbox-core/dist/loader/ReviewedUpgrade');
     await consumerSnapshot(db, [rule]).records.deleteOne({ redboxOid: '1' });
     await assert.rejects(run(consumers), /CONSUMER_REVIEW/);
   }

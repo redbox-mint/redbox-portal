@@ -72,7 +72,7 @@ const compileV4: Compiler = (input, display) => {
 
 let purifier: ReturnType<typeof domPurify> | undefined;
 
-function displayDifference(left: unknown, right: unknown) {
+export function displayDifference(left: unknown, right: unknown) {
   if (isEqual(left, right)) return;
   if (typeof left !== 'string' || typeof right !== 'string') return 'value';
   if (!purifier) {
@@ -97,18 +97,8 @@ function displayDifference(left: unknown, right: unknown) {
   return actual.isEqualNode(expected) ? 'value' : 'markup';
 }
 
-export function sameDisplay(left: unknown, right: unknown) {
-  return !displayDifference(left, right);
-}
-
 export function renderV4Report(report: Document, row: Document, options: Document) {
   return runV4Report(report, row, options, compileV4);
-}
-
-export function originalMapping(input: string, { source, target }: Move) {
-  return input.replace(/(?<![\w.])record\.metadata\.([\w-]+)/g, (match, key) =>
-    key === target ? 'record.metadata.' + source : match
-  );
 }
 
 export function parsed(value: unknown): Document {

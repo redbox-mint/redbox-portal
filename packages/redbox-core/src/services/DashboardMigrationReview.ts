@@ -1,14 +1,9 @@
+import * as _ from 'lodash';
 import { DashboardTarget, parseDashboardTarget, targetKey, targetLabel, validateDashboardSettings, setTargetSettings, normaliseDashboardSettings } from '../configmodels/DashboardSettings';
 import type { LegacyConversionResult, LegacyMigrationFinding } from './DashboardLegacyConversion';
 
-type AnyRecord = Record<string, unknown>;
-
-function isPlainObject(value: unknown): value is AnyRecord {
-  if (value == null || typeof value !== 'object' || Array.isArray(value)) {
-    return false;
-  }
-  const prototype = Object.getPrototypeOf(value);
-  return prototype === Object.prototype || prototype === null;
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  return _.isPlainObject(value);
 }
 
 interface DashboardMigrationReplacement {

@@ -149,32 +149,32 @@ const script = new Script(
             if (!_.isEmpty(queryParam.template)) {
                 value = this.runTemplate(queryParam.template, { value: value, queryParams: queryParams, paramMap: paramMap });
             }
-            if (queryParam.type == DataType.Number) {
+            if (queryParam.type == "number") {
                 value = _.toNumber(value);
             }
-            if (queryParam.type == DataType.String) {
+            if (queryParam.type == "string") {
                 if (!_.isEmpty(queryParam.queryType)) {
                     let query = {};
                     if (value == undefined) {
-                        if (queryParam.whenUndefined == NamedQueryWhenUndefinedOptions.defaultValue) {
+                        if (queryParam.whenUndefined == "defaultValue") {
                             value = queryParam.defaultValue;
                         }
                     }
-                    if (value != undefined || (value == undefined && queryParam.whenUndefined != NamedQueryWhenUndefinedOptions.ignore)) {
+                    if (value != undefined || (value == undefined && queryParam.whenUndefined != "ignore")) {
                         query[queryParam.queryType] = value;
                         value = query;
                     }
                 }
             }
-            if (queryParam.type == DataType.Date) {
+            if (queryParam.type == "date") {
                 if (!_.isEmpty(queryParam.queryType)) {
                     let query = {};
                     if (_.isUndefined(value)) {
-                        if (queryParam.whenUndefined == NamedQueryWhenUndefinedOptions.defaultValue) {
+                        if (queryParam.whenUndefined == "defaultValue") {
                             value = queryParam.defaultValue;
                         }
                     }
-                    if (queryParam.format == NamedQueryFormatOptions.days) {
+                    if (queryParam.format == "days") {
                         let days = _.toInteger(value);
                         let nowDateAddOrSubtract = moment();
                         if (days > 0) {
@@ -190,7 +190,7 @@ const script = new Script(
                     value = query;
                 }
             }
-            if (value == undefined && queryParam.whenUndefined == NamedQueryWhenUndefinedOptions.ignore) {
+            if (value == undefined && queryParam.whenUndefined == "ignore") {
                 delete mongoQuery[queryParam.path];
             }
             else {
@@ -226,32 +226,6 @@ const script = new Script(
         const sort = _.get(config, 'sort', []) ?? [];
         return await this.performNamedQuery(brandIdFieldPath, resultObjectMapping, collectionName, mongoQuery, queryParams, paramMap, brand, start, rows, user, sort);
     }
-}
-var DataType;
-(function (DataType) {
-    DataType["Date"] = "date";
-    DataType["Number"] = "number";
-    DataType["String"] = "string";
-})(DataType || (DataType = {}));
-var NamedQueryWhenUndefinedOptions;
-(function (NamedQueryWhenUndefinedOptions) {
-    NamedQueryWhenUndefinedOptions["defaultValue"] = "defaultValue";
-    NamedQueryWhenUndefinedOptions["ignore"] = "ignore";
-})(NamedQueryWhenUndefinedOptions || (NamedQueryWhenUndefinedOptions = {}));
-var NamedQueryFormatOptions;
-(function (NamedQueryFormatOptions) {
-    NamedQueryFormatOptions["days"] = "days";
-    NamedQueryFormatOptions["ISODate"] = "ISODate";
-})(NamedQueryFormatOptions || (NamedQueryFormatOptions = {}));
-class QueryParameterDefinition {
-    required;
-    type;
-    defaultValue;
-    queryType;
-    whenUndefined;
-    format;
-    path;
-    template;
 }
 class NamedQueryConfig {
     name;

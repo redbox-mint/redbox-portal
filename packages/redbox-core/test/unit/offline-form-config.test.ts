@@ -163,11 +163,12 @@ describe('offline form configuration verification', () => {
       const offline = buildOfflineLookupInventory({ queries: { ...vocab.queries, rdmp } }, [], sources);
       return migrateFormConfigVerify(form, logger, { offline });
     };
-    const bootstrapFilenames = ['namedqueries/listRDMPRecords.json', 'listInstitutionRDMPRecords.txt'];
-    await assert.rejects(verify('listInstitutionRDMPRecords', { bootstrapFilenames }), /LOOKUP_QUERY_UNKNOWN: listInstitutionRDMPRecords/);
+    const definition = { collectionName: 'records', queryParams: {} };
+    const bootstrapDefinitions = { 'namedqueries/listRDMPRecords.json': definition, 'listInstitutionRDMPRecords.txt': definition };
+    await assert.rejects(verify('listInstitutionRDMPRecords', { bootstrapDefinitions }), /LOOKUP_QUERY_UNKNOWN: listInstitutionRDMPRecords/);
     await assert.rejects(verify('  '), /LOOKUP_QUERY_UNKNOWN/);
     await assert.rejects(verify('constructor'), /LOOKUP_QUERY_UNKNOWN/);
-    await verify('listRDMPRecords', { bootstrapFilenames });
+    await verify('listRDMPRecords', { bootstrapDefinitions });
     const namedQueries = { saved: { collectionName: 'records', queryParams: { title: { type: 'string' } } } };
     await verify('saved', { namedQueries });
     await assert.rejects(verify('saved', { namedQueries: { saved: {} } }), /LOOKUP_QUERY_INVALID/);

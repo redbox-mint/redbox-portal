@@ -16,8 +16,6 @@ export interface OfflineLookupInventory {
 export interface OfflineLookupSources {
   /** Merged namedQuery.queries, keyed by saved query name. */
   namedQueries?: Readonly<Record<string, unknown>>;
-  /** Filenames in the effective bootstrap-data/namedqueries directory. */
-  bootstrapFilenames?: Iterable<string>;
   /** Parsed bootstrap JSON by filename, when available for definition checks. */
   bootstrapDefinitions?: Readonly<Record<string, unknown>>;
   graphqlSchema?: GraphQLSchema;
@@ -66,7 +64,7 @@ export function buildOfflineLookupInventory(
   );
   const files = new Map<string, string>();
   const bootstrap = sources.bootstrapDefinitions ?? {};
-  for (const file of [...(sources.bootstrapFilenames ?? []), ...Object.keys(bootstrap)]) {
+  for (const file of Object.keys(bootstrap)) {
     const basename = file.split(/[\\/]/).pop() ?? '';
     if (basename.endsWith('.json')) files.set(basename.slice(0, -5), file);
   }
@@ -101,8 +99,6 @@ export function buildOfflineLookupInventory(
     const file = files.get(target);
     if (!file && !Object.hasOwn(configured, target)) return [`LOOKUP_QUERY_UNKNOWN: ${target}`];
     if (!alias.queryField) return ['query-vocab-invalid-config'];
-    // File seeds win over config. A filename alone proves presence only.
-    if (file && !Object.hasOwn(bootstrap, file)) return [];
     const definition = file ? bootstrap[file] : configured[target];
     if (!file && definition && typeof definition === 'object' && Reflect.get(definition, 'source') === 'graphql') {
       // NamedQueryService imports GraphQL definitions only through file seeds.

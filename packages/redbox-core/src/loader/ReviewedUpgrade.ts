@@ -1,4 +1,3 @@
-import { consumerSnapshot, type ConsumerSnapshot } from './ConsumerSnapshot';
 import { ConsumerDifference, verifyResults } from './ConsumerResults';
 import { consumerImpact, legacyQueryCollection } from './ConsumerImpact';
 import { auditPaths, moveSort } from './ConsumerPaths';
@@ -7,6 +6,23 @@ import { renderTemplate } from './LegacyTemplate';
 import { createHash } from 'node:crypto';
 import { ObjectId, type Db, type Document } from 'mongodb';
 import type { RedboxMigration } from './MigrationRunner';
+
+// Scope by the transform, so correcting a consumer decision after a blocked
+// run still uses the original rows. Never replace a snapshot on resume.
+export function consumerSnapshot(db: Db, rules: UpgradeRule[]) {
+  const prefix = 'upgradeBefore_' + createHash('sha256').update(JSON.stringify(rules)).digest('hex');
+  const records = db.collection(prefix + '_record');
+  async function capture(model: string, row: Document, required = false) {
+    const collection = db.collection(prefix + '_' + model);
+    const saved = await collection.findOne({ _id: row._id });
+    if (saved) return saved;
+    if (required) throw Error('CONSUMER_REVIEW');
+    await collection.insertOne({ ...row });
+    return row;
+  }
+  return { records, capture };
+}
+type ConsumerSnapshot = ReturnType<typeof consumerSnapshot>;
 
 export interface UpgradeRule {
   from: [string, string, string];
@@ -60,14 +76,8 @@ export function transformReviewedRecord(record: Document, rules: UpgradeRule[]) 
   if (Object.keys(next).some(k => k !== '@context' && !rule.known.includes(k) && next[k] != null))
     throw Error('UNKNOWN_POPULATED_FIELD');
   const [type, stage, form] = rule.to;
-  if (
-    type === meta.type &&
-    stage === workflow.stage &&
-    form === meta.form &&
-    !rule.moves.some(m => Object.hasOwn(metadata, m.source))
-  )
-    return record;
   const renamed = type !== meta.type || stage !== workflow.stage || form !== meta.form;
+  if (!renamed && !rule.moves.some(m => Object.hasOwn(metadata, m.source))) return record;
   const destination = renamed ? rule.destination : undefined;
   if (
     renamed &&
@@ -80,6 +90,13 @@ export function transformReviewedRecord(record: Document, rules: UpgradeRule[]) 
     metaMetadata: { ...meta, type, form, ...(destination ? { packageType: destination.packageType } : {}) },
     workflow: { ...workflow, ...destination?.workflow, stage },
   };
+}
+
+export function moveConsumerPath(old: string, patch: Pick<ConsumerPatch, 'source' | 'target'>) {
+  return old.replace(
+    new RegExp('(?<![\\w.])((?:record\\.)?metadata)\\.' + patch.source + '(?![\\w-])', 'g'),
+    '$1.' + patch.target
+  );
 }
 
 function prepare(
@@ -114,10 +131,7 @@ function prepare(
   } else {
     next = contextOnly
       ? old
-      : old.replace(
-          new RegExp('(?<![\\w.])((?:record\\.)?metadata)\\.' + patch.source + '(?![\\w-])', 'g'),
-          '$1.' + patch.target
-        );
+      : moveConsumerPath(old, patch);
   }
   if (patch.field === 'mongoQuery' && replacements.size) {
     const value = JSON.parse(next);

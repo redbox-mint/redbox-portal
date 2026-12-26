@@ -8,7 +8,7 @@ import {
 } from '../../src/loader/ConsumerResults';
 import { consumerImpact, legacyQueryCollection } from '../../src/loader/ConsumerImpact';
 import { strict as assert } from 'node:assert';
-import { checkSolrReport, transformReviewedRecord, type UpgradeRule } from '../../src/loader/ReviewedUpgrade';
+import { checkSolrReport, moveConsumerPath, transformReviewedRecord, type UpgradeRule } from '../../src/loader/ReviewedUpgrade';
 
 import { reportTemplate, validateConsumer } from '../../src/loader/ConsumerOutput';
 import { renderTemplate } from '../../src/loader/LegacyTemplate';
@@ -262,7 +262,7 @@ describe('reviewed upgrades', () => {
 });
 
 describe('v4.6.1 report renderer', () => {
-  const { renderV4Report, originalMapping, sameDisplay, compareCells } = require('../../src/loader/ConsumerOutput');
+  const { renderV4Report, displayDifference, compareCells } = require('../../src/loader/ConsumerOutput');
   const { Reports } = require('../../src/services/ReportsService').Services;
   const stock = require('./report-columns-v4.json');
   const date = '2020-01-01T00:00:00.000Z';
@@ -297,7 +297,7 @@ describe('v4.6.1 report renderer', () => {
       assert.deepEqual(service.getDataRows({ columns: converted }, [row], options)[0], expected.csv);
       converted.forEach((c: any, i: number) => {
         if (c.hide) assert.equal(expected.display[i], undefined);
-        else assert(sameDisplay(service.getColValue(row, c, options, undefined, true), expected.display[i]));
+        else assert(!displayDifference(service.getColValue(row, c, options, undefined, true), expected.display[i]));
       });
     });
   it('detects admin date precision loss even when CSV is identical', () => {
@@ -327,8 +327,8 @@ describe('v4.6.1 report renderer', () => {
     const title = 'CO<sub>2</sub> flux';
     const baseline = renderV4Report({ columns: [{ property: 'title', template: '${data.title}' }] }, { title }, {});
     assert.deepEqual(baseline, { csv: [title], display: [title] });
-    assert(!sameDisplay(title, 'CO&lt;sub&gt;2&lt;/sub&gt; flux'));
-    assert(sameDisplay("O'Brien & Land", 'O&#x27;Brien &amp; Land'));
+    assert(displayDifference(title, 'CO&lt;sub&gt;2&lt;/sub&gt; flux'));
+    assert(!displayDifference("O'Brien & Land", 'O&#x27;Brien &amp; Land'));
   });
   it('counts cell differences by one-based column and kind without including values', () => {
     const report = { columns: [{ property: 'title' }, { property: 'metadata.name' }, { property: 'oid' }] };
@@ -357,13 +357,13 @@ describe('v4.6.1 report renderer', () => {
       assert.throws(() => renderV4Report({ columns: [col] }, row, options));
   });
   for (const source of ['contactName', 'projectContact'])
-    it('restores ' + source + ' without changing sibling paths', () => {
-      const move = { source, target: 'contact' };
+    it('moves contact to ' + source + ' without changing sibling paths', () => {
+      const move = { source: 'contact', target: source };
       assert.equal(
-        originalMapping('{{record.metadata.contact.name}} {{record.metadata.contactEmail}}', move),
+        moveConsumerPath('{{record.metadata.contact.name}} {{record.metadata.contactEmail}}', move),
         '{{record.metadata.' + source + '.name}} {{record.metadata.contactEmail}}'
       );
-      assert.equal(originalMapping('record.metadata.contactEmail', move), 'record.metadata.contactEmail');
+      assert.equal(moveConsumerPath('record.metadata.contactEmail', move), 'record.metadata.contactEmail');
     });
 });
 
