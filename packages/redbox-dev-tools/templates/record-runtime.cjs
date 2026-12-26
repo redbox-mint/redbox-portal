@@ -113,6 +113,85 @@ async function coverage({ records, cases }) {
   }
 }
 
+// Use a separate instance so the real controller always has its normal storage.
+// Core reaches the journal only after hooks, validation, policy and conditions.
+// Stop before journal or primary writes, including on an attachment-free save.
+async function decision(controller, req, brand, type, oid, operation, to) {
+  const { Services } = require('@researchdatabox/redbox-core/dist/services/RecordsService');
+  const { recordSaveFailureStatus } = require('@researchdatabox/redbox-core/dist/RecordSaveResponse');
+  const service = new Services.Records();
+  service.getServices();
+  const validations = [];
+  service.resolveRecordValidationService = () => ({
+    async resolve(input) {
+      const result = await RecordValidationService.resolve(input);
+      validations.push(result);
+      return result;
+    },
+  });
+  let accepted = false;
+  service.prepareAttachmentJournal = async () => {
+    accepted = true;
+    throw new Error('Rehearsal decision complete');
+  };
+  service.markAttachmentPlanState = async () => {};
+  service.createStorageCandidate = service.updateStorageCandidate = async () => {
+    throw new Error('Unexpected persistence');
+  };
+  const request = await controller.mutationSaveContext(
+    req,
+    oid,
+    to ? 'transition' : oid ? 'update' : 'create',
+    operation,
+    to,
+    true
+  );
+  assert(request.valid);
+  const definition = await firstValueFrom(RecordTypesService.get(brand, type));
+  const user = req.user;
+  let result;
+  if (oid) {
+    const current = await firstValueFrom(controller.getRecord(oid));
+    if (!(await firstValueFrom(controller.hasEditAccess(brand, user, current)))) return { status: 403 };
+    if (!controller.saveFormNameMatches(req, current, request.context)) return { status: 409 };
+    const target = to ? await firstValueFrom(WorkflowStepsService.get(definition, to)) : null;
+    const metadata = await controller.mergeFormSaveMetadata(
+      req,
+      brand,
+      current,
+      req.body,
+      request.context.routeForm?.formName ?? current.metaMetadata.form
+    );
+    result = await service.updateMeta(
+      brand,
+      oid,
+      current,
+      user,
+      true,
+      true,
+      target,
+      { metadata, mode: 'replace' },
+      request.context
+    );
+  } else {
+    const record = {
+      metaMetadata: {},
+      authorization: { view: [user.username], edit: [user.username] },
+      metadata: req.body,
+    };
+    result = await service.create(brand, record, definition, user, true, true, to, request.context);
+  }
+  for (const validation of validations) assert.equal(validation.mode, 'enforce');
+  if (accepted && (!oid || to)) assert(validations.length);
+  const status = accepted ? 'saved' : recordSaveFailureStatus(result);
+  assert(status === 'saved' || status < 500);
+  return {
+    status,
+    restricted: validations.some(v => v.resolved?.operationPolicy?.roles?.length),
+    blocking: validations.some(v => v.shouldBlock && v.blockingErrors?.length),
+  };
+}
+
 async function browser(brand, type, user, body, { operation, to }, oid) {
   const { Controllers } = require('@researchdatabox/redbox-core/dist/controllers/RecordController');
   const controller = Object.create(Controllers.Record.prototype);
@@ -131,7 +210,21 @@ async function browser(brand, type, user, body, { operation, to }, oid) {
         param: key => params[key] ?? query[key],
       };
       controller.sendResp = (_req, _res, envelope) => resolve(envelope);
-      Promise.resolve(controller[method](req, {})).catch(reject);
+      if (method === 'getForm') return Promise.resolve(controller[method](req, {})).catch(reject);
+      decision(
+        controller,
+        { ...req, body: structuredClone(body), user: structuredClone(user) },
+        brand,
+        type,
+        oid,
+        operation,
+        to
+      )
+        .then(prediction => {
+          controller.sendResp = (_req, _res, reply) => resolve({ reply, prediction });
+          return controller[method](req, {});
+        })
+        .catch(reject);
     });
   const opened = await call('getForm', { name: type, oid }, { edit: 'true', rowEdits: 'true' });
   const { formFingerprint, entityTag, formName } = opened.meta ?? {};
@@ -167,44 +260,6 @@ async function validation(candidate, from, write, role) {
   });
 }
 
-async function enforce(candidate, scenario, write) {
-  const { allowed, denied, invalid, from } = scenario;
-  const resolve = async (role, bad = false) => {
-    const copy = structuredClone(candidate);
-    if (bad) copy.metadata[invalid] = '';
-    const result = await validation(copy, from, write, role);
-    assert.equal(result.mode, 'enforce');
-    return result;
-  };
-  const valid = await resolve(allowed);
-  assert.equal(valid.status, 'resolved');
-  assert.equal(valid.shouldBlock, false);
-  const roles = valid.resolved.operationPolicy?.roles;
-  if (roles) {
-    assert(!roleNames(denied).some(name => roles.includes(name)));
-    const refusal = await resolve(denied);
-    assert.equal(refusal.shouldBlock, true);
-    assert(refusal.diagnostics.some(d => d.code === 'record-validation-operation-role-unauthorized'));
-  }
-  const bad = await resolve(allowed, true);
-  assert.equal(bad.status, 'resolved');
-  // Core has already evaluated the effective groups, including conditional
-  // membership and operation overrides. A draft may accept the empty field.
-  const blocks = bad.blockingErrors.length > 0;
-  assert.equal(bad.shouldBlock, blocks);
-  return { restricted: !!roles, blocks };
-}
-
-function refused(reply, status) {
-  assert.equal(reply.status, status);
-  if (status === 400) {
-    assert.equal(reply.meta?.outcome, 'not-saved');
-    assert(reply.meta.problems.some(problem => problem.kind === 'validation'));
-  }
-}
-
-const saved = reply => assert.equal(reply.meta?.outcome ?? reply.status, 'saved');
-
 async function exercise(samples) {
   await coverage(samples);
   await exerciseProbes(samples);
@@ -213,173 +268,101 @@ async function exercise(samples) {
 class NoBlockingProbe extends Error {}
 
 async function exerciseProbes({ records, cases }) {
-  let checkedBlockingValidator = false;
   const brand = BrandingService.getDefault();
-  // Use the lifted version's own brand-role and condition evaluation.
-  const { Services } = require('@researchdatabox/redbox-core/dist/services/RecordsService');
-  const guards = Object.create(Services.Records.prototype);
-  const actor = value => {
-    const names = roleNames(value);
-    const roles = names.map(name => RolesService.getRole(brand, name));
-    assert(roles.every(Boolean));
-    return { username: 'rehearsal-' + names.join('+'), roles };
-  };
+  const outcomes = new Map();
+  let checkedBlockingValidator = false;
   for (const scenario of cases) {
-    const { type, from, to, allowed, denied, operation, invalid } = scenario;
+    const { type, from, allowed, denied, invalid, locked } = scenario;
     const definition = await firstValueFrom(RecordTypesService.get(brand, type));
     assert.equal(definition.definitionSettings.enforceFormWritePolicy, true);
-    const target = to ? await firstValueFrom(WorkflowStepsService.get(definition, to)) : undefined;
-    const creator = actor(allowed);
-    const refusalStatus = (who, current, write, restricted = false) => {
-      const creating = write.writeKind === 'create';
-      if (!creating && !RecordsService.hasEditAccess(brand, who, who.roles, current)) return 403;
-      if (restricted || (write.to && !RecordsService.hasTransitionRoleAuthorization(target, who, brand))) return 403;
-      if (creating && !write.to) return undefined;
-      const saves = definition.workflowGuards?.saves;
-      const rule = saves && Object.hasOwn(saves, from) ? saves[from] : true;
-      const decision = write.to
-        ? guards.authorizeWorkflowTransition(definition, from, write.to, brand, who, 'pre-save')
-        : guards.authorizeWorkflowGuard(rule, brand, who, 'pre-save');
-      if (decision.problem) return 403;
-      const candidate = structuredClone(current);
-      if (creating) candidate.metaMetadata.createdBy = who.username;
-      if (write.to) {
-        candidate.workflow.stage = write.to;
-        candidate.metaMetadata.form = target.config.form;
-      }
-      const problem = guards.workflowConditionProblem(decision.rule, candidate, who, 'pre-save');
-      if (!problem) return undefined;
-      assert.equal(problem.kind, 'validation');
-      return 400;
-    };
+    const step = await firstValueFrom(WorkflowStepsService.get(definition, from));
     const samples = records.filter(r => r.type === type && r.step === from);
     assert(samples.length);
-    const writes = submissions(scenario);
-    for (const write of writes.filter(w => w.writeKind === 'create')) {
-      const starting = samples.find(r => !r.deleted);
-      assert(starting);
-      const fresh = isolated(starting, brand, sails.config.workflow[type][from]);
-      const { restricted, blocks } = await enforce(fresh, scenario, write);
-      const create = (who, data) => browser(brand, type, who, data, write);
-      const before = await sails.models.record.count();
-      const refusal = refusalStatus(actor(denied), fresh, write, restricted);
-      if (refusal) refused(await create(actor(denied), fresh.metadata), refusal);
-      else if (blocks) {
-        // An edit-denied actor can still create when no create restriction applies.
-        const invalidCreate = await create(actor(denied), { ...fresh.metadata, [invalid]: '' });
-        assert.equal(invalidCreate.meta?.outcome, 'not-saved');
-      }
-      assert.equal(await sails.models.record.count(), before);
-      const created = await create(creator, fresh.metadata);
-      assert.equal(created.status === 403 ? 403 : created.meta?.outcome, 'saved');
-      const empty = await create(creator, { ...fresh.metadata, [invalid]: '' });
-      if (blocks) {
-        assert.equal(empty.meta?.outcome, 'not-saved');
-        assert.equal(empty.status, 400);
-        checkedBlockingValidator = true;
-      } else saved(empty);
-      assert.equal(await sails.models.record.count(), before + (blocks ? 1 : 2));
-      const persisted = await RecordsService.getMeta(String(created.meta.oid));
-      assert.equal(persisted.workflow.stage, write.to ?? from);
-      const expected = { ...starting.snapshot.metadata };
-      if (sails.config.jsonld.addJsonLdContext)
-        expected['@context'] = sails.config.jsonld.contexts[write.to ? target.config.form : starting.form] ?? null;
-      assert.deepEqual(persisted.metadata, expected);
-    }
-    for (const sample of samples) {
-      const step = await firstValueFrom(WorkflowStepsService.get(definition, sample.step));
-      assert.equal(step.config.form, sample.form);
-      const form = await firstValueFrom(FormsService.getFormByName(sample.form, true, brand.id));
-
-      const snapshot = isolated(sample, brand, step);
-      const resolveActor = probe => {
-        const user = actor(probe.allowed);
-        if (probe.actorSource) {
-          const editors = snapshot.authorization?.edit;
+    for (const write of submissions(scenario)) {
+      const creating = write.writeKind === 'create';
+      const destination = write.to ? await firstValueFrom(WorkflowStepsService.get(definition, write.to)) : step;
+      for (const sample of creating ? samples.filter(r => !r.deleted).slice(0, 1) : samples) {
+        assert.equal(step.config.form, sample.form);
+        const actor = (value, source) => {
+          const names = roleNames(value);
+          const roles = names.map(name => RolesService.getRole(brand, name));
+          assert(roles.every(Boolean));
           const username =
-            probe.actorSource === 'creator'
-              ? snapshot.metaMetadata.createdBy
-              : Array.isArray(editors)
-                ? editors[0]
-                : undefined;
+            source === 'creator'
+              ? sample.snapshot.metaMetadata.createdBy
+              : source === 'firstEditor'
+                ? sample.snapshot.authorization?.edit?.[0]
+                : 'rehearsal-' + names.join('+');
           assert(typeof username === 'string' && username.trim());
-          user.username = username;
+          return { username, roles };
+        };
+        const user = actor(allowed, creating ? undefined : scenario.actorSource);
+        const other = actor(denied, creating ? undefined : scenario.deniedActorSource);
+        const key = JSON.stringify([type, from, write, sample.deleted]);
+        if (!outcomes.has(key))
+          outcomes.set(key, {
+            saved: false,
+            refused: false,
+            locked: false,
+            ordinary: !creating && !write.operation && !write.to,
+            needsRefusal: !creating,
+          });
+        const coverage = outcomes.get(key);
+        const run = async (who, variant) => {
+          const snapshot = isolated(sample, brand, step);
+          const oid = creating ? undefined : snapshot.redboxOid;
+          if (!creating) {
+            if (sample.deleted) {
+              await sails.models.deletedrecord.create({
+                redboxOid: oid,
+                brandId: brand.id,
+                deletedRecordMetadata: snapshot,
+              });
+              assert.equal((await RecordsService.restoreRecord(oid, user, brand)).outcome, 'saved');
+            } else await sails.models.record.create(snapshot);
+            const before = await RecordsService.getMeta(oid);
+            assert.deepEqual(before.metadata, sample.snapshot.metadata);
+            assert.equal(before.workflow.stage, from);
+          }
+          const count = creating && (await sails.models.record.count());
+          const expected = structuredClone(sample.snapshot.metadata);
+          if (variant === 'empty') expected[invalid] = '';
+          const body = structuredClone(expected);
+          if (variant === 'locked') body[locked] = 'rehearsal-' + oid;
+          const { reply, prediction } = await browser(brand, type, who, body, write, oid);
+          const actual = reply.meta?.outcome === 'saved' ? 'saved' : reply.status;
+          assert.equal(actual, prediction.status);
+          const saved = actual === 'saved';
+          if (creating) assert.equal(await sails.models.record.count(), count + Number(saved));
+          if (!creating || saved) {
+            const stored = await RecordsService.getMeta(oid ?? String(reply.meta.oid));
+            assert.equal(stored.workflow.stage, saved ? (write.to ?? from) : from);
+            if (saved && (creating || write.to) && sails.config.jsonld.addJsonLdContext)
+              expected['@context'] = sails.config.jsonld.contexts[destination.config.form] ?? null;
+            assert.deepEqual(stored.metadata, saved ? expected : sample.snapshot.metadata);
+          }
+          if (prediction.restricted) coverage.needsRefusal = true;
+          if (!saved) coverage.refused = true;
+          if (variant === 'valid' && saved) coverage.saved = true;
+          if (variant === 'locked' && saved) coverage.locked = true;
+          if (variant === 'empty' && actual === 400 && prediction.blocking) checkedBlockingValidator = true;
+          return saved;
+        };
+        await run(other, 'negative');
+        const permitted = await run(user, 'valid');
+        if (permitted && coverage.ordinary) {
+          const form = await firstValueFrom(FormsService.getFormByName(sample.form, true, brand.id));
+          const rule = form.configuration.metadataWritePolicy?.[locked];
+          if (rule?.readOnly || rule?.editRoles) await run(user, 'locked');
         }
-        return user;
-      };
-      const user = resolveActor(scenario);
-      const oid = snapshot.redboxOid;
-      const model = sample.deleted ? sails.models.deletedrecord : sails.models.record;
-      if (sample.deleted) {
-        await model.create({ redboxOid: oid, brandId: brand.id, deletedRecordMetadata: snapshot });
-        assert.equal((await RecordsService.restoreRecord(oid, user, brand)).outcome, 'saved');
-      } else await model.create(snapshot);
-      const read = () => RecordsService.getMeta(oid);
-      const check = async stage => {
-        const stored = await read();
-        assert.equal(stored.workflow.stage, stage);
-        const expected = { ...sample.snapshot.metadata };
-        // Only an actual transition sets the destination JSON-LD context.
-        // Mongo stores the absent context mapping as null.
-        if (stage !== sample.step && sails.config.jsonld.addJsonLdContext)
-          expected['@context'] = sails.config.jsonld.contexts[target.config.form] ?? null;
-        assert.deepEqual(stored.metadata, expected);
-      };
-      await check(sample.step);
-      for (const write of writes.filter(w => w.writeKind !== 'create')) {
-        const save = (who, body) => browser(brand, type, who, body, write, oid);
-        const current = await read();
-        const { metadata } = current;
-        const other = actor(denied);
-        const ordinary = !write.operation && !write.to;
-        let editor = user;
-        let editorProbe = scenario;
-        // A transition role can be forbidden to edit in place. Prove that
-        // denial, then check the ordinary save with an authorized editor.
-        const refusal = ordinary && to ? refusalStatus(user, current, write) : undefined;
-        if (refusal) {
-          refused(await save(user, metadata), refusal);
-          await check(from);
-          const candidates = cases.filter(c => c.type === type && c.from === from);
-          editorProbe = candidates.find(c => !refusalStatus(resolveActor(c), current, write));
-          assert(editorProbe, 'No authorized ordinary editor for this step');
-          editor = resolveActor(editorProbe);
-        }
-        const { blocks, restricted } = await enforce(current, editorProbe, write);
-        const { locked: protectedField, invalid: invalidField } = editorProbe;
-        if (ordinary) {
-          const rule = form.configuration.metadataWritePolicy?.[protectedField];
-          assert(
-            rule?.readOnly ||
-              (rule?.editRoles && !roleNames(editorProbe.allowed).some(name => rule.editRoles.includes(name)))
-          );
-          saved(await save(editor, { ...metadata, [protectedField]: 'rehearsal-' + oid }));
-          await check(from);
-        }
-        const expected = refusalStatus(other, current, write, restricted);
-        if (!ordinary || (!operation && !to)) assert(expected, 'Save probe needs a denied actor');
-        const response = await save(other, metadata);
-        if (expected) refused(response, expected);
-        else saved(response);
-        await check(from);
-        const empty = { ...metadata, [invalidField]: '' };
-        if (blocks) {
-          const rejected = await save(editor, empty);
-          assert.equal(rejected.meta?.outcome, 'not-saved');
-          assert.equal(rejected.status, 400);
-          checkedBlockingValidator = true;
-        } else {
-          // An accepted submission may transition. Keep the no-edit
-          // round trip on its original record and workflow step.
-          const copy = isolated(sample, brand, step);
-          await sails.models.record.create(copy);
-          saved(await browser(brand, type, editor, empty, write, copy.redboxOid));
-        }
-        await check(from);
-        saved(await save(editor, metadata));
-        await check(write.to ?? from);
+        await run(user, 'empty');
       }
     }
+  }
+  for (const result of outcomes.values()) {
+    if (result.ordinary) assert(result.locked, 'No authorized ordinary editor for this step');
+    assert(result.saved, 'No permitted save for this operation');
+    if (result.needsRefusal) assert(result.refused, 'No refused save for this operation');
   }
   if (!checkedBlockingValidator) throw new NoBlockingProbe('RECORD_NO_BLOCKING_VALIDATOR');
 }

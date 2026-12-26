@@ -197,6 +197,17 @@ async function inside() {
   await RecordType.update({ name: 'single' }).set({ workflowGuards: { saves: { draft: { roles: ['Admin'] } } } });
   await exerciseProbes({ records: shared, cases: [approve] });
   await RecordType.update({ name: 'single' }).set({
+    workflowGuards: { saves: { draft: { roles: ['Researcher'] } } },
+  });
+  const dual = { ...approve, allowed: ['Admin', 'Researcher'] };
+  await exerciseProbes({
+    records: shared,
+    cases: [
+      { ...dual, denied: 'Admin' },
+      { ...dual, denied: 'Researcher' },
+    ],
+  });
+  await RecordType.update({ name: 'single' }).set({
     workflowGuards: {},
     concurrentModification: { mode: 'last-write-wins' },
   });
@@ -227,10 +238,17 @@ async function inside() {
   await RecordType.update({ name: 'rdmp' }).set({
     workflowGuards: { saves: { review: mine }, transitions: { review: { final: mine } } },
   });
-  const combined = { allowed: ['Researcher', 'Admin'], denied: ['Researcher'], actorSource: 'creator' };
+  const combined = { allowed: 'Researcher', denied: 'Researcher', actorSource: 'creator' };
   await exerciseProbes({ records: editors, cases: [inReview, cases[1]].map(c => ({ ...c, ...combined })) });
-  // Editing requires Researcher and saving requires Admin.
+  await RecordType.update({ name: 'rdmp' }).set({
+    workflowGuards: {
+      initialStages: ['draft', 'review'],
+      transitions: { draft: { review: { condition: '<%= metadata.ready %>' } } },
+    },
+  });
+  await exerciseProbes({ records: shared, cases: [probe, { ...probe, invalid: 'ready' }] });
   await setReviewGuard({ roles: ['Admin'] });
+  // Editing requires Researcher and saving requires Admin.
   const joint = structuredClone(editors.filter(r => r.step === 'review'));
   for (const r of joint) r.snapshot.authorization.editRoles = ['Researcher'];
   await exerciseProbes({
@@ -249,7 +267,7 @@ async function inside() {
     await exerciseProbes({ records: editors, cases: [...scoped.filter(c => c.from === 'review'), reverse] });
   }
   await RecordType.update({ name: 'rdmp' }).set({ workflowGuards: { initialStages: ['draft'] } });
-  await assert.rejects(exerciseProbes({ records, cases: [probe] }), e => e.actual === 403 && e.expected === 'saved');
+  await assert.rejects(exerciseProbes({ records, cases: [probe] }), /No permitted save/);
   await RecordType.update({ name: 'rdmp' }).set({ workflowGuards: { initialStages: ['draft', 'review'] } });
   await RecordType.update({ name: 'single' }).set({
     recordValidation: { mode: 'enforce', operations: { create: { mode: 'shadow' } } },
@@ -279,6 +297,9 @@ async function inside() {
     const editorOnly = structuredClone(shared.filter(r => r.type === 'single'));
     for (const r of editorOnly) r.snapshot.authorization.editRoles = ['Admin'];
     await exerciseProbes({ records: editorOnly, cases: [approve] });
+    // Edit access short-circuits operation validation. Use a separate
+    // editable record to prove the operation itself refuses this actor.
+    await exerciseProbes({ records: shared, cases: [approve] });
     assert(roleDenials > 0);
   } finally {
     RecordValidationService.resolve = original;
@@ -325,10 +346,7 @@ async function inside() {
       },
     },
   });
-  await assert.rejects(
-    exerciseProbes({ records, cases: [probe] }),
-    e => e.actual === 'not-saved' && e.expected === 'saved'
-  );
+  await assert.rejects(exerciseProbes({ records, cases: [probe] }), /No authorized ordinary editor|No permitted save/);
   const bad = structuredClone(records);
   bad[0].snapshot.metadata.title = '';
   const unresolved = await diagnose({

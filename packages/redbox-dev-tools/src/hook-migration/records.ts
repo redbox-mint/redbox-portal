@@ -497,7 +497,6 @@ export async function recordEvidence(
         !samples.some(r => r.deleted) ||
         !samples.some(r => !r.deleted) ||
         !validate ||
-        json([test.allowed].flat().sort()) === json([test.denied].flat().sort()) ||
         test.from === test.to ||
         test.invalid === test.locked ||
         samples.some(

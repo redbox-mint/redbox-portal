@@ -22,6 +22,7 @@ const scenarios = z
       from: key,
       to: key.optional(),
       operation: key.optional(),
+      deniedActorSource: z.enum(['creator', 'firstEditor']).optional(),
       actorSource: z.enum(['creator', 'firstEditor']).optional(),
       allowed: actorRoles,
       denied: actorRoles,

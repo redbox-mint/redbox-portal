@@ -272,6 +272,9 @@ describe('reviewed upgrade constraints', () => {
       const multi = { ...probe, allowed: ['Researcher', 'Admin'], denied: ['Guest', 'Viewer'] };
       writeFileSync(file, JSON.stringify([multi]));
       assert.deepEqual(readScenarios(file), [multi]);
+      const peers = { ...probe, denied: probe.allowed, deniedActorSource: 'firstEditor', actorSource: 'creator' };
+      writeFileSync(file, JSON.stringify([peers]));
+      assert.deepEqual(readScenarios(file), [peers]);
       for (const actorSource of ['creator', 'firstEditor']) {
         writeFileSync(file, JSON.stringify([{ ...probe, actorSource }]));
         assert.equal(readScenarios(file)[0].actorSource, actorSource);

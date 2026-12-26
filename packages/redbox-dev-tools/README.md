@@ -525,7 +525,8 @@ JSON-LD `@context`. Include the original `authorization` in private samples
 for representative edit checks. Without it the probe uses step defaults.
 Use `"actorSource":"creator"` or `"actorSource":"firstEditor"` in a probe to
 give its isolated allowed actor each sample's `metaMetadata.createdBy` or
-first `authorization.edit` username. Missing identities fail verification.
+first `authorization.edit` username. Use `deniedActorSource` to select the
+second actor's identity in the same way. Missing identities fail verification.
 The rehearsal calls the browser controller for creates, updates and transitions.
 Before each mutation it opens the form and sends the returned fingerprint and
 entity tag. Offline bootstrap cannot establish native MongoDB index readiness
@@ -535,10 +536,15 @@ On a starting form it submits each button both before and after the first save.
 Check that the destination is an allowed initial stage when creating directly
 there. Both `allowed` and `denied` accept a role name or a nonempty array
 of distinct roles held by one user, such as `["Researcher","Admin"]`.
-For a restricted operation all denied roles must fall outside its role list even
-if record edit access would already refuse that actor.
-Authorization denials return 403. Failed workflow conditions return 400.
-The controller must refuse the save and leave metadata unchanged.
+Actors may share a role. For example, set both roles to `Researcher` and
+`actorSource` to `creator` to test a creator-only condition. Use separate
+probes for operation roles, edit access and workflow guards. A user can
+pass one check and fail another. Coverage is combined across probes.
+For each submitted payload, a separate core service evaluates the save
+through pre-save hooks and stops before the attachment journal. The real
+controller must match that decision. Refusals must preserve metadata and
+workflow stage. Successful saves must persist the expected metadata.
+Pre-save hooks can run twice, so use only the isolated rehearsal environment.
 Changes apply across brands sharing these definitions. Review every secondary
 brand separately and provision its forms, rules and workflow before use.
 The disposable runtime check exercises the default brand only.
