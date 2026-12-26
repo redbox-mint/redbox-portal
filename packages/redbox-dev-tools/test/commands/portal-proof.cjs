@@ -12,6 +12,7 @@ const core = file => require('@researchdatabox/redbox-core/dist/' + file);
 const { auth } = core('config/auth.config');
 const { assertUpgradeSettings, coreBootstrap } = core('bootstrap');
 const { createGeneratedBootstrap } = core('loader/bootstrapShimRuntime');
+const originalMigration = require('../../../../api/migrations/20261224T000000-core-path-rules');
 const migration = require('../../../../api/migrations/20261226T010000-complete-core-path-rules');
 const legacy = require('../resources/hook-migration/v4.6.1-auth-rules.json');
 const docker = (...args) => execFileSync('docker', args, { encoding: 'utf8', timeout: 60000 }).trim();
@@ -165,7 +166,7 @@ async function lift(db, url) {
       () => assertUpgradeSettings(appmode),
       coreBootstrap,
       [],
-      db.databaseName === 'fresh' ? [] : [migration]
+      db.databaseName === 'fresh' ? [] : [originalMigration, migration]
     );
     await new Promise((resolve, reject) => bootstrap(err => (err ? reject(err) : resolve())));
     const matrix = brands.map(brand => {
@@ -352,6 +353,41 @@ async function proof() {
         await form.indexes(),
         indexes.filter(i => i.name !== 'legacy_name')
       );
+    }
+    // Restore both v4 brands with different intentional restrictions.
+    const restricted = client.db('restricted');
+    await restricted.collection('brandingconfig').insertMany(brands);
+    await restricted.collection('role').insertMany(roles);
+    const librarianIds = roles.filter(role => role.name === 'Librarians').map(role => role._id);
+    const records = rows.filter(
+      row => row.path !== '/:branding/:portal/record(/*)' || !librarianIds.some(id => id.equals(row.role))
+    );
+    records.push({
+      branding: brands[1]._id,
+      role: librarianIds[1],
+      path: '/:branding/:portal/record/view(/*)',
+      can_read: true,
+    });
+    records.push({
+      branding: brands[0]._id,
+      role: roles.find(role => role.name === 'Custom')._id,
+      path: '/:branding/:portal/admin/report/*',
+      can_read: true,
+    });
+    await restricted.collection('pathrule').insertMany(records);
+    for (let i = 0; i < 2; i++) {
+      await lift(restricted, url + 'restricted');
+      for (const name of ['default', 'second']) {
+        const brand = BrandingService.getBrand(name);
+        const librarian = brand.roles.find(role => role.name === 'Librarians');
+        assert.equal(policy(brand, '/' + name + '/rdmp/record/edit/1', librarian), 403);
+        assert.equal(policy(brand, '/' + name + '/rdmp/recordmeta/rdmp', librarian), 403);
+        assert.equal(policy(brand, '/' + name + '/rdmp/record/view/1', librarian), name === 'second' ? 200 : 403);
+      }
+      const main = BrandingService.getDefault();
+      const custom = main.roles.find(role => role.name === 'Custom');
+      assert.equal(policy(main, '/default/rdmp/admin/report/example', custom), 200);
+      assert.equal(policy(main, '/default/rdmp/admin/report', custom), 403);
     }
     assert.equal(inventory().duplicateFormNames, 1);
     await db

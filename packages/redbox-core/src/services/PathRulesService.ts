@@ -22,40 +22,63 @@ import { mergeMap as flatMap, last } from 'rxjs/operators';
 import { Services as services } from '../CoreService';
 import { BrandingModel } from '../model/storage/BrandingModel';
 import { RoleModel } from '../model/storage/RoleModel';
-import { probes, routePattern } from './pathRuleProbes';
+import { probes, runtimePatterns } from './pathRuleProbes';
 import { default as UrlPattern } from 'url-pattern';
 
 
 // Case-sensitive v4.6.1 auth.rules coverage, before brand customisation.
-const legacyPaths = [
-  '/:branding/:portal/workspaces(/*)',
-  '/:branding/:portal/record/delete(/*)',
-  '/:branding/:portal/record/destroy(/*)',
-  '/:branding/:portal/listDeletedRecords(/*)',
-  '/:branding/:portal/admin',
-  '/:branding/:portal/admin/reports',
-  '/:branding/:portal/admin/getReport',
-  '/:branding/:portal/admin/getReportResults',
-  '/:branding/:portal/admin/downloadReportCSV',
-  '/:branding/:portal/admin/report(/*)',
-  '/:branding/:portal/admin/export',
-  '/:branding/:portal/admin(/*)',
-  '/:branding/:portal/record(/*)',
-  '/:branding/:portal/recordmeta(/*)',
-  '/:branding/:portal/vocab(/*)',
-  '/:branding/:portal/external(/*)',
-  '/:branding/:portal/collection(/*)',
-  '/:branding/:portal/mint(/*)',
-  '/:branding/:portal/user/find(/*)',
-  '/:branding/:portal/user/profile',
-  '/:branding/:portal/dashboard(/*)',
-  '/:branding/:portal/researcher/home',
-  '/:branding/:portal/export(/*)',
-  '/:branding/:portal/appconfig(/*)',
-  '/:branding/:portal/asynch(/*)',
-  '/:branding/:portal/api(/*)',
-  '/:branding/:portal/home',
-].map(path => new UrlPattern(path));
+const legacyGrants: { path: string; role: string; can_update?: boolean; can_read?: boolean }[] = [
+  { path: '/:branding/:portal/workspaces(/*)', role: 'Admin', can_update: true },
+  { path: '/:branding/:portal/workspaces(/*)', role: 'Librarians', can_update: true },
+  { path: '/:branding/:portal/workspaces(/*)', role: 'Researcher', can_update: true },
+  { path: '/:branding/:portal/record/delete(/*)', role: 'Admin', can_update: true },
+  { path: '/:branding/:portal/record/destroy(/*)', role: 'Admin', can_update: true },
+  { path: '/:branding/:portal/listDeletedRecords(/*)', role: 'Admin', can_update: true },
+  { path: '/:branding/:portal/admin', role: 'Librarians', can_update: true },
+  { path: '/:branding/:portal/admin/reports', role: 'Librarians', can_update: true },
+  { path: '/:branding/:portal/admin/getReport', role: 'Librarians', can_update: true },
+  { path: '/:branding/:portal/admin/getReportResults', role: 'Librarians', can_update: true },
+  { path: '/:branding/:portal/admin/downloadReportCSV', role: 'Librarians', can_update: true },
+  { path: '/:branding/:portal/admin/report(/*)', role: 'Librarians', can_update: true },
+  { path: '/:branding/:portal/admin/export', role: 'Librarians', can_update: true },
+  { path: '/:branding/:portal/admin(/*)', role: 'Admin', can_update: true },
+  { path: '/:branding/:portal/record(/*)', role: 'Researcher', can_update: true },
+  { path: '/:branding/:portal/record(/*)', role: 'Librarians', can_update: true },
+  { path: '/:branding/:portal/recordmeta(/*)', role: 'Researcher', can_update: true },
+  { path: '/:branding/:portal/vocab(/*)', role: 'Researcher', can_read: true },
+  { path: '/:branding/:portal/external(/*)', role: 'Researcher', can_update: true },
+  { path: '/:branding/:portal/collection(/*)', role: 'Researcher', can_read: true },
+  { path: '/:branding/:portal/mint(/*)', role: 'Researcher', can_read: true },
+  { path: '/:branding/:portal/user/find(/*)', role: 'Researcher', can_read: true },
+  { path: '/:branding/:portal/user/profile', role: 'Researcher', can_read: true },
+  { path: '/:branding/:portal/dashboard(/*)', role: 'Researcher', can_update: true },
+  { path: '/:branding/:portal/researcher/home', role: 'Researcher', can_update: true },
+  { path: '/:branding/:portal/researcher/home', role: 'Librarians', can_update: true },
+  { path: '/:branding/:portal/export(/*)', role: 'Librarians', can_update: true },
+  { path: '/:branding/:portal/export(/*)', role: 'Admin', can_update: true },
+  { path: '/:branding/:portal/appconfig(/*)', role: 'Admin', can_update: true },
+  { path: '/:branding/:portal/asynch(/*)', role: 'Researcher', can_update: true },
+  { path: '/:branding/:portal/asynch(/*)', role: 'Librarians', can_update: true },
+  { path: '/:branding/:portal/api(/*)', role: 'Admin', can_update: true },
+  { path: '/:branding/:portal/home', role: 'Guest', can_read: true },
+];
+const legacyPaths = legacyGrants.map(rule => new UrlPattern(rule.path));
+
+/** Existing identities are never re-seeded. Require unchanged source grants for derived permissions. */
+export function canIntroduceGrant(path: string, role: string, rows: {
+  path: string; can_update?: boolean; can_read?: boolean; custom?: unknown
+}[]): boolean {
+  const metadata = role === 'Librarians' && path === '/:branding/:portal/recordmeta(/*)';
+  const source = metadata ? '/:branding/:portal/record(/*)' : path;
+  const sample = source.replace('(/*)', '').replace(/:\w+/g, 'probe');
+  return legacyGrants.every((grant, index) => {
+    if (grant.role !== role || !legacyPaths[index].match(sample)) return true;
+    if (grant.path === path) return false;
+    const matches = rows.filter(row => normalizeRulePath(row.path) === normalizeRulePath(grant.path));
+    return matches.length === 1 && matches[0].path === grant.path && !matches[0].custom &&
+      !!matches[0].can_update === !!grant.can_update && !!matches[0].can_read === !!grant.can_read;
+  });
+}
 
 type PathRuleModel = {
   path?: string;
@@ -129,6 +152,7 @@ export namespace Services {
                            }));
           } else {
               sails.log.verbose("Rules exists.");
+              if (sails.config.appmode?.portalUpgrade) return of(rules);
               return this.repairLibrarianMetadataDefault(rules, defRoles, defBrand);
           }
         }));
@@ -202,7 +226,7 @@ export namespace Services {
       const fresh = new PathRules();
       const newlyProtected: UrlPattern[] = [];
       const patterns = this.pathRules.filter(rule => rule.branding.id === brand.id)
-        .map(rule => routePattern(normalizeRulePath(rule.path ?? '')));
+        .flatMap(rule => runtimePatterns(normalizeRulePath(rule.path ?? '')));
       for (const rule of sails.config.auth.rules) {
         const roles = brand.roles.filter(role => role.name === rule.role);
         if (roles.length !== 1) throw Error('Portal upgrade requires a unique brand role for every configured rule.');
@@ -213,7 +237,7 @@ export namespace Services {
           pattern: new UrlPattern(normalizeRulePath(rule.path)),
           rule: { ...rule, branding: brand, role: roles[0] }
         });
-        patterns.push(routePattern(normalizeRulePath(rule.path)));
+        patterns.push(...runtimePatterns(normalizeRulePath(rule.path)));
       }
       const guest = RolesService.getDefUnathenticatedRole(brand);
       const freshGuest = brand.roles.find(role => role.name ===

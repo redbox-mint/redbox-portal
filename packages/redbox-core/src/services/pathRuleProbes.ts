@@ -1,11 +1,51 @@
+import UrlPattern from 'url-pattern';
+
 type RoutePattern = { parts: string[]; wildcard: boolean };
 
 export function routePattern(path: string): RoutePattern {
+  // A mandatory tail needs at least one segment after normalization.
+  if (path.endsWith('/*')) {
+    const base = routePattern(path.slice(0, -2));
+    return { parts: [...base.parts, ':tail'], wildcard: true };
+  }
   if (!/^\/(?:[\w.-]+|:[a-zA-Z0-9]+)(?:\/(?:[\w.-]+|:[a-zA-Z0-9]+))*(?:\(\/\*\))?$/.test(path))
     throw Error('Unsupported path rule');
   const wildcard = path.endsWith('(/*)');
   const parts = (wildcard ? path.slice(0, -4) : path).slice(1).split('/');
   return { parts, wildcard };
+}
+
+// Persisted rules support the complete url-pattern grammar. Use the matcher's
+// parsed tree for embedded parameters, escapes and nested optional groups.
+type Node = { tag: 'optional'; value: Node[] } | { tag: 'static' | 'named' | 'wildcard'; value: string };
+export function runtimePatterns(path: string): RoutePattern[] {
+  try {
+    return [routePattern(path)];
+  } catch {
+    const expand = (nodes: Node[]): string[] => {
+      let paths = [''];
+      for (const node of nodes) {
+        const values =
+          node.tag === 'optional' ? ['', ...expand(node.value)] : [node.tag === 'static' ? node.value : ':probe'];
+        if (paths.length * values.length > 256) throw Error('Review complex portal path rule');
+        paths = paths.flatMap(prefix => values.map(value => prefix + value));
+      }
+      return paths;
+    };
+    try {
+      const matcher = new UrlPattern(path);
+      return expand(Reflect.get(matcher, 'ast')).map(value => ({
+        parts: value
+          .replace(/^\//, '')
+          .split('/')
+          .map(part => (part === ':probe' ? part : part.replaceAll(':probe', 'probe'))),
+        wildcard: false,
+      }));
+    } catch {
+      sails.log.warn('Custom path requires manual access review.');
+      return [];
+    }
+  }
 }
 
 // Partition overlapping routes at each literal segment, plus a fresh value

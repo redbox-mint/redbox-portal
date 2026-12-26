@@ -1,9 +1,35 @@
 import assert from 'node:assert/strict';
-import { normalizeRulePath, auth, emitMigration, migrationHelperSource } from '../../src';
+import { probes, runtimePatterns } from '../../src/services/pathRuleProbes';
+import { canIntroduceGrant, normalizeRulePath, auth, emitMigration, migrationHelperSource } from '../../src';
+
+const legacy: { path: string; role: string }[] = require('../../../redbox-dev-tools/test/resources/hook-migration/v4.6.1-auth-rules.json');
+function seed(roles: { id: string; name: string; branding: string }[]) {
+  return roles.flatMap(role => legacy.filter((rule, i) => rule.role === role.name &&
+    legacy.findIndex(other => other.path === rule.path && other.role === rule.role) === i)
+    .map(rule => ({ ...rule, role: role.id, branding: role.branding })));
+}
 
 const migration = require('../../../../api/migrations/20261224T000000-core-path-rules');
 
 describe('core migration prerequisites', () => {
+  it('requires the unmodified legacy grant for derived paths and never re-seeds deleted grants', () => {
+    const path = '/:branding/:portal/api(/*)';
+    const derived = '/:branding/:portal/api/users/:id/links';
+    assert.equal(canIntroduceGrant(path, 'Admin', []), false);
+    for (const source of [[], [{ path, can_read: true }], [{ path, can_update: true, custom: 'reviewed' }]])
+      assert.equal(canIntroduceGrant(derived, 'Admin', source), false);
+    assert.equal(canIntroduceGrant(derived, 'Admin', [{ path, can_update: true }]), true);
+  });
+
+  it('distinguishes mandatory tails and expands optional embedded parameters', () => {
+    const mandatory = probes(runtimePatterns('/report/*'));
+    assert(!mandatory.has('/report'));
+    assert(mandatory.has('/report/probe'));
+    assert(probes(runtimePatterns('/report(/*)')).has('/report'));
+    const embedded = probes(runtimePatterns('/report(/item-:id)'));
+    assert(embedded.has('/report') && embedded.has('/report/item-probe'));
+  });
+
   it('exports the emitter and shared source', () => {
     assert.equal(typeof emitMigration, 'function');
     assert.match(migrationHelperSource, /visibilityExpression/);
@@ -21,7 +47,7 @@ describe('core migration prerequisites', () => {
     assert.equal(rows.length, 0);
     const paths = new Set(auth.rules.filter(rule => rule.role === 'Admin').map(rule => rule.path));
     const custom = { branding: 'a', role: 'a-admin', path: '/:branding/:portal/APP/BRANDING(/*)/', can_update: false };
-    rows.push({ ...custom });
+    rows.push({ ...custom }, ...seed(roles));
     await run();
     await run();
     assert.deepEqual(rows[0], custom);
@@ -35,7 +61,8 @@ describe('core migration prerequisites', () => {
     const complete = require('../../../../api/migrations/20261226T010000-complete-core-path-rules');
     const roles = ['a', 'b'].flatMap(branding => auth.roles.map(({ name }) => ({ name, branding, id: branding + name })));
     const custom = { branding: 'b', role: 'bLibrarians', path: '/:branding/:portal/RECORDMETA(/*)/', can_update: false };
-    const rows: Array<Record<string, unknown>> = [{ ...custom }];
+    const rows: Array<Record<string, unknown>> = [{ ...custom }, ...seed(roles)];
+    const initial = rows.slice();
     let interrupt = true;
     const run = (portalUpgrade = true) => complete.up({ context: { config: { appmode: { portalUpgrade } }, models: {
       role: { find: async () => roles },
@@ -43,12 +70,12 @@ describe('core migration prerequisites', () => {
         find: async () => rows,
         create: async (row: Record<string, unknown>) => {
           rows.push(row);
-          if (interrupt && rows.length === 12) throw Error('interrupted');
+          if (interrupt && rows.length === initial.length + 12) throw Error('interrupted');
         },
       },
     } } });
     await run(false);
-    assert.deepEqual(rows, [custom]);
+    assert.deepEqual(rows, initial);
     await assert.rejects(run(), /interrupted/);
     interrupt = false;
     await run();
