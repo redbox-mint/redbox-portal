@@ -67,10 +67,16 @@ async function withRoutes(
 describe('Fastify source-derived route inventory', function () {
   this.timeout(180_000);
   it('checks the full retained FM-002 inventory against its actual generator and executable source hashes', () => {
+    // nyc injects preloads during spawn. Clear them afterwards because FM-002 hashes function source.
+    const env = { LANG: 'C', TZ: 'UTC', NODE_DISABLE_COMPILE_CACHE: '1' };
+    const args = ['--no-experimental-strip-types', path.join(evidenceRoot, 'generate-FM-002.cjs'), '--check'];
+    const windows = process.platform === 'win32';
+    const assignments = Object.entries(env).map(([key, value]) => `${key}=${value}`);
+
     const result = spawnSync(
-      process.execPath,
-      ['--no-experimental-strip-types', path.join(evidenceRoot, 'generate-FM-002.cjs'), '--check'],
-      { cwd: repositoryRoot, timeout: 180_000, encoding: 'utf8' }
+      windows ? process.execPath : '/usr/bin/env',
+      windows ? args : ['-i', ...assignments, process.execPath, ...args],
+      { cwd: repositoryRoot, timeout: 180_000, encoding: 'utf8', env }
     );
     assert.ifError(result.error);
     assert.equal(result.status, 0, result.stdout + result.stderr);

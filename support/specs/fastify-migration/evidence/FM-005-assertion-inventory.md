@@ -1,6 +1,6 @@
 # FM-005 conditional-assertion scan reconciliation
 
-Source SHA-256: `fd223b3af4adfd0b23d7625f90731095ba6abeffd4df2468f9d37b14771898f8`
+Source SHA-256: `b4ab9bff34d093dc8e5a2c8da08118ef3ec52f8f566037e1b60a987560f53fe1`
 
 F2 candidate on F1 `56978ceb8c87dc2d149f74569f2d5e1e562e0e9c`, including FM-013. Run `FM-005-assertion-scan.cjs --check` against the matching tracked inputs.
 
@@ -2179,6 +2179,6 @@ Coordinates are one-based line and column. Each row groups a single source and d
 | `packages/redbox-core/test/http/fastify/routes-differential.test.ts` | `451:3, 562:13, 566:13, 569:15, 571:13, 578:15, 658:15, 661:15, 697:15, 700:15, 1220:11, 1258:13, 1526:21, 1527:21` | O | Require the intended branch and an independent assertion for each expected outcome. |
 | `packages/redbox-core/test/http/fastify/routes-differential.test.ts` | `572:13, 597:3, 604:3, 614:9, 622:11, 643:11, 730:3, 731:5, 735:13, 816:9, 817:11, 818:13, 840:19, 885:5, 886:7, 887:9, 888:11, 931:3, 932:5, 938:11, 939:13, 949:11, 1018:13, 1035:7, 1036:9, 1055:15, 1070:5, 1085:3, 1100:9, 1101:11, 1113:3, 1118:9, 1182:3, 1212:3, 1213:5, 1214:7, 1278:7, 1314:3, 1381:5, 1404:3, 1460:5, 1461:7, 1462:9, 1549:3, 1550:5, 1551:7, 1564:7, 1594:13, 1595:15, 1620:3` | F | Direct nonempty array at the loop. Fixed iteration input only. |
 | `packages/redbox-core/test/http/fastify/routes-differential.test.ts` | `749:17, 833:19, 902:17, 1050:15, 1469:15` | O | Force the expected error and require rejection if the operation succeeds. |
-| `packages/redbox-core/test/http/fastify/routes.test.ts` | `90:5, 152:7, 197:3, 225:3, 279:7, 292:7, 303:7, 315:3, 318:9, 331:7, 340:3, 381:5, 382:7, 390:3, 412:3, 420:5, 426:5, 431:3, 432:5, 433:7, 441:11, 451:3, 506:5, 522:5, 564:3, 615:5, 633:5, 748:5, 756:5, 757:7, 817:9` | F | Direct nonempty array at the loop. Fixed iteration input only. |
-| `packages/redbox-core/test/http/fastify/routes.test.ts` | `104:5, 117:5, 144:5, 233:3, 246:9, 255:13, 376:3, 378:7, 402:9` | O | Verify expected membership and require the loop body to run for every intended case. |
-| `packages/redbox-core/test/http/fastify/routes.test.ts` | `156:7, 253:11, 256:15, 257:15, 260:13, 405:11, 528:7, 577:9` | O | Require the intended branch and an independent assertion for each expected outcome. |
+| `packages/redbox-core/test/http/fastify/routes.test.ts` | `96:5, 158:7, 203:3, 231:3, 285:7, 298:7, 309:7, 321:3, 324:9, 337:7, 346:3, 387:5, 388:7, 396:3, 418:3, 426:5, 432:5, 437:3, 438:5, 439:7, 447:11, 457:3, 512:5, 528:5, 570:3, 621:5, 639:5, 754:5, 762:5, 763:7, 823:9` | F | Direct nonempty array at the loop. Fixed iteration input only. |
+| `packages/redbox-core/test/http/fastify/routes.test.ts` | `110:5, 123:5, 150:5, 239:3, 252:9, 261:13, 382:3, 384:7, 408:9` | O | Verify expected membership and require the loop body to run for every intended case. |
+| `packages/redbox-core/test/http/fastify/routes.test.ts` | `162:7, 259:11, 262:15, 263:15, 266:13, 411:11, 534:7, 583:9` | O | Require the intended branch and an independent assertion for each expected outcome. |
