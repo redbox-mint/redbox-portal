@@ -53,7 +53,7 @@ describe('PathRulesService', function() {
 
   describe('bootstrap', function() {
     it('should load existing rules', async function() {
-      const existingRules = [{ id: 'rule1', path: '/foo' }];
+      const existingRules = [{ id: 'rule1', path: '/foo', branding: { id: 'brand1' } }];
       
       const findStub = sinon.stub().returns({
         populate: sinon.stub().returns({
@@ -69,6 +69,38 @@ describe('PathRulesService', function() {
       });
       
       expect(result).to.deep.equal(existingRules);
+    });
+
+    it('resumes at every configured grant and completion write without collapsing hook permissions', async function() {
+      const brand = { id: 'brand1', name: 'default', roles: [{ id: 'role1', name: 'Researcher' }] };
+      const base = { role: 'Researcher', path: '/:branding/:portal/query/vocab(/*)' };
+      const grants = [{ ...base, can_read: true }, { ...base, can_update: true },
+        { ...base, can_update: true, custom: 'hook' }];
+      mockSails.config.auth.rules = grants;
+      // Each cut simulates a crash immediately before a row or marker is persisted.
+      for (let cut = 0; cut < grants.length + 2; cut++) {
+        let writes = 0;
+        const stop = () => { if (writes++ === cut) throw Error('interrupt'); };
+        const rows: any[] = [];
+        const ledger = createRuleLedger();
+        mockSails.models.migration = { ...ledger, create: async (entry: { name: string }) => {
+          stop();
+          return ledger.create(entry);
+        } };
+        const query: any = { populate: () => query, exec: (cb: any) => cb(null, rows.slice()) };
+        (global as any).PathRule.find = () => query;
+        (global as any).PathRule.create = (row: any) => ({ exec: (cb: any) => {
+          stop();
+          rows.push({ ...row, role: brand.roles[0], branding: brand });
+          cb(null, row);
+        } });
+        const lift = () => firstValueFrom(new Services.PathRules().bootstrap(null, brand.roles));
+        await require('node:assert/strict').rejects(lift(), /interrupt/);
+        await lift();
+        await lift();
+        expect(rows.map(({ role, branding, seedMigration, ...rule }) => ({ ...rule, role: role.name })))
+          .to.deep.equal(grants);
+      }
     });
 
     it('should seed rules if missing', async function() {
@@ -167,6 +199,30 @@ describe('PathRulesService', function() {
           expect(evidence()).to.deep.equal(before);
         });
       }
+    }
+
+    for (const stage of ['grant', 'marker']) {
+      it('resumes immediately before the metadata repair ' + stage, async function() {
+        const ledger = mockSails.models.migration;
+        if (stage === 'grant') {
+          (global as any).PathRule.create.onFirstCall().throws(Error('interrupted'));
+        } else {
+          const save = ledger.create;
+          let interrupt = true;
+          ledger.create = async (entry: { name: string }) => {
+            if (interrupt && entry.name.includes(':bootstrap:')) {
+              interrupt = false;
+              throw Error('interrupted');
+            }
+            return save(entry);
+          };
+        }
+        const lift = () => firstValueFrom(new Services.PathRules().bootstrap(null, [librarian, researcher]));
+        await require('node:assert/strict').rejects(lift(), /interrupted/);
+        await lift();
+        await lift();
+        expect(rows.filter(row => row.path === metadataPath && row.role.id === librarian.id)).to.have.length(1);
+      });
     }
 
     it('repairs the stock upgrade once and reloads authorization without changing existing rules', async function() {

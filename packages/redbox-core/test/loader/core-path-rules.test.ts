@@ -100,6 +100,37 @@ describe('core migration prerequisites', () => {
     assert.deepEqual(rows, withdrawn);
   });
 
+  it('resumes before each backfill grant and its final ledger write', async function() {
+    this.timeout(30000);
+    const roles = auth.roles.map(({ name }) => ({ name, branding: 'a', id: 'a' + name }));
+    const initial = seed(roles);
+    const expected = auth.rules.filter(rule => newlyProtectedPaths.includes(rule.path));
+    for (let cut = 0; cut <= expected.length; cut++) {
+      const rows: Array<Record<string, unknown>> = initial.slice();
+      const ledger = createRuleLedger();
+      let writes = 0;
+      const stop = () => { if (writes++ === cut) throw Error('interrupted'); };
+      const models = {
+        brandingconfig: { find: async () => [{ name: 'a', id: 'a' }] },
+        role: { find: async () => roles },
+        migration: { ...ledger, create: async (entry: { name: string }) => {
+          stop();
+          return ledger.create(entry);
+        } },
+        pathrule: { find: async () => rows, create: async (row: Record<string, unknown>) => {
+          stop();
+          rows.push(row);
+        } },
+      };
+      const run = () => migration.up({ context: { models } });
+      await assert.rejects(run(), /interrupted/);
+      await run();
+      await run();
+      assert.equal(rows.length, initial.length + expected.length);
+      assert.equal(writes, expected.length + 2);
+    }
+  });
+
   it('resumes after a partial write without changing covered paths for either brand', async () => {
     const complete = require('../../../../api/migrations/20261226T010000-complete-core-path-rules');
     const roles = ['a', 'b'].flatMap(branding => auth.roles.map(({ name }) => ({ name, branding, id: branding + name })));

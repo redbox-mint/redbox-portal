@@ -82,6 +82,8 @@ export function uncoveredCorePaths(stored: string[], brandName?: string): Set<st
   return uncovered;
 }
 
+// The existing bootstrap marker records only the legacy metadata repair.
+const seedCompletion = (brandId: string) => 'core-path-rules:v5:seed:' + brandId;
 export const pathRuleCompletion = (brandId: string) => 'core-path-rules:v5:bootstrap:' + brandId;
 
 type PathRuleModel = {
@@ -108,6 +110,47 @@ type RoleLike = {
 /** Sails matches paths case-insensitively and permits a trailing slash. */
 export function normalizeRulePath(path: string): string {
   return (path.length > 1 ? path.replace(/\/$/, '') : path).toLowerCase();
+}
+
+type Grant = {
+  path: string; role: string; branding: string; seedMigration?: string;
+  can_read?: boolean; can_write?: boolean; can_update?: boolean; custom?: string;
+};
+
+function grantKey(row: Grant): string {
+  return JSON.stringify([row.branding, row.role, row.path, !!row.can_read, !!row.can_write,
+    !!row.can_update, row.custom ?? '']);
+}
+
+/** Shared by registered migrations and brands first seen after migration. */
+export async function backfillBrandPaths(
+  models: typeof sails.models, brand: { id: string; name: string }, roles: RoleLike[],
+  rows: Grant[], source: string
+): Promise<boolean> {
+  const branding = brand.id;
+  const name = 'core-path-rules:v5:backfill:' + branding;
+  const ledger = models.migration!;
+  if (await ledger.findOne({ name })) return false;
+  // Bootstrap owns empty brands and interrupted configured seeds.
+  if (!rows.length || (rows.some(row => row.seedMigration === seedCompletion(branding)) &&
+      !await ledger.findOne({ name: seedCompletion(branding) }))) return false;
+  const prior = rows.filter(row => row.seedMigration !== source);
+  const coverage = uncoveredCorePaths(prior.map(row => row.path), brand.name);
+  const keys = new Set(rows.map(grantKey));
+  let changed = false;
+  for (const actor of roles) {
+    for (const rule of coreAuth.rules) {
+      if (rule.role !== actor.name || !coverage.has(rule.path)) continue;
+      const grant = { ...rule, branding, role: actor.id, seedMigration: source };
+      const key = grantKey(grant);
+      if (keys.has(key)) continue;
+      await models.pathrule!.create(grant);
+      keys.add(key);
+      changed = true;
+    }
+  }
+  await ledger.create({ name, source, ranAt: Date.now() });
+  return changed;
 }
 
 export namespace Services {
@@ -145,25 +188,40 @@ export namespace Services {
         ? BrandingService.getAvailable().map(name => BrandingService.getBrand(name))
         : [defBrand];
       for (const brand of brands) {
-        const name = pathRuleCompletion(brand.id);
-        if (await ledger.findOne({ name })) continue;
-        // A completed seed or skipped repair is also final. Never infer a new
-        // installation from the absence of grants after this point.
-        if (brand.id === defBrand.id && (!rules.length || rules.some(rule => rule.seedMigration === name))) {
-          for (const rule of sails.config.auth.rules) {
-            const role = RolesService.getRoleWithName(defRoles as RoleModel[], rule.role);
-            if (rules.some(row => row.branding.id === brand.id && row.role.id === role?.id &&
-                normalizeRulePath(row.path ?? '') === normalizeRulePath(rule.path))) continue;
-            await firstValueFrom(super.getObservable(PathRule.create({
-              ...rule, role: role?.id ?? '', branding: brand.id, seedMigration: name
-            })));
+        const roles = brand.id === defBrand.id ? defRoles : brand.roles;
+        const stored = () => rules.filter(row => row.branding?.id === brand.id).map(row => ({
+          ...row, branding: brand.id, role: row.role?.id, path: row.path ?? '',
+          custom: row.custom as string | undefined
+        }));
+        const seed = seedCompletion(brand.id);
+        const repair = pathRuleCompletion(brand.id);
+        const repaired = await ledger.findOne({ name: repair });
+        if (!await ledger.findOne({ name: seed })) {
+          const rows = stored();
+          // Older bootstrap markers also protect deliberate removal of every grant.
+          if (!repaired && (!rows.length || rows.some(row => row.seedMigration === seed))) {
+            const keys = new Set(rows.map(grantKey));
+            for (const rule of sails.config.auth.rules) {
+              const role = RolesService.getRoleWithName(roles as RoleModel[], rule.role);
+              if (!role) throw Error('Cannot seed path rule without its configured brand role.');
+              const grant = { ...rule, role: role.id, branding: brand.id, seedMigration: seed };
+              const key = grantKey(grant);
+              if (keys.has(key)) continue;
+              await firstValueFrom(super.getObservable(PathRule.create(grant)));
+              keys.add(key);
+            }
+            rules = await firstValueFrom(this.loadRules());
           }
-          rules = await firstValueFrom(this.loadRules());
-        } else {
-          const roles = brand.id === defBrand.id ? defRoles : brand.roles;
-          rules = await firstValueFrom(this.repairLibrarianMetadataDefault(rules, roles, brand));
+          await ledger.create({ name: seed, source: 'PathRulesService', ranAt: Date.now() });
         }
-        await ledger.create({ name, source: 'PathRulesService', ranAt: Date.now() });
+        if (!repaired) {
+          rules = await firstValueFrom(this.repairLibrarianMetadataDefault(rules, roles, brand));
+          await ledger.create({ name: repair, source: 'PathRulesService', ranAt: Date.now() });
+        }
+        if (sails.config.appmode?.portalUpgrade && process.env.REDBOX_SKIP_MIGRATIONS !== 'true' &&
+            await backfillBrandPaths(sails.models, brand, roles, stored(), 'PathRulesService:backfill')) {
+          rules = await firstValueFrom(this.loadRules());
+        }
       }
       return rules;
     }

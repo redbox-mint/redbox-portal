@@ -286,6 +286,41 @@ async function proof() {
     assert.equal(rows[0].path, '/:branding/:portal/workspaces(/*)');
     rows[0].can_update = false;
     rows[0].can_read = true;
+    // A dashboard preflight can run before migrations, and brands can arrive
+    // after both registered migrations have finished.
+    for (const legacyBrand of [true, false]) {
+      const later = client.db('later' + legacyBrand);
+      const start = () => lift(later, url + later.databaseName);
+      const addBrand = async (brand, withRules) => {
+        await later.collection('brandingconfig').insertOne(brand);
+        await later.collection('role').insertMany(roles.filter(role => role.branding.equals(brand._id)));
+        if (withRules) await later.collection('pathrule').insertMany(rows.filter(row => row.branding.equals(brand._id)));
+      };
+      await addBrand(brands[0], true);
+      process.env.REDBOX_SKIP_MIGRATIONS = 'true';
+      try {
+        await assert.rejects(start(), /access mismatches/);
+        assert.equal(await later.collection('migration').countDocuments({ name: /:backfill:/ }), 0);
+      } finally {
+        delete process.env.REDBOX_SKIP_MIGRATIONS;
+      }
+      await start();
+      await start();
+      await addBrand(brands[1], legacyBrand);
+      for (let i = 0; i < 2; i++) {
+        await start();
+        for (const brand of brands) {
+          const count = await later.collection('pathrule').countDocuments({
+            branding: brand._id, path: '/:branding/:portal/query/vocab(/*)',
+          });
+          assert.equal(count, 3);
+          assert.equal(policy(BrandingService.getBrand(brand.name), '/' + brand.name + '/rdmp/query/vocab/item'), 403);
+        }
+        for (const stage of ['seed', 'bootstrap', 'backfill']) {
+          assert.equal(await later.collection('migration').countDocuments({ name: new RegExp(':' + stage + ':') }), 2);
+        }
+      }
+    }
     // The default brand already has equivalent protection through a literal URL.
     const literal = {
       branding: brands[0]._id,
