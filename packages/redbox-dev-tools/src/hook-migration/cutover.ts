@@ -53,22 +53,25 @@ function mapping(plan: Plan, name: string) {
         f.subject &&
         (lower === f.subject.toLowerCase() || lower.startsWith(f.subject.toLowerCase() + '.'))
     );
-  const target = unsupported
-    ? 'no confirmed v5 equivalent'
-    : brand
-      ? 'AppConfig.' + brandedSettings[brand] + ' (review per-brand schema)'
-      : !move
-        ? source + ' (confirm reader)'
-        : !move[1]
-          ? 'no confirmed v5 equivalent'
-          : [move[1]]
-              .flat()
-              .map(k => k + source.slice(move[0].length))
-              .join(', ');
+  const queueStore = ['agendaqueue.options.db.address', 'agendaqueue.options.db'].includes(lower);
+  const target = queueStore
+    ? 'agendaQueue.options.db (string URI, review the effective queue store)'
+    : unsupported
+      ? 'no confirmed v5 equivalent'
+      : brand
+        ? 'AppConfig.' + brandedSettings[brand] + ' (review per-brand schema)'
+        : !move
+          ? source + ' (confirm reader)'
+          : !move[1]
+            ? 'no confirmed v5 equivalent'
+            : [move[1]]
+                .flat()
+                .map(k => k + source.slice(move[0].length))
+                .join(', ');
   const flip = plan.findings.some(
     f => f.code === 'OVERRIDE_FLIPPED' && [f.subject, f.scope?.join('.')].some(s => s?.toLowerCase() === lower)
   );
-  return { unsupported, line: '- ' + name + ' → ' + target + (flip ? ' (precedence flips)' : '') };
+  return { queueStore, unsupported, line: '- ' + name + ' → ' + target + (flip ? ' (precedence flips)' : '') };
 }
 
 function dispositions(plan: Plan, verified: boolean) {
@@ -320,6 +323,8 @@ export function cutover(file: string, evidence?: string, dry = false, scenarios?
     ...review.imageEnv.map(e => e.name).filter(n => /^sails_[\w@.-]+$/.test(n)),
   ]);
   const mappings = Array.from(names, n => mapping(plan, n));
+  if (mappings.some(m => m.queueStore) && (runs.length < 2 || runs.slice(-2).some(run => !run.queueStoreReviewed)))
+    portal.add('QUEUE_STORE_REVIEW');
   if (mappings.some(m => m.unsupported)) portal.add('NO_V5_READER');
   const ready = !(hook.size || data.size || portal.size);
   const last = runs.at(-1);
@@ -353,6 +358,9 @@ export function cutover(file: string, evidence?: string, dry = false, scenarios?
     'Pending jobs needing review — ' +
       (before?.unverifiedJobs?.map(j => display(j.name) + ' (' + j.count + ')').join(', ') ||
         (before?.unverifiedJobs ? 'none' : 'unknown')),
+    'Disabled unlocked recurring schedules — ' +
+      (before?.disabledSchedules?.map(display).join(', ') || (before?.disabledSchedules ? 'none' : 'unknown')),
+    'For a separate Agenda store verify the effective database and collection, drain it and check pending jobs there. A nested db.address falls back to the portal database.',
     'Pending jobs — ' + (before ? before.jobs.map(display).join(', ') || 'none' : 'unknown'),
     ...(before
       ? candidates(before).map(i => {

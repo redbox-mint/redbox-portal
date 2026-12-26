@@ -272,7 +272,7 @@ async function proof() {
     const fresh = client.db('fresh');
     const brands = ['default', 'second'].map(name => ({ _id: new ObjectId(), name }));
     const roles = brands.flatMap(b =>
-      [...auth.roles, { name: 'Custom' }].map(r => ({ ...r, _id: new ObjectId(), branding: b._id }))
+      [...auth.roles, { name: 'Custom' }, { name: 'Chief Investigator' }].map(r => ({ ...r, _id: new ObjectId(), branding: b._id }))
     );
     for (const database of [fresh, db]) {
       await database.collection('brandingconfig').insertMany(database === fresh ? brands.slice(0, 1) : brands);
@@ -410,7 +410,20 @@ async function proof() {
     await storage.collection('record').insertOne({ metaMetadata: { type: 'rdmp' }, workflow: { stage: 'draft' } });
     for (const name of ['fs.files', 'fs.chunks']) await storage.createCollection(name);
     await storage.collection('deletedrecord').insertOne({deletedRecordMetadata:{metaMetadata:{type:'rdmp'},workflow:{stage:'draft'}}});
+    const bucket = new (require('mongodb').GridFSBucket)(storage);
+    const upload = bucket.openUploadStream('private-value');
+    const done = require('node:events').once(upload,'finish');
+    upload.end(Buffer.alloc(350000));
+    await done;
     const before = inventory();
+    assert(before.capture.brandRoles.some(r=>r.role==='Chief Investigator'));
+    assert.equal(before.capture.buckets[0].chunks,2);
+    const chunks = storage.collection('fs.chunks');
+    const chunk = await chunks.findOne({n:1});
+    await chunks.updateOne({_id:chunk._id},{$set:{data:Buffer.alloc(1)}});
+    assert(inventory().capture.missing.includes('gridfs-layout'));
+    await chunks.replaceOne({_id:chunk._id},chunk);
+    fs.writeFileSync(path.join(scratch, 'capture.json'),JSON.stringify(before.capture));
     assert.equal(before.capture.dashboards.length, 4);
     fs.copyFileSync(path.join(scratch, 'capture.json'), path.join(scratch, 'before.json'));
     assert(before.capture.jobs.includes('MoveCompletedJobsToHistory'));
@@ -472,6 +485,16 @@ async function proof() {
     await new (core('services/figshare-v2/admin-preview-store').MongoFigshareAdminPreviewStore)(storage).ensureIndexes();
     await new (core('services/figshare-v2/sync-store').FigshareSyncStore)(db).ensureIndexes();
     await core('services/figshare-v2/admin-queue-indexes').ensureFigshareQueueIndexes(storage,'record',db);
+    const disabled = {disabled:true,nextRunAt:new Date(),repeatInterval:'5 minutes'};
+    await db.collection('agendaJobs').insertMany([
+      {...disabled,name:'MoveCompletedJobsToHistory'},
+      {...disabled,name:'locked',lockedAt:new Date()},
+      {name:'once',disabled:true,nextRunAt:new Date()}
+    ]);
+    const schedules = inventory().capture;
+    assert.deepEqual(schedules.disabledSchedules,['MoveCompletedJobsToHistory']);
+    assert.deepEqual(schedules.jobs.sort(),['locked','once']);
+    await db.collection('agendaJobs').deleteMany({name:{$in:['locked','once']}});
     const post = inventory().capture;
     assert.deepEqual(post.missing,[]);
     fs.copyFileSync(path.join(scratch, 'capture.json'), path.join(scratch, '1.post.json'));

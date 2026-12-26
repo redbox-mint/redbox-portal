@@ -1218,6 +1218,15 @@ elsewhere before regenerating. The CLI never starts, stops, backs up or connects
    access check against captured permissions. Hook-specific rules still need lifted checks.
    Refresh both captures with the current script. Unknown partial filters require review.
    Resolve unsupported deployment variables before capturing names again. Unexpected changes block.
+   Replace `sails_agendaQueue__options__db__address` with `sails_agendaQueue__options__db`
+   (the URI string). The old nested object silently falls back to the portal datastore.
+   When either name is present, record `queueStoreReviewed: true` in each trial only after
+   checking the effective database and collection and separately verifying a drained queue
+   there. The script reads portal.agendaJobs. It reports disabled unlocked recurring
+   schedules separately. Locked jobs and scheduled one-offs still need review.
+   The inventory reads every GridFS bucket to compare chunk counts, ordinal sequence and
+   byte lengths with each file declaration. The aggregate fingerprint excludes payloads.
+   Keep the separate download checksum checks to detect same-length content changes.
    Separately compare admin edits and references, open/save without changes and checksum a download
    for each populated target type/stage, check allowed and denied paths against fresh v5 for every
    brand and role, validate attachment names, MIME types and uploads, and check reports and integrations.

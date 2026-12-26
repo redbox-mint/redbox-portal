@@ -58,6 +58,8 @@ describe('cutover rehearsal evidence', function () {
       dashboardOverrides: ['a'.repeat(64)],
       dashboards: [{ collection: 'dashboardtype', id: 'a'.repeat(64), contents: 'b'.repeat(64) }],
       records: [{ type: 'rdmp', step: 'draft', count: 2 }],
+      disabledSchedules: ['MoveCompletedJobsToHistory'],
+      buckets: [{ bucket: 'fs', chunks: 0, count: 0, bytes: 0, fingerprint: '1'.repeat(64) }],
       attachments: { store: 'fs', count: 0, bytes: 0 },
       collections: [
         'brandingconfig',
@@ -123,7 +125,7 @@ describe('cutover rehearsal evidence', function () {
       const unsupported = cutover(file('review/plan.json'));
       assert.match(unsupported.markdown, /NO_V5_READER/);
       assert.match(unsupported.markdown, /no confirmed v5 equivalent/);
-      fs.writeFileSync(file('names'), '');
+      fs.writeFileSync(file('names'), 'sails_agendaQueue__options__db__address');
       fs.writeFileSync(
         file('base/config/retired.js'),
         "exports.form={forms:{retired:{fields:[{class:'TextField',definition:{name:'retired'}}]}}};"
@@ -214,6 +216,7 @@ describe('cutover rehearsal evidence', function () {
           administrator: true,
           attachmentsVerified: true,
           reindexComplete: true,
+          queueStoreReviewed: true,
           dataVerified: true,
           portalVerified: true,
           indexes: [],
@@ -221,6 +224,8 @@ describe('cutover rehearsal evidence', function () {
         });
         const result = check();
         assert.equal(result.ready, i === 2, result.markdown);
+        assert.match(result.markdown, /sails_agendaQueue__options__db__address → agendaQueue.options.db /);
+        assert.match(result.markdown, /Disabled unlocked recurring schedules — MoveCompletedJobsToHistory/);
         assert.equal(result.results[0].counts.intentionallyExcluded, 1);
       }
       write('review/record-scenarios.json', [{ ...scenarios[0], denied: 'Researcher' }]);
@@ -299,6 +304,7 @@ describe('cutover rehearsal evidence', function () {
       }
       for (const patch of [
         { manualFixes: 1 },
+        { queueStoreReviewed: false },
         { migrationSeconds: null },
         { solrAfter: null },
         { restoreSeconds: 101 },
@@ -325,6 +331,9 @@ describe('cutover rehearsal evidence', function () {
       for (const patch of [
         { dashboards: [{ ...before.dashboards![0], contents: 'd'.repeat(64) }] },
         { collections: changed },
+        { buckets: [] },
+        { buckets: [{ ...before.buckets![0], chunks: 1 }] },
+        { buckets: [{ ...before.buckets![0], fingerprint: '3'.repeat(64) }] },
         { capturedAt: date(250) },
         { deleted: [] },
         { legacyForms: [], unbrandedForms: 0 },

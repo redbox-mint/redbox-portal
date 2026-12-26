@@ -1,3 +1,4 @@
+import { validRoleName, isRoleName } from './role-name';
 import { shipped } from './portal-indexes';
 import { sensitive } from './static-config';
 import { readFileSync } from 'node:fs';
@@ -25,7 +26,8 @@ async function capture(
   credentials: RegExp,
   allowed: string[],
   noInput: string[],
-  known: string[]
+  known: string[],
+  validRole: typeof validRoleName
 ) {
   const missing: string[] = [];
   function label(value: unknown) {
@@ -33,6 +35,7 @@ async function capture(
     missing.push('redacted');
     return 'redacted';
   }
+  const roleLabel = (value: unknown) => (validRole(value, credentials) ? value : label(null));
   const words = new Set(allowed);
   function route(value: unknown) {
     if (typeof value !== 'string' || !value.startsWith('/') || value.length > 255) return label(null);
@@ -169,7 +172,7 @@ async function capture(
   const grants: any[] = [];
   const rules = (await read('rules', async () => portal.pathrule.find({}).toArray())).map(r => {
     const role = roles.get(String(r.role));
-    const row = { path: route(r.path), role: label(role?.name) };
+    const row = { path: route(r.path), role: roleLabel(role?.name) };
     const brand = brandIds.get(String(r.branding));
     if (brand && String(role?.branding) === String(r.branding)) {
       grants.push({
@@ -217,7 +220,104 @@ async function capture(
       .toArray()
   );
   const attachments = { store: 'fs', count: Number(files[0]?.count ?? 0), bytes: Number(files[0]?.bytes ?? 0) };
-  const pending = { $or: [{ nextRunAt: { $ne: null } }, { lockedAt: { $ne: null } }] };
+  // Group inside MongoDB so no file names, IDs or chunk contents leave the capture.
+  const buckets = [];
+  const bucketNames = new Set(
+    collections
+      .filter(c => c.store === 'storage' && /\.(files|chunks)$/.test(c.name))
+      .map(c => c.name.replace(/\.(files|chunks)$/, ''))
+  );
+  for (const bucket of bucketNames) {
+    const sum = require('crypto').createHash('sha256');
+    let chunks = 0,
+      count = 0,
+      bytes = 0;
+    const cursor = storage
+      .getCollection(bucket + '.files')
+      .aggregate([
+        { $sort: { _id: 1 } },
+        { $project: { length: 1, chunkSize: 1 } },
+        {
+          $lookup: {
+            from: bucket + '.chunks',
+            let: { file: '$_id', size: '$chunkSize', length: '$length' },
+            pipeline: [
+              { $match: { $expr: { $eq: ['$files_id', '$$file'] } } },
+              {
+                $project: {
+                  n: 1,
+                  bytes: {
+                    $cond: [
+                      { $and: [{ $eq: [{ $type: '$data' }, 'binData'] }, { $eq: [{ $type: '$n' }, 'int'] }] },
+                      { $binarySize: '$data' },
+                      -1,
+                    ],
+                  },
+                  expected: { $min: ['$$size', { $subtract: ['$$length', { $multiply: ['$n', '$$size'] }] }] },
+                },
+              },
+              {
+                $group: {
+                  _id: '$n',
+                  copies: { $sum: 1 },
+                  bytes: { $sum: '$bytes' },
+                  invalid: { $sum: { $cond: [{ $ne: ['$bytes', '$expected'] }, 1, 0] } },
+                },
+              },
+              {
+                $group: {
+                  _id: null,
+                  count: { $sum: 1 },
+                  min: { $min: '$_id' },
+                  max: { $max: '$_id' },
+                  copies: { $sum: '$copies' },
+                  bytes: { $sum: '$bytes' },
+                  invalid: { $sum: '$invalid' },
+                },
+              },
+            ],
+            as: 'summary',
+          },
+        },
+      ]);
+    while (await cursor.hasNext()) {
+      const row = await cursor.next();
+      const length = Number(row.length),
+        size = Number(row.chunkSize);
+      const stats = row.summary[0];
+      const n = Number(stats?.count ?? 0);
+      if (
+        !Number.isSafeInteger(length) ||
+        length < 0 ||
+        !Number.isSafeInteger(size) ||
+        size <= 0 ||
+        n !== Math.ceil(length / size) ||
+        Number(stats?.bytes ?? 0) !== length ||
+        (stats && (stats.invalid || stats.copies !== n || stats.min !== 0 || stats.max !== n - 1))
+      )
+        if (!missing.includes('gridfs-layout')) missing.push('gridfs-layout');
+      sum.update(digest([row._id, length, size, n, stats?.bytes]));
+      chunks += n;
+      count++;
+      bytes += length;
+    }
+    const total = (suffix: string) => collections.find(c => c.store === 'storage' && c.name === bucket + suffix)?.count;
+    if (total('.chunks') !== chunks || total('.files') !== count) missing.push('gridfs-totals');
+    buckets.push({ bucket: label(bucket), chunks, count, bytes, fingerprint: sum.digest('hex') });
+  }
+  const disabled = {
+    disabled: true,
+    lockedAt: null,
+    $or: [
+      { repeatInterval: { $type: 'string', $regex: /\S/ } },
+      { repeatInterval: { $gt: 0 } },
+      { repeatAt: { $type: 'string', $regex: /\S/ } },
+    ],
+  };
+  const disabledSchedules = (
+    await read('disabled-schedules', async () => portal.agendaJobs.distinct('name', disabled))
+  ).map(label);
+  const pending = { $nor: [disabled], $or: [{ nextRunAt: { $ne: null } }, { lockedAt: { $ne: null } }] };
   const jobs = (await read('jobs', async () => portal.agendaJobs.distinct('name', pending))).map((v: unknown) =>
     label(v)
   );
@@ -241,9 +341,11 @@ async function capture(
   // Retain only one-way fingerprints of IDs and full stored rows, including administrator edits.
   // V4 dashboard editor overrides live outside the dashboard collections.
   // Hash only these rows: migration creates unrelated AppConfig snapshots.
-  const dashboardOverrides = (await read('dashboard-overrides', async () =>
-    portal.appconfig.find({ configKey: 'dashboardTableConfig' }).toArray()
-  )).map(row => digest([row._id, row.branding, row.configData]));
+  const dashboardOverrides = (
+    await read('dashboard-overrides', async () =>
+      portal.appconfig.find({ configKey: 'dashboardTableConfig' }).toArray()
+    )
+  ).map(row => digest([row._id, row.branding, row.configData]));
   const dashboards = [];
   for (const name of ['dashboardtype', 'dashboardconfiguration']) {
     const rows = await read('dashboards', async () => portal.getCollection(name).find({}).toArray());
@@ -272,11 +374,13 @@ async function capture(
     deleted,
     brandRoles: [...roles.values()]
       .filter(r => brandIds.has(String(r.branding)))
-      .map(r => ({ brand: label(brandIds.get(String(r.branding))), role: label(r.name) })),
+      .map(r => ({ brand: label(brandIds.get(String(r.branding))), role: roleLabel(r.name) })),
     brands,
     rules,
     records,
     attachments,
+    buckets,
+    disabledSchedules,
     jobs,
     unverifiedJobs,
     missing,
@@ -297,13 +401,14 @@ export function inventoryScript() {
 try {
   const version = process.env.REDBOX_SOURCE_VERSION;
   if (!/^4\\.\\d+\\.\\d+$/.test(version)) throw Error();
-  print(JSON.stringify(await (${capture.toString()})(db,db.getSiblingDB(process.env.REDBOX_STORAGE_DB || 'redbox-storage'),version,${sensitive.toString()},${JSON.stringify(routeWords)},${JSON.stringify(noInput)},${JSON.stringify(shipped)})));
+  print(JSON.stringify(await (${capture.toString()})(db,db.getSiblingDB(process.env.REDBOX_STORAGE_DB || 'redbox-storage'),version,${sensitive.toString()},${JSON.stringify(routeWords)},${JSON.stringify(noInput)},${JSON.stringify(shipped)},${validRoleName.toString()})));
 } catch { print('Inventory failed. Check source version and read permissions.'); quit(1); }
 })();
 `;
 }
 
 const name = z.string().regex(/^[\w.-]{1,160}$/);
+const roleName = z.string().refine(isRoleName);
 const count = z.number().int().nonnegative();
 const index = z.strictObject({
   definitionHash: z
@@ -335,13 +440,13 @@ const index = z.strictObject({
   collation: z.boolean(),
 });
 export const inventorySchema = z.strictObject({
-  brandRoles: z.array(z.strictObject({ brand: name, role: name })).optional(),
+  brandRoles: z.array(z.strictObject({ brand: name, role: roleName })).optional(),
   grants: z
     .array(
       z.strictObject({
         brand: name,
         path: z.string().max(255),
-        role: name,
+        role: roleName,
         can_read: z.boolean(),
         can_update: z.boolean(),
         fingerprint: z.string().regex(/^[a-f0-9]{64}$/),
@@ -372,9 +477,21 @@ export const inventorySchema = z.strictObject({
     ])
   ),
   brands: z.array(name),
-  rules: z.array(z.strictObject({ path: z.string().regex(/^(?:redacted|\/[\w/:.*()?+-]{0,255})$/), role: name })),
+  rules: z.array(z.strictObject({ path: z.string().regex(/^(?:redacted|\/[\w/:.*()?+-]{0,255})$/), role: roleName })),
   records: z.array(z.strictObject({ type: name, step: name, count })),
   attachments: z.strictObject({ store: z.literal('fs'), count, bytes: count }),
+  buckets: z
+    .array(
+      z.strictObject({
+        bucket: name,
+        chunks: count,
+        count,
+        bytes: count,
+        fingerprint: z.string().regex(/^[a-f0-9]{64}$/),
+      })
+    )
+    .optional(),
+  disabledSchedules: z.array(name).optional(),
   jobs: z.array(name),
   unverifiedJobs: z.array(z.strictObject({ name, count })).optional(),
   unbrandedForms: count.optional(),

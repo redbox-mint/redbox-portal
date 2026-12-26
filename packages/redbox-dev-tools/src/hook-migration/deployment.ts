@@ -1,3 +1,4 @@
+import { isRoleName } from './role-name';
 import { isDeepStrictEqual as equal } from 'node:util';
 import { z } from 'zod';
 import { inventorySchema } from './live-inventory';
@@ -41,6 +42,7 @@ const trial = z.strictObject({
   administrator: flag,
   attachmentsVerified: flag,
   reindexComplete: flag,
+  queueStoreReviewed: flag.optional(),
   dataVerified: flag,
   portalVerified: flag,
   samples: z.array(z.strictObject({ type: label, step: label, open: flag, save: flag, download: flag })),
@@ -121,6 +123,28 @@ function complete(data: Capture) {
   );
 }
 
+function validBuckets(data: Capture) {
+  const stores = new Map(
+    data.collections.flatMap(c => (c.store === 'storage' && 'count' in c ? [[c.name, c.count] as const] : []))
+  );
+  const names = new Set(
+    [...stores.keys()].filter(n => /\.(files|chunks)$/.test(n)).map(n => n.replace(/\.(files|chunks)$/, ''))
+  );
+  const buckets = data.buckets;
+  return (
+    buckets &&
+    names.has('fs') &&
+    buckets.length === names.size &&
+    buckets.every(
+      b =>
+        names.delete(b.bucket) &&
+        b.count === stores.get(b.bucket + '.files') &&
+        b.chunks === stores.get(b.bucket + '.chunks') &&
+        (b.bucket !== 'fs' || (b.bytes === data.attachments.bytes && b.count === data.attachments.count))
+    )
+  );
+}
+
 export function deployment(before: Capture, after: Capture, run: Trial, upgrade?: Plan['upgrade']) {
   const issues = new Set<string>();
   if (!complete(before) || !complete(after)) issues.add('INCOMPLETE_CAPTURE');
@@ -131,7 +155,14 @@ export function deployment(before: Capture, after: Capture, run: Trial, upgrade?
   )
     issues.add('DEPLOYMENT_MISMATCH');
   if (after.jobs.length || after.unverifiedJobs?.length || !run.reindexComplete) issues.add('QUEUE_OR_REINDEX');
-  if (!equal(before.attachments, after.attachments) || !run.attachmentsVerified) issues.add('ATTACHMENTS');
+  if (
+    !equal(before.attachments, after.attachments) ||
+    !run.attachmentsVerified ||
+    !validBuckets(before) ||
+    !validBuckets(after) ||
+    !equal(before.buckets, after.buckets)
+  )
+    issues.add('ATTACHMENTS');
   if (
     before.dashboardOverrides?.some(digest => !after.dashboardOverrides?.includes(digest)) ||
     !after.dashboards?.some(r => r.collection === 'dashboardtype') ||
@@ -194,10 +225,12 @@ export function deployment(before: Capture, after: Capture, run: Trial, upgrade?
       !before.grants!.every(row => equal(row, retained.get(row.fingerprint)))
     )
       issues.add('CUSTOM_RULES');
+    if (!before.brandRoles?.every(r => after.brandRoles?.some(other => equal(r, other)))) issues.add('ACCESS');
     for (const brand of after.brands) {
       const roles = after.brandRoles!.filter(r => r.brand === brand).map(r => r.role);
       const rows = after.grants!.filter(r => r.brand === brand);
-      if (new Set(roles).size !== roles.length || rows.some(r => !roles.includes(r.role))) throw Error();
+      if (!roles.every(isRoleName) || new Set(roles).size !== roles.length || rows.some(r => !roles.includes(r.role)))
+        throw Error();
       Services.PathRules.verifyCapturedAccess(brand, roles, rows);
     }
   } catch {

@@ -1,3 +1,4 @@
+import { isRoleName } from './role-name';
 import { VALIDATION_OPERATION_NAME_PATTERN } from '@researchdatabox/sails-ng-common';
 import { spawnSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
@@ -17,7 +18,7 @@ const portalName = z.string().min(1).refine(name =>
   !name.split('.').some(part => ['__proto__', 'prototype', 'constructor'].includes(part)) &&
   !credentialPath([name], 'name')
 );
-const roleName = portalName.refine(name => !name.split(/[\\/]/).some(part => part === '.' || part === '..'));
+const roleName = z.string().refine(isRoleName);
 const routeName = portalName.refine(name => !/[\\/?#]/.test(name) && name !== '.' && name !== '..');
 const field = z.string().refine(safeFieldKey);
 const actorRoles = z.union([
