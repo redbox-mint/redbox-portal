@@ -10,6 +10,7 @@ const normalize = require('sails-hook-orm/lib/validate-model-def');
 const { inventoryScript, liveEvidence } = require('../../dist/hook-migration/live-inventory');
 const core = file => require('@researchdatabox/redbox-core/dist/' + file);
 const { auth } = core('config/auth.config');
+const UrlPattern = require('url-pattern');
 const { assertUpgradeSettings, coreBootstrap } = core('bootstrap');
 const { createGeneratedBootstrap } = core('loader/bootstrapShimRuntime');
 const originalMigration = require('../../../../api/migrations/20261224T000000-core-path-rules');
@@ -172,6 +173,8 @@ async function lift(db, url) {
     const matrix = brands.map(brand => {
       const result = [];
       for (const { path } of auth.rules) {
+        const sample = path.replace('(/*)', '').replace(/:\w+/g, 'probe');
+        if (legacy.some(rule => new UrlPattern(rule.path).match(sample))) continue;
         for (const suffix of ['', '/sample']) {
           const route = path
             .replace(':branding', brand.name)
@@ -345,6 +348,11 @@ async function proof() {
     await form.dropIndex('legacy_name');
     for (let i = 0; i < 2; i++) {
       assert.deepEqual(await lift(db, url + 'portal'), [reference, reference]);
+      for (const name of ['default', 'second']) {
+        const brand = BrandingService.getBrand(name);
+        const librarian = brand.roles.find(role => role.name === 'Librarians');
+        assert.equal(policy(brand, '/' + name + '/rdmp/recordmeta/party', librarian), 200);
+      }
       assert.deepEqual(await paths.findOne({ _id: rows[0]._id }), rows[0]);
       assert.equal(await dashboards.countDocuments(), 6);
       for (const row of edited) assert.deepEqual(await dashboards.findOne({ _id: row._id }), row);
@@ -389,6 +397,48 @@ async function proof() {
       assert.equal(policy(main, '/default/rdmp/admin/report/example', custom), 200);
       assert.equal(policy(main, '/default/rdmp/admin/report', custom), 403);
     }
+    // Brand one narrowed metadata to rdmp. Brand two withdrew Researcher access.
+    const editedDb = client.db('metadata');
+    await editedDb.collection('brandingconfig').insertMany(brands);
+    await editedDb.collection('role').insertMany(roles);
+    const scoped = rows.map(row =>
+      row.branding.equals(brands[1]._id) && row.path.includes('recordmeta') ? { ...row, can_update: false } : row
+    );
+    scoped.push({
+      branding: brands[0]._id,
+      role: librarianIds[0],
+      path: '/:branding/:portal/recordmeta/rdmp',
+      can_read: true,
+    });
+    const clientPath = '/:branding/:portal/client(/*)';
+    scoped.push({ branding: brands[0]._id, role: librarianIds[0], path: clientPath, can_update: true });
+    await editedDb.collection('pathrule').insertMany(scoped);
+    sails.config.auth = { ...auth, rules: [...auth.rules, { path: clientPath, role: 'Researcher', can_update: true }] };
+    for (let i = 0; i < 2; i++) {
+      await lift(editedDb, url + 'metadata');
+      for (const name of ['default', 'second']) {
+        const brand = BrandingService.getBrand(name);
+        const librarian = brand.roles.find(role => role.name === 'Librarians');
+        for (const type of ['rdmp', 'party', 'dataRecord']) {
+          assert.equal(
+            policy(brand, '/' + name + '/rdmp/recordmeta/' + type, librarian),
+            name === 'default' && type === 'rdmp' ? 200 : 403
+          );
+        }
+        if (name === 'default') {
+          assert.equal(policy(brand, '/default/rdmp/client/example', librarian), 200);
+          assert.equal(
+            policy(
+              brand,
+              '/default/rdmp/client/example',
+              brand.roles.find(r => r.name === 'Researcher')
+            ),
+            403
+          );
+        }
+      }
+    }
+    sails.config.auth = auth;
     assert.equal(inventory().duplicateFormNames, 1);
     await db
       .collection('appconfig')

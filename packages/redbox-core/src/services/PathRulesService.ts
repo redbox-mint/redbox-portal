@@ -17,67 +17,68 @@
 // with this program; if not, write to the Free Software Foundation, Inc.,
 // 51 Franklin Street, Fifth Floor, Boston, MA 02110-1301 USA.
 
-import { Observable, from, of } from 'rxjs';
+import { Observable, from, of, firstValueFrom } from 'rxjs';
 import { mergeMap as flatMap, last } from 'rxjs/operators';
 import { Services as services } from '../CoreService';
 import { BrandingModel } from '../model/storage/BrandingModel';
 import { RoleModel } from '../model/storage/RoleModel';
+import { auth as coreAuth } from '../config/auth.config';
 import { probes, runtimePatterns } from './pathRuleProbes';
 import { default as UrlPattern } from 'url-pattern';
 
 
 // Case-sensitive v4.6.1 auth.rules coverage, before brand customisation.
-const legacyGrants: { path: string; role: string; can_update?: boolean; can_read?: boolean }[] = [
-  { path: '/:branding/:portal/workspaces(/*)', role: 'Admin', can_update: true },
-  { path: '/:branding/:portal/workspaces(/*)', role: 'Librarians', can_update: true },
-  { path: '/:branding/:portal/workspaces(/*)', role: 'Researcher', can_update: true },
-  { path: '/:branding/:portal/record/delete(/*)', role: 'Admin', can_update: true },
-  { path: '/:branding/:portal/record/destroy(/*)', role: 'Admin', can_update: true },
-  { path: '/:branding/:portal/listDeletedRecords(/*)', role: 'Admin', can_update: true },
-  { path: '/:branding/:portal/admin', role: 'Librarians', can_update: true },
-  { path: '/:branding/:portal/admin/reports', role: 'Librarians', can_update: true },
-  { path: '/:branding/:portal/admin/getReport', role: 'Librarians', can_update: true },
-  { path: '/:branding/:portal/admin/getReportResults', role: 'Librarians', can_update: true },
-  { path: '/:branding/:portal/admin/downloadReportCSV', role: 'Librarians', can_update: true },
-  { path: '/:branding/:portal/admin/report(/*)', role: 'Librarians', can_update: true },
-  { path: '/:branding/:portal/admin/export', role: 'Librarians', can_update: true },
-  { path: '/:branding/:portal/admin(/*)', role: 'Admin', can_update: true },
-  { path: '/:branding/:portal/record(/*)', role: 'Researcher', can_update: true },
-  { path: '/:branding/:portal/record(/*)', role: 'Librarians', can_update: true },
-  { path: '/:branding/:portal/recordmeta(/*)', role: 'Researcher', can_update: true },
-  { path: '/:branding/:portal/vocab(/*)', role: 'Researcher', can_read: true },
-  { path: '/:branding/:portal/external(/*)', role: 'Researcher', can_update: true },
-  { path: '/:branding/:portal/collection(/*)', role: 'Researcher', can_read: true },
-  { path: '/:branding/:portal/mint(/*)', role: 'Researcher', can_read: true },
-  { path: '/:branding/:portal/user/find(/*)', role: 'Researcher', can_read: true },
-  { path: '/:branding/:portal/user/profile', role: 'Researcher', can_read: true },
-  { path: '/:branding/:portal/dashboard(/*)', role: 'Researcher', can_update: true },
-  { path: '/:branding/:portal/researcher/home', role: 'Researcher', can_update: true },
-  { path: '/:branding/:portal/researcher/home', role: 'Librarians', can_update: true },
-  { path: '/:branding/:portal/export(/*)', role: 'Librarians', can_update: true },
-  { path: '/:branding/:portal/export(/*)', role: 'Admin', can_update: true },
-  { path: '/:branding/:portal/appconfig(/*)', role: 'Admin', can_update: true },
-  { path: '/:branding/:portal/asynch(/*)', role: 'Researcher', can_update: true },
-  { path: '/:branding/:portal/asynch(/*)', role: 'Librarians', can_update: true },
-  { path: '/:branding/:portal/api(/*)', role: 'Admin', can_update: true },
-  { path: '/:branding/:portal/home', role: 'Guest', can_read: true },
-];
-const legacyPaths = legacyGrants.map(rule => new UrlPattern(rule.path));
+const legacyPaths = [
+  '/:branding/:portal/workspaces(/*)',
+  '/:branding/:portal/record/delete(/*)',
+  '/:branding/:portal/record/destroy(/*)',
+  '/:branding/:portal/listDeletedRecords(/*)',
+  '/:branding/:portal/admin',
+  '/:branding/:portal/admin/reports',
+  '/:branding/:portal/admin/getReport',
+  '/:branding/:portal/admin/getReportResults',
+  '/:branding/:portal/admin/downloadReportCSV',
+  '/:branding/:portal/admin/report(/*)',
+  '/:branding/:portal/admin/export',
+  '/:branding/:portal/admin(/*)',
+  '/:branding/:portal/record(/*)',
+  '/:branding/:portal/recordmeta(/*)',
+  '/:branding/:portal/vocab(/*)',
+  '/:branding/:portal/external(/*)',
+  '/:branding/:portal/collection(/*)',
+  '/:branding/:portal/mint(/*)',
+  '/:branding/:portal/user/find(/*)',
+  '/:branding/:portal/user/profile',
+  '/:branding/:portal/dashboard(/*)',
+  '/:branding/:portal/researcher/home',
+  '/:branding/:portal/export(/*)',
+  '/:branding/:portal/appconfig(/*)',
+  '/:branding/:portal/asynch(/*)',
+  '/:branding/:portal/api(/*)',
+  '/:branding/:portal/home',
+].map(path => new UrlPattern(path));
 
-/** Existing identities are never re-seeded. Require unchanged source grants for derived permissions. */
-export function canIntroduceGrant(path: string, role: string, rows: {
-  path: string; can_update?: boolean; can_read?: boolean; custom?: unknown
-}[]): boolean {
-  const metadata = role === 'Librarians' && path === '/:branding/:portal/recordmeta(/*)';
-  const source = metadata ? '/:branding/:portal/record(/*)' : path;
-  const sample = source.replace('(/*)', '').replace(/:\w+/g, 'probe');
-  return legacyGrants.every((grant, index) => {
-    if (grant.role !== role || !legacyPaths[index].match(sample)) return true;
-    if (grant.path === path) return false;
-    const matches = rows.filter(row => normalizeRulePath(row.path) === normalizeRulePath(grant.path));
-    return matches.length === 1 && matches[0].path === grant.path && !matches[0].custom &&
-      !!matches[0].can_update === !!grant.can_update && !!matches[0].can_read === !!grant.can_read;
-  });
+// Freeze the core boundary before hook configuration is merged.
+const corePaths = new Set(coreAuth.rules.map(rule => normalizeRulePath(rule.path)));
+export const newlyProtectedPaths = [...new Set(coreAuth.rules.map(rule => rule.path))].filter(path => {
+  const sample = path.replace('(/*)', '').replace(/:\w+/g, 'probe');
+  return !legacyPaths.some(pattern => pattern.match(sample));
+});
+
+/** Only seed previously uncovered paths. Include narrower customer rules in the overlap check. */
+export function uncoveredCorePaths(stored: string[]): Set<string> {
+  const paths = [...new Set(stored.map(normalizeRulePath))];
+  const existing = paths.map(path => new UrlPattern(path));
+  const candidates = newlyProtectedPaths.map(path => ({ path, pattern: new UrlPattern(normalizeRulePath(path)) }));
+  const uncovered = new Set(newlyProtectedPaths);
+  const partitions = [...paths, ...newlyProtectedPaths.map(normalizeRulePath)].map(runtimePatterns);
+  if (partitions.some(parts => !parts.length)) return new Set();
+  const patterns = partitions.flat();
+  for (const sample of probes(patterns)) {
+    if (!existing.some(pattern => pattern.match(sample))) continue;
+    for (const candidate of candidates) if (candidate.pattern.match(sample)) uncovered.delete(candidate.path);
+  }
+  return uncovered;
 }
 
 type PathRuleModel = {
@@ -152,7 +153,16 @@ export namespace Services {
                            }));
           } else {
               sails.log.verbose("Rules exists.");
-              if (sails.config.appmode?.portalUpgrade) return of(rules);
+              if (sails.config.appmode?.portalUpgrade) {
+                return from((async () => {
+                  let current = rules;
+                  for (const name of BrandingService.getAvailable()) {
+                    const brand = BrandingService.getBrand(name);
+                    current = await firstValueFrom(this.repairLibrarianMetadataDefault(current, brand.roles, brand));
+                  }
+                  return current;
+                })());
+              }
               return this.repairLibrarianMetadataDefault(rules, defRoles, defBrand);
           }
         }));
@@ -224,20 +234,28 @@ export namespace Services {
     /** Use the same matcher and grant logic as checkAuth, rejecting gaps in protected coverage. */
     public verifyUpgradeAccess(brand: BrandingModel): void {
       const fresh = new PathRules();
-      const newlyProtected: UrlPattern[] = [];
+      const newlyProtected = newlyProtectedPaths.map(path => new UrlPattern(normalizeRulePath(path)));
+      const hooks: UrlPattern[] = [];
       const patterns = this.pathRules.filter(rule => rule.branding.id === brand.id)
         .flatMap(rule => runtimePatterns(normalizeRulePath(rule.path ?? '')));
       for (const rule of sails.config.auth.rules) {
+        const hook = !corePaths.has(normalizeRulePath(rule.path));
+        if (hook) hooks.push(new UrlPattern(normalizeRulePath(rule.path)));
         const roles = brand.roles.filter(role => role.name === rule.role);
-        if (roles.length !== 1) throw Error('Portal upgrade requires a unique brand role for every configured rule.');
-        const sample = rule.path.replace('(/*)', '').replace(/:\w+/g, 'probe');
-        if (!legacyPaths.some(pattern => pattern.match(sample)))
-          newlyProtected.push(new UrlPattern(normalizeRulePath(rule.path)));
+        if (roles.length !== 1) {
+          if (!hook) throw Error('Portal upgrade requires a unique brand role for every configured rule.');
+          sails.log.warn('Hook path role requires manual review.');
+          continue;
+        }
         fresh.rulePatterns.push({
           pattern: new UrlPattern(normalizeRulePath(rule.path)),
           rule: { ...rule, branding: brand, role: roles[0] }
         });
         patterns.push(...runtimePatterns(normalizeRulePath(rule.path)));
+      }
+      for (const path of newlyProtectedPaths) {
+        if (!sails.config.auth.rules.some(rule => normalizeRulePath(rule.path) === normalizeRulePath(path)))
+          throw Error('Missing newly protected core path in effective portal configuration.');
       }
       const guest = RolesService.getDefUnathenticatedRole(brand);
       const freshGuest = brand.roles.find(role => role.name ===
@@ -245,6 +263,7 @@ export namespace Services {
       if (!freshGuest || !guest || !fresh.rulePatterns.length) throw Error('Cannot verify anonymous portal access.');
       let differences = 0;
       let retained = 0;
+      let hookDifferences = 0;
       for (const path of probes(patterns)) {
         const expected = fresh.getRulesFromPath(path, brand);
         const actual = this.getRulesFromPath(path, brand);
@@ -255,10 +274,12 @@ export namespace Services {
               this.canRead(actual, [actor ?? guest], brand.name) !== fresh.canRead(expected, [actor ?? freshGuest], brand.name) ||
               this.canWrite(actual, [actor ?? guest], brand.name) !== fresh.canWrite(expected, [actor ?? freshGuest], brand.name)) {
             if (required) differences++;
+            else if (hooks.some(pattern => pattern.match(path))) hookDifferences++;
             else retained++;
           }
         }
       }
+      if (hookDifferences) sails.log.warn('Retained hook path differences for review: ' + hookDifferences);
       if (retained) sails.log.warn('Retained legacy portal access differences for review: ' + retained);
       if (differences) throw Error('Portal upgrade blocked by access mismatches: ' + differences);
     }

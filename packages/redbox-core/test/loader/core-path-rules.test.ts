@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { probes, runtimePatterns } from '../../src/services/pathRuleProbes';
-import { canIntroduceGrant, normalizeRulePath, auth, emitMigration, migrationHelperSource } from '../../src';
+import { uncoveredCorePaths, newlyProtectedPaths, normalizeRulePath, auth, emitMigration, migrationHelperSource } from '../../src';
 
 const legacy: { path: string; role: string }[] = require('../../../redbox-dev-tools/test/resources/hook-migration/v4.6.1-auth-rules.json');
 function seed(roles: { id: string; name: string; branding: string }[]) {
@@ -12,13 +12,14 @@ function seed(roles: { id: string; name: string; branding: string }[]) {
 const migration = require('../../../../api/migrations/20261224T000000-core-path-rules');
 
 describe('core migration prerequisites', () => {
-  it('requires the unmodified legacy grant for derived paths and never re-seeds deleted grants', () => {
-    const path = '/:branding/:portal/api(/*)';
-    const derived = '/:branding/:portal/api/users/:id/links';
-    assert.equal(canIntroduceGrant(path, 'Admin', []), false);
-    for (const source of [[], [{ path, can_read: true }], [{ path, can_update: true, custom: 'reviewed' }]])
-      assert.equal(canIntroduceGrant(derived, 'Admin', source), false);
-    assert.equal(canIntroduceGrant(derived, 'Admin', [{ path, can_update: true }]), true);
+  it('never seeds covered paths even when a restriction is narrower or belongs to another role', () => {
+    const paths = uncoveredCorePaths(['/:branding/:portal/app/i18n/limited', '/:branding/:portal/generation/*']);
+    assert.equal(newlyProtectedPaths.length, 17);
+    assert(!paths.has('/:branding/:portal/app/i18n(/*)'));
+    assert(!paths.has('/:branding/:portal/generation(/*)'));
+    assert(!paths.has('/:branding/:portal/recordmeta(/*)'));
+    assert(!paths.has('/:branding/:portal/api/users/:id/links'));
+    assert(paths.has('/:branding/:portal/app/branding(/*)'));
   });
 
   it('distinguishes mandatory tails and expands optional embedded parameters', () => {
@@ -45,7 +46,8 @@ describe('core migration prerequisites', () => {
     const run = () => migration.up({ context: { models } });
     await run();
     assert.equal(rows.length, 0);
-    const paths = new Set(auth.rules.filter(rule => rule.role === 'Admin').map(rule => rule.path));
+    const paths = new Set([...legacy, ...auth.rules.filter(r => newlyProtectedPaths.includes(r.path))]
+      .filter(rule => rule.role === 'Admin').map(rule => rule.path));
     const custom = { branding: 'a', role: 'a-admin', path: '/:branding/:portal/APP/BRANDING(/*)/', can_update: false };
     rows.push({ ...custom }, ...seed(roles));
     await run();
@@ -57,7 +59,7 @@ describe('core migration prerequisites', () => {
     }
   });
 
-  it('resumes after a partial write and includes record and metadata grants for both brands', async () => {
+  it('resumes after a partial write without changing covered paths for either brand', async () => {
     const complete = require('../../../../api/migrations/20261226T010000-complete-core-path-rules');
     const roles = ['a', 'b'].flatMap(branding => auth.roles.map(({ name }) => ({ name, branding, id: branding + name })));
     const custom = { branding: 'b', role: 'bLibrarians', path: '/:branding/:portal/RECORDMETA(/*)/', can_update: false };
@@ -82,7 +84,10 @@ describe('core migration prerequisites', () => {
     await run();
     assert.deepEqual(rows[0], custom);
     for (const role of roles) {
-      const expected = new Set(auth.rules.filter(r => r.role === role.name).map(r => normalizeRulePath(r.path)));
+      const expected = new Set([
+        ...initial.filter(r => r.role === role.id).map(r => normalizeRulePath(String(r.path))),
+        ...auth.rules.filter(r => r.role === role.name && newlyProtectedPaths.includes(r.path)).map(r => normalizeRulePath(r.path)),
+      ]);
       const actual = rows.filter(r => r.role === role.id && r.branding === role.branding);
       assert.equal(actual.length, expected.size);
       assert.deepEqual(new Set(actual.map(r => normalizeRulePath(String(r.path)))), expected);

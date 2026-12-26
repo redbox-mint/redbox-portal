@@ -318,5 +318,5 @@ import './visitor/validator-eligibility';
 export * from './visitor/migration-contracts';
 export * from './visitor/migration-save';
 
-export { normalizeRulePath, canIntroduceGrant } from './services/PathRulesService';
+export { normalizeRulePath, uncoveredCorePaths, newlyProtectedPaths } from './services/PathRulesService';
 export { reviewedUpgrade, transformReviewedRecord, type UpgradeRule, type ConsumerPatch } from './loader/ReviewedUpgrade';

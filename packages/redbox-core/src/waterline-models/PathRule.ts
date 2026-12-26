@@ -25,6 +25,10 @@ export class PathRuleClass {
 
   @Attr({ type: 'string' })
   public custom?: string;
+
+  /** Recognise this migration's partial writes after an interrupted lift. */
+  @Attr({ type: 'string' })
+  public seedMigration?: string;
 }
 
 // Export the Waterline model definition for runtime use
@@ -37,6 +41,7 @@ export interface PathRuleAttributes extends Sails.WaterlineAttributes {
   can_write?: boolean;
   can_update?: boolean;
   custom?: string;
+  seedMigration?: string;
   path: string;
   role: string | number | RoleAttributes;
 }
