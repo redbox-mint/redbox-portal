@@ -107,9 +107,19 @@ export function runRecordPortal(build: string, samples: RuntimeSamples, entrypoi
       cwd: build,
       input,
       timeout: args[0] === 'build' ? 600000 : 240000,
-      stdio: ['pipe', input && samples.diagnosticShadow ? 'pipe' : 'ignore', 'ignore'],
+      stdio: ['pipe', input ? 'pipe' : 'ignore', 'ignore'],
       maxBuffer: 8 * 1024 * 1024,
     });
+    if (args[0] === 'run' && result.status === 43) {
+      const lines = result.stdout.toString().split('\n').filter(line => line.startsWith('REDBOX_DRIFT '));
+      let fields: string[] = [];
+      try {
+        if (lines.length === 1) fields = z.array(key).parse(JSON.parse(lines[0].slice(13)));
+      } catch {
+        // Never forward arbitrary container output.
+      }
+      throw new Blocked(['RECORD_METADATA_DRIFT', ...fields].join(' '));
+    }
     if (args[0] === 'run' && result.status === 42) throw new Blocked('RECORD_NO_BLOCKING_VALIDATOR');
     if (result.status !== 0) throw new Blocked('RECORD_PORTAL_' + args[0].toUpperCase() + '_FAILED');
     if (input && samples.diagnosticShadow) {

@@ -443,3 +443,40 @@ describe('shadow diagnostic output', () => {
     }
   });
 });
+
+describe('untouched form submissions', () => {
+  const { untouchedBody, MetadataDrift } = require('../../templates/record-runtime.cjs');
+  const dropdown = (value: unknown, options: string[], placeholder = '') => ({
+    name: 'visibility',
+    model: { config: { value } },
+    component: { class: 'DropdownInputComponent', config: { options: options.map(value => ({ value })), placeholder } },
+  });
+
+  it('uses resolved values, blank choices, placeholders and first-option defaults', () => {
+    const submit = (field: unknown) => untouchedBody({ componentDefinitions: [field] }).visibility;
+    assert.equal(submit(dropdown('existing', ['first'])), 'existing');
+    assert.equal(submit(dropdown(undefined, ['first', ''])), '');
+    assert.equal(submit(dropdown(null, ['first'], 'Select')), '');
+    assert.equal(submit(dropdown('', ['first'])), 'first');
+    assert.equal(submit(dropdown(undefined, [])), null);
+  });
+
+  it('omits disabled and presentation controls and reports only changed field names', () => {
+    const disabled = { ...dropdown('private', []), name: 'locked' };
+    Object.assign(disabled.model.config, { disabled: true });
+    const stored = untouchedBody({
+      componentDefinitions: [
+        disabled,
+        { name: 'status' },
+        dropdown(undefined, ['']),
+        { name: 'title', model: { config: { value: 'resolved' } }, component: { config: {} } },
+      ],
+    });
+    assert.deepEqual(stored, { title: 'resolved', visibility: '' });
+    const drift = new MetadataDrift({ title: 'private', removed: true }, stored);
+    assert.deepEqual(drift.fields, ['removed', 'title', 'visibility']);
+    assert.equal(drift.message, 'RECORD_METADATA_DRIFT');
+    assert(!JSON.stringify(drift).includes('private'));
+    assert.deepEqual(new MetadataDrift(stored, structuredClone(stored)).fields, []);
+  });
+});

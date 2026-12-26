@@ -194,6 +194,35 @@ async function observe(controller, method, req) {
   };
 }
 
+// getForm has already resolved the stored value and default into model.config.value.
+// Match FormFieldModel's empty control and DropdownInputComponent.setDefaultSelection.
+function untouchedBody({ componentDefinitions }) {
+  assert(Array.isArray(componentDefinitions));
+  const entries = [];
+  for (const { name, component, model } of componentDefinitions) {
+    if (!model || model.config.disabled || component.config.disabled) continue;
+    let value = model.config.value ?? null;
+    if (component.class === 'DropdownInputComponent' && (value === null || value === '')) {
+      const { options, placeholder } = component.config;
+      if (placeholder || options.some(option => option.value === '')) value = '';
+      else if (options.length) value = options[0].value;
+    }
+    entries.push([name, value]);
+  }
+  return Object.fromEntries(entries);
+}
+
+class MetadataDrift extends Error {
+  constructor(expected, stored) {
+    super('RECORD_METADATA_DRIFT');
+    const { isDeepStrictEqual } = require('node:util');
+    this.fields = [...new Set([...Object.keys(expected), ...Object.keys(stored)])]
+      .filter(key => Object.hasOwn(expected, key) !== Object.hasOwn(stored, key) ||
+        !isDeepStrictEqual(expected[key], stored[key]))
+      .sort();
+  }
+}
+
 async function browser(brand, type, user, body, { operation, to }, oid, capture = true) {
   const { Controllers } = require('@researchdatabox/redbox-core/dist/controllers/RecordController');
   const controller = Object.create(Controllers.Record.prototype);
@@ -223,6 +252,7 @@ async function browser(brand, type, user, body, { operation, to }, oid, capture 
     (opened.status ?? 200) === 200 && opened.data && Object.keys(opened.data).length && opened.meta?.formName,
     'Record form retrieval failed'
   );
+  if (typeof body === 'function') body = body(opened.data);
   const { formFingerprint, entityTag, formName } = opened.meta;
   const headers = {
     ...(formFingerprint ? { 'x-redbox-form-fingerprint': formFingerprint } : {}),
@@ -330,7 +360,8 @@ async function exerciseProbes({ records, cases }, includeImplicitDenials = false
           if (variant === 'empty') expected[invalid] = '';
           const body = structuredClone(expected);
           if (variant === 'locked') body[locked] = 'rehearsal-' + oid;
-          const { reply, prediction } = await browser(brand, type, who, body, write, oid);
+          const untouched = coverage.ordinary && variant === 'valid';
+          const { reply, prediction } = await browser(brand, type, who, untouched ? untouchedBody : body, write, oid);
           const actual = reply.meta?.outcome === 'saved' ? 'saved' : reply.status;
           assert.equal(actual, prediction.status);
           const saved = actual === 'saved';
@@ -340,7 +371,10 @@ async function exerciseProbes({ records, cases }, includeImplicitDenials = false
             assert.equal(stored.workflow.stage, saved ? (write.to ?? from) : from);
             if (saved && (creating || write.to) && sails.config.jsonld.addJsonLdContext)
               expected['@context'] = sails.config.jsonld.contexts[destination.config.form] ?? null;
-            assert.deepEqual(stored.metadata, saved ? expected : sample.snapshot.metadata);
+            if (untouched && saved) {
+              const drift = new MetadataDrift(expected, stored.metadata);
+              if (drift.fields.length) throw drift;
+            } else assert.deepEqual(stored.metadata, saved ? expected : sample.snapshot.metadata);
           }
           if (prediction.restricted) coverage.needsRefusal = true;
           if (prohibited) assert.equal(actual, 403);
@@ -430,9 +464,13 @@ async function run() {
   } else await exercise(samples);
 }
 
-module.exports = { browser, lift, exercise, exerciseProbes, diagnose };
+module.exports = { untouchedBody, MetadataDrift, browser, lift, exercise, exerciseProbes, diagnose };
 if (require.main === module)
   run().then(
     () => process.exit(0),
-    error => process.exit(error instanceof NoBlockingProbe ? 42 : 1)
+    error => {
+      if (error instanceof MetadataDrift)
+        return process.stdout.write('\nREDBOX_DRIFT ' + JSON.stringify(error.fields) + '\n', () => process.exit(43));
+      process.exit(error instanceof NoBlockingProbe ? 42 : 1);
+    }
   );
