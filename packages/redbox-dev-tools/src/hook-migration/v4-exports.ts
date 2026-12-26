@@ -1,57 +1,5 @@
-import { Script } from 'node:vm';
 import * as ts from 'typescript';
 import { resolveLiteral } from './bindings';
-
-// Captured from tag v4.6.1, core/src/decorator/PopulateExportedMethods.decorator.ts
-// and core/src/CoreService.ts (exports, production branch lines 69–70, 90–111,
-// 113–114). CoreController uses the same export loop. The base contributes no
-// inherited implementations here: we compare the hook's own methods only.
-const runtime = `
-const process = {env:{}};
-const _ = {isFunction: value => typeof value === 'function'};
-const console = {error() {}};
-function PopulateExportedMethods <T extends { new (...args: any[]): {} }>(constructor: T) {
-  if(process.env["sails_redbox__mochaTesting"] !== "true") {
-  return class extends constructor {
-
-      _exportedMethods: any =Object.getOwnPropertyNames(constructor.prototype)
-      .filter(prop => prop !== 'constructor' && typeof this[prop] === 'function');
-    };
-  } else {
-    return constructor;
-  }
-}
-class Core {
-  _defaultExportedMethods = ['_config','convertToType'];
-  _exportedMethods = [];
-    public exports(): any {
-      let exportedMethods: any = {};
-      // Merge default array and custom array from child.
-      let methods: any = this._defaultExportedMethods.concat(this._exportedMethods);
-
-
-      for (let i = 0; i < methods.length; i++) {
-        // Check if the method exists.
-        if (typeof this[methods[i]] !== 'undefined') {
-          // Check that the method shouldn't be private. (Exception for _config, which is a sails config)
-          if (methods[i][0] !== '_' || methods[i] === '_config') {
-
-            if (_.isFunction(this[methods[i]])) {
-              exportedMethods[methods[i]] = this[methods[i]].bind(this);
-            } else {
-              exportedMethods[methods[i]] = this[methods[i]];
-            }
-          } else {
-            console.error('The method "' + methods[i] + '" is not public and cannot be exported. ' + this);
-          }
-        } else {
-          console.error('The method "' + methods[i] + '" does not exist on the controller ' + this);
-        }
-      }
-      return exportedMethods;
-    }
-}
-`;
 
 // Own prototype methods captured from v4.6.1 core/src/Core{Controller,Service}.ts.
 // Only explicitly requested inherited methods belong to the hook contract.
@@ -117,8 +65,6 @@ function inheritedMethods(cls: ts.ClassDeclaration): string[] {
   return [];
 }
 
-// Compile a declaration-only copy. Never evaluate hook expressions, constructors,
-// imports, method bodies or decorators. Only JSON-quoted names enter the script.
 export function v4Exports(cls: ts.ClassDeclaration) {
   const decorated = ts
     .getDecorators(cls)
@@ -149,9 +95,7 @@ export function v4Exports(cls: ts.ClassDeclaration) {
       }
     }
   }
-  // Replay list mutations on the instance, after field initialization. Only
-  // literal data enters the VM; lifecycle callbacks are registered but not run.
-  const init: string[] = [];
+  let selected = explicit ?? [];
   for (const ctor of cls.members.filter(ts.isConstructorDeclaration)) {
     for (const stmt of ctor.body?.statements ?? []) {
       if (
@@ -173,7 +117,8 @@ export function v4Exports(cls: ts.ClassDeclaration) {
           if (!ts.isStringLiteralLike(arg)) return;
           args.push(arg.text);
         }
-        init.push(expr.expression.getText() + '(...' + JSON.stringify(args) + ');');
+        if (expr.expression.getText().endsWith('.push')) selected.push(...args);
+        else selected.unshift(...args);
       } else if (ts.isBinaryExpression(expr) && expr.operatorToken.kind === ts.SyntaxKind.EqualsToken) {
         if (expr.left.getText() === 'this._exportedMethods') {
           if (!ts.isArrayLiteralExpression(expr.right)) return;
@@ -182,39 +127,16 @@ export function v4Exports(cls: ts.ClassDeclaration) {
             if (!ts.isStringLiteralLike(item)) return;
             names.push(item.text);
           }
-          init.push('this._exportedMethods=' + JSON.stringify(names) + ';');
+          selected = names;
         } else if (!ts.isStringLiteralLike(expr.right) || expr.left.getText() !== 'this.logHeader') return;
       } else return;
     }
   }
-  const inherited = inheritedMethods(cls).filter(name => name !== 'exports');
-  const source =
-    runtime +
-    `
-    class Base extends Core {
-      ${inherited.map(name => '[' + JSON.stringify(name) + ']() {}').join('\n')}
-    }
-    class Hook extends Base {
-      constructor(){super(); ${init.join('\n')} }
-      _exportedMethods = ${JSON.stringify(explicit ?? [])};
-      ${fields.map(name => '[' + JSON.stringify(name) + '] = () => {};').join('\n')}
-      ${prototype.map(name => '[' + JSON.stringify(name) + ']() {}').join('\n')}
-    }
-    const Selected = ${decorated ? 'PopulateExportedMethods(Hook)' : 'Hook'};
-    const instance=new Selected();
-    if(!instance._exportedMethods.every(name=>typeof instance[name]==='function'))throw Error();
-    JSON.stringify(Object.keys(Core.prototype.exports.call(instance)).filter(name=>instance._exportedMethods.includes(name)));
-  `;
-  const js = ts.transpileModule(source, {
-    compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.None },
-  }).outputText;
-  try {
-    const result = new Script(js).runInNewContext(Object.create(null), {
-      timeout: 250,
-      contextCodeGeneration: { strings: false, wasm: false },
-    });
-    return JSON.parse(result) as string[];
-  } catch {
-    return undefined;
-  }
+  // The decorator replaces the instance list after the constructor runs.
+  if (decorated) selected = prototype.filter(name => name !== 'constructor');
+  const methods = new Set([...prototype, ...fields, ...inheritedMethods(cls), 'exports']);
+  if (selected.some(name => !methods.has(name) && typeof Reflect.get(Object.prototype, name) !== 'function')) return;
+  // Core binds defaults first. Only explicitly selected names survive.
+  const ordered = ['_config', 'convertToType', ...selected];
+  return [...new Set(ordered)].filter(name => selected.includes(name) && (!name.startsWith('_') || name === '_config'));
 }

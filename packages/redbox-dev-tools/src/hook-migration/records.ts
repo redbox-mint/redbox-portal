@@ -158,19 +158,6 @@ export function compareField(field: Field, contract: RecordContract, fields: Fie
 }
 
 type Row = ReturnType<typeof compareField> & { evidence: string; reviewed: boolean };
-export function transform(metadata: Record<string, unknown>, rows: Row[]) {
-  const copy = structuredClone(metadata);
-  for (const row of rows)
-    if (row.change === 'moved' && row.reviewed) {
-      const [from] = row.source,
-        [to] = row.target;
-      if (!Object.hasOwn(copy, from)) continue;
-      if (Object.hasOwn(copy, to)) throw Error('MOVE_COLLISION');
-      copy[to] = copy[from];
-      delete copy[from];
-    }
-  return copy;
-}
 
 function accepted(row: ReturnType<typeof compareField>, choice?: Decision) {
   if (row.change === 'unchanged') return true;

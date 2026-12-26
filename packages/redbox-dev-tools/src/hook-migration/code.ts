@@ -194,6 +194,11 @@ export function planCode(
   entry: string,
   hookName: string
 ) {
+  function readPortExport(port: string) {
+    const source = ts.createSourceFile(port, fs.readFileSync(path.join(to, port), 'utf8'), ts.ScriptTarget.Latest, true);
+    if (credentialInCode(source)) report(port, 'SECRET_REVIEW');
+    return defaultExport(source);
+  }
   const files = new Set(inputs.filter(i => i.hash).map(i => i.file));
   const sources = new Map<string, string>();
   const providers: Provider[] = [];
@@ -252,14 +257,7 @@ export function planCode(
     if (port && /^src\/ports\/[A-Za-z][\w-]*\.ts$/.test(port)) {
       provider.target = port;
       provider.manual = id;
-      const source = ts.createSourceFile(
-        port,
-        fs.readFileSync(path.join(to, port), 'utf8'),
-        ts.ScriptTarget.Latest,
-        true
-      );
-      if (credentialInCode(source)) report(port, 'SECRET_REVIEW');
-      const exp = defaultExport(source);
+      const exp = readPortExport(port);
       if (exp && ts.isObjectLiteralExpression(exp)) {
         for (const prop of exp.properties) {
           const fn = ts.isPropertyAssignment(prop) ? prop.initializer : prop;
@@ -346,14 +344,7 @@ export function planCode(
     const port = choices.find(d => d.id === id && d.choice.action === 'manual')?.choice.target;
     const events = initializer(fs.readFileSync(path.join(from, entry), 'utf8'), hookName);
     if (events && port && /^src\/ports\/[A-Za-z][\w-]*\.ts$/.test(port)) {
-      const source = ts.createSourceFile(
-        port,
-        fs.readFileSync(path.join(to, port), 'utf8'),
-        ts.ScriptTarget.Latest,
-        true
-      );
-      if (credentialInCode(source)) report(port, 'SECRET_REVIEW');
-      const exp = defaultExport(source);
+      const exp = readPortExport(port);
       if (!exp || !asyncLifecycle(exp, 1)) report(port, 'PORT_EXPORT_REVIEW');
       providers.push({
         file: entry,

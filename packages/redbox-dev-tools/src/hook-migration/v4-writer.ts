@@ -56,13 +56,9 @@ export function legacyOptions(component: string, definition: Record<string, any>
   }
 }
 
-class FormControl {
-  constructor(readonly value: unknown) {}
-}
-
 export class LegacyWriter {
   value: any;
-  formModel?: FormControl;
+  formModel?: { readonly value: unknown };
   readonly editMode = true;
   readonly storeLabelOnly: boolean;
   readonly storeFreeTextAsString: boolean;
@@ -101,7 +97,7 @@ export class LegacyWriter {
     if (valueElem) {
       this.value = valueElem;
     }
-    this.formModel = new FormControl(this.value || '');
+    this.formModel = { value: this.value || '' };
     return this.formModel;
   }
   setToggle() {

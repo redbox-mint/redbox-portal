@@ -8,7 +8,7 @@ import { readFileSync, mkdtempSync, writeFileSync, unlinkSync, rmdirSync } from 
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { RecordContract, ContractNode } from '@researchdatabox/redbox-core';
-import { compareField, transform } from '../../src/hook-migration/records';
+import { compareField } from '../../src/hook-migration/records';
 import { runInNewContext } from 'node:vm';
 import { inventoryScript, liveEvidence } from '../../src/hook-migration/live-inventory';
 
@@ -126,10 +126,15 @@ describe('compatibility evidence', () => {
     const moved = compareField({ ...field, name: 'old' }, contract({ title: text }), [field]);
     assert.equal(moved.change, 'moved');
     const record = { old: 'private' };
-    const decisions = [{ ...moved, reviewed: true, evidence: 'example' }];
-    assert.deepEqual(transform(record, decisions), { title: 'private' });
+    const { transformReviewedRecord } = require('@researchdatabox/redbox-core');
+    const move = (metadata: Record<string, unknown>) => transformReviewedRecord(
+      { metadata, metaMetadata: { type: 'plan', form: 'form' }, workflow: { stage: 'draft' } },
+      [{ from: ['plan', 'draft', 'form'], to: ['plan', 'draft', 'form'], known: ['title'],
+        moves: [{ source: moved.source[0], target: moved.target[0], shape: moved.shape }] }]
+    ).metadata;
+    assert.deepEqual(move(record), { title: 'private' });
     assert.deepEqual(record, { old: 'private' });
-    assert.throws(() => transform({ ...record, title: 'existing' }, decisions), /MOVE_COLLISION/);
+    assert.throws(() => move({ ...record, title: 'existing' }), /RECORD_MOVE_REVIEW/);
     const parent = { ...field, name: 'rows', shape: 'array' as const };
     const child = {
       ...field,
