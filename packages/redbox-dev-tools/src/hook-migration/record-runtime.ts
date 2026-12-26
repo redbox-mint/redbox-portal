@@ -1,4 +1,4 @@
-import { roleName, validRoleName } from './role-name';
+import { roleName } from './role-name';
 import { VALIDATION_OPERATION_NAME_PATTERN } from '@researchdatabox/sails-ng-common';
 import { spawnSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
@@ -12,7 +12,12 @@ import { credentialPath, unsafe } from './static-config';
 
 // Role, record type and workflow step lookups use exact names. Preserve
 // internal whitespace and punctuation without normalizing distinct names.
-const portalName = z.string().refine(name => validRoleName(name, unsafe) && !credentialPath([name], 'name'));
+const portalName = z.string().min(1).refine(name =>
+  name === name.trim() &&
+  !/[\p{C}\p{Zl}\p{Zp}]/u.test(name) &&
+  !name.split('.').some(part => unsafe.has(part)) &&
+  !credentialPath([name], 'name')
+);
 const routeName = portalName.refine(name => !/[\\/?#]/.test(name) && name !== '.' && name !== '..');
 const field = z.string().refine(safeFieldKey);
 const actorRoles = z.union([

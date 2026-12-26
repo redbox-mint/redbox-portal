@@ -4,7 +4,7 @@ import { seeds } from './seed-inventory';
 import { validRoleName, roleName } from './role-name';
 import { isDeepStrictEqual as equal } from 'node:util';
 import { shipped, indexOwner, oidIndex, oidName } from './portal-indexes';
-import { sensitive, unsafe } from './static-config';
+import { sensitive } from './static-config';
 import { readFileSync } from 'node:fs';
 import { z } from 'zod';
 import { sha256Digest, hash } from './files';
@@ -32,7 +32,6 @@ async function capture(
   noInput: string[],
   known: string[],
   validRole: typeof validRoleName,
-  unsafe: ReadonlySet<string>,
   queueCollection: string,
   proof: typeof dashboardProof, owner: typeof indexOwner
 ) {
@@ -42,7 +41,7 @@ async function capture(
     missing.push('redacted');
     return 'redacted';
   }
-  const roleLabel = (value: unknown) => (validRole(value, unsafe, credentials) ? value : label(null));
+  const roleLabel = (value: unknown) => (validRole(value, credentials) ? value : label(null));
   const words = new Set(allowed);
   function route(value: unknown) {
     if (typeof value !== 'string' || !value.startsWith('/') || value.length > 255) return label(null);
@@ -429,7 +428,7 @@ try {
   const queue = choices[0] ?? 'agendaJobs';
   if (choices.length > 1 || !/^[\\w.-]{1,160}$/.test(queue) || ${sensitive.toString()}.test(queue)) throw Error();
   if (!/^4\\.\\d+\\.\\d+$/.test(version)) throw Error();
-  print(JSON.stringify(await (${capture.toString()})(db,db.getSiblingDB(process.env.REDBOX_STORAGE_DB || 'redbox-storage'),version,${sensitive.toString()},${JSON.stringify(routeWords)},${JSON.stringify(noInput)},${JSON.stringify(shipped)},${validRoleName.toString()},new Set(${JSON.stringify([...unsafe])}),queue,${dashboardProof.toString()},${indexOwner.toString()})));
+  print(JSON.stringify(await (${capture.toString()})(db,db.getSiblingDB(process.env.REDBOX_STORAGE_DB || 'redbox-storage'),version,${sensitive.toString()},${JSON.stringify(routeWords)},${JSON.stringify(noInput)},${JSON.stringify(shipped)},${validRoleName.toString()},queue,${dashboardProof.toString()},${indexOwner.toString()})));
 } catch { print('Inventory failed. Check source version and read permissions.'); quit(1); }
 })();
 `;

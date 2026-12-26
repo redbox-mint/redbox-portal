@@ -92,8 +92,14 @@ function overlaps(a: string[], b: string[]) {
 }
 
 function dependenciesOf(file: string, imports: Map<string, Set<string>>) {
-  const seen = new Set([file]);
-  for (const next of seen) for (const dependency of imports.get(next) ?? []) seen.add(dependency);
+  const seen = new Set<string>();
+  const pending = [file];
+  while (pending.length) {
+    const next = pending.pop()!;
+    if (seen.has(next)) continue;
+    seen.add(next);
+    pending.push(...(imports.get(next) ?? []));
+  }
   return seen;
 }
 

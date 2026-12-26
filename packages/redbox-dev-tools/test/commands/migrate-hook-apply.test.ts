@@ -44,6 +44,18 @@ describe('migrate-hook publication', function () {
     fs.rmSync(root, { recursive: true, force: true });
   });
 
+  it('preserves depth-first dependency order in saved form registrations', () => {
+    fs.writeFileSync(file('old/legacy-form-config/subtitle.js'),
+      "module.exports = { class: 'TextField', definition: { name: 'subtitle' } };");
+    fs.writeFileSync(file('old/config/form.js'), `
+      const title = require('../legacy-form-config/title');
+      const subtitle = require('../legacy-form-config/subtitle');
+      exports.form = { forms: { draft: { fields: [title, subtitle] } } };`);
+    assert.deepEqual(plan().registrations.find(r => r.id === 'draft')!.dependencies, [
+      'config/form.js', 'legacy-form-config/subtitle.js', 'legacy-form-config/title.js',
+    ]);
+  });
+
   it('publishes only fingerprint-bound context upgrades and preserves edited migrations', async () => {
     plan();
     fs.writeFileSync(
@@ -82,7 +94,7 @@ describe('migrate-hook publication', function () {
     assert.match(mode, /"portalUpgrade": true/);
     const migration = file('new/src/migrations/records.ts');
     const source = fs.readFileSync(migration, 'utf8');
-    assert(source.match(/export function transform/g)?.length === 1);
+    assert(source.includes('transform0') && !source.includes('transform1'));
     assert.equal(readJson(file('new/package.json')).sails.hasMigrations, true);
     assert.deepEqual(await apply(planFile(), false, false), []);
     fs.mkdirSync(file('private'));

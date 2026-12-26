@@ -61,6 +61,10 @@ export function migrationSource(plan: Review['plan'], rules: UpgradeRule[]) {
   const types = [...new Set(rules.map(r => r.from[0]))];
   // A destination can also be the source type of another rule. Keep every
   // destination visible when the runner rescans after an interruption.
+  const functions = types.map(
+    (_, i) =>
+      `export function transform${i}(record: Record<string, unknown>): Record<string, unknown> { return transformReviewedRecord(record, rules); }`
+  );
   const fixtures = rules.map(({ from, to, moves, destination }) => {
     function fixture([type, stage, form]: string[], key: 'source' | 'target') {
       return {
@@ -79,8 +83,8 @@ export function migrationSource(plan: Review['plan'], rules: UpgradeRule[]) {
     name,
     source: `import { reviewedUpgrade, transformReviewedRecord, type RedboxMigration, type UpgradeRule } from '@researchdatabox/redbox-core';
 const rules: UpgradeRule[] = ${JSON.stringify(rules)};
-export function transform(record: Record<string, unknown>): Record<string, unknown> { return transformReviewedRecord(record, rules); }
-export const transforms = new Map([${types.map(t => '[' + JSON.stringify(t) + ',transform]').join(',')}]);
+${functions.join('\n')}
+export const transforms = new Map([${types.map((t, i) => '[' + JSON.stringify(t) + ',transform' + i + ']').join(',')}]);
 export const fixtures = ${JSON.stringify(fixtures)};
 export const recordMigration: RedboxMigration = reviewedUpgrade(${JSON.stringify(name)}, transforms, ${JSON.stringify(patches)}, rules);
 `,
