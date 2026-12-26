@@ -23,6 +23,7 @@ import { Services as services } from '../CoreService';
 import { BrandingModel } from '../model/storage/BrandingModel';
 import { RoleModel } from '../model/storage/RoleModel';
 import { auth as coreAuth } from '../config/auth.config';
+import { checkAuthDecision } from '../policies/checkAuth';
 import { probes, runtimePatterns } from './pathRuleProbes';
 import { default as UrlPattern } from 'url-pattern';
 
@@ -270,15 +271,16 @@ export namespace Services {
         const required = newlyProtected.some(pattern => pattern.match(path));
         if (required && unresolved.some(pattern => pattern.match(path)))
           throw Error('Cannot resolve a unique brand role for a newly protected portal path.');
-        if (!expected && !actual) continue;
+        if (!required && !expected && !actual) continue;
         if (actual?.some(rule => !rule.role?.id)) {
           if (required) throw Error('Unresolved stored role on a newly protected portal path.');
           retained++;
           continue;
         }
         for (const actor of [undefined, ...brand.roles]) {
-          if (!expected || !actual ||
-              this.canRead(actual, [actor ?? guest], brand.name) !== fresh.canRead(expected, [actor ?? freshGuest], brand.name) ||
+          const allowed = checkAuthDecision(this, actual, [actor ?? guest], brand.name);
+          const intended = checkAuthDecision(fresh, expected, [actor ?? freshGuest], brand.name);
+          if (allowed !== intended || !expected || !actual ||
               this.canWrite(actual, [actor ?? guest], brand.name) !== fresh.canWrite(expected, [actor ?? freshGuest], brand.name)) {
             if (required) differences++;
             else if (hooks.some(pattern => pattern.match(path))) hookDifferences++;

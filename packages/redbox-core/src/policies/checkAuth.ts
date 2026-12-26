@@ -29,6 +29,16 @@ function sendRecordSchemaForbidden(req: Sails.Req, res: Sails.Res): void {
   res.status(403).json(buildRecordSchemaForbiddenProblem(instance));
 }
 
+/** Shared policy decision for live requests and the two independent upgrade rule caches. */
+export function checkAuthDecision(
+  service: PathRulesServiceModule.Services.PathRules,
+  rules: ReturnType<PathRulesServiceModule.Services.PathRules['getRulesFromPath']>,
+  roles: Parameters<PathRulesServiceModule.Services.PathRules['canRead']>[1],
+  brandName: string
+): boolean {
+  return !rules || service.canRead(rules, roles, brandName);
+}
+
 function applyCheckAuth(
   req: Sails.Req,
   res: Sails.Res,
@@ -65,8 +75,8 @@ function applyCheckAuth(
   const rules = PathRulesService.getRulesFromPath(req.path, brand);
   if (rules) {
     // populate variables if this user has a role that can read or write...
-    const canRead = PathRulesService.canRead(
-      rules,
+    const canRead = checkAuthDecision(
+      PathRulesService, rules,
       roles as unknown as Parameters<typeof PathRulesService.canRead>[1],
       brand.name
     );

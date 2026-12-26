@@ -49,6 +49,20 @@ describe('core migration prerequisites', () => {
     assert(embedded.has('/report') && embedded.has('/report/item-probe'));
   });
 
+  it('probes every protected boundary beyond overlapping finite routes and named character classes', () => {
+    const patterns = [...newlyProtectedPaths, '/:branding/:portal/query/vocab(/:queryId)',
+      '/:branding/:portal/app/data-grids/:id/:scope/:key/:more'].flatMap(runtimePatterns);
+    const paths = probes(patterns, 'second');
+    for (const pattern of newlyProtectedPaths) {
+      const base = pattern.replace(':branding', 'second').replace('(/*)', '').replace(/:\w+/g, 'probe');
+      for (const suffix of ['', '/probe', '/party.v1', '/with-hyphen', '/a%2Fb', '//probe'])
+        assert(paths.has(base + suffix), base + suffix);
+      assert([...paths].some(path => path.startsWith(base + '/') && path.split('/').length > 9), base);
+    }
+    assert(paths.has('/second/probe/query/vocab/party.v1'));
+    assert(paths.has('/second/probe/app/data-grids/probe/probe'));
+  });
+
   it('exports the emitter and shared source', () => {
     assert.equal(typeof emitMigration, 'function');
     assert.match(migrationHelperSource, /visibilityExpression/);

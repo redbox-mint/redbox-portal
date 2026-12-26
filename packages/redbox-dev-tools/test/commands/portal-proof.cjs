@@ -10,7 +10,11 @@ const normalize = require('sails-hook-orm/lib/validate-model-def');
 const { inventoryScript, liveEvidence } = require('../../dist/hook-migration/live-inventory');
 const core = file => require('@researchdatabox/redbox-core/dist/' + file);
 const { auth } = core('config/auth.config');
+const { probes, runtimePatterns } = core('services/pathRuleProbes');
+const { newlyProtectedPaths, normalizeRulePath } = core('services/PathRulesService');
 const UrlPattern = require('url-pattern');
+const protectedPatterns = newlyProtectedPaths.map(path => new UrlPattern(normalizeRulePath(path)));
+let freshCache;
 const { assertUpgradeSettings, coreBootstrap } = core('bootstrap');
 const { createGeneratedBootstrap } = core('loader/bootstrapShimRuntime');
 const originalMigration = require('../../../../api/migrations/20261224T000000-core-path-rules');
@@ -170,24 +174,38 @@ async function lift(db, url) {
       db.databaseName === 'fresh' ? [] : [originalMigration, migration]
     );
     await new Promise((resolve, reject) => bootstrap(err => (err ? reject(err) : resolve())));
-    const matrix = brands.map(brand => {
-      const result = [];
-      for (const { path } of auth.rules) {
-        const sample = path.replace('(/*)', '').replace(/:\w+/g, 'probe');
-        if (legacy.some(rule => new UrlPattern(rule.path).match(sample))) continue;
-        for (const suffix of ['', '/sample']) {
-          const route = path
-            .replace(':branding', brand.name)
-            .replace(':portal', 'rdmp')
-            .replace('(/*)', suffix)
-            .replace(/:\w+/g, 'sample');
-          for (const role of [undefined, ...brand.roles]) {
-            result.push(policy(brand, route, role));
-          }
+    if (db.databaseName === 'fresh') {
+      // Keep a separate real, populated cache before the legacy repair tests mutate this DB.
+      const cache = new (core('services/PathRulesService').Services.PathRules)();
+      await firstValueFrom(cache.loadRules());
+      freshCache = { cache, brand: brands[0], branding: BrandingService };
+    }
+    if (db.databaseName === 'portal') {
+      for (const brand of brands) {
+        const stored = await PathRule.find({ branding: brand.id });
+        const patterns = [...stored, ...auth.rules].flatMap(row => runtimePatterns(normalizeRulePath(row.path)));
+        const routes = [...probes(patterns, brand.name)].filter(path =>
+          protectedPatterns.some(pattern => pattern.match(normalizeRulePath(path)))
+        );
+        assert(routes.length > 100);
+        const run = actorBrand =>
+          routes.flatMap(route =>
+            [undefined, ...actorBrand.roles].map(role =>
+              policy(actorBrand, route.replace(/^\/[^/]+/, '/' + actorBrand.name), role)
+            )
+          );
+        const actual = run(brand);
+        const branding = BrandingService;
+        try {
+          global.BrandingService = freshCache.branding;
+          global.PathRulesService = freshCache.cache;
+          assert.deepEqual(actual, run(freshCache.brand));
+        } finally {
+          global.BrandingService = branding;
+          global.PathRulesService = rules;
         }
       }
-      return result;
-    });
+    }
     if (db.databaseName === 'fresh') {
       const brand = brands[0];
       const librarian = brand.roles.find(r => r.name === 'Librarians');
@@ -196,6 +214,8 @@ async function lift(db, url) {
       await collection.deleteOne({ role, path: '/:branding/:portal/recordmeta(/*)' });
       await collection.updateOne({ role, path: '/:branding/:portal/record(/*)' }, { $set: { can_update: false } });
       assert.equal(policy(brand, '/default/rdmp/dashboard-view/default'), 403);
+      assert.equal(policy(brand, '/default/rdmp/query/vocab/party.v1'), 403);
+      assert.equal(policy(brand, '/default/rdmp/app/data-grids/scopes/rdmp'), 403);
       for (const mode of [{}, appmode]) {
         await firstValueFrom(rules.bootstrap(null, brand.roles));
         assert.equal(policy(brand, '/default/rdmp/recordmeta/rdmp', librarian), 403);
@@ -224,7 +244,6 @@ async function lift(db, url) {
         false
       );
     }
-    return matrix;
   } finally {
     await new Promise(resolve => engine.teardown(resolve));
   }
@@ -251,7 +270,7 @@ async function proof() {
         .collection('role')
         .insertMany(roles.filter(r => database === db || r.branding.equals(brands[0]._id)));
     }
-    const [reference] = await lift(fresh, url + 'fresh');
+    await lift(fresh, url + 'fresh');
     assert.equal(await fresh.collection('dashboardtype').countDocuments(), 2);
     const paths = db.collection('pathrule');
     const rows = roles.flatMap(r =>
@@ -355,7 +374,7 @@ async function proof() {
     // Simulate operator approval on this disposable copy only.
     await form.dropIndex('legacy_name');
     for (let i = 0; i < 2; i++) {
-      assert.deepEqual(await lift(db, url + 'portal'), [reference, reference]);
+      await lift(db, url + 'portal');
       assert.deepEqual(await paths.findOne({ _id: literal._id }), literal);
       assert.equal(await paths.countDocuments({ branding: brands[0]._id, path: '/:branding/:portal/user/update' }), 0);
       assert.equal(await paths.countDocuments({ branding: brands[1]._id, path: '/:branding/:portal/user/update' }), 1);
@@ -372,6 +391,22 @@ async function proof() {
         await form.indexes(),
         indexes.filter(i => i.name !== 'legacy_name')
       );
+    }
+    // A finite replacement agrees on the collection and a simple identifier,
+    // but checkAuth permits anonymous requests on uncovered descendants.
+    for (const [base, replacement, example, count] of [
+      ['query/vocab', '(/:queryId)', 'party.v1', 3],
+      ['app/data-grids', '/:gridId', 'scopes/rdmp', 1],
+    ]) {
+      const prefix = '/:branding/:portal/' + base;
+      const filter = { branding: brands[1]._id, path: prefix + '(/*)' };
+      const changed = await paths.updateMany(filter, { $set: { path: prefix + replacement } });
+      assert.equal(changed.modifiedCount, count);
+      for (let i = 0; i < 2; i++) {
+        await assert.rejects(lift(db, url + 'portal'), /access mismatches/);
+        assert.equal(policy(BrandingService.getBrand('second'), '/second/rdmp/' + base + '/' + example), 200);
+      }
+      await paths.updateMany({ ...filter, path: prefix + replacement }, { $set: { path: filter.path } });
     }
     // Restore both v4 brands with different intentional restrictions.
     const restricted = client.db('restricted');
