@@ -1,5 +1,7 @@
+import { sailsPath } from './sails-path';
+import { seeds } from './seed-inventory';
 import { validRoleName, isRoleName } from './role-name';
-import { shipped } from './portal-indexes';
+import { shipped, indexOwner } from './portal-indexes';
 import { sensitive } from './static-config';
 import { readFileSync } from 'node:fs';
 import { z } from 'zod';
@@ -27,7 +29,9 @@ async function capture(
   allowed: string[],
   noInput: string[],
   known: string[],
-  validRole: typeof validRoleName
+  validRole: typeof validRoleName,
+  queueCollection: string,
+  owner: typeof indexOwner
 ) {
   const missing: string[] = [];
   function label(value: unknown) {
@@ -92,7 +96,7 @@ async function capture(
             known.includes(
               checksum([
                 store,
-                name,
+                owner(store, name, i.name, queueCollection),
                 Object.entries(i.key),
                 i.name,
                 !!i.unique,
@@ -148,7 +152,7 @@ async function capture(
     'brandingconfig',
     'pathrule',
     'role',
-    'agendaJobs',
+    queueCollection,
     'recordtype',
     'workflowstep',
   ]);
@@ -315,17 +319,18 @@ async function capture(
     ],
   };
   const disabledSchedules = (
-    await read('disabled-schedules', async () => portal.agendaJobs.distinct('name', disabled))
+    await read('disabled-schedules', async () => portal.getCollection(queueCollection).distinct('name', disabled))
   ).map(label);
   const pending = { $nor: [disabled], $or: [{ nextRunAt: { $ne: null } }, { lockedAt: { $ne: null } }] };
-  const jobs = (await read('jobs', async () => portal.agendaJobs.distinct('name', pending))).map((v: unknown) =>
-    label(v)
+  const jobs = (await read('jobs', async () => portal.getCollection(queueCollection).distinct('name', pending))).map(
+    (v: unknown) => label(v)
   );
   // Only these stock scheduled handlers have a no-input contract. Compare
   // payloads inside MongoDB, never bring queued records into the report.
   const unverifiedJobs = (
     await read('job-contracts', async () =>
-      portal.agendaJobs
+      portal
+        .getCollection(queueCollection)
         .aggregate([
           { $match: pending },
           {
@@ -381,6 +386,7 @@ async function capture(
     attachments,
     buckets,
     disabledSchedules,
+    queueCollection,
     jobs,
     unverifiedJobs,
     missing,
@@ -400,8 +406,14 @@ export function inventoryScript() {
 (async () => {
 try {
   const version = process.env.REDBOX_SOURCE_VERSION;
+  const direct = ${JSON.stringify(seeds.direct)};
+  const aliases = Object.keys(process.env).filter(k => k === 'REDBOX_QUEUE_COLLECTION' ||
+    (${sailsPath.toString()})(k,direct).join('.') === 'agendaQueue.options.collection');
+  const choices = [...new Set(aliases.map(k=>process.env[k]))];
+  const queue = choices[0] ?? 'agendaJobs';
+  if (choices.length > 1 || !/^[\\w.-]{1,160}$/.test(queue) || ${sensitive.toString()}.test(queue)) throw Error();
   if (!/^4\\.\\d+\\.\\d+$/.test(version)) throw Error();
-  print(JSON.stringify(await (${capture.toString()})(db,db.getSiblingDB(process.env.REDBOX_STORAGE_DB || 'redbox-storage'),version,${sensitive.toString()},${JSON.stringify(routeWords)},${JSON.stringify(noInput)},${JSON.stringify(shipped)},${validRoleName.toString()})));
+  print(JSON.stringify(await (${capture.toString()})(db,db.getSiblingDB(process.env.REDBOX_STORAGE_DB || 'redbox-storage'),version,${sensitive.toString()},${JSON.stringify(routeWords)},${JSON.stringify(noInput)},${JSON.stringify(shipped)},${validRoleName.toString()},queue,${indexOwner.toString()})));
 } catch { print('Inventory failed. Check source version and read permissions.'); quit(1); }
 })();
 `;
@@ -492,6 +504,7 @@ export const inventorySchema = z.strictObject({
     )
     .optional(),
   disabledSchedules: z.array(name).optional(),
+  queueCollection: name.optional(),
   jobs: z.array(name),
   unverifiedJobs: z.array(z.strictObject({ name, count })).optional(),
   unbrandedForms: count.optional(),
@@ -511,7 +524,7 @@ export function liveEvidence(file: string, expected?: string, now = Date.now()) 
       'portal.brandingconfig',
       'portal.role',
       'portal.pathrule',
-      'portal.agendaJobs',
+      'portal.' + (data.queueCollection ?? 'agendaJobs'),
       'portal.recordtype',
       'portal.workflowstep',
       'storage.record',
@@ -544,7 +557,17 @@ export function liveEvidence(file: string, expected?: string, now = Date.now()) 
                   i.sparse ||
                   i.hidden ||
                   !shipped.includes(
-                    hash(JSON.stringify([c.store, c.name, i.keys, i.name, i.unique, i.ttl, i.filterHash]))
+                    hash(
+                      JSON.stringify([
+                        c.store,
+                        indexOwner(c.store, c.name, i.name, data.queueCollection ?? 'agendaJobs'),
+                        i.keys,
+                        i.name,
+                        i.unique,
+                        i.ttl,
+                        i.filterHash,
+                      ])
+                    )
                   )))
           )
       )

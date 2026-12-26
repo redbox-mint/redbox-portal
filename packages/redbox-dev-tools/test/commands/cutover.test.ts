@@ -10,10 +10,34 @@ import { approvalHashes } from '../../src/hook-migration/review-inputs';
 import { readScenarios } from '../../src/hook-migration/record-runtime';
 import { hash, json, publish } from '../../src/hook-migration/files';
 import { cutover, gate } from '../../src/hook-migration/cutover';
+import { seeds } from '../../src/hook-migration/seed-inventory';
+import { sailsPath } from '../../src/hook-migration/sails-path';
 import { Capture, Trial, deployment } from '../../src/hook-migration/deployment';
 
 describe('cutover rehearsal evidence', function () {
   this.timeout(90000);
+  it('matches rc nesting and shipped direct environment aliases', () => {
+    for (const name of [
+      'sails_agendaQueue__options__db',
+      'SAILS___agendaQueue____options__db__',
+      'sails_x_y__a_b',
+      'sails__other_key',
+    ]) {
+      const parsed = require('rc/lib/utils').env('sails_', { [name]: 'test' });
+      assert.equal(
+        sailsPath(name, seeds.direct).reduce((v, k) => v[k], parsed),
+        'test'
+      );
+    }
+    for (const key of [
+      'redboxSession_adapter',
+      'redboxSession_secret',
+      'redboxSession_mongoUrl',
+      'agendaQueue_options_collection',
+      'agendaQueue_options_db',
+    ])
+      assert.deepEqual(sailsPath('sails__' + key, seeds.direct), key.split('_'));
+  });
   it('requires both recovery proofs and resets the streak on failure', () => {
     const clean = { clean: true, restart: 'recovered', v4Restore: 'working' } as const;
     const failed = { ...clean, clean: false };
@@ -125,7 +149,7 @@ describe('cutover rehearsal evidence', function () {
       const unsupported = cutover(file('review/plan.json'));
       assert.match(unsupported.markdown, /NO_V5_READER/);
       assert.match(unsupported.markdown, /no confirmed v5 equivalent/);
-      fs.writeFileSync(file('names'), 'sails_agendaQueue__options__db__address');
+      fs.writeFileSync(file('names'), 'sails__agendaQueue_options_db sails__redboxSession_adapter');
       fs.writeFileSync(
         file('base/config/retired.js'),
         "exports.form={forms:{retired:{fields:[{class:'TextField',definition:{name:'retired'}}]}}};"
@@ -224,7 +248,8 @@ describe('cutover rehearsal evidence', function () {
         });
         const result = check();
         assert.equal(result.ready, i === 2, result.markdown);
-        assert.match(result.markdown, /sails_agendaQueue__options__db__address → agendaQueue.options.db /);
+        assert.match(result.markdown, /sails__agendaQueue_options_db → agendaQueue.options.db /);
+        assert.match(result.markdown, /sails__redboxSession_adapter → redboxSession.adapter /);
         assert.match(result.markdown, /Disabled unlocked recurring schedules — MoveCompletedJobsToHistory/);
         assert.equal(result.results[0].counts.intentionallyExcluded, 1);
       }

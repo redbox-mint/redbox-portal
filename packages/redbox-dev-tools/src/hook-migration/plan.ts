@@ -1,3 +1,4 @@
+import { sailsPath } from './sails-path';
 import { safeFieldKey } from './legacy-fields';
 import { validFormId, upgradeFile, upgradeSchema } from './upgrade';
 import { inventoryScript, liveEvidence, portalGuidance } from './live-inventory';
@@ -264,7 +265,7 @@ export function planMigration(options: PlanOptions) {
   const developmentOnly = new Set(developmentFiles.filter(file =>
     !data.production.has(file) && !data.configDependencies.includes(file)));
   for (const file of developmentOnly) report(file, 'NON_PRODUCTION_ENV');
-  for (const { file, name } of imageEnv) overridesToCheck.push({ file, keys: name.slice(6).split('__') });
+  for (const { file, name } of imageEnv) overridesToCheck.push({ file, keys: sailsPath(name,seeds.direct) });
   const imageSettings = imageEnv.map(({ file, name }) => ({ file, name }));
   const imageHash = hash(json(imageEnv));
   const docker = inputs.find(i => i.file === 'Dockerfile' && i.hash);
@@ -295,8 +296,8 @@ export function planMigration(options: PlanOptions) {
   }
   const envNames = envPath ? fs.readFileSync(envPath, 'utf8').split(/\s+/).filter(Boolean) : [];
   for (const name of envNames) {
-    if (!/^sails_[\w@.-]+$/.test(name)) throw Error('Expected sails_* names only, without values');
-    overridesToCheck.push({ file: 'config', keys: name.slice(6).split('__') });
+    if (!/^sails_[\w@.-]+$/i.test(name) || !sailsPath(name,seeds.direct).length) throw Error('Expected sails_* names only, without values');
+    overridesToCheck.push({ file: 'config', keys: sailsPath(name,seeds.direct) });
   }
   // Replacing the entire registry also affects IDs omitted from the hook.
   for (const registry of keyedRegistries) {

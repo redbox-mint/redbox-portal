@@ -386,11 +386,12 @@ async function proof() {
     const script = path.join(scratch, 'inventory.js');
     fs.writeFileSync(script, inventoryScript());
     docker('cp', script, id + ':/inventory.js');
-    function inventory() {
+    function inventory(queue) {
       const output = docker(
         'exec',
         '-e',
         'REDBOX_SOURCE_VERSION=4.6.1',
+        ...(queue ? ['-e',queue+'=portalJobs'] : []),
         id,
         'mongosh',
         'portal',
@@ -498,6 +499,22 @@ async function proof() {
     const post = inventory().capture;
     assert.deepEqual(post.missing,[]);
     fs.copyFileSync(path.join(scratch, 'capture.json'), path.join(scratch, '1.post.json'));
+    const queue = db.collection('portalJobs');
+    const keys = {name:1,'data.deliveryKey':1};
+    const queueOptions = {name:'agenda_pending_delivery',unique:true};
+    await queue.createIndex(keys,{...queueOptions,partialFilterExpression:{'data.deliveryKey':{$type:'string'},nextRunAt:{$type:'date'}}});
+    await queue.insertOne({name:'pending',nextRunAt:new Date()});
+    assert(inventory().capture.missing.includes('index-options-review'));
+    for (const variable of ['sails_agendaQueue__options__collection','sails__agendaQueue_options_collection']) {
+      const selected = inventory(variable).capture;
+      assert.deepEqual(selected.missing,[]);
+      assert.equal(selected.queueCollection,'portalJobs');
+      assert.deepEqual(selected.jobs,['pending']);
+    }
+    await queue.dropIndex(queueOptions.name);
+    await queue.createIndex(keys,{...queueOptions,partialFilterExpression:{nextRunAt:{$type:'date'}}});
+    assert(inventory('REDBOX_QUEUE_COLLECTION').capture.missing.includes('index-options-review'));
+    await queue.drop();
     const { deployment } = require('../../dist/hook-migration/deployment');
     // This fixture proves preservation and role parity, not customer samples or full-scale readiness.
     const issues = deployment(before.capture, post, {

@@ -43,6 +43,7 @@ const trial = z.strictObject({
   attachmentsVerified: flag,
   reindexComplete: flag,
   queueStoreReviewed: flag.optional(),
+  queueCollection: label.optional(),
   dataVerified: flag,
   portalVerified: flag,
   samples: z.array(z.strictObject({ type: label, step: label, open: flag, save: flag, download: flag })),
@@ -154,6 +155,13 @@ export function deployment(before: Capture, after: Capture, run: Trial, upgrade?
     !equal([...before.brands].sort(), [...after.brands].sort())
   )
     issues.add('DEPLOYMENT_MISMATCH');
+  if (
+    (after.queueCollection ?? 'agendaJobs') !== (run.queueCollection ?? 'agendaJobs') ||
+    (((before.queueCollection !== undefined && before.queueCollection !== 'agendaJobs') ||
+      (after.queueCollection !== undefined && after.queueCollection !== 'agendaJobs')) &&
+      !run.queueStoreReviewed)
+  )
+    issues.add('QUEUE_COLLECTION_REVIEW');
   if (after.jobs.length || after.unverifiedJobs?.length || !run.reindexComplete) issues.add('QUEUE_OR_REINDEX');
   if (
     !equal(before.attachments, after.attachments) ||

@@ -40,7 +40,11 @@ function portalSeeds() {
   const assets = fs.readdirSync(path.join(root, '../assets'), { recursive: true, encoding: 'utf8' })
     .filter(name => /^(images|fonts)[/\\]/.test(name)).map(name => 'assets/' + name.split(path.sep).join('/')).sort();
   const emails = fs.readdirSync(path.join(root, '../views/emailTemplates')).filter(name => name.endsWith('.hbs')).sort();
-  return { english, labels, assets, emails, portalNode, namedQueries, rvaRefs, reports: files('reports'), vocabularies, vocabularyFiles: files('vocabularies') };
+  // Bundle names only. v4.6.1's direct redboxSession aliases are also present in v5.
+  const config = path.resolve(root, '../packages/redbox-core/src/config');
+  const direct = [...new Set(fs.readdirSync(config).filter(f => f.endsWith('.config.ts')).flatMap(f =>
+    fs.readFileSync(path.join(config,f),'utf8').match(/sails__[a-zA-Z0-9_]+/g) ?? []))].sort();
+  return { direct, english, labels, assets, emails, portalNode, namedQueries, rvaRefs, reports: files('reports'), vocabularies, vocabularyFiles: files('vocabularies') };
 }
 
 if (require.main === module) fs.writeFileSync(bundle, JSON.stringify(portalSeeds()) + '\n');

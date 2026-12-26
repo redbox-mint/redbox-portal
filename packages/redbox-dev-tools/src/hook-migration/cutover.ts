@@ -1,3 +1,5 @@
+import { sailsPath } from './sails-path';
+import { seeds } from './seed-inventory';
 import { approvalHashes } from './review-inputs';
 import { readScenarios } from './record-runtime';
 import { isDeepStrictEqual as equal } from 'node:util';
@@ -38,7 +40,7 @@ function readCapture(file: string, digest: string) {
 }
 
 function mapping(plan: Plan, name: string) {
-  const source = name.slice(6).split('__').join('.');
+  const source = sailsPath(name, seeds.direct).join('.');
   const lower = source.toLowerCase();
   const move = Object.entries(configMoves).find(
     ([k]) => lower === k.toLowerCase() || lower.startsWith(k.toLowerCase() + '.')
@@ -71,7 +73,12 @@ function mapping(plan: Plan, name: string) {
   const flip = plan.findings.some(
     f => f.code === 'OVERRIDE_FLIPPED' && [f.subject, f.scope?.join('.')].some(s => s?.toLowerCase() === lower)
   );
-  return { queueStore, unsupported, line: '- ' + name + ' → ' + target + (flip ? ' (precedence flips)' : '') };
+  return {
+    queueCollection: lower === 'agendaqueue.options.collection',
+    queueStore,
+    unsupported,
+    line: '- ' + name + ' → ' + target + (flip ? ' (precedence flips)' : ''),
+  };
 }
 
 function dispositions(plan: Plan, verified: boolean) {
@@ -315,7 +322,12 @@ export function cutover(file: string, evidence?: string, dry = false, scenarios?
   if (runs.length >= 2) {
     const a = runs[runs.length - 2],
       b = runs[runs.length - 1];
-    if (a.solrBefore !== b.solrBefore || a.solrAfter !== b.solrAfter || json(a.indexes) !== json(b.indexes))
+    if (
+      a.queueCollection !== b.queueCollection ||
+      a.solrBefore !== b.solrBefore ||
+      a.solrAfter !== b.solrAfter ||
+      json(a.indexes) !== json(b.indexes)
+    )
       portal.add('DIFFERENT_REHEARSAL_SETTINGS');
   }
   const names = new Set([
@@ -325,6 +337,11 @@ export function cutover(file: string, evidence?: string, dry = false, scenarios?
   const mappings = Array.from(names, n => mapping(plan, n));
   if (mappings.some(m => m.queueStore) && (runs.length < 2 || runs.slice(-2).some(run => !run.queueStoreReviewed)))
     portal.add('QUEUE_STORE_REVIEW');
+  if (
+    mappings.some(m => m.queueCollection) &&
+    (runs.length < 2 || runs.slice(-2).some(run => !run.queueCollection || !run.queueStoreReviewed))
+  )
+    portal.add('QUEUE_COLLECTION_REVIEW');
   if (mappings.some(m => m.unsupported)) portal.add('NO_V5_READER');
   const ready = !(hook.size || data.size || portal.size);
   const last = runs.at(-1);
@@ -360,6 +377,10 @@ export function cutover(file: string, evidence?: string, dry = false, scenarios?
         (before?.unverifiedJobs ? 'none' : 'unknown')),
     'Disabled unlocked recurring schedules — ' +
       (before?.disabledSchedules?.map(display).join(', ') || (before?.disabledSchedules ? 'none' : 'unknown')),
+    'Agenda collection — ' +
+      display(before?.queueCollection ?? 'agendaJobs') +
+      ' → ' +
+      display(last?.queueCollection ?? 'agendaJobs'),
     'For a separate Agenda store verify the effective database and collection, drain it and check pending jobs there. A nested db.address falls back to the portal database.',
     'Pending jobs — ' + (before ? before.jobs.map(display).join(', ') || 'none' : 'unknown'),
     ...(before

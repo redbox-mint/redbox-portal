@@ -91,3 +91,9 @@ export const shipped = [
     definition(store, 'figsharesync', ['brandId', 'binding.articleId', 'oid'], { 'binding.articleId': exists })
   ),
 ];
+
+// Restrict the portable Agenda definition to the selected portal collection.
+// Never generalise other shipped indexes by key or by collection name.
+export function indexOwner(store: string, collection: string, index: string, queue: string) {
+  return store === 'portal' && collection === queue && index === 'agenda_pending_delivery' ? 'agendaJobs' : collection;
+}
