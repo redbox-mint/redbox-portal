@@ -17,7 +17,7 @@ import { checkRegistryReferences, fieldLinks } from './references';
 import { isBuiltin } from 'node:module';
 import { Input, hash, readJson } from './files';
 import { inspect, labels, formGraph, ModuleInfo } from './scanner';
-import { Config, Value, credentialUrl, credentialPath, providerCredential, urlLiteral, dictionary, literals, mergeV4, object, visitValues } from './static-config';
+import { unsafe, Config, Value, credentialUrl, credentialPath, providerCredential, urlLiteral, dictionary, literals, mergeV4, object, visitValues } from './static-config';
 import { findForbiddenHookDeps } from '../hook-dependencies';
 import { isExactVersion } from '../templates/hook-archetype';
 
@@ -479,7 +479,7 @@ export function discover(root: string, inputs: Input[], report: Report, base = f
             if (name === 'forms') continue;
             const entries = form[name];
             const validKey = (value: Value) => typeof value === 'string' && !!value &&
-              !['__proto__', 'prototype', 'constructor'].includes(value);
+              !unsafe.has(value);
             if (name === '_dontMerge' && form === consumed.custom &&
                 (Array.isArray(entries) ? entries : [entries]).every(value => validKey(value) &&
                   replacements.get(key)?.some(path => path.at(-1) === value))) continue;

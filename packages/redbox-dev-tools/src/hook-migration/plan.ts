@@ -25,8 +25,8 @@ import { stockArrays } from './stock-arrays';
 import { seeds } from './seed-inventory';
 import { reviewLookups, seedTarget, unsupportedVocab } from './lookup-review';
 import { fieldReferences, hasStage, transitionForms } from './references';
-import { hash, inventory, json, readJson, safePath, separate } from './files';
-import { Config, arrayIndex, comparison, dictionary, hasFormSubstitutions, lookup, mergeV4, object, providerCredential, visitValues } from './static-config';
+import { sha256Digest, hash, inventory, json, readJson, safePath, separate } from './files';
+import { Config, Value, arrayIndex, comparison, dictionary, hasFormSubstitutions, lookup, mergeV4, object, providerCredential, visitValues } from './static-config';
 import { implicitHookName, isExactVersion, renderArchetype, resolveHookVersions, starterFile, starterHashes } from '../templates/hook-archetype';
 
 export interface PlanOptions {
@@ -34,7 +34,7 @@ export interface PlanOptions {
 }
 
 const decision = z.strictObject({
-  id: z.string(), evidence: z.string().regex(/^[a-f0-9]{64}$/),
+  id: z.string(), evidence: sha256Digest,
   choice: z.discriminatedUnion('action', [
     z.strictObject({ action: z.literal('map'), key: z.string() }),
     z.strictObject({ action: z.literal('select'), source: z.string() }),
@@ -45,7 +45,7 @@ const decision = z.strictObject({
 });
 const schema = z.strictObject({ version: z.literal(1), decisions: z.array(decision), upgrade: upgradeSchema.optional(),
   readOnlyFields: z.array(z.strictObject({ form: z.string().refine(validFormId), field: z.string().refine(safeFieldKey) })).optional(),
-  records: z.array(z.strictObject({ evidence: z.string().regex(/^[a-f0-9]{64}$/), action: z.enum(['move','validate','manual']) })).optional() });
+  records: z.array(z.strictObject({ evidence: sha256Digest, action: z.enum(['move','validate','manual']) })).optional() });
 const empty = { version: 1, decisions: [] };
 
 function hook(root: string) {
@@ -92,14 +92,8 @@ function overlaps(a: string[], b: string[]) {
 }
 
 function dependenciesOf(file: string, imports: Map<string, Set<string>>) {
-  const seen = new Set<string>();
-  const pending = [file];
-  while (pending.length) {
-    const next = pending.pop()!;
-    if (seen.has(next)) continue;
-    seen.add(next);
-    pending.push(...(imports.get(next) ?? []));
-  }
+  const seen = new Set([file]);
+  for (const next of seen) for (const dependency of imports.get(next) ?? []) seen.add(dependency);
   return seen;
 }
 
@@ -169,8 +163,8 @@ export function planMigration(options: PlanOptions) {
     // Only a dependency-free lock matching the old manifest is disposable.
     const lock = readJson(path.join(from, 'package-lock.json'));
     const root = lock?.packages?.[''];
-    const empty = (value: unknown) => value === undefined ||
-      (value !== null && typeof value === 'object' && !Array.isArray(value) && Object.keys(value).length === 0);
+    const empty = (value: Value) => value === undefined ||
+      (object(value) && Object.keys(value).length === 0);
     const sections = ['dependencies', 'devDependencies', 'optionalDependencies', 'peerDependencies'];
     const matches = (item: typeof source) => item?.name === source.name && item.version === source.version &&
       sections.every(key => empty(item[key]));

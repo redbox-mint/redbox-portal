@@ -1,7 +1,9 @@
+import { z } from 'zod';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
 
+export const sha256Digest = z.string().regex(/^[a-f0-9]{64}$/);
 export const hash = (bytes: string | Buffer) => createHash('sha256').update(bytes).digest('hex');
 export const json = (value: unknown) => JSON.stringify(value, null, 2) + '\n';
 

@@ -1,6 +1,6 @@
 import { literalText, resolveLiteral } from './bindings';
 import { resolveLocal } from './local-module';
-import { createHash } from 'node:crypto';
+import { hash } from './files';
 import type * as TS from 'typescript';
 type Counts = Record<string, number>;
 const counts = (): Counts => Object.create(null);
@@ -92,7 +92,7 @@ export function inspect(ts: typeof TS, file: string, source: Buffer, label: Retu
   const inline = new Set<string | undefined>();
   const literals = new Map<string, Counts>();
   const literalTargets = new Map<TS.Node, string>();
-  const result = () => ({ ast, hash: createHash('sha256').update(source).digest('hex'), patterns, imports, inlineImports, registrations, mutations, inline, literals });
+  const result = () => ({ ast, hash: hash(source), patterns, imports, inlineImports, registrations, mutations, inline, literals });
   if ((ast as TS.SourceFile & { parseDiagnostics: TS.Diagnostic[] }).parseDiagnostics.length) {
     issue('parse');
     return result();

@@ -4,7 +4,7 @@ import * as path from 'node:path';
 import { merge } from 'lodash';
 import { json, safePath } from './files';
 import type { Contribution, Report } from './discovery';
-import { Config, credentialPath, credentialUrl, lookup, object, visitValues } from './static-config';
+import { unsafe, Config, credentialPath, credentialUrl, lookup, object, visitValues } from './static-config';
 import { textualCredential } from './port-checks';
 import { vocabularySlug } from '@researchdatabox/redbox-core/dist/vocabulary-slug';
 import { seeds, stockLabel, testSeed } from './seed-inventory';
@@ -34,7 +34,7 @@ function assertSafe(value: Config, file = '') {
   visitValues(value, (keys, item) => {
     if (stockLabel(file, keys, item)) return;
     if (
-      keys.some(k => ['constructor', '__proto__', 'prototype'].includes(k)) ||
+      keys.some(k => unsafe.has(k)) ||
       credentialPath(keys, item) ||
       credentialUrl(item) ||
       (typeof item === 'string' && resourceCredential(item))

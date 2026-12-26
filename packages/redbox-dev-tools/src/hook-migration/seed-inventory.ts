@@ -10,7 +10,7 @@ function portalSeeds() {
     return fs.readdirSync(path.join(root, dir)).filter(file => file.endsWith('.json')).sort();
   }
   function read(dir: string, file: string) {
-    return JSON.parse(fs.readFileSync(path.join(root, dir, file), 'utf8'));
+    return JSON.parse(fs.readFileSync(path.resolve(root, dir, file), 'utf8'));
   }
   const namedQueries = Object.fromEntries(files('namedqueries').map(file => [file, read('namedqueries', file)]));
   const vocabularies: Record<string, string> = Object.create(null);
@@ -31,11 +31,11 @@ function portalSeeds() {
   const legacy = path.resolve(__dirname, '../../test/resources/hook-migration/v4.6.1');
   const labels: Record<string, Record<string, unknown>[]> = Object.create(null);
   for (const file of fs.readdirSync(legacy).filter(name => name.endsWith('.json')))
-    labels[path.basename(file, '.json')] = [JSON.parse(fs.readFileSync(path.join(legacy, file), 'utf8'))];
+    labels[path.basename(file, '.json')] = [read(legacy, file)];
   const defaults = path.resolve(root, '../language-defaults');
   for (const dir of [defaults, path.join(defaults, 'demo')]) for (const locale of fs.readdirSync(dir)) {
     const file = path.join(dir, locale, 'translation.json');
-    if (fs.existsSync(file)) (labels[locale] ??= []).push(JSON.parse(fs.readFileSync(file, 'utf8')));
+    if (fs.existsSync(file)) (labels[locale] ??= []).push(read(dir, path.join(locale, 'translation.json')));
   }
   const assets = fs.readdirSync(path.join(root, '../assets'), { recursive: true, encoding: 'utf8' })
     .filter(name => /^(images|fonts)[/\\]/.test(name)).map(name => 'assets/' + name.split(path.sep).join('/')).sort();

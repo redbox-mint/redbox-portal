@@ -6,7 +6,7 @@ import { Blocked } from './bootstrap';
 import { brandedSettings, configDestinations, configMoves } from './config-moves';
 import type { Report } from './discovery';
 import { Input, safePath } from './files';
-import { Config, credentialPath, credentialUrl, lookup, object } from './static-config';
+import { unsafe, Config, credentialPath, credentialUrl, lookup, object } from './static-config';
 
 export interface Assignment { file: string; name: string; value: string }
 const development = /(^|[./_-])(?:dev|development|tests?|testing)(?:[./_-]|$)/i;
@@ -20,7 +20,7 @@ function runtimeScalar(keys: string[], value: string) {
 
 const prefix = /^sails_/i;
 const safeValue = /^[\w./:@%+,=-]+$/;
-const safePart = (key: string) => /^\w+$/.test(key) && !['__proto__', 'prototype', 'constructor'].includes(key);
+const safePart = (key: string) => /^\w+$/.test(key) && !unsafe.has(key);
 
 const composeName = /(^|\/)(?:docker-)?compose(?:[.-].*)?\.ya?ml$/i;
 const dockerName = /(^|\/)Dockerfile(?:\..*)?$/i;

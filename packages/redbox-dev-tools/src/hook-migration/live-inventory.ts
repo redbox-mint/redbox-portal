@@ -1,13 +1,13 @@
 import { dashboardProof } from './dashboard-proof';
 import { sailsPath } from './sails-path';
 import { seeds } from './seed-inventory';
-import { validRoleName, isRoleName } from './role-name';
+import { validRoleName, roleName } from './role-name';
 import { isDeepStrictEqual as equal } from 'node:util';
 import { shipped, indexOwner, oidIndex, oidName } from './portal-indexes';
-import { sensitive } from './static-config';
+import { sensitive, unsafe } from './static-config';
 import { readFileSync } from 'node:fs';
 import { z } from 'zod';
-import { hash } from './files';
+import { sha256Digest, hash } from './files';
 
 // PathRule segments from the shipped auth rules and supported route patterns.
 const routeWords = `:action :appConfigId :branding :id :integration :portal :reportName :userId
@@ -32,6 +32,7 @@ async function capture(
   noInput: string[],
   known: string[],
   validRole: typeof validRoleName,
+  unsafe: ReadonlySet<string>,
   queueCollection: string,
   proof: typeof dashboardProof, owner: typeof indexOwner
 ) {
@@ -41,7 +42,7 @@ async function capture(
     missing.push('redacted');
     return 'redacted';
   }
-  const roleLabel = (value: unknown) => (validRole(value, credentials) ? value : label(null));
+  const roleLabel = (value: unknown) => (validRole(value, unsafe, credentials) ? value : label(null));
   const words = new Set(allowed);
   function route(value: unknown) {
     if (typeof value !== 'string' || !value.startsWith('/') || value.length > 255) return label(null);
@@ -428,20 +429,16 @@ try {
   const queue = choices[0] ?? 'agendaJobs';
   if (choices.length > 1 || !/^[\\w.-]{1,160}$/.test(queue) || ${sensitive.toString()}.test(queue)) throw Error();
   if (!/^4\\.\\d+\\.\\d+$/.test(version)) throw Error();
-  print(JSON.stringify(await (${capture.toString()})(db,db.getSiblingDB(process.env.REDBOX_STORAGE_DB || 'redbox-storage'),version,${sensitive.toString()},${JSON.stringify(routeWords)},${JSON.stringify(noInput)},${JSON.stringify(shipped)},${validRoleName.toString()},queue,${dashboardProof.toString()},${indexOwner.toString()})));
+  print(JSON.stringify(await (${capture.toString()})(db,db.getSiblingDB(process.env.REDBOX_STORAGE_DB || 'redbox-storage'),version,${sensitive.toString()},${JSON.stringify(routeWords)},${JSON.stringify(noInput)},${JSON.stringify(shipped)},${validRoleName.toString()},new Set(${JSON.stringify([...unsafe])}),queue,${dashboardProof.toString()},${indexOwner.toString()})));
 } catch { print('Inventory failed. Check source version and read permissions.'); quit(1); }
 })();
 `;
 }
 
 const name = z.string().regex(/^[\w.-]{1,160}$/);
-const roleName = z.string().refine(isRoleName);
 const count = z.number().int().nonnegative();
 const index = z.strictObject({
-  definitionHash: z
-    .string()
-    .regex(/^[a-f0-9]{64}$/)
-    .optional(),
+  definitionHash: sha256Digest.optional(),
   name,
   keys: z.array(z.tuple([name, z.union([name, z.number()])])),
   unique: z.boolean(),
@@ -449,10 +446,7 @@ const index = z.strictObject({
   hidden: z.boolean(),
   ttl: count.nullable(),
   partial: z.boolean(),
-  filterHash: z
-    .string()
-    .regex(/^[a-f0-9]{64}$/)
-    .optional(),
+  filterHash: sha256Digest.optional(),
   managed: z.literal(true).optional(),
   definition: z
     .strictObject({
@@ -476,20 +470,20 @@ export const inventorySchema = z.strictObject({
         role: roleName,
         can_read: z.boolean(),
         can_update: z.boolean(),
-        fingerprint: z.string().regex(/^[a-f0-9]{64}$/),
+        fingerprint: sha256Digest,
       })
     )
     .optional(),
-  legacyForms: z.array(z.string().regex(/^[a-f0-9]{64}$/)).optional(),
+  legacyForms: z.array(sha256Digest).optional(),
   deleted: z.array(z.strictObject({ type: name, step: name, count })).optional(),
-  dashboardOverrides: z.array(z.string().regex(/^[a-f0-9]{64}$/)).optional(),
+  dashboardOverrides: z.array(sha256Digest).optional(),
   dashboards: z
     .array(
       z.strictObject({
         collection: z.enum(['dashboardtype', 'dashboardconfiguration']),
-        id: z.string().regex(/^[a-f0-9]{64}$/),
-        migration: z.string().regex(/^[a-f0-9]{64}$/).optional(),
-        contents: z.string().regex(/^[a-f0-9]{64}$/),
+        id: sha256Digest,
+        migration: sha256Digest.optional(),
+        contents: sha256Digest,
       })
     )
     .optional(),
@@ -515,7 +509,7 @@ export const inventorySchema = z.strictObject({
         chunks: count,
         count,
         bytes: count,
-        fingerprint: z.string().regex(/^[a-f0-9]{64}$/),
+        fingerprint: sha256Digest,
       })
     )
     .optional(),

@@ -1,4 +1,5 @@
-import { createHash } from 'node:crypto';
+import { hash } from '../hook-migration/files';
+import { readPackageJson, type PackageJson } from '../package-json';
 import * as fs from 'fs';
 import * as path from 'path';
 import Handlebars from 'handlebars';
@@ -34,13 +35,6 @@ type HookTemplateContext = {
   redboxDevToolsVersion: string;
 };
 
-type PackageJson = {
-  version?: string;
-  dependencies?: Record<string, string>;
-  devDependencies?: Record<string, string>;
-  peerDependencies?: Record<string, string>;
-};
-
 const handlebars = Handlebars.create();
 
 handlebars.registerHelper('json', (value: unknown) => JSON.stringify(value));
@@ -67,9 +61,9 @@ export function normalizePackageName(value: string): string {
 export function deploymentIdentifiers(packageName: string) {
   const slug = packageName.replace(/[^a-z0-9-]+/g, '-').replace(/^-+|-+$/g, '') || 'hook';
   // Keep common names readable. Distinguish scopes, punctuation and truncated names.
-  const hash = createHash('sha256').update(packageName).digest('hex').slice(0, 12);
+  const suffix = hash(packageName).slice(0, 12);
   const id = slug === packageName && slug.length <= 42 && !/-[0-9a-f]{12}$/.test(slug)
-    ? slug : slug.slice(0, 29).replace(/-+$/, '') + '-' + hash;
+    ? slug : slug.slice(0, 29).replace(/-+$/, '') + '-' + suffix;
   // Only canonical redbox-hook names can use an unhashed short route.
   // Reserve hash suffixes above so a literal package cannot mimic one.
   const short = id.replace(/^redbox-hook-/, '');
@@ -121,10 +115,6 @@ function toOutputRelativePath(templateRoot: string, filePath: string): string {
 
 function shouldMarkExecutable(relativePath: string): boolean {
   return relativePath.endsWith('.sh');
-}
-
-function readPackageJson(packageJsonPath: string): PackageJson {
-  return JSON.parse(fs.readFileSync(packageJsonPath, 'utf8')) as PackageJson;
 }
 
 function tryReadPackageJson(packageJsonPath: string): PackageJson | undefined {
@@ -263,7 +253,7 @@ export const starterFile = '.redbox-starter.json';
 
 export function starterHashes(files: Map<string, Buffer>) {
   return Object.fromEntries(Array.from(files, ([file, bytes]) =>
-    [file, createHash('sha256').update(bytes).digest('hex')]));
+    [file, hash(bytes)]));
 }
 
 export function generateHookArchetype(options: HookArchetypeOptions): HookArchetypeResult {

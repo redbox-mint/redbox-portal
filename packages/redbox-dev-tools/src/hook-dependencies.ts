@@ -1,3 +1,5 @@
+import { readPackageJson, type PackageJson as HookPackage } from './package-json';
+export { readPackageJson } from './package-json';
 import * as fs from 'fs';
 import * as path from 'path';
 import { isExactVersion, resolveHookVersions } from './templates/hook-archetype';
@@ -9,18 +11,6 @@ const allowedSharedHookDeps: Record<'dependencies' | 'devDependencies' | 'peerDe
   devDependencies: new Set(['@researchdatabox/redbox-core', '@researchdatabox/redbox-dev-tools']),
   peerDependencies: new Set(['@researchdatabox/redbox-core']),
 };
-
-type HookPackage = {
-  [section in keyof typeof allowedSharedHookDeps]?: Record<string, string>;
-} & Record<string, unknown>;
-
-export function readPackageJson(pkgPath: string): HookPackage {
-  return JSON.parse(fs.readFileSync(pkgPath, 'utf8'));
-}
-
-function writePackageJson(pkgPath: string, pkg: HookPackage): void {
-  fs.writeFileSync(pkgPath, JSON.stringify(pkg, null, 2) + '\n');
-}
 
 function isForbiddenSharedHookDep(section: keyof typeof allowedSharedHookDeps, depName: string): boolean {
   if (!depName.startsWith('@researchdatabox/')) {
@@ -38,18 +28,10 @@ export function migrateHookDependencyContract(pkg: HookPackage, coreVersion?: st
     peerDependencies: { ...pkg.peerDependencies },
   };
 
-  for (const section of Object.keys(allowedSharedHookDeps) as Array<keyof typeof allowedSharedHookDeps>) {
-    for (const depName of Object.keys(nextPkg[section] ?? {})) {
-      if (isForbiddenSharedHookDep(section, depName)) {
-        delete nextPkg[section][depName];
-      }
-    }
-  }
-
-  for (const depName of forbiddenHookDeps) {
-    delete nextPkg.dependencies[depName];
-    delete nextPkg.devDependencies[depName];
-    delete nextPkg.peerDependencies[depName];
+  for (const finding of findForbiddenHookDeps(pkg)) {
+    const dot = finding.indexOf('.');
+    const section = finding.slice(0, dot) as keyof typeof allowedSharedHookDeps;
+    delete nextPkg[section][finding.slice(dot + 1)];
   }
 
   const { redboxCoreVersion, redboxDevToolsVersion } = resolveHookVersions(coreVersion);
@@ -97,5 +79,6 @@ export function checkHookDependencies(target: string): string[] {
 
 export function migrateHookDependencies(target: string, coreVersion?: string): void {
   const manifest = path.join(target, 'package.json');
-  writePackageJson(manifest, migrateHookDependencyContract(readPackageJson(manifest), coreVersion));
+  const pkg = migrateHookDependencyContract(readPackageJson(manifest), coreVersion);
+  fs.writeFileSync(manifest, JSON.stringify(pkg, null, 2) + '\n');
 }

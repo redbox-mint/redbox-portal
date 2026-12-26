@@ -38,7 +38,7 @@ import { safeField } from './LegacyTemplate';
 import { legacyModel } from './V4Waterline';
 
 // v4.6.1 typescript/api/services/NamedQueryService.ts:101–321,372–end.
-// Only TS erasure, a class wrapper and removal of module exports. The script
+// TypeScript erased, enum values inlined and module exports removed. The script
 // never receives source code from a persisted definition.
 const script = new Script(
   `class Service {

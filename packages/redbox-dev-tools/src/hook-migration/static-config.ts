@@ -12,7 +12,7 @@ export interface Config { [key: string]: Value }
 export const object = (value: Value): value is Config => !!value && typeof value === 'object' && !Array.isArray(value);
 export const arrayIndex = (key: string) => /^(0|[1-9]\d*)$/.test(key) && Number(key) < 0xffffffff;
 export const dictionary = (): Config => Object.create(null);
-const unsafe = new Set(['constructor', 'prototype', '__proto__']);
+export const unsafe: ReadonlySet<string> = new Set(['constructor', 'prototype', '__proto__']);
 
 // Attribute a local builder's writes only when every use can be traced to
 // literal CommonJS export paths. A shared or escaping alias stays unscoped.

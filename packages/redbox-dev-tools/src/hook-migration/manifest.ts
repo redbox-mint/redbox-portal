@@ -2,16 +2,15 @@ import { resource } from './presentation';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { z } from 'zod';
-import { hash, json, readJson, safePath } from './files';
+import { sha256Digest, hash, json, readJson, safePath } from './files';
 
-const digest = z.string().regex(/^[a-f0-9]{64}$/);
 const schema = z.strictObject({
   version: z.literal(1),
   from: z.string(),
   to: z.string(),
-  planHash: digest,
-  summaryHash: digest,
-  files: z.record(z.string(), z.strictObject({ hash: digest, mode: z.number().int().min(0).max(511) }).nullable()),
+  planHash: sha256Digest,
+  summaryHash: sha256Digest,
+  files: z.record(z.string(), z.strictObject({ hash: sha256Digest, mode: z.number().int().min(0).max(511) }).nullable()),
 });
 export type Manifest = z.infer<typeof schema>;
 export const registryFiles = [

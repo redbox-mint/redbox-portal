@@ -1,11 +1,11 @@
 import { sampler } from './value-domain';
 import type { LegacyField, LegacyFormGraph } from '@researchdatabox/redbox-core';
-import { credentialPath } from './static-config';
+import { unsafe, credentialPath } from './static-config';
 import { hash, json } from './files';
 
 export const safeFieldKey = (key: string) =>
   /^[a-zA-Z_][\w-]*(?::[\w-]+)*$/.test(key) &&
-  !['__proto__', 'prototype', 'constructor'].includes(key) &&
+  !unsafe.has(key) &&
   !credentialPath([key], 'field');
 
 const controls = new Set([
