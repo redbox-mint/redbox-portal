@@ -46,6 +46,8 @@ function submissions(probe) {
   return writes;
 }
 
+const roleNames = value => (Array.isArray(value) ? value : [value]);
+
 async function coverage({ records, cases }) {
   const brand = BrandingService.getDefault();
   for (const type of new Set(records.map(r => r.type))) {
@@ -65,9 +67,12 @@ async function coverage({ records, cases }) {
       const form = await firstValueFrom(FormsService.getFormByName(sample.form, true, brand.id));
       const declared = form.configuration.validationOperations ?? {};
       // Discovery is actor-filtered. Include restricted operations even when a
-      // submitted probe omitted their role. Actual saves use one real role each.
+      // submitted probe omitted their role. Each save uses only the roles of its own actor.
       const roles = [
-        ...new Set([...probes.map(c => c.allowed), ...Object.values(declared).flatMap(p => p.roles ?? [])]),
+        ...new Set([
+          ...probes.flatMap(c => roleNames(c.allowed)),
+          ...Object.values(declared).flatMap(p => p.roles ?? []),
+        ]),
       ];
       const candidate = isolated(sample, brand, step);
       const discover = (writeKind, targetStep, currentStep = from) =>
@@ -158,7 +163,7 @@ async function validation(candidate, from, write, role) {
     currentStep: writeKind === 'create' ? undefined : from,
     targetStep: to,
     validationOperation: operation,
-    actor: { authenticated: true, roles: [role] },
+    actor: { authenticated: true, roles: roleNames(role) },
   });
 }
 
@@ -176,7 +181,7 @@ async function enforce(candidate, scenario, write) {
   assert.equal(valid.shouldBlock, false);
   const roles = valid.resolved.operationPolicy?.roles;
   if (roles) {
-    assert(!roles.includes(denied));
+    assert(!roleNames(denied).some(name => roles.includes(name)));
     const refusal = await resolve(denied);
     assert.equal(refusal.shouldBlock, true);
     assert(refusal.diagnostics.some(d => d.code === 'record-validation-operation-role-unauthorized'));
@@ -188,6 +193,14 @@ async function enforce(candidate, scenario, write) {
   const blocks = bad.blockingErrors.length > 0;
   assert.equal(bad.shouldBlock, blocks);
   return { restricted: !!roles, blocks };
+}
+
+function refused(reply, status) {
+  assert.equal(reply.status, status);
+  if (status === 400) {
+    assert.equal(reply.meta?.outcome, 'not-saved');
+    assert(reply.meta.problems.some(problem => problem.kind === 'validation'));
+  }
 }
 
 const saved = reply => assert.equal(reply.meta?.outcome ?? reply.status, 'saved');
@@ -205,14 +218,40 @@ async function exerciseProbes({ records, cases }) {
   // Use the lifted version's own brand-role and condition evaluation.
   const { Services } = require('@researchdatabox/redbox-core/dist/services/RecordsService');
   const guards = Object.create(Services.Records.prototype);
-  const actor = role => ({ username: 'rehearsal-' + role, roles: [RolesService.getRole(brand, role)] });
+  const actor = value => {
+    const names = roleNames(value);
+    const roles = names.map(name => RolesService.getRole(brand, name));
+    assert(roles.every(Boolean));
+    return { username: 'rehearsal-' + names.join('+'), roles };
+  };
   for (const scenario of cases) {
     const { type, from, to, allowed, denied, operation, invalid } = scenario;
     const definition = await firstValueFrom(RecordTypesService.get(brand, type));
     assert.equal(definition.definitionSettings.enforceFormWritePolicy, true);
     const target = to ? await firstValueFrom(WorkflowStepsService.get(definition, to)) : undefined;
     const creator = actor(allowed);
-    assert(creator.roles[0] && actor(denied).roles[0]);
+    const refusalStatus = (who, current, write, restricted = false) => {
+      const creating = write.writeKind === 'create';
+      if (!creating && !RecordsService.hasEditAccess(brand, who, who.roles, current)) return 403;
+      if (restricted || (write.to && !RecordsService.hasTransitionRoleAuthorization(target, who, brand))) return 403;
+      if (creating && !write.to) return undefined;
+      const saves = definition.workflowGuards?.saves;
+      const rule = saves && Object.hasOwn(saves, from) ? saves[from] : true;
+      const decision = write.to
+        ? guards.authorizeWorkflowTransition(definition, from, write.to, brand, who, 'pre-save')
+        : guards.authorizeWorkflowGuard(rule, brand, who, 'pre-save');
+      if (decision.problem) return 403;
+      const candidate = structuredClone(current);
+      if (creating) candidate.metaMetadata.createdBy = who.username;
+      if (write.to) {
+        candidate.workflow.stage = write.to;
+        candidate.metaMetadata.form = target.config.form;
+      }
+      const problem = guards.workflowConditionProblem(decision.rule, candidate, who, 'pre-save');
+      if (!problem) return undefined;
+      assert.equal(problem.kind, 'validation');
+      return 400;
+    };
     const samples = records.filter(r => r.type === type && r.step === from);
     assert(samples.length);
     const writes = submissions(scenario);
@@ -223,8 +262,8 @@ async function exerciseProbes({ records, cases }) {
       const { restricted, blocks } = await enforce(fresh, scenario, write);
       const create = (who, data) => browser(brand, type, who, data, write);
       const before = await sails.models.record.count();
-      if (restricted || (write.to && !RecordsService.hasTransitionRoleAuthorization(target, actor(denied), brand)))
-        assert.equal((await create(actor(denied), fresh.metadata)).status, 403);
+      const refusal = refusalStatus(actor(denied), fresh, write, restricted);
+      if (refusal) refused(await create(actor(denied), fresh.metadata), refusal);
       else if (blocks) {
         // An edit-denied actor can still create when no create restriction applies.
         const invalidCreate = await create(actor(denied), { ...fresh.metadata, [invalid]: '' });
@@ -293,42 +332,34 @@ async function exerciseProbes({ records, cases }) {
         const { metadata } = current;
         const other = actor(denied);
         const ordinary = !write.operation && !write.to;
-        const saves = definition.workflowGuards?.saves;
-        const guard = saves && Object.hasOwn(saves, from) ? saves[from] : true;
-        const refusalStatus = who => {
-          if (!RecordsService.hasEditAccess(brand, who, who.roles, current)) return 403;
-          const decision = guards.authorizeWorkflowGuard(guard, brand, who, 'pre-save');
-          if (decision.problem) return 403;
-          const problem = guards.workflowConditionProblem(decision.rule, current, who, 'pre-save');
-          if (!problem) return undefined;
-          assert.equal(problem.kind, 'validation');
-          return 400;
-        };
         let editor = user;
         let editorProbe = scenario;
         // A transition role can be forbidden to edit in place. Prove that
         // denial, then check the ordinary save with an authorized editor.
-        const refusal = ordinary && to ? refusalStatus(user) : undefined;
+        const refusal = ordinary && to ? refusalStatus(user, current, write) : undefined;
         if (refusal) {
-          assert.equal((await save(user, metadata)).status, refusal);
+          refused(await save(user, metadata), refusal);
           await check(from);
           const candidates = cases.filter(c => c.type === type && c.from === from);
-          editorProbe = candidates.find(c => !refusalStatus(resolveActor(c)));
+          editorProbe = candidates.find(c => !refusalStatus(resolveActor(c), current, write));
           assert(editorProbe, 'No authorized ordinary editor for this step');
           editor = resolveActor(editorProbe);
         }
-        const { blocks } = await enforce(current, editorProbe, write);
+        const { blocks, restricted } = await enforce(current, editorProbe, write);
         const { locked: protectedField, invalid: invalidField } = editorProbe;
         if (ordinary) {
           const rule = form.configuration.metadataWritePolicy?.[protectedField];
-          assert(rule?.readOnly || (rule?.editRoles && !rule.editRoles.includes(editorProbe.allowed)));
+          assert(
+            rule?.readOnly ||
+              (rule?.editRoles && !roleNames(editorProbe.allowed).some(name => rule.editRoles.includes(name)))
+          );
           saved(await save(editor, { ...metadata, [protectedField]: 'rehearsal-' + oid }));
           await check(from);
         }
+        const expected = refusalStatus(other, current, write, restricted);
+        if (!ordinary || (!operation && !to)) assert(expected, 'Save probe needs a denied actor');
         const response = await save(other, metadata);
-        const expected = ordinary ? refusalStatus(other) : 403;
-        if (!operation && !to) assert(expected, 'Ordinary save probe needs a denied actor');
-        if (expected) assert.equal(response.status, expected);
+        if (expected) refused(response, expected);
         else saved(response);
         await check(from);
         const empty = { ...metadata, [invalidField]: '' };

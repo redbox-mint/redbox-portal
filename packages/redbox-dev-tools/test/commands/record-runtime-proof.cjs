@@ -221,6 +221,22 @@ async function inside() {
   for (const r of editors.filter(r => r.step === 'review'))
     r.snapshot.authorization = { editRoles: ['Researcher', 'Admin'], viewRoles: ['Researcher', 'Admin'] };
   await exercise({ records: editors, cases: [...all.cases, reverse] });
+  // Both actors can edit. Only the creator satisfies the named save and
+  // transition conditions. Neither denial may change the live or restored record.
+  const mine = { condition: '<%= user.username === record.metaMetadata.createdBy %>' };
+  await RecordType.update({ name: 'rdmp' }).set({
+    workflowGuards: { saves: { review: mine }, transitions: { review: { final: mine } } },
+  });
+  const combined = { allowed: ['Researcher', 'Admin'], denied: ['Researcher'], actorSource: 'creator' };
+  await exerciseProbes({ records: editors, cases: [inReview, cases[1]].map(c => ({ ...c, ...combined })) });
+  // Editing requires Researcher and saving requires Admin.
+  await setReviewGuard({ roles: ['Admin'] });
+  const joint = structuredClone(editors.filter(r => r.step === 'review'));
+  for (const r of joint) r.snapshot.authorization.editRoles = ['Researcher'];
+  await exerciseProbes({
+    records: joint,
+    cases: [{ ...inReview, allowed: ['Researcher', 'Admin'], denied: ['Researcher', 'Guest'] }],
+  });
   for (const condition of ['<%= metadata.ready %>', "<%= user.username === 'rehearsal-Admin' %>"]) {
     await setReviewGuard({ condition });
     await exerciseProbes({ records: editors, cases: [reverse] });

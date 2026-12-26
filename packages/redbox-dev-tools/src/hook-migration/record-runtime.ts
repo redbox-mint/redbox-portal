@@ -8,6 +8,13 @@ import { safePath } from './files';
 import { safeFieldKey } from './legacy-fields';
 
 const key = z.string().refine(safeFieldKey);
+const actorRoles = z.union([
+  key,
+  z
+    .array(key)
+    .min(1)
+    .refine(names => new Set(names).size === names.length),
+]);
 const scenarios = z
   .array(
     z.strictObject({
@@ -16,8 +23,8 @@ const scenarios = z
       to: key.optional(),
       operation: key.optional(),
       actorSource: z.enum(['creator', 'firstEditor']).optional(),
-      allowed: key,
-      denied: key,
+      allowed: actorRoles,
+      denied: actorRoles,
       locked: key,
       invalid: key,
     })

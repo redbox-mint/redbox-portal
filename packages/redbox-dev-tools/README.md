@@ -533,9 +533,11 @@ for source-configured strict concurrency and blocks with `BOOTSTRAP_REVIEW recor
 Persisted strict policies are checked by the lifted portal.
 On a starting form it submits each button both before and after the first save.
 Check that the destination is an allowed initial stage when creating directly
-there. A restricted operation needs a denied role outside its role list even
+there. Both `allowed` and `denied` accept a role name or a nonempty array
+of distinct roles held by one user, such as `["Researcher","Admin"]`.
+For a restricted operation all denied roles must fall outside its role list even
 if record edit access would already refuse that actor.
-A denied role may lack record edit access or be excluded by the operation.
+Authorization denials return 403. Failed workflow conditions return 400.
 The controller must refuse the save and leave metadata unchanged.
 Changes apply across brands sharing these definitions. Review every secondary
 brand separately and provision its forms, rules and workflow before use.
