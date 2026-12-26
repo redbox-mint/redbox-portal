@@ -118,6 +118,7 @@ if ! env -i "${optional[@]}" PATH="$PATH" HOME="$scratch" CI=true FIGSHARE_SUITE
   P1_MONGO_URL='mongodb://p1_fixture:p1-only@127.0.0.1:27029/wr_p1_core?authSource=admin' \
   NAMED_QUERY_TEST_MONGO_URL=mongodb://127.0.0.1:27030 NAMED_QUERY_TEST_MONGO_FAILPOINTS=true \
   HTTP_PILOT_TEST_MONGO_URL=mongodb://127.0.0.1:27028/sr_p4_http \
+  FM012_TEST_MONGO_URL=mongodb://127.0.0.1:27028/fm012_close \
   REDBOX_REPORTING_MONGO_URL=mongodb://127.0.0.1:27028 \
   ONI_TEST_S3_ENDPOINT=http://127.0.0.1:19090 OIDC_TEST_ISSUER="$issuer" \
   HTTP_READ_SOLR_PORT=18983 SOLR_TEST_URL=http://127.0.0.1:18984/solr/search_live \
