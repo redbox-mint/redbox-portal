@@ -95,7 +95,7 @@ export async function exerciseDelivery(f: Fixture) {
   const commands = fc.commands([fc.constantFrom(...actions).map(command)], {
     maxCommands: 10, size: 'max', replayPath: process.env.FIGSHARE_FC_COMMAND_PATH
   });
-  await fc.assert(fc.asyncProperty(commands, async sequence => {
+  await fc.assert(fc.property(commands, async sequence => {
     f.reset();
     await f.db.collection('agendaJobs').deleteMany({});
     await f.store.collection.deleteMany({});
