@@ -184,7 +184,7 @@ export function verifyPackage(to: string, build: string, modules: string[] = [],
 export async function verify(file: string, scoped: boolean | 'presentation', integration: boolean, records?: string, scenarios?: string, diagnosticShadow = false) {
   let shadow: ReturnType<typeof runRecordPortal> = undefined;
   let evidence;
-  const { review, manifest, applied } = reviewed(file);
+  const { review, manifest, applied, planHash } = reviewed(file);
   const { plan } = review;
   const { to, out } = plan;
   if (!manifest || !applied) throw new Blocked('Run migrate-hook apply --plan ' + JSON.stringify(file));
@@ -309,6 +309,8 @@ export async function verify(file: string, scoped: boolean | 'presentation', int
   } finally {
     fs.rmSync(build, { recursive: true, force: true });
   }
-  if (!reviewed(file).applied) throw new Blocked('STALE_RESULT');
-  return { ...evidence, live: plan.live, shadow, runtimeChecked: !diagnosticShadow && evidence.runtimeRequested && !evidence.blocked };
+  const current = reviewed(file);
+  if (!current.applied || current.planHash !== planHash || current.review.plan.destinationHash !== plan.destinationHash)
+    throw new Blocked('STALE_RESULT');
+  return { ...evidence, planHash, destinationHash: plan.destinationHash, live: plan.live, shadow, runtimeChecked: !diagnosticShadow && evidence.runtimeRequested && !evidence.blocked };
 }

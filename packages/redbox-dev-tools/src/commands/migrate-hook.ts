@@ -36,6 +36,21 @@ export function registerHookMigration(program: Command) {
         process.exitCode = 1;
       }
     });
+  migration.command('cutover')
+    .description('Check private rehearsal evidence and print the cutover runbook')
+    .requiredOption('--plan <path>', 'Reviewed plan.json')
+    .option('--evidence <path>', 'Ordered rehearsal log JSON')
+    .action(({ plan, evidence }) => {
+      try {
+        const { cutover }: typeof import('../hook-migration/cutover') = require('../hook-migration/cutover');
+        const report = cutover(plan, evidence, !!program.opts().dryRun);
+        process.stdout.write(report.markdown);
+        if (!report.ready) process.exitCode = 2;
+      } catch {
+        console.error('Cutover blocked. Check plan freshness, evidence and edited report destinations.');
+        process.exitCode = 2;
+      }
+    });
   for (const operation of ['apply', 'verify']) {
     const command = migration
       .command(operation)
@@ -100,6 +115,11 @@ export function registerHookMigration(program: Command) {
               if ((options.recordScenarios || options.diagnosticShadow) && !(options.records && options.integration)) throw Error('Use --record-scenarios or --diagnostic-shadow with --integration --records');
               const evidence = await verify(options.plan, scope, !!options.integration, options.records, options.recordScenarios, options.diagnosticShadow);
               result.shapes = evidence.name;
+              if (!scope && !options.diagnosticShadow) Object.assign(result, { receipt: {
+                planHash: evidence.planHash, destinationHash: evidence.destinationHash,
+                verifiedAt: new Date().toISOString(), hook: true,
+                data: !!options.records && !!options.integration && evidence.runtimeChecked && !evidence.blocked,
+              } });
               if (evidence.live) {
                 result.readiness = 'blocked pending restored portal checks';
                 result.issues.push(...evidence.live.issues, ...evidence.live.portal.blockers);

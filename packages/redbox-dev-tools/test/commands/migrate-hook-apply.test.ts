@@ -1779,6 +1779,12 @@ describe('migrate-hook publication', function () {
       metaMetadata: { type: 'rdmp', form: 'initial' }, workflow: { stage: 'start' }, metadata: { title: 'sample' },
     }));
     const upgraded = jsonCommand(['verify', '--plan', planFile(), '--records', file('samples')]);
+    assert.equal(upgraded.receipt.data, false);
+    const report = spawnSync(process.execPath, [...cli, 'cutover', '--plan', planFile()],
+      { cwd: install, encoding: 'utf8', timeout: 45000 });
+    assert.equal(report.status, 2);
+    assert.match(report.stdout, /# Cutover — blocked/);
+    assert.match(fs.readFileSync(file('review/cutover.md'), 'utf8'), /LIVE_INVENTORY/);
     assert.equal(upgraded.structural.passed, 1);
     assert.equal(upgraded.business.passed, 1);
     assert.match(fs.readFileSync(file('new/src/config/storage.ts'), 'utf8'), /mongostorageservice/);

@@ -17,7 +17,7 @@ function getCompletionSpec(): CompletionSpec {
     'check': [],
     'completion': [],
     'init': ['--core-version', '--directory', '--hook-name'],
-    'migrate-hook': ['plan', 'apply', 'verify', '--plan', '--only', 'config', 'presentation', '--integration', '--diagnostic-shadow', '--from', '--to', '--out', '--env-names', '--live-inventory', '--records', '--record-scenarios', '--decisions', '--v4-base', '--v4-base-version', '--json', '--dry-run'],
+    'migrate-hook': ['plan', 'apply', 'verify', 'cutover', '--evidence', '--plan', '--only', 'config', 'presentation', '--integration', '--diagnostic-shadow', '--from', '--to', '--out', '--env-names', '--live-inventory', '--records', '--record-scenarios', '--decisions', '--v4-base', '--v4-base-version', '--json', '--dry-run'],
     'install-skills': [],
     'migrate-hook-dependencies': [],
     'skills': [],
@@ -32,7 +32,7 @@ function getCompletionSpec(): CompletionSpec {
     'generate model': ['--identity', '--attrs', '--belongs-to', '--has-many']
   };
 
-  const fileValueOptions = ['--directory', '--from', '--to', '--out', '--decisions', '--env-names', '--live-inventory', '--records', '--record-scenarios', '--v4-base', '--root', '--core-types-root', '--angular-root', '--input', '--output', '--output-json', '--output-md', '--report-json', '--report-md', '--overrides', '--file'];
+  const fileValueOptions = ['--evidence', '--directory', '--from', '--to', '--out', '--decisions', '--env-names', '--live-inventory', '--records', '--record-scenarios', '--v4-base', '--root', '--core-types-root', '--angular-root', '--input', '--output', '--output-json', '--output-md', '--report-json', '--report-md', '--overrides', '--file'];
   return { globalOptions, topLevelCommands, generateCommands, commandOptions, fileValueOptions };
 }
 
@@ -136,7 +136,7 @@ function generateFishCompletion(): string {
   for (const command of ['init', 'migrate-hook']) {
     for (const option of spec.commandOptions[command]) {
       const flag = option.startsWith('--') ? '-l ' + option.slice(2) : '-a ' + option;
-      const value = ['plan', 'apply', 'verify', 'config', 'presentation', '--integration', '--dry-run', '--json'].includes(option) ? '' : ' -r';
+      const value = ['plan', 'apply', 'verify', 'cutover', 'config', 'presentation', '--integration', '--dry-run', '--json'].includes(option) ? '' : ' -r';
       lines.push(`complete -c $__rbhk_cmd -n "__fish_seen_subcommand_from ${command}" ${flag}${value}`);
     }
   }

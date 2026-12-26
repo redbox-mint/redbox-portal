@@ -1176,3 +1176,99 @@ do not test filesystem permissions or migrate existing attachments.
   fixtures at startup. Production images generate shims while building.
   Check a production lift with LOAD_DEFAULT_FORMS=false and REGENERATE_SHIMS
   unset, without redbox-hook-dev.
+
+### Rehearsal and live cutover
+
+Run `redbox-dev-tools migrate-hook cutover --plan review/plan.json --evidence private/trials.json`.
+Omit `--evidence` for an initial blocked runbook. The command prints instructions, writes
+`review/cutover.md` and a redacted `review/cutover.json` with check failures and contribution
+dispositions, and exits 2 while blocked. Global `--dry-run` prints only. Preserve edited reports
+elsewhere before regenerating. The CLI never starts, stops, backs up or connects to the deployment.
+
+1. Supply a fresh read-only capture via `plan --live-inventory` and a complete names-only
+   `--env-names` file (empty if none). Apply that plan. Keep inputs, reports and evidence private,
+   outside both hooks, in an operator-controlled directory. Use one unchanged release and inventory
+   per series. Both captures must be current (24 hours). A changed baseline requires a new series.
+2. Restore both databases, configuration and attachments into an isolated full-size environment
+   matching production. Block external traffic before startup. Run dashboard preflight as printed,
+   compare required profiles per brand and review resolutions. Check actual boolean settings
+   before bootstrap. Review all variable mappings, including unchanged paths and disk placeholders,
+   against effective configuration. Resolve missing readers and precedence changes. Never record values.
+3. Follow the printed sequence. During run N (starting at 1), redirect the complete stdout of
+   `redbox-dev-tools migrate-hook verify --plan review/plan.json --integration --records /private/samples --json`
+   into `private/N.verify.json`. Use the reviewed record scenarios and enforce mode. A live inventory
+   keeps verify at exit 2 pending portal checks. Only a successful full verification produces the
+   required receipt. Scoped, shadow, stale or offline results cannot authorise release.
+4. After migration and reindex, drain jobs, remove temporary probe records and uploads, then run
+   the same read-only inventory script against the restored v5 stores as `private/N.post.json`.
+   Keep REDBOX_SOURCE_VERSION set to the original v4 release. The CLI compares stage totals
+   (including reviewed context renames), attachment totals, dashboard ID and full-row fingerprints,
+   retained index definitions, brands, server version and pending jobs. Unexpected changes block.
+   Separately compare admin edits and references, open/save without changes and checksum a download
+   for each populated target type/stage, check allowed and denied paths against fresh v5 for every
+   brand and role, validate attachment names, MIME types and uploads, and check reports and integrations.
+5. Interrupt a migration after a committed batch. Restart one instance and verify completion,
+   unchanged counts, expected audits and no duplicate writes on repeat. For rollback, restore the
+   original databases and attachments into clean stores, start the original v4 images and configuration
+   with outbound access blocked, and verify login, role restrictions, record and deleted-record reads,
+   attachment listing and checksums, indexes, dashboards and search. Measure the entire restore.
+   A database restore alone cannot be recorded as working.
+6. Append each attempt in order, including failures, to trials.json. Keep private logs and reviewer
+   sign-off. This is an operator evidence record, not a signed attestation service. Protect the
+   chronology, verify outputs and captures from substitution. Never reuse fixture results.
+   A missing or malformed record blocks release. The last two distinct non-overlapping attempts
+   must be clean, include restart recovery and a working v4 restore between them, and fit the agreed
+   outage and restore budget. Agree a rollback deadline leaving the full restore time available.
+   Repeat the printed deployment checks on the day before opening access.
+
+Start with this deliberately incomplete example. Times are UTC, durations are positive whole
+seconds, and each boolean records an observed result. Replace every placeholder. For each
+Form.name candidate supply one index decision with name, decision (retain, remove or replace),
+approved, reproduced and rollbackTested booleans, and replacement index name for replace.
+Removal or replacement requires reproducing the conflict. Record one sample per type and stage
+with type, step and boolean open, save and download. Restart accepts untested, failed or recovered.
+v4Restore accepts untested, failed or working. Never include identifiers of individual records,
+credentials, free-form notes or sample data.
+
+```json
+{
+  "windowSeconds": 3600,
+  "runs": [{
+    "startedAt": null, "finishedAt": null,
+    "fullSizeRestored": false, "outboundBlocked": false, "manualFixes": null,
+    "migrationSeconds": null, "reindexSeconds": null, "restoreSeconds": null, "outageSeconds": null,
+    "restart": "untested", "v4Restore": "untested",
+    "solrBefore": null, "solrAfter": null,
+    "portalUpgrade": false, "refreshConfiguredDefinitions": false, "bootstrapAlways": true,
+    "environmentReviewed": false, "secretsConfigured": false, "definitionsAllBrands": false,
+    "dashboardPreflight": false, "adminCustomisations": false, "allRolePaths": false,
+    "anonymous": false, "researcher": false, "administrator": false,
+    "attachmentsVerified": false, "reindexComplete": false, "dataVerified": false, "portalVerified": false,
+    "samples": [], "indexes": []
+  }]
+}
+```
+
+For an interrupted or partial rehearsal, use null for unmeasured durations, manual fix counts,
+Solr versions or an unagreed window. Record unconfirmed checks as false. These runs cannot pass.
+Preserve actual start and finish times and the observed bootstrap settings. The start must follow
+or coincide with the baseline capture, and each subsequent run must start after the prior finish.
+
+#### Local regression
+
+After building core and dev-tools, run these from the dev-tools package with a private scratch
+directory in SCRATCH. Use only the disposable directories created by these tests.
+
+```sh
+node test/commands/portal-proof.cjs "$SCRATCH"
+node test/commands/cutover-proof.cjs "$SCRATCH/portal-<generated suffix>"
+node test/commands/gridfs-proof.cjs "$SCRATCH" --quick
+node test/commands/record-runtime-proof.cjs redbox-migration-t4:test
+```
+
+The GridFS proof expects the extracted v4.6.1 storage dependency in SCRATCH/package and checks
+its source digest. It interrupts a batch, restarts MongoDB, resumes the migration and restores
+both stores to fresh namespaces for released v4 attachment reads. The runtime proof needs
+a locally built two-step fixture image. The cutover fixture uses the workspace core as a
+simulated installed release and records incomplete evidence. Its expected cutover exit is 2.
+No local test replaces a full customer rehearsal or a functioning restored v4 portal.

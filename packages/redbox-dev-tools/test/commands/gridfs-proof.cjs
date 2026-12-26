@@ -191,6 +191,24 @@ async function proof() {
     );
     assert.equal((await v4.listDatastreams(oid, 'fresh')).length, 1);
     await require('./upgrade-proof.cjs')(client, docker, id, digest(bytes), matrix === '--full');
+    // Restore both original dumps into new namespaces after the interrupted upgrade.
+    const rollback = await MongoClient.connect('mongodb://' + docker('port', id, '27017/tcp'));
+    try {
+      for (const name of ['redbox-storage', 'redbox-portal']) {
+        docker('exec', id, 'mongorestore', '--quiet', '--nsInclude', name + '.*',
+          '--nsFrom', name + '.*', '--nsTo', 'rollback-' + name + '.*', '/tmp/snapshot');
+      }
+      const restored = rollback.db('rollback-redbox-storage');
+      assert.equal(await restored.collection('record').countDocuments({ 'metaMetadata.type': 'legacy' }), 53);
+      assert.equal(await restored.collection('recordaudit').countDocuments(), 0);
+      assert.equal(await rollback.db('rollback-redbox-portal').collection('brandingconfig').countDocuments(), 2);
+      v4.gridFsBucket = new GridFSBucket(restored);
+      assert.equal(digest(await buffer((await v4.getDatastream(oid, 'legacy')).readstream)), digest(bytes));
+      assert.deepEqual((await v4.listDatastreams(oid)).map(f => f.filename), [key]);
+      console.log('Restored original stores and verified released v4 attachment reads.');
+    } finally {
+      await rollback.close();
+    }
     console.log('Report matrix', matrix);
     console.log('Inventory unchanged. GridFS bytes round-trip. Metadata and rollback listing require review.');
   } finally {

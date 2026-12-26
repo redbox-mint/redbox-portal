@@ -1,0 +1,218 @@
+import { strict as assert } from 'node:assert';
+import * as fs from 'node:fs';
+import * as path from 'node:path';
+import * as os from 'node:os';
+import * as sinon from 'sinon';
+import { generateHookArchetype } from '../../src/templates/hook-archetype';
+import { apply, reviewed } from '../../src/hook-migration/apply';
+import { planMigration } from '../../src/hook-migration/plan';
+import { json, publish } from '../../src/hook-migration/files';
+import { cutover, gate } from '../../src/hook-migration/cutover';
+import { Capture, Trial } from '../../src/hook-migration/deployment';
+
+describe('cutover rehearsal evidence', function () {
+  this.timeout(90000);
+  it('requires both recovery proofs and resets the streak on failure', () => {
+    const clean = { clean: true, restart: 'recovered', v4Restore: 'working' } as const;
+    const failed = { ...clean, clean: false };
+    assert(!gate([clean, failed, clean]));
+    assert(!gate([clean, clean, failed]));
+    assert(gate([failed, clean, clean]));
+    assert(!gate([clean, clean].map(r => ({ ...r, restart: 'untested' }))));
+  });
+
+  it('binds two distinct clean trials to an applied plan, preserves edits and fails closed', async () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'cutover-'));
+    const file = (name: string) => path.join(root, name);
+    const write = (name: string, value: unknown) => fs.writeFileSync(file(name), json(value));
+    const date = (seconds: number) => new Date(now + seconds * 1000).toISOString();
+    const now = Date.now() - 600000;
+    const before: Capture = {
+      version: 1,
+      server: '9.0.4',
+      sourceVersion: '4.6.1',
+      capturedAt: date(0),
+      brands: ['default'],
+      missing: [],
+      jobs: ['pending'],
+      unverifiedJobs: [],
+      rules: [],
+      unbrandedForms: 1,
+      duplicateFormNames: 0,
+      dashboards: [{ collection: 'dashboardtype', id: 'a'.repeat(64), contents: 'b'.repeat(64) }],
+      records: [{ type: 'rdmp', step: 'draft', count: 2 }],
+      attachments: { store: 'fs', count: 0, bytes: 0 },
+      collections: [
+        'brandingconfig',
+        'dashboardtype',
+        'role',
+        'pathrule',
+        'agendaJobs',
+        'recordtype',
+        'workflowstep',
+        'record',
+        'fs.files',
+        'fs.chunks',
+      ].map(name => ({
+        store: name.startsWith('fs.') || name === 'record' ? 'storage' : 'portal',
+        name,
+        count: name === 'record' ? 2 : name.startsWith('fs.') ? 0 : 1,
+        indexes: [
+          {
+            definitionHash: 'c'.repeat(64),
+            name: '_id_',
+            keys: [['_id', 1]],
+            unique: false,
+            partial: false,
+            hidden: false,
+            sparse: false,
+            ttl: null,
+            collation: false,
+          },
+        ],
+      })),
+    };
+    try {
+      fs.cpSync(path.join(__dirname, '../resources/hook-migration/two-step'), root, { recursive: true });
+      sinon.stub(require('../../src/hook-migration/discovery'), 'registryVersion').value('5.1.2');
+      generateHookArchetype({
+        cwd: file('new'),
+        packageName: '@org/client',
+        hookName: 'client',
+        coreVersion: '5.1.2',
+        recordStarter: true,
+      });
+      write('before.json', before);
+      fs.writeFileSync(file('names'), 'sails_record__helpEmail');
+      const opts = {
+        from: file('old'),
+        to: file('new'),
+        out: file('review'),
+        v4Base: file('base'),
+        liveInventory: file('before.json'),
+        envNames: file('names'),
+      };
+      const { reports } = planMigration(opts);
+      publish(opts.out, reports);
+      const plan = file('review/plan.json');
+      await apply(plan, false, false);
+      const context = reviewed(plan);
+      const log = file('trials.json');
+      assert(!cutover(plan).ready);
+      const runs: Trial[] = [];
+      const check = () => {
+        write('trials.json', { windowSeconds: 100, runs });
+        return cutover(plan, log);
+      };
+      for (const i of [1, 2]) {
+        const offset = i * 120;
+        // Synthetic unit inputs only. No customer run is attested by this fixture.
+        write(i + '.verify.json', {
+          operation: 'verify',
+          hook: 'verified (config)',
+          code: 'registration checks passed',
+          presentation: 'offline checks passed',
+          runtime: 'enforced record checks passed',
+          data: 'sample round trips passed',
+          structural: { passed: 2, failed: 0 },
+          business: { failed: 0, unresolved: 0 },
+          malformed: 0,
+          unmapped: 0,
+          unresolved: 0,
+          receipt: {
+            planHash: context.planHash,
+            destinationHash: context.review.plan.destinationHash,
+            verifiedAt: date(offset + 20),
+            hook: true,
+            data: true,
+          },
+        });
+        write(i + '.post.json', { ...before, jobs: [], capturedAt: date(offset + 60) });
+        runs.push({
+          startedAt: date(offset),
+          finishedAt: date(offset + 90),
+          fullSizeRestored: true,
+          outboundBlocked: true,
+          manualFixes: 0,
+          migrationSeconds: 20,
+          reindexSeconds: 20,
+          outageSeconds: 50,
+          restoreSeconds: 30,
+          restart: i === 1 ? 'recovered' : 'untested',
+          v4Restore: i === 2 ? 'working' : 'untested',
+          solrBefore: '8.1.1',
+          solrAfter: '9.1.0',
+          portalUpgrade: true,
+          refreshConfiguredDefinitions: true,
+          bootstrapAlways: false,
+          environmentReviewed: true,
+          secretsConfigured: true,
+          definitionsAllBrands: true,
+          dashboardPreflight: true,
+          adminCustomisations: true,
+          allRolePaths: true,
+          anonymous: true,
+          researcher: true,
+          administrator: true,
+          attachmentsVerified: true,
+          reindexComplete: true,
+          dataVerified: true,
+          portalVerified: true,
+          indexes: [],
+          samples: [{ type: 'rdmp', step: 'draft', open: true, save: true, download: true }],
+        });
+        const result = check();
+        assert.equal(result.ready, i === 2, result.markdown);
+        assert.match(result.markdown, /no confirmed v5 equivalent/);
+      }
+      for (const patch of [
+        { manualFixes: 1 },
+        { migrationSeconds: null },
+        { solrAfter: null },
+        { restoreSeconds: 101 },
+        { restart: 'failed' },
+        { administrator: false },
+        { adminCustomisations: false },
+        { outageSeconds: 101 },
+        { outboundBlocked: false },
+        { fullSizeRestored: false },
+        { anonymous: false },
+        { samples: [] },
+        { bootstrapAlways: true },
+        { v4Restore: 'untested' },
+        { startedAt: runs[0].startedAt },
+      ]) {
+        const saved = runs[1];
+        runs[1] = { ...saved, ...patch } as Trial;
+        assert(!check().ready);
+        runs[1] = saved;
+      }
+      const changed = structuredClone(before.collections);
+      if ('indexes' in changed[0]) changed[0].indexes[0].definitionHash = 'e'.repeat(64);
+      for (const patch of [
+        { dashboards: [{ ...before.dashboards![0], contents: 'd'.repeat(64) }] },
+        { collections: changed },
+        { dashboards: [] },
+        { records: [] },
+        { jobs: ['pending'] },
+        { collections: [] },
+      ]) {
+        write('2.post.json', { ...before, jobs: [], capturedAt: date(300), ...patch });
+        assert(!check().ready);
+      }
+      write('2.post.json', { ...before, jobs: [], capturedAt: date(300) });
+      write('2.verify.json', {
+        receipt: { hook: true, data: true, planHash: 'wrong', destinationHash: 'wrong', verifiedAt: date(300) },
+      });
+      assert(!check().ready);
+      write('trials.json', { runs, token: 'never-print-this' });
+      assert(!cutover(plan, log).markdown.includes('never-print-this'));
+      fs.writeFileSync(file('review/cutover.md'), 'operator notes');
+      assert.throws(check);
+      assert.equal(fs.readFileSync(file('review/cutover.md'), 'utf8'), 'operator notes');
+    } finally {
+      sinon.restore();
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  });
+});

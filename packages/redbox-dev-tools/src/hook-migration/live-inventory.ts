@@ -7,7 +7,7 @@ import { hash } from './files';
 const routeWords = `:action :appConfigId :branding :id :integration :portal :reportName :userId
     action admin adminReportTemplates ai-models ai-profiles api api-docs app appconfig asynch audit authorizedDomainsEmails
     branding bulk cancel candidates collection dashboard dashboard-config dashboard-view data-grids delete deletedRecords
-    description destroy disable downloadReportCSV dynamicAsset email-templates enable export external figshare figshare-admin
+    default description destroy disable downloadReportCSV dynamicAsset email-templates enable export external figshare figshare-admin
     figshare-crosswalks figshare-vocabularies find genKey generation getReport getReportResults graphql harvest-runs home
     i18n import integration-audit integrations jobs link links listDeletedRecords listRecords mint named-query options
     parties profile query read record recordmeta remove report report-config reporting reports researcher reset revokeKey
@@ -40,6 +40,8 @@ async function capture(portal: any, storage: any, sourceVersion: string, credent
         .join('/') + suffix;
     return result.length <= 255 ? result : label(null);
   }
+  const digest = (value: unknown) => require('crypto').createHash('sha256')
+    .update((globalThis as any).EJSON.stringify(value, { relaxed: false })).digest('hex');
   const views: { store: string; name: string }[] = [];
   async function read(code: string, fn: () => Promise<any[]>): Promise<any[]> {
     try {
@@ -64,6 +66,7 @@ async function capture(portal: any, storage: any, sourceVersion: string, credent
         const collection = database.getCollection(name);
         const indexes = (await collection.getIndexes()).map((i: any) => ({
           name: label(i.name),
+          definitionHash: digest(i),
           keys: Object.entries(i.key).map(([field, order]) => [
             label(field),
             typeof order === 'number' ? order : label(order),
@@ -176,6 +179,14 @@ async function capture(portal: any, storage: any, sourceVersion: string, credent
         .toArray()
     )
   ).map(job => ({ name: label(job._id), count: job.count }));
+  // Retain only one-way fingerprints of IDs and full stored rows, including administrator edits.
+  const dashboards = [];
+  for (const name of ['dashboardtype', 'dashboardconfiguration']) {
+    const rows = await read('dashboards', async () => portal.getCollection(name).find({}).toArray());
+    for (const row of rows) {
+      dashboards.push({ collection: name, id: digest(row._id), contents: digest(row) });
+    }
+  }
   const forms = await read('form-summary', async () => [
     await portal.form.countDocuments({ branding: null }),
     ...(await portal.form
@@ -189,7 +200,7 @@ async function capture(portal: any, storage: any, sourceVersion: string, credent
     capturedAt: new Date().toISOString(),
     server: await portal.version(),
     collections,
-    views,
+    views, dashboards,
     brands,
     rules,
     records,
@@ -223,6 +234,7 @@ try {
 const name = z.string().regex(/^[\w.-]{1,160}$/);
 const count = z.number().int().nonnegative();
 const index = z.strictObject({
+  definitionHash: z.string().regex(/^[a-f0-9]{64}$/).optional(),
   name,
   keys: z.array(z.tuple([name, z.union([name, z.number()])])),
   unique: z.boolean(),
@@ -243,7 +255,9 @@ const index = z.strictObject({
     .optional(),
   collation: z.boolean(),
 });
-const schema = z.strictObject({
+export const inventorySchema = z.strictObject({
+  dashboards: z.array(z.strictObject({ collection: z.enum(['dashboardtype','dashboardconfiguration']),
+    id: z.string().regex(/^[a-f0-9]{64}$/), contents: z.string().regex(/^[a-f0-9]{64}$/) })).optional(),
   version: z.literal(1),
   sourceVersion: z.string().regex(/^4\.\d+\.\d+$/),
   capturedAt: z.iso.datetime(),
@@ -269,7 +283,7 @@ const schema = z.strictObject({
 export function liveEvidence(file: string, expected?: string, now = Date.now()) {
   try {
     const bytes = readFileSync(file);
-    const data = schema.parse(JSON.parse(bytes.toString()));
+    const data = inventorySchema.parse(JSON.parse(bytes.toString()));
     const age = now - Date.parse(data.capturedAt);
     const issues: string[] = [];
     if (age < 0 || age > 86400000) issues.push('STALE_INVENTORY');

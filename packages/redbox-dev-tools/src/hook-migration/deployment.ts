@@ -1,0 +1,191 @@
+import { isDeepStrictEqual as equal } from 'node:util';
+import { z } from 'zod';
+import { inventorySchema } from './live-inventory';
+import type { Review } from './convert';
+
+export type Capture = z.infer<typeof inventorySchema>;
+const label = z.string().regex(/^[\w.-]{1,160}$/);
+const seconds = z.number().int().positive().nullable();
+const flag = z.boolean();
+const trial = z.strictObject({
+  startedAt: z.iso.datetime(),
+  finishedAt: z.iso.datetime(),
+  fullSizeRestored: flag,
+  outboundBlocked: flag,
+  manualFixes: z.number().int().nonnegative().nullable(),
+  migrationSeconds: seconds,
+  reindexSeconds: seconds,
+  restoreSeconds: seconds,
+  outageSeconds: seconds,
+  restart: z.enum(['untested', 'recovered', 'failed']),
+  v4Restore: z.enum(['untested', 'working', 'failed']),
+  solrBefore: z
+    .string()
+    .regex(/^\d+\.\d+\.\d+$/)
+    .nullable(),
+  solrAfter: z
+    .string()
+    .regex(/^\d+\.\d+\.\d+$/)
+    .nullable(),
+  portalUpgrade: flag,
+  refreshConfiguredDefinitions: flag,
+  bootstrapAlways: flag,
+  environmentReviewed: flag,
+  secretsConfigured: flag,
+  definitionsAllBrands: flag,
+  dashboardPreflight: flag,
+  adminCustomisations: flag,
+  allRolePaths: flag,
+  anonymous: flag,
+  researcher: flag,
+  administrator: flag,
+  attachmentsVerified: flag,
+  reindexComplete: flag,
+  dataVerified: flag,
+  portalVerified: flag,
+  samples: z.array(z.strictObject({ type: label, step: label, open: flag, save: flag, download: flag })),
+  indexes: z.array(
+    z.strictObject({
+      name: label,
+      decision: z.enum(['retain', 'remove', 'replace']),
+      approved: flag,
+      reproduced: flag,
+      rollbackTested: flag,
+      replacement: label.optional(),
+    })
+  ),
+});
+export const logSchema = z.strictObject({ windowSeconds: seconds, runs: z.array(trial) });
+export type Trial = z.infer<typeof trial>;
+export type Plan = Review['plan'];
+
+export function candidates(data: Capture) {
+  return data.collections.flatMap(c =>
+    c.store === 'portal' && c.name === 'form' && 'indexes' in c
+      ? c.indexes.filter(i => i.unique && !i.partial && i.keys.length === 1 && i.keys[0][0] === 'name')
+      : []
+  );
+}
+
+function complete(data: Capture) {
+  const seen = new Set<string>();
+  for (const c of data.collections) {
+    const key = c.store + '/' + c.name;
+    if (
+      seen.has(key) ||
+      !('indexes' in c) ||
+      !c.indexes.length ||
+      c.indexes.some(i => !i.definitionHash) ||
+      new Set(c.indexes.map(i => i.name)).size !== c.indexes.length
+    )
+      return false;
+    seen.add(key);
+  }
+  const rows = data.dashboards;
+  if (!rows || new Set(rows.map(r => r.collection + '/' + r.id)).size !== rows.length) return false;
+  for (const name of ['dashboardtype', 'dashboardconfiguration']) {
+    const c = data.collections.find(c => c.store === 'portal' && c.name === name);
+    if ((c && 'count' in c ? c.count : 0) !== rows.filter(r => r.collection === name).length) return false;
+  }
+  return (
+    data.unverifiedJobs !== undefined &&
+    data.duplicateFormNames !== undefined &&
+    data.unbrandedForms !== undefined &&
+    new Set(data.brands).size === data.brands.length &&
+    new Set(data.records.map(r => r.type + '/' + r.step)).size === data.records.length &&
+    !data.missing.length &&
+    !data.collections.some(c => 'error' in c)
+  );
+}
+
+export function deployment(before: Capture, after: Capture, run: Trial, upgrade?: Plan['upgrade']) {
+  const issues = new Set<string>();
+  if (!complete(before) || !complete(after)) issues.add('INCOMPLETE_CAPTURE');
+  if (
+    after.server !== before.server ||
+    after.sourceVersion !== before.sourceVersion ||
+    !equal([...before.brands].sort(), [...after.brands].sort())
+  )
+    issues.add('DEPLOYMENT_MISMATCH');
+  if (after.jobs.length || after.unverifiedJobs?.length || !run.reindexComplete) issues.add('QUEUE_OR_REINDEX');
+  if (!equal(before.attachments, after.attachments) || !run.attachmentsVerified) issues.add('ATTACHMENTS');
+  if (
+    !after.dashboards?.some(r => r.collection === 'dashboardtype') ||
+    before.dashboards?.some(row => !after.dashboards?.some(other => equal(row, other))) ||
+    !run.dashboardPreflight ||
+    !run.adminCustomisations
+  )
+    issues.add('DASHBOARDS_OR_EDITS');
+  const conflicts = candidates(before);
+  if (conflicts.length !== run.indexes.length) issues.add('INDEX_DECISIONS');
+  for (const c of before.collections) {
+    const post = after.collections.find(p => p.store === c.store && p.name === c.name);
+    if (!post || !('indexes' in post) || !('indexes' in c)) {
+      issues.add('MISSING_COLLECTION');
+      continue;
+    }
+    for (const i of c.indexes) {
+      const retained = post.indexes.some(p => equal(p, i));
+      if (!conflicts.includes(i)) {
+        if (!retained) issues.add('INDEX_LOSS');
+        continue;
+      }
+      const decision = run.indexes.find(d => d.name === i.name);
+      if (
+        !decision?.approved ||
+        !i.definition ||
+        i.definition.name !== i.name ||
+        i.definition.key.name !== i.keys[0][1] ||
+        !decision.rollbackTested ||
+        (decision.decision === 'retain'
+          ? !retained
+          : !decision.reproduced ||
+            post.indexes.some(p => p.name === i.name) ||
+            (decision.decision === 'replace' &&
+              !post.indexes.some(
+                p =>
+                  p.name === decision.replacement &&
+                  p.unique &&
+                  p.keys.some(([k]) => k === 'name') &&
+                  p.keys.some(([k]) => k === 'branding')
+              )))
+      )
+        issues.add('INDEX_DECISIONS');
+    }
+  }
+  const key = (type: string, step: string) => type + '/' + step;
+  const expected = new Map<string, number>();
+  for (const { type, step, count } of before.records) {
+    const targets = new Set(
+      upgrade?.contexts.filter(c => c.from[0] === type && c.from[1] === step).map(c => key(c.to[0], c.to[1]))
+    );
+    if (targets.size > 1) issues.add('AMBIGUOUS_STAGE');
+    const id = [...targets][0] ?? key(type, step);
+    expected.set(id, (expected.get(id) ?? 0) + count);
+  }
+  if (
+    !equal(expected, new Map(after.records.map(r => [key(r.type, r.step), r.count]))) ||
+    expected.size !== after.records.length
+  )
+    issues.add('STAGE_COUNTS');
+  if (
+    run.samples.length !== expected.size ||
+    [...expected.keys()].some(
+      id => !run.samples.some(s => key(s.type, s.step) === id && s.open && s.save && s.download)
+    )
+  )
+    issues.add('STAGE_SAMPLES');
+  if (!(run.anonymous && run.researcher && run.administrator && run.allRolePaths)) issues.add('ACCESS');
+  if (!(
+    run.portalUpgrade &&
+    run.refreshConfiguredDefinitions &&
+    !run.bootstrapAlways &&
+    run.environmentReviewed &&
+    run.secretsConfigured &&
+    run.definitionsAllBrands &&
+    run.portalVerified
+  ))
+    issues.add('PORTAL_SETTINGS');
+  if (!run.dataVerified) issues.add('DATA_CHECKS');
+  return [...issues];
+}

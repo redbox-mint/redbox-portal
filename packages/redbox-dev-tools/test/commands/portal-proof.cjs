@@ -404,7 +404,14 @@ async function proof() {
       fs.writeFileSync(file, output);
       return { ...liveEvidence(file, '4.6.1').portal, capture: JSON.parse(output) };
     }
+    const storage = client.db('redbox-storage');
+    await db.collection('recordtype').insertOne({ name: 'rdmp' });
+    await db.collection('workflowstep').insertOne({ name: 'draft' });
+    await storage.collection('record').insertOne({ metaMetadata: { type: 'rdmp' }, workflow: { stage: 'draft' } });
+    for (const name of ['fs.files', 'fs.chunks']) await storage.createCollection(name);
     const before = inventory();
+    assert.equal(before.capture.dashboards.length, 4);
+    fs.copyFileSync(path.join(scratch, 'capture.json'), path.join(scratch, 'before.json'));
     assert(before.capture.jobs.includes('MoveCompletedJobsToHistory'));
     assert(before.blockers.includes('DRAIN_PENDING_JOBS'));
     assert.equal(before.unbrandedForms, 1);
@@ -451,6 +458,19 @@ async function proof() {
         indexes.filter(i => i.name !== 'legacy_name')
       );
     }
+    await db.collection('agendaJobs').deleteMany({});
+    const post = inventory().capture;
+    fs.copyFileSync(path.join(scratch, 'capture.json'), path.join(scratch, '1.post.json'));
+    const { deployment } = require('../../dist/hook-migration/deployment');
+    // This fixture proves preservation and role parity, not customer samples or full-scale readiness.
+    const issues = deployment(before.capture, post, {
+      ...appmode, anonymous: true, researcher: true, administrator: true, allRolePaths: true,
+      indexes: [{ name: 'legacy_name', decision: 'remove', approved: true, reproduced: true, rollbackTested: false }],
+      samples: [], adminCustomisations: true, dashboardPreflight: false,
+    });
+    assert(issues.includes('STAGE_SAMPLES') && issues.includes('INDEX_DECISIONS'));
+    assert(!issues.some(code => ['STAGE_COUNTS','INDEX_LOSS','ACCESS','MISSING_COLLECTION'].includes(code)));
+    assert(before.capture.dashboards.every(row => post.dashboards.some(other => _.isEqual(row, other))));
     const withdrawn = {
       branding: brands[1]._id,
       role: roles.find(role => role.name === 'Librarians' && role.branding.equals(brands[1]._id))._id,
