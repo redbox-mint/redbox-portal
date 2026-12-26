@@ -152,3 +152,28 @@ export function extensionRegistration(module: Record<string, unknown>, provider:
     throw new ExtensionError(provider, 'export registerRedboxExtension() using the v6 contract');
   return registration as () => unknown;
 }
+
+/** Import and await declarations only. Resource/factory acquisition belongs to the application.
+ * Version-specific loaders validate the unknown declarations before composition.
+ */
+export async function inspectInstalledExtensionProviders(
+  appPath: string,
+  options: { includeDevDependencies?: boolean } = {}
+) {
+  const installed = await discoverInstalledExtensions(appPath, options);
+  const providers: { name: string; root: string; declaration: unknown }[] = [];
+  const entrypoints = new Map<string, Record<string, unknown>>();
+  for (const extension of installed.extensions) {
+    const entrypoint = await loadExtensionModule(extension);
+    entrypoints.set(extension.name, entrypoint);
+    const register = extensionRegistration(entrypoint, extension.name);
+    let declaration: unknown;
+    try {
+      declaration = await register();
+    } catch {
+      throw new ExtensionError(extension.name, 'registration failed; declarations must be offline');
+    }
+    providers.push({ name: extension.name, root: extension.root, declaration });
+  }
+  return { providers, hookLoadPriority: installed.hookLoadPriority, entrypoints };
+}

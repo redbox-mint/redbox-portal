@@ -1,3 +1,4 @@
+import { malformedCaptureResponses } from './adminBodies';
 import { createHash } from 'node:crypto';
 import { METHODS } from 'node:http';
 import { Readable } from 'node:stream';
@@ -14,7 +15,9 @@ import type { PoliciesConfig, PolicyChain } from '../../config/policies.config';
 import { portalHttpPolicies } from '../../application/portal/httpPolicies';
 import { hostProbes } from '../express/hostProbes';
 import { pilotPolicyChain, resolveEffectivePolicies } from '../express/policies';
-import { apiNoCacheHeaders, apiVersion } from '../express/responses';
+import { progressSocketGrantRoute } from '../express/progressOperations';
+import { sendApiErrors } from './responses';
+import { httpReplySubmitted } from './errorBoundary';
 import { adminUsersApiRoutes } from '../../api-routes/groups/admin-users';
 import { adminTranslationApiRoutes } from '../../api-routes/groups/admin-translation';
 import { generationModelAdminRoutes } from '../../api-routes/groups/ai-models';
@@ -30,6 +33,7 @@ import {
 } from '../../api-routes/groups/reports';
 import { adminApiRoutes, refreshCachedResourcesRoute } from '../../api-routes/groups/admin';
 import { assertPortalRouter, createNativeRouter, routerConstraints, routerUrl } from './router';
+import { HttpTargetNamespace, assertPublicHttpName, automaticOptionsTarget, automaticHeadTarget } from './targetNames';
 export { createPortalRouter, portalRouterOptions } from './router';
 export { coreRoutePrecedence } from './precedence';
 /** The route plan needs only these registration capabilities; both the native
@@ -38,13 +42,15 @@ interface RouteInstaller {
   readonly initialConfig: FastifyInstance['initialConfig'];
   readonly supportedMethods: readonly string[];
   addHttpMethod(...args: Parameters<FastifyInstance['addHttpMethod']>): unknown;
-  addHook(name: 'onRequest', hook: (request: FastifyRequest, reply: FastifyReply) => Promise<unknown>): unknown;
+  addHook(name: 'preHandler', hook: (request: FastifyRequest, reply: FastifyReply) => Promise<unknown>): unknown;
   route(options: RouteOptions): unknown;
 }
 type NativeRouter = ReturnType<typeof createNativeRouter>;
 
 export type HeadPolicy =
-  { readonly kind: 'implicit' } | { readonly kind: 'none' } | { readonly kind: 'deny'; readonly allow?: string };
+  | { readonly kind: 'implicit' }
+  | { readonly kind: 'none' }
+  | { readonly kind: 'deny'; readonly allow?: string };
 
 /** ALL is an internal compatibility input, not a new public extension method. */
 export interface RouteDeclaration extends Omit<HttpRouteDeclaration, 'method'> {
@@ -65,7 +71,7 @@ export interface RouteRegistration extends ResolvedRegistration<RouteDeclaration
 
 // Adapter identity follows the executable declaration, including when a caller
 // supplies a copied declaration. Never obtain mandatory guards from a fixture.
-const apiKey = (api: ApiRouteDefinition) => api.method + ' ' + api.path;
+const apiKey = (api: Pick<ApiRouteDefinition, 'method' | 'path'>) => api.method + ' ' + api.path;
 const members = (routes: readonly ApiRouteDefinition[]) => new Set(routes.map(apiKey));
 const users = members(adminUsersApiRoutes);
 const translations = members(adminTranslationApiRoutes);
@@ -101,6 +107,8 @@ function adapterMetadata(api: ApiRouteDefinition, configured: readonly (string |
 }
 
 function csrfAdapter(api: ApiRouteDefinition, key: string): string {
+  // The socket grant is mounted outside /api/ but uses the same bearer-aware guard.
+  if (key === apiKey(progressSocketGrantRoute)) return 'apiProtect';
   if (key === apiKey(refreshCachedResourcesRoute)) return 'apiProtect';
   if (key === apiKey(updateFigshareSourceRoute)) return 'protect';
   if (key === apiKey(previewReportConfigRoute)) return 'sessionQueryCsrf';
@@ -352,7 +360,7 @@ export interface RouteBinding {
   readonly kind: 'action' | 'implicit-head' | 'denied-head' | 'automatic-options';
 }
 
-function validateAccess(
+export function validateAccess(
   registration: RouteRegistration,
   policyNames: ReadonlySet<string>,
   configured?: readonly (string | false)[]
@@ -416,15 +424,8 @@ function hasMalformedCapture(matches: ReturnType<typeof matchedMethods>): boolea
 }
 
 function invalidRequest(request: FastifyRequest, reply: FastifyReply) {
-  const version = apiVersion({ headers: request.headers, query: request.query as Record<string, unknown> });
-  return reply
-    .headers(apiNoCacheHeaders)
-    .code(400)
-    .send(
-      version === '2.0'
-        ? { errors: [{ detail: 'Invalid request' }], meta: {} }
-        : { message: 'Invalid request', details: '' }
-    );
+  return malformedCaptureResponses.get(request)?.() ??
+    sendApiErrors(request, reply, 400, [{ detail: 'Invalid request' }]);
 }
 
 /** Candidate URLs only; the real routers decide whether either path matches.
@@ -552,13 +553,19 @@ function checkOverlaps(
 }
 
 export interface RouteComposition {
+  readonly targets: HttpTargetNamespace;
   readonly routes: readonly ResolvedHttpRoute[];
   readonly bindings: readonly RouteBinding[];
   readonly overlaps: readonly RouteOverlap[];
   /** Guards own policy/CSRF/validation ordering; called even for implicit/denied HEAD. */
-  install(app: RouteInstaller, controllers: Pick<ControllerInstances, 'action'>, guards: RouteGuards): void;
+  install(
+    app: RouteInstaller,
+    controllers: Pick<ControllerInstances, 'action'>,
+    guards: RouteGuards,
+    select?: (binding: RouteBinding) => boolean
+  ): void;
 }
-export type RouteGuards = (binding: RouteBinding, request: FastifyRequest, reply: FastifyReply) => Promise<void>;
+export type RouteGuards = (binding: RouteBinding, request: FastifyRequest, reply: FastifyReply) => Promise<unknown>;
 
 /** Preserve declared legacy precedence at crossed static/parameter segments.
  * Candidate construction is conservative; real find-my-way probes must match
@@ -653,11 +660,15 @@ export async function composeRoutes(
     readonly precedence?: readonly RoutePrecedence[];
   }
 ): Promise<RouteComposition> {
+  const targets = new HttpTargetNamespace();
   const root = options.rootContext ?? '';
   if (root && (!/^\/(?:[A-Za-z0-9_-]+\/?)+$/.test(root) || root.endsWith('/') || root.includes('//')))
     fail('host', 'rootContext must be a segment-bounded absolute prefix without a trailing slash');
   const selected = new Map<string, ResolvedHttpRoute>();
   const aliases = new Map<string, { owner: ResolvedHttpRoute; method: PortalHttpMethod }>();
+  // A synthetic HEAD has no GET API declaration of its own. Keep the validated
+  // pre-adapter order local to this composition, including successive replacements.
+  const policySources = new WeakMap<ResolvedHttpRoute, readonly (string | false)[]>();
   const replacedMethods = new Map<string, Set<string>>();
   const providerNames = new Map<string, Set<string>>();
   for (const registration of registrations) {
@@ -675,6 +686,7 @@ export async function composeRoutes(
       fail(provider, 'route requires a stable name, supported method and controller/action');
     if (declaration.replaces !== undefined && declaration.replaces !== true)
       fail(provider, `route ${declaration.name} has invalid replaces`);
+    assertPublicHttpName(provider, declaration.name);
     if (declaration.csrf !== undefined && typeof declaration.csrf !== 'boolean')
       fail(provider, `route ${declaration.name} has invalid csrf`);
     if (
@@ -740,6 +752,19 @@ export async function composeRoutes(
       )
         fail(provider, `route ${declaration.name} API policy/HEAD source mismatch`);
     }
+    if (!api && previous && declaration.method === 'head' &&
+        JSON.stringify(declaration.access) === JSON.stringify(previous.declaration.access)) {
+      const owner = previous.aliasOf ?? previous;
+      // Only a frozen GET reservation or its already checked HEAD successor
+      // may supply the configured order. Never infer it from a matching prefix.
+      if (previous.aliasOf || !previous.declaration.api) configured = policySources.get(owner);
+      if (configured && (
+        !Array.isArray(registration.effectivePolicies) ||
+        registration.effectivePolicies.length !== owner.effectivePolicies.length ||
+        owner.effectivePolicies.some((name, index) => registration.effectivePolicies![index] !== name)
+      ))
+        fail(provider, `route ${declaration.name} inherited API alias policy mismatch`);
+    }
     const effectivePolicies = validateAccess(registration, new Set(options.policyNames), configured);
     const paths = translateRoutePath(declaration.path).flatMap(path => {
       const translated = {
@@ -765,6 +790,7 @@ export async function composeRoutes(
       methods.add(aliasTarget.method.toUpperCase());
       replacedMethods.set(aliasTarget.owner.declaration.name, methods);
     }
+    if (configured) policySources.set(resolved, configured);
     selected.set(declaration.name, resolved);
     // Freeze API1 reservations from the actual declarations before higher
     // providers resolve replacements. ALL's collection name remains internal.
@@ -785,6 +811,7 @@ export async function composeRoutes(
     }
   }
   const routes = [...selected.values()];
+  for (const route of routes) targets.declare(route.provider, route.declaration.name, 'route');
   const probe = createNativeRouter();
   const runtimeProbe = createNativeRouter();
   const pathProbes = new Map<TranslatedPath, NativeRouter>();
@@ -834,7 +861,7 @@ export async function composeRoutes(
     provider: '@researchdatabox/redbox-core',
     effectivePolicies: [],
     declaration: {
-      name: 'portal.automatic-options',
+      name: automaticOptionsTarget,
       method: 'options',
       path: '/*tail',
       controller: 'Portal',
@@ -971,21 +998,26 @@ export async function composeRoutes(
         );
     }
   }
+  for (const binding of bindings)
+    if (binding.kind === 'implicit-head' || binding.kind === 'denied-head')
+      targets.internal(automaticHeadTarget(binding.route.declaration.name, binding.path.url));
   return {
+    targets,
     routes,
     bindings,
     overlaps,
-    install(app, controllers, guards) {
+    install(app, controllers, guards, select = () => true) {
       assertPortalRouter(app);
       configureMethods(app);
       // Express decodes a matching layer's captures before checking its method.
-      // Preserve safe malformed-capture errors even when this method misses.
-      app.addHook('onRequest', async (request, reply) => {
+      // Reject only after bounded parsing and session/authentication middleware,
+      // preserving parser precedence even when the matching layer's method misses.
+      app.addHook('preHandler', async (request, reply) => {
         if (hasMalformedCapture(matchedMethods(runtimeProbe, request.raw.url!))) return invalidRequest(request, reply);
       });
       // HEAD first also protects installation on an instance whose global
       // exposeHeadRoutes was left enabled. Every GET disables it individually.
-      const ordered = [...bindings].sort((a, b) => Number(b.method === 'HEAD') - Number(a.method === 'HEAD'));
+      const ordered = bindings.filter(select).sort((a, b) => Number(b.method === 'HEAD') - Number(a.method === 'HEAD'));
       const handlers = new Map(
         bindings
           .filter(b => b.kind !== 'automatic-options' && b.kind !== 'denied-head')
@@ -1013,6 +1045,37 @@ export async function composeRoutes(
                   return null;
                 }
               : undefined,
+          preHandler: [
+            async (request, reply) => {
+              if (binding.kind === 'automatic-options') {
+                if (hasMalformedCapture(matchedMethods(runtimeProbe, request.raw.url!)))
+                  return invalidRequest(request, reply);
+                return;
+              }
+              const params = request.params as Record<string, string>;
+              for (const { name, suffix } of path.suffixes ?? []) {
+                params[name] = params[name].slice(0, -suffix.length);
+              }
+              if (path.wildcard) {
+                // find-my-way trims the optional trailing slash before lookup. It
+                // belongs to a wildcard key, even when the final segment is empty.
+                const tail = params['*'] + ((request.raw.url ?? '').split('?')[0].endsWith('/') ? '/' : '');
+                if (path.wildcard.required && !tail) return reply.callNotFound();
+                delete params['*'];
+                if (tail) params[path.wildcard.name] = tail;
+              }
+              try {
+                for (const name of Object.keys(params)) params[name] = decodeURIComponent(params[name]);
+              } catch {
+                return invalidRequest(request, reply);
+              }
+            },
+            async (request, reply) => {
+              if (binding.kind === 'automatic-options' || httpReplySubmitted(reply)) return;
+              await guards(binding, request, reply);
+              if (httpReplySubmitted(reply)) return reply;
+            },
+          ],
           handler: async (request, reply) => {
             if (binding.kind === 'automatic-options') {
               const matches = matchedMethods(runtimeProbe, request.raw.url!);
@@ -1029,25 +1092,6 @@ export async function composeRoutes(
                 .type('text/plain')
                 .send(allow);
             }
-            const params = request.params as Record<string, string>;
-            for (const { name, suffix } of path.suffixes ?? []) {
-              params[name] = params[name].slice(0, -suffix.length);
-            }
-            if (path.wildcard) {
-              // find-my-way trims the optional trailing slash before lookup. It
-              // belongs to a wildcard key, even when the final segment is empty.
-              const tail = params['*'] + ((request.raw.url ?? '').split('?')[0].endsWith('/') ? '/' : '');
-              if (path.wildcard.required && !tail) return reply.callNotFound();
-              delete params['*'];
-              if (tail) params[path.wildcard.name] = tail;
-            }
-            try {
-              for (const name of Object.keys(params)) params[name] = decodeURIComponent(params[name]);
-            } catch {
-              return invalidRequest(request, reply);
-            }
-            await guards(binding, request, reply);
-            if (reply.sent) return;
             if (binding.kind === 'denied-head') {
               const head = route.declaration.head;
               if (head?.kind === 'deny' && head.allow) reply.header('Allow', head.allow);

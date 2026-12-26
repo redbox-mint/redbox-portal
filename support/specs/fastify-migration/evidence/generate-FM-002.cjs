@@ -6,6 +6,35 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { createHash } = require('node:crypto');
 const root = path.resolve(__dirname, '../../../..');
+// Discover only source trees, including new declarations before staging. A
+// packaged checkout has no Git index, and CI may have installed/build outputs.
+function sourceFile(file) {
+  if (path.posix.normalize(file) !== file || path.isAbsolute(file) || file.startsWith('../')) return false;
+  try {
+    return fs.lstatSync(path.join(root, file)).isFile();
+  } catch (error) {
+    // A regular file in a candidate's parent path rules out that candidate.
+    if (error.code === 'ENOENT' || error.code === 'ENOTDIR') return false;
+    throw error;
+  }
+}
+function relativeDependency(file, specifier) {
+  const target = path.posix.join(path.posix.dirname(file), specifier);
+  if (/\.(?:json|ts)$/.test(target) && sourceFile(target)) return target;
+  // Resolve emitted .js specifiers against source, never the installed build.
+  const stem = target.replace(/\.js$/, '');
+  return [stem + '.ts', stem + '/index.ts'].find(sourceFile);
+}
+function declarations(directory, accept = file => file.endsWith('.ts')) {
+  const files = [];
+  for (const entry of fs.readdirSync(path.join(root, directory), { withFileTypes: true })) {
+    const file = directory + '/' + entry.name;
+    if (entry.isDirectory()) {
+      if (!['node_modules', 'dist', 'coverage', '.nyc_output'].includes(entry.name)) files.push(...declarations(file, accept));
+    } else if (entry.isFile() && accept(file)) files.push(file);
+  }
+  return files.sort();
+}
 require(path.join(root, 'node_modules/ts-node')).register({
   project: path.join(root, 'packages/redbox-core/test/tsconfig.json'),
   transpileOnly: true,
@@ -19,7 +48,7 @@ const sha256 = value => createHash('sha256').update(value).digest('hex');
 const read = file => fs.readFileSync(path.join(root, file), 'utf8');
 const parse = file => ts.createSourceFile(file, read(file), ts.ScriptTarget.Latest, true);
 const { canonicalHttpRoutePath } = fromSource(prefix + 'extensions/resolution.ts');
-const { resolveEffectivePolicies, pilotPolicyChain } = fromSource(http + 'policies.ts');
+const { resolveEffectivePolicies, pilotPolicyChain } = fromSource(prefix + 'http/policyConfiguration.ts');
 const { portalHttpPolicies } = fromSource(prefix + 'application/portal/httpPolicies.ts');
 const runtimePath = value => value.replace(':key*', '*key').replace('datastream*', 'datastream{*tail}');
 const identity = (method, routePath) =>
@@ -288,6 +317,19 @@ function collectInventory() {
     http + 'ExpressHost.ts',
     http + 'progressSockets.ts',
     http + 'companion.ts',
+    prefix + 'http/integrations/companion/uploads.ts',
+    prefix + 'http/integrations/companion/actions.ts',
+    prefix + 'http/integrations/companion/fastify.ts',
+    prefix + 'http/integrations/companion/companionLogging.ts',
+    prefix + 'http/integrations/companion/companionSendToken.ts',
+    prefix + 'http/policyConfiguration.ts',
+    prefix + 'http/apiResponses.ts',
+    prefix + 'http/actors.ts',
+    prefix + 'http/actions/recordMetadata.ts',
+    prefix + 'http/actions/datastreamUpload.ts',
+    prefix + 'http/actions/progressGrant.ts',
+    prefix + 'authentication/Accounts.ts',
+    prefix + 'middleware/requestLifetime.ts',
     http + 'middleware.ts',
     http + 'responses.ts',
     'packages/sails-ng-common/src/siem.model.ts',
@@ -299,11 +341,7 @@ function collectInventory() {
   ];
   const api = fromSource(prefix + 'api-routes/route-registry.ts').registerCoreApiRoutes();
   const apiReferences = new Map();
-  for (const file of fs
-    .readdirSync(path.join(root, prefix, 'api-routes/groups'))
-    .filter(name => name.endsWith('.ts'))
-    .sort()) {
-    const filename = prefix + 'api-routes/groups/' + file;
+  for (const filename of declarations(prefix + 'api-routes/groups')) {
     inputs.add(filename);
     for (const [name, value] of Object.entries(fromSource(filename))) {
       if (api.includes(value)) apiReferences.set(value, sourceReference(filename, name));
@@ -314,8 +352,7 @@ function collectInventory() {
         });
     }
   }
-  for (const file of fs.readdirSync(path.join(root, prefix, 'api-routes/schemas')))
-    inputs.add(prefix + 'api-routes/schemas/' + file);
+  for (const file of declarations(prefix + 'api-routes/schemas', () => true)) inputs.add(file);
   const configuration = portalHttpPolicies();
   const routes = collections.flatMap(collection => {
     assert(owners[collection.export], 'Unassigned source collection: ' + collection.export);
@@ -661,7 +698,7 @@ function collectInventory() {
     surface(
       'core-companion-upgrade',
       'conditional-upgrade',
-      http + 'companion.ts',
+      prefix + 'http/integrations/companion/uploads.ts',
       'CompanionUploads',
       'upgrade',
       [
@@ -689,10 +726,10 @@ function collectInventory() {
           sharedSecret: 'not a user identity',
         },
         csrf: 'HTTP upgrade capability checks',
-        validation: 'api token must belong to a tracked transfer; auth-callback token uses [A-Za-z0-9_-]{16,256}',
+        validation: 'case-insensitive mount prefix, exact token path without query; api token must belong to a tracked transfer; auth-callback token uses [A-Za-z0-9_-]{16,256}',
         responses: 'pinned Companion WebSocket protocol or denial',
         head: 'not applicable',
-        replacement: 'single owned server with unlistened dedicated bridge',
+        replacement: 'single owned server with event-only provider bridge',
         testReferences: [
           { file: test('http/CompanionUploadsMongo.test.ts'), scope: 'real provider tracked upload integration' },
           {
@@ -822,12 +859,13 @@ function collectInventory() {
       validation: 'none; 200 or 503 with {data:{ready:boolean}}',
       replacement: route.replaces ?? false,
     }));
-  const bundled = fs
-    .readdirSync(path.join(root, 'packages'))
+  const bundled = fs.readdirSync(path.join(root, 'packages'), { withFileTypes: true })
+    .filter(entry => entry.isDirectory())
+    .map(entry => `packages/${entry.name}/src/extension.ts`)
+    .filter(sourceFile)
     .sort()
-    .flatMap(name => {
-      const file = `packages/${name}/src/extension.ts`;
-      if (!fs.existsSync(path.join(root, file))) return [];
+    .flatMap(file => {
+      const name = file.split('/')[1];
       inputs.add(file);
       const fields = inspectBundledRegistration(file);
       return [
@@ -884,10 +922,7 @@ function collectInventory() {
         continue;
       const specifier = node.moduleSpecifier.text;
       if (!specifier.startsWith('.')) continue;
-      const stem = path.posix.normalize(path.posix.join(path.posix.dirname(file), specifier)).replace(/\.js$/, '');
-      const dependency = [stem + '.ts', stem + '/index.ts'].find(candidate =>
-        fs.existsSync(path.join(root, candidate))
-      );
+      const dependency = relativeDependency(file, specifier);
       if (dependency) inputs.add(dependency);
     }
   }
@@ -937,7 +972,7 @@ function validateInventory(inventory) {
         typeof reference.file === 'string' && /\.test\.(?:ts|cjs)$/.test(reference.file),
         'Invalid executable test reference: ' + reference.file
       );
-      assert(fs.existsSync(path.join(root, reference.file)), 'Missing test: ' + reference.file);
+      assert(sourceFile(reference.file), 'Missing test: ' + reference.file);
       assert(typeof reference.scope === 'string' && reference.scope.trim(), 'Missing test coverage scope');
     }
     if (row.name) {
@@ -967,4 +1002,4 @@ if (require.main === module) {
       : 'Inventory written.'
   );
 }
-module.exports = { collectInventory, validateInventory, checkInventory, identity, inspectBundledRegistration };
+module.exports = { sourceFile, relativeDependency, collectInventory, validateInventory, checkInventory, identity, inspectBundledRegistration };

@@ -1,3 +1,4 @@
+import { companionOptions } from '../../http/integrations/companion/uploads';
 import { bindMcpHttp, portalMcpHost } from './mcpHttp';
 import { portalEmailEditor, portalEmailPreview, portalEmailPreviewFrames, portalEmailSchema } from './emailTemplates';
 import { emailAdminAccess, emailAdminErrors, emailAdminParser, emailAdminRequest, mountEmailTemplates } from '../../http/express/emailTemplates';
@@ -41,7 +42,7 @@ import { diffRecordValues } from '@researchdatabox/sails-ng-common';
 import type { ApplicationModule } from '../Application';
 import type { createPortalApplication } from './application';
 import type { PoliciesConfig } from '../../config/policies.config';
-import { portalHttpPolicies } from './httpPolicies';
+import { portalHttpPlan, portalHttpSettings } from './httpPlan';
 import * as http from '../../http/express';
 import { BrandingModel } from '../../model/storage/BrandingModel';
 import { RecordAuditViews } from '../../queries/RecordAuditViews';
@@ -179,16 +180,7 @@ export class PortalHttp implements ApplicationModule {
           path: companion.route,
           origins: [this.origin],
           isReady: () => this.portal.application.status().ready,
-          options: {
-            secret: companion.secret,
-            filePath: companion.filePath,
-            server: { ...companion.server, implicitPath: config.server.rootContext },
-            providerOptions: { drive: companion.providerOptions.drive, onedrive: companion.providerOptions.onedrive },
-            uploadUrls: companion.uploadUrls,
-            tusDeferredUploadLength: companion.tusDeferredUploadLength,
-            uploadHeaders: companion.uploadHeaders,
-            metrics: companion.metrics ?? false,
-          },
+          options: companionOptions(companion, config.server.rootContext),
         })
       );
     }
@@ -214,7 +206,8 @@ export class PortalHttp implements ApplicationModule {
     const log = this.log;
     const rootContext = config.server.rootContext;
     const identity = new http.HttpIdentity(persistence.getIdentityRepositories(owner));
-    const portals = this.options.portals ?? [config.auth.defaultPortal];
+    const settings = portalHttpSettings(config, this.options);
+    const portals = settings.portals;
     // Providers are prepared once, after AppConfig hydration. Request-time
     // settings (such as redirects) continue to read the current brand cache.
     const defaultAuth =
@@ -234,7 +227,7 @@ export class PortalHttp implements ApplicationModule {
       sessionMaxAgeMs: config.redboxSession.cookie?.maxAge,
       noCache: config.page.noCache,
     };
-    const csrf = http.createHttpCsrf({ origins: [this.origin], authenticateBearer: token => identity.bearer(token) });
+    const csrf = http.createHttpCsrf({ origins: settings.origins, authenticateBearer: token => identity.bearer(token) });
     const figshare = createFigshareBoundary({
       csrf, portals,
       enabled: name => ref.branding.get().getBrand(name)?.name === name &&
@@ -262,7 +255,7 @@ export class PortalHttp implements ApplicationModule {
     const authentication = await http.prepareHttpMiddleware(router, {
       owner,
       identity,
-      session: config.redboxSession,
+      session: settings.session,
       log,
       beforePassportSession: figshare.beforePassportSession,
       privateRequest: req => savedGridRequest(req) || modelRequest(req) || generationRequest(req) || emailAdminRequest(req) || assistanceRequest(req) || explorerRequest(req) || translationAdminRequest(req) || figshare.matches(req) || reportingRequest(req) ||
@@ -292,7 +285,7 @@ export class PortalHttp implements ApplicationModule {
         ref.roles.get().getDefUnathenticatedRole(Object.assign(new BrandingModel(), brand)),
       authenticate: req => authentication.authenticate(req),
       rootContext,
-      loginPath: config.auth.loginPath,
+      loginPath: settings.loginPath,
       emitRequestFailure: async (req, eventType, source) => {
         const context = http.requestContext(req);
         await providers.security.get().emitSecurityEvent({
@@ -305,7 +298,7 @@ export class PortalHttp implements ApplicationModule {
         });
       },
     });
-    const policyConfiguration = this.options.policyConfiguration ?? portalHttpPolicies();
+    const { policyConfiguration } = portalHttpPlan(this.portal, this.options);
     const shared = {
       policies, policyConfiguration, csrf, log, calendarTimeZone: config.record.calendarTimeZone,
       queryErrors: { execution: GraphqlNamedQueryExecutionError, validation: GraphqlNamedQueryValidationError },
@@ -348,9 +341,7 @@ export class PortalHttp implements ApplicationModule {
       passport: authentication.passport,
       recordSuccessfulLogin: result => accounts.recordSuccessfulLogin(result),
       identity,
-      rootContext,
-      defaultBrand: config.auth.defaultBrand,
-      defaultPortal: config.auth.defaultPortal,
+      ...settings.login,
       validContext: (brand, portal) => !!ref.branding.get().getBrand(brand) && portals.includes(portal),
       brandId: name => ref.branding.get().getBrand(name).id,
       postLoginPath: (brand, portal) =>
@@ -363,8 +354,6 @@ export class PortalHttp implements ApplicationModule {
         (ref.appConfigs.get().getAppConfigurationForBrand(brand).auth?.local?.postLoginRedir ??
           defaultAuth.local?.postLoginRedir ??
           'home').replace(/^\//, ''),
-      postLogoutPath: config.auth.postLogoutRedir,
-      logoutOrigins: config.auth.logoutOrigins,
       audit: async (action, actor, req) => {
         await audit(actor, action, { brandId: brandForRequest(req).id });
       },
@@ -738,7 +727,7 @@ export class PortalHttp implements ApplicationModule {
     http.mountResumableUploadRoutes(router, { ...shared, uploads: this.uploads });
     this.sockets.attach(server);
     if (this.companion) {
-      await this.companion.initialize(server);
+      await this.companion.initialize(server, { borrowedLifecycle: true });
       http.mountCompanionRoutes(router, {
         ...shared,
         uploads: this.companion,

@@ -5,7 +5,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const { createHash } = require('node:crypto');
-const { collectInventory, checkInventory } = require('./generate-FM-002.cjs');
+const { relativeDependency, collectInventory, checkInventory } = require('./generate-FM-002.cjs');
 const root = path.resolve(__dirname, '../../../..');
 const ts = require(path.join(root, 'node_modules/typescript'));
 const prefix = 'packages/redbox-core/src/';
@@ -249,7 +249,7 @@ const actionOrders = {
     getRecordAudit:
       'Zod -> context/actor -> OID scalar -> record existence/brand/view authorization -> dateFrom/dateTo scalar/date/range checks -> record audit read',
     getMeta:
-      'Zod if declared -> context/actor -> OID scalar -> record existence/brand/view authorization -> browser form/client metadata projection if selected -> include/includeRelationships scalars -> optional relationship scalar/depth checks -> relationship graph read/filter -> API schema discovery if selected -> response',
+      'Zod if declared -> context/actor -> OID scalar -> record existence/brand/view authorization -> browser form/client or API consumerView projection if selected -> include/includeRelationships scalars -> optional relationship scalar/depth checks -> relationship graph read/filter -> API schema discovery if selected -> response',
     getRelatedRecords:
       'context/actor -> OID scalar -> record existence/brand/view authorization -> relationship scalar/depth checks -> relationship graph read/filter -> response',
   },
@@ -288,7 +288,7 @@ function authenticationOrder(row) {
   if (row.action === 'beginOidc')
     return 'selected brand/portal -> session context/safe redirect -> bounded provider id -> provider state/PKCE/session persistence/redirect';
   assert(['localLogin', 'aafLogin', 'openidConnectLogin'].includes(row.action), `Unknown authentication action ${row.action}`);
-  return `${row.action === 'aafLogin' ? 'assertion string/size check -> ' : ''}selected context (${row.action === 'openidConnectLogin' ? 'saved OIDC brand/portal' : 'path/body/query/session/default'}) -> local credential bounds if local -> provider authentication -> fresh identity/brand membership -> profile -> await login rotation/save -> audit -> response; failures emit loginFailure and may render branded failure`;
+  return `${row.action === 'aafLogin' ? 'assertion string/size check -> ' : ''}selected context (${row.action === 'openidConnectLogin' ? 'saved OIDC brand/portal' : 'path/body/query/session/default'}) -> local credential bounds if local -> provider authentication -> fresh identity/brand membership -> profile -> await login rotation/save -> audit effective actor -> recordSuccessfulLogin with original provider result -> response; rotation/save/audit/record failure destroys session then clears cookie and observes failure; rejected credentials may render branded failure`;
 }
 
 // Binding order in bindMcpHttp differs from the extension declaration and FM-002 display order.
@@ -339,7 +339,8 @@ function pdfStatusBinding(inventory, stages, unit) {
     ].join(' -> '),
     registrationUnit: unit(pdfRoot + 'extension.ts', 'registerRedboxExtension'),
     ownerUnit: unit(portalApplication, 'selectedPdfOwner'),
-    dispatchUnit: unit(portalApplication, 'createPortalApplication'),
+    selectionUnit: unit(portalApplication, 'createPortalApplication'),
+    dispatchUnit: unit(portalApplication, 'buildPortalApplication'),
     contextUnit: unit(portalApplication, 'pdfContext'),
     handlerUnit: unit(pdfRoot + 'status.ts', 'pdfStatus'),
     resolverUnit: unit(pdfRoot + 'api/services/record-pdf-status.ts', 'resolveRecordPdfStatus'),
@@ -407,9 +408,9 @@ const boundaryOrders = {
   'core-progress-transport':
     'provider client JS is public; Engine.IO handshake: not closing + canonical origin; namespace: consume one-use expiring grant -> fresh identity/actor/brand -> connection; subscribe/emit: fresh identity -> room/object authorization -> live connection/subscription check',
   'conditional-raw-provider':
-    'shared prefix except excluded body parser -> trusted session/default context -> scoped JSON/form parser extended:false -> mandatory pilot policies THEN configured chain (duplicates retained) -> unsafe-method apiProtect -> URL body check -> send-token override OR write audit -> provider handle ready/closing gate -> provider protocol',
+    'shared prefix except excluded body parser -> trusted session/default context -> scoped JSON/form parser extended:false -> mandatory pilot policies THEN configured chain (duplicates retained) -> unsafe-method apiProtect -> URL body check -> canonical GET send-token response OR unsafe-method audit then provider readiness/closing gate -> retain callback and track transfer through terminal event or deadline',
   'core-companion-upgrade':
-    'matching mount/path -> closing/readiness/origin -> tracked upload token OR bounded OAuth callback token -> unlistened bridge; no Express router/session/CSRF chain on upgrade',
+    'matching mount/path -> closing/readiness/origin -> tracked upload token OR bounded OAuth callback token -> normalize authorized prefix and strip query for event-only upgrade bridge -> restore URL; no Express router/session/CSRF chain on upgrade',
   'core-authentication-providers':
     'shared session deserialize and route/provider-specific checks; see authentication route rows and identityProviders source',
   'core-multipart-parser':
@@ -646,7 +647,33 @@ function collectOrdering() {
     [http + 'queryAssistance.ts', 'assistanceParser'],
     [http + 'generationLaunch.ts', 'generationParser'],
     [http + 'generationModels.ts', 'modelParser'],
-    [http + 'policies.ts', 'resolveEffectivePolicies'],
+    [prefix + 'http/policyConfiguration.ts', 'resolveEffectivePolicies'],
+    [prefix + 'http/policyConfiguration.ts', 'pilotPolicyChain'],
+    [prefix + 'http/actors.ts', 'userFromActor'],
+    [prefix + 'http/apiResponses.ts', 'apiVersion'],
+    [prefix + 'http/apiResponses.ts', 'validationApiVersion'],
+    [prefix + 'http/apiResponses.ts', 'apiNoCacheHeaders'],
+    [prefix + 'http/actions/actionReply.ts', 'actionApiData'],
+    [prefix + 'http/actions/actionReply.ts', 'actionApiErrors'],
+    [prefix + 'http/actions/progressGrant.ts', 'executeProgressGrant'],
+    ...['readRecordMetadata', 'recordMetadataActorPrelude', 'updateRecordMetadata', 'errorResponse', 'invalid',
+      'response', 'singleResult'].map(name => [prefix + 'http/actions/recordMetadata.ts', name]),
+    ...['datastreamUploadActorPrelude', 'datastreamUploadPreludeContract', 'prepareDatastreamUpload',
+      'validateDatastreamUploadBody', 'writeDatastreamUpload', 'respondDatastreamUpload', 'rejectDatastreamUpload',
+      'executePreparedDatastreamUpload', 'executeDatastreamUpload'].map(name => [prefix + 'http/actions/datastreamUpload.ts', name]),
+    [prefix + 'http/integrations/companion/uploads.ts', 'companionOptions'],
+    [prefix + 'http/integrations/companion/actions.ts', 'companionRequestPrelude'],
+    [prefix + 'http/integrations/companion/actions.ts', 'companionDispatch'],
+    [prefix + 'http/integrations/companion/companionLogging.ts', 'loadCompanionWithSafeLogging'],
+    [prefix + 'http/integrations/companion/companionSendToken.ts', 'buildCompanionSendTokenConfig'],
+    [prefix + 'http/integrations/companion/companionSendToken.ts', 'buildCompanionSendTokenHtml'],
+    [prefix + 'application/portal/httpPlan.ts', 'portalHttpPlan'],
+    [prefix + 'application/portal/httpPlan.ts', 'portalHttpSettings'],
+    [prefix + 'application/portal/httpPlan.ts', 'portalHostSettings'],
+    [prefix + 'authentication/Accounts.ts', 'AuthenticationAccounts'],
+    [prefix + 'middleware/requestLifetime.ts', 'beginHttpRequest'],
+    [prefix + 'middleware/requestLifetime.ts', 'retainHttpCallback'],
+    [prefix + 'middleware/requestLifetime.ts', 'trackHttpRequestWork'],
     [http + 'policies.ts', 'createHttpPolicies'],
     [http + 'csrf.ts', 'createHttpCsrf'],
     [http + 'actors.ts', 'requireAdministrator'],
@@ -706,10 +733,7 @@ function collectOrdering() {
       if ((!ts.isImportDeclaration(node) && !ts.isExportDeclaration(node)) || !node.moduleSpecifier) continue;
       const specifier = node.moduleSpecifier.text;
       if (!specifier.startsWith('.')) continue;
-      const stem = path.posix.normalize(path.posix.join(path.posix.dirname(file), specifier)).replace(/\.js$/, '');
-      const dependency = [stem + '.ts', stem + '/index.ts'].find(candidate =>
-        fs.existsSync(path.join(root, candidate))
-      );
+      const dependency = relativeDependency(file, specifier);
       if (dependency) inputs.add(dependency);
     }
   }

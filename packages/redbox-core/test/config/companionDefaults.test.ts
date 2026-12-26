@@ -44,6 +44,7 @@ describe('Companion configuration', () => {
     first.providerOptions.onedrive.secret = 'changed';
     first.uploadUrls.push('changed');
     assert.deepEqual(resolveCompanionConfiguration(), {
+      metrics: false,
       enabled: false,
       route: '/companion',
       secret: '',
@@ -104,6 +105,7 @@ describe('Companion configuration', () => {
     const overrides = { ...environment, UPPY_COMPANION_ATTACHMENT_SECRET: 'attachment' };
     const companion = resolveCompanionConfiguration(Object.freeze(overrides));
     assert.deepEqual(companion, {
+      metrics: false,
       enabled: true,
       route: '/companion',
       secret: 'shared',

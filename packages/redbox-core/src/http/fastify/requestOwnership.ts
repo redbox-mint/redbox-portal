@@ -1,3 +1,6 @@
+import { bindAdminBodyView } from './adminBodies';
+import { bindMultipartRequestView } from './rawMultipart';
+import { bindCompanionRequestView } from '../integrations/companion/fastify';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import type { FastifyReply, FastifyRequest } from 'fastify';
 import {
@@ -9,6 +12,15 @@ import {
 } from '../../middleware/requestLifetime';
 import type { PersistenceOwner } from '../../persistence/owner';
 import { bindAcceptedPersistenceContext } from '../../persistence/runtime';
+import {
+  normalizeHttpError,
+  writeHttpError,
+  httpSendState,
+  beginHttpErrorHandler,
+  registerHttpReplyView,
+  httpReplySubmitted,
+  isEmptyHttpErrorPayload,
+} from './errorBoundary';
 
 // Preserve arity and AsyncFunction classification for Fastify's signature checks.
 export const requestHooks = [
@@ -45,6 +57,7 @@ function sendPayload(payload: unknown) {
 /** One lifetime adapter per sealed host. @internal */
 export function requestOwnership(owner: PersistenceOwner) {
   const contexts = new WeakMap<FastifyRequest, ReturnType<typeof bindAcceptedPersistenceContext>>();
+  const replies = new WeakMap<FastifyRequest, FastifyReply>();
   const current = new AsyncLocalStorage<FastifyRequest>();
   const wrapped = new WeakSet<Callable>();
   const publicObjects = new WeakMap<object, object>();
@@ -72,6 +85,7 @@ export function requestOwnership(owner: PersistenceOwner) {
   }
   const methodsFor = {
     request: 'getValidationFunction compileValidationSchema validateInput getDecorator setDecorator',
+    session: 'save reload regenerate destroy touch resetMaxAge options get set isModified isSaved isPersisted',
     reply:
       'code status send header headers getHeader getHeaders removeHeader hasHeader redirect writeEarlyHints hijack ' +
       'callNotFound type serializer serialize getSerializationFunction compileSerializationSchema serializeInput then trailer hasTrailer removeTrailer getDecorator',
@@ -84,10 +98,19 @@ export function requestOwnership(owner: PersistenceOwner) {
     const cached = publicObjects.get(target);
     if (cached) return cached as T;
     const methods = new Map<PropertyKey, Callable>();
+    const methodNames = methodsFor[kind].split(' ');
+    // Accessors may return a method before its named property is ever read.
+    // Re-enter the same view path so every handle retains that method's adapter.
+    const methodView = (value: unknown) => {
+      if (typeof value !== 'function') return undefined;
+      const name = methodNames.find(name => Reflect.get(target, name, target) === value);
+      return name === undefined ? undefined : read(name);
+    };
     const denied = (key: PropertyKey): never => {
       throw new TypeError(`Fastify cannot replace/use ${kind}.${String(key)}; use owned hooks/module drains.`);
     };
     const protectedKey = (key: PropertyKey) => {
+      if (key === 'log') return true;
       const value = Reflect.get(target, key, target);
       return typeof key === 'symbol' || typeof value === 'function' || publicValue(value) !== value;
     };
@@ -102,10 +125,14 @@ export function requestOwnership(owner: PersistenceOwner) {
       }
       const value = Reflect.get(target, key, target);
       if (key === 'routeOptions') return metadata(value);
+      if (kind === 'request' && key === 'session' && value && typeof value === 'object')
+        return publicView(value, 'session');
       if (value && key === 'log') return publicView(value, 'log');
       if (value && key === 'signal') return publicView(value, 'signal');
       if (typeof value !== 'function') return publicValue(value);
-      if (!methodsFor[kind].split(' ').includes(key)) {
+      if (!methodNames.includes(key)) {
+        const method = methodView(value);
+        if (method) return method;
         if (['request', 'reply'].includes(kind) && Object.hasOwn(target, key)) return value;
         denied(key);
       }
@@ -120,13 +147,17 @@ export function requestOwnership(owner: PersistenceOwner) {
           if (key === 'setDecorator' && protectedKey(args[0])) denied(key);
           if (key === 'serializer') args[0] = handler(args[0], -1);
           if (key === 'trailer') args[1] = wrap(args[1], 0, true);
+          // Native Session methods may finish through a callback whose returned
+          // work is independent of the store callback and transport completion.
+          if (kind === 'session' && ['save', 'reload', 'regenerate', 'destroy'].includes(key))
+            args = args.map(value => (typeof value === 'function' ? wrap(value, -1) : value));
           const result = Reflect.apply(fn, target, args);
           if (key === 'getDecorator')
-            return typeof result === 'function' || ['routeOptions', 'log', 'signal'].includes(args[0])
+            return typeof result === 'function' || ['routeOptions', 'log', 'signal', 'session'].includes(args[0])
               ? read(args[0])
               : publicValue(result);
           if (typeof result === 'function')
-            return key.includes('Serialization') ? handler(result, -1) : wrap(result, -1);
+            return methodView(result) ?? (key.includes('Serialization') ? handler(result, -1) : wrap(result, -1));
           if (key === 'validateInput' && result?.then) trackHttpRequestWork(target, result);
           if (['serialize', 'serializeInput'].includes(key)) sendPayload(result);
           return kind === 'log' ? metadata(result) : publicValue(result);
@@ -147,19 +178,36 @@ export function requestOwnership(owner: PersistenceOwner) {
       getPrototypeOf: () => null,
       setPrototypeOf: () => denied('__proto__'),
       defineProperty: (_object, key) => denied(key),
-      deleteProperty: () => denied('property deletion'),
+      deleteProperty: (_object, key) => {
+        if (kind === 'session' && !protectedKey(key)) return Reflect.deleteProperty(target, key);
+        return denied('property deletion');
+      },
       preventExtensions: () => false,
     });
     publicObjects.set(target, view);
     publicObjects.set(view, view);
     nativeObjects.set(view, target);
+    if (kind === 'reply') registerHttpReplyView(target as FastifyReply, view);
     return view;
   }
   let preparation: (instance: unknown) => unknown;
-  function wrap<T>(fn: T, requestIndex = 0, callback = false, shortCircuit = false, outgoing = false): T {
+  function wrap<T>(
+    fn: T,
+    requestIndex = 0,
+    callback = false,
+    shortCircuit = false,
+    outgoing = false,
+    native = false
+  ): T {
     if (typeof fn !== 'function' || wrapped.has(fn as Callable)) return fn;
     const proxy = new Proxy(fn as Callable, {
       apply(target, receiver, args) {
+        // The core's bounded empty-denial stream is framing, not application
+        // data. Preserve the absent-entity hook contract and keep that stream
+        // private; every application-provided replacement still passes the
+        // ordinary producer guard before reaching Fastify.
+        const emptyDenial = outgoing && isEmptyHttpErrorPayload(args[2]) ? args[2] : undefined;
+        if (emptyDenial) args[2] = undefined;
         const candidate = nativeValue(args[requestIndex]?.request ?? args[requestIndex]);
         const request =
           candidate && typeof candidate === 'object' && Reflect.get(candidate, 'raw')
@@ -173,16 +221,60 @@ export function requestOwnership(owner: PersistenceOwner) {
             return args.length === 4 ? done(null, args[2]) : done();
           }
           if (requestIndex === 1) {
-            const reply = args[2] as FastifyReply;
-            return reply.code(500).send({ error: 'internal-server-error' });
+            // No admitted context exists for prepared work. Even this early
+            // error must bypass serializers/send hooks and the default parent.
+            return writeHttpError(normalizeHttpError(args[0]), { request: args[1], reply: args[2] });
           }
           return args.length >= 3 ? args[2] : undefined;
         }
+        const reply = replies.get(request);
+        let generation = reply && httpSendState(reply).generation;
+        const nativeDone = callback && outgoing && typeof args.at(-1) === 'function' ? args.at(-1) : undefined;
+        let continued = false;
+        if (nativeDone)
+          args[args.length - 1] = function (this: unknown, ...values: unknown[]) {
+            if (continued) return;
+            continued = true;
+            // A hijacked/committed response owns its bytes. Never resume a stale
+            // Fastify send pipeline after a concurrent failure or raw completion.
+            if (reply?.sent || reply?.raw.headersSent || (reply && httpSendState(reply).generation !== generation))
+              return;
+            if (values[0]) values[0] = normalizeHttpError(values[0]);
+            try {
+              return Reflect.apply(nativeDone, this, values);
+            } catch (error) {
+              // Native continuation work (for example writeHead) may throw too.
+              // It must never become an unhandled promise from our callback.
+              if (reply) writeHttpError(normalizeHttpError(error), { request, reply });
+            }
+          };
+        const failed = (error: unknown) => {
+          if (
+            continued ||
+            reply?.sent ||
+            reply?.raw.headersSent ||
+            (reply && httpSendState(reply).generation !== generation)
+          ) {
+            reply?.log.error('HTTP_POST_SEND_FAILURE');
+            return undefined;
+          }
+          throw normalizeHttpError(error);
+        };
         const handoff = (value: unknown) => {
-          const native = nativeValue(value);
+          const result = nativeValue(value);
+          // An async hook's owned callback continuation can see this restored
+          // core payload a second time; the application never receives it.
+          if (emptyDenial && result === emptyDenial) return result;
+          if (shortCircuit && !outgoing && reply && httpReplySubmitted(reply)) return reply;
           // Undefined keeps a hook's existing payload, including in-place changes.
-          if (outgoing) sendPayload(native === undefined && callback && args.length === 4 ? args[2] : native);
-          return native;
+          const payload = result === undefined && callback && args.length === 4 ? args[2] : result;
+          if (outgoing) sendPayload(payload);
+          if (emptyDenial && payload !== undefined) reply?.removeHeader('Transfer-Encoding');
+          if (outgoing && !callback && reply?.sent && result !== undefined && result !== reply) {
+            reply.log.warn('HTTP_DUPLICATE_SEND');
+            return undefined;
+          }
+          return emptyDenial && payload === undefined ? emptyDenial : result;
         };
         const invoke = () =>
           current.run(request, () =>
@@ -203,6 +295,7 @@ export function requestOwnership(owner: PersistenceOwner) {
                 };
                 args[args.length - 1] = function (this: unknown, ...values: unknown[]) {
                   try {
+                    if (!values[0] && shortCircuit && !outgoing && reply && httpReplySubmitted(reply)) return reply;
                     if (args.length === 4) {
                       if (outgoing && !values[0]) {
                         try {
@@ -225,23 +318,51 @@ export function requestOwnership(owner: PersistenceOwner) {
                 }
               }
               try {
-                const result = Reflect.apply(target, publicValue(receiver), args.map(publicValue));
+                if (requestIndex === 1) {
+                  args[0] = normalizeHttpError(args[0]);
+                  if (reply) {
+                    beginHttpErrorHandler(reply);
+                    generation = httpSendState(reply).generation;
+                  }
+                }
+                // Only pinned, qualified framework plugins receive native objects.
+                // Application hooks always receive capability views.
+                const result = Reflect.apply(
+                  target,
+                  native ? receiver : publicValue(receiver),
+                  native ? args : args.map(publicValue)
+                );
                 // Returned promises settle both callback leases and request work.
                 if (release && result && typeof result.then === 'function')
                   void Promise.resolve(result).then(release, release);
                 // Return native capabilities only to Fastify.
                 return result && typeof result.then === 'function'
-                  ? Promise.resolve(result).then(handoff)
+                  ? Promise.resolve(result).then(handoff).catch(failed)
                   : callback
                     ? nativeValue(result)
                     : handoff(result);
               } catch (error) {
                 release?.();
-                throw error;
+                return failed(error);
               }
             })
           );
-        return context(invoke);
+        const result = context(invoke);
+        if (nativeDone) {
+          // Retain the original async work, but own the native continuation.
+          // Fastify must not also resume it through its promise hook runner.
+          if (result && typeof (result as PromiseLike<unknown>).then === 'function')
+            void Promise.resolve(result).then(
+              value => {
+                if (!continued) args.at(-1)(null, value);
+              },
+              error => {
+                if (!continued) args.at(-1)(normalizeHttpError(error));
+              }
+            );
+          return undefined;
+        }
+        return result;
       },
     });
     wrapped.add(proxy);
@@ -251,6 +372,13 @@ export function requestOwnership(owner: PersistenceOwner) {
     return wrap(fn, requestIndex, false, false, true);
   }
   function hook(name: string, fn: unknown) {
+    if (name === 'onError' && typeof fn === 'function')
+      fn = new Proxy(fn, {
+        apply(target, receiver, args) {
+          args[2] = normalizeHttpError(args[2]);
+          return Reflect.apply(target, receiver, args);
+        },
+      });
     return wrap(
       fn,
       0,
@@ -268,15 +396,29 @@ export function requestOwnership(owner: PersistenceOwner) {
     if (options.errorHandler) options.errorHandler = handler(options.errorHandler, 1);
   }
   const capture = (request: FastifyRequest, reply: FastifyReply, done: () => void) => {
-    bindHttpRequestView(request, publicView(request, 'request'));
+    replies.set(request, reply);
+    const view = publicView(request, 'request');
+    bindHttpRequestView(request, view);
+    bindAdminBodyView(request, view);
+    bindMultipartRequestView(request, view);
+    bindCompanionRequestView(request, reply, view);
     publicView(reply, 'reply');
     for (const transport of [request.raw, reply.raw, request.raw.socket]) publicView(transport, 'raw');
     contexts.set(request, bindAcceptedPersistenceContext(owner));
     const send = reply.send;
     reply.send = function (payload: unknown) {
       sendPayload(payload);
+      if (reply.sent) {
+        reply.log.warn('HTTP_DUPLICATE_SEND');
+        return reply;
+      }
       if (payload && typeof (payload as PromiseLike<unknown>).then === 'function')
-        trackHttpRequestWork(request, payload as PromiseLike<unknown>);
+        trackHttpRequestWork(
+          request,
+          Promise.resolve(payload).catch(() => {
+            reply.log.error('HTTP_POST_SEND_FAILURE');
+          })
+        );
       return send.call(this, payload);
     };
     const then = reply.then;
@@ -290,18 +432,18 @@ export function requestOwnership(owner: PersistenceOwner) {
             const result = contexts.get(request)!(() =>
               current.run(request, () => runHttpRequestWork(request, invoke))
             );
-            void Promise.resolve(result).then(lease.resolve, error => {
-              reply.log.error({ err: error }, 'reply.then callback failed');
+            void Promise.resolve(result).then(lease.resolve, () => {
+              runHttpRequestContext(request, () => reply.log.error('HTTP_REPLY_CALLBACK_FAILED'));
               lease.resolve();
             });
             return result;
-          } catch (error) {
+          } catch {
+            runHttpRequestContext(request, () => reply.log.error('HTTP_REPLY_CALLBACK_FAILED'));
             lease.resolve();
-            throw error;
           }
         };
       try {
-        const onError = rejected ?? (() => reply.log.warn('unhandled rejection on reply.then'));
+        const onError = rejected ?? (() => reply.log.warn('HTTP_REPLY_REJECTED'));
         return then.call(this, completion(fulfilled), completion(onError));
       } catch (error) {
         lease.resolve();
@@ -315,6 +457,15 @@ export function requestOwnership(owner: PersistenceOwner) {
     wrap,
     handler,
     hook,
+    nativeHook: (name: string, fn: unknown) =>
+      wrap(
+        fn,
+        0,
+        true,
+        !['onResponse', 'onError', 'onTimeout', 'onRequestAbort'].includes(name),
+        name === 'onSend',
+        true
+      ),
     hooks,
     preserve: (value: object) => publicObjects.set(value, value),
     bindPreparation: (view: typeof preparation) => {

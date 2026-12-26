@@ -1,6 +1,23 @@
 import { types } from 'node:util';
 import type { z } from 'zod';
-import type { ResolvedExtensions } from '../extensions/resolution';
+import type { RedboxExtension, RedboxExtensionV2 } from '../extensions/contract';
+
+// Portal assembly also supplies a projection that omits package and API metadata.
+type ConfigurationProvider =
+  | {
+      readonly name: string;
+      readonly root: string;
+      readonly declaration: RedboxExtension | RedboxExtensionV2;
+    }
+  | {
+      readonly name: string;
+      readonly root?: never;
+      readonly declaration: Pick<RedboxExtension, 'config' | 'workflows' | 'jobs'> & { readonly apiVersion?: never };
+    };
+
+export interface ConfigurationExtensions {
+  readonly providers: readonly ConfigurationProvider[];
+}
 
 export class ConfigurationError extends Error {
   public constructor(
@@ -29,7 +46,7 @@ export interface ConfigurationInput {
 export interface StartupConfigurationOptions<T extends Record<string, unknown>> {
   readonly schema: z.ZodType<T>;
   readonly core: ConfigurationLayer;
-  readonly extensions?: Pick<ResolvedExtensions, 'providers'>;
+  readonly extensions?: ConfigurationExtensions;
   readonly application?: ConfigurationLayer;
   readonly environment?: ConfigurationLayer;
   readonly local?: ConfigurationLayer;

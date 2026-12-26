@@ -1,3 +1,4 @@
+import { readRecordMetadata } from '../actions/recordMetadata';
 import { isRecordFilterFieldPath } from '../../StorageService';
 import { dashboardRecordsApiRoutes } from '../../api-routes/groups/dashboard-records';
 import { brandRoleNames } from '../../BrandRoleAuthorization';
@@ -140,6 +141,21 @@ export function mountRecordReadRoutes(router: Router, input: RecordReadHttpInput
       ...bindHttpPolicies(resolveEffectivePolicies(route, input.policyConfiguration), input.policies),
       httpAction(async (req, res) => {
         try {
+          if (route.controller === 'webservice/RecordController' && route.action === 'getMeta') {
+            const result = await readRecordMetadata(
+              input,
+              {
+                params: req.params,
+                query: req.query,
+                headers: req.headers,
+                body: req.body,
+                context: requestContext(req),
+              },
+              route as ApiRouteDefinition
+            );
+            res.set(result.headers).status(result.status).json(result.body);
+            return;
+          }
           const sessionList = route === deletedRecordSessionListRoute;
           if (sessionList) {
             const { actor, brand } = requestContext(req);

@@ -6,7 +6,16 @@ set +x
 test "$CI" = true
 test "$(node -v)" = "v$(cat ../../.nvmrc)"
 test -s ../../test/bruno/node_modules/@usebruno/cli/bin/bru.js
-test -s dist/index.js
+# FM-019 packs these six compiled packages before adding three author archives.
+for package in redbox-core agenda-sqs-backend raido rva-registry sails-hook-redbox-storage-mongo; do
+  test -s "../$package/dist/index.js"
+done
+test -s ../sails-ng-common/dist/src/index.js
+for package in redbox-core sails-ng-common agenda-sqs-backend sails-hook-redbox-storage-mongo; do
+  test -s "../$package/package-lock.json"
+done
+test -s ../sails-hook-redbox-storage-mongo/dist/persistence/preflight.js
+[[ $(timeout --version) == *"GNU coreutils"* ]]
 test -s ../sails-hook-redbox-storage-mongo/dist/persistence/PrismaStorage.js
 realm="$PWD/../../support/integration-testing/keycloakdb/import"
 test -s "$realm/redbox-realm.json"
@@ -58,6 +67,22 @@ cleanup() {
 trap cleanup EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
+# Resolve the install cache before clearing the environment. Give offline npm
+# a private copy of only its content and index, never the install HOME or logs.
+stage_npm_cache() {
+  local cache part
+  cache=$(npm --offline --no-update-notifier config get cache) || return 1
+  [[ $cache == /* && $cache != *$'\n'* ]] || return 1
+  mkdir -p "$scratch/.npm/_cacache" || return 1
+  for part in content-v2 index-v5; do
+    test -d "$cache/_cacache/$part" || return 1
+    cp -R --reflink=auto -- "$cache/_cacache/$part" "$scratch/.npm/_cacache/" || return 1
+  done
+}
+if ! stage_npm_cache >"$scratch/cache.log" 2>&1; then
+  echo 'Core offline npm cache staging failed.' >&2
+  exit 1
+fi
 start() {
   docker run -d --label "$label" -p "127.0.0.1:$1" "${@:2}"
 }
@@ -81,6 +106,8 @@ test "$(getent ahosts keycloak | awk '{print $1}' | sort -u)" = 127.0.0.1
 start 8080:8080 -v "$realm:/opt/keycloak/data/import:ro" "$kc" start-dev --import-realm --hostname=http://keycloak:8080
 foundation=$(start 27029:27017 -e MONGO_INITDB_ROOT_USERNAME=p1_fixture -e MONGO_INITDB_ROOT_PASSWORD=p1-only "$mongo" --wiredTigerCacheSizeGB 0.25)
 queries=$(start 27030:27017 "$mongo" --wiredTigerCacheSizeGB 0.25 --setParameter enableTestCommands=1)
+# Session failCommand rules affect the whole mongod, including other databases.
+sessions=$(start 27031:27017 "$mongo" --wiredTigerCacheSizeGB 0.25 --setParameter enableTestCommands=1)
 start 19090:9090 adobe/s3mock@sha256:ab01a6946750f451ca215a47e91030695b260e4003b8a5a6201d25029b8fca92
 for entry in 18983:redbox 18984:search_live 18985:vocab_literal; do
   start "${entry%:*}:8983" -e SOLR_HEAP=512m "$solr" solr-precreate "${entry#*:}"
@@ -88,6 +115,7 @@ done
 ready docker exec "$foundation" sh -c 'test "$(cat /proc/1/comm)" = mongod'
 ready docker exec "$foundation" mongosh --host 127.0.0.1 --quiet --username p1_fixture --password p1-only --authenticationDatabase admin --eval 'quit(db.version()==="9.0.4"?0:1)'
 ready docker exec "$queries" mongosh --quiet --eval 'quit(db.adminCommand({configureFailPoint:"maxTimeAlwaysTimeOut",mode:"off"}).ok?0:1)'
+ready docker exec "$sessions" mongosh --quiet --eval 'quit(db.version()==="9.0.4" && db.adminCommand({configureFailPoint:"failCommand",mode:"off"}).ok===1?0:1)'
 ready probe http://127.0.0.1:19090/
 for entry in 18983:redbox 18984:search_live 18985:vocab_literal; do
   ready probe "http://127.0.0.1:${entry%:*}/solr/${entry#*:}/select?q=*:*&rows=0"
@@ -114,11 +142,13 @@ if [[ -v SCU_EMAIL_REPO || -v SCU_EMAIL_FIXTURE ]]; then
   optional+=("SCU_EMAIL_REPO=$(realpath -e -- "$SCU_EMAIL_REPO")" "SCU_EMAIL_FIXTURE=$(realpath -e -- "$SCU_EMAIL_FIXTURE")")
 fi
 if ! env -i "${optional[@]}" PATH="$PATH" HOME="$scratch" CI=true FIGSHARE_SUITE=core \
+  npm_config_cache="$scratch/.npm" npm_config_offline=true \
   NO_PROXY=localhost,127.0.0.1,keycloak AWS_EC2_METADATA_DISABLED=true \
   P1_MONGO_URL='mongodb://p1_fixture:p1-only@127.0.0.1:27029/wr_p1_core?authSource=admin' \
   NAMED_QUERY_TEST_MONGO_URL=mongodb://127.0.0.1:27030 NAMED_QUERY_TEST_MONGO_FAILPOINTS=true \
   HTTP_PILOT_TEST_MONGO_URL=mongodb://127.0.0.1:27028/sr_p4_http \
   FM012_TEST_MONGO_URL=mongodb://127.0.0.1:27028/fm012_close \
+  FM014_TEST_MONGO_URL=mongodb://127.0.0.1:27031/fm014_sessions \
   REDBOX_REPORTING_MONGO_URL=mongodb://127.0.0.1:27028 \
   ONI_TEST_S3_ENDPOINT=http://127.0.0.1:19090 OIDC_TEST_ISSUER="$issuer" \
   HTTP_READ_SOLR_PORT=18983 SOLR_TEST_URL=http://127.0.0.1:18984/solr/search_live \

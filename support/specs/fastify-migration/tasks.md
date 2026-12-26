@@ -136,6 +136,11 @@ on a gate, it depends on all required evidence for that gate, not just merged co
 
 ## P2 — Security, extensions and risky pilot
 
+The local F3 port selects a subset of the 450 Express declarations for an
+explicit API2 pilot. Express remains the default. FM-014–022 evidence records
+the historical pilot only. Follow [current qualification](pilot-pattern.md#current-qualification)
+and record fresh results separately. G2 and mass conversion remain pending.
+
 - [ ] **FM-014 — Implement native session/store boundary.**
   - Dependencies: G1.
   - Work: bind native cookies/sessions to application-owned Mongo; retain explicit

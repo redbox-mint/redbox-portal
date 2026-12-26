@@ -22,13 +22,16 @@ import { BrandingModel } from '../../src/model/storage/BrandingModel';
 import { mountRecordReadRoutes } from '../../src/http/express/recordReads';
 import { pilotPolicyChain } from '../../src/http/express/policies';
 export async function prepareRecordReads(
-  router: Router,
+  router: Router | undefined,
   f: Awaited<ReturnType<typeof mongoFixture>>,
   types: RecordTypes,
   storage: StorageService,
   audit: RecordAuditReader,
   search: Pick<SolrReads, 'searchFuzzy'>,
-  policies: Readonly<Record<string, RequestHandler>>
+  policies: Readonly<Record<string, RequestHandler>>,
+  policyConfiguration: import('../../src/config/policies.config').PoliciesConfig = { '*': [...pilotPolicyChain] },
+  mountReadRoutes: typeof mountRecordReadRoutes = mountRecordReadRoutes,
+  rootContext?: string
 ) {
   const refs = getReferenceRepositories(f.owner);
   const brand = Object.assign(new BrandingModel(), f.brand);
@@ -83,7 +86,14 @@ export async function prepareRecordReads(
     workflowSteps: workflows,
     validation,
     records: {
-        resolveRelatedMetadata: async () => { throw new Error('Unexpected related metadata request'); }, getMeta: storage.getMeta.bind(storage), hasViewAccess, hasEditAccess, hasTransitionRoleAuthorization },
+      resolveRelatedMetadata: async () => {
+        throw new Error('Unexpected related metadata request');
+      },
+      getMeta: storage.getMeta.bind(storage),
+      hasViewAccess,
+      hasEditAccess,
+      hasTransitionRoleAuthorization,
+    },
     vocabulary: { defaultBrand: () => brand.name, getEntries: async () => ({ entries: [], meta: { total: 0 } }) },
   });
   await refs.forms.createDefinition({
@@ -140,31 +150,33 @@ export async function prepareRecordReads(
   });
   schemas.init();
   registerPersistenceResource(f.owner, 'read-schemas', { close: () => schemas.close() });
-  mountRecordReadRoutes(router, {
-    records: {
-      getRecords: storage.getRecords.bind(storage),
-      getRecordsForDisplay: storage.getRecords.bind(storage),
-      getDeletedRecords: (workflowState, recordType, start, rows, username, roles, brand, editAccessOnly,
-        packageType, sort, fieldNames, filterString, filterMode, deletionFilters) =>
-        storage.getDeletedRecords(
-          workflowState, recordType, start, rows, username, roles, brand, editAccessOnly,
-          packageType, sort, fieldNames, filterString, filterMode, undefined, deletionFilters
-        ),
-      getConsumerView: async record => structuredClone(record),
-    },
-    storage,
-    audit,
-    forms,
-    schemas,
-    recordTypes: types,
-    search,
-    contextVariables: new ContextVariables({}, nothingLogger),
-    maxRows: 100,
-    returnFields: ['id'],
-    log: nothingLogger,
-    translate: key => key,
-    policies,
-    policyConfiguration: { '*': [...pilotPolicyChain] },
-  });
+  if (router)
+    mountReadRoutes(router, {
+      records: {
+        getRecords: storage.getRecords.bind(storage),
+        getRecordsForDisplay: storage.getRecords.bind(storage),
+        getDeletedRecords: (workflowState, recordType, start, rows, username, roles, brand, editAccessOnly,
+          packageType, sort, fieldNames, filterString, filterMode, deletionFilters) =>
+          storage.getDeletedRecords(
+            workflowState, recordType, start, rows, username, roles, brand, editAccessOnly,
+            packageType, sort, fieldNames, filterString, filterMode, undefined, deletionFilters
+          ),
+        getConsumerView: async record => structuredClone(record),
+      },
+      storage,
+      audit,
+      forms,
+      schemas,
+      recordTypes: types,
+      search,
+      contextVariables: new ContextVariables({}, nothingLogger),
+      maxRows: 100,
+      returnFields: ['id'],
+      log: nothingLogger,
+      translate: key => key,
+      policies,
+      policyConfiguration,
+      rootContext,
+    });
   return { schemas, forms, validation, workflows, config };
 }

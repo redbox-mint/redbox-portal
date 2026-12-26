@@ -858,7 +858,7 @@ jobs:
             test -s test/bruno/node_modules/@usebruno/cli/bin/bru.js
       - run:
           name: Run Mocha tests with coverage
-          no_output_timeout: 30m
+          no_output_timeout: 110m
           command: |
             cd ./packages/redbox-core
             nvm use

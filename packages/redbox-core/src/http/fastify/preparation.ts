@@ -1,6 +1,7 @@
 import type { Server } from 'node:http';
 import type {
   FastifyInstance,
+  FastifyServerOptions,
   FastifyReply,
   FastifyRequest,
   FastifyContentTypeParser,
@@ -9,8 +10,22 @@ import type {
   RouteShorthandOptions,
 } from 'fastify';
 import type { HookLookup } from 'fastify/types/hooks';
+import cookiePlugin, { type FastifyCookieOptions } from '@fastify/cookie';
+import sessionPlugin from '@fastify/session';
+import {
+  NativeMongoSessionStore,
+  nativeSessionSend,
+  nativeSessionRequest,
+  sessionPeerTrust,
+  type NativeSessionOptions,
+} from './session';
 import { requestHooks, requestOwnership } from './requestOwnership';
-import { registerPortalRouterView } from './router';
+import { registerPortalRouterView, routerConstraints, routerUrl } from './router';
+import { HttpRouteRegistry } from './registry';
+import { requestStageHook } from './hooks';
+import { nativeBodyParserPlugin, type NativeParserOptions } from './parsers';
+
+import { rawMultipartParserPlugin, type RawMultipartParserOptions } from './rawMultipart';
 
 type RequestHook = (typeof requestHooks)[number];
 type OwnedHook = RequestHook | 'onReady' | 'preClose' | 'onClose';
@@ -42,6 +57,10 @@ export interface FastifyPreparation {
   readonly initialConfig: Readonly<FastifyInstance['initialConfig']>;
   readonly supportedMethods: readonly string[];
   register(plugin: CorePlugin, options?: { prefix?: string }): FastifyPreparation;
+  register(plugin: typeof cookiePlugin, options?: FastifyCookieOptions): FastifyPreparation;
+  register(plugin: typeof sessionPlugin, options: NativeSessionOptions): FastifyPreparation;
+  register(plugin: typeof nativeBodyParserPlugin, options: NativeParserOptions): FastifyPreparation;
+  register(plugin: typeof rawMultipartParserPlugin, options: RawMultipartParserOptions): FastifyPreparation;
   addHook<K extends OwnedHook>(name: K, hook: BoundHook<HookLookup<K>>): FastifyPreparation;
   route(
     options: Omit<
@@ -95,19 +114,40 @@ function keys(value: object, allowed: ReadonlySet<string>, surface: string) {
  * fluent return, plugin argument, hook receiver or request.server escape. */
 export function sealPreparation(
   app: FastifyInstance,
-  ownership: ReturnType<typeof requestOwnership>
+  ownership: ReturnType<typeof requestOwnership>,
+  trustProxy?: FastifyServerOptions['trustProxy'],
+  registry = new HttpRouteRegistry()
 ): FastifyPreparation {
+  const trust = sessionPeerTrust(trustProxy);
   const views = new WeakMap<object, FastifyPreparation>();
   const receiver = (value: unknown) => (value && typeof value === 'object' ? (views.get(value) ?? value) : value);
   ownership.bindPreparation(receiver);
   // No prepared onRoute is permitted. This final core hook runs after native
   // normalization, wraps executable fields and freezes the private route snapshot.
+  registry.bindLookup(
+    (method, path) =>
+      !!app.findRoute({
+        method: method as import('fastify').HTTPMethods,
+        url: routerUrl(path),
+        constraints: routerConstraints(path),
+      })
+  );
   app.addHook('onRoute', options => {
+    registry.capture(options);
     ownership.hooks(options as unknown as Record<string, unknown>);
     options.handler = ownership.handler(options.handler);
     for (const name of requestHooks) if (Array.isArray(options[name])) Object.freeze(options[name]);
     Object.freeze(options);
   });
+  // First preHandler on the root: after every parsing/authentication preValidation,
+  // before inherited core policy/CSRF hooks and route-local guard/validation hooks.
+  app.addHook(
+    'preHandler',
+    ownership.hook(
+      'preHandler',
+      requestStageHook((request, reply) => registry.afterAuthentication(request, reply))
+    ) as never
+  );
   function view(instance: FastifyInstance): FastifyPreparation {
     const previous = views.get(instance);
     if (previous) return previous;
@@ -136,12 +176,110 @@ export function sealPreparation(
         ...instance.initialConfig,
         routerOptions: Object.freeze({ ...instance.initialConfig.routerOptions }),
       }),
-      register(plugin: CorePlugin, options = {}) {
+      register(
+        plugin:
+          | CorePlugin
+          | typeof cookiePlugin
+          | typeof sessionPlugin
+          | typeof nativeBodyParserPlugin
+          | typeof rawMultipartParserPlugin,
+        options: Record<string, unknown> = {}
+      ) {
         if (typeof plugin !== 'function') denied('register(non-function)');
         if (!options || typeof options !== 'object') denied('register options');
-        keys(options, new Set(['prefix']), 'register options');
+        const native =
+          plugin === cookiePlugin ||
+          plugin === sessionPlugin ||
+          plugin === nativeBodyParserPlugin ||
+          plugin === rawMultipartParserPlugin;
+        keys(
+          options,
+          new Set(
+            plugin === cookiePlugin
+              ? ['secret', 'parseOptions', 'hook', 'algorithm']
+              : plugin === rawMultipartParserPlugin
+                ? ['bindings']
+                : plugin === nativeBodyParserPlugin
+                  ? ['parserExclusions', 'flatFormPrefixes']
+                  : plugin === sessionPlugin
+                    ? [
+                        'secret',
+                        'cookieName',
+                        'cookiePrefix',
+                        'cookie',
+                        'store',
+                        'saveUninitialized',
+                        'rolling',
+                        'resave',
+                        'proxy',
+                      ]
+                    : ['prefix']
+          ),
+          'register options'
+        );
+        if (plugin === sessionPlugin && !(options.store instanceof NativeMongoSessionStore)) denied('session store');
         const wrapped = new Proxy(plugin, {
           apply(fn, _this, args) {
+            if (plugin === nativeBodyParserPlugin || plugin === rawMultipartParserPlugin) {
+              const child = args[0] as FastifyInstance;
+              // This exact parser may consume the incoming stream. No native
+              // instance, decoration or registration capability reaches callers.
+              return Reflect.apply(fn, undefined, [
+                {
+                  addHook(name: string, hook: unknown) {
+                    if (name !== 'preParsing' && !(plugin === rawMultipartParserPlugin && name === 'onRequest'))
+                      denied(`native parser addHook(${name})`);
+                    child.addHook(name as 'preParsing' | 'onRequest', ownership.nativeHook(name, hook) as never);
+                  },
+                },
+                args[1],
+              ]);
+            }
+            if (native) {
+              const child = args[0] as FastifyInstance;
+              // Exact pinned framework plugins only. Decoration is synchronous;
+              // request hooks use the same leases/contexts as application hooks,
+              // with an identified native handoff for Fastify's private Symbols.
+              // No generic decorate capability or raw instance leaves this adapter.
+              const qualified = Object.freeze(
+                Object.assign(Object.create(null), {
+                  parseCookie: (...values: Parameters<FastifyInstance['parseCookie']>) => child.parseCookie(...values),
+                  decorate: child.decorate.bind(child),
+                  decorateRequest: child.decorateRequest.bind(child),
+                  decorateReply: child.decorateReply.bind(child),
+                  // Qualified native factory only: invalid empty credentials take
+                  // the pinned synchronous construction branch, with no store I/O.
+                  // Its caller is an owned Session regenerate operation; the raw
+                  // decorator never reaches application preparation/request views.
+                  decryptSession: (
+                    id: string,
+                    request: FastifyRequest,
+                    cookie: NonNullable<NativeSessionOptions['cookie']>,
+                    done: (error?: Error) => void
+                  ) => child.decryptSession(id, request, cookie, done),
+                  addHook(name: string, hook: unknown) {
+                    if (!['onRequest', 'onSend', 'preParsing', 'preValidation', 'preHandler'].includes(name))
+                      denied(`native addHook(${name})`);
+                    const owned =
+                      plugin === sessionPlugin && name === 'onSend'
+                        ? nativeSessionSend(options as unknown as NativeSessionOptions, trust)
+                        : plugin === sessionPlugin && name === 'onRequest'
+                          ? nativeSessionRequest(
+                              options as unknown as NativeSessionOptions,
+                              hook as never,
+                              trust,
+                              (request, cookie, done) => qualified.decryptSession('', request, cookie, done)
+                            )
+                          : hook;
+                    // Bounded parsing must finish before any session read. The
+                    // authentication preValidation hook is registered afterwards.
+                    const stage = plugin === sessionPlugin && name === 'onRequest' ? 'preValidation' : name;
+                    child.addHook(stage as RequestHook, ownership.nativeHook(stage, owned) as never);
+                  },
+                })
+              );
+              return Reflect.apply(fn, qualified, [qualified, args[1], args[2]]);
+            }
             const child = view(args[0]);
             return Reflect.apply(fn, child, [child, args[1], args[2]]);
           },

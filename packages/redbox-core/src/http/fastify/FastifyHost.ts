@@ -1,4 +1,4 @@
-import type { Server } from 'node:http';
+import type { Server, IncomingMessage } from 'node:http';
 import { lookup } from 'node:dns';
 import type { AddressInfo } from 'node:net';
 import type { FastifyInstance, FastifyServerOptions } from 'fastify';
@@ -8,9 +8,11 @@ import { runAcceptedPersistenceWork } from '../../persistence/runtime';
 import { beginHttpRequest, registerHttpRequestDrain, runHttpRequestContext } from '../../middleware/requestLifetime';
 import { withTimeout } from '../../utilities/withTimeout';
 import { createPortalRouter, requestPathname } from './router';
-import { hostProbes } from '../express/hostProbes';
 import { requestOwnership } from './requestOwnership';
 import { sealPreparation, type FastifyPreparation } from './preparation';
+import { HttpRouteRegistry } from './registry';
+import { normalizeHttpError, HttpFailure, writeHttpError } from './errorBoundary';
+import { drainHttpLogger, httpLogStats, ownerHttpLogger, type HttpLogTarget } from './logging';
 
 export interface FastifyHostOptions {
   readonly hostname: string;
@@ -19,6 +21,11 @@ export interface FastifyHostOptions {
   readonly trustProxy?: FastifyServerOptions['trustProxy'];
   /** The application's persistence owner, when handlers borrow its operations. */
   readonly owner?: PersistenceOwner;
+  /** Core-only route ownership and ordered stage binding; never given to extensions. */
+  readonly routeRegistry?: HttpRouteRegistry;
+  /** Borrowed sink receives fixed codes and query-free paths. External Pino
+   * loggers supply their concrete destinations in sources; no Pino symbols. */
+  readonly logger?: HttpLogTarget;
   /** Register the complete graph after application initialization. Never listen here.
    * Integrations borrow this server; register their cleanup with the application.
    * Route composition owns the configured root context; probes remain global.
@@ -31,6 +38,7 @@ export class FastifyHost {
   private readonly fastify: FastifyInstance;
   private readonly owner: PersistenceOwner;
   private readonly preparation: FastifyPreparation;
+  private readonly routeRegistry: HttpRouteRegistry;
   private initializing?: Promise<void>;
   private activating?: Promise<void>;
   private inFlight?: Promise<void>;
@@ -71,29 +79,71 @@ export class FastifyHost {
       options.owner
     );
     registerHttpRequestDrain(this.owner, () => this.drainRequests());
-    this.fastify = createPortalRouter({
-      trustProxy: options.trustProxy ?? false,
-      exposeHeadRoutes: false,
-      // A framework plugin timeout cannot cancel its raw acquisition promise.
-      // Caller stop deadlines bound waiting while retaining that acquisition.
-      pluginTimeout: 0,
-      // Keep our admission envelope while close hooks run, until the listener closes.
-      return503OnClosing: false,
-      forceCloseConnections: false,
-    });
+    this.routeRegistry = options.routeRegistry ?? new HttpRouteRegistry();
+    this.fastify = createPortalRouter(
+      {
+        trustProxy: options.trustProxy ?? false,
+        exposeHeadRoutes: false,
+        // A framework plugin timeout cannot cancel its raw acquisition promise.
+        // Caller stop deadlines bound waiting while retaining that acquisition.
+        pluginTimeout: 0,
+        // Keep our admission envelope while close hooks run, until the listener closes.
+        return503OnClosing: false,
+        forceCloseConnections: false,
+      },
+      options.logger ?? ownerHttpLogger(this.owner),
+      this.owner
+    );
+    // Integrations may replace Node request listeners (including static scripts).
+    // Admission belongs to the owned server, before that entire dispatcher chain.
+    const server = this.fastify.server;
+    const originalRequest = server.listeners('request')[0];
+    const emit = server.emit;
+    const admissionFailures = new WeakMap<IncomingMessage, Error>();
+    server.emit = (event: string | symbol, ...args: unknown[]) => {
+      if (event === 'request' || event === 'upgrade') {
+        let ready = false;
+        try {
+          ready = this.status().ready;
+        } catch (error) {
+          if (event === 'upgrade') {
+            writeHttpError(normalizeHttpError(error), { socket: args[1] as import('node:net').Socket });
+            return true;
+          }
+          // Preserve the ordinary root error writer even if readiness throws
+          // only once. Third-party dispatch must still remain behind admission.
+          admissionFailures.set(args[0] as IncomingMessage, normalizeHttpError(error));
+        }
+        if (!ready) {
+          if (event === 'request') Reflect.apply(originalRequest, server, args);
+          else writeHttpError(new HttpFailure(503), { socket: args[1] as import('node:net').Socket });
+          return true;
+        }
+      }
+      return Reflect.apply(emit, server, [event, ...args]);
+    };
     // Root hooks precede every prepared plugin, parser, action and fallback. Do not
     // register health routes: native case/slash matching and implicit HEAD differ
     // from the existing exact global GET and HEAD probe contract.
     this.fastify.addHook('onRequest', async (request, reply) => {
-      const ready = this.status().ready;
-      const path = requestPathname(request.raw.url ?? '/');
-      const probe = request.method === 'GET' || request.method === 'HEAD';
-      if (probe && path === hostProbes.health) {
-        const healthy = !this.failure && !this.stopFailed && !this.stopped;
-        return reply.code(healthy ? 200 : 503).send({ healthy });
+      try {
+        const admissionFailure = admissionFailures.get(request.raw);
+        admissionFailures.delete(request.raw);
+        if (admissionFailure) throw admissionFailure;
+        const ready = this.status().ready;
+        const path = requestPathname(request.raw.url ?? '/');
+        const probe = request.method === 'GET' || request.method === 'HEAD';
+        if (probe && path === this.routeRegistry.probe('healthz')) {
+          const healthy = !this.failure && !this.stopFailed && !this.stopped;
+          const logging = httpLogStats(this.fastify.log);
+          return reply.code(healthy ? 200 : 503).send({ healthy, ...(logging.failures ? { logging } : {}) });
+        }
+        if (probe && path === this.routeRegistry.probe('readyz'))
+          return reply.code(ready ? 200 : 503).send({ ready });
+        if (!ready) return reply.code(503).send({ error: 'application-not-ready' });
+      } catch (error) {
+        throw normalizeHttpError(error);
       }
-      if (probe && path === hostProbes.readiness) return reply.code(ready ? 200 : 503).send({ ready });
-      if (!ready) return reply.code(503).send({ error: 'application-not-ready' });
     });
     this.fastify.setNotFoundHandler((_request, reply) => reply.code(404).send({ error: 'not-found' }));
     // Callback form keeps Fastify's continuation in the accepted persistence and
@@ -118,12 +168,17 @@ export class FastifyHost {
         return promise;
       };
       void runAcceptedPersistenceWork(this.owner, dispatch).catch(() => {
-        void reply.code(503).send({ error: 'application-not-ready' });
+        return reply.code(503).send({ error: 'application-not-ready' });
       });
     });
     const ownership = requestOwnership(this.owner);
     const captureRequest = ownership.capture;
-    this.preparation = sealPreparation(this.fastify, ownership);
+    this.preparation = sealPreparation(this.fastify, ownership, options.trustProxy, this.routeRegistry);
+  }
+
+  /** Immutable descriptive snapshots only; no handler, request, router or server capabilities. */
+  public registeredRoutes() {
+    return this.routeRegistry.snapshot();
   }
 
   /** Initialize, prepare all plugins and bind one listener with admission still closed. */
@@ -258,6 +313,7 @@ export class FastifyHost {
       stopFailed: this.stopFailed,
       failure: this.failure,
       application: this.application.status(),
+      logging: httpLogStats(this.fastify.log),
     };
   }
 
@@ -302,6 +358,7 @@ export class FastifyHost {
 
   private async drainRequests(): Promise<void> {
     while (this.requests.size) await Promise.allSettled(this.requests);
+    await drainHttpLogger(this.fastify.log);
   }
 
   private async closeTransport(): Promise<void> {

@@ -7,6 +7,8 @@ const { createHash } = require('node:crypto');
 const { createServer } = require('node:http');
 const { EventEmitter, once } = require('node:events');
 const {
+  sourceFile,
+  relativeDependency,
   collectInventory,
   validateInventory,
   checkInventory,
@@ -22,6 +24,18 @@ const core = path.join(root, 'packages/redbox-core/src');
 
 describe('FM-002 source-derived routes and identities', () => {
   it('reproduces the retained inventory byte for byte', () => checkInventory(inventory, filename));
+
+  it('tracks imported JSON and rejects impossible source candidates without masking other errors', () => {
+    const directory = 'packages/redbox-core/src/configuration/';
+    const schema = directory + 'portal-domains.schema.json';
+    assert.equal(sourceFile(schema + '/index.ts'), false);
+    assert.equal(relativeDependency(directory + 'consumer.ts', './portal-domains.schema.json'), schema);
+    assert.equal(
+      inventory.sourceHashes[schema],
+      createHash('sha256').update(fs.readFileSync(path.join(root, schema))).digest('hex')
+    );
+    assert.throws(() => sourceFile(schema + '\0'), { code: 'ERR_INVALID_ARG_VALUE' });
+  });
 
   it('requires one real task and executable test references on every supported entry', () => {
     assert.equal(validateInventory(inventory), true);
@@ -389,7 +403,8 @@ describe('FM-002 source-derived routes and identities', () => {
   });
 
   it('verifies the Companion forwarding gate accepts callbacks with zero tracked transfers', () => {
-    const { CompanionUploads } = require(path.join(core, 'http/express/companion.ts'));
+    const { CompanionUploads } = require(path.join(core, 'http/integrations/companion/uploads.ts'));
+    assert.equal(require(path.join(core, 'http/express/companion.ts')).CompanionUploads, CompanionUploads);
     let ready = true;
     const uploads = new CompanionUploads({
       owner: {},
@@ -406,33 +421,33 @@ describe('FM-002 source-derived routes and identities', () => {
     // Exercise the actual admission function without starting process-lifetime
     // provider resources. The bridge records forwarding, not provider acceptance.
     const bridge = new EventEmitter();
-    Reflect.set(uploads, 'dedicated', bridge);
+    Reflect.set(uploads, 'bridge', bridge);
     const transfers = Reflect.get(uploads, 'transfers');
     const events = [];
-    for (const name of ['connection', 'upgrade']) bridge.on(name, (...args) => events.push([name, ...args]));
-    const attempt = (relative, origin = 'http://portal.invalid') => {
+    bridge.on('upgrade', (...args) => events.push(['upgrade', args[0].url, ...args]));
+    const attempt = (relative, origin = 'http://portal.invalid', mount = '/portal/companion') => {
       events.length = 0;
       let denied;
       let destroyed = false;
-      const socket = {
-        end: (message, done) => {
+      const socket = Object.assign(new EventEmitter(), {
+        writable: true,
+        write: message => {
           denied = message;
-          done();
         },
         destroy: () => {
           destroyed = true;
+          socket.emit('close');
         },
-      };
-      const request = { url: '/portal/companion' + relative, headers: origin === null ? {} : { origin } };
+      });
+      const request = { url: mount + relative, headers: origin === null ? {} : { origin } };
       const head = Buffer.alloc(0);
       Reflect.get(uploads, 'upgrade')(request, socket, head);
+      assert.equal(request.url, mount + relative);
       if (events.length) {
-        assert.deepEqual(events, [
-          ['connection', socket],
-          ['upgrade', request, socket, head],
-        ]);
+        assert.deepEqual(events, [['upgrade', '/portal/companion' + relative.split('?')[0], request, socket, head]]);
         assert.equal(denied, undefined);
         assert.equal(destroyed, false);
+        socket.destroy();
         return true;
       }
       assert.match(denied, /^HTTP\/1\.1 403 Forbidden/);
@@ -448,6 +463,9 @@ describe('FM-002 source-derived routes and identities', () => {
     assert.equal(attempt('/api/untracked-token'), false);
     transfers.set('tracked-token', { finish() {}, start() {} });
     assert.equal(attempt('/api/tracked-token'), true);
+    assert.equal(attempt('/api/tracked-token?transport=websocket', undefined, '/PORTAL/Companion'), true);
+    assert.equal(attempt('/api/TRACKED-TOKEN'), false);
+    assert.equal(Reflect.get(uploads, 'sockets').size, 0);
     for (const relative of ['/api/tracked-token', '/api2/auth-callback/token/' + 'a'.repeat(16)]) {
       assert.equal(attempt(relative, 'http://attacker.invalid'), false);
       assert.equal(attempt(relative, null), false);
@@ -721,6 +739,16 @@ describe('FM-002 source-derived routes and identities', () => {
   });
 
   it('fingerprints source inputs so unchanged route counts cannot hide metadata changes', () => {
+    for (const file of [
+      'http/policyConfiguration.ts',
+      'http/integrations/companion/uploads.ts',
+      'http/integrations/companion/actions.ts',
+      'http/actions/recordMetadata.ts',
+      'http/actions/datastreamUpload.ts',
+      'http/actions/progressGrant.ts',
+      'authentication/Accounts.ts',
+      'middleware/requestLifetime.ts',
+    ]) assert(Object.hasOwn(inventory.sourceHashes, 'packages/redbox-core/src/' + file), file);
     for (const [file, expected] of Object.entries(inventory.sourceHashes))
       assert.equal(
         createHash('sha256')

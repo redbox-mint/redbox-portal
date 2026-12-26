@@ -73,6 +73,28 @@ import { portalProviderPlan } from './providers';
 import { portalRecordOperations } from './recordOperations';
 import { FormConfigExports as coreForms } from '../../form-config';
 
+import { loadInstalledExtensionProvidersV2 } from '../../extensions/v2';
+import { resolvePortalInstallation, type PortalFastifySelection, type ResolvedPortalInstallation } from './installation';
+import type { ProductionExtensionLoadingOptions } from './compositionInputs';
+
+export interface PortalApplicationContext {
+  readonly owner: PersistenceOwner;
+  readonly config: Readonly<import('../../configuration/portal').PortalConfiguration>;
+  readonly data: ReturnType<typeof portalDataPlan>;
+  readonly providers: ReturnType<typeof portalProviderPlan>;
+  readonly log: ILogger;
+}
+type InstalledContributions = {
+  readonly providers: readonly {
+    readonly name: string;
+    readonly declaration: Pick<
+      import('../../extensions').RedboxExtension,
+      'forms' | 'configModels' | 'contributors' | 'config' | 'workflows' | 'jobs'
+    >;
+  }[];
+  readonly entrypoints: ReadonlyMap<string, Record<string, unknown>>;
+};
+
 /** The optional PDF extension receives concrete selected ports, never an application locator. */
 export interface PortalPdfInput {
   readonly config: { readonly appUrl: string; readonly loginPath: string };
@@ -186,6 +208,93 @@ export async function createPortalApplication(options: PortalApplicationOptions)
   const installed = await loadInstalledExtensionProviders(options.appPath, {
     includeDevDependencies: options.includeDevDependencies,
   });
+  return buildPortalApplication<ResolvedExtensions>(options, installed, ({ plans, config }) => {
+    const ownedRoutes = portalOwnedHttpRoutes(config);
+    const selection = resolveExtensions(
+      [
+        {
+          name: 'core',
+          root: options.appPath,
+          declaration: { apiVersion: 1, modules: plans.map(plan => plan.declaration) },
+        },
+        ...installed.providers.map(provider => ({
+          ...provider,
+          declaration: {
+            ...provider.declaration,
+            ...(provider.declaration.modules ? {
+              modules: provider.declaration.modules.map(module => module.name === 'pdf'
+                ? { ...module, requires: [...new Set([...(module.requires ?? []), 'records', 'integrationAudits', 'appConfigs'])] }
+                : module),
+            } : {}),
+          },
+        })),
+      ],
+      installed.hookLoadPriority,
+      ownedRoutes
+    );
+    return { selection, ownedRoutes };
+  });
+}
+
+function isNativeInstallation(
+  selection: ResolvedExtensions | ResolvedPortalInstallation
+): selection is ResolvedPortalInstallation {
+  return 'routePlan' in selection;
+}
+
+/** Reuse the non-HTTP selection for lifecycle and ownership checks. API2
+ * controllers never become Express handlers. Preserve registration identities
+ * and reject partial legacy MCP/PDF owners through the existing selectors. */
+function lifecycleContributions(selection: ResolvedExtensions | ResolvedPortalInstallation): ResolvedExtensions {
+  if (!isNativeInstallation(selection)) return selection;
+  return {
+    providers: selection.providers.map(({ declaration, ...provider }) => {
+      const { controllers: _controllers, hooks: _hooks, fallbacks: _fallbacks, routes: _routes, ...data } = declaration;
+      return { ...provider, declaration: { ...data, apiVersion: 1 as const } };
+    }),
+    modules: selection.modules,
+    migrations: selection.migrations,
+    bootstrap: selection.bootstrap,
+    views: selection.views,
+    assets: selection.assets,
+    handlers: [],
+    routes: [],
+    middleware: [],
+    integrations: [],
+  };
+}
+
+/** API2 production bootstrap. Discovery, data and HTTP resolution run offline once;
+ * the same application lifecycle owns every selected non-HTTP contribution. */
+export async function createPortalFastifyApplication(
+  options: PortalApplicationOptions & { readonly http: PortalFastifySelection }
+) {
+  if (!Array.isArray(options.http?.declarations) || !options.http.declarations.length)
+    throw new TypeError('Native portal assembly requires an explicit nonempty conversion scope.');
+  const installed = await loadInstalledExtensionProvidersV2(options.appPath, {
+    includeDevDependencies: options.includeDevDependencies ?? false,
+    core: undefined, // Core modules/controllers are selected with the hydrated configuration below.
+  } satisfies ProductionExtensionLoadingOptions);
+  const portal = await buildPortalApplication<ResolvedPortalInstallation>(options, installed, async context => ({
+    selection: await resolvePortalInstallation(installed, context, options.http, options.appPath),
+    ownedRoutes: [],
+  }));
+  return { ...portal, installation: portal.resolved };
+}
+
+type PortalSelection<R> = {
+  readonly selection: R;
+  /** Only API1 mounts need Express HEAD deferral. */
+  readonly ownedRoutes: ReturnType<typeof portalOwnedHttpRoutes>;
+};
+
+async function buildPortalApplication<R extends ResolvedExtensions | ResolvedPortalInstallation>(
+  options: PortalApplicationOptions,
+  installed: InstalledContributions,
+  select: (
+    context: PortalApplicationContext & { readonly plans: readonly { readonly declaration: ExtensionFactory }[] }
+  ) => PortalSelection<R> | Promise<PortalSelection<R>>
+) {
   const config = await loadPortalConfiguration({
     extensions: installed,
     environment: options.environment,
@@ -349,29 +458,9 @@ export async function createPortalApplication(options: PortalApplicationOptions)
     ...options.bindings?.jobs,
   };
   const plans = [...data.modules, ...providers.modules];
-  const ownedRoutes = portalOwnedHttpRoutes(config);
-  const resolved = resolveExtensions(
-    [
-      {
-        name: 'core',
-        root: options.appPath,
-        declaration: { apiVersion: 1, modules: plans.map(plan => plan.declaration) },
-      },
-      ...installed.providers.map(provider => ({
-        ...provider,
-        declaration: {
-          ...provider.declaration,
-          ...(provider.declaration.modules ? {
-            modules: provider.declaration.modules.map(module => module.name === 'pdf'
-              ? { ...module, requires: [...new Set([...(module.requires ?? []), 'records', 'integrationAudits', 'appConfigs'])] }
-              : module),
-          } : {}),
-        },
-      })),
-    ],
-    installed.hookLoadPriority,
-    ownedRoutes
-  );
+  const { selection, ownedRoutes } = await select({ owner, config, data, providers, log: options.log, plans });
+  const resolved = lifecycleContributions(selection);
+  const rawOwner = isNativeInstallation(selection) ? selection : undefined;
   const mcp = selectMcp(resolved, installed.entrypoints, own(options.env ?? process.env, 'RBPORTAL_MCP_ENABLED', 'environment inputs'));
   const pdfOwner = selectedPdfOwner(resolved);
   if (pdfOwner) {
@@ -435,7 +524,12 @@ export async function createPortalApplication(options: PortalApplicationOptions)
     const plan = byName.get(registration.declaration.name);
     let create: () => ApplicationModule;
     if (plan) create = plan.bind(registration);
-    else if (registration.declaration.name === 'storage') create = data.bindStorage(registration);
+    else if (registration.declaration.name === 'portal-raw-http' && rawOwner) {
+      const raw = rawOwner.raw;
+      if (!raw || registration.declaration !== rawOwner.rawDeclaration)
+        throw new Error('The qualified raw HTTP owner cannot be replaced.');
+      create = () => raw;
+    } else if (registration.declaration.name === 'storage') create = data.bindStorage(registration);
     else if (registration.declaration.name === 'pdf')
       create = () => {
         const construct = registration.declaration.create as (input: PortalPdfInput) => PortalPdfModule;
@@ -608,7 +702,7 @@ export async function createPortalApplication(options: PortalApplicationOptions)
     data,
     providers,
     models,
-    resolved,
+    resolved: selection,
     mcp,
     jobs,
     generationLaunch: portalGenerationLaunch(owner, data, options.env ?? process.env, config.server.rootContext, undefined, retainFollowup),

@@ -125,6 +125,14 @@
           ]
         },
         "metrics": { "type": "boolean" },
+        "enableUrlEndpoint": {
+          "description": "Optional URL-import settings passed to the pinned Companion provider.",
+          "type": "boolean"
+        },
+        "allowLocalUrls": { "type": "boolean" },
+        "streamingUpload": { "type": "boolean" },
+        "chunkSize": { "type": "number" },
+        "clientSocketConnectTimeout": { "type": "number" },
         "debug": { "type": "boolean" },
         "i18n": { "$ref": "#/definitions/Record%3Cstring%2Cunknown%3E" }
       },
@@ -135,6 +143,7 @@
         "bearerToken",
         "enabled",
         "filePath",
+        "metrics",
         "providerOptions",
         "route",
         "secret",

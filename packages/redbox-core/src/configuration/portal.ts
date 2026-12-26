@@ -54,10 +54,10 @@ import {
   own,
   ownOptions,
   resolveStartupConfiguration,
+  type ConfigurationExtensions,
   type ConfigurationLayer,
   type ConfigurationInput,
 } from './resolution';
-import type { ResolvedExtensions } from '../extensions/resolution';
 
 const positive = z.number().int().positive();
 const nonnegative = z.number().int().nonnegative();
@@ -603,7 +603,7 @@ export const portalEnvironmentInputs: Readonly<Record<string, ConfigurationInput
 export async function loadPortalConfiguration(
   options: {
     environment?: string;
-    extensions?: Pick<ResolvedExtensions, 'providers'>;
+    extensions?: ConfigurationExtensions;
     files?: { application?: string; environment?: string; local?: string };
     env?: Readonly<Record<string, string | undefined>>;
     argv?: readonly string[];
