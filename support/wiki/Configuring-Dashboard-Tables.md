@@ -176,8 +176,15 @@ For each brand it saves an immutable recovery snapshot (AppConfig key `dashboard
 Recommended procedure for each production deployment:
 
 1. Restore a recent database copy with the exact hooks and assets into staging, and record representative dashboards (headings, cells, actions, filters, search, grouping) for representative roles, including workspace and custom views.
-2. Deploy this version to staging with `REDBOX_SKIP_MIGRATIONS=true`, sign in as an administrator and call `GET /default/rdmp/api/dashboard-config/migration/preflight` for each brand, changing `default` in the URL as needed. The report for that brand contains the input fingerprint, proposed settings, per-target outcome (`preserved`, `needs-resolution`, `inactive`) and findings, plus a readable `summary`.
-3. Review every `resolution` finding. Accept it, or supply replacement settings, in a resolutions file:
+2. Before starting the upgraded portal, use the same deployed configuration and a read-only database account on the staging copy. From the portal root run the following command with a new directory outside the web root.
+
+   ```sh
+   REDBOX_DASHBOARD_PREFLIGHT_DIR=/private/upgrade/dashboard-review node app.js
+   ```
+
+   This one-shot command loads configuration, services and models, writes private files and exits without starting the server, running migrations, refreshing definitions or inserting dashboards. Keep the output private because dashboard templates and settings may contain site-specific data. Do not use `REDBOX_SKIP_MIGRATIONS=true` for preflight. It still runs bootstrap writes and access verification.
+
+3. Review each brand in `report.json`. The report includes the input fingerprint, proposed settings, per-target outcome, findings and a readable summary. Edit the generated `resolutions.json`, which starts with the captured fingerprints and no approvals. For each `resolution` finding, accept its ID or supply replacement settings. For example,
 
    ```json
    {
@@ -190,7 +197,7 @@ Recommended procedure for each production deployment:
    A brand fingerprint is required whenever that brand has accepted findings or replacement settings. Acceptances are scoped by brand; the old unscoped `acceptedFindingIds` array is rejected because identical findings can occur in more than one brand. A fingerprint for a brand with no applicable decisions is ignored.
 
    Point `REDBOX_DASHBOARD_MIGRATION_RESOLUTIONS` at the file. The migration refuses to run if the deployed configuration no longer matches the fingerprint.
-4. Restart without `REDBOX_SKIP_MIGRATIONS`, using a single instance. Compare the dashboards with step 1, then check that the editor can save and copy.
+4. Unset `REDBOX_DASHBOARD_PREFLIGHT_DIR` and `REDBOX_SKIP_MIGRATIONS`. Start a single instance with normal database permissions. The upgrade checks the fingerprints before applying decisions and verifies portal access during bootstrap. Compare the dashboards with step 1, then check that the editor can save and copy.
 5. Record the approved report and fingerprint, take the normal production backup, and repeat steps 4–5 in production.
 
 The recovery snapshot is evidence, not an automatic rollback. To roll back, restore the matching previous application, hooks, assets and the database backup; settings edited after the upgrade cannot be translated back to profiles and overrides.

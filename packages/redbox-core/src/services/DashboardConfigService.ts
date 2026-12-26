@@ -243,6 +243,7 @@ export namespace Services {
       'getDashboardContext',
       'captureLegacyInput',
       'preflightLegacyMigration',
+      'writeLegacyPreflight',
       'migrateLegacyConfiguration',
       'isReservedAppConfigKey',
       'getFieldCatalogue'
@@ -940,6 +941,26 @@ export namespace Services {
     private async listPersistedBrands(): Promise<Array<{ id: string; name: string }>> {
       const rows = (await BrandingConfig.find({})) as unknown as Array<{ id: string; name: string }>;
       return rows.map((r) => ({ id: String(r.id), name: r.name }));
+    }
+
+    /** Run against the original database before migrations or bootstrap initialise storage. */
+    public async writeLegacyPreflight(directory: string): Promise<void> {
+      const fs = require('node:fs/promises') as typeof import('node:fs/promises');
+      const path = require('node:path') as typeof import('node:path');
+      const brands = await this.listPersistedBrands();
+      if (!brands.length || new Set(brands.map(b => b.name)).size !== brands.length)
+        throw Error('Dashboard preflight requires persisted brands with distinct names.');
+      const reports: LegacyPreflightReport[] = [];
+      for (const brand of brands) reports.push(...await this.preflightLegacyMigration(brand));
+      const decisions = {
+        captureFingerprints: Object.fromEntries(reports.map(r => [r.brand.name, r.conversion.inputFingerprint])),
+        acceptedFindingIdsByBrand: Object.fromEntries(reports.map(r => [r.brand.name, []])),
+        replacements: []
+      };
+      await fs.mkdir(directory, { mode: 0o700 });
+      for (const [file, data] of [['report.json', reports], ['resolutions.json', decisions]] as const) {
+        await fs.writeFile(path.join(directory, file), JSON.stringify(data, null, 2) + '\n', { mode: 0o600, flag: 'wx' });
+      }
     }
 
     /** Read-only preflight report for operators; never writes. */

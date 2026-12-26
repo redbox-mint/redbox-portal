@@ -96,7 +96,25 @@ generateAllShims(__dirname, {
     // Start server
     const sailsConfig = rc('sails');
     sailsConfig.recordContractContributorState = recordContractContributorState;
-    sails.lift(sailsConfig);
+    const directory = process.env.REDBOX_DASHBOARD_PREFLIGHT_DIR;
+    if (directory === undefined) return sails.lift(sailsConfig);
+
+    // Load resolved config and Waterline only. Never initialise the server,
+    // run bootstrap or fall through to a normal lift on a preflight error.
+    sailsConfig.blueprints = false;
+    sailsConfig.loadHooks = ['moduleloader', 'userconfig', 'userhooks', 'orm', 'services'];
+    sailsConfig.models = { ...sailsConfig.models, migrate: 'safe' };
+    sails.load(sailsConfig, async err => {
+      try {
+        if (err || !directory.trim()) throw Error('Invalid preflight configuration');
+        await sails.services.dashboardconfigservice.writeLegacyPreflight(directory);
+        console.info('Dashboard preflight complete. Review report.json and resolutions.json.');
+        process.exit(0);
+      } catch {
+        console.error('Dashboard preflight failed. Check database read access, brand configuration and a new output directory.');
+        process.exit(1);
+      }
+    });
   })
   .catch(err => {
     console.error('Fatal: Failed to generate shims before lift');

@@ -1,0 +1,586 @@
+{
+  "profiles": [
+    {
+      "name": "standard",
+      "formatRules": {
+        "filterBy": {},
+        "filterWorkflowStepsBy": [],
+        "queryFilters": {
+          "party": [
+            {
+              "filterType": "text",
+              "filterFields": [
+                {
+                  "name": "Title",
+                  "path": "metadata.title"
+                },
+                {
+                  "name": "Contributor",
+                  "path": "metadata.contributor_ci.text_full_name"
+                }
+              ]
+            }
+          ],
+          "rdmp": [
+            {
+              "filterType": "text",
+              "filterFields": [
+                {
+                  "name": "Title",
+                  "path": "metadata.title"
+                },
+                {
+                  "name": "Contributor",
+                  "path": "metadata.contributor_ci.text_full_name"
+                }
+              ]
+            }
+          ],
+          "dataRecord": [
+            {
+              "filterType": "text",
+              "filterFields": [
+                {
+                  "name": "Title",
+                  "path": "metadata.title"
+                },
+                {
+                  "name": "Contributor",
+                  "path": "metadata.contributor_ci.text_full_name"
+                }
+              ]
+            }
+          ],
+          "dataPublication": [
+            {
+              "filterType": "text",
+              "filterFields": [
+                {
+                  "name": "Title",
+                  "path": "metadata.title"
+                },
+                {
+                  "name": "Contributor",
+                  "path": "metadata.contributor_ci.text_full_name"
+                }
+              ]
+            }
+          ]
+        },
+        "groupBy": "",
+        "sortGroupBy": [],
+        "hideWorkflowStepTitleForRecordType": [
+          "party"
+        ]
+      },
+      "searchable": true
+    },
+    {
+      "name": "workspace",
+      "formatRules": {
+        "filterBy": {},
+        "recordTypeFilterBy": "existing-locations",
+        "filterWorkflowStepsBy": [
+          "existing-locations-draft"
+        ],
+        "queryFilters": {
+          "workspace": [
+            {
+              "filterType": "text",
+              "filterFields": [
+                {
+                  "name": "Title",
+                  "path": "metadata.title"
+                }
+              ]
+            }
+          ]
+        },
+        "groupBy": "",
+        "sortGroupBy": [],
+        "hideWorkflowStepTitleForRecordType": []
+      },
+      "searchable": true
+    },
+    {
+      "name": "consolidated",
+      "formatRules": {
+        "filterBy": {
+          "filterBase": "record",
+          "filterBaseFieldOrValue": "rdmp",
+          "filterField": "metaMetadata.type",
+          "filterMode": "equal"
+        },
+        "filterWorkflowStepsBy": [
+          "consolidated"
+        ],
+        "sortBy": "",
+        "groupBy": "groupedByRelationships",
+        "sortGroupBy": [
+          {
+            "rowLevel": 0,
+            "compareFieldValue": "rdmp",
+            "compareField": "metadata.metaMetadata.type",
+            "relatedTo": ""
+          },
+          {
+            "rowLevel": 1,
+            "compareFieldValue": "dataRecord",
+            "compareField": "metadata.metaMetadata.type",
+            "relatedTo": "metadata.metadata.rdmp.oid"
+          },
+          {
+            "rowLevel": 2,
+            "compareFieldValue": "dataPublication",
+            "compareField": "metadata.metaMetadata.type",
+            "relatedTo": "metadata.metadata.dataRecord.oid"
+          }
+        ],
+        "hideWorkflowStepTitleForRecordType": []
+      },
+      "searchable": true
+    }
+  ],
+  "records": [
+    {
+      "name": "rdmp",
+      "steps": [
+        {
+          "name": "draft",
+          "config": {
+            "workflow": {
+              "stage": "draft",
+              "stageLabel": "Draft"
+            },
+            "authorization": {
+              "viewRoles": [
+                "Admin",
+                "Librarians"
+              ],
+              "editRoles": [
+                "Admin",
+                "Librarians"
+              ]
+            },
+            "form": "default-1.0-draft"
+          },
+          "starting": true,
+          "hidden": false
+        }
+      ]
+    },
+    {
+      "name": "dataRecord",
+      "steps": [
+        {
+          "name": "draft",
+          "config": {
+            "workflow": {
+              "stage": "draft",
+              "stageLabel": "Draft"
+            },
+            "authorization": {
+              "viewRoles": [
+                "Admin",
+                "Librarians"
+              ],
+              "editRoles": [
+                "Admin",
+                "Librarians"
+              ]
+            },
+            "form": "dataRecord-1.0-draft"
+          },
+          "starting": true,
+          "hidden": false
+        }
+      ]
+    },
+    {
+      "name": "dataPublication",
+      "steps": [
+        {
+          "name": "draft",
+          "config": {
+            "workflow": {
+              "stage": "draft",
+              "stageLabel": "Draft"
+            },
+            "authorization": {
+              "viewRoles": [
+                "Admin",
+                "Librarians"
+              ],
+              "editRoles": [
+                "Admin",
+                "Librarians"
+              ]
+            },
+            "form": "dataPublication-1.0-draft",
+            "displayIndex": 1
+          },
+          "starting": true,
+          "hidden": false
+        },
+        {
+          "name": "queued",
+          "config": {
+            "workflow": {
+              "stage": "queued",
+              "stageLabel": "Queued For Review"
+            },
+            "authorization": {
+              "viewRoles": [
+                "Admin",
+                "Librarians"
+              ],
+              "editRoles": [
+                "Admin",
+                "Librarians"
+              ]
+            },
+            "form": "dataPublication-1.0-queued",
+            "displayIndex": 2
+          },
+          "starting": false,
+          "hidden": false
+        },
+        {
+          "name": "embargoed",
+          "config": {
+            "workflow": {
+              "stage": "embargoed",
+              "stageLabel": "Embargoed"
+            },
+            "authorization": {
+              "viewRoles": [
+                "Admin",
+                "Librarians"
+              ],
+              "editRoles": [
+                "Admin",
+                "Librarians"
+              ]
+            },
+            "form": "dataPublication-1.0-embargoed",
+            "displayIndex": 3
+          },
+          "starting": false,
+          "hidden": false
+        },
+        {
+          "name": "published",
+          "config": {
+            "workflow": {
+              "stage": "published",
+              "stageLabel": "Published"
+            },
+            "authorization": {
+              "viewRoles": [
+                "Admin",
+                "Librarians"
+              ],
+              "editRoles": [
+                "Admin"
+              ]
+            },
+            "form": "dataPublication-1.0-published",
+            "displayIndex": 6
+          },
+          "starting": false,
+          "hidden": false
+        },
+        {
+          "name": "retired",
+          "config": {
+            "workflow": {
+              "stage": "retired",
+              "stageLabel": "Retired"
+            },
+            "authorization": {
+              "viewRoles": [
+                "Admin",
+                "Librarians"
+              ],
+              "editRoles": [
+                "Admin"
+              ]
+            },
+            "form": "dataPublication-1.0-retired",
+            "displayIndex": 7
+          },
+          "starting": false,
+          "hidden": false
+        }
+      ]
+    },
+    {
+      "name": "existing-locations",
+      "steps": [
+        {
+          "name": "existing-locations-draft",
+          "config": {
+            "workflow": {
+              "stage": "existing-locations-draft",
+              "stageLabel": "Draft"
+            },
+            "authorization": {
+              "viewRoles": [
+                "Admin",
+                "Librarians"
+              ],
+              "editRoles": [
+                "Admin",
+                "Librarians"
+              ]
+            },
+            "form": "existing-locations-1.0-draft",
+            "dashboard": {
+              "table": {
+                "rowConfig": [
+                  {
+                    "title": "@workspace-name",
+                    "variable": "metadata.title",
+                    "template": "<%= metadata.title %>",
+                    "initialSort": "desc"
+                  },
+                  {
+                    "title": "@workspace-type",
+                    "variable": "metadata.storage_type",
+                    "template": "<%= metadata.storage_type %>"
+                  },
+                  {
+                    "title": "@related-rdmp-title",
+                    "variable": "metadata.rdmpOid",
+                    "template": "<a href='/<%= branding %>/<%= portal %>/record/view/<%= metadata.rdmpOid %>'><%= metadata.rdmpTitle %></a>"
+                  }
+                ]
+              }
+            }
+          },
+          "starting": true,
+          "hidden": false
+        }
+      ]
+    },
+    {
+      "name": "consolidated",
+      "steps": [
+        {
+          "name": "consolidated",
+          "config": {
+            "workflow": {
+              "stage": "consolidated",
+              "stageLabel": "Consolidated"
+            },
+            "authorization": {
+              "viewRoles": [
+                "Admin",
+                "Librarians"
+              ],
+              "editRoles": [
+                "Admin",
+                "Librarians"
+              ]
+            },
+            "form": "default-1.0-draft",
+            "baseRecordType": "rdmp",
+            "dashboard": {
+              "table": {
+                "rowConfig": [
+                  {
+                    "title": "header-record-type",
+                    "variable": "metaMetadata.type",
+                    "template": "<%= metaMetadata.type %>"
+                  },
+                  {
+                    "title": "Record Title",
+                    "variable": "metadata.title",
+                    "template": "<a href='<%=rootContext%>/<%= branding %>/<%= portal %>/record/view/<%= oid %>'><%= metadata.title %></a>\n                            <span class=\"dashboard-controls\">\n                              <% if(hasEditAccess) { %>\n                                <a href='<%=rootContext%>/<%= branding %>/<%= portal %>/record/edit/<%= oid %>' aria-label='<%= translationService.t('edit-link-label') %>'><i class=\"fa fa-pencil\" aria-hidden=\"true\"></i></a>\n                              <% } %>\n                            </span>\n                          "
+                  },
+                  {
+                    "title": "header-ci",
+                    "variable": "metadata.contributor_ci.text_full_name",
+                    "template": "<%= metadata.contributor_ci != undefined ? metadata.contributor_ci.text_full_name : \"\" %>"
+                  },
+                  {
+                    "title": "header-created",
+                    "variable": "metaMetadata.createdOn",
+                    "template": "<%= dateCreated %>"
+                  },
+                  {
+                    "title": "header-modified",
+                    "variable": "metaMetadata.lastSaveDate",
+                    "template": "<%= dateModified %>"
+                  },
+                  {
+                    "title": "Actions",
+                    "variable": "",
+                    "template": "<%= rulesService.evaluateRowLevelRules(rulesConfig, metadata, metaMetadata, workflow, oid, 'dashboardActionsPerRow') %>"
+                  }
+                ],
+                "formatRules": {
+                  "filterBy": {
+                    "filterBase": "user",
+                    "filterBaseFieldOrValue": "user.email",
+                    "filterField": "metadata.contributor_ci.email",
+                    "filterMode": "equal"
+                  },
+                  "sortBy": "",
+                  "groupBy": "groupedByRecordType",
+                  "sortGroupBy": [
+                    {
+                      "rowLevel": 0,
+                      "compareFieldValue": "rdmp"
+                    },
+                    {
+                      "rowLevel": 1,
+                      "compareFieldValue": "dataRecord"
+                    },
+                    {
+                      "rowLevel": 2,
+                      "compareFieldValue": "dataPublication"
+                    }
+                  ]
+                },
+                "rowRulesConfig": [
+                  {
+                    "ruleSetName": "dashboardActionsPerRow",
+                    "applyRuleSet": true,
+                    "type": "multi-item-rendering",
+                    "separator": " | ",
+                    "rules": [
+                      {
+                        "name": "Edit",
+                        "action": "show",
+                        "renderItemTemplate": "<a href='<%=rootContext%>/<%= branding %>/<%= portal %>/record/edit/<%= oid %>'><%= name %></a>",
+                        "evaluateRulesTemplate": "<%= _.get(workflow, 'stage') == 'draft' %>"
+                      },
+                      {
+                        "name": "Create dataset from this plan",
+                        "action": "show",
+                        "renderItemTemplate": "<%= name %>",
+                        "evaluateRulesTemplate": "<%= _.get(workflow, 'stage') == 'draft' && _.get(metaMetadata, 'type') == 'rdmp' %>"
+                      },
+                      {
+                        "name": "Close data plan",
+                        "action": "show",
+                        "renderItemTemplate": "<%= name %>",
+                        "evaluateRulesTemplate": "<%= _.get(workflow, 'stage') == 'draft' && _.get(metaMetadata, 'type') == 'rdmp' %>"
+                      },
+                      {
+                        "name": "Create a publication record from this dataset",
+                        "action": "show",
+                        "renderItemTemplate": "<%= name %>",
+                        "evaluateRulesTemplate": "<%= _.get(workflow, 'stage') == 'draft' && _.get(metaMetadata, 'type') == 'dataRecord' %>"
+                      },
+                      {
+                        "name": "Close dataset info",
+                        "action": "show",
+                        "renderItemTemplate": "<%= name %>",
+                        "evaluateRulesTemplate": "<%= _.get(workflow, 'stage') == 'draft' && _.get(metaMetadata, 'type') == 'dataRecord' %>"
+                      },
+                      {
+                        "name": "Submit for library review",
+                        "action": "show",
+                        "renderItemTemplate": "<%= name %>",
+                        "evaluateRulesTemplate": "<%= _.get(workflow, 'stage') == 'draft' && _.get(metaMetadata, 'type') == 'dataPublication' %>"
+                      }
+                    ]
+                  }
+                ],
+                "groupRowConfig": [
+                  {
+                    "title": "Actions",
+                    "variable": "",
+                    "template": "<%= rulesService.evaluateGroupRowRules(groupRulesConfig, groupedItems, 'dashboardActionsPerGroupRow') %>"
+                  }
+                ],
+                "groupRowRulesConfig": [
+                  {
+                    "ruleSetName": "dashboardActionsPerGroupRow",
+                    "applyRuleSet": true,
+                    "rules": [
+                      {
+                        "name": "Send for Conferral",
+                        "action": "show",
+                        "mode": "alo",
+                        "renderItemTemplate": "<%= name %>",
+                        "evaluateRulesTemplate": "<%= _.get(workflow, 'stage') == 'draft' %>"
+                      }
+                    ]
+                  }
+                ]
+              }
+            }
+          },
+          "starting": false,
+          "hidden": false
+        }
+      ]
+    },
+    {
+      "name": "party",
+      "steps": [
+        {
+          "name": "draft",
+          "config": {
+            "workflow": {
+              "stage": "draft",
+              "stageLabel": "Draft"
+            },
+            "authorization": {
+              "viewRoles": [
+                "Admin",
+                "Librarians"
+              ],
+              "editRoles": [
+                "Admin",
+                "Librarians"
+              ]
+            },
+            "form": "generated-view-only",
+            "dashboard": {
+              "table": {
+                "rowConfig": [
+                  {
+                    "title": "Party Name",
+                    "variable": "metadata.GIVEN_NAME",
+                    "template": "<a href='<%=rootContext%>/<%= branding %>/<%= portal %>/record/view/<%= oid %>'><%= metadata.GIVEN_NAME %> <%= metadata.FAMILY_NAME %></a>",
+                    "initialSort": "desc"
+                  },
+                  {
+                    "title": "Party Title",
+                    "variable": "metadata.JOB_TITLE",
+                    "template": "<%= metadata.JOB_TITLE %>",
+                    "initialSort": "desc"
+                  },
+                  {
+                    "title": "Party Email",
+                    "variable": "metadata.EMAIL",
+                    "template": "<%= metadata.EMAIL %>",
+                    "initialSort": "desc"
+                  },
+                  {
+                    "title": "header-created",
+                    "variable": "metaMetadata.createdOn",
+                    "template": "<%= util.formatDateLocale(util.parseDateString(dateCreated), \"DATETIME_MED\") %>",
+                    "initialSort": "desc"
+                  },
+                  {
+                    "title": "header-modified",
+                    "variable": "metaMetadata.lastSaveDate",
+                    "template": "<%= util.formatDateLocale(util.parseDateString(dateModified),\"DATETIME_MED\") %>",
+                    "initialSort": "desc"
+                  }
+                ]
+              }
+            }
+          },
+          "starting": true,
+          "hidden": false
+        }
+      ]
+    }
+  ]
+}

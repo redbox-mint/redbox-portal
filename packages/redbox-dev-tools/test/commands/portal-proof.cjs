@@ -79,7 +79,7 @@ function policy(brand, path, role) {
 }
 global.RolesService = new (core('services/RolesService').Services.Roles)();
 
-async function lift(db, url) {
+async function lift(db, url, preflightDir) {
   const engine = new Waterline();
   delete require.cache[require.resolve('sails-mongo')];
   const adapter = require('sails-mongo');
@@ -92,6 +92,7 @@ async function lift(db, url) {
     'PathRule',
     'Role',
     'DashboardType',
+    'DashboardConfiguration',
     'Migration',
     'AppConfig',
     'RecordType',
@@ -167,11 +168,20 @@ async function lift(db, url) {
         ].map(name => [name + 'service', inert])
       ),
     };
+    const migrations = db.databaseName === 'fresh' ? [] : [originalMigration, migration];
+    if (db.databaseName === 'dashboardReview') {
+      const service = new (core('services/DashboardConfigService').Services.DashboardConfig)();
+      if (preflightDir) return await service.writeLegacyPreflight(preflightDir);
+      sails.services.dashboardconfigservice = service;
+      global.RecordTypesService = new (core("services/RecordTypesService").Services.RecordTypes)();
+      global.WorkflowStepsService = new (core("services/WorkflowStepsService").Services.WorkflowSteps)();
+      migrations.unshift(require('../../../../api/migrations/20260925T000000-dashboard-stage-configuration'));
+    }
     const bootstrap = createGeneratedBootstrap(
       () => assertUpgradeSettings(appmode),
       coreBootstrap,
       [],
-      db.databaseName === 'fresh' ? [] : [originalMigration, migration]
+      migrations
     );
     await new Promise((resolve, reject) => bootstrap(err => (err ? reject(err) : resolve())));
     if (db.databaseName === 'fresh') {
@@ -601,6 +611,51 @@ async function proof() {
       (await form.indexes()).find(i => i.name === options.name),
       { key, ...options }
     );
+    // Stored dashboard inputs from v4.6.1 config/dashboardtype, recordtype and workflow.
+    const stock = require('../resources/hook-migration/v4.6.1-dashboard.json');
+    const review = client.db('dashboardReview');
+    const branding = brands[0]._id;
+    await review.collection('brandingconfig').insertOne(brands[0]);
+    await review.collection('role').insertMany(roles.filter(role => role.branding.equals(branding)));
+    await review.collection('pathrule').insertMany(rows.filter(row => row.branding.equals(branding)));
+    await review.collection('dashboardtype').insertMany(stock.profiles.map(profile => ({ ...profile, branding })));
+    await review.collection('form').insertOne({ name: 'draft', fields: [] });
+    for (const { name, steps } of stock.records) {
+      const { insertedId } = await review.collection('recordtype').insertOne({ name, branding });
+      await review.collection('workflowstep').insertMany(steps.map(step => ({ ...step, recordType: insertedId })));
+    }
+    const capture = async () => {
+      const state = {};
+      for (const { name } of await review.listCollections().toArray()) {
+        const collection = review.collection(name);
+        state[name] = [await collection.indexes(), await collection.find({}, { raw: true }).toArray()];
+      }
+      return state;
+    };
+    const beforeReview = await capture();
+    const directory = path.join(scratch, 'dashboard-review');
+    const start = dir => lift(review, url + review.databaseName, dir);
+    await start(directory);
+    assert.deepEqual(await capture(), beforeReview);
+    const [report] = JSON.parse(fs.readFileSync(path.join(directory, 'report.json')));
+    const file = path.join(directory, 'resolutions.json');
+    const decisions = JSON.parse(fs.readFileSync(file));
+    assert.deepEqual(decisions.acceptedFindingIdsByBrand.default, []);
+    assert.equal(decisions.captureFingerprints.default, report.conversion.inputFingerprint);
+    const ids = report.conversion.findings.filter(f => f.severity === 'resolution').map(f => f.id);
+    assert.equal(ids.length, 2);
+    decisions.acceptedFindingIdsByBrand.default = ids;
+    fs.writeFileSync(file, JSON.stringify(decisions));
+    process.env.REDBOX_DASHBOARD_MIGRATION_RESOLUTIONS = file;
+    try {
+      await start();
+      await start();
+    } finally {
+      delete process.env.REDBOX_DASHBOARD_MIGRATION_RESOLUTIONS;
+    }
+    const snapshot = await review.collection('appconfig').findOne({ configKey: 'dashboardConfigLegacySnapshot' });
+    assert.deepEqual(snapshot.configData.dashboardTypeRows.map(row => row.name), stock.profiles.map(row => row.name));
+    assert.equal(await review.collection('dashboardtype').countDocuments(), stock.profiles.length + 2);
     console.log('P1 portal compatibility passed');
   } finally {
     await client?.close();
