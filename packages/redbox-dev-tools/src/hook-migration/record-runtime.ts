@@ -7,21 +7,32 @@ import { z } from 'zod';
 import { Blocked } from './bootstrap';
 import { safePath } from './files';
 import { safeFieldKey } from './legacy-fields';
+import { credentialPath } from './static-config';
 
-const key = z.string().refine(safeFieldKey);
+// Role, record type and workflow step lookups use exact names. Preserve
+// internal whitespace and punctuation without normalizing distinct names.
+const portalName = z.string().min(1).refine(name =>
+  name === name.trim() &&
+  !/[\p{C}\p{Zl}\p{Zp}]/u.test(name) &&
+  !name.split('.').some(part => ['__proto__', 'prototype', 'constructor'].includes(part)) &&
+  !credentialPath([name], 'name')
+);
+const roleName = portalName.refine(name => !name.split(/[\\/]/).some(part => part === '.' || part === '..'));
+const routeName = portalName.refine(name => !/[\\/?#]/.test(name) && name !== '.' && name !== '..');
+const field = z.string().refine(safeFieldKey);
 const actorRoles = z.union([
-  key,
+  roleName,
   z
-    .array(key)
+    .array(roleName)
     .min(1)
     .refine(names => new Set(names).size === names.length),
 ]);
 const scenarios = z
   .array(
     z.strictObject({
-      type: key,
-      from: key,
-      to: key.optional(),
+      type: routeName,
+      from: routeName,
+      to: routeName.optional(),
       operation: z
         .string()
         .regex(VALIDATION_OPERATION_NAME_PATTERN)
@@ -31,8 +42,8 @@ const scenarios = z
       actorSource: z.enum(['creator', 'firstEditor']).optional(),
       allowed: actorRoles,
       denied: actorRoles,
-      locked: key,
-      invalid: key,
+      locked: field,
+      invalid: field,
     })
   )
   .min(1);
@@ -119,7 +130,7 @@ export function runRecordPortal(build: string, samples: RuntimeSamples, entrypoi
       const lines = result.stdout.toString().split('\n').filter(line => line.startsWith('REDBOX_DRIFT '));
       let fields: string[] = [];
       try {
-        if (lines.length === 1) fields = z.array(key).parse(JSON.parse(lines[0].slice(13)));
+        if (lines.length === 1) fields = z.array(field).parse(JSON.parse(lines[0].slice(13)));
       } catch {
         // Never forward arbitrary container output.
       }

@@ -540,7 +540,7 @@ for source-configured strict concurrency and blocks with `BOOTSTRAP_REVIEW recor
 Persisted strict policies are checked by the lifted portal.
 On a starting form it submits each button both before and after the first save.
 Both `allowed` and `denied` accept a role name or a nonempty array
-of distinct roles held by one user, such as `["Researcher","Admin"]`.
+of distinct roles held by one user, such as `["Chief Investigator","Admin"]`.
 Actors may share a role. For example, set both roles to `Researcher` and
 `actorSource` to `creator` to test a creator-only condition. Use separate
 probes for operation roles, edit access and workflow guards. A user can

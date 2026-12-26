@@ -269,6 +269,13 @@ describe('reviewed upgrade constraints', () => {
     try {
       writeFileSync(file, JSON.stringify([probe]));
       assert.deepEqual(readScenarios(file), [probe]);
+      const names = { type: '2026 Study.v2', from: 'Draft 1', to: '2.peer review' };
+      const roles = ['Chief Investigator', 'Research & Development (AU)'];
+      for (const [allowed, denied] of [[roles[0], roles], [roles, roles[0]]]) {
+        const scenario = { ...probe, ...names, allowed, denied };
+        writeFileSync(file, JSON.stringify([scenario]));
+        assert.deepEqual(readScenarios(file), [scenario]);
+      }
       const dotted = { ...probe, operation: 'save.draft', to: undefined };
       writeFileSync(file, JSON.stringify([dotted]));
       const cases = readScenarios(file);
@@ -293,6 +300,16 @@ describe('reviewed upgrade constraints', () => {
         { operation: 'constructor' },
         { operation: 'a'.repeat(65) },
         { allowed: [] },
+        { allowed: ['Chief Investigator', 'Chief Investigator'] },
+        { denied: 'Chief\nInvestigator' },
+        { denied: ['Guest', '  '] },
+        { allowed: ' Admin' },
+        { denied: 'constructor' },
+        { allowed: '../Admin' },
+        { from: 'draft.__proto__' },
+        { to: 'review/other' },
+        { type: 'token' },
+        { locked: 'Chief Investigator' },
         { denied: ['Guest', 'Guest'] },
         { allowed: ['Admin', '__proto__'] },
         { actorSource: 'PRIVATE_SENTINEL' },
