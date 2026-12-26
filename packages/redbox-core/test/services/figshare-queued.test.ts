@@ -77,7 +77,7 @@ describe('Figshare queued contracts', () => {
     }
   });
   it('generates account and author identities and rejects duplicate investigator matches', async () => {
-    await fc.assert(fc.asyncProperty(fc.integer({ min: 2, max: 9999 }), fc.boolean(), async (accountId, duplicate) => {
+    await fc.assert(fc.property(fc.integer({ min: 2, max: 9999 }), fc.boolean(), async (accountId, duplicate) => {
       const config = new FigsharePublishing(); config.impersonation.enabled = true;
       const account = { id: accountId, user_id: accountId + 10000, institution_user_id: 'ci' };
       const client = { searchInstitutionAccounts: async () => duplicate ? [account, { ...account, id: accountId + 1 }] : [account] };

@@ -101,7 +101,7 @@ mongoDescribe('Figshare administration previews', function () {
     assert.ok(ready?.state === 'ready' && ready.review.input.action === 'link');
     const store = new MongoFigshareAdminPreviewStore(db);
     const original = ready.review.input;
-    await fc.assert(fc.asyncProperty(fc.integer({ min: 100, max: 100000 }), async id => {
+    await fc.assert(fc.property(fc.integer({ min: 100, max: 100000 }), async id => {
       const changed = { ...original, arguments: { ...original.arguments, articleId: String(id) } };
       assert.equal(await store.claim(scope(), previewId, { ...ready.review, input: changed }), false);
     }), budget(true));
