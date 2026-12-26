@@ -269,6 +269,14 @@ describe('reviewed upgrade constraints', () => {
     try {
       writeFileSync(file, JSON.stringify([probe]));
       assert.deepEqual(readScenarios(file), [probe]);
+      const dotted = { ...probe, operation: 'save.draft', to: undefined };
+      writeFileSync(file, JSON.stringify([dotted]));
+      const cases = readScenarios(file);
+      assert.equal(cases[0].operation, 'save.draft');
+      const steps = { draft: { config: { form: 'draft' } } };
+      const policies = { 'save.draft': {} };
+      assert.equal(missingOperations('rdmp', steps, {}, policies, []).length, 1);
+      assert.deepEqual(missingOperations('rdmp', steps, {}, policies, cases), []);
       const multi = { ...probe, allowed: ['Researcher', 'Admin'], denied: ['Guest', 'Viewer'] };
       writeFileSync(file, JSON.stringify([multi]));
       assert.deepEqual(readScenarios(file), [multi]);
@@ -280,6 +288,10 @@ describe('reviewed upgrade constraints', () => {
         assert.equal(readScenarios(file)[0].actorSource, actorSource);
       }
       for (const extra of [
+        { operation: '.draft' },
+        { operation: 'save:draft' },
+        { operation: 'constructor' },
+        { operation: 'a'.repeat(65) },
         { allowed: [] },
         { denied: ['Guest', 'Guest'] },
         { allowed: ['Admin', '__proto__'] },

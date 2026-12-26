@@ -1,3 +1,4 @@
+import { VALIDATION_OPERATION_NAME_PATTERN } from '@researchdatabox/sails-ng-common';
 import { spawnSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import * as fs from 'node:fs';
@@ -21,7 +22,11 @@ const scenarios = z
       type: key,
       from: key,
       to: key.optional(),
-      operation: key.optional(),
+      operation: z
+        .string()
+        .regex(VALIDATION_OPERATION_NAME_PATTERN)
+        .refine(name => name !== 'constructor')
+        .optional(),
       deniedActorSource: z.enum(['creator', 'firstEditor']).optional(),
       actorSource: z.enum(['creator', 'firstEditor']).optional(),
       allowed: actorRoles,
