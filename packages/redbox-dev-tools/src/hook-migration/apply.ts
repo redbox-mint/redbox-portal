@@ -1,6 +1,6 @@
 import * as fs from 'node:fs';
 import * as path from 'node:path';
-import { Blocked, blockers, convert, Review } from './convert';
+import { Blocked, applyBlockers, convert, Review } from './convert';
 import { hash, json, readJson, safePath } from './files';
 import { loadManifest, Manifest } from './manifest';
 import { planMigration } from './plan';
@@ -54,7 +54,7 @@ export async function apply(file: string, scoped: boolean | 'presentation', dryR
     const { review, manifest, planHash, applied } = reviewed(file);
     const { plan } = review;
     if (initial.planHash !== planHash) throw Error('Plan changed before lock');
-    const issues = blockers(review, scoped);
+    const issues = applyBlockers(review, scoped).issues;
     if (issues.length) throw new Blocked(issues.join('\n'));
     if (fs.existsSync(path.join(out, 'journal.json')))
       throw Error('Interrupted apply. Inspect journal.json and backups.');

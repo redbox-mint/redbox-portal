@@ -67,15 +67,16 @@ export async function verifyPathRules(
     const candidates = service.getRulesFromPath(path, brand);
     if (!candidates) throw Error('Unprotected path');
     for (const role of roles) {
-      const grants = matches.filter(({ rule }) => rule.role === role);
-      const write = grants.some(({ rule }) => rule.can_update === true);
-      const read = write || grants.some(({ rule }) => rule.can_read === true);
+      function access(patterns: Pattern[]) {
+        const grants = patterns.filter(({ rule }) => rule.role === role);
+        const write = grants.some(({ rule }) => rule.can_update === true);
+        return { write, read: write || grants.some(({ rule }) => rule.can_read === true) };
+      }
+      const { read, write } = access(matches);
       // Compare only hook-owned changes. A newly protected path changes
       // access for every role because v4 allows requests with no matching rule.
       if (before.length) {
-        const original = before.filter(({ rule }) => rule.role === role);
-        const wasWrite = original.some(({ rule }) => rule.can_update === true);
-        const wasRead = wasWrite || original.some(({ rule }) => rule.can_read === true);
+        const { read: wasRead, write: wasWrite } = access(before);
         if (read === wasRead && write === wasWrite) continue;
       }
       const user = [{ id: role }];

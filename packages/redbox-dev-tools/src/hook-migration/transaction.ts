@@ -12,6 +12,10 @@ function current(file: string) {
   return hash(fs.readFileSync(file));
 }
 
+export function applyInProgress(to: string, out: string) {
+  return fs.existsSync(lockPath(to)) || fs.existsSync(path.join(out, 'journal.json'));
+}
+
 export function lockPath(to: string) {
   return safePath(path.join(path.dirname(to), '.redbox-apply-' + hash(to) + '.lock'));
 }

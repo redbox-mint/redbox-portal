@@ -28,7 +28,6 @@ function legacyPredicate(query: Config, params: Config, sample: Config) {
     if (param.type === 'number') value = toNumber(value);
     const operator = param.queryType;
     if (typeof operator === 'string' && operator && (param.type === 'string' || param.type === 'date')) {
-      if (value === undefined && param.whenUndefined === 'defaultValue') value = param.defaultValue;
       if (param.type === 'date' && param.format === 'days')
         value = load('moment').utc(instant).add(toInteger(value), 'days').toISOString();
       if (param.type === 'date' || value != null || param.whenUndefined !== 'ignore') value = { [operator]: value };

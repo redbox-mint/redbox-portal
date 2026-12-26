@@ -1,3 +1,4 @@
+import { pick } from 'lodash';
 import { publicationHash } from './verify';
 import { sailsPath } from './sails-path';
 import { seeds } from './seed-inventory';
@@ -15,7 +16,7 @@ import { candidates, deployment, logSchema, Plan, Trial } from './deployment';
 import { inventorySchema, liveEvidence, portalGuidance } from './live-inventory';
 import { hash, json, publish, readJson, safePath, separate } from './files';
 import { sensitive } from './static-config';
-import { lockPath } from './transaction';
+import { applyInProgress } from './transaction';
 
 const receipt = z.strictObject({
   scenarioHash: z.string().nullable(),
@@ -116,7 +117,7 @@ function dispositions(plan: Plan, verified: boolean, blocked: Set<string>) {
   return { counts, items };
 }
 
-export function timing(run: Trial, previous: number, window: number, now: number) {
+function timing(run: Trial, previous: number, window: number, now: number) {
   const start = Date.parse(run.startedAt),
     end = Date.parse(run.finishedAt);
   return (
@@ -181,7 +182,7 @@ export function cutover(file: string, evidence?: string, dry = false, scenarios?
     portal = new Set<string>(live?.issues ?? ['LIVE_INVENTORY']);
   if (!applied || !manifest) hook.add('APPLY_REQUIRED');
   else checkSummary(out, manifest);
-  if (fs.existsSync(lockPath(plan.to)) || fs.existsSync(path.join(out, 'journal.json'))) hook.add('APPLY_IN_PROGRESS');
+  if (applyInProgress(plan.to, out)) hook.add('APPLY_IN_PROGRESS');
   const blockers = applyBlockers(review, false);
   if (blockers.issues.length) hook.add('PLAN_REVIEW');
   if (!plan.envPath) portal.add('DEPLOYED_ENV_NAMES');
@@ -292,33 +293,13 @@ export function cutover(file: string, evidence?: string, dry = false, scenarios?
     } catch {
       issues.push('POST_CAPTURE_REQUIRED');
     }
-    const {
-      restart,
-      v4Restore,
-      migrationSeconds,
-      reindexSeconds,
-      restoreSeconds,
-      outageSeconds,
-      manualFixes,
-      fullSizeRestored,
-      outboundBlocked,
-      startedAt,
-      finishedAt,
-    } = run;
     return {
       clean: !issues.length,
       issues,
-      restart,
-      v4Restore,
-      migrationSeconds,
-      reindexSeconds,
-      restoreSeconds,
-      outageSeconds,
-      manualFixes,
-      fullSizeRestored,
-      outboundBlocked,
-      startedAt,
-      finishedAt,
+      ...pick(run, [
+        'restart', 'v4Restore', 'migrationSeconds', 'reindexSeconds', 'restoreSeconds', 'outageSeconds',
+        'manualFixes', 'fullSizeRestored', 'outboundBlocked', 'startedAt', 'finishedAt',
+      ]),
       ...dispositions(plan, verified, blockers.contributions),
     };
   });

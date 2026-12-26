@@ -1,3 +1,4 @@
+import { withGlobals } from './globals';
 import { verifyStaticAssets } from './static-assets';
 import { checkDashboardRow, checkMappings, presentationConfig, renderTemplate } from './renderers';
 import { seeds } from './seed-inventory';
@@ -198,15 +199,10 @@ export async function verifyBootstrap(
     namedQuery: { queries: {} as Row },
   };
   const brand = { id: 'offline', name: 'default', css: '', roles: [] };
-  const previous = new Map<string, PropertyDescriptor | undefined>();
-  function install(name: string, value: unknown) {
-    previous.set(name, Object.getOwnPropertyDescriptor(globalThis, name));
-    Object.defineProperty(globalThis, name, { configurable: true, writable: true, value });
-  }
   let scope = 'models';
   let failed = false;
   running = true;
-  try {
+  return withGlobals(async install => {
     install('_', require('lodash'));
     install('BrandingService', { getBrandById: () => brand, getAvailable: () => [brand.name], getBrand: () => brand });
     const services: Row = { brandingservice: { getDefault: () => brand, loadAvailableBrands: () => of(brand) } };
@@ -526,13 +522,9 @@ export async function verifyBootstrap(
       await new core.EmailTemplateService.Services.EmailTemplates().bootstrap();
     }
     if (failed) throw new Blocked('BOOTSTRAP_REVIEW ' + scope);
-  } catch {
+  }).catch(() => {
     throw new Blocked('BOOTSTRAP_REVIEW ' + scope);
-  } finally {
-    for (const [name, descriptor] of previous) {
-      if (descriptor) Object.defineProperty(globalThis, name, descriptor);
-      else Reflect.deleteProperty(globalThis, name);
-    }
+  }).finally(() => {
     running = false;
-  }
+  });
 }

@@ -19,7 +19,7 @@ import * as ts from 'typescript';
 import { checkHookDependencies } from '../hook-dependencies';
 import { isExactVersion } from '../templates/hook-archetype';
 import { checkSummary, reviewed } from './apply';
-import { Blocked, blockers, convert, verifyConfig, verifyForms } from './convert';
+import { Blocked, applyBlockers, convert, verifyConfig, verifyForms } from './convert';
 import { hash, inventory, readJson, safePath } from './files';
 import {
   credentialPath,
@@ -31,7 +31,7 @@ import {
   urlLiteral,
   visitValues,
 } from './static-config';
-import { lockPath } from './transaction';
+import { applyInProgress } from './transaction';
 
 function npm(cwd: string, args: string[], project?: string) {
   const result = spawnSync('npm', args, {
@@ -229,10 +229,10 @@ export async function verify(file: string, scoped: boolean | 'presentation', int
   const { to, out } = plan;
   const approvals = approvalHashes(plan);
   if (!manifest || !applied) throw new Blocked('Run migrate-hook apply --plan ' + JSON.stringify(file));
-  if (fs.existsSync(lockPath(to)) || fs.existsSync(path.join(out, 'journal.json')))
+  if (applyInProgress(to, out))
     throw new Blocked('APPLY_IN_PROGRESS');
   checkSummary(out, manifest);
-  const issues = blockers(review, scoped);
+  const issues = applyBlockers(review, scoped).issues;
   if (issues.length) throw new Blocked(issues.join('\n'));
   const pkg = readJson(path.join(to, 'package.json'));
   if (

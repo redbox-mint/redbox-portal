@@ -1,3 +1,4 @@
+import { withGlobals } from './globals';
 import { providerCollisions } from './provider-names';
 import { serviceProvider, serviceNames } from './service-names';
 import { createRequire } from 'node:module';
@@ -46,13 +47,12 @@ export async function verifyServiceRuntime(build: string, providers: Provider[],
     hook.loadModules((error?: Error) => (error ? reject(error) : resolve()))
   );
   const records = new (load('./services/RecordsService').Services.Records)();
-  const globals = new Map<string, PropertyDescriptor | undefined>();
-  function expose(name: string, value: unknown) {
-    if (globals.has(name)) return;
-    globals.set(name, Object.getOwnPropertyDescriptor(globalThis, name));
-    Object.defineProperty(globalThis, name, { value, configurable: true, writable: true });
-  }
-  try {
+  return withGlobals(install => {
+    const exposed = new Set<string>();
+    function expose(name: string, value: unknown) {
+      if (!exposed.has(name)) install(name, value);
+      exposed.add(name);
+    }
     // No awaits while temporary bindings are installed. Only expose the
     // reviewed names, never arbitrary global keys supplied by a module.
     expose('sails', app);
@@ -99,10 +99,5 @@ export async function verifyServiceRuntime(build: string, providers: Provider[],
         throw new Blocked('MISSING_TRIGGER');
       }
     });
-  } finally {
-    for (const [name, descriptor] of globals) {
-      if (descriptor) Object.defineProperty(globalThis, name, descriptor);
-      else Reflect.deleteProperty(globalThis, name);
-    }
-  }
+  });
 }

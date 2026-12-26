@@ -2135,6 +2135,14 @@ describe('migrate-hook publication', function () {
     for (const identity of ['record', 'role']) assert(source.includes('"' + identity + '"'));
   });
 
+  it('rejects populated and non-iterable related record filters', async () => {
+    for (const relatedRecordFilters of [[{ collectionName: 'record' }], false, 0]) {
+      const a = { collectionName: 'record', brandIdFieldPath: 'metaMetadata.brandId', relatedRecordFilters };
+      fs.writeFileSync(file('old/config/query.js'), 'exports.namedQuery=' + JSON.stringify({ a }) + ';');
+      await expectApplyBlocked(Array.isArray(relatedRecordFilters) ? /NAMED_QUERY_PARAMETER_REVIEW/ : /NAMED_QUERY_COLLECTION_REVIEW/);
+    }
+  });
+
   it('blocks missing models and models without a brand scope before publication', async () => {
     for (const identity of ['unknowncollection', 'cacheentry']) {
       fs.writeFileSync(file('old/config/query.js'), "exports.namedQuery={a:{collectionName:'" + identity + "'}};");

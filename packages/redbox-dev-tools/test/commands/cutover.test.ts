@@ -1,5 +1,5 @@
 import { oidIndex, oidName } from '../../src/hook-migration/portal-indexes';
-import { applyBlockers, blockers } from '../../src/hook-migration/convert';
+import { applyBlockers } from '../../src/hook-migration/convert';
 import { dashboardProof } from '../../src/hook-migration/dashboard-proof';
 import { publicationHash } from '../../src/hook-migration/verify';
 import { strict as assert } from 'node:assert';
@@ -147,7 +147,7 @@ describe('cutover rehearsal evidence', function () {
           new Set(trial.items.filter(item => item.status === 'blocked').map(item => item.id)),
           expected.contributions
         );
-        assert.equal(trial.counts.blocked > 0, blockers(review, false).length > 0);
+        assert.equal(trial.counts.blocked > 0, expected.issues.length > 0);
         return trial.counts;
       };
       const initial = planMigration(opts);

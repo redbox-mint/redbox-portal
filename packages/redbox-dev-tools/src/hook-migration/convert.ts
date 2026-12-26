@@ -1,3 +1,4 @@
+import { withGlobals } from './globals';
 import { legacyQueryCollection } from '@researchdatabox/redbox-core/dist/loader/ConsumerImpact';
 import { migrationSource, upgradeFile } from './upgrade';
 import { recordEvidence } from './records';
@@ -26,6 +27,7 @@ import { planMigration } from './plan';
 import { brandedSettings, configDestinations, configMoves } from './config-moves';
 import { seeds } from './seed-inventory';
 import {
+  unsafe,
   Config,
   Value,
   dictionary,
@@ -44,10 +46,6 @@ export type Runtime = typeof import('@researchdatabox/redbox-core');
 export { Blocked };
 
 const informational = ['FORM_RETAINED', 'POLICY_CHOICE', 'V4_DEPENDENCY', 'MERGE_DIRECTIVE', 'SHARED_DEPENDENCY'];
-
-export function blockers(review: Review, scoped: boolean | 'presentation') {
-  return applyBlockers(review, scoped).issues;
-}
 
 export function applyBlockers({ plan, contributionFindings, choices, production, deploymentFiles, presentation }: Review, scoped: boolean | 'presentation') {
   const contributions = new Set<string>();
@@ -106,7 +104,7 @@ export function applyBlockers({ plan, contributionFindings, choices, production,
   return { issues: [...new Set(issues)], contributions };
 }
 
-export function effectiveConfig(core: Runtime, config: Config) {
+function effectiveConfig(core: Runtime, config: Config) {
   const result: Record<string, any> = { ...core.Config };
   for (const [key, value] of Object.entries(config)) {
     if (!object(value) || !Object.hasOwn(core.Config, key)) throw new Blocked('CONFIG_REVIEW ' + key);
@@ -235,7 +233,7 @@ function moveSettings(config: Config, review: Review, core: Runtime) {
       if (
         typeof name !== 'string' ||
         !name ||
-        ['__proto__', 'constructor', 'prototype', storage.primaryDisk ?? 'primary'].includes(name) ||
+        unsafe.has(name) || name === (storage.primaryDisk ?? 'primary') ||
         storage.disks?.[name]?.driver !== 'fs'
       )
         throw new Blocked('STAGING_DISK_REVIEW');
@@ -364,25 +362,11 @@ function jobsByName(jobs: unknown): Config {
 // getBrand reads the Sails global synchronously. Restore it before returning
 // and omit live brandingAware overrides from this offline verification.
 function withConfig<T>(config: Record<string, unknown>, read: () => T, models?: Record<string, unknown>) {
-  const previous = Object.getOwnPropertyDescriptor(globalThis, 'sails');
-  const lodash = Object.getOwnPropertyDescriptor(globalThis, '_');
-  try {
-    // NamedQueryService.resolveBrandScope uses Sails' global Lodash binding.
-    if (models) Object.defineProperty(globalThis, '_', { configurable: true, value: require('lodash') });
-    Object.defineProperty(globalThis, 'sails', {
-      configurable: true,
-      writable: true,
-      value: { config, models, log: { warn() {} } },
-    });
+  return withGlobals(install => {
+    if (models) install('_', require('lodash'), false);
+    install('sails', { config, models, log: { warn() {} } });
     return read();
-  } finally {
-    if (models) {
-      if (lodash) Object.defineProperty(globalThis, '_', lodash);
-      else Reflect.deleteProperty(globalThis, '_');
-    }
-    if (previous) Object.defineProperty(globalThis, 'sails', previous);
-    else Reflect.deleteProperty(globalThis, 'sails');
-  }
+  });
 }
 
 // Probe the actual v5 substitution service with distinct request and record
@@ -407,7 +391,7 @@ function verifyContext(core: Runtime, merged: Record<string, any>, definitions: 
     else if (
       typeof name !== 'string' ||
       !name.trim() ||
-      name.split(/[.[\]]/).some(k => ['__proto__', 'constructor', 'prototype'].includes(k))
+      name.split(/[.[\]]/).some(k => unsafe.has(k))
     )
       throw new Blocked('CONTEXT_VARIABLE_REVIEW');
     else if (source === 'metadata' || source === 'record')
@@ -438,9 +422,9 @@ function checkDefaults(before: unknown, after: unknown, path: string) {
     if (!isPlainObject(after)) throw new Blocked('CORE_DEFAULT_REVIEW ' + path);
     for (const [name, value] of Object.entries(before as Record<string, unknown>)) {
       const child = path + '.' + name;
-      if (!after || typeof after !== 'object' || !Object.hasOwn(after, name))
+      if (!Object.hasOwn(after as object, name))
         throw new Blocked('CORE_DEFAULT_REVIEW ' + child);
-      checkDefaults(value, Reflect.get(after, name), child);
+      checkDefaults(value, Reflect.get(after as object, name), child);
     }
   }
 }
@@ -915,8 +899,9 @@ export function verifyConfig(core: Runtime, review: Review, config: Config) {
                 }
               }
               if (object(legacy)) checkQueryPredicates(service, legacy, actual);
-              for (const filter of actual.relatedRecordFilters ?? [])
-                if (filter.collectionName !== undefined) service.resolveBrandScope(filter.collectionName);
+              // normalizeQuery rejects populated filters. Preserve the legacy
+              // iteration error for falsy, non-iterable configuration values.
+              if (actual.relatedRecordFilters === false || actual.relatedRecordFilters === 0) throw Error();
             },
             models
           );
@@ -1109,7 +1094,7 @@ export async function convert(review: Review) {
       credentialUrl(value) ||
       (keys.length === 4 && keys[1] === 'vocab' && keys[2] === 'external' && providerCredential(value)) ||
       credentialPath(keys, value) ||
-      keys.some(k => ['__proto__', 'constructor', 'prototype'].includes(k))
+      keys.some(k => unsafe.has(k))
     ) {
       throw new Blocked('UNSAFE_CONFIGURATION');
     }
