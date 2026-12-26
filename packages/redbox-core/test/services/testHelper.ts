@@ -152,3 +152,11 @@ export function createBundleLockCollection() {
     }
   };
 }
+
+export function createRuleLedger() {
+  const completed = new Set<string>();
+  return {
+    findOne: async ({ name }: { name: string }) => completed.has(name) ? { name } : undefined,
+    create: async ({ name }: { name: string }) => completed.add(name),
+  };
+}

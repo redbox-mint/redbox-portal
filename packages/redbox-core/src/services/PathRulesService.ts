@@ -18,7 +18,7 @@
 // 51 Franklin Street, Fifth Floor, Boston, MA 02110-1301 USA.
 
 import { Observable, from, of, firstValueFrom } from 'rxjs';
-import { mergeMap as flatMap, last } from 'rxjs/operators';
+import { mergeMap as flatMap } from 'rxjs/operators';
 import { Services as services } from '../CoreService';
 import { BrandingModel } from '../model/storage/BrandingModel';
 import { RoleModel } from '../model/storage/RoleModel';
@@ -82,7 +82,10 @@ export function uncoveredCorePaths(stored: string[], brandName?: string): Set<st
   return uncovered;
 }
 
+export const pathRuleCompletion = (brandId: string) => 'core-path-rules:v5:bootstrap:' + brandId;
+
 type PathRuleModel = {
+  seedMigration?: string;
   path?: string;
   role: { id: string };
   branding: { id?: string; name: string };
@@ -131,42 +134,38 @@ export namespace Services {
     public bootstrap = (_defUser: unknown, defRoles: RoleLike[]) => {
       sails.log.verbose("Bootstrapping path rules....");
       const defBrand:BrandingModel = BrandingService.getDefault();
-      return this.loadRules()
-        .pipe(flatMap(rules => {
-          if (!rules || rules.length == 0) {
-            sails.log.verbose("Rules, don't exist, seeding...");
-            const seedRules = _.cloneDeep(sails.config.auth.rules) as Array<{ role: string; branding?: string; path: string; can_read?: boolean; can_update?: boolean }>;
-            _.forEach(seedRules, (rule) => {
-              const role = RolesService.getRoleWithName(defRoles as unknown as RoleModel[], rule.role);
-              rule.role = role?.id ?? '';
-              rule.branding = defBrand.id;
-            });
-            return from(seedRules)
-                           .pipe(flatMap((rule) => {
-                             return super.getObservable<PathRuleModel>(PathRule.create(rule as unknown as PathRuleModel));
-                           })
-                           ,last()
-                           ,flatMap(() => {
-                             return this.loadRules();
-                           })
-                           ,flatMap((rules: PathRuleModel[]) => {
-                             return of(rules);
-                           }));
-          } else {
-              sails.log.verbose("Rules exists.");
-              if (sails.config.appmode?.portalUpgrade) {
-                return from((async () => {
-                  let current = rules;
-                  for (const name of BrandingService.getAvailable()) {
-                    const brand = BrandingService.getBrand(name);
-                    current = await firstValueFrom(this.repairLibrarianMetadataDefault(current, brand.roles, brand));
-                  }
-                  return current;
-                })());
-              }
-              return this.repairLibrarianMetadataDefault(rules, defRoles, defBrand);
+      return from(this.bootstrapOnce(defBrand, defRoles));
+    }
+
+    private async bootstrapOnce(defBrand: BrandingModel, defRoles: RoleLike[]): Promise<PathRuleModel[]> {
+      const ledger = sails.models.migration;
+      if (!ledger) throw Error('Path rule bootstrap requires the migration ledger.');
+      let rules = await firstValueFrom(this.loadRules());
+      const brands = sails.config.appmode?.portalUpgrade
+        ? BrandingService.getAvailable().map(name => BrandingService.getBrand(name))
+        : [defBrand];
+      for (const brand of brands) {
+        const name = pathRuleCompletion(brand.id);
+        if (await ledger.findOne({ name })) continue;
+        // A completed seed or skipped repair is also final. Never infer a new
+        // installation from the absence of grants after this point.
+        if (brand.id === defBrand.id && (!rules.length || rules.some(rule => rule.seedMigration === name))) {
+          for (const rule of sails.config.auth.rules) {
+            const role = RolesService.getRoleWithName(defRoles as RoleModel[], rule.role);
+            if (rules.some(row => row.branding.id === brand.id && row.role.id === role?.id &&
+                normalizeRulePath(row.path ?? '') === normalizeRulePath(rule.path))) continue;
+            await firstValueFrom(super.getObservable(PathRule.create({
+              ...rule, role: role?.id ?? '', branding: brand.id, seedMigration: name
+            })));
           }
-        }));
+          rules = await firstValueFrom(this.loadRules());
+        } else {
+          const roles = brand.id === defBrand.id ? defRoles : brand.roles;
+          rules = await firstValueFrom(this.repairLibrarianMetadataDefault(rules, roles, brand));
+        }
+        await ledger.create({ name, source: 'PathRulesService', ranAt: Date.now() });
+      }
+      return rules;
     }
 
     /** Repair the legacy default once; leave customized authorization untouched. */

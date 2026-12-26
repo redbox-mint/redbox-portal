@@ -392,6 +392,19 @@ async function proof() {
         indexes.filter(i => i.name !== 'legacy_name')
       );
     }
+    const withdrawn = {
+      branding: brands[1]._id,
+      role: roles.find(role => role.name === 'Librarians' && role.branding.equals(brands[1]._id))._id,
+      path: '/:branding/:portal/recordmeta(/*)',
+    };
+    assert.equal((await paths.deleteOne(withdrawn)).deletedCount, 1);
+    for (let i = 0; i < 2; i++) {
+      await lift(db, url + 'portal');
+      const brand = BrandingService.getBrand('second');
+      const librarian = brand.roles.find(role => role.name === 'Librarians');
+      assert.equal(policy(brand, '/second/rdmp/recordmeta/party', librarian), 403);
+      assert.equal(await paths.countDocuments(withdrawn), 0);
+    }
     // A finite replacement agrees on the collection and a simple identifier,
     // but checkAuth permits anonymous requests on uncovered descendants.
     for (const [base, replacement, example, count] of [
@@ -524,6 +537,13 @@ async function proof() {
     await db.collection('appconfig').deleteOne({ configKey: 'auth' });
     await paths.updateOne({ path: '/:branding/:portal/app/branding(/*)' }, { $set: { can_update: false } });
     await assert.rejects(lift(db, url + 'portal'), /access mismatches/);
+    await paths.updateOne({ path: '/:branding/:portal/app/branding(/*)', can_update: false }, { $set: { can_update: true } });
+    const backfilled = { branding: brands[1]._id, path: '/:branding/:portal/user/update' };
+    assert.equal((await paths.deleteOne(backfilled)).deletedCount, 1);
+    for (let i = 0; i < 2; i++) {
+      await assert.rejects(lift(db, url + 'portal'), /access mismatches/);
+      assert.equal(await paths.countDocuments(backfilled), 0);
+    }
     const { key, ...options } = definitions[0];
     await assert.rejects(form.createIndex(key, options), { code: 11000 });
     await form.deleteMany({ refreshManaged: true });

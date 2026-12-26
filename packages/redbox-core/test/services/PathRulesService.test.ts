@@ -2,7 +2,7 @@ let expect: Chai.ExpectStatic;
 import("chai").then(mod => expect = mod.expect);
 import * as sinon from 'sinon';
 import { Services } from '../../src/services/PathRulesService';
-import { setupServiceTestGlobals, cleanupServiceTestGlobals, createMockSails } from './testHelper';
+import { createRuleLedger, setupServiceTestGlobals, cleanupServiceTestGlobals, createMockSails } from './testHelper';
 import { of } from 'rxjs';
 import { firstValueFrom } from 'rxjs';
 import { auth } from '../../src/config/auth.config';
@@ -13,6 +13,7 @@ describe('PathRulesService', function() {
 
   beforeEach(function() {
     mockSails = createMockSails();
+    mockSails.models = { migration: createRuleLedger() };
     mockSails.config.auth = {
       rules: [
         { role: 'admin', path: '/admin/*', can_read: true, can_update: true },
@@ -103,6 +104,10 @@ describe('PathRulesService', function() {
       
       expect(result).to.deep.equal(createdRules);
       expect((global as any).PathRule.create.calledTwice).to.be.true; // 2 rules in config
+      const empty = { populate: () => empty, exec: sinon.stub().yields(null, []) };
+      findStub.onThirdCall().returns(empty);
+      expect(await firstValueFrom(new Services.PathRules().bootstrap(null, []))).to.deep.equal([]);
+      expect((global as any).PathRule.create.calledTwice).to.be.true;
     });
   });
 
@@ -145,6 +150,7 @@ describe('PathRulesService', function() {
             (row.role.id === librarian.id && row.path === recordPath));
           const before = structuredClone(evidence());
           const models = {
+            migration: mockSails.models.migration,
             brandingconfig: { find: async () => [brand] },
             role: { find: async () => roles.map(role => ({ ...role, branding: brand.id })) },
             pathrule: {
@@ -173,6 +179,9 @@ describe('PathRulesService', function() {
       const rules = service.getRulesFromPath('/default/rdmp/recordmeta/record-1', brand as any)!;
       expect(service.canWrite(rules, [librarian], brand.name)).to.equal(true);
       expect(service.canWrite(rules, [{ id: 'guest' }], brand.name)).to.equal(false);
+      rows.pop();
+      await firstValueFrom(new Services.PathRules().bootstrap(null, [librarian, researcher]));
+      expect(rows).to.deep.equal(before);
     });
 
     for (const scenario of ['configured grant removed', 'configured grant disabled', 'configured record disabled', 'configured metadata restriction',

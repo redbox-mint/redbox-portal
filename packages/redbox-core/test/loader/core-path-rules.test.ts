@@ -1,3 +1,4 @@
+import { createRuleLedger } from '../services/testHelper';
 import assert from 'node:assert/strict';
 import { probes, runtimePatterns } from '../../src/services/pathRuleProbes';
 import { uncoveredCorePaths, newlyProtectedPaths, normalizeRulePath, auth, emitMigration, migrationHelperSource } from '../../src';
@@ -72,6 +73,7 @@ describe('core migration prerequisites', () => {
     const rows: Array<Record<string, unknown>> = [];
     const roles = ['a', 'b'].map(branding => ({ branding, name: 'Admin', id: branding + '-admin' }));
     const models = {
+      migration: createRuleLedger(),
       brandingconfig,
       role: { find: async () => roles },
       pathrule: { find: async () => rows, create: async (row: Record<string, unknown>) => rows.push(row) },
@@ -90,6 +92,12 @@ describe('core migration prerequisites', () => {
     for (const role of roles) {
       assert.deepEqual(new Set(rows.filter(row => row.role === role.id && row.branding === role.branding).map(row => normalizeRulePath(String(row.path)))), new Set([...paths].map(normalizeRulePath)));
     }
+    rows.splice(rows.findIndex(row => row.branding === 'b' && row.seedMigration), 1);
+    const withdrawn = rows.slice();
+    await run();
+    await require('../../../../api/migrations/20261226T010000-complete-core-path-rules')
+      .up({ context: { models, config: { appmode: { portalUpgrade: true } } } });
+    assert.deepEqual(rows, withdrawn);
   });
 
   it('resumes after a partial write without changing covered paths for either brand', async () => {
@@ -99,7 +107,9 @@ describe('core migration prerequisites', () => {
     const rows: Array<Record<string, unknown>> = [{ ...custom }, ...seed(roles)];
     const initial = rows.slice();
     let interrupt = true;
+    const ledger = createRuleLedger();
     const run = (portalUpgrade = true) => complete.up({ context: { config: { appmode: { portalUpgrade } }, models: {
+      migration: ledger,
       brandingconfig,
       role: { find: async () => roles },
       pathrule: {
