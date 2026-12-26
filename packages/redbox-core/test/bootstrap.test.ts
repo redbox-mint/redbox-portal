@@ -5,7 +5,7 @@ import * as sinon from 'sinon';
 import { of } from 'rxjs';
 import { rejects } from 'node:assert/strict';
 
-import { bootstrapRecordSchema, coreBootstrap, normalizeRefreshConfiguredDefinitions, preLiftSetup } from '../src/bootstrap';
+import { assertUpgradeSettings, bootstrapRecordSchema, coreBootstrap, normalizeRefreshConfiguredDefinitions, preLiftSetup } from '../src/bootstrap';
 import * as domSanitizerService from '../src/services/DomSanitizerService';
 import { ApiRouteDefinition, resetResolvedApiRouteCache, resolveApiRouteForRequest } from '../src/api-routes';
 import {
@@ -24,6 +24,25 @@ import {
   Services as RecordSchemaServices,
   type RecordSchemaServiceDependencies,
 } from '../src/services/RecordSchemaService';
+
+describe('portal upgrade settings', () => {
+  for (const refreshConfiguredDefinitions of [true, false]) {
+    it(`allows omitted and disabled upgrade mode with refresh=${refreshConfiguredDefinitions}`, () => {
+      const settings = { refreshConfiguredDefinitions, bootstrapAlways: true };
+      expect(() => assertUpgradeSettings(settings)).not.to.throw();
+      expect(() => assertUpgradeSettings({ ...settings, portalUpgrade: false })).not.to.throw();
+    });
+  }
+
+  it('requires safe boolean settings when enabled and rejects string flags', () => {
+    const settings = { portalUpgrade: true, refreshConfiguredDefinitions: true, bootstrapAlways: false };
+    expect(() => assertUpgradeSettings(settings)).not.to.throw();
+    for (const override of [{ portalUpgrade: 'false' }, { portalUpgrade: 'true' },
+      { refreshConfiguredDefinitions: false }, { bootstrapAlways: true }, { bootstrapAlways: 'false' }]) {
+      expect(() => assertUpgradeSettings({ ...settings, ...override })).to.throw('Portal upgrade requires boolean');
+    }
+  });
+});
 
 function createReq(overrides: Partial<Sails.Req> = {}): Sails.Req {
   return {

@@ -223,8 +223,8 @@ export function normalizeRefreshConfiguredDefinitions(value: unknown): boolean {
 }
 
 export function assertUpgradeSettings(mode?: { portalUpgrade?: unknown; refreshConfiguredDefinitions?: unknown; bootstrapAlways?: unknown }) {
-  if (mode?.portalUpgrade !== undefined && (mode.portalUpgrade !== true ||
-      mode.refreshConfiguredDefinitions !== true || mode.bootstrapAlways !== false)) {
+  if (mode?.portalUpgrade === undefined || mode.portalUpgrade === false) return;
+  if (mode.portalUpgrade !== true || mode.refreshConfiguredDefinitions !== true || mode.bootstrapAlways !== false) {
     throw new Error('Portal upgrade requires boolean appmode.portalUpgrade=true, refreshConfiguredDefinitions=true and bootstrapAlways=false.');
   }
 }
