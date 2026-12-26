@@ -2,7 +2,7 @@
   "dependencies": {
     "@usebruno/cli": "4.4.0",
     "cheerio": "1.2.0",
-    "ws": "8.23.2"
+    "ws": "8.23.3"
   },
   "overrides": {
     "css-what": "8.1.0",
@@ -22,6 +22,6 @@
     "minimatch@>=7 <12": "11.0.13",
     "yaml@2": "2.9.0",
     "cross-spawn": "7.1.2",
-    "ws": "8.23.2"
+    "ws": "8.23.3"
   }
 }

@@ -1,6 +1,8 @@
 # FM-005 conditional-assertion scan reconciliation
 
-Source SHA-256: `b4ab9bff34d093dc8e5a2c8da08118ef3ec52f8f566037e1b60a987560f53fe1`
+Source SHA-256: `ff73f39f806db70c651daefe7c6e2b7ca77744efae99477fd029c3bf1fce5f62`
+
+The post-F2 upstream merge changes only three MongoDB version literals in the scanned sources, from `7.10.0` to `7.10.1`. All site coordinates and classifications carry forward.
 
 F2 candidate on F1 `56978ceb8c87dc2d149f74569f2d5e1e562e0e9c`, including FM-013. Run `FM-005-assertion-scan.cjs --check` against the matching tracked inputs.
 

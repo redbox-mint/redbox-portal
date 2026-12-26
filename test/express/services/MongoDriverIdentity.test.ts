@@ -32,7 +32,7 @@ function mounted(local: NodeRequire) {
   const path = local.resolve('mongodb');
   const driver = local('mongodb');
   const bson = local('bson');
-  pinned(path, 'mongodb', '7.10.0');
+  pinned(path, 'mongodb', '7.10.1');
   pinned(local.resolve('bson'), 'bson', '7.3.4');
   pinned(createRequire(path).resolve('bson'), 'bson', '7.3.4');
   assert.strictEqual(driver.ObjectId, createRequire(path)('bson').ObjectId);

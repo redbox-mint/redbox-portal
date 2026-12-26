@@ -16,7 +16,7 @@
   "license": "GPL-3.0",
   "devDependencies": {
     "@tsconfig/node24": "24.0.6",
-    "typescript": "5.9.3",
+    "typescript": "7.1.2",
     "@types/node": "26.6.12"
   },
   "publishConfig": {
