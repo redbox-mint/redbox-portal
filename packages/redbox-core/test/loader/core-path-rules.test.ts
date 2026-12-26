@@ -37,7 +37,7 @@ describe('core migration prerequisites', () => {
     const custom = { branding: 'b', role: 'bLibrarians', path: '/:branding/:portal/RECORDMETA(/*)/', can_update: false };
     const rows: Array<Record<string, unknown>> = [{ ...custom }];
     let interrupt = true;
-    const run = () => complete.up({ context: { models: {
+    const run = (portalUpgrade = true) => complete.up({ context: { config: { appmode: { portalUpgrade } }, models: {
       role: { find: async () => roles },
       pathrule: {
         find: async () => rows,
@@ -47,6 +47,8 @@ describe('core migration prerequisites', () => {
         },
       },
     } } });
+    await run(false);
+    assert.deepEqual(rows, [custom]);
     await assert.rejects(run(), /interrupted/);
     interrupt = false;
     await run();

@@ -17,7 +17,7 @@ const routeWords = `:action :appConfigId :branding :id :integration :portal :rep
 
 // Self-contained mongosh program. Do not serialize documents, index filter
 // literals, server errors, connection settings or arbitrary job payloads.
-async function capture(portal: any, storage: any, sourceVersion: string, credentials: RegExp, allowed: string[]) {
+async function capture(portal: any, storage: any, sourceVersion: string, credentials: RegExp, allowed: string[], noInput: string[]) {
   const missing: string[] = [];
   function label(value: unknown) {
     if (typeof value === 'string' && /^[\w.-]{1,160}$/.test(value) && !credentials.test(value)) return value;
@@ -161,11 +161,6 @@ async function capture(portal: any, storage: any, sourceVersion: string, credent
   );
   // Only these stock scheduled handlers have a no-input contract. Compare
   // payloads inside MongoDB, never bring queued records into the report.
-  const noInput = [
-    'ExportService-Maintenance',
-    'HarvestRunService-PruneHistory',
-    'RecordsService-DispatchSavedRevisionHooks',
-  ];
   const unverifiedJobs = (
     await read('job-contracts', async () =>
       portal.agendaJobs
@@ -206,12 +201,20 @@ async function capture(portal: any, storage: any, sourceVersion: string, credent
 }
 
 export function inventoryScript() {
+  const { agendaQueue } = require('@researchdatabox/redbox-core/dist/config/agendaQueue.config');
+  const noInput = [
+    'MoveCompletedJobsToHistory',
+    'ExportService-Maintenance',
+    'HarvestRunService-PruneHistory',
+    'RecordsService-DispatchSavedRevisionHooks',
+  ].filter(name => Object.hasOwn(agendaQueue.jobs, name));
+
   return `// Connect to the portal DB with read-only privileges on both stores.
 (async () => {
 try {
   const version = process.env.REDBOX_SOURCE_VERSION;
   if (!/^4\\.\\d+\\.\\d+$/.test(version)) throw Error();
-  print(JSON.stringify(await (${capture.toString()})(db,db.getSiblingDB(process.env.REDBOX_STORAGE_DB || 'redbox-storage'),version,${sensitive.toString()},${JSON.stringify(routeWords)})));
+  print(JSON.stringify(await (${capture.toString()})(db,db.getSiblingDB(process.env.REDBOX_STORAGE_DB || 'redbox-storage'),version,${sensitive.toString()},${JSON.stringify(routeWords)},${JSON.stringify(noInput)})));
 } catch { print('Inventory failed. Check source version and read permissions.'); quit(1); }
 })();
 `;

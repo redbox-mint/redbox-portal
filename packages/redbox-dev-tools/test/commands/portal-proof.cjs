@@ -4,13 +4,13 @@ const { execFileSync } = require('node:child_process');
 const fs = require('node:fs');
 const path = require('node:path');
 const { MongoClient, ObjectId } = require('mongodb');
-const { firstValueFrom } = require('rxjs');
+const { firstValueFrom, of } = require('rxjs');
 const Waterline = require('waterline');
 const normalize = require('sails-hook-orm/lib/validate-model-def');
 const { inventoryScript, liveEvidence } = require('../../dist/hook-migration/live-inventory');
 const core = file => require('@researchdatabox/redbox-core/dist/' + file);
 const { auth } = core('config/auth.config');
-const { assertUpgradeSettings } = core('bootstrap');
+const { assertUpgradeSettings, coreBootstrap } = core('bootstrap');
 const { createGeneratedBootstrap } = core('loader/bootstrapShimRuntime');
 const migration = require('../../../../api/migrations/20261226T010000-complete-core-path-rules');
 const legacy = require('../resources/hook-migration/v4.6.1-auth-rules.json');
@@ -29,6 +29,10 @@ global.sails = {
     appmode,
     auth,
     recordtype: {},
+    crontab: { enabled: false },
+    brandingConfigurationDefaults: _.cloneDeep(
+      core('config/brandingConfigurationDefaults.config').brandingConfigurationDefaults
+    ),
     dashboardtype: { existing: { formatRules: {} }, missing: { formatRules: {} } },
     models: {
       fetchRecordsOnCreate: true,
@@ -41,7 +45,32 @@ global.sails = {
   services: {},
   log: require('@researchdatabox/sails-ng-common').nothingLogger,
 };
-global.ConfigService = { getBrand: () => ({ defaultRole: 'Guest' }) };
+global.ConfigService = new (core('services/ConfigService').Services.Config)();
+const { checkAuth } = core('policies/checkAuth');
+function policy(brand, path, role) {
+  let status;
+  const req = {
+    path,
+    session: { branding: brand.name },
+    headers: { 'content-type': 'application/json' },
+    isAuthenticated: () => !!role,
+    user: role ? { roles: [role] } : undefined,
+  };
+  checkAuth(
+    req,
+    {
+      status(code) {
+        status = code;
+        return this;
+      },
+      send() {},
+      json() {},
+    },
+    () => (status = 200)
+  );
+  assert([200, 403].includes(status));
+  return status;
+}
 global.RolesService = new (core('services/RolesService').Services.Roles)();
 
 async function lift(db, url) {
@@ -53,7 +82,18 @@ async function lift(db, url) {
     adapters: { 'sails-mongo': adapter },
     getDatastore: () => ({ config: { adapter: 'sails-mongo' }, manager: db }),
   };
-  const names = ['PathRule', 'Role', 'DashboardType', 'Migration', 'Form', 'BrandingConfig', 'User'];
+  const names = [
+    'PathRule',
+    'Role',
+    'DashboardType',
+    'Migration',
+    'AppConfig',
+    'RecordType',
+    'WorkflowStep',
+    'Form',
+    'BrandingConfig',
+    'User',
+  ];
   for (const name of names) {
     const identity = name.toLowerCase();
     const def = ['BrandingConfig', 'User'].includes(name)
@@ -84,32 +124,103 @@ async function lift(db, url) {
     const rules = new (core('services/PathRulesService').Services.PathRules)();
     const dashboards = new (core('services/DashboardTypesService').Services.DashboardTypes)();
     const forms = new (core('services/FormsService').Services.Forms)();
+    delete sails.config.brandingAware;
+    global.PathRulesService = rules;
+    global.AppConfigService = new (core('services/AppConfigService').Services.AppConfigs)();
+    AppConfigService.initAllConfigFormSchemas = async () => {};
+    AppConfigService.getAppConfigurationForBrand = AppConfigService.getAppConfigurationForBrand.bind(AppConfigService);
+    BrandingService.bootstrap = () => of(BrandingService.getDefault());
+    const inert = { bootstrap: async () => [], bootstrapData: async () => {}, init: async () => {} };
+    sails.services = {
+      brandingservice: BrandingService,
+      rolesservice: RolesService,
+      pathrulesservice: rules,
+      dashboardtypesservice: dashboards,
+      formsservice: forms,
+      appconfigservice: AppConfigService,
+      usersservice: { bootstrap: defRoles => of({ defRoles }) },
+      workspacetypesservice: { bootstrap: () => of([]) },
+      recordsservice: { ...inert, checkRedboxRunning: async () => true },
+      emailservice: { validateExposedConfig() {} },
+      ...Object.fromEntries(
+        [
+          'emailtemplate',
+          'reports',
+          'recordtypes',
+          'workflowsteps',
+          'namedquery',
+          'vocabulary',
+          'generationpersistence',
+          'generationbootstrap',
+          'i18nentries',
+          'translation',
+          'figsharevocabulary',
+          'agendaqueue',
+          'cache',
+          'recordschema',
+        ].map(name => [name + 'service', inert])
+      ),
+    };
     const bootstrap = createGeneratedBootstrap(
       () => assertUpgradeSettings(appmode),
-      async () => {
-        const main = BrandingService.getDefault();
-        await firstValueFrom(rules.bootstrap(null, main.roles));
-        for (const brand of brands) rules.verifyUpgradeAccess(brand);
-        await dashboards.bootstrap(main);
-        await forms.bootstrapConfiguredForms(main.id, []);
-      },
+      coreBootstrap,
       [],
       db.databaseName === 'fresh' ? [] : [migration]
     );
     await new Promise((resolve, reject) => bootstrap(err => (err ? reject(err) : resolve())));
-    return brands.map(brand => {
+    const matrix = brands.map(brand => {
       const result = [];
       for (const { path } of auth.rules) {
         for (const suffix of ['', '/sample']) {
-          const route = path.replace('(/*)', suffix).replace(/:\w+/g, 'sample');
-          const matched = rules.getRulesFromPath(route, brand);
-          for (const role of [RolesService.getDefUnathenticatedRole(brand), ...brand.roles]) {
-            result.push([rules.canRead(matched, [role], brand.name), rules.canWrite(matched, [role], brand.name)]);
+          const route = path
+            .replace(':branding', brand.name)
+            .replace(':portal', 'rdmp')
+            .replace('(/*)', suffix)
+            .replace(/:\w+/g, 'sample');
+          for (const role of [undefined, ...brand.roles]) {
+            result.push(policy(brand, route, role));
           }
         }
       }
       return result;
     });
+    if (db.databaseName === 'fresh') {
+      const brand = brands[0];
+      const librarian = brand.roles.find(r => r.name === 'Librarians');
+      const role = new ObjectId(librarian.id);
+      const collection = db.collection('pathrule');
+      await collection.deleteOne({ role, path: '/:branding/:portal/recordmeta(/*)' });
+      await collection.updateOne({ role, path: '/:branding/:portal/record(/*)' }, { $set: { can_update: false } });
+      assert.equal(policy(brand, '/default/rdmp/dashboard-view/default'), 403);
+      for (const mode of [{}, appmode]) {
+        await firstValueFrom(rules.bootstrap(null, brand.roles));
+        assert.equal(policy(brand, '/default/rdmp/recordmeta/rdmp', librarian), 403);
+        await migration.up({ context: { models: sails.models, config: { appmode: mode } } });
+      }
+    }
+    if (db.databaseName === 'fresh') {
+      await firstValueFrom(rules.loadRules());
+      assert.equal(
+        policy(
+          brands[0],
+          '/default/rdmp/recordmeta/rdmp',
+          brands[0].roles.find(r => r.name === 'Librarians')
+        ),
+        403
+      );
+    } else {
+      const main = BrandingService.getDefault();
+      const grants = rules.getRulesFromPath('/default/rdmp/workspaces/sample', main);
+      assert.equal(
+        rules.canWrite(
+          grants,
+          main.roles.filter(r => r.name === 'Admin'),
+          main.name
+        ),
+        false
+      );
+    }
+    return matrix;
   } finally {
     await new Promise(resolve => engine.teardown(resolve));
   }
@@ -149,7 +260,9 @@ async function proof() {
           _id: new ObjectId(),
         }))
     );
-    rows[0].custom = 'reviewed';
+    assert.equal(rows[0].path, '/:branding/:portal/workspaces(/*)');
+    rows[0].can_update = false;
+    rows[0].can_read = true;
     await paths.insertMany(rows);
     const dashboards = db.collection('dashboardtype');
     const edited = brands.flatMap(b =>
@@ -176,6 +289,7 @@ async function proof() {
       .collection('agendaJobs')
       .insertOne({ name: 'obsolete', nextRunAt: new Date(), data: { value: 'private-value' } });
     await db.collection('agendaJobs').insertMany([
+      { name: 'MoveCompletedJobsToHistory', nextRunAt: new Date() },
       { name: 'ExportService-Maintenance', data: {}, nextRunAt: new Date() },
       { name: 'ExportService-Maintenance', data: { unexpected: 'private-value' }, lockedAt: new Date() },
     ]);
@@ -201,6 +315,8 @@ async function proof() {
       return { ...liveEvidence(file, '4.6.1').portal, capture: JSON.parse(output) };
     }
     const before = inventory();
+    assert(before.capture.jobs.includes('MoveCompletedJobsToHistory'));
+    assert(before.blockers.includes('DRAIN_PENDING_JOBS'));
     assert.equal(before.unbrandedForms, 1);
     assert.deepEqual(
       before.capture.unverifiedJobs.sort((a, b) => a.name.localeCompare(b.name)),
@@ -238,6 +354,14 @@ async function proof() {
       );
     }
     assert.equal(inventory().duplicateFormNames, 1);
+    await db
+      .collection('appconfig')
+      .insertOne({ branding: brands[1]._id, configKey: 'auth', configData: { defaultRole: 'Researcher' } });
+    await assert.rejects(lift(db, url + 'portal'), /access mismatches/);
+    assert.equal(policy(BrandingService.getBrand('second'), '/second/rdmp/dashboard-view/default'), 200);
+    await db.collection('appconfig').deleteOne({ configKey: 'auth' });
+    await paths.updateOne({ path: '/:branding/:portal/app/branding(/*)' }, { $set: { can_update: false } });
+    await assert.rejects(lift(db, url + 'portal'), /access mismatches/);
     const { key, ...options } = definitions[0];
     await assert.rejects(form.createIndex(key, options), { code: 11000 });
     await form.deleteMany({ refreshManaged: true });
@@ -246,8 +370,6 @@ async function proof() {
       (await form.indexes()).find(i => i.name === options.name),
       { key, ...options }
     );
-    await paths.updateOne({ path: '/:branding/:portal/app/branding(/*)' }, { $set: { can_update: false } });
-    await assert.rejects(lift(db, url + 'portal'), /access mismatches/);
     console.log('P1 portal compatibility passed');
   } finally {
     await client?.close();

@@ -84,14 +84,6 @@ export async function coreBootstrap(): Promise<void> {
     ) as Observable<unknown>
   );
   sails.log.verbose('Pathrules service, bootstrapped.');
-  if (sails.config.appmode.portalUpgrade) {
-    const brands = BrandingService.getAvailable();
-    if (!brands.length) throw Error('Cannot verify portal access without a brand.');
-    for (const name of brands) {
-      PathRulesService.verifyUpgradeAccess(BrandingService.getBrand(name));
-    }
-  }
-
   const recordsTypes = await sails.services.recordtypesservice.bootstrap(sails.services.brandingservice.getDefault());
   sails.log.verbose('Record types service, bootstrapped.');
 
@@ -152,6 +144,14 @@ export async function coreBootstrap(): Promise<void> {
   await sails.services.appconfigservice.bootstrap();
   // bind convenience function to sails.config so that configuration access syntax is consistent
   sails.config.brandingAware = AppConfigService.getAppConfigurationForBrand as BrandingAwareFunction;
+
+  if (sails.config.appmode.portalUpgrade) {
+    const brands = BrandingService.getAvailable();
+    if (!brands.length) throw Error('Cannot verify portal access without a brand.');
+    for (const name of brands) {
+      PathRulesService.verifyUpgradeAccess(BrandingService.getBrand(name));
+    }
+  }
 
   // Must run after appconfigservice: the Figshare connection settings it needs live in
   // the per-brand application configuration, not in sails.config.
