@@ -9,7 +9,7 @@ import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { z } from 'zod';
 import { reviewed, checkSummary } from './apply';
-import { blockers } from './convert';
+import { blockers, blockingReason } from './convert';
 import { brandedSettings, configMoves } from './config-moves';
 import { candidates, deployment, logSchema, Plan, Trial } from './deployment';
 import { inventorySchema, liveEvidence, portalGuidance } from './live-inventory';
@@ -24,7 +24,7 @@ const receipt = z.strictObject({
   indexHash: z.string(),
   planHash: z.string(),
   destinationHash: z.string(),
-  publicationHash: z.string(),
+  publicationHash: z.string().nullable(),
   verifiedAt: z.iso.datetime(),
   hook: z.literal(true),
   data: z.boolean(),
@@ -98,7 +98,7 @@ function dispositions(plan: Plan, verified: boolean) {
       : choice?.action === 'exclude' || choice?.action === 'drop-form'
         ? 'intentionallyExcluded'
         : !verified
-          ? c.reasons.length
+          ? c.reasons.some(blockingReason)
             ? 'blocked'
             : 'unverified'
           : choice
@@ -198,10 +198,11 @@ export function cutover(file: string, evidence?: string, dry = false, scenarios?
   const runs = log.success ? log.data.runs : [];
   const window = log.success ? (log.data.windowSeconds ?? 0) : 0;
   if (!log.success) portal.add('MISSING_OR_INVALID_LOG');
-  let publication: string | undefined;
+  let publication: string | null = null;
   if (runs.length && applied) {
     try {
       publication = publicationHash(plan.to);
+      if (!publication) hook.add('COMPILED_PUBLICATION_REQUIRED');
     } catch {
       hook.add('PACKAGE_REVIEW');
     }
@@ -241,7 +242,7 @@ export function cutover(file: string, evidence?: string, dry = false, scenarios?
         verification.presentation === 'offline checks passed' &&
         proof.planHash === planHash &&
         proof.destinationHash === plan.destinationHash &&
-        proof.publicationHash === publication &&
+        !!publication && proof.publicationHash === publication &&
         at >= start &&
         at <= end;
       enforced =

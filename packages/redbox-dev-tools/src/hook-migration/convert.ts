@@ -43,6 +43,11 @@ export type Review = ReturnType<typeof planMigration>;
 export type Runtime = typeof import('@researchdatabox/redbox-core');
 export { Blocked };
 
+const informational = ['FORM_RETAINED', 'POLICY_CHOICE', 'V4_DEPENDENCY', 'MERGE_DIRECTIVE', 'SHARED_DEPENDENCY'];
+export function blockingReason(code: string) {
+  return !informational.includes(code);
+}
+
 export function blockers({ plan, choices, production, deploymentFiles, presentation }: Review, scoped: boolean | 'presentation') {
   const independent = new Set(
     plan.contributions
@@ -54,12 +59,11 @@ export function blockers({ plan, choices, production, deploymentFiles, presentat
       )
       .map(c => c.file)
   );
-  const informational = ['FORM_RETAINED', 'POLICY_CHOICE', 'V4_DEPENDENCY', 'MERGE_DIRECTIVE', 'SHARED_DEPENDENCY'];
   const issues = plan.findings
     .filter(
       f =>
         !f.informational &&
-        !informational.includes(f.code) &&
+        blockingReason(f.code) &&
         !(scoped && independent.has(f.file) && !f.scope && !['SECRET_REVIEW', 'UNSAFE_SOURCE', 'DESTINATION_CONFLICT'].includes(f.code))
     )
     .map(f =>

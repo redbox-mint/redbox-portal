@@ -1210,6 +1210,11 @@ elsewhere before regenerating. The CLI never starts, stops, backs up or connects
    into `private/N.verify.json`. Use the reviewed record scenarios and enforce mode. A live inventory
    keeps verify at exit 2 pending portal checks. Only a successful full verification produces the
    required receipt. Scoped, shadow, stale or offline results cannot authorise release.
+   Run `npm run compile` in the applied hook before qualifying verification. Offline
+   verification can still check an uncompiled scaffold, but its null publication hash
+   cannot qualify. Verify compares compiled files with a clean build and loads the
+   hook from a copy containing only npm publication files. Cutover requires the
+   compiled `dist/index.js` main entry and any declared exports in the publication.
    Both qualifying receipts must match the current npm publication (including compiled
    files under `dist`), record scenarios, plan decisions
    (including consumer reviews), dashboard resolutions and index decisions. If you supply

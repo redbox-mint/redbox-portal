@@ -32,6 +32,24 @@ describe('cutover rehearsal evidence', function () {
     assert.notEqual(proof({ draft, review: {} }, seeds), expected);
     assert.notEqual(proof({ draft: {}, review }, seeds), expected);
   });
+  it('requires the compiled hook and all declared exports in the package', () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'publication-'));
+    try {
+      const packed = ['package.json', 'dist/index.js'];
+      fs.mkdirSync(path.join(root, 'dist'));
+      fs.writeFileSync(path.join(root, 'dist/index.js'), 'module.exports = {};');
+      const check = (main: string, exports: unknown) => {
+        fs.writeFileSync(path.join(root, 'package.json'), JSON.stringify({ main, exports }));
+        return publicationHash(root, packed);
+      };
+      assert(check('dist/index.js', { '.': { require: './dist/index.js' } }));
+      assert.equal(check('dist/missing.js', './dist/index.js'), null);
+      assert.equal(check('dist/index.js', { '.': './dist/missing.js' }), null);
+      assert.equal(check('dist/index.js', { '.': './dist/index.js', './other': './dist/missing.js' }), null);
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  });
   it('matches rc nesting and shipped direct environment aliases', () => {
     for (const name of [
       'sails_agendaQueue__options__db',
@@ -304,6 +322,21 @@ describe('cutover rehearsal evidence', function () {
         assert.match(result.markdown, /Disabled unlocked recurring schedules — MoveCompletedJobsToHistory/);
         assert.equal(result.results[0].counts.intentionallyExcluded, 1);
       }
+      const complete = [1, 2].map(i => JSON.parse(fs.readFileSync(file(i + '.verify.json'), 'utf8')));
+      fs.renameSync(compiled, file('held.js'));
+      assert.equal(publicationHash(file('new')), null);
+      complete.forEach((v, i) =>
+        write(i + 1 + '.verify.json', { ...v, receipt: { ...v.receipt, publicationHash: null } })
+      );
+      const uncompiled = check();
+      assert(!uncompiled.ready);
+      assert.match(uncompiled.markdown, /COMPILED_PUBLICATION_REQUIRED/);
+      for (const trial of uncompiled.results) {
+        assert.equal(trial.counts.blocked, 0);
+        assert.equal(trial.counts.unverified, context.review.plan.contributions.length);
+      }
+      complete.forEach((v, i) => write(i + 1 + '.verify.json', v));
+      fs.renameSync(file('held.js'), compiled);
       fs.writeFileSync(compiled, 'module.exports = {old:true};');
       const stale = check();
       assert(!stale.ready && stale.results.every(result => result.issues.includes('STALE_DIST')));

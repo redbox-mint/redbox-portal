@@ -84,6 +84,7 @@ const result = cli(2, 'verify', '--plan', 'review/plan.json', '--records', 'samp
 fs.writeFileSync(file('1.verify.json'), result);
 assert.equal(JSON.parse(result).structural.passed, 1);
 assert.equal(JSON.parse(result).receipt.data, false);
+assert.equal(JSON.parse(result).receipt.publicationHash, null);
 const run = {
   startedAt: before.capturedAt,
   finishedAt: new Date().toISOString(),
@@ -142,7 +143,7 @@ fs.writeFileSync(file('trials.json'), JSON.stringify({ windowSeconds: null, runs
 fs.copyFileSync(path.join(root, '1.post.json'), file('1.post.json'));
 const report = cli(2, 'cutover', '--plan', 'review/plan.json', '--evidence', 'trials.json');
 const [trial] = JSON.parse(fs.readFileSync(file('review/cutover.json'))).evidence.results;
-assert.deepEqual(trial.issues.sort(), [...issues, 'REHEARSAL_CONDITIONS', 'ENFORCED_RECORD_VERIFY'].sort());
+assert.deepEqual(trial.issues.sort(), [...issues, 'HOOK_VERIFY', 'REHEARSAL_CONDITIONS', 'ENFORCED_RECORD_VERIFY'].sort());
 assert(report.includes('rdmp / draft') && report.includes('legacy_name') && report.includes('Cutover — blocked'));
 assert(!report.includes('private-value'));
 console.log('Offline fixture verified. Expected deployment blockers confirmed. Live cutover remains blocked.');

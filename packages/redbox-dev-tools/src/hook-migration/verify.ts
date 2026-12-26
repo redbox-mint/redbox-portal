@@ -152,6 +152,23 @@ function packedFiles(root: string) {
 
 // Use the same npm file selection and byte checks during verification and cutover.
 export function publicationHash(root: string, names = packedFiles(root)) {
+  const pkg = readJson(path.join(root, 'package.json'));
+  const entry = 'dist/index.js';
+  if (!names.includes(entry) || ![entry, './' + entry].includes(pkg.main)) return null;
+  if (pkg.exports !== undefined) {
+    // The hook is loaded via require(). Reject alternate or ambiguous roots.
+    const rootExport = pkg.exports?.['.'] ?? pkg.exports;
+    const resolvesEntry = (value: any): boolean => {
+      if (typeof value === 'string') return value === './' + entry;
+      if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
+      const condition = Object.keys(value).find(k => ['node', 'require', 'default', 'node-addons'].includes(k));
+      return !!condition && resolvesEntry(value[condition]);
+    };
+    const packed = (value: any): boolean => typeof value === 'string'
+      ? value.startsWith('./dist/') && names.includes(value.slice(2))
+      : !!value && typeof value === 'object' && Object.values(value).every(packed);
+    if (!resolvesEntry(rootExport) || !packed(pkg.exports)) return null;
+  }
   return hash(JSON.stringify([...names].sort().map(name => [name, hash(fs.readFileSync(safePath(path.join(root,name))))])));
 }
 
@@ -188,10 +205,25 @@ export function verifyPackage(to: string, build: string, modules: string[] = [],
   return publicationHash(to, actual);
 }
 
+// Load only during trusted verification. Project npm's file list into a clean
+// directory so an unpublished local source file cannot satisfy a require.
+function loadPublication(to: string, build: string) {
+  const root = fs.mkdtempSync(path.join(build, '.packed-'));
+  for (const name of packedFiles(to)) {
+    const dest = path.join(root, name);
+    fs.mkdirSync(path.dirname(dest), { recursive: true });
+    fs.copyFileSync(safePath(path.join(to, name)), dest);
+  }
+  const result = spawnSync(process.execPath, ['-e', 'require(process.cwd())'], {
+    cwd: root, timeout: 30000, stdio: 'ignore'
+  });
+  if (result.status !== 0) throw new Blocked('PACKED_HOOK_LOAD_FAILED');
+}
+
 export async function verify(file: string, scoped: boolean | 'presentation', integration: boolean, records?: string, scenarios?: string, diagnosticShadow = false) {
   let shadow: ReturnType<typeof runRecordPortal> = undefined;
   let evidence;
-  let verifiedPublication: string;
+  let verifiedPublication: string | null;
   const { review, manifest, applied, planHash } = reviewed(file);
   const { plan } = review;
   const { to, out } = plan;
@@ -291,6 +323,7 @@ export async function verify(file: string, scoped: boolean | 'presentation', int
       [...plan.providers.map(p => p.target), ...(review.presentation.theme ? [themeFile] : []), ...(expected.upgradeName ? [upgradeFile] : [])],
       [...review.presentation.files.keys()]
     );
+    if (verifiedPublication) loadPublication(to, build);
     const summary = readJson(path.join(out, 'summary.json'));
     if (!isEqual(summary.forms, JSON.parse(JSON.stringify(expected.summary)))) throw new Blocked('STALE_SUMMARY');
     const probes = scenarios ?? path.join(out, 'record-scenarios.json');
