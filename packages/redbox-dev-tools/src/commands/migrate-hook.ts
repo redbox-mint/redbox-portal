@@ -117,7 +117,7 @@ export function registerHookMigration(program: Command) {
               const evidence = await verify(options.plan, scope, !!options.integration, options.records, options.recordScenarios, options.diagnosticShadow);
               result.shapes = evidence.name;
               if (!scope && !options.diagnosticShadow) Object.assign(result, { receipt: {
-                planHash: evidence.planHash, destinationHash: evidence.destinationHash,
+                publicationHash: evidence.publicationHash, planHash: evidence.planHash, destinationHash: evidence.destinationHash,
                 scenarioHash: evidence.scenarioHash ?? null, decisionHash: evidence.decisionHash,
                 dashboardHash: evidence.dashboardHash, indexHash: evidence.indexHash,
                 verifiedAt: new Date().toISOString(), hook: true,

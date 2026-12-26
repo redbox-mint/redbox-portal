@@ -1,3 +1,5 @@
+import { dashboardProof } from '../../src/hook-migration/dashboard-proof';
+import { publicationHash } from '../../src/hook-migration/verify';
 import { strict as assert } from 'node:assert';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
@@ -16,6 +18,20 @@ import { Capture, Trial, deployment } from '../../src/hook-migration/deployment'
 
 describe('cutover rehearsal evidence', function () {
   this.timeout(90000);
+  it('requires exact initialiser evidence for additions and retains reviewed targets', () => {
+    const { fingerprint } = require('@researchdatabox/redbox-core/dist/configmodels/DashboardSettings');
+    const draft = { searchable: true };
+    const review = { tableConfig: { rowConfig: [] }, searchable: false };
+    const proof = (rdmp: object, initialised: string[] = []) =>
+      dashboardProof('default', 'brand', { workflows: { rdmp } }, { initialised });
+    const expected = proof({ draft });
+    const seeds = [fingerprint(['brand', ['workflows', 'rdmp', 'review'], review])];
+    assert.equal(proof({ draft, review }, seeds), expected);
+    assert.notEqual(proof({ draft, review }), expected);
+    assert.notEqual(proof({ draft }, seeds), expected);
+    assert.notEqual(proof({ draft, review: {} }, seeds), expected);
+    assert.notEqual(proof({ draft: {}, review }, seeds), expected);
+  });
   it('matches rc nesting and shipped direct environment aliases', () => {
     for (const name of [
       'sails_agendaQueue__options__db',
@@ -163,6 +179,9 @@ describe('cutover rehearsal evidence', function () {
       publish(opts.out, reports);
       const plan = file('review/plan.json');
       await apply(plan, false, false);
+      const compiled = file('new/dist/index.js');
+      fs.mkdirSync(path.dirname(compiled), { recursive: true });
+      fs.writeFileSync(compiled, 'module.exports = {};');
       const context = reviewed(plan);
       const log = file('trials.json');
       assert(!cutover(plan).ready);
@@ -207,6 +226,7 @@ describe('cutover rehearsal evidence', function () {
         dashboards: [...before.dashboards!, config],
         collections: [...before.collections, { ...before.collections[0], name: 'dashboardconfiguration' }],
       };
+      const verifiedPublication = publicationHash(file('new'));
       const runs: Trial[] = [];
       const check = () => {
         write('trials.json', { windowSeconds: 100, runs });
@@ -236,6 +256,7 @@ describe('cutover rehearsal evidence', function () {
             scenarioHash: hash(json(readScenarios(file('review/record-scenarios.json')))),
             planHash: context.planHash,
             destinationHash: context.review.plan.destinationHash,
+            publicationHash: verifiedPublication,
             verifiedAt: date(offset + 20),
             hook: true,
             data: true,
@@ -283,6 +304,10 @@ describe('cutover rehearsal evidence', function () {
         assert.match(result.markdown, /Disabled unlocked recurring schedules — MoveCompletedJobsToHistory/);
         assert.equal(result.results[0].counts.intentionallyExcluded, 1);
       }
+      fs.writeFileSync(compiled, 'module.exports = {old:true};');
+      const stale = check();
+      assert(!stale.ready && stale.results.every(result => result.issues.includes('STALE_DIST')));
+      fs.writeFileSync(compiled, 'module.exports = {};');
       write('review/record-scenarios.json', [{ ...scenarios[0], denied: 'Researcher' }]);
       assert(!check().ready);
       write('review/record-scenarios.json', scenarios);
@@ -343,7 +368,13 @@ describe('cutover rehearsal evidence', function () {
           ],
         };
         const compare = (index: object) =>
-          deployment(withIndex(legacy), withIndex(index, post as Capture), run, undefined, dashboardReview(reviewedPlan)!.expected);
+          deployment(
+            withIndex(legacy),
+            withIndex(index, post as Capture),
+            run,
+            undefined,
+            dashboardReview(reviewedPlan)!.expected
+          );
         assert.deepEqual(compare(valid), []);
         for (const patch of [
           { unique: false },

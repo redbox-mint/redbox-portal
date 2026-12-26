@@ -475,6 +475,19 @@ describe('DashboardConfigService', function () {
       expect(store.docs[0].configData.workflows.rdmp.draft.tableConfig.rowConfig).to.deep.equal([]);
     });
 
+    it('records only the added target alongside its initial settings on a migrated brand', async function () {
+      await service.initialiseAfterBootstrap();
+      const doc = store.docs[0];
+      doc.provenance = { migration: { inputFingerprint: 'reviewed' } };
+      delete doc.configData.workflows.rdmp.review;
+      await service.initialiseAfterBootstrap();
+      await service.initialiseAfterBootstrap();
+      expect(doc.provenance.migration).to.deep.equal({
+        inputFingerprint: 'reviewed',
+        initialised: [fingerprint([String(brand.id), ['workflows', 'rdmp', 'review'], doc.configData.workflows.rdmp.review])]
+      });
+    });
+
     it('is not ready when an existing installation has not been migrated', async function () {
       mockSails.models.migration.findOne = sinon.stub().resolves(undefined);
       await service.initialiseAfterBootstrap();

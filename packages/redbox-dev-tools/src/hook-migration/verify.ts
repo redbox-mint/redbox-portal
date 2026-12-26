@@ -150,6 +150,11 @@ function packedFiles(root: string) {
   return names;
 }
 
+// Use the same npm file selection and byte checks during verification and cutover.
+export function publicationHash(root: string, names = packedFiles(root)) {
+  return hash(JSON.stringify([...names].sort().map(name => [name, hash(fs.readFileSync(safePath(path.join(root,name))))])));
+}
+
 // Inspect npm's real publication set, including files excluded from the build inventory.
 export function verifyPackage(to: string, build: string, modules: string[] = [], resources: string[] = []) {
   const actual = packedFiles(to);
@@ -180,11 +185,13 @@ export function verifyPackage(to: string, build: string, modules: string[] = [],
       ))
   )
     throw new Blocked('STALE_DIST');
+  return publicationHash(to, actual);
 }
 
 export async function verify(file: string, scoped: boolean | 'presentation', integration: boolean, records?: string, scenarios?: string, diagnosticShadow = false) {
   let shadow: ReturnType<typeof runRecordPortal> = undefined;
   let evidence;
+  let verifiedPublication: string;
   const { review, manifest, applied, planHash } = reviewed(file);
   const { plan } = review;
   const { to, out } = plan;
@@ -278,7 +285,7 @@ export async function verify(file: string, scoped: boolean | 'presentation', int
     await verifyServiceRuntime(build, plan.providers, config);
     await verifyForms(core, forms, merged, review.bootstrapSeeds);
     await verifyBootstrap(core, review, config, merged, forms);
-    verifyPackage(
+    verifiedPublication = verifyPackage(
       to,
       build,
       [...plan.providers.map(p => p.target), ...(review.presentation.theme ? [themeFile] : []), ...(expected.upgradeName ? [upgradeFile] : [])],
@@ -315,5 +322,5 @@ export async function verify(file: string, scoped: boolean | 'presentation', int
   if (!current.applied || current.planHash !== planHash || current.review.plan.destinationHash !== plan.destinationHash)
     throw new Blocked('STALE_RESULT');
   if (!isEqual(approvals, approvalHashes(current.review.plan))) throw new Blocked('STALE_RESULT');
-  return { ...evidence, ...approvals, planHash, destinationHash: plan.destinationHash, live: plan.live, shadow, runtimeChecked: !diagnosticShadow && evidence.runtimeRequested && !evidence.blocked };
+  return { ...evidence, publicationHash: verifiedPublication, ...approvals, planHash, destinationHash: plan.destinationHash, live: plan.live, shadow, runtimeChecked: !diagnosticShadow && evidence.runtimeRequested && !evidence.blocked };
 }

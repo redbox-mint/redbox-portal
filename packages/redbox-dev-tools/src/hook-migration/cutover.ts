@@ -1,3 +1,4 @@
+import { publicationHash } from './verify';
 import { sailsPath } from './sails-path';
 import { seeds } from './seed-inventory';
 import { approvalHashes, dashboardReview } from './review-inputs';
@@ -23,6 +24,7 @@ const receipt = z.strictObject({
   indexHash: z.string(),
   planHash: z.string(),
   destinationHash: z.string(),
+  publicationHash: z.string(),
   verifiedAt: z.iso.datetime(),
   hook: z.literal(true),
   data: z.boolean(),
@@ -196,6 +198,14 @@ export function cutover(file: string, evidence?: string, dry = false, scenarios?
   const runs = log.success ? log.data.runs : [];
   const window = log.success ? (log.data.windowSeconds ?? 0) : 0;
   if (!log.success) portal.add('MISSING_OR_INVALID_LOG');
+  let publication: string | undefined;
+  if (runs.length && applied) {
+    try {
+      publication = publicationHash(plan.to);
+    } catch {
+      hook.add('PACKAGE_REVIEW');
+    }
+  }
   const dashboards = dashboardReview(plan);
   const approvals = approvalHashes(plan, dashboards);
   let scenarioHash: string | undefined;
@@ -223,6 +233,7 @@ export function cutover(file: string, evidence?: string, dry = false, scenarios?
       const verification = readJson(path.join(dir, i + 1 + '.verify.json'));
       const proof = receipt.parse(verification.receipt);
       const at = Date.parse(proof.verifiedAt);
+      if (proof.publicationHash !== publication) issues.push('STALE_DIST');
       verified =
         verification.operation === 'verify' &&
         verification.hook === 'verified (config)' &&
@@ -230,6 +241,7 @@ export function cutover(file: string, evidence?: string, dry = false, scenarios?
         verification.presentation === 'offline checks passed' &&
         proof.planHash === planHash &&
         proof.destinationHash === plan.destinationHash &&
+        proof.publicationHash === publication &&
         at >= start &&
         at <= end;
       enforced =

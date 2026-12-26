@@ -1201,7 +1201,8 @@ elsewhere before regenerating. The CLI never starts, stops, backs up or connects
    both restored copies. The report contains settings. Keep it private. Each brand must
    match its preflight fingerprint and resolve every mandatory finding. Post-upgrade
    inventory checks the published settings and migration provenance by digest. A missing
-   document or bootstrap defaults block cutover. For an index replacement, specify the approved name, which can reuse the
+   document or bootstrap defaults block cutover. Extra targets from refreshed definitions
+   must match the brand, target and settings fingerprints recorded at initialisation. For an index replacement, specify the approved name, which can reuse the
    original name. The supported definition is a plain unique ascending compound index on
    `name` then `branding`, without sparse, partial, hidden, TTL or collation options.
 3. Follow the printed sequence. During run N (starting at 1), redirect the complete stdout of
@@ -1209,7 +1210,8 @@ elsewhere before regenerating. The CLI never starts, stops, backs up or connects
    into `private/N.verify.json`. Use the reviewed record scenarios and enforce mode. A live inventory
    keeps verify at exit 2 pending portal checks. Only a successful full verification produces the
    required receipt. Scoped, shadow, stale or offline results cannot authorise release.
-   Both qualifying receipts must match the current record scenarios, plan decisions
+   Both qualifying receipts must match the current npm publication (including compiled
+   files under `dist`), record scenarios, plan decisions
    (including consumer reviews), dashboard resolutions and index decisions. If you supply
    `--record-scenarios` to verify, supply that same path to cutover. Repeat both rehearsals
    after any change to these inputs.

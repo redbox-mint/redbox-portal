@@ -825,21 +825,34 @@ export namespace Services {
         const missing = catalogue.targets.filter((t) => !getTargetSettings(doc.configData, t.target));
         const seeds = missing.length || !doc.configData.contexts || Object.keys(doc.configData.contexts).length === 0 ? await this.computeSeeds(brand) : null;
         const next = _.cloneDeep(doc.configData) as DashboardConfigurationData;
+        // Record only targets actually seeded by this revision, atomically with
+        // their settings. Cutover can then distinguish refreshed definitions
+        // from unreviewed edits without exposing configuration values.
+        const migration = doc.provenance.migration as AnyRecord | undefined;
+        const initialised = [...((migration?.initialised ?? []) as string[])];
+        const recordSeed = (path: string[], settings: unknown) => {
+          if (migration) initialised.push(fingerprint([String(brand.id), path, settings]));
+        };
         let added = 0;
         for (const info of missing) {
-          setTargetSettings(next, info.target, getTargetSettings(seeds!.data, info.target) ?? builtInDashboardSettings());
+          const t = info.target;
+          const settings = getTargetSettings(seeds!.data, t) ?? builtInDashboardSettings();
+          setTargetSettings(next, t, settings);
+          recordSeed(t.kind === 'workflow' ? ['workflows', t.recordType, t.stage] : ['views', t.view, t.step], settings);
           added++;
         }
         for (const [mode, context] of Object.entries(seeds?.data.contexts ?? {})) {
           if (!Object.prototype.hasOwnProperty.call(next.contexts, mode)) {
             next.contexts[mode] = context;
+            recordSeed(['contexts', mode], context);
             added++;
           }
         }
         if (added === 0) {
           return 0;
         }
-        if (await this.conditionalUpdate(doc, next)) {
+        const provenance = migration ? { ...doc.provenance, migration: { ...migration, initialised } } : undefined;
+        if (await this.conditionalUpdate(doc, next, provenance)) {
           sails.log.verbose(`DashboardConfigService: initialised ${missing.length} dashboard target(s) for brand ${brand.name}.`);
           return missing.length;
         }
