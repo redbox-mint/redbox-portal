@@ -1,19 +1,23 @@
 # FM-005 conditional-assertion scan reconciliation
 
-Source SHA-256: `f5587f6de24792b50e1357ac456f50e60a46c7d3f4fa775441dd53a52246fc20`
+Source SHA-256: `fd223b3af4adfd0b23d7625f90731095ba6abeffd4df2468f9d37b14771898f8`
 
-Express baseline `0c03dbaa1e7542629dcac6068e3b97c69c7c239f` with the trial09 review overlay. The digest identifies the scanned inputs. Run `FM-005-assertion-scan.cjs --check` against those inputs.
+F2 candidate on F1 `56978ceb8c87dc2d149f74569f2d5e1e562e0e9c`, including FM-013. Run `FM-005-assertion-scan.cjs --check` against the matching tracked inputs.
 
-Scanned **1,815 files** with zero parse errors. Reconciled **5,473 sites / 885 files**, **F 2747**, **G 80**, **O 2616**, **P 28**, **H 2**, **0 unclassified**. **638 files** have open sites. Nested sites overlap. Counts measure source locations, not independent defects, tests or passes.
+Scanned **1,830 files** with zero parse errors. Ledger coverage is **5,803 sites / 896 files**, **F 2892**, **G 80**, **O 2801**, **P 28**, **H 2**, **0 unclassified**. **648 files** have open sites. Nested sites overlap. These counts describe source locations only. Execution and the scanner recheck remain separate.
 
 | Family | F | G | O | P | H | Total |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
 | Angular | 342 | 22 | 244 | 0 | 0 | 608 |
 | Bruno | 1 | 0 | 42 | 0 | 0 | 43 |
-| Mocha/other JS test sources | 2372 | 55 | 2279 | 28 | 2 | 4736 |
+| Mocha/other JS test sources | 2517 | 55 | 2464 | 28 | 2 | 5066 |
 | Playwright/harness | 32 | 3 | 51 | 0 | 0 | 86 |
 
-## Decision record
+## F2 decision record
+
+The F1 ledger retains all 5,473 dispositions below. The additional **330 sites in 11 files** comprise **F 145** and **O 185**. For F, each scanner for-of expression matches the source immediately after `of` through the closing parenthesis. Its direct array starts with a string, boolean, numeric literal, nested array or object. A trailing `as const` preserves cardinality. This excludes aliases, holes and leading spreads. The loop has input if reached. Enclosing guards, fixture completeness and assertion execution require separate evidence. All other new sites remain open.
+
+## F1 decision record
 
 - **283 sites** in the retained review group (**F 170**, **G 77**, **O 6**, **P 28**, **H 2**).
 - **9 sites** in the reopened dependency group (**F 0**, **G 0**, **O 9**, **P 0**, **H 0**).
@@ -29,11 +33,11 @@ Only byte-identical files against `687880e63e724c5ebe5276f9fb2188486005ee25` wit
 - **P** records explicit profile or optional behavior. Exercise required enabled variants separately.
 - **H** records harness work. Require caller outcomes and deadlines separately.
 
-## Extension loading
+## Historical F1 extension loading
 
 In `packages/redbox-core/test/extensions/loading.test.ts`, the two formerly unguarded discovery loops now check length and sorted identities before invoking handlers. The expected manifests come from the fixtures, independently of discovery. Trial09 reported eleven passing loading tests. Each of the two real-fixture cases rejected empty, truncated, duplicate and wrong-name discovery. The valid paths made five checks for normalization and thirteen for conditional exports, including two manifest checks apiece. These results address those cases only. Historical omission observations describe the earlier source.
 
-## Site ledger
+## F1 site ledger
 
 Coordinates are one-based line and column. Each row groups a single source and disposition.
 
@@ -2141,3 +2145,40 @@ Coordinates are one-based line and column. Each row groups a single source and d
 | `test/tooling/saved-grid-runner.test.cjs` | `17:3` | O | Array expression outside the direct literal rule. Establish fixed case membership or compare the expanded cases with an independent manifest. |
 | `test/tooling/saved-grid-runner.test.cjs` | `29:3, 37:3, 89:3, 91:3` | F | Direct array with a definite first element. Preserve the case list and verify nested outcomes independently. |
 | `test/tooling/saved-grid-runner.test.cjs` | `115:5` | O | Branch may be bypassed. Assert the expected discriminator and outcome for each required branch. |
+
+## F2 additional sites
+
+<!-- prettier-ignore -->
+| Source (repository relative) | Sites (line:column) | Class | Basis / required disposition |
+| --- | --- | --- | --- |
+| `packages/redbox-core/test/http/fastify/F1LifecycleParity.test.ts` | `116:3` | F | Direct nonempty array at the loop. Fixed iteration input only. |
+| `packages/redbox-core/test/http/fastify/FastifyClose.test.ts` | `393:7, 683:11, 757:9, 759:11, 909:13, 914:20, 948:7, 1121:17, 1273:30, 1285:21, 1429:7, 1443:9, 1486:11, 1817:7, 2174:7, 2505:7, 2512:9, 2515:11, 2531:9, 2553:7, 2555:7, 2562:7, 2641:9, 2668:9, 2672:9, 2677:9, 2680:16, 2685:11, 2686:11, 2823:5, 2937:13, 2940:15, 3108:13, 3116:13, 3122:13, 3127:13, 3129:13, 3130:13, 3132:13, 3133:13, 3155:7, 3157:7, 3296:11, 3318:11, 3320:15, 3358:7` | O | Require the intended branch and an independent assertion for each expected outcome. |
+| `packages/redbox-core/test/http/fastify/FastifyClose.test.ts` | `514:3, 591:7, 682:9, 726:3, 808:3, 809:5, 887:3, 1096:3, 1179:3, 1246:3, 1349:3, 1455:3, 1551:3, 1631:3, 1735:3, 1788:3, 1905:3, 2133:3, 2192:3, 2263:5, 2582:3, 2695:3, 2849:3, 2850:5, 2851:7, 2852:9, 3046:3, 3251:3, 3374:3, 3435:7, 3458:3` | F | Direct nonempty array at the loop. Fixed iteration input only. |
+| `packages/redbox-core/test/http/fastify/FastifyClose.test.ts` | `515:5, 608:3, 653:13, 705:3, 750:3, 751:5, 1097:5, 1247:5, 2426:3, 2663:3, 2958:3, 2959:5, 3109:15, 3181:3` | O | Verify expected membership and require the loop body to run for every intended case. |
+| `packages/redbox-core/test/http/fastify/FastifyHost.test.ts` | `139:3, 213:3, 329:11, 425:5, 575:3, 675:3, 803:3` | F | Direct nonempty array at the loop. Fixed iteration input only. |
+| `packages/redbox-core/test/http/fastify/FastifyHost.test.ts` | `148:9, 181:13, 220:9, 351:15, 352:15, 355:17, 357:15, 613:9, 617:16, 722:7, 730:7, 889:9` | O | Require the intended branch and an independent assertion for each expected outcome. |
+| `packages/redbox-core/test/http/fastify/FastifyHost.test.ts` | `320:3, 323:7, 331:13, 513:5` | O | Verify expected membership and require the loop body to run for every intended case. |
+| `packages/redbox-core/test/http/fastify/FastifyHostSurvival.test.ts` | `74:9, 153:7, 174:7, 176:9` | F | Direct nonempty array at the loop. Fixed iteration input only. |
+| `packages/redbox-core/test/http/fastify/FastifyHostSurvival.test.ts` | `120:3, 142:9, 189:7, 239:5` | O | Verify expected membership and require the loop body to run for every intended case. |
+| `packages/redbox-core/test/http/fastify/FastifyHostSurvival.test.ts` | `141:7` | O | Require the intended branch and an independent assertion for each expected outcome. |
+| `packages/redbox-core/test/http/fastify/composition.test.ts` | `108:3, 146:9, 242:5, 267:5, 405:3` | F | Direct nonempty array at the loop. Fixed iteration input only. |
+| `packages/redbox-core/test/http/fastify/composition.test.ts` | `252:5, 303:3` | O | Verify expected membership and require the loop body to run for every intended case. |
+| `packages/redbox-core/test/http/fastify/composition.test.ts` | `483:9` | O | Require the intended branch and an independent assertion for each expected outcome. |
+| `packages/redbox-core/test/http/fastify/head-audit.test.ts` | `100:5, 121:9, 142:5, 143:7, 162:3, 290:3, 468:3, 469:5, 470:7, 509:3` | O | Verify expected membership and require the loop body to run for every intended case. |
+| `packages/redbox-core/test/http/fastify/head-audit.test.ts` | `109:5, 116:7, 255:9, 271:7, 349:7, 471:9, 472:11, 473:13, 510:5` | F | Direct nonempty array at the loop. Fixed iteration input only. |
+| `packages/redbox-core/test/http/fastify/head-audit.test.ts` | `124:11, 191:7, 226:9, 231:9, 232:11, 244:7` | O | Require the intended branch and an independent assertion for each expected outcome. |
+| `packages/redbox-core/test/http/fastify/head-audit.test.ts` | `484:19` | O | Force the expected error and require rejection if the operation succeeds. |
+| `packages/redbox-core/test/http/fastify/inventory-fixture.ts` | `53:3, 58:5, 104:5, 105:5, 108:7, 131:5, 176:5, 185:5, 187:9, 190:9, 202:5` | O | Require the intended branch and an independent assertion for each expected outcome. |
+| `packages/redbox-core/test/http/fastify/inventory-fixture.ts` | `129:3, 186:7, 210:3` | O | Verify expected membership and require the loop body to run for every intended case. |
+| `packages/redbox-core/test/http/fastify/inventory-overlaps.test.ts` | `49:5, 65:5, 71:5, 110:9, 138:9` | O | Verify expected membership and require the loop body to run for every intended case. |
+| `packages/redbox-core/test/http/fastify/inventory-overlaps.test.ts` | `97:3, 98:5` | F | Direct nonempty array at the loop. Fixed iteration input only. |
+| `packages/redbox-core/test/http/fastify/inventory-overlaps.test.ts` | `125:9` | O | Require the intended branch and an independent assertion for each expected outcome. |
+| `packages/redbox-core/test/http/fastify/registration.test.ts` | `260:3, 293:3, 316:3, 325:3, 354:3` | F | Direct nonempty array at the loop. Fixed iteration input only. |
+| `packages/redbox-core/test/http/fastify/registration.test.ts` | `377:5` | O | Verify expected membership and require the loop body to run for every intended case. |
+| `packages/redbox-core/test/http/fastify/routes-differential.test.ts` | `259:3, 487:3, 492:9, 526:3, 541:9, 547:11, 642:9, 670:7, 679:11, 680:13, 733:9, 734:11, 756:17, 757:19, 813:3, 814:5, 815:7, 884:3, 992:11, 1010:11, 1346:9, 1362:5, 1424:9, 1459:3, 1509:15, 1510:17, 1512:19` | O | Verify expected membership and require the loop body to run for every intended case. |
+| `packages/redbox-core/test/http/fastify/routes-differential.test.ts` | `451:3, 562:13, 566:13, 569:15, 571:13, 578:15, 658:15, 661:15, 697:15, 700:15, 1220:11, 1258:13, 1526:21, 1527:21` | O | Require the intended branch and an independent assertion for each expected outcome. |
+| `packages/redbox-core/test/http/fastify/routes-differential.test.ts` | `572:13, 597:3, 604:3, 614:9, 622:11, 643:11, 730:3, 731:5, 735:13, 816:9, 817:11, 818:13, 840:19, 885:5, 886:7, 887:9, 888:11, 931:3, 932:5, 938:11, 939:13, 949:11, 1018:13, 1035:7, 1036:9, 1055:15, 1070:5, 1085:3, 1100:9, 1101:11, 1113:3, 1118:9, 1182:3, 1212:3, 1213:5, 1214:7, 1278:7, 1314:3, 1381:5, 1404:3, 1460:5, 1461:7, 1462:9, 1549:3, 1550:5, 1551:7, 1564:7, 1594:13, 1595:15, 1620:3` | F | Direct nonempty array at the loop. Fixed iteration input only. |
+| `packages/redbox-core/test/http/fastify/routes-differential.test.ts` | `749:17, 833:19, 902:17, 1050:15, 1469:15` | O | Force the expected error and require rejection if the operation succeeds. |
+| `packages/redbox-core/test/http/fastify/routes.test.ts` | `90:5, 152:7, 197:3, 225:3, 279:7, 292:7, 303:7, 315:3, 318:9, 331:7, 340:3, 381:5, 382:7, 390:3, 412:3, 420:5, 426:5, 431:3, 432:5, 433:7, 441:11, 451:3, 506:5, 522:5, 564:3, 615:5, 633:5, 748:5, 756:5, 757:7, 817:9` | F | Direct nonempty array at the loop. Fixed iteration input only. |
+| `packages/redbox-core/test/http/fastify/routes.test.ts` | `104:5, 117:5, 144:5, 233:3, 246:9, 255:13, 376:3, 378:7, 402:9` | O | Verify expected membership and require the loop body to run for every intended case. |
+| `packages/redbox-core/test/http/fastify/routes.test.ts` | `156:7, 253:11, 256:15, 257:15, 260:13, 405:11, 528:7, 577:9` | O | Require the intended branch and an independent assertion for each expected outcome. |
