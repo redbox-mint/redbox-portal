@@ -803,15 +803,24 @@ async function dateExtrema(db) {
           },
         }),
       };
-      await verifyResults(
-        db,
-        table,
-        fixed,
-        fixed,
-        [{ before: { ...before, filter: [] }, after: { ...after, filter: [] } }],
-        rules,
-        db.collection('prior')
+      const prior = db.collection('prior');
+      const window = { before: { ...before, filter: [] }, after: { ...after, filter: [] } };
+      // Only the direct query sees this CSV-sensitive value. An exposed
+      // report must still detect it when linked alongside the fixed one.
+      await records.updateOne({ redboxOid: 'oid0' }, { $set: { 'metadata.title': '+outside the report' } });
+      await verifyResults(db, table, fixed, fixed, [window], rules, prior);
+      await assert.rejects(
+        verifyResults(db, table, fixed, fixed, [window, { before, after }], rules, prior),
+        /CSV escaping/
       );
+      await records.updateOne({ redboxOid: 'oid0' }, { $set: { 'metadata.title': 'Study 0' } });
+      // A synthetic upper bound shares its path with a static lower bound.
+      const upper = {
+        ...query,
+        mongoQuery: JSON.stringify({ 'metaMetadata.type': 'rdmp', [path]: { '>': '2020-01-01T12:00:00.000Z' } }),
+        queryParams: JSON.stringify({ before: JSON.parse(fixed.queryParams).before }),
+      };
+      await verifyResults(db, table, upper, upper, [window, { before, after }], rules, prior);
     }
     // Force both engines to omit the same endpoint. Agreement alone must
     // not be sufficient for the full-range report to pass.

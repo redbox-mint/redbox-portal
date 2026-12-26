@@ -1,6 +1,7 @@
 import {
   checkQueryDefinition,
   checkSemantics,
+  coverageInputs,
   dateValue,
   parameterGrid,
   textRangeBound,
@@ -13,6 +14,25 @@ import { reportTemplate, validateConsumer } from '../../src/loader/ConsumerOutpu
 import { renderTemplate } from '../../src/loader/LegacyTemplate';
 
 describe('reviewed upgrades', () => {
+  it('retains static operators and unexposed defaults when excluding synthetic bounds', () => {
+    const path = 'metadata.createdOn';
+    const first = { path, queryType: '>=', defaultValue: '2021-01-01' };
+    const last = { path, queryType: '<' };
+    const ranges = new Set(['first', 'last']);
+    for (const fixed of [{ '>=': '2021-01-01', '!=': '2022-01-01' }, { '<': '2024-01-01' }]) {
+      const config = { mongoQuery: { [path]: fixed }, queryParams: { first, last } };
+      const inputs = coverageInputs(config, { last: '2030-01-01' }, ranges);
+      assert.deepEqual(inputs.criteria, { [path]: fixed });
+      assert.deepEqual(inputs.definitions, { first });
+      assert.deepEqual(inputs.values, {});
+      assert.deepEqual(config.queryParams, { first, last });
+    }
+    assert.deepEqual(
+      coverageInputs({ mongoQuery: { [path]: null }, queryParams: { first, last } }, { first: 'a', last: 'z' }, ranges)
+        .criteria,
+      {}
+    );
+  });
   it('covers both lexical endpoints for single and paired text bounds', () => {
     for (const [first, last] of [
       ['Apple', 'Zebra'],

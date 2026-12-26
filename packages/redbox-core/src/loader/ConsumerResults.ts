@@ -1,6 +1,6 @@
 import { compareCells, validateConsumer, type ReportPair } from './ConsumerOutput';
 import { legacyQuery } from './V4NamedQuery';
-import { cloneDeep, isEqual } from 'lodash';
+import { cloneDeep, get, isEqual, isPlainObject, unset } from 'lodash';
 import type { Collection, Db, Document } from 'mongodb';
 import type { UpgradeRule } from './ReviewedUpgrade';
 import { auditPaths } from './ConsumerPaths';
@@ -130,6 +130,23 @@ export function* parameterGrid(axes: Map<string, (string | undefined)[]>) {
   }
 }
 
+// Begin with the unbound query. Operator objects here are static, even
+// when a synthetic parameter will use the same field. Omit the synthetic
+// operator at binding time and clear only scalar placeholders it replaces.
+export function coverageInputs(config: Document, params: Document, ranges: Set<string>) {
+  const criteria = cloneDeep(config.mongoQuery);
+  const definitions = cloneDeep(config.queryParams);
+  const values = { ...params };
+  const exposed = [...ranges].filter(key => params[key] !== undefined);
+  for (const key of exposed) {
+    const { path } = definitions[key];
+    if (!isPlainObject(get(criteria, path))) unset(criteria, path);
+    delete definitions[key];
+    delete values[key];
+  }
+  return { criteria, definitions, values, exposed };
+}
+
 // Compare pre-write documents to live results. Keep a stable
 // tie breaker for pagination, including queries without a configured sort.
 export async function verifyResults(
@@ -200,17 +217,7 @@ export async function verifyResults(
     let expected: Document | undefined;
     let remaining = 0;
     if (bound === full && ranges.size) {
-      const criteria = cloneDeep(config.mongoQuery);
-      const definitions = cloneDeep(config.queryParams);
-      const values = { ...params };
-      // Remove only the synthetic bounds sent by this report. Resolve
-      // unexposed defaults afterwards, even if they share a path.
-      const exposed = [...ranges].filter(key => params[key] !== undefined);
-      for (const key of exposed) {
-        service.unsetIgnoredQueryParameter(criteria, definitions[key]);
-        delete definitions[key];
-        delete values[key];
-      }
+      const { criteria, definitions, values, exposed } = coverageInputs(config, params, ranges);
       service.setParamsInQuery(criteria, definitions, values);
       const fixed = service.toNativeMongoCriteria(service.flattenDeepTargetCriteria(criteria), definitions);
       const populated = exposed.map(key => ({ [config.queryParams[key].path]: { $exists: true, $nin: [null, ''] } }));
@@ -262,7 +269,9 @@ export async function verifyResults(
             if (!fields.size) uncovered.delete(rule);
           }
         }
-        for (const pair of selected ? [selected] : reports) compareCells(renderer, pair, before, row, differences);
+        // A direct named query may return rows outside every linked
+        // report's default window. Only render rows selected by this report.
+        if (selected) compareCells(renderer, selected, before, row, differences);
         offset++;
       }
       if (offset === total) break;
