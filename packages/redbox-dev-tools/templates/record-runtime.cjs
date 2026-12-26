@@ -46,12 +46,18 @@ function submissions(probe) {
   return writes;
 }
 
+function coverageKey(from, { operation, writeKind, to }) {
+  return JSON.stringify([operation ?? '<unnamed>', writeKind === 'create' ? '<create>' : from, to ?? '<in-place>']);
+}
+
 const roleNames = value => (Array.isArray(value) ? value : [value]);
 
 async function coverage({ records, cases }) {
   const brand = BrandingService.getDefault();
   for (const type of new Set(records.map(r => r.type))) {
     const probes = cases.filter(c => c.type === type);
+    const supplied = new Set(probes.flatMap(p => submissions(p).map(write => coverageKey(p.from, write))));
+    const required = new Map();
     const definition = await firstValueFrom(RecordTypesService.get(brand, type));
     const steps = await firstValueFrom(WorkflowStepsService.getAllForRecordTypeIncludingHidden(definition));
     assert(steps.length);
@@ -78,10 +84,6 @@ async function coverage({ records, cases }) {
           resolver.authorizeWorkflowTransition(definition, source.name, target.name, brand, actor, 'pre-save').problem
         )
           continue;
-        assert(
-          probes.some(p => p.from === source.name && p.to === target.name),
-          'Missing reachable transition probe'
-        );
         incoming.push(source);
       }
     }
@@ -112,30 +114,26 @@ async function coverage({ records, cases }) {
           actor: { authenticated: true, roles },
           authorizedTargetSteps: targetStep ? [targetStep] : [],
         });
-      // Ask for each exact form separately. Merged discovery loses the distinction
-      // between a base operation and a same-named operation on another form.
-      for (const kind of step.starting ? ['update', 'create'] : ['update']) {
-        const base = await discover(kind);
-        const names = new Set(base.map(op => op.name));
-        for (const name of Object.keys(declared)) assert(names.has(name));
-        for (const name of names) {
-          assert(
-            sources.some(p => p.operation === name && !p.to),
-            'Missing in-place operation probe'
-          );
+      // Named operations and the default submission can use different
+      // validator groups even for the same source and destination.
+      const requireContext = async (source, writeKind, to) => {
+        const operations = await discover(writeKind, to, source);
+        const names = new Set(operations.map(op => op.name));
+        if (!to) for (const name of Object.keys(declared)) assert(names.has(name));
+        for (const operation of [undefined, ...names]) {
+          const key = coverageKey(source, { operation, writeKind, to });
+          required.set(key, to ? 'Missing reachable transition probe' : 'Missing in-place operation probe');
         }
-      }
-      // The candidate uses the destination form. Supply the source separately
-      // and ask core about each reachable pair, including first saves.
+      };
+      await requireContext(from, 'update');
+      if (step.starting) await requireContext(from, 'create');
       for (const source of reachable.get(from)) {
-        const incoming = probes.filter(p => p.from === source.name && p.to === from);
-        for (const kind of source.starting ? ['transition', 'create'] : ['transition']) {
-          const operations = await discover(kind, from, source.name);
-          for (const op of operations) assert(incoming.some(p => p.operation === op.name));
-          for (const p of incoming) if (p.operation) assert(operations.some(op => op.name === p.operation));
-        }
+        await requireContext(source.name, 'transition', from);
+        if (source.starting) await requireContext(source.name, 'create', from);
       }
     }
+    for (const [key, message] of required) assert(supplied.has(key), message);
+    for (const key of supplied) assert(required.has(key), 'Unexpected operation probe');
   }
 }
 
@@ -289,7 +287,7 @@ async function exerciseProbes({ records, cases }, includeImplicitDenials = false
         };
         const user = actor(allowed, creating ? undefined : scenario.actorSource);
         const other = actor(denied, creating ? undefined : scenario.deniedActorSource);
-        const key = JSON.stringify([type, from, write, records.indexOf(sample)]);
+        const key = JSON.stringify([type, coverageKey(from, write), records.indexOf(sample)]);
         const initial = definition.workflowGuards?.initialStages;
         const prohibited = creating && initial && !initial.includes(destination.name);
         if (!outcomes.has(key))

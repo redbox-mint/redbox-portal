@@ -787,6 +787,10 @@ form in `metaMetadata.form`. In `probes.json` put the following array.
 ```json
 [{"type":"rdmp","from":"draft","to":"review","operation":"submit-review",
   "allowed":"Researcher","denied":"Guest","locked":"reserved","invalid":"title"},
+ {"type":"rdmp","from":"draft","to":"review",
+  "allowed":"Researcher","denied":"Guest","locked":"reserved","invalid":"title"},
+ {"type":"rdmp","from":"review","to":"draft",
+  "allowed":"Admin","denied":"Guest","locked":"reserved","invalid":"title"},
  {"type":"rdmp","from":"review","operation":"submit-review",
   "allowed":"Researcher","denied":"Guest","locked":"reserved","invalid":"title"},
  {"type":"rdmp","from":"review","allowed":"Admin","denied":"Guest",
@@ -803,7 +807,12 @@ context when enabled. No-edit saves require exact equality. The probe first chec
 target schema. Core resolves the effective validation groups for each operation.
 The controller must accept or reject the empty field accordingly. At least one
 probe must demonstrate a blocking validator in enforce mode.
-Include a probe for every reachable source and destination pair. Without
+For every reachable source and destination pair, supply one probe without
+`operation` and a separate probe for each permitted named operation. A named
+operation can select different validation groups. On a starting step the
+runner submits each probe separately as a create and as an existing-record
+save. It checks coverage by operation, source (including create) and target
+(including in-place). Without
 `workflowGuards.transitions`, this includes returns to earlier steps even
 when the form has no button or named operation for the return.
 For each operation available on the current form, include a separate probe

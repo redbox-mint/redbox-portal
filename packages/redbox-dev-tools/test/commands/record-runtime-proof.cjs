@@ -146,7 +146,8 @@ async function inside() {
           step,
           deleted,
           form: type === 'single' ? 'dataRecord-1.0-draft' : step,
-          metadata: type === 'rdmp' ? { title: 'Synthetic', ready: 'true' } : { title: 'Synthetic' },
+          metadata:
+            type === 'rdmp' ? { title: 'Synthetic', ready: 'true', notes: 'Synthetic' } : { title: 'Synthetic' },
         });
   for (const r of records)
     r.snapshot = {
@@ -162,16 +163,29 @@ async function inside() {
   await assert.rejects(exercise({ records: shared, cases: [...cases, approve] }));
   const inReview = { ...probe, from: 'review', to: undefined };
   const inFinal = { ...cases[1], from: 'final', to: undefined };
+  const firstTransition = { ...probe, operation: undefined };
   const all = {
     records: shared,
-    cases: [...cases, approve, create, inReview, inFinal, { ...probe, to: undefined, operation: 'save-draft' }],
+    cases: [
+      ...cases,
+      approve,
+      create,
+      inReview,
+      inFinal,
+      firstTransition,
+      { ...cases[1], operation: undefined },
+      { ...probe, operation: 'return-draft', to: undefined, invalid: 'ready' },
+      { ...probe, to: undefined, operation: 'save-draft' },
+    ],
   };
-  // All destination forms have named coverage, but draft has no named
-  // incoming operation. Omitting the unnamed review return must still fail.
+  // Omit only the review return from the unguarded workflow.
   await RecordType.update({ name: 'rdmp' }).set({ workflowGuards: {} });
   const withoutReturn = [
     ...all.cases,
     { ...cases[1], from: 'draft' },
+    { ...cases[1], from: 'draft', operation: undefined },
+    { ...probe, from: 'final', operation: undefined },
+    { ...probe, from: 'final', to: 'draft', operation: 'return-draft' },
     { ...probe, from: 'final' },
     { ...probe, from: 'final', to: 'draft', operation: undefined },
   ];
@@ -179,12 +193,22 @@ async function inside() {
   const transitions = { draft: { review: true }, review: { final: true } };
   await RecordType.update({ name: 'rdmp' }).set({
     workflowGuards: { transitions, initialStages: ['draft', 'review'] },
-    recordValidation: { mode: 'enforce', operations: { 'save-draft': { enabledValidationGroups: ['none'] } } },
+    recordValidation: {
+      mode: 'enforce',
+      operations: {
+        'save-draft': { enabledValidationGroups: ['none'] },
+        'return-draft': { enabledValidationGroups: ['none'] },
+      },
+    },
   });
   await RecordType.update({ name: 'single' }).set({ concurrentModification: { mode: 'strict' } });
   await assert.rejects(
     exercise({ ...all, cases: all.cases.filter(c => c !== inReview) }),
     /Missing in-place operation probe/
+  );
+  await assert.rejects(
+    exercise({ ...all, cases: all.cases.filter(c => c !== firstTransition) }),
+    /Missing reachable transition probe/
   );
   await exercise(all);
   await assert.rejects(
@@ -245,7 +269,23 @@ async function inside() {
   const editors = structuredClone(shared);
   for (const r of editors.filter(r => r.step === 'review'))
     r.snapshot.authorization = { editRoles: ['Researcher', 'Admin'], viewRoles: ['Researcher', 'Admin'] };
-  await exercise({ records: editors, cases: [...all.cases, reverse] });
+  const namedReturn = { ...reverse, operation: 'return-draft' };
+  const namedOnly = [...all.cases, namedReturn];
+  await assert.rejects(exercise({ records: editors, cases: namedOnly }), /Missing reachable transition probe/);
+  await exercise({ records: editors, cases: [...namedOnly, reverse] });
+  const brandForReturn = BrandingService.getDefault();
+  const admin = { username: 'rehearsal-Admin', roles: [RolesService.getRole(brandForReturn, 'Admin')] };
+  for (const write of [namedReturn, reverse]) {
+    const fresh = structuredClone(editors.find(r => r.step === 'review' && !r.deleted).snapshot);
+    delete fresh.metadata.notes;
+    fresh.metaMetadata.brandId = brandForReturn.id;
+    fresh.redboxOid = require('node:crypto').randomUUID();
+    await sails.models.record.create(fresh);
+    const { reply } = await browser(brandForReturn, 'rdmp', admin, fresh.metadata, write, fresh.redboxOid);
+    if (write.operation) assert.equal(reply.meta.outcome, 'saved');
+    else assert.equal(reply.status, 400);
+    assert.equal((await RecordsService.getMeta(fresh.redboxOid)).workflow.stage, write.operation ? 'draft' : 'review');
+  }
   // Both actors can edit. Only the creator satisfies the named save and
   // transition conditions. Neither denial may change the live or restored record.
   const mine = { condition: '<%= user.username === record.metaMetadata.createdBy %>' };
@@ -392,7 +432,15 @@ async function inside() {
       return result;
     };
     const before = await counts();
-    const response = await browser(brand, 'rdmp', actor, { title: 'Synthetic', ready: '1' }, {}, undefined, capture);
+    const response = await browser(
+      brand,
+      'rdmp',
+      actor,
+      { title: 'Synthetic', ready: '1', notes: 'Synthetic' },
+      {},
+      undefined,
+      capture
+    );
     const reply = capture ? response.reply : response;
     assert.equal(reply.meta.outcome, 'saved');
     const counter = await Counter.findOne({ name: 'ready' });
@@ -435,13 +483,21 @@ if (process.argv[2] === 'prepare') {
   t.enforceFormWritePolicy = true;
   for (const form of [draft, review]) form.metadataWritePolicy = { reserved: { readOnly: true } };
   for (const form of [draft, review]) for (const op of Object.values(form.validationOperations ?? {})) delete op.roles;
-  draft.validationOperations = { 'save-draft': { allowedTargetSteps: [], enabledValidationGroups: ['all'] } };
+  draft.validationOperations = {
+    'return-draft': { allowedTargetSteps: ['draft'], enabledValidationGroups: ['all'] },
+    'save-draft': { allowedTargetSteps: [], enabledValidationGroups: ['all'] },
+  };
   for (const form of [draft, review])
     form.componentDefinitions.push(
       JSON.parse(JSON.stringify(form.componentDefinitions[0]).replaceAll('title', 'ready'))
     );
   for (const form of [draft, review])
     form.componentDefinitions.find(c => c.name === 'ready').model.config.validators = [];
+  for (const form of [draft, review]) {
+    const notes = JSON.parse(JSON.stringify(form.componentDefinitions[0]).replaceAll('title', 'notes'));
+    if (form === review) notes.model.config.validators = [];
+    form.componentDefinitions.push(notes);
+  }
   const final = JSON.parse(JSON.stringify(review).replaceAll('review', 'final'));
   const single = {
     ...draft,

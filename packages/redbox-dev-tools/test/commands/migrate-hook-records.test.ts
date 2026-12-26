@@ -358,8 +358,12 @@ describe('runtime operation coverage', () => {
   it('requires guarded pairs even without a button or named operation', () => {
     const guards = { draft: { review: true }, review: { draft: { roles: ['Admin'] } } };
     const reverse = { ...review, to: 'draft', operation: undefined };
-    assert.equal(missingOperations('rdmp', steps, forms, {}, [draft, review, finalSave], guards).length, 1);
-    assert.deepEqual(missingOperations('rdmp', steps, forms, {}, [draft, review, finalSave, reverse], guards), []);
+    const forward = { ...draft, operation: undefined };
+    assert.equal(missingOperations('rdmp', steps, forms, {}, [draft, review, finalSave], guards).length, 2);
+    assert.deepEqual(
+      missingOperations('rdmp', steps, forms, {}, [draft, forward, review, finalSave, reverse], guards),
+      []
+    );
   });
   it('accepts an update-only probe and stock dotted form IDs', () => {
     const update = { ...draft, to: undefined, operation: 'update' };

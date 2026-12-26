@@ -175,8 +175,7 @@ export function missingOperations(
     for (const child of Object.values(value)) buttons(child, from);
   }
   for (const [from, targets] of Object.entries(transitions ?? {}))
-    for (const to of Object.keys(targets))
-      if (!probes.some(c => c.from === from && c.to === to)) requireProbe(from, undefined, to);
+    for (const to of Object.keys(targets)) requireProbe(from, undefined, to);
   const declared = new Set<string>();
   for (const [step, stage] of Object.entries(steps)) {
     const form = forms[stage.config?.form];
