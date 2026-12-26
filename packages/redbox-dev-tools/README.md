@@ -803,7 +803,9 @@ context when enabled. No-edit saves require exact equality. The probe first chec
 target schema. Core resolves the effective validation groups for each operation.
 The controller must accept or reject the empty field accordingly. At least one
 probe must demonstrate a blocking validator in enforce mode.
-Include each source and destination pair declared in `workflowGuards.transitions`.
+Include a probe for every reachable source and destination pair. Without
+`workflowGuards.transitions`, this includes returns to earlier steps even
+when the form has no button or named operation for the return.
 For each operation available on the current form, include a separate probe
 without `to`. Core applies `allowedTargetSteps` only when a target is supplied.
 Omit `operation` for an unnamed transition. Save guards apply independently

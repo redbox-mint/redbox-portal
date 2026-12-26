@@ -166,6 +166,16 @@ async function inside() {
     records: shared,
     cases: [...cases, approve, create, inReview, inFinal, { ...probe, to: undefined, operation: 'save-draft' }],
   };
+  // All destination forms have named coverage, but draft has no named
+  // incoming operation. Omitting the unnamed review return must still fail.
+  await RecordType.update({ name: 'rdmp' }).set({ workflowGuards: {} });
+  const withoutReturn = [
+    ...all.cases,
+    { ...cases[1], from: 'draft' },
+    { ...probe, from: 'final' },
+    { ...probe, from: 'final', to: 'draft', operation: undefined },
+  ];
+  await assert.rejects(exercise({ records: shared, cases: withoutReturn }), /Missing reachable transition probe/);
   const transitions = { draft: { review: true }, review: { final: true } };
   await RecordType.update({ name: 'rdmp' }).set({
     workflowGuards: { transitions, initialStages: ['draft', 'review'] },
@@ -223,7 +233,7 @@ async function inside() {
       },
     });
   await setReviewGuard({ roles: ['Researcher'] });
-  await assert.rejects(exercise(all), /probes.some/);
+  await assert.rejects(exercise(all), /Missing reachable transition probe/);
   const reverse = {
     ...probe,
     from: 'review',

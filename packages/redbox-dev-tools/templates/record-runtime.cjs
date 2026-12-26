@@ -56,8 +56,35 @@ async function coverage({ records, cases }) {
     const steps = await firstValueFrom(WorkflowStepsService.getAllForRecordTypeIncludingHidden(definition));
     assert(steps.length);
     const guards = definition.workflowGuards?.transitions;
-    for (const [from, targets] of Object.entries(guards ?? {}))
-      for (const to of Object.keys(targets)) assert(probes.some(p => p.from === from && p.to === to));
+    const { Services } = require('@researchdatabox/redbox-core/dist/services/RecordsService');
+    const resolver = Object.create(Services.Records.prototype);
+    // Discovery lists named operations only. Establish reachable pairs first,
+    // including returns with no operation, button or explicit guard map.
+    const reachable = new Map();
+    for (const target of steps) {
+      const incoming = [];
+      reachable.set(target.name, incoming);
+      for (const source of steps) {
+        if (source.name === target.name) continue;
+        const names = new Set([
+          ...probes.flatMap(p => roleNames(p.allowed)),
+          ...(target.config.authorization?.transitionRoles ?? []),
+          ...(guards?.[source.name]?.[target.name]?.roles ?? []),
+        ]);
+        const actor = { roles: [...names].map(name => RolesService.getRole(brand, name)) };
+        assert(actor.roles.every(Boolean));
+        if (!RecordsService.hasTransitionRoleAuthorization(target, actor, brand)) continue;
+        if (
+          resolver.authorizeWorkflowTransition(definition, source.name, target.name, brand, actor, 'pre-save').problem
+        )
+          continue;
+        assert(
+          probes.some(p => p.from === source.name && p.to === target.name),
+          'Missing reachable transition probe'
+        );
+        incoming.push(source);
+      }
+    }
     for (const step of steps) {
       const from = step.name;
       assert.equal(!!step.starting, !!sails.config.workflow[type][from].starting);
@@ -100,8 +127,7 @@ async function coverage({ records, cases }) {
       }
       // The candidate uses the destination form. Supply the source separately
       // and ask core about each reachable pair, including first saves.
-      for (const source of steps) {
-        if (source.name === from || (guards && !guards[source.name]?.[from])) continue;
+      for (const source of reachable.get(from)) {
         const incoming = probes.filter(p => p.from === source.name && p.to === from);
         for (const kind of source.starting ? ['transition', 'create'] : ['transition']) {
           const operations = await discover(kind, from, source.name);
