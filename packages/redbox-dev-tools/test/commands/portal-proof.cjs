@@ -409,6 +409,7 @@ async function proof() {
     await db.collection('workflowstep').insertOne({ name: 'draft' });
     await storage.collection('record').insertOne({ metaMetadata: { type: 'rdmp' }, workflow: { stage: 'draft' } });
     for (const name of ['fs.files', 'fs.chunks']) await storage.createCollection(name);
+    await storage.collection('deletedrecord').insertOne({deletedRecordMetadata:{metaMetadata:{type:'rdmp'},workflow:{stage:'draft'}}});
     const before = inventory();
     assert.equal(before.capture.dashboards.length, 4);
     fs.copyFileSync(path.join(scratch, 'capture.json'), path.join(scratch, 'before.json'));
@@ -459,7 +460,20 @@ async function proof() {
       );
     }
     await db.collection('agendaJobs').deleteMany({});
+    await require('../../../../api/migrations/20261106T130000-lookup-claims').up({
+      context:{models:{cacheentry:{tableName:'cacheentry',getDatastore:()=>({manager:db})}}}
+    });
+    await db.collection('agendaJobs').createIndex({name:1,'data.deliveryKey':1},{
+      name:'agenda_pending_delivery',unique:true,partialFilterExpression:{'data.deliveryKey':{$type:'string'},nextRunAt:{$type:'date'}}
+    });
+    await storage.collection('record').createIndex({redboxOid:1,'savedRevisionHookIntent.token':1},{
+      partialFilterExpression:{'savedRevisionHookIntent.token':{$exists:true}}
+    });
+    await new (core('services/figshare-v2/admin-preview-store').MongoFigshareAdminPreviewStore)(storage).ensureIndexes();
+    await new (core('services/figshare-v2/sync-store').FigshareSyncStore)(db).ensureIndexes();
+    await core('services/figshare-v2/admin-queue-indexes').ensureFigshareQueueIndexes(storage,'record',db);
     const post = inventory().capture;
+    assert.deepEqual(post.missing,[]);
     fs.copyFileSync(path.join(scratch, 'capture.json'), path.join(scratch, '1.post.json'));
     const { deployment } = require('../../dist/hook-migration/deployment');
     // This fixture proves preservation and role parity, not customer samples or full-scale readiness.

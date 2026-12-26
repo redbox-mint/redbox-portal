@@ -17,6 +17,7 @@
 // with this program; if not, write to the Free Software Foundation, Inc.,
 // 51 Franklin Street, Fifth Floor, Boston, MA 02110-1301 USA.
 
+import * as _ from 'lodash';
 import { Observable, from, of, firstValueFrom } from 'rxjs';
 import { mergeMap as flatMap } from 'rxjs/operators';
 import { Services as services } from '../CoreService';
@@ -315,13 +316,30 @@ export namespace Services {
 
     /** Use the same matcher and grant logic as checkAuth, rejecting gaps in protected coverage. */
     public verifyUpgradeAccess(brand: BrandingModel): void {
+      this.compareAccess(brand, false);
+    }
+
+    /** Replay redacted inventory grants with the same matcher as the lifted portal. */
+    public static verifyCapturedAccess(name: string, roles: string[], rows: {
+      path: string; role: string; can_read: boolean; can_update: boolean;
+    }[]): void {
+      const brand = Object.assign(new BrandingModel(), { id: name, name });
+      brand.roles = roles.map(role => Object.assign(new RoleModel(), { id: role, name: role, branding: brand }));
+      const service = new PathRules();
+      service.pathRules = rows.map(row => ({ ...row, role: { id: row.role }, branding: brand }));
+      service.rulePatterns = service.pathRules.map(rule => ({ rule, pattern: new UrlPattern(normalizeRulePath(rule.path!)) }));
+      service.compareAccess(brand, true);
+    }
+
+    private compareAccess(brand: BrandingModel, offline: boolean): void {
+      const configured = offline ? coreAuth.rules : sails.config.auth.rules;
       const fresh = new PathRules();
       const newlyProtected = newlyProtectedPaths.map(path => new UrlPattern(normalizeRulePath(path)));
       const hooks: UrlPattern[] = [];
       const unresolved: UrlPattern[] = [];
       const patterns = this.pathRules.filter(rule => rule.branding.id === brand.id)
         .flatMap(rule => runtimePatterns(normalizeRulePath(rule.path ?? '')));
-      for (const rule of sails.config.auth.rules) {
+      for (const rule of configured) {
         const path = normalizeRulePath(rule.path);
         const pattern = new UrlPattern(path);
         if (!corePaths.has(path)) hooks.push(pattern);
@@ -336,12 +354,12 @@ export namespace Services {
         fresh.rulePatterns.push({ pattern, rule: { ...rule, branding: brand, role: roles[0] } });
       }
       for (const path of newlyProtectedPaths) {
-        if (!sails.config.auth.rules.some(rule => normalizeRulePath(rule.path) === normalizeRulePath(path)))
+        if (!configured.some(rule => normalizeRulePath(rule.path) === normalizeRulePath(path)))
           throw Error('Missing newly protected core path in effective portal configuration.');
       }
-      const guest = RolesService.getDefUnathenticatedRole(brand);
+      const guest = offline ? brand.roles.find(r => r.name === 'Guest') : RolesService.getDefUnathenticatedRole(brand);
       const freshGuest = brand.roles.find(role => role.name ===
-        (sails.config.brandingConfigurationDefaults?.auth?.defaultRole ?? 'Guest'));
+        (offline ? 'Guest' : sails.config.brandingConfigurationDefaults?.auth?.defaultRole ?? 'Guest'));
       if (!freshGuest || !guest || !fresh.rulePatterns.length) throw Error('Cannot verify anonymous portal access.');
       let differences = 0;
       let retained = 0;
@@ -368,6 +386,10 @@ export namespace Services {
             else retained++;
           }
         }
+      }
+      if (offline) {
+        if (differences) throw Error('Captured access mismatch');
+        return;
       }
       if (unresolved.length) sails.log.warn('Legacy or hook path roles require manual review: ' + unresolved.length);
       if (hookDifferences) sails.log.warn('Retained hook path differences for review: ' + hookDifferences);

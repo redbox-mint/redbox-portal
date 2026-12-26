@@ -1,3 +1,4 @@
+import { shipped } from './portal-indexes';
 import { sensitive } from './static-config';
 import { readFileSync } from 'node:fs';
 import { z } from 'zod';
@@ -17,7 +18,15 @@ const routeWords = `:action :appConfigId :branding :id :integration :portal :rep
 
 // Self-contained mongosh program. Do not serialize documents, index filter
 // literals, server errors, connection settings or arbitrary job payloads.
-async function capture(portal: any, storage: any, sourceVersion: string, credentials: RegExp, allowed: string[], noInput: string[]) {
+async function capture(
+  portal: any,
+  storage: any,
+  sourceVersion: string,
+  credentials: RegExp,
+  allowed: string[],
+  noInput: string[],
+  known: string[]
+) {
   const missing: string[] = [];
   function label(value: unknown) {
     if (typeof value === 'string' && /^[\w.-]{1,160}$/.test(value) && !credentials.test(value)) return value;
@@ -40,8 +49,11 @@ async function capture(portal: any, storage: any, sourceVersion: string, credent
         .join('/') + suffix;
     return result.length <= 255 ? result : label(null);
   }
-  const digest = (value: unknown) => require('crypto').createHash('sha256')
-    .update((globalThis as any).EJSON.stringify(value, { relaxed: false })).digest('hex');
+  const digest = (value: unknown) =>
+    require('crypto')
+      .createHash('sha256')
+      .update((globalThis as any).EJSON.stringify(value, { relaxed: false }))
+      .digest('hex');
   const views: { store: string; name: string }[] = [];
   async function read(code: string, fn: () => Promise<any[]>): Promise<any[]> {
     try {
@@ -64,44 +76,62 @@ async function capture(portal: any, storage: any, sourceVersion: string, credent
     for (const name of names.sort()) {
       try {
         const collection = database.getCollection(name);
-        const indexes = (await collection.getIndexes()).map((i: any) => ({
-          name: label(i.name),
-          definitionHash: digest(i),
-          keys: Object.entries(i.key).map(([field, order]) => [
-            label(field),
-            typeof order === 'number' ? order : label(order),
-          ]),
-          unique: !!i.unique,
-          sparse: !!i.sparse,
-          hidden: !!i.hidden,
-          ttl: i.expireAfterSeconds === undefined ? null : Number(i.expireAfterSeconds),
-          partial: !!i.partialFilterExpression,
-          ...(i.name === 'refresh_managed_definition' &&
-          i.unique &&
-          JSON.stringify(i.partialFilterExpression) === '{"refreshManaged":true}'
-            ? { managed: true }
-            : {}),
-          // Only export an exact, reconstructible definition for the simple legacy index.
-          // Never serialize arbitrary filter literals, collation documents or storage options.
-          ...(store === 'portal' &&
-          name === 'form' &&
-          i.unique &&
-          Object.keys(i.key).length === 1 &&
-          [1, -1].includes(i.key.name) &&
-          Object.keys(i).every(k => ['name', 'key', 'v', 'unique', 'sparse', 'hidden'].includes(k))
-            ? {
-                definition: {
-                  name: label(i.name),
-                  key: { name: i.key.name },
-                  unique: true,
-                  v: Number(i.v),
-                  ...(i.hidden === undefined ? {} : { hidden: !!i.hidden }),
-                  ...(i.sparse === undefined ? {} : { sparse: !!i.sparse }),
-                },
-              }
-            : {}),
-          collation: !!i.collation,
-        }));
+        const indexes = (await collection.getIndexes()).map((i: any) => {
+          const checksum = (v: unknown) =>
+            require('crypto').createHash('sha256').update(JSON.stringify(v)).digest('hex');
+          const filterHash = i.partialFilterExpression && checksum(i.partialFilterExpression);
+          const managed =
+            filterHash &&
+            i.v === 2 &&
+            Object.keys(i).every(k =>
+              ['key', 'name', 'v', 'unique', 'expireAfterSeconds', 'partialFilterExpression'].includes(k)
+            ) &&
+            known.includes(
+              checksum([
+                store,
+                name,
+                Object.entries(i.key),
+                i.name,
+                !!i.unique,
+                i.expireAfterSeconds ?? null,
+                filterHash,
+              ])
+            );
+          return {
+            ...(managed ? { managed: true, filterHash } : {}),
+            name: managed ? i.name : label(i.name),
+            definitionHash: digest(i),
+            keys: Object.entries(i.key).map(([field, order]) => [
+              managed ? field : label(field),
+              typeof order === 'number' ? order : label(order),
+            ]),
+            unique: !!i.unique,
+            sparse: !!i.sparse,
+            hidden: !!i.hidden,
+            ttl: i.expireAfterSeconds === undefined ? null : Number(i.expireAfterSeconds),
+            partial: !!i.partialFilterExpression,
+            // Only export an exact, reconstructible definition for the simple legacy index.
+            // Never serialize arbitrary filter literals, collation documents or storage options.
+            ...(store === 'portal' &&
+            name === 'form' &&
+            i.unique &&
+            Object.keys(i.key).length === 1 &&
+            [1, -1].includes(i.key.name) &&
+            Object.keys(i).every(k => ['name', 'key', 'v', 'unique', 'sparse', 'hidden'].includes(k))
+              ? {
+                  definition: {
+                    name: label(i.name),
+                    key: { name: i.key.name },
+                    unique: true,
+                    v: Number(i.v),
+                    ...(i.hidden === undefined ? {} : { hidden: !!i.hidden }),
+                    ...(i.sparse === undefined ? {} : { sparse: !!i.sparse }),
+                  },
+                }
+              : {}),
+            collation: !!i.collation,
+          };
+        });
         if (indexes.some((i: any) => (i.partial && !i.managed) || i.collation)) missing.push('index-options-review');
         rows.push({ store, name: label(name), count: await collection.countDocuments({}), indexes });
       } catch {
@@ -124,33 +154,62 @@ async function capture(portal: any, storage: any, sourceVersion: string, credent
     label(v)
   );
   if (!brands.length) missing.push('brands');
-  const roles = new Map(
-    (await read('roles', async () => portal.role.find({}, { name: 1 }).toArray())).map((r: any) => [
-      String(r._id),
-      r.name,
+  const brandIds = new Map(
+    (await read('brand-ids', async () => portal.brandingconfig.find({}, { name: 1 }).toArray())).map(b => [
+      String(b._id),
+      b.name,
     ])
   );
-  const rules = (await read('rules', async () => portal.pathrule.find({}, { path: 1, role: 1 }).toArray())).map(
-    (r: any) => ({
-      path: route(r.path),
-      role: label(roles.get(String(r.role))),
-    })
+  const roles = new Map(
+    (await read('roles', async () => portal.role.find({}, { name: 1, branding: 1 }).toArray())).map(r => [
+      String(r._id),
+      r,
+    ])
   );
+  const grants: any[] = [];
+  const rules = (await read('rules', async () => portal.pathrule.find({}).toArray())).map(r => {
+    const role = roles.get(String(r.role));
+    const row = { path: route(r.path), role: label(role?.name) };
+    const brand = brandIds.get(String(r.branding));
+    if (brand && String(role?.branding) === String(r.branding)) {
+      grants.push({
+        ...row,
+        brand: label(brand),
+        can_read: r.can_read === true,
+        can_update: r.can_update === true,
+        fingerprint: digest([r._id, r.branding, r.role, r.path, r.can_read, r.can_update, r.can_write, r.custom]),
+      });
+    }
+    return row;
+  });
+  const legacyForms = (
+    await read('legacy-forms', async () => portal.form.find({ branding: null }, { _id: 1 }).toArray())
+  ).map(r => digest(r._id));
   // Group labels must come from definitions. Arbitrary strings in a corrupted
   // record's type or stage are still record data.
   const types = new Set(await read('types', async () => portal.recordtype.distinct('name')));
   const steps = new Set(await read('steps', async () => portal.workflowstep.distinct('name')));
-  const records = (
-    await read('records', async () =>
-      storage.record
-        .aggregate([{ $group: { _id: { type: '$metaMetadata.type', step: '$workflow.stage' }, count: { $sum: 1 } } }])
-        .toArray()
-    )
-  ).map((r: any) => ({
-    type: label(types.has(r._id.type) ? r._id.type : null),
-    step: label(steps.has(r._id.step) ? r._id.step : null),
-    count: r.count,
-  }));
+  const stages = async (collection: any, prefix: string) =>
+    (
+      await read('records', async () =>
+        collection
+          .aggregate([
+            {
+              $group: {
+                _id: { type: prefix + 'metaMetadata.type', step: prefix + 'workflow.stage' },
+                count: { $sum: 1 },
+              },
+            },
+          ])
+          .toArray()
+      )
+    ).map((r: any) => ({
+      type: label(types.has(r._id.type) ? r._id.type : null),
+      step: label(steps.has(r._id.step) ? r._id.step : null),
+      count: r.count,
+    }));
+  const records = await stages(storage.record, '$');
+  const deleted = await stages(storage.deletedrecord, '$deletedRecordMetadata.');
   const files = await read('attachments', async () =>
     storage
       .getCollection('fs.files')
@@ -200,7 +259,14 @@ async function capture(portal: any, storage: any, sourceVersion: string, credent
     capturedAt: new Date().toISOString(),
     server: await portal.version(),
     collections,
-    views, dashboards,
+    views,
+    dashboards,
+    grants,
+    legacyForms,
+    deleted,
+    brandRoles: [...roles.values()]
+      .filter(r => brandIds.has(String(r.branding)))
+      .map(r => ({ brand: label(brandIds.get(String(r.branding))), role: label(r.name) })),
     brands,
     rules,
     records,
@@ -225,7 +291,7 @@ export function inventoryScript() {
 try {
   const version = process.env.REDBOX_SOURCE_VERSION;
   if (!/^4\\.\\d+\\.\\d+$/.test(version)) throw Error();
-  print(JSON.stringify(await (${capture.toString()})(db,db.getSiblingDB(process.env.REDBOX_STORAGE_DB || 'redbox-storage'),version,${sensitive.toString()},${JSON.stringify(routeWords)},${JSON.stringify(noInput)})));
+  print(JSON.stringify(await (${capture.toString()})(db,db.getSiblingDB(process.env.REDBOX_STORAGE_DB || 'redbox-storage'),version,${sensitive.toString()},${JSON.stringify(routeWords)},${JSON.stringify(noInput)},${JSON.stringify(shipped)})));
 } catch { print('Inventory failed. Check source version and read permissions.'); quit(1); }
 })();
 `;
@@ -234,7 +300,10 @@ try {
 const name = z.string().regex(/^[\w.-]{1,160}$/);
 const count = z.number().int().nonnegative();
 const index = z.strictObject({
-  definitionHash: z.string().regex(/^[a-f0-9]{64}$/).optional(),
+  definitionHash: z
+    .string()
+    .regex(/^[a-f0-9]{64}$/)
+    .optional(),
   name,
   keys: z.array(z.tuple([name, z.union([name, z.number()])])),
   unique: z.boolean(),
@@ -242,6 +311,10 @@ const index = z.strictObject({
   hidden: z.boolean(),
   ttl: count.nullable(),
   partial: z.boolean(),
+  filterHash: z
+    .string()
+    .regex(/^[a-f0-9]{64}$/)
+    .optional(),
   managed: z.literal(true).optional(),
   definition: z
     .strictObject({
@@ -256,8 +329,30 @@ const index = z.strictObject({
   collation: z.boolean(),
 });
 export const inventorySchema = z.strictObject({
-  dashboards: z.array(z.strictObject({ collection: z.enum(['dashboardtype','dashboardconfiguration']),
-    id: z.string().regex(/^[a-f0-9]{64}$/), contents: z.string().regex(/^[a-f0-9]{64}$/) })).optional(),
+  brandRoles: z.array(z.strictObject({ brand: name, role: name })).optional(),
+  grants: z
+    .array(
+      z.strictObject({
+        brand: name,
+        path: z.string().max(255),
+        role: name,
+        can_read: z.boolean(),
+        can_update: z.boolean(),
+        fingerprint: z.string().regex(/^[a-f0-9]{64}$/),
+      })
+    )
+    .optional(),
+  legacyForms: z.array(z.string().regex(/^[a-f0-9]{64}$/)).optional(),
+  deleted: z.array(z.strictObject({ type: name, step: name, count })).optional(),
+  dashboards: z
+    .array(
+      z.strictObject({
+        collection: z.enum(['dashboardtype', 'dashboardconfiguration']),
+        id: z.string().regex(/^[a-f0-9]{64}$/),
+        contents: z.string().regex(/^[a-f0-9]{64}$/),
+      })
+    )
+    .optional(),
   version: z.literal(1),
   sourceVersion: z.string().regex(/^4\.\d+\.\d+$/),
   capturedAt: z.iso.datetime(),
@@ -314,7 +409,21 @@ export function liveEvidence(file: string, expected?: string, now = Date.now()) 
       ) ||
       data.attachments.count !== storageCount('fs.files') ||
       data.records.reduce((n, row) => n + row.count, 0) !== storageCount('record') ||
-      data.collections.some(c => 'error' in c || c.indexes.some(i => (i.partial && !i.managed) || i.collation))
+      data.collections.some(
+        c =>
+          'error' in c ||
+          c.indexes.some(
+            i =>
+              i.collation ||
+              (i.partial &&
+                (!i.managed ||
+                  i.sparse ||
+                  i.hidden ||
+                  !shipped.includes(
+                    hash(JSON.stringify([c.store, c.name, i.keys, i.name, i.unique, i.ttl, i.filterHash]))
+                  )))
+          )
+      )
     )
       issues.push('INCOMPLETE_INVENTORY');
     const [major, minor] = data.server.split('.').map(Number);

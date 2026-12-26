@@ -81,6 +81,27 @@ function complete(data: Capture) {
       return false;
     seen.add(key);
   }
+  const total = (store: string, name: string) => {
+    const c = data.collections.find(c => c.store === store && c.name === name);
+    return c && 'count' in c ? c.count : 0;
+  };
+  if (
+    !data.deleted ||
+    data.deleted.reduce((n, r) => n + r.count, 0) !== total('storage', 'deletedrecord') ||
+    new Set(data.deleted.map(r => r.type + '/' + r.step)).size !== data.deleted.length ||
+    !data.legacyForms ||
+    new Set(data.legacyForms).size !== data.unbrandedForms ||
+    data.legacyForms.length !== data.unbrandedForms ||
+    !data.grants ||
+    data.grants.length !== total('portal', 'pathrule') ||
+    data.grants.length !== data.rules.length ||
+    data.grants.some(
+      (r, i) => r.path !== data.rules[i].path || r.role !== data.rules[i].role || !data.brands.includes(r.brand)
+    ) ||
+    !data.brandRoles ||
+    data.brandRoles.length !== total('portal', 'role')
+  )
+    return false;
   const rows = data.dashboards;
   if (!rows || new Set(rows.map(r => r.collection + '/' + r.id)).size !== rows.length) return false;
   for (const name of ['dashboardtype', 'dashboardconfiguration']) {
@@ -153,21 +174,41 @@ export function deployment(before: Capture, after: Capture, run: Trial, upgrade?
         issues.add('INDEX_DECISIONS');
     }
   }
-  const key = (type: string, step: string) => type + '/' + step;
-  const expected = new Map<string, number>();
-  for (const { type, step, count } of before.records) {
-    const targets = new Set(
-      upgrade?.contexts.filter(c => c.from[0] === type && c.from[1] === step).map(c => key(c.to[0], c.to[1]))
-    );
-    if (targets.size > 1) issues.add('AMBIGUOUS_STAGE');
-    const id = [...targets][0] ?? key(type, step);
-    expected.set(id, (expected.get(id) ?? 0) + count);
+  if (!before.legacyForms?.every(id => after.legacyForms?.includes(id))) issues.add('LEGACY_FORMS');
+  try {
+    const { Services } = require('@researchdatabox/redbox-core/dist/services/PathRulesService');
+    const retained = new Map(after.grants!.map(row => [row.fingerprint, row]));
+    if (
+      retained.size !== after.grants!.length ||
+      !before.grants!.every(row => equal(row, retained.get(row.fingerprint)))
+    )
+      issues.add('CUSTOM_RULES');
+    for (const brand of after.brands) {
+      const roles = after.brandRoles!.filter(r => r.brand === brand).map(r => r.role);
+      const rows = after.grants!.filter(r => r.brand === brand);
+      if (new Set(roles).size !== roles.length || rows.some(r => !roles.includes(r.role))) throw Error();
+      Services.PathRules.verifyCapturedAccess(brand, roles, rows);
+    }
+  } catch {
+    issues.add('ACCESS');
   }
-  if (
-    !equal(expected, new Map(after.records.map(r => [key(r.type, r.step), r.count]))) ||
-    expected.size !== after.records.length
-  )
-    issues.add('STAGE_COUNTS');
+  const key = (type: string, step: string) => type + '/' + step;
+  function compare(source: Capture['records'], target: Capture['records'], issue: string) {
+    const expected = new Map<string, number>();
+    for (const { type, step, count } of source) {
+      const targets = new Set(
+        upgrade?.contexts.filter(c => c.from[0] === type && c.from[1] === step).map(c => key(c.to[0], c.to[1]))
+      );
+      if (targets.size > 1) issues.add('AMBIGUOUS_STAGE');
+      const id = [...targets][0] ?? key(type, step);
+      expected.set(id, (expected.get(id) ?? 0) + count);
+    }
+    if (!equal(expected, new Map(target.map(r => [key(r.type, r.step), r.count]))) || expected.size !== target.length)
+      issues.add(issue);
+    return expected;
+  }
+  compare(before.deleted ?? [], after.deleted ?? [], 'DELETED_COUNTS');
+  const expected = compare(before.records, after.records, 'STAGE_COUNTS');
   if (
     run.samples.length !== expected.size ||
     [...expected.keys()].some(

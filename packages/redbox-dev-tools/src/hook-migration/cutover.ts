@@ -1,3 +1,5 @@
+import { isDeepStrictEqual as equal } from 'node:util';
+import { unsupportedVocab } from './lookup-review';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { z } from 'zod';
@@ -36,20 +38,31 @@ function mapping(plan: Plan, name: string) {
     ([k]) => lower === k.toLowerCase() || lower.startsWith(k.toLowerCase() + '.')
   );
   const brand = Object.keys(brandedSettings).find(k => k.toLowerCase() === lower.split('.')[0]);
-  const target = brand
-    ? 'AppConfig.' + brandedSettings[brand] + ' (review per-brand schema)'
-    : !move
-      ? source + ' (confirm reader)'
-      : !move[1]
-        ? 'no confirmed v5 equivalent'
-        : [move[1]]
-            .flat()
-            .map(k => k + source.slice(move[0].length))
-            .join(', ');
+  const unsupported =
+    move?.[1] === null ||
+    unsupportedVocab({}, [source.split('.')]).length > 0 ||
+    plan.findings.some(
+      f =>
+        f.code === 'NO_V5_READER' &&
+        f.subject &&
+        (lower === f.subject.toLowerCase() || lower.startsWith(f.subject.toLowerCase() + '.'))
+    );
+  const target = unsupported
+    ? 'no confirmed v5 equivalent'
+    : brand
+      ? 'AppConfig.' + brandedSettings[brand] + ' (review per-brand schema)'
+      : !move
+        ? source + ' (confirm reader)'
+        : !move[1]
+          ? 'no confirmed v5 equivalent'
+          : [move[1]]
+              .flat()
+              .map(k => k + source.slice(move[0].length))
+              .join(', ');
   const flip = plan.findings.some(
     f => f.code === 'OVERRIDE_FLIPPED' && [f.subject, f.scope?.join('.')].some(s => s?.toLowerCase() === lower)
   );
-  return '- ' + name + ' → ' + target + (flip ? ' (precedence flips)' : '');
+  return { unsupported, line: '- ' + name + ' → ' + target + (flip ? ' (precedence flips)' : '') };
 }
 
 function dispositions(plan: Plan, verified: boolean) {
@@ -76,6 +89,12 @@ function dispositions(plan: Plan, verified: boolean) {
     counts[status]++;
     return { id: c.id, status };
   });
+  for (const d of plan.decisions)
+    if (d.action === 'drop-form') {
+      const status = d.stale || d.review ? 'blocked' : 'intentionallyExcluded';
+      counts[status]++;
+      items.push({ id: d.id, status });
+    }
   return { counts, items };
 }
 
@@ -91,7 +110,7 @@ export function timing(run: Trial, previous: number, window: number, now: number
     run.solrAfter !== null &&
     start >= previous &&
     end <= now &&
-    (end - start) / 1000 >= Math.max(run.outageSeconds, run.restoreSeconds) &&
+    (end - start) / 1000 >= run.outageSeconds + run.restoreSeconds &&
     run.outageSeconds >= run.migrationSeconds + run.reindexSeconds &&
     run.outageSeconds <= window &&
     run.restoreSeconds <= window &&
@@ -193,7 +212,16 @@ export function cutover(file: string, evidence?: string, dry = false) {
         proof.data &&
         verification.runtime === 'enforced record checks passed' &&
         verification.data === 'sample round trips passed' &&
-        verification.structural?.passed > 0 &&
+        verification.readiness === 'blocked pending restored portal checks' &&
+        equal(verification.portal, live?.portal) &&
+        equal(verification.issues, live?.portal.blockers) &&
+        equal(verification.missingProbes, []) &&
+        !('shadow' in verification) &&
+        Number.isSafeInteger(verification.structural?.passed) &&
+        verification.structural.passed > 0 &&
+        verification.business?.passed === verification.structural.passed &&
+        equal(verification.structural.issues, {}) &&
+        equal(verification.business.issues, {}) &&
         verification.structural.failed === 0 &&
         verification.business?.failed === 0 &&
         verification.business.unresolved === 0 &&
@@ -209,7 +237,12 @@ export function cutover(file: string, evidence?: string, dry = false) {
       if (!before) throw Error();
       const capture = liveEvidence(post, before.sourceVersion, now);
       const at = Date.parse(capture.capturedAt);
-      if (at < start || at > end || capture.issues.length) issues.push('INVALID_POST_CAPTURE');
+      if (
+        at < start + 1000 * ((run.migrationSeconds ?? 0) + (run.reindexSeconds ?? 0)) ||
+        at > end - 1000 * (run.restoreSeconds ?? 0) ||
+        capture.issues.length
+      )
+        issues.push('INVALID_POST_CAPTURE');
       issues.push(...deployment(before, readCapture(post, capture.digest), run, plan.upgrade));
     } catch {
       issues.push('POST_CAPTURE_REQUIRED');
@@ -250,7 +283,8 @@ export function cutover(file: string, evidence?: string, dry = false) {
     data.add('ENFORCED_RECORD_VERIFY');
   for (const r of pair)
     for (const issue of r.issues) {
-      if (['STAGE_COUNTS', 'STAGE_SAMPLES', 'AMBIGUOUS_STAGE', 'ATTACHMENTS'].includes(issue)) data.add(issue);
+      if (['DELETED_COUNTS', 'STAGE_COUNTS', 'STAGE_SAMPLES', 'AMBIGUOUS_STAGE', 'ATTACHMENTS'].includes(issue))
+        data.add(issue);
       else if (!['HOOK_VERIFY', 'ENFORCED_RECORD_VERIFY', 'DATA_CHECKS'].includes(issue)) portal.add(issue);
     }
   if (!gate(results)) portal.add('TWO_CLEAN_RUNS_WITH_RESTART_AND_V4_RESTORE');
@@ -261,13 +295,15 @@ export function cutover(file: string, evidence?: string, dry = false) {
     if (a.solrBefore !== b.solrBefore || a.solrAfter !== b.solrAfter || json(a.indexes) !== json(b.indexes))
       portal.add('DIFFERENT_REHEARSAL_SETTINGS');
   }
-  const ready = !(hook.size || data.size || portal.size);
-  const last = runs.at(-1);
-  const unresolved = { hook: [...hook], data: [...data], portal: [...portal] };
   const names = new Set([
     ...plan.envNames,
     ...review.imageEnv.map(e => e.name).filter(n => /^sails_[\w@.-]+$/.test(n)),
   ]);
+  const mappings = Array.from(names, n => mapping(plan, n));
+  if (mappings.some(m => m.unsupported)) portal.add('NO_V5_READER');
+  const ready = !(hook.size || data.size || portal.size);
+  const last = runs.at(-1);
+  const unresolved = { hook: [...hook], data: [...data], portal: [...portal] };
   const markdown = [
     '# Cutover — ' + (ready ? 'ready' : 'blocked'),
     '',
@@ -293,6 +329,7 @@ export function cutover(file: string, evidence?: string, dry = false) {
       (before?.unbrandedForms ?? 'unknown') +
       '.',
     ...(before?.records.map(r => '- ' + display(r.type) + ' / ' + display(r.step) + ' — ' + r.count) ?? []),
+    ...(before?.deleted?.map(r => '- Deleted ' + display(r.type) + ' / ' + display(r.step) + ' — ' + r.count) ?? []),
     'Pending jobs needing review — ' +
       (before?.unverifiedJobs?.map(j => display(j.name) + ' (' + j.count + ')').join(', ') ||
         (before?.unverifiedJobs ? 'none' : 'unknown')),
@@ -314,7 +351,7 @@ export function cutover(file: string, evidence?: string, dry = false) {
       (last ? last.refreshConfiguredDefinitions + ' / ' + last.bootstrapAlways : 'unverified'),
     ...portalGuidance,
     'Confirm deployed variable paths and precedence on the restored portal.',
-    ...Array.from(names, n => mapping(plan, n)),
+    ...mappings.map(m => m.line),
     'Set integration secrets in AppConfig or the deployment secret store before enabling triggers or jobs.',
     'Agree the outage window (' +
       (window || 'unknown') +

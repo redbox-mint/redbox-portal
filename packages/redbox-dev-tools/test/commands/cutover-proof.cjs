@@ -118,6 +118,25 @@ const run = {
   indexes: [{ name: 'legacy_name', decision: 'remove', approved: true, reproduced: true, rollbackTested: true }],
 };
 const issues = deployment(before, after, run);
+const changed = structuredClone(after);
+const custom = changed.grants.find(r => r.brand === 'default' && r.path.endsWith('/workspaces(/*)') && !r.can_update);
+assert(custom);
+custom.can_update = true;
+assert(deployment(before, changed, run).includes('CUSTOM_RULES'));
+const missing = structuredClone(after);
+const retained = new Set(before.grants.map(r => r.fingerprint));
+const added = missing.grants.findIndex(r => !retained.has(r.fingerprint) && r.path.includes('/app/branding'));
+assert(added >= 0);
+missing.grants.splice(added, 1);
+missing.rules.splice(added, 1);
+missing.collections.find(c => c.name === 'pathrule').count--;
+assert(deployment(before, missing, run).includes('ACCESS'));
+const unexpected = structuredClone(after);
+const lookup = unexpected.collections.find(c => c.name === 'cacheentry').indexes.find(i => i.partial);
+lookup.filterHash = '0'.repeat(64);
+fs.writeFileSync(file('unexpected.json'), JSON.stringify(unexpected));
+const { liveEvidence } = require('../../dist/hook-migration/live-inventory');
+assert(liveEvidence(file('unexpected.json'), before.sourceVersion).issues.includes('INCOMPLETE_INVENTORY'));
 assert.deepEqual(issues.sort(), ['ATTACHMENTS', 'DATA_CHECKS', 'PORTAL_SETTINGS', 'QUEUE_OR_REINDEX', 'STAGE_SAMPLES']);
 fs.writeFileSync(file('trials.json'), JSON.stringify({ windowSeconds: null, runs: [run] }));
 fs.copyFileSync(path.join(root, '1.post.json'), file('1.post.json'));

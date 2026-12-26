@@ -1203,7 +1203,11 @@ elsewhere before regenerating. The CLI never starts, stops, backs up or connects
    the same read-only inventory script against the restored v5 stores as `private/N.post.json`.
    Keep REDBOX_SOURCE_VERSION set to the original v4 release. The CLI compares stage totals
    (including reviewed context renames), attachment totals, dashboard ID and full-row fingerprints,
-   retained index definitions, brands, server version and pending jobs. Unexpected changes block.
+   retained index definitions, brands, server version and pending jobs. It compares deleted snapshots
+   by type and stage, preserves legacy form IDs and brand-specific grants, and replays the core
+   access check against captured permissions. Hook-specific rules still need lifted checks.
+   Refresh both captures with the current script. Unknown partial filters require review.
+   Resolve unsupported deployment variables before capturing names again. Unexpected changes block.
    Separately compare admin edits and references, open/save without changes and checksum a download
    for each populated target type/stage, check allowed and denied paths against fresh v5 for every
    brand and role, validate attachment names, MIME types and uploads, and check reports and integrations.
@@ -1218,7 +1222,8 @@ elsewhere before regenerating. The CLI never starts, stops, backs up or connects
    chronology, verify outputs and captures from substitution. Never reuse fixture results.
    A missing or malformed record blocks release. The last two distinct non-overlapping attempts
    must be clean, include restart recovery and a working v4 restore between them, and fit the agreed
-   outage and restore budget. Agree a rollback deadline leaving the full restore time available.
+   outage and restore budget. Include both outage and restore in elapsed rehearsal time.
+   Capture post-upgrade counts after migration and reindex, before the timed restore. Agree a rollback deadline leaving the full restore time available.
    Repeat the printed deployment checks on the day before opening access.
 
 Start with this deliberately incomplete example. Times are UTC, durations are positive whole

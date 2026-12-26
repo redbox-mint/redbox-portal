@@ -27,6 +27,16 @@ describe('cutover rehearsal evidence', function () {
     const write = (name: string, value: unknown) => fs.writeFileSync(file(name), json(value));
     const date = (seconds: number) => new Date(now + seconds * 1000).toISOString();
     const now = Date.now() - 600000;
+    const { auth } = require('@researchdatabox/redbox-core/dist/config/auth.config');
+    const grants = auth.rules.map((r: any, i: number) => ({
+      brand: 'default',
+      role: r.role,
+      path: r.path,
+      can_read: !!r.can_read,
+      can_update: i === 0 ? false : !!r.can_update,
+      fingerprint: i.toString(16).padStart(64, '0'),
+    }));
+    const brandRoles = auth.roles.map((r: any) => ({ brand: 'default', role: r.name }));
     const before: Capture = {
       version: 1,
       server: '9.0.4',
@@ -36,7 +46,11 @@ describe('cutover rehearsal evidence', function () {
       missing: [],
       jobs: ['pending'],
       unverifiedJobs: [],
-      rules: [],
+      rules: grants.map(({ role, path }: any) => ({ role, path })),
+      grants,
+      brandRoles,
+      legacyForms: ['f'.repeat(64)],
+      deleted: [{ type: 'rdmp', step: 'draft', count: 1 }],
       unbrandedForms: 1,
       duplicateFormNames: 0,
       dashboards: [{ collection: 'dashboardtype', id: 'a'.repeat(64), contents: 'b'.repeat(64) }],
@@ -50,13 +64,23 @@ describe('cutover rehearsal evidence', function () {
         'agendaJobs',
         'recordtype',
         'workflowstep',
+        'deletedrecord',
         'record',
         'fs.files',
         'fs.chunks',
       ].map(name => ({
-        store: name.startsWith('fs.') || name === 'record' ? 'storage' : 'portal',
+        store: name === 'deletedrecord' || name.startsWith('fs.') || name === 'record' ? 'storage' : 'portal',
         name,
-        count: name === 'record' ? 2 : name.startsWith('fs.') ? 0 : 1,
+        count:
+          name === 'pathrule'
+            ? grants.length
+            : name === 'role'
+              ? brandRoles.length
+              : name === 'record'
+                ? 2
+                : name.startsWith('fs.')
+                  ? 0
+                  : 1,
         indexes: [
           {
             definitionHash: 'c'.repeat(64),
@@ -83,7 +107,7 @@ describe('cutover rehearsal evidence', function () {
         recordStarter: true,
       });
       write('before.json', before);
-      fs.writeFileSync(file('names'), 'sails_record__helpEmail');
+      fs.writeFileSync(file('names'), 'sails_vocab__nonAnds__campus__url');
       const opts = {
         from: file('old'),
         to: file('new'),
@@ -92,6 +116,20 @@ describe('cutover rehearsal evidence', function () {
         liveInventory: file('before.json'),
         envNames: file('names'),
       };
+      publish(opts.out, planMigration(opts).reports);
+      const unsupported = cutover(file('review/plan.json'));
+      assert.match(unsupported.markdown, /NO_V5_READER/);
+      assert.match(unsupported.markdown, /no confirmed v5 equivalent/);
+      fs.writeFileSync(file('names'), '');
+      fs.writeFileSync(
+        file('base/config/retired.js'),
+        "exports.form={forms:{retired:{fields:[{class:'TextField',definition:{name:'retired'}}]}}};"
+      );
+      const { id, evidence } = planMigration(opts).plan.retention.find(r => r.form === 'retired')!;
+      write('review/decisions.json', {
+        version: 1,
+        decisions: [{ id, evidence, choice: { action: 'drop-form', reason: 'retired' } }],
+      });
       const { reports } = planMigration(opts);
       publish(opts.out, reports);
       const plan = file('review/plan.json');
@@ -114,8 +152,12 @@ describe('cutover rehearsal evidence', function () {
           presentation: 'offline checks passed',
           runtime: 'enforced record checks passed',
           data: 'sample round trips passed',
-          structural: { passed: 2, failed: 0 },
-          business: { failed: 0, unresolved: 0 },
+          issues: context.review.plan.live!.portal.blockers,
+          portal: context.review.plan.live!.portal,
+          missingProbes: [],
+          readiness: 'blocked pending restored portal checks',
+          structural: { passed: 2, failed: 0, issues: {} },
+          business: { passed: 2, failed: 0, unresolved: 0, issues: {} },
           malformed: 0,
           unmapped: 0,
           unresolved: 0,
@@ -163,13 +205,14 @@ describe('cutover rehearsal evidence', function () {
         });
         const result = check();
         assert.equal(result.ready, i === 2, result.markdown);
-        assert.match(result.markdown, /no confirmed v5 equivalent/);
+        assert.equal(result.results[0].counts.intentionallyExcluded, 1);
       }
       for (const patch of [
         { manualFixes: 1 },
         { migrationSeconds: null },
         { solrAfter: null },
         { restoreSeconds: 101 },
+        { restoreSeconds: 50 },
         { restart: 'failed' },
         { administrator: false },
         { adminCustomisations: false },
@@ -192,6 +235,11 @@ describe('cutover rehearsal evidence', function () {
       for (const patch of [
         { dashboards: [{ ...before.dashboards![0], contents: 'd'.repeat(64) }] },
         { collections: changed },
+        { capturedAt: date(250) },
+        { deleted: [] },
+        { legacyForms: [], unbrandedForms: 0 },
+        { grants: grants.slice(1) },
+        { grants: [{ ...grants[0], can_update: true }, ...grants.slice(1)] },
         { dashboards: [] },
         { records: [] },
         { jobs: ['pending'] },
@@ -201,6 +249,17 @@ describe('cutover rehearsal evidence', function () {
         assert(!check().ready);
       }
       write('2.post.json', { ...before, jobs: [], capturedAt: date(300) });
+      const good = JSON.parse(fs.readFileSync(file('2.verify.json'), 'utf8'));
+      for (const patch of [
+        { issues: ['RECORD_REVIEW'] },
+        { issues: ['RUNTIME_RECORD_VALIDATION_UNTESTED'] },
+        { missingProbes: ['missing'] },
+        { business: { ...good.business, passed: 0 } },
+        { business: { ...good.business, passed: 1 } },
+      ]) {
+        write('2.verify.json', { ...good, ...patch });
+        assert(!check().ready);
+      }
       write('2.verify.json', {
         receipt: { hook: true, data: true, planHash: 'wrong', destinationHash: 'wrong', verifiedAt: date(300) },
       });
