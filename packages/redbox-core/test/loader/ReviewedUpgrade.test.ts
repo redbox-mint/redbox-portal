@@ -1,4 +1,4 @@
-import { checkQueryDefinition, checkSemantics, parameterGrid } from '../../src/loader/ConsumerResults';
+import { checkQueryDefinition, checkSemantics, dateValue, parameterGrid } from '../../src/loader/ConsumerResults';
 import { consumerImpact } from '../../src/loader/ConsumerImpact';
 import { strict as assert } from 'node:assert';
 import { transformReviewedRecord, type UpgradeRule } from '../../src/loader/ReviewedUpgrade';
@@ -7,6 +7,13 @@ import { reportTemplate, validateConsumer } from '../../src/loader/ConsumerOutpu
 import { renderTemplate } from '../../src/loader/LegacyTemplate';
 
 describe('reviewed upgrades', () => {
+  it('pads v4 calendar boundaries without normalizing offsets or fractional seconds', () => {
+    for (const suffix of ['', 'T00:00:00Z', 'T00:00:00.000Z', 'T00:00:00+10:30', 'T00:00:00.123456-04:00']) {
+      const edge = dateValue('2020-03-01' + suffix)!;
+      assert.equal(edge.format(edge.time - 86400000), '2020-02-29' + suffix);
+      assert.equal(edge.format(edge.time + 86400000), '2020-03-02' + suffix);
+    }
+  });
   it('checks fixed and nested operators before sampling and rejects unsupported sort expressions', () => {
     const fixed = { 'metadata.title': { contains: 'River' } };
     const nested = { $and: [{ 'metaMetadata.type': 'dataRecord' }, { $or: [{ x: 1 }, fixed] }] };

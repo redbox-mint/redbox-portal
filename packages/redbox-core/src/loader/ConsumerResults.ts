@@ -83,12 +83,20 @@ export function checkSemantics(parameters: Document) {
 }
 
 const DAY = 86400000;
-function dateValue(value: string) {
-  const dateOnly = /^\d{4}-\d\d-\d\d$/.test(value);
-  const time = Date.parse(value);
-  const format = (t: number) => new Date(t).toISOString().slice(0, dateOnly ? 10 : 24);
-  if (!Number.isFinite(time) || format(time) !== value) return;
-  return { time, format, unit: dateOnly ? DAY : 1 };
+// Both adapters compare these string parameters lexicographically. Shift
+// the local calendar date, retaining the exact offset and fractional precision.
+// Converting to UTC could move a boundary inside the stored string range.
+export function dateValue(value: string) {
+  const iso = /^(\d{4}-\d{2}-\d{2})(T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:?\d{2}))?$/.exec(value);
+  if (!iso || !Number.isFinite(Date.parse(value))) return;
+  const time = Date.parse(iso[1]);
+  const format = (t: number) => {
+    const date = new Date(t).toISOString();
+    if (date[0] === '+' || date[0] === '-') throw Error('CONSUMER_REVIEW');
+    return date.slice(0, 10) + (iso[2] ?? '');
+  };
+  if (format(time) !== value) return;
+  return { time, format };
 }
 
 // Use evenly spaced indexes into the mixed-radix product. This includes
@@ -173,6 +181,24 @@ export async function verifyResults(
     const params = report ? renderer.buildNamedQueryParamMap(req, cloneDeep(report)) : bound;
     const title = report?.columns.some((c: Document) => c.property === 'title' && !c.hide && !c.multivalue);
     const order = title ? [{ 'metadata.title': direction!.toUpperCase() }] : priorSort;
+    // Independently count the eligible rows with the range predicates
+    // removed. Matching v4 and v5 omissions must not pass verification.
+    let expected: Document | undefined;
+    let remaining = 0;
+    if (bound === full && ranges.size) {
+      const criteria = cloneDeep(config.mongoQuery);
+      const definitions = cloneDeep(config.queryParams);
+      const values = { ...params };
+      for (const key of ranges) {
+        delete values[key];
+        Object.assign(definitions[key], { required: false, whenUndefined: 'ignore' });
+      }
+      service.setParamsInQuery(criteria, definitions, values);
+      const fixed = service.toNativeMongoCriteria(service.flattenDeepTargetCriteria(criteria), definitions);
+      const populated = [...ranges].map(key => ({ [definitions[key].path]: { $exists: true, $nin: [null, ''] } }));
+      expected = { $and: [eligible, fixed, ...populated] };
+      remaining = await records.countDocuments(expected);
+    }
     let offset = 0;
     do {
       const baseline = await legacy(params, brand, offset, 100, stable(order));
@@ -185,6 +211,10 @@ export async function verifyResults(
       };
       if (total !== baseline.summary.numFound || page.records.length !== baseline.records.length)
         mismatch('result count');
+      if (expected && page.records.length) {
+        const ids = page.records.map((r: Document) => r.oid);
+        remaining -= await records.countDocuments({ ...expected, redboxOid: { $in: ids } });
+      }
       if (!report && !Object.keys(bound).length && !isEqual(query.sort, original.sort) && total < 2)
         throw Error('CONSUMER_REVIEW');
       // Fetch at most one page of raw rows for context coverage and checks
@@ -220,6 +250,7 @@ export async function verifyResults(
       if (offset === total) break;
       if (!page.records.length || offset > total) throw Error();
     } while (true);
+    if (remaining !== 0) throw new ConsumerDifference('incomplete date range');
     if (differences.size)
       throw new ConsumerDifference(Array.from(differences, ([key, count]) => key + ' count ' + count).join(', '));
     if (valueMismatch) throw Error('CONSUMER_REVIEW');
@@ -239,6 +270,7 @@ export async function verifyResults(
   };
   const axes = new Map<string, (string | undefined)[]>();
   const full: Document = {};
+  const ranges = new Set<string>();
   for (const [key, p] of params) {
     const axis = new Set<string | undefined>();
     if (!p.required) axis.add(undefined);
@@ -255,13 +287,17 @@ export async function verifyResults(
       const last = dateValue(span.last);
       const lower = ['>', '>='].includes(p.queryType);
       const edge = lower ? span.first : span.last;
-      if (first && last && first.unit === last.unit) {
-        const pad = p.queryType === '>' ? -first.unit : p.queryType === '<' ? first.unit : 0;
-        full[key] = first.format((lower ? first.time : last.time) + pad);
+      if (first && last && ['>', '>=', '<', '<='].includes(p.queryType)) {
+        const boundary = lower ? first : last;
+        const pad = lower ? -DAY : DAY;
+        full[key] = boundary.format(boundary.time + pad);
+        if (lower ? full[key] >= edge : full[key] <= edge) throw Error('CONSUMER_REVIEW');
+        ranges.add(key);
         axis.add(full[key]);
         axis.add(first.format((first.time + last.time) / 2));
-        axis.add(first.format((lower ? last.time : first.time) + pad));
-      } else full[key] = edge;
+        const opposite = lower ? last : first;
+        axis.add(opposite.format(opposite.time + pad));
+      } else if (p.required || p.whenUndefined !== 'ignore') full[key] = edge;
       axis.add(span.first);
       axis.add(span.last);
       const terms = records.aggregate(

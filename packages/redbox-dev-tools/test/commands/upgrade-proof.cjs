@@ -334,6 +334,7 @@ module.exports = async function proof(client, docker, id, checksum, fullMatrix =
     assert.equal(await original.collection('record').countDocuments({ 'metaMetadata.type': 'legacy' }), 53);
     assert.equal(await original.collection('recordaudit').countDocuments(), 0);
     await dataRecordReport(db, portal, brand._id, models);
+    await dateExtrema(resumed.db('date-extrema'));
     await stockBaseline(resumed);
     if (fullMatrix) {
       for (const [move, rename] of [
@@ -696,6 +697,83 @@ async function stockConsumers(client, move, rename, status = false) {
     const { consumerSnapshot } = require('@researchdatabox/redbox-core/dist/loader/ConsumerSnapshot');
     await consumerSnapshot(db, [rule]).records.deleteOne({ redboxOid: '1' });
     await assert.rejects(run(consumers), /CONSUMER_REVIEW/);
+  }
+}
+
+// v4 stores moment().format() strings. The only review-stage witness and
+// the incompatible CSV cell are both on the exclusive upper boundary.
+async function dateExtrema(db) {
+  const moment = require('moment');
+  const { verifyResults } = require('@researchdatabox/redbox-core/dist/loader/ConsumerResults');
+  const { reportTemplate } = require('@researchdatabox/redbox-core/dist/loader/ConsumerOutput');
+  const branding = '012345678901234567890123';
+  const path = 'metaMetadata.createdOn';
+  const query = {
+    branding,
+    name: 'byCreation',
+    collectionName: 'record',
+    brandIdFieldPath: 'metaMetadata.brandId',
+    mongoQuery: JSON.stringify({ 'metaMetadata.type': 'rdmp', [path]: null }),
+    resultObjectMapping: '{}',
+    sort: '[{"redboxOid":"ASC"}]',
+    queryParams: JSON.stringify({
+      after: { type: 'string', path, queryType: '>', required: true },
+      before: { type: 'string', path, queryType: '<', required: true },
+    }),
+  };
+  const columns = [{ label: 'Title', property: 'title', template: '${ data.title }' }];
+  const before = {
+    branding,
+    name: 'createdPlans',
+    reportSource: 'database',
+    title: 'Plans',
+    databaseQuery: { queryName: query.name },
+    filter: [{ type: 'date-range', paramName: 'created', database: { fromProperty: 'after', toProperty: 'before' } }],
+    columns,
+  };
+  const after = { ...before, columns: columns.map(c => ({ ...c, template: reportTemplate(c.template, false) })) };
+  const rules = ['draft', 'review'].map(stage => ({
+    to: ['rdmp', stage, stage],
+    from: ['rdmp', stage, stage],
+    moves: [],
+  }));
+  for (const [table, format] of Object.entries({
+    offset: date => date.utcOffset(630).format(),
+    utc: date => date.utc().format(),
+    millis: date => date.toISOString(),
+  })) {
+    const records = db.collection(table);
+    await records.insertMany(
+      Array.from({ length: 12 }, (_, i) => {
+        const stage = i === 11 ? 'review' : 'draft';
+        const createdOn = format(moment.utc([2020, 0, i + 1, 12]));
+        return {
+          redboxOid: 'oid' + i,
+          metaMetadata: { brandId: branding, type: 'rdmp', form: stage, createdOn },
+          workflow: { stage },
+          metadata: { title: 'Study ' + i },
+          dateCreated: createdOn,
+          lastSaveDate: createdOn,
+        };
+      })
+    );
+    const verify = () => verifyResults(db, table, query, query, [{ before, after }], rules, db.collection('prior'));
+    await verify();
+    // Force both engines to omit the same endpoint. Agreement alone must
+    // not be sufficient for the full-range report to pass.
+    const { Services } = require('@researchdatabox/redbox-core/dist/services/ReportsService');
+    const renderer = Services.Reports.prototype;
+    const build = renderer.buildNamedQueryParamMap;
+    try {
+      renderer.buildNamedQueryParamMap = function (...args) {
+        return { ...build.apply(this, args), before: format(moment.utc([2020, 0, 12, 12])) };
+      };
+      await assert.rejects(verify, /incomplete date range/);
+    } finally {
+      renderer.buildNamedQueryParamMap = build;
+    }
+    await records.updateOne({ redboxOid: 'oid11' }, { $set: { 'metadata.title': '+1.5°C warming projections' } });
+    await assert.rejects(verify, /CSV escaping/);
   }
 }
 
