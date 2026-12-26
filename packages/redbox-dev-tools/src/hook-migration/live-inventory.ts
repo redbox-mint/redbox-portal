@@ -1,3 +1,4 @@
+import { dashboardProof } from './dashboard-proof';
 import { sailsPath } from './sails-path';
 import { seeds } from './seed-inventory';
 import { validRoleName, isRoleName } from './role-name';
@@ -31,7 +32,7 @@ async function capture(
   known: string[],
   validRole: typeof validRoleName,
   queueCollection: string,
-  owner: typeof indexOwner
+  proof: typeof dashboardProof, owner: typeof indexOwner
 ) {
   const missing: string[] = [];
   function label(value: unknown) {
@@ -355,7 +356,10 @@ async function capture(
   for (const name of ['dashboardtype', 'dashboardconfiguration']) {
     const rows = await read('dashboards', async () => portal.getCollection(name).find({}).toArray());
     for (const row of rows) {
-      dashboards.push({ collection: name, id: digest(row._id), contents: digest(row) });
+      dashboards.push({ collection: name, id: digest(row._id), contents: digest(row),
+        ...(name === 'dashboardconfiguration' && row.provenance?.migration?.migratedAt ? {
+          migration: proof(brandIds.get(String(row.branding))!, String(row.branding), row.configData, row.provenance.migration)
+        } : {}) });
     }
   }
   const forms = await read('form-summary', async () => [
@@ -413,7 +417,7 @@ try {
   const queue = choices[0] ?? 'agendaJobs';
   if (choices.length > 1 || !/^[\\w.-]{1,160}$/.test(queue) || ${sensitive.toString()}.test(queue)) throw Error();
   if (!/^4\\.\\d+\\.\\d+$/.test(version)) throw Error();
-  print(JSON.stringify(await (${capture.toString()})(db,db.getSiblingDB(process.env.REDBOX_STORAGE_DB || 'redbox-storage'),version,${sensitive.toString()},${JSON.stringify(routeWords)},${JSON.stringify(noInput)},${JSON.stringify(shipped)},${validRoleName.toString()},queue,${indexOwner.toString()})));
+  print(JSON.stringify(await (${capture.toString()})(db,db.getSiblingDB(process.env.REDBOX_STORAGE_DB || 'redbox-storage'),version,${sensitive.toString()},${JSON.stringify(routeWords)},${JSON.stringify(noInput)},${JSON.stringify(shipped)},${validRoleName.toString()},queue,${dashboardProof.toString()},${indexOwner.toString()})));
 } catch { print('Inventory failed. Check source version and read permissions.'); quit(1); }
 })();
 `;
@@ -473,6 +477,7 @@ export const inventorySchema = z.strictObject({
       z.strictObject({
         collection: z.enum(['dashboardtype', 'dashboardconfiguration']),
         id: z.string().regex(/^[a-f0-9]{64}$/),
+        migration: z.string().regex(/^[a-f0-9]{64}$/).optional(),
         contents: z.string().regex(/^[a-f0-9]{64}$/),
       })
     )

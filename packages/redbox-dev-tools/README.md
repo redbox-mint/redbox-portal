@@ -1194,10 +1194,14 @@ elsewhere before regenerating. The CLI never starts, stops, backs up or connects
    compare required profiles per brand and review resolutions. Check actual boolean settings
    before bootstrap. Review all variable mappings, including unchanged paths and disk placeholders,
    against effective configuration. Resolve missing readers and precedence changes. Never record values.
-   Before verification, put the reviewed dashboard preflight resolutions in
+   Before verification, keep the original private preflight report in
+   `review/dashboard-review/report.json` alongside the reviewed resolutions in
    `review/dashboard-review/resolutions.json` and the approved index decision array in
    `review/index-decisions.json` (defaults to an empty array). Use these same decisions on
-   both restored copies. For a replacement, specify the approved name, which can reuse the
+   both restored copies. The report contains settings. Keep it private. Each brand must
+   match its preflight fingerprint and resolve every mandatory finding. Post-upgrade
+   inventory checks the published settings and migration provenance by digest. A missing
+   document or bootstrap defaults block cutover. For an index replacement, specify the approved name, which can reuse the
    original name. The supported definition is a plain unique ascending compound index on
    `name` then `branding`, without sparse, partial, hidden, TTL or collation options.
 3. Follow the printed sequence. During run N (starting at 1), redirect the complete stdout of

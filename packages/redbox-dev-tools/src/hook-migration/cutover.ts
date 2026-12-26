@@ -1,6 +1,6 @@
 import { sailsPath } from './sails-path';
 import { seeds } from './seed-inventory';
-import { approvalHashes } from './review-inputs';
+import { approvalHashes, dashboardReview } from './review-inputs';
 import { readScenarios } from './record-runtime';
 import { isDeepStrictEqual as equal } from 'node:util';
 import { unsupportedVocab } from './lookup-review';
@@ -196,7 +196,8 @@ export function cutover(file: string, evidence?: string, dry = false, scenarios?
   const runs = log.success ? log.data.runs : [];
   const window = log.success ? (log.data.windowSeconds ?? 0) : 0;
   if (!log.success) portal.add('MISSING_OR_INVALID_LOG');
-  const approvals = approvalHashes(plan);
+  const dashboards = dashboardReview(plan);
+  const approvals = approvalHashes(plan, dashboards);
   let scenarioHash: string | undefined;
   try {
     scenarioHash = hash(json(readScenarios(scenarios ?? path.join(out, 'record-scenarios.json'))));
@@ -237,7 +238,7 @@ export function cutover(file: string, evidence?: string, dry = false, scenarios?
         !!scenarioHash &&
         proof.scenarioHash === scenarioHash &&
         proof.decisionHash === approvals.decisionHash &&
-        proof.dashboardHash === approvals.dashboardHash &&
+        !!approvals.dashboardHash && proof.dashboardHash === approvals.dashboardHash &&
         proof.indexHash === approvals.indexHash &&
         proof.indexHash === hash(json(run.indexes)) &&
         verification.runtime === 'enforced record checks passed' &&
@@ -273,7 +274,7 @@ export function cutover(file: string, evidence?: string, dry = false, scenarios?
         capture.issues.length
       )
         issues.push('INVALID_POST_CAPTURE');
-      issues.push(...deployment(before, readCapture(post, capture.digest), run, plan.upgrade));
+      issues.push(...deployment(before, readCapture(post, capture.digest), run, plan.upgrade, dashboards?.expected));
     } catch {
       issues.push('POST_CAPTURE_REQUIRED');
     }

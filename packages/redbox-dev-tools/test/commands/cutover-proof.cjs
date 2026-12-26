@@ -137,7 +137,7 @@ lookup.filterHash = '0'.repeat(64);
 fs.writeFileSync(file('unexpected.json'), JSON.stringify(unexpected));
 const { liveEvidence } = require('../../dist/hook-migration/live-inventory');
 assert(liveEvidence(file('unexpected.json'), before.sourceVersion).issues.includes('INCOMPLETE_INVENTORY'));
-assert.deepEqual(issues.sort(), ['ATTACHMENTS', 'DATA_CHECKS', 'PORTAL_SETTINGS', 'QUEUE_OR_REINDEX', 'STAGE_SAMPLES']);
+assert.deepEqual(issues.sort(), ['ATTACHMENTS', 'DASHBOARDS_OR_EDITS', 'DATA_CHECKS', 'PORTAL_SETTINGS', 'QUEUE_OR_REINDEX', 'STAGE_SAMPLES']);
 fs.writeFileSync(file('trials.json'), JSON.stringify({ windowSeconds: null, runs: [run] }));
 fs.copyFileSync(path.join(root, '1.post.json'), file('1.post.json'));
 const report = cli(2, 'cutover', '--plan', 'review/plan.json', '--evidence', 'trials.json');
@@ -145,4 +145,4 @@ const [trial] = JSON.parse(fs.readFileSync(file('review/cutover.json'))).evidenc
 assert.deepEqual(trial.issues.sort(), [...issues, 'REHEARSAL_CONDITIONS', 'ENFORCED_RECORD_VERIFY'].sort());
 assert(report.includes('rdmp / draft') && report.includes('legacy_name') && report.includes('Cutover — blocked'));
 assert(!report.includes('private-value'));
-console.log('Offline fixture verified. Deployment comparisons passed. Live cutover remains blocked.');
+console.log('Offline fixture verified. Expected deployment blockers confirmed. Live cutover remains blocked.');

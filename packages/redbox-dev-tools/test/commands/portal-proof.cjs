@@ -718,6 +718,9 @@ async function proof() {
     assert.equal(decisions.captureFingerprints.default, report.conversion.inputFingerprint);
     const ids = report.conversion.findings.filter(f => f.severity === 'resolution').map(f => f.id);
     assert.equal(ids.length, 2);
+    const { dashboardReview } = require('../../dist/hook-migration/review-inputs');
+    const { dashboardProof } = require('../../dist/hook-migration/dashboard-proof');
+    assert.equal(dashboardReview({ out: scratch }), null);
     decisions.acceptedFindingIdsByBrand.default = ids;
     fs.writeFileSync(file, JSON.stringify(decisions));
     process.env.REDBOX_DASHBOARD_MIGRATION_RESOLUTIONS = file;
@@ -727,6 +730,12 @@ async function proof() {
     } finally {
       delete process.env.REDBOX_DASHBOARD_MIGRATION_RESOLUTIONS;
     }
+    const expected = dashboardReview({ out: scratch }).expected.get('default');
+    const document = await review.collection('dashboardconfiguration').findOne({});
+    const proof = (settings, migration) => dashboardProof('default', String(document.branding), settings, migration);
+    assert.equal(proof(document.configData, document.provenance.migration), expected);
+    assert.notEqual(proof(document.configData, {}), expected);
+    assert.notEqual(proof({ ...document.configData, workflows: {} }, document.provenance.migration), expected);
     const snapshot = await review.collection('appconfig').findOne({ configKey: 'dashboardConfigLegacySnapshot' });
     assert.deepEqual(snapshot.configData.dashboardTypeRows.map(row => row.name), stock.profiles.map(row => row.name));
     assert.equal(await review.collection('dashboardtype').countDocuments(), stock.profiles.length + 2);

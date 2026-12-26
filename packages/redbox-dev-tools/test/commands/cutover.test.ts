@@ -6,7 +6,7 @@ import * as sinon from 'sinon';
 import { generateHookArchetype } from '../../src/templates/hook-archetype';
 import { apply, reviewed } from '../../src/hook-migration/apply';
 import { planMigration } from '../../src/hook-migration/plan';
-import { approvalHashes } from '../../src/hook-migration/review-inputs';
+import { approvalHashes, dashboardReview } from '../../src/hook-migration/review-inputs';
 import { readScenarios } from '../../src/hook-migration/record-runtime';
 import { hash, json, publish } from '../../src/hook-migration/files';
 import { cutover, gate } from '../../src/hook-migration/cutover';
@@ -172,11 +172,41 @@ describe('cutover rehearsal evidence', function () {
       write('review/record-scenarios.json', scenarios);
       const resolutions = {
         captureFingerprints: { default: 'a'.repeat(64) },
-        acceptedFindingIdsByBrand: { default: [] },
+        acceptedFindingIdsByBrand: { default: ['mandatory'] },
         replacements: [],
       };
       fs.mkdirSync(file('review/dashboard-review'));
       write('review/dashboard-review/resolutions.json', resolutions);
+      const report = [
+        {
+          brand: { name: 'default', id: 'example' },
+          alreadyMigrated: false,
+          conversion: {
+            inputFingerprint: resolutions.captureFingerprints.default,
+            targets: [],
+            data: { schemaVersion: 1, workflows: {} },
+            findings: [{ severity: 'resolution', id: 'mandatory' }],
+          },
+        },
+      ];
+      const reviewedPlan = context.review.plan;
+      assert.equal(approvalHashes(reviewedPlan).dashboardHash, null);
+      write('review/dashboard-review/report.json', report);
+      for (const patch of [
+        { acceptedFindingIdsByBrand: { default: [] } },
+        { captureFingerprints: { default: 'b'.repeat(64) } },
+      ]) {
+        write('review/dashboard-review/resolutions.json', { ...resolutions, ...patch });
+        assert.equal(approvalHashes(reviewedPlan).dashboardHash, null);
+      }
+      write('review/dashboard-review/resolutions.json', resolutions);
+      const migration = dashboardReview(reviewedPlan)!.expected.get('default')!;
+      const config = { collection: 'dashboardconfiguration', id: '3'.repeat(64), contents: '4'.repeat(64), migration };
+      const post = {
+        ...before,
+        dashboards: [...before.dashboards!, config],
+        collections: [...before.collections, { ...before.collections[0], name: 'dashboardconfiguration' }],
+      };
       const runs: Trial[] = [];
       const check = () => {
         write('trials.json', { windowSeconds: 100, runs });
@@ -211,7 +241,7 @@ describe('cutover rehearsal evidence', function () {
             data: true,
           },
         });
-        write(i + '.post.json', { ...before, jobs: [], capturedAt: date(offset + 60) });
+        write(i + '.post.json', { ...post, jobs: [], capturedAt: date(offset + 60) });
         runs.push({
           startedAt: date(offset),
           finishedAt: date(offset + 90),
@@ -281,11 +311,11 @@ describe('cutover rehearsal evidence', function () {
         definitionHash: 'd'.repeat(64),
         definition: { v: 2, name: 'legacy', key: { name: 1 }, unique: true },
       };
-      const withIndex = (index: object): Capture => ({
-        ...before,
+      const withIndex = (index: object, base = before): Capture => ({
+        ...base,
         jobs: [],
         collections: [
-          ...before.collections,
+          ...base.collections,
           { store: 'portal', name: 'form', count: 1, indexes: [index] },
         ] as Capture['collections'],
       });
@@ -312,7 +342,8 @@ describe('cutover rehearsal evidence', function () {
             ['branding', 1],
           ],
         };
-        const compare = (post: object) => deployment(withIndex(legacy), withIndex(post), run);
+        const compare = (index: object) =>
+          deployment(withIndex(legacy), withIndex(index, post as Capture), run, undefined, dashboardReview(reviewedPlan)!.expected);
         assert.deepEqual(compare(valid), []);
         for (const patch of [
           { unique: false },
@@ -351,10 +382,13 @@ describe('cutover rehearsal evidence', function () {
         assert(!check().ready);
         runs[1] = saved;
       }
-      const changed = structuredClone(before.collections);
+      const changed = structuredClone(post.collections);
       if ('indexes' in changed[0]) changed[0].indexes[0].definitionHash = 'e'.repeat(64);
       for (const patch of [
-        { dashboards: [{ ...before.dashboards![0], contents: 'd'.repeat(64) }] },
+        { dashboards: [{ ...before.dashboards![0], contents: 'd'.repeat(64) }, config] },
+        { dashboards: before.dashboards, collections: before.collections },
+        { dashboards: [...before.dashboards!, { ...config, migration: undefined }] },
+        { dashboards: [...before.dashboards!, { ...config, migration: '5'.repeat(64) }] },
         { collections: changed },
         { buckets: [] },
         { buckets: [{ ...before.buckets![0], chunks: 1 }] },
@@ -370,10 +404,10 @@ describe('cutover rehearsal evidence', function () {
         { jobs: ['pending'] },
         { collections: [] },
       ]) {
-        write('2.post.json', { ...before, jobs: [], capturedAt: date(300), ...patch });
+        write('2.post.json', { ...post, jobs: [], capturedAt: date(300), ...patch });
         assert(!check().ready);
       }
-      write('2.post.json', { ...before, jobs: [], capturedAt: date(300) });
+      write('2.post.json', { ...post, jobs: [], capturedAt: date(300) });
       const good = JSON.parse(fs.readFileSync(file('2.verify.json'), 'utf8'));
       for (const patch of [
         { issues: ['RECORD_REVIEW'] },

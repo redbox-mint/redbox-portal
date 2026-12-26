@@ -146,7 +146,13 @@ function validBuckets(data: Capture) {
   );
 }
 
-export function deployment(before: Capture, after: Capture, run: Trial, upgrade?: Plan['upgrade']) {
+export function deployment(
+  before: Capture,
+  after: Capture,
+  run: Trial,
+  upgrade?: Plan['upgrade'],
+  reviewedDashboards?: Map<string, string>
+) {
   const issues = new Set<string>();
   if (!complete(before) || !complete(after)) issues.add('INCOMPLETE_CAPTURE');
   if (
@@ -171,7 +177,14 @@ export function deployment(before: Capture, after: Capture, run: Trial, upgrade?
     !equal(before.buckets, after.buckets)
   )
     issues.add('ATTACHMENTS');
+  const configs = after.dashboards?.filter(r => r.collection === 'dashboardconfiguration') ?? [];
   if (
+    !reviewedDashboards ||
+    reviewedDashboards.size !== before.brands.length ||
+    configs.length !== reviewedDashboards.size ||
+    before.brands.some(
+      brand => !reviewedDashboards.has(brand) || !configs.some(row => row.migration === reviewedDashboards.get(brand))
+    ) ||
     before.dashboardOverrides?.some(digest => !after.dashboardOverrides?.includes(digest)) ||
     !after.dashboards?.some(r => r.collection === 'dashboardtype') ||
     before.dashboards?.some(row => !after.dashboards?.some(other => equal(row, other))) ||
