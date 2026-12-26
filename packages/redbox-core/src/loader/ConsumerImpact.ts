@@ -1,6 +1,12 @@
 import type { Document } from 'mongodb';
 import type { UpgradeRule } from './ReviewedUpgrade';
 
+// v4 accepted these two plural collection names. Other model identities
+// must match exactly. Resolving an alias does not authorize a stored edit.
+export function legacyQueryCollection<T>(name: T): T | 'record' | 'user' {
+  return name === 'records' ? 'record' : name === 'users' ? 'user' : name;
+}
+
 const paths = ['metaMetadata.type', 'workflow.stage', 'metaMetadata.form', 'metaMetadata.packageType'];
 
 function values(rule: UpgradeRule, side: 'from' | 'to') {

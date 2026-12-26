@@ -1,3 +1,4 @@
+import { legacyQueryCollection } from '@researchdatabox/redbox-core/dist/loader/ConsumerImpact';
 import { migrationSource, upgradeFile } from './upgrade';
 import { recordEvidence } from './records';
 import { summaryFields } from './legacy-fields';
@@ -148,8 +149,7 @@ function namedQueries(core: Runtime, definitions: Config, registered?: Config) {
   // unambiguous plural aliases. Other models must resolve by exact identity.
   for (const query of Object.values(queries)) {
     if (!object(query)) throw new Blocked('INVALID_NAMED_QUERY');
-    if (query.collectionName === 'records') query.collectionName = 'record';
-    if (query.collectionName === 'users') query.collectionName = 'user';
+    if (typeof query.collectionName === 'string') query.collectionName = legacyQueryCollection(query.collectionName);
   }
   let service: InstanceType<typeof core.NamedQueryService.Services.NamedQueryService> | undefined;
   visitValues(queries, (keys, value) => {

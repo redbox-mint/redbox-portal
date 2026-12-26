@@ -444,6 +444,28 @@ async function inside() {
   const brand = BrandingService.getDefault();
   const actor = { username: 'rehearsal-Researcher', roles: [RolesService.getRole(brand, 'Researcher')] };
   const storage = sails.models.record.getDatastore().manager;
+  // A broken form must stop a permitted submission before any mutation.
+  const { Controllers } = require('@researchdatabox/redbox-core/dist/controllers/RecordController');
+  const prototype = Controllers.Record.prototype;
+  const originalForm = prototype.getForm;
+  const beforeOpen = await sails.models.record.count();
+  try {
+    for (const envelope of [
+      { status: 500, displayErrors: [{ code: 'vocabulary-unavailable' }] },
+      { data: {}, meta: { formName: 'draft' } },
+    ]) {
+      prototype.getForm = function (req, res) {
+        return this.sendResp(req, res, envelope);
+      };
+      await assert.rejects(
+        browser(brand, 'rdmp', actor, { title: 'Synthetic', ready: '1', notes: 'Synthetic' }, {}),
+        /Record form retrieval failed/
+      );
+    }
+    assert.equal(await sails.models.record.count(), beforeOpen);
+  } finally {
+    prototype.getForm = originalForm;
+  }
   const changes = async capture => {
     await Counter.destroy({ name: 'ready' });
     // Compare every storage collection delta, including audit and hook rows.

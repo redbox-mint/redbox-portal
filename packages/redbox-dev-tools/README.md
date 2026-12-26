@@ -528,6 +528,8 @@ give its isolated allowed actor each sample's `metaMetadata.createdBy` or
 first `authorization.edit` username. Use `deniedActorSource` to select the
 second actor's identity in the same way. Missing identities fail verification.
 The rehearsal calls the browser controller for creates, updates and transitions.
+Form retrieval must succeed for a permitted round trip. A 403 counts as an
+access denial. Missing forms and failed vocabulary lookups block verification.
 Before each mutation it opens the form and sends the returned fingerprint and
 entity tag. Offline bootstrap cannot establish native MongoDB index readiness
 for source-configured strict concurrency and blocks with `BOOTSTRAP_REVIEW recordtype`.
@@ -1016,6 +1018,9 @@ do not test filesystem permissions or migrate existing attachments.
 * For `STALE_UPGRADE` compare the new fingerprint and review mappings again.
   For `AMBIGUOUS_CONTEXT` remove chains, cycles or duplicate source contexts.
   For `CONSUMER_REVIEW` compare the restored row with both reviewed digests.
+  If an affected persisted query uses the v4 collection alias `records`,
+  review its scope and normalize `collectionName` to `record` on the restored
+  target before retrying. The migration leaves the query and linked report unchanged until then.
   A case-sensitivity difference on a `contains` path means the v5 search can
   include additional matches. Review the search contract before retrying. Search values stay out of diagnostics.
   Inspect omitted reports for `${...}` or `<%= ... %>` and review the query's

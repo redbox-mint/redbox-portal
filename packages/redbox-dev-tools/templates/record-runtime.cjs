@@ -216,7 +216,14 @@ async function browser(brand, type, user, body, { operation, to }, oid, capture 
       observe(controller, method, req).then(resolve, reject);
     });
   const opened = await call('getForm', { name: type, oid }, { edit: 'true', rowEdits: 'true' });
-  const { formFingerprint, entityTag, formName } = opened.meta ?? {};
+  // A denied edit never reaches the form. Do not submit a fabricated
+  // save after a refusal or after a failed vocabulary or form lookup.
+  if (opened.status === 403) return capture ? { reply: opened, prediction: { status: 403 } } : opened;
+  assert(
+    (opened.status ?? 200) === 200 && opened.data && Object.keys(opened.data).length && opened.meta?.formName,
+    'Record form retrieval failed'
+  );
+  const { formFingerprint, entityTag, formName } = opened.meta;
   const headers = {
     ...(formFingerprint ? { 'x-redbox-form-fingerprint': formFingerprint } : {}),
     ...(entityTag ? { 'if-match': entityTag } : {}),

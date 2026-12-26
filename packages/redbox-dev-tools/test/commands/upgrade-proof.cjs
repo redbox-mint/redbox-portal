@@ -230,6 +230,15 @@ module.exports = async function proof(client, docker, id, checksum, fullMatrix =
     await assert.rejects(run, /CONSUMER_REVIEW Solr report legacyPlans .*Migrate manually/);
     assert.deepEqual(await portal.collection('report').findOne({ _id: solrId }), solr);
     await portal.collection('report').deleteOne({ _id: solrId });
+    // The v4 plural alias is a record consumer. Never skip it or publish
+    // a linked report before the stored collection name has been reviewed.
+    const legacyQueries = portal.collection('namedquery');
+    const linkedQuery = { key: consumers[1].key };
+    await legacyQueries.updateOne(linkedQuery, { $set: { collectionName: 'records' } });
+    const pluralHash = (await portal.command({ dbHash: 1 })).md5;
+    await assert.rejects(run, /CONSUMER_REVIEW .*collectionName records to record/);
+    assert.equal((await portal.command({ dbHash: 1 })).md5, pluralHash);
+    await legacyQueries.updateOne(linkedQuery, { $set: { collectionName: 'record' } });
     await run();
     const reportRow = await portal.collection('report').findOne({ key: consumers[0].key });
     await portal.collection('report').updateOne({ _id: reportRow._id }, { $set: { columns } });

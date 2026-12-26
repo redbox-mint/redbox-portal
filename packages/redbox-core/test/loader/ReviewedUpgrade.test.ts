@@ -6,7 +6,7 @@ import {
   parameterGrid,
   textRangeBound,
 } from '../../src/loader/ConsumerResults';
-import { consumerImpact } from '../../src/loader/ConsumerImpact';
+import { consumerImpact, legacyQueryCollection } from '../../src/loader/ConsumerImpact';
 import { strict as assert } from 'node:assert';
 import { checkSolrReport, transformReviewedRecord, type UpgradeRule } from '../../src/loader/ReviewedUpgrade';
 
@@ -14,6 +14,11 @@ import { reportTemplate, validateConsumer } from '../../src/loader/ConsumerOutpu
 import { renderTemplate } from '../../src/loader/LegacyTemplate';
 
 describe('reviewed upgrades', () => {
+  it('resolves only the two v4 named query collection aliases', () => {
+    assert.equal(legacyQueryCollection('records'), 'record');
+    assert.equal(legacyQueryCollection('users'), 'user');
+    for (const exact of ['record', 'user', 'roles', 'customRecords']) assert.equal(legacyQueryCollection(exact), exact);
+  });
   it('retains static operators and unexposed defaults when excluding synthetic bounds', () => {
     const path = 'metadata.createdOn';
     const first = { path, queryType: '>=', defaultValue: '2021-01-01' };

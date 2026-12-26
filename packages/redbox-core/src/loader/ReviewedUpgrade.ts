@@ -1,6 +1,6 @@
 import { consumerSnapshot, type ConsumerSnapshot } from './ConsumerSnapshot';
 import { ConsumerDifference, verifyResults } from './ConsumerResults';
-import { consumerImpact } from './ConsumerImpact';
+import { consumerImpact, legacyQueryCollection } from './ConsumerImpact';
 import { auditPaths, moveSort } from './ConsumerPaths';
 import { parsed, reportPath, reportTemplate } from './ConsumerOutput';
 import { renderTemplate } from './LegacyTemplate';
@@ -205,15 +205,16 @@ async function patchConsumers(
     for await (const original of db.collection('namedquery').find({})) {
       const reports = linked.get(original.key) ?? [];
       linked.delete(original.key);
+      const collection = legacyQueryCollection(original.collectionName);
       const { affected, replacements } =
-        original.collectionName === 'record'
-          ? impact(original)
-          : { affected: [], replacements: new Map<string, string>() };
+        collection === 'record' ? impact(original) : { affected: [], replacements: new Map<string, string>() };
       if (!affected.length) {
         skippedQueries++;
         skippedReports += reports.length;
         continue;
       }
+      if (collection !== original.collectionName)
+        throw new ConsumerDifference('review and normalize persisted named query collectionName records to record');
       const aliases = parsed(original.resultObjectMapping);
       const moves = affected.flatMap(r => r.moves);
       function stage(row: Document, model: ConsumerPatch['model']) {
