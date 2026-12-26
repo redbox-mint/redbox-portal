@@ -239,6 +239,11 @@ async function capture(
     )
   ).map(job => ({ name: label(job._id), count: job.count }));
   // Retain only one-way fingerprints of IDs and full stored rows, including administrator edits.
+  // V4 dashboard editor overrides live outside the dashboard collections.
+  // Hash only these rows: migration creates unrelated AppConfig snapshots.
+  const dashboardOverrides = (await read('dashboard-overrides', async () =>
+    portal.appconfig.find({ configKey: 'dashboardTableConfig' }).toArray()
+  )).map(row => digest([row._id, row.branding, row.configData]));
   const dashboards = [];
   for (const name of ['dashboardtype', 'dashboardconfiguration']) {
     const rows = await read('dashboards', async () => portal.getCollection(name).find({}).toArray());
@@ -261,6 +266,7 @@ async function capture(
     collections,
     views,
     dashboards,
+    dashboardOverrides,
     grants,
     legacyForms,
     deleted,
@@ -344,6 +350,7 @@ export const inventorySchema = z.strictObject({
     .optional(),
   legacyForms: z.array(z.string().regex(/^[a-f0-9]{64}$/)).optional(),
   deleted: z.array(z.strictObject({ type: name, step: name, count })).optional(),
+  dashboardOverrides: z.array(z.string().regex(/^[a-f0-9]{64}$/)).optional(),
   dashboards: z
     .array(
       z.strictObject({

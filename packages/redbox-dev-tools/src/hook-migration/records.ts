@@ -550,6 +550,7 @@ export async function recordEvidence(
     name,
     rules,
     missingProbes,
+    scenarioHash: report.scenarioHash,
     runtimeRequested: !!runtime,
     unresolved,
     structural,

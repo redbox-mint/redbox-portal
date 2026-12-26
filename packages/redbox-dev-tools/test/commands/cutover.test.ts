@@ -6,9 +6,11 @@ import * as sinon from 'sinon';
 import { generateHookArchetype } from '../../src/templates/hook-archetype';
 import { apply, reviewed } from '../../src/hook-migration/apply';
 import { planMigration } from '../../src/hook-migration/plan';
-import { json, publish } from '../../src/hook-migration/files';
+import { approvalHashes } from '../../src/hook-migration/review-inputs';
+import { readScenarios } from '../../src/hook-migration/record-runtime';
+import { hash, json, publish } from '../../src/hook-migration/files';
 import { cutover, gate } from '../../src/hook-migration/cutover';
-import { Capture, Trial } from '../../src/hook-migration/deployment';
+import { Capture, Trial, deployment } from '../../src/hook-migration/deployment';
 
 describe('cutover rehearsal evidence', function () {
   this.timeout(90000);
@@ -53,6 +55,7 @@ describe('cutover rehearsal evidence', function () {
       deleted: [{ type: 'rdmp', step: 'draft', count: 1 }],
       unbrandedForms: 1,
       duplicateFormNames: 0,
+      dashboardOverrides: ['a'.repeat(64)],
       dashboards: [{ collection: 'dashboardtype', id: 'a'.repeat(64), contents: 'b'.repeat(64) }],
       records: [{ type: 'rdmp', step: 'draft', count: 2 }],
       attachments: { store: 'fs', count: 0, bytes: 0 },
@@ -137,6 +140,17 @@ describe('cutover rehearsal evidence', function () {
       const context = reviewed(plan);
       const log = file('trials.json');
       assert(!cutover(plan).ready);
+      const scenarios = [
+        { type: 'rdmp', from: 'draft', allowed: 'Admin', denied: 'Guest', locked: 'reserved', invalid: 'title' },
+      ];
+      write('review/record-scenarios.json', scenarios);
+      const resolutions = {
+        captureFingerprints: { default: 'a'.repeat(64) },
+        acceptedFindingIdsByBrand: { default: [] },
+        replacements: [],
+      };
+      fs.mkdirSync(file('review/dashboard-review'));
+      write('review/dashboard-review/resolutions.json', resolutions);
       const runs: Trial[] = [];
       const check = () => {
         write('trials.json', { windowSeconds: 100, runs });
@@ -162,6 +176,8 @@ describe('cutover rehearsal evidence', function () {
           unmapped: 0,
           unresolved: 0,
           receipt: {
+            ...approvalHashes(context.review.plan),
+            scenarioHash: hash(json(readScenarios(file('review/record-scenarios.json')))),
             planHash: context.planHash,
             destinationHash: context.review.plan.destinationHash,
             verifiedAt: date(offset + 20),
@@ -207,6 +223,80 @@ describe('cutover rehearsal evidence', function () {
         assert.equal(result.ready, i === 2, result.markdown);
         assert.equal(result.results[0].counts.intentionallyExcluded, 1);
       }
+      write('review/record-scenarios.json', [{ ...scenarios[0], denied: 'Researcher' }]);
+      assert(!check().ready);
+      write('review/record-scenarios.json', scenarios);
+      write('review/dashboard-review/resolutions.json', {
+        ...resolutions,
+        acceptedFindingIdsByBrand: { default: ['changed'] },
+      });
+      assert(!check().ready);
+      write('review/dashboard-review/resolutions.json', resolutions);
+      write('review/index-decisions.json', [
+        { name: 'legacy', decision: 'retain', approved: true, reproduced: false, rollbackTested: true },
+      ]);
+      assert(!check().ready);
+      write('review/index-decisions.json', []);
+      assert(check().ready);
+
+      const legacy = {
+        name: 'legacy',
+        unique: true,
+        keys: [['name', 1]],
+        partial: false,
+        sparse: false,
+        hidden: false,
+        ttl: null,
+        collation: false,
+        definitionHash: 'd'.repeat(64),
+        definition: { v: 2, name: 'legacy', key: { name: 1 }, unique: true },
+      };
+      const withIndex = (index: object): Capture => ({
+        ...before,
+        jobs: [],
+        collections: [
+          ...before.collections,
+          { store: 'portal', name: 'form', count: 1, indexes: [index] },
+        ] as Capture['collections'],
+      });
+      for (const replacement of ['legacy', 'scoped']) {
+        const run: Trial = {
+          ...runs[0],
+          indexes: [
+            {
+              name: 'legacy',
+              decision: 'replace',
+              approved: true,
+              reproduced: true,
+              rollbackTested: true,
+              replacement,
+            },
+          ],
+        };
+        const valid = {
+          ...legacy,
+          name: replacement,
+          definition: undefined,
+          keys: [
+            ['name', 1],
+            ['branding', 1],
+          ],
+        };
+        const compare = (post: object) => deployment(withIndex(legacy), withIndex(post), run);
+        assert.deepEqual(compare(valid), []);
+        for (const patch of [
+          { unique: false },
+          { partial: true },
+          { sparse: true },
+          {
+            keys: [
+              ['branding', 1],
+              ['name', 1],
+            ],
+          },
+        ])
+          assert(compare({ ...valid, ...patch }).includes('INDEX_DECISIONS'));
+      }
       for (const patch of [
         { manualFixes: 1 },
         { migrationSeconds: null },
@@ -240,6 +330,7 @@ describe('cutover rehearsal evidence', function () {
         { legacyForms: [], unbrandedForms: 0 },
         { grants: grants.slice(1) },
         { grants: [{ ...grants[0], can_update: true }, ...grants.slice(1)] },
+        { dashboardOverrides: [] },
         { dashboards: [] },
         { records: [] },
         { jobs: ['pending'] },

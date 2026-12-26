@@ -1,3 +1,4 @@
+import { approvalHashes } from './review-inputs';
 import { readScenarios, runRecordPortal, type RuntimeSamples } from './record-runtime';
 import { upgradeFile } from './upgrade';
 import { recordEvidence } from './records';
@@ -187,6 +188,7 @@ export async function verify(file: string, scoped: boolean | 'presentation', int
   const { review, manifest, applied, planHash } = reviewed(file);
   const { plan } = review;
   const { to, out } = plan;
+  const approvals = approvalHashes(plan);
   if (!manifest || !applied) throw new Blocked('Run migrate-hook apply --plan ' + JSON.stringify(file));
   if (fs.existsSync(lockPath(to)) || fs.existsSync(path.join(out, 'journal.json')))
     throw new Blocked('APPLY_IN_PROGRESS');
@@ -312,5 +314,6 @@ export async function verify(file: string, scoped: boolean | 'presentation', int
   const current = reviewed(file);
   if (!current.applied || current.planHash !== planHash || current.review.plan.destinationHash !== plan.destinationHash)
     throw new Blocked('STALE_RESULT');
-  return { ...evidence, planHash, destinationHash: plan.destinationHash, live: plan.live, shadow, runtimeChecked: !diagnosticShadow && evidence.runtimeRequested && !evidence.blocked };
+  if (!isEqual(approvals, approvalHashes(current.review.plan))) throw new Blocked('STALE_RESULT');
+  return { ...evidence, ...approvals, planHash, destinationHash: plan.destinationHash, live: plan.live, shadow, runtimeChecked: !diagnosticShadow && evidence.runtimeRequested && !evidence.blocked };
 }

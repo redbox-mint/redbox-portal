@@ -40,10 +40,11 @@ export function registerHookMigration(program: Command) {
     .description('Check private rehearsal evidence and print the cutover runbook')
     .requiredOption('--plan <path>', 'Reviewed plan.json')
     .option('--evidence <path>', 'Ordered rehearsal log JSON')
-    .action(({ plan, evidence }) => {
+    .option('--record-scenarios <file>', 'Same reviewed scenarios used for verification')
+    .action(({ plan, evidence, recordScenarios }) => {
       try {
         const { cutover }: typeof import('../hook-migration/cutover') = require('../hook-migration/cutover');
-        const report = cutover(plan, evidence, !!program.opts().dryRun);
+        const report = cutover(plan, evidence, !!program.opts().dryRun, recordScenarios);
         process.stdout.write(report.markdown);
         if (!report.ready) process.exitCode = 2;
       } catch {
@@ -117,6 +118,8 @@ export function registerHookMigration(program: Command) {
               result.shapes = evidence.name;
               if (!scope && !options.diagnosticShadow) Object.assign(result, { receipt: {
                 planHash: evidence.planHash, destinationHash: evidence.destinationHash,
+                scenarioHash: evidence.scenarioHash ?? null, decisionHash: evidence.decisionHash,
+                dashboardHash: evidence.dashboardHash, indexHash: evidence.indexHash,
                 verifiedAt: new Date().toISOString(), hook: true,
                 data: !!options.records && !!options.integration && evidence.runtimeChecked && !evidence.blocked,
               } });

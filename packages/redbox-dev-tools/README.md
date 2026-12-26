@@ -1194,11 +1194,21 @@ elsewhere before regenerating. The CLI never starts, stops, backs up or connects
    compare required profiles per brand and review resolutions. Check actual boolean settings
    before bootstrap. Review all variable mappings, including unchanged paths and disk placeholders,
    against effective configuration. Resolve missing readers and precedence changes. Never record values.
+   Before verification, put the reviewed dashboard preflight resolutions in
+   `review/dashboard-review/resolutions.json` and the approved index decision array in
+   `review/index-decisions.json` (defaults to an empty array). Use these same decisions on
+   both restored copies. For a replacement, specify the approved name, which can reuse the
+   original name. The supported definition is a plain unique ascending compound index on
+   `name` then `branding`, without sparse, partial, hidden, TTL or collation options.
 3. Follow the printed sequence. During run N (starting at 1), redirect the complete stdout of
    `redbox-dev-tools migrate-hook verify --plan review/plan.json --integration --records /private/samples --json`
    into `private/N.verify.json`. Use the reviewed record scenarios and enforce mode. A live inventory
    keeps verify at exit 2 pending portal checks. Only a successful full verification produces the
    required receipt. Scoped, shadow, stale or offline results cannot authorise release.
+   Both qualifying receipts must match the current record scenarios, plan decisions
+   (including consumer reviews), dashboard resolutions and index decisions. If you supply
+   `--record-scenarios` to verify, supply that same path to cutover. Repeat both rehearsals
+   after any change to these inputs.
 4. After migration and reindex, drain jobs, remove temporary probe records and uploads, then run
    the same read-only inventory script against the restored v5 stores as `private/N.post.json`.
    Keep REDBOX_SOURCE_VERSION set to the original v4 release. The CLI compares stage totals

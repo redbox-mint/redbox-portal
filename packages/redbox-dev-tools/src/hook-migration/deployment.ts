@@ -55,6 +55,7 @@ const trial = z.strictObject({
     })
   ),
 });
+export const indexDecisions = trial.shape.indexes;
 export const logSchema = z.strictObject({ windowSeconds: seconds, runs: z.array(trial) });
 export type Trial = z.infer<typeof trial>;
 export type Plan = Review['plan'];
@@ -102,6 +103,7 @@ function complete(data: Capture) {
     data.brandRoles.length !== total('portal', 'role')
   )
     return false;
+  if (!data.dashboardOverrides && seen.has('portal/appconfig')) return false;
   const rows = data.dashboards;
   if (!rows || new Set(rows.map(r => r.collection + '/' + r.id)).size !== rows.length) return false;
   for (const name of ['dashboardtype', 'dashboardconfiguration']) {
@@ -131,6 +133,7 @@ export function deployment(before: Capture, after: Capture, run: Trial, upgrade?
   if (after.jobs.length || after.unverifiedJobs?.length || !run.reindexComplete) issues.add('QUEUE_OR_REINDEX');
   if (!equal(before.attachments, after.attachments) || !run.attachmentsVerified) issues.add('ATTACHMENTS');
   if (
+    before.dashboardOverrides?.some(digest => !after.dashboardOverrides?.includes(digest)) ||
     !after.dashboards?.some(r => r.collection === 'dashboardtype') ||
     before.dashboards?.some(row => !after.dashboards?.some(other => equal(row, other))) ||
     !run.dashboardPreflight ||
@@ -161,14 +164,22 @@ export function deployment(before: Capture, after: Capture, run: Trial, upgrade?
         (decision.decision === 'retain'
           ? !retained
           : !decision.reproduced ||
-            post.indexes.some(p => p.name === i.name) ||
+            post.indexes.some(p => p.unique && !p.partial && p.keys.length === 1 && p.keys[0][0] === 'name') ||
+            (decision.decision === 'remove' && post.indexes.some(p => p.name === i.name)) ||
             (decision.decision === 'replace' &&
               !post.indexes.some(
                 p =>
                   p.name === decision.replacement &&
                   p.unique &&
-                  p.keys.some(([k]) => k === 'name') &&
-                  p.keys.some(([k]) => k === 'branding')
+                  !p.partial &&
+                  !p.sparse &&
+                  !p.hidden &&
+                  !p.collation &&
+                  p.ttl === null &&
+                  equal(p.keys, [
+                    ['name', 1],
+                    ['branding', 1],
+                  ])
               )))
       )
         issues.add('INDEX_DECISIONS');

@@ -1,3 +1,5 @@
+import { approvalHashes } from './review-inputs';
+import { readScenarios } from './record-runtime';
 import { isDeepStrictEqual as equal } from 'node:util';
 import { unsupportedVocab } from './lookup-review';
 import * as fs from 'node:fs';
@@ -13,6 +15,10 @@ import { sensitive } from './static-config';
 import { lockPath } from './transaction';
 
 const receipt = z.strictObject({
+  scenarioHash: z.string().nullable(),
+  decisionHash: z.string(),
+  dashboardHash: z.string().nullable(),
+  indexHash: z.string(),
   planHash: z.string(),
   destinationHash: z.string(),
   verifiedAt: z.iso.datetime(),
@@ -153,7 +159,7 @@ function save(out: string, markdown: string, evidence: unknown) {
   publish(out, reports);
 }
 
-export function cutover(file: string, evidence?: string, dry = false) {
+export function cutover(file: string, evidence?: string, dry = false, scenarios?: string) {
   const { review, manifest, planHash, applied } = reviewed(file);
   const { plan } = review;
   const { live, livePath, out } = plan;
@@ -180,6 +186,14 @@ export function cutover(file: string, evidence?: string, dry = false) {
   const runs = log.success ? log.data.runs : [];
   const window = log.success ? (log.data.windowSeconds ?? 0) : 0;
   if (!log.success) portal.add('MISSING_OR_INVALID_LOG');
+  const approvals = approvalHashes(plan);
+  let scenarioHash: string | undefined;
+  try {
+    scenarioHash = hash(json(readScenarios(scenarios ?? path.join(out, 'record-scenarios.json'))));
+  } catch {
+    data.add('RECORD_SCENARIOS_REVIEW');
+  }
+  if (!approvals.dashboardHash) portal.add('DASHBOARD_RESOLUTIONS_REQUIRED');
   const now = Date.now();
   let previous = Date.parse(before?.capturedAt ?? '');
   const results = runs.map((run, i) => {
@@ -210,6 +224,12 @@ export function cutover(file: string, evidence?: string, dry = false) {
       enforced =
         verified &&
         proof.data &&
+        !!scenarioHash &&
+        proof.scenarioHash === scenarioHash &&
+        proof.decisionHash === approvals.decisionHash &&
+        proof.dashboardHash === approvals.dashboardHash &&
+        proof.indexHash === approvals.indexHash &&
+        proof.indexHash === hash(json(run.indexes)) &&
         verification.runtime === 'enforced record checks passed' &&
         verification.data === 'sample round trips passed' &&
         verification.readiness === 'blocked pending restored portal checks' &&
