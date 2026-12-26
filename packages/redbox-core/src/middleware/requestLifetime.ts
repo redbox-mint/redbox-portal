@@ -1,5 +1,6 @@
-import type { Response } from 'express';
+import type { ServerResponse } from 'node:http';
 import { AsyncLocalStorage } from 'node:async_hooks';
+import { resolve } from 'node:path';
 
 interface RequestLifetime {
   app?: object;
@@ -48,11 +49,38 @@ export function runHttpRequestContext<T>(request: unknown, invoke: () => T): T {
 // Source and built core can coexist in development; both must see one lifetime.
 const key: unique symbol = Symbol.for('@researchdatabox/redbox-core/http-request-lifetime/v1');
 type RequestOwner = { [key]?: RequestLifetime };
+// A sealed request facade intentionally has no symbol descriptors. Only an
+// explicit binding may borrow the lifetime, never an inherited property.
+// Source and dist are separate CommonJS modules in development. Publish
+// only a local lookup on the module record. Never export the mutable map or
+// load the sibling. Resolve lazily so either copy can be loaded first.
+const requestViews = new WeakMap<object, RequestLifetime>();
+const lookupKey: unique symbol = Symbol.for('@researchdatabox/redbox-core/http-request-view-lookup/v1');
+type LifetimeModule = NodeModule & { [lookupKey]?: (view: object) => RequestLifetime | undefined };
+Object.defineProperty(module, lookupKey, { value: (view: object) => requestViews.get(view) });
+const sibling = resolve(
+  __dirname,
+  '../..',
+  __filename.endsWith('.ts') ? 'dist/middleware/requestLifetime.js' : 'src/middleware/requestLifetime.ts'
+);
+
 function lifetime(request: unknown): RequestLifetime | undefined {
-  return request && typeof request === 'object' && Object.hasOwn(request, key)
-    ? (request as RequestOwner)[key]
-    : undefined;
+  if (!request || typeof request !== 'object') return undefined;
+  if (Object.hasOwn(request, key)) return (request as RequestOwner)[key];
+  const local = requestViews.get(request);
+  if (local) return local;
+  const peer = require.cache[sibling] as LifetimeModule | undefined;
+  return peer && Object.hasOwn(peer, lookupKey) ? peer[lookupKey]?.(request) : undefined;
 }
+
+/** Associate a host-created view without exposing private lifetime state on it. @internal */
+export function bindHttpRequestView(request: object, view: object): void {
+  const state = lifetime(request);
+  if (!state || state.completed) throw new Error('HTTP request view requires a live request.');
+  if (lifetime(view)) throw new Error('HTTP request view already has a lifetime.');
+  requestViews.set(view, state);
+}
+
 function promiseLike(value: unknown): value is PromiseLike<unknown> {
   return (
     value !== null &&
@@ -73,7 +101,7 @@ function release(state: RequestLifetime, complete: () => void): void {
 }
 
 /** Own transport and controller work separately: a disconnected client does not cancel a write. */
-export function beginHttpRequest(request: object, response: Response, complete: () => void, app?: object): void {
+export function beginHttpRequest(request: object, response: ServerResponse, complete: () => void, app?: object): void {
   const existing = lifetime(request);
   if (existing) {
     if (app && existing.app !== app) throw new Error('HTTP lifetime belongs to a different application.');
@@ -125,7 +153,7 @@ export function beginHttpRequest(request: object, response: Response, complete: 
   const originalEnd = response.end;
   // Install before express-session. Its saved-session callback reaches this end
   // only after the session write, including when no finish event follows an abort.
-  response.end = function (this: Response, ...args: unknown[]) {
+  response.end = function (this: ServerResponse, ...args: unknown[]) {
     try {
       return Reflect.apply(originalEnd, this, args);
     } finally {
@@ -134,7 +162,7 @@ export function beginHttpRequest(request: object, response: Response, complete: 
       state.callbackPending = false;
       state.check();
     }
-  } as Response['end'];
+  } as ServerResponse['end'];
 }
 
 /** Response middleware retains its own callback independently of action errors. */
@@ -215,6 +243,21 @@ export function runHttpRequestHandler<T>(request: unknown, invoke: () => T): T |
   } catch (error) {
     state.callbackPending = false;
     throw error;
+  } finally {
+    state.dispatching--;
+    state.check();
+  }
+}
+
+/** Native request entry points own returned work without Express callback handoff rules. @internal */
+export function runHttpRequestWork<T>(request: unknown, invoke: () => T): T {
+  const state = lifetime(request);
+  if (!state || state.completed) return invoke();
+  state.dispatching++;
+  try {
+    const result = runHttpRequestContext(request, invoke);
+    if (promiseLike(result)) ownWork(state, result);
+    return result;
   } finally {
     state.dispatching--;
     state.check();

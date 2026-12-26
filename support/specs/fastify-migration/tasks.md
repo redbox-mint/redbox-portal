@@ -1,9 +1,15 @@
 # Fastify migration tasks
 
-F1 status — [Express baseline review](README.md) in progress. FM-001–007
-are open for this parent. The [focused trials](evidence/FM-001.md) cover only
-part of P0. WSU, performance, G0 and final acceptance remain pending.
-Earlier completion applies only to the historical source.
+[Local F2 work](README.md#local-f2-scope) includes FM-008–013 through the
+[internal controller composition](evidence/FM-013.md). Local validation
+excludes WSU hook verification and repeated performance benchmarking.
+The internal listener can be tested independently of institution deployment
+and performance comparison. Neither exclusion counts as a pass.
+
+FM-001–007 remain open on this parent. The [F1 trials](evidence/FM-001.md)
+cover only part of P0. [Full G0](evidence/FM-007.md), G1 and final acceptance
+remain open. The dependencies and criteria below govern full qualification.
+Historical completion applies only to the recorded source.
 
 Use with the [design](design.md) and [implementation plan](implementation_plan.md).
 Task IDs are stable. Check a task only when its evidence exists and its dependencies

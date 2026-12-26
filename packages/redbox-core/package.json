@@ -29,6 +29,10 @@
       "types": "./dist/http/express/index.d.ts",
       "default": "./dist/http/express/index.js"
     },
+    "./http": {
+      "types": "./dist/http/index.d.ts",
+      "default": "./dist/http/index.js"
+    },
     "./extensions/storage": {
       "types": "./dist/extensions/storage.d.ts",
       "default": "./dist/extensions/storage.js"
@@ -243,6 +247,7 @@
     "check:portal-config": "node scripts/portal-configuration-schema.cjs --check",
     "check:prisma": "node scripts/prisma-contract.cjs check",
     "prepack": "npm run check:prisma && npm run build",
+    "test:http-controllers": "TS_NODE_PROJECT=test/tsconfig.json mocha --no-config --node-option no-experimental-strip-types --require ts-node/register/transpile-only --timeout 10000 'test/http/fastify/*.test.ts'",
     "test:persistence": "bash test/persistence/run.sh",
     "test:persistence-indexes": "npm run test:persistence"
   },
@@ -287,6 +292,8 @@
     "ejs": "7.0.2",
     "express": "5.3.0",
     "express-session": "1.19.0",
+    "fastify": "5.12.8",
+    "find-my-way": "9.10.0",
     "flat": "6.0.1",
     "flydrive": "2.2.0",
     "fs-extra": "11.4.1",
@@ -319,6 +326,7 @@
     "passport-local": "1.0.0",
     "pino": "10.4.0",
     "pino-abstract-transport": "3.0.0",
+    "qs": "6.17.1",
     "reflect-metadata": "0.2.2",
     "resolve-url-loader": "5.0.0",
     "ro-crate": "3.7.2",
@@ -351,6 +359,12 @@
     "mongodb-connection-string-url": "7.0.3",
     "@prisma/orm-mongo": "8.0.0-rc.19",
     "@fastify/busboy": "3.2.6",
+    "@fastify/compress": "9.3.0",
+    "@fastify/cookie": "11.1.5",
+    "@fastify/formbody": "9.0.1",
+    "@fastify/session": "11.1.6",
+    "@fastify/static": "10.1.10",
+    "@fastify/view": "12.0.1",
     "csrf-sync": "4.2.1",
     "import-meta-resolve": "4.2.0",
     "path-to-regexp": "8.4.2",
@@ -394,6 +408,15 @@
     },
     "glob@>=9 <14": "14.0.9",
     "minimatch@>=7 <11": "11.0.13",
+    "@fastify/ajv-compiler@4.0.7": {
+      "fast-uri@4": "4.2.3"
+    },
+    "fast-json-stringify@7.2.1": {
+      "fast-uri@4": "4.2.3"
+    },
+    "@fastify/static@10.1.10": {
+      "minimatch@11": "11.0.13"
+    },
     "unzipper": "0.12.5",
     "cross-spawn": "7.1.2",
     "ws": "8.23.1",
@@ -422,6 +445,7 @@
     "@types/passport-http-bearer": "1.0.42",
     "@types/passport-jwt": "4.0.2",
     "@types/passport-local": "1.0.38",
+    "@types/qs": "6.15.0",
     "@types/sinon": "22.0.2",
     "chai": "6.3.0",
     "content-disposition": "2.0.1",
