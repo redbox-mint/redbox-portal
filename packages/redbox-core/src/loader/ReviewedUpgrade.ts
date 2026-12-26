@@ -325,6 +325,10 @@ export function reviewedUpgrade(
               );
               if (row._pendingUpgrade || migrated) await snapshot.capture('record', row, true);
             }
+            // RecordAuditController compares the first subsequent edit to
+            // this snapshot. A pending row already contains the transformed data.
+            const baseline = { ...record };
+            if (!deleted) delete baseline._pendingUpgrade;
             if (!row._pendingUpgrade) {
               if (!transform) continue;
               const next = transform(record);
@@ -342,6 +346,7 @@ export function reviewedUpgrade(
                 { $set: { ...fields(next), _pendingUpgrade: name } }
               );
               if (!result.modifiedCount) throw Error('CONCURRENT_RECORD_EDIT');
+              Object.assign(baseline, deleted ? next : fields(next));
             }
             // A crash on either side of the upsert leaves a recoverable marker.
             const now = new Date();
@@ -356,6 +361,7 @@ export function reviewedUpgrade(
                 $setOnInsert: {
                   redboxOid: row.redboxOid,
                   action: 'migration',
+                  record: baseline,
                   createdAt: now.getTime(),
                   dateCreated: now.toISOString(),
                   occurredAt: now.toISOString(),

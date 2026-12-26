@@ -307,6 +307,13 @@ module.exports = async function proof(client, docker, id, checksum, fullMatrix =
     assert.equal(writes, count);
     assert.equal((await portal.command({ dbHash: 1 })).md5, configHash);
     assert.equal(await db.collection('recordaudit').countDocuments(), 106);
+    // Include resumed writes on both sides of the audit upsert. Compare
+    // snapshots without printing protected record contents on failure.
+    for await (const entry of db.collection('recordaudit').find({})) {
+      const row = await db.collection(entry.collection).findOne({ _id: entry.rowId });
+      const baseline = entry.collection === 'deletedrecord' ? row.deletedRecordMetadata : row;
+      assert(require('node:util').isDeepStrictEqual(entry.record, baseline), 'Incorrect migration audit baseline');
+    }
     assert.equal(
       await db.collection('record').countDocuments({
         'metaMetadata.type': 'rdmp',
@@ -774,6 +781,38 @@ async function dateExtrema(db) {
     );
     const verify = () => verifyResults(db, table, query, query, [{ before, after }], rules, db.collection('prior'));
     await verify();
+    if (table === 'millis') {
+      // This report exposes no filter. Its named query's fixed window
+      // excludes the first record even during the full-range comparison.
+      const fixed = {
+        ...query,
+        queryParams: JSON.stringify({
+          after: {
+            type: 'string',
+            path,
+            queryType: '>',
+            whenUndefined: 'defaultValue',
+            defaultValue: '2020-01-01T12:00:00.000Z',
+          },
+          before: {
+            type: 'string',
+            path,
+            queryType: '<',
+            whenUndefined: 'defaultValue',
+            defaultValue: '2021-01-01T00:00:00.000Z',
+          },
+        }),
+      };
+      await verifyResults(
+        db,
+        table,
+        fixed,
+        fixed,
+        [{ before: { ...before, filter: [] }, after: { ...after, filter: [] } }],
+        rules,
+        db.collection('prior')
+      );
+    }
     // Force both engines to omit the same endpoint. Agreement alone must
     // not be sufficient for the full-range report to pass.
     const { Services } = require('@researchdatabox/redbox-core/dist/services/ReportsService');

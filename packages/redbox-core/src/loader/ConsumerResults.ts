@@ -203,13 +203,17 @@ export async function verifyResults(
       const criteria = cloneDeep(config.mongoQuery);
       const definitions = cloneDeep(config.queryParams);
       const values = { ...params };
-      for (const key of ranges) {
+      // Remove only the synthetic bounds sent by this report. Resolve
+      // unexposed defaults afterwards, even if they share a path.
+      const exposed = [...ranges].filter(key => params[key] !== undefined);
+      for (const key of exposed) {
+        service.unsetIgnoredQueryParameter(criteria, definitions[key]);
+        delete definitions[key];
         delete values[key];
-        Object.assign(definitions[key], { required: false, whenUndefined: 'ignore' });
       }
       service.setParamsInQuery(criteria, definitions, values);
       const fixed = service.toNativeMongoCriteria(service.flattenDeepTargetCriteria(criteria), definitions);
-      const populated = [...ranges].map(key => ({ [definitions[key].path]: { $exists: true, $nin: [null, ''] } }));
+      const populated = exposed.map(key => ({ [config.queryParams[key].path]: { $exists: true, $nin: [null, ''] } }));
       expected = { $and: [eligible, fixed, ...populated] };
       remaining = await records.countDocuments(expected);
     }

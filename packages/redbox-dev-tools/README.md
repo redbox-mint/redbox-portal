@@ -660,6 +660,8 @@ Rehearse on a **restored target** with a backup, outbound traffic blocked,
 one instance and jobs and users stopped. Migrations run before bootstrap.
 Measure lift time and extend health-check limits if needed. A restart rescans
 100-row cursor batches, skips unchanged rows and completes pending audit writes.
+The protected record audit stores the transformed snapshot as the baseline
+for the next edit. Migration logs and reports omit record values.
 Keep the identical migration installed until it finishes. Reindex afterward.
 Add `--diagnostic-shadow` to `verify --integration --records samples`
 with the same probes for a diagnostic rehearsal. The isolated portal switches

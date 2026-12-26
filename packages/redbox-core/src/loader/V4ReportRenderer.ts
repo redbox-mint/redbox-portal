@@ -145,7 +145,7 @@ table.lodashTemplateUtilityService.lodashWrapper = _;
 table.optTemplateData = options;
 ({
   csv: new Reports().getDataRows(report, [row], options)[0],
-  display: report.columns.map(column => table.getColValue(row, column))
+  display: report.columns.map(column => column.hide ? undefined : table.getColValue(row, column))
 });
 `,
   { filename: 'v4.6.1-report.js' }

@@ -181,11 +181,13 @@ export function compareCells(
   const [csv] = renderer.getDataRows(report.after, [row], options);
   check(csv.length === expected.csv.length && report.after.columns.length === expected.display.length);
   for (const [index, column] of report.after.columns.entries()) {
-    const display = adminDisplay(renderer, row, column, options);
+    check(Boolean(column.hide) === Boolean(report.before.columns[index].hide));
     const prior = expected.csv[index];
     const kinds = new Set<string>();
-    const kind = displayDifference(display, expected.display[index]);
-    if (kind) kinds.add(kind);
+    if (!column.hide) {
+      const kind = displayDifference(adminDisplay(renderer, row, column, options), expected.display[index]);
+      if (kind) kinds.add(kind);
+    }
     if (!isEqual(csv[index], prior))
       kinds.add(typeof prior === 'string' && csv[index] === "'" + prior ? 'CSV escaping' : 'value');
     for (const kind of kinds) {
