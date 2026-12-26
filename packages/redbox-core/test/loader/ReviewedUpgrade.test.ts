@@ -1,4 +1,10 @@
-import { checkQueryDefinition, checkSemantics, dateValue, parameterGrid } from '../../src/loader/ConsumerResults';
+import {
+  checkQueryDefinition,
+  checkSemantics,
+  dateValue,
+  parameterGrid,
+  textRangeBound,
+} from '../../src/loader/ConsumerResults';
 import { consumerImpact } from '../../src/loader/ConsumerImpact';
 import { strict as assert } from 'node:assert';
 import { checkSolrReport, transformReviewedRecord, type UpgradeRule } from '../../src/loader/ReviewedUpgrade';
@@ -7,6 +13,18 @@ import { reportTemplate, validateConsumer } from '../../src/loader/ConsumerOutpu
 import { renderTemplate } from '../../src/loader/LegacyTemplate';
 
 describe('reviewed upgrades', () => {
+  it('covers both lexical endpoints for single and paired text bounds', () => {
+    for (const [first, last] of [
+      ['Apple', 'Zebra'],
+      ['A', 'A'],
+      ['😀', '😁'],
+    ]) {
+      assert(Buffer.compare(Buffer.from(textRangeBound('>', first, last)), Buffer.from(first)) < 0);
+      assert(Buffer.compare(Buffer.from(textRangeBound('<', first, last)), Buffer.from(last)) > 0);
+      assert.equal(textRangeBound('>=', first, last), first);
+      assert.equal(textRangeBound('<=', first, last), last);
+    }
+  });
   it('pads v4 calendar boundaries without normalizing offsets or fractional seconds', () => {
     for (const suffix of [
       '',
@@ -256,6 +274,17 @@ describe('v4.6.1 report renderer', () => {
         assert(sameDisplay(service.getColValue(row, c, options, undefined, true), expected.display[i]))
       );
     });
+  it('detects admin date precision loss even when CSV is identical', () => {
+    const service = new Reports();
+    const timestamp = '2020-01-01T12:34:56.789Z';
+    const sample = { ...row, dateCreated: timestamp, metadata: { date_object_modified: timestamp } };
+    const columns = [{ property: 'dateCreated' }, { property: 'metadata.date_object_modified' }];
+    const report = { columns };
+    assert.deepEqual(service.getDataRows(report, [sample], options)[0], renderV4Report(report, sample, options).csv);
+    const differences = new Map();
+    compareCells(service, { before: report, after: report }, sample, sample, differences);
+    assert.deepEqual(Object.fromEntries(differences), { 'column 1 value': 1, 'column 2 value': 1 });
+  });
   it('compares sanitized DOM without escaping the legacy display or plain CSV', () => {
     const title = 'CO<sub>2</sub> flux';
     const baseline = renderV4Report({ columns: [{ property: 'title', template: '${data.title}' }] }, { title }, {});

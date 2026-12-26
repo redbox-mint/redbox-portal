@@ -67,6 +67,28 @@ async function inside() {
     metadata: { title: 'river survey', startDate: '2020-05-01' },
     dateCreated: '2021-01-01T00:00:00.000Z',
   });
+  // A text range on the same string path may have one or two bounds.
+  const textParam = queryType => ({ type: 'string', path: 'metadata.title', required: true, queryType });
+  for (const bounds of [{ first: textParam('>') }, { first: textParam('>='), last: textParam('<=') }]) {
+    const textQuery = {
+      ...row,
+      mongoQuery: JSON.stringify({ 'metaMetadata.type': to[0], 'metadata.title': null }),
+      queryParams: JSON.stringify(bounds),
+    };
+    const textReport = {
+      ...report,
+      filter: Object.keys(bounds).map(paramName => ({ type: 'text', paramName, property: 'title' })),
+    };
+    await verifyResults(
+      db,
+      'queryproof',
+      textQuery,
+      textQuery,
+      [{ before: textReport, after: textReport }],
+      [{ to, from: to, moves: [] }],
+      db.collection('priorproof')
+    );
+  }
   filters.title.queryType = 'contains';
   row.queryParams = JSON.stringify({
     ...filters,

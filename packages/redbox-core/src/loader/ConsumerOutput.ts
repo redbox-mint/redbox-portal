@@ -145,6 +145,30 @@ export interface ReportPair {
   after: Document;
 }
 
+// RecordTableComponent.getEntryValue applies AdminDateService after the
+// server response. Mirror the default English local-time display here only.
+// CSV uses the unmodified server row and explicit formats keep their renderer.
+function adminDisplay(renderer: Document, row: Document, column: Document, options: Document) {
+  if (
+    !column.template &&
+    !column.format &&
+    /(?:^|\.)(?:dateCreated|dateModified|lastSaveDate|dateDeleted|date_object_created|date_object_modified)$/.test(
+      column.property
+    )
+  ) {
+    const value = get(row, column.property);
+    if (value == null || value === '') return '';
+    const date =
+      value instanceof Date
+        ? DateTime.fromJSDate(value)
+        : typeof value === 'number'
+          ? DateTime.fromMillis(value)
+          : DateTime.fromISO(value);
+    return date.isValid ? date.setLocale('en').toFormat('dd/MM/yyyy HH:mm') : String(value);
+  }
+  return renderer.getColValue(row, column, options, undefined, true);
+}
+
 export function compareCells(
   renderer: Document,
   report: ReportPair,
@@ -157,7 +181,7 @@ export function compareCells(
   const [csv] = renderer.getDataRows(report.after, [row], options);
   check(csv.length === expected.csv.length && report.after.columns.length === expected.display.length);
   for (const [index, column] of report.after.columns.entries()) {
-    const display = renderer.getColValue(row, column, options, undefined, true);
+    const display = adminDisplay(renderer, row, column, options);
     const prior = expected.csv[index];
     const kinds = new Set<string>();
     const kind = displayDifference(display, expected.display[index]);

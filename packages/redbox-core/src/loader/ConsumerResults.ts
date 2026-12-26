@@ -105,6 +105,14 @@ export function dateValue(value: string) {
   return { time, format };
 }
 
+// Under Mongo simple collation a proper prefix precedes the first
+// nonempty string and any extension follows the last, even for Unicode.
+export function textRangeBound(operator: string, first: string, last: string) {
+  if (operator === '>') return Array.from(first).slice(0, -1).join('');
+  if (operator === '<') return last + '~';
+  return operator === '>=' ? first : last;
+}
+
 // Use evenly spaced indexes into the mixed-radix product. This includes
 // both endpoints and avoids exhausting the budget on the last axis.
 export function* parameterGrid(axes: Map<string, (string | undefined)[]>) {
@@ -278,6 +286,17 @@ export async function verifyResults(
   const full: Document = {};
   // Coverage is selected by operators, never by successful date parsing.
   const ranges = new Set(params.filter(([, p]) => ['>', '>=', '<', '<='].includes(p.queryType)).map(([key]) => key));
+  const dateFilters = new Set<string>();
+  const textFilters = new Set<string>();
+  for (const { after } of reports) {
+    const normalized = new reportServices.Reports().convertLegacyReport(cloneDeep(after));
+    for (const filter of normalized.filter) {
+      if (filter.type === 'date-range' && filter.database) {
+        dateFilters.add(filter.database.fromProperty);
+        dateFilters.add(filter.database.toProperty);
+      } else if (filter.type === 'text') textFilters.add(filter.paramName);
+    }
+  }
   const checkedDates = new Set<string>();
   for (const [key, p] of params) {
     const axis = new Set<string | undefined>();
@@ -295,15 +314,16 @@ export async function verifyResults(
       const last = dateValue(span.last);
       const lower = ['>', '>='].includes(p.queryType);
       const edge = lower ? span.first : span.last;
-      // Inclusive text comparisons (e.g. title >=) can use the actual
-      // edge. Exclusive comparisons must never silently drop an endpoint.
+      // v4 stores both date and text parameters as strings. Operator
+      // strictness and the number of bounds say nothing about their type.
       const dateRange =
         ranges.has(key) &&
-        (first ||
-          last ||
-          ['>', '<'].includes(p.queryType) ||
-          params.some(([other, sibling]) => other !== key && ranges.has(other) && sibling.path === p.path) ||
-          /date|createdOn|modifiedOn/i.test(p.path));
+        (dateFilters.has(key) ||
+          (!textFilters.has(key) &&
+            (first ||
+              last ||
+              dateValue(String(p.defaultValue ?? '')) ||
+              /(?:^|\.)(?:date\w*|createdOn|modifiedOn|\w+Date(?:Time)?)$/.test(p.path))));
       if (dateRange) {
         if (!first || !last) throw new ConsumerDifference('unsupported date range format');
         if (!checkedDates.has(p.path)) {
@@ -320,6 +340,9 @@ export async function verifyResults(
         axis.add(first.format((first.time + last.time) / 2));
         const opposite = lower ? last : first;
         axis.add(opposite.format(opposite.time + pad));
+      } else if (ranges.has(key)) {
+        full[key] = textRangeBound(p.queryType, span.first, span.last);
+        axis.add(full[key]);
       } else if (p.required || p.whenUndefined !== 'ignore') full[key] = edge;
       axis.add(span.first);
       axis.add(span.last);
