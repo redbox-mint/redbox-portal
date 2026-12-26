@@ -23,9 +23,12 @@ describe('generateHookArchetype version resolution', () => {
     modulePath = path.join(tempRoot, 'src', 'templates', 'hook-archetype.ts');
     siblingCoreRoot = path.join(path.dirname(tempRoot), 'redbox-core');
 
-    fs.mkdirSync(path.dirname(modulePath), { recursive: true });
+    for (const file of ['templates/hook-archetype.ts', 'hook-migration/files.ts', 'package-json.ts']) {
+      const target = path.join(tempRoot, 'src', file);
+      fs.mkdirSync(path.dirname(target), { recursive: true });
+      fs.copyFileSync(path.join(packageRoot, 'src', file), target);
+    }
     fs.mkdirSync(path.join(tempRoot, 'templates', 'hook-archetype', 'standard'), { recursive: true });
-    fs.copyFileSync(path.join(packageRoot, 'src', 'templates', 'hook-archetype.ts'), modulePath);
     fs.writeFileSync(
       path.join(tempRoot, 'templates', 'hook-archetype', 'standard', 'package.json.hbs'),
       '{\n  "redboxCoreVersion": {{json redboxCoreVersion}},\n  "redboxDevToolsVersion": {{json redboxDevToolsVersion}}\n}\n'
