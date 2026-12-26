@@ -1,6 +1,6 @@
 import { safeFieldKey } from './legacy-fields';
 import { validFormId, upgradeFile, upgradeSchema } from './upgrade';
-import { inventoryScript, liveEvidence } from './live-inventory';
+import { inventoryScript, liveEvidence, portalGuidance } from './live-inventory';
 import { resources } from './presentation';
 import { appDefaults } from './app-defaults';
 import { planCode } from './code';
@@ -751,6 +751,7 @@ export function planMigration(options: PlanOptions) {
   const targets = new Set(data.contributions.map(c => c.target).filter((t): t is string => !!t));
   const upgrade = parsed.data.upgrade;
   if (upgrade || records.some(d=>d.action==='move')) targets.add(upgradeFile);
+  if (live || upgrade || records.some(d => d.action === 'move')) targets.add('src/config/appmode.ts');
   for (const file of presentation.files.keys()) targets.add(file);
   for (const port of ports) targets.delete(port.file);
   for (const key of new Set([...registryRoots, ...Object.keys(deployment)]))
@@ -1018,6 +1019,8 @@ export function planMigration(options: PlanOptions) {
     findings, fields, retention, registrations, configRegistrations, unresolvedRegistrations, dependencies: data.dependencies, mergeOrder: data.order, configDependencies: data.configDependencies,
     knownConfig: comparison(effective), status: { hook: 'untested', data: 'untested', readiness: 'untested' } };
   const markdown = ['# Static hook migration plan', live ? 'Live inventory ' + live.capturedAt + ' ' + live.issues.join(' ') : 'Live inventory untested.', '', 'Hook, data and readiness checks remain untested.',
+    ...portalGuidance,
+    ...(live ? [JSON.stringify(live.portal)] : []),
     'Review base dependencies and secrets first, then resolve config, form and runtime findings.',
     'The config group publishes configuration, forms, presentation resources, package metadata and registrations together.',
     'Check existing Report, NamedQuery, I18nEntry, EmailTemplate, AppConfig and branding rows separately. Seed files do not replace persisted edits.',

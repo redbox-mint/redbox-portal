@@ -276,6 +276,10 @@ function* replacements(review: Review) {
     }
 }
 
+function requiresPortalUpgrade(plan: Review['plan']) {
+  return !!(plan.live || plan.upgrade || plan.recordDecisions.some(d => d.action === 'move'));
+}
+
 function configOf(review: Review, core: Runtime) {
   const owned = migrationTargets(review, core);
   omitImageLeaves(owned, review.imageEnv);
@@ -300,6 +304,15 @@ function configOf(review: Review, core: Runtime) {
     if (Object.hasOwn(auth, 'default') && !object(auth.default)) throw new Blocked('BRAND_AUTH_REVIEW');
   }
   moveSettings(config, review, core);
+  if (requiresPortalUpgrade(review.plan)) {
+    const mode = config.appmode ?? {};
+    if (!object(mode)) throw new Blocked('PORTAL_SETTINGS_REVIEW');
+    const required = { portalUpgrade: true, bootstrapAlways: false, refreshConfiguredDefinitions: true };
+    for (const [key, value] of Object.entries(required)) {
+      if (Object.hasOwn(mode, key) && mode[key] !== value) throw new Blocked('PORTAL_SETTINGS_REVIEW ' + key);
+    }
+    config.appmode = { ...mode, ...required };
+  }
   alignPolicyAliases(core, config.policies);
   for (const { destination } of replacements(review)) {
     const before = lookup(core.Config as unknown as Config, destination);
@@ -681,6 +694,10 @@ export function verifyConfig(core: Runtime, review: Review, config: Config) {
     if (overrides.routes) throw new Blocked('UNRESOLVED_ROUTE');
     if (overrides.auth?.defaultBrand && overrides.auth.defaultBrand !== 'default') throw new Blocked('BRAND_AUTH_REVIEW');
     config = merge({}, config, overrides);
+  }
+  if (requiresPortalUpgrade(review.plan) && (merged.appmode.portalUpgrade !== true ||
+      merged.appmode.refreshConfiguredDefinitions !== true || merged.appmode.bootstrapAlways !== false)) {
+    throw new Blocked('PORTAL_SETTINGS_REVIEW');
   }
   if (lookup(config, ['record', 'maxUploadSize']) !== undefined || lookup(config, ['record', 'attachments', 'maxChunkSize']) !== undefined) {
     const load = createRequire(require.resolve('@researchdatabox/redbox-core'));

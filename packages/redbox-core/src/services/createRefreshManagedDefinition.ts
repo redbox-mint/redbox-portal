@@ -1,3 +1,24 @@
+import type { Collection } from 'mongodb';
+
+// Never pass Mongo's duplicate value or the Waterline raw error into bootstrap logs.
+async function formConflict(collection: Collection, error: unknown): Promise<Error> {
+  const review = new Error('Form refresh failed a uniqueness constraint. Preserve all indexes and review on a restored copy.');
+  const native = (error as { raw?: unknown }).raw ?? error;
+  if (!(native instanceof Error) || !('code' in native) || native.code !== 11000) return review;
+  const name = / index: ([\w.-]{1,160}) dup key:/.exec(native.message)?.[1];
+  if (!name || /secret|password|token|credential|(?:api|private|access)[_-]?key/i.test(name)) return review;
+  try {
+    const index = (await collection.indexes()).find(i => i.name === name);
+    if (!index?.unique || Object.keys(index.key).length !== 1 || ![1, -1].includes(Number(index.key.name)) ||
+        !Object.keys(index).every(key => ['v', 'name', 'unique', 'key', 'hidden', 'sparse'].includes(key))) return review;
+    return new Error('Confirmed Form.name conflict (E11000) ' + JSON.stringify(index) +
+      '. Branded and legacy forms cannot coexist. Require operator approval before removal or scoped replacement. ' +
+      'Restore the pre-upgrade backup for rollback. Duplicate names prevent recreating this index.');
+  } catch {
+    return review;
+  }
+}
+
 export function assertDefinitionRefreshDatastores(models: readonly Sails.Model<unknown>[]): void {
   for (const model of models) {
     const datastore = model.getDatastore() as (Sails.Datastore & { config?: { adapter?: string } }) | undefined;
@@ -31,6 +52,9 @@ export async function createRefreshManagedDefinition<T>(
     const code = (error as { code?: unknown } | null)?.code;
     if (code !== 'E_UNIQUE' && code !== 11000) throw error;
     const existing = await model.findOne({ ...identity, refreshManaged: true });
+    if (!existing && model.tableName === 'form' && sails.config.appmode?.portalUpgrade) {
+      throw await formConflict(collection as unknown as Collection, error);
+    }
     if (!existing) throw error;
     return existing;
   }

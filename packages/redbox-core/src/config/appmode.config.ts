@@ -5,6 +5,8 @@
 
 export interface AppModeConfig {
     bootstrapAlways: boolean;
+    /** Require safe settings and access parity during a restored v4 lift. */
+    portalUpgrade?: boolean;
     /** Refresh definitions in place on MongoDB and retain historical rows, overriding bootstrapAlways for these definitions. */
     refreshConfiguredDefinitions?: boolean;
     hidePlaceholderPages: boolean;

@@ -100,6 +100,12 @@ export function registerHookMigration(program: Command) {
               if ((options.recordScenarios || options.diagnosticShadow) && !(options.records && options.integration)) throw Error('Use --record-scenarios or --diagnostic-shadow with --integration --records');
               const evidence = await verify(options.plan, scope, !!options.integration, options.records, options.recordScenarios, options.diagnosticShadow);
               result.shapes = evidence.name;
+              if (evidence.live) {
+                result.readiness = 'blocked pending restored portal checks';
+                result.issues.push(...evidence.live.issues, ...evidence.live.portal.blockers);
+                Object.assign(result, { portal: evidence.live.portal });
+                process.exitCode = 2;
+              }
               if (options.records) {
                 result.data = evidence.blocked ? 'blocked' : 'offline checks passed';
                 Object.assign(result, {

@@ -84,6 +84,13 @@ export async function coreBootstrap(): Promise<void> {
     ) as Observable<unknown>
   );
   sails.log.verbose('Pathrules service, bootstrapped.');
+  if (sails.config.appmode.portalUpgrade) {
+    const brands = BrandingService.getAvailable();
+    if (!brands.length) throw Error('Cannot verify portal access without a brand.');
+    for (const name of brands) {
+      PathRulesService.verifyUpgradeAccess(BrandingService.getBrand(name));
+    }
+  }
 
   const recordsTypes = await sails.services.recordtypesservice.bootstrap(sails.services.brandingservice.getDefault());
   sails.log.verbose('Record types service, bootstrapped.');
@@ -215,6 +222,13 @@ export function normalizeRefreshConfiguredDefinitions(value: unknown): boolean {
   return value === true;
 }
 
+export function assertUpgradeSettings(mode?: { portalUpgrade?: unknown; refreshConfiguredDefinitions?: unknown; bootstrapAlways?: unknown }) {
+  if (mode?.portalUpgrade !== undefined && (mode.portalUpgrade !== true ||
+      mode.refreshConfiguredDefinitions !== true || mode.bootstrapAlways !== false)) {
+    throw new Error('Portal upgrade requires boolean appmode.portalUpgrade=true, refreshConfiguredDefinitions=true and bootstrapAlways=false.');
+  }
+}
+
 export async function preLiftSetup(): Promise<void> {
   if (sails.config.appmode) {
     sails.config.appmode.refreshConfiguredDefinitions = normalizeRefreshConfiguredDefinitions(
@@ -225,6 +239,7 @@ export async function preLiftSetup(): Promise<void> {
   if (sails.config.appmode?.refreshConfiguredDefinitions) {
     assertDefinitionRefreshDatastores([RecordType, WorkflowStep, Form]);
   }
+  assertUpgradeSettings(sails.config.appmode);
   registerRequestChronicleErrorCapture(sails);
   const csrfSetting = sails.config.security.csrf as boolean | string;
   if (csrfSetting === 'false') {

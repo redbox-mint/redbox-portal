@@ -1,3 +1,4 @@
+import { probes, routePattern } from '@researchdatabox/redbox-core/dist/services/pathRuleProbes';
 import { firstValueFrom } from 'rxjs';
 import type { Runtime } from './convert';
 
@@ -9,55 +10,14 @@ type Brand = { name: string; id: string; css: string; roles: never[] };
 function pattern(rule: Grant) {
   if (
     typeof rule.path !== 'string' ||
-    !/^\/(?:[\w.-]+|:[a-zA-Z0-9]+)(?:\/(?:[\w.-]+|:[a-zA-Z0-9]+))*(?:\(\/\*\))?$/.test(rule.path) ||
     !rule.role ||
     rule.custom ||
     [rule.can_read, rule.can_update].some(flag => flag !== undefined && typeof flag !== 'boolean')
   )
     throw Error('Unsupported path rule');
-  const wildcard = rule.path.endsWith('(/*)');
-  const parts = (wildcard ? rule.path.slice(0, -4) : rule.path).slice(1).split('/');
-  return { rule, parts, wildcard };
+  return { rule, ...routePattern(rule.path) };
 }
 type Pattern = ReturnType<typeof pattern>;
-
-// Partition overlapping routes at each literal segment, plus a fresh value
-// for parameters and wildcard tails. A single example per pattern misses
-// grants on more specific descendants.
-function probes(patterns: Pattern[]) {
-  const paths = new Set<string>();
-  let visited = 0;
-  function walk(prefix: string[], candidates: Pattern[]) {
-    if (++visited > 4096 || prefix.length > 64) throw Error('Path matrix too large');
-    const depth = prefix.length;
-    const literals = new Set<string>();
-    let any = false;
-    for (const { parts, wildcard } of candidates) {
-      const part = parts[depth];
-      if (!part) {
-        paths.add('/' + prefix.join('/'));
-        if (wildcard) any = true;
-      } else if (part.startsWith(':')) any = true;
-      else literals.add(part);
-    }
-    if (any) {
-      let sample = 'probe';
-      while (literals.has(sample)) sample += 'x';
-      paths.add('/' + [...prefix, sample].join('/'));
-      literals.add(sample);
-    }
-    for (const value of literals)
-      walk(
-        [...prefix, value],
-        candidates.filter(({ parts }) => {
-          const part = parts[depth];
-          return part?.startsWith(':') || part?.toLowerCase() === value.toLowerCase();
-        })
-      );
-  }
-  walk([], patterns);
-  return paths;
-}
 
 export async function verifyPathRules(
   core: Runtime,

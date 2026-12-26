@@ -73,9 +73,33 @@ async function capture(portal: any, storage: any, sourceVersion: string, credent
           hidden: !!i.hidden,
           ttl: i.expireAfterSeconds === undefined ? null : Number(i.expireAfterSeconds),
           partial: !!i.partialFilterExpression,
+          ...(i.name === 'refresh_managed_definition' &&
+          i.unique &&
+          JSON.stringify(i.partialFilterExpression) === '{"refreshManaged":true}'
+            ? { managed: true }
+            : {}),
+          // Only export an exact, reconstructible definition for the simple legacy index.
+          // Never serialize arbitrary filter literals, collation documents or storage options.
+          ...(store === 'portal' &&
+          name === 'form' &&
+          i.unique &&
+          Object.keys(i.key).length === 1 &&
+          [1, -1].includes(i.key.name) &&
+          Object.keys(i).every(k => ['name', 'key', 'v', 'unique', 'sparse', 'hidden'].includes(k))
+            ? {
+                definition: {
+                  name: label(i.name),
+                  key: { name: i.key.name },
+                  unique: true,
+                  v: Number(i.v),
+                  ...(i.hidden === undefined ? {} : { hidden: !!i.hidden }),
+                  ...(i.sparse === undefined ? {} : { sparse: !!i.sparse }),
+                },
+              }
+            : {}),
           collation: !!i.collation,
         }));
-        if (indexes.some((i: any) => i.partial || i.collation)) missing.push('index-options-review');
+        if (indexes.some((i: any) => (i.partial && !i.managed) || i.collation)) missing.push('index-options-review');
         rows.push({ store, name: label(name), count: await collection.countDocuments({}), indexes });
       } catch {
         missing.push(store + '.collection-read');
@@ -131,12 +155,40 @@ async function capture(portal: any, storage: any, sourceVersion: string, credent
       .toArray()
   );
   const attachments = { store: 'fs', count: Number(files[0]?.count ?? 0), bytes: Number(files[0]?.bytes ?? 0) };
-  const jobs = (
-    await read('jobs', async () =>
-      portal.agendaJobs.distinct('name', { $or: [{ nextRunAt: { $ne: null } }, { lockedAt: { $ne: null } }] })
+  const pending = { $or: [{ nextRunAt: { $ne: null } }, { lockedAt: { $ne: null } }] };
+  const jobs = (await read('jobs', async () => portal.agendaJobs.distinct('name', pending))).map((v: unknown) =>
+    label(v)
+  );
+  // Only these stock scheduled handlers have a no-input contract. Compare
+  // payloads inside MongoDB, never bring queued records into the report.
+  const noInput = [
+    'ExportService-Maintenance',
+    'HarvestRunService-PruneHistory',
+    'RecordsService-DispatchSavedRevisionHooks',
+  ];
+  const unverifiedJobs = (
+    await read('job-contracts', async () =>
+      portal.agendaJobs
+        .aggregate([
+          { $match: pending },
+          {
+            $match: {
+              $expr: { $not: [{ $and: [{ $in: ['$name', noInput] }, { $eq: [{ $ifNull: ['$data', {}] }, {}] }] }] },
+            },
+          },
+          { $group: { _id: '$name', count: { $sum: 1 } } },
+        ])
+        .toArray()
     )
-  ).map((v: unknown) => label(v));
+  ).map(job => ({ name: label(job._id), count: job.count }));
+  const forms = await read('form-summary', async () => [
+    await portal.form.countDocuments({ branding: null }),
+    ...(await portal.form
+      .aggregate([{ $group: { _id: '$name', n: { $sum: 1 } } }, { $match: { n: { $gt: 1 } } }, { $count: 'groups' }])
+      .toArray()),
+  ]);
   return {
+    ...(forms.length ? { unbrandedForms: forms[0], duplicateFormNames: forms[1]?.groups ?? 0 } : {}),
     version: 1,
     sourceVersion,
     capturedAt: new Date().toISOString(),
@@ -148,6 +200,7 @@ async function capture(portal: any, storage: any, sourceVersion: string, credent
     records,
     attachments,
     jobs,
+    unverifiedJobs,
     missing,
   };
 }
@@ -174,6 +227,17 @@ const index = z.strictObject({
   hidden: z.boolean(),
   ttl: count.nullable(),
   partial: z.boolean(),
+  managed: z.literal(true).optional(),
+  definition: z
+    .strictObject({
+      name,
+      unique: z.literal(true),
+      v: count,
+      key: z.strictObject({ name: z.union([z.literal(1), z.literal(-1)]) }),
+      hidden: z.boolean().optional(),
+      sparse: z.boolean().optional(),
+    })
+    .optional(),
   collation: z.boolean(),
 });
 const schema = z.strictObject({
@@ -193,6 +257,9 @@ const schema = z.strictObject({
   records: z.array(z.strictObject({ type: name, step: name, count })),
   attachments: z.strictObject({ store: z.literal('fs'), count, bytes: count }),
   jobs: z.array(name),
+  unverifiedJobs: z.array(z.strictObject({ name, count })).optional(),
+  unbrandedForms: count.optional(),
+  duplicateFormNames: count.optional(),
   missing: z.array(name),
 });
 
@@ -230,10 +297,33 @@ export function liveEvidence(file: string, expected?: string, now = Date.now()) 
       ) ||
       data.attachments.count !== storageCount('fs.files') ||
       data.records.reduce((n, row) => n + row.count, 0) !== storageCount('record') ||
-      data.collections.some(c => 'error' in c || c.indexes.some(i => i.partial || i.collation))
+      data.collections.some(c => 'error' in c || c.indexes.some(i => (i.partial && !i.managed) || i.collation))
     )
       issues.push('INCOMPLETE_INVENTORY');
+    const [major, minor] = data.server.split('.').map(Number);
+    const blockers = ['RESTORED_ACCESS_CHECK_REQUIRED'];
+    if (major < 4 || (major === 4 && minor < 4)) blockers.push('MONGODB_BELOW_4_4');
+    if (data.unbrandedForms === undefined || data.duplicateFormNames === undefined)
+      blockers.push('FORM_CAPTURE_REQUIRED');
+    if (data.brands.length > 1) blockers.push('OTHER_BRAND_DEFINITIONS_REVIEW');
+    if (data.jobs.length) blockers.push('DRAIN_PENDING_JOBS');
+    const unverified = data.unverifiedJobs?.length ?? data.jobs.length;
+    if (unverified) blockers.push('PENDING_JOB_REVIEW');
+    const candidates = data.collections.flatMap(c =>
+      c.store === 'portal' && c.name === 'form' && 'indexes' in c
+        ? c.indexes.filter(i => i.unique && !i.partial && i.keys.length === 1 && i.keys[0][0] === 'name')
+        : []
+    );
+    if (candidates.length) blockers.push('REPRODUCE_FORM_INDEX_ON_COPY');
     return {
+      portal: {
+        blockers,
+        brandCount: data.brands.length,
+        unbrandedForms: data.unbrandedForms,
+        duplicateFormNames: data.duplicateFormNames,
+        pendingUnverifiedJobNames: unverified,
+        formIndexCandidates: candidates.length,
+      },
       digest: hash(bytes),
       capturedAt: data.capturedAt,
       sourceVersion: data.sourceVersion,
@@ -244,3 +334,12 @@ export function liveEvidence(file: string, expected?: string, now = Date.now()) 
     throw Error('Invalid live inventory');
   }
 }
+
+export const portalGuidance = [
+  'On a restored copy verify boolean appmode.portalUpgrade=true, refreshConfiguredDefinitions=true and bootstrapAlways=false before migrations. The string "false" is unsafe.',
+  'Block access until every brand passes anonymous and per-role path checks. Retain unbranded forms through rollback. Refresh default definitions in place. For each other brand in the private inventory separately review and refresh record types, workflows and forms. Core fills missing rules and dashboards per brand. Review dashboard edits in place by ID.',
+  'Preserve every index including refresh_managed_definition. A unique form.name may reject the new branded row. Only an E11000 for that exact index during restored refresh confirms the conflict. Compare getIndexes() with the definition in the private inventory. Require explicit operator approval to remove it or replace it with reviewed scoped uniqueness.',
+  'Rollback before opening access by restoring the pre-upgrade backup and v4 images. Verify getIndexes() against the saved definition. For index-only recovery first check duplicateFormNames (including null and missing names). Any duplicates block recreation. Restore original rows before recreating the exact saved index and verifying it.',
+  'Drain agendaJobs first. Review names in the private inventory unverifiedJobs list and payloads locally against v5 handlers. Upgrade MongoDB separately through each major version to at least 4.4. Rebuild Solr from scratch.',
+  'Time one instance on a full-size copy and raise health check limits beyond the migration time (default about 3.5 minutes). Rehearse interruption and repeat the lift.',
+];

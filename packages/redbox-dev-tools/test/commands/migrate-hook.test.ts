@@ -59,7 +59,12 @@ describe('migrate-hook plan', function () {
     assert(!JSON.stringify(result.reports).includes('privateBrand'));
     publish(file('review'), result.reports);
     write('review/live.json', JSON.stringify({ ...input, jobs: ['job'] }));
-    assert.notEqual(planMigration(opts).plan.fingerprint, result.plan.fingerprint);
+    const recaptured = planMigration(opts).plan;
+    assert.notEqual(recaptured.fingerprint, result.plan.fingerprint);
+    assert(recaptured.live?.portal.blockers.includes('PENDING_JOB_REVIEW'));
+    assert(recaptured.live?.portal.blockers.includes('RESTORED_ACCESS_CHECK_REQUIRED'));
+    write('review/live.json', JSON.stringify({ ...input, server: '4.2.24' }));
+    assert(planMigration(opts).plan.live?.portal.blockers.includes('MONGODB_BELOW_4_4'));
     write('review/live-inventory.js', '// retained');
     assert.throws(() => publish(file('review'), result.reports), /Edited inventory/);
     assert.equal(fs.readFileSync(file('review/live-inventory.js'), 'utf8'), '// retained');

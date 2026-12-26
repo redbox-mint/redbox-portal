@@ -77,6 +77,11 @@ describe('migrate-hook publication', function () {
     const reviewedPlan = plan();
     assert(reviewedPlan.operations.some(o => o.file === 'src/migrations/records.ts' && o.action === 'create'));
     await apply(planFile(), false, false);
+    assert(reviewedPlan.operations.some(o => o.file === 'src/config/appmode.ts' && o.action === 'replace'));
+    const mode = fs.readFileSync(file('new/src/config/appmode.ts'), 'utf8');
+    assert.match(mode, /"bootstrapAlways": false/);
+    assert.match(mode, /"refreshConfiguredDefinitions": true/);
+    assert.match(mode, /"portalUpgrade": true/);
     const migration = file('new/src/migrations/records.ts');
     const source = fs.readFileSync(migration, 'utf8');
     assert(source.includes('transform0') && !source.includes('transform1'));
@@ -1752,6 +1757,7 @@ describe('migrate-hook publication', function () {
       metaMetadata: { type: 'rdmp' }, workflow: { stage: 'draft' }, metadata: { title: '' },
     }));
     const checked = jsonCommand(['verify', '--plan', planFile(), '--records', file('samples'), '--integration'], 2);
+    assert(checked.structural, JSON.stringify(checked.issues));
     assert.equal(checked.structural.passed, 1);
     assert.equal(checked.business.failed, 1);
     assert.equal(checked.runtime, 'untested');

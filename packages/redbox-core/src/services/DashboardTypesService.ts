@@ -247,27 +247,36 @@ export namespace Services {
       }
 
       sails.log.verbose(`DashboardTypes found: ${dashboardTypes.length} and bootstrapAlways set to: ${sails.config.appmode.bootstrapAlways}`);
-      if (_.isEmpty(dashboardTypes)) {
-        const dashTypes: DashboardTypeModel[] = [];
-        for (const dashboardTypeName in sails.config.dashboardtype) {
-          const config = sails.config.dashboardtype[dashboardTypeName] as DashboardTypeConfig;
-          const created = await firstValueFrom(this.create(defBrand, dashboardTypeName, {
-            formatRules: config.formatRules,
-            description: config.description,
-            searchable: config.searchable,
-            system: true,
-            tableConfig: config.tableConfig ?? this.defaultTableConfig()
-          }));
-          dashTypes.push(created);
+      if (sails.config.appmode.portalUpgrade) {
+        for (const name of BrandingService.getAvailable()) {
+          const brand = BrandingService.getBrand(name);
+          if (brand.id !== defBrand.id) {
+            await this.addMissingTypes(brand, await DashboardType.find({ branding: brand.id }) as DashboardTypeModel[]);
+          }
         }
-        this.dashboardTypes = dashTypes.map((type) => this.normalizeDashboardTypeRecord(type) as DashboardTypeModel);
-        return this.dashboardTypes;
+      }
+      if (!dashboardTypes.length || sails.config.appmode.portalUpgrade) {
+        await this.addMissingTypes(defBrand, dashboardTypes);
       }
 
       this.dashboardTypes = dashboardTypes
         .map((type) => this.normalizeDashboardTypeRecord(type))
         .filter((type): type is DashboardTypeModel => type !== null);
       return this.dashboardTypes;
+    }
+
+    private async addMissingTypes(brand: BrandingModel, rows: DashboardTypeModel[]) {
+      for (const name of Object.keys(sails.config.dashboardtype)) {
+        if (rows.some(row => row.name === name)) continue;
+        const config = sails.config.dashboardtype[name] as DashboardTypeConfig;
+        rows.push(await firstValueFrom(this.create(brand, name, {
+          formatRules: config.formatRules,
+          description: config.description,
+          searchable: config.searchable,
+          system: true,
+          tableConfig: config.tableConfig ?? this.defaultTableConfig()
+        })));
+      }
     }
 
     public create(brand: BrandingModel, name: string, config: DashboardTypeConfig): Observable<DashboardTypeModel> {

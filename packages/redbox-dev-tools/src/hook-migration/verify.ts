@@ -310,5 +310,5 @@ export async function verify(file: string, scoped: boolean | 'presentation', int
     fs.rmSync(build, { recursive: true, force: true });
   }
   if (!reviewed(file).applied) throw new Blocked('STALE_RESULT');
-  return { ...evidence, shadow, runtimeChecked: !diagnosticShadow && evidence.runtimeRequested && !evidence.blocked };
+  return { ...evidence, live: plan.live, shadow, runtimeChecked: !diagnosticShadow && evidence.runtimeRequested && !evidence.blocked };
 }

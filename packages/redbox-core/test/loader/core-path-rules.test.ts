@@ -30,4 +30,33 @@ describe('core migration prerequisites', () => {
       assert.deepEqual(new Set(rows.filter(row => row.role === role.id && row.branding === role.branding).map(row => normalizeRulePath(String(row.path)))), new Set([...paths].map(normalizeRulePath)));
     }
   });
+
+  it('resumes after a partial write and includes record and metadata grants for both brands', async () => {
+    const complete = require('../../../../api/migrations/20261226T010000-complete-core-path-rules');
+    const roles = ['a', 'b'].flatMap(branding => auth.roles.map(({ name }) => ({ name, branding, id: branding + name })));
+    const custom = { branding: 'b', role: 'bLibrarians', path: '/:branding/:portal/RECORDMETA(/*)/', can_update: false };
+    const rows: Array<Record<string, unknown>> = [{ ...custom }];
+    let interrupt = true;
+    const run = () => complete.up({ context: { models: {
+      role: { find: async () => roles },
+      pathrule: {
+        find: async () => rows,
+        create: async (row: Record<string, unknown>) => {
+          rows.push(row);
+          if (interrupt && rows.length === 12) throw Error('interrupted');
+        },
+      },
+    } } });
+    await assert.rejects(run(), /interrupted/);
+    interrupt = false;
+    await run();
+    await run();
+    assert.deepEqual(rows[0], custom);
+    for (const role of roles) {
+      const expected = new Set(auth.rules.filter(r => r.role === role.name).map(r => normalizeRulePath(r.path)));
+      const actual = rows.filter(r => r.role === role.id && r.branding === role.branding);
+      assert.equal(actual.length, expected.size);
+      assert.deepEqual(new Set(actual.map(r => normalizeRulePath(String(r.path)))), expected);
+    }
+  });
 });

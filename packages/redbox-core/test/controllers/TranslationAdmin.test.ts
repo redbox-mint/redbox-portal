@@ -59,6 +59,16 @@ describe('Translation admin endpoints', () => {
     expect(res.forbidden.callCount).to.equal(2);
     expect(service.updateDisplayName.called).to.equal(false);
   });
+  it('denies anonymous and foreign-brand writes even when path rules permit them', async () => {
+    Object.assign(global, { UsersService: { hasRole: () => false } });
+    for (const user of [undefined, { roles: [{ id: 'other-admin' }] }]) {
+      req.user = user;
+      await controller.setEntryApp(req, res);
+      await controller.setBundleApp(req, res);
+    }
+    expect(res.forbidden.callCount).to.equal(4);
+    expect(res.serverError.called).to.equal(false);
+  });
   it('loads provenance/counts and reverts only for the route brand', async () => {
     service.editorEntries = sinon.stub().resolves([{ key: 'label', value: 'Custom', provenance: 'override' }]);
     service.languageSummaries = sinon.stub().resolves([{ code: 'en', translated: 1, total: 2 }]);

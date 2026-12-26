@@ -1,0 +1,260 @@
+// Standalone P1 rehearsal. The only writable databases are inside this disposable server.
+const assert = require('node:assert/strict');
+const { execFileSync } = require('node:child_process');
+const fs = require('node:fs');
+const path = require('node:path');
+const { MongoClient, ObjectId } = require('mongodb');
+const { firstValueFrom } = require('rxjs');
+const Waterline = require('waterline');
+const normalize = require('sails-hook-orm/lib/validate-model-def');
+const { inventoryScript, liveEvidence } = require('../../dist/hook-migration/live-inventory');
+const core = file => require('@researchdatabox/redbox-core/dist/' + file);
+const { auth } = core('config/auth.config');
+const { assertUpgradeSettings } = core('bootstrap');
+const { createGeneratedBootstrap } = core('loader/bootstrapShimRuntime');
+const migration = require('../../../../api/migrations/20261226T010000-complete-core-path-rules');
+const legacy = require('../resources/hook-migration/v4.6.1-auth-rules.json');
+const docker = (...args) => execFileSync('docker', args, { encoding: 'utf8', timeout: 60000 }).trim();
+const scratch = fs.mkdtempSync(path.join(path.resolve(process.argv[2]), 'portal-'));
+fs.mkdirSync(path.join(scratch, 'api/form-config'), { recursive: true });
+fs.writeFileSync(
+  path.join(scratch, 'api/form-config/index.js'),
+  'exports.forms = { draft: { componentDefinitions: [] } };'
+);
+const appmode = { portalUpgrade: true, refreshConfiguredDefinitions: true, bootstrapAlways: false };
+global._ = require('lodash');
+global.sails = {
+  config: {
+    appPath: scratch,
+    appmode,
+    auth,
+    recordtype: {},
+    dashboardtype: { existing: { formatRules: {} }, missing: { formatRules: {} } },
+    models: {
+      fetchRecordsOnCreate: true,
+      datastore: 'default',
+      primaryKey: 'id',
+      migrate: 'safe',
+      attributes: { id: { type: 'string', columnName: '_id' } },
+    },
+  },
+  services: {},
+  log: require('@researchdatabox/sails-ng-common').nothingLogger,
+};
+global.ConfigService = { getBrand: () => ({ defaultRole: 'Guest' }) };
+global.RolesService = new (core('services/RolesService').Services.Roles)();
+
+async function lift(db, url) {
+  const engine = new Waterline();
+  delete require.cache[require.resolve('sails-mongo')];
+  const adapter = require('sails-mongo');
+  const hook = {
+    normalizedDSConfigs: { default: { ...adapter.defaults, adapter: 'sails-mongo' } },
+    adapters: { 'sails-mongo': adapter },
+    getDatastore: () => ({ config: { adapter: 'sails-mongo' }, manager: db }),
+  };
+  const names = ['PathRule', 'Role', 'DashboardType', 'Migration', 'Form', 'BrandingConfig', 'User'];
+  for (const name of names) {
+    const identity = name.toLowerCase();
+    const def = ['BrandingConfig', 'User'].includes(name)
+      ? { identity, attributes: { name: { type: 'string' } } }
+      : _.cloneDeep(core('waterline-models/' + name)[name + 'WLDef']);
+    if (name === 'User') def.attributes.roles = { collection: 'role', via: 'users' };
+    engine.registerModel(Waterline.Collection.extend(normalize(def, identity, hook, sails)));
+  }
+  sails.models = await new Promise((resolve, reject) =>
+    engine.initialize(
+      {
+        adapters: { mongo: adapter },
+        datastores: { default: { adapter: 'mongo', url } },
+        defaults: { migrate: 'safe', fetchRecordsOnCreate: true },
+      },
+      (err, ontology) => (err ? reject(err) : resolve(ontology.collections))
+    )
+  );
+  try {
+    for (const name of names) global[name] = sails.models[name.toLowerCase()];
+    const brands = await BrandingConfig.find({});
+    for (const brand of brands) brand.roles = await Role.find({ branding: brand.id });
+    global.BrandingService = {
+      getDefault: () => brands.find(b => b.name === 'default'),
+      getAvailable: () => brands.map(b => b.name),
+      getBrand: name => brands.find(b => b.name === name),
+    };
+    const rules = new (core('services/PathRulesService').Services.PathRules)();
+    const dashboards = new (core('services/DashboardTypesService').Services.DashboardTypes)();
+    const forms = new (core('services/FormsService').Services.Forms)();
+    const bootstrap = createGeneratedBootstrap(
+      () => assertUpgradeSettings(appmode),
+      async () => {
+        const main = BrandingService.getDefault();
+        await firstValueFrom(rules.bootstrap(null, main.roles));
+        for (const brand of brands) rules.verifyUpgradeAccess(brand);
+        await dashboards.bootstrap(main);
+        await forms.bootstrapConfiguredForms(main.id, []);
+      },
+      [],
+      db.databaseName === 'fresh' ? [] : [migration]
+    );
+    await new Promise((resolve, reject) => bootstrap(err => (err ? reject(err) : resolve())));
+    return brands.map(brand => {
+      const result = [];
+      for (const { path } of auth.rules) {
+        for (const suffix of ['', '/sample']) {
+          const route = path.replace('(/*)', suffix).replace(/:\w+/g, 'sample');
+          const matched = rules.getRulesFromPath(route, brand);
+          for (const role of [RolesService.getDefUnathenticatedRole(brand), ...brand.roles]) {
+            result.push([rules.canRead(matched, [role], brand.name), rules.canWrite(matched, [role], brand.name)]);
+          }
+        }
+      }
+      return result;
+    });
+  } finally {
+    await new Promise(resolve => engine.teardown(resolve));
+  }
+}
+
+async function proof() {
+  for (const bootstrapAlways of [true, 'false', undefined])
+    assert.throws(() => assertUpgradeSettings({ ...appmode, bootstrapAlways }));
+  assert.throws(() => assertUpgradeSettings({ ...appmode, refreshConfiguredDefinitions: false }));
+  const id = docker('run', '-d', '--rm', '-p', '127.0.0.1::27017', 'mongo:9.0.4');
+  let client;
+  try {
+    const url = 'mongodb://' + docker('port', id, '27017/tcp') + '/';
+    client = await MongoClient.connect(url);
+    const db = client.db('portal');
+    const fresh = client.db('fresh');
+    const brands = ['default', 'second'].map(name => ({ _id: new ObjectId(), name }));
+    const roles = brands.flatMap(b =>
+      [...auth.roles, { name: 'Custom' }].map(r => ({ ...r, _id: new ObjectId(), branding: b._id }))
+    );
+    for (const database of [fresh, db]) {
+      await database.collection('brandingconfig').insertMany(database === fresh ? brands.slice(0, 1) : brands);
+      await database
+        .collection('role')
+        .insertMany(roles.filter(r => database === db || r.branding.equals(brands[0]._id)));
+    }
+    const [reference] = await lift(fresh, url + 'fresh');
+    assert.equal(await fresh.collection('dashboardtype').countDocuments(), 2);
+    const paths = db.collection('pathrule');
+    const rows = roles.flatMap(r =>
+      legacy
+        .filter(rule => rule.role === r.name)
+        .map(rule => ({
+          ...rule,
+          role: r._id,
+          branding: r.branding,
+          _id: new ObjectId(),
+        }))
+    );
+    rows[0].custom = 'reviewed';
+    await paths.insertMany(rows);
+    const dashboards = db.collection('dashboardtype');
+    const edited = brands.flatMap(b =>
+      ['existing', 'custom'].map(name => ({
+        name,
+        _id: new ObjectId(),
+        branding: b._id,
+        description: 'edited',
+        formatRules: { keep: true },
+      }))
+    );
+    await dashboards.insertMany(edited);
+    const form = db.collection('form');
+    const old = { _id: new ObjectId(), name: 'draft' };
+    await form.insertOne(old);
+    await form.createIndex({ name: 1 }, { unique: true, name: 'legacy_name' });
+    await form.createIndex({ customer: -1 }, { unique: true, name: 'customer_unique', sparse: true });
+    await form.createIndex(
+      { name: 1, branding: 1 },
+      { name: 'refresh_managed_definition', unique: true, partialFilterExpression: { refreshManaged: true } }
+    );
+    const indexes = await form.indexes();
+    await db
+      .collection('agendaJobs')
+      .insertOne({ name: 'obsolete', nextRunAt: new Date(), data: { value: 'private-value' } });
+    await db.collection('agendaJobs').insertMany([
+      { name: 'ExportService-Maintenance', data: {}, nextRunAt: new Date() },
+      { name: 'ExportService-Maintenance', data: { unexpected: 'private-value' }, lockedAt: new Date() },
+    ]);
+    const script = path.join(scratch, 'inventory.js');
+    fs.writeFileSync(script, inventoryScript());
+    docker('cp', script, id + ':/inventory.js');
+    function inventory() {
+      const output = docker(
+        'exec',
+        '-e',
+        'REDBOX_SOURCE_VERSION=4.6.1',
+        id,
+        'mongosh',
+        'portal',
+        '--quiet',
+        '--norc',
+        '--file',
+        '/inventory.js'
+      );
+      assert(!output.includes('private-value'));
+      const file = path.join(scratch, 'capture.json');
+      fs.writeFileSync(file, output);
+      return { ...liveEvidence(file, '4.6.1').portal, capture: JSON.parse(output) };
+    }
+    const before = inventory();
+    assert.equal(before.unbrandedForms, 1);
+    assert.deepEqual(
+      before.capture.unverifiedJobs.sort((a, b) => a.name.localeCompare(b.name)),
+      [
+        { name: 'ExportService-Maintenance', count: 1 },
+        { name: 'obsolete', count: 1 },
+      ]
+    );
+    assert.equal(before.formIndexCandidates, 1);
+    const definitions = before.capture.collections
+      .find(c => c.name === 'form')
+      .indexes.flatMap(i => i.definition ?? []);
+    assert.deepEqual(
+      definitions,
+      indexes.filter(i => i.name === 'legacy_name')
+    );
+    await assert.rejects(lift(db, url + 'portal'), e => {
+      assert.match(e.message, /Confirmed Form.name conflict/);
+      assert(!e.message.includes('draft'));
+      assert.deepEqual(JSON.parse(e.message.match(/\{.*\}/)[0]), definitions[0]);
+      return true;
+    });
+    assert.deepEqual(await form.indexes(), indexes);
+    // Simulate operator approval on this disposable copy only.
+    await form.dropIndex('legacy_name');
+    for (let i = 0; i < 2; i++) {
+      assert.deepEqual(await lift(db, url + 'portal'), [reference, reference]);
+      assert.deepEqual(await paths.findOne({ _id: rows[0]._id }), rows[0]);
+      assert.equal(await dashboards.countDocuments(), 6);
+      for (const row of edited) assert.deepEqual(await dashboards.findOne({ _id: row._id }), row);
+      assert.deepEqual(await form.findOne({ _id: old._id }), old);
+      assert.deepEqual(
+        await form.indexes(),
+        indexes.filter(i => i.name !== 'legacy_name')
+      );
+    }
+    assert.equal(inventory().duplicateFormNames, 1);
+    const { key, ...options } = definitions[0];
+    await assert.rejects(form.createIndex(key, options), { code: 11000 });
+    await form.deleteMany({ refreshManaged: true });
+    await form.createIndex(key, options);
+    assert.deepEqual(
+      (await form.indexes()).find(i => i.name === options.name),
+      { key, ...options }
+    );
+    await paths.updateOne({ path: '/:branding/:portal/app/branding(/*)' }, { $set: { can_update: false } });
+    await assert.rejects(lift(db, url + 'portal'), /access mismatches/);
+    console.log('P1 portal compatibility passed');
+  } finally {
+    await client?.close();
+    docker('stop', '-t', '2', id);
+  }
+}
+proof().catch(e => {
+  console.error(e);
+  process.exitCode = 1;
+});

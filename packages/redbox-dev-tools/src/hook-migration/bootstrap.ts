@@ -208,6 +208,7 @@ export async function verifyBootstrap(
   running = true;
   try {
     install('_', require('lodash'));
+    install('BrandingService', { getBrandById: () => brand, getAvailable: () => [brand.name], getBrand: () => brand });
     const services: Row = { brandingservice: { getDefault: () => brand, loadAvailableBrands: () => of(brand) } };
     install('sails', {
       config: settings,
@@ -274,7 +275,6 @@ export async function verifyBootstrap(
       if (lookup(config, ['brandingConfigurationDefaults', 'raidPublishing']) !== undefined) {
         scope = 'raidPublishing';
         install('AppConfigService', app);
-        install('BrandingService', { getBrandById: () => brand });
         const raid = new core.RaidService.Services.Raid();
         const result = Reflect.get(raid, 'resolveConfig').call(raid, { metaMetadata: { brandId: brand.id } });
         if (!isEqual(result.config, merged.brandingConfigurationDefaults.raidPublishing))

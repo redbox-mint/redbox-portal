@@ -22,6 +22,7 @@ import { mergeMap as flatMap, last } from 'rxjs/operators';
 import { Services as services } from '../CoreService';
 import { BrandingModel } from '../model/storage/BrandingModel';
 import { RoleModel } from '../model/storage/RoleModel';
+import { probes, routePattern } from './pathRuleProbes';
 import { default as UrlPattern } from 'url-pattern';
 
 
@@ -64,6 +65,7 @@ export namespace Services {
       'bootstrap',
       'getRulesFromPath',
       'canRead',
+      'verifyUpgradeAccess',
       'canWrite'
     ]
     // compromising, will cache for speed...
@@ -77,7 +79,7 @@ export namespace Services {
         .pipe(flatMap(rules => {
           if (!rules || rules.length == 0) {
             sails.log.verbose("Rules, don't exist, seeding...");
-            const seedRules = sails.config.auth.rules as Array<{ role: string; branding?: string; path: string; can_read?: boolean; can_update?: boolean }>;
+            const seedRules = _.cloneDeep(sails.config.auth.rules) as Array<{ role: string; branding?: string; path: string; can_read?: boolean; can_update?: boolean }>;
             _.forEach(seedRules, (rule) => {
               const role = RolesService.getRoleWithName(defRoles as unknown as RoleModel[], rule.role);
               rule.role = role?.id ?? '';
@@ -162,6 +164,36 @@ export namespace Services {
       } else {
         return null;
       }
+    }
+
+    /** Use the same matcher and grant logic as checkAuth, rejecting gaps in protected coverage. */
+    public verifyUpgradeAccess(brand: BrandingModel): void {
+      const fresh = new PathRules();
+      const patterns = this.pathRules.filter(rule => rule.branding.id === brand.id)
+        .map(rule => routePattern(normalizeRulePath(rule.path ?? '')));
+      for (const rule of sails.config.auth.rules) {
+        const roles = brand.roles.filter(role => role.name === rule.role);
+        if (roles.length !== 1) throw Error('Portal upgrade requires a unique brand role for every configured rule.');
+        fresh.rulePatterns.push({
+          pattern: new UrlPattern(normalizeRulePath(rule.path)),
+          rule: { ...rule, branding: brand, role: roles[0] }
+        });
+        patterns.push(routePattern(normalizeRulePath(rule.path)));
+      }
+      const guest = RolesService.getDefUnathenticatedRole(brand);
+      if (!guest || !fresh.rulePatterns.length) throw Error('Cannot verify anonymous portal access.');
+      let differences = 0;
+      for (const path of probes(patterns)) {
+        const expected = fresh.getRulesFromPath(path, brand);
+        const actual = this.getRulesFromPath(path, brand);
+        if (!expected && !actual) continue;
+        if (!expected || !actual) throw Error('Missing portal access coverage.');
+        for (const actor of [guest, ...brand.roles]) {
+          if (this.canRead(actual, [actor], brand.name) !== fresh.canRead(expected, [actor], brand.name) ||
+              this.canWrite(actual, [actor], brand.name) !== fresh.canWrite(expected, [actor], brand.name)) differences++;
+        }
+      }
+      if (differences) throw Error('Portal upgrade blocked by access mismatches: ' + differences);
     }
 
     public canRead = (rules: PathRuleModel[], roles: RoleLike[], brandName: string): boolean => {

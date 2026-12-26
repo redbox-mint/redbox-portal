@@ -20,6 +20,9 @@ export class PathRuleClass {
   @Attr({ type: 'boolean' })
   public can_write?: boolean;
 
+  @Attr({ type: 'boolean' })
+  public can_update?: boolean;
+
   @Attr({ type: 'string' })
   public custom?: string;
 }
@@ -32,6 +35,7 @@ export interface PathRuleAttributes extends Sails.WaterlineAttributes {
   branding: string | number | BrandingConfigAttributes;
   can_read?: boolean;
   can_write?: boolean;
+  can_update?: boolean;
   custom?: string;
   path: string;
   role: string | number | RoleAttributes;

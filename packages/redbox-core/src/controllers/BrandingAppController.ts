@@ -3,6 +3,7 @@
  * Endpoints consumed by the Angular admin UI (session / cookie auth, CSRF enabled by default).
  * Mirrors the REST surface behaviour using the same BrandingService lifecycle.
  */
+import { isBrandAdmin } from '../BrandRoleAuthorization';
 import { Controllers as controllers } from '../CoreController';
 import * as BrandingServiceModule from '../services/BrandingService';
 import * as BrandingLogoServiceModule from '../services/BrandingLogoService';
@@ -334,8 +335,7 @@ export namespace Controllers {
 
     private requireBrandAdmin(req: Sails.Req, res: Sails.Res): boolean {
       const brand = BrandingService.getBrand(getRouteParam(req, 'branding'));
-      const admin = brand && RolesService.getAdminFromBrand(brand);
-      if (req.user && admin && UsersService.hasRole(req.user, admin)) return true;
+      if (isBrandAdmin(brand, req.user)) return true;
       this.sendResp(req, res, {
         status: 403,
         displayErrors: [{ detail: 'Brand Admin permission required' }],
