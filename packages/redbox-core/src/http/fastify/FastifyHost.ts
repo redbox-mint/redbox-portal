@@ -1,3 +1,4 @@
+import type { GenerationUploadOwner } from './generationUploadOwner';
 import type { Server, IncomingMessage } from 'node:http';
 import { lookup } from 'node:dns';
 import type { AddressInfo } from 'node:net';
@@ -58,7 +59,8 @@ export class FastifyHost {
 
   public constructor(
     private readonly application: Application,
-    private readonly options: FastifyHostOptions
+    private readonly options: FastifyHostOptions,
+    generationUpload?: GenerationUploadOwner
   ) {
     if (!Number.isInteger(options.port) || options.port < 0 || options.port > 65535 || !options.hostname)
       throw new TypeError('Fastify host requires an explicit hostname and port (0 is allowed for tests).');
@@ -171,7 +173,7 @@ export class FastifyHost {
         return reply.code(503).send({ error: 'application-not-ready' });
       });
     });
-    const ownership = requestOwnership(this.owner);
+    const ownership = requestOwnership(this.owner, generationUpload);
     const captureRequest = ownership.capture;
     this.preparation = sealPreparation(this.fastify, ownership, options.trustProxy, this.routeRegistry);
   }

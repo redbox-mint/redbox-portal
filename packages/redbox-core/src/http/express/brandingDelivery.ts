@@ -1,3 +1,4 @@
+import { BrandingDeliveryCache } from '../brandingDeliveryCache';
 import type { Response } from 'express';
 import type { ILogger } from '@researchdatabox/sails-ng-common';
 import type { BrandingRepository } from '../../persistence/branding/BrandingRepository';
@@ -47,14 +48,22 @@ export class BrandingDelivery {
       2: { all: false },
     },
   });
-  private readonly cssResponseCache = new Map<string, { css: string; etag: string; createdAt: number }>();
-  private readonly fontResponseCache = new Map<string, Buffer>();
-  private fontResponseCacheBytes = 0;
+  private readonly cache = new BrandingDeliveryCache();
+  private get cssResponseCache() {
+    return this.cache.cssResponseCache;
+  }
+  private get fontResponseCache() {
+    return this.cache.fontResponseCache;
+  }
+  private get fontResponseCacheBytes() {
+    return this.cache.fontResponseCacheBytes;
+  }
+  private set fontResponseCacheBytes(value: number) {
+    this.cache.fontResponseCacheBytes = value;
+  }
 
   public invalidate(): void {
-    this.cssResponseCache.clear();
-    this.fontResponseCache.clear();
-    this.fontResponseCacheBytes = 0;
+    this.cache.invalidate();
   }
 
   /**

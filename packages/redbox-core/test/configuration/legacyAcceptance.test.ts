@@ -99,7 +99,8 @@ describe('baseline configuration acceptance and production consumers', () => {
       const fixture = await httpRouteFixture((router, input) => mountRecordReadRoutes(router, {
         ...input, maxRows: config.api.max_requests, maxSearchRows: config.record.search.maxRecordsPerPage,
         records: { getRecords: read('listRecords'), getDeletedRecords: read('listDeletedRecords'),
-          getConsumerView: sinon.stub(), getRecordsForDisplay: sinon.stub() },
+          getConsumerView: async <T extends Record<string, unknown>>(record: T) => structuredClone(record),
+          getRecordsForDisplay: sinon.stub() },
         storage: { getMeta: sinon.stub(), getDeletedRecordMeta: sinon.stub(), getTombstone: sinon.stub(),
           getRelatedRecords: sinon.stub(), exportAllPlans: sinon.stub() },
         schemas: { resolveCreate: sinon.stub(), resolveUpdate: sinon.stub(), resolveImmutable: sinon.stub() },

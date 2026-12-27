@@ -1,6 +1,27 @@
 import { firstValueFrom } from 'rxjs';
 import { UserModel } from '../../model/storage/UserModel';
 import { createNativeAdminGuards } from '../../http/fastify/adminPolicies';
+import { partyAdministrator } from '../../http/express/recordActions';
+import { bulkDeletedRecordsRoute } from '../../api-routes/groups/deleted-records';
+import { integrationDeclarations, reportingRoutes, figshareRecordRoutes } from '../../http/integrationRoutes';
+import { integrationGuard, prepareIntegrationIdentity, prepareReportingParser, authenticateIntegrationRequest } from '../../http/fastify/integrations';
+import { requestPathname } from '../../http/fastify/router';
+import { GenerationLifetime } from '../../http/fastify/generationLaunch';
+import { registerPersistenceResource } from '../../persistence/runtime';
+import { mutationGuard, prepareRecordMutation, prepareJobPrivacy } from '../../http/fastify/mutations';
+import { mutationDeclarations, queryAssistanceRoutes, partyImportRoutes, relatedRoutes, generationLaunchRoutes, exportJobRoutes } from '../../http/mutationRoutes';
+import { recordQueryReadDeclarations } from '../../http/readRoutes';
+import { identityAdministrationDeclarations } from '../../http/identityRoutes';
+import { identityAdministrationGuard, ownsIdentityValidation } from '../../http/fastify/identityAdministration';
+import { prepareFormDelivery } from '../../http/fastify/formDelivery';
+import { validateApiRouteRequest } from '../../api-routes/validation';
+import { refuseQuery } from '../../http/actions/queryRefusal';
+import { selectPrivateParserFailure } from '../../http/fastify/parsers';
+import { httpReplySubmitted } from '../../http/fastify/errorBoundary';
+import { resolvedRequestContract } from '../../http/fastify/validation';
+import { readAction, readRequest, schemaReadPrelude } from '../../http/fastify/readActions';
+import { referenceReadDeclarations } from '../../http/referenceRoutes';
+import { coreRouteName } from '../../http/fastify/routes';
 import type { Application } from '../Application';
 import { portalHostSettings, portalHttpSettings, type PortalLoginSettings, type PortalMetadataContext } from './httpPlan';
 import type { PersistenceOwner } from '../../persistence/owner';
@@ -55,6 +76,10 @@ export async function createPortalHost(options: PortalApplicationOptions & Porta
  * declaration set alone is not the full API/browser/integration inventory. */
 export async function createPortalFastifyHost(
   portal: PortalMetadataContext & {
+    readonly generationModels?: ReturnType<typeof import('./generationModels').portalGenerationModels>;
+    readonly generationProfiles?: ReturnType<typeof import('./generationProfiles').portalGenerationProfiles>;
+    readonly backgroundExports?: import('./mutationHttpPlan').MutationJobOwners['exports'];
+    readonly generationLaunch?: ReturnType<typeof import('./generationLaunch').portalGenerationLaunch>;
     readonly installation: import('./installation').ResolvedPortalInstallation;
     readonly application: Application;
     readonly owner: PersistenceOwner;
@@ -66,6 +91,7 @@ export async function createPortalFastifyHost(
       readonly companion: import('../../config/companionDefaults').CompanionConfig;
       readonly server: import('../../configuration/deployment').DeploymentConfiguration['server'];
       readonly redboxSession: NativeSessionConfiguration;
+      readonly page: Pick<import('../../configuration/portal').PortalConfiguration['page'], 'noCache'>;
       readonly auth: PortalLoginSettings;
       readonly custom?: { readonly bodyParser?: unknown } | Record<string, unknown>;
       readonly generation: { readonly provider: { readonly maxRequestBytes: number } };
@@ -123,6 +149,9 @@ export async function createPortalFastifyHost(
     },
     translate: (brand, language, key) => ref.translation.get().t(key, undefined, language, brand),
     diagnostic: correlationId => portal.log.error('Figshare administration request failed', { correlationId }),
+  }, {
+    sessionMaxAgeMs: portal.config.redboxSession.cookie?.maxAge,
+    noCache: portal.config.page.noCache,
   });
   const policies = createNativePolicies({
     ...input.policies,
@@ -131,11 +160,41 @@ export async function createPortalFastifyHost(
     loginPath: settings.loginPath,
     authenticate: request => {
       if (!authentication) throw new Error('Authentication has not been prepared');
-      return authentication.authenticate(request);
+      return authenticateIntegrationRequest(request, authentication);
     },
   } satisfies ProductionPolicyInput, admin);
   const trustProxy = settings.host.trustProxy;
+  // These concrete actions validate their live inputs after private authorization.
+  // Keep generic contract validation for replacements, including controller-only overrides.
+  const privateActions = [...reportingRoutes, ...figshareRecordRoutes, ...partyImportRoutes,
+    ...relatedRoutes, bulkDeletedRecordsRoute];
+  const coreControllers = new Set(resolved.controllerPlan.controllers
+    .filter(entry => entry.provider === 'core').map(entry => entry.declaration.name));
+  const jobActions = [...generationLaunchRoutes, ...exportJobRoutes];
+  const selectedJobs = resolved.httpOwners.mutations.filter(({ declaration }) =>
+    jobActions.some(source => source.controller === declaration.controller && source.action === declaration.action));
+  const jobPrivacy = resolved.routePlan.routes.some(({ declaration }) =>
+    jobActions.some(source => source.controller === declaration.controller && source.action === declaration.action));
+  const needsGeneration = selectedJobs.some(({ declaration }) =>
+    declaration.controller === 'GenerationController' && coreControllers.has(declaration.controller));
+  const needsExports = selectedJobs.some(({ declaration }) =>
+    declaration.controller === 'ExportController' && coreControllers.has(declaration.controller));
+  const actionValidationRoutes = resolved.routePlan.routes.filter(route => {
+    const target = route.declaration;
+    if (ownsIdentityValidation(route, resolved.controllerPlan.controllers)) return true;
+    return route.provider === '@researchdatabox/redbox-core' && !route.replaced &&
+      coreControllers.has(target.controller) && (jobActions.some(source =>
+        source.method === target.method && source.path === target.path &&
+        source.controller === target.controller && source.action === target.action &&
+        target.api?.request === ('request' in source ? source.request : undefined)) ||
+      privateActions.some(source =>
+        source.method === target.method && source.path === target.path &&
+        source.controller === target.controller && source.action === target.action &&
+        // Bulk parses a fixed schema. All other private actions consume the resolved contract.
+        (source !== bulkDeletedRecordsRoute || source.request === target.api?.request)));
+  });
   const host = await createControllerHost(application, {
+    actionValidationRoutes,
     owner,
     hostname: settings.host.hostname,
     port: settings.host.port,
@@ -158,21 +217,107 @@ export async function createPortalFastifyHost(
     fallbackReservedPrefixes: resolved.fallbackReservedPrefixes,
     namespaceConfiguration: resolved.namespaceConfiguration,
     routing: resolved.routing,
+    actionPreparation: resolved.actionPreparation,
     guards: async (binding, request, reply) => {
+      if (resolved.httpOwners.integrations.includes(binding.route)) return integrationGuard(binding, request, reply);
+      if (resolved.httpOwners.identities.includes(binding.route))
+        return identityAdministrationGuard(binding, request, reply);
+      if (resolved.httpOwners.mutations.includes(binding.route)) {
+        await mutationGuard(binding, request, reply, {
+          pathRules: ref.pathRules, rootContext,
+          isAdmin: (brand, user) => partyAdministrator(ref.roles.get(), portal.data.users.get())(brand, user),
+        });
+        if (httpReplySubmitted(reply)) return reply;
+        // Assistance requires a positive grant before reporting private contract errors.
+        const { controller, action } = binding.route.declaration;
+        if (queryAssistanceRoutes.some(row => row.controller === controller && row.action === action)) {
+          const valid = validateApiRouteRequest(readRequest(request), resolvedRequestContract(request));
+          if (!valid.valid)
+            return readAction(request, reply, async facts =>
+              refuseQuery(facts, 400, { code: 'INVALID_REQUEST' }), undefined, true);
+        }
+        return;
+      }
+      if (resolved.httpOwners.guardedReads.includes(binding.route))
+        return resolved.guardRead(binding, request, reply);
+      if (resolved.httpOwners.schemaReads.includes(binding.route)) return schemaReadPrelude(request, reply);
       if (resolved.httpOwners.metadataUpdates.includes(binding.route)) return recordMetadataBodyPrelude(request, reply);
     },
     security: {
       policies,
       csrf,
       observers: { observe: undefined, log: undefined },
-      // Selected policies resolve brand/actor; this pilot has no raw mounts.
+      // Selected policies resolve brand/actor; raw owners prepare their context separately.
       resolveContext: undefined,
       parsers: {
         parserExclusions: [],
         flatFormPrefixes: resolved.raw?.companion ? [rootContext + portal.config.companion.route] : [],
       },
       prepare: async (app: FastifyPreparation) => {
+        // Preserve the configured HTTPS header for the FM-023 routes, including
+        // policy/parser denials. Full page/asset header conversion stays scoped
+        // to its later task. Route identities come from executable declarations.
+        const sessionNames = new Set(
+          [...identityAdministrationDeclarations, ...mutationDeclarations, ...integrationDeclarations, ...recordQueryReadDeclarations]
+            .map(route => coreRouteName(route.method, route.path))
+        );
+        const referenceNames = new Set([
+          ...sessionNames,
+          ...referenceReadDeclarations.map(route => coreRouteName(route.method, route.path)),
+        ]);
+        const selectedBindings = new Set(
+          resolved.routePlan.bindings
+            .filter(binding => referenceNames.has(binding.route.declaration.name))
+            .map(binding => binding.method + ' ' + binding.route.declaration.name)
+        );
+        if (selectedBindings.size) {
+          // Public route metadata is a snapshot. The registry verifies the registration
+          // symbol and method, including HEAD, before we check the selected plan.
+          const referenceName = (request: import('fastify').FastifyRequest) => {
+            const name = resolved.registry.routeName(request);
+            return name !== undefined && selectedBindings.has(request.method + ' ' + name) ? name : undefined;
+          };
+          if (new URL(portal.config.server.publicUrl).protocol === 'https:')
+            app.addHook('onRequest', async (request, reply) => {
+              if (referenceName(request) !== undefined) reply.header('Cross-Origin-Opener-Policy', 'same-origin-allow-popups');
+            });
+          app.addHook('onSend', async (request, reply, payload) => {
+            const name = referenceName(request);
+            // Express's empty end is chunked while express-session awaits a
+            // save/touch. A fresh untouched session instead ends with length 0.
+            const sessionEnd =
+              name !== undefined && sessionNames.has(name) &&
+              request.session &&
+              (request.session.isPersisted() || request.session.isModified() || settings.session.saveUninitialized);
+            // Match production Express only for this conversion scope. The owned
+            // empty stream still reaches send hooks as an absent entity, and a
+            // replacement payload retains Fastify's ordinary length handling.
+            if (
+              name !== undefined &&
+              !sessionEnd &&
+              request.method !== 'HEAD' &&
+              reply.statusCode >= 400 &&
+              payload === undefined
+            ) {
+              reply.removeHeader('Transfer-Encoding');
+              reply.header('Content-Length', '0');
+            }
+            return payload;
+          });
+        }
         await input.prepare?.();
+        if (needsExports && !portal.backgroundExports) throw new Error('Export routes require application background exports');
+        if (needsGeneration && !portal.generationLaunch) throw new Error('Generation routes require application launch services');
+        const lifetime = needsGeneration ? new GenerationLifetime() : undefined;
+        resolved.bindGeneration(portal.generationLaunch, portal.backgroundExports, lifetime);
+        if (lifetime) {
+          // Quiesce before the existing HTTP request and retained follow-up drains.
+          registerPersistenceResource(owner, 'http-generation', {
+            quiesce: () => lifetime.quiesce(),
+            close: () => lifetime.close(),
+          });
+          lifetime.prepare(app);
+        }
         const sessions = await prepareNativeSessions(app, owner, settings.session);
         resolved.raw?.bindAuthentication(async credential => {
           const identity = input.authentication().identity;
@@ -195,10 +340,46 @@ export async function createPortalFastifyHost(
               : undefined;
           return typeof id === 'string' ? identity.session(id) : false;
         });
+        const mutations = new Set(resolved.httpOwners.mutations);
+        const mutationBindings = new Map<string, typeof resolved.routePlan.bindings[number]>();
+        for (const binding of resolved.routePlan.bindings) {
+          if (!mutations.has(binding.route) || (binding.kind !== 'action' && binding.kind !== 'implicit-head')) continue;
+          mutationBindings.set(binding.method + ' ' + binding.route.declaration.name, binding);
+        }
+        // The public request has a metadata snapshot. Recover the sealed binding
+        // through the registry instead of comparing the snapshot by identity.
+        app.addHook('onRequest', async (request, reply) => {
+          const name = resolved.registry.routeName(request);
+          if (!name) return;
+          const binding = mutationBindings.get(request.method + ' ' + name);
+          if (!binding) return;
+          const target = binding.route.declaration;
+          if (target.controller === 'GenerationController' && target.action === 'getProvenance') {
+            // Partial installations may omit the literal route which normally wins.
+            // Match the wire spelling before decoding, just like the private parser.
+            const path = (requestPathname(request.raw.url ?? '/') ?? '/').slice(rootContext.length);
+            if (/^\/[^/]+\/[^/]+\/record\/(?:type|wfsteps|form|integrationstatus|metadata|default|delete|search)\/generation-provenance\/?$/i.test(path))
+              return reply.callNotFound();
+          }
+          // Only the registered mutation binding (including its implicit HEAD)
+          // can select export privacy before the native parser runs.
+          if (exportJobRoutes.some(source =>
+            source.method === target.method && source.path === target.path &&
+            source.controller === target.controller && source.action === target.action &&
+            name === coreRouteName(source.method, source.path)))
+            selectPrivateParserFailure(reply);
+          prepareRecordMutation(binding, request, reply);
+        });
+        if (resolved.httpOwners.integrations.some(route => route.declaration.controller === 'webservice/ReportingController'))
+          prepareReportingParser(app, rootContext);
         app.addHook('onRequest', admin.beforeParsing);
         app.addHook('onSend', admin.onSend);
+        if (jobPrivacy) prepareJobPrivacy(app);
         app.addHook('preValidation', admin.beforeAuthentication);
         authentication = await prepareNativeAuthentication(app, input.authentication());
+        prepareIntegrationIdentity(app, authentication);
+        prepareFormDelivery(app, owner, settings.session, authentication.actor);
+        resolved.bindIdentityHost(authentication.actor, portal.generationModels, portal.generationProfiles);
         const { accounts } = authentication;
         app.get(rootContext + '/csrfToken', csrf.token);
         installNativeAuthenticationRoutes(app, authentication, {

@@ -159,6 +159,15 @@ against the refreshed baseline before accepting a difference.
 - FM-020 intentionally fixes the pre-existing Express polling-origin bypass on
   **both hosts**: every Engine.IO request, including existing sid polling and
   upgrades, checks canonical Origin before private progress dispatch.
+- FM-024 rejects named-query operator injection with a safe 400 on both hosts.
+  Preserve configured literal operands and the existing conversion pipeline.
+  Under [ACCEPTED-EXPORT-PRECOMMIT-FAILURE](evidence/FM-024.md#accepted-export-precommit-failure),
+  Fastify returns a sanitized 500 before commitment for GET and HEAD, without
+  attachment headers. Both Express baselines abort. HEAD consumes the same
+  source and mirrors GET headers without a body. After commitment, source
+  failure before EOF aborts the response. After EOF, a disposal failure leaves
+  the completed response intact and produces one redacted, correlated log.
+  Request ownership and shutdown still await disposal, including cancellation.
 - FM-021 Companion is process-local and requires fresh-process restart. Redis and
   periodic pings are rejected for missing public cleanup handles. Direct Grant
   entry under a nonempty implicit root requires rechecking the historical 404; native outer
@@ -227,8 +236,11 @@ and repeat benchmarking are excluded from this review.
    both priority hooks. Use the digest-checked retained F2 fixtures from
    `9e1fc2e02` for comparisons. Keep live provider checks separate.
 
-3. Check the discovery guard for 705 files including 40 Fastify files and
-   168 FM-012 passes. Require actual pairwise cases in all three FM-014 files
+3. The F3 discovery baseline was 705 files including 40 Fastify files.
+   For [F4](evidence/FM-028.md#refreshed-f4-selection), require 726 Core files
+   including 61 Fastify files at discovery. XML represented 725 files with
+   passes in 724. All 12 new provider suites and 168 FM-012 cases passed.
+   Require actual pairwise cases in all three FM-014 files
    with `FM014_SESSION_FULL` unset. Review `support/junit/mocha.xml` and
    `coverage/redbox-core/lcov.info`. Account for the separate Prisma gate and
    any missing optional Angular production or SCU email fixtures explicitly.

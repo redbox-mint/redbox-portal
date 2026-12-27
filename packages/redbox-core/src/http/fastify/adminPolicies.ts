@@ -132,7 +132,10 @@ function emailDenied(reply: FastifyReply, path: string) {
   });
 }
 
-export function createNativeAdminGuards(input: NativeAdminInput) {
+export function createNativeAdminGuards(
+  input: NativeAdminInput,
+  page: { sessionMaxAgeMs?: number; noCache?: readonly string[] } = {}
+) {
   if (!Number.isSafeInteger(input.modelBytes) || input.modelBytes < 1 ||
       [input.sessionActor, input.adminId, input.figshareEnabled, input.userById, input.translate, input.diagnostic,
         input.pathRules?.getRulesFromPath, input.pathRules?.canRead, input.pathRules?.canWrite,
@@ -200,15 +203,26 @@ export function createNativeAdminGuards(input: NativeAdminInput) {
     const match = /^\/([^/]+)\/([^/]+)\/api\/figshare-admin\/records(?:\/([^/]+)(?:\/(reconcile|previews|apply|outcome))?)?\/?$/i.exec(url);
     if (match && method === (match[4] ? 'POST' : 'GET')) {
       reply.header('Cache-Control', 'private, no-store');
+      // Express visibility short-circuits before pageResponseHeaders on hidden paths.
+      const hidden = () => {
+        reply.removeHeader('Cross-Origin-Opener-Policy');
+        return missing(reply);
+      };
       let brand: string, portal: string;
       try { brand = decodeURIComponent(match[1]); portal = decodeURIComponent(match[2]); }
-      catch { return missing(reply); }
+      catch { return hidden(); }
       records.set(request, { brand, portal });
       bindAdminFailure(request, error => refuse(request, reply,
         error instanceof URIError ? 'invalid_input' : 'service_unavailable'));
       try {
         if (!/^[A-Za-z0-9_-]{1,100}$/.test(brand) || !input.portals.includes(portal) || !input.figshareEnabled(brand))
-          return missing(reply);
+          return hidden();
+        // A visible route inherits page freshness headers before session and CSRF
+        // checks. The later nocache policy replaces Expires with 0 on admission.
+        const age = page.sessionMaxAgeMs ?? 31536000000;
+        const excluded = age > 0 && page.noCache?.some(suffix => url.endsWith(suffix));
+        reply.header('Pragma', 'no-cache').header('Expires',
+          new Date(excluded ? 0 : Date.now() + (age > 0 ? age : 31536000000)).toUTCString());
         if (method !== 'POST') return skipAdminBody(request);
         selectAdminBody(request, {
           limit: 16384, inflate: false, deferred: true, reject: () => refuse(request, reply, 'invalid_input'),

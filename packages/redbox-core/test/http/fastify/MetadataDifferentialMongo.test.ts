@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import sinon from 'sinon';
 import { join } from 'node:path';
 import { RelatedDisplayWriteError } from '../../../src/related-records/normalize-display-writes';
 import { request } from 'node:http';
@@ -497,13 +498,9 @@ async function run(native: boolean, version: string, retainedExpress = false, pr
         auditBefore = await db.collection('recordaudit').countDocuments();
       const update = f.writer.updateMeta;
       const readMeta = f.storage.getMeta;
-      const consumer = f.writer.getConsumerView;
-      let consumerCalls = 0;
-      if (native && c.query?.startsWith('consumerView='))
-        f.writer.getConsumerView = async (...args: Parameters<typeof consumer>) => {
-          consumerCalls++;
-          return consumer.apply(f.writer, args);
-        };
+      const consumer = native && c.query?.startsWith('consumerView=')
+        ? sinon.spy(f.writer, 'getConsumerView')
+        : undefined;
       let rejectedWrites = 0;
       if (c.related) {
         // The packed host and the source host have distinct constructor identities.
@@ -544,12 +541,12 @@ async function run(native: boolean, version: string, retainedExpress = false, pr
           c.rawBody ?? (c.body === undefined ? undefined : JSON.stringify(c.body))
         );
       } finally {
-        f.writer.getConsumerView = consumer;
+        consumer?.restore();
         f.writer.updateMeta = update;
         f.storage.getMeta = readMeta;
       }
       if (native && c.query?.startsWith('consumerView='))
-        assert.equal(consumerCalls, c.query.startsWith('consumerView=true') && !c.denial ? 1 : 0, c.name);
+        assert.equal(consumer?.callCount, c.query.startsWith('consumerView=true') && !c.denial ? 1 : 0, c.name);
       if (c.related) assert.equal(rejectedWrites, 1, c.name);
       if (!c.fault) delete result.bytes;
       if (c.method === 'PUT' && (result.status === 200 || c.fault === 'mutation')) {

@@ -7423,6 +7423,8 @@ export namespace Services {
     }
 
     /** Explicit read-only consumer extension. Persistence and indexing keep getMeta/getRecords. */
+    public getConsumerView(record: RecordModel, brand: unknown, user: unknown): Promise<RecordModel>;
+    public getConsumerView(record: AnyRecord, brand: unknown, user: unknown): Promise<AnyRecord>;
     public async getConsumerView(record: AnyRecord, _brand: unknown, _user: unknown): Promise<AnyRecord> {
       return _.cloneDeep(record);
     }

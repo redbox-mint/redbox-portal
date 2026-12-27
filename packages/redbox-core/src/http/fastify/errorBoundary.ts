@@ -3,8 +3,7 @@ import { STATUS_CODES } from 'node:http';
 import type { Socket } from 'node:net';
 import type { FastifyReply, FastifyRequest } from 'fastify';
 import { Readable } from 'node:stream';
-import { apiVersion } from '../apiResponses';
-import { requestStrings } from '../requestValues';
+import { safeApiVersion } from '../apiResponses';
 
 export const nativeClientErrors = Object.freeze({
   FST_ERR_NOT_FOUND: 404,
@@ -83,13 +82,37 @@ export function safeHttpErrorStatus(error: unknown): number {
 /** Original messages, headers, credentials and falsy throws never reach Fastify. */
 // Fastify annotates serializer errors. Its fresh Error must remain mutable;
 // the trusted status stays private and no original diagnostic is retained.
-export const normalizeHttpError = (error: unknown): Error => new HttpFailure(safeHttpErrorStatus(error));
+// Carry only the fixed parser policy across ownership wrappers. A different
+// throw, even with the same status on the same reply, gets no such policy.
+const privateParserOwners = new WeakMap<object, object>();
+export function privateParserFailure(reply: FastifyReply, status: 400 | 413 | 415): HttpFailure {
+  const failure = new HttpFailure(status);
+  privateParserOwners.set(failure, httpSendState(reply));
+  return failure;
+}
+export function normalizeHttpError(error: unknown): Error {
+  const failure = new HttpFailure(safeHttpErrorStatus(error));
+  const owner = error && typeof error === 'object' ? privateParserOwners.get(error) : undefined;
+  if (owner) privateParserOwners.set(failure, owner);
+  return failure;
+}
 // Only a host-generated correlation ID tied to this exact refusal payload
 // survives the public header reset. Never trust a buffered header value.
 const correlations = new WeakMap<object, string>();
 export function correlatedRefusal<T extends object>(payload: T, id: string): T {
   correlations.set(payload, id);
   return payload;
+}
+// Only the action result can authorize these headers for a public denial.
+// A buffered value from another operation or a thrown fault is never sufficient.
+const readHeaders = new WeakMap<Buffer, Readonly<Record<string, string>>>();
+export function retainReadHeaders(payload: Buffer, headers: Readonly<Record<string, string>>): void {
+  const source = headers['X-ReDBox-Config-Source'];
+  const attachment = headers['Content-Disposition'];
+  if (source || attachment) readHeaders.set(payload, {
+    ...(source === 'default' || source === 'override' ? { 'X-ReDBox-Config-Source': source } : {}),
+    ...(attachment ? { 'Content-Disposition': attachment } : {}),
+  });
 }
 const publicHeaders = new Set([
   // Deliberate record/schema refusals carry authoritative representation headers.
@@ -177,11 +200,15 @@ export function writeHttpError(error: unknown, target: ResponseTarget): void {
     }
     if (target.publicResponse) {
       try {
-        // Express ends an empty denial without a representation
-        // length. An empty native stream preserves that framing while still
-        // running Fastify's session writes, send hooks and completion tracking.
+        // Retain the helper's chunked empty entity and owned send pipeline.
+        // Production composition selects framing for qualified route families.
         const emptyEnd = target.publicResponse.payload === undefined && request && request.method !== 'HEAD';
         let payload = target.publicResponse.payload;
+        if (Buffer.isBuffer(payload)) {
+          const headers = readHeaders.get(payload);
+          readHeaders.delete(payload);
+          if (headers) reply.headers(headers);
+        }
         const correlation = payload && typeof payload === 'object' ? correlations.get(payload) : undefined;
         if (correlation) reply.header('X-Correlation-ID', correlation);
         if (emptyEnd) {
@@ -203,12 +230,7 @@ export function writeHttpError(error: unknown, target: ResponseTarget): void {
       if (target.opaque) body = status === 500 ? '{"error":"internal-server-error"}' : '{"error":"invalid-request"}';
       else if (status === 404) body = '{"error":"not-found"}';
       else {
-        const extract = (value: unknown) => requestStrings(value) ?? (value == null ? undefined : 'invalid');
-        const query = request?.query as Record<string, unknown> | undefined;
-        const version = apiVersion({
-          headers: { 'x-redbox-api-version': extract(request?.headers?.['x-redbox-api-version']) },
-          query: { apiVersion: extract(query?.apiVersion), apiversion: extract(query?.apiversion) },
-        });
+        const version = safeApiVersion(request ?? {});
         const detail = status === 500 ? 'Internal server error' : 'Invalid request';
         body = JSON.stringify(
           version === '2.0' ? { errors: [{ detail }], meta: {} } : { message: detail, details: '' }
@@ -222,7 +244,9 @@ export function writeHttpError(error: unknown, target: ResponseTarget): void {
     const deletion = loginDeletions.get(httpSendState(reply));
     reply.hijack();
     reply.raw.writeHead(status, STATUS_CODES[status] ?? 'Internal Server Error', {
-      'Cache-Control': 'no-cache, private',
+      'Cache-Control': !target.publicResponse && !target.opaque && status !== 500 &&
+        error !== null && typeof error === 'object' && privateParserOwners.get(error) === httpSendState(reply)
+        ? 'private, no-store' : 'no-cache, private',
       Pragma: 'no-cache',
       Expires: '0',
       'Content-Type': 'application/json; charset=utf-8',

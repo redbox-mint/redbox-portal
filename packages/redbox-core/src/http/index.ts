@@ -33,3 +33,14 @@ export {
 } from './controllers/webservice/DatastreamController';
 export { ProgressController, progressController } from './controllers/ProgressController';
 export type { ProgressGrantInput } from './actions/progressGrant';
+
+export * from './controllers/ReferenceControllers';
+export { referenceReadDeclarations } from './referenceRoutes';
+
+export * from './controllers/ReadControllers';
+export * from './controllers/IdentityAdministrationControllers';
+
+export * from './controllers/MutationControllers';
+export type { ConfiguredAction, ConfiguredActionContext } from './actions/configuredActions';
+
+export * from './controllers/IntegrationControllers';

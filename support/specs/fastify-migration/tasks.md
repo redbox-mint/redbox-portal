@@ -214,6 +214,11 @@ and record fresh results separately. G2 and mass conversion remain pending.
 
 ## P3 — API controller families
 
+The [refreshed selection and local verification](evidence/FM-028.md#refreshed-f4-selection)
+cover 224 of 230 API declarations. Local F4 checks passed. Earlier ticket qualifications apply to their
+recorded revisions. Keep FM-023–028 and G3 open until the refreshed evidence
+and dependencies satisfy the criteria below. Express remains the public default.
+
 - [ ] **FM-023 — Migrate configuration/reference reads.**
   - Dependencies: G2.
   - Work: extract named actions for configuration, record types and other reference

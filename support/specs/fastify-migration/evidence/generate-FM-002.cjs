@@ -128,6 +128,17 @@ function declarationImports(file) {
 
 function sourceReference(file, symbol) {
   const ast = parse(file);
+  // Follow named module re-exports to the declaration. Local export lists
+  // remain anchored to the adapter that explicitly selects the symbol.
+  for (const node of ast.statements) {
+    if (!ts.isExportDeclaration(node) || !node.moduleSpecifier || !node.exportClause ||
+        !ts.isNamedExports(node.exportClause)) continue;
+    const entry = node.exportClause.elements.find(item => item.name.text === symbol);
+    if (!entry || !node.moduleSpecifier.text.startsWith('.')) continue;
+    const dependency = relativeDependency(file, node.moduleSpecifier.text);
+    assert(dependency, 'Unresolved declaration source: ' + file + '#' + symbol);
+    return sourceReference(dependency, entry.propertyName?.text ?? symbol);
+  }
   let line;
   function visit(node) {
     if (
@@ -298,6 +309,125 @@ function csrfFor(route, collection) {
     : 'protect';
 }
 
+// Reconcile the source families independently of the Express manifest. A
+// controller name may be shared, but installation selects one superset for it.
+function nativeInventory(inputs, configuration) {
+  const { apiRouteRegistrations } = fromSource(prefix + 'http/fastify/routes.ts');
+  const installation = prefix + 'application/portal/installation.ts';
+  const pilotFile = prefix + 'http/controllers/webservice/RecordController.ts';
+  const pilot = fromSource(pilotFile).recordController;
+  for (const file of [installation, pilotFile, prefix + 'application/portal/host.ts',
+    prefix + 'http/fastify/routes.ts', prefix + 'http/fastify/composition.ts',
+    prefix + 'http/fastify/requestOwnership.ts', prefix + 'http/fastify/errorBoundary.ts',
+    prefix + 'queries/NamedQueries.ts', prefix + 'queries/namedQueryParameters.ts',
+    prefix + 'config/namedQuery.config.ts']) inputs.add(file);
+
+  // Resolve the actual factory references passed to bindControllerFactory.
+  // Never construct a portal, call create(), or guess actions from class names.
+  function boundFactories(plan, file) {
+    const ast = parse(plan);
+    const namespaces = new Set();
+    for (const node of ast.statements) {
+      if (!ts.isImportDeclaration(node) || node.importClause?.isTypeOnly) continue;
+      const names = node.importClause?.namedBindings;
+      if (names && ts.isNamespaceImport(names) && node.moduleSpecifier.text.startsWith('.') &&
+          relativeDependency(plan, node.moduleSpecifier.text) === file)
+        namespaces.add(names.name.text);
+    }
+    const exports = fromSource(file);
+    const factories = [];
+    function visit(node) {
+      if (ts.isCallExpression(node) && node.expression.getText(ast) === 'bindControllerFactory') {
+        const target = node.arguments[0];
+        if (target && ts.isPropertyAccessExpression(target) && namespaces.has(target.expression.getText(ast))) {
+          const key = target.name.text;
+          const factory = exports[key];
+          assert(factory && typeof factory.create === 'function' && Array.isArray(factory.actions), plan + '#' + key);
+          factories.push({ factory, file, productionBinding: plan, export: key });
+        }
+      }
+      ts.forEachChild(node, visit);
+    }
+    visit(ast);
+    assert(factories.length, 'No native controller bindings in ' + plan);
+    return factories;
+  }
+
+  const families = new Map();
+  const combined = new Map();
+  // Low to high priority, following resolvePortalInstallation. Identity owns
+  // the browser administration supersets, integrations own User and Search.
+  for (const [task, stem, symbol, group] of [
+    ['FM-023', 'reference', 'referenceReadDeclarations', 'Reference'],
+    ['FM-024', 'read', 'allRecordQueryReadDeclarations', 'Read'],
+    ['FM-026', 'mutation', 'mutationDeclarations', 'Mutation'],
+    ['FM-025', 'identity', 'identityAdministrationDeclarations', 'IdentityAdministration'],
+    ['FM-027', 'integration', 'integrationDeclarations', 'Integration'],
+  ]) {
+    const file = prefix + 'http/' + stem + 'Routes.ts';
+    const plan = prefix + 'application/portal/' + stem + 'HttpPlan.ts';
+    const controllers = prefix + 'http/controllers/' + group + 'Controllers.ts';
+    for (const input of [file, plan, controllers]) inputs.add(input);
+    const factories = boundFactories(plan, controllers);
+    const declarations = fromSource(file)[symbol];
+    assert(Array.isArray(declarations) && declarations.length > 0, 'Missing declarations: ' + file + '#' + symbol);
+    const registrations = apiRouteRegistrations({ declarations, configuration, provider: '@researchdatabox/redbox-core' });
+    const pending = new Map();
+    for (const [index, row] of declarations.entries()) {
+      const name = identity(row.method, row.path);
+      assert(!pending.has(name), 'Duplicate native declaration: ' + task + ' ' + name);
+      const matches = factories.filter(item => item.factory.name === row.controller);
+      assert.equal(matches.length, 1, 'Expected one bound factory: ' + task + ' ' + row.controller);
+      const binding = matches[0];
+      combined.set(row.controller, binding);
+      pending.set(name, { row, index, binding, registration: registrations[index] });
+    }
+    families.set(task, { pending, file, symbol, group });
+  }
+
+  function describe(binding, route) {
+    const { factory, ...source } = binding;
+    assert.equal(factory.name, route.controller, route.path);
+    assert.equal(factory.actions.filter(action => action === route.action).length, 1,
+      'Missing or duplicate action: ' + source.file + ' ' + route.controller + '.' + route.action);
+    return { ...source, factory: factory.name, action: route.action };
+  }
+  return {
+    take(task, route) {
+      const family = families.get(task);
+      if (!family) return null;
+      const name = identity(route.method, route.path);
+      const match = family.pending.get(name);
+      assert(match, 'Unbound or repeated Express route: ' + task + ' ' + route.method + ' ' + route.path);
+      family.pending.delete(name);
+      const { row, index, binding, registration } = match;
+      for (const key of ['method', 'path', 'controller', 'action'])
+        assert.equal(row[key], route[key], name + ' ' + key);
+      assert.equal(registration.declaration.name, name);
+      assert.strictEqual(registration.allSource ?? registration.declaration.api, row);
+      const original = describe(binding, row);
+      const inherited = row.controller === pilot.name && pilot.actions.includes(row.action);
+      const selected = inherited
+        ? describe({ factory: pilot, file: pilotFile, productionBinding: installation, export: 'recordController' }, row)
+        : original;
+      const differential = test('http/fastify/' + (inherited ? 'Metadata' : family.group) + 'DifferentialMongo.test.ts');
+      assert(sourceFile(differential), 'Missing differential fixture: ' + differential);
+      return {
+        count: 1, ...selected, migratedBy: inherited ? 'FM-019' : task, differential,
+        declaration: { file: family.file, export: family.symbol, index },
+        family: original,
+        combined: describe(combined.get(row.controller), row),
+        effectivePolicies: registration.effectivePolicies,
+        effectiveCsrf: registration.effectiveCsrf,
+      };
+    },
+    finish() {
+      for (const [task, { pending }] of families)
+        assert.equal(pending.size, 0, 'Unowned native declarations: ' + task + ' ' + [...pending.keys()].join(', '));
+    },
+  };
+}
+
 function collectInventory() {
   const inputs = new Set([
     __filename.slice(root.length + 1),
@@ -354,6 +484,7 @@ function collectInventory() {
   }
   for (const file of declarations(prefix + 'api-routes/schemas', () => true)) inputs.add(file);
   const configuration = portalHttpPolicies();
+  const native = nativeInventory(inputs, configuration);
   const routes = collections.flatMap(collection => {
     assert(owners[collection.export], 'Unassigned source collection: ' + collection.export);
     inputs.add(collection.file);
@@ -368,6 +499,7 @@ function collectInventory() {
         `${reference.file}#${reference.export}${referenceIndex === undefined ? '' : `[${referenceIndex}]`}`
       );
       const effectivePolicies = accessFor(route, collection.export, configuration);
+      const nativeBinding = native.take(owners[collection.export][0], route);
       return {
         name: identity(route.method, route.path),
         kind: api.includes(route) ? 'api' : collection.export === 'pageRoutes' ? 'page' : 'browser-or-integration',
@@ -380,7 +512,8 @@ function collectInventory() {
         deploymentPath: '${rootContext}' + runtimePath(route.path),
         controller: route.controller ?? null,
         action: route.action ?? null,
-        selectedFactory: null,
+        selectedFactory: nativeBinding?.factory ?? null,
+        ...(nativeBinding ? { nativeBinding } : {}),
         implementation: {
           file:
             route.controller === 'webservice/RecordSchemaController'
@@ -388,7 +521,9 @@ function collectInventory() {
               : collection.export === 'recordTypeApiRoutes'
                 ? http + 'recordTypes.ts'
                 : collection.file,
-          kind: 'explicit Express adapter; no controller factory exists at this revision',
+          kind: nativeBinding
+            ? 'Express adapter with a named native controller binding'
+            : 'explicit Express adapter; no controller factory exists at this revision',
         },
         access: {
           declaredPolicy: route.policy ?? null,
@@ -436,6 +571,7 @@ function collectInventory() {
       };
     });
   });
+  native.finish();
   for (const route of routes) {
     if (route.method === 'get') {
       const explicit = routes.find(other => other.method === 'head' && other.path === route.path);
@@ -966,6 +1102,18 @@ function validateInventory(inventory) {
       typeof row.ownerTask === 'string' && /^FM-\d{3}$/.test(row.ownerTask) && tasks.has(row.ownerTask),
       'Missing/unknown single task owner: ' + (row.name ?? row.provider)
     );
+    if (row.nativeBinding) {
+      const binding = row.nativeBinding;
+      assert.equal(binding.count, 1, row.name);
+      assert.equal(row.selectedFactory, row.controller, row.name);
+      for (const selection of [binding, binding.family, binding.combined]) {
+        assert.equal(selection.factory, row.controller, row.name);
+        assert.equal(selection.action, row.action, row.name);
+        for (const file of [selection.file, selection.productionBinding])
+          assert(Object.hasOwn(inventory.sourceHashes, file), 'Missing native source: ' + file);
+      }
+      assert(Object.hasOwn(inventory.sourceHashes, binding.declaration.file), row.name);
+    }
     assert(Array.isArray(row.testReferences) && row.testReferences.length, 'Missing executable test reference');
     for (const reference of row.testReferences) {
       assert(

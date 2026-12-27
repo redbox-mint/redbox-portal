@@ -398,6 +398,7 @@ function nativeAction(handlers: RequestHandler[], mongo: Mongo, row: InventoryRo
     };
     Object.defineProperties(req, {
       method: { enumerable: true, value: request.method },
+      protocol: { enumerable: true, value: request.protocol },
       url: { enumerable: true, value: url, writable: true },
       originalUrl: { enumerable: true, value: '/portal' + url },
       headers: {

@@ -1,34 +1,20 @@
 import { destroyExportSource } from '../../exports/destroyExportSource';
 import { finished } from 'node:stream/promises';
 import type { Request, RequestHandler, Response, Router } from 'express';
-import type { ExportJobRequest } from '@researchdatabox/sails-ng-common';
-import { cancelExportJobRoute } from '../../api-routes/groups/export';
-import { validateApiRouteRequest } from '../../api-routes/validation';
 import type { PoliciesConfig } from '../../config/policies.config';
-import { ExportServiceError, type BackgroundExports, type ExportRequestContext } from '../../exports/BackgroundExports';
-import { BrandingModel } from '../../model/storage/BrandingModel';
-import { browserSession, userFromActor } from './actors';
+import type { ExportRequestContext } from '../../exports/BackgroundExports';
+import { browserSession } from './actors';
+import { exportAccess, job, type ExportJobsInput } from '../actions/exportJobs';
+import { exportJobRoutes } from '../mutationRoutes';
+export { exportJobRoutes };
 import { httpAction } from './action';
 import { bindHttpPolicies, requestContext, resolveEffectivePolicies } from './policies';
 import { apiVersion } from './responses';
 
-const controller = 'ExportController';
-const jobs = '/:branding/:portal/export/jobs';
-export const exportJobRoutes = [
-  { method: 'post', path: jobs, controller, action: 'createJob', csrf: true },
-  { method: 'get', path: jobs, controller, action: 'listJobs' },
-  { method: 'get', path: jobs + '/:id', controller, action: 'getJob' },
-  { method: 'delete', path: jobs + '/:id', controller, action: 'deleteJob', csrf: true },
-  cancelExportJobRoute,
-  { method: 'get', path: jobs + '/:id/download', controller, action: 'downloadJob' },
-] as const;
-
-interface Inputs {
-  service: Pick<BackgroundExports, 'createJob' | 'listJobs' | 'getJob' | 'deleteJob' | 'cancelJob' | 'openDownload'>;
+interface Inputs extends ExportJobsInput {
   policies: Readonly<Record<string, RequestHandler>>;
   policyConfiguration: PoliciesConfig;
   csrf: { protect: RequestHandler };
-  translate(key: string, brand: string, language: string): string;
 }
 
 // Install before parsing so parser, authentication and CSRF failures are private too.
@@ -41,19 +27,6 @@ export const exportJobHeaders: RequestHandler = (req, res, next) => {
   }
   next();
 };
-
-function creation(body: unknown): ExportJobRequest {
-  if (!body || typeof body !== 'object' || Array.isArray(body) ||
-      !('format' in body) || body.format !== 'csv' || !('recType' in body) ||
-      typeof body.recType !== 'string' || !body.recType || body.recType.length > 200 ||
-      ('before' in body && typeof body.before !== 'string') || ('after' in body && typeof body.after !== 'string'))
-    throw new ExportServiceError(400, 'export-invalid-request', 'Select a record type, CSV format, and valid date bounds.');
-  return {
-    format: 'csv', recType: body.recType,
-    ...('before' in body && typeof body.before === 'string' ? { before: body.before } : {}),
-    ...('after' in body && typeof body.after === 'string' ? { after: body.after } : {}),
-  };
-}
 
 function closed(req: Request, res: Response) {
   return req.aborted || res.destroyed || res.writableEnded;
@@ -147,10 +120,10 @@ export function mountExportJobs(router: Router, input: Inputs): void {
     router[route.method](route.path, ...chain,
       httpAction(async (req, res, next) => {
         if (closed(req, res)) return;
-        const { actor, brand } = requestContext(req);
-        if (!actor || !browserSession(req, actor) || !actor.roles.some(role =>
-          role.brandId === brand.id && (route !== cancelExportJobRoute || role.name === 'Admin'))) {
-          res.status(actor ? 403 : 401).end();
+        const context = requestContext(req);
+        const refused = exportAccess(context, !!context.actor && browserSession(req, context.actor), route.action);
+        if (refused) {
+          res.status(refused).end();
           return;
         }
         next();
@@ -158,57 +131,19 @@ export function mountExportJobs(router: Router, input: Inputs): void {
       ...(route.method === 'get' ? [] : [input.csrf.protect]),
       httpAction(async (req, res) => {
         if (closed(req, res)) return;
-        const { actor, brand, portal } = requestContext(req);
-        const context = { brand: Object.assign(new BrandingModel(), brand), portal, user: userFromActor(actor!) };
-        const language = Reflect.get(req.session, 'langCode');
-        const translate = (key: string) => input.translate(key, context.brand.name, typeof language === 'string' ? language : 'en');
-        const v2 = apiVersion(req) === '2.0';
-        const send = (data: unknown, status = 200) => {
-          if (!closed(req, res)) res.status(status).json(v2 ? { data, meta: {} } : data);
-        };
-        const id = String(req.params.id);
-        try {
-          switch (route.action) {
-            case 'createJob': {
-              const body = creation(req.body);
-              const filename = translate(body.recType + '-title') + ' - Exported Records.csv';
-              const job = await input.service.createJob(context, body, filename);
-              if (closed(req, res)) return;
-              res.set('Location', req.originalUrl.split('?')[0].replace(/\/+$/, '') + '/' + encodeURIComponent(job.id));
-              return send(job, 202);
-            }
-            case 'listJobs': return send(await input.service.listJobs(context));
-            case 'getJob': return send(await input.service.getJob(context, id));
-            case 'deleteJob':
-              await input.service.deleteJob(context, id);
-              if (!closed(req, res)) res.status(204).end();
-              return;
-            case 'cancelJob':
-              if (!validateApiRouteRequest(req, cancelExportJobRoute).valid ||
-                  (req.body === undefined && (req.headers['transfer-encoding'] || Number(req.headers['content-length']) > 0)) ||
-                  (req.body !== undefined && (!req.body || typeof req.body !== 'object' || Array.isArray(req.body) ||
-                    Object.keys(req.body).some(key => key !== '_csrf'))))
-                throw new ExportServiceError(400, 'export-invalid-request', 'Invalid cancellation request.');
-              return send(await input.service.cancelJob(context, id));
-            case 'downloadJob': return await download(req, res, input.service, context, id);
-          }
-        } catch (error) {
-          if (closed(req, res)) return;
-          if (res.headersSent) {
-            res.destroy();
-            return;
-          }
+        const result = await job({
+          context: requestContext(req), params: req.params, query: req.query, headers: req.headers,
+          body: req.body, path: req.originalUrl.split('?')[0], language: Reflect.get(req.session, 'langCode'),
+          v2: apiVersion(req) === '2.0',
+        }, input, route.action, (context, id) => download(req, res, input.service, context, id));
+        if (!result || closed(req, res)) return;
+        if (res.headersSent) return void res.destroy();
+        if (result.status >= 400)
           for (const header of ['Content-Disposition', 'Content-Length', 'Content-Type', 'Location']) res.removeHeader(header);
-          const known = error instanceof ExportServiceError && [400, 401, 403, 404, 409, 410, 503].includes(error.status);
-          const code = known ? error.code : 'export-request-failed';
-          const detail = known ? error.message : 'The export request could not be completed. Please try again.';
-          res.status(known ? error.status : 500);
-          if (v2) {
-            let translated = detail;
-            try { translated = translate(detail); } catch { /* Keep the safe original detail. */ }
-            res.json({ errors: [{ code, detail: translated }], meta: {} });
-          } else res.json({ message: code, details: detail });
-        }
+        if (result.location) res.set('Location', result.location);
+        if (result.status === 204) return void res.status(204).end();
+        res.status(result.status).type('application/json; charset=utf-8')
+          .send(result.json === undefined ? undefined : Buffer.from(result.json));
       }));
   }
 }

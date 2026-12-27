@@ -1,3 +1,5 @@
+import { beforeMutationCsrf } from './mutations';
+import { generationLaunchRoutes, exportJobRoutes } from '../mutationRoutes';
 import type { FastifyReply, FastifyRequest } from 'fastify';
 import type { BrandingRepository, BrandRow } from '../../persistence/branding/BrandingRepository';
 import type { PathRules, RuleRole } from '../../authorization/PathRules';
@@ -232,7 +234,14 @@ export function bindNativeRouteSecurity(
         (!route.effectivePolicies.length && route.declaration.access.kind !== 'public')
       )
         throw new TypeError('HTTP route requires explicit access: ' + route.declaration.name);
-      const chain = route.effectivePolicies.map(name => {
+      const { controller, action } = route.declaration;
+      const generation = generationLaunchRoutes.some(row => row.controller === controller && row.action === action);
+      const exporting = exportJobRoutes.some(row => row.controller === controller && row.action === action);
+      const mandatory = ['nocache', 'brandingandportal', 'browseractor', 'checkauth'];
+      const names = generation
+        ? [...mandatory, ...route.effectivePolicies.filter(name => name === false || !mandatory.includes(name))]
+        : route.effectivePolicies;
+      const chain = names.map(name => {
         if (name === false)
           return (async (request, reply) => {
             if (graphqlPolicies.has(request)) return graphqlRefusal(reply, 403);
@@ -243,7 +252,9 @@ export function bindNativeRouteSecurity(
         return policies[name];
       });
       const mode =
-        route.effectiveCsrf ?? (route.declaration.csrf ? (route.declaration.api ? 'apiProtect' : 'protect') : 'none');
+        generation || exporting
+          ? (route.declaration.method === 'get' || route.declaration.method === 'head' ? 'none' : 'protect')
+          : route.effectiveCsrf ?? (route.declaration.csrf ? (route.declaration.api ? 'apiProtect' : 'protect') : 'none');
       let guard: NativePolicy | undefined;
       switch (mode) {
         case 'none':
@@ -296,7 +307,7 @@ export function bindNativeRouteSecurity(
         declaration.api.path === graphqlRoute.path &&
         declaration.api.controller === graphqlRoute.controller &&
         declaration.api.action === graphqlRoute.action;
-      return [declaration.name, { chain, guard, graphql }] as const;
+      return [declaration.name, { chain, guard, graphql, exporting }] as const;
     })
   );
   return async (binding, request, reply) => {
@@ -312,6 +323,7 @@ export function bindNativeRouteSecurity(
     } finally {
       if (security.graphql) graphqlPolicies.delete(request);
     }
+    if (security.exporting && beforeMutationCsrf(binding, request, reply)) return reply;
     const { guard } = security;
     if (guard) {
       await guard(request, reply);

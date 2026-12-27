@@ -1,3 +1,8 @@
+import { portalIntegrationHttpInputs } from './integrationHttpPlan';
+import { portalMutationHttpInputs } from './mutationHttpPlan';
+import { portalReadHttpInputs } from './readHttpPlan';
+import { portalIdentityHttpInputs } from './identityHttpPlan';
+import { portalReferenceHttpInputs } from './referenceHttpPlan';
 import { companionOptions } from '../../http/integrations/companion/uploads';
 import { bindMcpHttp, portalMcpHost } from './mcpHttp';
 import { portalEmailEditor, portalEmailPreview, portalEmailPreviewFrames, portalEmailSchema } from './emailTemplates';
@@ -11,7 +16,6 @@ import { UserModel } from '../../model/storage/UserModel';
 import { createFigshareBoundary, mountFigshareRecords } from '../../http/express/figshareRecords';
 import { mountTranslationAdmin, translationAdminParser, translationAdminRequest, translationAdminErrors } from '../../http/express/translationAdmin';
 import { TranslationImportError } from '../../translations/I18nEntries';
-import { queryDestination } from './queryDestination';
 import { createQueryExplorer } from '../../queries/QueryExplorer';
 import { explorerParser, explorerRequest, explorerErrors, mountQueryExplorer } from '../../http/express/queryExplorer';
 import { RecordGraphqlDisabledError } from '../../record-graphql/RecordGraphql';
@@ -31,29 +35,22 @@ import { graphqlDiagnostic, GraphqlNamedQueryValidationError } from '../../servi
 import { GraphqlReportError } from '../../services/reports/owned';
 import { FieldDescriptionError } from '../../queries/FieldDescriptions';
 import { SavedGridError } from '../../queries/savedGrid';
-import { createExplorerLinks } from '../../services/named-query/explorer-links';
 import { Services as Reports } from '../../queries/Reports';
 import path from 'node:path';
 import express from 'express';
 import type { Router, Request } from 'express';
 import type { Server } from 'node:http';
 import { firstValueFrom } from 'rxjs';
-import { diffRecordValues } from '@researchdatabox/sails-ng-common';
 import type { ApplicationModule } from '../Application';
 import type { createPortalApplication } from './application';
 import type { PoliciesConfig } from '../../config/policies.config';
 import { portalHttpPlan, portalHttpSettings } from './httpPlan';
 import * as http from '../../http/express';
 import { BrandingModel } from '../../model/storage/BrandingModel';
-import { RecordAuditViews } from '../../queries/RecordAuditViews';
-import { SiemReads } from '../../queries/SiemReads';
-import { createFigshareStatusReader } from '../../queries/FigshareStatus';
-import { ContextVariables } from '../../forms/ContextVariables';
-import { Services as Prehydrate } from '../../forms/FormPayloadPrehydrate';
 import { Services as Templates } from '../../pages/Templates';
 import * as persistence from '../../persistence/runtime';
 import type { PersistenceResource } from '../../persistence/types';
-import type { ConfiguredAction } from '../../http/express/configuredActions';
+import type { ConfiguredAction } from '../../http/actions/configuredActions';
 
 type Portal = Awaited<ReturnType<typeof createPortalApplication>>;
 export interface PortalHttpOptions {
@@ -306,7 +303,6 @@ export class PortalHttp implements ApplicationModule {
     const audit = (actor: { id: string; username: string }, action: string, context: { brandId: string }) =>
       this.audit(actor, action, context);
     const loadRecord = (oid: string) => data.records.get().getMeta(oid);
-    const contextVariables = new ContextVariables(config.record.contextVariables, log);
     const canCreate = async (context: ReturnType<typeof http.requestContext>, name: string) => {
       if (!context.actor) return false;
       const brand = Object.assign(new BrandingModel(), context.brand);
@@ -406,6 +402,7 @@ export class PortalHttp implements ApplicationModule {
       if (brand?.name !== name || String(brand.id) !== id) return undefined;
       return ref.roles.get().getAdmin(brand)?.id;
     };
+    const referenceInputs = portalReferenceHttpInputs(this.portal);
     const pages: http.PagesHttpInput = {
       showMcp: mcp?.visible,
       emailAdmin: emailAdminAccess(adminId),
@@ -414,15 +411,7 @@ export class PortalHttp implements ApplicationModule {
       artifacts: this.artifacts,
       pathRules: ref.pathRules,
       dashboardContext: (brand, mode) => ref.dashboardConfig.get().getDashboardContext(brand, mode),
-      routeForms: {
-        providers: {
-          branding: ref.branding.get(), recordTypes: ref.types.get(), workflows: ref.workflows.get(),
-          forms: ref.forms.get(), config, log,
-        },
-        canTransition: (step, { actor, brand }) => data.records.get().hasTransitionRoleAuthorization(
-          step, actor ? { ...actor } : undefined, Object.assign(new BrandingModel(), brand)
-        ),
-      },
+      routeForms: referenceInputs.form.routeForms,
       rootContext,
       origin: this.origin,
       environment: config.environment,
@@ -446,21 +435,8 @@ export class PortalHttp implements ApplicationModule {
       templateConfig: { ...config, appUrl: this.origin, rootContext },
     };
     http.mountPageRoot(router, rootContext, config.page.landingPath);
-    http.mountRecordTypeRoutes(router, {
-      ...shared,
-      recordTypes: ref.types.get(),
-      recordSchema: config.recordSchema,
-      rootContext,
-    });
-    http.mountMetadataReadRoutes(router, {
-      ...shared,
-      recordTypes: ref.types.get(),
-      workflowSteps: ref.workflows.get(),
-      workspaceTypes: ref.workspaceTypes.get(),
-      dashboardTypes: ref.dashboards.get(),
-      dashboardConfig: ref.dashboardConfig.get(),
-      translations: ref.entries.get(),
-    });
+    http.mountRecordTypeRoutes(router, { ...shared, ...referenceInputs.recordTypes });
+    http.mountMetadataReadRoutes(router, { ...shared, ...referenceInputs.metadata });
     mountFigshareRecords(router, {
       ...shared, adminId, boundary: figshare, administration: () => providers.figshare.get().webAdministration,
     });
@@ -468,74 +444,19 @@ export class PortalHttp implements ApplicationModule {
       ...shared, adminId, entries: ref.entries.get(), pathRules: ref.pathRules, importError: TranslationImportError,
     });
     http.mountPageRoutes(router, pages);
-    http.mountConfigurationReadRoutes(router, {
-      ...shared,
-      appConfigs: ref.appConfigs.get(),
-      translations: ref.entries.get(),
-      forms: ref.forms.get(),
-      loadRecord,
-    });
-    http.mountConfigurationWriteRoutes(router, {
-      ...shared,
-      appConfigs: ref.appConfigs.get(),
-      translations: ref.entries.get(),
-      dashboardConfig: ref.dashboardConfig.get(),
-      reloadTranslations: id => ref.translation.get().reloadResources(id),
-    });
+    http.mountConfigurationReadRoutes(router, { ...shared, ...referenceInputs.configuration });
+    const mutationInputs = portalMutationHttpInputs(this.portal, this.options.actions ?? {});
+    http.mountConfigurationWriteRoutes(router, { ...shared, ...mutationInputs.configuration });
     const generation = { generation: this.portal.generationLaunch, pathRules: ref.pathRules };
     http.mountFormDeliveryRoutes(router, {
       figshare: { settings: pages.settings, figshareAccess, getRole: figshareAccess.getRole },
       generation: config.generation.enabled ? (req, signal) => formGeneration(req, generation, signal) : undefined,
       ...shared,
-      contextVariables,
+      ...referenceInputs.form,
       routeForms: pages.routeForms,
-      translateFormError: (brand, language, key) => pages.translate(brand, language ?? 'en', key),
-      delivery: {
-        forms: ref.forms.get(),
-        recordTypes: ref.types.get(),
-        workflowSteps: ref.workflows.get(),
-        prehydrate: new Prehydrate.FormPayloadPrehydrateService({
-          config: { form: config.form },
-          vocabulary: ref.vocabulary.get(),
-          log,
-        }),
-        loadRecord,
-        canView: async (brand, user, record) =>
-          !!user &&
-          data.records.get().hasViewAccess(
-            brand,
-            user,
-            user.roles.map(role => ({ ...role })),
-            record
-          ),
-        canEdit: async (brand, user, record) =>
-          !!user &&
-          data.records.get().hasEditAccess(
-            brand,
-            user,
-            user.roles.map(role => ({ ...role })),
-            record
-          ),
-        fingerprint: (...args) => data.records.get().getRecordFormFingerprint(...args),
-        reusableFormDefinitions: config.reusableFormDefinitions,
-      },
     });
-    const recordAudit = new RecordAuditViews({
-      records: data.records.get(),
-      forms: ref.forms.get(),
-      integrations: providers.audits.get(),
-      role: (brand, name) => ref.roles.get().getRole(brand, name),
-      recordType: (brand, name) => firstValueFrom(ref.types.get().get(brand, name)),
-      compareRecords: diffRecordValues,
-      canView: async (brand, user, record) =>
-        data.records.get().hasViewAccess(brand, user, Array.isArray(user.roles) ? user.roles : [], record),
-      configuration: name => ref.appConfigs.get().getAppConfigurationForBrand(name),
-      figshareStatus: createFigshareStatusReader(
-        oid => persistence.getFigshareSyncRepository(owner).get(oid),
-        () => providers.figshare.get()
-      ),
-    });
-    const canCreateQuery = queryDestination(ref.pathRules);
+    const readInputs = portalReadHttpInputs(this.portal);
+    const canCreateQuery = mutationInputs.queries.canCreate;
     const explorerLabel = (type: string | null) => type ? config.recordtype[type]?.labels?.name || type : null;
     mountEmailTemplates(router, {
       ...shared, adminId, rootContext,
@@ -565,22 +486,7 @@ export class PortalHttp implements ApplicationModule {
       graphqlReportError: GraphqlReportError, reportConfigError: Reports.ReportConfigServiceError,
       savedGridError: SavedGridError,
     });
-    http.mountQueryReadRoutes(router, {
-      ...shared,
-      queries: ref.queries.get(),
-      reports: ref.reports.get(),
-      graphqlReportError: GraphqlReportError,
-      fieldDescriptionError: FieldDescriptionError,
-      explorerSources: createExplorerLinks(owner, type => explorerLabel(type) || type).namedQueryExplorerSources,
-      reportConfigError: Reports.ReportConfigServiceError,
-      harvest: data.harvest.get(),
-      siem: new SiemReads(persistence.getSiemRepository(owner)),
-      audit: recordAudit,
-      search: data.search.get(),
-      recordTypes: ref.types.get(),
-      returnFields: config.record.search.returnFields,
-      siemConfig: async id => ref.appConfigs.get().getAppConfigByBrandAndKey(id, 'siem'),
-    });
+    http.mountQueryReadRoutes(router, { ...shared, ...readInputs.queries });
     mountRecordActions(router, {
       ...shared, types: ref.types.get(), forms: ref.forms.get(), workflows: ref.workflows.get(),
       records: data.records.get(), tickets: getCacheEntryRepository(owner),
@@ -588,23 +494,7 @@ export class PortalHttp implements ApplicationModule {
       isAdmin: partyAdministrator(ref.roles.get(), data.users.get()),
     });
     mountRecordGraphqlRoutes(router, { ...shared, pathRules: ref.pathRules, graphql: ref.graphql });
-    http.mountRecordReadRoutes(router, {
-      ...shared,
-      records: data.records.get(),
-      schemas: ref.schema.get(),
-      rootContext,
-      storage: data.storage(),
-      audit: data.records.get(),
-      forms: ref.forms.get(),
-      contextVariables,
-      reusableFormDefinitions: config.reusableFormDefinitions,
-      recordTypes: ref.types.get(),
-      search: data.search.get(),
-      returnFields: config.record.search.returnFields,
-      maxRows: config.api.max_requests,
-      maxSearchRows: config.record.search.maxRecordsPerPage,
-      translate: (key, brand) => ref.translation.get().t(key, undefined, 'en', brand),
-    });
+    http.mountRecordReadRoutes(router, { ...shared, ...readInputs.records, contextVariables: referenceInputs.form.contextVariables });
     this.own(mountGenerationLaunch(router, { ...shared, ...generation }));
     mountGenerationModels(router, {
       ...shared, models: this.portal.generationModels, profiles: this.portal.generationProfiles,
@@ -617,90 +507,33 @@ export class PortalHttp implements ApplicationModule {
     });
     mountBulkDeletedRecords(router, { ...shared, records: data.records.get() });
     http.mountRecordMutationRoutes(router, {
-      ...shared,
-      routeForms: pages.routeForms,
-      records: data.records.get(),
-      recordTypes: ref.types.get(),
-      workflows: ref.workflows.get(),
-      forms: ref.forms.get(),
-      contextVariables,
-      reusableFormDefinitions: config.reusableFormDefinitions,
-      returnMetadataOnSave: config.record.form?.returnMetadataOnSave,
-      schemaEnabled: config.recordSchema.enabled,
-      rootContext,
-      publicUrl: config.server.publicUrl,
+      ...shared, ...mutationInputs.records, contextVariables: referenceInputs.form.contextVariables, routeForms: pages.routeForms,
     });
-    http.mountHarvestMutationRoutes(router, { ...shared, harvest: data.harvest.get(), recordTypes: ref.types.get() });
+    http.mountHarvestMutationRoutes(router, { ...shared, ...mutationInputs.harvest });
     mountReporting(router, {
       ...shared, reporting: data.reporting, pathRules: ref.pathRules,
       translate: (key, brand, language) => ref.translation.get().t(key, undefined, language, brand),
     });
-    mountAdminUsers(router, {
-      ...shared, users: data.users.get(), roles: ref.roles.get(), repository: persistence.getIdentityRepositories(owner),
-      brandById: id => ref.branding.get().getBrandById(id), pathRules: ref.pathRules,
-      hiddenUsers: config.auth.hiddenUsers, hiddenRoles: config.auth.hiddenRoles,
-    });
-    http.mountIdentityAdministrationRoutes(router, {
-      composedAdminUsers: true,
-      ...shared,
-      users: data.users.get(),
-      roles: ref.roles.get(),
-      hiddenRoles: config.auth.hiddenRoles,
-    });
-    http.mountIdentityLinkRoutes(router, { ...shared, composedAdminUsers: true, users: data.users.get(), hiddenUsers: config.auth.hiddenUsers });
-    http.mountQueryWriteRoutes(router, {
-      ...shared, audit, queries: ref.queries.get(), reports: ref.reports.get(),
-      validationError: GraphqlNamedQueryValidationError,
-      savedGridError: SavedGridError,
-      reportConfigError: Reports.ReportConfigServiceError,
-      canCreate: canCreateQuery,
-    });
-    http.mountVocabularyIntegrationRoutes(router, {
-      ...shared,
-      audit,
-      rva: data.rva.get(),
-      vocabulary: ref.vocabulary.get(),
-    });
-    http.mountVocabularyAdministrationRoutes(router, { ...shared, audit, vocabulary: ref.vocabulary.get() });
-    http.mountFormVocabularyRoutes(router, {
-      ...shared,
-      vocabulary: ref.vocabulary.get(),
-      lookups: data.lookups.get(),
-      users: data.users.get(),
-    });
-    http.mountSiemWriteRoutes(router, {
-      ...shared,
-      audit,
-      forwarding: providers.siem.get(),
-      settings: ref.appConfigs.get(),
-    });
     let invalidateAssets: () => void = () => {
       throw new Error('Branding delivery is not mounted.');
     };
-    http.mountAdminOperationRoutes(router, {
-      ...shared,
-      audit,
-      settings: ref.appConfigs.get(),
-      reloadTranslations: () => ref.translation.get().bootstrap(),
-      invalidateAssets: () => invalidateAssets(),
-    });
-    http.mountBrandingOperationRoutes(router, {
-      ...shared, audit, branding: ref.branding.get(),
-      defaultImage: kind => defaultBrandingImage(this.artifacts, config.static_assets, ref.logos.get(), kind),
-    });
-    http.mountFigshareAdministrationRoutes(router, {
-      ...shared,
-      audit,
-      vocabulary: providers.figshareVocabulary.get(),
-    });
-    http.mountIntegrationOperationRoutes(router, {
-      ...shared,
-      audit,
-      records: data.records.get(),
-      search: data.search.get(),
-      email: providers.email.get(),
-    });
-    http.mountConfiguredActionRoutes(router, { ...shared, audit, actions: this.options.actions ?? {} });
+    const identityInputs = portalIdentityHttpInputs(this.portal, () => invalidateAssets());
+    mountAdminUsers(router, { ...shared, ...identityInputs.users });
+    http.mountIdentityAdministrationRoutes(router, { ...shared, ...identityInputs.users, composedAdminUsers: true });
+    http.mountIdentityLinkRoutes(router, { ...shared, ...identityInputs.users, composedAdminUsers: true });
+    http.mountQueryWriteRoutes(router, { ...shared, ...mutationInputs.queries });
+    const integrationInputs = portalIntegrationHttpInputs(this.portal, kind =>
+      defaultBrandingImage(this.artifacts, config.static_assets, ref.logos.get(), kind)
+    );
+    http.mountVocabularyIntegrationRoutes(router, { ...shared, ...integrationInputs.rva });
+    http.mountVocabularyAdministrationRoutes(router, { ...shared, ...integrationInputs.vocabulary });
+    http.mountFormVocabularyRoutes(router, { ...shared, ...integrationInputs.lookups });
+    http.mountSiemWriteRoutes(router, { ...shared, ...identityInputs.administration });
+    http.mountAdminOperationRoutes(router, { ...shared, ...identityInputs.administration });
+    http.mountBrandingOperationRoutes(router, { ...shared, ...integrationInputs.branding });
+    http.mountFigshareAdministrationRoutes(router, { ...shared, ...integrationInputs.figshare });
+    http.mountIntegrationOperationRoutes(router, { ...shared, ...integrationInputs.operations });
+    http.mountConfiguredActionRoutes(router, { ...shared, ...mutationInputs.actions });
     http.mountBrandingUploadRoutes(router, {
       ...shared,
       audit,

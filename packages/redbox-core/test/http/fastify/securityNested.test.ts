@@ -334,10 +334,6 @@ describe('FM-016 total error boundary and typed request extraction', function ()
   for (const method of ['POST', 'HEAD'])
     for (const throwingLog of [false, true])
       it(`publishes an unconditional fallback for a throwing negotiation dependency, ${method}, log throws=${throwingLog}`, async () => {
-        const dependency = require('../../../src/http/apiResponses') as typeof import('../../../src/http/apiResponses');
-        const stub = sinon
-          .stub(dependency, 'apiVersion')
-          .throws(new Error('dependency-secret password=credential-secret'));
         const messages: string[] = [];
         const r = route('/fallback');
         const f = await securityFixture(true, {
@@ -352,6 +348,10 @@ describe('FM-016 total error boundary and typed request extraction', function ()
             throw new Error('domain-secret');
           },
         });
+        const dependency = require('../../../src/http/apiResponses') as typeof import('../../../src/http/apiResponses');
+        const stub = sinon
+          .stub(dependency, 'safeApiVersion')
+          .throws(new Error('dependency-secret password=credential-secret'));
         try {
           const response = await rawRequest(
             f.url + '/fallback?apiVersion[toString]=constructor',
@@ -359,6 +359,7 @@ describe('FM-016 total error boundary and typed request extraction', function ()
             'application/json',
             '{}'
           );
+          assert(stub.called, 'The error writer must exercise the failing version negotiator');
           assert.equal(response.status, 500);
           assert.equal(response.text, method === 'HEAD' ? '' : '{"error":"internal-server-error"}');
           assert.equal(
@@ -369,8 +370,8 @@ describe('FM-016 total error boundary and typed request extraction', function ()
           assert(messages.length && messages.every(message => message === 'HTTP request failed'));
           assert(!JSON.stringify([response, messages, f.logs]).includes('secret'));
         } finally {
-          await f.close();
           stub.restore();
+          await f.close();
         }
       });
   for (const key of [...keys, Symbol.toPrimitive])

@@ -8,13 +8,12 @@ import {
   type RecordMetadataInput,
   type RecordActionResponse,
 } from '../../actions/recordMetadata';
-import { sendApiErrors } from '../../fastify/responses';
+import { sendApiErrors, sendSerializedJson } from '../../fastify/responses';
 import { resolvedRequestContract } from '../../fastify/validation';
 
 /** Selected production domain ports. Constructors borrow; they acquire nothing. */
 export interface RecordControllerInput extends RecordMetadataInput {}
 type MetadataRequest = FastifyRequest<{ Params: { oid: string }; Querystring: Record<string, unknown> }>;
-const fresh: (request: Record<string, unknown>, response: Record<string, unknown>) => boolean = require('fresh');
 
 /** Express res.json applies HTTP freshness and HEAD handling after the action.
  * Apply the same fresh@2 semantics; no domain option or envelope lives here. */
@@ -23,19 +22,7 @@ function send(request: MetadataRequest, reply: FastifyReply, result: RecordActio
   // Express serializes before freshness and HEAD handling, within its action guard.
   // Send those exact bytes so a stateful toJSON is never evaluated a second time.
   const json = JSON.stringify(result.body);
-  if (
-    (request.method === 'GET' || request.method === 'HEAD') &&
-    result.status >= 200 &&
-    result.status < 300 &&
-    fresh(
-      request.headers,
-      Object.fromEntries(Object.entries(result.headers).map(([name, value]) => [name.toLowerCase(), value]))
-    )
-  ) {
-    reply.removeHeader('Content-Type').removeHeader('Content-Length').removeHeader('Transfer-Encoding');
-    return reply.code(304).send();
-  }
-  return reply.type('application/json; charset=utf-8').send(json === undefined ? undefined : Buffer.from(json));
+  return sendSerializedJson(request, reply, { ...result, json });
 }
 /** Existing validation position: policies and CSRF precede the envelope check. */
 export function recordMetadataBodyPrelude(request: FastifyRequest, reply: FastifyReply) {
@@ -52,9 +39,14 @@ export function recordMetadataBodyPrelude(request: FastifyRequest, reply: Fastif
 /** Only native request/response adaptation. Both hosts execute the same actions. */
 export class RecordController {
   constructor(protected readonly input: RecordControllerInput) {}
-  private async execute(request: MetadataRequest, reply: FastifyReply, mutation: boolean): Promise<unknown> {
+  private async execute(
+    request: MetadataRequest,
+    reply: FastifyReply,
+    action: typeof readRecordMetadata | typeof updateRecordMetadata,
+    failure: string,
+    detail = failure
+  ): Promise<unknown> {
     try {
-      const action = mutation ? updateRecordMetadata : readRecordMetadata;
       return send(
         request,
         reply,
@@ -71,17 +63,15 @@ export class RecordController {
         )
       );
     } catch {
-      this.input.log.error(mutation ? 'Record mutation failed' : 'Record read failed');
-      return sendApiErrors(request, reply, 500, [
-        { detail: mutation ? 'Record mutation failed' : 'Record read failed.' },
-      ]);
+      this.input.log.error(failure);
+      return sendApiErrors(request, reply, 500, [{ detail }]);
     }
   }
   async getMeta(request: MetadataRequest, reply: FastifyReply): Promise<unknown> {
-    return this.execute(request, reply, false);
+    return this.execute(request, reply, readRecordMetadata, 'Record read failed', 'Record read failed.');
   }
   async updateMeta(request: MetadataRequest, reply: FastifyReply): Promise<unknown> {
-    return this.execute(request, reply, true);
+    return this.execute(request, reply, updateRecordMetadata, 'Record mutation failed');
   }
 }
 export const recordController = defineController({

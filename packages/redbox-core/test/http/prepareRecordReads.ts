@@ -161,7 +161,7 @@ export async function prepareRecordReads(
             workflowState, recordType, start, rows, username, roles, brand, editAccessOnly,
             packageType, sort, fieldNames, filterString, filterMode, undefined, deletionFilters
           ),
-        getConsumerView: async record => structuredClone(record),
+        getConsumerView: async <T extends Record<string, unknown>>(record: T) => structuredClone(record),
       },
       storage,
       audit,

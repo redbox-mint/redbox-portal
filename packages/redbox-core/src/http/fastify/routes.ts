@@ -2,6 +2,7 @@ import { malformedCaptureResponses } from './adminBodies';
 import { createHash } from 'node:crypto';
 import { METHODS } from 'node:http';
 import { Readable } from 'node:stream';
+import { prepareReadStreamHead } from './readStreams';
 import type { FastifyInstance, FastifyRequest, FastifyReply, HTTPMethods, RouteOptions } from 'fastify';
 import type { HTTPMethod as NativeMethod } from 'find-my-way';
 import { parse, type Token } from 'path-to-regexp';
@@ -65,13 +66,18 @@ export interface RouteRegistration extends ResolvedRegistration<RouteDeclaration
   readonly effectivePolicies?: readonly (string | false)[];
   /** Retained source configuration, so API policy metadata is checked again at composition. */
   readonly apiConfiguration?: PoliciesConfig;
+  /** Keep ALL policy provenance outside the public, single-verb API declaration. */
+  readonly allSource?: AllRouteSource;
   /** Selected CSRF adapter identity, when the legacy mount supplies one beyond csrf. */
   readonly effectiveCsrf?: string;
 }
 
+type AllRouteSource = Omit<ApiRouteDefinition, 'method'> & { readonly method: 'all' };
+export type ApiRouteSource = ApiRouteDefinition | AllRouteSource;
+
 // Adapter identity follows the executable declaration, including when a caller
 // supplies a copied declaration. Never obtain mandatory guards from a fixture.
-const apiKey = (api: Pick<ApiRouteDefinition, 'method' | 'path'>) => api.method + ' ' + api.path;
+const apiKey = (api: Pick<ApiRouteSource, 'method' | 'path'>) => api.method + ' ' + api.path;
 const members = (routes: readonly ApiRouteDefinition[]) => new Set(routes.map(apiKey));
 const users = members(adminUsersApiRoutes);
 const translations = members(adminTranslationApiRoutes);
@@ -87,7 +93,7 @@ const queryWrites = members([
   createReportConfigRoute, updateReportConfigRoute, deleteReportConfigRoute,
 ]);
 
-function adapterMetadata(api: ApiRouteDefinition, configured: readonly (string | false)[]) {
+function adapterMetadata(api: ApiRouteSource, configured: readonly (string | false)[]) {
   const key = apiKey(api);
   const browser = (guard: string) => ['nocache', 'brandingandportal', 'browseractor', guard, 'checkauth'];
   const mandatory: string[] = users.has(key)
@@ -106,7 +112,9 @@ function adapterMetadata(api: ApiRouteDefinition, configured: readonly (string |
   return { effectivePolicies, effectiveCsrf: csrfAdapter(api, key) };
 }
 
-function csrfAdapter(api: ApiRouteDefinition, key: string): string {
+function csrfAdapter(api: ApiRouteSource, key: string): string {
+  // The compatibility workspace redirect is mounted without a CSRF middleware.
+  if (api.method === 'all') return api.csrf ? 'protect' : 'none';
   // The socket grant is mounted outside /api/ but uses the same bearer-aware guard.
   if (key === apiKey(progressSocketGrantRoute)) return 'apiProtect';
   if (key === apiKey(refreshCachedResourcesRoute)) return 'apiProtect';
@@ -121,7 +129,7 @@ function csrfAdapter(api: ApiRouteDefinition, key: string): string {
   return api.path.includes('/api/') ? 'apiProtect' : 'protect';
 }
 
-function apiMetadata(api: ApiRouteDefinition, configuration: PoliciesConfig) {
+function apiMetadata(api: ApiRouteSource, configuration: PoliciesConfig) {
   const check = (value: PolicyChain | undefined) => {
     if (value === undefined || typeof value === 'boolean') return;
     const names = typeof value === 'string' ? [value] : value;
@@ -155,7 +163,7 @@ function apiMetadata(api: ApiRouteDefinition, configuration: PoliciesConfig) {
 /** No parallel dispatch table: each view points to its executable API declaration. */
 export function apiRouteRegistrations(
   options: {
-    readonly declarations?: readonly ApiRouteDefinition[];
+    readonly declarations?: readonly ApiRouteSource[];
     readonly configuration?: PoliciesConfig;
     readonly provider?: string;
   } = {}
@@ -166,6 +174,7 @@ export function apiRouteRegistrations(
     return {
       provider: options.provider ?? '@researchdatabox/redbox-core',
       apiConfiguration: configuration,
+      ...(api.method === 'all' ? { allSource: api } : {}),
       effectiveCsrf,
       effectivePolicies,
       declaration: {
@@ -175,7 +184,8 @@ export function apiRouteRegistrations(
         controller: api.controller,
         action: api.action,
         csrf: api.csrf,
-        api,
+        api: api.method === 'all' ? undefined : api,
+        ...(api.method === 'all' ? { validation: api.request } : {}),
         access,
         ...(head ? { head } : {}),
       },
@@ -728,7 +738,11 @@ export async function composeRoutes(
         coreRouteName(declaration.method, declaration.path) !== declaration.name)
     )
       fail(provider, `owned route replacement must retain its method and path: ${declaration.name}`);
-    const api = declaration.api;
+    const all = declaration.method === 'all' ? registration.allSource : undefined;
+    if (declaration.method === 'all' && registration.apiConfiguration &&
+        (!all || declaration.api || declaration.validation !== all.request))
+      fail(provider, `route ${declaration.name} ALL source mismatch`);
+    const api = declaration.api ?? all;
     if (
       api &&
       (api.method !== declaration.method ||
@@ -752,10 +766,10 @@ export async function composeRoutes(
       )
         fail(provider, `route ${declaration.name} API policy/HEAD source mismatch`);
     }
-    if (!api && previous && declaration.method === 'head' &&
+    if (!api && previous && (declaration.method === 'head' || previous.aliasOf?.declaration.method === 'all') &&
         JSON.stringify(declaration.access) === JSON.stringify(previous.declaration.access)) {
       const owner = previous.aliasOf ?? previous;
-      // Only a frozen GET reservation or its already checked HEAD successor
+      // Only a frozen GET/ALL reservation or its already checked HEAD successor
       // may supply the configured order. Never infer it from a matching prefix.
       if (previous.aliasOf || !previous.declaration.api) configured = policySources.get(owner);
       if (configured && (
@@ -1034,6 +1048,9 @@ export async function composeRoutes(
           onSend:
             method === 'HEAD'
               ? async (_request, reply, payload: unknown) => {
+                  // Owned exports retain GET's source/error/commit lifetime.
+                  // Node suppresses HEAD bytes while piping that same source.
+                  if (prepareReadStreamHead(reply, payload)) return payload;
                   if (!reply.hasHeader('content-length') && (typeof payload === 'string' || Buffer.isBuffer(payload)))
                     reply.header('content-length', Buffer.byteLength(payload));
                   if (payload instanceof Readable) {

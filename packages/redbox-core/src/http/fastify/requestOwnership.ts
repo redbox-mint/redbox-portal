@@ -1,4 +1,7 @@
+import type { GenerationUploadOwner } from './generationUploadOwner';
 import { bindAdminBodyView } from './adminBodies';
+import { isOwnedReadStream } from './readStreams';
+import { bindGenerationUpload } from './generationUpload';
 import { bindMultipartRequestView } from './rawMultipart';
 import { bindCompanionRequestView } from '../integrations/companion/fastify';
 import { AsyncLocalStorage } from 'node:async_hooks';
@@ -49,13 +52,13 @@ function payloadType(payload: unknown) {
   return typeof payload === 'string' ? 'string' : 'object';
 }
 function sendPayload(payload: unknown) {
-  if (['node-stream', 'web-stream', 'response'].includes(payloadType(payload)))
+  if (!isOwnedReadStream(payload) && ['node-stream', 'web-stream', 'response'].includes(payloadType(payload)))
     throw new TypeError('send(stream/Response) requires a qualified module with drain/hijack.');
   return payload;
 }
 
 /** One lifetime adapter per sealed host. @internal */
-export function requestOwnership(owner: PersistenceOwner) {
+export function requestOwnership(owner: PersistenceOwner, generationUpload?: GenerationUploadOwner) {
   const contexts = new WeakMap<FastifyRequest, ReturnType<typeof bindAcceptedPersistenceContext>>();
   const replies = new WeakMap<FastifyRequest, FastifyReply>();
   const current = new AsyncLocalStorage<FastifyRequest>();
@@ -401,6 +404,7 @@ export function requestOwnership(owner: PersistenceOwner) {
     bindHttpRequestView(request, view);
     bindAdminBodyView(request, view);
     bindMultipartRequestView(request, view);
+    bindGenerationUpload(request, view, generationUpload);
     bindCompanionRequestView(request, reply, view);
     publicView(reply, 'reply');
     for (const transport of [request.raw, reply.raw, request.raw.socket]) publicView(transport, 'raw');

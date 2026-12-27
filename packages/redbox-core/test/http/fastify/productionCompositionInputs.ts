@@ -1,4 +1,4 @@
-import type { NativeAdminInput } from '../../../src/http/fastify/adminPolicies';
+import type { createNativeAdminGuards, NativeAdminInput } from '../../../src/http/fastify/adminPolicies';
 import type { PortalLoginSettings } from '../../../src/application/portal/httpPlan';
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
@@ -65,6 +65,10 @@ export function productionCompositionInputCases() {
     const errors = sandbox.spy(module('http/fastify/responses'), 'installSafeHttpErrors');
     const sessions = sandbox.spy(module('http/fastify/session'), 'prepareNativeSessions');
     const authentication = sandbox.spy(module('http/fastify/authentication'), 'prepareNativeAuthentication');
+    // The CommonJS re-export in integrations is a getter. Spy on the defining module.
+    const integrationIdentity = sandbox.spy(module('http/fastify/observedIdentity'), 'prepareIntegrationIdentity');
+    assert.strictEqual(module('http/fastify/integrations').prepareIntegrationIdentity, integrationIdentity);
+    const forms = sandbox.spy(module('http/fastify/formDelivery'), 'prepareFormDelivery');
     const providers = sandbox.spy(module('http/fastify/identityProviders'), 'prepareNativeIdentityProviders');
     const loginRoutes = sandbox.spy(module('http/fastify/authentication'), 'installNativeAuthenticationRoutes');
     try {
@@ -114,6 +118,8 @@ export function productionCompositionInputCases() {
           errors,
           sessions,
           authentication,
+          integrationIdentity,
+          forms,
           providers,
           loginRoutes,
         ])
@@ -128,6 +134,7 @@ export function productionCompositionInputCases() {
         inputs<PortalFastifySelection>(selected.http, {
           declarations: same(selected.http.declarations),
           progress: same(false),
+          actions: same(undefined),
           policyConfiguration: same(resolved.policyConfiguration),
           portals: equal(resolved.portals),
           bindings: callable,
@@ -146,10 +153,24 @@ export function productionCompositionInputCases() {
         assert.strictEqual(resolve.firstCall.args[0][1], (await load.firstCall.returnValue).providers[0]);
         inputs<ResolvedPortalInstallation>(resolved, {
           raw: same(undefined),
+          bindIdentityHost: callable,
+          bindGeneration: callable,
+          guardRead: callable,
+          assetCache: value => assert(value instanceof module('http/brandingDeliveryCache').BrandingDeliveryCache),
           rawDeclaration: same(undefined),
+          actionPreparation: value => {
+            assert(value && typeof value === 'object' && 'applies' in value && 'run' in value);
+            assert.equal(typeof value.applies, 'function');
+            assert.equal(typeof value.run, 'function');
+          },
           httpOwners: equal({
             uploads: [],
             progress: [],
+            guardedReads: [],
+            schemaReads: [],
+            identities: [],
+            integrations: [],
+            mutations: [],
             metadataUpdates: resolved.routePlan.routes.filter(
               route =>
                 route.declaration.controller === 'webservice/RecordController' &&
@@ -184,16 +205,17 @@ export function productionCompositionInputCases() {
             excluded: 'All other core families, including the unresolved FM-034 TUS GET/fallthrough splits',
           }),
         });
+        assert.equal(resolved.httpOwners.metadataUpdates.length, 1);
+        const update = resolved.httpOwners.metadataUpdates[0]!;
+        assert(resolved.routePlan.routes.includes(update));
+        assert.equal(update.effectiveCsrf, 'apiProtect');
+        assert(!update.effectivePolicies.includes(false));
+        assert(resolved.routePlan.bindings.some(binding => binding.route === update && binding.kind === 'action'));
         inputs<ExtensionResolutionV2Options>(resolver, {
           hookLoadPriority: equal(resolved.hookLoadPriority),
           bindings: same(resolved.bindings),
           routing: same(resolved.routing),
-          coreRoutes: equal(
-            api.firstCall.returnValue.map((route: object) => ({
-              ...route,
-              effectiveCsrf: Reflect.get(route, 'declaration').api.action === 'updateMeta' ? 'apiProtect' : 'none',
-            }))
-          ),
+          coreRoutes: same(api.firstCall.returnValue),
           apiConfiguration: same(selected.http.policyConfiguration),
           fallbackReservedPrefixes: same(resolved.fallbackReservedPrefixes),
           namespaceConfiguration: same(resolved.namespaceConfiguration),
@@ -298,6 +320,9 @@ export function productionCompositionInputCases() {
           owner: same(f.owner),
           routeRegistry: same(resolved.registry),
           logger: same(transport.firstCall.args[1].logger),
+          // This pilot selects metadata and extension routes only. Replacements must
+          // retain generic request validation even when their controller is overridden.
+          actionValidationRoutes: equal([]),
           rawUploadRoutes: same(resolved.httpOwners.uploads),
           rawUploadInput: same(undefined),
           prepareIntegrations: callable,
@@ -312,6 +337,7 @@ export function productionCompositionInputCases() {
           namespaceConfiguration: same(resolved.namespaceConfiguration),
           routing: same(resolved.routing),
           guards: callable,
+          actionPreparation: same(resolved.actionPreparation),
           security: same(security),
         });
         inputs<FastifyHostOptions>(transport.firstCall.args[1], {
@@ -359,18 +385,39 @@ export function productionCompositionInputCases() {
           translate: callable,
           diagnostic: callable,
         });
+        inputs<NonNullable<Parameters<typeof createNativeAdminGuards>[1]>>(admin.firstCall.args[1], {
+          sessionMaxAgeMs: same(configuration.redboxSession.cookie?.maxAge),
+          noCache: same(configuration.page.noCache),
+        });
         inputs<NativeCsrfInput>(csrf.firstCall.args[0], {
           origins: equal([new URL(configuration.server.publicUrl).origin]),
           authenticateBearer: callable,
         });
         assert.strictEqual(sessions.firstCall.args[1], f.owner);
         assert.strictEqual(sessions.firstCall.args[2], configuration.redboxSession);
+        assert(sessions.calledBefore(authentication) && authentication.calledBefore(integrationIdentity));
+        assert(integrationIdentity.calledBefore(forms) && forms.calledBefore(loginRoutes));
+        assert.strictEqual(sessions.firstCall.args[0], authentication.firstCall.args[0]);
+        assert.strictEqual(integrationIdentity.firstCall.args[0], authentication.firstCall.args[0]);
+        assert.strictEqual(integrationIdentity.firstCall.args[1], await authentication.firstCall.returnValue);
+        assert.strictEqual(loginRoutes.firstCall.args[0], authentication.firstCall.args[0]);
+        assert.strictEqual(loginRoutes.firstCall.args[1], await authentication.firstCall.returnValue);
+        assert.strictEqual(forms.firstCall.args[0], authentication.firstCall.args[0]);
+        assert.strictEqual(forms.firstCall.args[1], f.owner);
+        assert.strictEqual(forms.firstCall.args[2], configuration.redboxSession);
+        assert.strictEqual(forms.firstCall.args[3], (await authentication.firstCall.returnValue).actor);
+        assert.equal(typeof f.portal.generationLaunch, 'function');
+        assert.equal(typeof f.portal.generationModels, 'function');
+        assert.equal(typeof f.portal.generationProfiles, 'function');
         assert.strictEqual(authentication.firstCall.args[1].identity, f.identity);
+        const selectedAuthentication = prepared.authentication();
+        assert.strictEqual(selectedAuthentication.identity, f.identity);
+        assert.strictEqual(selectedAuthentication.accounts, f.accounts);
         inputs<Parameters<typeof prepareNativeAuthentication>[1]>(authentication.firstCall.args[1], {
           identity: same(f.identity),
           accounts: same(f.accounts),
-          config: same(authentication.firstCall.args[1].config),
-          brand: same(authentication.firstCall.args[1].brand),
+          config: same(selectedAuthentication.config),
+          brand: callable,
         });
         const providerInputs = { accounts: true, config: true, brand: true } satisfies Record<
           keyof NativeIdentityProvidersInput,
@@ -405,6 +452,13 @@ export function productionCompositionInputCases() {
         assert.equal(authenticate.callCount, 1);
         assert.equal(record.callCount, 1);
         assert.strictEqual(record.firstCall.args[0], await authenticate.firstCall.returnValue);
+        const invalid = await fetch(f.url + '/default/rdmp/institution/publish', {
+          method: 'POST',
+          headers: { Cookie: auth.cookie, 'X-CSRF-Token': auth.token, 'Content-Type': 'application/json' },
+          body: '{"title":""}',
+        });
+        assert.equal(invalid.status, 400, 'The replacement must retain generic validation');
+        await invalid.text();
         const response = await fetch(f.url + '/default/rdmp/institution/publish', {
           method: 'POST',
           headers: { Cookie: auth.cookie, 'X-CSRF-Token': auth.token, 'Content-Type': 'application/json' },

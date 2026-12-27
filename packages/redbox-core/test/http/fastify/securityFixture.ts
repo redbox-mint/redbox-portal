@@ -28,6 +28,7 @@ import { requestText } from '../../../src/http/requestValues';
 import { prepareNativeParsers } from '../../../src/http/fastify/parsers';
 import { installSafeHttpErrors, sendApiErrors, type SafeHttpObservers } from '../../../src/http/fastify/responses';
 import { prepareNativeAuthentication } from '../../../src/http/fastify/authentication';
+import { prepareIntegrationIdentity } from '../../../src/http/fastify/observedIdentity';
 import { createNativePolicies, bindNativeRouteSecurity, nativePolicyNames } from '../../../src/http/fastify/policies';
 import { createNativeCsrf } from '../../../src/http/fastify/csrf';
 import { composeRoutes, expressRuntimePath, type RouteRegistration } from '../../../src/http/fastify/routes';
@@ -322,6 +323,8 @@ export async function securityFixture(native: boolean, options: SecurityOptions 
       config: { active: [] },
       brand: () => brand as any,
     });
+    // The native export guard checks the session actor observed after hydration, before CSRF.
+    if (job) prepareIntegrationIdentity(app, auth);
     const policies = createNativePolicies({ ...input, authenticate: auth.authenticate }, admin);
     if (options.mongo) {
       if (!routes.some(route => route.declaration.path === '/csrfToken')) app.get('/portal/csrfToken', csrf.token);

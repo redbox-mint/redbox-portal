@@ -3,13 +3,18 @@ import { MIMEType } from 'node:util';
 import { METHODS } from 'node:http';
 import { createGunzip, createInflate, createBrotliDecompress, createZstdDecompress } from 'node:zlib';
 import type { Readable, Transform } from 'node:stream';
-import type { FastifyInstance, FastifyRequest } from 'fastify';
+import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import qs from 'qs';
 import iconv from 'iconv-lite';
 import { requestPathname } from './router';
 import { requestText } from '../requestValues';
 import type { FastifyPreparation } from './preparation';
-import { HttpFailure } from './errorBoundary';
+import { HttpFailure, httpSendState, privateParserFailure } from './errorBoundary';
+
+const privateParsers = new WeakSet<object>();
+export function selectPrivateParserFailure(reply: FastifyReply): void {
+  privateParsers.add(httpSendState(reply));
+}
 
 const limit = 1024 * 1024;
 // Header values must never select inherited Object.prototype properties.
@@ -130,12 +135,16 @@ export async function nativeBodyParserPlugin(app: Pick<FastifyInstance, 'addHook
       payload.off('aborted', disconnected);
     }
   };
-  app.addHook('preParsing', async (request, _reply, payload) => {
+  app.addHook('preParsing', async (request, reply, payload) => {
     try {
       request.body = await parse(request, payload);
     } catch (error) {
       const selected = adminBody(request);
-      if (!selected || !(error instanceof NativeParserError)) throw error;
+      if (!(error instanceof NativeParserError)) throw error;
+      if (!selected) {
+        if (privateParsers.has(httpSendState(reply))) throw privateParserFailure(reply, error.status);
+        throw error;
+      }
       payload.resume();
       if (selected.deferred) selected.invalid = true;
       else selected.reject(error.status);
