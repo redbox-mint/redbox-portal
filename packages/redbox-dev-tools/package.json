@@ -51,7 +51,7 @@
     "@types/lodash": "4.17.24",
     "@types/mocha": "10.0.10",
     "@types/node": "26.6.12",
-    "axios": "1.21.0",
+    "axios": "1.22.0",
     "chai": "6.3.0",
     "commander": "15.0.0",
     "handlebars": "4.7.10",
