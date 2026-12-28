@@ -122,7 +122,7 @@ describe('Figshare managed asset receipts and retained-byte cleanup', () => {
       type: fc.constant('url'), selected: fc.boolean(), ignore: fc.boolean(),
       location: fc.constantFrom(url, url + '/', url + '?a', url + '?A', url + '?a=1&b=2', url + '?b=2&a=1')
     });
-    await fc.assert(fc.asyncProperty(fc.array(row, { maxLength: 10 }), fc.boolean(), fc.boolean(), async (rows, attachment, enabled) => {
+    await fc.assert(fc.property(fc.array(row, { maxLength: 10 }), fc.boolean(), fc.boolean(), async (rows, attachment, enabled) => {
       resetAssets();
       config.assets.enableHostedFiles = enabled;
       files.push({ id: 77, name: 'legacy', size: 0, is_link_only: true, download_url: url });
@@ -148,7 +148,7 @@ describe('Figshare managed asset receipts and retained-byte cleanup', () => {
   });
   it('generates interrupted uploads, byte changes and public cleanup evidence', async function () {
     this.timeout(30000);
-    await fc.assert(fc.asyncProperty(
+    await fc.assert(fc.property(
       fc.uint8Array({ minLength: 2, maxLength: 64 }), fc.constantFrom('init', 'part', 'none'),
       fc.constantFrom('private', 'embargo', 'missing', 'size', 'digest', 'public embargo', 'local', 'accessible'),
       async (input, failure, access) => {

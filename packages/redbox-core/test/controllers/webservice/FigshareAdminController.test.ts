@@ -50,7 +50,7 @@ describe('Figshare administration web contracts', () => {
     }
   });
 
-  it('validates queue filters as closed strings with bounded limits, text and encoded cursors', () => {
+  it('validates queue filters as closed strings with bounded limits, text and encoded cursors', async () => {
     const valid = (query: object) => accepts('queue', {}, query);
     assert.ok(valid({ query: 'data', operation: 'files', publication: 'unknown', errorCategory: 'provider',
       status: 'needs_repair', limit: '100' }));
@@ -58,10 +58,10 @@ describe('Figshare administration web contracts', () => {
     for (const field of ['username', 'roles', 'brandId', 'oid', 'apply', '__proto__', 'providerUrl'])
       assert.ok(!valid({ [field]: 'spoof' }));
     for (const query of ['', ' ', 'a\nb', 'q'.repeat(257)]) assert.ok(!valid({ query }));
-    fc.assert(fc.property(fc.integer({ min: -20, max: 150 }), n => valid({ limit: String(n) }) === (n > 0 && n <= 100)), budget());
-    fc.assert(fc.property(fc.constantFrom('query', 'limit', 'cursor', 'status', 'operation', 'publication', 'errorCategory'),
+    await fc.assert(fc.property(fc.integer({ min: -20, max: 150 }), n => valid({ limit: String(n) }) === (n > 0 && n <= 100)), budget());
+    await fc.assert(fc.property(fc.constantFrom('query', 'limit', 'cursor', 'status', 'operation', 'publication', 'errorCategory'),
       fc.jsonValue().filter(value => typeof value !== 'string'), (key, value) => !valid({ [key]: value })), budget());
-    fc.assert(fc.property(fc.string(), text => {
+    await fc.assert(fc.property(fc.string(), text => {
       for (const key of ['status', 'operation', 'publication', 'errorCategory', 'limit', 'cursor'])
         assert.ok(!valid({ [key]: '!' + text }));
     }), budget());
@@ -111,7 +111,7 @@ describe('Figshare administration web contracts', () => {
     }
   });
 
-  it('requires the arguments and acknowledgements specific to each correction', () => {
+  it('requires the arguments and acknowledgements specific to each correction', async () => {
     const file = { receiptRef: 'choice-1', fileId: '67' };
     const article = { articleId: '55', ownerId: '101' };
     const examples = [
@@ -145,13 +145,13 @@ describe('Figshare administration web contracts', () => {
       assert.ok(!accepts('preview', { ...resume, action: 'bind-file', arguments: { ...file, fileId: id } }));
     }
     const known = new Set<string>(examples.map(([action]) => action));
-    fc.assert(fc.property(fc.string().filter(value => !known.has(value)), action =>
+    await fc.assert(fc.property(fc.string().filter(value => !known.has(value)), action =>
       !accepts('preview', { ...resume, action })), budget());
     for (const action of ['abandon', 'abandon-create', 'reset-publish', 'inspect', 'reconcile', 'migrate', '__proto__'])
       assert.ok(!accepts('preview', { ...resume, action }));
   });
 
-  it('rejects extra body, argument, acknowledgement and query fields before legacy projection', () => {
+  it('rejects extra body, argument, acknowledgement and query fields before legacy projection', async () => {
     function reject(key: string, value: unknown) {
       for (const action of actions) {
         const body = inputs[action];
@@ -165,7 +165,7 @@ describe('Figshare administration web contracts', () => {
     for (const key of ['username', 'userId', 'roles', 'brand', 'branding', 'brandId', 'oid', 'policy', 'apply',
       'confirmedReturn', 'settledMetadata', 'attempt', 'submittedAt', 'receipt', 'providerUrl', '__proto__'])
       reject(key, 'untrusted');
-    fc.assert(fc.property(fc.string(), fc.jsonValue(), reject), budget());
+    await fc.assert(fc.property(fc.string(), fc.jsonValue(), reject), budget());
   });
 
   it('bounds opaque references and the trimmed reason, rejecting control characters before trimming', () => {
@@ -3112,7 +3112,7 @@ mongoDescribe('Figshare administration web authority', function () {
         anotherLocalId: fc.uuid(), fingerprint: fc.uuid(), receiptKey: fc.uuid(),
         bearer: fc.uuid(), access: fc.uuid(), attempt: fc.uuid(), provider: fc.uuid(), category: fc.uuid()
       });
-      await fc.assert(fc.asyncProperty(sensitive, fc.constantFrom('none', 'unique', 'ambiguous', 'wrong', 'denied', 'offline'),
+      await fc.assert(fc.property(sensitive, fc.constantFrom('none', 'unique', 'ambiguous', 'wrong', 'denied', 'offline'),
         async (secret, outcome) => {
           const title = 'ReDBox draft ' + secret.create;
           const forbidden = [...Object.values(secret), 'ReDBox draft', 'https://', '89999401', '79999502',
