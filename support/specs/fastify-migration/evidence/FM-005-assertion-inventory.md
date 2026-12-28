@@ -1,167 +1,84 @@
 # FM-005 conditional-assertion scan reconciliation
 
-Source SHA-256: `0cb43aeea4993cd1f71b16769e5ba2c5d0ab42d4b40528898a245fde8cb87cc9`
+Source SHA-256: `de076a76c88d3914935b6007ff597100845058a8edf328018794cbecbe21f7f7`
 
-Scanned **1,934 files** with zero parse errors. Ledger coverage is **6,860 sites / 976 files**, **F 3150**, **G 80**, **O 3600**, **P 28**, **H 2**, **0 unclassified**. **724 files** have open sites. Nested sites overlap. Recheck with `FM-005-assertion-scan.cjs --check` on the matching source manifest. Counts do not establish execution.
+Scanned **1,956 files** with zero parse errors. Ledger coverage is **7,102 sites / 994 files**, **F 3192**, **G 80**, **O 3800**, **P 28**, **H 2**, **0 unclassified**. **741 files** have open sites. Nested sites overlap. Recheck with `FM-005-assertion-scan.cjs --check` on the matching source manifest. Counts do not establish execution.
 
 | Family | F | G | O | P | H | Total |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
 | Angular | 342 | 22 | 244 | 0 | 0 | 608 |
 | Bruno | 1 | 0 | 42 | 0 | 0 | 43 |
-| Mocha/other JS test sources | 2775 | 55 | 3263 | 28 | 2 | 6123 |
-| Playwright/harness | 32 | 3 | 51 | 0 | 0 | 86 |
+| Mocha/other JS test sources | 2817 | 55 | 3462 | 28 | 2 | 6364 |
+| Playwright/harness | 32 | 3 | 52 | 0 | 0 | 87 |
 
-## F4 decision record
+## F5 decision record
 
-Baseline F3 commit `9e4571eda3f7faad778a510fa422922044a24b40` supplied 6,384 sites in 945 files. Original ledger SHA-256: `9486a79a12f1492639161f631f4af3d945cabfa803a2a198c9a1639c3b0b6067`. Scanner SHA-256: `99727b1fb8bd7f6305315b89706f40e6bfe3690d416d4d1e974c780b3ddfe938`.
+Accepted F4 commit `1e6e2f40d718166dd619a151fe21745e8d1cf26a` supplied 6,860 sites in 976 files. Its inventory SHA-256 is `f334710b66d48cc353ede449144ba34705c2105a43f4fed020db2b0a07e49aec`. The scanner SHA-256 is `99727b1fb8bd7f6305315b89706f40e6bfe3690d416d4d1e974c780b3ddfe938`.
 
-Retained 6253 sites in 934 byte-identical files with identical coordinate sets. Retired 106 old coordinates. Reviewed 582 newly occupied coordinates and 25 coordinates reused in edited files under fresh rules. Movement and reordering can produce both removals and additions. A matching position in an edited file never inherits a disposition.
+Retained 6,303 classifications in 951 byte-identical sources with identical coordinate sets. Retired 400 old coordinates. Reviewed 642 new coordinates and 157 reused coordinates in edited files. Line movement can produce a retirement and an addition. Edited files inherit no classification by position.
 
-Fresh classifications across 42 edited or new files total **F 95** and **O 512**. New F entries require a scanner-confirmed fixed for-of expression matched directly at the source position, restricted to a nonempty scalar array with optional const assertion. Enclosing gates and assertion execution remain separate. Other reviewed sites stay open. No new G, P or H credit is inferred. Verify independent route coverage, all three hosts, scoped access, query refusals, stream interruption, persisted outcomes and lifecycle failures. Recheck fixture and callback execution when dependencies change.
+The ordered manifest contains 28 edited sources and 22 additions. The 7 changed sources without candidate sites contribute to the source digest only. Fresh classifications total **F 238** and **O 561**. A fresh F requires scanner confirmation and a direct, nonempty scalar array at the for-of position. This establishes input cardinality only. Computed collections, aliases, spreads, nested tuples, callbacks, branches, exits and failure paths remain open. No new guard, profile, harness or execution credit is inferred.
 
-The legacy configuration fixture has two reused and sixteen shifted coordinates. Eight direct scalar loops meet the fixed-input rule. Ten sites remain open, including list and mail tuples, the vocabulary branch, mixed redaction inputs, URI examples, enumerated rejection cases and computed OIDC entries and callbacks. The record read setup helper changed its detached consumer clone signature only. Its bytes contribute to the manifest with zero sites in both snapshots.
+The authentication differential suite retains 13 coordinates, including the revised AAF factory table at line 498. Its other 26 sites move down four lines with unchanged columns. Independent review confirms the same 22 F and 17 O classifications. The table remains open because its entries are computed fixtures. Request-time construction alone does not prove that both hosts exercise all nine outcomes.
+
+The SMTP outcome branch and JSON failure handler and the SIEM event branch remain open. The longer provider timeout does not establish that the refusal path ran. The three changed suites and fixtures retain all 146 earlier sites and their nested assertion references after accounting for inserted lines.
+
+F denotes fixed inputs or bounded repetition. G denotes a required guard or independently checked outcome. O marks an unresolved omission risk. P marks explicit profile behavior. H marks harness work. Retained classifications concern their original local evidence. Verify dependent fixtures and actual execution separately.
 
 | File | Status | Retired | Reused | Added |
 | --- | --- | ---: | ---: | ---: |
-| `packages/redbox-core/test/configuration/legacyAcceptance.test.ts` | edited | 16 | 2 | 16 |
-| `packages/redbox-core/test/helpers/retainedNamedQueryParameters.ts` | new | 0 | 0 | 6 |
-| `packages/redbox-core/test/http/fastify/G3Mongo.test.ts` | new | 0 | 0 | 7 |
-| `packages/redbox-core/test/http/fastify/IdentityAdministrationDifferentialMongo.test.ts` | new | 0 | 0 | 90 |
-| `packages/redbox-core/test/http/fastify/IntegrationBrunoMongo.test.ts` | new | 0 | 0 | 6 |
-| `packages/redbox-core/test/http/fastify/IntegrationDifferentialMongo.test.ts` | new | 0 | 0 | 63 |
-| `packages/redbox-core/test/http/fastify/IntegrationLifecycleMongo.test.ts` | new | 0 | 0 | 2 |
-| `packages/redbox-core/test/http/fastify/MetadataDifferentialMongo.test.ts` | edited | 13 | 0 | 13 |
-| `packages/redbox-core/test/http/fastify/MutationDifferentialMongo.test.ts` | new | 0 | 0 | 42 |
-| `packages/redbox-core/test/http/fastify/MutationLifecycleMongo.test.ts` | new | 0 | 0 | 16 |
-| `packages/redbox-core/test/http/fastify/PreparedRequestDifferentialMongo.test.ts` | new | 0 | 0 | 8 |
-| `packages/redbox-core/test/http/fastify/ReadDifferentialMongo.test.ts` | new | 0 | 0 | 77 |
-| `packages/redbox-core/test/http/fastify/ReadStreamsMongo.test.ts` | new | 0 | 0 | 22 |
-| `packages/redbox-core/test/http/fastify/ReferenceDifferentialMongo.test.ts` | new | 0 | 0 | 19 |
-| `packages/redbox-core/test/http/fastify/apiBruno.ts` | new | 0 | 0 | 5 |
-| `packages/redbox-core/test/http/fastify/fixtures/retained-f3.cjs` | new | 0 | 0 | 1 |
-| `packages/redbox-core/test/http/fastify/hooks.test.ts` | edited | 18 | 0 | 18 |
-| `packages/redbox-core/test/http/fastify/identityAdministrationBindings.test.ts` | new | 0 | 0 | 6 |
-| `packages/redbox-core/test/http/fastify/integrationBindings.test.ts` | new | 0 | 0 | 12 |
-| `packages/redbox-core/test/http/fastify/integrationDifferentialSupport.ts` | new | 0 | 0 | 9 |
-| `packages/redbox-core/test/http/fastify/integrationLocalPorts.ts` | new | 0 | 0 | 3 |
-| `packages/redbox-core/test/http/fastify/integrationProviderFixture.ts` | new | 0 | 0 | 1 |
-| `packages/redbox-core/test/http/fastify/loggingSurvival.test.ts` | edited | 13 | 5 | 13 |
-| `packages/redbox-core/test/http/fastify/mutationBindings.test.ts` | new | 0 | 0 | 7 |
-| `packages/redbox-core/test/http/fastify/mutationDifferentialSupport.ts` | new | 0 | 0 | 4 |
-| `packages/redbox-core/test/http/fastify/mutationDomains.ts` | new | 0 | 0 | 4 |
-| `packages/redbox-core/test/http/fastify/mutationRaceSupport.ts` | new | 0 | 0 | 2 |
-| `packages/redbox-core/test/http/fastify/namedQueryParameters.test.ts` | new | 0 | 0 | 18 |
-| `packages/redbox-core/test/http/fastify/productionCompositionInputs.ts` | edited | 8 | 0 | 8 |
+| `packages/redbox-core/test/application/GenerationLaunch.test.ts` | edited | 2 | 24 | 2 |
+| `packages/redbox-core/test/configuration/legacyAcceptance.test.ts` | edited | 17 | 1 | 17 |
+| `packages/redbox-core/test/extensions/v2.test.ts` | edited | 5 | 2 | 8 |
+| `packages/redbox-core/test/helpers/httpRecordPagesFixture.ts` | edited | 0 | 0 | 0 |
+| `packages/redbox-core/test/http/PagesMongo.test.ts` | edited | 13 | 0 | 13 |
+| `packages/redbox-core/test/http/fastify/AssetDifferentialMongo.test.ts` | new | 0 | 0 | 31 |
+| `packages/redbox-core/test/http/fastify/BrowserDifferentialMongo.test.ts` | new | 0 | 0 | 28 |
+| `packages/redbox-core/test/http/fastify/EditorDifferentialMongo.test.ts` | new | 0 | 0 | 13 |
+| `packages/redbox-core/test/http/fastify/IntegrationDifferentialMongo.test.ts` | edited | 1 | 62 | 3 |
+| `packages/redbox-core/test/http/fastify/McpDifferentialMongo.test.ts` | new | 0 | 0 | 7 |
+| `packages/redbox-core/test/http/fastify/PageDifferentialMongo.test.ts` | new | 0 | 0 | 35 |
+| `packages/redbox-core/test/http/fastify/ReadDifferentialMongo.test.ts` | edited | 65 | 12 | 71 |
+| `packages/redbox-core/test/http/fastify/assetBrowser.ts` | new | 0 | 0 | 3 |
+| `packages/redbox-core/test/http/fastify/assetReconciliation.test.ts` | new | 0 | 0 | 5 |
+| `packages/redbox-core/test/http/fastify/assetRouteCollisions.ts` | new | 0 | 0 | 15 |
+| `packages/redbox-core/test/http/fastify/authenticationDifferential.test.ts` | edited | 26 | 13 | 26 |
+| `packages/redbox-core/test/http/fastify/browserHostSelection.test.ts` | new | 0 | 0 | 4 |
+| `packages/redbox-core/test/http/fastify/browserReconciliation.test.ts` | new | 0 | 0 | 8 |
+| `packages/redbox-core/test/http/fastify/companionMongo.test.ts` | edited | 10 | 2 | 10 |
+| `packages/redbox-core/test/http/fastify/fixtures/retained-f4.cjs` | new | 0 | 0 | 1 |
+| `packages/redbox-core/test/http/fastify/fixtures/retained-f4.d.cts` | new | 0 | 0 | 0 |
+| `packages/redbox-core/test/http/fastify/hooks.test.ts` | edited | 18 | 0 | 19 |
+| `packages/redbox-core/test/http/fastify/identityAdministrationBindings.test.ts` | edited | 6 | 0 | 7 |
+| `packages/redbox-core/test/http/fastify/integrationProviderFixture.ts` | edited | 0 | 1 | 0 |
+| `packages/redbox-core/test/http/fastify/mcpLoopbackIssuer.ts` | new | 0 | 0 | 0 |
+| `packages/redbox-core/test/http/fastify/mcpNativeHttp.test.ts` | new | 0 | 0 | 6 |
+| `packages/redbox-core/test/http/fastify/mcpNativeOwner.test.ts` | new | 0 | 0 | 18 |
+| `packages/redbox-core/test/http/fastify/mcpResourceOwner.test.ts` | new | 0 | 0 | 10 |
+| `packages/redbox-core/test/http/fastify/oidcFixture.ts` | edited | 3 | 1 | 3 |
+| `packages/redbox-core/test/http/fastify/pageHelpers.test.ts` | new | 0 | 0 | 1 |
+| `packages/redbox-core/test/http/fastify/productionCompositionInputs.ts` | edited | 7 | 1 | 7 |
 | `packages/redbox-core/test/http/fastify/productionPilotFixture.ts` | edited | 1 | 3 | 1 |
-| `packages/redbox-core/test/http/fastify/readBindings.test.ts` | new | 0 | 0 | 6 |
-| `packages/redbox-core/test/http/fastify/readEditorSupport.ts` | new | 0 | 0 | 1 |
-| `packages/redbox-core/test/http/fastify/referenceBindings.test.ts` | new | 0 | 0 | 4 |
-| `packages/redbox-core/test/http/fastify/referenceFormChecks.ts` | new | 0 | 0 | 1 |
-| `packages/redbox-core/test/http/fastify/referenceProductionFixture.ts` | new | 0 | 0 | 8 |
-| `packages/redbox-core/test/http/fastify/referenceResponses.test.ts` | new | 0 | 0 | 10 |
-| `packages/redbox-core/test/http/fastify/retainedMounts.ts` | new | 0 | 0 | 1 |
-| `packages/redbox-core/test/http/fastify/securityFailures.test.ts` | edited | 13 | 4 | 13 |
-| `packages/redbox-core/test/http/fastify/securityNested.test.ts` | edited | 2 | 10 | 2 |
-| `packages/redbox-core/test/http/fastify/securityProductionFixture.ts` | edited | 2 | 1 | 2 |
-| `packages/redbox-core/test/services/NamedQueryService.test.ts` | edited | 11 | 0 | 24 |
-| `packages/redbox-core/test/services/ReportsService.test.ts` | edited | 9 | 0 | 11 |
+| `packages/redbox-core/test/http/fastify/referenceProductionFixture.ts` | edited | 8 | 0 | 15 |
+| `packages/redbox-core/test/http/fastify/retainedAssetExpress.ts` | new | 0 | 0 | 0 |
+| `packages/redbox-core/test/http/fastify/retainedPageExpress.ts` | new | 0 | 0 | 0 |
+| `packages/redbox-core/test/http/fastify/routes-differential.test.ts` | edited | 95 | 1 | 101 |
+| `packages/redbox-core/test/http/fastify/routes.test.ts` | edited | 45 | 3 | 45 |
+| `packages/redbox-core/test/http/fastify/securityFailures.test.ts` | edited | 17 | 0 | 17 |
+| `packages/redbox-core/test/http/fastify/staticOwnership.test.ts` | new | 0 | 0 | 7 |
+| `packages/redbox-core/test/http/fastify/translationWildcardTargets.ts` | new | 0 | 0 | 9 |
+| `packages/redbox-core/test/http/fastify/wildcardRequestTargets.ts` | new | 0 | 0 | 0 |
+| `packages/redbox-core/test/http/recordBrowserForms.test.ts` | edited | 3 | 3 | 3 |
+| `packages/redbox-core/test/http/recordBrowserPages.test.ts` | edited | 9 | 0 | 9 |
+| `packages/redbox-mcp/test/NativeExtension.test.ts` | edited | 13 | 0 | 14 |
+| `packages/redbox-mcp/test/ReportingMcp.test.ts` | edited | 3 | 13 | 3 |
+| `support/specs/fastify-migration/evidence/FM-002.test.cjs` | edited | 33 | 6 | 46 |
+| `test/playwright/apps/deleted-records.spec.ts` | edited | 0 | 1 | 0 |
+| `test/playwright/apps/query-tools.spec.ts` | edited | 0 | 0 | 1 |
+| `test/playwright/email-templates.spec.ts` | edited | 0 | 8 | 0 |
+| `test/resources/config/playwright-mcp.js` | edited | 0 | 0 | 0 |
 
-## Historical decision records
-
-Earlier counts and change summaries describe their original snapshots. Only site classification rows from byte-identical files with unchanged coordinates carry forward.
-
-## F3 decision record
-
-Retained 5640 sites in 891 byte-identical files with identical coordinate sets. Retired 131 old coordinates. Reviewed 712 newly occupied coordinates and 32 coordinates reused in edited files under fresh rules. Movement and reordering can produce both removals and additions. A matching position in an edited file never inherits a disposition.
-
-New F entries require a scanner-confirmed fixed for-of expression matched directly at the source position, restricted to a nonempty scalar array with optional const assertion. Enclosing gates and assertion execution remain separate. Other reviewed sites stay open. No new G, P or H credit is inferred. Verify the complete route list independently of the differential, exercise actual Mongo fault cases and check the full session matrix separately from pairwise CI. Rerun the original fixture and loading controls where dependencies changed.
-
-| File | Status | Retired | Reused | Added |
-| --- | --- | ---: | ---: | ---: |
-| `packages/redbox-core/test/config/companionDefaults.test.ts` | edited | 2 | 0 | 2 |
-| `packages/redbox-core/test/extensions/v2-csrf.test.ts` | new | 0 | 0 | 1 |
-| `packages/redbox-core/test/extensions/v2-metadata.test.ts` | new | 0 | 0 | 16 |
-| `packages/redbox-core/test/extensions/v2.test.ts` | new | 0 | 0 | 7 |
-| `packages/redbox-core/test/http/fastify/FastifyClose.test.ts` | edited | 74 | 17 | 73 |
-| `packages/redbox-core/test/http/fastify/FastifyHost.test.ts` | edited | 10 | 13 | 10 |
-| `packages/redbox-core/test/http/fastify/FastifyHostSurvival.test.ts` | edited | 9 | 0 | 21 |
-| `packages/redbox-core/test/http/fastify/G2Mongo.test.ts` | new | 0 | 0 | 23 |
-| `packages/redbox-core/test/http/fastify/MetadataDifferentialMongo.test.ts` | new | 0 | 0 | 13 |
-| `packages/redbox-core/test/http/fastify/PilotMongo.test.ts` | new | 0 | 0 | 15 |
-| `packages/redbox-core/test/http/fastify/authenticationDifferential.test.ts` | new | 0 | 0 | 39 |
-| `packages/redbox-core/test/http/fastify/companionMongo.test.ts` | new | 0 | 0 | 12 |
-| `packages/redbox-core/test/http/fastify/companionPortalProcess.ts` | new | 0 | 0 | 7 |
-| `packages/redbox-core/test/http/fastify/fixtures/host-survival.cjs` | edited | 0 | 0 | 1 |
-| `packages/redbox-core/test/http/fastify/fixtures/logging-survival.cjs` | new | 0 | 0 | 4 |
-| `packages/redbox-core/test/http/fastify/fixtures/retained-f2.cjs` | new | 0 | 0 | 1 |
-| `packages/redbox-core/test/http/fastify/generatedAssetReservations.test.ts` | new | 0 | 0 | 17 |
-| `packages/redbox-core/test/http/fastify/hookIdentity.test.ts` | new | 0 | 0 | 12 |
-| `packages/redbox-core/test/http/fastify/hookNames.test.ts` | new | 0 | 0 | 7 |
-| `packages/redbox-core/test/http/fastify/hookRegistry.test.ts` | new | 0 | 0 | 23 |
-| `packages/redbox-core/test/http/fastify/hooks.test.ts` | new | 0 | 0 | 18 |
-| `packages/redbox-core/test/http/fastify/httpNamespaceInputs.test.ts` | new | 0 | 0 | 3 |
-| `packages/redbox-core/test/http/fastify/installedPilot.ts` | new | 0 | 0 | 20 |
-| `packages/redbox-core/test/http/fastify/installedPilotTypes.test.ts` | new | 0 | 0 | 1 |
-| `packages/redbox-core/test/http/fastify/loggingSurvival.test.ts` | new | 0 | 0 | 18 |
-| `packages/redbox-core/test/http/fastify/oidcFixture.ts` | new | 0 | 0 | 4 |
-| `packages/redbox-core/test/http/fastify/pilotMongoFixture.ts` | new | 0 | 0 | 2 |
-| `packages/redbox-core/test/http/fastify/pilotPins.test.ts` | new | 0 | 0 | 6 |
-| `packages/redbox-core/test/http/fastify/pilotPins.ts` | new | 0 | 0 | 2 |
-| `packages/redbox-core/test/http/fastify/pilotResponses.test.ts` | new | 0 | 0 | 4 |
-| `packages/redbox-core/test/http/fastify/productionCompositionInputs.ts` | new | 0 | 0 | 8 |
-| `packages/redbox-core/test/http/fastify/productionConfigurationCases.ts` | new | 0 | 0 | 12 |
-| `packages/redbox-core/test/http/fastify/productionPilotFixture.ts` | new | 0 | 0 | 4 |
-| `packages/redbox-core/test/http/fastify/productionRawPortal.ts` | new | 0 | 0 | 1 |
-| `packages/redbox-core/test/http/fastify/rawPreparation.test.ts` | new | 0 | 0 | 2 |
-| `packages/redbox-core/test/http/fastify/rawRouteReplacementsMongo.test.ts` | new | 0 | 0 | 36 |
-| `packages/redbox-core/test/http/fastify/rawSocketFixture.ts` | new | 0 | 0 | 4 |
-| `packages/redbox-core/test/http/fastify/rawSocketMongo.test.ts` | new | 0 | 0 | 34 |
-| `packages/redbox-core/test/http/fastify/retainedMetadataExpress.ts` | new | 0 | 0 | 1 |
-| `packages/redbox-core/test/http/fastify/security.test.ts` | new | 0 | 0 | 39 |
-| `packages/redbox-core/test/http/fastify/securityBodies.test.ts` | new | 0 | 0 | 11 |
-| `packages/redbox-core/test/http/fastify/securityFailures.test.ts` | new | 0 | 0 | 17 |
-| `packages/redbox-core/test/http/fastify/securityInventoryDifferential.test.ts` | new | 0 | 0 | 24 |
-| `packages/redbox-core/test/http/fastify/securityMongo.test.ts` | new | 0 | 0 | 19 |
-| `packages/redbox-core/test/http/fastify/securityNested.test.ts` | new | 0 | 0 | 12 |
-| `packages/redbox-core/test/http/fastify/securityOrdering.test.ts` | new | 0 | 0 | 4 |
-| `packages/redbox-core/test/http/fastify/securityOwnership.test.ts` | new | 0 | 0 | 13 |
-| `packages/redbox-core/test/http/fastify/securityProductionFixture.ts` | new | 0 | 0 | 3 |
-| `packages/redbox-core/test/http/fastify/session.test.ts` | new | 0 | 0 | 14 |
-| `packages/redbox-core/test/http/fastify/sessionDifferential.test.ts` | new | 0 | 0 | 12 |
-| `packages/redbox-core/test/http/fastify/sessionDifferential.ts` | new | 0 | 0 | 11 |
-| `packages/redbox-core/test/http/fastify/sessionLifecycleDifferential.test.ts` | new | 0 | 0 | 11 |
-| `packages/redbox-core/test/http/fastify/sessionMatrix.ts` | new | 0 | 0 | 1 |
-| `support/specs/fastify-migration/evidence/FM-002.test.cjs` | edited | 36 | 2 | 37 |
-
-
-
-## F2 decision record
-
-The F1 ledger retains all 5,473 dispositions below. The additional **330 sites in 11 files** comprise **F 145** and **O 185**. For F, each scanner for-of expression matches the source immediately after `of` through the closing parenthesis. Its direct array starts with a string, boolean, numeric literal, nested array or object. A trailing `as const` preserves cardinality. This excludes aliases, holes and leading spreads. The loop has input if reached. Enclosing guards, fixture completeness and assertion execution require separate evidence. All other new sites remain open.
-
-## F1 decision record
-
-- **283 sites** in the retained review group (**F 170**, **G 77**, **O 6**, **P 28**, **H 2**).
-- **9 sites** in the reopened dependency group (**F 0**, **G 0**, **O 9**, **P 0**, **H 0**).
-- **8 sites** in the loading review group (**F 5**, **G 3**, **O 0**, **P 0**, **H 0**).
-- **2572 sites** in the direct arrays group (**F 2572**, **G 0**, **O 0**, **P 0**, **H 0**).
-- **2601 sites** in the other open candidates group (**F 0**, **G 0**, **O 2601**, **P 0**, **H 0**).
-
-Only byte-identical files against `687880e63e724c5ebe5276f9fb2188486005ee25` with identical complete coordinate sets retain applicable prior review. Imported fixture and smoke-manifest dependencies without renewed support remain open. Previously reviewed local aliases have no bearing on changed sources.
-
-- **F** records fixed inputs or bounded repetition. For new direct arrays, the scanner's fixedInput flag and a regular expression prefilter for-of candidates. A type ending in `[]` can also match the closing bracket. On regeneration, independently check each candidate with the TypeScript AST. Strip `as` and `satisfies` wrappers, require a direct array literal and verify a definite first element. Aliases, leading spreads and holes do not qualify. The independent trial10/literal02 check confirmed all 2,572 candidates, including 541 `as const` casts, two other `as` casts and two `satisfies` wrappers. This establishes input cardinality only. An outer condition or inner assertion needs its own evidence.
-- **G** records a required guard, discriminator or independently asserted outcome. Nested open sites remain open.
-- **O** marks potential omission or unresolved evidence. It earns no qualification and does not establish a defect. Close shared risks by testing each producer or fixture contract against an independent case manifest and rejecting empty, incomplete or wrong results. For branches, force the required outcomes and prove a missing assertion fails. Reconcile affected groups after those controls.
-- **P** records explicit profile or optional behavior. Exercise required enabled variants separately.
-- **H** records harness work. Require caller outcomes and deadlines separately.
-
-## Historical F1 extension loading
-
-In `packages/redbox-core/test/extensions/loading.test.ts`, the two formerly unguarded discovery loops now check length and sorted identities before invoking handlers. The expected manifests come from the fixtures, independently of discovery. Trial09 reported eleven passing loading tests. Each of the two real-fixture cases rejected empty, truncated, duplicate and wrong-name discovery. The valid paths made five checks for normalization and thirteen for conditional exports, including two manifest checks apiece. These results address those cases only. Historical omission observations describe the earlier source.
-
-## F1 site ledger
-
-Coordinates are one-based line and column. Each row groups a single source and disposition.
+## Retained F4 sites
 
 <!-- prettier-ignore -->
 | Source (repository relative) | Sites (line:column) | Class | Basis / required disposition |
@@ -430,8 +347,6 @@ Coordinates are one-based line and column. Each row groups a single source and d
 | `packages/redbox-core/test/application/ExecutableMaintenance.test.ts` | `111:9, 115:9` | O | Branch may be bypassed. Assert the expected discriminator and outcome for each required branch. |
 | `packages/redbox-core/test/application/GenerationBootstrap.test.ts` | `159:3, 276:3, 293:3, 366:3, 402:3, 416:3, 436:3, 470:3, 471:5, 505:3` | F | Direct array with a definite first element. Preserve the case list and verify nested outcomes independently. |
 | `packages/redbox-core/test/application/GenerationBootstrap.test.ts` | `165:7` | O | Array expression outside the direct literal rule. Establish fixed case membership or compare the expanded cases with an independent manifest. |
-| `packages/redbox-core/test/application/GenerationLaunch.test.ts` | `147:3, 214:3, 220:7, 314:3, 356:3, 380:3, 399:3, 524:3, 554:3, 582:3, 653:3, 689:3, 727:5, 755:3, 869:3, 994:3` | F | Direct array with a definite first element. Preserve the case list and verify nested outcomes independently. |
-| `packages/redbox-core/test/application/GenerationLaunch.test.ts` | `373:7, 375:7, 417:7, 568:7, 576:7, 577:7, 578:7, 590:7, 591:7, 592:7` | O | Branch may be bypassed. Assert the expected discriminator and outcome for each required branch. |
 | `packages/redbox-core/test/application/GenerationModels.test.ts` | `67:5` | F | Direct array with a definite first element. Preserve the case list and verify nested outcomes independently. |
 | `packages/redbox-core/test/application/GenerationModels.test.ts` | `109:5, 224:5, 245:5` | O | Array expression outside the direct literal rule. Establish fixed case membership or compare the expanded cases with an independent manifest. |
 | `packages/redbox-core/test/application/GenerationProfiles.test.ts` | `248:3, 268:5` | F | Direct array with a definite first element. Preserve the case list and verify nested outcomes independently. |
@@ -771,10 +686,6 @@ Coordinates are one-based line and column. Each row groups a single source and d
 | `packages/redbox-core/test/http/PageArtifacts.test.ts` | `109:7, 453:5, 533:9, 535:11, 583:7, 585:9, 598:11, 606:7` | O | Array expression outside the direct literal rule. Establish fixed case membership or compare the expanded cases with an independent manifest. |
 | `packages/redbox-core/test/http/PageArtifacts.test.ts` | `445:5` | O | Named iterable `pageRoutes` lacks independently verified membership here. Assert expected identities and reject missing cases. |
 | `packages/redbox-core/test/http/PageArtifacts.test.ts` | `675:15` | O | Branch may be bypassed. Assert the expected discriminator and outcome for each required branch. |
-| `packages/redbox-core/test/http/PagesMongo.test.ts` | `76:5` | O | Named iterable `pageRoutes` lacks independently verified membership here. Assert expected identities and reject missing cases. |
-| `packages/redbox-core/test/http/PagesMongo.test.ts` | `79:7, 175:7, 220:7, 223:9, 234:7, 235:7` | O | Branch may be bypassed. Assert the expected discriminator and outcome for each required branch. |
-| `packages/redbox-core/test/http/PagesMongo.test.ts` | `100:5, 211:5` | O | Computed iterable may be empty or partial. Compare selected cases with independent expected identities before iteration. |
-| `packages/redbox-core/test/http/PagesMongo.test.ts` | `168:5, 189:7, 388:5, 414:5` | F | Direct array with a definite first element. Preserve the case list and verify nested outcomes independently. |
 | `packages/redbox-core/test/http/PilotFailuresMongo.test.ts` | `57:5` | O | Named iterable `baseline.cases` lacks independently verified membership here. Assert expected identities and reject missing cases. |
 | `packages/redbox-core/test/http/PilotFailuresMongo.test.ts` | `68:7, 71:14` | O | Branch may be bypassed. Assert the expected discriminator and outcome for each required branch. |
 | `packages/redbox-core/test/http/PilotFailuresMongo.test.ts` | `85:5, 86:7, 103:5, 104:7, 125:5, 184:5, 190:5, 229:5, 256:7, 304:3` | F | Direct array with a definite first element. Preserve the case list and verify nested outcomes independently. |
@@ -864,14 +775,9 @@ Coordinates are one-based line and column. Each row groups a single source and d
 | `packages/redbox-core/test/http/recordApiReads.test.ts` | `31:5, 50:5, 50:39` | F | Direct array with a definite first element. Preserve the case list and verify nested outcomes independently. |
 | `packages/redbox-core/test/http/recordApiReads.test.ts` | `43:9` | O | Branch may be bypassed. Assert the expected discriminator and outcome for each required branch. |
 | `packages/redbox-core/test/http/recordBrowserFailureParity.test.ts` | `22:3, 27:5, 43:11, 74:5, 113:9, 131:9` | F | Direct array with a definite first element. Preserve the case list and verify nested outcomes independently. |
-| `packages/redbox-core/test/http/recordBrowserForms.test.ts` | `22:3, 23:5, 47:7, 257:3, 274:5` | F | Direct array with a definite first element. Preserve the case list and verify nested outcomes independently. |
-| `packages/redbox-core/test/http/recordBrowserForms.test.ts` | `283:9` | O | Branch may be bypassed. Assert the expected discriminator and outcome for each required branch. |
 | `packages/redbox-core/test/http/recordBrowserMutations.test.ts` | `129:5, 145:5, 145:42, 193:5, 210:7, 269:7, 336:5, 336:39, 360:5, 361:7, 378:7, 418:5, 419:7, 498:5, 531:5, 646:5, 731:5, 786:5` | F | Direct array with a definite first element. Preserve the case list and verify nested outcomes independently. |
 | `packages/redbox-core/test/http/recordBrowserMutations.test.ts` | `243:11, 502:7` | O | Branch may be bypassed. Assert the expected discriminator and outcome for each required branch. |
 | `packages/redbox-core/test/http/recordBrowserMutations.test.ts` | `746:5` | O | Array expression outside the direct literal rule. Establish fixed case membership or compare the expanded cases with an independent manifest. |
-| `packages/redbox-core/test/http/recordBrowserPages.test.ts` | `85:3, 117:5, 132:3, 133:5` | F | Direct array with a definite first element. Preserve the case list and verify nested outcomes independently. |
-| `packages/redbox-core/test/http/recordBrowserPages.test.ts` | `92:5, 100:5, 116:3, 156:3` | O | Array expression outside the direct literal rule. Establish fixed case membership or compare the expanded cases with an independent manifest. |
-| `packages/redbox-core/test/http/recordBrowserPages.test.ts` | `139:9` | O | An exit or guard may skip the required assertion. Reject missing prerequisites and require a terminal outcome. |
 | `packages/redbox-core/test/http/recordBrowserReads.test.ts` | `29:3, 36:3, 121:3` | F | Direct array with a definite first element. Preserve the case list and verify nested outcomes independently. |
 | `packages/redbox-core/test/http/recordBrowserReads.test.ts` | `138:7` | O | Branch may be bypassed. Assert the expected discriminator and outcome for each required branch. |
 | `packages/redbox-core/test/http/recordBrowserRows.test.ts` | `230:5, 937:11` | O | Branch may be bypassed. Assert the expected discriminator and outcome for each required branch. |
@@ -1784,15 +1690,6 @@ Coordinates are one-based line and column. Each row groups a single source and d
 | `packages/redbox-mcp/test/McpSetup.test.ts` | `69:5, 250:5` | O | Array expression outside the direct literal rule. Establish fixed case membership or compare the expanded cases with an independent manifest. |
 | `packages/redbox-mcp/test/McpSetup.test.ts` | `77:5, 108:5, 140:5, 238:5, 241:5, 244:5, 265:5, 267:7` | F | Direct array with a definite first element. Preserve the case list and verify nested outcomes independently. |
 | `packages/redbox-mcp/test/McpSetup.test.ts` | `120:5` | O | Named iterable `admin` lacks independently verified membership here. Assert expected identities and reject missing cases. |
-| `packages/redbox-mcp/test/NativeExtension.test.ts` | `119:5` | O | Named iterable `routes` lacks independently verified membership here. Assert expected identities and reject missing cases. |
-| `packages/redbox-mcp/test/NativeExtension.test.ts` | `120:7, 191:9, 218:7` | O | Branch may be bypassed. Assert the expected discriminator and outcome for each required branch. |
-| `packages/redbox-mcp/test/NativeExtension.test.ts` | `128:5` | O | Array expression outside the direct literal rule. Establish fixed case membership or compare the expanded cases with an independent manifest. |
-| `packages/redbox-mcp/test/NativeExtension.test.ts` | `132:7, 167:5, 168:7, 213:5, 295:5, 304:5, 316:5, 328:5` | F | Direct array with a definite first element. Preserve the case list and verify nested outcomes independently. |
-| `packages/redbox-mcp/test/ReportingMcp.test.ts` | `117:7` | O | Named iterable `tools` lacks independently verified membership here. Assert expected identities and reject missing cases. |
-| `packages/redbox-mcp/test/ReportingMcp.test.ts` | `150:7, 325:5, 337:5, 422:7, 435:7, 536:5, 608:5, 620:5, 860:3` | F | Direct array with a definite first element. Preserve the case list and verify nested outcomes independently. |
-| `packages/redbox-mcp/test/ReportingMcp.test.ts` | `258:5, 457:5, 478:5, 594:5` | O | Array expression outside the direct literal rule. Establish fixed case membership or compare the expanded cases with an independent manifest. |
-| `packages/redbox-mcp/test/ReportingMcp.test.ts` | `771:7` | O | Named iterable `deniedPreflights` lacks independently verified membership here. Assert expected identities and reject missing cases. |
-| `packages/redbox-mcp/test/ReportingMcp.test.ts` | `833:13` | O | Branch may be bypassed. Assert the expected discriminator and outcome for each required branch. |
 | `packages/sails-hook-redbox-pdfgen/test/unit/PDFService.audit.test.ts` | `145:7` | F | Direct array with a definite first element. Preserve the case list and verify nested outcomes independently. |
 | `packages/sails-hook-redbox-pdfgen/test/unit/PDFService.audit.test.ts` | `832:5` | O | Branch may be bypassed. Assert the expected discriminator and outcome for each required branch. |
 | `packages/sails-hook-redbox-pdfgen/test/unit/PDFService.test.ts` | `194:3, 215:3, 312:3, 411:3, 569:3` | F | Direct array with a definite first element. Preserve the case list and verify nested outcomes independently. |
@@ -2175,7 +2072,6 @@ Coordinates are one-based line and column. Each row groups a single source and d
 | `test/playwright/apps/audit-and-harvest.spec.ts` | `44:3` | O | Branch may be bypassed. Assert the expected discriminator and outcome for each required branch. |
 | `test/playwright/apps/configuration-editors.spec.ts` | `52:3, 138:3, 140:5` | O | Branch may be bypassed. Assert the expected discriminator and outcome for each required branch. |
 | `test/playwright/apps/dashboard-and-search.spec.ts` | `53:3` | O | Loop bounds may allow zero iterations. Assert the expected index set and completion count. |
-| `test/playwright/apps/deleted-records.spec.ts` | `7:3` | O | Array expression outside the direct literal rule. Establish fixed case membership or compare the expanded cases with an independent manifest. |
 | `test/playwright/apps/reports-and-export.spec.ts` | `18:5, 42:5, 78:5` | O | Branch may be bypassed. Assert the expected discriminator and outcome for each required branch. |
 | `test/playwright/apps/reports-and-export.spec.ts` | `38:3` | F | Direct array with a definite first element. Preserve the case list and verify nested outcomes independently. |
 | `test/playwright/apps/startup.spec.ts` | `13:1` | O | Named iterable `anonymousEntries` lacks independently verified membership here. Assert expected identities and reject missing cases. |
@@ -2187,9 +2083,6 @@ Coordinates are one-based line and column. Each row groups a single source and d
 | `test/playwright/checkbox-with-details.spec.ts` | `209:5, 571:3` | O | An exit or guard may skip the required assertion. Reject missing prerequisites and require a terminal outcome. |
 | `test/playwright/checkbox-with-details.spec.ts` | `217:7` | O | Unexpected success may bypass the catch. Require rejection or a thrown error and verify its identity. |
 | `test/playwright/checkbox-with-details.spec.ts` | `558:3, 667:5` | F | Direct array with a definite first element. Preserve the case list and verify nested outcomes independently. |
-| `test/playwright/email-templates.spec.ts` | `44:7, 55:7, 118:7, 189:5, 191:5, 557:5` | O | Branch may be bypassed. Assert the expected discriminator and outcome for each required branch. |
-| `test/playwright/email-templates.spec.ts` | `409:5` | O | Named iterable `recordTypes` lacks independently verified membership here. Assert expected identities and reject missing cases. |
-| `test/playwright/email-templates.spec.ts` | `410:7` | O | Named iterable `target.stages` lacks independently verified membership here. Assert expected identities and reject missing cases. |
 | `test/playwright/forms/behaviours.spec.ts` | `77:1` | F | Nonempty literal input matrix (including local aliases); assertions do not depend on discovered output to select the cases. |
 | `test/playwright/forms/components-integrations.spec.ts` | `16:5` | F | Nonempty literal input matrix (including local aliases); assertions do not depend on discovered output to select the cases. |
 | `test/playwright/forms/components-integrations.spec.ts` | `111:3` | G | Required precondition/discriminator, exhaustive fixed-scenario branch, rejection sentinel, or asserted final outcome prevents successful omission of the stated checks. |
@@ -2239,12 +2132,6 @@ Coordinates are one-based line and column. Each row groups a single source and d
 | `test/tooling/saved-grid-runner.test.cjs` | `17:3` | O | Array expression outside the direct literal rule. Establish fixed case membership or compare the expanded cases with an independent manifest. |
 | `test/tooling/saved-grid-runner.test.cjs` | `29:3, 37:3, 89:3, 91:3` | F | Direct array with a definite first element. Preserve the case list and verify nested outcomes independently. |
 | `test/tooling/saved-grid-runner.test.cjs` | `115:5` | O | Branch may be bypassed. Assert the expected discriminator and outcome for each required branch. |
-
-## F2 additional sites
-
-<!-- prettier-ignore -->
-| Source (repository relative) | Sites (line:column) | Class | Basis / required disposition |
-| --- | --- | --- | --- |
 | `packages/redbox-core/test/http/fastify/F1LifecycleParity.test.ts` | `116:3` | F | Direct nonempty array at the loop. Fixed iteration input only. |
 | `packages/redbox-core/test/http/fastify/composition.test.ts` | `108:3, 146:9, 242:5, 267:5, 405:3` | F | Direct nonempty array at the loop. Fixed iteration input only. |
 | `packages/redbox-core/test/http/fastify/composition.test.ts` | `252:5, 303:3` | O | Verify expected membership and require the loop body to run for every intended case. |
@@ -2260,19 +2147,6 @@ Coordinates are one-based line and column. Each row groups a single source and d
 | `packages/redbox-core/test/http/fastify/inventory-overlaps.test.ts` | `125:9` | O | Require the intended branch and an independent assertion for each expected outcome. |
 | `packages/redbox-core/test/http/fastify/registration.test.ts` | `260:3, 293:3, 316:3, 325:3, 354:3` | F | Direct nonempty array at the loop. Fixed iteration input only. |
 | `packages/redbox-core/test/http/fastify/registration.test.ts` | `377:5` | O | Verify expected membership and require the loop body to run for every intended case. |
-| `packages/redbox-core/test/http/fastify/routes-differential.test.ts` | `259:3, 487:3, 492:9, 526:3, 541:9, 547:11, 642:9, 670:7, 679:11, 680:13, 733:9, 734:11, 756:17, 757:19, 813:3, 814:5, 815:7, 884:3, 992:11, 1010:11, 1346:9, 1362:5, 1424:9, 1459:3, 1509:15, 1510:17, 1512:19` | O | Verify expected membership and require the loop body to run for every intended case. |
-| `packages/redbox-core/test/http/fastify/routes-differential.test.ts` | `451:3, 562:13, 566:13, 569:15, 571:13, 578:15, 658:15, 661:15, 697:15, 700:15, 1220:11, 1258:13, 1526:21, 1527:21` | O | Require the intended branch and an independent assertion for each expected outcome. |
-| `packages/redbox-core/test/http/fastify/routes-differential.test.ts` | `572:13, 597:3, 604:3, 614:9, 622:11, 643:11, 730:3, 731:5, 735:13, 816:9, 817:11, 818:13, 840:19, 885:5, 886:7, 887:9, 888:11, 931:3, 932:5, 938:11, 939:13, 949:11, 1018:13, 1035:7, 1036:9, 1055:15, 1070:5, 1085:3, 1100:9, 1101:11, 1113:3, 1118:9, 1182:3, 1212:3, 1213:5, 1214:7, 1278:7, 1314:3, 1381:5, 1404:3, 1460:5, 1461:7, 1462:9, 1549:3, 1550:5, 1551:7, 1564:7, 1594:13, 1595:15, 1620:3` | F | Direct nonempty array at the loop. Fixed iteration input only. |
-| `packages/redbox-core/test/http/fastify/routes-differential.test.ts` | `749:17, 833:19, 902:17, 1050:15, 1469:15` | O | Force the expected error and require rejection if the operation succeeds. |
-| `packages/redbox-core/test/http/fastify/routes.test.ts` | `96:5, 158:7, 203:3, 231:3, 285:7, 298:7, 309:7, 321:3, 324:9, 337:7, 346:3, 387:5, 388:7, 396:3, 418:3, 426:5, 432:5, 437:3, 438:5, 439:7, 447:11, 457:3, 512:5, 528:5, 570:3, 621:5, 639:5, 754:5, 762:5, 763:7, 823:9` | F | Direct nonempty array at the loop. Fixed iteration input only. |
-| `packages/redbox-core/test/http/fastify/routes.test.ts` | `110:5, 123:5, 150:5, 239:3, 252:9, 261:13, 382:3, 384:7, 408:9` | O | Verify expected membership and require the loop body to run for every intended case. |
-| `packages/redbox-core/test/http/fastify/routes.test.ts` | `162:7, 259:11, 262:15, 263:15, 266:13, 411:11, 534:7, 583:9` | O | Require the intended branch and an independent assertion for each expected outcome. |
-
-## F3 reviewed sites
-
-<!-- prettier-ignore -->
-| Source (repository relative) | Sites (line:column) | Class | Basis / required disposition |
-| --- | --- | --- | --- |
 | `packages/redbox-core/test/config/companionDefaults.test.ts` | `63:3` | O | Assert the expected keys and cardinality independently before iterating actual entries. |
 | `packages/redbox-core/test/config/companionDefaults.test.ts` | `76:5` | O | Check each tuple, fixture or computed entry against the required cases and prove the body runs. |
 | `packages/redbox-core/test/extensions/v2-csrf.test.ts` | `63:3` | F | Direct nonempty scalar array at this for-of. Only the input cardinality is established. |
@@ -2281,10 +2155,6 @@ Coordinates are one-based line and column. Each row groups a single source and d
 | `packages/redbox-core/test/extensions/v2-metadata.test.ts` | `168:5, 226:7` | O | Check each tuple, fixture or computed entry against the required cases and prove the body runs. |
 | `packages/redbox-core/test/extensions/v2-metadata.test.ts` | `182:7, 210:5` | O | Require the intended collection membership and an assertion per case. Reject empty or filtered-away inputs. |
 | `packages/redbox-core/test/extensions/v2-metadata.test.ts` | `346:11` | O | Force failure, verify its identity and reject unexpected success independently of this handler. |
-| `packages/redbox-core/test/extensions/v2.test.ts` | `169:5, 171:5` | O | Require the intended collection membership and an assertion per case. Reject empty or filtered-away inputs. |
-| `packages/redbox-core/test/extensions/v2.test.ts` | `173:5, 405:7, 421:3` | F | Direct nonempty scalar array at this for-of. Only the input cardinality is established. |
-| `packages/redbox-core/test/extensions/v2.test.ts` | `335:5` | O | Check each tuple, fixture or computed entry against the required cases and prove the body runs. |
-| `packages/redbox-core/test/extensions/v2.test.ts` | `434:3` | O | Check independent route and method membership, policy order, denial outcomes and replacement ownership before comparing implementations. |
 | `packages/redbox-core/test/http/fastify/FastifyClose.test.ts` | `393:7, 683:11, 757:9, 912:13, 917:20, 951:7, 1123:17, 1275:30, 1287:21, 1431:7, 1445:9, 1488:11, 1819:7, 2176:7, 2507:7, 2514:9, 2517:11, 2533:9, 2555:7, 2557:7, 2564:7, 2643:9, 2670:9, 2674:9, 2679:9, 2682:16, 2687:11, 2688:11, 2939:13, 2942:15, 3110:13, 3118:13, 3124:13, 3129:13, 3131:13, 3132:13, 3134:13, 3157:7, 3159:7, 3320:11, 3360:7` | O | Exercise each intended outcome and assert the discriminator independently of this branch. |
 | `packages/redbox-core/test/http/fastify/FastifyClose.test.ts` | `514:3, 591:7, 682:9, 726:3, 811:3, 812:5, 890:3, 1098:3, 1181:3, 1248:3, 1351:3, 1457:3, 1553:3, 1633:3, 1737:3, 1790:3, 1907:3, 2135:3, 2194:3, 2584:3, 2697:3, 2851:3, 2852:5, 2853:7, 2854:9, 3048:3, 3253:3, 3376:3, 3437:7, 3460:3` | F | Direct nonempty scalar array at this for-of. Only the input cardinality is established. |
 | `packages/redbox-core/test/http/fastify/FastifyClose.test.ts` | `515:5, 608:3, 653:13, 705:3, 750:3, 751:5, 1099:5, 1249:5, 2265:5, 2428:3, 2665:3, 2960:3, 2961:5, 3111:15, 3183:3` | O | Verify all ownership and shutdown scenarios against the required case list, including failures and retries. |
@@ -2311,13 +2181,6 @@ Coordinates are one-based line and column. Each row groups a single source and d
 | `packages/redbox-core/test/http/fastify/PilotMongo.test.ts` | `124:5, 235:11, 364:9` | O | Check each tuple, fixture or computed entry against the required cases and prove the body runs. |
 | `packages/redbox-core/test/http/fastify/PilotMongo.test.ts` | `160:11` | O | Check independent route and method membership, policy order, denial outcomes and replacement ownership before comparing implementations. |
 | `packages/redbox-core/test/http/fastify/PilotMongo.test.ts` | `190:9` | O | Require the intended collection membership and an assertion per case. Reject empty or filtered-away inputs. |
-| `packages/redbox-core/test/http/fastify/authenticationDifferential.test.ts` | `69:3, 162:11, 194:11, 203:11, 379:11, 516:11, 527:11, 711:11, 716:13, 874:13, 880:13, 933:13, 943:15, 948:15, 958:13` | O | Exercise each intended outcome and assert the discriminator independently of this branch. |
-| `packages/redbox-core/test/http/fastify/authenticationDifferential.test.ts` | `148:5, 498:5` | O | Check each tuple, fixture or computed entry against the required cases and prove the body runs. |
-| `packages/redbox-core/test/http/fastify/authenticationDifferential.test.ts` | `167:5, 326:5, 356:5, 408:5, 439:9, 478:5, 549:5, 663:5, 677:5, 709:9, 727:11, 787:5, 789:9, 838:5, 863:9, 968:7, 1011:5, 1013:9, 1055:7, 1072:5, 1075:9, 1097:13` | F | Direct nonempty scalar array at this for-of. Only the input cardinality is established. |
-| `packages/redbox-core/test/http/fastify/companionMongo.test.ts` | `149:1, 463:1, 466:5` | F | Direct nonempty scalar array at this for-of. Only the input cardinality is established. |
-| `packages/redbox-core/test/http/fastify/companionMongo.test.ts` | `175:7, 265:9, 272:7, 297:7, 322:5, 425:7, 474:11` | O | Exercise each intended outcome and assert the discriminator independently of this branch. |
-| `packages/redbox-core/test/http/fastify/companionMongo.test.ts` | `259:5` | O | Require the intended collection membership and an assertion per case. Reject empty or filtered-away inputs. |
-| `packages/redbox-core/test/http/fastify/companionMongo.test.ts` | `263:9` | O | Force the guarded path and prove early exit or skip cannot omit required later assertions. |
 | `packages/redbox-core/test/http/fastify/companionPortalProcess.ts` | `51:5, 198:7, 202:7, 205:9, 334:7` | O | Exercise each intended outcome and assert the discriminator independently of this branch. |
 | `packages/redbox-core/test/http/fastify/companionPortalProcess.ts` | `75:11` | O | Force the guarded path and prove early exit or skip cannot omit required later assertions. |
 | `packages/redbox-core/test/http/fastify/companionPortalProcess.ts` | `187:13` | F | Direct nonempty scalar array at this for-of. Only the input cardinality is established. |
@@ -2349,7 +2212,6 @@ Coordinates are one-based line and column. Each row groups a single source and d
 | `packages/redbox-core/test/http/fastify/installedPilot.ts` | `156:7, 158:7, 252:5, 351:5` | O | Require the intended collection membership and an assertion per case. Reject empty or filtered-away inputs. |
 | `packages/redbox-core/test/http/fastify/installedPilot.ts` | `347:7` | O | Force failure, verify its identity and reject unexpected success independently of this handler. |
 | `packages/redbox-core/test/http/fastify/installedPilotTypes.test.ts` | `4:3` | O | Check each tuple, fixture or computed entry against the required cases and prove the body runs. |
-| `packages/redbox-core/test/http/fastify/oidcFixture.ts` | `33:7, 50:7, 52:7, 81:7` | O | Force the guarded path and prove early exit or skip cannot omit required later assertions. |
 | `packages/redbox-core/test/http/fastify/pilotMongoFixture.ts` | `42:3` | O | Force the guarded path and prove early exit or skip cannot omit required later assertions. |
 | `packages/redbox-core/test/http/fastify/pilotMongoFixture.ts` | `301:5` | O | Require the intended collection membership and an assertion per case. Reject empty or filtered-away inputs. |
 | `packages/redbox-core/test/http/fastify/pilotPins.test.ts` | `16:3, 27:7` | F | Direct nonempty scalar array at this for-of. Only the input cardinality is established. |
@@ -2418,24 +2280,6 @@ Coordinates are one-based line and column. Each row groups a single source and d
 | `packages/redbox-core/test/http/fastify/sessionLifecycleDifferential.test.ts` | `148:7, 209:11, 212:13, 220:18, 242:9, 254:9, 257:9` | O | Exercise each intended outcome and assert the discriminator independently of this branch. |
 | `packages/redbox-core/test/http/fastify/sessionLifecycleDifferential.test.ts` | `411:5` | F | Direct nonempty scalar array at this for-of. Only the input cardinality is established. |
 | `packages/redbox-core/test/http/fastify/sessionMatrix.ts` | `14:3` | O | Require an iteration witness, completion bound and independent final outcome. |
-| `support/specs/fastify-migration/evidence/FM-002.test.cjs` | `42:5, 88:5, 102:7, 111:5, 142:9, 210:5, 280:7, 308:5, 532:5, 616:5` | O | Require the intended collection membership and an assertion per case. Reject empty or filtered-away inputs. |
-| `support/specs/fastify-migration/evidence/FM-002.test.cjs` | `49:5, 57:5, 140:7, 166:5, 458:5, 461:5, 469:5, 661:5, 712:7` | O | Check each tuple, fixture or computed entry against the required cases and prove the body runs. |
-| `support/specs/fastify-migration/evidence/FM-002.test.cjs` | `62:5, 113:5, 170:7, 252:7, 276:5, 569:5, 622:5, 695:5, 711:5, 724:5, 742:5` | F | Direct nonempty scalar array at this for-of. Only the input cardinality is established. |
-| `support/specs/fastify-migration/evidence/FM-002.test.cjs` | `99:5, 107:5, 108:5, 235:5, 248:5, 359:7` | O | Check independent route and method membership, policy order, denial outcomes and replacement ownership before comparing implementations. |
-| `support/specs/fastify-migration/evidence/FM-002.test.cjs` | `374:9` | O | Exercise each intended outcome and assert the discriminator independently of this branch. |
-| `support/specs/fastify-migration/evidence/FM-002.test.cjs` | `446:7` | O | Force the guarded path and prove early exit or skip cannot omit required later assertions. |
-| `support/specs/fastify-migration/evidence/FM-002.test.cjs` | `752:5` | O | Assert the expected keys and cardinality independently before iterating actual entries. |
-
-## F4 reviewed sites
-
-<!-- prettier-ignore -->
-| Source (repository relative) | Sites (line:column) | Class | Basis / required disposition |
-| --- | --- | --- | --- |
-| `packages/redbox-core/test/configuration/legacyAcceptance.test.ts` | `63:3, 90:5, 148:5, 192:5, 207:7, 217:5, 333:5, 473:5` | F | Direct nonempty scalar array at this for-of. Only the input cardinality is established. |
-| `packages/redbox-core/test/configuration/legacyAcceptance.test.ts` | `114:9, 209:7, 284:5, 321:5, 409:3` | O | Check each tuple, fixture or computed entry against the required cases and prove the body runs. Check list limits and dispatch, vocabulary selection, public configuration redaction, URI rules, email and OIDC controls against independent cases. |
-| `packages/redbox-core/test/configuration/legacyAcceptance.test.ts` | `168:7` | O | Exercise each intended outcome and assert the discriminator independently of this branch. Check list limits and dispatch, vocabulary selection, public configuration redaction, URI rules, email and OIDC controls against independent cases. |
-| `packages/redbox-core/test/configuration/legacyAcceptance.test.ts` | `432:3, 560:3` | O | Assert the expected keys and cardinality independently before iterating actual entries. Check list limits and dispatch, vocabulary selection, public configuration redaction, URI rules, email and OIDC controls against independent cases. |
-| `packages/redbox-core/test/configuration/legacyAcceptance.test.ts` | `512:5, 518:12` | O | Require the intended collection membership and an assertion per case. Reject empty or filtered-away inputs. Check list limits and dispatch, vocabulary selection, public configuration redaction, URI rules, email and OIDC controls against independent cases. |
 | `packages/redbox-core/test/helpers/retainedNamedQueryParameters.ts` | `145:7, 154:7` | O | Assert the expected keys and cardinality independently before iterating actual entries. Check both operand guards, defaults, typed errors and dispatch counts for each input. |
 | `packages/redbox-core/test/helpers/retainedNamedQueryParameters.ts` | `158:9, 162:9, 173:9, 182:9` | O | Force the guarded path and prove early exit or skip cannot omit required later assertions. Check both operand guards, defaults, typed errors and dispatch counts for each input. |
 | `packages/redbox-core/test/http/fastify/G3Mongo.test.ts` | `51:9, 60:11` | O | Check independent route and method membership, policy order, denial outcomes and replacement ownership before comparing implementations. Check each provider, actor, version and denial path against independent controls. |
@@ -2450,10 +2294,6 @@ Coordinates are one-based line and column. Each row groups a single source and d
 | `packages/redbox-core/test/http/fastify/IdentityAdministrationDifferentialMongo.test.ts` | `641:7, 820:9, 986:13, 1135:34, 1168:3, 1243:7, 1305:9, 1309:3` | O | Require the intended collection membership and an assertion per case. Reject empty or filtered-away inputs. Check each provider, actor, version and denial path against independent controls. |
 | `packages/redbox-core/test/http/fastify/IntegrationBrunoMongo.test.ts` | `16:3` | F | Direct nonempty scalar array at this for-of. Only the input cardinality is established. |
 | `packages/redbox-core/test/http/fastify/IntegrationBrunoMongo.test.ts` | `27:9, 30:11, 120:9, 122:9, 134:13` | O | Exercise each intended outcome and assert the discriminator independently of this branch. Check the expected script and request set, actual execution, failed checks and skipped rows. |
-| `packages/redbox-core/test/http/fastify/IntegrationDifferentialMongo.test.ts` | `130:3, 257:3, 259:5, 284:3, 286:3, 295:3, 420:11` | O | Force the guarded path and prove early exit or skip cannot omit required later assertions. Check each provider, actor, version and denial path against independent controls. |
-| `packages/redbox-core/test/http/fastify/IntegrationDifferentialMongo.test.ts` | `176:3, 186:5, 197:7, 213:3, 217:5, 221:3, 225:3, 236:3, 243:3, 245:5, 247:3, 249:3, 251:3, 261:7, 267:5, 269:3, 270:5, 278:5, 282:5, 300:5, 302:7, 303:7, 304:7, 305:7, 306:7, 307:7, 308:7, 311:3, 320:3, 324:3, 328:3, 336:5, 339:7, 480:15, 524:15, 553:15, 556:17, 566:17, 573:17, 576:15, 583:15, 585:17, 594:19, 600:21, 611:17, 627:15, 642:15, 646:17` | O | Exercise each intended outcome and assert the discriminator independently of this branch. Check each provider, actor, version and denial path against independent controls. |
-| `packages/redbox-core/test/http/fastify/IntegrationDifferentialMongo.test.ts` | `195:5, 419:9, 448:13, 701:3` | O | Require the intended collection membership and an assertion per case. Reject empty or filtered-away inputs. Check each provider, actor, version and denial path against independent controls. |
-| `packages/redbox-core/test/http/fastify/IntegrationDifferentialMongo.test.ts` | `418:7, 567:19, 570:19, 586:19` | F | Direct nonempty scalar array at this for-of. Only the input cardinality is established. |
 | `packages/redbox-core/test/http/fastify/IntegrationLifecycleMongo.test.ts` | `14:3, 18:9` | F | Direct nonempty scalar array at this for-of. Only the input cardinality is established. |
 | `packages/redbox-core/test/http/fastify/MetadataDifferentialMongo.test.ts` | `461:5, 609:5` | O | Require the intended collection membership and an assertion per case. Reject empty or filtered-away inputs. Check all hosts and versions, consumer call counts, denial and fault bytes, saved revisions and audit effects. |
 | `packages/redbox-core/test/http/fastify/MetadataDifferentialMongo.test.ts` | `548:7, 550:7, 619:9, 625:9, 633:9, 636:11, 646:9, 657:9, 659:9, 671:9` | O | Exercise each intended outcome and assert the discriminator independently of this branch. Check all hosts and versions, consumer call counts, denial and fault bytes, saved revisions and audit effects. |
@@ -2469,11 +2309,6 @@ Coordinates are one-based line and column. Each row groups a single source and d
 | `packages/redbox-core/test/http/fastify/PreparedRequestDifferentialMongo.test.ts` | `35:7` | F | Direct nonempty scalar array at this for-of. Only the input cardinality is established. |
 | `packages/redbox-core/test/http/fastify/PreparedRequestDifferentialMongo.test.ts` | `62:13, 83:17, 86:19, 158:3` | O | Require the intended collection membership and an assertion per case. Reject empty or filtered-away inputs. Check parser ordering, response behavior and failure handling on each transport. |
 | `packages/redbox-core/test/http/fastify/PreparedRequestDifferentialMongo.test.ts` | `89:17, 129:15, 130:20` | O | Exercise each intended outcome and assert the discriminator independently of this branch. Check parser ordering, response behavior and failure handling on each transport. |
-| `packages/redbox-core/test/http/fastify/ReadDifferentialMongo.test.ts` | `184:7, 185:9, 256:3, 258:7, 259:9, 781:7, 816:13, 825:11, 835:13, 993:3, 994:5` | O | Require the intended collection membership and an assertion per case. Reject empty or filtered-away inputs. Verify all three hosts, scoped sessions, query refusals, saved revisions and unchanged stored data. |
-| `packages/redbox-core/test/http/fastify/ReadDifferentialMongo.test.ts` | `257:5` | O | Check independent route and method membership, policy order, denial outcomes and replacement ownership before comparing implementations. Verify all three hosts, scoped sessions, query refusals, saved revisions and unchanged stored data. |
-| `packages/redbox-core/test/http/fastify/ReadDifferentialMongo.test.ts` | `267:13, 813:11, 936:17, 938:19, 939:19, 942:17, 1032:11, 1050:11, 1079:11, 1084:13, 1096:13, 1108:15, 1116:11, 1121:13, 1129:9, 1136:11, 1146:11, 1153:9, 1157:9, 1171:9, 1176:9, 1182:9, 1187:9, 1195:9, 1201:9, 1202:9, 1212:9, 1217:9, 1219:11, 1223:11, 1225:13, 1229:15, 1233:11, 1238:9, 1242:9, 1246:9, 1247:9, 1251:9, 1252:9, 1256:9, 1258:9, 1270:9` | O | Exercise each intended outcome and assert the discriminator independently of this branch. Verify all three hosts, scoped sessions, query refusals, saved revisions and unchanged stored data. |
-| `packages/redbox-core/test/http/fastify/ReadDifferentialMongo.test.ts` | `551:3, 552:3, 555:3, 558:3, 559:3, 561:3, 562:3, 566:3, 574:3, 576:3, 577:3, 578:3, 579:3, 861:15, 998:9, 1000:11, 1009:11, 1021:11, 1046:9, 1055:11, 1064:11, 1113:9` | O | Force the guarded path and prove early exit or skip cannot omit required later assertions. Verify all three hosts, scoped sessions, query refusals, saved revisions and unchanged stored data. |
-| `packages/redbox-core/test/http/fastify/ReadDifferentialMongo.test.ts` | `1214:11` | F | Direct nonempty scalar array at this for-of. Only the input cardinality is established. |
 | `packages/redbox-core/test/http/fastify/ReadStreamsMongo.test.ts` | `111:7, 192:3, 263:3, 264:5, 265:7, 266:9, 398:3, 399:5, 400:7, 401:9, 402:11` | F | Direct nonempty scalar array at this for-of. Only the input cardinality is established. |
 | `packages/redbox-core/test/http/fastify/ReadStreamsMongo.test.ts` | `132:3, 164:7` | O | Require the intended collection membership and an assertion per case. Reject empty or filtered-away inputs. Check byte counts, partial writes, aborts and resource release before and after headers. |
 | `packages/redbox-core/test/http/fastify/ReadStreamsMongo.test.ts` | `137:7, 142:7, 167:9, 169:14, 178:7, 356:15, 360:15, 442:17` | O | Exercise each intended outcome and assert the discriminator independently of this branch. Check byte counts, partial writes, aborts and resource release before and after headers. |
@@ -2485,14 +2320,6 @@ Coordinates are one-based line and column. Each row groups a single source and d
 | `packages/redbox-core/test/http/fastify/apiBruno.ts` | `63:7, 114:5` | O | Exercise each intended outcome and assert the discriminator independently of this branch. Check the expected script and request set, actual execution, failed checks and skipped rows. |
 | `packages/redbox-core/test/http/fastify/apiBruno.ts` | `105:5` | O | Require the intended collection membership and an assertion per case. Reject empty or filtered-away inputs. Check the expected script and request set, actual execution, failed checks and skipped rows. |
 | `packages/redbox-core/test/http/fastify/fixtures/retained-f3.cjs` | `35:1` | O | Exercise each intended outcome and assert the discriminator independently of this branch. Verify fixture identity, setup, actual mount and teardown, including failure paths. |
-| `packages/redbox-core/test/http/fastify/hooks.test.ts` | `225:3, 592:3` | O | Require the intended collection membership and an assertion per case. Reject empty or filtered-away inputs. Compare independent registration and policy inventories, including aliases and replacements. |
-| `packages/redbox-core/test/http/fastify/hooks.test.ts` | `264:5, 532:15, 658:5` | O | Check each tuple, fixture or computed entry against the required cases and prove the body runs. Compare independent registration and policy inventories, including aliases and replacements. |
-| `packages/redbox-core/test/http/fastify/hooks.test.ts` | `368:3, 421:3, 422:5, 517:3, 530:15, 628:5, 681:3, 748:3, 894:3, 956:3` | F | Direct nonempty scalar array at this for-of. Only the input cardinality is established. |
-| `packages/redbox-core/test/http/fastify/hooks.test.ts` | `544:15, 571:7, 693:7` | O | Exercise each intended outcome and assert the discriminator independently of this branch. Compare independent registration and policy inventories, including aliases and replacements. |
-| `packages/redbox-core/test/http/fastify/identityAdministrationBindings.test.ts` | `41:5` | O | Check independent route and method membership, policy order, denial outcomes and replacement ownership before comparing implementations. Compare independent registration and policy inventories, including aliases and replacements. |
-| `packages/redbox-core/test/http/fastify/identityAdministrationBindings.test.ts` | `51:5, 88:7` | O | Require the intended collection membership and an assertion per case. Reject empty or filtered-away inputs. Compare independent registration and policy inventories, including aliases and replacements. |
-| `packages/redbox-core/test/http/fastify/identityAdministrationBindings.test.ts` | `79:7` | O | Check each tuple, fixture or computed entry against the required cases and prove the body runs. Compare independent registration and policy inventories, including aliases and replacements. |
-| `packages/redbox-core/test/http/fastify/identityAdministrationBindings.test.ts` | `97:7, 102:7` | O | Exercise each intended outcome and assert the discriminator independently of this branch. Compare independent registration and policy inventories, including aliases and replacements. |
 | `packages/redbox-core/test/http/fastify/integrationBindings.test.ts` | `51:5` | O | Assert the expected keys and cardinality independently before iterating actual entries. Compare independent registration and policy inventories, including aliases and replacements. |
 | `packages/redbox-core/test/http/fastify/integrationBindings.test.ts` | `82:5, 134:7` | O | Require the intended collection membership and an assertion per case. Reject empty or filtered-away inputs. Compare independent registration and policy inventories, including aliases and replacements. |
 | `packages/redbox-core/test/http/fastify/integrationBindings.test.ts` | `114:7, 146:7, 188:9, 365:9` | O | Exercise each intended outcome and assert the discriminator independently of this branch. Compare independent registration and policy inventories, including aliases and replacements. |
@@ -2502,7 +2329,6 @@ Coordinates are one-based line and column. Each row groups a single source and d
 | `packages/redbox-core/test/http/fastify/integrationDifferentialSupport.ts` | `176:5, 177:5, 178:5, 179:5, 180:5, 198:5` | O | Force the guarded path and prove early exit or skip cannot omit required later assertions. Verify fixture identity, setup, actual mount and teardown, including failure paths. |
 | `packages/redbox-core/test/http/fastify/integrationLocalPorts.ts` | `70:3` | F | The fixed apply and outcome pair installs two stubs. Verify each callback runs with the expected actor and preview ID separately. |
 | `packages/redbox-core/test/http/fastify/integrationLocalPorts.ts` | `127:11, 131:13` | O | Exercise each intended outcome and assert the discriminator independently of this branch. Require successful image GET and HEAD responses, PNG bytes, length and cache headers. Exercise weak ETag validation explicitly. |
-| `packages/redbox-core/test/http/fastify/integrationProviderFixture.ts` | `25:5` | O | Force the guarded path and prove early exit or skip cannot omit required later assertions. Verify fixture identity, setup, actual mount and teardown, including failure paths. |
 | `packages/redbox-core/test/http/fastify/loggingSurvival.test.ts` | `98:3, 99:5, 238:5` | O | Require the intended collection membership and an assertion per case. Reject empty or filtered-away inputs. Check parser ordering, response behavior and failure handling on each transport. |
 | `packages/redbox-core/test/http/fastify/loggingSurvival.test.ts` | `113:11, 194:3, 395:3, 396:5, 547:3, 548:5, 568:3, 650:3` | F | Direct nonempty scalar array at this for-of. Only the input cardinality is established. |
 | `packages/redbox-core/test/http/fastify/loggingSurvival.test.ts` | `138:3, 618:3` | O | Check each tuple, fixture or computed entry against the required cases and prove the body runs. Check parser ordering, response behavior and failure handling on each transport. |
@@ -2524,11 +2350,6 @@ Coordinates are one-based line and column. Each row groups a single source and d
 | `packages/redbox-core/test/http/fastify/namedQueryParameters.test.ts` | `11:5, 31:7, 46:7, 53:7, 60:7` | O | Check each tuple, fixture or computed entry against the required cases and prove the body runs. Check both operand guards, defaults, typed errors and dispatch counts for each input. |
 | `packages/redbox-core/test/http/fastify/namedQueryParameters.test.ts` | `26:5, 36:3, 44:3, 45:5, 52:5, 58:3, 59:5, 65:3, 75:3, 80:7, 94:5` | F | Direct nonempty scalar array at this for-of. Only the input cardinality is established. |
 | `packages/redbox-core/test/http/fastify/namedQueryParameters.test.ts` | `30:5` | O | Exercise each intended outcome and assert the discriminator independently of this branch. Check both operand guards, defaults, typed errors and dispatch counts for each input. |
-| `packages/redbox-core/test/http/fastify/productionCompositionInputs.ts` | `101:9` | O | Check independent route and method membership, policy order, denial outcomes and replacement ownership before comparing implementations. Verify fixture identity, setup, actual mount and teardown, including failure paths. |
-| `packages/redbox-core/test/http/fastify/productionCompositionInputs.ts` | `230:9` | O | Require the intended collection membership and an assertion per case. Reject empty or filtered-away inputs. Verify fixture identity, setup, actual mount and teardown, including failure paths. |
-| `packages/redbox-core/test/http/fastify/productionCompositionInputs.ts` | `272:9, 280:9, 304:9, 311:9` | F | Direct nonempty scalar array at this for-of. Only the input cardinality is established. |
-| `packages/redbox-core/test/http/fastify/productionCompositionInputs.ts` | `291:9, 426:9` | O | Assert the expected keys and cardinality independently before iterating actual entries. Verify fixture identity, setup, actual mount and teardown, including failure paths. |
-| `packages/redbox-core/test/http/fastify/productionPilotFixture.ts` | `59:3, 64:3, 96:5, 262:5` | O | Exercise each intended outcome and assert the discriminator independently of this branch. Verify fixture identity, setup, actual mount and teardown, including failure paths. |
 | `packages/redbox-core/test/http/fastify/readBindings.test.ts` | `65:5, 102:7` | O | Require the intended collection membership and an assertion per case. Reject empty or filtered-away inputs. Compare independent registration and policy inventories, including aliases and replacements. |
 | `packages/redbox-core/test/http/fastify/readBindings.test.ts` | `93:7` | O | Check each tuple, fixture or computed entry against the required cases and prove the body runs. Compare independent registration and policy inventories, including aliases and replacements. |
 | `packages/redbox-core/test/http/fastify/readBindings.test.ts` | `111:7, 113:7, 118:7` | O | Exercise each intended outcome and assert the discriminator independently of this branch. Compare independent registration and policy inventories, including aliases and replacements. |
@@ -2537,19 +2358,12 @@ Coordinates are one-based line and column. Each row groups a single source and d
 | `packages/redbox-core/test/http/fastify/referenceBindings.test.ts` | `66:7` | O | Check each tuple, fixture or computed entry against the required cases and prove the body runs. Compare independent registration and policy inventories, including aliases and replacements. |
 | `packages/redbox-core/test/http/fastify/referenceBindings.test.ts` | `84:7` | O | Exercise each intended outcome and assert the discriminator independently of this branch. Compare independent registration and policy inventories, including aliases and replacements. |
 | `packages/redbox-core/test/http/fastify/referenceFormChecks.ts` | `152:3` | O | The preceding length assertion requires two entries. Independently check that the selected form returns an array and both proof checks execute. Verify two distinct row proofs for the selected path, cross-session and wrong-row refusal, and proof rotation after save. |
-| `packages/redbox-core/test/http/fastify/referenceProductionFixture.ts` | `40:3, 75:5` | O | Require the intended collection membership and an assertion per case. Reject empty or filtered-away inputs. Verify fixture identity, setup, actual mount and teardown, including failure paths. |
-| `packages/redbox-core/test/http/fastify/referenceProductionFixture.ts` | `45:5, 374:5, 431:5, 439:5` | O | Exercise each intended outcome and assert the discriminator independently of this branch. Verify fixture identity, setup, actual mount and teardown, including failure paths. |
-| `packages/redbox-core/test/http/fastify/referenceProductionFixture.ts` | `69:3` | O | Assert the expected keys and cardinality independently before iterating actual entries. Verify fixture identity, setup, actual mount and teardown, including failure paths. |
-| `packages/redbox-core/test/http/fastify/referenceProductionFixture.ts` | `103:3` | F | Direct nonempty scalar array at this for-of. Only the input cardinality is established. |
 | `packages/redbox-core/test/http/fastify/referenceResponses.test.ts` | `71:3, 90:3, 117:11, 148:3, 195:3, 202:7` | F | Direct nonempty scalar array at this for-of. Only the input cardinality is established. |
 | `packages/redbox-core/test/http/fastify/referenceResponses.test.ts` | `78:3` | O | Check each tuple, fixture or computed entry against the required cases and prove the body runs. Check parser ordering, response behavior and failure handling on each transport. |
 | `packages/redbox-core/test/http/fastify/referenceResponses.test.ts` | `91:5` | O | Check independent route and method membership, policy order, denial outcomes and replacement ownership before comparing implementations. Check parser ordering, response behavior and failure handling on each transport. |
 | `packages/redbox-core/test/http/fastify/referenceResponses.test.ts` | `116:9` | O | Exercise each intended outcome and assert the discriminator independently of this branch. Check parser ordering, response behavior and failure handling on each transport. |
 | `packages/redbox-core/test/http/fastify/referenceResponses.test.ts` | `123:3` | O | Assert the expected keys and cardinality independently before iterating actual entries. Check parser ordering, response behavior and failure handling on each transport. |
 | `packages/redbox-core/test/http/fastify/retainedMounts.ts` | `11:9` | O | Require the intended collection membership and an assertion per case. Reject empty or filtered-away inputs. Verify fixture identity, setup, actual mount and teardown, including failure paths. |
-| `packages/redbox-core/test/http/fastify/securityFailures.test.ts` | `52:3, 53:5, 54:7` | O | Require the intended collection membership and an assertion per case. Reject empty or filtered-away inputs. Check each provider, actor, version and denial path against independent controls. |
-| `packages/redbox-core/test/http/fastify/securityFailures.test.ts` | `55:9, 252:3` | F | Direct nonempty scalar array at this for-of. Only the input cardinality is established. |
-| `packages/redbox-core/test/http/fastify/securityFailures.test.ts` | `99:19, 111:17, 116:17, 118:21, 125:17, 130:17, 134:21, 147:19, 161:17, 168:22, 187:21, 231:15` | O | Exercise each intended outcome and assert the discriminator independently of this branch. Check each provider, actor, version and denial path against independent controls. |
 | `packages/redbox-core/test/http/fastify/securityNested.test.ts` | `215:5, 235:3, 236:5` | O | Require the intended collection membership and an assertion per case. Reject empty or filtered-away inputs. Exercise nested and throwing negotiation inputs, log failures, exact fallback bytes and redaction. |
 | `packages/redbox-core/test/http/fastify/securityNested.test.ts` | `247:9, 271:11` | O | Exercise each intended outcome and assert the discriminator independently of this branch. Exercise nested and throwing negotiation inputs, log failures, exact fallback bytes and redaction. |
 | `packages/redbox-core/test/http/fastify/securityNested.test.ts` | `278:3, 306:5, 377:3` | O | Check each tuple, fixture or computed entry against the required cases and prove the body runs. Exercise nested and throwing negotiation inputs, log failures, exact fallback bytes and redaction. |
@@ -2563,3 +2377,155 @@ Coordinates are one-based line and column. Each row groups a single source and d
 | `packages/redbox-core/test/services/ReportsService.test.ts` | `91:3, 102:7, 178:5` | F | Direct nonempty scalar array at this for-of. Only the input cardinality is established. |
 | `packages/redbox-core/test/services/ReportsService.test.ts` | `361:9, 389:9, 424:9, 444:9, 466:9, 473:9` | O | Force failure, verify its identity and reject unexpected success independently of this handler. Check both operand guards, defaults, typed errors and dispatch counts for each input. |
 | `packages/redbox-core/test/services/ReportsService.test.ts` | `535:7, 540:7` | O | Check each tuple, fixture or computed entry against the required cases and prove the body runs. Check both operand guards, defaults, typed errors and dispatch counts for each input. |
+
+## F5 reviewed sites
+
+<!-- prettier-ignore -->
+| Source (repository relative) | Sites (line:column) | Class | Basis / required disposition |
+| --- | --- | --- | --- |
+| `packages/redbox-core/test/application/GenerationLaunch.test.ts` | `147:3, 214:3, 220:7, 314:3, 356:3, 380:3, 399:3, 524:3, 554:3, 582:3, 653:3, 689:3, 727:5, 755:3, 879:3, 1004:3` | F | Direct nonempty scalar array at this for-of. Only the input cardinality is established. |
+| `packages/redbox-core/test/application/GenerationLaunch.test.ts` | `373:7, 375:7, 417:7, 568:7, 576:7, 577:7, 578:7, 590:7, 591:7, 592:7` | O | Exercise each intended outcome and assert the discriminator independently of this branch. Check authorization changes, document and execution races, receipts and history. Verify ordinary empty history and restored-record refusal before any further field read under the same actor. |
+| `packages/redbox-core/test/configuration/legacyAcceptance.test.ts` | `65:3, 92:5, 150:5, 194:5, 209:7, 219:5, 335:5, 475:5` | F | Direct nonempty scalar array at this for-of. Only the input cardinality is established. |
+| `packages/redbox-core/test/configuration/legacyAcceptance.test.ts` | `116:9, 211:7, 286:5, 323:5, 411:3` | O | Check each tuple, fixture or computed entry against the required cases and prove the body runs. Check list limits, dispatch, redaction, vocabulary and SMTP inputs. Verify OIDC discovery limits, disabled list entries, active client validation and single-provider defaults. |
+| `packages/redbox-core/test/configuration/legacyAcceptance.test.ts` | `170:7` | O | Exercise each intended outcome and assert the discriminator independently of this branch. Check list limits, dispatch, redaction, vocabulary and SMTP inputs. Verify OIDC discovery limits, disabled list entries, active client validation and single-provider defaults. |
+| `packages/redbox-core/test/configuration/legacyAcceptance.test.ts` | `434:3, 562:3` | O | Assert the expected keys and cardinality independently before iterating actual entries. Check list limits, dispatch, redaction, vocabulary and SMTP inputs. Verify OIDC discovery limits, disabled list entries, active client validation and single-provider defaults. |
+| `packages/redbox-core/test/configuration/legacyAcceptance.test.ts` | `514:5, 520:12` | O | Require the intended collection membership and an assertion per case. Reject empty or filtered-away inputs. Check list limits, dispatch, redaction, vocabulary and SMTP inputs. Verify OIDC discovery limits, disabled list entries, active client validation and single-provider defaults. |
+| `packages/redbox-core/test/extensions/v2.test.ts` | `171:5, 173:5` | O | Require the intended collection membership and an assertion per case. Reject empty or filtered-away inputs. Check SDK-independent registration choice, rejection without retry, provider priority and controller replacement. |
+| `packages/redbox-core/test/extensions/v2.test.ts` | `175:5, 407:7, 423:3` | F | Direct nonempty scalar array at this for-of. Only the input cardinality is established. |
+| `packages/redbox-core/test/extensions/v2.test.ts` | `337:5, 645:3, 747:3` | O | Check each tuple, fixture or computed entry against the required cases and prove the body runs. Check SDK-independent registration choice, rejection without retry, provider priority and controller replacement. |
+| `packages/redbox-core/test/extensions/v2.test.ts` | `436:3, 715:3` | O | Check independent route and method membership, policy order, denial outcomes and replacement ownership before comparing implementations. Check SDK-independent registration choice, rejection without retry, provider priority and controller replacement. |
+| `packages/redbox-core/test/http/PagesMongo.test.ts` | `78:5, 102:5, 213:5` | O | Check independent route and method membership, policy order, denial outcomes and replacement ownership before comparing implementations. Check persisted Express page rendering, tenant selection, API documentation and asset refusals. |
+| `packages/redbox-core/test/http/PagesMongo.test.ts` | `81:7, 177:7, 222:7, 225:9, 236:7, 237:7` | O | Exercise each intended outcome and assert the discriminator independently of this branch. Check persisted Express page rendering, tenant selection, API documentation and asset refusals. |
+| `packages/redbox-core/test/http/PagesMongo.test.ts` | `170:5, 191:7, 392:5, 418:5` | F | Direct nonempty scalar array at this for-of. Only the input cardinality is established. |
+| `packages/redbox-core/test/http/fastify/AssetDifferentialMongo.test.ts` | `100:3, 612:3, 865:15, 869:17, 871:19, 882:15, 888:15, 894:17, 895:17, 900:15, 906:15, 908:15, 911:17, 913:17, 921:15, 926:19, 960:17, 968:15, 973:15, 978:15, 1018:11, 1027:11, 1028:11` | O | Exercise each intended outcome and assert the discriminator independently of this branch. Verify profile and host membership, hook and fallback selection, static validators, range handling, cookie suppression and persistence, PNG parity and the reserved JavaScript refusal. |
+| `packages/redbox-core/test/http/fastify/AssetDifferentialMongo.test.ts` | `620:5, 776:3, 833:13, 1002:9, 1013:7` | O | Require the intended collection membership and an assertion per case. Reject empty or filtered-away inputs. Verify profile and host membership, hook and fallback selection, static validators, range handling, cookie suppression and persistence, PNG parity and the reserved JavaScript refusal. |
+| `packages/redbox-core/test/http/fastify/AssetDifferentialMongo.test.ts` | `785:9` | O | Require an iteration witness, completion bound and independent final outcome. Verify profile and host membership, hook and fallback selection, static validators, range handling, cookie suppression and persistence, PNG parity and the reserved JavaScript refusal. |
+| `packages/redbox-core/test/http/fastify/AssetDifferentialMongo.test.ts` | `925:17` | F | Direct nonempty scalar array at this for-of. Only the input cardinality is established. |
+| `packages/redbox-core/test/http/fastify/AssetDifferentialMongo.test.ts` | `938:15` | O | Force the guarded path and prove early exit or skip cannot omit required later assertions. Verify profile and host membership, hook and fallback selection, static validators, range handling, cookie suppression and persistence, PNG parity and the reserved JavaScript refusal. |
+| `packages/redbox-core/test/http/fastify/BrowserDifferentialMongo.test.ts` | `70:3, 682:15, 765:9, 766:9, 772:9, 776:9, 779:11, 786:9, 796:9, 798:9, 803:9, 805:9, 809:9, 811:9, 813:9, 819:9, 820:9, 821:9` | O | Exercise each intended outcome and assert the discriminator independently of this branch. Check host and profile coverage, OIDC selection, scoped admin success, bearer denial, finalisation grants and refusals, rendered logos, rotation and redirects. |
+| `packages/redbox-core/test/http/fastify/BrowserDifferentialMongo.test.ts` | `72:20, 325:7, 326:9, 519:13, 700:13, 758:3` | O | Require the intended collection membership and an assertion per case. Reject empty or filtered-away inputs. Check host and profile coverage, OIDC selection, scoped admin success, bearer denial, finalisation grants and refusals, rendered logos, rotation and redirects. |
+| `packages/redbox-core/test/http/fastify/BrowserDifferentialMongo.test.ts` | `77:9` | O | Force the guarded path and prove early exit or skip cannot omit required later assertions. Check host and profile coverage, OIDC selection, scoped admin success, bearer denial, finalisation grants and refusals, rendered logos, rotation and redirects. |
+| `packages/redbox-core/test/http/fastify/BrowserDifferentialMongo.test.ts` | `578:13, 665:13, 759:5` | O | Check each tuple, fixture or computed entry against the required cases and prove the body runs. Check host and profile coverage, OIDC selection, scoped admin success, bearer denial, finalisation grants and refusals, rendered logos, rotation and redirects. |
+| `packages/redbox-core/test/http/fastify/EditorDifferentialMongo.test.ts` | `127:5, 128:5, 265:5, 358:11` | O | Exercise each intended outcome and assert the discriminator independently of this branch. Compare saved grids, collection cursor configuration, template drafts, preview frames and tenant checks before and after mutation. |
+| `packages/redbox-core/test/http/fastify/EditorDifferentialMongo.test.ts` | `140:3, 141:5, 292:5` | O | Check each tuple, fixture or computed entry against the required cases and prove the body runs. Compare saved grids, collection cursor configuration, template drafts, preview frames and tenant checks before and after mutation. |
+| `packages/redbox-core/test/http/fastify/EditorDifferentialMongo.test.ts` | `149:3, 150:5, 260:3, 291:3, 312:7` | F | Direct nonempty scalar array at this for-of. Only the input cardinality is established. |
+| `packages/redbox-core/test/http/fastify/EditorDifferentialMongo.test.ts` | `361:13` | O | Require the intended collection membership and an assertion per case. Reject empty or filtered-away inputs. Compare saved grids, collection cursor configuration, template drafts, preview frames and tenant checks before and after mutation. |
+| `packages/redbox-core/test/http/fastify/IntegrationDifferentialMongo.test.ts` | `130:3, 257:3, 259:5, 284:3, 286:3, 295:3, 420:11` | O | Force the guarded path and prove early exit or skip cannot omit required later assertions. Verify host and scenario membership, provider and domain effects, SMTP success, repeated-version fallback and timeout. Check delivery and audit deltas, exact envelopes and invalid JSON rejection. |
+| `packages/redbox-core/test/http/fastify/IntegrationDifferentialMongo.test.ts` | `176:3, 186:5, 197:7, 213:3, 217:5, 221:3, 225:3, 236:3, 243:3, 245:5, 247:3, 249:3, 251:3, 261:7, 267:5, 269:3, 270:5, 278:5, 282:5, 300:5, 302:7, 303:7, 304:7, 305:7, 306:7, 307:7, 308:7, 311:3, 320:3, 324:3, 328:3, 336:5, 339:7, 480:15, 524:15, 553:15, 556:17, 566:17, 573:17, 576:15, 583:15, 585:17, 594:19, 600:21, 611:17, 627:15, 642:15, 646:17, 672:15` | O | Exercise each intended outcome and assert the discriminator independently of this branch. Verify host and scenario membership, provider and domain effects, SMTP success, repeated-version fallback and timeout. Check delivery and audit deltas, exact envelopes and invalid JSON rejection. |
+| `packages/redbox-core/test/http/fastify/IntegrationDifferentialMongo.test.ts` | `195:5, 419:9, 448:13, 733:3` | O | Require the intended collection membership and an assertion per case. Reject empty or filtered-away inputs. Verify host and scenario membership, provider and domain effects, SMTP success, repeated-version fallback and timeout. Check delivery and audit deltas, exact envelopes and invalid JSON rejection. |
+| `packages/redbox-core/test/http/fastify/IntegrationDifferentialMongo.test.ts` | `418:7, 567:19, 570:19, 586:19` | F | Direct nonempty scalar array at this for-of. Only the input cardinality is established. |
+| `packages/redbox-core/test/http/fastify/IntegrationDifferentialMongo.test.ts` | `699:19` | O | Force failure, verify its identity and reject unexpected success independently of this handler. Verify host and scenario membership, provider and domain effects, SMTP success, repeated-version fallback and timeout. Check delivery and audit deltas, exact envelopes and invalid JSON rejection. |
+| `packages/redbox-core/test/http/fastify/McpDifferentialMongo.test.ts` | `133:3, 289:3` | O | Exercise each intended outcome and assert the discriminator independently of this branch. Verify installed provider states, optional deployed shell assets, translations, session boundaries, discovery, protocol replies and sanitized observations. |
+| `packages/redbox-core/test/http/fastify/McpDifferentialMongo.test.ts` | `207:3, 321:11` | O | Check each tuple, fixture or computed entry against the required cases and prove the body runs. Verify installed provider states, optional deployed shell assets, translations, session boundaries, discovery, protocol replies and sanitized observations. |
+| `packages/redbox-core/test/http/fastify/McpDifferentialMongo.test.ts` | `221:3` | F | Direct nonempty scalar array at this for-of. Only the input cardinality is established. |
+| `packages/redbox-core/test/http/fastify/McpDifferentialMongo.test.ts` | `299:5` | O | Check independent route and method membership, policy order, denial outcomes and replacement ownership before comparing implementations. Verify installed provider states, optional deployed shell assets, translations, session boundaries, discovery, protocol replies and sanitized observations. |
+| `packages/redbox-core/test/http/fastify/McpDifferentialMongo.test.ts` | `356:7` | O | Force the guarded path and prove early exit or skip cannot omit required later assertions. Verify installed provider states, optional deployed shell assets, translations, session boundaries, discovery, protocol replies and sanitized observations. |
+| `packages/redbox-core/test/http/fastify/PageDifferentialMongo.test.ts` | `208:7, 209:9, 374:13, 411:13, 494:3, 522:11, 547:11` | O | Require the intended collection membership and an assertion per case. Reject empty or filtered-away inputs. Verify host and profile coverage, absolute targets and mounted view locals, roots, locales, authentication errors and fallbacks. |
+| `packages/redbox-core/test/http/fastify/PageDifferentialMongo.test.ts` | `348:15, 495:5` | O | Check each tuple, fixture or computed entry against the required cases and prove the body runs. Verify host and profile coverage, absolute targets and mounted view locals, roots, locales, authentication errors and fallbacks. |
+| `packages/redbox-core/test/http/fastify/PageDifferentialMongo.test.ts` | `353:17, 532:13` | F | Direct nonempty scalar array at this for-of. Only the input cardinality is established. |
+| `packages/redbox-core/test/http/fastify/PageDifferentialMongo.test.ts` | `356:19, 357:21, 360:21, 363:19, 365:19, 384:15, 470:17, 504:9, 505:9, 507:11, 508:11, 509:11, 511:9, 512:9, 519:9, 521:9, 537:15, 541:13, 545:9, 549:11, 551:13, 563:18, 566:9, 567:9` | O | Exercise each intended outcome and assert the discriminator independently of this branch. Verify host and profile coverage, absolute targets and mounted view locals, roots, locales, authentication errors and fallbacks. |
+| `packages/redbox-core/test/http/fastify/ReadDifferentialMongo.test.ts` | `184:7, 185:9, 256:3, 258:7, 259:9, 807:7, 842:13, 851:11, 882:13, 1041:3, 1042:5, 1365:13, 1406:9` | O | Require the intended collection membership and an assertion per case. Reject empty or filtered-away inputs. Check query actor denials, schema paths, framing and stored effects across hosts. Verify the SIEM positive response has exactly the seeded event, brand, state and timestamps. Check that the pending event stays outside the ready set after seeding and after grid verification. |
+| `packages/redbox-core/test/http/fastify/ReadDifferentialMongo.test.ts` | `257:5` | O | Check independent route and method membership, policy order, denial outcomes and replacement ownership before comparing implementations. Check query actor denials, schema paths, framing and stored effects across hosts. Verify the SIEM positive response has exactly the seeded event, brand, state and timestamps. Check that the pending event stays outside the ready set after seeding and after grid verification. |
+| `packages/redbox-core/test/http/fastify/ReadDifferentialMongo.test.ts` | `267:13, 839:11, 860:13, 983:17, 985:19, 986:19, 989:17, 1080:11, 1098:11, 1127:11, 1132:13, 1144:13, 1156:15, 1164:11, 1169:13, 1177:9, 1184:11, 1194:11, 1201:9, 1205:9, 1219:9, 1224:9, 1230:9, 1235:9, 1243:9, 1249:9, 1250:9, 1260:9, 1265:9, 1267:11, 1271:11, 1273:13, 1277:15, 1281:11, 1286:9, 1290:9, 1294:9, 1295:9, 1299:9, 1300:9, 1304:9, 1306:9, 1318:9, 1433:13` | O | Exercise each intended outcome and assert the discriminator independently of this branch. Check query actor denials, schema paths, framing and stored effects across hosts. Verify the SIEM positive response has exactly the seeded event, brand, state and timestamps. Check that the pending event stays outside the ready set after seeding and after grid verification. |
+| `packages/redbox-core/test/http/fastify/ReadDifferentialMongo.test.ts` | `561:3, 562:3, 565:3, 568:3, 569:3, 571:3, 572:3, 576:3, 584:3, 586:3, 587:3, 588:3, 589:3, 908:15, 1046:9, 1048:11, 1057:11, 1069:11, 1094:9, 1103:11, 1112:11, 1161:9` | O | Force the guarded path and prove early exit or skip cannot omit required later assertions. Check query actor denials, schema paths, framing and stored effects across hosts. Verify the SIEM positive response has exactly the seeded event, brand, state and timestamps. Check that the pending event stays outside the ready set after seeding and after grid verification. |
+| `packages/redbox-core/test/http/fastify/ReadDifferentialMongo.test.ts` | `1262:11, 1330:3, 1331:5` | F | Direct nonempty scalar array at this for-of. Only the input cardinality is established. |
+| `packages/redbox-core/test/http/fastify/assetBrowser.ts` | `43:5` | O | Force the guarded path and prove early exit or skip cannot omit required later assertions. Require the intended browser build, dashboard and form startup checks and resource outcomes. |
+| `packages/redbox-core/test/http/fastify/assetBrowser.ts` | `58:9` | F | Direct nonempty scalar array at this for-of. Only the input cardinality is established. |
+| `packages/redbox-core/test/http/fastify/assetBrowser.ts` | `76:11` | O | Exercise each intended outcome and assert the discriminator independently of this branch. Require the intended browser build, dashboard and form startup checks and resource outcomes. |
+| `packages/redbox-core/test/http/fastify/assetReconciliation.test.ts` | `33:3, 52:5` | O | Check each tuple, fixture or computed entry against the required cases and prove the body runs. Check the asset inventory, bindings, guard order and negative controls for missing or altered metadata. |
+| `packages/redbox-core/test/http/fastify/assetReconciliation.test.ts` | `60:3, 73:3, 96:3` | F | Direct nonempty scalar array at this for-of. Only the input cardinality is established. |
+| `packages/redbox-core/test/http/fastify/assetRouteCollisions.ts` | `121:5, 194:17, 204:21, 327:9` | O | Require the intended collection membership and an assertion per case. Reject empty or filtered-away inputs. Exercise all declared route collisions and reserved asset targets with each policy and root profile. |
+| `packages/redbox-core/test/http/fastify/assetRouteCollisions.ts` | `143:13, 198:19` | F | Direct nonempty scalar array at this for-of. Only the input cardinality is established. |
+| `packages/redbox-core/test/http/fastify/assetRouteCollisions.ts` | `228:23, 336:13, 344:15, 347:13, 349:15, 359:13, 360:13, 361:13` | O | Exercise each intended outcome and assert the discriminator independently of this branch. Exercise all declared route collisions and reserved asset targets with each policy and root profile. |
+| `packages/redbox-core/test/http/fastify/assetRouteCollisions.ts` | `324:11` | O | Check each tuple, fixture or computed entry against the required cases and prove the body runs. Exercise all declared route collisions and reserved asset targets with each policy and root profile. |
+| `packages/redbox-core/test/http/fastify/authenticationDifferential.test.ts` | `69:3, 162:11, 194:11, 203:11, 379:11, 520:11, 531:11, 715:11, 720:13, 878:13, 884:13, 937:13, 947:15, 952:15, 962:13` | O | Exercise each intended outcome and assert the discriminator independently of this branch. Check each login, refusal, session transition and provider outcome on both hosts. Verify all nine AAF factories run at request time and preserve their intended status and profile checks. |
+| `packages/redbox-core/test/http/fastify/authenticationDifferential.test.ts` | `148:5, 498:5` | O | Check each tuple, fixture or computed entry against the required cases and prove the body runs. Check each login, refusal, session transition and provider outcome on both hosts. Verify all nine AAF factories run at request time and preserve their intended status and profile checks. |
+| `packages/redbox-core/test/http/fastify/authenticationDifferential.test.ts` | `167:5, 326:5, 356:5, 408:5, 439:9, 478:5, 553:5, 667:5, 681:5, 713:9, 731:11, 791:5, 793:9, 842:5, 867:9, 972:7, 1015:5, 1017:9, 1059:7, 1076:5, 1079:9, 1101:13` | F | Direct nonempty scalar array at this for-of. Only the input cardinality is established. |
+| `packages/redbox-core/test/http/fastify/browserHostSelection.test.ts` | `11:3, 61:5` | O | Check each tuple, fixture or computed entry against the required cases and prove the body runs. Check default Express selection, explicit Fastify selection and refusal of invalid or unavailable hosts. |
+| `packages/redbox-core/test/http/fastify/browserHostSelection.test.ts` | `30:3, 53:3` | F | Direct nonempty scalar array at this for-of. Only the input cardinality is established. |
+| `packages/redbox-core/test/http/fastify/browserReconciliation.test.ts` | `52:3, 112:5, 154:3` | O | Check each tuple, fixture or computed entry against the required cases and prove the body runs. Reconcile browser and editor methods, policies, actions and CSRF with the independent source inventory. |
+| `packages/redbox-core/test/http/fastify/browserReconciliation.test.ts` | `72:7` | O | Exercise each intended outcome and assert the discriminator independently of this branch. Reconcile browser and editor methods, policies, actions and CSRF with the independent source inventory. |
+| `packages/redbox-core/test/http/fastify/browserReconciliation.test.ts` | `85:3, 94:7, 137:3, 189:3` | F | Direct nonempty scalar array at this for-of. Only the input cardinality is established. |
+| `packages/redbox-core/test/http/fastify/companionMongo.test.ts` | `149:1, 471:1, 474:5` | F | Direct nonempty scalar array at this for-of. Only the input cardinality is established. |
+| `packages/redbox-core/test/http/fastify/companionMongo.test.ts` | `175:7, 273:9, 280:7, 305:7, 330:5, 433:7, 482:11` | O | Exercise each intended outcome and assert the discriminator independently of this branch. Check each host lifecycle, Companion health, upload handling, shutdown and socket cleanup. |
+| `packages/redbox-core/test/http/fastify/companionMongo.test.ts` | `267:5` | O | Require the intended collection membership and an assertion per case. Reject empty or filtered-away inputs. Check each host lifecycle, Companion health, upload handling, shutdown and socket cleanup. |
+| `packages/redbox-core/test/http/fastify/companionMongo.test.ts` | `271:9` | O | Force the guarded path and prove early exit or skip cannot omit required later assertions. Check each host lifecycle, Companion health, upload handling, shutdown and socket cleanup. |
+| `packages/redbox-core/test/http/fastify/fixtures/retained-f4.cjs` | `35:1` | O | Exercise each intended outcome and assert the discriminator independently of this branch. Check all frozen source pins, snapshot membership, private module loading and cleanup. |
+| `packages/redbox-core/test/http/fastify/hooks.test.ts` | `151:3, 390:3, 443:3, 444:5, 539:3, 552:15, 650:5, 703:3, 770:3, 916:3, 978:3` | F | Direct nonempty scalar array at this for-of. Only the input cardinality is established. |
+| `packages/redbox-core/test/http/fastify/hooks.test.ts` | `247:3, 614:3` | O | Require the intended collection membership and an assertion per case. Reject empty or filtered-away inputs. Check hook order, request visibility and fallback isolation including matched callNotFound. |
+| `packages/redbox-core/test/http/fastify/hooks.test.ts` | `286:5, 554:15, 680:5` | O | Check each tuple, fixture or computed entry against the required cases and prove the body runs. Check hook order, request visibility and fallback isolation including matched callNotFound. |
+| `packages/redbox-core/test/http/fastify/hooks.test.ts` | `566:15, 593:7, 715:7` | O | Exercise each intended outcome and assert the discriminator independently of this branch. Check hook order, request visibility and fallback isolation including matched callNotFound. |
+| `packages/redbox-core/test/http/fastify/identityAdministrationBindings.test.ts` | `54:5` | O | Check independent route and method membership, policy order, denial outcomes and replacement ownership before comparing implementations. Verify identity and administration controller bindings, methods, guards and browser composition. |
+| `packages/redbox-core/test/http/fastify/identityAdministrationBindings.test.ts` | `64:5, 101:7` | O | Require the intended collection membership and an assertion per case. Reject empty or filtered-away inputs. Verify identity and administration controller bindings, methods, guards and browser composition. |
+| `packages/redbox-core/test/http/fastify/identityAdministrationBindings.test.ts` | `92:7` | O | Check each tuple, fixture or computed entry against the required cases and prove the body runs. Verify identity and administration controller bindings, methods, guards and browser composition. |
+| `packages/redbox-core/test/http/fastify/identityAdministrationBindings.test.ts` | `110:7, 117:7, 127:7` | O | Exercise each intended outcome and assert the discriminator independently of this branch. Verify identity and administration controller bindings, methods, guards and browser composition. |
+| `packages/redbox-core/test/http/fastify/integrationProviderFixture.ts` | `25:5` | O | Force the guarded path and prove early exit or skip cannot omit required later assertions. Verify fixture startup and recovery, held requests and withheld SMTP greeting. Confirm timeout still fails without delivery or audit despite the longer scheduling allowance. |
+| `packages/redbox-core/test/http/fastify/mcpNativeHttp.test.ts` | `27:3, 71:7, 80:7, 82:7` | F | Direct nonempty scalar array at this for-of. Only the input cardinality is established. |
+| `packages/redbox-core/test/http/fastify/mcpNativeHttp.test.ts` | `46:7` | O | Force the guarded path and prove early exit or skip cannot omit required later assertions. Check exact setup and status paths, actor identity, tenant scope and authorization refusals. |
+| `packages/redbox-core/test/http/fastify/mcpNativeHttp.test.ts` | `65:7` | O | Check each tuple, fixture or computed entry against the required cases and prove the body runs. Check exact setup and status paths, actor identity, tenant scope and authorization refusals. |
+| `packages/redbox-core/test/http/fastify/mcpNativeOwner.test.ts` | `71:5, 112:5, 137:3, 177:7, 183:7, 190:9, 196:9, 211:5, 215:5, 223:3, 292:7, 302:7, 303:9` | F | Direct nonempty scalar array at this for-of. Only the input cardinality is established. |
+| `packages/redbox-core/test/http/fastify/mcpNativeOwner.test.ts` | `84:5, 102:5, 217:7, 263:9` | O | Check each tuple, fixture or computed entry against the required cases and prove the body runs. Check the dynamic asset declaration, MCP GET and HEAD winners, sibling assets and both Companion method sets. |
+| `packages/redbox-core/test/http/fastify/mcpNativeOwner.test.ts` | `100:5` | O | Check independent route and method membership, policy order, denial outcomes and replacement ownership before comparing implementations. Check the dynamic asset declaration, MCP GET and HEAD winners, sibling assets and both Companion method sets. |
+| `packages/redbox-core/test/http/fastify/mcpResourceOwner.test.ts` | `50:7` | O | Force the guarded path and prove early exit or skip cannot omit required later assertions. Check early ownership, unread request bytes, single dispatch, disconnect handling and shutdown. |
+| `packages/redbox-core/test/http/fastify/mcpResourceOwner.test.ts` | `88:7, 153:9` | O | Require the intended collection membership and an assertion per case. Reject empty or filtered-away inputs. Check early ownership, unread request bytes, single dispatch, disconnect handling and shutdown. |
+| `packages/redbox-core/test/http/fastify/mcpResourceOwner.test.ts` | `133:7, 135:7, 149:3, 154:11, 167:9, 182:7, 198:5` | F | Direct nonempty scalar array at this for-of. Only the input cardinality is established. |
+| `packages/redbox-core/test/http/fastify/oidcFixture.ts` | `47:7, 52:7, 54:7, 83:7` | O | Force the guarded path and prove early exit or skip cannot omit required later assertions. Verify discovery overrides, actual provider flows, signed token outcomes and cleanup. |
+| `packages/redbox-core/test/http/fastify/pageHelpers.test.ts` | `27:3` | F | Direct nonempty scalar array at this for-of. Only the input cardinality is established. |
+| `packages/redbox-core/test/http/fastify/productionCompositionInputs.ts` | `101:9` | O | Check independent route and method membership, policy order, denial outcomes and replacement ownership before comparing implementations. Verify exhaustive production inputs, deferred guard coverage and factory identity on the narrow pilot. |
+| `packages/redbox-core/test/http/fastify/productionCompositionInputs.ts` | `240:9` | O | Require the intended collection membership and an assertion per case. Reject empty or filtered-away inputs. Verify exhaustive production inputs, deferred guard coverage and factory identity on the narrow pilot. |
+| `packages/redbox-core/test/http/fastify/productionCompositionInputs.ts` | `313:9, 321:9, 345:9, 352:9` | F | Direct nonempty scalar array at this for-of. Only the input cardinality is established. |
+| `packages/redbox-core/test/http/fastify/productionCompositionInputs.ts` | `332:9, 471:9` | O | Assert the expected keys and cardinality independently before iterating actual entries. Verify exhaustive production inputs, deferred guard coverage and factory identity on the narrow pilot. |
+| `packages/redbox-core/test/http/fastify/productionPilotFixture.ts` | `59:3, 64:3, 96:5, 263:5` | O | Exercise each intended outcome and assert the discriminator independently of this branch. Check isolated configuration, selected metadata and raw owners, startup and cleanup. |
+| `packages/redbox-core/test/http/fastify/referenceProductionFixture.ts` | `50:3` | O | Check independent route and method membership, policy order, denial outcomes and replacement ownership before comparing implementations. Check both API-only and page selections, editor factories and policies, ownership and fixture cleanup. |
+| `packages/redbox-core/test/http/fastify/referenceProductionFixture.ts` | `74:5, 116:5, 132:3, 167:5` | O | Require the intended collection membership and an assertion per case. Reject empty or filtered-away inputs. Check both API-only and page selections, editor factories and policies, ownership and fixture cleanup. |
+| `packages/redbox-core/test/http/fastify/referenceProductionFixture.ts` | `109:3, 123:7, 126:9, 127:9, 137:5, 484:5, 560:5, 568:5` | O | Exercise each intended outcome and assert the discriminator independently of this branch. Check both API-only and page selections, editor factories and policies, ownership and fixture cleanup. |
+| `packages/redbox-core/test/http/fastify/referenceProductionFixture.ts` | `161:3` | O | Assert the expected keys and cardinality independently before iterating actual entries. Check both API-only and page selections, editor factories and policies, ownership and fixture cleanup. |
+| `packages/redbox-core/test/http/fastify/referenceProductionFixture.ts` | `201:3` | F | Direct nonempty scalar array at this for-of. Only the input cardinality is established. |
+| `packages/redbox-core/test/http/fastify/routes-differential.test.ts` | `264:3, 493:3, 498:9, 547:9, 553:11, 648:9, 685:11, 686:13, 739:9, 740:11, 762:17, 819:3, 820:5, 821:7, 890:3, 998:11, 1016:11, 1515:15, 1516:17, 1518:19, 1674:11, 1675:13` | O | Require the intended collection membership and an assertion per case. Reject empty or filtered-away inputs. Compare inventory identities, guard calls, wildcard captures, methods and precedence against Express. |
+| `packages/redbox-core/test/http/fastify/routes-differential.test.ts` | `457:3, 568:13, 572:13, 575:15, 584:15, 664:15, 667:15, 703:15, 706:15, 1264:13, 1532:21, 1533:21, 1692:17` | O | Exercise each intended outcome and assert the discriminator independently of this branch. Compare inventory identities, guard calls, wildcard captures, methods and precedence against Express. |
+| `packages/redbox-core/test/http/fastify/routes-differential.test.ts` | `532:3, 620:9, 676:7, 1352:9, 1465:3, 1659:3` | O | Check independent route and method membership, policy order, denial outcomes and replacement ownership before comparing implementations. Compare inventory identities, guard calls, wildcard captures, methods and precedence against Express. |
+| `packages/redbox-core/test/http/fastify/routes-differential.test.ts` | `577:13, 1226:11` | O | Force the guarded path and prove early exit or skip cannot omit required later assertions. Compare inventory identities, guard calls, wildcard captures, methods and precedence against Express. |
+| `packages/redbox-core/test/http/fastify/routes-differential.test.ts` | `578:13, 603:3, 610:3, 628:11, 649:11, 736:3, 737:5, 741:13, 822:9, 823:11, 824:13, 846:19, 891:5, 892:7, 893:9, 894:11, 937:3, 938:5, 944:11, 945:13, 955:11, 1024:13, 1041:7, 1042:9, 1061:15, 1091:3, 1106:9, 1107:11, 1119:3, 1188:3, 1218:3, 1219:5, 1220:7, 1284:7, 1320:3, 1410:3, 1466:5, 1467:7, 1468:9, 1555:3, 1556:5, 1557:7, 1570:7, 1600:13, 1601:15, 1626:3, 1660:5, 1673:9` | F | Direct nonempty scalar array at this for-of. Only the input cardinality is established. |
+| `packages/redbox-core/test/http/fastify/routes-differential.test.ts` | `755:17, 839:19, 908:17, 1056:15, 1475:15` | O | Force failure, verify its identity and reject unexpected success independently of this handler. Compare inventory identities, guard calls, wildcard captures, methods and precedence against Express. |
+| `packages/redbox-core/test/http/fastify/routes-differential.test.ts` | `763:19, 1076:5, 1124:9, 1368:5, 1387:5` | O | Check each tuple, fixture or computed entry against the required cases and prove the body runs. Compare inventory identities, guard calls, wildcard captures, methods and precedence against Express. |
+| `packages/redbox-core/test/http/fastify/routes-differential.test.ts` | `1430:9` | O | Require an iteration witness, completion bound and independent final outcome. Compare inventory identities, guard calls, wildcard captures, methods and precedence against Express. |
+| `packages/redbox-core/test/http/fastify/routes.test.ts` | `96:5, 156:5, 245:3, 463:3` | O | Check independent route and method membership, policy order, denial outcomes and replacement ownership before comparing implementations. Verify source identities, route declarations, reserved methods and collision witnesses. |
+| `packages/redbox-core/test/http/fastify/routes.test.ts` | `116:5, 129:5, 258:9, 267:13, 388:3, 414:9` | O | Require the intended collection membership and an assertion per case. Reject empty or filtered-away inputs. Verify source identities, route declarations, reserved methods and collision witnesses. |
+| `packages/redbox-core/test/http/fastify/routes.test.ts` | `164:7, 209:3, 291:7, 315:7, 327:3, 343:7, 393:5, 394:7, 432:5, 438:5, 443:3, 444:5, 445:7, 453:11, 534:5, 576:3, 645:5, 760:5, 768:5, 769:7, 829:9` | F | Direct nonempty scalar array at this for-of. Only the input cardinality is established. |
+| `packages/redbox-core/test/http/fastify/routes.test.ts` | `168:7, 269:15, 272:13, 417:11, 589:9` | O | Exercise each intended outcome and assert the discriminator independently of this branch. Verify source identities, route declarations, reserved methods and collision witnesses. |
+| `packages/redbox-core/test/http/fastify/routes.test.ts` | `237:3, 304:7, 330:9, 352:3, 390:7, 402:3, 424:3, 518:5, 627:5` | O | Check each tuple, fixture or computed entry against the required cases and prove the body runs. Verify source identities, route declarations, reserved methods and collision witnesses. |
+| `packages/redbox-core/test/http/fastify/routes.test.ts` | `265:11, 268:15, 540:7` | O | Force the guarded path and prove early exit or skip cannot omit required later assertions. Verify source identities, route declarations, reserved methods and collision witnesses. |
+| `packages/redbox-core/test/http/fastify/securityFailures.test.ts` | `55:3, 56:5, 57:7` | O | Require the intended collection membership and an assertion per case. Reject empty or filtered-away inputs. Check every failure point, provider, throw mode and response branch. Verify issued language preferences, removals, credential expiry and fault cleanup separately. |
+| `packages/redbox-core/test/http/fastify/securityFailures.test.ts` | `58:9, 255:3` | F | Direct nonempty scalar array at this for-of. Only the input cardinality is established. |
+| `packages/redbox-core/test/http/fastify/securityFailures.test.ts` | `102:19, 114:17, 119:17, 121:21, 128:17, 133:17, 137:21, 150:19, 164:17, 171:22, 190:21, 234:15` | O | Exercise each intended outcome and assert the discriminator independently of this branch. Check every failure point, provider, throw mode and response branch. Verify issued language preferences, removals, credential expiry and fault cleanup separately. |
+| `packages/redbox-core/test/http/fastify/staticOwnership.test.ts` | `17:3, 104:11, 105:13, 112:11, 114:13` | F | Direct nonempty scalar array at this for-of. Only the input cardinality is established. |
+| `packages/redbox-core/test/http/fastify/staticOwnership.test.ts` | `72:9` | O | Check independent route and method membership, policy order, denial outcomes and replacement ownership before comparing implementations. Check mounted static ownership, protocol reservations, actor requirements and terminal misses. |
+| `packages/redbox-core/test/http/fastify/staticOwnership.test.ts` | `87:9` | O | Require the intended collection membership and an assertion per case. Reject empty or filtered-away inputs. Check mounted static ownership, protocol reservations, actor requirements and terminal misses. |
+| `packages/redbox-core/test/http/fastify/translationWildcardTargets.ts` | `39:5, 40:7` | F | Direct nonempty scalar array at this for-of. Only the input cardinality is established. |
+| `packages/redbox-core/test/http/fastify/translationWildcardTargets.ts` | `57:15` | O | Check each tuple, fixture or computed entry against the required cases and prove the body runs. Verify translation wildcard keys and denials across hosts, roots, methods and request forms. |
+| `packages/redbox-core/test/http/fastify/translationWildcardTargets.ts` | `84:19, 108:23, 151:11` | O | Require the intended collection membership and an assertion per case. Reject empty or filtered-away inputs. Verify translation wildcard keys and denials across hosts, roots, methods and request forms. |
+| `packages/redbox-core/test/http/fastify/translationWildcardTargets.ts` | `105:21, 121:21, 127:21` | O | Exercise each intended outcome and assert the discriminator independently of this branch. Verify translation wildcard keys and denials across hosts, roots, methods and request forms. |
+| `packages/redbox-core/test/http/recordBrowserForms.test.ts` | `22:3, 23:5, 47:7, 305:3, 322:5` | F | Direct nonempty scalar array at this for-of. Only the input cardinality is established. |
+| `packages/redbox-core/test/http/recordBrowserForms.test.ts` | `331:9` | O | Exercise each intended outcome and assert the discriminator independently of this branch. Verify both API versions, view and edit, alternate grants, fingerprints and failure delivery. Check ordinary empty-action eligibility, all lifecycle exclusions, unchanged recovery markers and explicit run rejection. |
+| `packages/redbox-core/test/http/recordBrowserPages.test.ts` | `86:3, 118:5, 133:3, 134:5, 157:3` | F | Direct nonempty scalar array at this for-of. Only the input cardinality is established. |
+| `packages/redbox-core/test/http/recordBrowserPages.test.ts` | `93:5, 101:5, 117:3` | O | Check each tuple, fixture or computed entry against the required cases and prove the body runs. Check form selection, persisted metadata, view fallback, errors and record access. |
+| `packages/redbox-core/test/http/recordBrowserPages.test.ts` | `140:9` | O | Force the guarded path and prove early exit or skip cannot omit required later assertions. Check form selection, persisted metadata, view fallback, errors and record access. |
+| `packages/redbox-mcp/test/NativeExtension.test.ts` | `122:5` | O | Check independent route and method membership, policy order, denial outcomes and replacement ownership before comparing implementations. Verify both MCP exports, actor and branding scope, transport outcomes and resource cleanup. |
+| `packages/redbox-mcp/test/NativeExtension.test.ts` | `123:7, 194:9, 221:7` | O | Exercise each intended outcome and assert the discriminator independently of this branch. Verify both MCP exports, actor and branding scope, transport outcomes and resource cleanup. |
+| `packages/redbox-mcp/test/NativeExtension.test.ts` | `131:5, 216:5` | O | Check each tuple, fixture or computed entry against the required cases and prove the body runs. Verify both MCP exports, actor and branding scope, transport outcomes and resource cleanup. |
+| `packages/redbox-mcp/test/NativeExtension.test.ts` | `135:7, 170:5, 171:7, 410:5, 430:5, 439:5, 451:5, 463:5` | F | Direct nonempty scalar array at this for-of. Only the input cardinality is established. |
+| `packages/redbox-mcp/test/ReportingMcp.test.ts` | `117:7, 775:7` | O | Require the intended collection membership and an assertion per case. Reject empty or filtered-away inputs. Exercise reporting tools, issuer and audience refusals, CORS, body limits and shutdown. |
+| `packages/redbox-mcp/test/ReportingMcp.test.ts` | `150:7, 258:5, 325:5, 337:5, 435:7, 457:5, 478:5, 536:5, 594:5` | O | Check each tuple, fixture or computed entry against the required cases and prove the body runs. Exercise reporting tools, issuer and audience refusals, CORS, body limits and shutdown. |
+| `packages/redbox-mcp/test/ReportingMcp.test.ts` | `422:7, 608:5, 620:5, 864:3` | F | Direct nonempty scalar array at this for-of. Only the input cardinality is established. |
+| `packages/redbox-mcp/test/ReportingMcp.test.ts` | `837:13` | O | Exercise each intended outcome and assert the discriminator independently of this branch. Exercise reporting tools, issuer and audience refusals, CORS, body limits and shutdown. |
+| `support/specs/fastify-migration/evidence/FM-002.test.cjs` | `42:5, 88:5, 103:7, 108:5, 116:9, 145:7, 185:7, 194:5, 225:9, 293:5, 363:7, 391:5, 615:5, 699:5` | O | Require the intended collection membership and an assertion per case. Reject empty or filtered-away inputs. Reconcile complete source-derived declarations, aliases, guard metadata and mutation controls. |
+| `support/specs/fastify-migration/evidence/FM-002.test.cjs` | `49:5, 57:5, 223:7, 249:5, 541:5, 544:5, 552:5, 744:5, 796:5, 808:5, 818:7` | O | Check each tuple, fixture or computed entry against the required cases and prove the body runs. Reconcile complete source-derived declarations, aliases, guard metadata and mutation controls. |
+| `support/specs/fastify-migration/evidence/FM-002.test.cjs` | `62:5, 126:5, 156:5, 196:5, 253:7, 335:7, 359:5, 652:5, 705:5, 778:5, 817:5, 830:5, 848:5` | F | Direct nonempty scalar array at this for-of. Only the input cardinality is established. |
+| `support/specs/fastify-migration/evidence/FM-002.test.cjs` | `98:5, 135:5, 182:5, 190:5, 191:5, 318:5, 331:5, 442:7` | O | Check independent route and method membership, policy order, denial outcomes and replacement ownership before comparing implementations. Reconcile complete source-derived declarations, aliases, guard metadata and mutation controls. |
+| `support/specs/fastify-migration/evidence/FM-002.test.cjs` | `114:7, 130:7, 131:7, 457:9` | O | Exercise each intended outcome and assert the discriminator independently of this branch. Reconcile complete source-derived declarations, aliases, guard metadata and mutation controls. |
+| `support/specs/fastify-migration/evidence/FM-002.test.cjs` | `529:7` | O | Force the guarded path and prove early exit or skip cannot omit required later assertions. Reconcile complete source-derived declarations, aliases, guard metadata and mutation controls. |
+| `support/specs/fastify-migration/evidence/FM-002.test.cjs` | `858:5` | O | Assert the expected keys and cardinality independently before iterating actual entries. Reconcile complete source-derived declarations, aliases, guard metadata and mutation controls. |
+| `test/playwright/apps/deleted-records.spec.ts` | `7:3` | O | Check each tuple, fixture or computed entry against the required cases and prove the body runs. Verify two distinct owned records, both initial deletions, restore and purge outcomes, and disabled generation on the restored same-origin form before checking content. |
+| `test/playwright/apps/query-tools.spec.ts` | `46:3` | O | Exercise each intended outcome and assert the discriminator independently of this branch. Verify GraphQL discovery for the selected record type, revision, draft variant and selectable fields. Exercise omitted and empty errors separately and ensure nonempty errors fail. |
+| `test/playwright/email-templates.spec.ts` | `44:7, 55:7, 118:7, 189:5, 191:5, 557:5` | O | Exercise each intended outcome and assert the discriminator independently of this branch. Check draft and live cleanup, configured paths, record types and stages, alias ordering, genuine schema delivery and the separately intercepted partial form-config fallback. |
+| `test/playwright/email-templates.spec.ts` | `409:5, 410:7` | O | Require the intended collection membership and an assertion per case. Reject empty or filtered-away inputs. Check draft and live cleanup, configured paths, record types and stages, alias ordering, genuine schema delivery and the separately intercepted partial form-config fallback. |

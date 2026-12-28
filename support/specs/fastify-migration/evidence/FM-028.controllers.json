@@ -55,7 +55,7 @@
         {
           "name": "ApiRecordSchemaReadController",
           "file": "packages/redbox-core/src/http/controllers/ReadControllers.ts",
-          "lines": 33,
+          "lines": 45,
           "methods": [
             "create",
             "update",
