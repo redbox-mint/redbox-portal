@@ -40,7 +40,7 @@
     "@types/node": "24.12.4",
     "agenda": "file:../agenda-patched/agenda-6.2.5-redbox.1.tgz",
     "async": "3.2.6",
-    "axios": "1.21.0",
+    "axios": "1.22.0",
     "bcryptjs": "3.0.3",
     "check-disk-space": "3.4.0",
     "clean-css": "5.3.3",
@@ -113,7 +113,7 @@
     "css-what": "8.1.0",
     "unzipper": "0.12.5",
     "cross-spawn": "7.1.2",
-    "axios": "1.21.0",
+    "axios": "1.22.0",
     "fast-xml-parser": "5.12.1",
     "immutable": "5.1.8",
     "sails-mongo": {
