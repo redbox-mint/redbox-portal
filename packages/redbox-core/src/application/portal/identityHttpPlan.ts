@@ -1,3 +1,4 @@
+import * as pages from '../../http/controllers/BrowserControllers';
 import type { GenerationAdminInput } from '../../http/actions/generationModels';
 import { TranslationImportError } from '../../translations/I18nEntries';
 import { combineHttpInputs } from './readHttpPlan';
@@ -52,7 +53,8 @@ export function portalIdentityControllers(
   selected: ReadonlySet<string>,
   cache: BrandingDeliveryCache,
   generation: GenerationAdminInput,
-  sessionActor: import('../../http/fastify/adminPolicies').NativeAdminInput['sessionActor']
+  sessionActor: import('../../http/fastify/adminPolicies').NativeAdminInput['sessionActor'],
+  surface?: pages.BrowserPageBinding
 ) {
   const inputs = portalIdentityHttpInputs(portal, () => cache.invalidate());
   const reads = portalReadHttpInputs(portal).queries;
@@ -83,15 +85,26 @@ export function portalIdentityControllers(
     reloadTranslations: (id: string) => portal.data.reference.translation.get().reloadResources(id),
     importError: TranslationImportError,
   };
+  const settings = combineHttpInputs(inputs.administration, {
+    get appConfigs() { return configuration.appConfigs; },
+  });
+  const generationInput = combineHttpInputs(generation, browser);
+  const adminInput = combineHttpInputs(inputs.users, { sessionActor });
   const bindings = [
-    bindControllerFactory(c.browserSettingsController, combineHttpInputs(inputs.administration, {
-      get appConfigs() { return configuration.appConfigs; },
-    })),
+    surface
+      ? bindControllerFactory(pages.appConfigMutationBrowserController, combineHttpInputs(settings, { browser: surface }))
+      : bindControllerFactory(c.browserSettingsController, settings),
     bindControllerFactory(c.translationAdminController, combineHttpInputs(configuration, browser)),
-    bindControllerFactory(c.generationModelAdminController, combineHttpInputs(generation, browser)),
-    bindControllerFactory(c.generationProfileAdminController, combineHttpInputs(generation, browser)),
+    surface
+      ? bindControllerFactory(pages.generationModelBrowserController, combineHttpInputs(generationInput, { browser: surface }))
+      : bindControllerFactory(c.generationModelAdminController, generationInput),
+    surface
+      ? bindControllerFactory(pages.generationProfileBrowserController, combineHttpInputs(generationInput, { browser: surface }))
+      : bindControllerFactory(c.generationProfileAdminController, generationInput),
     bindControllerFactory(c.apiUserManagementController, inputs.users),
-    bindControllerFactory(c.adminIdentityController, combineHttpInputs(inputs.users, { sessionActor })),
+    surface
+      ? bindControllerFactory(pages.adminIdentityBrowserController, combineHttpInputs(adminInput, { browser: surface }))
+      : bindControllerFactory(c.adminIdentityController, adminInput),
     bindControllerFactory(c.userIdentityController, inputs.users),
     bindControllerFactory(c.apiAdminOperationsController, inputs.administration),
     bindControllerFactory(c.apiSiemAdministrationController, siem),

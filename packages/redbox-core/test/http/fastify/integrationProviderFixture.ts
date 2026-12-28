@@ -212,9 +212,10 @@ export async function integrationProviderFixture() {
             port: mail.port,
             secure: false,
             ignoreTLS: true,
-            greetingTimeout: 150,
-            socketTimeout: 150,
-            connectionTimeout: 150,
+            // Allow scheduling headroom under coverage. Timeout mode still withholds the greeting.
+            greetingTimeout: 1500,
+            socketTimeout: 1500,
+            connectionTimeout: 1500,
           },
         },
       },

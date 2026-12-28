@@ -153,7 +153,7 @@ export function createNativeAdminGuards(
     : [];
   const records = new WeakMap<FastifyRequest, { brand: string; portal: string; verified?: string }>();
   const pages = new WeakSet<FastifyRequest>();
-  const generation = new WeakSet<FastifyRequest>();
+  const privateCache = new WeakSet<FastifyRequest>();
   const missing = (reply: FastifyReply) => reply.header('Cache-Control', 'private, no-store').code(404).send();
   function refuse(request: FastifyRequest, reply: FastifyReply,
     code: 'unauthenticated' | 'csrf_invalid' | 'forbidden_role' | 'service_unavailable' | 'invalid_input') {
@@ -192,6 +192,35 @@ export function createNativeAdminGuards(
     if (scope === 'email' && (!actor.id.trim() || !brand.id.trim() || !request.session.sessionId?.trim())) return false;
     const id = input.adminId(brand.id, brand.name);
     return !!id && (scope !== 'email' || !!id.trim()) && actor.roles.some(role => role.brandId === brand.id && role.id === id);
+  }
+
+  const modelPath = /^\/[^/]+\/[^/]+\/app\/ai-(?:models|profiles)(?:\/|$)/i;
+  function hasJsonBody(request: FastifyRequest) {
+    return request.headers['content-type']?.split(';', 1)[0].trim().toLowerCase() === 'application/json' &&
+      (request.headers['transfer-encoding'] !== undefined || request.headers['content-length'] !== undefined);
+  }
+
+  function prepareModel(request: FastifyRequest, reply: FastifyReply, url: string, json: boolean) {
+    reply.headers(privateHeaders);
+    nativeDenials.set(request, () => modelError(reply, url));
+    if (request.headers.authorization !== undefined) return modelError(reply, url);
+    if ((request.headers['transfer-encoding'] || Number(request.headers['content-length']) > 0) && !json)
+      return modelError(reply, url, 400);
+    selectAdminBody(request, { limit: input.modelBytes, inflate: false, objectOnly: true,
+      reject: status => modelError(reply, url, status === 413 ? 413 : 400) });
+  }
+
+  // Express runs modelParser and exportJobHeaders before routing, including
+  // reads of write-only paths. A method miss may still resolve to a file.
+  function beforeStaticRead(request: FastifyRequest, reply: FastifyReply, url: string) {
+    if (modelPath.test(url)) {
+      privateCache.add(request);
+      return prepareModel(request, reply, url, hasJsonBody(request));
+    }
+    if (/^\/[^/]+\/[^/]+\/export\/jobs\/[^/]+\/cancel\/?$/i.test(url)) {
+      privateCache.add(request);
+      reply.headers(privateHeaders);
+    }
   }
 
   // Brand visibility and private parser selection precede body processing and session I/O.
@@ -233,11 +262,10 @@ export function createNativeAdminGuards(
     const parts = url.toLowerCase().replace(/\/$/, '').split('/');
     const editor = editorPaths.find(route => route.method === method && parts.length === route.segments.length &&
       route.segments.every((segment, index) => segment.startsWith(':') ? !!parts[index] : segment === parts[index]));
-    const json = request.headers['content-type']?.split(';', 1)[0].trim().toLowerCase() === 'application/json' &&
-      (request.headers['transfer-encoding'] !== undefined || request.headers['content-length'] !== undefined);
+    const json = hasJsonBody(request);
     const kind = generationKind(method, url);
     if (kind) {
-      generation.add(request);
+      privateCache.add(request);
       return prepareGeneration(request, reply, kind, input.modelBytes, json);
     }
     if (/^\/[^/]+\/[^/]+\/app\/data-grids(?:\/|$)/i.test(url) || (editor && explorerActions.has(editor.action))) {
@@ -255,14 +283,8 @@ export function createNativeAdminGuards(
       selectAdminBody(request, { limit: 131072, inflate: true,
         reject: status => status === 413 ? queryError(request, reply, 'INPUT_LIMIT', 413)
           : queryError(request, reply, 'INVALID_REQUEST', 400) });
-    } else if (/^\/[^/]+\/[^/]+\/app\/ai-(?:models|profiles)(?:\/|$)/i.test(url)) {
-      reply.headers(privateHeaders);
-      nativeDenials.set(request, () => modelError(reply, url));
-      if (request.headers.authorization !== undefined) return modelError(reply, url);
-      if ((request.headers['transfer-encoding'] || Number(request.headers['content-length']) > 0) && !json)
-        return modelError(reply, url, 400);
-      selectAdminBody(request, { limit: input.modelBytes, inflate: false, objectOnly: true,
-        reject: status => modelError(reply, url, status === 413 ? 413 : 400) });
+    } else if (modelPath.test(url)) {
+      return prepareModel(request, reply, url, json);
     } else if (/^\/[^/]+\/[^/]+\/app\/email-templates(?:\/|$)/i.test(url)) {
       emailHeaders(reply, url);
       nativeDenials.set(request, () => emailDenied(reply, url));
@@ -381,10 +403,10 @@ export function createNativeAdminGuards(
     },
   };
   return {
-    policies: Object.freeze(policies), beforeParsing, beforeAuthentication,
+    policies: Object.freeze(policies), beforeParsing, beforeStaticRead, beforeAuthentication,
     async onSend(request: FastifyRequest, reply: FastifyReply) {
-      // Later no-cache policies and action helpers can replace the initial value.
-      if (generation.has(request)) reply.header('Cache-Control', 'private, no-store');
+      // Page headers and action helpers can replace the initial cache directive.
+      if (privateCache.has(request)) reply.header('Cache-Control', 'private, no-store');
     },
     emailPage(request: FastifyRequest) {
       return /^\/[^/]+\/[^/]+\/admin\/email-templates\/?$/i.test(path(request));

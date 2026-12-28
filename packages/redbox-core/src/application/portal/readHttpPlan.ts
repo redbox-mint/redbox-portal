@@ -1,3 +1,4 @@
+import * as pages from '../../http/controllers/BrowserControllers';
 import { validateApiRouteRequest } from '../../api-routes/validation';
 import { BrandingModel } from '../../model/storage/BrandingModel';
 import { userFromActor } from '../../http/actors';
@@ -163,7 +164,8 @@ export function combineHttpInputs(a: object, b: object): object {
 export function portalReadControllers(
   portal: PortalApplicationContext,
   selected: ReadonlySet<string>,
-  uploads?: DatastreamControllerInput
+  uploads?: DatastreamControllerInput,
+  surface?: pages.BrowserPageBinding
 ) {
   const inputs = portalReadHttpInputs(portal);
   const metadata = portalHttpPlan(portal, {}).metadata,
@@ -205,7 +207,9 @@ export function portalReadControllers(
     bindControllerFactory(c.apiSiemReadController, inputs.queries),
     bindControllerFactory(c.apiSearchReadController, inputs.queries),
     bindControllerFactory(c.apiIntegrationAuditReadController, inputs.queries),
-    bindControllerFactory(c.recordAuditReadController, inputs.queries),
+    surface
+      ? bindControllerFactory(pages.recordAuditReadBrowserController, combineHttpInputs(inputs.queries, { browser: surface }))
+      : bindControllerFactory(c.recordAuditReadController, inputs.queries),
   ].filter(binding => selected.has(binding.factory.name));
   return { controllers: bindings.map(binding => binding.factory), bindings };
 }

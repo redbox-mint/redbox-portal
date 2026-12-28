@@ -52,11 +52,17 @@ async function installationManifest(url: URL): Promise<PackageManifest> {
   return manifest;
 }
 
+const mcpPackage = '@researchdatabox/redbox-mcp';
+
 /** Direct installed dependencies are the installation's extension allowlist. No source-tree fallback/cache. */
 export async function discoverInstalledExtensions(
   appPath: string,
   options: { includeDevDependencies?: boolean } = {}
 ): Promise<{ extensions: InstalledExtension[]; hookLoadPriority: string[] }> {
+  return discover(appPath, options, false);
+}
+
+async function discover(appPath: string, options: { includeDevDependencies?: boolean }, native: boolean) {
   const parentURL = pathToFileURL(path.resolve(appPath, 'package.json')).href;
   const manifest = await installationManifest(new URL(parentURL));
   const resolve = createRequire(parentURL);
@@ -89,6 +95,11 @@ export async function discoverInstalledExtensions(
     }
     if (!installed) throw new ExtensionError(name, 'declared dependency is not installed');
     const entry = installed.redbox?.extension;
+    if (native && (name === mcpPackage || installed.name === mcpPackage)) {
+      if (name !== mcpPackage || installed.name !== mcpPackage)
+        throw new ExtensionError(name, 'MCP requires its exact installed package name');
+      if (entry === undefined) throw new ExtensionError(name, 'MCP requires a public extension entrypoint');
+    }
     if (entry === undefined) continue;
     if (!isPublicExtensionEntry(entry))
       throw new ExtensionError(name, 'redbox.extension must name a public package export ("." or "./extension")');
@@ -153,20 +164,66 @@ export function extensionRegistration(module: Record<string, unknown>, provider:
   return registration as () => unknown;
 }
 
+// Native discovery distinguishes absence from a broken export. Never evaluate a
+// package accessor to decide which API to run, or retry a different registration.
+function installedRegistration(
+  module: Record<string, unknown>,
+  provider: string,
+  mode: 'express' | 'native'
+): () => unknown {
+  if (mode === 'express' && provider !== mcpPackage) return extensionRegistration(module, provider);
+  const own = (target: object, key: string): { value: unknown } | undefined => {
+    try {
+      const descriptor = Object.getOwnPropertyDescriptor(target, key);
+      if (descriptor && 'value' in descriptor) return { value: descriptor.value };
+      if (!descriptor && !(key in target)) return undefined;
+    } catch {
+      // Descriptor traps can throw package-controlled values.
+    }
+    throw new ExtensionError(provider, 'could not read ' + key + ' export as an own data property');
+  };
+  const fallback = own(module, 'default')?.value;
+  function select(key: string): (() => unknown) | undefined {
+    const named = own(module, key);
+    // A bare default function is the original single-export convention only.
+    const candidate = key === 'registerRedboxExtension' && typeof fallback === 'function'
+      ? { value: fallback }
+      : fallback !== null && (typeof fallback === 'object' || typeof fallback === 'function')
+        ? own(fallback, key)
+        : undefined;
+    if (!named && !candidate) return undefined;
+    if (named && candidate && named.value !== candidate.value)
+      throw new ExtensionError(provider, 'ambiguous named/default ' + key + ' exports');
+    const registration = (named ?? candidate)?.value;
+    if (typeof registration !== 'function')
+      throw new ExtensionError(provider, 'export ' + key + '() using the v6 contract');
+    return () => registration();
+  }
+  if (mode === 'native') {
+    const dedicated = select('registerRedboxExtensionV2');
+    if (dedicated) return dedicated;
+    if (provider === mcpPackage) throw new ExtensionError(provider, 'MCP requires registerRedboxExtensionV2()');
+  }
+  const registration = select('registerRedboxExtension');
+  if (!registration) throw new ExtensionError(provider, 'export registerRedboxExtension() using the v6 contract');
+  return registration;
+}
+
 /** Import and await declarations only. Resource/factory acquisition belongs to the application.
  * Version-specific loaders validate the unknown declarations before composition.
  */
 export async function inspectInstalledExtensionProviders(
   appPath: string,
-  options: { includeDevDependencies?: boolean } = {}
+  options: { includeDevDependencies?: boolean } = {},
+  mode: 'express' | 'native' = 'express'
 ) {
-  const installed = await discoverInstalledExtensions(appPath, options);
+  const installed = await discover(appPath, options, mode === 'native');
   const providers: { name: string; root: string; declaration: unknown }[] = [];
   const entrypoints = new Map<string, Record<string, unknown>>();
   for (const extension of installed.extensions) {
     const entrypoint = await loadExtensionModule(extension);
     entrypoints.set(extension.name, entrypoint);
-    const register = extensionRegistration(entrypoint, extension.name);
+    const register = installedRegistration(entrypoint, extension.name, mode);
     let declaration: unknown;
     try {
       declaration = await register();

@@ -12,6 +12,7 @@ import { invalidSchemaRead } from '../actions/recordSchemaReads';
 import { sendReadStream } from './readStreams';
 import { inheritRequestPreparation } from '../actions/requestPreparation';
 import { RequestChronicleHelper } from '../../utilities/RequestChronicle';
+import { requestPathname } from './router';
 /** Derive action facts from the live request; hook replacements must remain visible. */
 export function readRequest(request: FastifyRequest): ReadFacts {
   const facts: ReadFacts = {
@@ -83,7 +84,9 @@ export async function readAction(
 export function schemaReadPrelude(request: FastifyRequest, reply: FastifyReply) {
   const input = readRequest(request);
   if (!validateApiRouteRequest(input, resolvedRequestContract(request)).valid) {
-    const result = invalidSchemaRead({ ...input, path: request.url.split('?')[0] });
+    const path = requestPathname(request.raw.url ?? request.url);
+    if (path === undefined) return reply.code(400).send();
+    const result = invalidSchemaRead({ ...input, path });
     return sendSerializedJson(request, reply, { ...result, json: JSON.stringify(result.body) });
   }
 }

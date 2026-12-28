@@ -655,7 +655,7 @@ describe('FM-027 retained production integration HTTP differential', function ()
               // A 304 has no entity. Its validator was checked against the GET
               // above, including the raw PNG bytes rather than a UTF-8 string.
               const headText = checkEntity && control ? undefined : headControl?.text;
-              const value = {
+              const value: Observation = {
                 ...(await normalizeIntegrations(f, response, headText)),
                 domain: [...ports.calls],
                 providers: {
@@ -669,6 +669,38 @@ describe('FM-027 retained production integration HTTP differential', function ()
               values.push(value);
               observations.set(test.key, values);
               verifyImmediate(test, value);
+              if (!reduced && route.action === 'sendNotification' &&
+                  (scenario === 'success' || scenario === 'array-version' || scenario === 'timeout')) {
+                const label = test.key + ' host=' + mode;
+                const timeout = scenario === 'timeout';
+                const expectedEffects = timeout ? 0 : 1;
+                assert(!value.wire.aborted, label + ' incomplete response');
+                assert.equal(value.wire.status, timeout ? 500 : 200, label + ' status');
+                assert(isDeepStrictEqual(value.providers.calls, [{ method: 'SMTP', path: 'connect' }]),
+                  label + ' expected one SMTP connection');
+                assert.equal(value.providers.deliveries.length, expectedEffects, label + ' delivery count');
+                const seeded = baseline.get('useraudit');
+                assert(seeded, label + ' missing audit baseline');
+                const before = seeded.filter(row => row.action === route.action).length;
+                const after = await f.client.db().collection('useraudit').countDocuments({ action: route.action });
+                assert.equal(after - before, expectedEffects, label + ' audit count change');
+
+                // Repeated query values replace the scalar header and fall back to v1.
+                const v2 = version === '2.0' && scenario !== 'array-version';
+                const detail = 'An error has occurred. Some effects may have completed; review current state before retrying.';
+                const data = { message: 'Email sent successfully. Message Id: <generated>', details: '' };
+                const expected = timeout
+                  ? (v2 ? { errors: [{ detail }], meta: {} } : { message: detail, details: '' })
+                  : (v2 ? { data, meta: {} } : data);
+                // Keep generated IDs and response content out of parser and assertion diagnostics.
+                let actual: unknown;
+                try {
+                  actual = JSON.parse(value.wire.text);
+                } catch {
+                  assert.fail(label + ' invalid JSON');
+                }
+                assert(isDeepStrictEqual(actual, expected), label + ' unexpected notification envelope');
+              }
               if (++observed % 100 === 0)
                 process.stdout.write(`FM027 ${mode} ${reduced ? 'reduced' : 'default'} ${observed}\n`);
             }

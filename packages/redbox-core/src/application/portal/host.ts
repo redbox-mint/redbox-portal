@@ -1,3 +1,11 @@
+import type { FastifyRequest } from 'fastify';
+import { verifiedBrowser } from '../../http/fastify/observedIdentity';
+import { editorDenied, editorFields, type Editor } from '../../http/fastify/editors';
+import { ownsEditorValidation } from './editorHttpPlan';
+import { serveStaticAsset } from '../../http/fastify/assets';
+import { sendPageError } from '../../http/fastify/pages';
+import { requestContext } from '../../http/context';
+import { applyPageHeaders } from '../../pages/headers';
 import { firstValueFrom } from 'rxjs';
 import { UserModel } from '../../model/storage/UserModel';
 import { createNativeAdminGuards } from '../../http/fastify/adminPolicies';
@@ -26,13 +34,14 @@ import type { Application } from '../Application';
 import { portalHostSettings, portalHttpSettings, type PortalLoginSettings, type PortalMetadataContext } from './httpPlan';
 import type { PersistenceOwner } from '../../persistence/owner';
 import { recordMetadataBodyPrelude } from '../../http/controllers/webservice/RecordController';
-import { createControllerHost } from '../../http/fastify/composition';
+import { createControllerHost, mcpBrowserObserver } from '../../http/fastify/composition';
 import { createNativePolicies, type NativePolicyInput } from '../../http/fastify/policies';
 import { createNativeCsrf } from '../../http/fastify/csrf';
 import { prepareNativeSessions, type NativeSessionConfiguration } from '../../http/fastify/session';
 import {
   prepareNativeAuthentication,
   installNativeAuthenticationRoutes,
+  createNativeAuthenticationActions,
   type NativeAuthentication,
   type NativeAuthenticationRoutesInput,
 } from '../../http/fastify/authentication';
@@ -119,6 +128,21 @@ export async function createPortalFastifyHost(
   const { application, owner } = portal;
   const rootContext = portal.config.server.rootContext;
   const resolved = portal.installation;
+  const { pages, editors, mcp } = resolved;
+  const observeMcp = mcpBrowserObserver(resolved.registry);
+  if (!!observeMcp !== !!mcp) throw new TypeError('Missing native MCP ownership.');
+  const browserMcp = (request: FastifyRequest) => {
+    const name = resolved.registry.routeName(request);
+    return !!mcp && (name === 'mcpSetup' || name === 'mcpStatus');
+  };
+  const editorRoutes = new Set(
+    resolved.routePlan.routes.filter(route => editors && ownsEditorValidation(route, resolved.controllerPlan.controllers))
+  );
+  const editorScopes = new WeakMap<FastifyRequest, {
+    branding: string;
+    portal: string;
+    sessionPortal: string | undefined;
+  }>();
   const settings = portalHttpSettings(portal.config, { portals: resolved.portals });
   let authentication: NativeAuthentication | undefined;
   const csrf = createNativeCsrf({
@@ -153,8 +177,14 @@ export async function createPortalFastifyHost(
     sessionMaxAgeMs: portal.config.redboxSession.cookie?.maxAge,
     noCache: portal.config.page.noCache,
   });
+  const reportFailure = editors?.withReporting(input.policies.emitRequestFailure) ?? input.policies.emitRequestFailure;
   const policies = createNativePolicies({
     ...input.policies,
+    emitRequestFailure: mcp
+      ? async (request, event, source) => {
+          if (!browserMcp(request)) await reportFailure(request, event, source);
+        }
+      : reportFailure,
     rootContext,
     portals: settings.portals,
     loginPath: settings.loginPath,
@@ -163,6 +193,7 @@ export async function createPortalFastifyHost(
       return authenticateIntegrationRequest(request, authentication);
     },
   } satisfies ProductionPolicyInput, admin);
+  if (pages) pages.csrfToken = csrf.generateToken;
   const trustProxy = settings.host.trustProxy;
   // These concrete actions validate their live inputs after private authorization.
   // Keep generic contract validation for replacements, including controller-only overrides.
@@ -181,7 +212,7 @@ export async function createPortalFastifyHost(
     declaration.controller === 'ExportController' && coreControllers.has(declaration.controller));
   const actionValidationRoutes = resolved.routePlan.routes.filter(route => {
     const target = route.declaration;
-    if (ownsIdentityValidation(route, resolved.controllerPlan.controllers)) return true;
+    if (editorRoutes.has(route) || ownsIdentityValidation(route, resolved.controllerPlan.controllers)) return true;
     return route.provider === '@researchdatabox/redbox-core' && !route.replaced &&
       coreControllers.has(target.controller) && (jobActions.some(source =>
         source.method === target.method && source.path === target.path &&
@@ -195,6 +226,7 @@ export async function createPortalFastifyHost(
   });
   const host = await createControllerHost(application, {
     actionValidationRoutes,
+    mcp,
     owner,
     hostname: settings.host.hostname,
     port: settings.host.port,
@@ -206,6 +238,7 @@ export async function createPortalFastifyHost(
     bindings: resolved.bindings,
     moduleNames: resolved.moduleNames,
     composition: resolved,
+    ownership: resolved.ownership,
     rawUploadRoutes: resolved.httpOwners.uploads,
     rawUploadInput: resolved.httpOwners.uploads.length ? () => resolved.raw!.uploadInput() : undefined,
     prepareIntegrations: async server => {
@@ -217,7 +250,81 @@ export async function createPortalFastifyHost(
     fallbackReservedPrefixes: resolved.fallbackReservedPrefixes,
     namespaceConfiguration: resolved.namespaceConfiguration,
     routing: resolved.routing,
-    actionPreparation: resolved.actionPreparation,
+    actionPreparation: editorRoutes.size === 0 ? resolved.actionPreparation : {
+      applies: binding => editorRoutes.has(binding.route) || resolved.actionPreparation.applies(binding),
+      async run(binding, request, reply) {
+        if (!editorRoutes.has(binding.route)) return resolved.actionPreparation.run(binding, request, reply);
+        // Recheck the same session and tenant after beforeAction, immediately
+        // before handing live inputs to the selected core editor.
+        const { controller, action } = binding.route.declaration;
+        const kind: Editor = controller === 'SavedGridController' ? 'grid' : action === 'previewFrame' ? 'frame' : 'email';
+        const scope = editorScopes.get(request);
+        const params = editorFields(request.params);
+        if (!scope || params.branding !== scope.branding || params.portal !== scope.portal ||
+            request.session?.branding !== scope.branding || request.session.portal !== scope.sessionPortal ||
+            !verifiedBrowser(request))
+          return editorDenied(request, reply, kind);
+        const { brand, portal } = requestContext(request);
+        if (brand.name !== scope.branding || portal !== scope.portal)
+          return editorDenied(request, reply, kind);
+        return policies[kind === 'grid' ? 'gridadmin' : 'emailtemplateadmin'](request, reply);
+      },
+    },
+    staticAsset: pages
+      ? (request, reply, beforeSend) => {
+          // Leave private email misses to the terminal handler after malformed
+          // capture checks. A public artifact cannot claim this namespace.
+          if (editors?.boundary.reportingPath(request) === '/app/email-templates') return;
+          return serveStaticAsset(
+            request,
+            reply,
+            pages.artifacts,
+            rootContext,
+            {
+              publicUrl: portal.config.server.publicUrl,
+              sessionMaxAgeMs: portal.config.redboxSession.cookie?.maxAge,
+              noCache: pages.noCache,
+            },
+            beforeSend
+          );
+        }
+      : undefined,
+    pageNotFound: pages
+      ? async (request, reply) => {
+          if (editors?.boundary.emailFallback(request, reply)) return reply;
+          const raw = requestPathname(request.raw.url ?? '/');
+          if (raw === undefined || !['GET', 'HEAD'].includes(request.method)) return;
+          if (
+            rootContext &&
+            (raw.slice(0, rootContext.length).toLowerCase() !== rootContext.toLowerCase() ||
+              raw[rootContext.length] !== '/')
+          )
+            return;
+          const relative = raw.slice(rootContext.length);
+          const assetNamespace = /^\/(?:[^/]+\/[^/]+\/)?(?:js|styles|images|fonts|angular|icons)(?:\/|$)/.test(
+            relative
+          );
+          if (resolved.registry.protects(raw) && !assetNamespace) return;
+          // Retained final page policies validate the two decoded tenant segments
+          // even on a static miss. The tail never selects a filesystem artifact.
+          const match = /^\/([^/]+)\/([^/]+)(?:\/.*)?$/.exec(relative);
+          if (!match) return;
+          try {
+            request.params = { branding: decodeURIComponent(match[1]), portal: decodeURIComponent(match[2]) };
+          } catch {
+            return reply.code(400).send();
+          }
+          for (const name of ['nocache', 'brandingandportal', 'browseractor', 'checkauth']) {
+            await policies[name](request, reply);
+            if (httpReplySubmitted(reply)) return;
+          }
+          const { actor, brand } = requestContext(request);
+          if (actor && !actor.roles.some(role => role.brandId === brand.id)) return reply.code(403).send();
+          if (Object.values(request.query ?? {}).some(value => typeof value !== 'string'))
+            return reply.code(400).send();
+          return sendPageError(request, reply, pages.rendering, () => csrf.generateToken(request), 404);
+        }
+      : undefined,
     guards: async (binding, request, reply) => {
       if (resolved.httpOwners.integrations.includes(binding.route)) return integrationGuard(binding, request, reply);
       if (resolved.httpOwners.identities.includes(binding.route))
@@ -248,15 +355,83 @@ export async function createPortalFastifyHost(
       csrf,
       observers: { observe: undefined, log: undefined },
       // Selected policies resolve brand/actor; raw owners prepare their context separately.
-      resolveContext: undefined,
+      resolveContext: pages
+        ? async (binding, request) => {
+            if (editorRoutes.has(binding.route)) {
+              const { branding, portal } = editorFields(request.params);
+              // Both editors allow another configured portal within the original
+              // session brand. Capture the decoded scope before extension hooks.
+              if (typeof branding === 'string' && typeof portal === 'string' &&
+                  request.headers.authorization === undefined && request.session?.branding === branding)
+                editorScopes.set(request, { branding, portal, sessionPortal: request.session.portal });
+            }
+            if (
+              binding.route.declaration.controller === 'DynamicAssetController' &&
+              binding.route.declaration.path === '/dynamic/:asset'
+            )
+              request.params = {
+                ...(request.params && typeof request.params === 'object' ? request.params : {}),
+                branding: request.session.branding ?? portal.config.auth.defaultBrand,
+                portal: request.session.portal ?? portal.config.auth.defaultPortal,
+              };
+          }
+        : undefined,
       parsers: {
         parserExclusions: [],
         flatFormPrefixes: resolved.raw?.companion ? [rootContext + portal.config.companion.route] : [],
       },
       prepare: async (app: FastifyPreparation) => {
-        // Preserve the configured HTTPS header for the FM-023 routes, including
-        // policy/parser denials. Full page/asset header conversion stays scoped
-        // to its later task. Route identities come from executable declarations.
+        // The Figshare records boundary checks visibility before freshness headers.
+        const figshareNames = new Set(figshareRecordRoutes.map(route => coreRouteName(route.method, route.path)));
+        if (pages)
+          app.addHook('onRequest', async (request, reply) => {
+            const name = resolved.registry.routeName(request);
+            if (name && figshareNames.has(name)) return;
+            const raw = requestPathname(request.raw.url ?? '/');
+            if (raw === undefined) return;
+            if (
+              rootContext &&
+              (raw.slice(0, rootContext.length).toLowerCase() !== rootContext.toLowerCase() ||
+                (raw.length > rootContext.length && raw[rootContext.length] !== '/'))
+            )
+              return;
+            const relative = raw.slice(rootContext.length) || '/';
+            applyPageHeaders(
+              { path: relative },
+              {
+                set: (name: string | Record<string, string>, value?: string) => {
+                  if (typeof name !== 'string') return reply.headers(name);
+                  if (value === undefined) throw new TypeError('Missing page header value');
+                  return reply.header(name, value);
+                },
+                removeHeader: name => reply.removeHeader(name),
+              },
+              {
+                publicUrl: portal.config.server.publicUrl,
+                sessionMaxAgeMs: portal.config.redboxSession.cookie?.maxAge,
+                noCache: pages.noCache,
+              }
+            );
+            if (name === undefined && (request.method === 'GET' || request.method === 'HEAD'))
+              return admin.beforeStaticRead(request, reply, relative);
+          });
+        if (pages)
+          app.addHook('onSend', async (request, reply, payload) => {
+            if (
+              payload === undefined &&
+              request.method !== 'HEAD' &&
+              reply.statusCode >= 400 &&
+              (!request.session ||
+                (!request.session.isPersisted() &&
+                  !request.session.isModified() &&
+                  !settings.session.saveUninitialized))
+            ) {
+              reply.removeHeader('Transfer-Encoding').header('Content-Length', '0');
+            }
+            return payload;
+          });
+        // API-only selections still need the HTTPS header on parser and policy denials.
+        // Preserve the selected APIs' own session-dependent empty response handling.
         const sessionNames = new Set(
           [...identityAdministrationDeclarations, ...mutationDeclarations, ...integrationDeclarations, ...recordQueryReadDeclarations]
             .map(route => coreRouteName(route.method, route.path))
@@ -279,7 +454,9 @@ export async function createPortalFastifyHost(
           };
           if (new URL(portal.config.server.publicUrl).protocol === 'https:')
             app.addHook('onRequest', async (request, reply) => {
-              if (referenceName(request) !== undefined) reply.header('Cross-Origin-Opener-Policy', 'same-origin-allow-popups');
+              const name = referenceName(request);
+              if (name && (!pages || figshareNames.has(name)))
+                reply.header('Cross-Origin-Opener-Policy', 'same-origin-allow-popups');
             });
           app.addHook('onSend', async (request, reply, payload) => {
             const name = referenceName(request);
@@ -372,17 +549,28 @@ export async function createPortalFastifyHost(
         });
         if (resolved.httpOwners.integrations.some(route => route.declaration.controller === 'webservice/ReportingController'))
           prepareReportingParser(app, rootContext);
-        app.addHook('onRequest', admin.beforeParsing);
+        app.addHook('onRequest', editors?.boundary.beforeParsing(admin.beforeParsing) ?? admin.beforeParsing);
+        if (editors) app.addHook('onSend', editors.boundary.onSend);
         app.addHook('onSend', admin.onSend);
         if (jobPrivacy) prepareJobPrivacy(app);
         app.addHook('preValidation', admin.beforeAuthentication);
         authentication = await prepareNativeAuthentication(app, input.authentication());
         prepareIntegrationIdentity(app, authentication);
+        if (observeMcp) {
+          const { actor } = authentication;
+          app.addHook('preValidation', async request => {
+            if (browserMcp(request)) observeMcp(request, actor(request));
+          });
+          app.addHook('onSend', async (request, reply, payload) => {
+            if (browserMcp(request)) reply.header('Cache-Control', 'no-store');
+            return payload;
+          });
+        }
         prepareFormDelivery(app, owner, settings.session, authentication.actor);
         resolved.bindIdentityHost(authentication.actor, portal.generationModels, portal.generationProfiles);
         const { accounts } = authentication;
         app.get(rootContext + '/csrfToken', csrf.token);
-        installNativeAuthenticationRoutes(app, authentication, {
+        const authenticationInput = {
           identity: input.authentication().identity,
           validContext: input.login.validContext,
           brandId: input.login.brandId,
@@ -391,14 +579,46 @@ export async function createPortalFastifyHost(
           audit: input.login.audit,
           recordSuccessfulLogin: result => accounts.recordSuccessfulLogin(result),
           loginFailure: input.login.loginFailure,
-          renderAuthenticationFailure: input.login.renderAuthenticationFailure,
+          renderAuthenticationFailure:
+            input.login.renderAuthenticationFailure ??
+            (pages
+              ? async (request, reply, reason) => {
+                  const params = request.params && typeof request.params === 'object' ? request.params : {};
+                  request.params = {
+                    ...params,
+                    branding: ('branding' in params ? params.branding : undefined) ?? request.session.branding ?? portal.config.auth.defaultBrand,
+                    portal: ('portal' in params ? params.portal : undefined) ?? request.session.portal ?? portal.config.auth.defaultPortal,
+                  };
+                  await policies.brandingandportal(request, reply);
+                  if (httpReplySubmitted(reply)) return;
+                  await policies.browseractor(request, reply);
+                  if (httpReplySubmitted(reply)) return;
+                  return sendPageError(
+                    request,
+                    reply,
+                    pages.rendering,
+                    () => csrf.generateToken(request),
+                    403,
+                    {
+                      message: 'error-auth',
+                      detailedMessage:
+                        reason === 'authorized-email-denied'
+                          ? reason
+                          : 'There was an issue with your user credentials, please try again.',
+                    }
+                  );
+                }
+              : undefined),
           ...settings.login,
           sessionCookie: {
             name: portal.config.redboxSession.name ?? 'redbox.sid',
             ...portal.config.redboxSession.cookie,
           },
           csrf: csrf.protect,
-        } satisfies ProductionAuthenticationRoutesInput);
+        } satisfies ProductionAuthenticationRoutesInput;
+        if (pages)
+          pages.authentication = createNativeAuthenticationActions(authentication, authenticationInput);
+        else installNativeAuthenticationRoutes(app, authentication, authenticationInput);
         if (resolved.raw?.companion)
           prepareCompanionRoutes(app, {
             uploads: resolved.raw.companion,

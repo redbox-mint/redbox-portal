@@ -1,3 +1,7 @@
+import { BrandingModel } from '../../src/model/storage/BrandingModel';
+import { RecordTypeModel } from '../../src/model/storage/RecordTypeModel';
+import { record as recordConfig } from '../../src/config/record.config';
+import { jsonld } from '../../src/config/jsonld.config';
 import { MemoryStore } from 'express-session';
 import type { RouteFormPorts } from '../../src/http/express/routeFormGrants';
 import type { FormDeliveryInput } from '../../src/forms/FormDelivery';
@@ -68,15 +72,30 @@ export async function httpRecordPagesFixture(configure: Parameters<typeof httpPa
       Object.assign(req, { sessionID: 'form-fixture', sessionStore: store });
       next();
     });
-    const providers = {
-      forms, recordTypes: delivery.recordTypes, log: pages.log, config: {},
-      branding: { getBrandById: (id: string) => ({ id }) },
-      workflows: { getAllForRecordTypeIncludingHidden: () => of([
-        { name: 'initial', config: { form: 'saved-form', workflow: { next: ['finish'] } } },
-        { name: 'finish', config: { form: 'default-1.0-draft' } },
-      ]) },
-    } as unknown as RouteFormPorts['providers'];
-    pages.routeForms = { providers, canTransition };
+    const recordType = Object.assign(new RecordTypeModel(), { name: 'rdmp' });
+    const providers: RouteFormPorts['providers'] = {
+      forms, recordTypes: delivery.recordTypes, log: pages.log, config: { record: recordConfig, jsonld },
+      branding: {
+        getDefault: sinon.stub(),
+        getBrand: sinon.stub(),
+        getBrandById: id => Object.assign(new BrandingModel(), { id }),
+      },
+      workflows: {
+        getFirst: delivery.workflowSteps.getFirst,
+        get: sinon.stub(),
+        getAllForRecordType: sinon.stub(),
+        getAllForRecordTypeIncludingHidden: () => of([
+          { name: 'initial', starting: true, hidden: false, recordType,
+            form: { id: form.id, name: form.name, branding: form.branding },
+            config: { form: 'saved-form', workflow: { next: ['finish'] } } },
+          { name: 'finish', starting: false, hidden: false, recordType,
+            form: { id: 'form-2', name: 'default-1.0-draft', branding: form.branding },
+            config: { form: 'default-1.0-draft' } },
+        ]),
+      },
+    };
+    const routeForms: RouteFormPorts = { providers, canTransition };
+    Object.assign(pages, { routeForms } satisfies Pick<typeof pages, 'routeForms'>);
     Object.defineProperty(delivery, 'generation', { get: () => generation.service });
     pages.loadRecord = loadRecord;
     pages.canCreate = canCreate;

@@ -98,7 +98,13 @@ describe('Fastify source-derived route inventory', function () {
       ['relatedRoutes', 'partyImportRoutes'],
       ['generationModelAdminRoutes', 'generationProfileAdminRoutes'],
       ['progressOperationRoutes', 'progressSocketGrantRoute'],
+      ['authenticationRoutes', 'pageRootRoute'],
+      ['pageRootRoute', 'pageRoutes'],
+      ['metadataReadRoutes', 'pageRoutes'],
+      ['pageRoutes', 'vocabularyAdministrationRoutes'],
+      ['pageRoutes', 'brandingDeliveryRoutes'],
       ['brandingDeliveryRoutes', 'fontDeliveryRoute'],
+      ['fontDeliveryRoute', 'dynamicAssetRoutes'],
     ]) assert(Math.max(...positions(first)) < Math.min(...positions(second)), first + ' before ' + second);
     const reads = positions('recordReadRoutes').map(index => ordered[index]);
     const schemas = reads.filter(row => row.implementation.file.endsWith('/recordSchemaReads.ts'));

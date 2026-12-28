@@ -21,6 +21,7 @@ import {
 } from './session';
 import { requestHooks, requestOwnership } from './requestOwnership';
 import { registerPortalRouterView, routerConstraints, routerUrl } from './router';
+import { prepareNativeMcpCompanion } from '../../application/portal/mcpNativeOwner';
 import { HttpRouteRegistry } from './registry';
 import { requestStageHook } from './hooks';
 import { nativeBodyParserPlugin, type NativeParserOptions } from './parsers';
@@ -122,6 +123,7 @@ export function sealPreparation(
   const views = new WeakMap<object, FastifyPreparation>();
   const receiver = (value: unknown) => (value && typeof value === 'object' ? (views.get(value) ?? value) : value);
   ownership.bindPreparation(receiver);
+  const companion = prepareNativeMcpCompanion(app, registry);
   // No prepared onRoute is permitted. This final core hook runs after native
   // normalization, wraps executable fields and freezes the private route snapshot.
   registry.bindLookup(
@@ -129,11 +131,12 @@ export function sealPreparation(
       !!app.findRoute({
         method: method as import('fastify').HTTPMethods,
         url: routerUrl(path),
-        constraints: routerConstraints(path),
+        constraints: { ...routerConstraints(path), ...companion?.lookup(path) },
       })
   );
   app.addHook('onRoute', options => {
-    registry.capture(options);
+    if (companion) companion.capture(options);
+    else registry.capture(options);
     ownership.hooks(options as unknown as Record<string, unknown>);
     options.handler = ownership.handler(options.handler);
     for (const name of requestHooks) if (Array.isArray(options[name])) Object.freeze(options[name]);
@@ -306,12 +309,21 @@ export function sealPreparation(
         // Clone arrays so neither native method normalization nor caller mutation
         // changes a shared registration after the ownership wrapper runs.
         const snapshot = { ...options };
+        if (
+          snapshot.method === 'GET' &&
+          snapshot.exposeHeadRoute === undefined &&
+          typeof snapshot.url === 'string' &&
+          registry.ownership?.implicitHead(snapshot.url)
+        )
+          snapshot.exposeHeadRoute = true;
         if (Array.isArray(snapshot.method)) snapshot.method = [...snapshot.method];
         for (const name of requestHooks) if (Array.isArray(snapshot[name])) snapshot[name] = [...snapshot[name]];
         if (snapshot.constraints) {
           keys(snapshot.constraints as object, new Set(['redboxNonemptyPath']), 'route.constraints');
           snapshot.constraints = Object.freeze({ ...(snapshot.constraints as object) });
         }
+        // Only Core can add the Companion constraint after validating caller input.
+        companion?.constrain(snapshot);
         return call('route', [snapshot]);
       },
       setNotFoundHandler(...args: unknown[]) {

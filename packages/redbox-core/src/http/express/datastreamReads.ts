@@ -20,6 +20,7 @@ export const datastreamReadRoutes = [
     path: '/:branding/:portal/' + prefix + '/:oid/attach/:attachId',
     controller: 'RecordController',
     action: 'doAttachment',
+    headBehavior: 'fallthrough' as const,
   })),
   {
     method: 'get' as const,
@@ -54,7 +55,7 @@ export function mountDatastreamReadRoutes(
       route.path.endsWith('datastream*') ? route.path.replace('datastream*', 'datastream{*tail}') : route.path,
       ...policies,
       httpAction(async (req, res, next) => {
-        if (route.action === 'doAttachment' && req.method === 'HEAD') {
+        if ('headBehavior' in route && route.headBehavior === 'fallthrough' && req.method === 'HEAD') {
           next();
           return;
         }

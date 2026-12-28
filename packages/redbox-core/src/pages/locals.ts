@@ -2,7 +2,7 @@ import { static_assets } from '../config/static_assets.config';
 import { clientConfiguration } from './clientConfiguration';
 import * as _ from 'lodash';
 
-/** The explicit, request-scoped template API, used by the Express host. */
+/** The explicit, request-scoped template API, shared by the portal hosts. */
 export interface PageLocalsInput {
   root: string;
   origin: string;
@@ -23,6 +23,8 @@ export function pageLocals(
   input: PageLocalsInput,
   locals: Record<string, unknown>
 ) {
+  const templateHelpers: Pick<_.LoDashStatic, 'get' | 'isUndefined' | 'cloneDeep' | 'merge'> = _;
+  const { pathRules } = input;
   const name = input.brand.name ?? '';
   const base = input.root + '/' + name + '/' + input.portal;
   return {
@@ -42,16 +44,16 @@ export function pageLocals(
       getNgAppFileHash: input.bundleHash,
       getAdminInitialStylesheet: () => input.adminStylesheet ?? '',
     },
-    PathRulesService: input.pathRules && {
+    PathRulesService: pathRules && {
       getRulesFromPath: (path: string, brand: { id?: string }) =>
-        input.pathRules!.getRulesFromPath(input.root && path.startsWith(input.root + '/') ? path.slice(input.root.length) : path, brand),
-      canRead: input.pathRules.canRead.bind(input.pathRules),
+        pathRules.getRulesFromPath(input.root && path.startsWith(input.root + '/') ? path.slice(input.root.length) : path, brand),
+      canRead: pathRules.canRead.bind(pathRules),
     },
     NamedQueryEditorService: {
       canCreate: (brand: { id: string }, portal: string, user?: { username?: string; roles?: { id: string }[] }) => {
-        if (!brand.id || portal !== input.portal || !user?.username || !Array.isArray(user.roles)) return false;
-        const rules = input.pathRules?.getRulesFromPath(base.slice(input.root.length) + '/api/named-query', brand);
-        return !!rules?.length && input.pathRules!.canWrite(rules, user.roles, name);
+        if (!pathRules || !brand.id || portal !== input.portal || !user?.username || !Array.isArray(user.roles)) return false;
+        const rules = pathRules.getRulesFromPath(base.slice(input.root.length) + '/api/named-query', brand);
+        return !!rules?.length && pathRules.canWrite(rules, user.roles, name);
       },
     },
     page: {
@@ -60,7 +62,7 @@ export function pageLocals(
       settingsFor: (brand: string, portal: string) =>
         brand === name && portal === input.portal ? input.settings : {},
     },
-    _: _ as Pick<_.LoDashStatic, 'get' | 'isUndefined' | 'cloneDeep' | 'merge'>,
+    _: templateHelpers,
     hasAdminRole: () => input.hasRole('Admin'),
     hasRole: (_req: unknown, name: string) => input.hasRole(name),
     displayValue: (name: string, fallback: unknown = '') => _.get(locals, name, fallback),

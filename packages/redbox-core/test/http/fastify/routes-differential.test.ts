@@ -25,6 +25,7 @@ import {
   type RoutePrecedence,
 } from '../../../dist/http/fastify/routes';
 import { routerConstraints, routerUrl } from '../../../dist/http/fastify/router';
+import { wildcardRequestTargets } from './wildcardRequestTargets';
 
 const root = path.resolve(__dirname, '../../../../..');
 const paths = [...new Set(inventory.routes.map(row => expressRuntimePath(row.original.path)))];
@@ -231,12 +232,16 @@ async function exchange(dispatch: RequestListener, url: string, method: HTTPMeth
     { url: '/raw-target', method }
   );
 }
-function visibleParams(params: Record<string, unknown>, routePath: string): Record<string, unknown> {
+function visibleParams(
+  params: Record<string, unknown>,
+  routePath: string,
+  includeIgnoredTail = false
+): Record<string, unknown> {
   const result = Object.fromEntries(
     Object.entries(params).map(([name, value]) => [name, Array.isArray(value) ? value.join('/') : value])
   );
   // FM-003 explicitly treats datastream's ignored tail/array shape as incidental.
-  if (routePath.endsWith('datastream{*tail}')) delete result.tail;
+  if (!includeIgnoredTail && routePath.endsWith('datastream{*tail}')) delete result.tail;
   return result;
 }
 
@@ -286,7 +291,8 @@ async function fixture(
   getOwners: ReadonlyMap<string, RouteRegistration> = new Map(),
   legacyOrder = false,
   intended: readonly RoutePrecedence[] = [],
-  guardProbe: 'deny-protected' | 'observe-only' = 'deny-protected'
+  guardProbe: 'deny-protected' | 'observe-only' = 'deny-protected',
+  includeIgnoredTail = false
 ) {
   const registrations = typeof input === 'string' ? [registration(input)] : input;
   const describeAction = (route: RouteRegistration, method: string) =>
@@ -294,7 +300,7 @@ async function fixture(
     route;
   const result = (route: RouteRegistration, params: Record<string, unknown>, query: unknown, url: string) => ({
     ...(typeof input === 'string' ? {} : { route: route.declaration.name }),
-    params: visibleParams(params, expressRuntimePath(route.declaration.path)),
+    params: visibleParams(params, expressRuntimePath(route.declaration.path), includeIgnoredTail),
     query,
     url,
   });
@@ -1631,4 +1637,67 @@ describe('FM-010 round-6 narrowed composition regressions', () => {
     it(`rejects non-inventoried pattern construct ${unsupported}`, async () => {
       await assert.rejects(composeRoutes([registration(unsupported)], { policyNames: [] }), /Unsupported/);
     });
+});
+
+// Exercise every inventoried wildcard identity, including the deferred datastream
+// owner. Unlike the older broad corpus, this gate includes its ignored tail.
+describe('FM-031 wildcard request-target differential', function () {
+  this.timeout(30000);
+  const rows = inventory.routes.filter(row => row.original.path.includes('*'));
+  assert.equal(rows.length, 5, 'All source wildcard declarations must be qualified');
+  const registrations: RouteRegistration[] = rows.map(inventoryRegistration);
+  registrations.push(
+    {
+      ...registration('/custom/*key'),
+      declaration: { ...registration('/custom/*key').declaration, name: 'hook-required-wildcard' },
+    },
+    {
+      ...registration('/custom/datastream{*tail}'),
+      declaration: { ...registration('/custom/datastream{*tail}').declaration, name: 'hook-optional-wildcard' },
+    }
+  );
+  for (const route of registrations)
+    for (const rootContext of ['/portal', '']) {
+      describe(`${route.declaration.name} root=${rootContext || '<empty>'}`, () => {
+        let f: Awaited<ReturnType<typeof fixture>>;
+        before(async () => {
+          f = await fixture([route], rootContext, new Map(), false, [], 'observe-only', true);
+        });
+        after(async () => f?.close());
+        const runtime = expressRuntimePath(route.declaration.path);
+        const optional = runtime.endsWith('datastream{*tail}');
+        const stem = runtime.replace(/\{\*tail\}$|\*key$/, '').replace(/:[A-Za-z_][A-Za-z0-9_]*/g, 'Value');
+        const verb = route.declaration.method.toUpperCase();
+        assert(verb === 'GET' || verb === 'POST' || verb === 'DELETE', 'Unclassified wildcard method ' + verb);
+        const methods: HTTPMethods[] = verb === 'GET' ? ['GET', 'HEAD'] : [verb];
+        for (const form of ['origin', 'absolute'])
+          for (const test of wildcardRequestTargets)
+            for (const method of methods)
+              it(`${method} ${form} ${test.suffix}`, async () => {
+                const target =
+                  (form === 'absolute' ? 'http://evil.invalid' : '') +
+                  rootContext +
+                  stem +
+                  (optional ? '/' : '') +
+                  test.suffix;
+                const beforeCalls = f.calls();
+                const original = await f.original(target, method);
+                const migrated = await f.migrated(target, method);
+                assertGuards(beforeCalls, f.calls(), target);
+                assert.equal(original.statusCode, 200, target + ': ' + original.body);
+                assert.equal(migrated.statusCode, original.statusCode, target);
+                assert.equal(migrated.body, original.body, target);
+                assert.equal(f.calls().fastifyRoute, route.declaration.name, target);
+                assert.equal(f.calls().expressRoute, route.declaration.name, target);
+                if (method !== 'HEAD') {
+                  const body = original.json();
+                  assert(body && typeof body === 'object' && 'params' in body);
+                  const params = body.params;
+                  assert(params && typeof params === 'object');
+                  const key = optional ? ('tail' in params && params.tail) : ('key' in params && params.key);
+                  assert.equal(key, (optional ? '/' : '') + test.key, target);
+                }
+              });
+      });
+    }
 });

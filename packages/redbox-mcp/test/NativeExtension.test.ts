@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
-import type { IncomingMessage, ServerResponse } from 'node:http';
+import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
+import { createPortalRouter } from '@researchdatabox/redbox-core/dist/http/fastify/router';
+import type { McpControllerInput, McpNativeExports } from '@researchdatabox/redbox-core/dist/application/portal/mcpContract';
 import { setImmediate as nextTurn } from 'node:timers/promises';
 import { reportingMcpHttpHandler } from '../src/transport';
 import { mcpConfigSchema } from '../src/settings';
@@ -10,7 +12,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import type { RequestHandler } from '@researchdatabox/redbox-core/extensions';
 import { ReportingError, type ReportingPrincipal } from '@researchdatabox/redbox-core/dist/reporting/types';
-import { registerRedboxExtension, showMcp, type McpHost } from '../src/extension';
+import { registerRedboxExtension, registerRedboxExtensionV2, bindMcpController, createMcpResource, showMcp, type McpHost } from '../src/extension';
 
 const settings = {
   brand: 'main', enabled: true, resourceUrl: 'https://portal.example/main/mcp',
@@ -94,6 +96,7 @@ describe('Native MCP provider', () => {
         const name = '@researchdatabox/redbox-mcp';
         const entry = require(name + '/extension');
         assert.equal(typeof entry.registerRedboxExtension, 'function');
+        assert.equal(entry.registerRedboxExtensionV2().apiVersion, 2);
         assert(!require.cache[require.resolve(name)]);
         assert(!require.cache[require.resolve('@researchdatabox/redbox-core')]);
         assert(!require.cache[require.resolve('@researchdatabox/redbox-core/dist/reporting/runtime')]);
@@ -239,8 +242,118 @@ describe('Native MCP provider', () => {
   });
 });
 
+describe('API2 MCP provider', () => {
+  const ports = { bindMcpController, createMcpResource, showMcp } satisfies McpNativeExports;
+
+  it('keeps both inventories exact and binds only the original descriptor', () => {
+    const legacy = registerRedboxExtension();
+    const native = registerRedboxExtensionV2();
+    assert.equal(legacy.apiVersion, 1);
+    assert.equal(native.apiVersion, 2);
+    assert.equal(native.controllers?.length, 1);
+    const factory = native.controllers![0];
+    assert.deepEqual(factory.actions, ['setup', 'status', 'resource']);
+    assert.equal(factory.name, 'McpController');
+    assert.equal(native.routes?.length, 11);
+    assert.deepEqual(native.routes, legacy.routes!.map(({ name, method, path, handler, access }) => ({
+      name, method, path, controller: 'McpController',
+      action: handler === 'mcpSetup' ? 'setup' : handler === 'mcpStatus' ? 'status' : 'resource',
+      access: access === 'public' ? { kind: 'public' } : { kind: 'policies', names: access },
+    })));
+    const input: McpControllerInput = {
+      ...fixture().host, session: () => undefined, renderSetup: async () => assert.fail(),
+      dispatchResource: async () => assert.fail(),
+    };
+    assert.equal(ports.bindMcpController(factory, input).factory, factory);
+    assert.throws(() => ports.bindMcpController({ ...factory }, input), /declared controller/);
+  });
+
+  it('renders with a verified grant and computes real readiness with filtered labels', async () => {
+    const app = createPortalRouter({ exposeHeadRoutes: false });
+    const f = fixture();
+    let session = { userId: 'user', brandId: 'tenant', loginUrl: '/main/rdmp/user/login' };
+    let configured = true;
+    const native = registerRedboxExtensionV2();
+    const actions = bindMcpController(native.controllers![0], {
+      ...f.host, session: () => session,
+      brand: name => configured ? f.host.brand(name) : { name, id: 'tenant', mcp: { enabled: true, brand: name } },
+      async renderSetup(_request, reply) { reply.type('text/html').send('setup'); },
+      async dispatchResource() { assert.fail('Unexpected browser handoff'); },
+    })();
+    for (const route of native.routes!) {
+      if (route.action === 'resource') continue;
+      const action = route.action === 'setup' ? actions.setup : actions.status;
+      app.get(route.path, async (request, reply) => { await action(request, reply); });
+    }
+    try {
+      const url = '/main/rdmp/admin/mcp';
+      assert.equal((await app.inject({ url })).body, 'setup');
+      const status = await app.inject({ url: url + '/status' });
+      assert.equal(status.statusCode, 200);
+      assert.equal(status.headers['cache-control'], 'no-store');
+      assert.equal(status.json().data.state, 'ready');
+      assert.deepEqual(status.json().data.recordTypeLabels, { rdmp: 'Plans' });
+      assert.equal(status.json().data.institutionalLoginUrl, session.loginUrl);
+      assert.doesNotMatch(status.body, /clientSecret|identityBindings/);
+      assert.equal((await app.inject({ url, headers: { authorization: 'Bearer token' } })).statusCode, 403);
+      session = { ...session, brandId: 'other' };
+      assert.equal((await app.inject({ url })).statusCode, 403);
+      session = { ...session, brandId: 'tenant' };
+      configured = false;
+      assert.equal((await app.inject({ url: url + '/status' })).json().data.state, 'needs-configuration');
+      f.controller.abort();
+      assert.equal((await app.inject({ url })).statusCode, 503);
+    } finally {
+      await app.close();
+    }
+  });
+
+  it('uses the original Node transport for discovery and bearer challenges', async () => {
+    const f = fixture();
+    const pending: Promise<void>[] = [];
+    let resourceUrl = '';
+    let enabled = true;
+    const handle = ports.createMcpResource({
+      ...f.host, get enabled() { return enabled; },
+      brand: name => ({ name, id: 'tenant', mcp: { ...settings, resourceUrl } }),
+    });
+    const server = createServer((req, res) => {
+      pending.push(handle(req, res, 'main', cleanup => pending.push(cleanup)));
+    });
+    try {
+      await new Promise<void>((resolve, reject) => {
+        server.once('error', reject);
+        server.listen(0, '127.0.0.1', resolve);
+      });
+      const address = server.address();
+      assert(address && typeof address !== 'string');
+      const host = '127.0.0.1:' + address.port;
+      const base = 'http://' + host;
+      resourceUrl = 'https://' + host + '/main/mcp';
+      const metadata = await fetch(base + '/.well-known/oauth-protected-resource/main/mcp');
+      assert.equal(metadata.status, 200);
+      assert.equal(JSON.parse(await metadata.text()).resource, resourceUrl);
+      const challenge = await fetch(base + '/main/mcp', { method: 'POST', body: 'invalid JSON' });
+      assert.equal(challenge.status, 401);
+      assert.match(challenge.headers.get('www-authenticate') ?? '', /resource_metadata=/);
+      await challenge.text();
+      assert.equal(pending.length, 3);
+      await Promise.all(pending);
+      assert.equal((await fetch(base + '/main/mcp/')).status, 404);
+      assert.equal((await fetch(base + '/.well-known/oauth-protected-resource/main/mcp', { method: 'HEAD' })).status, 404);
+      enabled = false;
+      assert.equal((await fetch(base + '/main/mcp')).status, 404);
+      f.controller.abort();
+      assert.equal((await fetch(base + '/main/mcp')).status, 503);
+    } finally {
+      await new Promise<void>(resolve => server.close(() => resolve()));
+      await Promise.all(pending);
+    }
+  });
+});
+
 describe('MCP response lifetime', () => {
-  function exchange(mode: string) {
+  function exchange(mode: string, closeGate?: Promise<void>) {
     const { actor, host } = fixture();
     const calls: string[] = [];
     const res = Object.assign(new EventEmitter(), {
@@ -284,12 +397,34 @@ describe('MCP response lifetime', () => {
         },
         async close() {
           calls.push('close');
+          if (closeGate) await closeGate;
           if (mode === 'close-error') throw new Error('cleanup');
         },
       };
     });
-    return { calls, res, run: () => handle(req as unknown as IncomingMessage, res as unknown as ServerResponse) };
+    return { calls, res, run: (lifetime?: { track(cleanup: Promise<void>): void }) =>
+      handle(req as unknown as IncomingMessage, res as unknown as ServerResponse, lifetime) };
   }
+
+  it('retains asynchronous SDK close after disconnect and settles exactly once', async () => {
+    for (const mode of ['connect-close', 'dispatch-close', 'close-error']) {
+      const gate = Promise.withResolvers<void>();
+      const f = exchange(mode, gate.promise);
+      const retained: Promise<void>[] = [];
+      let settled = false;
+      await f.run({ track(cleanup) { retained.push(cleanup.then(() => { settled = true; })); } });
+      f.res.emit('close');
+      f.res.emit('finish');
+      await nextTurn();
+      assert.equal(retained.length, 1);
+      assert.equal(settled, false);
+      assert.equal(f.calls.filter(call => call === 'close').length, 1);
+      gate.resolve();
+      await Promise.all(retained);
+      assert.equal(settled, true);
+      assert.equal(f.calls.includes('close_failed'), mode === 'close-error');
+    }
+  });
 
   it('does not allocate after disconnect during authentication or body consumption', async () => {
     for (const mode of ['auth-close', 'body-close', 'closed']) {

@@ -3,6 +3,10 @@ import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { ownsIdentityValidation } from '../../../src/http/fastify/identityAdministration';
 import { adminOperationRoutes, browserConfigRoutes, identityActionValidationRoutes, identityAdministrationDeclarations } from '../../../src/http/identityRoutes';
+import {
+  adminIdentityBrowserController, appConfigMutationBrowserController,
+  generationModelBrowserController, generationProfileBrowserController,
+} from '../../../src/http/controllers/BrowserControllers';
 import * as controllers from '../../../src/http/controllers/IdentityAdministrationControllers';
 import { apiRouteRegistrations, composeRoutes, coreRouteName } from '../../../src/http/fastify/routes';
 import { coreRoutePrecedence } from '../../../src/http/fastify/precedence';
@@ -38,6 +42,15 @@ describe('FM-025 production identity/administration scope and bindings', () => {
     const factories = Object.values(controllers).filter(value => typeof value === 'object' && 'actions' in value);
     const selectedControllers = factories.map(declaration => ({ provider: 'core', declaration }));
     assert.equal(plan.routes.filter(route => ownsIdentityValidation(route, selectedControllers)).length, 39);
+    const browserFactories = [
+      adminIdentityBrowserController, appConfigMutationBrowserController,
+      generationModelBrowserController, generationProfileBrowserController,
+    ];
+    const browserControllers = selectedControllers.map(({ provider, declaration }) => ({
+      provider,
+      declaration: browserFactories.find(factory => factory.name === declaration.name) ?? declaration,
+    }));
+    const exercised = new Set<string>();
     for (const source of browserConfigRoutes) assert(adminOperationRoutes.includes(source));
     const settings = registrations.find(item => item.declaration.api === browserConfigRoutes[0]);
     assert(settings);
@@ -99,6 +112,18 @@ describe('FM-025 production identity/administration scope and bindings', () => {
       assert.strictEqual(route.declaration.api, source);
       const owned = identityActionValidationRoutes.some(candidate => candidate === source);
       assert.equal(ownsIdentityValidation(route, selectedControllers), owned, row.name);
+      assert.equal(ownsIdentityValidation(route, browserControllers), owned, row.name);
+      const browser = browserFactories.find(factory => factory.name === source.controller);
+      if (owned && browser) {
+        exercised.add(browser.name);
+        assert(!ownsIdentityValidation(route, [{ provider: 'core', declaration: { ...browser } }]));
+        assert(!ownsIdentityValidation(route, [{ provider: 'extension', declaration: browser }]));
+        assert(!ownsIdentityValidation({ ...route, replaced: route }, browserControllers));
+        assert(!ownsIdentityValidation({ ...route, effectivePolicies: [false] }, browserControllers));
+        assert(!ownsIdentityValidation({
+          ...route, declaration: { ...route.declaration, action: 'page' },
+        }, browserControllers));
+      }
       if (owned) {
         const declaration = route.declaration;
         assert(declaration.api);
@@ -109,5 +134,6 @@ describe('FM-025 production identity/administration scope and bindings', () => {
         assert(!ownsIdentityValidation(route, [{ provider: 'core', declaration: { ...matching[0] } }]));
       }
     }
+    assert.deepEqual(exercised, new Set(browserFactories.map(factory => factory.name)));
   });
 });

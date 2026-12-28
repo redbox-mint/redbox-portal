@@ -1,3 +1,4 @@
+import { portalPageRenderingInput } from './pageHttpPlan';
 import { portalIntegrationHttpInputs } from './integrationHttpPlan';
 import { portalMutationHttpInputs } from './mutationHttpPlan';
 import { portalReadHttpInputs } from './readHttpPlan';
@@ -159,7 +160,7 @@ export class PortalHttp implements ApplicationModule {
     this.sockets = this.own(
       new http.ProgressSockets({
         owner,
-        path: config.server.rootContext + '/portal-socket.io',
+        path: config.server.rootContext + http.progressSocketPath,
         origins: [this.origin],
         records: data.records.get(),
         progress: data.progress.get(),
@@ -198,7 +199,7 @@ export class PortalHttp implements ApplicationModule {
     return this.portal.data.users.get().addUserAuditEvent({ ...actor }, action, context);
   }
   async prepare(router: Router, server: Server): Promise<void> {
-    const { data, providers, config, owner, models } = this.portal;
+    const { data, providers, config, owner } = this.portal;
     const ref = data.reference;
     const log = this.log;
     const rootContext = config.server.rootContext;
@@ -302,24 +303,6 @@ export class PortalHttp implements ApplicationModule {
     };
     const audit = (actor: { id: string; username: string }, action: string, context: { brandId: string }) =>
       this.audit(actor, action, context);
-    const loadRecord = (oid: string) => data.records.get().getMeta(oid);
-    const canCreate = async (context: ReturnType<typeof http.requestContext>, name: string) => {
-      if (!context.actor) return false;
-      const brand = Object.assign(new BrandingModel(), context.brand);
-      const type = await firstValueFrom(ref.types.get().get(brand, name));
-      if (!type) return false;
-      const step = await firstValueFrom(ref.workflows.get().getFirst(type));
-      return (
-        !!step &&
-        data.records.get().hasCreateAccess(
-          brand,
-          { ...context.actor },
-          context.actor.roles.map(role => ({ ...role })),
-          name,
-          step.name
-        )
-      );
-    };
     const extensionPolicies = (names: readonly string[]) => {
       const chain = express.Router({ mergeParams: true });
       chain.use(
@@ -404,35 +387,11 @@ export class PortalHttp implements ApplicationModule {
     };
     const referenceInputs = portalReferenceHttpInputs(this.portal);
     const pages: http.PagesHttpInput = {
-      showMcp: mcp?.visible,
       emailAdmin: emailAdminAccess(adminId),
       figshareAccess,
+      ...portalPageRenderingInput(this.portal, this.artifacts, policyConfiguration, referenceInputs.form, mcp?.visible),
       ...shared,
-      artifacts: this.artifacts,
-      pathRules: ref.pathRules,
-      dashboardContext: (brand, mode) => ref.dashboardConfig.get().getDashboardContext(brand, mode),
-      routeForms: referenceInputs.form.routeForms,
-      rootContext,
-      origin: this.origin,
-      environment: config.environment,
-      csp: config.csp,
-      forms: ref.forms.get(),
       recordTypes: ref.types.get(),
-      dashboards: ref.dashboards.get(),
-      reports: ref.reports.get(),
-      loadRecord,
-      canCreate,
-      configModel: async key => {
-        const model = models.getModelInfo(key);
-        return model ? { title: model.title ?? model.modelName } : undefined;
-      },
-      settings: async brand => ({
-        ...ref.appConfigs.get().getAppConfigurationForBrand(brand.name ?? config.auth.defaultBrand),
-      }),
-      languages: brand => ref.entries.get().listLanguages(ref.branding.get().getBrandById(brand.id)!),
-      translate: (brand, language, key, values) => ref.translation.get().t(key, values, language, brand),
-      typeface: name => ref.branding.get().getActiveTypefaceFontInfo(name),
-      templateConfig: { ...config, appUrl: this.origin, rootContext },
     };
     http.mountPageRoot(router, rootContext, config.page.landingPath);
     http.mountRecordTypeRoutes(router, { ...shared, ...referenceInputs.recordTypes });

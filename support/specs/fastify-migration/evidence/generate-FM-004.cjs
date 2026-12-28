@@ -183,11 +183,11 @@ const profiles = {
   ],
   pageRoutes: [
     'mountPageRoutes',
-    'context -> page action no-store and brand Admin check (email uses emailtemplateadmin policy instead) -> actor cross-brand denial -> scalar query/oid checks -> preparePage (CSRF token/locals) -> selected record existence/brand/view-or-edit or create authorization -> render/redirect',
+    'Express request context -> browserPage (Figshare requires actor, page action sets no-store and checks brand Admin except email guarded by emailtemplateadmin) -> actor brand, scalar query, oid and actor checks -> preparePageRendering (session scope, language, CSRF token, framing/CSP before locals) -> legacy redirect or record brand and view/edit access -> selected page operation including create authorization or finalise grants -> renderPageShell (standalone API reference or layout)',
   ],
   pageRootRoute: [
     'mountPageRoot',
-    'deployment redirect target validated at mount -> redirect; no route access/CSRF/context check',
+    'deployment redirect target validated at mount -> no-store headers -> redirect; no route access/CSRF/context check',
   ],
   formVocabularyRoutes: [
     'mountFormVocabularyRoutes',
@@ -219,7 +219,7 @@ const profiles = {
   ],
   dynamicAssetRoutes: [
     'mountDynamicPageAssets',
-    'fill absent brand/portal params from session/default BEFORE policies -> context -> persist brand/portal in session -> config asset allowlist OR scalar queries then record brand/view-or-edit/create authorization for form templates -> selected template extraction/compile',
+    'after brand/portal defaults and policies -> request context -> deliverDynamicAsset persists brand/portal -> client configuration allowlist or scalar query checks -> selected report/dashboard templates or actor and record brand/view/edit/create checks before form templates -> client mapping and script rendering',
   ],
 };
 
@@ -368,6 +368,20 @@ function integrationStages(inventory, stages) {
     routes: rows.map(row => row.name),
   });
   const reviewed = new Map();
+  // Static delivery and the branded fallback are middleware, not FM-002
+  // route identities. Preserve their positions around the extension stage.
+  const staticStage = stage('http.mountStaticPageArtifacts');
+  const fallbackStage = stage('http.mountPageNotFound');
+  assert(stage('http.mountBrandingDeliveryRoutes') < stage('http.mountDynamicPageAssets'));
+  assert(stage('http.mountDynamicPageAssets') < staticStage);
+  assert.equal(stages[staticStage + 1]?.target, 'this.portal.prepareExtensions');
+  assert.equal(stages[staticStage + 1].arguments[0], "'afterRoutes'");
+  assert.equal(fallbackStage, staticStage + 2);
+  for (const [name, index] of [['core-static-artifacts', staticStage], ['core-page-not-found', fallbackStage]]) {
+    const row = inventory.integrations.find(item => item.name === name);
+    assert(row && stages[index].target === 'http.' + row.source.export, name);
+    reviewed.set(name, { productionStage: index });
+  }
   for (const [index, [name, method, path, handler]] of mcpBindings.entries()) {
     const row = rows.find(item => item.name === name);
     assert.deepEqual([row.method, row.path, row.handler, row.provider, row.source.file, row.source.export],
@@ -400,7 +414,7 @@ const boundaryOrders = {
   health:
     'host exact GET/HEAD health/readiness -> response before ordinary admission, lifetime, parser/session/authentication',
   'static-assets':
-    'ordinary shared prefix -> all earlier matched routes -> GET/HEAD -> URI/manifest containment -> cookie suppression for immutable assets -> page headers -> awaited sendFile; no route policies, shared session work still occurs',
+    'ordinary shared prefix -> earlier route fallthrough -> GET/HEAD -> URI decoding and contained manifest lookup with portal/default candidates -> miss continues with no-store on terminal file-shaped 404, hit applies page headers then suppresses present and deferred cookies only for immutable files -> nosniff -> supply missing weak ETag -> await sendPageArtifact callback',
   'core-page-not-found':
     'shared prefix -> earlier routes/static/extensions -> OPTIONS next(route) -> nocache/brand/browseractor/checkauth -> unsafe-method CSRF -> cross-brand actor -> scalar query -> preparePage -> 404',
   'core-unmatched':
@@ -678,11 +692,33 @@ function collectOrdering() {
     [http + 'csrf.ts', 'createHttpCsrf'],
     [http + 'actors.ts', 'requireAdministrator'],
     [http + 'resumableUploads.ts', 'ResumableUploads'],
-    [http + 'brandingDelivery.ts', 'BrandingDelivery'],
+    // Express still owns the mounts. The adapter re-exports the shared class.
+    [prefix + 'pages/brandingDelivery.ts', 'BrandingDelivery'],
+    [http + 'pageAssets.ts', 'sendPageArtifact'],
+    [http + 'pageHeaders.ts', 'pageResponseHeaders'],
+    [prefix + 'pages/headers.ts', 'applyPageHeaders'],
+    [prefix + 'pages/headers.ts', 'isImmutableAssetPath'],
+    [prefix + 'pages/dynamicAssets.ts', 'deliverDynamicAsset'],
+    [prefix + 'application/portal/pageHttpPlan.ts', 'portalPageRenderingInput'],
+    ...['expressPageRequest', 'preparePage', 'sendPageAuthenticationFailure'].map(name => [http + 'pages.ts', name]),
+    ...['pageOperation', 'browserPage', 'shellPage', 'editPage', 'dashboardViewPage', 'dashboardPage',
+      'appConfigPage', 'reportsPage'].map(name => [prefix + 'pages/browser.ts', name]),
+    [prefix + 'pages/rendering.ts', 'preparePageRendering'],
+    [prefix + 'pages/rendering.ts', 'renderPageShell'],
+    [prefix + 'pages/csp.ts', 'pageCsp'],
+    [prefix + 'pages/locals.ts', 'pageLocals'],
+    [prefix + 'http/language.ts', 'resolveLanguage'],
+    [prefix + 'pages/Artifacts.ts', 'PageArtifacts'],
     [prefix + 'forms/FormDelivery.ts', 'deliverForm'],
   ])
     unit(file, symbol);
+  const font = routes.find(row => row.collection === 'fontDeliveryRoute');
+  const delivery = units[prefix + 'pages/brandingDelivery.ts#BrandingDelivery'];
+  assert.deepEqual(font.head.reference, { file: delivery.file, export: delivery.symbol, line: delivery.line });
   const reviewedStages = integrationStages(inventory, stages);
+  for (const route of routes)
+    assert(route.productionStage < reviewedStages.get('core-static-artifacts').productionStage,
+      'Static delivery must follow owned routes: ' + route.name);
   reviewedStages.set('pdfStatus', pdfStatusBinding(inventory, stages, unit));
   const boundaries = inventory.integrations.map(row => {
     const binding = reviewedStages.get(row.name);

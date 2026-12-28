@@ -1,3 +1,6 @@
+import { qualifyNativeMcpRoutes } from '../application/portal/mcpNativeOwner';
+import { mcpProvider } from '../application/portal/mcpOwner';
+import type { HttpHookContribution, HttpObservationRequest } from '../http/contracts';
 import type { PoliciesConfig } from '../config/policies.config';
 import type { BoundControllerFactory } from '../http/controllers';
 import type { ControllerRegistration, PortalHttpMethod, RouteAccess } from '../http/contracts';
@@ -31,13 +34,21 @@ function accessIdentity(access: RouteAccess | undefined): string {
 function contributions(provider: { name: string; root: string; declaration: unknown }): ExtensionProvider {
   const value = provider.declaration;
   if (!object(value)) fail(provider.name, `expected apiVersion 2 declaration; convert using ${migration}`);
+  // Validate the version without running declaration accessors or coercing package objects.
+  const descriptors = Object.getOwnPropertyDescriptors(value);
+  const version = descriptors.apiVersion;
+  if (!version || !('value' in version)) fail(provider.name, 'expected apiVersion 2 as an own data property');
+  if (Object.values(descriptors).some(descriptor => !('value' in descriptor)))
+    fail(provider.name, 'API2 declarations must use data properties');
+  for (const key of ['controllers', 'routes', 'hooks', 'fallbacks'])
+    if (key in value && !Object.hasOwn(descriptors, key)) fail(provider.name, 'API2 HTTP fields must be own data properties');
   const legacy = ['handlers', 'middleware', 'integrations'].filter(field => field in value);
   if (Array.isArray(value.routes) && value.routes.some(route => object(route) && 'handler' in route))
     legacy.push('routes[].handler');
-  if (value.apiVersion !== 2 || legacy.length)
+  if (version.value !== 2 || legacy.length)
     fail(
       provider.name,
-      `expected apiVersion 2; found ${legacy.length ? `API1 HTTP construct(s): ${legacy.join(', ')}` : `apiVersion ${String(value.apiVersion)}`}. ` +
+      `expected apiVersion 2; found ${legacy.length ? `API1 HTTP construct(s): ${legacy.join(', ')}` : `apiVersion ${typeof version.value === 'number' ? version.value : 'invalid'}`}. ` +
         'Return apiVersion: 2; replace handlers with controllers using defineController({ name, actions, create }), ' +
         'map routes to controller/action and explicit access: { kind: "public" | "policies" | "deny" }; ' +
         'replace middleware with scoped hooks/fallbacks, and move raw-server integrations to qualified core owners. ' +
@@ -57,13 +68,14 @@ function contributions(provider: { name: string; root: string; declaration: unkn
   }
   if (value.routes !== undefined && !Array.isArray(value.routes)) fail(provider.name, 'routes must be an array');
   for (const route of value.routes ?? []) {
+    const method: unknown = object(route) ? Object.getOwnPropertyDescriptor(route, 'method')?.value : undefined;
     if (
       !object(route) ||
       Object.keys(route).some(
         key => !['name', 'method', 'path', 'controller', 'action', 'access', 'csrf', 'replaces', 'api'].includes(key)
       ) ||
-      typeof route.method !== 'string' ||
-      !['get', 'post', 'put', 'patch', 'delete', 'head', 'options'].includes(route.method)
+      typeof method !== 'string' ||
+      !['get', 'post', 'put', 'patch', 'delete', 'head', 'options'].includes(method)
     )
       fail(provider.name, 'invalid API2 route; use a supported method and HttpRouteDeclaration fields');
   }
@@ -86,7 +98,7 @@ export async function loadInstalledExtensionProvidersV2(
   appPath: string,
   options: { includeDevDependencies?: boolean; core?: RedboxExtensionV2 } = {}
 ) {
-  const installed = await inspectInstalledExtensionProviders(appPath, options);
+  const installed = await inspectInstalledExtensionProviders(appPath, options, 'native');
   const providers = [
     ...(options.core ? [{ name: 'core', root: appPath, declaration: options.core }] : []),
     ...installed.providers,
@@ -109,6 +121,21 @@ export interface ExtensionResolutionV2Options {
   readonly apiConfiguration?: PoliciesConfig;
   readonly fallbackReservedPrefixes?: readonly string[];
   readonly namespaceConfiguration?: CoreNamespaceConfiguration;
+}
+
+// Never publish private browser targets through application-wide error or
+// response observers. Keep malformed contributions subject to normal validation.
+function excludeMcpObservation(hook: HttpHookContribution): HttpHookContribution {
+  const visible = (name?: string) => name !== 'mcpSetup' && name !== 'mcpStatus';
+  if (hook?.stage === 'onResponse' && typeof hook.observe === 'function')
+    return { ...hook, async observe(request: HttpObservationRequest) {
+      if (visible(request.routeName)) await hook.observe(request);
+    } };
+  if (hook?.stage === 'onError' && typeof hook.observe === 'function')
+    return { ...hook, async observe(request, error) {
+      if (visible(request.routeName)) await hook.observe(request, error);
+    } };
+  return hook;
 }
 
 /** Inherit owned metadata before normalizing explicit API2 changes. Alias ownership
@@ -240,8 +267,13 @@ export async function resolveExtensionsV2(
       declaration,
     }))
   );
-  const routeRegistrations = routeRegistrationsV2(ordered, options);
-  const routePlan = await composeRoutes(routeRegistrations, options.routing);
+  const merged = routeRegistrationsV2(ordered, options);
+  const mcp = ordered.some(provider => provider.name === mcpProvider) ? qualifyNativeMcpRoutes(merged) : undefined;
+  const routeRegistrations = mcp?.registrations ?? merged;
+  const routePlan = await composeRoutes(routeRegistrations, mcp ? {
+    ...options.routing,
+    precedence: [...(options.routing.precedence ?? []), ...mcp.precedence],
+  } : options.routing);
   const hookRegistrations = ordered.flatMap(provider =>
     (provider.declaration.hooks ?? []).map(declaration => ({ provider: provider.name, declaration }))
   );
@@ -255,7 +287,10 @@ export async function resolveExtensionsV2(
     routePlan.targets
   );
   const fallbackPlan = composeHttpFallbacks(fallbackRegistrations, routePlan, options.routing, registry);
-  const hookPlan = composeHttpHooks(hookRegistrations, routePlan.targets);
+  const hookPlan = composeHttpHooks(
+    mcp ? hookRegistrations.map(row => ({ ...row, declaration: excludeMcpObservation(row.declaration) })) : hookRegistrations,
+    routePlan.targets
+  );
   const moduleNames = Object.freeze(data.modules.map(module => module.declaration.name));
   const controllerPlan = composeControllers(
     controllerRegistrations,

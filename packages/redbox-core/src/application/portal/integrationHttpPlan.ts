@@ -1,3 +1,5 @@
+import { brandingAssetController } from '../../http/controllers/AssetControllers';
+import * as pages from '../../http/controllers/BrowserControllers';
 import { GraphqlNamedQueryExecutionError } from '../../services/named-query/owned-execution';
 import { GraphqlNamedQueryValidationError } from '../../services/named-query/owned-validation';
 import { integrationDeclarations } from '../../http/integrationRoutes';
@@ -87,7 +89,9 @@ export function portalIntegrationControllers(
   portal: PortalApplicationContext,
   selected: ReadonlySet<string>,
   cache: BrandingDeliveryCache,
-  defaultImage: DefaultImage
+  defaultImage: DefaultImage,
+  surface?: pages.BrowserPageBinding,
+  delivery?: { readonly delivery: import('../../pages/brandingDelivery').BrandingDelivery }
 ) {
   const input = portalIntegrationHttpInputs(portal, defaultImage),
     combine = combineHttpInputs;
@@ -96,10 +100,14 @@ export function portalIntegrationControllers(
   const ref = portal.data.reference;
   const bindings = [
     bindControllerFactory(c.apiVocabularyController, vocabulary),
-    bindControllerFactory(c.vocabularyController, vocabulary),
+    surface
+      ? bindControllerFactory(pages.vocabularyBrowserController, combineHttpInputs(vocabulary, { browser: surface }))
+      : bindControllerFactory(c.vocabularyController, vocabulary),
     bindControllerFactory(c.apiBrandingController, input.branding),
     bindControllerFactory(c.brandingAppController, input.branding),
-    bindControllerFactory(c.brandingController, input.branding),
+    delivery
+      ? bindControllerFactory(brandingAssetController, combine(input.branding, delivery))
+      : bindControllerFactory(c.brandingController, input.branding),
     bindControllerFactory(c.apiReportingController, {
       rootContext: portal.config.server.rootContext,
       get pathRules() { return ref.pathRules; },
@@ -117,10 +125,9 @@ export function portalIntegrationControllers(
     bindControllerFactory(c.apiSearchController, combine(portalReadHttpInputs(portal).queries, input.operations)),
     bindControllerFactory(c.emailController, input.operations),
     bindControllerFactory(c.formVocabularyController, input.lookups),
-    bindControllerFactory(
-      c.userController,
-      combine(users, input.lookups)
-    ),
+    surface
+      ? bindControllerFactory(pages.userBrowserController, combineHttpInputs(combine(users, input.lookups), { browser: surface }))
+      : bindControllerFactory(c.userController, combine(users, input.lookups)),
   ].filter(binding => selected.has(binding.factory.name));
   const preparations = new Map(
     integrationDeclarations.flatMap(route =>

@@ -7,6 +7,7 @@ import { httpReplySubmitted } from './errorBoundary';
 import { resolveCompanionConfiguration } from '../../config/companionDefaults';
 import { requestStageHook } from './hooks';
 import { HttpTargetNamespace, nativeHttpTarget } from './targetNames';
+import type { StaticOwnershipTable } from './staticOwnership';
 
 export interface RegisteredHttpRoute {
   readonly name: string;
@@ -61,6 +62,7 @@ export function coreFallbackReservedPrefixes(configuration: CoreNamespaceConfigu
 
 /** One host-owned registry. No routes, callbacks, Fastify objects or probe results escape its snapshots. */
 export class HttpRouteRegistry {
+  ownership?: StaticOwnershipTable;
   private readonly routes: RegisteredHttpRoute[] = [];
   private readonly paths = createNativeRouter();
   private readonly methods = new Set<string>();
@@ -155,8 +157,22 @@ export class HttpRouteRegistry {
   routeName(request: FastifyRequest): string | undefined {
     return this.boundary(request)?.entry.name;
   }
+  /** Only native request metadata carries the private registration key. */
+  selectedBinding(request: FastifyRequest): RouteBinding | undefined {
+    const boundary = this.boundary(request);
+    if (!boundary?.binding || boundary.entry.path !== request.routeOptions.url ||
+        boundary.binding.path.url !== boundary.entry.path ||
+        boundary.binding.method !== boundary.entry.method) return;
+    return boundary.binding;
+  }
+  hasExactBinding(binding: RouteBinding): boolean {
+    return [...this.boundaries.values()].flat().filter(({ entry, binding: selected }) =>
+      selected === binding && entry.method === binding.method && entry.path === binding.path.url &&
+      entry.name === binding.route.declaration.name && entry.kind === 'declarative'
+    ).length === 1;
+  }
   private boundary(request: FastifyRequest): RouteBoundary | undefined {
-    const identity = (request.routeOptions.config as { [registrationKey]?: unknown })[registrationKey];
+    const identity = (request.routeOptions.config as { [registrationKey]?: unknown })?.[registrationKey];
     return typeof identity === 'symbol'
       ? this.boundaries.get(identity)?.find(boundary => boundary.entry.method === request.method)
       : undefined;
@@ -202,6 +218,7 @@ export class HttpRouteRegistry {
         this.targets.reference(entry.name);
       }
       this.routes.push(entry);
+      if (entry.kind === 'native') this.ownership?.captureNative(entry.name, entry.method, entry.path);
       if (entry.kind !== 'automatic-options') {
         this.methods.add(entry.method);
         const index = (path: string, mountRoot = false) => {

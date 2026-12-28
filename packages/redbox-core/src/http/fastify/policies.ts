@@ -1,3 +1,4 @@
+import { mcpProvider } from '../../application/portal/mcpOwner';
 import { beforeMutationCsrf } from './mutations';
 import { generationLaunchRoutes, exportJobRoutes } from '../mutationRoutes';
 import type { FastifyReply, FastifyRequest } from 'fastify';
@@ -223,7 +224,8 @@ export function createNativePolicies(input: NativePolicyInput, admin?: AdminGuar
 export function bindNativeRouteSecurity(
   plan: Pick<RouteComposition, 'routes'>,
   policies: Readonly<Record<string, NativePolicy>>,
-  csrf: Pick<ReturnType<typeof createNativeCsrf>, 'protect' | 'apiProtect' | 'token'>
+  csrf: Pick<ReturnType<typeof createNativeCsrf>, 'protect' | 'apiProtect' | 'token'>,
+  mcp?: { readonly setup: NativePolicy; readonly status: NativePolicy; readonly afterAuth: NativePolicy }
 ): RouteGuards {
   const admin = adapters.get(policies);
   const bound = new Map(
@@ -251,6 +253,13 @@ export function bindNativeRouteSecurity(
           throw new TypeError('HTTP route requires an unbound policy: ' + name);
         return policies[name];
       });
+      if (route.provider === mcpProvider && (action === 'setup' || action === 'status')) {
+        if (!mcp || controller !== 'McpController' || names.length !== mandatory.length ||
+            !mandatory.every((name, index) => names[index] === name))
+          throw new TypeError('Missing native MCP browser guards.');
+        chain.splice(2, 0, mcp[action]);
+        chain.push(mcp.afterAuth);
+      }
       const mode =
         generation || exporting
           ? (route.declaration.method === 'get' || route.declaration.method === 'head' ? 'none' : 'protect')

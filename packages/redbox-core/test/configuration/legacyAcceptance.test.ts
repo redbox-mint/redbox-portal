@@ -4,7 +4,9 @@ import { resolve } from 'node:path';
 import ejs from 'ejs';
 import * as sinon from 'sinon';
 import { Passport } from 'passport';
-import { AuthenticationAccounts } from '../../src/authentication/Accounts';
+import fastify from 'fastify';
+import { prepareNativeIdentityProviders } from '../../src/http/fastify/identityProviders';
+import { AuthenticationAccounts, type OidcAuthConfig } from '../../src/authentication/Accounts';
 import { installOidcAuthentication } from '../../src/http/express/identityProviders';
 import { mountRecordReadRoutes } from '../../src/http/express/recordReads';
 import { httpRecordMutationsFixture } from '../helpers/httpRecordMutationsFixture';
@@ -576,4 +578,52 @@ describe('baseline configuration acceptance and production consumers', () => {
       await assert.rejects(loadOidc(invalid), ConfigurationError);
     });
   }
+
+  function nativeOidc(oidc: OidcAuthConfig | OidcAuthConfig[]) {
+    return prepareNativeIdentityProviders({
+      config: { active: ['oidc'], oidc },
+      get accounts(): never { return assert.fail('OIDC initiation must not access accounts'); },
+      brand: () => assert.fail('OIDC initiation must not resolve a brand'),
+    });
+  }
+
+  it('selects only positive-attempt list entries and retains single-provider defaults on Fastify', async () => {
+    const list = await nativeOidc([
+      { ...provider, identifier: 'omitted' },
+      { ...provider, identifier: 'zero', discoverAttemptsMax: 0 },
+      { ...provider, identifier: 'negative', discoverAttemptsMax: -1 },
+      { ...provider, identifier: 'enabled', discoverAttemptsMax: 1 },
+    ]);
+    const single = await nativeOidc(provider);
+    const zero = await nativeOidc({ ...provider, discoverAttemptsMax: 0 });
+    const app = fastify();
+    try {
+      app.get('/', async request => {
+        Object.defineProperty(request, 'session', { value: {} });
+        await assert.rejects(list.begin(request, 'omitted'), /Unknown OIDC provider/);
+        await assert.rejects(list.begin(request, 'zero'), /Unknown OIDC provider/);
+        await assert.rejects(list.callback(request, 'negative'), /Unknown OIDC provider/);
+        await assert.rejects(list.begin(request, undefined), /Unknown OIDC provider/);
+        const clientId = (url: string) => new URL(url).searchParams.get('client_id');
+        return [
+          clientId(await list.begin(request, 'enabled')),
+          clientId(await single.begin(request, undefined)),
+          clientId(await zero.begin(request, undefined)),
+        ];
+      });
+      const response = await app.inject({ method: 'GET', url: '/' });
+      assert.equal(response.statusCode, 200, response.body);
+      assert.deepEqual(response.json<unknown>(), [client.client_id, client.client_id, client.client_id]);
+    } finally {
+      await app.close();
+    }
+  });
+
+  it('skips disabled OIDC list entries before client setup and still validates active providers', async () => {
+    const invalid = { ...provider, opts: { issuer, client: {} } };
+    await nativeOidc([invalid, { ...invalid, discoverAttemptsMax: 0 }]);
+    await assert.rejects(nativeOidc([{ ...invalid, discoverAttemptsMax: 1 }]), /OIDC client_id is required/);
+    await assert.rejects(nativeOidc(invalid), /OIDC client_id is required/);
+    await assert.rejects(nativeOidc([]), /OIDC is active without provider configuration/);
+  });
 });

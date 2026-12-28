@@ -1,3 +1,21 @@
+import { bindMcpComposition } from '../../http/fastify/composition';
+import type { FastifyRequest } from 'fastify';
+import type { HttpRouteRegistry } from '../../http/fastify/registry';
+import { McpResourceOwner } from '../../http/fastify/mcpResourceOwner';
+import { requestPathname } from '../../http/fastify/router';
+import { createNativeMcpHttp } from './mcpNativeHttp';
+import { selectNativeMcp, validateNativeMcp, validateNativeMcpRegistry, type NativeMcpPlan } from './mcpNativeOwner';
+import { brandingDeliveryRoutes, fontDeliveryRoute, dynamicAssetRoutes } from '../../http/assetRoutes';
+import { dynamicAssetController } from '../../http/controllers/AssetControllers';
+import { pageRoutes } from '../../http/pageRoutes';
+import { authenticationRoutes } from '../../http/authenticationRoutes';
+import { portalEditorHttpPlan } from './editorHttpPlan';
+import { namedQueryPageController, reportsPageController } from '../../http/controllers/BrowserControllers';
+import { PortalPages, type PortalPageOptions } from './pageHttpPlan';
+import { pageController, pageRootController } from '../../http/controllers/PageController';
+import { resolveEffectivePolicies } from '../../http/express/policies';
+import { portalHttpOwnerDeclarations, type HttpOwnerDeclaration } from '../../http/express/ownedRoutes';
+import { progressSocketHttpOwners } from '../../http/express/progressSockets';
 import path from 'node:path';
 import { PageArtifacts } from '../../pages/Artifacts';
 import { defaultBrandingImage } from './defaultBrandingImage';
@@ -11,7 +29,7 @@ import { portalIdentityControllers } from './identityHttpPlan';
 import { identityAdministrationDeclarations } from '../../http/identityRoutes';
 import { BrandingDeliveryCache } from '../../http/brandingDeliveryCache';
 import { queryExplorerRoutes, recordGraphqlRoutes, recordQueryReadDeclarations, recordSchemaReadRoutes } from '../../http/readRoutes';
-import type { ApiRouteSource } from '../../http/fastify/routes';
+import type { ApiRouteSource, RouteRegistration } from '../../http/fastify/routes';
 import type { PoliciesConfig } from '../../config/policies.config';
 import { resolveExtensionsV2, type loadInstalledExtensionProvidersV2 } from '../../extensions/v2';
 import { bindControllerFactory, type BoundControllerFactory } from '../../http/controllers';
@@ -42,18 +60,78 @@ export interface PortalFastifySelection {
   readonly declarations: readonly ApiRouteSource[];
   /** Select the owned Socket.IO progress channel and its grant endpoint. */
   readonly progress?: boolean;
+  readonly pages?: PortalPageOptions;
   readonly actions?: Readonly<Record<string, import('../../http/actions/configuredActions').ConfiguredAction>>;
   readonly policyConfiguration?: PoliciesConfig;
   readonly portals?: readonly string[];
   /** Bind concrete inputs offline; getters borrow initialized domain instances later. */
   bindings?(context: PortalApplicationContext): readonly BoundControllerFactory[];
 }
+// Only canonical setup/status GETs may enter the browser pipeline. Normalization
+// is for terminal refusals only, never for granting access to a controller.
+class PortalMcpOwner extends McpResourceOwner {
+  constructor(private readonly plan: NativeMcpPlan, private readonly root: string) {
+    super();
+  }
+  private browser(target: string) {
+    const path = requestPathname(target) ?? target.split('?')[0];
+    const matches = (value: string) => {
+      const normalized = value.replaceAll('\\', '/').replace(/\/+/g, '/').toLowerCase();
+      return normalized.startsWith(this.root.toLowerCase() + '/') &&
+        /^\/[^/]+\/[^/]+\/admin\/mcp(?:\/status)?\/?$/.test(normalized.slice(this.root.length));
+    };
+    const decoded = path.replace(/%([\da-f]{2})/gi, (_, hex: string) => String.fromCharCode(parseInt(hex, 16)));
+    if (matches(path) || matches(decoded)) return true;
+    const parts: string[] = [];
+    for (const part of decoded.replaceAll('\\', '/').split('/')) {
+      if (part === '..') parts.pop();
+      else if (part && part !== '.') parts.push(part);
+    }
+    return matches('/' + parts.join('/'));
+  }
+  override reserves(target: string) {
+    return super.reserves(target) || this.browser(target);
+  }
+  override owns(request: FastifyRequest, registry: HttpRouteRegistry) {
+    const target = request.raw.url ?? '';
+    if (!this.browser(target)) return super.owns(request, registry);
+    const binding = registry.selectedBinding(request);
+    const path = target.split('?')[0];
+    const name = binding?.route.declaration.name;
+    return !this.plan.enabled || request.raw.method !== 'GET' || binding?.kind !== 'action' ||
+      (name !== 'mcpSetup' && name !== 'mcpStatus') || target.includes('#') ||
+      !path.startsWith(this.root + '/') ||
+      !/^\/[A-Za-z0-9_-]+\/[A-Za-z0-9_-]+\/admin\/mcp(?:\/status)?$/.test(path.slice(this.root.length));
+  }
+  override verify(registry: HttpRouteRegistry) {
+    super.verify(registry);
+    validateNativeMcpRegistry(this.plan, registry.snapshot(), this.root);
+  }
+}
+
+function nativeMcp(plan: NativeMcpPlan, context: PortalApplicationContext, signal: AbortSignal, pages: () => PortalPages) {
+  const owner = new PortalMcpOwner(plan, context.config.server.rootContext);
+  const http = createNativeMcpHttp(context, plan.enabled, signal, pages, owner.dispatchResource);
+  return {
+    owner, signal, factory: plan.factory,
+    createHandler: () => plan.createMcpResource(http.input),
+    binding: plan.bind(http.input),
+    visible: (name: string) => http.visible(plan.showMcp, name),
+    observe: http.observe,
+    setup: http.beforeActor(plan.showMcp, 'setup'),
+    status: http.beforeActor(plan.showMcp, 'status'),
+    afterAuth: http.afterAuth,
+  };
+}
+
 /** One offline selection, shared unchanged with the host and application lifecycle. */
 export async function resolvePortalInstallation(
   installed: Awaited<ReturnType<typeof loadInstalledExtensionProvidersV2>>,
   context: PortalApplicationContext & { readonly plans: readonly { readonly declaration: ExtensionFactory }[] },
   input: PortalFastifySelection,
-  appPath: string
+  appPath: string,
+  mcpEnabled: boolean,
+  signal: AbortSignal
 ) {
   if (!Array.isArray(input.declarations) || !input.declarations.length)
     throw new TypeError('Native portal assembly requires an explicit nonempty conversion scope.');
@@ -64,6 +142,58 @@ export async function resolvePortalInstallation(
   );
   // Bind the module offline, but select its resources only after route replacement.
   let raw: PortalRawHttp | undefined;
+  let pages: PortalPages | undefined;
+  const pageOwner = () => {
+    if (!pages) throw new Error('Portal pages have not been bound');
+    return pages;
+  };
+  const mcp = selectNativeMcp(installed, mcpEnabled, {
+    pages: !!input.pages,
+    companion: context.config.companion.enabled ? context.config.companion : undefined,
+  });
+  const native = mcp && nativeMcp(mcp, context, signal, pageOwner);
+  const pageDeclaration = input.pages
+    ? {
+        name: 'portal-pages',
+        requires: [
+          context.data.reference.appConfigs.declaration.name,
+          context.data.reference.entries.declaration.name,
+          context.data.reference.translation.declaration.name,
+          context.data.reference.branding.declaration.name,
+          context.data.reference.forms.declaration.name,
+          context.data.reference.types.declaration.name,
+          context.data.reference.workflows.declaration.name,
+          context.data.reference.dashboards.declaration.name,
+          context.data.reference.reports.declaration.name,
+          context.data.records.declaration.name,
+          context.data.reference.logos.declaration.name,
+          context.data.reference.dashboardConfig.declaration.name,
+          context.data.users.declaration.name,
+          context.data.reference.roles.declaration.name,
+          context.data.reference.typeface.declaration.name,
+          context.data.reference.sanitizer.declaration.name,
+          context.providers.email.declaration.name,
+          context.providers.security.declaration.name,
+          'storage',
+        ],
+        create: pageOwner,
+      }
+    : undefined;
+  const pageInput = {
+    get rendering() {
+      return pageOwner().rendering;
+    },
+    csrfToken: (request: import('fastify').FastifyRequest) => pageOwner().csrfToken(request),
+  };
+  const browser = input.pages
+    ? {
+        pages: pageInput,
+        get authentication() {
+          return pageOwner().authentication;
+        },
+      }
+    : undefined;
+  const editors = browser && portalEditorHttpPlan(context, plan.policyConfiguration, browser);
   const rawDeclaration =
     upload || input.progress || context.config.companion.enabled
       ? {
@@ -135,6 +265,14 @@ export async function resolvePortalInstallation(
       .filter(route => integrationDeclarations.some(item => item.method === route.method && item.path === route.path))
       .map(route => route.controller)
   );
+  if (browser) {
+    for (const name of ['RecordController', 'ExportController', 'DashboardConfigController', 'ReportController'])
+      mutationTargets.add(name);
+    for (const name of ['UserController', 'VocabularyController', 'BrandingController']) integrationTargets.add(name);
+    for (const name of ['AdminController', 'AppConfigController', 'GenerationModelAdminController', 'GenerationProfileAdminController'])
+      identityTargets.add(name);
+    readTargets.add('RecordAuditController');
+  }
   // Selection precedes application initialization. Borrow its owned launch service only at request time.
   type Launch = ReturnType<typeof import('./generationLaunch').portalGenerationLaunch>;
   let launch: Launch | undefined;
@@ -159,8 +297,14 @@ export async function resolvePortalInstallation(
     get generationLaunch() { return launch; },
   };
   // The browser administration factories extend the FM-026 factories, including their FM-023 reads.
-  const mutations = portalMutationControllers(formContext,
-    new Set([...mutationTargets].filter(name => !identityTargets.has(name))), input.actions ?? {}, jobs, uploadInputs);
+  const mutations = portalMutationControllers(
+    formContext,
+    new Set([...mutationTargets].filter(name => !identityTargets.has(name))),
+    input.actions ?? {},
+    jobs,
+    uploadInputs,
+    browser
+  );
   type GenerationAdmin = Required<import('../../http/actions/generationModels').GenerationAdminInput>;
   type SessionActor = import('../../http/fastify/adminPolicies').NativeAdminInput['sessionActor'];
   let sessionActor: SessionActor | undefined;
@@ -178,15 +322,16 @@ export async function resolvePortalInstallation(
       get models() { return services().models; },
       get profiles() { return services().profiles; },
     },
-    request => sessionActor?.(request)
+    request => sessionActor?.(request),
+    browser
   );
   const integrations = portalIntegrationControllers(context, integrationTargets, assetCache, (kind): ReturnType<typeof defaultBrandingImage> => {
-    const artifacts = new PageArtifacts(
+    const artifacts = pages?.artifacts ?? new PageArtifacts(
       [path.resolve(appPath, 'views')],
       [path.resolve(appPath, '.tmp/public'), ...resolved.assets, path.resolve(appPath, 'assets')]
     );
     return defaultBrandingImage(artifacts, context.config.static_assets, context.data.reference.logos.get(), kind);
-  });
+  }, browser, browser ? { get delivery() { return pageOwner().delivery; } } : undefined);
   const reads = portalReadControllers(
     formContext,
     new Set(
@@ -194,7 +339,8 @@ export async function resolvePortalInstallation(
         name => !identityTargets.has(name) && !mutationTargets.has(name) && !integrationTargets.has(name)
       )
     ),
-    uploadInputs
+    uploadInputs,
+    browser
   );
   const reference = portalReferenceControllers(
     formContext,
@@ -209,12 +355,129 @@ export async function resolvePortalInstallation(
     input.declarations.some(route => route.controller === recordController.name) &&
     !readTargets.has(recordController.name) &&
     !mutationTargets.has(recordController.name);
-  const coreRoutes = apiRouteRegistrations({
+  // API-only installations pass the original registration array to the resolver.
+  let coreRoutes = apiRouteRegistrations({
     declarations: [...input.declarations, ...(input.progress ? [{ ...progressSocketGrantRoute, responses: {} }] : [])],
     configuration: plan.policyConfiguration,
     provider: '@researchdatabox/redbox-core',
   } satisfies ProductionApiRouteOptions);
+  const browserRoutes: RouteRegistration[] = [
+    ...(editors?.routes ?? []),
+    ...(input.pages
+      ? [
+          ...[...brandingDeliveryRoutes, fontDeliveryRoute, ...dynamicAssetRoutes].map(route => {
+            const mandatory: [string, ...string[]] | undefined =
+              route === fontDeliveryRoute
+                ? undefined
+                : route.controller === 'DynamicAssetController'
+                  ? [
+                      'nocache',
+                      'brandingandportal',
+                      'browseractor',
+                      ...(route.action === 'get' ? [] : ['browserauthenticated', 'brandactor']),
+                      'checkauth',
+                    ]
+                  : ['brandingandportal', 'browseractor', 'checkauth'];
+            return {
+              provider: '@researchdatabox/redbox-core',
+              declaration: {
+                ...route,
+                name: coreRouteName(route.method, route.path),
+                access: mandatory
+                  ? { kind: 'policies' as const, names: mandatory }
+                  : { kind: 'public' as const },
+              },
+              effectivePolicies:
+                !mandatory
+                  ? []
+                  : [...new Set([...mandatory, ...resolveEffectivePolicies(route, plan.policyConfiguration)])],
+              effectiveCsrf: route.controller === 'BrandingController' && route !== fontDeliveryRoute
+                ? 'protect except GET/HEAD/OPTIONS'
+                : 'none',
+            };
+          }),
+          ...authenticationRoutes.map(route => ({
+            provider: '@researchdatabox/redbox-core',
+            declaration: {
+              name: coreRouteName(route.method, route.path),
+              ...route,
+              access: { kind: 'public' as const },
+            },
+            effectivePolicies: [],
+            effectiveCsrf:
+              route.action === 'localLogin' || (route.action === 'logout' && route.method === 'post')
+                ? 'protect'
+                : 'none',
+          })),
+          ...pageRoutes.map(route => {
+            const mandatory: [string, ...string[]] = route.action === 'figshareSyncIndex'
+              ? ['nocache', 'brandingandportal', 'figsharevisibility', 'browseractor', 'figshareadminsession', 'brandactor', 'checkauth']
+              : [
+                  'nocache',
+                  'brandingandportal',
+                  'browseractor',
+                  ...(route.access === 'public' ? [] : ['browserauthenticated', 'brandactor']),
+                  'checkauth',
+                  ...(route.controller === 'EmailTemplateAdminController' ? ['emailtemplateadmin'] : []),
+                ];
+            const effectivePolicies = [
+              ...new Set([...mandatory, ...resolveEffectivePolicies(route, plan.policyConfiguration)]),
+            ];
+            return {
+              provider: '@researchdatabox/redbox-core',
+              declaration: {
+                name: coreRouteName(route.method, route.path),
+                method: route.method,
+                path: route.path,
+                controller: route.controller,
+                action: route.action,
+                access: {
+                  kind: 'policies' as const,
+                  names: mandatory,
+                },
+              },
+              effectivePolicies,
+              effectiveCsrf: 'protect except GET/HEAD/OPTIONS',
+            };
+          }),
+          {
+            provider: '@researchdatabox/redbox-core',
+            declaration: {
+              name: coreRouteName('all', '/'),
+              method: 'all' as const,
+              path: '/',
+              controller: pageRootController.name,
+              action: 'redirect',
+              access: { kind: 'public' as const },
+            },
+            effectivePolicies: [],
+            effectiveCsrf: 'none',
+          },
+        ]
+      : []),
+  ];
+  // Browser pages precede crossed parameterized API aliases in retained Express.
+  // Order the selected declarations by the frozen, source-derived precedence
+  // graph; the router still proves each named overlap against find-my-way.
+  if (input.pages) {
+    const remaining = [...coreRoutes, ...browserRoutes];
+    const ordered: RouteRegistration[] = [];
+    while (remaining.length) {
+      const index = remaining.findIndex(
+        route =>
+          !coreRoutePrecedence.some(
+            edge =>
+              edge.over === route.declaration.name &&
+              remaining.some(candidate => candidate.declaration.name === edge.winner)
+          )
+      );
+      if (index < 0) throw new TypeError('Core browser precedence contains a cycle.');
+      ordered.push(...remaining.splice(index, 1));
+    }
+    coreRoutes = ordered;
+  }
   const bindings = Object.freeze([
+    ...(native ? [native.binding] : []),
     ...(metadataOnly
       ? [
           upload
@@ -229,6 +492,23 @@ export async function resolvePortalInstallation(
               return raw!.sockets;
             },
             log: context.log,
+          }),
+        ]
+      : []),
+    ...(browser
+      ? [
+          bindControllerFactory(dynamicAssetController, {
+            get dynamic() {
+              return pageOwner().dynamic;
+            },
+          }),
+          ...(editors?.bindings ?? []),
+          bindControllerFactory(pageController, pageInput),
+          bindControllerFactory(namedQueryPageController, { browser }),
+          bindControllerFactory(reportsPageController, { browser }),
+          bindControllerFactory(pageRootController, {
+            rootContext: context.config.server.rootContext,
+            landingPath: context.config.page.landingPath,
           }),
         ]
       : []),
@@ -263,8 +543,22 @@ export async function resolvePortalInstallation(
         root: appPath,
         declaration: {
           apiVersion: 2,
-          modules: [...context.plans.map(plan => plan.declaration), ...(rawDeclaration ? [rawDeclaration] : [])],
+          modules: [
+            ...context.plans.map(plan => plan.declaration),
+            ...(rawDeclaration ? [rawDeclaration] : []),
+            ...(pageDeclaration ? [pageDeclaration] : []),
+          ],
           controllers: [
+            ...(input.pages
+              ? [
+                  ...(editors?.controllers ?? []),
+                  pageController,
+                  pageRootController,
+                  namedQueryPageController,
+                  reportsPageController,
+                  dynamicAssetController,
+                ]
+              : []),
             ...(metadataOnly ? [recordFactory] : []),
             ...reads.controllers,
             ...reference.controllers,
@@ -287,6 +581,8 @@ export async function resolvePortalInstallation(
       namespaceConfiguration,
     } satisfies ProductionExtensionResolutionOptions
   );
+  validateNativeMcp(mcp, resolved, bindings, routing.rootContext, native?.owner);
+  const mcpSelection = native && bindMcpComposition(resolved.registry, mcpEnabled, native);
   // API metadata can be deliberately removed by a complete route replacement.
   // Transport/prelude ownership follows the final executable action target,
   // including inherited actions on a selected controller subclass.
@@ -319,6 +615,11 @@ export async function resolvePortalInstallation(
     integrations: Object.freeze([...new Set(integrationDeclarations.flatMap(routesFor))]),
     identities: Object.freeze([...new Set(identityAdministrationDeclarations.flatMap(routesFor))]),
   });
+  if (input.pages && editors) {
+    pages = new PortalPages(
+      formContext, appPath, resolved, input.pages, plan.policyConfiguration, assetCache, editors.close, native?.visible
+    );
+  }
   if (rawDeclaration) raw = new PortalRawHttp(context, httpOwners.uploads.length > 0, httpOwners.progress.length > 0);
   // Seal declaration/plan data in place to retain exact factory identities.
   // Class instances (Zod schemas and the request registry) own their runtime state;
@@ -337,13 +638,49 @@ export async function resolvePortalInstallation(
       if ('value' in descriptor) seal(descriptor.value);
     Object.freeze(value);
   }
+  const ownership = {
+    declarations: portalHttpOwnerDeclarations(context.config, [
+      ...progressSocketHttpOwners(new URL(context.config.server.publicUrl).origin),
+      ...(context.config.companion.enabled
+        ? [
+            {
+              route: { method: 'all', path: context.config.companion.server.path + '/*transportPath' },
+              csrf: 'none' as const,
+              actorRequired: false,
+              rawTarget: true,
+            },
+          ]
+        : []),
+    ]).map(({ route, ...owner }): HttpOwnerDeclaration => ({
+      ...owner,
+      route: {
+        method: route.method,
+        path: route.path,
+        controller: route.controller,
+        action: route.action,
+        policy: Array.isArray(route.policy) ? [...route.policy] : route.policy,
+        reserved: route.reserved,
+      },
+    })),
+    configuration: plan.policyConfiguration,
+  };
+  // Snapshot the owner rows independently of shared Express declarations.
+  seal(ownership);
   seal(resolved);
   for (const binding of bindings) Object.freeze(binding);
   seal(plan.policyConfiguration);
   seal(namespaceConfiguration);
   return Object.freeze({
     ...resolved,
+    ownership,
+    mcp: mcpSelection,
     raw,
+    pages,
+    editors: editors && Object.freeze({
+      boundary: Object.freeze(editors.boundary),
+      withReporting: editors.withReporting,
+    }),
+    pageDeclaration,
     assetCache,
     guardRead: portalReadGuard(context),
     bindIdentityHost(actor: SessionActor, models?: GenerationAdmin['models'], profiles?: GenerationAdmin['profiles']) {

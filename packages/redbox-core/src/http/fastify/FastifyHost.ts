@@ -1,5 +1,6 @@
+import type { McpResourceOwner } from './mcpResourceOwner';
 import type { GenerationUploadOwner } from './generationUploadOwner';
-import type { Server, IncomingMessage } from 'node:http';
+import { IncomingMessage, type Server } from 'node:http';
 import { lookup } from 'node:dns';
 import type { AddressInfo } from 'node:net';
 import type { FastifyInstance, FastifyServerOptions } from 'fastify';
@@ -60,7 +61,8 @@ export class FastifyHost {
   public constructor(
     private readonly application: Application,
     private readonly options: FastifyHostOptions,
-    generationUpload?: GenerationUploadOwner
+    generationUpload?: GenerationUploadOwner,
+    private readonly mcp?: McpResourceOwner
   ) {
     if (!Number.isInteger(options.port) || options.port < 0 || options.port > 65535 || !options.hostname)
       throw new TypeError('Fastify host requires an explicit hostname and port (0 is allowed for tests).');
@@ -116,7 +118,9 @@ export class FastifyHost {
           // only once. Third-party dispatch must still remain behind admission.
           admissionFailures.set(args[0] as IncomingMessage, normalizeHttpError(error));
         }
-        if (!ready) {
+        // Keep integration listeners outside the protocol namespace, including
+        // aliases, unsupported verbs and upgrades. Fastify still selects the route.
+        if (!ready || (mcp && args[0] instanceof IncomingMessage && mcp.reserves(args[0].url ?? ''))) {
           if (event === 'request') Reflect.apply(originalRequest, server, args);
           else writeHttpError(new HttpFailure(503), { socket: args[1] as import('node:net').Socket });
           return true;
@@ -129,6 +133,7 @@ export class FastifyHost {
     // from the existing exact global GET and HEAD probe contract.
     this.fastify.addHook('onRequest', async (request, reply) => {
       try {
+        if (mcp?.reserves(request.raw.url ?? '')) reply.raw.setHeader('Cache-Control', 'no-store');
         const admissionFailure = admissionFailures.get(request.raw);
         admissionFailures.delete(request.raw);
         if (admissionFailure) throw admissionFailure;
@@ -165,7 +170,11 @@ export class FastifyHost {
       );
       const dispatch = () => {
         runHttpRequestContext(request, () => {
-          captureRequest(request, reply, done);
+          if (mcp && mcp.owns(request, this.routeRegistry)) {
+            captureRequest(request, reply, done, (view, response) =>
+              mcp.handle(request, reply, view, response, this.routeRegistry, () => this.status().ready)
+            );
+          } else captureRequest(request, reply, done);
         });
         return promise;
       };
@@ -196,6 +205,7 @@ export class FastifyHost {
           await this.options.prepare(this.preparation, this.fastify.server);
           this.assertRunning();
           await this.settlePlugins();
+          this.mcp?.verify(this.routeRegistry);
           this.assertRunning();
         } finally {
           // Even a failed prepare may have queued plugins. Their acquisition is

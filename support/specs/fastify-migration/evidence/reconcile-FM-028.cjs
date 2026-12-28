@@ -37,7 +37,7 @@ const migratedDeclarations = Object.freeze([
 assert(migratedDeclarations.every(Boolean));
 const docsPath = value => value.replace(/:([A-Za-z0-9_]+)[*?]/g, '{$1}').replace(/:([A-Za-z0-9_]+)/g, '{$1}');
 
-async function offlineApplication(declarations = migratedDeclarations) {
+async function offlineApplication(declarations = migratedDeclarations, browser = false) {
   const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'fm028-reconciliation-'));
   try {
     const provider = path.join(directory, 'node_modules/fm028-storage');
@@ -86,7 +86,7 @@ async function offlineApplication(declarations = migratedDeclarations) {
       files: { application: config },
       env: {},
       argv: [],
-      http: { declarations, actions: undefined, portals: ['rdmp'] },
+      http: { declarations, actions: undefined, portals: ['rdmp'], ...(browser ? { pages: {} } : {}) },
     });
     assert.equal(source('persistence/runtime').persistenceStatus(portal.owner).pools, 0);
     return { portal, async close() {
@@ -106,7 +106,13 @@ async function offlineApplication(declarations = migratedDeclarations) {
 // Include browser aliases and ALL declarations. Only their concrete method
 // reservations are expanded; they do not create extra inventory rows.
 function checkSelection(installation) {
-  const selected = inventory.routes.filter(row => row.nativeBinding);
+  assert.equal(installation.editors, undefined, 'Editor boundary requires page selection');
+  for (const name of ['EmailTemplateAdminController', 'SavedGridController']) {
+    assert(!installation.controllerPlan.controllers.some(entry => entry.declaration.name === name), name);
+    assert(!installation.bindings.some(binding => binding.factory.name === name), name);
+  }
+  const selected = inventory.routes.filter(row => row.nativeBinding &&
+    !['FM-030', 'FM-031'].includes(row.nativeBinding.migratedBy));
   const names = selected.map(row => row.name).sort();
   assert.equal(names.length, 335);
   assert.equal(new Set(names).size, names.length);

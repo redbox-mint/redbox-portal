@@ -52,6 +52,7 @@ export function resolveRequestActor(request: FastifyRequest, actor: Authenticate
         username: actor.username,
         type: actor.type,
         name: actor.name,
+        ...(actor.displayName === undefined ? {} : { displayName: actor.displayName }),
         email: actor.email,
         roles: Object.freeze(
           actor.roles

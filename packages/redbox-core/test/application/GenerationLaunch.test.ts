@@ -839,6 +839,16 @@ async function receiptFixture() {
 describe('owned generation save receipts and field history', () => {
   afterEach(async () => { for (const owner of owners.splice(0)) await cleanupPersistence(owner); });
 
+  it('denies restored history before reading fields even for the same authorized viewer', async () => {
+    const f = await receiptFixture();
+    assert.deepEqual(await f.service.getProvenance('saved'), { recordOid: 'saved', fields: [] });
+    sinon.assert.calledOnce(f.fields.forRecord);
+    const restored = Object.assign(f.target, { lifecycleOperationId: 'restore-operation' });
+    await assert.rejects(f.service.getProvenance('saved'), { code: 'GENERATION_TARGET_FORBIDDEN', status: 403 });
+    sinon.assert.calledOnce(f.fields.forRecord);
+    assert.equal(restored.lifecycleOperationId, 'restore-operation');
+  });
+
   it('records a saved edit without rewriting metadata and serves private durable views after removal', async () => {
     const f = await receiptFixture();
     const metadata = structuredClone(f.target.metadata);

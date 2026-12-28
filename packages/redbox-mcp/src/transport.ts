@@ -59,7 +59,11 @@ export function reportingMcpHttpHandler(
   // SDK v2 also sends body-derived method/name headers during protocol negotiation.
   // This stateless POST endpoint does not support session deletion or SSE resumption.
   const requestHeaders = ['accept', 'authorization', 'content-type', 'mcp-protocol-version', 'mcp-method', 'mcp-name'];
-  return async (req: IncomingMessage & { body?: unknown }, res: ServerResponse): Promise<void> => {
+  return async (
+    req: IncomingMessage & { body?: unknown },
+    res: ServerResponse,
+    lifetime?: { track(cleanup: Promise<void>): void }
+  ): Promise<void> => {
     if (res.destroyed || res.closed || res.writableEnded || req.aborted) return;
     const path = new URL(req.url ?? '/', config.resourceUrl).pathname;
     const isResource = path === resource.pathname;
@@ -112,15 +116,20 @@ export function reportingMcpHttpHandler(
     const started = Date.now();
     let ended = false;
     let session: RequestSession | undefined;
+    // Retain cleanup before the response can finish or disconnect. The host
+    // separately tracks the action, which may outlive a disconnected session.
+    const cleanup = lifetime?.track ? Promise.withResolvers<void>() : undefined;
+    if (cleanup) lifetime?.track(cleanup.promise);
     const release = () => {
+      if (ended) return;
       ended = true;
       const current = session;
       session = undefined;
-      if (!current) return;
+      if (!current) return cleanup?.resolve();
       void Promise.resolve().then(() => current.close()).catch(() => {
         // Never let a failed close or an unavailable audit sink escape the response event.
         try { audit({ event: 'mcp-request', success: false, code: 'close_failed' }); } catch { /* terminal */ }
-      });
+      }).finally(() => cleanup?.resolve());
     };
     const disconnected = () => ended || res.destroyed || res.closed || res.writableEnded || req.aborted;
     const flushing = () => res.writableEnded && !res.writableFinished && !res.destroyed && !res.closed && !ended;

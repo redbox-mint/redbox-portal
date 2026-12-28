@@ -30,6 +30,29 @@ export function httpSendState(reply: FastifyReply) {
   if (!state) sends.set(reply, (state = { submitted: false, generation: 0 }));
   return state;
 }
+// Page preparation issues a public preference before rendering can fail.
+// Share its exact serialized value across guarded and native reply views.
+const pageLanguageCookies = new WeakMap<object, string>();
+export function setPageLanguageCookie(reply: FastifyReply, language: string): void {
+  const preference = cookie.serialize('lng', language, { path: '/' });
+  reply.header('Set-Cookie', preference);
+  pageLanguageCookies.set(httpSendState(reply), preference);
+}
+// Mixed page responses accept the explicit expiry used by authentication.
+// Empty values alone do not establish expiry, nor may other attributes
+// override it (for example, a positive Max-Age alongside a past Expires).
+function isPageCookieDeletion(value: unknown): value is string {
+  if (typeof value !== 'string') return false;
+  const [pair, ...attributes] = value.split('; ');
+  if (!/^[\w.-]+=$/.test(pair ?? '')) return false;
+  let expired = false;
+  for (const attribute of attributes) {
+    if (attribute === 'Expires=Thu, 01 Jan 1970 00:00:00 GMT' || attribute === 'Max-Age=0') expired = true;
+    else if (!/^(?:Domain=[\w.-]+|Path=\/[^;\s]*|HttpOnly|Secure|SameSite=(?:Strict|Lax|None))$/.test(attribute))
+      return false;
+  }
+  return expired;
+}
 // A failed login must revoke the rotated credential even on the raw fault path.
 // Never forward buffered Set-Cookie values. Build only an expired, empty cookie
 // from the login adapter's deployment settings, keyed across native/reply views.
@@ -54,6 +77,28 @@ export function httpReplySubmitted(reply: FastifyReply): boolean {
 export function registerHttpReplyView(reply: FastifyReply, view: FastifyReply): void {
   sends.set(view, httpSendState(reply));
 }
+// A static miss can still be served by an extension. Apply the miss policy
+// only when the final response is a 404, across both views of the reply.
+const missingAssets = new WeakSet<object>();
+export function markMissingAsset(reply: FastifyReply): void {
+  missingAssets.add(httpSendState(reply));
+}
+const assetFailures = new WeakSet<object>();
+/** Qualified public file delivery retains representation headers on public
+ * refusals too. Opaque provider faults still remove every buffered header. */
+export function preserveAssetFailureHeaders(reply: FastifyReply): void {
+  assetFailures.add(httpSendState(reply));
+}
+const assetFailureHeaders = new Set([
+  'accept-ranges',
+  'content-range',
+  'last-modified',
+  'content-language',
+  'content-encoding',
+  'content-location',
+  'content-md5',
+  'content-length',
+]);
 export function beginHttpErrorHandler(reply: FastifyReply) {
   const state = httpSendState(reply);
   state.generation++;
@@ -129,6 +174,7 @@ const publicHeaders = new Set([
   'vary',
   'x-content-type-options',
   'content-security-policy',
+  'content-security-policy-report-only',
   'cross-origin-opener-policy',
   // Companion's public provider responses retain their canonical CORS contract.
   'access-control-allow-origin',
@@ -166,20 +212,43 @@ export function writeHttpError(error: unknown, target: ResponseTarget): void {
     return;
   }
   const { request, reply } = target;
+  const missingAsset = missingAssets.has(httpSendState(reply));
   const reset = (preserve: boolean) => {
     const close = reply.getHeader('connection') === 'close';
     const opener = reply.getHeader('cross-origin-opener-policy') === 'same-origin-allow-popups';
+    const preference = pageLanguageCookies.get(httpSendState(reply));
     const headers = reply.getHeaders();
     for (const name of Object.keys(headers)) {
       // A public denial may retain only documented representation/security
-      // headers and a credential-free cookie deletion. Faults retain NONE.
+      // headers, credential-free deletions and the issued page preference.
+      // Faults retain none of these cookies.
       const value = headers[name];
       const deletion =
         name.toLowerCase() === 'set-cookie' &&
         (Array.isArray(value) ? value : [value]).every(item => typeof item === 'string' && /^[\w.-]+=;/.test(item));
       const privateFrame = name.toLowerCase() === 'referrer-policy' && value === 'no-referrer';
-      if (!preserve || (!publicHeaders.has(name.toLowerCase()) && !deletion && !privateFrame)) reply.removeHeader(name);
+      const publicHeader =
+        publicHeaders.has(name.toLowerCase()) ||
+        (assetFailures.has(httpSendState(reply)) && assetFailureHeaders.has(name.toLowerCase()));
+      if (!preserve || (!publicHeader && !deletion && !privateFrame)) {
+        reply.removeHeader(name);
+        if (preserve && preference && name.toLowerCase() === 'set-cookie') {
+          // A beforeAction hook can expire a credential before rendering.
+          // Rebuild the mixed list in order, accepting only explicit expiry
+          // of an empty cookie and one copy of the issued preference.
+          const cookies = Array.isArray(value) ? value : [value];
+          const index = cookies.indexOf(preference);
+          if (index !== -1) {
+            for (const [position, item] of cookies.entries()) {
+              if (position === index) reply.header('Set-Cookie', preference);
+              else if (isPageCookieDeletion(item)) reply.header('Set-Cookie', item);
+            }
+          }
+        }
+      }
     }
+    if (preserve && missingAsset && status === 404)
+      reply.headers({ 'Cache-Control': 'no-cache, no-store, must-revalidate', Pragma: 'no-cache', Expires: '0' });
     // Reconstruct only the fixed drain instruction, never a buffered value.
     if (close) reply.header('Connection', 'close');
     if (opener) reply.header('Cross-Origin-Opener-Policy', 'same-origin-allow-popups');
@@ -244,9 +313,12 @@ export function writeHttpError(error: unknown, target: ResponseTarget): void {
     const deletion = loginDeletions.get(httpSendState(reply));
     reply.hijack();
     reply.raw.writeHead(status, STATUS_CODES[status] ?? 'Internal Server Error', {
-      'Cache-Control': !target.publicResponse && !target.opaque && status !== 500 &&
-        error !== null && typeof error === 'object' && privateParserOwners.get(error) === httpSendState(reply)
-        ? 'private, no-store' : 'no-cache, private',
+      'Cache-Control': missingAsset && status === 404
+        ? 'no-cache, no-store, must-revalidate'
+        : !target.publicResponse && !target.opaque && status !== 500 &&
+            error !== null && typeof error === 'object' && privateParserOwners.get(error) === httpSendState(reply)
+          ? 'private, no-store'
+          : 'no-cache, private',
       Pragma: 'no-cache',
       Expires: '0',
       'Content-Type': 'application/json; charset=utf-8',

@@ -495,20 +495,24 @@ async function differential(run: (f: Fixture, native: boolean) => Promise<unknow
           return result;
         })
       );
-    for (const [name, token, status] of [
-      ['valid', aafAssertion(aafPayload), 302],
-      ['bad signature', aafAssertion(aafPayload, 'wrong'), 403],
-      ['expired', aafAssertion({ ...aafPayload, exp: 1 }), 403],
-      ['issuer', aafAssertion({ ...aafPayload, iss: 'https://wrong.invalid' }), 403],
-      ['algorithm', aafAssertion(aafPayload, undefined, 'HS512'), 403],
-      ['malformed', 'malformed', 403],
-      ['missing', '', 400],
+    for (const [name, makeToken, status] of [
+      ['valid', () => aafAssertion(aafPayload), 302],
+      ['bad signature', () => aafAssertion(aafPayload, 'wrong'), 403],
+      ['expired', () => aafAssertion({ ...aafPayload, exp: 1 }), 403],
+      ['issuer', () => aafAssertion({ ...aafPayload, iss: 'https://wrong.invalid' }), 403],
+      ['algorithm', () => aafAssertion(aafPayload, undefined, 'HS512'), 403],
+      ['malformed', () => 'malformed', 403],
+      ['missing', () => '', 400],
       [
         'email denial',
-        aafAssertion({ sub: 'denied', 'https://aaf.edu.au/attributes': { mail: 'denied@outside.invalid' } }),
+        () => aafAssertion({ sub: 'denied', 'https://aaf.edu.au/attributes': { mail: 'denied@outside.invalid' } }),
         403,
       ],
-      ['missing subject', aafAssertion({ 'https://aaf.edu.au/attributes': { mail: 'valid@example.invalid' } }), 403],
+      [
+        'missing subject',
+        () => aafAssertion({ 'https://aaf.edu.au/attributes': { mail: 'valid@example.invalid' } }),
+        403,
+      ],
     ] as const)
       it('AAF signature/profile: ' + name, async () =>
         differential(async f => {
@@ -519,7 +523,7 @@ async function differential(run: (f: Fixture, native: boolean) => Promise<unknow
             await response.json();
             assert(anonymous);
           }
-          const response = await aaf(f, token, anonymous);
+          const response = await aaf(f, makeToken(), anonymous);
           const active = cookie(response);
           const result = await observe(response);
           assert.equal(result.status, status);

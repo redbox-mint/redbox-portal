@@ -9,6 +9,8 @@ import sinon from 'sinon';
 import { z } from 'zod';
 import { ApplicationRuntime } from '../../dist/application';
 import {
+  ExtensionError,
+  loadInstalledExtensionProviders,
   loadInstalledExtensionProvidersV2,
   resolveExtensionsV2,
   type ExtensionProviderV2,
@@ -604,5 +606,156 @@ describe('FM-017 installed API2 extension composition', function () {
       /undiscovered/
     );
     assert.deepEqual(input.created, []);
+  });
+});
+
+describe('installed MCP and API2 registration selection', () => {
+  const mcp = '@researchdatabox/redbox-mcp';
+  let root: string;
+  let log: string;
+  beforeEach(async () => {
+    root = await mkdtemp(path.join(packageRoot, '.registration-'));
+    log = path.join(root, 'calls');
+    await writeFile(log, '');
+  });
+  afterEach(async () => {
+    await rm(root, { recursive: true, force: true });
+  });
+
+  async function install(name: string, source: string, options: { cjs?: boolean; manifestName?: string; omit?: boolean } = {}) {
+    const directory = path.join(root, 'node_modules', name);
+    await mkdir(directory, { recursive: true });
+    const file = options.cjs ? 'extension.cjs' : 'extension.mjs';
+    await writeFile(path.join(directory, 'package.json'), JSON.stringify({
+      name: options.manifestName ?? name,
+      redbox: options.omit ? {} : { extension: './extension' },
+      exports: { './extension': './' + file },
+    }));
+    const io = options.cjs ? "const fs = require('node:fs');" : "import fs from 'node:fs';";
+    await writeFile(path.join(directory, file), io + '\n' +
+      'const mark = value => fs.appendFileSync(' + JSON.stringify(log) + ', value);\n' + source);
+    await writeFile(path.join(root, 'package.json'), JSON.stringify({ dependencies: { [name]: '1.0.0' } }));
+    return directory;
+  }
+  const calls = () => fs.readFileSync(log, 'utf8');
+  const legacy = "export function registerRedboxExtension() { mark('L'); return { apiVersion: 1 }; }";
+  const native = "export async function registerRedboxExtensionV2() { await Promise.resolve(); mark('N'); return { apiVersion: 2 }; }";
+  const single = "export function registerRedboxExtension() { mark('S'); return { apiVersion: 2 }; }";
+
+  for (const [format, source] of [
+    ['ESM named', legacy + native],
+    ['ESM default object', legacy + native + 'export default { registerRedboxExtension, registerRedboxExtensionV2 };'],
+    ['CommonJS', `
+      exports.registerRedboxExtension = () => { mark('L'); return { apiVersion: 1 }; };
+      exports.registerRedboxExtensionV2 = () => { mark('N'); return { apiVersion: 2 }; };`],
+  ] as const)
+    it('selects once per loader and retains the same installed entrypoint for ' + format, async () => {
+      const directory = await install(mcp, source, { cjs: format === 'CommonJS' });
+      const express = await loadInstalledExtensionProviders(root);
+      assert.equal(calls(), 'L');
+      assert.deepEqual(express.providers, [{ name: mcp, root: directory, declaration: { apiVersion: 1 } }]);
+      const result = await loadInstalledExtensionProvidersV2(root);
+      assert.equal(calls(), 'LN');
+      assert.deepEqual(result.providers, [{ name: mcp, root: directory, declaration: { apiVersion: 2 } }]);
+      assert(result.entrypoints.has(mcp));
+      assert.strictEqual(result.entrypoints.get(mcp), express.entrypoints.get(mcp));
+    });
+
+  it('keeps default-only and single-export API2 packages, priority and development selection', async () => {
+    await install('ordinary', single);
+    await install('default-only', "export default () => { mark('D'); return { apiVersion: 2 }; };");
+    await install('object-only', "export default { registerRedboxExtension() { mark('O'); return { apiVersion: 2 }; } };");
+    await install(mcp, legacy + native);
+    await writeFile(path.join(root, 'package.json'), JSON.stringify({
+      dependencies: { ordinary: '1', 'default-only': '1', 'object-only': '1' },
+      devDependencies: { [mcp]: '1' },
+      hookLoadPriority: ['ordinary', 'ordinary'],
+    }));
+    const result = await loadInstalledExtensionProvidersV2(root);
+    assert.deepEqual(result.hookLoadPriority, ['ordinary']);
+    assert.deepEqual(result.providers.map(item => item.name), ['default-only', 'object-only', 'ordinary']);
+    assert(!result.entrypoints.has(mcp));
+    assert.equal(calls(), 'DOS');
+    const all = await loadInstalledExtensionProvidersV2(root, { includeDevDependencies: true });
+    assert.deepEqual(all.providers.map(item => item.name), [mcp, 'default-only', 'object-only', 'ordinary']);
+    assert.equal(calls(), 'DOSNDOS');
+  });
+
+  it('prefers dedicated registration over a bare default without touching an unused legacy getter', async () => {
+    await install('first', native + "export default () => { mark('L'); return { apiVersion: 1 }; };");
+    await install('second', `export default {
+      get registerRedboxExtension() { mark('G'); throw Error('privateValue'); },
+      registerRedboxExtensionV2() { mark('V'); return { apiVersion: 2 }; }
+    };`);
+    await writeFile(path.join(root, 'package.json'), JSON.stringify({ dependencies: { first: '1', second: '1' } }));
+    assert.equal((await loadInstalledExtensionProvidersV2(root)).providers.length, 2);
+    assert.equal(calls(), 'NV');
+  });
+
+  it('leaves dedicated exports alone on the Express path', async () => {
+    await install(mcp, legacy + `export default {
+      get registerRedboxExtensionV2() { mark('G'); throw Error('privateValue'); }
+    };`);
+    await loadInstalledExtensionProviders(root);
+    assert.equal(calls(), 'L');
+  });
+
+  it('rejects an MCP Express accessor without invoking either registration', async () => {
+    await install(mcp, native + "export default { get registerRedboxExtension() { mark('G'); return () => ({}); } };");
+    await assert.rejects(loadInstalledExtensionProviders(root), /own data property/);
+    assert.equal(calls(), '');
+  });
+
+  it('does not run a dedicated-only registration on the Express path', async () => {
+    await install(mcp, native);
+    await assert.rejects(loadInstalledExtensionProviders(root), /export registerRedboxExtension\(\)/);
+    assert.equal(calls(), '');
+  });
+
+  for (const [label, name, source, pattern, trace] of [
+    ['missing MCP dedicated export', mcp, single, /requires registerRedboxExtensionV2/, ''],
+    ['bare default MCP', mcp, "export default () => { mark('L'); return { apiVersion: 2 }; };", /requires registerRedboxExtensionV2/, ''],
+    ['API1 only', 'ordinary', legacy, /expected apiVersion 2/, 'L'],
+    ['API1 dedicated', mcp, single + native.replace('apiVersion: 2', 'apiVersion: 1'), /expected apiVersion 2/, 'N'],
+    ['mixed API1 handlers', mcp, single + native.replace('apiVersion: 2', 'apiVersion: 2, handlers: []'), /API1 HTTP/, 'N'],
+    ['undefined', 'ordinary', single + 'export const registerRedboxExtensionV2 = undefined;', /export registerRedboxExtensionV2/, ''],
+    ['null', 'ordinary', single + 'export default { registerRedboxExtensionV2: null };', /export registerRedboxExtensionV2/, ''],
+    ['noncallable', mcp, single + 'export const registerRedboxExtensionV2 = {};', /export registerRedboxExtensionV2/, ''],
+    ['conflict', mcp, native + 'export default { registerRedboxExtensionV2() {} };', /ambiguous/, ''],
+    ['legacy conflict', 'ordinary', single + 'export default () => ({});', /ambiguous/, ''],
+    ['throw', mcp, single + "export function registerRedboxExtensionV2() { mark('N'); throw Error('privateValue'); }", /registration failed/, 'N'],
+    ['reject', 'ordinary', single + "export async function registerRedboxExtensionV2() { mark('N'); throw Error('privateValue'); }", /registration failed/, 'N'],
+    ['getter', 'ordinary', single + "export default { get registerRedboxExtensionV2() { mark('G'); return () => ({}); } };", /own data property/, ''],
+    ['legacy getter', 'ordinary', "export default { get registerRedboxExtension() { mark('G'); return () => ({}); } };", /own data property/, ''],
+    ['inherited', mcp, single + "export default Object.create({ registerRedboxExtensionV2() { mark('G'); } });", /own data property/, ''],
+    ['getter version', mcp, native.replace('apiVersion: 2', "get apiVersion() { mark('G'); return 2; }"), /own data property/, 'N'],
+    ['getter method', mcp, native.replace('apiVersion: 2', "apiVersion: 2, routes: [{ get method() { mark('G'); return 'get'; } }]"), /invalid API2 route/, 'N'],
+    ['getter routes', mcp, native.replace('apiVersion: 2', "apiVersion: 2, get routes() { mark('G'); return []; }"), /data properties/, 'N'],
+  ] as const)
+    it('rejects ' + label + ' without retrying or exposing package errors', async () => {
+      await install(name, source);
+      await assert.rejects(loadInstalledExtensionProvidersV2(root), error => {
+        assert(error instanceof ExtensionError);
+        assert.equal(error.provider, name);
+        assert.match(error.message, pattern);
+        assert(!error.message.includes('privateValue') && !error.cause);
+        return true;
+      });
+      assert.equal(calls(), trace);
+    });
+
+  for (const [name, manifestName] of [[mcp, 'foreign'], ['alias', mcp]])
+    it('rejects mismatched MCP identity for ' + name, async () => {
+      await install(name, native, { manifestName });
+      await assert.rejects(loadInstalledExtensionProvidersV2(root), /exact installed package name/);
+      assert.equal(calls(), '');
+    });
+
+  it('distinguishes absent MCP from an installed package missing extension metadata', async () => {
+    await writeFile(path.join(root, 'package.json'), '{}');
+    assert.deepEqual((await loadInstalledExtensionProvidersV2(root)).providers, []);
+    await install(mcp, native, { omit: true });
+    await assert.rejects(loadInstalledExtensionProvidersV2(root), /public extension entrypoint/);
+    assert.equal(calls(), '');
   });
 });

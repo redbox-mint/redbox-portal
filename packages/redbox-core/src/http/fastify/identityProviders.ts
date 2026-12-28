@@ -40,6 +40,8 @@ export async function prepareNativeIdentityProviders(input: NativeIdentityProvid
     const providers = Array.isArray(configured) ? configured : configured ? [configured] : [];
     if (!providers.length) throw new Error('OIDC is active without provider configuration');
     for (const provider of providers) {
+      // As in Express, array entries do not inherit single-provider discovery defaults.
+      if (Array.isArray(configured) && (provider.discoverAttemptsMax ?? 0) <= 0) continue;
       const metadata = provider.opts.client as Partial<import('openid-client').ClientMetadata> & {
         client_id?: string;
         redirect_uris?: string[];

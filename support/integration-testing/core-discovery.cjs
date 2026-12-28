@@ -12,7 +12,8 @@ for (const [key, endpoint] of [
 assert.notEqual(process.env.FM014_SESSION_FULL, '1', 'Run the full session matrix separately');
 
 assert(['8983', '18983'].includes(process.env.HTTP_READ_SOLR_PORT), 'Expected the Core HTTP Solr provider');
-for (const key of ['FM026_SCENARIOS', 'FM027_SCENARIOS', 'FM027_BODY_SWEEP'])
+for (const key of ['FM026_SCENARIOS', 'FM027_SCENARIOS', 'FM027_BODY_SWEEP',
+  'FM029_PROFILES', 'FM030_PROFILES', 'FM031_PROFILE', 'FM031_COLLISION_PROFILE'])
   assert(!process.env[key], 'Full Core discovery requires all scenarios for ' + key);
 
 // Only absent optional external artifacts and the
@@ -31,7 +32,7 @@ if (process.env.SCU_EMAIL_REPO) optional.delete('test/services/EmailTemplateComp
 exports.mochaHooks = {
   afterAll() {
     const expected = new Set(globSync('test/**/*.test.ts'));
-    assert.equal(expected.size, 726, 'Review changes to the Core discovery inventory');
+    assert.equal(expected.size, 739, 'Review changes to the Core discovery inventory');
     assert(expected.has('test/http/HttpCompatibility.test.ts'));
     const csrf = 'test/extensions/v2-csrf.test.ts';
     assert(expected.has(csrf), csrf);
@@ -41,6 +42,26 @@ exports.mochaHooks = {
     assert(process.env.HTTP_READ_SOLR_PORT, 'Missing pilot Solr provider');
     // Match passing provider cases, not a suite file containing only setup checks.
     const apiCases = {
+      PageDifferentialMongo: [
+        'default', 'http-canonical', 'no-root', 'report-only', 'disabled-csp', 'hook-priority',
+        'brand-specificity', 'explicit-roots', 'cookie-attributes', 'reduced-policies',
+      ].map(profile => profile + ' live input replacement'),
+      BrowserDifferentialMongo: ['default', 'reduced', 'hooks'].map(profile => profile + ' live replacement record'),
+      // Asset profiles are nested suites, so include the immediate suite title.
+      AssetDifferentialMongo: [
+        ...['default', 'reduced', 'root', 'overrides', 'explicit', 'report-only-http']
+          .map(profile => profile + ' GET /js/plain.js'),
+        ...['portal', 'root', 'reduced'].map(profile => new RegExp('^' + profile + ' .* anonymous absolute=false$')),
+        ...['portal-normal', 'portal-reduced', 'empty-normal', 'empty-reduced']
+          .map(profile => new RegExp('^' + profile + ' anonymous GET /api/i18n/entries/en/translation/ absolute ')),
+      ],
+      EditorDifferentialMongo: [
+        'preserves editor responses and effects across retained Express, Express and Fastify',
+      ],
+      McpDifferentialMongo: [
+        'keeps API1 and API2 browser grants, protocol authentication and reporting results aligned',
+        'retains disabled route ownership and hides navigation on both hosts',
+      ],
       G3BrunoMongo: ['runs reference, identity, mutation, schema and query profiles through the ordinary production modules'],
       G3Mongo: ['installs the complete migrated inventory together and serves every API through the production security boundary'],
       IdentityAdministrationDifferentialMongo: [/^default \w+ \//, /^reduced \w+ \//],
@@ -69,7 +90,7 @@ exports.mochaHooks = {
     };
     const outstanding = new Map(Object.entries(apiCases).map(([name, cases]) =>
       [`test/http/fastify/${name}.test.ts`, new Set(cases)]));
-    assert.equal(outstanding.size, 12);
+    assert.equal(outstanding.size, 17);
     const providers = [
       ...Object.keys(apiCases),
       'G2Mongo',
@@ -83,8 +104,16 @@ exports.mochaHooks = {
     const fastify = [
       ...providers,
       'apiReconciliation',
+      'assetReconciliation',
+      'browserHostSelection',
+      'browserReconciliation',
+      'pageHelpers',
+      'staticOwnership',
       'identityAdministrationBindings',
       'integrationBindings',
+      'mcpNativeHttp',
+      'mcpNativeOwner',
+      'mcpResourceOwner',
       'mutationBindings',
       'namedQueryParameters',
       'readBindings',
@@ -125,7 +154,7 @@ exports.mochaHooks = {
       'sessionDifferential',
       'sessionLifecycleDifferential',
     ].map(name => `test/http/fastify/${name}.test.ts`);
-    assert.equal(fastify.length, 61);
+    assert.equal(fastify.length, 74);
     assert.deepEqual(
       new Set([...expected].filter(file => file.startsWith('test/http/fastify/'))),
       new Set(fastify),
@@ -156,8 +185,10 @@ exports.mochaHooks = {
       if (sessions.has(file) && test.title.startsWith(sessions.get(file))) sessions.delete(file);
       const cases = outstanding.get(file);
       if (cases) {
+        const title = file === 'test/http/fastify/AssetDifferentialMongo.test.ts'
+          ? test.parent.title + ' ' + test.title : test.title;
         for (const check of cases)
-          if (typeof check === 'string' ? test.title === check : check.test(test.title)) cases.delete(check);
+          if (typeof check === 'string' ? title === check : check.test(title)) cases.delete(check);
         if (!cases.size) outstanding.delete(file);
       }
       seen.add(file);

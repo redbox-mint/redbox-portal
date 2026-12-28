@@ -769,6 +769,15 @@ jobs:
             npm ci --include=dev --ignore-scripts --strict-peer-deps
             npm run build
       - run:
+          name: Build and test the installed MCP provider against compiled Core
+          command: |
+            nvm use
+            set -eu
+            npm run compile:mcp
+            npm --prefix packages/redbox-mcp run typecheck:test
+            REDBOX_REPORTING_MONGO_URL="${MONGO_TEST_URL:?Core MongoDB is required}" \
+              npm --prefix packages/redbox-mcp test -- --forbid-only --forbid-pending --fail-zero
+      - run:
           name: Verify compiled configuration documentation offline
           command: |
             nvm use

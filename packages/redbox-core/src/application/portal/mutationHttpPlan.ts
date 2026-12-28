@@ -1,3 +1,4 @@
+import * as pages from '../../http/controllers/BrowserControllers';
 import { partyAdministrator } from '../../http/express/recordActions';
 import { getCacheEntryRepository } from '../../persistence/cache/runtime';
 import { Services as Parties } from '../../records/PartyImport';
@@ -136,7 +137,8 @@ export function portalMutationControllers(
   selected: ReadonlySet<string>,
   actions: Readonly<Record<string, ConfiguredAction>>,
   jobs: MutationJobOwners,
-  uploads?: DatastreamControllerInput
+  uploads?: DatastreamControllerInput,
+  surface?: pages.BrowserPageBinding
 ) {
   const input = portalMutationHttpInputs(portal, actions),
     reads = portalReadHttpInputs(portal),
@@ -181,19 +183,24 @@ export function portalMutationControllers(
     get explorerSources() { return reads.queries.explorerSources; },
     adminId: reads.queries.adminId,
   });
+  const exportInput = combine(reads.records, {
+    exportJobs: {
+      get service() { return jobs.exports; },
+      translate: (key: string, brand: string, language: string) =>
+        portal.data.reference.translation.get().t(key, undefined, language, brand),
+    },
+  });
   const bindings = [
     uploads
       ? bindControllerFactory(mutationUploadController, combine(apiRecords, uploads))
       : bindControllerFactory(c.apiRecordMutationController, apiRecords),
-    bindControllerFactory(c.recordMutationController, browserRecords),
+    surface
+      ? bindControllerFactory(pages.recordMutationBrowserController, combineHttpInputs(browserRecords, { browser: surface }))
+      : bindControllerFactory(c.recordMutationController, browserRecords),
     bindControllerFactory(c.partyImportController, input.party),
-    bindControllerFactory(c.exportMutationController, combine(reads.records, {
-      exportJobs: {
-        get service() { return jobs.exports; },
-        translate: (key: string, brand: string, language: string) =>
-          portal.data.reference.translation.get().t(key, undefined, language, brand),
-      },
-    })),
+    surface
+      ? bindControllerFactory(pages.exportReadBrowserController, combineHttpInputs(exportInput, { browser: surface }))
+      : bindControllerFactory(c.exportMutationController, exportInput),
     bindControllerFactory(c.generationController, {
       get generation() { return jobs.generation; },
       get lifetime() { return jobs.lifetime; },
@@ -205,10 +212,14 @@ export function portalMutationControllers(
     bindControllerFactory(c.apiTranslationMutationController, combine(refs.configuration, input.configuration)),
     bindControllerFactory(c.translationMutationController, combine(refs.metadata, input.configuration)),
     bindControllerFactory(c.apiDashboardMutationController, combine(refs.metadata, input.configuration)),
-    bindControllerFactory(c.dashboardMutationController, combine(refs.metadata, input.configuration)),
+    surface
+      ? bindControllerFactory(pages.dashboardMutationBrowserController, combineHttpInputs(combine(refs.metadata, input.configuration), { browser: surface }))
+      : bindControllerFactory(c.dashboardMutationController, combine(refs.metadata, input.configuration)),
     bindControllerFactory(c.apiNamedQueryMutationController, namedInputs),
     bindControllerFactory(c.apiReportMutationController, reportInputs),
-    bindControllerFactory(c.reportMutationController, reportInputs),
+    surface
+      ? bindControllerFactory(pages.reportMutationBrowserController, combineHttpInputs(reportInputs, { browser: surface }))
+      : bindControllerFactory(c.reportMutationController, reportInputs),
     bindControllerFactory(c.actionController, input.actions),
   ].filter(binding => selected.has(binding.factory.name));
   return { controllers: bindings.map(binding => binding.factory), bindings };

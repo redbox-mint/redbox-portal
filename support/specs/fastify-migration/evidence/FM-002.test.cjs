@@ -90,6 +90,89 @@ describe('FM-002 source-derived routes and identities', () => {
     assert.equal(keys.filter(name => name.includes('/api/')).length, 178);
   });
 
+  it('keeps the 335 FM-028 selections separate from page-enabled factories', () => {
+    const selected = inventory.routes.filter(row => row.nativeBinding);
+    assert.equal(selected.length, 425);
+    assert.equal(selected.filter(row => row.kind === 'api').length, 224);
+    assert.equal(selected.filter(row => !['FM-030', 'FM-031'].includes(row.nativeBinding.migratedBy)).length, 335);
+    for (const [name, count] of [['pageRoutes', 41], ['pageRootRoute', 1], ['authenticationRoutes', 9],
+      ['brandingDeliveryRoutes', 8], ['fontDeliveryRoute', 1], ['dynamicAssetRoutes', 6],
+      ['savedGridRoutes', 7], ['emailTemplateRoutes', 17]]) {
+      const rows = selected.filter(row => row.source.export === name);
+      assert.equal(rows.length, count, name);
+      for (const row of rows) {
+        assert.equal(row.nativeBinding.migratedBy, row.ownerTask);
+        assert.deepEqual(row.nativeBinding.declaration, row.source);
+      }
+    }
+    for (const row of selected) {
+      const { combined, browserCombined } = row.nativeBinding;
+      const binding = browserCombined ?? combined;
+      const factory = require(path.join(root, binding.file))[binding.export];
+      assert.equal(factory.name, binding.factory, row.name);
+      assert.equal(factory.actions.filter(action => action === binding.action).length, 1, row.name);
+      if (browserCombined) {
+        const original = require(path.join(root, combined.file))[combined.export];
+        for (const action of original.actions) assert(factory.actions.includes(action), row.name + ' ' + action);
+      }
+    }
+    const copy = changed();
+    delete copy.routes.find(row => row.source.export === 'pageRootRoute').nativeBinding;
+    assert.throws(() => validateInventory(copy));
+  });
+
+  it('keeps the seven added admin pages distinct from Express editor operations', () => {
+    const pages = inventory.routes.filter(row => row.source.export === 'pageRoutes');
+    for (const suffix of ['parties', 'integrations/figshare/sync', 'api-docs/reference', 'ai-models',
+      'ai-profiles', 'email-templates', 'data-grids']) {
+      const row = pages.find(item => item.path === '/:branding/:portal/admin/' + suffix);
+      assert.equal(row.nativeBinding.migratedBy, 'FM-030', suffix);
+      if (suffix === 'email-templates') assert(row.access.effectivePolicies.includes('emailtemplateadmin'));
+      if (suffix === 'integrations/figshare/sync')
+        assert.deepEqual(row.access.effectivePolicies.slice(0, 7), ['nocache', 'brandingandportal',
+          'figsharevisibility', 'browseractor', 'figshareadminsession', 'brandactor', 'checkauth']);
+    }
+    for (const [name, count] of [['savedGridRoutes', 7], ['emailTemplateRoutes', 17]]) {
+      const rows = inventory.routes.filter(row => row.source.export === name);
+      assert.equal(rows.length, count);
+      const grid = name === 'savedGridRoutes';
+      const plan = require(path.join(core, 'application/portal/editorHttpPlan.ts'));
+      const factory = grid ? require(path.join(core, 'http/controllers/EditorControllers.ts')).savedGridController
+        : require(path.join(core, 'http/controllers/BrowserControllers.ts')).emailTemplatePageController;
+      const actions = rows.map(row => row.action);
+      if (!grid) actions.push('page');
+      assert.deepEqual([...factory.actions].sort(), actions.sort());
+      for (const row of rows) {
+        const binding = row.nativeBinding;
+        assert.equal(binding.migratedBy, 'FM-030');
+        assert.equal(require(path.join(root, binding.file))[binding.export], factory);
+        assert.deepEqual(plan[name][binding.nativeDeclaration.index], row.original);
+        assert.equal(binding.effectiveCsrf, !grid && row.method !== 'get' ? 'protect' : 'none');
+      }
+    }
+  });
+
+  it('detects lost native editor declarations and duplicate grid token checks', () => {
+    for (const field of ['nativeDeclaration', 'effectiveCsrf', 'productionBinding']) {
+      const copy = changed();
+      const row = copy.routes.find(row => row.source.export === 'savedGridRoutes' && row.action === 'update');
+      if (field === 'nativeDeclaration') row.nativeBinding.nativeDeclaration.index++;
+      else row.nativeBinding[field] = field === 'effectiveCsrf' ? 'protect' : row.source.file;
+      assert.throws(() => validateInventory(copy), /core-http-put-/);
+    }
+  });
+
+  it('keeps all translation wildcard methods and the deferred datastream tail', () => {
+    const translations = inventory.routes.filter(row => row.original.path.endsWith('/:key*'));
+    assert.deepEqual(translations.map(row => row.method + ' ' + row.action).sort(),
+      ['delete deleteEntry', 'get getEntry', 'post setEntry', 'post setEntryApp']);
+    assert(translations.every(row => row.path.endsWith('/*key') && row.nativeBinding));
+    const tails = inventory.routes.filter(row => row.original.path.endsWith('/datastream*'));
+    assert.equal(tails.length, 1);
+    assert.equal(tails[0].ownerTask, 'FM-033');
+    assert(!tails[0].nativeBinding);
+  });
+
   it('keeps browser guards distinct from registered API metadata', () => {
     const family = name => {
       const rows = inventory.routes.filter(row => row.source.export === name);
@@ -705,6 +788,29 @@ describe('FM-002 source-derived routes and identities', () => {
       ['extensionHealth']
     );
     assert.equal(inventory.routes.length, 450);
+  });
+
+  it('rejects drift in MCP API2 ownership and the shared resource method order', () => {
+    const file = 'packages/redbox-mcp/src/extension.ts';
+    const source = fs.readFileSync(path.join(root, file), 'utf8');
+    for (const [before, after, error] of [
+      ["action: 'setup', access", "action: 'status', access", /Inspect changed MCP API2 registration/],
+      ["'head', 'get'", "'get', 'head'", /Inspect changed MCP resourceMethods/],
+      ["name: 'McpController'", "name: 'OtherController'", /Inspect changed MCP controller/],
+      ['function registerRedboxExtensionV2', 'function renamed', /Expected one MCP API2 registration/],
+      ['const resourceMethods =', 'const renamed =', /Expected one MCP resourceMethods/],
+      ['const controller =', 'const renamed =', /Expected one MCP controller/],
+    ]) {
+      const changed = source.replace(before, after);
+      assert.notEqual(changed, source, before);
+      assert.throws(() => inspectBundledRegistration(file, changed), error);
+    }
+    for (const [extra, error] of [
+      ['export function registerRedboxExtensionV2() {}', /Expected one MCP API2 registration/],
+      ['const resourceMethods = [];', /Expected one MCP resourceMethods/],
+      ['const controller = {};', /Expected one MCP controller/],
+    ])
+      assert.throws(() => inspectBundledRegistration(file, source + '\n' + extra), error);
   });
 
   it('requires explicit inventory of new bundled HTTP contributions, including quoted fields', () => {

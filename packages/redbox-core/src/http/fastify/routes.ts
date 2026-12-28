@@ -1,3 +1,4 @@
+import { emailFallback } from './editors';
 import { malformedCaptureResponses } from './adminBodies';
 import { createHash } from 'node:crypto';
 import { METHODS } from 'node:http';
@@ -33,7 +34,7 @@ import {
   previewReportConfigRoute, createReportConfigRoute, updateReportConfigRoute, deleteReportConfigRoute,
 } from '../../api-routes/groups/reports';
 import { adminApiRoutes, refreshCachedResourcesRoute } from '../../api-routes/groups/admin';
-import { assertPortalRouter, createNativeRouter, routerConstraints, routerUrl } from './router';
+import { assertPortalRouter, createNativeRouter, requestPathname, routerConstraints, routerUrl } from './router';
 import { HttpTargetNamespace, assertPublicHttpName, automaticOptionsTarget, automaticHeadTarget } from './targetNames';
 export { createPortalRouter, portalRouterOptions } from './router';
 export { coreRoutePrecedence } from './precedence';
@@ -1076,7 +1077,7 @@ export async function composeRoutes(
               if (path.wildcard) {
                 // find-my-way trims the optional trailing slash before lookup. It
                 // belongs to a wildcard key, even when the final segment is empty.
-                const tail = params['*'] + ((request.raw.url ?? '').split('?')[0].endsWith('/') ? '/' : '');
+                const tail = params['*'] + (requestPathname(request.raw.url ?? '/')?.endsWith('/') ? '/' : '');
                 if (path.wildcard.required && !tail) return reply.callNotFound();
                 delete params['*'];
                 if (tail) params[path.wildcard.name] = tail;
@@ -1097,6 +1098,7 @@ export async function composeRoutes(
             if (binding.kind === 'automatic-options') {
               const matches = matchedMethods(runtimeProbe, request.raw.url!);
               if (hasMalformedCapture(matches)) return invalidRequest(request, reply);
+              if (emailFallback(request, reply)) return reply;
               const allow = matches
                 .filter(match => match.method !== 'OPTIONS')
                 .map(match => match.method)

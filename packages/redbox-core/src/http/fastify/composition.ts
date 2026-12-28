@@ -1,3 +1,6 @@
+import type { McpResourceOwner } from './mcpResourceOwner';
+import type { McpResourceHandler } from '../../application/portal/mcpContract';
+import type { FastifyRequest, FastifyReply } from 'fastify';
 import { GenerationUploadOwner } from './generationUploadOwner';
 import {
   prepareDatastreamUploads,
@@ -21,9 +24,47 @@ import { composeHttpHooks } from './hooks';
 import { composeHttpFallbacks } from './fallbacks';
 import { validateRouteRequest } from './validation';
 import { HttpRouteRegistry, type CoreNamespaceConfiguration } from './registry';
+import { StaticOwnershipTable } from './staticOwnership';
+import type { HttpOwnerDeclaration } from '../express/ownedRoutes';
+import type { PoliciesConfig } from '../../config/policies.config';
+import { requestContext } from '../context';
+import { sendApiErrors } from './responses';
+
+interface McpComposition {
+  readonly owner: McpResourceOwner;
+  readonly signal: AbortSignal;
+  readonly factory: ControllerRegistration;
+  createHandler(): McpResourceHandler;
+  readonly setup: NativePolicy;
+  readonly status: NativePolicy;
+  readonly afterAuth: NativePolicy;
+  readonly observe: import('../../application/portal/mcpNativeHttp').NativeMcpHttp['observe'];
+}
+const mcpOwners = new WeakMap<HttpRouteRegistry, {
+  readonly selection: Readonly<{ enabled: boolean }>;
+  readonly input: McpComposition;
+}>();
+
+/** @internal Keep transport authority private to the exact installed registry. */
+export function bindMcpComposition(registry: HttpRouteRegistry, enabled: boolean, input: McpComposition) {
+  if (mcpOwners.has(registry)) throw new TypeError('Duplicate MCP ownership.');
+  const selection = Object.freeze({ enabled });
+  mcpOwners.set(registry, { selection, input });
+  return selection;
+}
+
+/** @internal The browser host only needs the hydrated session observer. */
+export function mcpBrowserObserver(registry: HttpRouteRegistry) {
+  return mcpOwners.get(registry)?.input.observe;
+}
 
 /** Internal prototype inputs, not an extension loader or production host selector. */
 export interface ControllerHostOptions extends Omit<FastifyHostOptions, 'prepare'> {
+  readonly mcp?: Readonly<{ enabled: boolean }>;
+  readonly ownership?: {
+    readonly declarations: readonly HttpOwnerDeclaration[];
+    readonly configuration: PoliciesConfig;
+  };
   /** An already validated installation; no second selection/composition occurs. */
   readonly rawUploadRoutes?: readonly ResolvedHttpRoute[];
   /** Exact resolved core routes whose actions own private request validation. */
@@ -47,6 +88,17 @@ export interface ControllerHostOptions extends Omit<FastifyHostOptions, 'prepare
   readonly routing: Parameters<typeof composeRoutes>[1];
   /** Additional action preludes; native route security always runs first. */
   readonly guards?: RouteGuards;
+  /** Core artifact delivery after declared routes and before unmatched dispatch. */
+  readonly staticAsset?: (
+    request: FastifyRequest,
+    reply: FastifyReply,
+    beforeSend: () => Promise<unknown>
+  ) => unknown | Promise<unknown>;
+  /** Core page error renderer, after reserved method/asset boundaries and API2 fallbacks. */
+  readonly pageNotFound?: (
+    request: import('fastify').FastifyRequest,
+    reply: import('fastify').FastifyReply
+  ) => Promise<unknown>;
   /** Declaration-derived preparation runs once after hooks, before final validation. */
   readonly actionPreparation?: {
     applies(binding: Parameters<RouteGuards>[0]): boolean;
@@ -72,6 +124,7 @@ export async function createControllerHost(
 ): Promise<FastifyHost> {
   const {
     composition,
+    mcp: selection,
     rawUploadRoutes = [],
     actionValidationRoutes = [],
     rawUploadInput,
@@ -83,11 +136,14 @@ export async function createControllerHost(
     routing,
     guards,
     actionPreparation,
+    pageNotFound,
+    staticAsset,
     security,
     hooks = [],
     fallbacks = [],
     fallbackReservedPrefixes,
     namespaceConfiguration,
+    ownership,
     ...hostOptions
   } = options;
   const routePlan = composition?.routePlan ?? (await composeRoutes(routes, routing));
@@ -100,12 +156,42 @@ export async function createControllerHost(
   const registry =
     composition?.registry ??
     new HttpRouteRegistry(routing.rootContext, fallbackReservedPrefixes, namespaceConfiguration, routePlan.targets);
+  const installed = mcpOwners.get(registry);
+  if (installed?.selection !== selection) throw new TypeError('MCP installation mismatch.');
+  const mcp = installed?.input;
   const fallbackPlan = composition?.fallbackPlan ?? composeHttpFallbacks(fallbacks, routePlan, routing, registry);
   const allRoutes = [...routePlan.routes, ...fallbackPlan.routes];
+  const ownershipTable =
+    ownership &&
+    new StaticOwnershipTable(
+      ownership.declarations,
+      ownership.configuration,
+      routing.rootContext ?? '',
+      routePlan,
+      fallbackPlan.routes
+    );
+  if (ownershipTable) registry.ownership = ownershipTable;
   const hookPlan = composition?.hookPlan ?? composeHttpHooks(hooks, routePlan.targets);
+  // Deferred admin endpoints must reject unauthorized requests before the
+  // unavailable-action response. Selected routes already carry their own guards.
+  const selectedRoutes = new Set(allRoutes);
+  const deferred = (ownershipTable?.routes ?? []).filter(route => !selectedRoutes.has(route)).map(route => {
+    const controller = route.declaration.controller;
+    const required = controller === 'SavedGridController'
+      ? ['nocache', 'brandingandportal', 'browseractor', 'gridadmin', 'namedquerymutationcsrf', 'checkauth']
+      : controller === 'EmailTemplateAdminController' && route.declaration.action !== 'page'
+        ? ['nocache', 'brandingandportal', 'browseractor', 'emailtemplateadmin', 'checkauth']
+        : undefined;
+    if (!required) return route;
+    return {
+      ...route,
+      effectivePolicies: [...required, ...route.effectivePolicies.filter(name => name === false || !required.includes(name))],
+    };
+  });
+  const guardedRoutes = [...allRoutes, ...deferred];
   if (
     !security &&
-    allRoutes.some(
+    guardedRoutes.some(
       route =>
         route.effectivePolicies.length ||
         route.declaration.csrf ||
@@ -113,7 +199,14 @@ export async function createControllerHost(
     )
   )
     throw new TypeError('Protected controller routes require native security bindings.');
-  const securityGuard = security && bindNativeRouteSecurity({ routes: allRoutes }, security.policies, security.csrf);
+  const securityGuard =
+    security &&
+    bindNativeRouteSecurity(
+      { routes: guardedRoutes },
+      security.policies,
+      security.csrf,
+      mcp && { setup: mcp.setup, status: mcp.status, afterAuth: mcp.afterAuth }
+    );
   const controllerPlan =
     composition?.controllerPlan ??
     composeControllers(
@@ -135,6 +228,10 @@ export async function createControllerHost(
           installSafeHttpErrors(app, security?.observers);
           prepareNativeParsers(app, security?.parsers);
           const instances = controllerPlan.instantiate();
+          if (mcp) {
+            mcp.owner.prepare(routePlan, controllerPlan, instances, mcp.createHandler(), mcp.signal,
+              routing.rootContext ?? '', mcp.factory);
+          }
           if (uploadBoundary) app.addHook('onSend', uploadBoundary.onSend);
           const names = new WeakMap<object, string>();
           const unmatched = new WeakSet<object>();
@@ -154,6 +251,7 @@ export async function createControllerHost(
             reply: Parameters<RouteGuards>[2]
           ) => {
             names.set(request, name);
+            if (mcp && (name === 'mcpSetup' || name === 'mcpStatus')) return;
             if (binding && binding.kind !== 'automatic-options')
               await security?.resolveContext?.(binding, request, reply);
             if (httpReplySubmitted(reply)) return reply;
@@ -188,7 +286,8 @@ export async function createControllerHost(
             reply: Parameters<RouteGuards>[2]
           ) => {
             try {
-              await hookPlan.run('beforeAction', name, request, reply);
+              if (!mcp || (name !== 'mcpSetup' && name !== 'mcpStatus'))
+                await hookPlan.run('beforeAction', name, request, reply);
             } catch (error) {
               await uploadBoundary?.finish(request, reply);
               throw error;
@@ -218,7 +317,35 @@ export async function createControllerHost(
           const prepareUnmatched = async (request: Parameters<RouteGuards>[1], reply: Parameters<RouteGuards>[2]) => {
             if (names.has(request) || unmatched.has(request)) return;
             unmatched.add(request);
-            const selected = fallbackPlan.select(request);
+            // Deferred declarations protect static delivery. Without it, unselected
+            // methods and protocols stay unmatched on reduced hosts.
+            const owners = staticAsset ? ownershipTable?.select(request) : undefined;
+            let entered = false;
+            for (const owner of owners ?? []) {
+              request.params = owner.params;
+              if (owner.canonicalOrigin && request.headers.origin !== owner.canonicalOrigin)
+                return sendApiErrors(request, reply, 403, [{ detail: 'Access Denied' }]);
+              if (!entered)
+                await afterAuthentication(owner.binding.route.declaration.name, owner.binding, request, reply);
+              entered = true;
+              if (httpReplySubmitted(reply)) return reply;
+              await securityGuard?.(owner.binding, request, reply);
+              if (httpReplySubmitted(reply)) return reply;
+              if (owner.fallsThrough) continue;
+              if (ownershipTable!.requiresActor(owner.binding.route) && !requestContext(request).actor)
+                return sendApiErrors(request, reply, 401, [{ detail: 'Authentication required' }]);
+              // No deferred action is executed and no public file can impersonate it.
+              return sendApiErrors(request, reply, 501, [{ detail: 'Not implemented' }]);
+            }
+            // Public artifacts precede after-routes fallbacks. Only a found
+            // artifact runs its application hook prelude; misses retain the
+            // fallback's normal context, scoped hooks and security pipeline.
+            if (staticAsset) {
+              await staticAsset(request, reply, () => hookPlan.run('afterAuthentication', undefined, request, reply));
+              if (httpReplySubmitted(reply)) return reply;
+            }
+            const selected =
+              !ownershipTable || ownershipTable.hasFallback(request) ? fallbackPlan.select(request) : undefined;
             selections.set(request, selected);
             if (selected)
               return afterAuthentication(selected.binding.route.declaration.name, selected.binding, request, reply);
@@ -259,11 +386,15 @@ export async function createControllerHost(
               return instances.action(selected.binding.route.declaration)(request, reply);
             }
             if (httpReplySubmitted(reply)) return reply;
+            if (pageNotFound) {
+              await pageNotFound(request, reply);
+              if (httpReplySubmitted(reply)) return reply;
+            }
             return reply.code(404).send({ error: 'not-found' });
           });
         },
         { prefix: '/' }
       );
     },
-  }, GenerationUploadOwner.select(routePlan, controllerPlan, actionValidation));
+  }, GenerationUploadOwner.select(routePlan, controllerPlan, actionValidation), mcp?.owner);
 }

@@ -1,7 +1,10 @@
 import assert from 'node:assert/strict';
+import cookiePlugin from '@fastify/cookie';
 import { inspect } from 'node:util';
 import { ApplicationRuntime } from '../../../src/application';
 import { FastifyHost } from '../../../src/http/fastify/FastifyHost';
+import { createPortalRouter } from '../../../src/http/fastify/router';
+import { expireFailedLogin, setPageLanguageCookie } from '../../../src/http/fastify/errorBoundary';
 import { composeRoutes } from '../../../src/http/fastify/routes';
 import { httpLogStats, type HttpLogRecord } from '../../../src/http/fastify/logging';
 import { rawRequest } from './securityFixture';
@@ -315,4 +318,85 @@ describe('FM-016 redacting logger transport isolation', () => {
         await host.stop();
       }
     });
+});
+
+describe('Page cookies at the native error boundary', () => {
+  const preference = 'lng=fr; Path=/';
+  const deletion = 'portal.sid=; Domain=example.org; Path=/portal; Expires=Thu, 01 Jan 1970 00:00:00 GMT';
+  const unrelated = 'other=private; Path=/';
+
+  async function check(
+    handler: (reply: import('fastify').FastifyReply) => void,
+    status: number,
+    expected: string[]
+  ) {
+    const app = createPortalRouter();
+    try {
+      app.register(cookiePlugin);
+      app.get('/page', async (_request, reply) => {
+        handler(reply);
+        return reply.code(403).send('Denied');
+      });
+      await app.ready();
+      const response = await app.inject('/page');
+      assert.equal(response.statusCode, status);
+      const cookies = response.headers['set-cookie'];
+      assert.deepEqual(cookies === undefined ? [] : Array.isArray(cookies) ? cookies : [cookies], expected);
+    } finally {
+      await app.close();
+    }
+  }
+
+  it('keeps only the issued preference among unrelated buffered values', async () => {
+    await check(reply => {
+      reply.header('Set-Cookie', unrelated);
+      setPageLanguageCookie(reply, 'fr');
+      reply.header('Set-Cookie', 'lng=other; Path=/');
+    }, 403, [preference]);
+  });
+
+  it('does not trust an unissued language cookie', async () => {
+    await check(reply => {
+      reply.header('Set-Cookie', preference);
+    }, 403, []);
+  });
+
+  it('does not restore a removed preference or accept its replacement', async () => {
+    await check(reply => {
+      setPageLanguageCookie(reply, 'fr');
+      reply.removeHeader('Set-Cookie').header('Set-Cookie', 'lng=fr; Path=/other');
+    }, 403, []);
+  });
+
+  it('strips the issued preference on a thrown fault', async () => {
+    await check(reply => {
+      setPageLanguageCookie(reply, 'fr');
+      throw new Error('page failure');
+    }, 500, []);
+  });
+
+  it('preserves an ordinary credential deletion on a deliberate refusal', async () => {
+    await check(reply => {
+      reply.header('Set-Cookie', deletion);
+    }, 403, [deletion]);
+  });
+
+  it('keeps an earlier credential expiry with the preference and drops unrelated cookies', async () => {
+    await check(reply => {
+      reply.header('Set-Cookie', deletion);
+      reply.header('Set-Cookie', unrelated);
+      reply.header('Set-Cookie', 'other=; Path=/');
+      reply.header('Set-Cookie', deletion + '; Max-Age=3600');
+      setPageLanguageCookie(reply, 'fr');
+    }, 403, [deletion, preference]);
+  });
+
+  it('reconstructs only the registered credential deletion after failed login', async () => {
+    await check(reply => {
+      setPageLanguageCookie(reply, 'fr');
+      expireFailedLogin(reply, { name: 'portal.sid', path: '/portal', domain: 'example.org' });
+      reply.header('Set-Cookie', unrelated);
+      throw new Error('login failure');
+    }, 500, [deletion]);
+  });
 });

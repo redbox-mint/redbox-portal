@@ -6,6 +6,21 @@ set +x
 test "$CI" = true
 test "$(node -v)" = "v$(cat ../../.nvmrc)"
 test -s ../../test/bruno/node_modules/@usebruno/cli/bin/bru.js
+# The native MCP differential suite consumes the installed sibling. Keep it
+# separate from the optional extension set in the packed FM-019 consumer.
+test -s ../redbox-mcp/package-lock.json
+test -s ../redbox-mcp/dist/index.js
+test -s ../redbox-mcp/dist/extension.js
+test -s ../redbox-mcp/dist/extension.d.ts
+test -s dist/application/portal/mcpContract.d.ts
+node <<'NODE'
+const assert = require('node:assert/strict');
+const { realpathSync } = require('node:fs');
+const { createRequire } = require('node:module');
+const entry = require.resolve('@researchdatabox/redbox-mcp/extension');
+assert.equal(realpathSync(entry), realpathSync('../redbox-mcp/dist/extension.js'));
+assert.equal(realpathSync(createRequire(entry).resolve('@researchdatabox/redbox-core')), realpathSync('dist/index.js'));
+NODE
 # FM-019 packs these six compiled packages before adding three author archives.
 for package in redbox-core agenda-sqs-backend raido rva-registry sails-hook-redbox-storage-mongo; do
   test -s "../$package/dist/index.js"

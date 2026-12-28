@@ -116,6 +116,22 @@ function containSources(
   }
 }
 
+// The logger can run before route selection and on parser/error paths.
+// Suppress both the raw and escaped spelling, including rejected aliases.
+function logPath(url: unknown) {
+  if (typeof url !== 'string' || !url.startsWith('/')) return;
+  const path = url.split(/[?#]/, 1)[0];
+  const decoded = path.replace(/%([\da-f]{2})/gi, (_, hex: string) => String.fromCharCode(parseInt(hex, 16)));
+  const parts: string[] = [];
+  for (const part of decoded.replaceAll('\\', '/').split('/')) {
+    if (part === '..') parts.pop();
+    else if (part && part !== '.') parts.push(part);
+  }
+  if (/\/mcp(?:\/status)?$/i.test('/' + parts.join('/')) ||
+      /[\\/]mcp(?:[\\/]status)?[\\/]*$/i.test(decoded)) return;
+  return path;
+}
+
 /** The only logger supplied to Fastify, including all child/internal log calls. */
 export function createHttpLogger(target?: HttpLogTarget, owner?: PersistenceOwner): FastifyBaseLogger {
   const counts: Counts = {
@@ -198,7 +214,7 @@ export function createHttpLogger(target?: HttpLogTarget, owner?: PersistenceOwne
         const first = args[0];
         const req = first && typeof first === 'object' ? Reflect.get(first, 'req') : undefined;
         const url = req && typeof req === 'object' ? Reflect.get(req, 'url') : undefined;
-        const path = typeof url === 'string' && url.startsWith('/') ? url.split(/[?#]/, 1)[0] : undefined;
+        const path = logPath(url);
         const id = req && typeof req === 'object' ? Reflect.get(req, 'id') : undefined;
         const requestId = typeof id === 'string' && /^[A-Za-z0-9_-]{1,100}$/.test(id) ? id : undefined;
         const record = Object.freeze({

@@ -1,5 +1,5 @@
 import { own } from '../../configuration/resolution';
-import { mcpProvider, selectMcp } from './mcpOwner';
+import { mcpProvider, parseMcpEnabled, selectMcp } from './mcpOwner';
 import { apiVersion } from '../../http/express/responses';
 import * as renditions from '../../record-rendition-job';
 import { initializeOwnedRenditionJobPersistence } from '../../persistence/rendition-job/runtime';
@@ -78,6 +78,7 @@ import { resolvePortalInstallation, type PortalFastifySelection, type ResolvedPo
 import type { ProductionExtensionLoadingOptions } from './compositionInputs';
 
 export interface PortalApplicationContext {
+  readonly models: ConfigModelRegistry;
   readonly owner: PersistenceOwner;
   readonly config: Readonly<import('../../configuration/portal').PortalConfiguration>;
   readonly data: ReturnType<typeof portalDataPlan>;
@@ -275,11 +276,23 @@ export async function createPortalFastifyApplication(
     includeDevDependencies: options.includeDevDependencies ?? false,
     core: undefined, // Core modules/controllers are selected with the hydrated configuration below.
   } satisfies ProductionExtensionLoadingOptions);
-  const portal = await buildPortalApplication<ResolvedPortalInstallation>(options, installed, async context => ({
-    selection: await resolvePortalInstallation(installed, context, options.http, options.appPath),
-    ownedRoutes: [],
-  }));
-  return { ...portal, installation: portal.resolved };
+  const enabled = parseMcpEnabled(own(options.env ?? process.env, 'RBPORTAL_MCP_ENABLED', 'environment inputs'));
+  const lifetime = new AbortController();
+  const abort = () => lifetime.abort();
+  try {
+    const portal = await buildPortalApplication<ResolvedPortalInstallation>(options, installed, async context => ({
+      selection: await resolvePortalInstallation(installed, context, options.http, options.appPath, enabled, lifetime.signal),
+      ownedRoutes: [],
+    }));
+    // Register before initialization so persistence preflight failure and stop-before-start
+    // both revoke the same application-local signal as normal quiescence.
+    if (portal.resolved.mcp)
+      persistence.registerPersistenceResource(portal.owner, 'http-mcp', { quiesce: abort, close: async () => abort() });
+    return { ...portal, installation: portal.resolved };
+  } catch (error) {
+    abort();
+    throw error;
+  }
 }
 
 type PortalSelection<R> = {
@@ -458,10 +471,10 @@ async function buildPortalApplication<R extends ResolvedExtensions | ResolvedPor
     ...options.bindings?.jobs,
   };
   const plans = [...data.modules, ...providers.modules];
-  const { selection, ownedRoutes } = await select({ owner, config, data, providers, log: options.log, plans });
+  const { selection, ownedRoutes } = await select({ owner, config, data, providers, models, log: options.log, plans });
   const resolved = lifecycleContributions(selection);
   const rawOwner = isNativeInstallation(selection) ? selection : undefined;
-  const mcp = selectMcp(resolved, installed.entrypoints, own(options.env ?? process.env, 'RBPORTAL_MCP_ENABLED', 'environment inputs'));
+  const mcp = rawOwner ? undefined : selectMcp(resolved, installed.entrypoints, own(options.env ?? process.env, 'RBPORTAL_MCP_ENABLED', 'environment inputs'));
   const pdfOwner = selectedPdfOwner(resolved);
   if (pdfOwner) {
     if (Object.hasOwn(options.bindings?.recordOperations ?? {}, 'pdf.queueSavedVersion'))
@@ -520,7 +533,7 @@ async function buildPortalApplication<R extends ResolvedExtensions | ResolvedPor
     },
     stagingDisk: () => data.disks.get().stagingDisk(),
   });
-  const factories = resolved.modules.map(registration => {
+  const factories = resolved.modules.map((registration): import('../Application').ApplicationModuleFactory => {
     const plan = byName.get(registration.declaration.name);
     let create: () => ApplicationModule;
     if (plan) create = plan.bind(registration);
@@ -529,6 +542,11 @@ async function buildPortalApplication<R extends ResolvedExtensions | ResolvedPor
       if (!raw || registration.declaration !== rawOwner.rawDeclaration)
         throw new Error('The qualified raw HTTP owner cannot be replaced.');
       create = () => raw;
+    } else if (registration.declaration.name === 'portal-pages' && rawOwner) {
+      const pages = rawOwner.pages;
+      if (!pages || registration.declaration !== rawOwner.pageDeclaration)
+        throw new Error('The qualified page owner cannot be replaced.');
+      create = () => pages;
     } else if (registration.declaration.name === 'storage') create = data.bindStorage(registration);
     else if (registration.declaration.name === 'pdf')
       create = () => {
@@ -549,7 +567,13 @@ async function buildPortalApplication<R extends ResolvedExtensions | ResolvedPor
       };
     else if (options.bindings?.module) create = options.bindings.module(registration, owner);
     else throw new Error('Bind the concrete extension module contract: ' + registration.declaration.name);
-    return { name: registration.declaration.name, create };
+    const nativeHttp = registration.declaration === rawOwner?.pageDeclaration ||
+      registration.declaration === rawOwner?.rawDeclaration;
+    return {
+      name: registration.declaration.name,
+      ...(nativeHttp ? { requires: registration.declaration.requires } : {}),
+      create,
+    };
   });
   const bindWork = (registration: ResolvedRegistration<ExtensionWork>): (() => Promise<void>) => {
     if (registration.provider === storage.provider) {

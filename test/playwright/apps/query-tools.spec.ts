@@ -28,7 +28,30 @@ test('A23 opens a visual record query with the available record types', async ({
   const recordType = app.locator('#grid-type');
   await expect(recordType).toBeVisible();
   await expect(recordType.locator('option[value="rdmp"]')).toHaveCount(1);
-  await recordType.selectOption('rdmp');
+  // The stage selector can be enabled before the independent GraphQL discovery finishes.
+  const [discovery] = await Promise.all([
+    adminPage.waitForResponse(response => {
+      const request = response.request();
+      const url = new URL(response.url());
+      if (request.method() !== 'POST' || url.origin !== new URL(adminPage.url()).origin ||
+          url.pathname !== '/default/rdmp/api/graphql') return false;
+      const body = request.postDataJSON();
+      return body?.variables?.type === 'rdmp' && typeof body.query === 'string' && /\brecordFields\s*\(/.test(body.query);
+    }),
+    recordType.selectOption('rdmp'),
+  ]);
+  expect(discovery.status()).toBe(200);
+  expect(discovery.headers()['content-type']).toMatch(/^application\/graphql-response\+json\b/i);
+  const result = await discovery.json();
+  if (result.errors !== undefined) expect(result.errors).toEqual([]);
+  expect(result.data?.recordFields).toMatchObject({
+    revision: expect.stringMatching(/\S/),
+    variants: expect.arrayContaining([expect.objectContaining({ workflowStage: 'draft' })]),
+    fields: expect.arrayContaining([
+      expect.objectContaining({ id: 'record:oid', scalarType: 'STRING', selectable: true }),
+      expect.objectContaining({ id: expect.stringMatching(/^metadata:\/.+/), selectable: true }),
+    ]),
+  });
   await expect(recordType).toHaveValue('rdmp');
   await expect(app.locator('#grid-stage')).toBeEnabled();
 });

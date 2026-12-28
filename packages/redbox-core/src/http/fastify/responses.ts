@@ -8,6 +8,7 @@ import { safeHttpErrorStatus, retainReadHeaders } from './errorBoundary';
 export { safeHttpErrorStatus, nativeClientErrors } from './errorBoundary';
 
 const fresh: (request: Record<string, unknown>, response: Record<string, unknown>) => boolean = require('fresh');
+const encodeUrl: (target: string) => string = require('encodeurl');
 
 /** JSON is serialized by the caller's action guard before freshness/HEAD handling. */
 export function sendSerializedJson(
@@ -21,17 +22,30 @@ export function sendSerializedJson(
   }
 ) {
   reply.headers(result.headers).code(result.status);
-  if (
-    (request.method === 'GET' || request.method === 'HEAD') &&
-    ((result.status >= 200 && result.status < 300) || result.status === 304) &&
-    fresh(request.headers, reply.getHeaders())
-  ) {
-    reply.removeHeader('Content-Type').removeHeader('Content-Length').removeHeader('Transfer-Encoding');
-    return reply.code(304).send();
-  }
+  if (sendFreshResponse(request, reply, result.status)) return reply;
   const payload = result.bytes ?? (result.json === undefined ? undefined : Buffer.from(result.json));
   if (payload && result.status >= 400) retainReadHeaders(payload, result.headers);
   return reply.type(result.headers['Content-Type'] ?? 'application/json; charset=utf-8').send(payload);
+}
+
+/** One conditional GET/HEAD decision for pages, JSON and static artifacts. */
+export function sendFreshResponse(
+  request: FastifyRequest,
+  reply: FastifyReply,
+  status: number,
+  beforeSend?: () => void
+): boolean {
+  if (
+    (request.method === 'GET' || request.method === 'HEAD') &&
+    ((status >= 200 && status < 300) || status === 304) &&
+    fresh(request.headers, reply.getHeaders())
+  ) {
+    beforeSend?.();
+    reply.removeHeader('Content-Type').removeHeader('Content-Length').removeHeader('Transfer-Encoding');
+    reply.code(304).send();
+    return true;
+  }
+  return false;
 }
 
 export const nativeApiVersion = (request: FastifyRequest) => safeApiVersion(request);
@@ -39,15 +53,27 @@ export const nativeApiVersion = (request: FastifyRequest) => safeApiVersion(requ
 export const requestAccepts = (request: FastifyRequest) =>
   accepts({ headers: { accept: requestText(request.headers.accept) } } as Parameters<typeof accepts>[0]);
 
+/** Express Location encoding preserves URL punctuation and valid percent escapes. */
+function redirectLocation(reply: FastifyReply, target: string) {
+  const location = encodeUrl(target);
+  reply.code(302).header('Location', location);
+  return location;
+}
+
+/** Passport initiation redirects have no negotiated representation. */
+export function sendProviderRedirect(reply: FastifyReply, target: string) {
+  redirectLocation(reply, target);
+  return reply.header('Content-Length', '0').send();
+}
+
 /** Preserve the current browser denial's negotiated redirect representation. */
 export function sendLoginRedirect(request: FastifyRequest, reply: FastifyReply, target: string) {
-  const location = encodeURI(target).replace(/%25([0-9a-f]{2})/gi, '%$1');
-  reply.code(302).header('Location', location);
+  const location = redirectLocation(reply, target);
   const vary = (requestText(reply.getHeader('Vary')) ?? '').split(/,\s*/).filter(Boolean);
   if (!vary.some(name => name.toLowerCase() === 'accept')) vary.push('Accept');
   reply.header('Vary', vary.join(', '));
   const format = requestAccepts(request).types(['text/plain', 'text/html']);
-  if (!format) return reply.send();
+  if (!format) return reply.header('Content-Length', '0').send();
   const escaped = location.replace(
     /[&<>"']/g,
     char => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[char]!

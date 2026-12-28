@@ -12,8 +12,14 @@ import {
   adminIdentityController, translationAdminController, generationModelAdminController,
   generationProfileAdminController, browserSettingsController,
 } from '../controllers/IdentityAdministrationControllers';
+import {
+  adminIdentityBrowserController, appConfigMutationBrowserController,
+  generationModelBrowserController, generationProfileBrowserController,
+} from '../controllers/BrowserControllers';
 
 const privateControllers = [
+  adminIdentityBrowserController, appConfigMutationBrowserController,
+  generationModelBrowserController, generationProfileBrowserController,
   adminIdentityController, translationAdminController, generationModelAdminController,
   generationProfileAdminController, browserSettingsController,
 ];
@@ -28,10 +34,10 @@ export function ownsIdentityValidation(route: ResolvedHttpRoute, controllers: Co
   if (!source || target.name !== coreRouteName(source.method, source.path) ||
       target.method !== source.method || target.path !== source.path ||
       target.controller !== source.controller || target.action !== source.action) return false;
-  const factory = privateControllers.find(candidate => candidate.name === source.controller);
   const selected = controllers.find(entry => entry.declaration.name === source.controller);
-  return !!factory && selected?.provider === 'core' && !selected.declaration.replaces &&
-    selected.declaration.actions.includes(source.action) && selected.declaration === factory;
+  return selected?.provider === 'core' && !selected.declaration.replaces &&
+    selected.declaration.actions.includes(source.action) &&
+    privateControllers.some(factory => factory === selected.declaration);
 }
 
 const linkActions = new Set([

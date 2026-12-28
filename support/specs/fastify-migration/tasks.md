@@ -262,6 +262,13 @@ and dependencies satisfy the criteria below. Express remains the public default.
 
 ## P4 — Browser, pages and assets
 
+The [refreshed F5 handoff](evidence/FM-032.md#refreshed-f5-acceptance)
+supersedes the historical P4 verdict. Express remains the public default.
+Local Chromium passed 178/178 on Express and 177/178 on Fastify. F25 still
+fails during attachment creation. The [local Core CI profile](evidence/FM-032.md#cumulative-core-verification) passed.
+Keep FM-029–032 and G0–G4 open for the joint
+F5/F6 landing pending FM-034, the complete rerun and earlier gates.
+
 - [ ] **FM-029 — Implement page and response helpers.**
   - Dependencies: G2; relevant P3 response helpers.
   - Work: bind EJS, language, redirects, cookies, CSP/cache/compression/security

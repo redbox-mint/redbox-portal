@@ -1,5 +1,6 @@
 import type { GenerationUploadOwner } from './generationUploadOwner';
 import { bindAdminBodyView } from './adminBodies';
+import { bindAssetRequestView } from './assetCookies';
 import { isOwnedReadStream } from './readStreams';
 import { bindGenerationUpload } from './generationUpload';
 import { bindMultipartRequestView } from './rawMultipart';
@@ -190,6 +191,7 @@ export function requestOwnership(owner: PersistenceOwner, generationUpload?: Gen
     publicObjects.set(target, view);
     publicObjects.set(view, view);
     nativeObjects.set(view, target);
+    if (kind === 'request') bindAssetRequestView(target, view);
     if (kind === 'reply') registerHttpReplyView(target as FastifyReply, view);
     return view;
   }
@@ -398,10 +400,23 @@ export function requestOwnership(owner: PersistenceOwner, generationUpload?: Gen
     }
     if (options.errorHandler) options.errorHandler = handler(options.errorHandler, 1);
   }
-  const capture = (request: FastifyRequest, reply: FastifyReply, done: () => void) => {
+  const capture = (
+    request: FastifyRequest, reply: FastifyReply, done: () => void,
+    early?: (requestView: FastifyRequest, replyView: FastifyReply) => Promise<void>
+  ) => {
     replies.set(request, reply);
     const view = publicView(request, 'request');
     bindHttpRequestView(request, view);
+    if (early) {
+      // No ordinary hook context, including onResponse or abort callbacks.
+      const replyView = publicView(reply, 'reply');
+      current.run(request, () => {
+        void runHttpRequestWork(request, () => early(view, replyView)).catch(() => {
+          if (!reply.raw.destroyed && !reply.raw.writableEnded) reply.raw.destroy();
+        });
+      });
+      return;
+    }
     bindAdminBodyView(request, view);
     bindMultipartRequestView(request, view);
     bindGenerationUpload(request, view, generationUpload);

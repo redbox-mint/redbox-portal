@@ -9,7 +9,7 @@ import { Readable } from 'node:stream';
 import { ObjectId } from 'mongodb';
 import { stringify } from 'qs';
 import { of, throwError } from 'rxjs';
-import { recordQueryReadDeclarations, queryReadRoutes } from '../../../src/http/readRoutes';
+import { recordQueryReadDeclarations, queryReadRoutes, recordSchemaReadRoutes } from '../../../src/http/readRoutes';
 import { portalHttpPolicies } from '../../../src/application/portal/httpPolicies';
 import { persistenceStatus } from '../../../src/persistence/runtime';
 import { referenceProductionFixture, referenceOrigin } from './referenceProductionFixture';
@@ -453,11 +453,21 @@ function forRoute(route: Route): Scenario[] {
   ].filter(s => !process.env.FM027_BODY_SWEEP || s.name.startsWith('body-'));
 }
 const key = (route: Route, s: Pick<Scenario, 'name'>) => coreRouteName(route.method, route.path) + ':' + s.name;
-async function wire(url: string, method: string, headers: Record<string, string> = {}, body = ''): Promise<Wire> {
+async function wire(
+  url: string,
+  method: string,
+  headers: Record<string, string> = {},
+  body = '',
+  target?: string
+): Promise<Wire> {
   return new Promise((resolve, reject) => {
     const req = request(
       url,
-      { method, headers: { ...headers, ...(body ? { 'Content-Length': String(Buffer.byteLength(body)) } : {}) } },
+      {
+        method,
+        ...(target ? { path: target } : {}),
+        headers: { ...headers, ...(body ? { 'Content-Length': String(Buffer.byteLength(body)) } : {}) },
+      },
       res => {
         const chunks: Buffer[] = [];
         res.on('data', chunk => chunks.push(chunk));
@@ -615,6 +625,16 @@ async function normalized(f: Fixture, value: Wire) {
   return { status: value.status, headers, text, ...(value.aborted ? { aborted: true } : {}) };
 }
 
+async function assertDeferredSiemEvent(f: Fixture) {
+  const repository = getSiemRepository(f.owner);
+  const event = await repository.findEvent('fm024-event', f.brand.id);
+  assert(event);
+  assert.equal(event.deliveryState, 'pending');
+  assert.equal(event.nextEligibleAt, '9999-12-31T23:59:59.999Z');
+  const ready = await repository.readyEvents(f.brand.id, 0); // Unbounded, so pagination cannot hide the event.
+  assert.equal(ready.some(row => row.eventId === 'fm024-event'), false);
+}
+
 async function seed(f: Fixture) {
   const refs = getReferenceRepositories(f.owner),
     brand = Object.assign(new BrandingModel(), f.brand);
@@ -756,6 +776,9 @@ async function seed(f: Fixture) {
     startedAt: '2026-01-01T00:00:00Z',
   });
   await getSiemRepository(f.owner).capture({
+    id: 'f02400000000000000000001',
+    createdAt: '2026-01-01T00:00:00.000Z',
+    updatedAt: '2026-01-01T00:00:00.000Z',
     eventId: 'fm024-event',
     brandId: f.brand.id,
     eventType: 'fixture',
@@ -764,7 +787,10 @@ async function seed(f: Fixture) {
     occurredAt: '2026-01-01T00:00:00Z',
     source: 'fixture',
     deliveryState: 'pending',
+    // The recurring SIEM retry job claims eligible pending rows even when forwarding is disabled.
+    nextEligibleAt: '9999-12-31T23:59:59.999Z',
   });
+  await assertDeferredSiemEvent(f);
   await seedReadSearch(f);
   const schema = await wire(f.url + '/default/rdmp/api/records/schemas/create/dataRecord', 'GET', auth);
   assert.equal(schema.status, 200, schema.text);
@@ -831,6 +857,27 @@ describe('FM-024 production record/query/schema differential over raw HTTP', fun
                 ...(route.method === 'post' ? { 'Content-Type': 'application/json' } : {}) },
               postBody(route, grid.id, 'positive')
             );
+            if (route.controller === 'webservice/SiemController' && route.action === 'getEvents') {
+              assert.equal(positive.status, 200, mode);
+              const body = JSON.parse(positive.text);
+              const result = body.data ?? body;
+              assert.equal(result.total, 1, mode);
+              assert(Array.isArray(result.rows), mode);
+              assert.equal(result.rows.length, 1, mode);
+              const event = result.rows[0];
+              assert.equal(event.id, 'f02400000000000000000001', mode);
+              assert.equal(event.brandId, '000000000000000000000011', mode);
+              assert.equal(event.eventId, 'fm024-event', mode);
+              assert.equal(event.eventType, 'fixture', mode);
+              assert.equal(event.category, 'test', mode);
+              assert.equal(event.severity, 'info', mode);
+              assert.equal(event.source, 'fixture', mode);
+              assert.equal(event.deliveryState, 'pending', mode);
+              assert.equal(event.nextEligibleAt, '9999-12-31T23:59:59.999Z', mode);
+              assert.equal(event.occurredAt, '2026-01-01T00:00:00Z', mode);
+              assert.equal(event.createdAt, '2026-01-01T00:00:00.000Z', mode);
+              assert.equal(event.updatedAt, '2026-01-01T00:00:00.000Z', mode);
+            }
             const etag = typeof positive.headers.etag === 'string' ? positive.headers.etag : '"fm024-no-etag"';
             for (const scenario of forRoute(route)) {
               let serializations = 0, invocations = 0;
@@ -956,6 +1003,7 @@ describe('FM-024 production record/query/schema differential over raw HTTP', fun
             }
           }
           await grid.verify();
+          await assertDeferredSiemEvent(f);
           state.set(mode, [
             await f.client.db().collection('savedgrid').countDocuments(),
             await f.client.db().collection('namedquery').countDocuments(),
@@ -1274,4 +1322,125 @@ describe('FM-024 production record/query/schema differential over raw HTTP', fun
     assert.deepEqual(state.get('express'), state.get('retained'));
     assert.deepEqual(state.get('fastify'), state.get('retained'));
   });
+});
+
+/** Exact instances are part of the public problem contract: never sanitize them. */
+describe('FM-031 schema request-target problem instances', function () {
+  this.timeout(600000);
+  for (const rootContext of ['/portal', ''])
+    for (const reduced of [false, true]) {
+      const cases = recordSchemaReadRoutes.flatMap(route =>
+        ['action', 'validation', 'anonymous'].flatMap(kind =>
+          ['GET', 'HEAD'].flatMap(method =>
+            [false, true].map(absolute => {
+              const relative = route.path
+                .replace(':branding', 'default')
+                .replace(':portal', 'rdmp')
+                .replace(':recordType', 'missing-type')
+                .replace(':oid', 'reference-record')
+                .replace(':digest', kind === 'validation' ? 'invalid-digest' : 'a'.repeat(64));
+              const pathname = rootContext + relative;
+              const query =
+                kind === 'validation' && route.action !== 'immutable'
+                  ? '?operation[]=unsupported&probe=http://query.invalid/'
+                  : '?probe=http://query.invalid/';
+              return {
+                route,
+                kind,
+                method,
+                absolute,
+                relative,
+                pathname,
+                target: (absolute ? 'http://attacker-controlled.invalid' : '') + pathname + query,
+              };
+            })
+          )
+        )
+      );
+      describe(`root=${rootContext || '/'} reduced=${reduced}`, () => {
+        const observations: Wire[][] = [[], [], []];
+        before(async () => {
+          const retained = await retainedReadExpress();
+          try {
+            for (const mode of modes) {
+              const policies = portalHttpPolicies();
+              if (reduced) policies['webservice/RecordSchemaController'] = ['noCache', 'brandingAndPortal'];
+              const f = await referenceProductionFixture(
+                mode === 'fastify',
+                policies,
+                mode === 'retained' ? retained.install : undefined,
+                { declarations: recordQueryReadDeclarations, rootContext }
+              );
+              try {
+                for (const c of cases) {
+                  const value = await normalized(
+                    f,
+                    await wire(
+                      f.url,
+                      c.method,
+                      {
+                        Accept: 'application/json',
+                        ...(c.kind === 'anonymous' ? {} : auth),
+                        ...(c.kind === 'validation' ? { 'If-None-Match': 'invalid' } : {}),
+                      },
+                      '',
+                      c.target
+                    )
+                  );
+                  observations[modes.indexOf(mode)].push(value);
+                }
+              } finally {
+                await f.close();
+                assert.equal(persistenceStatus(f.owner).pools, 0);
+              }
+            }
+          } finally {
+            await retained.close();
+          }
+          if (process.env.FM031_RESULTS)
+            await writeFile(
+              process.env.FM031_RESULTS + `/schema-targets-${rootContext ? 'portal' : 'root'}-${reduced}.json`,
+              JSON.stringify({ cases, observations }, null, 2)
+            );
+        });
+        cases.forEach((c, index) =>
+          it(`${c.route.action} ${c.kind} ${c.method} absolute=${c.absolute}`, () => {
+            const values = observations.map(host => host[index]);
+            assert.deepEqual(values[1], values[0], 'shared Express vs retained');
+            assert.deepEqual(values[2], values[0], 'native problem and framing match retained exactly');
+            const response = values[2];
+            assert.equal(
+              response.status,
+              c.kind === 'validation'
+                ? 400
+                : c.kind === 'anonymous' || reduced
+                  ? 401
+                  : c.route.action === 'update'
+                    ? 409
+                    : 404
+            );
+            const get =
+              observations[2][
+                cases.findIndex(
+                  item =>
+                    item.route === c.route &&
+                    item.kind === c.kind &&
+                    item.absolute === c.absolute &&
+                    item.method === 'GET'
+                )
+              ];
+            assert.equal(response.headers['content-length'], get.headers['content-length']);
+            if (c.method === 'HEAD') assert.equal(response.text, '');
+            else {
+              assert.equal(
+                JSON.parse(response.text).instance,
+                c.kind === 'anonymous' && !reduced ? c.relative : c.pathname
+              );
+              assert(!response.text.includes('attacker-controlled.invalid'));
+              assert(!response.text.includes('query.invalid'));
+            }
+          })
+        );
+      });
+    }
 });

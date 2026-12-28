@@ -194,10 +194,27 @@ function inspectBundledRegistration(file, source = read(file)) {
     return fields;
   }
   if (file === 'packages/redbox-mcp/src/extension.ts') {
-    // Pin the reviewed registration including both method loops, not arbitrary shorthand fields.
+    // Both registrations use the shared verb order. API2 also takes its route owner from the controller.
+    assert.equal(ast.parseDiagnostics.length, 0, 'Inspect malformed MCP declarations');
     assert.deepEqual(Object.keys(fields).sort(), ['handlers', 'routes']);
     assert.equal(sha256(registrations[0].getText(ast)),
-      'd25581343019079490227f295008e1605b5f928b4da20f712aad1f71ad696bf7', 'Inspect changed MCP registration');
+      '57cbe1e708696b118478d11fa1b78c3a299a8343f79dd3110340f35410728a81', 'Inspect changed MCP registration');
+    const native = ast.statements.filter(
+      node => ts.isFunctionDeclaration(node) && node.name?.text === 'registerRedboxExtensionV2'
+    );
+    assert.equal(native.length, 1, 'Expected one MCP API2 registration');
+    assert.equal(sha256(native[0].getText(ast)),
+      'f779f10718c0646aa4af8fd2176c2623639d5d352ae76e230254ee9df4158321', 'Inspect changed MCP API2 registration');
+    for (const [name, digest] of [
+      ['resourceMethods', '3c9872aadb56099acd4427bb14811762d2f97e584e420f3b476e431e40951178'],
+      ['controller', 'b15fc2cb2fd09aa2a7043bc68989ee06880e7e00874a0c33706e2242d99b5a87'],
+    ]) {
+      const statements = ast.statements.filter(node => ts.isVariableStatement(node) &&
+        node.declarationList.declarations.some(declaration =>
+          ts.isIdentifier(declaration.name) && declaration.name.text === name));
+      assert.equal(statements.length, 1, 'Expected one MCP ' + name);
+      assert.equal(sha256(statements[0].getText(ast)), digest, 'Inspect changed MCP ' + name);
+    }
     return fields;
   }
   assert.equal(Object.keys(fields).length, 0, 'Inventory new bundled HTTP contributions: ' + file);
@@ -263,6 +280,8 @@ function accessFor(route, collection, configuration) {
       'checkauth',
     ];
   const configured = resolveEffectivePolicies(route, configuration);
+  if (editorCollections.has(collection))
+    return [...mandatory, ...configured.filter(name => name === false || !mandatory.includes(name))];
   return mandatory.length ? [...new Set([...mandatory, ...configured])] : [...configured];
 }
 
@@ -327,9 +346,14 @@ function nativeInventory(inputs, configuration) {
   function boundFactories(plan, file) {
     const ast = parse(plan);
     const namespaces = new Set();
+    const named = new Map();
     for (const node of ast.statements) {
       if (!ts.isImportDeclaration(node) || node.importClause?.isTypeOnly) continue;
       const names = node.importClause?.namedBindings;
+      if (names && ts.isNamedImports(names) && node.moduleSpecifier.text.startsWith('.') &&
+          relativeDependency(plan, node.moduleSpecifier.text) === file)
+        for (const item of names.elements)
+          if (!item.isTypeOnly) named.set(item.name.text, item.propertyName?.text ?? item.name.text);
       if (names && ts.isNamespaceImport(names) && node.moduleSpecifier.text.startsWith('.') &&
           relativeDependency(plan, node.moduleSpecifier.text) === file)
         namespaces.add(names.name.text);
@@ -339,8 +363,9 @@ function nativeInventory(inputs, configuration) {
     function visit(node) {
       if (ts.isCallExpression(node) && node.expression.getText(ast) === 'bindControllerFactory') {
         const target = node.arguments[0];
-        if (target && ts.isPropertyAccessExpression(target) && namespaces.has(target.expression.getText(ast))) {
-          const key = target.name.text;
+        const key = target && ts.isPropertyAccessExpression(target) && namespaces.has(target.expression.getText(ast))
+          ? target.name.text : target && ts.isIdentifier(target) ? named.get(target.text) : undefined;
+        if (key) {
           const factory = exports[key];
           assert(factory && typeof factory.create === 'function' && Array.isArray(factory.actions), plan + '#' + key);
           factories.push({ factory, file, productionBinding: plan, export: key });
@@ -385,7 +410,40 @@ function nativeInventory(inputs, configuration) {
     families.set(task, { pending, file, symbol, group });
   }
 
+  // Page-enabled installations replace individual F4 factories with supersets.
+  // Keep the original selection intact for the independent FM-028 application.
+  const browser = new Map();
+  for (const [group, plans] of [
+    ['EditorControllers', ['editorHttpPlan']],
+    ['BrowserControllers', ['installation', 'editorHttpPlan', 'identityHttpPlan', 'integrationHttpPlan', 'mutationHttpPlan', 'readHttpPlan']],
+    ['PageController', ['installation']],
+    ['AssetControllers', ['installation', 'integrationHttpPlan']],
+  ]) {
+    const file = prefix + 'http/controllers/' + group + '.ts';
+    inputs.add(file);
+    for (const stem of plans) {
+      const plan = prefix + 'application/portal/' + stem + '.ts';
+      inputs.add(plan);
+      for (const binding of boundFactories(plan, file)) {
+        const { name } = binding.factory;
+        assert(!browser.has(name), 'Duplicate browser factory: ' + name);
+        browser.set(name, binding);
+      }
+    }
+  }
+  for (const file of ['http/assetRoutes', 'http/pageRoutes', 'http/authenticationRoutes',
+    'http/fastify/assets', 'http/fastify/assetCookies', 'http/fastify/pages', 'http/fastify/authentication',
+    'http/fastify/staticOwnership', 'pages/browser', 'pages/rendering', 'pages/brandingDelivery',
+    'pages/dynamicAssets', 'application/portal/pageHttpPlan']) inputs.add(prefix + file + '.ts');
+
+  const editorPlan = fromSource(editorPlanFile);
+  for (const collection of editorCollections) {
+    const expressFile = collection === 'savedGridRoutes' ? 'savedGrids' : 'emailTemplates';
+    assert.deepEqual(editorPlan[collection], fromSource(http + expressFile + '.ts')[collection],
+      'Editor declaration or order drift: ' + collection);
+  }
   function describe(binding, route) {
+    assert(binding, 'Missing factory: ' + route.controller + '.' + route.action);
     const { factory, ...source } = binding;
     assert.equal(factory.name, route.controller, route.path);
     assert.equal(factory.actions.filter(action => action === route.action).length, 1,
@@ -393,7 +451,21 @@ function nativeInventory(inputs, configuration) {
     return { ...source, factory: factory.name, action: route.action };
   }
   return {
-    take(task, route) {
+    take(task, route, declaration) {
+      if (browserCollections.has(declaration.export)) {
+        const target = declaration.export === 'pageRootRoute'
+          ? { ...route, controller: 'PageRootController', action: 'redirect' } : route;
+        const selection = describe(browser.get(target.controller), target);
+        const editor = editorCollections.has(declaration.export);
+        const suite = editor ? 'Editor' : task === 'FM-031' ? 'Asset' : 'Browser';
+        const differential = test('http/fastify/' + suite + 'DifferentialMongo.test.ts');
+        return { count: 1, ...selection, migratedBy: task, differential, declaration,
+          ...(editor ? {
+            nativeDeclaration: { ...sourceReference(editorPlanFile, declaration.export), index: declaration.index },
+            effectiveCsrf: declaration.export === 'emailTemplateRoutes' && route.method !== 'get' ? 'protect' : 'none',
+          } : {}),
+          family: selection, combined: selection };
+      }
       const family = families.get(task);
       if (!family) return null;
       const name = identity(route.method, route.path);
@@ -417,6 +489,7 @@ function nativeInventory(inputs, configuration) {
         declaration: { file: family.file, export: family.symbol, index },
         family: original,
         combined: describe(combined.get(row.controller), row),
+        ...(browser.has(row.controller) ? { browserCombined: describe(browser.get(row.controller), row) } : {}),
         effectivePolicies: registration.effectivePolicies,
         effectiveCsrf: registration.effectiveCsrf,
       };
@@ -427,6 +500,13 @@ function nativeInventory(inputs, configuration) {
     },
   };
 }
+
+const editorPlanFile = prefix + 'application/portal/editorHttpPlan.ts';
+const editorCollections = new Set(['savedGridRoutes', 'emailTemplateRoutes']);
+const browserCollections = new Set([
+  ...editorCollections,
+  'pageRoutes', 'pageRootRoute', 'authenticationRoutes', 'brandingDeliveryRoutes', 'fontDeliveryRoute', 'dynamicAssetRoutes',
+]);
 
 function collectInventory() {
   const inputs = new Set([
@@ -465,10 +545,21 @@ function collectInventory() {
     'packages/sails-ng-common/src/siem.model.ts',
   ]);
   // Imports are the current production manifests, including browser aliases.
-  const collections = [
+  const imported = [
     ...declarationImports(http + 'apiManifest.ts'),
     ...declarationImports(http + 'ownedRoutes.ts').filter(item => item.export !== 'ownedHttpDeclarations'),
   ];
+  // The static owner manifest imports datastream declarations for metadata too.
+  const seenCollections = new Set();
+  const collections = imported.filter(item => {
+    const key = item.file + '#' + item.export;
+    if (!seenCollections.has(key)) {
+      seenCollections.add(key);
+      return true;
+    }
+    assert(['datastreamReadRoutes', 'datastreamWriteRoutes'].includes(item.export), 'Repeated source collection: ' + key);
+    return false;
+  });
   const api = fromSource(prefix + 'api-routes/route-registry.ts').registerCoreApiRoutes();
   const apiReferences = new Map();
   for (const filename of declarations(prefix + 'api-routes/groups')) {
@@ -499,12 +590,13 @@ function collectInventory() {
         `${reference.file}#${reference.export}${referenceIndex === undefined ? '' : `[${referenceIndex}]`}`
       );
       const effectivePolicies = accessFor(route, collection.export, configuration);
-      const nativeBinding = native.take(owners[collection.export][0], route);
+      const source = { ...sourceReference(collection.file, collection.export), ...declarationIndex };
+      const nativeBinding = native.take(owners[collection.export][0], route, source);
       return {
         name: identity(route.method, route.path),
         kind: api.includes(route) ? 'api' : collection.export === 'pageRoutes' ? 'page' : 'browser-or-integration',
         provider: '@researchdatabox/redbox-core',
-        source: { ...sourceReference(collection.file, collection.export), ...declarationIndex },
+        source,
         apiDeclaration: apiReferences.get(route) ?? null,
         original,
         method: route.method,
@@ -558,6 +650,14 @@ function collectInventory() {
         replacement: { replaces: route.replaces ?? false, target: null },
         ownerTask: owners[collection.export][0],
         testReferences: [
+          ...(browserCollections.has(collection.export) ? [
+            { file: nativeBinding.differential, scope: 'production browser, editor or asset differential' },
+            ...(owners[collection.export][0] === 'FM-031' ? [] : [
+              { file: test('http/fastify/AssetDifferentialMongo.test.ts'), scope: 'static collision ownership' },
+            ]),
+            ...(collection.export === 'pageRoutes' || collection.export === 'pageRootRoute'
+              ? [{ file: test('http/fastify/PageDifferentialMongo.test.ts'), scope: 'FM-029 shared page rendering' }] : []),
+          ] : []),
           { file: test('http/httpInputInventory.test.ts'), scope: 'per-route input inventory assertions' },
           ...(owners[collection.export][1] === inventoryTest ? [] : [
             { file: inventoryTest, scope: 'declaration and independent acceptance fixture parity' },
@@ -1102,13 +1202,33 @@ function validateInventory(inventory) {
       typeof row.ownerTask === 'string' && /^FM-\d{3}$/.test(row.ownerTask) && tasks.has(row.ownerTask),
       'Missing/unknown single task owner: ' + (row.name ?? row.provider)
     );
+    if (editorCollections.has(row.source?.export)) {
+      const grid = row.source.export === 'savedGridRoutes';
+      const binding = row.nativeBinding;
+      assert.equal(row.ownerTask, 'FM-030', row.name);
+      assert.equal(binding?.productionBinding, editorPlanFile, row.name);
+      assert.equal(binding.export, grid ? 'savedGridController' : 'emailTemplatePageController', row.name);
+      assert.equal(binding.nativeDeclaration.file, editorPlanFile, row.name);
+      assert.equal(binding.nativeDeclaration.export, row.source.export, row.name);
+      assert.equal(binding.nativeDeclaration.index, row.source.index, row.name);
+      assert.equal(row.csrf.effective, row.method === 'get' ? 'none' : 'protect', row.name);
+      // Grid mutations spend the token within the ordered policy chain.
+      assert.equal(binding.effectiveCsrf, grid ? 'none' : row.csrf.effective, row.name);
+    }
+    if (browserCollections.has(row.source?.export)) {
+      assert.equal(row.nativeBinding?.migratedBy, row.ownerTask, row.name);
+      assert.deepEqual(row.nativeBinding.declaration, row.source, row.name);
+    }
     if (row.nativeBinding) {
       const binding = row.nativeBinding;
       assert.equal(binding.count, 1, row.name);
-      assert.equal(row.selectedFactory, row.controller, row.name);
-      for (const selection of [binding, binding.family, binding.combined]) {
-        assert.equal(selection.factory, row.controller, row.name);
-        assert.equal(selection.action, row.action, row.name);
+      const redirect = row.source.export === 'pageRootRoute';
+      const controller = redirect ? 'PageRootController' : row.controller;
+      assert.equal(row.selectedFactory, controller, row.name);
+      for (const selection of [binding, binding.family, binding.combined,
+        ...(binding.browserCombined ? [binding.browserCombined] : [])]) {
+        assert.equal(selection.factory, controller, row.name);
+        assert.equal(selection.action, redirect ? 'redirect' : row.action, row.name);
         for (const file of [selection.file, selection.productionBinding])
           assert(Object.hasOwn(inventory.sourceHashes, file), 'Missing native source: ' + file);
       }

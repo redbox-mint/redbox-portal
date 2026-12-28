@@ -134,6 +134,7 @@ export function productionCompositionInputCases() {
         inputs<PortalFastifySelection>(selected.http, {
           declarations: same(selected.http.declarations),
           progress: same(false),
+          pages: same(undefined),
           actions: same(undefined),
           policyConfiguration: same(resolved.policyConfiguration),
           portals: equal(resolved.portals),
@@ -152,10 +153,19 @@ export function productionCompositionInputCases() {
         );
         assert.strictEqual(resolve.firstCall.args[0][1], (await load.firstCall.returnValue).providers[0]);
         inputs<ResolvedPortalInstallation>(resolved, {
+          ownership: value => {
+            assert(value && typeof value === 'object' && 'declarations' in value && 'configuration' in value);
+            assert(Array.isArray(value.declarations) && value.declarations.length > 0);
+            assert.strictEqual(value.configuration, resolved.policyConfiguration);
+          },
+          mcp: same(undefined),
           raw: same(undefined),
           bindIdentityHost: callable,
           bindGeneration: callable,
           guardRead: callable,
+          pages: same(undefined),
+          editors: same(undefined),
+          pageDeclaration: same(undefined),
           assetCache: value => assert(value instanceof module('http/brandingDeliveryCache').BrandingDeliveryCache),
           rawDeclaration: same(undefined),
           actionPreparation: value => {
@@ -255,10 +265,41 @@ export function productionCompositionInputCases() {
         const fallbackPlan = fallbacks.firstCall.returnValue;
         assert.strictEqual(resolved.routePlan, routePlan);
         assert.strictEqual(resolved.fallbackPlan, fallbackPlan);
+        // Rebuild the pre-listen ownership table. The live registry now also contains
+        // native handlers captured during preparation, after security was bound.
+        const { StaticOwnershipTable }: typeof import('../../../src/http/fastify/staticOwnership') =
+          module('http/fastify/staticOwnership');
+        assert(resolved.registry.ownership instanceof StaticOwnershipTable);
+        const ownership = new StaticOwnershipTable(
+          resolved.ownership.declarations,
+          resolved.policyConfiguration,
+          configuration.server.rootContext,
+          resolved.routePlan,
+          resolved.fallbackPlan.routes
+        );
+        const selectedRoutes = [...resolved.routePlan.routes, ...resolved.fallbackPlan.routes];
+        const deferred = ownership.routes.filter(route => !selectedRoutes.includes(route));
+        const grids = deferred.filter(route => route.declaration.controller === 'SavedGridController');
+        const emails = deferred.filter(route =>
+          route.declaration.controller === 'EmailTemplateAdminController' && route.declaration.action !== 'page'
+        );
+        assert.equal(grids.length, 7);
+        assert.equal(emails.length, 17);
+        const guarded = deferred.map(route => {
+          const required = grids.includes(route)
+            ? ['nocache', 'brandingandportal', 'browseractor', 'gridadmin', 'namedquerymutationcsrf', 'checkauth']
+            : emails.includes(route)
+              ? ['nocache', 'brandingandportal', 'browseractor', 'emailtemplateadmin', 'checkauth']
+              : undefined;
+          if (!required) return route;
+          const extra = route.effectivePolicies.filter(policy => policy === false || !required.includes(policy));
+          return { ...route, effectivePolicies: [...required, ...extra] };
+        });
         assert.deepEqual(bindSecurity.firstCall.args, [
-          { routes: [...routePlan.routes, ...fallbackPlan.routes] },
+          { routes: [...selectedRoutes, ...guarded] },
           policies.firstCall.returnValue,
           csrf.firstCall.returnValue,
+          undefined,
         ]);
         assert.strictEqual(bindSecurity.firstCall.args[1], policies.firstCall.returnValue);
         assert.strictEqual(bindSecurity.firstCall.args[2], csrf.firstCall.returnValue);
@@ -313,6 +354,8 @@ export function productionCompositionInputCases() {
           assert(resolved.registry.namespaces().some(entry => entry.path === '/composition' + path));
         }
         inputs<ControllerHostOptions>(composed, {
+          ownership: same(resolved.ownership),
+          mcp: same(undefined),
           hostname: same(configuration.server.hostname),
           port: same(configuration.server.port),
           stopDeadlineMs: same(configuration.server.stopDeadlineMs),
@@ -337,6 +380,8 @@ export function productionCompositionInputCases() {
           namespaceConfiguration: same(resolved.namespaceConfiguration),
           routing: same(resolved.routing),
           guards: callable,
+          pageNotFound: same(undefined),
+          staticAsset: same(undefined),
           actionPreparation: same(resolved.actionPreparation),
           security: same(security),
         });
