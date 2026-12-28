@@ -379,7 +379,13 @@ describe('Related record resolution runtime integration (RR-19)', function () {
     const before = await snapshot();
     const result = await save(p, { notes: 'Intended local edit' });
     expect(result.wasPersisted(), JSON.stringify(result)).to.equal(true);
-    const after = await snapshot();
+    // Saves submit audit writes asynchronously; observe the durable entry before asserting it.
+    const deadline = Date.now() + 10_000;
+    let after = await snapshot();
+    while (after.audit.length <= before.audit.length && Date.now() < deadline) {
+      await new Promise(resolve => setTimeout(resolve, 25));
+      after = await snapshot();
+    }
     expect(after.record.metadata).to.deep.equal({ ...before.record.metadata, notes: 'Intended local edit' });
     expect(after.record.revision).to.be.greaterThan(before.record.revision);
     expect(after.audit.length).to.be.greaterThan(before.audit.length);
