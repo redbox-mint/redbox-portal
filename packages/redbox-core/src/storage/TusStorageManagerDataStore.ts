@@ -1,6 +1,7 @@
 import { Readable } from 'node:stream';
 import { DataStore, Upload, ERRORS } from '@tus/server';
 import { record as defaultRecordConfig } from '../config/record.config';
+import { trimSlashes } from '../utilities/trimSlashes';
 import type { ILogger } from '@researchdatabox/sails-ng-common';
 import type { Services } from './StorageManager';
 
@@ -256,8 +257,7 @@ export class TusStorageManagerDataStore extends DataStore {
 
   private normalizePrefix(prefix?: string): string {
     const raw = typeof prefix === 'string' ? prefix.trim() : '.tus';
-    const cleaned = raw.replace(/^\/+|\/+$/g, '');
-    return cleaned || '.tus';
+    return trimSlashes(raw, 'both') || '.tus';
   }
 
   private uploadPrefix(id: string): string {

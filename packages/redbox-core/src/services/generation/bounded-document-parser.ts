@@ -26,13 +26,13 @@ export function startBoundedDocumentParser(script: string, addressSpaceMiB = 102
   }
   // Native parser libraries otherwise reserve a thread/allocator arena per host CPU.
   Object.assign(env, { UV_THREADPOOL_SIZE: '1', RAYON_NUM_THREADS: '1', MALLOC_ARENA_MAX: '1' });
+  // prlimit sets both hard and soft limits in bytes before executing Node directly.
   return spawn(
-    '/bin/sh',
+    '/usr/bin/prlimit',
     [
-      '-c',
-      'ulimit -c 0 || exit 70; ulimit -v "$1" || exit 70; shift; exec "$@"',
-      'generation-document-parser',
-      String(addressSpaceMiB * 1024),
+      '--core=0',
+      `--as=${addressSpaceMiB * 1024 * 1024}`,
+      '--',
       process.execPath,
       '--jitless',
       '--max-old-space-size=128',

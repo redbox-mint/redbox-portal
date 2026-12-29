@@ -687,6 +687,14 @@ describe('TusStorageManagerDataStore', function () {
     expect(Array.from((await disk.listAll('.tus/empty/parts/')).objects)).to.have.length(0);
   });
 
+  it('trims only outer prefix slashes and falls back to .tus for an empty prefix', async function () {
+    for (const [prefix, expected] of [['  ///team//docs///  ', 'team//docs'], ['/'.repeat(10000), '.tus']]) {
+      const { store, disk } = createStore({ prefix });
+      await store.create(createUpload('scoped', 4));
+      expect(disk.has(`${expected}/scoped/info.json`)).to.equal(true);
+    }
+  });
+
   it('creates upload metadata and returns a storage-manager upload', async function () {
     const { store, disk } = createStore();
     const upload = createUpload('file-1', 4);

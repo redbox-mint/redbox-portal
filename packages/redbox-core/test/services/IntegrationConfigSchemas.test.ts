@@ -49,6 +49,11 @@ describe('Integration dictionary schemas', () => {
       expect(() => validateIntegrationConfig(key, {})).not.to.throw();
     });
   }
+  it('leaves unknown integration names to extensions, including inherited object names', () => {
+    for (const key of ['customIntegration', 'constructor', 'toString', '__proto__']) {
+      expect(() => validateIntegrationConfig(key, {}), key).not.to.throw();
+    }
+  });
   it('rejects wrong value types at arbitrary dictionary depths without revealing values', () => {
     for (const [key, value] of [
       ['oniPublishing', { sites: { test: { storage: { diskName: 42 } } } }],

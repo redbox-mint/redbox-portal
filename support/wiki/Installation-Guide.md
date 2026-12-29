@@ -26,6 +26,11 @@ browser origins explicitly. Readiness is `/readyz`; liveness is `/healthz`.
 Set `REDBOX_PORT` when selecting a nondefault container port; the image's native
 readiness check uses that value (default 1500).
 
+Document extraction on Linux requires `/usr/bin/prlimit` from `util-linux`.
+The application image includes it. For manual installations, install it before
+enabling document extraction so the parser can enforce its memory limit and
+disable core dumps.
+
 ## Existing installation upgrade
 
 Follow the complete [v6 upgrade/recovery runbook](../specs/sails-retirement/upgrade-recovery-v6.md)

@@ -157,6 +157,7 @@ RUN apt-get update \
     ca-certificates \
     curl \
     tzdata \
+ && test -x /usr/bin/prlimit \
  && rm -rf /var/lib/apt/lists/* \
  && ln -snf /usr/share/zoneinfo/$TZ /etc/localtime \
  && echo $TZ > /etc/timezone
