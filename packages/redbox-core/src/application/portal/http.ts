@@ -663,6 +663,7 @@ export class PortalHttp implements ApplicationModule {
       ...shared, audit, queries: ref.queries.get(), reports: ref.reports.get(),
       validationError: GraphqlNamedQueryValidationError,
       savedGridError: SavedGridError,
+      graphqlReportError: GraphqlReportError,
       reportConfigError: Reports.ReportConfigServiceError,
       canCreate: canCreateQuery,
     });

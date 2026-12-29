@@ -895,7 +895,7 @@ describe('GraphQL grid over Express and Mongo', function () {
       { id: 'boolean' },
       { id: 'leading-zero' },
       { id: 'exponent' },
-      { id: objectId },
+      { id: objectId.toHexString() },
     ];
     const caller = {
       brand: roleBrand,
@@ -952,6 +952,17 @@ describe('GraphQL grid over Express and Mongo', function () {
         { query: page, variables: { filters: [idsFilter(ids)], first: 50 } }
       );
       assert.deepEqual(resultIds({ body: duplicate.data }), [ids[7]]);
+      // Only scalar IDs can grant access. An object with the same string representation cannot.
+      const malformedRoles = [{ id: objectId }];
+      assert.equal(access.call(service('RecordsService'), roleBrand, caller.user, malformedRoles,
+        stored.find(record => record.redboxOid === ids[6])), false);
+      hydrated.length = 0;
+      const invalid = await service('RecordGraphqlService').execute(
+        { ...caller, roles: malformedRoles },
+        { query: page, variables: { filters: [idsFilter([ids[6]])], first: 50 } }
+      );
+      assert.deepEqual(resultIds({ body: invalid.data }), []);
+      assert.deepEqual(hydrated, []);
     } finally {
       restoreAccess();
     }

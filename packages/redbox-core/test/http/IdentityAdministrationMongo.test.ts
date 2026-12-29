@@ -1,5 +1,6 @@
 import { ensureConfigurationPersistenceIndexes } from '../../src/persistence/configuration/preflight';
 import { initializeOwnedConfigurationPersistence } from '../../src/persistence/configuration/runtime';
+import { GraphqlReportError } from '../../src/services/reports/owned';
 import { SavedGridError } from '../../src/queries/savedGrid';
 import { queryPorts, reportPorts, queryErrors } from '../helpers/pageQueryPorts';
 import { mountVocabularyAdministrationRoutes } from '../../src/http/express/vocabularyAdministration';
@@ -243,6 +244,7 @@ async function administrationFixture(denyAlias = false, failPreparation = false)
       });
       mountQueryWriteRoutes(router, {
         validationError: queryErrors.validation, savedGridError: SavedGridError,
+        graphqlReportError: GraphqlReportError,
         reportConfigError: Reports.ReportConfigServiceError,
         canCreate: (brand, portal, user) => !!brand.id && !!portal && Array.isArray(user.roles) &&
           user.roles.some(role => role.id === f.role.id && brand.id === f.brand.id),

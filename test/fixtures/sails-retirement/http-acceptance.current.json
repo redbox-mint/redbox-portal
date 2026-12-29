@@ -236891,107 +236891,107 @@
     "packages/redbox-core/src/http/express/configurationWrites.ts": [
       {
         "expression": "req.params.key",
-        "line": 75
+        "line": 76
       },
       {
         "expression": "req.params",
-        "line": 75
+        "line": 76
       },
       {
         "expression": "req.params.key.join",
-        "line": 75
+        "line": 76
       },
       {
         "expression": "req.body",
-        "line": 80
+        "line": 81
       },
       {
         "expression": "req.query",
-        "line": 84
+        "line": 85
       },
       {
         "expression": "body.value",
-        "line": 140
+        "line": 141
       },
       {
         "expression": "body.category",
-        "line": 151
-      },
-      {
-        "expression": "body.description",
         "line": 152
       },
       {
-        "expression": "body.contentFormat",
+        "expression": "body.description",
         "line": 153
       },
       {
+        "expression": "body.contentFormat",
+        "line": 154
+      },
+      {
         "expression": "body.displayName",
-        "line": 169
+        "line": 170
       },
       {
         "expression": "body.data",
-        "line": 175
+        "line": 176
       },
       {
         "expression": "body.splitToEntries",
-        "line": 181
+        "line": 182
       },
       {
         "expression": "query.splitToEntries",
-        "line": 181
+        "line": 182
       },
       {
         "expression": "body.overwriteEntries",
-        "line": 183
+        "line": 184
       },
       {
         "expression": "query.overwriteEntries",
-        "line": 185
+        "line": 186
       },
       {
         "expression": "body.enabled",
-        "line": 191
+        "line": 192
       },
       {
         "expression": "query.enabled",
-        "line": 195
+        "line": 196
       },
       {
         "expression": "body.expectedRevision",
-        "line": 212
-      },
-      {
-        "expression": "body.settings",
         "line": 213
       },
       {
-        "expression": "body.validationFingerprint",
+        "expression": "body.settings",
         "line": 214
       },
       {
-        "expression": "body.acknowledgedWarningIds",
+        "expression": "body.validationFingerprint",
         "line": 215
       },
       {
+        "expression": "body.acknowledgedWarningIds",
+        "line": 216
+      },
+      {
         "expression": "body.target",
-        "line": 223
+        "line": 224
       },
       {
         "expression": "body.source",
-        "line": 232
+        "line": 233
       },
       {
         "expression": "body.destinations",
-        "line": 232
+        "line": 233
       },
       {
         "expression": "body.groups",
-        "line": 232
+        "line": 233
       },
       {
         "expression": "body.previewFingerprint",
-        "line": 244
+        "line": 245
       }
     ],
     "packages/redbox-core/src/http/express/formDelivery.ts": [
@@ -237209,7 +237209,7 @@
     "packages/redbox-core/src/http/express/queryWrites.ts": [
       {
         "expression": "body.name",
-        "line": 86
+        "line": 88
       }
     ],
     "packages/redbox-core/src/http/express/recordReads.ts": [
@@ -244920,7 +244920,7 @@
   "provenance": {
     "baseline": "68c076c07b7fd91408505f2b26882462c2e56d67",
     "baselineDigest": "7d44c19338fb2d10aca8f0a579ed6387cfabfa7a0fa99ea58b043847bf1868b6",
-    "candidateDigest": "7bc0155fba55445751f15e07c6f0bf5d29fa59448433051ec388b4e3c2365349",
+    "candidateDigest": "d1dd5ab493fc36145ff10a3f665eab510d2321c1bb2678603c163665069acecc",
     "generator": "9736fae9c3de7453f7ce700f47fe4c330c2f6197d55bc69b5b5e8765db7d6050",
     "lock": "cc7a37f711c56a5a142356aa070ea71494148d2113d61b9b73007b58ae75fe5e",
     "routes": "28825b20e2262f252cc3b197ab6029df86389af1766f8fd16b6c5658cb9335cd",

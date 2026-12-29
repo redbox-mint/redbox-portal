@@ -177,7 +177,7 @@ export function mountIdentityLinkRoutes(router: Router, input: IdentityLinksHttp
                   u =>
                     (route.action !== 'getUsers' || !(input.hiddenUsers ?? []).includes(String(u.name))) &&
                     (route.action === 'getUser' ||
-                      query.includeDisabled === 'true' ||
+                      (route.action === 'listUsers' ? query.includeDisabled === true : query.includeDisabled === 'true') ||
                       u.effectiveLoginDisabled !== true) &&
                     (!field || String(Reflect.get(u, field) ?? '') === search)
                 )

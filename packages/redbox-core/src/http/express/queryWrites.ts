@@ -1,5 +1,6 @@
 import { verifiedQueryCaller, sendQueryRefusal, sessionQueryCsrf } from './queryContext';
 import type { GraphqlNamedQueryValidationError } from '../../services/named-query/graphql-validation';
+import type { GraphqlReportError } from '../../services/reports/owned';
 import type { SavedGridError } from '../../services/SavedGridService';
 import { NamedQueryDefinitionError } from '../../services/named-query/definition';
 import { NamedQueryInUseError } from '../../services/named-query/usage';
@@ -39,6 +40,7 @@ export interface QueryWriteHttpInput {
   readonly savedGridError: typeof SavedGridError;
   readonly queries: Pick<NamedQueries.NamedQueryService, 'create' | 'update' | 'delete'>;
   canCreate(brand: BrandingModel, portal: string, user: Record<string, unknown>): boolean;
+  readonly graphqlReportError: typeof GraphqlReportError;
   readonly reportConfigError: typeof Reports.ReportConfigServiceError;
   readonly reports: Pick<Reports.Reports, 'createConfig' | 'updateConfig' | 'deleteConfig'>;
   audit(
@@ -132,6 +134,8 @@ export function mountQueryWriteRoutes(router: Router, input: QueryWriteHttpInput
             if (error instanceof NamedQueryDefinitionError)
               return sendQueryRefusal(req, res, 400, { detail: error.message });
           }
+          if (!named && error instanceof input.graphqlReportError)
+            return sendQueryRefusal(req, res, error.status, { code: error.code });
           input.log.error('Definition mutation failed');
           const message = error instanceof Error ? error.message : '';
           const invalidTarget =

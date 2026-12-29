@@ -671,7 +671,8 @@ describe('GraphQL named query execution over HTTP', function () {
       filter: [],
     };
     const execute = sandbox.spy(selectedDomain('RecordGraphqlService'), 'execute');
-    await request().post(`${base}/api/report-config`).set(auth(adminToken)).send(report).expect(409);
+    const refused = await request().post(`${base}/api/report-config`).set(auth(adminToken)).send(report).expect(409);
+    assert.equal(refused.body.errors[0].code, 'REPORT_QUERY_CHANGED');
     await fixtureCreate('RBReport', { ...report, branding: brand.id }); // legacy/imported report
     for (const path of ['admin/getReportResults', 'admin/downloadReportCSV']) {
       const response = await session.get(`${base}/${path}`).set(auth(adminToken)).query({ name }).expect(409);

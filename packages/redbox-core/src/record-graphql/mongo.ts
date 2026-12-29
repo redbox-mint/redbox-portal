@@ -1,5 +1,6 @@
 import { storedValue } from '../record-catalogue/mongo-value';
 import type { Document } from 'mongodb';
+import { actorRoleIdReader, isRoleId } from '../BrandRoleAuthorization';
 import { recordRoleNames } from '../reporting/authorization';
 import { buildCatalogue, gridError } from './catalogue';
 import { queryPlan } from './collection';
@@ -158,7 +159,12 @@ export function recordMongoPermissions(
     !Array.isArray(caller.brand.roles)
   )
     gridError('UNAUTHENTICATED', 'Authenticated record collection context is required.');
-  const roles = caller.roles.flatMap(role => (isObject(role) && role.id != null ? [{ id: String(role.id) }] : []));
+  // Apply the same membership rules as recordHasAccess before fetching any records.
+  const readId = actorRoleIdReader();
+  const roles = caller.roles.flatMap(role => {
+    const id = readId(role);
+    return isRoleId(id) ? [{ id: String(id) }] : [];
+  });
   const names = recordRoleNames(caller.brand, roles);
   // recordHasAccess resolves role names with String(value). Invert that mapping
   // for JSON scalars so Mongo numeric formatting cannot change JS name semantics.

@@ -2,6 +2,7 @@ import type { RequestHandler, Router } from 'express';
 import type { AppConfigs } from '../../configuration/AppConfigs';
 import type { I18nEntries } from '../../translations/I18nEntries';
 import type { Services as Dashboard } from '../../dashboards/DashboardConfig';
+import { IntegrationConfigError } from '../../configmodels/IntegrationConfigValidation';
 import { SiemConfigurationError } from '../../configmodels/SiemConfiguration';
 import { BrandingModel } from '../../model/storage/BrandingModel';
 import { resetAppConfigByIdRoute, saveAppConfigByIdRoute } from '../../api-routes/groups/appconfig';
@@ -259,7 +260,7 @@ export function mountConfigurationWriteRoutes(router: Router, input: Configurati
             recordHttpFailure(req, undefined, 'Translation write failed', {
               [route.action === 'setEntryApp' ? 'translationSetEntryFailed' : 'translationSetBundleFailed']: true,
             });
-          if (error instanceof ConfigurationInputError || error instanceof SiemConfigurationError) {
+          if (error instanceof ConfigurationInputError || error instanceof SiemConfigurationError || error instanceof IntegrationConfigError) {
             sendApiErrors(req, res, 400, [{ detail: error.message }]);
             return;
           }

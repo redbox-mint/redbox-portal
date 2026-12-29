@@ -17,10 +17,14 @@ function validOverride(key: string, value: unknown): boolean {
   }
 }
 
+export class IntegrationConfigError extends Error {
+  readonly status = 400;
+}
+
 /** Saved overrides may be partial. Validate supplied values without filling defaults or pruning extensions. */
 export function validateIntegrationConfig(key: string, value: unknown): void {
   if (!validOverride(key, value)) {
     // Values and detailed AJV errors can contain credentials; never include them in errors or logs.
-    throw Object.assign(new Error('Invalid integration configuration'), { status: 400 });
+    throw new IntegrationConfigError('Invalid integration configuration');
   }
 }
