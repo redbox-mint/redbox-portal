@@ -1,6 +1,6 @@
 import { createRemoteJWKSet, errors, jwtVerify, type JWTVerifyGetKey } from 'jose';
-import { ReportingError, type ReportingPrincipal } from '@researchdatabox/redbox-core/dist/reporting/types';
-import { assertReportingPrincipal } from '@researchdatabox/redbox-core/dist/reporting/authorization';
+import { ReportingError, type ReportingPrincipal } from '@researchdatabox/redbox-core/reporting/types';
+import { assertReportingPrincipal } from '@researchdatabox/redbox-core/reporting/authorization';
 import type { McpConfig } from './settings';
 export class McpAuthError extends Error {
   constructor(public readonly code: 'invalid_token' | 'insufficient_scope') {

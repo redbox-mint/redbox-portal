@@ -349,7 +349,7 @@ export namespace Services {
                 latestNavigationRequest = request;
                 if (requestUrl.origin !== expectedUrl.origin) {
                   blockedNavigationUrl = request.url();
-                  void request.abort('blockedbyclient').catch((error: unknown) => {
+                  void request.abort('blockedbyclient').catch((_error: unknown) => {
                     this.dependencies.log.warn('PDFService::Failed to block off-origin navigation.');
                   });
                   return;
@@ -365,7 +365,7 @@ export namespace Services {
               if (requestUrl.origin === expectedUrl.origin) {
                 headers['Authorization'] = `Bearer ${token}`;
               }
-              void request.continue({ headers }).catch((error: unknown) => {
+              void request.continue({ headers }).catch((_error: unknown) => {
                 this.dependencies.log.warn('PDFService::Failed to continue PDF page request.');
               });
             });
@@ -706,7 +706,7 @@ export namespace Services {
       if (await this.dependencies.renditions.register(key, { ...renderOptions, pdfPrefix: prefix })) {
         try {
           await this.dependencies.wake();
-        } catch (error) {
+        } catch {
           this.dependencies.log.warn('PDF rendition wake-up failed. The dispatcher will pick up the saved job.');
         }
       }

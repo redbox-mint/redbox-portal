@@ -1,6 +1,6 @@
 import type { RedboxExtension, RequestHandler, ExtensionRoute } from '@researchdatabox/redbox-core/extensions';
-import { ReportingError, type ReportingApi, type ReportingPrincipal } from '@researchdatabox/redbox-core/dist/reporting/types';
-import { assertReportingPrincipal, recordRoleNames } from '@researchdatabox/redbox-core/dist/reporting/authorization';
+import { ReportingError, type ReportingApi, type ReportingPrincipal } from '@researchdatabox/redbox-core/reporting/types';
+import { assertReportingPrincipal, recordRoleNames } from '@researchdatabox/redbox-core/reporting/authorization';
 import { McpAuthenticator, McpAuthError } from './authenticator';
 import { connectionSetup, hasMcpOidcIdentity, type IdentityAccess } from './readiness';
 import { mcpBrandName, mcpSetup, parseMcpConfig } from './settings';

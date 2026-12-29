@@ -1,6 +1,5 @@
-import { EmailTemplatePreview } from '@researchdatabox/redbox-core/dist/integrations/EmailTemplatePreview';
-import { emailnotification } from '@researchdatabox/redbox-core/dist/config/emailnotification.config';
-import { hasViewAccess } from '@researchdatabox/redbox-core/dist/records/access';
+import { EmailTemplateAdminService, emailnotification } from '@researchdatabox/redbox-core';
+import { hasViewAccess } from '@researchdatabox/redbox-core/records/access';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { MongoClient, ObjectId } from 'mongodb';
@@ -19,7 +18,7 @@ describeMongo('Email preview record search with real Mongo storage', function ()
   let databaseName: string;
   let collection: any;
   let storage: Awaited<ReturnType<typeof prismaStorage>>;
-  let admin: EmailTemplatePreview;
+  let admin: EmailTemplateAdminService.EmailTemplatePreview;
   const records = { hasViewAccess, getMeta: unexpected };
   const solrService = { searchFuzzy: async (): Promise<unknown> => { throw new Error('Solr unavailable'); } };
   function unexpected(): never { throw new Error('Unexpected preview dependency'); }
@@ -52,7 +51,7 @@ describeMongo('Email preview record search with real Mongo storage', function ()
     await collection.createIndexes(storageConfig.mongodb.indices);
     storage = await prismaStorage(client, databaseName);
     const lookup = (id: string) => [brand, foreign].find(item => item.id === id);
-    admin = new EmailTemplatePreview({
+    admin = new EmailTemplateAdminService.EmailTemplatePreview({
       config: emailnotification, repository: unexpected, brand: async id => Boolean(lookup(id)), warn() {},
     }, { integrationConfig: unexpected, cleanupFailed: unexpected }, {
       brand: lookup, records: () => records, storage: () => storage,

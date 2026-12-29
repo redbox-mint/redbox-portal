@@ -92,11 +92,11 @@ describe('PDFService Integration Audit', () => {
     const claim = sinon.stub().onFirstCall().resolves({ ...key, renderOptions: options }).onSecondCall().resolves(null);
     const register = sinon.stub().resolves(true);
     const read = sinon.stub().resolves([]);
-    const { renditionJobOperations } = require('@researchdatabox/redbox-core/dist/persistence/rendition-job/PrismaRenditionJobRepository');
+    const { renditionJobOperations, rendition } = require('@researchdatabox/redbox-core/testing');
     const repository = renditionJobOperations({ updateOne: update, findOneAndUpdate: claim, insertOne: register }, read);
     const owner = Object.freeze({});
-    const jobs = require('@researchdatabox/redbox-core/dist/record-rendition-job');
-    const access = sinon.stub(require('@researchdatabox/redbox-core/dist/persistence/rendition-job/runtime'), 'getRenditionJobRepository')
+    const jobs = require('@researchdatabox/redbox-core');
+    const access = sinon.stub(rendition, 'getRenditionJobRepository')
       .callsFake((scope: unknown) => {
         expect(scope).to.equal(owner);
         return repository;

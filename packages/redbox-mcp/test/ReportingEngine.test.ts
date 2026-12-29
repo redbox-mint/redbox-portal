@@ -14,7 +14,7 @@ import {
   type RecordTypeConfig,
   type RecordModel,
 } from '@researchdatabox/redbox-core';
-import { ReportingEngine } from '@researchdatabox/redbox-core/dist/reporting/engine';
+import { ReportingEngine } from '@researchdatabox/redbox-core/reporting/engine';
 import { createReportingMcpServer } from '../src/server';
 
 (process.env.REDBOX_REPORTING_MONGO_URL ? describe : describe.skip)(

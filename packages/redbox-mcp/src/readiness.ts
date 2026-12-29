@@ -1,5 +1,5 @@
-import { ReportingError, type ReportingApi, type ReportingPrincipal } from '@researchdatabox/redbox-core/dist/reporting/types';
-import { recordRoleNames } from '@researchdatabox/redbox-core/dist/reporting/authorization';
+import { ReportingError, type ReportingApi, type ReportingPrincipal } from '@researchdatabox/redbox-core/reporting/types';
+import { recordRoleNames } from '@researchdatabox/redbox-core/reporting/authorization';
 import { mcpSetupConfigSchema, metadataUrl, parseMcpConfig, type McpConfig } from './settings';
 import { McpAuthError, type McpIdentityResolver } from './authenticator';
 

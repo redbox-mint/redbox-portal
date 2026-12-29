@@ -1,6 +1,6 @@
 import { McpServer, type CallToolResult } from '@modelcontextprotocol/server';
-import { ReportingError, type ReportingApi, type ReportingPrincipal, type ReportingAuditContext } from '@researchdatabox/redbox-core/dist/reporting/types';
-import { assertReportingPrincipal } from '@researchdatabox/redbox-core/dist/reporting/authorization';
+import { ReportingError, type ReportingApi, type ReportingPrincipal, type ReportingAuditContext } from '@researchdatabox/redbox-core/reporting/types';
+import { assertReportingPrincipal } from '@researchdatabox/redbox-core/reporting/authorization';
 import {
   reportingSchemaInput,
   reportingCountInput,
@@ -9,7 +9,7 @@ import {
   reportingSearchInput,
   reportingRecordInput,
   reportingRecordsInput,
-} from '@researchdatabox/redbox-core/dist/reporting/query';
+} from '@researchdatabox/redbox-core/reporting/query';
 
 /** ReportingService is the engine. This module contains only protocol adaptation. */
 export function createReportingMcpServer(

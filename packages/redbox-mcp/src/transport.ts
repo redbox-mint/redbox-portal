@@ -1,7 +1,7 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { NodeStreamableHTTPServerTransport } from '@modelcontextprotocol/node';
-import { reportingSchemaInput } from '@researchdatabox/redbox-core/dist/reporting/query';
-import type { ReportingApi } from '@researchdatabox/redbox-core/dist/reporting/types';
+import { reportingSchemaInput } from '@researchdatabox/redbox-core/reporting/query';
+import type { ReportingApi } from '@researchdatabox/redbox-core/reporting/types';
 import { McpAuthenticator, McpAuthError } from './authenticator';
 import { metadataUrl, protectedResourceMetadata, type McpConfig } from './settings';
 import { createReportingMcpServer } from './server';

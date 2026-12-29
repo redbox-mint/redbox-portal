@@ -9,7 +9,7 @@ import { mkdtempSync, mkdirSync, rmSync, symlinkSync, writeFileSync } from 'node
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import type { RequestHandler } from '@researchdatabox/redbox-core/extensions';
-import { ReportingError, type ReportingPrincipal } from '@researchdatabox/redbox-core/dist/reporting/types';
+import { ReportingError, type ReportingPrincipal } from '@researchdatabox/redbox-core/reporting/types';
 import { registerRedboxExtension, showMcp, type McpHost } from '../src/extension';
 
 const settings = {
@@ -96,7 +96,7 @@ describe('Native MCP provider', () => {
         assert.equal(typeof entry.registerRedboxExtension, 'function');
         assert(!require.cache[require.resolve(name)]);
         assert(!require.cache[require.resolve('@researchdatabox/redbox-core')]);
-        assert(!require.cache[require.resolve('@researchdatabox/redbox-core/dist/reporting/runtime')]);
+        assert(!require.cache[require.resolve('@researchdatabox/redbox-core/reporting/runtime')]);
         for (const file of ['auth', 'config', 'setup', 'http'])
           assert(!require.cache[require.resolve(name + '/dist/' + file)]);
         const { loadInstalledExtensionProviders, resolveExtensions } = require('@researchdatabox/redbox-core/extensions');

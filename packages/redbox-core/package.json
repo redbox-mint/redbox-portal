@@ -5,6 +5,30 @@
   "main": "dist/index.js",
   "types": "dist/index.d.ts",
   "exports": {
+    "./reporting/authorization": {
+      "types": "./dist/reporting/authorization.d.ts",
+      "default": "./dist/reporting/authorization.js"
+    },
+    "./reporting/engine": {
+      "types": "./dist/reporting/engine.d.ts",
+      "default": "./dist/reporting/engine.js"
+    },
+    "./reporting/query": {
+      "types": "./dist/reporting/query.d.ts",
+      "default": "./dist/reporting/query.js"
+    },
+    "./reporting/runtime": {
+      "types": "./dist/reporting/runtime.d.ts",
+      "default": "./dist/reporting/runtime.js"
+    },
+    "./reporting/types": {
+      "types": "./dist/reporting/types.d.ts",
+      "default": "./dist/reporting/types.js"
+    },
+    "./records/access": {
+      "types": "./dist/records/access.d.ts",
+      "default": "./dist/records/access.js"
+    },
     "./record-triggers": {
       "types": "./dist/records/RecordTriggers.d.ts",
       "default": "./dist/records/RecordTriggers.js"

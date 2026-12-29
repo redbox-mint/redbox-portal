@@ -1,6 +1,6 @@
 import { assertRelatedDisplayBatchAllowed } from '@researchdatabox/redbox-core/extensions/storage';
 import type { StoragePorts } from '../../src/persistence/StorageProtocol';
-import { hasViewAccess, hasEditAccess } from '@researchdatabox/redbox-core/dist/records/access';
+import { hasViewAccess, hasEditAccess } from '@researchdatabox/redbox-core/records/access';
 import { stub } from 'sinon';
 import { of } from 'rxjs';
 
