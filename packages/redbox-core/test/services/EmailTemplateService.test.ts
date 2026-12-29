@@ -1,3 +1,4 @@
+import _ from 'lodash';
 import assert from 'node:assert/strict';
 import { EmailMongoFake } from '../helpers/EmailMongoFake';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
@@ -6,7 +7,6 @@ import { join } from 'node:path';
 import { inspect } from 'node:util';
 import { firstValueFrom, of } from 'rxjs';
 import * as sinon from 'sinon';
-import { ObjectId } from 'mongodb';
 import {
   Services as TemplateServices,
   EmailTemplateConflictError,
@@ -14,32 +14,50 @@ import {
 } from '../../src/services/EmailTemplateService';
 import { Services as EmailServices, curateEmailRecordData } from '../../src/services/EmailService';
 import { Services as NotificationServices, EmailChannel } from '../../src/services/IntegrationNotificationService';
-import { Controllers as EmailControllers } from '../../src/controllers/EmailController';
-import { EmailTemplateWLDef } from '../../src/waterline-models/EmailTemplate';
-import { coreBootstrap } from '../../src/bootstrap';
-import * as siemDeliveryStore from '../../src/services/siem/SiemDeliveryStore';
-import { createMockSails, setupServiceTestGlobals, cleanupServiceTestGlobals } from './testHelper';
+import express from 'express';
+import { httpPolicyFixture } from '../helpers/httpPolicyFixture';
+import { createHttpPolicies } from '../../src/http/express/policies';
+import { portalHttpPolicies } from '../../src/application/portal/httpPolicies';
+import { createHttpCsrf } from '../../src/http/express/csrf';
+import { mountIntegrationOperationRoutes } from '../../src/http/express/integrationOperations';
+
+async function sendHttp(email: EmailServices.Email, body: unknown, name = 'brand-a', id = 'a') {
+  const policy = httpPolicyFixture();
+  policy.getBrand.resolves(id ? { id, name } : undefined);
+  policy.authenticate.resolves({ ...policy.actor, roles: [{ id: 'admin', name: 'Admin', brandId: id }] });
+  const app = express();
+  const csrf = createHttpCsrf({ origins: ['https://portal.example'], authenticateBearer: async token => token === 'fixture' });
+  app.use(express.json());
+  mountIntegrationOperationRoutes(app, {
+    email, log: createDomainFixture().log, csrf, policyConfiguration: portalHttpPolicies(),
+    policies: createHttpPolicies(policy.input), audit: sinon.stub().resolves(),
+    records: { getMeta: sinon.stub(), getRecords: sinon.stub() },
+    search: { index: sinon.stub(), removeBrand: sinon.stub() },
+  });
+  return require('supertest')(app).post('/' + name + '/portal/api/sendNotification')
+    .set('Authorization', 'Bearer fixture').send(body);
+}
+import { emailIndexes } from '../../src/persistence/email/preflight';
+import { createDomainFixture } from './testHelper';
 
 // This fake models the DB's conditional write and unique constraint. The real
 // adapter and index are exercised in test/integration/services/EmailTemplateService.test.ts.
 describe('Email template overrides', () => {
   let directory: string;
   let service: TemplateServices.EmailTemplates;
+  let lifecycleWarn: sinon.SinonSpy;
   let email: EmailServices.Email;
+  let input: import('../../src/integrations/Email').EmailInput;
+  let repository: ReturnType<EmailMongoFake['repository']>;
   let rows: Map<string, any>;
   let model: any;
-  let mockSails: any;
+  let owner: any;
   const content = (label: string) => ({
     subject: `${label} {{name}}`,
     body: `<p>${label} {{name}}</p>`,
     format: 'html' as const,
   });
   const key = (brandId: string, templateId: string) => JSON.stringify([brandId, templateId]);
-  const matches = (row: any, criteria: any) =>
-    row &&
-    Object.entries(criteria).every(([name, value]) =>
-      name === '_id' ? row.id === String(value) : row[name] === value
-    );
   const version = (row: any) => ({ id: row.id, revision: row.revision });
   const render = (brandId?: string, data: Record<string, unknown> = { name: 'Reader' }, context = {}) =>
     firstValueFrom(email.buildFromTemplate('notice', data, { brandId, ...context }));
@@ -48,7 +66,7 @@ describe('Email template overrides', () => {
     directory = mkdtempSync(join(tmpdir(), 'brand-email-'));
     writeFileSync(join(directory, 'hook-body.hbs'), 'Default {{name}} {{sailsConfig.appUrl}}');
     writeFileSync(join(directory, 'integrationFailure.hbs'), 'Failure {{redboxOid}}');
-    mockSails = createMockSails({
+    owner = createDomainFixture({
       config: {
         appUrl: 'https://portal.example',
         emailnotification: {
@@ -62,81 +80,44 @@ describe('Email template overrides', () => {
         },
       },
     });
-    setupServiceTestGlobals(mockSails);
     rows = new Map();
-    model = {
-      findOne: sinon.spy(async (criteria: any) => [...rows.values()].find(row => matches(row, criteria))),
-      find: async (criteria: any) => [...rows.values()].filter(row => matches(row, criteria)),
-      create: (values: any) => ({
-        fetch: async () => {
-          const identity = key(values.brandId, values.templateId);
-          if (rows.has(identity)) throw Object.assign(new Error('duplicate'), { code: 'E_UNIQUE' });
-          const row = { ...values, id: new ObjectId().toHexString() };
-          rows.set(identity, row);
-          return row;
-        },
-      }),
-      getDatastore: new EmailMongoFake(rows).datastore,
+    const mongo = new EmailMongoFake(rows);
+    model = mongo.collection('emailtemplate');
+    sinon.spy(model, 'findOne');
+    repository = mongo.repository();
+
+    lifecycleWarn = sinon.spy((reason: 'storage' | 'pruning') => owner.log.warn(reason));
+    service = new TemplateServices.EmailTemplates({
+      config: owner.config.emailnotification, repository: () => repository,
+      brand: async id => ['a', 'b'].includes(id), warn: lifecycleWarn,
+    });
+    input = {
+      get config() { return owner.config.emailnotification; }, templateContext: owner.config, log: owner.log,
+      brand: id => ['a', 'b'].includes(id) ? { id, name: 'brand-' + id, css: '', roles: [] } : undefined,
+      resolveTemplate: (name, id) => service.resolve(name, id),
+      sanitize: body => ({ sanitized: body, removed: false }),
+      enrich: async () => { throw new Error('Unexpected record enrichment'); },
+      bindHook: (_declaration, name) => typeof name === 'string' ? input.resolveHook(name) : undefined,
+      resolveHook: () => { throw new Error('Unexpected notification hook'); },
     };
-    model.tableName = 'emailtemplate';
-    (global as any).EmailTemplate = model;
-    (global as any).EmailTemplateDraft = { tableName: 'emailtemplatedraft' };
-    (global as any).EmailTemplateHistory = { tableName: 'emailtemplatehistory' };
-    (global as any).BrandingConfig = { findOne: async ({ id }: any) => (['a', 'b'].includes(id) ? { id } : undefined) };
-    service = new TemplateServices.EmailTemplates();
-    email = new EmailServices.Email();
-    (global as any).EmailTemplateService = service;
-    (global as any).EmailService = email;
+    email = new EmailServices.Email(input);
   });
 
   afterEach(() => {
     sinon.restore();
-    cleanupServiceTestGlobals();
-    for (const name of [
-      'EmailTemplate',
-      'EmailTemplateDraft',
-      'EmailTemplateHistory',
-      'EmailTemplateService',
-      'EmailService',
-      'BrandingConfig',
-      'BrandingService',
-      'AppConfigService',
-      'CacheService',
-    ]) {
-      delete (global as any)[name];
-    }
     rmSync(directory, { recursive: true, force: true });
   });
 
-  it('registers the persisted identity constraint and creates it in safe-mode bootstrap', async () => {
-    assert.equal(EmailTemplateWLDef.attributes.uid.unique, true);
-    assert.deepEqual(EmailTemplateWLDef.indexes, [{ attributes: { brandId: 1, templateId: 1 }, unique: true }]);
-    const createIndex = sinon.stub().resolves();
-    model.tableName = 'emailtemplate';
-    model.getDatastore = () => ({ driver: { mongodb: { ObjectId } }, manager: { collection: () => ({ createIndex }) } });
+  it('keeps registration compatible and bootstraps without a Waterline datastore', async () => {
+    assert.deepEqual(emailIndexes.find(index => index.collection === 'emailtemplate' && index.unique)?.keys,
+      { brandId: 1, templateId: 1 });
     await service.bootstrap();
-    assert.deepEqual(createIndex.firstCall.args, [{ brandId: 1, templateId: 1 }, { unique: true }]);
-  });
-
-  it('lifts on non-Mongo datastores: reads and defaults work, atomic writes fail explicitly', async () => {
-    const created = await service.create('a', 'notice', content('Stored'));
-    model.getDatastore = () => ({ manager: undefined });
-    await service.bootstrap();
+    await service.create('a', 'notice', content('Stored'));
     assert.equal((await render('a')).subject, 'Stored Reader');
-    assert.equal((await render('b', { name: 'Reader' })).subject, 'Hook Reader');
-    await assert.rejects(service.update('a', 'notice', content('X'), version(created)), { code: 'PERSISTENCE' });
-    await assert.rejects(service.reset('a', 'notice', version(created)), { code: 'PERSISTENCE' });
-  });
-
-  it('fails bootstrap when a sails-mongo datastore lacks native handles', async () => {
-    const createIndex = sinon.stub().resolves();
-    model.getDatastore = () => ({ config: { adapter: 'sails-mongo' }, manager: { collection: () => ({ createIndex }) } });
-    await assert.rejects(service.bootstrap(), { code: 'PERSISTENCE' });
-    assert.equal(createIndex.callCount, 0);
   });
 
   it('keeps legacy two-argument body-only rendering independent of subject data', async () => {
-    mockSails.config.emailnotification.templates.notice.subject = 'Subject {{subjectOnly}}';
+    owner.config.emailnotification.templates.notice.subject = 'Subject {{subjectOnly}}';
     await service.create('a', 'notice', content('Override'));
     model.findOne.resetHistory();
     const result = await firstValueFrom(
@@ -186,7 +167,7 @@ describe('Email template overrides', () => {
   });
 
   it('observes create, update and reset from another service instance without restart', async () => {
-    const secondWorker = new EmailServices.Email();
+    const secondWorker = new EmailServices.Email(input);
     const data = { name: 'Reader' };
     const read = () => firstValueFrom(secondWorker.buildFromTemplate('notice', data, { brandId: 'a' }));
     assert.equal((await read()).source, 'default');
@@ -245,11 +226,8 @@ describe('Email template overrides', () => {
     const result = await render('a');
     assert.equal(result.status, 500);
     assert.equal((result.ex as EmailTemplateError).code, 'PERSISTENCE');
-    model.create = () => ({
-      fetch: async () => {
-        throw new Error('database offline');
-      },
-    });
+    model.findOne = async () => null;
+    sinon.stub(repository, 'insertLive').rejects(new Error('database offline'));
     await assert.rejects(service.create('a', 'notice', content('X')), (error: any) => {
       assert.equal(error.code, 'PERSISTENCE');
       // Raw storage errors can carry stored documents; never attach or log them.
@@ -257,7 +235,7 @@ describe('Email template overrides', () => {
       assert.ok(!String(error.message).includes('database offline'));
       return true;
     });
-    for (const call of mockSails.log.error.getCalls()) {
+    for (const call of owner.log.error.getCalls()) {
       assert.ok(!JSON.stringify(call.args).includes('database offline'));
     }
   });
@@ -265,7 +243,7 @@ describe('Email template overrides', () => {
   it('reports template syntax and render failures as typed errors without template text', async () => {
     const send = sinon.stub(email, 'sendMessage').returns(of({ success: true, msg: 'sent' }));
     await assert.rejects(
-      email.sendTemplate('reader@example.com', 'MAILMARK {{#if}}', 'notice', { name: 'Reader', sailsConfig: mockSails.config }),
+      email.sendTemplate('reader@example.com', 'MAILMARK {{#if}}', 'notice', { name: 'Reader', sailsConfig: owner.config }),
       (error: any) => {
         assert.equal(error.code, 'INVALID_TEMPLATE');
         assert.equal(error.cause, undefined);
@@ -338,7 +316,7 @@ describe('Email template overrides', () => {
 
   it('gives explicit caller subject/format priority, and does not render an unused default subject', async () => {
     await service.create('a', 'notice', content('A'));
-    mockSails.config.emailnotification.templates.notice.subject = '{{missingDefaultData}}';
+    owner.config.emailnotification.templates.notice.subject = '{{missingDefaultData}}';
     const properties = email.evaluateProperties(
       { template: 'notice', to: 'recipient@example.com', subject: 'Caller {{name}}', msgFormat: 'text' },
       {},
@@ -369,7 +347,7 @@ describe('Email template overrides', () => {
   });
 
   it('preserves the SCU three-argument override and display data for both sources', async () => {
-    mockSails.config.emailnotification.settings.additionalContextRoots = ['scuEmail'];
+    owner.config.emailnotification.settings.additionalContextRoots = ['scuEmail'];
     class HookEmail extends EmailServices.Email {
       override async buildFromTemplateAsync(
         name: string,
@@ -378,11 +356,11 @@ describe('Email template overrides', () => {
       ): Promise<Record<string, unknown>> {
         assert.deepEqual(data.sailsConfig, { appUrl: 'https://portal.example' });
         return super.buildFromTemplateAsync(name, {
-          ...data, sailsConfig: mockSails.config, scuEmail: { display: 'Hook display' },
+          ...data, sailsConfig: owner.config, scuEmail: { display: 'Hook display' },
         }, response);
       }
     }
-    email = new HookEmail();
+    email = new HookEmail(input);
     writeFileSync(join(directory, 'hook-body.hbs'), '{{scuEmail.display}} {{name}} {{sailsConfig.appUrl}}');
     assert.equal((await render('a')).body, 'Hook display Reader https://portal.example');
     await service.create('a', 'notice', {
@@ -394,9 +372,9 @@ describe('Email template overrides', () => {
     assert.equal(result.subject, 'Hook display');
     assert.equal(result.body, 'Hook display override');
     // The hook re-injected the live config above; the core seam must still replace it.
-    mockSails.config.session = { secret: 'HOOK-REINJECTED-SECRET' };
+    owner.config.session = { secret: 'HOOK-REINJECTED-SECRET' };
     writeFileSync(join(directory, 'hook-body.hbs'), '{{sailsConfig.session.secret}}');
-    email = new HookEmail(); // fresh per-instance file-template cache
+    email = new HookEmail(input); // fresh per-instance file-template cache
     const leaked = await render('b');
     assert.equal(leaked.status, 500);
     assert.ok(!String(leaked.body).includes('HOOK-REINJECTED-SECRET'));
@@ -418,10 +396,10 @@ describe('Email template overrides', () => {
     await assert.rejects(service.reportInvalidOverrides('unknown'), { code: 'UNKNOWN_BRAND' });
     rows.set(key('a', 'notice'), a);
     assert.deepEqual(await service.reportInvalidOverrides('a'), []);
-    mockSails.config.emailnotification.settings.additionalContextRoots = ['hookDisplay'];
+    owner.config.emailnotification.settings.additionalContextRoots = ['hookDisplay'];
     rows.set(key('a', 'notice'), { ...a, body: '{{hookDisplay}}' });
     assert.deepEqual(await service.reportInvalidOverrides('a'), []);
-    mockSails.config.emailnotification.settings.additionalContextRoots = [];
+    owner.config.emailnotification.settings.additionalContextRoots = [];
     assert.equal((await service.reportInvalidOverrides('a')).length, 1);
     assert.equal(((await render('a')).ex as EmailTemplateError).code, 'INVALID_TEMPLATE');
   });
@@ -451,7 +429,6 @@ describe('Email template overrides', () => {
   it('keeps bracketed source and quoted helper text out of audit reports, chronicles and logs', async () => {
     const created = await service.create('a', 'notice', content('A'));
     const emailChronicle = sinon.spy(email as any, 'updateChronicle');
-    const templateChronicle = sinon.spy(service as any, 'updateChronicle');
     for (const field of ['subject', 'body']) {
       for (const source of ['{{[PRIVATE BODY: contact Alice about case 123]}}', '{{"PRIVATE SUBJECT" record}}',
         '{{get ("PRIVATE BODY" record) "title"}}', 'PRIVATE BODY {{#if oid}}']) {
@@ -467,8 +444,8 @@ describe('Email template overrides', () => {
         assert.equal(result.status, 500);
         assert.ok(result.ex instanceof EmailTemplateError);
         assert.ok(emailChronicle.calledWithMatch({ emailTemplateOutcome: 'failed' }, [result.ex]));
-        assert.ok(!inspect([report, result.ex, emailChronicle.args, templateChronicle.args,
-          mockSails.log.error.args, mockSails.log.warn.args], { depth: null }).includes('PRIVATE'));
+        assert.ok(!inspect([report, result.ex, emailChronicle.args, lifecycleWarn.args,
+          owner.log.error.args, owner.log.warn.args], { depth: null }).includes('PRIVATE'));
       }
     }
   });
@@ -493,7 +470,7 @@ describe('Email template overrides', () => {
     const expectedSubject = JSON.stringify(expectedRecord);
     const expectedBody = expectedSubject + '|' + JSON.stringify({ record: expectedRecord, oid: 'oid' });
     writeFileSync(join(directory, 'hook-body.hbs'), body);
-    mockSails.config.emailnotification.templates.notice.subject = subject;
+    owner.config.emailnotification.templates.notice.subject = subject;
     const send = sinon.stub(email, 'sendMessage').returns(of({ success: true, msg: 'sent' }));
     sinon.stub(email as any, 'metTriggerCondition').returns('true');
     const original = _.cloneDeep(data);
@@ -522,19 +499,11 @@ describe('Email template overrides', () => {
         'recipient@example.com', 'text', 'recipient@example.com', 'recipient@example.com']);
       const properties = email.evaluateProperties({ ...options, subject }, {}, data);
       check(await firstValueFrom(properties.templateRendered!));
-      const controller = new EmailControllers.Email();
-      (controller as any).emailService = email;
-      (global as any).BrandingService = { getBrand: () => ({ id: 'a' }) };
-      const respond = sinon.stub(controller as any, 'sendResp');
-      await new Promise<void>(resolve => {
-        respond.callsFake(() => resolve());
-        controller.sendNotification({ options: { locals: { branding: 'a' } },
-          apiRequest: { body: { ...options, data, subject } } } as any, {} as Sails.Res);
-      });
-      assert.equal(respond.lastCall.args[2].status, 200);
+      const response = await sendHttp(email, { ...options, data, subject });
+      assert.equal(response.status, 200);
       assert.equal(send.lastCall.args[1], expectedBody);
       assert.equal(send.lastCall.args[2], expectedSubject);
-      const channel = new EmailChannel();
+      const channel = new EmailChannel({ email, log: owner.log });
       assert.equal(await channel.send({ ...data, kind: 'failure', brandId: 'a', title: expectedSubject } as any,
         { recipients: ['recipient@example.com'], channelConfig: { template: 'notice' } }), true);
       assert.equal(send.lastCall.args[1], expectedBody);
@@ -554,7 +523,10 @@ describe('Email template overrides', () => {
     const send = sinon.stub(email, 'sendMessage').returns(of({ success: true, msg: 'sent' }));
     sinon.stub(email as any, 'metTriggerCondition').returns('true');
     const onSuccess = sinon.stub().resolves({});
-    mockSails.services.recordNotificationSuccess = onSuccess;
+    input.resolveHook = name => {
+      assert.equal(name, 'record.notificationSuccess');
+      return onSuccess;
+    };
     for (const brandId of ['a', 'b']) {
       const record = { metaMetadata: { brandId }, metadata: { name: 'Record' } };
       await email.sendRecordNotification(
@@ -564,7 +536,7 @@ describe('Email template overrides', () => {
           template: 'notice',
           to: 'reader@example.com',
           brandId: 'untrusted-option',
-          onNotifySuccess: [{ function: 'sails.services.recordNotificationSuccess' }],
+          onNotifySuccess: [{ function: 'record.notificationSuccess' }],
         },
         {},
         {}
@@ -585,35 +557,16 @@ describe('Email template overrides', () => {
   it('uses the resolved HTTP brand and ignores brand IDs in request/template data', async () => {
     await service.create('a', 'notice', content('A'));
     await service.create('b', 'notice', content('B'));
-    const getBrand = sinon.stub().withArgs('resolved-route-brand').returns({ id: 'a' });
-    (global as any).BrandingService = { getBrand };
-    mockSails.services.emailservice = email;
-    const controller = new EmailControllers.Email();
-    controller.init();
     const send = sinon.stub(email, 'sendMessage').returns(of({ success: true, msg: 'sent' }));
-    // Success and failure both respond through sendResp; distinguish by status.
-    const respond = sinon.stub(controller as any, 'sendResp');
-    const request = {
-      options: { locals: { branding: 'resolved-route-brand' } },
-      params: { branding: 'resolved-route-brand' },
-      body: { branding: 'b', brandId: 'b' },
-      apiRequest: {
-        body: { to: 'reader@example.com', template: 'notice', brandId: 'b', data: { name: 'Reader', brandId: 'b' } },
-      },
-    } as any;
-    await new Promise<void>(resolve => {
-      respond.callsFake(() => resolve());
-      controller.sendNotification(request, {} as Sails.Res);
-    });
+    const body = { to: 'reader@example.com', template: 'notice', brandId: 'b', data: { name: 'Reader', brandId: 'b' } };
+    const response = await sendHttp(email, body, 'resolved-route-brand');
     assert.equal(send.callCount, 1);
     assert.equal(send.firstCall.args[2], 'A Reader');
     assert.equal(send.firstCall.args[4], 'html');
-    assert.equal(respond.callCount, 1);
-    assert.equal(respond.firstCall.args[2].status, 200);
-    getBrand.resetBehavior();
-    await controller.sendNotification(request, {} as Sails.Res);
+    assert.equal(response.status, 200);
+    const missing = await sendHttp(email, body, 'resolved-route-brand', '');
     assert.equal(send.callCount, 1);
-    assert.equal(respond.lastCall.args[2].status, 500);
+    assert.equal(missing.status, 404);
   });
 
   it('uses persisted brands in background integration dispatch without cross-brand leakage', async () => {
@@ -627,21 +580,14 @@ describe('Email template overrides', () => {
       body: 'B {{redboxOid}}',
       format: 'text',
     });
-    (global as any).BrandingService = {
-      getBrandById: (id: string) => (['a', 'b'].includes(id) ? { id } : undefined),
-      getDefault: () => ({ id: 'a' }),
-    };
-    (global as any).AppConfigService = {
-      getAppConfigByBrandAndKey: sinon.stub().resolves({
-        enabled: true,
-        recipients: ['admin@example.com'],
-        channels: [{ type: 'email', enabled: true }],
-        throttle: { enabled: false },
-      }),
-    };
-    (global as any).CacheService = { get: () => of(null), set: sinon.stub() };
+    const configuration = async (id?: string) => id && !input.brand(id) ? null : ({
+      enabled: true, recipients: ['admin@example.com'], channels: [{ type: 'email', enabled: true }],
+      throttle: { enabled: false },
+    });
     const send = sinon.stub(email, 'sendMessage').returns(of({ success: true, msg: 'sent' }));
-    const notifications = new NotificationServices.IntegrationNotificationService();
+    const notifications = new NotificationServices.IntegrationNotificationService({
+      email, log: owner.log, configuration, state: { get: async () => null, set: async () => {} },
+    });
     for (const brandId of ['a', 'b']) {
       await notifications.dispatch({
         attrs: {
@@ -662,7 +608,7 @@ describe('Email template overrides', () => {
     });
     assert.equal(send.callCount, 2);
     const legacy = { kind: 'failure', title: 'Legacy title', redboxOid: 'oid' } as any;
-    assert.equal(await new EmailChannel().send(legacy, { recipients: ['admin@example.com'], channelConfig: {} }), true);
+    assert.equal(await new EmailChannel({ email, log: owner.log }).send(legacy, { recipients: ['admin@example.com'], channelConfig: {} }), true);
     assert.equal(send.lastCall.args[1], 'Failure oid');
     assert.equal(send.lastCall.args[2], 'Legacy title');
   });
@@ -673,15 +619,14 @@ describe('Email template overrides', () => {
       '{{sailsConfig.emailnotification.settings.serverOptions.auth.pass}}', '{{sailsConfig.auth.apiSecret}}'];
     const display = '{{sailsConfig.appUrl}}|{{portal.appUrl}}|{{portal.brandName}}|{{portal.brandUrl}}|{{portal.portalName}}';
     const expected = 'https://portal.example|https://portal.example|brand-a|https://portal.example/root/brand-a/research|research';
-    const spoofed = () => ({ name: 'Reader', sailsConfig: mockSails.config, portal: { brandName: 'untrusted' }, brandId: 'b' });
+    const spoofed = () => ({ name: 'Reader', sailsConfig: owner.config, portal: { brandName: 'untrusted' }, brandId: 'b' });
 
     beforeEach(() => {
-      mockSails.config.datastores = { mongodb: { url: secret } };
-      mockSails.config.session = { secret };
-      mockSails.config.auth = { defaultPortal: 'research', apiSecret: secret };
-      mockSails.config.http = { rootContext: 'root' };
-      mockSails.config.emailnotification.settings.serverOptions = { auth: { pass: secret } };
-      (global as any).BrandingService = { getBrandById: (id: string) => ({ id, name: `brand-${id}` }) };
+      owner.config.datastores = { mongodb: { url: secret } };
+      owner.config.session = { secret };
+      owner.config.auth = { defaultPortal: 'research', apiSecret: secret };
+      owner.config.http = { rootContext: 'root' };
+      owner.config.emailnotification.settings.serverOptions = { auth: { pass: secret } };
     });
 
     it('constructs portal values from trusted context and replaces caller aliases without mutating data', async () => {
@@ -689,12 +634,12 @@ describe('Email template overrides', () => {
       const data = spoofed();
       const result = await render('a', data);
       assert.equal(result.body, expected);
-      assert.equal(data.sailsConfig, mockSails.config);
+      assert.equal(data.sailsConfig, owner.config);
       assert.equal(data.portal.brandName, 'untrusted');
       assert.equal((await render(undefined, data)).body,
         'https://portal.example|https://portal.example|||research');
-      delete mockSails.config.auth;
-      delete mockSails.config.appUrl;
+      delete owner.config.auth;
+      delete owner.config.appUrl;
       assert.equal((await render()).body, '||||');
     });
 
@@ -705,13 +650,13 @@ describe('Email template overrides', () => {
       const data = { record, oid, imports: { record, oid } };
       const original = _.cloneDeep(data);
       writeFileSync(join(directory, 'hook-body.hbs'), body);
-      mockSails.config.emailnotification.templates.notice.subject = body;
+      owner.config.emailnotification.templates.notice.subject = body;
       const send = sinon.stub(email, 'sendMessage').returns(of({ success: true, msg: 'sent' }));
       sinon.stub(email as any, 'metTriggerCondition').returns('true');
       for (const override of [false, true]) {
         if (override) await service.create('a', 'notice', { subject: body, body, format: 'text' });
         for (const rootContext of ['', '/root/']) {
-          mockSails.config.http.rootContext = rootContext;
+          owner.config.http.rootContext = rootContext;
           const base = `https://portal.example/${rootContext ? 'root/' : ''}brand-a/research/record`;
           const viewUrl = `${base}/view/explicit%20%2F%3F%23%C3%BC`;
           const editUrl = `${base}/edit/explicit%20%2F%3F%23%C3%BC`;
@@ -755,7 +700,7 @@ describe('Email template overrides', () => {
       assert.equal(Object.hasOwn(legacyContext, 'recordUrl'), false);
       assert.equal(Object.hasOwn(legacyContext.record, 'viewUrl'), false);
       assert.equal(Object.hasOwn(legacyContext.record, 'editUrl'), false);
-      delete mockSails.config.appUrl;
+      delete owner.config.appUrl;
       const withoutBrandUrl = await email.buildPreviewContext('notice', { record }, 'a') as any;
       assert.equal(Object.hasOwn(withoutBrandUrl, 'recordUrl'), false);
       assert.equal(Object.hasOwn(withoutBrandUrl.record, 'viewUrl'), false);
@@ -772,7 +717,7 @@ describe('Email template overrides', () => {
 
     it('preserves caller-supplied titles, including empty, null and undefined values', async () => {
       writeFileSync(join(directory, 'hook-body.hbs'), '{{title}}');
-      mockSails.config.emailnotification.templates.notice.subject = '{{title}}';
+      owner.config.emailnotification.templates.notice.subject = '{{title}}';
       const record = { oid: 'oid', metadata: { title: 'Record title' } };
       for (const values of [
         { title: 'Caller title' },
@@ -834,7 +779,7 @@ describe('Email template overrides', () => {
       const original = _.cloneDeep(payload);
       writeFileSync(join(directory, 'integrationFailure.hbs'), '{{title}}|{{recordUrl}}');
       const send = sinon.stub(email, 'sendMessage').returns(of({ success: true, msg: 'sent' }));
-      assert.equal(await new EmailChannel().send(payload, { recipients: ['admin@example.com'], channelConfig: {} }), true);
+      assert.equal(await new EmailChannel({ email, log: owner.log }).send(payload, { recipients: ['admin@example.com'], channelConfig: {} }), true);
       assert.deepEqual(send.lastCall.args.slice(1, 3), [
         'Integration title|https://integration.example/record/custom', 'Integration title',
       ]);
@@ -869,8 +814,8 @@ describe('Email template overrides', () => {
     });
 
     it('validates the exposed-config allowlist eagerly with the offending path named', () => {
-      mockSails.config.emailnotification.settings.exposedConfigPaths = ['appUrl', 'publicEmail'];
-      mockSails.config.publicEmail = { since: new Date() };
+      owner.config.emailnotification.settings.exposedConfigPaths = ['appUrl', 'publicEmail'];
+      owner.config.publicEmail = { since: new Date() };
       assert.throws(() => email.validateExposedConfig(), /exposedConfigPaths entry 'publicEmail'.*plain/);
       // buildFromTemplate reports the failure through its Observable, not synchronously.
       const built = email.buildFromTemplate('notice', { name: 'Reader' }, {});
@@ -878,15 +823,15 @@ describe('Email template overrides', () => {
     });
 
     it('names malformed allowlist entries and tolerates apps without email settings', () => {
-      mockSails.config.emailnotification.settings.exposedConfigPaths = ['appUrl', 'bad..entry'];
+      owner.config.emailnotification.settings.exposedConfigPaths = ['appUrl', 'bad..entry'];
       assert.throws(() => email.validateExposedConfig(), /entry 1 \("bad\.\.entry"\)/);
-      const settings = mockSails.config.emailnotification;
-      delete mockSails.config.emailnotification;
+      const settings = owner.config.emailnotification;
+      delete owner.config.emailnotification;
       try {
         email.validateExposedConfig();
         assert.equal(email.runTemplate('{{sailsConfig.appUrl}}', {}), 'https://portal.example');
       } finally {
-        mockSails.config.emailnotification = settings;
+        owner.config.emailnotification = settings;
       }
     });
 
@@ -900,30 +845,22 @@ describe('Email template overrides', () => {
       assert.equal(second.body, 'Body Reader');
     });
 
-    it('runs allowlist validation in coreBootstrap before other services start', async () => {
-      const brandingBootstrap = sinon.stub();
-      mockSails.services = {
-        emailtemplateservice: { bootstrap: sinon.stub().resolves() },
-        emailservice: { validateExposedConfig: sinon.stub().throws(new Error('bad allowlist')) },
-        brandingservice: { bootstrap: brandingBootstrap },
-      };
-      const ensureStorage = sinon.stub(siemDeliveryStore, 'ensureSiemDeliveryStorage').resolves();
-      try {
-        await assert.rejects(coreBootstrap(), /bad allowlist/);
-      } finally {
-        ensureStorage.restore();
-      }
-      assert.equal(mockSails.services.emailservice.validateExposedConfig.callCount, 1);
-      assert.equal(brandingBootstrap.callCount, 0);
+    it('rejects invalid allowlists before any template render or send', () => {
+      owner.config.emailnotification.settings.exposedConfigPaths = ['bad..entry'];
+      const send = sinon.spy(email, 'sendMessage');
+      const render = sinon.spy(email, 'buildFromTemplate');
+      assert.throws(() => email.validateExposedConfig(), /bad\.\.entry/);
+      sinon.assert.notCalled(send);
+      sinon.assert.notCalled(render);
     });
 
     it('keeps appUrl as a string without a missing-path warning when unconfigured', () => {
-      delete mockSails.config.appUrl;
-      mockSails.config.emailnotification.settings.exposedConfigPaths = ['appUrl'];
-      mockSails.log.warn.resetHistory();
+      delete owner.config.appUrl;
+      owner.config.emailnotification.settings.exposedConfigPaths = ['appUrl'];
+      owner.log.warn.resetHistory();
       email.validateExposedConfig();
       assert.equal(email.runTemplate('[{{sailsConfig.appUrl}}]', {}), '[]');
-      assert.equal(mockSails.log.warn.callCount, 0);
+      assert.equal(owner.log.warn.callCount, 0);
     });
 
     it('keeps json available while exposing only the constructed alias in every rendered field', async () => {
@@ -945,20 +882,20 @@ describe('Email template overrides', () => {
     });
 
     it('copies allowlisted plain values at their dotted paths and isolates sends from live config', async () => {
-      mockSails.config.publicEmail = { label: 'Public', links: [{ href: '/help' }], enabled: true, count: 3, optional: null };
-      mockSails.config.emailnotification.settings.exposedConfigPaths = ['publicEmail'];
+      owner.config.publicEmail = { label: 'Public', links: [{ href: '/help' }], enabled: true, count: 3, optional: null };
+      owner.config.emailnotification.settings.exposedConfigPaths = ['publicEmail'];
       let captured: any;
       const props = email.evaluateProperties({ to: '{{sailsConfig.publicEmail.label}}' }, {
         to: { templateFunc: (value: string, data: any) => { captured = data; return email.runTemplate(value, data); } },
       });
       assert.equal(props.toRendered, 'Public');
-      assert.deepEqual(captured.sailsConfig, { appUrl: 'https://portal.example', publicEmail: mockSails.config.publicEmail });
-      assert.notEqual(captured.sailsConfig.publicEmail, mockSails.config.publicEmail);
+      assert.deepEqual(captured.sailsConfig, { appUrl: 'https://portal.example', publicEmail: owner.config.publicEmail });
+      assert.notEqual(captured.sailsConfig.publicEmail, owner.config.publicEmail);
       captured.sailsConfig.publicEmail.links[0].href = '/changed';
       captured.sailsConfig.publicEmail.label = 'Changed';
-      assert.equal(mockSails.config.publicEmail.links[0].href, '/help');
-      assert.equal(mockSails.config.publicEmail.label, 'Public');
-      mockSails.config.emailnotification.settings.exposedConfigPaths = ['publicEmail.links'];
+      assert.equal(owner.config.publicEmail.links[0].href, '/help');
+      assert.equal(owner.config.publicEmail.label, 'Public');
+      owner.config.emailnotification.settings.exposedConfigPaths = ['publicEmail.links'];
       assert.equal(email.runTemplate('{{sailsConfig.publicEmail.links.[0].href}}', {}), '/help');
       assert.throws(() => email.runTemplate('{{sailsConfig.publicEmail.label}}', {}));
       assert.equal(email.runTemplate('{{sailsConfig.appUrl}}', {}), 'https://portal.example');
@@ -966,7 +903,7 @@ describe('Email template overrides', () => {
 
     it('omits missing paths and warns only once per service instance and path', () => {
       const warnings = sinon.spy(email as any, 'updateChronicle');
-      mockSails.config.emailnotification.settings.exposedConfigPaths = ['missing.value', 'missing.other'];
+      owner.config.emailnotification.settings.exposedConfigPaths = ['missing.value', 'missing.other'];
       assert.equal(email.runTemplate('{{{json sailsConfig}}}', {}), '{"appUrl":"https://portal.example"}');
       email.runTemplate('{{sailsConfig.appUrl}}', {});
       assert.equal(warnings.callCount, 2);
@@ -977,18 +914,18 @@ describe('Email template overrides', () => {
     it('rejects malformed allowlists and prototype segments before reading config', () => {
       for (const paths of [null, 'appUrl', [null], [1], [''], [' '], ['appUrl.'], ['a..b'],
         ['__proto__.polluted'], ['a.constructor.name'], ['a.prototype.b']]) {
-        mockSails.config.emailnotification.settings.exposedConfigPaths = paths;
+        owner.config.emailnotification.settings.exposedConfigPaths = paths;
         assert.throws(() => email.runTemplate('{{sailsConfig.appUrl}}', {}), /exposedConfigPaths/);
       }
       assert.equal(({} as any).polluted, undefined);
     });
 
     it('rejects live functions, instances, accessors, cycles and nested prototype keys', () => {
-      mockSails.config.emailnotification.settings.exposedConfigPaths = ['publicEmail'];
+      owner.config.emailnotification.settings.exposedConfigPaths = ['publicEmail'];
       const cycle: any = {}; cycle.self = cycle;
       for (const value of [() => secret, new Date(), cycle, { nested: () => secret },
         JSON.parse('{"__proto__":{"polluted":true}}'), { get label() { throw new Error('accessor executed'); } }]) {
-        mockSails.config.publicEmail = value;
+        owner.config.publicEmail = value;
         assert.throws(() => email.runTemplate('{{json sailsConfig}}', {}), /plain|prototype|accessors/);
       }
     });
@@ -1008,33 +945,23 @@ describe('Email template overrides', () => {
     });
 
     it('restricts HTTP caller subject and address templates while retaining Handlebars rendering', async () => {
-      const controller = new EmailControllers.Email();
-      (controller as any).emailService = email;
-      (global as any).BrandingService.getBrand = () => ({ id: 'a' });
       const send = sinon.stub(email, 'sendMessage').returns(of({ success: true, msg: 'sent' }));
-      const respond = sinon.stub(controller as any, 'apiRespond');
-      const failure = sinon.stub(controller as any, 'sendResp');
-      const request = { options: { locals: { branding: 'route-brand' } }, apiRequest: { body: {
+      const body: Record<string, unknown> = {
         to: 'reader@example.com', template: 'notice', data: spoofed(), subject: 'Reader {{portal.brandName}}',
-      } } } as any;
-      const invoke = () => new Promise<void>(resolve => {
-        respond.callsFake(() => resolve()); failure.callsFake(() => resolve());
-        controller.sendNotification(request, {} as Sails.Res);
-      });
-      await invoke();
+      };
+      assert.equal((await sendHttp(email, body)).status, 200);
       assert.equal(send.firstCall.args[2], 'Reader brand-a');
       for (const field of ['subject', 'to', 'cc', 'bcc', 'from']) {
-        request.apiRequest.body[field] = attacks[0];
-        await invoke();
-        assert.equal(failure.lastCall.args[2].status, 500);
-        if (field === 'to') request.apiRequest.body.to = 'reader@example.com';
-        else delete request.apiRequest.body[field];
+        body[field] = attacks[0];
+        assert.equal((await sendHttp(email, body)).status, 500);
+        if (field === 'to') body.to = 'reader@example.com';
+        else delete body[field];
       }
       assert.equal(send.callCount, 1);
     });
 
     it('restricts integration body and subject data and retains payload and portal values', async () => {
-      const channel = new EmailChannel();
+      const channel = new EmailChannel({ email, log: owner.log });
       const payload = { kind: 'failure', brandId: 'a', title: 'Failure', redboxOid: 'oid' } as any;
       const ctx = { recipients: ['admin@example.com'], channelConfig: {} };
       const send = sinon.stub(email, 'sendMessage').returns(of({ success: true, msg: 'sent' }));
@@ -1051,13 +978,13 @@ describe('Email template overrides', () => {
 
     it('renders every bundled email template with existing display data', async () => {
       const { readdirSync } = await import('node:fs');
-      mockSails.config.emailnotification.settings.templateDir = join(__dirname, '../../../../views/emailTemplates');
+      owner.config.emailnotification.settings.templateDir = join(__dirname, '../../../../views/emailTemplates');
       const person = { text_full_name: 'Reader' };
       const data = { name: 'Reader', oid: 'oid', data: 'Test', title: 'Integration', summary: 'Summary', redboxOid: 'oid',
         integrationName: 'example', integrationAction: 'sync', status: 'failed', traceId: 'trace', spanId: 'span',
         startedAt: 'now', timestamp: 'now', record: { metadata: { title: 'Title', dataowner_name: 'Owner',
           contributor_ci: person, contributor_data_manager: person, contributor_supervisor: person, creators: [person] } } };
-      for (const file of readdirSync(mockSails.config.emailnotification.settings.templateDir).filter(file => file.endsWith('.hbs'))) {
+      for (const file of readdirSync(owner.config.emailnotification.settings.templateDir).filter(file => file.endsWith('.hbs'))) {
         const result = await email.buildFromTemplateAsync(file.slice(0, -4), data);
         assert.equal(result.status, 200, `${file}: ${result.ex}`);
       }

@@ -1,3 +1,11 @@
+import { FormProjection } from '../../src/forms/FormProjection';
+import { ContextVariables } from '../../src/forms/ContextVariables';
+import { FigshareSourceIntents } from '../../src/records/FigshareSourceIntents';
+import { attachmentFixture } from '../helpers/attachmentFixture';
+import { BrandingModel } from '../../src/model/storage/BrandingModel';
+import { Services as DomSanitizerServices } from '../../src/forms/DomSanitizer';
+import { repositoryFixtures } from '../helpers/repositoryFixtures';
+
 import assert from 'node:assert/strict';
 import { RecordAuditActionType, RecordAuditModel } from '../../src/model/storage/RecordAuditModel';
 import { RecordWriteConflict } from '../../src/RecordWriteOptions';
@@ -11,7 +19,7 @@ import('chai').then(mod => (expect = mod.expect));
 import * as sinon from 'sinon';
 import { Services as SecurityServices } from '../../src/services/SecurityEventService';
 import { Services as DatastreamServices } from '../../src/services/StandardDatastreamService';
-import { Services as AttachmentServices } from '../../src/services/AttachmentMetadataService';
+
 import { Datastream } from '../../src/Datastream';
 import { routeFormFingerprint } from '../../src/RecordRouteForm';
 import { Settings } from 'luxon';
@@ -23,6 +31,7 @@ import * as path from 'node:path';
 import { createHash } from 'node:crypto';
 import { rejects } from 'node:assert/strict';
 import {
+  buildLineagePaths,
   formValidatorsSharedDefinitions,
   type FormConfigFrame,
   type RecordSaveIssue,
@@ -44,7 +53,7 @@ import { RECORD_STORAGE_CONCURRENCY_CAPABILITY_VERSION } from '../../src/RecordS
 import { formatRecordEntityTag } from '../../src/RecordEntityTag';
 import { StorageServiceResponse } from '../../src/StorageServiceResponse';
 import { recordSchema } from '../../src/config/recordSchema.config';
-import type { FormAttributes } from '../../src/waterline-models/Form';
+import type { FormAttributes } from '../../src/persistence/rows';
 import type {
   RecordValidationCandidate,
   RecordValidationRequest,
@@ -68,9 +77,7 @@ import {
 } from '../../src/record-contract';
 import { buildResolvedRecordValidationResult } from '../fixtures/record-validation.fixtures';
 import {
-  setupServiceTestGlobals,
-  cleanupServiceTestGlobals,
-  createMockSails,
+  createDomainFixture,
   createQueryObject,
   configureModelMethod,
 } from './testHelper';
@@ -79,18 +86,14 @@ const { Services: RecordValidationServices } =
   require('../../src/services/RecordValidationService') as typeof import('../../src/services/RecordValidationService');
 const { Services: RecordSchemaServices } =
   require('../../src/services/RecordSchemaService') as typeof import('../../src/services/RecordSchemaService');
-const DomSanitizerServices = require('../../src/services/DomSanitizerService')
-  .default as typeof import('../../src/services/DomSanitizerService').default;
 
 type FormsServiceStub = {
   getForm: sinon.SinonStub<
     Parameters<FormsServiceTypes.Forms['getForm']>,
     ReturnType<FormsServiceTypes.Forms['getForm']>
   >;
-  getFormByName: sinon.SinonStub<
-    Parameters<FormsServiceTypes.Forms['getFormByName']>,
-    ReturnType<FormsServiceTypes.Forms['getFormByName']>
-  >;
+  // These tests deliberately supply partial and malformed stored form rows.
+  getFormByName: sinon.SinonStub<Parameters<FormsServiceTypes.Forms['getFormByName']>, import('rxjs').Observable<unknown>>;
 };
 
 type StorageUpdateCandidate = Record<string, unknown> & { revision?: number };
@@ -102,7 +105,53 @@ function assertUnknownRecord(value: unknown): asserts value is Record<string, un
 }
 
 describe('RecordsService', function () {
-  let mockSails: any;
+  let domain: any;
+  let collaborators: any;
+  let inputs: any;
+  const hookRegistry = new Map<string, (...args: any[]) => unknown>();
+  function defineHook(fn: (...args: any[]) => unknown) {
+    const name = 'test.hook' + hookRegistry.size;
+    hookRegistry.set(name, fn);
+    return name;
+  }
+  function resolveHook(name: string): unknown {
+    if (name === 'test.reuse') {
+      collaborators.hookExpressionEvaluations++;
+      return (_oid: unknown, record: unknown) => record;
+    }
+    if (hookRegistry.has(name)) return hookRegistry.get(name);
+    const [owner, method] = name.split('.');
+    if (!['trigger', 'recovery', 'FigshareService', '__w05Hooks'].includes(owner)) return undefined;
+    const receiver = owner === 'trigger' ? domain.services.triggerservice :
+      owner === 'recovery' ? domain.services.recovery : collaborators[owner];
+    return receiver?.[method]?.bind(receiver);
+  }
+  function triggers() {
+    return new TriggerServices.Trigger({
+      log: domain.log, records: RecordsService, resolveHook,
+      get integrationAudit() { return domain.services.integrationauditservice; },
+      brand: id => collaborators.BrandingService.getBrandById(id),
+      translation: { t: (...args) => collaborators.TranslationService.t(...args),
+        tInter: (...args) => collaborators.TranslationService.t(...args) },
+    });
+  }
+
+  function htmlInput() {
+    return {
+      sanitizeWithProfile: (value: string, profile: 'html') => collaborators.DomSanitizerService.sanitizeWithProfile(value, profile),
+      htmlSanitizationMode: () => domain.config.record?.form?.htmlSanitizationMode ?? 'sanitize',
+    };
+  }
+  function createValidation(dependencies: Partial<RecordValidationServiceDependencies>) {
+    return new RecordValidationServices.RecordValidation({ log: domain.log, config: domain.config, readers: dependencies as any, html: htmlInput() }, dependencies);
+  }
+  function securityInput() {
+    return { repository: {} as any, log: domain.log,
+      brand: (id: string) => collaborators.BrandingService.getBrandById(id),
+      configuration: () => ({ enabled: true }),
+      enqueue: (name: string, data: any) => collaborators.AgendaQueueService.now(name, data),
+      record: (oid: string) => mockStorageService.getMeta(oid) };
+  }
   let RecordsService: any;
   let mockRecord: any;
   let mockStorageService: any;
@@ -115,6 +164,9 @@ describe('RecordsService', function () {
   };
 
   beforeEach(function () {
+
+    collaborators = {};
+    hookRegistry.clear();
     mockStorageService = {
       create: sinon.stub().resolves({ success: true, oid: 'new-record-123', isSuccessful: () => true }),
       updateMeta: sinon.stub().resolves({ success: true, oid: 'record-123', isSuccessful: () => true }),
@@ -186,7 +238,7 @@ describe('RecordsService', function () {
       removeDatastream: sinon.stub().resolves({ success: true }),
     };
 
-    mockSails = createMockSails({
+    domain = createDomainFixture({
       config: {
         appPath: '/app',
         record: {
@@ -243,15 +295,14 @@ describe('RecordsService', function () {
       destroy: sinon.stub(),
     };
 
-    setupServiceTestGlobals(mockSails);
-    (global as any).Record = mockRecord;
-    (global as any).RecordType = {
+    repositoryFixtures.Record = mockRecord;
+    repositoryFixtures.RecordType = {
       findOne: sinon.stub().resolves({ name: 'rdmp', packageType: 'rdmp' }),
     };
-    (global as any).WorkflowStep = {
+    repositoryFixtures.WorkflowStep = {
       findOne: sinon.stub().resolves({ name: 'draft', config: {} }),
     };
-    (global as any).BrandingService = {
+    collaborators.BrandingService = {
       getDefault: sinon.stub().returns({ id: 'brand-1', name: 'default' }),
       getBrand: sinon.stub().returns({ id: 'brand-1', name: 'default' }),
       getBrandById: sinon.stub().returns({ id: 'brand-1', name: 'default' }),
@@ -266,15 +317,11 @@ describe('RecordsService', function () {
       getForm: sinon
         .stub<Parameters<FormsServiceTypes.Forms['getForm']>, ReturnType<FormsServiceTypes.Forms['getForm']>>()
         .resolves(defaultForm),
-      getFormByName: sinon
-        .stub<
-          Parameters<FormsServiceTypes.Forms['getFormByName']>,
-          ReturnType<FormsServiceTypes.Forms['getFormByName']>
-        >()
+      getFormByName: sinon.stub<Parameters<FormsServiceTypes.Forms['getFormByName']>, import('rxjs').Observable<unknown>>()
         .returns(of(defaultForm)),
     };
-    Object.assign(globalThis, { FormsService: mockFormsService });
-    (global as any).RolesService = {
+    Object.assign(collaborators, { FormsService: mockFormsService });
+    collaborators.RolesService = {
       getAdminFromBrand: sinon.stub().returns({ id: 'role-admin', name: 'Admin' }),
       getRole: sinon.stub().callsFake((brand: any, name: string) =>
         brand?.id === 'brand-1' && ['Publisher', 'Archivist', 'Approver'].includes(name)
@@ -282,11 +329,11 @@ describe('RecordsService', function () {
           : null
       ),
     };
-    (global as any).UsersService = {
+    collaborators.UsersService = {
       hasRole: sinon.stub().returns(true),
       getUserWithUsername: sinon.stub().returns(of(null)),
     };
-    (global as any).WorkflowStepsService = {
+    collaborators.WorkflowStepsService = {
       getAllForRecordType: sinon.stub().returns(
         of([
           { name: 'draft', starting: true, config: { form: 'default-form' } },
@@ -314,10 +361,10 @@ describe('RecordsService', function () {
         })
       ),
     };
-    (global as any).WorkflowStepsService.getAllForRecordTypeIncludingHidden = sinon
+    collaborators.WorkflowStepsService.getAllForRecordTypeIncludingHidden = sinon
       .stub()
-      .callsFake((...args) => (global as any).WorkflowStepsService.getAllForRecordType(...args));
-    (global as any).RecordTypesService = {
+      .callsFake((...args) => collaborators.WorkflowStepsService.getAllForRecordType(...args));
+    collaborators.RecordTypesService = {
       get: sinon.stub().returns(of({ name: 'rdmp', hooks: {} })),
     };
     const recordValidationResolve = sinon.stub<[request: RecordValidationRequest], Promise<RecordValidationResult>>();
@@ -330,44 +377,89 @@ describe('RecordsService', function () {
     mockRecordValidationService = {
       resolve: recordValidationResolve,
     };
-    (global as any).RecordValidationService = mockRecordValidationService;
-    mockSails.services.recordvalidationservice = mockRecordValidationService;
-    (global as any).TranslationService = {
+    collaborators.RecordValidationService = mockRecordValidationService;
+    domain.services.recordvalidationservice = mockRecordValidationService;
+    collaborators.TranslationService = {
       t: sinon.stub().callsFake((key: string) => key),
     };
-    (global as any).SecurityEventService = {
+    collaborators.SecurityEventService = {
       emitFromRecordAudit: sinon.stub().resolves(undefined)
     };
-    (global as any).RedboxJavaStorageService = mockStorageService;
-    (global as any).SolrSearchService = mockSearchService;
 
-    // Import after mocks are set up
-    const { Services } = require('../../src/services/RecordsService');
-    RecordsService = new Services.Records();
-    RecordsService.storageService = mockStorageService;
-    RecordsService.searchService = mockSearchService;
-    RecordsService.queueService = mockQueueService;
-    RecordsService.datastreamService = mockDatastreamService;
+    const { Services } = require('../../src/records/Records');
+    const intents = new FigshareSourceIntents({
+      log: domain.log,
+      config: candidate => {
+        const id = _.get(candidate, 'metaMetadata.brandId');
+        const brand = collaborators.BrandingService.getBrandById(id);
+        return brand ? collaborators.AppConfigService?.getAppConfigurationForBrand(brand.name)?.figsharePublishing ?? null : null;
+      },
+    });
+    const translate = (value: any): any =>
+      Array.isArray(value)
+        ? value.map(translate)
+        : value && typeof value === 'object'
+          ? Object.fromEntries(
+              Object.entries(value).map(([key, item]) => [
+                { $or: 'or', $and: 'and', $in: 'in' }[key] ?? key,
+                translate(item),
+              ])
+            )
+          : value;
+    const records = {
+      async find(where: object, options?: { limit?: number }) {
+        const model = repositoryFixtures.Record;
+        let query = model?.find(translate(where));
+        if (options?.limit && query?.limit) query = query.limit(options.limit);
+        if (query?.meta) query = query.meta({ enableExperimentalDeepTargets: true });
+        const result = await query;
+        return result ?? [];
+      },
+    };
+    inputs = {
+      get config() { return domain.config; }, get log() { return domain.log; },
+      repository: { records },
+      consistency: new FormProjection(domain.log, domain.config.record),
+      evaluateContextVariables: (request: Parameters<ContextVariables['evaluateContextVariables']>[0], record: Parameters<ContextVariables['evaluateContextVariables']>[1]) =>
+        new ContextVariables(domain.config.record.contextVariables ?? {}, domain.log).evaluateContextVariables(request, record),
+      storageService: mockStorageService, datastreamService: mockDatastreamService,
+      searchService: mockSearchService, get queueService() { return domain.services.agendaqueueservice; },
+      get branding() { return collaborators.BrandingService; },
+      get recordTypes() { return collaborators.RecordTypesService; },
+      get workflows() { return collaborators.WorkflowStepsService; },
+      get forms() { return collaborators.FormsService; },
+      get users() { return collaborators.UsersService; },
+      get roles() { return collaborators.RolesService; },
+      get schema() { return domain.services.recordschemaservice; },
+      get validation() { return domain.services.recordvalidationservice ?? collaborators.RecordValidationService; },
+      get attachments() { return domain.services.attachmentmetadataservice; },
+      get translation() { return collaborators.TranslationService; },
+      stagingDisk: () => collaborators.StorageManagerService.stagingDisk(),
+      evaluateWorkflowCondition: (condition: string, context: Record<string, unknown>) => _.template(condition)(context),
+      resolveHook, prepareSourceIntent: intents.prepareSourceIntent.bind(intents),
+      wakeFigshareRecord: (oid: string) => collaborators.FigshareService.wakeFigshareRecord(oid),
+      emitSecurityEvent: (record: unknown) => collaborators.SecurityEventService.emitFromRecordAudit(record),
+    };
+    RecordsService = new Services.Records(inputs);
   });
 
   afterEach(function () {
-    cleanupServiceTestGlobals();
-    delete (global as any).Record;
-    delete (global as any).RecordType;
-    delete (global as any).WorkflowStep;
-    delete (global as any).BrandingService;
-    delete (global as any).FormsService;
-    delete (global as any).RolesService;
-    delete (global as any).UsersService;
-    delete (global as any).WorkflowStepsService;
-    delete (global as any).RecordTypesService;
-    delete (global as any).RecordValidationService;
-    delete (global as any).DomSanitizerService;
-    delete (global as any).TranslationService;
-    delete (global as any).SecurityEventService;
-    delete (global as any).RedboxJavaStorageService;
-    delete (global as any).SolrSearchService;
-    delete (globalThis as any).__w05Hooks;
+    delete repositoryFixtures.Record;
+    delete repositoryFixtures.RecordType;
+    delete repositoryFixtures.WorkflowStep;
+    delete repositoryFixtures.AttachmentMetadata;
+    delete repositoryFixtures.AttachmentAccessAudit;
+    delete collaborators.BrandingService;
+    delete collaborators.FormsService;
+    delete collaborators.RolesService;
+    delete collaborators.UsersService;
+    delete collaborators.WorkflowStepsService;
+    delete collaborators.RecordTypesService;
+    delete collaborators.RecordValidationService;
+    delete collaborators.DomSanitizerService;
+    delete collaborators.TranslationService;
+    delete collaborators.SecurityEventService;
+    delete collaborators.__w05Hooks;
     sinon.restore();
   });
 
@@ -375,23 +467,13 @@ describe('RecordsService', function () {
     for (const queueState of ['configured', 'missing configuration', 'unavailable service']) {
       it(`initializes storage and persists audits with the queue ${queueState}`, async function () {
         if (queueState === 'missing configuration') {
-          delete mockSails.config.queue;
-          delete mockSails.services.agendaqueueservice;
+          delete domain.config.queue;
+          delete domain.services.agendaqueueservice;
         } else if (queueState === 'unavailable service') {
-          delete mockSails.services.agendaqueueservice;
+          delete domain.services.agendaqueueservice;
         }
-        delete RecordsService.storageService;
-        delete RecordsService.searchService;
-        delete RecordsService.datastreamService;
-        delete RecordsService.queueService;
-        mockSails.after = sinon.stub();
-
-        RecordsService.init();
-
-        sinon.assert.calledOnce(mockSails.after);
-        const [events, onReady] = mockSails.after.firstCall.args;
-        expect(events).to.deep.equal(['hook:redbox:storage:ready', 'hook:redbox:datastream:ready', 'ready']);
-        onReady();
+        expect(RecordsService.storageService).to.equal(inputs.storageService);
+        expect(RecordsService.datastreamService).to.equal(inputs.datastreamService);
 
         expect(RecordsService.storageService).to.equal(mockStorageService);
         expect(RecordsService.datastreamService).to.equal(mockDatastreamService);
@@ -439,7 +521,8 @@ describe('RecordsService', function () {
         sinon.stub(RecordsService, 'metTriggerCondition').returns('true');
         const mutate = sinon
           .stub(RecordsService, 'mutateMetaInternal')
-          .callsFake(async (request: { mutate: (record: typeof snapshot) => unknown }) => {
+          .callsFake(async (...args: unknown[]) => {
+            const request = args[0] as { mutate: (record: typeof snapshot) => unknown };
             request.mutate(snapshot);
             return { wasPersisted: () => true, outcome: 'saved' };
           });
@@ -555,7 +638,7 @@ describe('RecordsService', function () {
         authorization: {},
       };
       mockStorageService.getMeta.resolves(_.cloneDeep(record));
-      (global as any).RecordTypesService.get.returns(of({ name: 'rdmp', hooks: {}, searchable: false }));
+      collaborators.RecordTypesService.get.returns(of({ name: 'rdmp', hooks: {}, searchable: false }));
 
       const result = await RecordsService.updateMeta(
         { id: 'brand-1' },
@@ -581,16 +664,22 @@ describe('RecordsService', function () {
       expect(RecordsService.logHeader).to.equal('RecordsService::');
     });
 
-    it('registers detached-fiber teardown on the Sails lower lifecycle', function () {
-      const supervisor = (RecordsService as any).hookExecutionSupervisor;
-      const interruptAll = sinon.spy(supervisor, 'interruptAll');
-      RecordsService.init();
-      const lowerRegistration = mockSails.on.getCalls().find((call: any) => call.args[0] === 'lower');
-
-      expect(lowerRegistration).to.not.equal(undefined);
-      lowerRegistration.args[1]();
-      expect(interruptAll.calledOnce).to.equal(true);
-      interruptAll.restore();
+    it('drains detached work on owner close', async function () {
+      const gate = Promise.withResolvers<void>();
+      const started = Promise.withResolvers<void>();
+      const name = defineHook(() => { started.resolve(); return gate.promise; });
+      RecordsService.triggerPostSaveTriggers('record-123', {}, { hooks: { onUpdate: { post: [{ function: name }] } } });
+      await started.promise;
+      let closed = false;
+      const closing = RecordsService.close().then(() => { closed = true; });
+      try {
+        await new Promise(resolve => setImmediate(resolve));
+        expect(closed).to.equal(false);
+      } finally {
+        gate.resolve();
+        await closing;
+      }
+      expect(closed).to.equal(true);
     });
   });
 
@@ -637,15 +726,15 @@ describe('RecordsService', function () {
 
   describe('getStorageService', function () {
     it('should use configured storage service', function () {
-      RecordsService.getStorageService();
+      expect(RecordsService.storageService).to.equal(inputs.storageService);
 
       expect(RecordsService.storageService).to.exist;
     });
 
-    it('should fallback to RedboxJavaStorageService when not configured', function () {
-      mockSails.config.storage = {};
+    it('keeps the injected storage service without host configuration', function () {
+      domain.config.storage = {};
 
-      RecordsService.getStorageService();
+      expect(RecordsService.storageService).to.equal(inputs.storageService);
 
       expect(RecordsService.storageService).to.equal(mockStorageService);
     });
@@ -653,7 +742,7 @@ describe('RecordsService', function () {
 
   describe('getDatastreamService', function () {
     it('should use configured datastream service', function () {
-      RecordsService.getDatastreamService();
+      expect(RecordsService.datastreamService).to.equal(inputs.datastreamService);
 
       expect(RecordsService.datastreamService).to.exist;
     });
@@ -693,10 +782,10 @@ describe('RecordsService', function () {
           viewRoles: ['Researcher'],
         },
       });
-      (global as any).UsersService.getUserWithUsername
+      collaborators.UsersService.getUserWithUsername
         .withArgs('editor')
         .returns(of({ name: 'Editor', email: 'editor@example.com' }));
-      (global as any).UsersService.getUserWithUsername
+      collaborators.UsersService.getUserWithUsername
         .withArgs('viewer')
         .returns(of({ name: 'Viewer', email: 'viewer@example.com' }));
 
@@ -724,7 +813,7 @@ describe('RecordsService', function () {
           viewRoles: [],
         },
       });
-      (global as any).UsersService.getUserWithUsername.withArgs('missing-user').returns(of(null));
+      collaborators.UsersService.getUserWithUsername.withArgs('missing-user').returns(of(null));
 
       const result = await RecordsService.getResolvedPermissionsSummary('record-123');
 
@@ -838,7 +927,7 @@ describe('RecordsService', function () {
       };
 
       // Mock RolesService.getRole to return the admin role
-      (global as any).RolesService.getRole = sinon.stub().returns(adminRole);
+      collaborators.RolesService.getRole = sinon.stub().returns(adminRole);
 
       const result = RecordsService.hasEditAccess(brand, user, [adminRole], record);
 
@@ -880,10 +969,10 @@ describe('RecordsService', function () {
       const viewerRole = { id: 'role-viewer', name: 'Viewer' };
       const creatorRole = { id: 'role-creator', name: 'Creator' };
       const user = { username: 'viewer', roles: [viewerRole] };
-      (global as any).RolesService.getRole = sinon
+      collaborators.RolesService.getRole = sinon
         .stub()
         .callsFake((_brand: unknown, name: string) => (name === 'Creator' ? creatorRole : viewerRole));
-      (global as any).WorkflowStepsService.getFirst = sinon.stub().returns(
+      collaborators.WorkflowStepsService.getFirst = sinon.stub().returns(
         of({
           name: 'draft',
           starting: true,
@@ -899,14 +988,14 @@ describe('RecordsService', function () {
     it('honours an unconditional built-in creator edit permission without trusting submitted authorization', async function () {
       const brand = { id: 'brand-1', name: 'default' };
       const user = { username: 'researcher', roles: [] };
-      (global as any).RecordTypesService.get = sinon.stub().returns(
+      collaborators.RecordTypesService.get = sinon.stub().returns(
         of({
           name: 'rdmp',
           hooks: {
             onCreate: {
               pre: [
                 {
-                  function: 'sails.services.rdmpservice.assignPermissions',
+                  function: 'record.assignPermissions',
                   options: { recordCreatorPermissions: 'view&edit' },
                 },
               ],
@@ -914,8 +1003,8 @@ describe('RecordsService', function () {
           },
         })
       );
-      (global as any).RolesService.getRole = sinon.stub().returns(null);
-      (global as any).WorkflowStepsService.getFirst = sinon.stub().returns(
+      collaborators.RolesService.getRole = sinon.stub().returns(null);
+      collaborators.WorkflowStepsService.getFirst = sinon.stub().returns(
         of({
           name: 'draft',
           starting: true,
@@ -931,14 +1020,14 @@ describe('RecordsService', function () {
     it('does not infer creator access from a conditional permission hook', async function () {
       const brand = { id: 'brand-1', name: 'default' };
       const user = { username: 'researcher', roles: [] };
-      (global as any).RecordTypesService.get = sinon.stub().returns(
+      collaborators.RecordTypesService.get = sinon.stub().returns(
         of({
           name: 'rdmp',
           hooks: {
             onCreate: {
               pre: [
                 {
-                  function: 'sails.services.rdmpservice.assignPermissions',
+                  function: 'record.assignPermissions',
                   options: {
                     recordCreatorPermissions: 'view&edit',
                     triggerCondition: '<%= record.workflow.stage == "draft" %>',
@@ -949,8 +1038,8 @@ describe('RecordsService', function () {
           },
         })
       );
-      (global as any).RolesService.getRole = sinon.stub().returns(null);
-      (global as any).WorkflowStepsService.getFirst = sinon.stub().returns(
+      collaborators.RolesService.getRole = sinon.stub().returns(null);
+      collaborators.WorkflowStepsService.getFirst = sinon.stub().returns(
         of({
           name: 'draft',
           starting: true,
@@ -968,17 +1057,17 @@ describe('RecordsService', function () {
       const adminRole = { id: 'role-admin', name: 'Admin' };
       const publisherRole = { id: 'role-publisher', name: 'Publisher' };
       const user = { username: 'admin', roles: [adminRole] };
-      (global as any).RolesService.getRole = sinon
+      collaborators.RolesService.getRole = sinon
         .stub()
         .callsFake((_brand: unknown, name: string) => (name === 'Admin' ? adminRole : publisherRole));
-      (global as any).WorkflowStepsService.getFirst = sinon.stub().returns(
+      collaborators.WorkflowStepsService.getFirst = sinon.stub().returns(
         of({
           name: 'draft',
           starting: true,
           config: { authorization: { editRoles: ['Admin'] } },
         })
       );
-      (global as any).WorkflowStepsService.get = sinon.stub().returns(
+      collaborators.WorkflowStepsService.get = sinon.stub().returns(
         of({
           name: 'published',
           config: {
@@ -999,17 +1088,17 @@ describe('RecordsService', function () {
       const adminRole = { id: 'role-admin', name: 'Admin' };
       const publisherRole = { id: 'role-publisher', name: 'Publisher' };
       const user = { username: 'admin', roles: [adminRole] };
-      (global as any).RolesService.getRole = sinon
+      collaborators.RolesService.getRole = sinon
         .stub()
         .callsFake((_brand: unknown, name: string) => (name === 'Admin' ? adminRole : publisherRole));
-      (global as any).WorkflowStepsService.getFirst = sinon.stub().returns(
+      collaborators.WorkflowStepsService.getFirst = sinon.stub().returns(
         of({
           name: 'draft',
           starting: true,
           config: { authorization: { editRoles: ['Admin'] } },
         })
       );
-      (global as any).WorkflowStepsService.get = sinon.stub().returns(
+      collaborators.WorkflowStepsService.get = sinon.stub().returns(
         of({
           name: 'published',
           config: {
@@ -1089,7 +1178,7 @@ describe('RecordsService', function () {
   describe('auditRecord', function () {
     for (const environment of ['development', 'production', 'integrationtest']) {
       it(`persists directly in ${environment} without enqueuing`, async function () {
-        mockSails.config.environment = environment;
+        domain.config.environment = environment;
         const record = {
           metadata: { title: 'Test' },
           metaMetadata: { lastSaveDate: '2026-03-01T12:00:00Z' },
@@ -1112,9 +1201,9 @@ describe('RecordsService', function () {
 
     it('persists without a queue service or queue configuration', async function () {
       RecordsService.queueService = null;
-      delete mockSails.config.queue;
-      delete mockSails.services.agendaqueueservice;
-      delete mockSails.config.record.auditing.recordAuditJobName;
+      delete domain.config.queue;
+      delete domain.services.agendaqueueservice;
+      delete domain.config.record.auditing.recordAuditJobName;
 
       await RecordsService.auditRecord('record-123', {}, {});
 
@@ -1146,7 +1235,7 @@ describe('RecordsService', function () {
 
     it('bounds a stalled audit write and logs structured failure data', async function () {
       const clock = sinon.useFakeTimers();
-      mockSails.config.record.auditing.writeTimeoutMs = 50;
+      domain.config.record.auditing.writeTimeoutMs = 50;
       mockStorageService.createRecordAudit.returns(new Promise<StorageServiceResponse>(() => {}));
       let completed = false;
       const auditing = RecordsService.auditRecord('record-123', {}, {}).then(() => {
@@ -1159,7 +1248,7 @@ describe('RecordsService', function () {
       expect(completed).to.equal(true);
       await auditing;
 
-      sinon.assert.calledWithMatch(mockSails.log.error, 'Failed to persist record audit', {
+      sinon.assert.calledWithMatch(domain.log.error, 'Failed to persist record audit', {
         event: 'record_audit_write_failed',
         redboxOid: 'record-123',
         action: 'updated',
@@ -1177,7 +1266,7 @@ describe('RecordsService', function () {
     for (const configuredTimeout of [undefined, 0, -1, 1.5, '50', NaN, Infinity, 2147483648]) {
       it(`uses the default audit deadline for an absent or invalid timeout (${configuredTimeout})`, async function () {
         const clock = sinon.useFakeTimers();
-        mockSails.config.record.auditing.writeTimeoutMs = configuredTimeout;
+        domain.config.record.auditing.writeTimeoutMs = configuredTimeout;
         mockStorageService.createRecordAudit.returns(new Promise<StorageServiceResponse>(() => {}));
         let completed = false;
         const auditing = RecordsService.auditRecord('record-123', {}, {}).then(() => {
@@ -1189,7 +1278,7 @@ describe('RecordsService', function () {
         await clock.tickAsync(1);
         expect(completed).to.equal(true);
         await auditing;
-        sinon.assert.calledWithMatch(mockSails.log.error, 'Failed to persist record audit', {
+        sinon.assert.calledWithMatch(domain.log.error, 'Failed to persist record audit', {
           timedOut: true,
           timeoutMs: 5000,
         });
@@ -1205,13 +1294,13 @@ describe('RecordsService', function () {
 
         expect(clock.countTimers()).to.equal(0);
         await clock.tickAsync(5000);
-        expect(mockSails.log.error.callCount).to.equal(fails ? 1 : 0);
+        expect(domain.log.error.callCount).to.equal(fails ? 1 : 0);
       });
     }
 
     it('handles late storage rejection after retaining the same event for durable recovery', async function () {
       const clock = sinon.useFakeTimers();
-      mockSails.config.record.auditing.writeTimeoutMs = 50;
+      domain.config.record.auditing.writeTimeoutMs = 50;
       let rejectWrite!: (error: Error) => void;
       mockStorageService.createRecordAudit.returns(
         new Promise<StorageServiceResponse>((_resolve, reject) => {
@@ -1225,21 +1314,21 @@ describe('RecordsService', function () {
       rejectWrite(new Error('late storage rejection'));
       await clock.tickAsync(0);
 
-      sinon.assert.calledOnce(mockSails.log.error);
+      sinon.assert.calledOnce(domain.log.error);
       sinon.assert.calledOnce(mockStorageService.createRecordAudit);
       sinon.assert.calledOnce(mockQueueService.now);
       expect(mockQueueService.now.firstCall.args[1]).to.equal(mockStorageService.createRecordAudit.firstCall.args[0]);
     });
 
     it('accepts the string true auditing setting', async function () {
-      mockSails.config.record.auditing.enabled = 'true';
+      domain.config.record.auditing.enabled = 'true';
       await RecordsService.auditRecord('record-123', {}, {});
       sinon.assert.calledOnce(mockStorageService.createRecordAudit);
     });
 
     for (const enabled of [false, 'false', undefined]) {
       it(`skips storage and queue when auditing is ${enabled}`, async function () {
-        mockSails.config.record.auditing.enabled = enabled;
+        domain.config.record.auditing.enabled = enabled;
         await RecordsService.auditRecord('record-123', {}, {});
         sinon.assert.notCalled(mockStorageService.createRecordAudit);
         sinon.assert.notCalled(mockQueueService.now);
@@ -1254,7 +1343,7 @@ describe('RecordsService', function () {
       expect(user.password).to.be.undefined;
       expect(user.token).to.be.undefined;
       expect(mockStorageService.createRecordAudit.firstCall.args[0].user).to.deep.equal({ username: 'testuser' });
-      const logs = mockSails.log.verbose
+      const logs = domain.log.verbose
         .getCalls()
         .map((call: sinon.SinonSpyCall) => call.args.join(' '))
         .join('\n');
@@ -1304,7 +1393,7 @@ describe('RecordsService', function () {
       await RecordsService.auditRecord('record-123', record, {});
 
       sinon.assert.notCalled(mockStorageService.createRecordAudit);
-      sinon.assert.calledWithMatch(mockSails.log.error, 'Failed to persist record audit for record-123');
+      sinon.assert.calledWithMatch(domain.log.error, 'Failed to persist record audit for record-123');
       sinon.assert.notCalled(mockQueueService.now);
     });
 
@@ -1333,9 +1422,9 @@ describe('RecordsService', function () {
 
         await RecordsService.auditRecord('record-123', {}, {});
 
-        sinon.assert.calledWithMatch(mockSails.log.error, 'Failed to persist record audit for record-123 (updated)');
-        sinon.assert.calledWithMatch(mockSails.log.error, failure.message);
-        sinon.assert.calledWithMatch(mockSails.log.error, sinon.match.string, {
+        sinon.assert.calledWithMatch(domain.log.error, 'Failed to persist record audit for record-123 (updated)');
+        sinon.assert.calledWithMatch(domain.log.error, failure.message);
+        sinon.assert.calledWithMatch(domain.log.error, sinon.match.string, {
           event: 'record_audit_write_failed',
           redboxOid: 'record-123',
           action: 'updated',
@@ -1353,7 +1442,7 @@ describe('RecordsService', function () {
 
         await RecordsService.auditRecord('record-123', {}, {});
 
-        sinon.assert.calledWithMatch(mockSails.log.error, message || 'unsuccessful record audit response');
+        sinon.assert.calledWithMatch(domain.log.error, message || 'unsuccessful record audit response');
         sinon.assert.calledOnce(mockQueueService.now);
       });
     }
@@ -1363,7 +1452,7 @@ describe('RecordsService', function () {
 
       await RecordsService.auditRecord('record-123', {}, {});
 
-      sinon.assert.calledWithMatch(mockSails.log.error, 'Storage service does not support createRecordAudit');
+      sinon.assert.calledWithMatch(domain.log.error, 'Storage service does not support createRecordAudit');
       sinon.assert.calledOnce(mockQueueService.now);
     });
 
@@ -1381,12 +1470,12 @@ describe('RecordsService', function () {
 
       expect(result).to.deep.equal({ updated: true, recordVersion: 2 });
       sinon.assert.calledOnce(mockStorageService.createRecordAudit);
-      sinon.assert.calledWithMatch(mockSails.log.error, 'audit insert failed');
+      sinon.assert.calledWithMatch(domain.log.error, 'audit insert failed');
     });
 
     it('retries the same immutable redacted event before falling back to Agenda', async function () {
       const clock = sinon.useFakeTimers();
-      mockSails.config.record.auditing.writeAttempts = 3;
+      domain.config.record.auditing.writeAttempts = 3;
       mockStorageService.createRecordAudit.rejects(new Error('temporary outage'));
       const record = { metadata: { title: 'Original' }, lastSaveDate: '2026-03-01T12:00:00Z' };
       const user = { username: 'original', password: 'secret', token: 'secret-token' };
@@ -1404,7 +1493,7 @@ describe('RecordsService', function () {
       expect(event.user).to.deep.equal({ username: 'original' });
       expect(event.occurredAt).to.equal('2026-03-01T12:00:00Z');
       for (const call of mockStorageService.createRecordAudit.getCalls()) expect(call.args[0]).to.equal(event);
-      sinon.assert.calledWithMatch(mockSails.log.warn, 'retained for durable recovery', {
+      sinon.assert.calledWithMatch(domain.log.warn, 'retained for durable recovery', {
         event: 'record_audit_recovery_queued',
         auditId: event.auditId,
       });
@@ -1412,18 +1501,18 @@ describe('RecordsService', function () {
 
     it('does not enqueue when a short retry succeeds', async function () {
       const clock = sinon.useFakeTimers();
-      mockSails.config.record.auditing.writeAttempts = 3;
+      domain.config.record.auditing.writeAttempts = 3;
       mockStorageService.createRecordAudit.onFirstCall().rejects(new Error('temporary failure'));
       const auditing = RecordsService.auditRecord('record-123', {}, {});
       await clock.tickAsync(200);
       await auditing;
       sinon.assert.calledTwice(mockStorageService.createRecordAudit);
       sinon.assert.notCalled(mockQueueService.now);
-      sinon.assert.notCalled(mockSails.log.error);
+      sinon.assert.notCalled(domain.log.error);
     });
 
     it('retains a permanently rejected direct payload once for operator recovery', async function () {
-      mockSails.config.record.auditing.writeAttempts = 3;
+      domain.config.record.auditing.writeAttempts = 3;
       mockStorageService.createRecordAudit.resolves({
         success: false,
         retryable: false,
@@ -1442,7 +1531,7 @@ describe('RecordsService', function () {
     for (const queueState of ['missing', 'rejected', 'stalled']) {
       it(`reports recovery failure without failing the saved record when the queue is ${queueState}`, async function () {
         const clock = sinon.useFakeTimers();
-        mockSails.config.record.auditing.writeTimeoutMs = 50;
+        domain.config.record.auditing.writeTimeoutMs = 50;
         mockStorageService.createRecordAudit.rejects(new Error('audit insert failed'));
         if (queueState === 'missing') RecordsService.queueService = null;
         else if (queueState === 'rejected') mockQueueService.now.rejects(new Error('queue insert failed'));
@@ -1451,17 +1540,17 @@ describe('RecordsService', function () {
         const auditing = RecordsService.auditRecord('record-123', {}, {});
         await clock.tickAsync(50);
         await auditing;
-        sinon.assert.calledWithMatch(mockSails.log.error, 'Unable to retain record audit', {
+        sinon.assert.calledWithMatch(domain.log.error, 'Unable to retain record audit', {
           event: 'record_audit_recovery_failed',
           auditId: sinon.match(/^[a-f0-9]{24}$/),
           redboxOid: 'record-123',
         });
-        sinon.assert.notCalled(mockSails.log.warn);
+        sinon.assert.notCalled(domain.log.warn);
       });
     }
 
     it('honours a configured failure-only recovery job name', async function () {
-      mockSails.config.record.auditing.recordAuditRecoveryJobName = 'CustomAuditRecovery';
+      domain.config.record.auditing.recordAuditRecoveryJobName = 'CustomAuditRecovery';
       mockStorageService.createRecordAudit.rejects(new Error('audit insert failed'));
       await RecordsService.auditRecord('record-123', {}, {});
       sinon.assert.calledOnceWithMatch(mockQueueService.now, 'CustomAuditRecovery');
@@ -1479,12 +1568,12 @@ describe('RecordsService', function () {
     };
 
     it('delivers a serialized retained event through a fresh service instance even when new audits are disabled', async function () {
-      mockSails.config.record.auditing.enabled = false;
+      domain.config.record.auditing.enabled = false;
       const recovered = JSON.parse(JSON.stringify({ attrs: { data } }));
       await RecordsService.recoverRecordAudit(recovered);
       sinon.assert.calledOnceWithExactly(mockStorageService.createRecordAudit, recovered.attrs.data);
       sinon.assert.notCalled(mockQueueService.now);
-      sinon.assert.calledWithMatch(mockSails.log.info, 'Recovered record audit', {
+      sinon.assert.calledWithMatch(domain.log.info, 'Recovered record audit', {
         event: 'record_audit_recovered',
         auditId: data.auditId,
       });
@@ -1494,7 +1583,7 @@ describe('RecordsService', function () {
       const failure = new Error('audit database unavailable');
       mockStorageService.createRecordAudit.rejects(failure);
       await assert.rejects(RecordsService.recoverRecordAudit({ attrs: { data } }), error => error === failure);
-      sinon.assert.calledWithMatch(mockSails.log.error, 'Record audit recovery will retry', {
+      sinon.assert.calledWithMatch(domain.log.error, 'Record audit recovery will retry', {
         event: 'record_audit_recovery_retry',
       });
       sinon.assert.notCalled(mockQueueService.now);
@@ -1502,16 +1591,16 @@ describe('RecordsService', function () {
 
     it('bounds a stalled queued write below its Agenda lock lifetime', async function () {
       const clock = sinon.useFakeTimers();
-      mockSails.config.record.auditing.writeTimeoutMs = 120000;
+      domain.config.record.auditing.writeTimeoutMs = 120000;
       mockStorageService.createRecordAudit.returns(new Promise(() => {}));
       const recovered = RecordsService.recoverRecordAudit({ attrs: { data } }).catch((error: unknown) => error);
       await clock.tickAsync(10000);
       expect(await recovered).to.be.instanceOf(Error);
-      sinon.assert.calledWithMatch(mockSails.log.error, 'Record audit recovery will retry');
+      sinon.assert.calledWithMatch(domain.log.error, 'Record audit recovery will retry');
     });
 
     it('pauses a permanent storage failure durably before stopping Agenda retries', async function () {
-      mockSails.config.record.auditing.writeAttempts = 3;
+      domain.config.record.auditing.writeAttempts = 3;
       mockStorageService.createRecordAudit.resolves({
         success: false,
         retryable: false,
@@ -1526,7 +1615,7 @@ describe('RecordsService', function () {
       sinon.assert.calledOnce(mockStorageService.createRecordAudit);
       sinon.assert.calledOnce(job.disable);
       sinon.assert.calledOnce(job.save);
-      sinon.assert.calledWithMatch(mockSails.log.error, 'paused for operator inspection', {
+      sinon.assert.calledWithMatch(domain.log.error, 'paused for operator inspection', {
         event: 'record_audit_recovery_quarantined',
         auditId: data.auditId,
       });
@@ -1543,22 +1632,22 @@ describe('RecordsService', function () {
       const failure = new Error('Queue unavailable');
       const job = { attrs: { data }, disable: sinon.stub().returnsThis(), save: sinon.stub().rejects(failure) };
       await assert.rejects(RecordsService.recoverRecordAudit(job), error => error === failure);
-      sinon.assert.neverCalledWithMatch(mockSails.log.error, sinon.match.string, {
+      sinon.assert.neverCalledWithMatch(domain.log.error, sinon.match.string, {
         event: 'record_audit_recovery_quarantined',
       });
-      sinon.assert.calledWithMatch(mockSails.log.error, 'delivery will retry', {
+      sinon.assert.calledWithMatch(domain.log.error, 'delivery will retry', {
         event: 'record_audit_recovery_retry',
       });
     });
 
     it('leaves permanent SQS failures unacknowledged for the backend dead-letter policy', async function () {
-      mockSails.config.agendaQueue = { options: { backend: 'sqs' }, jobs: {} };
+      domain.config.agendaQueue = { options: { backend: 'sqs' }, jobs: {} };
       mockStorageService.createRecordAudit.resolves({ success: false, retryable: false });
       const job = { attrs: { data }, disable: sinon.stub().returnsThis(), save: sinon.stub().resolves() };
       await assert.rejects(RecordsService.recoverRecordAudit(job), PermanentAuditWriteError);
       sinon.assert.notCalled(job.disable);
       sinon.assert.notCalled(job.save);
-      sinon.assert.calledWithMatch(mockSails.log.error, 'requires operator inspection', {
+      sinon.assert.calledWithMatch(domain.log.error, 'requires operator inspection', {
         event: 'record_audit_recovery_permanent_failure',
         auditId: data.auditId,
       });
@@ -1568,7 +1657,7 @@ describe('RecordsService', function () {
       it(`honours a Mongo recovery override with ${shape} job definitions`, async function () {
         const name = 'CustomAuditRecovery';
         const definition = { name, fnName: 'recordsservice.recoverRecordAudit', backend: 'mongodb' };
-        mockSails.config.agendaQueue = {
+        domain.config.agendaQueue = {
           options: { backend: 'sqs' },
           jobs: shape === 'array' ? [definition] : { [name]: definition },
         };
@@ -1577,7 +1666,7 @@ describe('RecordsService', function () {
         await assert.rejects(RecordsService.recoverRecordAudit(job), PermanentAuditWriteError);
         sinon.assert.calledOnce(job.disable);
         sinon.assert.calledOnce(job.save);
-        sinon.assert.calledWithMatch(mockSails.log.error, 'paused for operator inspection', {
+        sinon.assert.calledWithMatch(domain.log.error, 'paused for operator inspection', {
           event: 'record_audit_recovery_quarantined',
         });
       });
@@ -1585,7 +1674,7 @@ describe('RecordsService', function () {
       it(`honours an SQS recovery override with ${shape} job definitions`, async function () {
         const name = 'CustomAuditRecovery';
         const definition = { name, fnName: 'recordsservice.recoverRecordAudit', backend: 'sqs' };
-        mockSails.config.agendaQueue = {
+        domain.config.agendaQueue = {
           options: { backend: 'mongodb' },
           jobs: shape === 'array' ? [definition] : { [name]: definition },
         };
@@ -1599,7 +1688,7 @@ describe('RecordsService', function () {
 
     it('uses the last array definition for a duplicate recovery job name, as the dispatcher does', async function () {
       const name = 'CustomAuditRecovery';
-      mockSails.config.agendaQueue = {
+      domain.config.agendaQueue = {
         options: { backend: 'sqs' },
         jobs: [
           { name, fnName: 'recordsservice.recoverRecordAudit', backend: 'sqs' },
@@ -1648,7 +1737,7 @@ describe('RecordsService', function () {
   describe('storeRecordAudit', function () {
     for (const wrapped of [true, false]) {
       it(`persists a legacy ${wrapped ? 'attrs.data' : 'attrs'} payload unchanged even when new audits are disabled`, async function () {
-        mockSails.config.record.auditing.enabled = false;
+        domain.config.record.auditing.enabled = false;
         const data = {
           redboxOid: 'record-123',
           action: 'updated',
@@ -1707,8 +1796,8 @@ describe('RecordsService', function () {
         error => error === failure
       );
 
-      sinon.assert.calledWithMatch(mockSails.log.error, 'Failed to store legacy record audit for record-123');
-      sinon.assert.calledWithMatch(mockSails.log.error, failure.message);
+      sinon.assert.calledWithMatch(domain.log.error, 'Failed to store legacy record audit for record-123');
+      sinon.assert.calledWithMatch(domain.log.error, failure.message);
     });
 
     for (const message of ['audit insert failed', '']) {
@@ -1722,7 +1811,7 @@ describe('RecordsService', function () {
           /audit insert failed|unsuccessful record audit response/
         );
 
-        sinon.assert.calledWithMatch(mockSails.log.error, 'Failed to store legacy record audit for record-123');
+        sinon.assert.calledWithMatch(domain.log.error, 'Failed to store legacy record audit for record-123');
       });
     }
 
@@ -1734,7 +1823,7 @@ describe('RecordsService', function () {
         /does not support createRecordAudit/
       );
 
-      sinon.assert.calledWithMatch(mockSails.log.error, 'Failed to store legacy record audit for record-123');
+      sinon.assert.calledWithMatch(domain.log.error, 'Failed to store legacy record audit for record-123');
     });
   });
 
@@ -1745,7 +1834,7 @@ describe('RecordsService', function () {
       const response = await RecordsService.createRecordAudit(recordAudit);
 
       expect((response as any).success).to.equal(true);
-      expect((global as any).SecurityEventService.emitFromRecordAudit.calledOnceWith(recordAudit)).to.be.true;
+      expect(collaborators.SecurityEventService.emitFromRecordAudit.calledOnceWith(recordAudit)).to.be.true;
     });
 
     it('should not emit a record audit security event after soft-failed storage', async function () {
@@ -1760,7 +1849,7 @@ describe('RecordsService', function () {
       const response = await RecordsService.createRecordAudit(recordAudit);
 
       expect(response).to.equal(failedResponse);
-      expect((global as any).SecurityEventService.emitFromRecordAudit.called).to.be.false;
+      expect(collaborators.SecurityEventService.emitFromRecordAudit.called).to.be.false;
     });
   });
 
@@ -2018,7 +2107,7 @@ describe('RecordsService', function () {
         findUnresolvedByOid: sinon.stub().resolves([]),
         markMutation: sinon.stub().resolves(true),
       };
-      mockSails.services.attachmentmetadataservice = journal;
+      domain.services.attachmentmetadataservice = journal;
       mockDatastreamService.addDatastream = sinon.stub().resolves();
       mockDatastreamService.removeDatastream = sinon.stub().resolves();
       const plan = [
@@ -2056,7 +2145,7 @@ describe('RecordsService', function () {
         findUnresolvedByOid: sinon.stub().resolves([]),
         markMutation: sinon.stub().rejects(new Error('journal unavailable')),
       };
-      mockSails.services.attachmentmetadataservice = journal;
+      domain.services.attachmentmetadataservice = journal;
       mockDatastreamService.addDatastream = sinon.stub().rejects(new Error('upload failed'));
       const plan = [
         {
@@ -2073,7 +2162,7 @@ describe('RecordsService', function () {
 
       expect(result[0].status).to.equal('incomplete');
       expect(result[0].code).to.equal('attachment-generation-not-current');
-      expect(mockSails.log.error.called).to.equal(true);
+      expect(domain.log.error.called).to.equal(true);
       expect(
         (RecordsService as any).incompleteAttachmentItems(
           [{ field: 'attachments', attachmentId: 'a', operation: 'add', status: 'completed' }],
@@ -2087,7 +2176,7 @@ describe('RecordsService', function () {
 
   describe('checkRedboxRunning', function () {
     it('should return true when storage plugin is configured', async function () {
-      mockSails.config.storage = { serviceName: 'mongostorageservice' };
+      domain.config.storage = { serviceName: 'mongostorageservice' };
 
       const result = await RecordsService.checkRedboxRunning();
 
@@ -2101,13 +2190,13 @@ describe('RecordsService', function () {
         os.tmpdir(),
         `records-bootstrap-missing-${Date.now()}-${Math.random().toString(36).slice(2)}`
       );
-      mockSails.config.bootstrap = { bootstrapDataPath: missingBootstrapPath };
+      domain.config.bootstrap = { bootstrapDataPath: missingBootstrapPath };
       const createStub = sinon.stub(RecordsService, 'create');
 
       await RecordsService.bootstrapData();
 
       expect(createStub.called).to.be.false;
-      expect(mockSails.log.verbose.called).to.be.true;
+      expect(domain.log.verbose.called).to.be.true;
     });
 
     it('should create records from record-type named file arrays', async function () {
@@ -2118,12 +2207,12 @@ describe('RecordsService', function () {
         path.join(recordsPath, 'party.json'),
         JSON.stringify([{ title: 'Party one' }, { title: 'Party two' }])
       );
-      mockSails.config.bootstrap = { bootstrapDataPath: bootstrapPath };
+      domain.config.bootstrap = { bootstrapDataPath: bootstrapPath };
 
-      mockRecord.findOne.onFirstCall().returns(createQueryObject(null));
-      mockRecord.findOne.onSecondCall().returns(createQueryObject(null));
+      mockRecord.find.onFirstCall().returns(createQueryObject([]));
+      mockRecord.find.onSecondCall().returns(createQueryObject([]));
       const createStub = sinon.stub(RecordsService, 'create').resolves({ isSuccessful: () => true });
-      (global as any).RecordTypesService.get = sinon.stub().returns(of({ name: 'party', hooks: {} }));
+      collaborators.RecordTypesService.get = sinon.stub().returns(of({ name: 'party', hooks: {} }));
       try {
         await RecordsService.bootstrapData();
 
@@ -2144,12 +2233,12 @@ describe('RecordsService', function () {
     });
 
     it('seeds in shadow and enforce schema modes through a direct durable internal bypass audit', async function () {
-      mockSails.config.recordSchema = { enabled: true };
-      mockSails.config.record.auditing.enabled = false;
-      (global as any).RecordTypesService.get = sinon
+      domain.config.recordSchema = { enabled: true };
+      domain.config.record.auditing.enabled = false;
+      collaborators.RecordTypesService.get = sinon
         .stub()
         .returns(of({ name: 'party', hooks: {}, searchable: false }));
-      (global as any).RecordValidationService.resolve.resolves({
+      collaborators.RecordValidationService.resolve.resolves({
         status: 'unresolved',
         shouldBlock: true,
         mode: 'enforce',
@@ -2157,17 +2246,17 @@ describe('RecordsService', function () {
       });
       const resolveCreate = sinon.stub().rejects(new Error('structural schema resolution must be bypassed'));
       const validateResolvedArtifact = sinon.stub();
-      mockSails.services.recordschemaservice = { resolveCreate, validateResolvedArtifact };
+      domain.services.recordschemaservice = { resolveCreate, validateResolvedArtifact };
 
       for (const mode of ['shadow', 'enforce'] as const) {
         const bootstrapPath = await fs.mkdtemp(path.join(os.tmpdir(), `records-bootstrap-${mode}-`));
         const recordsPath = path.join(bootstrapPath, 'records');
         await fs.mkdir(recordsPath, { recursive: true });
         await fs.writeFile(path.join(recordsPath, 'party.json'), JSON.stringify([{ title: `${mode} seed` }]));
-        mockSails.config.bootstrap = { bootstrapDataPath: bootstrapPath };
-        mockSails.config.recordValidation = { mode };
-        mockRecord.findOne.reset();
-        mockRecord.findOne.returns(createQueryObject(null));
+        domain.config.bootstrap = { bootstrapDataPath: bootstrapPath };
+        domain.config.recordValidation = { mode };
+        mockRecord.find.reset();
+        mockRecord.find.returns(createQueryObject([]));
         mockStorageService.create.resetHistory();
         mockStorageService.createRecordAudit.resetHistory();
 
@@ -2175,7 +2264,7 @@ describe('RecordsService', function () {
           await RecordsService.bootstrapData();
 
           expect(mockStorageService.create.calledOnce, mode).to.equal(true);
-          expect((global as any).RecordValidationService.resolve.notCalled, mode).to.equal(true);
+          expect(collaborators.RecordValidationService.resolve.notCalled, mode).to.equal(true);
           expect(resolveCreate.notCalled, mode).to.equal(true);
           expect(validateResolvedArtifact.notCalled, mode).to.equal(true);
           expect(mockStorageService.createRecordAudit.calledOnce, mode).to.equal(true);
@@ -2200,9 +2289,9 @@ describe('RecordsService', function () {
       const recordsPath = path.join(bootstrapPath, 'records');
       await fs.mkdir(recordsPath, { recursive: true });
       await fs.writeFile(path.join(recordsPath, 'grant.json'), JSON.stringify([{ title: 'Grant one' }]));
-      mockSails.config.bootstrap = { bootstrapDataPath: bootstrapPath };
+      domain.config.bootstrap = { bootstrapDataPath: bootstrapPath };
 
-      mockRecord.findOne.returns(createQueryObject({ redboxOid: 'bootstrap-grant-1' }));
+      mockRecord.find.returns(createQueryObject([{ redboxOid: 'bootstrap-grant-1' }]));
       const createStub = sinon.stub(RecordsService, 'create');
       try {
         await RecordsService.bootstrapData();
@@ -2310,7 +2399,7 @@ describe('RecordsService', function () {
       mockStorageService.getCapabilities = sinon.stub().returns({
         recordConcurrency: RECORD_STORAGE_CONCURRENCY_CAPABILITY_VERSION,
       });
-      (global as any).RecordTypesService.get.returns(
+      collaborators.RecordTypesService.get.returns(
         of({ name: 'rdmp', hooks: {}, searchable: false, concurrentModification: { mode } })
       );
     };
@@ -2319,7 +2408,7 @@ describe('RecordsService', function () {
       it(`captures ${operation} ownership through direct audit persistence after record removal`, async function () {
         setMode('observe');
         sinon.stub(RecordsService, 'hasEditAccess').returns(true);
-        mockSails.config.environment = 'production';
+        domain.config.environment = 'production';
         const active = lifecycleRecord(7);
         mockStorageService.getMeta.resolves(active);
         mockStorageService.getTombstone.resolves({
@@ -2334,38 +2423,31 @@ describe('RecordsService', function () {
           mockStorageService.getTombstone.resolves(null);
           return { success: true, oid: 'record-123', applicationState: 'applied' };
         });
-        const originalGlobals = new Map([
+        const originalCollaborators = new Map([
           'SecurityEventService', 'AppConfigService', 'AgendaQueueService',
           'StorageManagerService', 'AttachmentMetadata', 'AttachmentAccessAudit',
-        ].map(key => [key, Reflect.get(globalThis, key)]));
+        ].map(key => [key, Reflect.get(collaborators, key)]));
         const emitted: Array<{ event: Record<string, unknown> }> = [];
         const attachmentAudits: Record<string, unknown>[] = [];
         const deleteFile = sinon.stub().callsFake(async () => {
           expect(await mockStorageService.getMeta('record-123')).to.equal(null);
         });
-        Object.assign(globalThis, {
-          SecurityEventService: new SecurityServices.SecurityEventService(),
-          AppConfigService: { getAppConfigurationForBrand: () => ({ siem: { enabled: true } }) },
-          AgendaQueueService: { now: async (_name: string, data: { event: Record<string, unknown> }) => { emitted.push(data); } },
-          StorageManagerService: {
-            primaryDisk: () => ({ delete: deleteFile }),
-            getMergedStorageConfig: () => ({ keyPrefix: 'attachments/' }),
-          },
-          AttachmentMetadata: { findOne: async () => null, destroy: async () => [] },
-          AttachmentAccessAudit: {
+        (Object.assign(repositoryFixtures, {AttachmentMetadata: { findOne: async () => null, destroy: async () => [] },AttachmentAccessAudit: {
             create: (data: Record<string, unknown>) => ({
               fetch: async () => {
                 attachmentAudits.push(data);
                 return data;
               },
             }),
-          },
-        });
+          }}), Object.assign(collaborators, {SecurityEventService: new SecurityServices.SecurityEventService(securityInput()),AppConfigService: { getAppConfigurationForBrand: () => ({ siem: { enabled: true } }) },AgendaQueueService: { now: async (_name: string, data: { event: Record<string, unknown> }) => { emitted.push(data); } },StorageManagerService: {
+            primaryDisk: () => ({ delete: deleteFile }),
+            getMergedStorageConfig: () => ({ keyPrefix: 'attachments/' }),
+          }}));
         if (operation !== 'soft-delete') {
           if (operation === 'destroy-deleted') mockStorageService.getMeta.resolves(null);
           mockRecord.findOne.returns(createQueryObject(null));
-          mockSails.services.attachmentmetadataservice = new AttachmentServices.AttachmentMetadataService();
-          const datastreams = new DatastreamServices.StandardDatastream();
+          domain.services.attachmentmetadataservice = attachmentFixture({ log: domain.log, emitAccessEvent: event => collaborators.SecurityEventService.emitSecurityEvent({ ...event, eventType: `attachment.${event.action}`, category: 'attachment', source: 'AttachmentMetadataService' }) });
+          const datastreams = new DatastreamServices.StandardDatastream({ disks: collaborators.StorageManagerService, forms: collaborators.FormsService, attachments: domain.services.attachmentmetadataservice, log: domain.log });
           mockDatastreamService.listDatastreams.onFirstCall().resolves([{ fileId: 'file-1' }]);
           mockDatastreamService.listDatastreams.onSecondCall().resolves([]);
           mockDatastreamService.removeDatastream.callsFake(
@@ -2392,7 +2474,7 @@ describe('RecordsService', function () {
           expect(attachmentAudits).to.have.length(operation === 'soft-delete' ? 0 : 1);
           expect(deleteFile.callCount).to.equal(operation === 'soft-delete' ? 0 : 1);
         } finally {
-          originalGlobals.forEach((value, key) => value === undefined ? Reflect.deleteProperty(globalThis, key) : Reflect.set(globalThis, key, value));
+          originalCollaborators.forEach((value, key) => value === undefined ? Reflect.deleteProperty(collaborators, key) : Reflect.set(collaborators, key, value));
         }
       });
     }
@@ -2401,7 +2483,7 @@ describe('RecordsService', function () {
       setMode('observe');
       sinon.stub(RecordsService, 'hasEditAccess').returns(true);
       sinon.stub(RecordsService, 'hasViewAccess').returns(true);
-      mockSails.config.environment = 'production';
+      domain.config.environment = 'production';
       const restored = lifecycleRecord(10);
       mockStorageService.getTombstone.resolves({
         redboxOid: 'record-123',
@@ -2415,12 +2497,12 @@ describe('RecordsService', function () {
         mockStorageService.getTombstone.resolves(null);
         return { success: true, oid: 'record-123', applicationState: 'applied' };
       });
-      const originalGlobals = new Map(
-        ['SecurityEventService', 'AppConfigService', 'AgendaQueueService'].map(key => [key, Reflect.get(globalThis, key)])
+      const originalCollaborators = new Map(
+        ['SecurityEventService', 'AppConfigService', 'AgendaQueueService'].map(key => [key, Reflect.get(collaborators, key)])
       );
       const emitted: Array<{ event: Record<string, unknown> }> = [];
-      Object.assign(globalThis, {
-        SecurityEventService: new SecurityServices.SecurityEventService(),
+      Object.assign(collaborators, {
+        SecurityEventService: new SecurityServices.SecurityEventService(securityInput()),
         AppConfigService: { getAppConfigurationForBrand: () => ({ siem: { enabled: true } }) },
         AgendaQueueService: {
           now: async (_name: string, data: { event: Record<string, unknown> }) => { emitted.push(data); },
@@ -2452,8 +2534,8 @@ describe('RecordsService', function () {
         expect(emitted[0].event.brandId).to.equal('brand-1');
         expect(emitted[0].event.eventType).to.equal('record.restored');
       } finally {
-        originalGlobals.forEach((value, key) =>
-          value === undefined ? Reflect.deleteProperty(globalThis, key) : Reflect.set(globalThis, key, value)
+        originalCollaborators.forEach((value, key) =>
+          value === undefined ? Reflect.deleteProperty(collaborators, key) : Reflect.set(collaborators, key, value)
         );
       }
     });
@@ -2635,7 +2717,7 @@ describe('RecordsService', function () {
 
     it('uses the final authoritative active reload for restore response metadata and indexing', async function () {
       setMode('observe');
-      (global as any).RecordTypesService.get.returns(
+      collaborators.RecordTypesService.get.returns(
         of({ name: 'rdmp', hooks: {}, searchable: true, concurrentModification: { mode: 'observe' } })
       );
       const tombstone = {
@@ -3161,16 +3243,13 @@ describe('RecordsService', function () {
     });
 
     it('reuses the callable resolved during hook configuration validation', async function () {
-      (global as any).hookExpressionEvaluations = 0;
+      collaborators.hookExpressionEvaluations = 0;
       const recordType = {
         hooks: {
           onUpdate: {
             pre: [
               {
-                function: `(() => {
-                globalThis.hookExpressionEvaluations += 1;
-                return (_oid, record) => record;
-              })()`,
+                function: 'test.reuse',
               },
             ],
           },
@@ -3179,9 +3258,9 @@ describe('RecordsService', function () {
       try {
         (RecordsService as any).validateHookConfiguration(recordType, ['onUpdate']);
         await RecordsService.triggerPreSaveTriggers('record-123', { metadata: {} }, recordType, 'onUpdate', {});
-        expect((global as any).hookExpressionEvaluations).to.equal(1);
+        expect(collaborators.hookExpressionEvaluations).to.equal(1);
       } finally {
-        delete (global as any).hookExpressionEvaluations;
+        delete collaborators.hookExpressionEvaluations;
       }
     });
   });
@@ -3195,12 +3274,12 @@ describe('RecordsService', function () {
           onCreate: {
             postSync: [
               {
-                function: `(_oid, hookRecord, _options, _user, response) => {
+                function: defineHook((_oid, hookRecord, _options, _user, response) => {
                 response.workspaceOid = 'workspace-1';
                 response.workspaceData = { linked: true };
                 response.oid = 'tampered';
                 return { ...hookRecord, hookOnly: true };
-              }`,
+              }),
               },
             ],
           },
@@ -3224,19 +3303,19 @@ describe('RecordsService', function () {
 
     it('preserves standalone transition pre/postSync/post ordering and response projection', async function () {
       const events: string[] = [];
-      (globalThis as any).__effectTransitionEvents = events;
+      collaborators.__effectTransitionEvents = events;
       const recordType = {
         hooks: {
           onTransitionWorkflow: {
             pre: [
-              { function: '(_oid, record) => { globalThis.__effectTransitionEvents.push("pre"); return record; }' },
+              { function: defineHook((_oid, record) => { collaborators.__effectTransitionEvents.push("pre"); return record; }) },
             ],
             postSync: [
               {
-                function: '(_oid, record) => { globalThis.__effectTransitionEvents.push("postSync"); return record; }',
+                function: defineHook((_oid, record) => { collaborators.__effectTransitionEvents.push("postSync"); return record; }),
               },
             ],
-            post: [{ function: '() => { globalThis.__effectTransitionEvents.push("post"); }' }],
+            post: [{ function: defineHook(() => { collaborators.__effectTransitionEvents.push("post"); }) }],
           },
         },
       };
@@ -3262,13 +3341,13 @@ describe('RecordsService', function () {
         expect(response.oid).to.equal('record-123');
         expect(events).to.deep.equal(['pre', 'postSync', 'post']);
       } finally {
-        delete (globalThis as any).__effectTransitionEvents;
+        delete collaborators.__effectTransitionEvents;
       }
     });
 
     it('dispatches standalone transition post hooks after a postSync soft-failure response', async function () {
       const events: string[] = [];
-      (globalThis as any).__softTransitionEvents = events;
+      collaborators.__softTransitionEvents = events;
       const recordType = {
         hooks: {
           onTransitionWorkflow: {
@@ -3276,10 +3355,10 @@ describe('RecordsService', function () {
               {
                 options: { returnType: 'response' },
                 function:
-                  '() => { globalThis.__softTransitionEvents.push("postSync"); return { success: false, message: "soft failure" }; }',
+                  defineHook(() => { collaborators.__softTransitionEvents.push("postSync"); return { success: false, message: "soft failure" }; }),
               },
             ],
-            post: [{ function: '() => { globalThis.__softTransitionEvents.push("post"); }' }],
+            post: [{ function: defineHook(() => { collaborators.__softTransitionEvents.push("post"); }) }],
           },
         },
       };
@@ -3298,7 +3377,7 @@ describe('RecordsService', function () {
         expect(response.success).to.equal(false);
         expect(events).to.deep.equal(['postSync', 'post']);
       } finally {
-        delete (globalThis as any).__softTransitionEvents;
+        delete collaborators.__softTransitionEvents;
       }
     });
   });
@@ -3311,7 +3390,7 @@ describe('RecordsService', function () {
         markMutation: sinon.stub().resolves(true),
         rebindOid: sinon.stub().resolves(),
       };
-      mockSails.services.attachmentmetadataservice = journal;
+      domain.services.attachmentmetadataservice = journal;
       mockDatastreamService.addDatastream = sinon.stub().resolves();
       mockDatastreamService.removeDatastream = sinon.stub().resolves();
       mockStorageService.updateMeta.resolves({
@@ -3324,13 +3403,13 @@ describe('RecordsService', function () {
         metaMetadata: { type: 'rdmp', form: 'default-form', brandId: 'brand-1' },
         metadata: { attachments: [] },
       });
-      (global as any).FormsService.getFormByName.returns(
+      collaborators.FormsService.getFormByName.returns(
         of({
           name: 'default-form',
           configuration: { attachmentFields: ['attachments'] },
         })
       );
-      (global as any).RecordTypesService.get.returns(of({ name: 'rdmp', hooks: {}, searchable: false }));
+      collaborators.RecordTypesService.get.returns(of({ name: 'rdmp', hooks: {}, searchable: false }));
 
       const result = await RecordsService.updateMeta(
         { id: 'brand-1' },
@@ -3366,7 +3445,7 @@ describe('RecordsService', function () {
         markMutation: sinon.stub().resolves(true),
         rebindOid: sinon.stub().resolves(),
       };
-      mockSails.services.attachmentmetadataservice = journal;
+      domain.services.attachmentmetadataservice = journal;
       mockDatastreamService.addDatastream = sinon.stub().resolves();
       mockDatastreamService.removeDatastream = sinon.stub().resolves();
       mockStorageService.updateMeta.resolves({
@@ -3379,13 +3458,13 @@ describe('RecordsService', function () {
         metaMetadata: { type: 'rdmp', form: 'default-form', brandId: 'brand-1' },
         metadata: { attachments: [{ attachmentId: 'attachment-1', fileId: 'old-file', pending: false }] },
       });
-      (global as any).FormsService.getFormByName.returns(
+      collaborators.FormsService.getFormByName.returns(
         of({
           name: 'default-form',
           configuration: { attachmentFields: ['attachments'] },
         })
       );
-      (global as any).RecordTypesService.get.returns(of({ name: 'rdmp', hooks: {}, searchable: false }));
+      collaborators.RecordTypesService.get.returns(of({ name: 'rdmp', hooks: {}, searchable: false }));
 
       const result = await RecordsService.updateMeta(
         { id: 'brand-1' },
@@ -3424,7 +3503,7 @@ describe('RecordsService', function () {
         markMutation: sinon.stub().resolves(true),
         rebindOid: sinon.stub().resolves(),
       };
-      mockSails.services.attachmentmetadataservice = journal;
+      domain.services.attachmentmetadataservice = journal;
       mockDatastreamService.addDatastream = sinon.stub().resolves();
       mockDatastreamService.removeDatastream = sinon.stub().resolves();
       mockStorageService.updateMeta.resolves({
@@ -3440,13 +3519,13 @@ describe('RecordsService', function () {
           attachments: [{ attachmentId: 'attachment-1', fileId: 'old-file', pending: false }],
         },
       });
-      (global as any).FormsService.getFormByName.returns(
+      collaborators.FormsService.getFormByName.returns(
         of({
           name: 'default-form',
           configuration: { attachmentFields: ['attachments'] },
         })
       );
-      (global as any).RecordTypesService.get.returns(of({ name: 'rdmp', hooks: {}, searchable: false }));
+      collaborators.RecordTypesService.get.returns(of({ name: 'rdmp', hooks: {}, searchable: false }));
 
       const result = await RecordsService.updateMeta(
         { id: 'brand-1' },
@@ -3508,7 +3587,7 @@ describe('RecordsService', function () {
       mockStorageService.getCapabilities = sinon.stub().returns({
         recordConcurrency: RECORD_STORAGE_CONCURRENCY_CAPABILITY_VERSION,
       });
-      (global as any).RecordTypesService.get.returns(
+      collaborators.RecordTypesService.get.returns(
         of({
           name: 'rdmp',
           hooks,
@@ -3572,7 +3651,7 @@ describe('RecordsService', function () {
         metadata: { title: 'Local', relatedMetadata: { local: true } },
         relatedMetadata: { activities: { status: 'empty', records: [], issues: [] } },
       };
-      mockSails.config.record.auditing.enabled = true;
+      domain.config.record.auditing.enabled = true;
       mockStorageService.setRecordFields = sinon.stub().resolves({ updated: true });
       mockStorageService.getMeta.resolves(candidate);
       await RecordsService.setRecordFields('record-123', { 'metadata.title': 'Local' }, 4, ['metadata.title'], {});
@@ -3613,7 +3692,7 @@ describe('RecordsService', function () {
     });
 
     it('enforces strict missing while observe and last-write-wins accept tokenless writes', async function () {
-      const validator = (global as any).RecordValidationService.resolve as sinon.SinonStub;
+      const validator = collaborators.RecordValidationService.resolve as sinon.SinonStub;
 
       installMode('strict');
       mockStorageService.getMeta.resolves(record());
@@ -3652,7 +3731,7 @@ describe('RecordsService', function () {
 
     it('rejects a tokenless draft edit racing publication when only save guards are configured', async function () {
       installMode('last-write-wins');
-      (global as any).RecordTypesService.get.returns(of({
+      collaborators.RecordTypesService.get.returns(of({
         name: 'rdmp',
         workflowGuards: { saves: { published: { roles: ['Publisher'] } } },
       }));
@@ -3683,7 +3762,7 @@ describe('RecordsService', function () {
         prepareMutations: sinon.stub(),
         markMutation: sinon.stub(),
       };
-      mockSails.services.attachmentmetadataservice = journal;
+      domain.services.attachmentmetadataservice = journal;
 
       const result = await update(record(3, 'Unauthorized', false), { expectedRevision: 3 });
 
@@ -3691,8 +3770,8 @@ describe('RecordsService', function () {
       expect(result.problems[0].kind).to.equal('authorization');
       expect(result.concurrency).to.equal(undefined);
       expect(JSON.stringify(result)).not.to.contain('Private');
-      expect((global as any).RecordTypesService.get.notCalled).to.equal(true);
-      expect((global as any).RecordValidationService.resolve.notCalled).to.equal(true);
+      expect(collaborators.RecordTypesService.get.notCalled).to.equal(true);
+      expect(collaborators.RecordValidationService.resolve.notCalled).to.equal(true);
       expect(journal.findUnresolvedByOid.notCalled).to.equal(true);
       expect(mockStorageService.updateMeta.notCalled).to.equal(true);
     });
@@ -3703,7 +3782,7 @@ describe('RecordsService', function () {
         prepareMutations: sinon.stub(),
         markMutation: sinon.stub(),
       };
-      mockSails.services.attachmentmetadataservice = journal;
+      domain.services.attachmentmetadataservice = journal;
       installMode('strict');
       mockStorageService.getMeta.resolves(record());
       mockDatastreamService.addDatastream = sinon.stub().resolves();
@@ -3732,7 +3811,7 @@ describe('RecordsService', function () {
       expect(fingerprint.problems[0].issues[0].code).to.equal('form-definition-changed');
       expect(fingerprint.concurrency?.formFingerprint).to.match(/^sha256:[0-9a-f]{64}$/);
       expect(fingerprint.concurrency?.formFingerprint).not.to.equal(`sha256:${'0'.repeat(64)}`);
-      expect((global as any).RecordValidationService.resolve.notCalled).to.equal(true);
+      expect(collaborators.RecordValidationService.resolve.notCalled).to.equal(true);
       expect(journal.findUnresolvedByOid.notCalled).to.equal(true);
       expect(mockStorageService.updateMeta.notCalled).to.equal(true);
       expect(mockDatastreamService.addDatastream.notCalled).to.equal(true);
@@ -3759,13 +3838,13 @@ describe('RecordsService', function () {
         branding: 'brand-1',
         configuration: { componentDefinitions: [] },
       };
-      (global as any).FormsService.getFormByName.returns(of(deliveredForm));
+      collaborators.FormsService.getFormByName.returns(of(deliveredForm));
       const issued = await RecordsService.getRecordFormFingerprint(stored, recordType, deliveredForm);
       expect(issued).to.match(/^sha256:[0-9a-f]{64}$/);
 
       // Save recomputation resolves the same authoritative form identity and
       // contract again, producing exactly the value issued at delivery.
-      (global as any).FormsService.getFormByName.resetHistory();
+      collaborators.FormsService.getFormByName.resetHistory();
       const result = await update(record(4, 'Fingerprinted edit'), {
         expectedRevision: 4,
         formFingerprint: issued,
@@ -3773,7 +3852,7 @@ describe('RecordsService', function () {
 
       expect(result.outcome).to.equal('saved');
       expect(result.concurrency?.formFingerprint).to.equal(issued);
-      expect((global as any).FormsService.getFormByName.getCall(0).args.slice(0, 3)).to.deep.equal([
+      expect(collaborators.FormsService.getFormByName.getCall(0).args.slice(0, 3)).to.deep.equal([
         'default-form',
         true,
         'brand-1',
@@ -3781,13 +3860,14 @@ describe('RecordsService', function () {
     });
 
     describe('route-authorised finalise saves', () => {
-      let stored;
-      let sourceForm;
-      let recordType;
-      let steps;
-      let grant;
-      let issued;
-      let writes;
+      let stored: ReturnType<typeof record> & { metadata: { primaryActivity?: string } };
+      let sourceForm: any;
+      let recordType: any;
+      let steps: Array<{ name: string; hidden?: boolean; config: any }>;
+      type MutableGrant = { -readonly [K in keyof import('../../src/RecordRouteForm').RecordRouteForm]: import('../../src/RecordRouteForm').RecordRouteForm[K] };
+      let grant: MutableGrant;
+      let issued: string;
+      let writes: any[];
 
       beforeEach(async () => {
         installMode('strict');
@@ -3821,13 +3901,13 @@ describe('RecordsService', function () {
             },
           },
         ];
-        (global as any).RecordTypesService.get.returns(of(recordType));
-        (global as any).WorkflowStepsService.get.callsFake((_type, name) => of(steps.find(step => step.name === name)));
-        (global as any).WorkflowStepsService.getAllForRecordType.returns(of(steps.filter(step => !step.hidden)));
-        (global as any).WorkflowStepsService.getAllForRecordTypeIncludingHidden = sinon
+        collaborators.RecordTypesService.get.returns(of(recordType));
+        collaborators.WorkflowStepsService.get.callsFake((_type: unknown, name: string) => of(steps.find(step => step.name === name)));
+        collaborators.WorkflowStepsService.getAllForRecordType.returns(of(steps.filter(step => !step.hidden)));
+        collaborators.WorkflowStepsService.getAllForRecordTypeIncludingHidden = sinon
           .stub()
           .callsFake(() => of(steps));
-        (global as any).FormsService.getFormByName.callsFake(name =>
+        collaborators.FormsService.getFormByName.callsFake((name: string) =>
           of(
             name === sourceForm.name
               ? sourceForm
@@ -3840,7 +3920,7 @@ describe('RecordsService', function () {
         );
         mockStorageService.getMeta.callsFake(async () => _.cloneDeep(stored));
         writes = [];
-        mockStorageService.updateMeta.callsFake(async (_brand, oid, candidate, _user, options) => {
+        mockStorageService.updateMeta.callsFake(async (_brand: any, oid: string, candidate: any, _user: any, options: any) => {
           expect(options.precondition).to.deep.equal({ requireRevision: true, expectedRevision: stored.revision });
           stored = { ..._.cloneDeep(candidate), redboxOid: oid, revision: stored.revision + 1 };
           writes.push(_.cloneDeep(stored));
@@ -3874,8 +3954,8 @@ describe('RecordsService', function () {
       const save = (
         revision = 4,
         fingerprint = issued,
-        routeForm = grant,
-        routeFamily = 'browser',
+        routeForm: MutableGrant | null = grant,
+        routeFamily: RecordSaveContext['routeFamily'] = 'browser',
         targetStep = 'finalised',
         metadata: Record<string, unknown> = { title: 'Finalised title' },
         options: { recordToSave?: ReturnType<typeof record>; saveRequestId?: string } = {}
@@ -3894,7 +3974,7 @@ describe('RecordsService', function () {
             routeFamily,
             operation: 'transition',
             targetStep,
-            routeForm,
+            routeForm: routeForm ?? undefined,
             concurrency: { entityTagSupplied: true, expectedRevision: revision, formFingerprint: fingerprint },
           })
         );
@@ -3902,8 +3982,8 @@ describe('RecordsService', function () {
       it('applies the destination form write policy when transitioning to a historical stage', async () => {
         recordType.definitionSettings = { enforceFormWritePolicy: true };
         // The destination stage still resolves from storage but is gone from configuration.
-        (sails.config as any).workflow = { rdmp: { draft: { config: { form: 'default-form' } } } };
-        (global as any).FormsService.getFormByName.callsFake(name => of(name === sourceForm.name ? sourceForm : {
+        (domain.config as any).workflow = { rdmp: { draft: { config: { form: 'default-form' } } } };
+        collaborators.FormsService.getFormByName.callsFake((name: string) => of(name === sourceForm.name ? sourceForm : {
           name, branding: 'brand-1', configuration: { type: 'rdmp', componentDefinitions: [],
             ...(name === 'rdmp-finalised' ? { metadataWritePolicy: { scratch: { transient: true } } } : {}) },
         }));
@@ -3915,7 +3995,7 @@ describe('RecordsService', function () {
           expect(writes[0].metadata).to.not.have.property('scratch');
           expect(writes[0].metadata.title).to.equal('Finalised title');
         } finally {
-          delete (sails.config as any).workflow;
+          delete (domain.config as any).workflow;
         }
       });
 
@@ -3930,7 +4010,7 @@ describe('RecordsService', function () {
               { name: 'source', component: { class: 'RelatedObjectDataComponent', config: { relationId: 'activity' } } },
             ];
             sourceForm.configuration.componentDefinitions = source === 'route' ? definitions : [];
-            (global as any).FormsService.getFormByName.callsFake(name => of(name === sourceForm.name ? sourceForm : {
+            collaborators.FormsService.getFormByName.callsFake((name: string) => of(name === sourceForm.name ? sourceForm : {
               name, branding: 'brand-1', configuration: { type: 'rdmp', componentDefinitions:
                 (name === 'default-form' && source === 'stored') || (name === 'rdmp-finalised' && compatible)
                   ? definitions : [] },
@@ -4048,7 +4128,7 @@ describe('RecordsService', function () {
           mockStorageService.getMeta.callsFake(async (oid: string) => _.cloneDeep(records.get(oid)));
           const firstWriteReached = Promise.withResolvers<void>();
           const releaseFirstWrite = Promise.withResolvers<void>();
-          mockStorageService.updateMeta.callsFake(async (_brand, oid: string, candidate, _user, options) => {
+          mockStorageService.updateMeta.callsFake(async (_brand: any, oid: string, candidate: any, _user: any, options: any) => {
             if (oid === stored.redboxOid) {
               firstWriteReached.resolve();
               await releaseFirstWrite.promise;
@@ -4075,7 +4155,7 @@ describe('RecordsService', function () {
           try {
             await Promise.race([
               firstWriteReached.promise,
-              firstSave.then(result => assert.fail(`First save completed before the write barrier: ${result.outcome}`)),
+              firstSave.then((result: { outcome: string }) => assert.fail(`First save completed before the write barrier: ${result.outcome}`)),
             ]);
             secondResult = await save(8, secondIssued, null, 'browser', 'draft', { title: 'Second' }, {
               recordToSave: second,
@@ -4122,14 +4202,14 @@ describe('RecordsService', function () {
       });
 
       it('validates a no-target named save through its authorized source form without changing stored identity', async () => {
-        mockSails.config.recordValidation = { mode: 'enforce', timeoutMs: 5_000 };
-        mockSails.config.validators = { definitions: formValidatorsSharedDefinitions };
+        domain.config.recordValidation = { mode: 'enforce', timeoutMs: 5_000 };
+        domain.config.validators = { definitions: formValidatorsSharedDefinitions };
         sourceForm.configuration.name = sourceForm.name;
         sourceForm.configuration.validationOperations = { submit: { enabledValidationGroups: [] } };
-        mockSails.services.recordvalidationservice = new RecordValidationServices.RecordValidation({
+        domain.services.recordvalidationservice = createValidation({
           loadRecordType: async () => recordType,
           loadWorkflowSteps: async () => steps,
-          loadForm: async name => firstValueFrom(FormsService.getFormByName(name, true, 'brand-1')),
+          loadForm: async name => firstValueFrom<FormAttributes>(collaborators.FormsService.getFormByName(name, true, 'brand-1')),
         });
         issued = grant.fingerprint = routeFormFingerprint(
           (await RecordsService.getRecordFormFingerprint(
@@ -4364,7 +4444,7 @@ describe('RecordsService', function () {
       );
 
       expect(fingerprint).to.equal(undefined);
-      expect((global as any).FormsService.getFormByName.notCalled).to.equal(true);
+      expect(collaborators.FormsService.getFormByName.notCalled).to.equal(true);
     });
 
     it('binds centralized opted-in relations only for forms that declare them', async function () {
@@ -4377,7 +4457,7 @@ describe('RecordsService', function () {
       const legacy = await RecordsService.getRecordFormFingerprint(stored, recordType, deliveredForm);
       // Forms without related display declarations hash the configuration contract directly.
       const { formatRecordFormFingerprint } = require('../../src/RecordFormFingerprint');
-      const steps = await (await import('rxjs')).firstValueFrom((global as any).WorkflowStepsService.getAllForRecordTypeIncludingHidden(recordType)) as any[];
+      const steps = await (await import('rxjs')).firstValueFrom(collaborators.WorkflowStepsService.getAllForRecordTypeIncludingHidden(recordType)) as any[];
       const expected = formatRecordFormFingerprint({
         recordType: 'rdmp', recordValidation: undefined,
         currentWorkflow: { stage: stored.workflow.stage, form: 'default-form' },
@@ -4385,8 +4465,8 @@ describe('RecordsService', function () {
           hidden: step.hidden === true, config: step.config ?? {} })).sort((a, b) => a.name.localeCompare(b.name)),
         form: { name: deliveredForm.name, branding: deliveredForm.branding,
           configuration: { ...deliveredForm.configuration, type: String(stored.metaMetadata.type ?? recordType.name).trim() } },
-        reusableFormDefinitions: mockSails.config.reusableFormDefinitions ?? {},
-        validatorDefinitions: mockSails.config.validators?.definitions ?? [],
+        reusableFormDefinitions: domain.config.reusableFormDefinitions ?? {},
+        validatorDefinitions: domain.config.validators?.definitions ?? [],
       });
       expect(legacy).to.equal(expected);
       relatedTo[0].resolution.metadataFields = ['/startDate'];
@@ -4409,18 +4489,18 @@ describe('RecordsService', function () {
       installMode('strict');
       const stored = record();
       const recordType = { name: 'rdmp', hooks: {}, searchable: false };
-      (global as any).FormsService.getFormByName.callsFake((name: string) =>
+      collaborators.FormsService.getFormByName.callsFake((name: string) =>
         of({ id: `${name}-id`, name, branding: 'brand-1', configuration: { name } })
       );
 
       const current = await RecordsService.getRecordFormFingerprint(stored, recordType);
 
       expect(current).to.match(/^sha256:[0-9a-f]{64}$/);
-      expect((global as any).FormsService.getFormByName.alwaysCalledWith('default-form', true, 'brand-1')).to.equal(
+      expect(collaborators.FormsService.getFormByName.alwaysCalledWith('default-form', true, 'brand-1')).to.equal(
         true
       );
 
-      (global as any).WorkflowStepsService.getAllForRecordType.returns(
+      collaborators.WorkflowStepsService.getAllForRecordType.returns(
         of([
           { name: 'draft', starting: true, config: { form: 'default-form' } },
           { name: 'published', config: { form: 'changed-published-form' } },
@@ -4435,7 +4515,7 @@ describe('RecordsService', function () {
       const stored = record();
       const recordType = { name: 'rdmp', hooks: {}, searchable: false };
       const deployedValidator = { ...formValidatorsSharedDefinitions[0] };
-      mockSails.config.validators = { definitions: [deployedValidator] };
+      domain.config.validators = { definitions: [deployedValidator] };
       mockStorageService.getMeta.resolves(stored);
       const issued = await RecordsService.getRecordFormFingerprint(stored, recordType);
       expect(issued).to.match(/^sha256:[0-9a-f]{64}$/);
@@ -4461,7 +4541,7 @@ describe('RecordsService', function () {
           attachments: [{ attachmentId: 'attachment-1', fileId: 'staged-1', pending: true }],
         },
       };
-      (global as any).FormsService.getFormByName.returns(
+      collaborators.FormsService.getFormByName.returns(
         of({
           name: 'default-form',
           configuration: { attachmentFields: ['attachments'] },
@@ -4472,7 +4552,7 @@ describe('RecordsService', function () {
         prepareMutations: sinon.stub().resolves(),
         markMutation: sinon.stub().resolves(true),
       };
-      mockSails.services.attachmentmetadataservice = journal;
+      domain.services.attachmentmetadataservice = journal;
       mockDatastreamService.addDatastream = sinon.stub().resolves();
       mockDatastreamService.removeDatastream = sinon.stub().resolves();
       mockStorageService.getMeta.onFirstCall().resolves(stored);
@@ -4485,7 +4565,7 @@ describe('RecordsService', function () {
       const reached = new Promise<void>(resolve => {
         validationReached = resolve;
       });
-      (global as any).RecordValidationService.resolve.callsFake(async () => {
+      collaborators.RecordValidationService.resolve.callsFake(async () => {
         validationReached();
         await barrier;
         return allowValidation();
@@ -4570,10 +4650,10 @@ describe('RecordsService', function () {
     });
 
     it('keeps completed attachment facts and stops post-sync after attachment-reference CAS loss', async function () {
-      (globalThis as any).__concurrencyPostSyncRan = false;
+      collaborators.__concurrencyPostSyncRan = false;
       installMode('strict', {
         onUpdate: {
-          postSync: [{ function: '() => { globalThis.__concurrencyPostSyncRan = true; return {}; }' }],
+          postSync: [{ function: defineHook(() => { collaborators.__concurrencyPostSyncRan = true; return {}; }) }],
         },
       });
       const stored = {
@@ -4586,7 +4666,7 @@ describe('RecordsService', function () {
           attachments: [{ attachmentId: 'attachment-1', fileId: 'staged-1', pending: true }],
         },
       };
-      (global as any).FormsService.getFormByName.returns(
+      collaborators.FormsService.getFormByName.returns(
         of({
           id: 'form-1',
           name: 'default-form',
@@ -4599,7 +4679,7 @@ describe('RecordsService', function () {
         prepareMutations: sinon.stub().resolves(),
         markMutation: sinon.stub().resolves(true),
       };
-      mockSails.services.attachmentmetadataservice = journal;
+      domain.services.attachmentmetadataservice = journal;
       mockDatastreamService.addDatastream = sinon.stub().resolves();
       mockDatastreamService.removeDatastream = sinon.stub().resolves();
       mockStorageService.getMeta.onFirstCall().resolves(stored);
@@ -4638,9 +4718,9 @@ describe('RecordsService', function () {
         requireRevision: true,
         expectedRevision: 5,
       });
-      expect((globalThis as any).__concurrencyPostSyncRan).to.equal(false);
+      expect(collaborators.__concurrencyPostSyncRan).to.equal(false);
       expect(mockStorageService.updateMeta.callCount).to.equal(2);
-      delete (globalThis as any).__concurrencyPostSyncRan;
+      delete collaborators.__concurrencyPostSyncRan;
     });
 
     it('holds completed physical work when attachment-reference persistence is unknown', async function () {
@@ -4652,7 +4732,7 @@ describe('RecordsService', function () {
           attachments: [{ attachmentId: 'attachment-1', fileId: 'staged-1', pending: true }],
         },
       };
-      (global as any).FormsService.getFormByName.returns(
+      collaborators.FormsService.getFormByName.returns(
         of({
           name: 'default-form',
           configuration: { attachmentFields: ['attachments'] },
@@ -4663,7 +4743,7 @@ describe('RecordsService', function () {
         prepareMutations: sinon.stub().resolves(),
         markMutation: sinon.stub().resolves(true),
       };
-      mockSails.services.attachmentmetadataservice = journal;
+      domain.services.attachmentmetadataservice = journal;
       mockDatastreamService.addDatastream = sinon.stub().resolves();
       mockDatastreamService.removeDatastream = sinon.stub().resolves();
       mockStorageService.getMeta.onFirstCall().resolves(stored);
@@ -4706,17 +4786,17 @@ describe('RecordsService', function () {
     });
 
     it('chains post-sync from the primary revision and reports a later CAS loss as a warning', async function () {
-      (globalThis as any).__concurrencyDetachedPostRan = false;
+      collaborators.__concurrencyDetachedPostRan = false;
       installMode('strict', {
         onUpdate: {
           postSync: [
             {
-              function: '(_oid, value) => ({ ...value, relatedMetadata: {}, metadata: { title: "post-sync" } })',
+              function: defineHook((_oid, value) => ({ ...value, relatedMetadata: {}, metadata: { title: "post-sync" } })),
             },
           ],
           post: [
             {
-              function: '() => { globalThis.__concurrencyDetachedPostRan = true; }',
+              function: defineHook(() => { collaborators.__concurrencyDetachedPostRan = true; }),
             },
           ],
         },
@@ -4752,8 +4832,8 @@ describe('RecordsService', function () {
         expectedRevision: 5,
       });
       expect(result.concurrency).to.include({ revision: 6, currentRevision: 6 });
-      expect((globalThis as any).__concurrencyDetachedPostRan).to.equal(false);
-      delete (globalThis as any).__concurrencyDetachedPostRan;
+      expect(collaborators.__concurrencyDetachedPostRan).to.equal(false);
+      delete collaborators.__concurrencyDetachedPostRan;
     });
 
     it('holds prepared attachments on an unknown primary result and performs no physical work', async function () {
@@ -4765,7 +4845,7 @@ describe('RecordsService', function () {
           attachments: [{ attachmentId: 'attachment-1', fileId: 'staged-1', pending: true }],
         },
       };
-      (global as any).FormsService.getFormByName.returns(
+      collaborators.FormsService.getFormByName.returns(
         of({
           name: 'default-form',
           configuration: { attachmentFields: ['attachments'] },
@@ -4776,7 +4856,7 @@ describe('RecordsService', function () {
         prepareMutations: sinon.stub().resolves(),
         markMutation: sinon.stub().resolves(true),
       };
-      mockSails.services.attachmentmetadataservice = journal;
+      domain.services.attachmentmetadataservice = journal;
       mockDatastreamService.addDatastream = sinon.stub().resolves();
       mockDatastreamService.removeDatastream = sinon.stub().resolves();
       mockStorageService.getMeta.resolves(stored);
@@ -4812,7 +4892,7 @@ describe('RecordsService', function () {
           attachments: [{ attachmentId: 'attachment-1', fileId: 'stable-staged-file', pending: true }],
         },
       };
-      (global as any).FormsService.getFormByName.returns(
+      collaborators.FormsService.getFormByName.returns(
         of({
           name: 'default-form',
           configuration: { attachmentFields: ['attachments'] },
@@ -4823,7 +4903,7 @@ describe('RecordsService', function () {
         prepareMutations: sinon.stub().resolves(),
         markMutation: sinon.stub().resolves(true),
       };
-      mockSails.services.attachmentmetadataservice = journal;
+      domain.services.attachmentmetadataservice = journal;
       mockDatastreamService.addDatastream = sinon.stub().resolves();
       mockDatastreamService.removeDatastream = sinon.stub().resolves();
       mockStorageService.getMeta.onCall(0).resolves(initial);
@@ -4901,7 +4981,7 @@ describe('RecordsService', function () {
         ...record(5),
         metadata: { attachments: [pendingAttachment] },
       };
-      (global as any).FormsService.getFormByName.returns(
+      collaborators.FormsService.getFormByName.returns(
         of({
           name: 'default-form',
           configuration: { attachmentFields: ['attachments'] },
@@ -4922,7 +5002,7 @@ describe('RecordsService', function () {
         prepareMutations: sinon.stub().resolves(),
         markMutation: sinon.stub().resolves(true),
       };
-      mockSails.services.attachmentmetadataservice = journal;
+      domain.services.attachmentmetadataservice = journal;
       mockDatastreamService.addDatastream = sinon.stub().resolves();
       mockDatastreamService.removeDatastream = sinon.stub().resolves();
       mockStorageService.getMeta.onFirstCall().resolves(stored);
@@ -4975,6 +5055,7 @@ describe('RecordsService', function () {
       const claims = [
         {
           oid: 'active-record',
+          actorId: 'actor-1', brandId: 'brand-1', phase: 'checking',
           attachmentId: 'active-attachment',
           fileId: 'active-file',
           generation: 'old-1',
@@ -4982,6 +5063,7 @@ describe('RecordsService', function () {
         },
         {
           oid: 'retry-record',
+          actorId: 'actor-1', brandId: 'brand-1', phase: 'checking',
           attachmentId: 'retry-attachment',
           fileId: 'retry-file',
           generation: 'old-2',
@@ -4989,6 +5071,7 @@ describe('RecordsService', function () {
         },
         {
           oid: 'abandoned-record',
+          actorId: 'actor-1', brandId: 'brand-1', phase: 'checking',
           attachmentId: 'abandoned-attachment',
           fileId: 'abandoned-file',
           generation: 'old-3',
@@ -4996,6 +5079,7 @@ describe('RecordsService', function () {
         },
         {
           oid: 'failed-record',
+          actorId: 'actor-1', brandId: 'brand-1', phase: 'checking',
           attachmentId: 'failed-attachment',
           fileId: 'private-provider-token',
           generation: 'old-4',
@@ -5019,8 +5103,8 @@ describe('RecordsService', function () {
               : []
           ),
       };
-      mockSails.services.attachmentmetadataservice = journal;
-      mockSails.config.record.attachments = { stagingExpiryMs: 60_000 };
+      domain.services.attachmentmetadataservice = journal;
+      domain.config.record.attachments = { stagingExpiryMs: 60_000 };
       mockStorageService.getMeta.callsFake(async (oid: string) =>
         oid === 'active-record'
           ? {
@@ -5044,6 +5128,9 @@ describe('RecordsService', function () {
       expect(
         mockDatastreamService.removeStagedDatastream.getCalls().map((call: sinon.SinonSpyCall) => call.args[0])
       ).to.deep.equal(['abandoned-file', 'private-provider-token']);
+      expect(mockDatastreamService.removeStagedDatastream.args).to.deep.equal(
+        claims.slice(2).map(({ fileId, oid, actorId, brandId }) => [fileId, { oid, actorId, brandId }])
+      );
       expect(journal.completeStagingCleanup.calledOnceWithExactly(claims[2])).to.equal(true);
       expect(mockStorageService.updateMeta.notCalled).to.equal(true);
       expect(mockStorageService.create.notCalled).to.equal(true);
@@ -5059,8 +5146,8 @@ describe('RecordsService', function () {
         journal.authorizeStagingCleanup.firstCall.calledBefore(mockDatastreamService.removeStagedDatastream.firstCall)
       ).to.equal(true);
       const cleanupLogs = JSON.stringify([
-        ...mockSails.log.info.getCalls().map((call: sinon.SinonSpyCall) => call.args),
-        ...mockSails.log.warn.getCalls().map((call: sinon.SinonSpyCall) => call.args),
+        ...domain.log.info.getCalls().map((call: sinon.SinonSpyCall) => call.args),
+        ...domain.log.warn.getCalls().map((call: sinon.SinonSpyCall) => call.args),
       ]);
       expect(cleanupLogs).not.to.contain('private-provider-token');
       expect(cleanupLogs).not.to.contain('/private/provider/path');
@@ -5086,7 +5173,7 @@ describe('RecordsService', function () {
         recoverStagingCleanup: sinon.stub().resolves('retained'),
         findUnresolvedByStagingFileId: sinon.stub().resolves([]),
       };
-      mockSails.services.attachmentmetadataservice = journal;
+      domain.services.attachmentmetadataservice = journal;
       mockStorageService.getMeta.resolves({ metadata: { partial: true } });
       mockDatastreamService.removeStagedDatastream = sinon.stub().resolves();
 
@@ -5110,16 +5197,16 @@ describe('RecordsService', function () {
       hooks: { onCreate: { pre: [{ function: 'FigshareService.validateFigshareRecord' }] } },
     };
     beforeEach(function () {
-      previousConfig = Reflect.get(globalThis, 'AppConfigService');
-      previousFigshare = Reflect.get(globalThis, 'FigshareService');
+      previousConfig = Reflect.get(collaborators, 'AppConfigService');
+      previousFigshare = Reflect.get(collaborators, 'FigshareService');
       const { FigsharePublishing } = require('../../src/configmodels/FigsharePublishing');
       const config = new FigsharePublishing();
       config.enabled = true;
       config.processing.enabled = true;
-      Reflect.set(globalThis, 'AppConfigService', {
+      Reflect.set(collaborators, 'AppConfigService', {
         getAppConfigurationForBrand: () => ({ figsharePublishing: config }),
       });
-      Reflect.set(globalThis, 'FigshareService', {
+      Reflect.set(collaborators, 'FigshareService', {
         wakeFigshareRecord: sinon.stub().resolves(),
         validateFigshareRecord: (_oid: unknown, record: unknown) => record,
       });
@@ -5127,8 +5214,8 @@ describe('RecordsService', function () {
       mockStorageService.abandonFigshareIntent = sinon.stub().resolves(true);
     });
     afterEach(function () {
-      Reflect.set(globalThis, 'AppConfigService', previousConfig);
-      Reflect.set(globalThis, 'FigshareService', previousFigshare);
+      Reflect.set(collaborators, 'AppConfigService', previousConfig);
+      Reflect.set(collaborators, 'FigshareService', previousFigshare);
     });
     it('commits an initialising intent with the primary create and readies only after save phases finish', async function () {
       const result = await RecordsService.create(
@@ -5197,10 +5284,10 @@ describe('RecordsService', function () {
         searchable: false,
         concurrentModification: { mode: 'strict' },
       };
-      (global as any).RecordTypesService.get.returns(of(recordType));
+      collaborators.RecordTypesService.get.returns(of(recordType));
       let stored: any;
       mockStorageService.getMeta.callsFake(async () => structuredClone(stored));
-      mockStorageService.create.callsFake(async (_brand, candidate) => {
+      mockStorageService.create.callsFake(async (_brand: any, candidate: any) => {
         stored = { ...structuredClone(candidate), revision: 0 };
         return { oid: stored.redboxOid, applicationState: 'applied', committedRevision: 0 };
       });
@@ -5357,7 +5444,7 @@ describe('RecordsService', function () {
         markMutation: sinon.stub().resolves(true),
         rebindOid: sinon.stub().resolves(),
       };
-      mockSails.services.attachmentmetadataservice = journal;
+      domain.services.attachmentmetadataservice = journal;
       mockDatastreamService.addDatastream = sinon.stub().resolves();
       mockDatastreamService.removeDatastream = sinon.stub().resolves();
       mockStorageService.create.resolves({
@@ -5375,11 +5462,11 @@ describe('RecordsService', function () {
         metaMetadata: { type: 'rdmp', form: 'default-form', brandId: 'brand-1' },
         metadata: { attachments: [{ attachmentId: 'attachment-1', fileId: 'file-1', pending: false }] },
       });
-      (global as any).FormsService.getForm.resolves({
+      collaborators.FormsService.getForm.resolves({
         name: 'default-form',
         configuration: { attachmentFields: ['attachments'] },
       });
-      (global as any).FormsService.getFormByName.returns(
+      collaborators.FormsService.getFormByName.returns(
         of({ name: 'default-form', configuration: { attachmentFields: ['attachments'] } })
       );
 
@@ -5573,14 +5660,14 @@ describe('RecordsService', function () {
         expect(mockSearchService.index.called, scenario.name).to.equal(scenario.called);
       }
       RecordsService.searchService = mockSearchService;
-      expect(JSON.stringify(mockSails.log.warn.args)).not.to.contain('private index failure');
+      expect(JSON.stringify(domain.log.warn.args)).not.to.contain('private index failure');
     });
   });
 
   describe('create save outcomes', function () {
     it('keeps a translated regex hook rejection as a non-write validation failure with its field pointer', async function () {
-      mockSails.services.triggerservice = new TriggerServices.Trigger();
-      const translation = Reflect.get(globalThis, 'TranslationService') as { t: sinon.SinonStub };
+      domain.services.triggerservice = triggers();
+      const translation = Reflect.get(collaborators, 'TranslationService') as { t: sinon.SinonStub };
       translation.t.returns('The translated field message');
       const result = await RecordsService.create(
         { id: 'brand-1' },
@@ -5592,7 +5679,7 @@ describe('RecordsService', function () {
             onCreate: {
               pre: [
                 {
-                  function: 'sails.services.triggerservice.validateFieldUsingRegex',
+                  function: 'trigger.validateFieldUsingRegex',
                   options: {
                     fieldDBName: 'metadata.workspaces',
                     errorLanguageCode: '@test-invalid-list',
@@ -5670,16 +5757,16 @@ describe('RecordsService', function () {
 
     it('stops before persistence when the attachment journal cannot be prepared', async function () {
       const markMutation = sinon.stub().resolves(true);
-      mockSails.services.attachmentmetadataservice = {
+      domain.services.attachmentmetadataservice = {
         prepareMutations: sinon.stub().rejects(new Error('journal unavailable')),
         findUnresolvedByOid: sinon.stub().resolves([]),
         markMutation,
       };
-      (global as any).FormsService.getForm.resolves({
+      collaborators.FormsService.getForm.resolves({
         name: 'default-form',
         configuration: { attachmentFields: ['attachments'] },
       });
-      (global as any).FormsService.getFormByName.returns(
+      collaborators.FormsService.getFormByName.returns(
         of({ name: 'default-form', configuration: { attachmentFields: ['attachments'] } })
       );
 
@@ -5713,7 +5800,7 @@ describe('RecordsService', function () {
     };
 
     beforeEach(function () {
-      (global as any).RecordTypesService.get.returns(of(type));
+      collaborators.RecordTypesService.get.returns(of(type));
       mockStorageService.getCapabilities = sinon.stub().returns({ recordConcurrency: RECORD_STORAGE_CONCURRENCY_CAPABILITY_VERSION });
       mockStorageService.getMeta.callsFake(async () => structuredClone(snapshot));
       mockStorageService.updateMeta.resolves({ success: true, oid, applicationState: 'applied', committedRevision: 8 });
@@ -5779,7 +5866,7 @@ describe('RecordsService', function () {
 
     for (const storedFormName of ['retained-form', 'generated-view-only']) {
       it(`applies the configured baseline to a record saved with ${storedFormName}`, async function () {
-        (sails.config as any).workflow = { rdmp: { draft: { config: { form: 'default-form' } } } };
+        (domain.config as any).workflow = { rdmp: { draft: { config: { form: 'default-form' } } } };
         if (storedFormName === 'retained-form') {
           mockFormsService.getFormByName.withArgs(storedFormName).returns(of({
             name: storedFormName, branding: brand.id, configuration: { name: storedFormName },
@@ -5805,7 +5892,7 @@ describe('RecordsService', function () {
     }
 
     it('combines retained-form restrictions with the current workflow forms', async function () {
-      (sails.config as any).workflow = { rdmp: { draft: { config: { form: 'default-form' } } } };
+      (domain.config as any).workflow = { rdmp: { draft: { config: { form: 'default-form' } } } };
       mockFormsService.getFormByName.withArgs('retained-form').returns(of({
         name: 'retained-form', branding: brand.id,
         configuration: { name: 'retained-form', metadataWritePolicy: { historical: { readOnly: true } } },
@@ -5826,7 +5913,7 @@ describe('RecordsService', function () {
     });
 
     it('keeps a transfer exception within configured nested paths and role cascades', async function () {
-      (global as any).RecordTypesService.get.returns(of({
+      collaborators.RecordTypesService.get.returns(of({
         ...type,
         transferResponsibility: { fields: {
           owner: { fieldNames: { email: 'legacy:key.email' }, updateAlso: ['delegate'] },
@@ -5851,7 +5938,7 @@ describe('RecordsService', function () {
     it('rejects the last-write-wins candidate when a transfer advanced the restored field revision', async function () {
       let stored = structuredClone(snapshot);
       mockStorageService.getMeta.callsFake(async () => structuredClone(stored));
-      mockStorageService.updateMeta.callsFake(async (_brand, _oid, candidate, _user, options) => {
+      mockStorageService.updateMeta.callsFake(async (_brand: any, _oid: any, candidate: any, _user: any, options: any) => {
         if (options.precondition.expectedRevision !== stored.revision) {
           return { success: false, oid, applicationState: 'not-applied', nonApplicationReason: 'stale-revision' };
         }
@@ -5911,10 +5998,10 @@ describe('RecordsService', function () {
         ...updateRecord(),
         revision: 1,
       });
-      (global as any).FormsService.getFormByName.returns(
+      collaborators.FormsService.getFormByName.returns(
         of({ name: 'default-form', configuration: { attachmentFields: [] } })
       );
-      (global as any).RecordTypesService.get.returns(of({ name: 'rdmp', hooks: {}, searchable: false }));
+      collaborators.RecordTypesService.get.returns(of({ name: 'rdmp', hooks: {}, searchable: false }));
     });
 
     it('returns not-saved when update persistence is explicitly rejected', async function () {
@@ -5948,7 +6035,7 @@ describe('RecordsService', function () {
     });
 
     it('returns a pre-save problem when update journal reconciliation cannot be read', async function () {
-      mockSails.services.attachmentmetadataservice = {
+      domain.services.attachmentmetadataservice = {
         prepareMutations: sinon.stub().resolves(),
         findUnresolvedByOid: sinon.stub().rejects(new Error('journal read failed')),
       };
@@ -5967,13 +6054,13 @@ describe('RecordsService', function () {
     });
 
     it('reports a warning when physical attachment work fails after metadata commits', async function () {
-      mockSails.services.attachmentmetadataservice = {
+      domain.services.attachmentmetadataservice = {
         prepareMutations: sinon.stub().resolves(),
         findUnresolvedByOid: sinon.stub().resolves([]),
         markMutation: sinon.stub().resolves(true),
       };
       mockDatastreamService.addDatastream = sinon.stub().rejects(new Error('upload failed'));
-      (global as any).FormsService.getFormByName.returns(
+      collaborators.FormsService.getFormByName.returns(
         of({ name: 'default-form', configuration: { attachmentFields: ['attachments'] } })
       );
       mockStorageService.getMeta.resolves({
@@ -6051,10 +6138,10 @@ describe('RecordsService', function () {
 
     const authorizeCreateFromStartingStep = (roleName = 'Researcher') => {
       const role = { id: `role-${roleName.toLowerCase()}`, name: roleName };
-      (global as any).RolesService.getRole = sinon
+      collaborators.RolesService.getRole = sinon
         .stub()
         .callsFake((_brand: unknown, configuredName: string) => (configuredName === roleName ? role : null));
-      (global as any).WorkflowStepsService.getFirst = sinon.stub().returns(
+      collaborators.WorkflowStepsService.getFirst = sinon.stub().returns(
         of({
           name: 'draft',
           config: {
@@ -6116,7 +6203,7 @@ describe('RecordsService', function () {
             resolution: { metadataFields: ['/title'] },
           }],
         };
-        (global as any).RecordTypesService.get.returns(of(recordType));
+        collaborators.RecordTypesService.get.returns(of(recordType));
         const form: FormConfigFrame = {
           name: 'default-form', type: 'rdmp',
           validationOperations: {
@@ -6130,13 +6217,13 @@ describe('RecordsService', function () {
             }] } },
           }],
         };
-        mockSails.config.recordValidation = { mode: 'enforce', timeoutMs: 5_000 };
-        mockSails.config.validators = { definitions: formValidatorsSharedDefinitions };
-        mockSails.config.reusableFormDefinitions = {};
+        domain.config.recordValidation = { mode: 'enforce', timeoutMs: 5_000 };
+        domain.config.validators = { definitions: formValidatorsSharedDefinitions };
+        domain.config.reusableFormDefinitions = {};
         const formRecord = { name: form.name, branding: 'brand-1', configuration: form } as FormAttributes;
         mockFormsService.getForm.resolves(formRecord);
         mockFormsService.getFormByName.returns(of(formRecord));
-        const validationService = new RecordValidationServices.RecordValidation({
+        const validationService = createValidation({
           loadRecordType: async () => recordType,
           loadStartingWorkflowStep: async () => ({ name: 'draft', starting: true, config: { form: 'default-form' } }),
           loadWorkflowSteps: async () => [],
@@ -6145,7 +6232,7 @@ describe('RecordsService', function () {
         });
         const validation = sinon.spy(validationService, 'resolve');
         const createAccess = sinon.spy(RecordsService, 'hasCreateAccess');
-        mockSails.services.recordvalidationservice = validationService;
+        domain.services.recordvalidationservice = validationService;
         const result = await RecordsService.create(
           { id: 'brand-1' },
           { metadata: { title: 'Related create', activityOid: source.redboxOid } },
@@ -6160,7 +6247,7 @@ describe('RecordsService', function () {
         expect(result.outcome, JSON.stringify({ result, validation: await validation.firstCall.returnValue })).to.equal(permitted ? 'saved' : 'not-saved');
         expect(createAccess.calledOnce).to.equal(true);
         expect(await createAccess.firstCall.returnValue).to.equal(permitted);
-        const storedRootReads = mockStorageService.getMeta.getCalls().filter(call => call.args[0] === candidate.redboxOid);
+        const storedRootReads = mockStorageService.getMeta.getCalls().filter((call: sinon.SinonSpyCall) => call.args[0] === candidate.redboxOid);
         for (const read of storedRootReads) {
           expect(permitted && read.calledAfter(mockStorageService.create.firstCall)).to.equal(true);
         }
@@ -6262,8 +6349,8 @@ describe('RecordsService', function () {
     });
 
     const enableRecordSchema = () => {
-      mockSails.config.recordSchema = { enabled: 'true' };
-      mockSails.config.auth = { ...mockSails.config.auth, defaultPortal: 'portal' };
+      domain.config.recordSchema = { enabled: 'true' };
+      domain.config.auth = { ...domain.config.auth, defaultPortal: 'portal' };
     };
 
     const enableInternalRecordMutationStorage = () => {
@@ -6353,8 +6440,8 @@ describe('RecordsService', function () {
         persistSaveUsageReference: sinon.stub(),
       };
       const schemaStorage = recordSchemaStorageSpies();
-      mockSails.config.recordSchema = { enabled: false };
-      mockSails.services.recordschemaservice = schemaService;
+      domain.config.recordSchema = { enabled: false };
+      domain.services.recordschemaservice = schemaService;
       Object.assign(mockStorageService, schemaStorage);
       return { schemaService, schemaStorage };
     };
@@ -6486,16 +6573,16 @@ describe('RecordsService', function () {
 
     const installGeneratedSchemaValidationPipeline = () => {
       const form = businessValidationForm();
-      mockSails.config.recordSchema = { ...recordSchema, enabled: true };
-      mockSails.config.recordValidation = {
+      domain.config.recordSchema = { ...recordSchema, enabled: true };
+      domain.config.recordValidation = {
         mode: 'enforce',
         timeoutMs: 5_000,
         allowedRequestParameters: [],
       };
-      mockSails.config.validators = {
+      domain.config.validators = {
         definitions: formValidatorsSharedDefinitions,
       };
-      mockSails.config.reusableFormDefinitions = {};
+      domain.config.reusableFormDefinitions = {};
 
       const validationDependencies: Partial<RecordValidationServiceDependencies> = {
         loadRecordType: async () => ({
@@ -6523,9 +6610,9 @@ describe('RecordsService', function () {
           return loadedForm;
         },
       };
-      const validationService = new RecordValidationServices.RecordValidation(validationDependencies);
+      const validationService = createValidation(validationDependencies);
       const businessValidation = sinon.spy(validationService, 'resolve');
-      mockSails.services.recordvalidationservice = validationService;
+      domain.services.recordvalidationservice = validationService;
 
       const formRecord: FormAttributes = {
         id: 'form-default-form',
@@ -6547,6 +6634,8 @@ describe('RecordsService', function () {
         putRecordSchemaReference: sinon.stub().callsFake(async () => successfulStorageResponse()),
       };
       const schemaService = new RecordSchemaServices.RecordSchema({
+        clock: Date.now, getContributorRegistrationIssues: () => [], getContributorComponentTypes: () => [],
+        getConfiguredFormCandidates: () => [], authorizeUpdate: async () => false,
         getConfig: () => ({ ...recordSchema, enabled: true }),
         getStorageProvider: () => schemaStorage,
         getContributorRegistry: () => registry,
@@ -6583,7 +6672,7 @@ describe('RecordsService', function () {
       const resolveCreate = sinon.spy(schemaService, 'resolveCreate');
       const validateResolvedArtifact = sinon.spy(schemaService, 'validateResolvedArtifact');
       const persistSaveUsageReference = sinon.spy(schemaService, 'persistSaveUsageReference');
-      mockSails.services.recordschemaservice = schemaService;
+      domain.services.recordschemaservice = schemaService;
 
       return {
         businessValidation,
@@ -6601,18 +6690,18 @@ describe('RecordsService', function () {
       executeValidators?: NonNullable<RecordValidationServiceDependencies['executeValidators']>,
       collectTransformations?: NonNullable<RecordValidationServiceDependencies['collectTransformations']>
     ) => {
-      mockSails.config.recordValidation = { mode, timeoutMs: 5_000, allowedRequestParameters: [] };
-      mockSails.config.record.form = { htmlSanitizationMode, returnMetadataOnSave: true };
-      mockSails.config.dompurify = {
+      domain.config.recordValidation = { mode, timeoutMs: 5_000, allowedRequestParameters: [] };
+      domain.config.record.form = { htmlSanitizationMode, returnMetadataOnSave: true };
+      domain.config.dompurify = {
         profiles: {
           html: { USE_PROFILES: { html: true } },
           svg: { USE_PROFILES: { svg: true } },
         },
         defaultProfile: 'html',
       };
-      mockSails.config.validators = { definitions: formValidatorsSharedDefinitions };
-      mockSails.config.reusableFormDefinitions = {};
-      (global as any).DomSanitizerService = new DomSanitizerServices.DomSanitizer();
+      domain.config.validators = { definitions: formValidatorsSharedDefinitions };
+      domain.config.reusableFormDefinitions = {};
+      collaborators.DomSanitizerService = new DomSanitizerServices.DomSanitizer({ config: domain.config, log: domain.log });
       const dependencies: Partial<RecordValidationServiceDependencies> = {
         loadRecordType: async () => ({ id: 'record-type-1', name: 'rdmp', recordValidation: { mode } }),
         loadStartingWorkflowStep: async () => ({
@@ -6635,7 +6724,7 @@ describe('RecordsService', function () {
                 collectTransformations
                   ? await collectTransformations(form, checkDeadline)
                   : (
-                      await new ValidatorFormConfigVisitor(mockSails.log).startWithResult({
+                      await new ValidatorFormConfigVisitor(domain.log, htmlInput()).startWithResult({
                         form,
                         transformationOnly: true,
                         checkDeadline,
@@ -6645,14 +6734,14 @@ describe('RecordsService', function () {
             }
           : {}),
       };
-      const validationService = new RecordValidationServices.RecordValidation(dependencies);
+      const validationService = createValidation(dependencies);
       const resolve = sinon.spy(validationService, 'resolve');
-      mockSails.services.recordvalidationservice = validationService;
-      (global as any).FormsService.getForm.resolves({
+      domain.services.recordvalidationservice = validationService;
+      collaborators.FormsService.getForm.resolves({
         name: 'default-form',
         configuration: richHtmlForm(),
       });
-      (global as any).FormsService.getFormByName.callsFake((formName: string) =>
+      collaborators.FormsService.getFormByName.callsFake((formName: string) =>
         of({
           name: formName,
           configuration: richHtmlForm(formName),
@@ -6681,7 +6770,7 @@ describe('RecordsService', function () {
         expect(result.problems[0].issues[0].code).to.equal('record-validation-form-resolution-failed');
       }
       expect(preHook.notCalled).to.equal(true);
-      expect((global as any).RecordValidationService.resolve.notCalled).to.equal(true);
+      expect(collaborators.RecordValidationService.resolve.notCalled).to.equal(true);
       expect(mockStorageService.create.notCalled).to.equal(true);
     });
 
@@ -6701,7 +6790,7 @@ describe('RecordsService', function () {
 
       for (const mode of ['last-write-wins', 'observe'] as const) {
         mockStorageService.create.resetHistory();
-        (global as any).RecordValidationService.resolve.resetHistory();
+        collaborators.RecordValidationService.resolve.resetHistory();
         const result = await RecordsService.create(
           { id: 'brand-1' },
           candidate,
@@ -6721,7 +6810,7 @@ describe('RecordsService', function () {
       }
 
       mockStorageService.create.resetHistory();
-      (global as any).RecordValidationService.resolve.resetHistory();
+      collaborators.RecordValidationService.resolve.resetHistory();
       const strict = await RecordsService.create(
         { id: 'brand-1' },
         candidate,
@@ -6736,7 +6825,7 @@ describe('RecordsService', function () {
       expect(strict.outcome).to.equal('not-saved');
       expect(strict.problems[0].issues[0].code).to.equal('form-definition-changed');
       expect(strict.concurrency?.formFingerprint).to.match(/^sha256:[0-9a-f]{64}$/);
-      expect((global as any).RecordValidationService.resolve.notCalled).to.equal(true);
+      expect(collaborators.RecordValidationService.resolve.notCalled).to.equal(true);
       expect(mockStorageService.create.notCalled).to.equal(true);
     });
 
@@ -6747,12 +6836,12 @@ describe('RecordsService', function () {
         markMutation: sinon.stub().resolves(true),
         rebindOid: sinon.stub().resolves(),
       };
-      mockSails.services.attachmentmetadataservice = journal;
-      (global as any).FormsService.getForm.resolves({
+      domain.services.attachmentmetadataservice = journal;
+      collaborators.FormsService.getForm.resolves({
         name: 'default-form',
         configuration: { attachmentFields: ['attachments'] },
       });
-      const resolve = (global as any).RecordValidationService.resolve as sinon.SinonStub;
+      const resolve = collaborators.RecordValidationService.resolve as sinon.SinonStub;
       resolve.callsFake(async (request: any) => {
         expect(request.candidate.metadata.title).to.equal('Mutated by pre-hook');
         expect(request.writeKind).to.equal('create');
@@ -6769,7 +6858,7 @@ describe('RecordsService', function () {
               pre: [
                 {
                   function:
-                    '(_oid, record) => ({ ...record, metadata: { ...record.metadata, title: "Mutated by pre-hook" } })',
+                    defineHook((_oid, record) => ({ ...record, metadata: { ...record.metadata, title: "Mutated by pre-hook" } })),
                 },
               ],
             },
@@ -6800,8 +6889,8 @@ describe('RecordsService', function () {
       };
 
       beforeEach(function () {
-        (global as any).RolesService.getRole.callsFake((_brand: unknown, name: string) => ({ id: `role-${name}`, name }));
-        (global as any).WorkflowStepsService.getFirst.returns(of({
+        collaborators.RolesService.getRole.callsFake((_brand: unknown, name: string) => ({ id: `role-${name}`, name }));
+        collaborators.WorkflowStepsService.getFirst.returns(of({
           name: 'draft',
           config: {
             form: 'default-form',
@@ -6809,7 +6898,7 @@ describe('RecordsService', function () {
             authorization: { viewRoles: ['Admin', 'Researcher', 'Librarians'], editRoles: ['Researcher', 'Librarians'] },
           },
         }));
-        (global as any).WorkflowStepsService.get.returns(of(target));
+        collaborators.WorkflowStepsService.get.returns(of(target));
         mockRecordValidationService.resolve.resolves(allowResult());
       });
 
@@ -6823,7 +6912,7 @@ describe('RecordsService', function () {
             },
           };
           const user = actor('Researcher');
-          (global as any).RecordTypesService.get.returns(of(recordType));
+          collaborators.RecordTypesService.get.returns(of(recordType));
           const transitionHook = sinon.spy(RecordsService, 'triggerPreSaveTransitionWorkflowTriggers');
           const saveHook = sinon.spy(RecordsService, 'triggerPreSaveTriggers');
           if (denied === 'undeclared' || denied === 'role-denied') {
@@ -6858,7 +6947,7 @@ describe('RecordsService', function () {
         it(`uses the same initial and targeted grants for discovery and creation with schema enabled=${schemaEnabled}`, async function () {
           if (schemaEnabled) {
             enableRecordSchema();
-            mockSails.services.recordschemaservice = {
+            domain.services.recordschemaservice = {
               resolveCreate: sinon.stub().resolves(createSchemaResolution('resolved')),
               validateResolvedArtifact: sinon.stub().returns({ kind: 'validated', valid: true, issues: [], truncated: false }),
               persistSaveUsageReference: recordedSchemaUsage(),
@@ -6873,10 +6962,10 @@ describe('RecordsService', function () {
               transitions: { draft: { published: { condition: "<%= metadata.ready ? 'true' : '@not-ready' %>" } } },
             },
             hooks: {
-              onCreate: { pre: [{ function: '(_oid, record) => ({ ...record, metadata: { ready: true } })' }] },
+              onCreate: { pre: [{ function: defineHook((_oid, record) => ({ ...record, metadata: { ready: true } })) }] },
             },
           };
-          (global as any).RecordTypesService.get.returns(of(recordType));
+          collaborators.RecordTypesService.get.returns(of(recordType));
           const create = async (name: string, step: string, allowed: boolean) => {
             const user = actor(name);
             expect(await RecordsService.hasCreateAccess(brand, user, user.roles, 'rdmp', step)).to.equal(allowed);
@@ -6919,10 +7008,10 @@ describe('RecordsService', function () {
               saves: operation === 'update' ? { draft: rule } : {},
             },
             hooks: postSync ? {
-              onUpdate: { postSync: [{ function: '(_oid, record) => ({ ...record, workflow: { stage: "published" } })' }] },
+              onUpdate: { postSync: [{ function: defineHook((_oid, record) => ({ ...record, workflow: { stage: "published" } })) }] },
             } : {},
           };
-          (global as any).RecordTypesService.get.returns(of(recordType));
+          collaborators.RecordTypesService.get.returns(of(recordType));
           mockRecordValidationService.resolve.callsFake(async ({ candidate, phase }: RecordValidationRequest) => {
             if (postSync && phase === 'pre-save') return allowResult();
             return resolvedAllowResult({ ...candidate, metadata: { ...candidate.metadata, description: '' } });
@@ -6956,10 +7045,10 @@ describe('RecordsService', function () {
         enableInternalRecordMutationStorage();
         const stored = { ...baseRecord(), revision: 1 };
         const { commit } = installAuthoritativeStorage(stored);
-        (global as any).RecordTypesService.get.returns(of({
+        collaborators.RecordTypesService.get.returns(of({
           name: 'rdmp',
           workflowGuards: { saves: { draft: { condition: "<%= metadata.ready ? 'true' : '@not-ready' %>" } } },
-          hooks: { onUpdate: { postSync: [{ function: '(_oid, record) => ({ ...record, metadata: { ready: false } })' }] } },
+          hooks: { onUpdate: { postSync: [{ function: defineHook((_oid, record) => ({ ...record, metadata: { ready: false } })) }] } },
         }));
         mockStorageService.updateMeta.callsFake(
           async (_brand: unknown, oid: string, candidate: object, _user: unknown, options: { precondition: { expectedRevision: number } }) => {
@@ -6981,10 +7070,10 @@ describe('RecordsService', function () {
         enableInternalRecordMutationStorage();
         const stored = { ...baseRecord(), revision: 1 };
         installAuthoritativeStorage(stored);
-        (global as any).RecordTypesService.get.returns(of({
+        collaborators.RecordTypesService.get.returns(of({
           name: 'rdmp',
           workflowGuards: { saves: { draft: { condition: "<%= metadata.ready ? 'true' : '@not-ready' %>" } } },
-          hooks: { onUpdate: { pre: [{ function: '(_oid, record) => ({ ...record, metadata: { ready: true } })' }] } },
+          hooks: { onUpdate: { pre: [{ function: defineHook((_oid, record) => ({ ...record, metadata: { ready: true } })) }] } },
         }));
         mockStorageService.updateMeta.resolves({ success: true, applicationState: 'applied', committedRevision: 2 });
         const result = await RecordsService.updateMeta(
@@ -6999,7 +7088,7 @@ describe('RecordsService', function () {
     it('runs create structural validation on the normalized operation and raw metadata in the exact save order', async function () {
       enableRecordSchema();
       const researcherRole = authorizeCreateFromStartingStep();
-      mockSails.config.recordValidation = { mode: 'shadow' };
+      domain.config.recordValidation = { mode: 'shadow' };
       const rawMetadata = { title: 'Raw title', nested: { count: 1 } };
       const callerRecord = {
         metadata: structuredClone(rawMetadata),
@@ -7019,7 +7108,7 @@ describe('RecordsService', function () {
         truncated: false,
       });
       const persistSaveUsageReference = recordedSchemaUsage();
-      mockSails.services.recordschemaservice = {
+      domain.services.recordschemaservice = {
         resolveCreate,
         validateResolvedArtifact,
         persistSaveUsageReference,
@@ -7028,7 +7117,7 @@ describe('RecordsService', function () {
       const transitionMetadata = sinon.spy(RecordsService as any, 'transitionWorkflowStepMetadata');
       const initializeMetadata = sinon.spy(RecordsService as any, 'initRecordMetaMetadata');
       const preSaveHook = sinon.spy(RecordsService, 'triggerPreSaveTriggers');
-      const businessValidation = (global as any).RecordValidationService.resolve as sinon.SinonStub;
+      const businessValidation = collaborators.RecordValidationService.resolve as sinon.SinonStub;
       businessValidation.resolves(allowResult());
 
       const result = await RecordsService.create(
@@ -7081,8 +7170,8 @@ describe('RecordsService', function () {
       expect(authorize.calledBefore(resolveCreate)).to.equal(true);
       expect(resolveCreate.calledBefore(validateResolvedArtifact)).to.equal(true);
       expect(validateResolvedArtifact.calledBefore(transitionMetadata)).to.equal(true);
-      expect(transitionMetadata.calledBefore((global as any).FormsService.getForm)).to.equal(true);
-      expect((global as any).FormsService.getForm.calledBefore(initializeMetadata)).to.equal(true);
+      expect(transitionMetadata.calledBefore(collaborators.FormsService.getForm)).to.equal(true);
+      expect(collaborators.FormsService.getForm.calledBefore(initializeMetadata)).to.equal(true);
       expect(initializeMetadata.calledBefore(preSaveHook)).to.equal(true);
       expect(preSaveHook.calledBefore(businessValidation)).to.equal(true);
       expect(businessValidation.calledBefore(mockStorageService.create)).to.equal(true);
@@ -7138,10 +7227,10 @@ describe('RecordsService', function () {
       enableRecordSchema();
       const creatorRole = { id: 'role-creator', name: 'Creator' };
       const deniedRole = { id: 'role-denied', name: 'Denied' };
-      (global as any).RolesService.getRole = sinon
+      collaborators.RolesService.getRole = sinon
         .stub()
         .callsFake((_brand: unknown, name: string) => (name === 'Creator' ? creatorRole : null));
-      (global as any).WorkflowStepsService.getFirst = sinon.stub().returns(
+      collaborators.WorkflowStepsService.getFirst = sinon.stub().returns(
         of({
           name: 'draft',
           config: {
@@ -7152,7 +7241,7 @@ describe('RecordsService', function () {
       );
       const resolveCreate = sinon.stub().resolves(createSchemaResolution('resolved', 'enforce'));
       const putRecordSchemaReference = sinon.stub();
-      mockSails.services.recordschemaservice = {
+      domain.services.recordschemaservice = {
         resolveCreate,
         validateResolvedArtifact: sinon.stub().returns({
           kind: 'validated',
@@ -7189,7 +7278,7 @@ describe('RecordsService', function () {
     it('keeps a confirmed create saved-with-warnings when its schema usage reference cannot be persisted', async function () {
       enableRecordSchema();
       const researcherRole = authorizeCreateFromStartingStep();
-      mockSails.config.recordValidation = { mode: 'enforce' };
+      domain.config.recordValidation = { mode: 'enforce' };
       const resolveCreate = sinon.stub().resolves(createSchemaResolution('resolved', 'enforce'));
       const validateResolvedArtifact = sinon.stub().returns({
         kind: 'validated',
@@ -7205,12 +7294,12 @@ describe('RecordsService', function () {
         retryable: true,
         reference: recordedSchemaUsageResult(request).reference,
       }));
-      mockSails.services.recordschemaservice = {
+      domain.services.recordschemaservice = {
         resolveCreate,
         validateResolvedArtifact,
         persistSaveUsageReference,
       };
-      mockSails.log.error.throws(new Error('diagnostic sink unavailable'));
+      domain.log.error.throws(new Error('diagnostic sink unavailable'));
       mockRecordValidationService.resolve.resolves(allowResult({ mode: 'enforce' }));
 
       const result = await RecordsService.create(
@@ -7249,14 +7338,14 @@ describe('RecordsService', function () {
           ],
         },
       ]);
-      expect(mockSails.log.error.lastCall.args[1]).to.deep.equal({
+      expect(domain.log.error.lastCall.args[1]).to.deep.equal({
         event: 'record_schema_save_usage_persistence_failed',
         schema_kind: 'create',
         result: 'write-failed',
         code: 'record-schema.storage-unavailable',
       });
-      expect(JSON.stringify(mockSails.log.error.lastCall.args)).not.to.include('Persisted before usage failure');
-      expect(JSON.stringify(mockSails.log.error.lastCall.args)).not.to.include('a'.repeat(64));
+      expect(JSON.stringify(domain.log.error.lastCall.args)).not.to.include('Persisted before usage failure');
+      expect(JSON.stringify(domain.log.error.lastCall.args)).not.to.include('a'.repeat(64));
     });
 
     it('normalizes a mismatched schema usage reference after persistence', async function () {
@@ -7268,7 +7357,7 @@ describe('RecordsService', function () {
           digest: 'b'.repeat(64),
         },
       }));
-      mockSails.services.recordschemaservice = {
+      domain.services.recordschemaservice = {
         resolveCreate: sinon.stub().resolves(createSchemaResolution('resolved', 'enforce')),
         validateResolvedArtifact: sinon.stub().returns({
           kind: 'validated',
@@ -7296,7 +7385,7 @@ describe('RecordsService', function () {
       expect(result.outcome).to.equal('saved-with-warnings');
       expect(result.wasPersisted()).to.equal(true);
       expect(result.problems[0]).to.deep.include({ kind: 'system', phase: 'post-save' });
-      expect(mockSails.log.error.lastCall.args[1]).to.deep.equal({
+      expect(domain.log.error.lastCall.args[1]).to.deep.equal({
         event: 'record_schema_save_usage_persistence_failed',
         schema_kind: 'create',
         result: 'unavailable',
@@ -7312,7 +7401,7 @@ describe('RecordsService', function () {
         recordType: 'rdmp',
         caller: {
           brand: { id: 'brand-1' } as BrandingModel,
-          user: { username: 'user-1', roles: [] } as UserModel,
+          user: Object.assign(new UserModel(), { username: 'user-1' }),
         },
       });
       expect(resolution.kind).to.equal('resolved');
@@ -7369,7 +7458,7 @@ describe('RecordsService', function () {
             pre: [
               {
                 function:
-                  '(_oid, record) => ({ ...record, metadata: { ...record.metadata, runBeforeValidatorCount: (record.metadata.runBeforeValidatorCount ?? 0) + 1 } })',
+                  defineHook((_oid, record) => ({ ...record, metadata: { ...record.metadata, runBeforeValidatorCount: (record.metadata.runBeforeValidatorCount ?? 0) + 1 } })),
               },
             ],
           },
@@ -7492,7 +7581,7 @@ describe('RecordsService', function () {
         truncated: false,
       });
       const persistSaveUsageReference = recordedSchemaUsage();
-      mockSails.services.recordschemaservice = {
+      domain.services.recordschemaservice = {
         resolveUpdate,
         validateResolvedArtifact,
         persistSaveUsageReference,
@@ -7504,7 +7593,7 @@ describe('RecordsService', function () {
             pre: [
               {
                 function:
-                  '(_oid, record) => ({ ...record, metadata: { ...record.metadata, updateRunBeforeValidatorCount: (record.metadata.updateRunBeforeValidatorCount ?? 0) + 1 } })',
+                  defineHook((_oid, record) => ({ ...record, metadata: { ...record.metadata, updateRunBeforeValidatorCount: (record.metadata.updateRunBeforeValidatorCount ?? 0) + 1 } })),
               },
             ],
           },
@@ -7512,14 +7601,14 @@ describe('RecordsService', function () {
             pre: [
               {
                 function:
-                  '(_oid, record) => ({ ...record, metadata: { ...record.metadata, transitionRunBeforeValidatorCount: (record.metadata.transitionRunBeforeValidatorCount ?? 0) + 1 } })',
+                  defineHook((_oid, record) => ({ ...record, metadata: { ...record.metadata, transitionRunBeforeValidatorCount: (record.metadata.transitionRunBeforeValidatorCount ?? 0) + 1 } })),
               },
             ],
           },
         },
         searchable: false,
       };
-      (global as any).RecordTypesService.get.returns(of(recordType));
+      collaborators.RecordTypesService.get.returns(of(recordType));
       const authorize = sinon.spy(RecordsService, 'hasPublicEditAuthorization');
       const applySubmission = sinon.spy(RecordsService, 'applySubmittedMetadata');
       const preSaveHook = sinon.spy(RecordsService, 'triggerPreSaveTriggers');
@@ -7636,7 +7725,7 @@ describe('RecordsService', function () {
           expect(validateResolvedArtifact.calledOnce, label).to.equal(true);
           expect(validateResolvedArtifact.firstCall.args[0].input, label).to.deep.equal(testCase.metadata);
           expect(
-            preSaveHook.getCalls().map(call => call.args[3]),
+            preSaveHook.getCalls().map((call: sinon.SinonSpyCall) => call.args[3]),
             label
           ).to.deep.equal(path.expectedHookModes);
           expect(transitionPreSaveHook.callCount, label).to.equal(path.operation === 'transition' ? 1 : 0);
@@ -7686,10 +7775,10 @@ describe('RecordsService', function () {
 
     it('authorizes public no-ACL harvest creates from workflow roles in disabled, shadow, and enforce modes', async function () {
       const harvesterRole = { id: 'role-harvester', name: 'Harvester' };
-      (global as any).RolesService.getRole.callsFake((_brand: unknown, roleName: string) =>
+      collaborators.RolesService.getRole.callsFake((_brand: unknown, roleName: string) =>
         roleName === harvesterRole.name ? harvesterRole : null
       );
-      (global as any).WorkflowStepsService.getFirst.returns(
+      collaborators.WorkflowStepsService.getFirst.returns(
         of({
           name: 'draft',
           config: {
@@ -7707,22 +7796,22 @@ describe('RecordsService', function () {
         truncated: false,
       });
       const persistSaveUsageReference = recordedSchemaUsage();
-      mockSails.services.recordschemaservice = {
+      domain.services.recordschemaservice = {
         resolveCreate,
         validateResolvedArtifact,
         persistSaveUsageReference,
       };
 
       for (const mode of ['disabled', 'shadow', 'enforce'] as const) {
-        mockSails.config.recordSchema = { enabled: mode !== 'disabled' };
-        mockSails.config.recordValidation = { mode: mode === 'disabled' ? 'shadow' : mode };
+        domain.config.recordSchema = { enabled: mode !== 'disabled' };
+        domain.config.recordValidation = { mode: mode === 'disabled' ? 'shadow' : mode };
         resolveCreate.resetHistory();
         if (mode !== 'disabled') {
           resolveCreate.resolves(createSchemaResolution('resolved', mode));
         }
         validateResolvedArtifact.resetHistory();
-        (global as any).RecordValidationService.resolve.resetHistory();
-        (global as any).RecordValidationService.resolve.resolves(
+        collaborators.RecordValidationService.resolve.resetHistory();
+        collaborators.RecordValidationService.resolve.resolves(
           allowResult({ mode: mode === 'disabled' ? 'shadow' : mode })
         );
         mockStorageService.create.resetHistory();
@@ -7760,10 +7849,10 @@ describe('RecordsService', function () {
 
     it('rejects unauthorized public no-ACL harvest creates before schema resolution in every mode', async function () {
       const harvesterRole = { id: 'role-harvester', name: 'Harvester' };
-      (global as any).RolesService.getRole.callsFake((_brand: unknown, roleName: string) =>
+      collaborators.RolesService.getRole.callsFake((_brand: unknown, roleName: string) =>
         roleName === harvesterRole.name ? harvesterRole : null
       );
-      (global as any).WorkflowStepsService.getFirst.returns(
+      collaborators.WorkflowStepsService.getFirst.returns(
         of({
           name: 'draft',
           config: {
@@ -7775,17 +7864,17 @@ describe('RecordsService', function () {
       );
       const resolveCreate = sinon.stub();
       const validateResolvedArtifact = sinon.stub();
-      mockSails.services.recordschemaservice = { resolveCreate, validateResolvedArtifact };
+      domain.services.recordschemaservice = { resolveCreate, validateResolvedArtifact };
 
       for (const mode of ['disabled', 'shadow', 'enforce'] as const) {
-        mockSails.config.recordSchema = { enabled: mode !== 'disabled' };
-        mockSails.config.recordValidation = { mode: mode === 'disabled' ? 'shadow' : mode };
+        domain.config.recordSchema = { enabled: mode !== 'disabled' };
+        domain.config.recordValidation = { mode: mode === 'disabled' ? 'shadow' : mode };
         resolveCreate.resetHistory();
         if (mode !== 'disabled') {
           resolveCreate.resolves(createSchemaResolution('resolved', mode));
         }
         validateResolvedArtifact.resetHistory();
-        (global as any).RecordValidationService.resolve.resetHistory();
+        collaborators.RecordValidationService.resolve.resetHistory();
         mockStorageService.create.resetHistory();
 
         const harvestRequest = {
@@ -7807,7 +7896,7 @@ describe('RecordsService', function () {
         expect(result.problems[0].issues[0].code, mode).to.equal('record-validation-edit-unauthorized');
         expect(resolveCreate.notCalled, mode).to.equal(true);
         expect(validateResolvedArtifact.notCalled, mode).to.equal(true);
-        expect((global as any).RecordValidationService.resolve.notCalled, mode).to.equal(true);
+        expect(collaborators.RecordValidationService.resolve.notCalled, mode).to.equal(true);
         expect(mockStorageService.create.notCalled, mode).to.equal(true);
         expect(harvestRequest, mode).to.deep.equal({
           harvestId: `unauthorized-${mode}`,
@@ -7834,7 +7923,7 @@ describe('RecordsService', function () {
             truncated: false,
           };
         });
-        mockSails.services.recordschemaservice = { resolveCreate, validateResolvedArtifact };
+        domain.services.recordschemaservice = { resolveCreate, validateResolvedArtifact };
 
         const result = await RecordsService.create(
           { id: 'brand-1' },
@@ -7875,7 +7964,7 @@ describe('RecordsService', function () {
       });
       const resolveCreate = sinon.stub();
       const persistSaveUsageReference = recordedSchemaUsage();
-      mockSails.services.recordschemaservice = {
+      domain.services.recordschemaservice = {
         resolveCreate,
         validateResolvedArtifact,
         persistSaveUsageReference,
@@ -7887,9 +7976,9 @@ describe('RecordsService', function () {
         resolveCreate.resolves(createSchemaResolution('resolved', mode));
         validateResolvedArtifact.resetHistory();
         preSaveHook.resetHistory();
-        (global as any).FormsService.getForm.resetHistory();
-        (global as any).RecordValidationService.resolve.resetHistory();
-        (global as any).RecordValidationService.resolve.resolves(allowResult({ mode }));
+        collaborators.FormsService.getForm.resetHistory();
+        collaborators.RecordValidationService.resolve.resetHistory();
+        collaborators.RecordValidationService.resolve.resolves(allowResult({ mode }));
         mockStorageService.create.resetHistory();
 
         const result = await RecordsService.create(
@@ -7919,17 +8008,17 @@ describe('RecordsService', function () {
           },
         ]);
         expect(preSaveHook.called, mode).to.equal(mode === 'shadow');
-        expect((global as any).RecordValidationService.resolve.called, mode).to.equal(mode === 'shadow');
+        expect(collaborators.RecordValidationService.resolve.called, mode).to.equal(mode === 'shadow');
         expect(mockStorageService.create.called, mode).to.equal(mode === 'shadow');
         if (mode === 'enforce') {
-          expect((global as any).FormsService.getForm.notCalled).to.equal(true);
+          expect(collaborators.FormsService.getForm.notCalled).to.equal(true);
         }
       }
     });
 
     it('marks truncated schema diagnostics within the configured issue limit in shadow and enforce', async function () {
       enableRecordSchema();
-      mockSails.config.recordSchema.limits = { maxDiagnostics: 2 };
+      domain.config.recordSchema.limits = { maxDiagnostics: 2 };
       const resolveCreate = sinon.stub();
       const validateResolvedArtifact = sinon.stub().returns({
         kind: 'validated',
@@ -7940,13 +8029,13 @@ describe('RecordsService', function () {
         ],
         truncated: true,
       });
-      mockSails.services.recordschemaservice = { resolveCreate, validateResolvedArtifact };
+      domain.services.recordschemaservice = { resolveCreate, validateResolvedArtifact };
 
       for (const mode of ['shadow', 'enforce'] as const) {
         resolveCreate.reset();
         resolveCreate.resolves(createSchemaResolution('resolved', mode));
-        (global as any).RecordValidationService.resolve.resetHistory();
-        (global as any).RecordValidationService.resolve.resolves(allowResult({ mode }));
+        collaborators.RecordValidationService.resolve.resetHistory();
+        collaborators.RecordValidationService.resolve.resolves(allowResult({ mode }));
         mockStorageService.create.resetHistory();
 
         const result = await RecordsService.create(
@@ -7974,7 +8063,7 @@ describe('RecordsService', function () {
             pointer: '',
           },
         ]);
-        expect(result.problems[0].issues).to.have.length.at.most(mockSails.config.recordSchema.limits.maxDiagnostics);
+        expect(result.problems[0].issues).to.have.length.at.most(domain.config.recordSchema.limits.maxDiagnostics);
         expect(mockStorageService.create.called, mode).to.equal(mode === 'shadow');
       }
     });
@@ -7989,12 +8078,12 @@ describe('RecordsService', function () {
         truncated: false,
       });
       const persistSaveUsageReference = recordedSchemaUsage();
-      mockSails.services.recordschemaservice = {
+      domain.services.recordschemaservice = {
         resolveCreate,
         validateResolvedArtifact,
         persistSaveUsageReference,
       };
-      (global as any).RecordValidationService.resolve.resolves(allowResult({ mode: 'enforce' }));
+      collaborators.RecordValidationService.resolve.resolves(allowResult({ mode: 'enforce' }));
 
       const result = await RecordsService.create(
         { id: 'brand-1' },
@@ -8033,7 +8122,7 @@ describe('RecordsService', function () {
 
     it('applies the existing rollout precedence to unavailable create schemas using the normalized operation', async function () {
       enableRecordSchema();
-      mockSails.config.recordValidation = {
+      domain.config.recordValidation = {
         mode: 'enforce',
         operations: { publish: { mode: 'enforce' } },
       };
@@ -8043,7 +8132,7 @@ describe('RecordsService', function () {
         code: 'record-schema.unavailable',
       });
       const validateResolvedArtifact = sinon.stub();
-      mockSails.services.recordschemaservice = { resolveCreate, validateResolvedArtifact };
+      domain.services.recordschemaservice = { resolveCreate, validateResolvedArtifact };
       const context = recordSchemaContext({ validationOperation: '  publish  ' });
       const recordType = {
         name: 'rdmp',
@@ -8106,14 +8195,14 @@ describe('RecordsService', function () {
         diagnosticCodes: ['record-validation-operation-role-unauthorized'],
       });
       const validateResolvedArtifact = sinon.stub();
-      mockSails.services.recordschemaservice = { resolveCreate, validateResolvedArtifact };
+      domain.services.recordschemaservice = { resolveCreate, validateResolvedArtifact };
       const preSaveHook = sinon.spy(RecordsService, 'triggerPreSaveTriggers');
 
       for (const mode of ['shadow', 'enforce'] as const) {
-        mockSails.config.recordValidation = { mode };
+        domain.config.recordValidation = { mode };
         resolveCreate.resetHistory();
         preSaveHook.resetHistory();
-        (global as any).RecordValidationService.resolve.resetHistory();
+        collaborators.RecordValidationService.resolve.resetHistory();
         mockStorageService.create.resetHistory();
 
         const result = await RecordsService.create(
@@ -8132,7 +8221,7 @@ describe('RecordsService', function () {
         expect(result.problems[0].issues[0].code).to.equal('record-validation-operation-unauthorized');
         expect(validateResolvedArtifact.notCalled).to.equal(true);
         expect(preSaveHook.notCalled).to.equal(true);
-        expect((global as any).RecordValidationService.resolve.notCalled).to.equal(true);
+        expect(collaborators.RecordValidationService.resolve.notCalled).to.equal(true);
         expect(mockStorageService.create.notCalled).to.equal(true);
       }
     });
@@ -8145,7 +8234,7 @@ describe('RecordsService', function () {
       const transitionAuthorization = sinon.spy(RecordsService, 'hasTransitionRoleAuthorization');
       const transitionHook = sinon.spy(RecordsService, 'triggerPreSaveTransitionWorkflowTriggers');
       const preSaveHook = sinon.spy(RecordsService, 'triggerPreSaveTriggers');
-      const businessValidation = (global as any).RecordValidationService.resolve as sinon.SinonStub;
+      const businessValidation = collaborators.RecordValidationService.resolve as sinon.SinonStub;
       businessValidation.resolves(allowResult());
 
       const result = await RecordsService.create(
@@ -8164,8 +8253,8 @@ describe('RecordsService', function () {
       expect(result.schemaOutcome).to.equal(undefined);
       expectDisabledRecordSchemaInert(schemaHarness);
       expectNoDisabledRecordSchemaDataPersisted(mockStorageService.create.firstCall.args[1]);
-      expect(transitionMetadata.calledBefore((global as any).FormsService.getForm)).to.equal(true);
-      expect((global as any).FormsService.getForm.calledBefore(initializeMetadata)).to.equal(true);
+      expect(transitionMetadata.calledBefore(collaborators.FormsService.getForm)).to.equal(true);
+      expect(collaborators.FormsService.getForm.calledBefore(initializeMetadata)).to.equal(true);
       expect(initializeMetadata.calledBefore(authorize)).to.equal(true);
       expect(authorize.calledBefore(transitionAuthorization)).to.equal(true);
       expect(transitionAuthorization.calledBefore(transitionHook)).to.equal(true);
@@ -8335,14 +8424,14 @@ describe('RecordsService', function () {
           },
         ],
       };
-      mockSails.config.recordValidation = {
+      domain.config.recordValidation = {
         mode: 'enforce',
         timeoutMs: 5_000,
         allowedRequestParameters: [],
       };
-      mockSails.config.validators = { definitions: formValidatorsSharedDefinitions };
-      mockSails.config.reusableFormDefinitions = {};
-      const validationService = new RecordValidationServices.RecordValidation({
+      domain.config.validators = { definitions: formValidatorsSharedDefinitions };
+      domain.config.reusableFormDefinitions = {};
+      const validationService = createValidation({
         loadRecordType: async () => ({
           id: 'record-type-1',
           name: 'rdmp',
@@ -8366,7 +8455,7 @@ describe('RecordsService', function () {
         }),
       });
       const businessValidation = sinon.spy(validationService, 'resolve');
-      mockSails.services.recordvalidationservice = validationService;
+      domain.services.recordvalidationservice = validationService;
       const formRecord: FormAttributes = {
         id: 'form-default-form',
         name: 'default-form',
@@ -8420,8 +8509,8 @@ describe('RecordsService', function () {
     });
 
     it('preserves schema-disabled hook failure precedence over transition authorization', async function () {
-      mockSails.config.recordSchema = { enabled: false };
-      const workflowStepsService = Reflect.get(globalThis, 'WorkflowStepsService') as {
+      domain.config.recordSchema = { enabled: false };
+      const workflowStepsService = Reflect.get(collaborators, 'WorkflowStepsService') as {
         get: sinon.SinonStub;
       };
       workflowStepsService.get.returns(
@@ -8457,12 +8546,12 @@ describe('RecordsService', function () {
     });
 
     it('exposes current attachmentFields to create hooks and normalizes the final workflow form', async function () {
-      (globalThis as any).__createHookAttachmentFields = undefined;
-      (global as any).FormsService.getForm.resolves({
+      collaborators.__createHookAttachmentFields = undefined;
+      collaborators.FormsService.getForm.resolves({
         name: 'default-form',
         configuration: { attachmentFields: ['beforeHookAttachment'] },
       });
-      (global as any).FormsService.getFormByName.callsFake((formName: string) =>
+      collaborators.FormsService.getFormByName.callsFake((formName: string) =>
         of({
           name: formName,
           configuration: {
@@ -8470,7 +8559,7 @@ describe('RecordsService', function () {
           },
         })
       );
-      const resolve = (global as any).RecordValidationService.resolve as sinon.SinonStub;
+      const resolve = collaborators.RecordValidationService.resolve as sinon.SinonStub;
       resolve.callsFake(async (request: any) => {
         expect(request.candidate.metaMetadata.form).to.equal('default-form');
         expect(request.candidate.metaMetadata.attachmentFields).to.deep.equal(['beforeHookAttachment']);
@@ -8488,7 +8577,7 @@ describe('RecordsService', function () {
                 pre: [
                   {
                     function:
-                      '(_oid, record) => { globalThis.__createHookAttachmentFields = [...record.metaMetadata.attachmentFields]; return { ...record, metaMetadata: { ...record.metaMetadata, form: "after-hook-form" } }; }',
+                      defineHook((_oid, record) => { collaborators.__createHookAttachmentFields = [...record.metaMetadata.attachmentFields]; return { ...record, metaMetadata: { ...record.metaMetadata, form: "after-hook-form" } }; }),
                   },
                 ],
               },
@@ -8499,18 +8588,18 @@ describe('RecordsService', function () {
         );
 
         expect(result.outcome).to.equal('saved');
-        expect((globalThis as any).__createHookAttachmentFields).to.deep.equal(['beforeHookAttachment']);
+        expect(collaborators.__createHookAttachmentFields).to.deep.equal(['beforeHookAttachment']);
         expect(mockStorageService.create.firstCall.args[1].metaMetadata).to.deep.include({
           form: 'default-form',
           attachmentFields: ['beforeHookAttachment'],
         });
       } finally {
-        delete (globalThis as any).__createHookAttachmentFields;
+        delete collaborators.__createHookAttachmentFields;
       }
     });
 
     it('uses the requested target workflow and form for targeted create while preserving validationOperation', async function () {
-      (global as any).WorkflowStepsService.get.returns(
+      collaborators.WorkflowStepsService.get.returns(
         of({
           name: 'published',
           config: {
@@ -8521,11 +8610,11 @@ describe('RecordsService', function () {
         })
       );
       let formResolutionCandidate: any;
-      (global as any).FormsService.getForm.callsFake(async (...args: any[]) => {
+      collaborators.FormsService.getForm.callsFake(async (...args: any[]) => {
         formResolutionCandidate = structuredClone(args[4]);
         return { name: 'published-form', configuration: { attachmentFields: [] } };
       });
-      const resolve = (global as any).RecordValidationService.resolve as sinon.SinonStub;
+      const resolve = collaborators.RecordValidationService.resolve as sinon.SinonStub;
       resolve.callsFake(async (request: any) => {
         expect(request.candidate.metadata.transitionHookSawStage).to.equal('published');
         return allowResult();
@@ -8542,7 +8631,7 @@ describe('RecordsService', function () {
               pre: [
                 {
                   function:
-                    '(_oid, record, _options, _user, response, context) => { if (response !== undefined || context.operation !== "create" || !Object.isFrozen(context)) throw new Error("Untrusted create context"); return { ...record, workflow: { ...record.workflow, hookMarker: "create-preserved" }, metadata: { ...record.metadata, transitionHookSawStage: record.workflow.stage, transitionHookOperation: context.operation } }; }',
+                    defineHook((_oid, record, _options, _user, response, context) => { if (response !== undefined || context.operation !== "create" || !Object.isFrozen(context)) throw new Error("Untrusted create context"); return { ...record, workflow: { ...record.workflow, hookMarker: "create-preserved" }, metadata: { ...record.metadata, transitionHookSawStage: record.workflow.stage, transitionHookOperation: context.operation } }; }),
                 },
               ],
             },
@@ -8550,7 +8639,7 @@ describe('RecordsService', function () {
               pre: [
                 {
                   function:
-                    '(_oid, record, _options, _user, _response, context) => ({ ...record, metadata: { ...record.metadata, createHookOperation: context.operation } })',
+                    defineHook((_oid, record, _options, _user, _response, context) => ({ ...record, metadata: { ...record.metadata, createHookOperation: context.operation } })),
                 },
               ],
             },
@@ -8571,7 +8660,7 @@ describe('RecordsService', function () {
       );
 
       expect(result.outcome).to.equal('saved');
-      expect((global as any).FormsService.getForm.firstCall.args[1]).to.equal('published-form');
+      expect(collaborators.FormsService.getForm.firstCall.args[1]).to.equal('published-form');
       expect(formResolutionCandidate.workflow.stage).to.equal('published');
       expect(formResolutionCandidate.metaMetadata.form).to.equal('published-form');
       const request = resolve.firstCall.args[0];
@@ -8600,18 +8689,18 @@ describe('RecordsService', function () {
       const recordType = {
         name: 'rdmp',
         hooks: {
-          onCreate: { pre: [{ function: '(_oid, record) => record' }] },
-          onTransitionWorkflow: { pre: [{ function: '(_oid, record) => record' }] },
+          onCreate: { pre: [{ function: defineHook((_oid, record) => record) }] },
+          onTransitionWorkflow: { pre: [{ function: defineHook((_oid, record) => record) }] },
         },
         recordValidation: { mode: 'enforce' },
         searchable: false,
       };
-      (global as any).WorkflowStepsService.get.returns(of(undefined));
+      collaborators.WorkflowStepsService.get.returns(of(undefined));
 
       for (const targetStep of ['../malformed', 'missing-step']) {
         mockStorageService.create.resetHistory();
-        (global as any).FormsService.getForm.resetHistory();
-        (global as any).RecordValidationService.resolve.resetHistory();
+        collaborators.FormsService.getForm.resetHistory();
+        collaborators.RecordValidationService.resolve.resetHistory();
         preHook.resetHistory();
 
         const result = await RecordsService.create(
@@ -8633,13 +8722,13 @@ describe('RecordsService', function () {
         expect(result.problems[0]).to.deep.include({ kind: 'system', phase: 'pre-save' });
         expect(result.problems[0].issues[0].code).to.equal('record-validation-form-resolution-failed');
         expect(preHook.notCalled).to.equal(true);
-        expect((global as any).FormsService.getForm.notCalled).to.equal(true);
-        expect((global as any).RecordValidationService.resolve.notCalled).to.equal(true);
+        expect(collaborators.FormsService.getForm.notCalled).to.equal(true);
+        expect(collaborators.RecordValidationService.resolve.notCalled).to.equal(true);
         expect(mockStorageService.create.notCalled).to.equal(true);
       }
 
-      expect((global as any).WorkflowStepsService.get.calledOnce).to.equal(true);
-      const targetLog = mockSails.log.warn
+      expect(collaborators.WorkflowStepsService.get.calledOnce).to.equal(true);
+      const targetLog = domain.log.warn
         .getCalls()
         .map((call: sinon.SinonSpyCall) => call.args[1])
         .find(
@@ -8652,19 +8741,19 @@ describe('RecordsService', function () {
 
     it('normalizes deleted, blank, and malformed pre-create form references before validation and persistence', async function () {
       const mutations = [
-        'delete record.metaMetadata.form; return record;',
-        'record.metaMetadata.form = ""; return record;',
-        'record.metaMetadata.form = "../malformed-form"; return record;',
+        (_oid: unknown, record: any) => { delete record.metaMetadata.form; return record; },
+        (_oid: unknown, record: any) => { record.metaMetadata.form = ''; return record; },
+        (_oid: unknown, record: any) => { record.metaMetadata.form = '../malformed-form'; return record; },
       ];
       for (const mutation of mutations) {
         mockStorageService.create.resetHistory();
-        (global as any).RecordValidationService.resolve.resetHistory();
+        collaborators.RecordValidationService.resolve.resetHistory();
         const result = await RecordsService.create(
           { id: 'brand-1' },
           { metadata: { title: 'Normalized create form' } },
           {
             name: 'rdmp',
-            hooks: { onCreate: { pre: [{ function: `(_oid, record) => { ${mutation} }` }] } },
+            hooks: { onCreate: { pre: [{ function: defineHook(mutation) }] } },
             searchable: false,
           },
           { username: 'user-1' },
@@ -8673,7 +8762,7 @@ describe('RecordsService', function () {
         );
 
         expect(result.outcome).to.equal('saved');
-        expect((global as any).RecordValidationService.resolve.firstCall.args[0].candidate.metaMetadata.form).to.equal(
+        expect(collaborators.RecordValidationService.resolve.firstCall.args[0].candidate.metaMetadata.form).to.equal(
           'default-form'
         );
         expect(mockStorageService.create.firstCall.args[1].metaMetadata.form).to.equal('default-form');
@@ -8699,7 +8788,7 @@ describe('RecordsService', function () {
       expect(deniedCreate.outcome).to.equal('not-saved');
       expect(deniedCreate.problems[0].issues[0].code).to.equal('record-validation-edit-unauthorized');
       expect(mockStorageService.create.notCalled).to.equal(true);
-      expect((global as any).RecordValidationService.resolve.notCalled).to.equal(true);
+      expect(collaborators.RecordValidationService.resolve.notCalled).to.equal(true);
 
       const stored = baseRecord();
       mockStorageService.getMeta.resolves(stored);
@@ -8733,7 +8822,7 @@ describe('RecordsService', function () {
         createRecordSaveContext({ routeFamily: 'api', operation: 'transition' })
       );
       expect(deniedTransition.problems[0].issues[0].code).to.equal('record-validation-edit-unauthorized');
-      expect((global as any).RecordValidationService.resolve.notCalled).to.equal(true);
+      expect(collaborators.RecordValidationService.resolve.notCalled).to.equal(true);
     });
 
     it('rejects a stored record from another brand before type lookup, hooks, validation, or persistence', async function () {
@@ -8759,9 +8848,9 @@ describe('RecordsService', function () {
 
       expect(result.outcome).to.equal('not-saved');
       expect(result.problems[0].issues[0].code).to.equal('record-validation-authority-context-divergence');
-      expect((global as any).RecordTypesService.get.notCalled).to.equal(true);
+      expect(collaborators.RecordTypesService.get.notCalled).to.equal(true);
       expect(preHook.notCalled).to.equal(true);
-      expect((global as any).RecordValidationService.resolve.notCalled).to.equal(true);
+      expect(collaborators.RecordValidationService.resolve.notCalled).to.equal(true);
       expect(mockStorageService.updateMeta.notCalled).to.equal(true);
     });
 
@@ -8782,12 +8871,12 @@ describe('RecordsService', function () {
       expect(result.outcome).to.equal('not-saved');
       expect(result.problems[0].issues[0].code).to.equal('record-validation-authority-context-divergence');
       expect(preHook.notCalled).to.equal(true);
-      expect((global as any).RecordValidationService.resolve.notCalled).to.equal(true);
+      expect(collaborators.RecordValidationService.resolve.notCalled).to.equal(true);
       expect(mockStorageService.updateMeta.notCalled).to.equal(true);
     });
 
     it('keeps create identity separate from caller and adapter storage IDs through hooks', async function () {
-      (globalThis as any).__createIdentityFacts = undefined;
+      collaborators.__createIdentityFacts = undefined;
       mockStorageService.create.resolves({
         success: true,
         oid: 'conflicting-adapter-oid',
@@ -8809,8 +8898,8 @@ describe('RecordsService', function () {
           onCreate: {
             postSync: [
               {
-                function: `(_oid, record, _options, _user, response) => {
-                globalThis.__createIdentityFacts = {
+                function: defineHook((_oid, record, _options, _user, response) => {
+                collaborators.__createIdentityFacts = {
                   oid: _oid,
                   recordOid: record.redboxOid,
                   recordId: record.id,
@@ -8820,7 +8909,7 @@ describe('RecordsService', function () {
                   responseMongoId: response._id,
                 };
                 return record;
-              }`,
+              }),
               },
             ],
           },
@@ -8853,7 +8942,7 @@ describe('RecordsService', function () {
         expect(mockStorageService.updateMeta.firstCall.args[2]).not.to.have.property('id');
         expect(mockStorageService.updateMeta.firstCall.args[2]).not.to.have.property('_id');
         expect(mockStorageService.getMeta.calledWith('explicit-create-oid')).to.equal(true);
-        expect((globalThis as any).__createIdentityFacts).to.deep.equal({
+        expect(collaborators.__createIdentityFacts).to.deep.equal({
           oid: 'explicit-create-oid',
           recordOid: 'explicit-create-oid',
           recordId: 'waterline-caller-id',
@@ -8863,12 +8952,12 @@ describe('RecordsService', function () {
           responseMongoId: 'mongo-adapter-id',
         });
       } finally {
-        delete (globalThis as any).__createIdentityFacts;
+        delete collaborators.__createIdentityFacts;
       }
     });
 
     it('binds an omitted pre-create hook OID back to the preselected public identity for every downstream effect', async function () {
-      (globalThis as any).__configuredCreateOids = [];
+      collaborators.__configuredCreateOids = [];
       mockStorageService.create.resolves({
         success: true,
         oid: 'redirecting-adapter-oid',
@@ -8886,26 +8975,26 @@ describe('RecordsService', function () {
           onCreate: {
             pre: [
               {
-                function: `(_oid, record) => {
-                globalThis.__configuredCreateOids.push(['pre', _oid, record.redboxOid]);
+                function: defineHook((_oid, record) => {
+                collaborators.__configuredCreateOids.push(['pre', _oid, record.redboxOid]);
                 const { redboxOid: _discarded, ...replacement } = record;
                 return replacement;
-              }`,
+              }),
               },
             ],
             postSync: [
               {
-                function: `(_oid, record, _options, _user, response) => {
-                globalThis.__configuredCreateOids.push(['postSync', _oid, record.redboxOid, response.oid]);
+                function: defineHook((_oid, record, _options, _user, response) => {
+                collaborators.__configuredCreateOids.push(['postSync', _oid, record.redboxOid, response.oid]);
                 return record;
-              }`,
+              }),
               },
             ],
             post: [
               {
-                function: `(_oid, record) => {
-                globalThis.__configuredCreateOids.push(['post', _oid, record.redboxOid]);
-              }`,
+                function: defineHook((_oid, record) => {
+                collaborators.__configuredCreateOids.push(['post', _oid, record.redboxOid]);
+              }),
               },
             ],
           },
@@ -8931,20 +9020,20 @@ describe('RecordsService', function () {
         expect(mockStorageService.getMeta.calledWith('route-create-oid')).to.equal(true);
         expect(mockSearchService.index.calledWith('route-create-oid', sinon.match.object)).to.equal(true);
         expect(mockStorageService.createRecordAudit.firstCall.args[0].redboxOid).to.equal('route-create-oid');
-        expect((globalThis as any).__configuredCreateOids).to.deep.equal([
+        expect(collaborators.__configuredCreateOids).to.deep.equal([
           ['pre', 'route-create-oid', 'route-create-oid'],
           ['postSync', 'route-create-oid', 'route-create-oid', 'route-create-oid'],
           ['post', 'route-create-oid', 'route-create-oid'],
         ]);
       } finally {
-        delete (globalThis as any).__configuredCreateOids;
+        delete collaborators.__configuredCreateOids;
       }
     });
 
     it('rejects configured pre-create hook identity divergence before validation or downstream effects', async function () {
-      (globalThis as any).__configuredCreatePreOid = undefined;
+      collaborators.__configuredCreatePreOid = undefined;
       const attachmentJournal = { prepareMutations: sinon.stub() };
-      mockSails.services.attachmentmetadataservice = attachmentJournal;
+      domain.services.attachmentmetadataservice = attachmentJournal;
       const recordType = {
         name: 'rdmp',
         searchable: true,
@@ -8952,10 +9041,10 @@ describe('RecordsService', function () {
           onCreate: {
             pre: [
               {
-                function: `(_oid, record) => {
-                globalThis.__configuredCreatePreOid = _oid;
+                function: defineHook((_oid, record) => {
+                collaborators.__configuredCreatePreOid = _oid;
                 return { ...record, redboxOid: 'hook-redirect-oid' };
-              }`,
+              }),
               },
             ],
           },
@@ -8974,20 +9063,20 @@ describe('RecordsService', function () {
 
         expect(result.outcome).to.equal('not-saved');
         expect(result.problems[0].issues[0].code).to.equal('record-validation-authority-context-divergence');
-        expect((globalThis as any).__configuredCreatePreOid).to.equal('route-create-oid');
-        expect((global as any).RecordValidationService.resolve.notCalled).to.equal(true);
+        expect(collaborators.__configuredCreatePreOid).to.equal('route-create-oid');
+        expect(collaborators.RecordValidationService.resolve.notCalled).to.equal(true);
         expect(attachmentJournal.prepareMutations.notCalled).to.equal(true);
         expect(mockStorageService.create.notCalled).to.equal(true);
         expect(mockStorageService.getMeta.notCalled).to.equal(true);
         expect(mockSearchService.index.notCalled).to.equal(true);
         expect(mockQueueService.now.notCalled).to.equal(true);
       } finally {
-        delete (globalThis as any).__configuredCreatePreOid;
+        delete collaborators.__configuredCreatePreOid;
       }
     });
 
     it('preserves distinct storage IDs through snapshots and hooks while stripping them from update writes', async function () {
-      (globalThis as any).__identitySeenAfterStorage = undefined;
+      collaborators.__identitySeenAfterStorage = undefined;
       const stored = { ...baseRecord(), id: 'waterline-storage-id', _id: 'mongo-storage-id' };
       const authoritativeStorage = installAuthoritativeStorage(stored);
       mockStorageService.updateMeta.callsFake(async (_brand: unknown, _oid: string, candidate: any) => {
@@ -8998,7 +9087,7 @@ describe('RecordsService', function () {
         delete candidate.redboxOid;
         return { success: true, oid: 'record-123', applicationState: 'applied' };
       });
-      (global as any).RecordTypesService.get.returns(
+      collaborators.RecordTypesService.get.returns(
         of({
           name: 'rdmp',
           searchable: false,
@@ -9007,20 +9096,20 @@ describe('RecordsService', function () {
               postSync: [
                 {
                   function:
-                    '(_oid, record) => ({ ...record, metadata: { ...record.metadata, postSyncOid: record.redboxOid } })',
+                    defineHook((_oid, record) => ({ ...record, metadata: { ...record.metadata, postSyncOid: record.redboxOid } })),
                 },
               ],
               post: [
                 {
                   function:
-                    '(_oid, record) => { globalThis.__identitySeenAfterStorage = { redboxOid: record.redboxOid, id: record.id, _id: record._id, postSyncOid: record.metadata.postSyncOid }; }',
+                    defineHook((_oid, record) => { collaborators.__identitySeenAfterStorage = { redboxOid: record.redboxOid, id: record.id, _id: record._id, postSyncOid: record.metadata.postSyncOid }; }),
                 },
               ],
             },
           },
         })
       );
-      (global as any).RecordValidationService.resolve.resolves(allowResult());
+      collaborators.RecordValidationService.resolve.resolves(allowResult());
 
       try {
         const result = await RecordsService.updateMeta(
@@ -9039,14 +9128,14 @@ describe('RecordsService', function () {
 
         expect(result.outcome).to.equal('saved');
         expect(mockStorageService.updateMeta.callCount).to.equal(2);
-        expect((globalThis as any).__identitySeenAfterStorage).to.deep.equal({
+        expect(collaborators.__identitySeenAfterStorage).to.deep.equal({
           redboxOid: 'record-123',
           id: 'waterline-storage-id',
           _id: 'mongo-storage-id',
           postSyncOid: 'record-123',
         });
       } finally {
-        delete (globalThis as any).__identitySeenAfterStorage;
+        delete collaborators.__identitySeenAfterStorage;
       }
     });
 
@@ -9057,18 +9146,18 @@ describe('RecordsService', function () {
         oid: 'record-123',
         applicationState: 'applied',
       });
-      (global as any).RecordTypesService.get.returns(
+      collaborators.RecordTypesService.get.returns(
         of({
           name: 'rdmp',
           searchable: false,
           hooks: {
             onUpdate: {
-              postSync: [{ function: '(_oid, record) => ({ ...record, redboxOid: "different-record" })' }],
+              postSync: [{ function: defineHook((_oid, record) => ({ ...record, redboxOid: "different-record" })) }],
             },
           },
         })
       );
-      (global as any).RecordValidationService.resolve.resolves(allowResult());
+      collaborators.RecordValidationService.resolve.resolves(allowResult());
 
       const result = await RecordsService.updateMeta(
         { id: 'brand-1' },
@@ -9085,7 +9174,7 @@ describe('RecordsService', function () {
     });
 
     it('keeps the route OID authoritative when an update adapter returns a blank or wrong OID', async function () {
-      (globalThis as any).__routeOidEffects = [];
+      collaborators.__routeOidEffects = [];
       const stored = { ...baseRecord(), id: 'waterline-storage-id', _id: 'mongo-storage-id' };
       mockStorageService.getMeta.resolves(stored);
       mockStorageService.updateMeta.onFirstCall().resolves({
@@ -9098,7 +9187,7 @@ describe('RecordsService', function () {
         oid: '',
         applicationState: 'applied',
       });
-      (global as any).RecordTypesService.get.returns(
+      collaborators.RecordTypesService.get.returns(
         of({
           name: 'rdmp',
           searchable: false,
@@ -9106,24 +9195,24 @@ describe('RecordsService', function () {
             onUpdate: {
               postSync: [
                 {
-                  function: `(_oid, record, _options, _user, response) => {
-                globalThis.__routeOidEffects.push({ phase: 'postSync', oid: _oid, responseOid: response.oid });
+                  function: defineHook((_oid, record, _options, _user, response) => {
+                collaborators.__routeOidEffects.push({ phase: 'postSync', oid: _oid, responseOid: response.oid });
                 return { ...record, metadata: { ...record.metadata, postSyncApplied: true } };
-              }`,
+              }),
                 },
               ],
               post: [
                 {
-                  function: `(_oid) => {
-                globalThis.__routeOidEffects.push({ phase: 'post', oid: _oid });
-              }`,
+                  function: defineHook((_oid) => {
+                collaborators.__routeOidEffects.push({ phase: 'post', oid: _oid });
+              }),
                 },
               ],
             },
           },
         })
       );
-      (global as any).RecordValidationService.resolve.resolves(allowResult());
+      collaborators.RecordValidationService.resolve.resolves(allowResult());
 
       try {
         const result = await RecordsService.updateMeta(
@@ -9143,13 +9232,13 @@ describe('RecordsService', function () {
           'record-123',
           'record-123',
         ]);
-        expect((globalThis as any).__routeOidEffects).to.deep.equal([
+        expect(collaborators.__routeOidEffects).to.deep.equal([
           { phase: 'postSync', oid: 'record-123', responseOid: 'record-123' },
           { phase: 'post', oid: 'record-123' },
         ]);
         expect(mockStorageService.getMeta.lastCall.args[0]).to.equal('record-123');
       } finally {
-        delete (globalThis as any).__routeOidEffects;
+        delete collaborators.__routeOidEffects;
       }
     });
 
@@ -9158,7 +9247,7 @@ describe('RecordsService', function () {
       const callerMetadata = { nested: { title: 'Caller-owned title' } };
       const callerSnapshot = structuredClone(callerMetadata);
       mockStorageService.getMeta.resolves(stored);
-      (global as any).RecordTypesService.get.returns(
+      collaborators.RecordTypesService.get.returns(
         of({
           name: 'rdmp',
           searchable: false,
@@ -9166,10 +9255,10 @@ describe('RecordsService', function () {
             onUpdate: {
               pre: [
                 {
-                  function: `(_oid, record) => {
+                  function: defineHook((_oid, record) => {
                 record.metadata.nested.title = 'Mutated by hook';
                 throw new Error('pre-hook failure');
-              }`,
+              }),
                 },
               ],
             },
@@ -9216,9 +9305,9 @@ describe('RecordsService', function () {
 
       expect(result.outcome).to.equal('not-saved');
       expect(result.problems[0].issues[0].code).to.equal('record-validation-form-resolution-failed');
-      expect((global as any).RecordTypesService.get.notCalled).to.equal(true);
+      expect(collaborators.RecordTypesService.get.notCalled).to.equal(true);
       expect(preHook.notCalled).to.equal(true);
-      expect((global as any).RecordValidationService.resolve.notCalled).to.equal(true);
+      expect(collaborators.RecordValidationService.resolve.notCalled).to.equal(true);
       expect(mockStorageService.updateMeta.notCalled).to.equal(true);
     });
 
@@ -9242,7 +9331,7 @@ describe('RecordsService', function () {
       expect(result.problems[0]).to.deep.include({ kind: 'system', phase: 'pre-save' });
       expect(result.problems[0].issues[0].code).to.equal('record-validation-snapshot-unavailable');
       expect(recordSaveFailureStatus(result)).to.equal(500);
-      expect((global as any).RecordValidationService.resolve.notCalled).to.equal(true);
+      expect(collaborators.RecordValidationService.resolve.notCalled).to.equal(true);
       expect(mockStorageService.updateMeta.notCalled).to.equal(true);
     });
 
@@ -9257,14 +9346,14 @@ describe('RecordsService', function () {
           authorization: { transitionRoles: ['Publisher'], viewRoles: [], editRoles: [] },
         },
       };
-      (global as any).RecordTypesService.get.returns(
+      collaborators.RecordTypesService.get.returns(
         of({
           name: 'rdmp',
           hooks: {
             onTransitionWorkflow: {
               pre: [
                 {
-                  function: '(_oid, record) => ({ ...record, workflow: { stage: "rogue-stage" } })',
+                  function: defineHook((_oid, record) => ({ ...record, workflow: { stage: "rogue-stage" } })),
                 },
               ],
             },
@@ -9286,7 +9375,7 @@ describe('RecordsService', function () {
       expect(result.outcome).to.equal('not-saved');
       expect(result.problems[0]).to.deep.include({ kind: 'system', phase: 'pre-save' });
       expect(result.problems[0].issues[0].code).to.equal('record-validation-authority-context-divergence');
-      expect((global as any).RecordValidationService.resolve.notCalled).to.equal(true);
+      expect(collaborators.RecordValidationService.resolve.notCalled).to.equal(true);
       expect(mockStorageService.updateMeta.notCalled).to.equal(true);
     });
 
@@ -9314,7 +9403,7 @@ describe('RecordsService', function () {
       ];
 
       for (const testCase of cases) {
-        (global as any).WorkflowStepsService.get.returns(
+        collaborators.WorkflowStepsService.get.returns(
           of({
             name: 'published',
             config: {
@@ -9325,7 +9414,7 @@ describe('RecordsService', function () {
           })
         );
         mockStorageService.create.resetHistory();
-        (global as any).RecordValidationService.resolve.resetHistory();
+        collaborators.RecordValidationService.resolve.resetHistory();
 
         const result = await RecordsService.create(
           { id: 'brand-1' },
@@ -9340,13 +9429,13 @@ describe('RecordsService', function () {
         expect(result.outcome).to.equal('not-saved');
         expect(result.problems[0]).to.deep.include({ kind: 'authorization', phase: 'pre-save' });
         expect(result.problems[0].issues[0].code).to.equal('record-validation-transition-unauthorized');
-        expect((global as any).RecordValidationService.resolve.notCalled).to.equal(true);
+        expect(collaborators.RecordValidationService.resolve.notCalled).to.equal(true);
         expect(mockStorageService.create.notCalled).to.equal(true);
       }
     });
 
     it('keeps shadow validation failures response-neutral and preserves successful create', async function () {
-      (global as any).RecordValidationService.resolve.resolves(
+      collaborators.RecordValidationService.resolve.resolves(
         resolvedAllowResult(
           {
             metadata: { title: '' },
@@ -9382,7 +9471,7 @@ describe('RecordsService', function () {
           class: 'required',
         },
       ];
-      (global as any).RecordValidationService.resolve.resolves(
+      collaborators.RecordValidationService.resolve.resolves(
         resolvedAllowResult(
           {
             metadata: { title: 'Valid primary record' },
@@ -9458,7 +9547,7 @@ describe('RecordsService', function () {
         excludedOnlyValidationGroups,
         checkDeadline
       ) =>
-        await new ValidatorFormConfigVisitor(mockSails.log).startWithResult({
+        await new ValidatorFormConfigVisitor(domain.log, htmlInput()).startWithResult({
           form,
           enabledValidationGroups: [...enabledValidationGroups],
           validatorDefinitionsMap,
@@ -9486,7 +9575,7 @@ describe('RecordsService', function () {
         metadata: { title: 'Original', description: '<p>Original</p>' },
       });
       mockStorageService.updateMeta.resetHistory();
-      (global as any).RecordTypesService.get.returns(
+      collaborators.RecordTypesService.get.returns(
         of({
           name: 'rdmp',
           hooks: {},
@@ -9518,6 +9607,7 @@ describe('RecordsService', function () {
         advisorySummary: {
           id: 'description',
           message: 'description',
+          lineagePaths: buildLineagePaths(undefined, { dataModel: ['description'] }),
           errors: [{ class: 'htmlSanitized', message: '@validator-warning-html-sanitized', params: {} }],
         },
       };
@@ -9575,7 +9665,7 @@ describe('RecordsService', function () {
       for (const testCase of cases) {
         mockStorageService.create.resetHistory();
         const { resolve } = installRichHtmlValidation('shadow', 'sanitize', testCase.execute);
-        if (testCase.name === 'timeout') mockSails.config.recordValidation.timeoutMs = 10;
+        if (testCase.name === 'timeout') domain.config.recordValidation.timeoutMs = 10;
         const callerRecord = { metadata: { description: dirtyHtml, retained: testCase.name } };
         const callerSnapshot = structuredClone(callerRecord);
 
@@ -9638,7 +9728,7 @@ describe('RecordsService', function () {
           metadata: { title: 'Original', description: '<p>Original</p>', retained: true },
         };
         mockStorageService.getMeta.resolves(stored);
-        (global as any).RecordTypesService.get.returns(
+        collaborators.RecordTypesService.get.returns(
           of({
             name: 'rdmp',
             hooks: {},
@@ -9692,7 +9782,7 @@ describe('RecordsService', function () {
     });
 
     it('persists and dispatches the sanitized candidate returned by postSync validation', async function () {
-      (globalThis as any).__sanitizedPostSyncRecord = undefined;
+      collaborators.__sanitizedPostSyncRecord = undefined;
       installAuthoritativeStorage();
       const { resolve } = installRichHtmlValidation('enforce');
       const recordType = {
@@ -9704,12 +9794,12 @@ describe('RecordsService', function () {
             postSync: [
               {
                 function:
-                  '(_oid, record) => ({ ...record, metadata: { ...record.metadata, description: "<p>Hook</p><script>alert(1)</script>" } })',
+                  defineHook((_oid, record) => ({ ...record, metadata: { ...record.metadata, description: "<p>Hook</p><script>alert(1)</script>" } })),
               },
             ],
             post: [
               {
-                function: '(_oid, record) => { globalThis.__sanitizedPostSyncRecord = structuredClone(record); }',
+                function: defineHook((_oid, record) => { collaborators.__sanitizedPostSyncRecord = structuredClone(record); }),
               },
             ],
           },
@@ -9737,9 +9827,9 @@ describe('RecordsService', function () {
         const persisted = mockStorageService.updateMeta.firstCall.args[2];
         expect(persisted.metadata).to.deep.equal(validationResult.transformedCandidate.metadata);
         expect(persisted.metadata.description).to.equal('<p>Hook</p>');
-        expect((globalThis as any).__sanitizedPostSyncRecord).to.deep.equal(persisted);
+        expect(collaborators.__sanitizedPostSyncRecord).to.deep.equal(persisted);
       } finally {
-        delete (globalThis as any).__sanitizedPostSyncRecord;
+        delete collaborators.__sanitizedPostSyncRecord;
       }
     });
 
@@ -9791,18 +9881,18 @@ describe('RecordsService', function () {
             configuration: authoritativeForm,
           }) as FormAttributes,
       };
-      mockSails.config.recordValidation = {
+      domain.config.recordValidation = {
         mode: 'enforce',
         timeoutMs: 5_000,
         allowedRequestParameters: [],
       };
-      mockSails.config.validators = { definitions: formValidatorsSharedDefinitions };
-      mockSails.config.reusableFormDefinitions = {};
-      (global as any).FormsService.getForm.resolves({
+      domain.config.validators = { definitions: formValidatorsSharedDefinitions };
+      domain.config.reusableFormDefinitions = {};
+      collaborators.FormsService.getForm.resolves({
         name: 'default-form',
         configuration: authoritativeForm,
       });
-      (global as any).FormsService.getFormByName.returns(
+      collaborators.FormsService.getFormByName.returns(
         of({
           name: 'default-form',
           configuration: authoritativeForm,
@@ -9814,10 +9904,10 @@ describe('RecordsService', function () {
         markMutation: sinon.stub().resolves(true),
         rebindOid: sinon.stub().resolves(),
       };
-      mockSails.services.attachmentmetadataservice = attachmentJournal;
-      const validationService = new RecordValidationServices.RecordValidation(dependencies);
+      domain.services.attachmentmetadataservice = attachmentJournal;
+      const validationService = createValidation(dependencies);
       const resolve = sinon.spy(validationService, 'resolve');
-      mockSails.services.recordvalidationservice = validationService;
+      domain.services.recordvalidationservice = validationService;
 
       const result = await RecordsService.create(
         { id: 'brand-1' },
@@ -9851,20 +9941,20 @@ describe('RecordsService', function () {
     it('preserves replacement semantics and validates the full update candidate after pre-hooks', async function () {
       const stored = { ...baseRecord(), metadata: { title: 'Original', retained: 'old' }, systemMarker: 'keep' };
       mockStorageService.getMeta.resolves(stored);
-      (global as any).RecordTypesService.get.returns(
+      collaborators.RecordTypesService.get.returns(
         of({
           name: 'rdmp',
           hooks: {
             onUpdate: {
               pre: [
-                { function: '(_oid, record) => ({ ...record, metadata: { ...record.metadata, hookValue: true } })' },
+                { function: defineHook((_oid, record) => ({ ...record, metadata: { ...record.metadata, hookValue: true } })) },
               ],
             },
           },
           searchable: false,
         })
       );
-      const resolve = (global as any).RecordValidationService.resolve as sinon.SinonStub;
+      const resolve = collaborators.RecordValidationService.resolve as sinon.SinonStub;
       resolve.callsFake(async (request: any) => {
         expect(request.candidate.metadata).to.deep.equal({ title: 'Replacement', hookValue: true });
         expect(request.candidate.systemMarker).to.equal('keep');
@@ -9888,23 +9978,23 @@ describe('RecordsService', function () {
     });
 
     it('rebinds the preselected create OID between sequential pre hooks', async function () {
-      (globalThis as any).__createSecondHookOid = undefined;
+      collaborators.__createSecondHookOid = undefined;
       const recordType = {
         name: 'rdmp',
         hooks: {
           onCreate: {
             pre: [
-              { function: '() => ({ metadata: { title: "First replacement" } })' },
+              { function: defineHook(() => ({ metadata: { title: "First replacement" } })) },
               {
                 function:
-                  '(_oid, record) => { globalThis.__createSecondHookOid = record.redboxOid; return { ...record, secondHook: true }; }',
+                  defineHook((_oid, record) => { collaborators.__createSecondHookOid = record.redboxOid; return { ...record, secondHook: true }; }),
               },
             ],
           },
         },
         searchable: false,
       };
-      (global as any).RecordValidationService.resolve.resolves(allowResult());
+      collaborators.RecordValidationService.resolve.resolves(allowResult());
 
       try {
         const result = await RecordsService.create(
@@ -9917,26 +10007,26 @@ describe('RecordsService', function () {
         );
 
         expect(result.outcome).to.equal('saved');
-        expect((globalThis as any).__createSecondHookOid).to.equal('configured-create-oid');
+        expect(collaborators.__createSecondHookOid).to.equal('configured-create-oid');
         expect(mockStorageService.create.firstCall.args[1]).to.include({
           redboxOid: 'configured-create-oid',
           secondHook: true,
         });
       } finally {
-        delete (globalThis as any).__createSecondHookOid;
+        delete collaborators.__createSecondHookOid;
       }
     });
 
     it('rejects a conflicting create OID before the next pre hook or any save side effect', async function () {
-      (globalThis as any).__conflictingCreateSecondHookRan = false;
+      collaborators.__conflictingCreateSecondHookRan = false;
       const recordType = {
         name: 'rdmp',
         hooks: {
           onCreate: {
             pre: [
-              { function: '(_oid, record) => ({ ...record, redboxOid: "redirected-record" })' },
+              { function: defineHook((_oid, record) => ({ ...record, redboxOid: "redirected-record" })) },
               {
-                function: '(_oid, record) => { globalThis.__conflictingCreateSecondHookRan = true; return record; }',
+                function: defineHook((_oid, record) => { collaborators.__conflictingCreateSecondHookRan = true; return record; }),
               },
             ],
           },
@@ -9956,30 +10046,30 @@ describe('RecordsService', function () {
 
         expect(result.outcome).to.equal('not-saved');
         expect(result.problems[0].issues[0].code).to.equal('record-validation-authority-context-divergence');
-        expect((globalThis as any).__conflictingCreateSecondHookRan).to.equal(false);
-        expect((global as any).RecordValidationService.resolve.notCalled).to.equal(true);
+        expect(collaborators.__conflictingCreateSecondHookRan).to.equal(false);
+        expect(collaborators.RecordValidationService.resolve.notCalled).to.equal(true);
         expect(mockStorageService.create.notCalled).to.equal(true);
         expect(mockStorageService.updateMeta.notCalled).to.equal(true);
         expect(mockSearchService.index.notCalled).to.equal(true);
         expect(mockQueueService.now.notCalled).to.equal(true);
       } finally {
-        delete (globalThis as any).__conflictingCreateSecondHookRan;
+        delete collaborators.__conflictingCreateSecondHookRan;
       }
     });
 
     it('rebinds the route OID between sequential update pre hooks', async function () {
-      (globalThis as any).__updateSecondHookOid = undefined;
+      collaborators.__updateSecondHookOid = undefined;
       mockStorageService.getMeta.resolves(baseRecord());
-      (global as any).RecordTypesService.get.returns(
+      collaborators.RecordTypesService.get.returns(
         of({
           name: 'rdmp',
           hooks: {
             onUpdate: {
               pre: [
-                { function: '() => ({ metadata: { title: "First update replacement" } })' },
+                { function: defineHook(() => ({ metadata: { title: "First update replacement" } })) },
                 {
                   function:
-                    '(_oid, record) => { globalThis.__updateSecondHookOid = record.redboxOid; return { ...record, secondHook: true }; }',
+                    defineHook((_oid, record) => { collaborators.__updateSecondHookOid = record.redboxOid; return { ...record, secondHook: true }; }),
                 },
               ],
             },
@@ -9987,7 +10077,7 @@ describe('RecordsService', function () {
           searchable: false,
         })
       );
-      (global as any).RecordValidationService.resolve.resolves(allowResult());
+      collaborators.RecordValidationService.resolve.resolves(allowResult());
 
       try {
         const result = await RecordsService.updateMeta(
@@ -10000,28 +10090,28 @@ describe('RecordsService', function () {
         );
 
         expect(result.outcome).to.equal('saved');
-        expect((globalThis as any).__updateSecondHookOid).to.equal('record-123');
+        expect(collaborators.__updateSecondHookOid).to.equal('record-123');
         expect(mockStorageService.updateMeta.firstCall.args[2]).to.include({
           redboxOid: 'record-123',
           secondHook: true,
         });
       } finally {
-        delete (globalThis as any).__updateSecondHookOid;
+        delete collaborators.__updateSecondHookOid;
       }
     });
 
     it('rejects a conflicting route OID before the next update pre hook or persistence', async function () {
-      (globalThis as any).__conflictingUpdateSecondHookRan = false;
+      collaborators.__conflictingUpdateSecondHookRan = false;
       mockStorageService.getMeta.resolves(baseRecord());
-      (global as any).RecordTypesService.get.returns(
+      collaborators.RecordTypesService.get.returns(
         of({
           name: 'rdmp',
           hooks: {
             onUpdate: {
               pre: [
-                { function: '(_oid, record) => ({ ...record, redboxOid: "redirected-record" })' },
+                { function: defineHook((_oid, record) => ({ ...record, redboxOid: "redirected-record" })) },
                 {
-                  function: '(_oid, record) => { globalThis.__conflictingUpdateSecondHookRan = true; return record; }',
+                  function: defineHook((_oid, record) => { collaborators.__conflictingUpdateSecondHookRan = true; return record; }),
                 },
               ],
             },
@@ -10042,19 +10132,19 @@ describe('RecordsService', function () {
 
         expect(result.outcome).to.equal('not-saved');
         expect(result.problems[0].issues[0].code).to.equal('record-validation-authority-context-divergence');
-        expect((globalThis as any).__conflictingUpdateSecondHookRan).to.equal(false);
-        expect((global as any).RecordValidationService.resolve.notCalled).to.equal(true);
+        expect(collaborators.__conflictingUpdateSecondHookRan).to.equal(false);
+        expect(collaborators.RecordValidationService.resolve.notCalled).to.equal(true);
         expect(mockStorageService.updateMeta.notCalled).to.equal(true);
         expect(mockSearchService.index.notCalled).to.equal(true);
         expect(mockQueueService.now.notCalled).to.equal(true);
       } finally {
-        delete (globalThis as any).__conflictingUpdateSecondHookRan;
+        delete collaborators.__conflictingUpdateSecondHookRan;
       }
     });
 
     it('validates matching and absent update preconditions before merge while preserving update and transition intent', async function () {
       enableRecordSchema();
-      mockSails.config.recordValidation = { mode: 'enforce' };
+      domain.config.recordValidation = { mode: 'enforce' };
       const stored = { ...baseRecord(), metadata: { title: 'Original', retained: 'keep' } };
       mockStorageService.getMeta.resolves(stored);
       const resolution = updateSchemaResolution();
@@ -10066,7 +10156,7 @@ describe('RecordsService', function () {
         truncated: false,
       });
       const persistSaveUsageReference = recordedSchemaUsage();
-      mockSails.services.recordschemaservice = {
+      domain.services.recordschemaservice = {
         resolveUpdate,
         validateResolvedArtifact,
         persistSaveUsageReference,
@@ -10074,7 +10164,7 @@ describe('RecordsService', function () {
       const authorize = sinon.spy(RecordsService, 'hasPublicEditAuthorization');
       const applySubmission = sinon.spy(RecordsService, 'applySubmittedMetadata');
       const transitionHook = sinon.spy(RecordsService, 'triggerPreSaveTransitionWorkflowTriggers');
-      const businessValidation = (global as any).RecordValidationService.resolve as sinon.SinonStub;
+      const businessValidation = collaborators.RecordValidationService.resolve as sinon.SinonStub;
       const matchingEtag = `"sha256:${'b'.repeat(64)}"`;
       const publishedStep = {
         name: 'published',
@@ -10084,7 +10174,7 @@ describe('RecordsService', function () {
           authorization: { transitionRoles: ['Publisher'], viewRoles: [], editRoles: [] },
         },
       };
-      (global as any).WorkflowStepsService.get.returns(of(publishedStep));
+      collaborators.WorkflowStepsService.get.returns(of(publishedStep));
 
       for (const testCase of [
         { saveOperation: 'update' as const, ifMatch: matchingEtag, nextStep: {}, targetStep: undefined },
@@ -10099,7 +10189,7 @@ describe('RecordsService', function () {
         persistSaveUsageReference.resetHistory();
         businessValidation.resolves(allowResult({ mode: 'enforce' }));
         mockStorageService.updateMeta.resetHistory();
-        (global as any).RecordTypesService.get.resetHistory();
+        collaborators.RecordTypesService.get.resetHistory();
 
         const rawDelta = { title: `${testCase.saveOperation} title` };
         const user = { username: 'user-1', roles: [{ id: 'role-publisher', name: 'Publisher' }] };
@@ -10131,8 +10221,17 @@ describe('RecordsService', function () {
           operation: 'publish',
           ifMatch: testCase.ifMatch,
         });
-        expect(resolveUpdate.firstCall.args[0].caller.brand).to.equal(brand);
-        expect(resolveUpdate.firstCall.args[0].caller.user).to.equal(user);
+        const caller = resolveUpdate.firstCall.args[0].caller;
+        expect(caller.brand).not.to.equal(brand);
+        expect(caller.brand).to.deep.equal(brand);
+        expect(caller.user).not.to.equal(user);
+        expect(caller.user).to.deep.equal(user);
+        expect(caller.user.roles).to.equal(user.roles);
+        expect(authorize.firstCall.args[1]).to.equal(caller.brand);
+        expect(authorize.firstCall.args[2]).to.equal(caller.user);
+        expect(mockStorageService.updateMeta.firstCall.args[0]).to.equal(caller.brand);
+        expect(mockStorageService.updateMeta.firstCall.args[3]).to.equal(caller.user);
+
         expect(validateResolvedArtifact.calledOnce, testCase.saveOperation).to.equal(true);
         expect(validateResolvedArtifact.firstCall.args[0]).to.deep.include({
           digest: 'b'.repeat(64),
@@ -10141,7 +10240,7 @@ describe('RecordsService', function () {
         });
         expect(validateResolvedArtifact.firstCall.args[0].document).to.equal(resolution.document);
         expect(authorize.calledBefore(resolveUpdate), testCase.saveOperation).to.equal(true);
-        expect((global as any).RecordTypesService.get.calledBefore(resolveUpdate), testCase.saveOperation).to.equal(
+        expect(collaborators.RecordTypesService.get.calledBefore(resolveUpdate), testCase.saveOperation).to.equal(
           true
         );
         expect(resolveUpdate.calledBefore(validateResolvedArtifact), testCase.saveOperation).to.equal(true);
@@ -10169,7 +10268,7 @@ describe('RecordsService', function () {
 
     it('rejects invalid structural operations on no-submission transitions before workflow mutation or hooks', async function () {
       enableRecordSchema();
-      mockSails.config.recordValidation = { mode: 'enforce' };
+      domain.config.recordValidation = { mode: 'enforce' };
       const stored = baseRecord();
       mockStorageService.getMeta.resolves(stored);
       const publishedStep = {
@@ -10180,10 +10279,10 @@ describe('RecordsService', function () {
           authorization: { transitionRoles: ['Publisher'], viewRoles: [], editRoles: [] },
         },
       };
-      (global as any).WorkflowStepsService.get.returns(of(publishedStep));
+      collaborators.WorkflowStepsService.get.returns(of(publishedStep));
       const resolveUpdate = sinon.stub();
       const validateResolvedArtifact = sinon.stub();
-      mockSails.services.recordschemaservice = { resolveUpdate, validateResolvedArtifact };
+      domain.services.recordschemaservice = { resolveUpdate, validateResolvedArtifact };
       const authorize = sinon.spy(RecordsService, 'hasPublicEditAuthorization');
       const transitionAuthorization = sinon.spy(RecordsService, 'hasTransitionRoleAuthorization');
       const transitionMetadata = sinon.spy(RecordsService, 'transitionWorkflowStepMetadata');
@@ -10214,7 +10313,7 @@ describe('RecordsService', function () {
         mockRecordValidationService.resolve.resetHistory();
         mockStorageService.getMeta.resetHistory();
         mockStorageService.updateMeta.resetHistory();
-        (global as any).RecordTypesService.get.resetHistory();
+        collaborators.RecordTypesService.get.resetHistory();
         resolveUpdate.resolves({
           kind: 'context-failed',
           failureKind: testCase.failureKind,
@@ -10245,7 +10344,7 @@ describe('RecordsService', function () {
         expect(mockStorageService.getMeta.calledBefore(resolveUpdate), testCase.diagnostic).to.equal(true);
         expect(authorize.calledBefore(resolveUpdate), testCase.diagnostic).to.equal(true);
         expect(transitionAuthorization.calledBefore(resolveUpdate), testCase.diagnostic).to.equal(true);
-        expect((global as any).RecordTypesService.get.calledBefore(resolveUpdate), testCase.diagnostic).to.equal(true);
+        expect(collaborators.RecordTypesService.get.calledBefore(resolveUpdate), testCase.diagnostic).to.equal(true);
         expect(validateResolvedArtifact.notCalled, testCase.diagnostic).to.equal(true);
         expect(transitionMetadata.notCalled, testCase.diagnostic).to.equal(true);
         expect(transitionHook.notCalled, testCase.diagnostic).to.equal(true);
@@ -10257,7 +10356,7 @@ describe('RecordsService', function () {
 
     it('blocks a stale update precondition before delta validation or any record mutation', async function () {
       enableRecordSchema();
-      mockSails.config.recordValidation = { mode: 'shadow' };
+      domain.config.recordValidation = { mode: 'shadow' };
       const stored = { ...baseRecord(), metadata: { title: 'Original', retained: 'keep' } };
       const requestedRecord = structuredClone(stored);
       const rawDelta = { title: 'Must not merge' };
@@ -10269,7 +10368,7 @@ describe('RecordsService', function () {
         code: 'record-schema.precondition-failed',
       });
       const validateResolvedArtifact = sinon.stub();
-      mockSails.services.recordschemaservice = { resolveUpdate, validateResolvedArtifact };
+      domain.services.recordschemaservice = { resolveUpdate, validateResolvedArtifact };
       const authorize = sinon.spy(RecordsService, 'hasPublicEditAuthorization');
       const applySubmission = sinon.spy(RecordsService, 'applySubmittedMetadata');
       const preSaveHook = sinon.spy(RecordsService, 'triggerPreSaveTriggers');
@@ -10326,7 +10425,7 @@ describe('RecordsService', function () {
         truncated: false,
       });
       const persistSaveUsageReference = recordedSchemaUsage();
-      mockSails.services.recordschemaservice = {
+      domain.services.recordschemaservice = {
         resolveUpdate,
         validateResolvedArtifact,
         persistSaveUsageReference,
@@ -10335,7 +10434,7 @@ describe('RecordsService', function () {
       const preSaveHook = sinon.spy(RecordsService, 'triggerPreSaveTriggers');
 
       for (const mode of ['shadow', 'enforce'] as const) {
-        mockSails.config.recordValidation = { mode };
+        domain.config.recordValidation = { mode };
         resolveUpdate.reset();
         resolveUpdate.resolves(updateSchemaResolution(mode));
         validateResolvedArtifact.resetHistory();
@@ -10406,7 +10505,7 @@ describe('RecordsService', function () {
 
     it('accepts unknown update fields in allow mode and blocks them in declared mode', async function () {
       enableRecordSchema();
-      mockSails.config.recordValidation = { mode: 'enforce' };
+      domain.config.recordValidation = { mode: 'enforce' };
       const stored = { ...baseRecord(), metadata: { title: 'Original', retained: 'keep' } };
       mockStorageService.getMeta.resolves(stored);
       const resolveUpdate = sinon.stub();
@@ -10420,7 +10519,7 @@ describe('RecordsService', function () {
         };
       });
       const persistSaveUsageReference = recordedSchemaUsage();
-      mockSails.services.recordschemaservice = {
+      domain.services.recordschemaservice = {
         resolveUpdate,
         validateResolvedArtifact,
         persistSaveUsageReference,
@@ -10470,7 +10569,7 @@ describe('RecordsService', function () {
 
     it('uses normalized validation-operation rollout precedence when update schema resolution is unavailable', async function () {
       enableRecordSchema();
-      mockSails.config.recordValidation = {
+      domain.config.recordValidation = {
         mode: 'enforce',
         operations: { publish: { mode: 'enforce' } },
       };
@@ -10483,7 +10582,7 @@ describe('RecordsService', function () {
           operations: { publish: { mode: 'shadow' } },
         },
       };
-      (global as any).RecordTypesService.get.returns(of(recordType));
+      collaborators.RecordTypesService.get.returns(of(recordType));
       const stored = baseRecord();
       mockStorageService.getMeta.resolves(stored);
       const resolveUpdate = sinon.stub().resolves({
@@ -10492,7 +10591,7 @@ describe('RecordsService', function () {
         code: 'record-schema.unavailable',
       });
       const validateResolvedArtifact = sinon.stub();
-      mockSails.services.recordschemaservice = { resolveUpdate, validateResolvedArtifact };
+      domain.services.recordschemaservice = { resolveUpdate, validateResolvedArtifact };
       mockRecordValidationService.resolve.resolves(allowResult());
       const context = recordSchemaContext({
         routeFamily: 'api',
@@ -10539,7 +10638,7 @@ describe('RecordsService', function () {
 
     it('stops a structurally invalid browser merge delta before merge, hooks, business validation, or storage', async function () {
       enableRecordSchema();
-      mockSails.config.recordValidation = { mode: 'enforce' };
+      domain.config.recordValidation = { mode: 'enforce' };
       const stored = { ...baseRecord(), metadata: { title: 'Original', retained: 'keep' } };
       const rawDelta = { title: 42 };
       mockStorageService.getMeta.resolves(stored);
@@ -10550,7 +10649,7 @@ describe('RecordsService', function () {
         issues: [{ code: 'record-schema.type', pointer: '/title', expected: { type: 'string' } }],
         truncated: false,
       });
-      mockSails.services.recordschemaservice = { resolveUpdate, validateResolvedArtifact };
+      domain.services.recordschemaservice = { resolveUpdate, validateResolvedArtifact };
       const authorize = sinon.spy(RecordsService, 'hasPublicEditAuthorization');
       const applySubmission = sinon.spy(RecordsService, 'applySubmittedMetadata');
       const preSaveHook = sinon.spy(RecordsService, 'triggerPreSaveTriggers');
@@ -10575,7 +10674,7 @@ describe('RecordsService', function () {
       expect(validateResolvedArtifact.firstCall.args[0].input).to.equal(rawDelta);
       expect(mockStorageService.getMeta.calledBefore(validateResolvedArtifact)).to.equal(true);
       expect(authorize.calledBefore(validateResolvedArtifact)).to.equal(true);
-      expect((global as any).RecordTypesService.get.calledBefore(validateResolvedArtifact)).to.equal(true);
+      expect(collaborators.RecordTypesService.get.calledBefore(validateResolvedArtifact)).to.equal(true);
       expect(applySubmission.notCalled).to.equal(true);
       expect(preSaveHook.notCalled).to.equal(true);
       expect(mockRecordValidationService.resolve.notCalled).to.equal(true);
@@ -10585,7 +10684,7 @@ describe('RecordsService', function () {
 
     it('validates an empty standalone-upload merge delta without revalidating complete stored metadata', async function () {
       enableRecordSchema();
-      mockSails.config.recordValidation = { mode: 'enforce' };
+      domain.config.recordValidation = { mode: 'enforce' };
       const stored = {
         ...baseRecord(),
         metadata: { title: 42, legacyUndeclared: { retained: true } },
@@ -10596,7 +10695,7 @@ describe('RecordsService', function () {
         expect(request.input).to.deep.equal({});
         return { kind: 'validated', valid: true, issues: [], truncated: false };
       });
-      mockSails.services.recordschemaservice = { resolveUpdate, validateResolvedArtifact };
+      domain.services.recordschemaservice = { resolveUpdate, validateResolvedArtifact };
       mockRecordValidationService.resolve.resolves(allowResult({ mode: 'enforce' }));
 
       const result = await RecordsService.updateMeta(
@@ -10619,7 +10718,7 @@ describe('RecordsService', function () {
 
     it('orders an internal pre-applied delta through authorization, schema, hooks, validation, storage, and usage', async function () {
       enableRecordSchema();
-      mockSails.config.recordValidation = { mode: 'enforce' };
+      domain.config.recordValidation = { mode: 'enforce' };
       const stored = {
         ...baseRecord(),
         revision: 1,
@@ -10652,7 +10751,7 @@ describe('RecordsService', function () {
         truncated: false,
       });
       const persistSaveUsageReference = recordedSchemaUsage();
-      mockSails.services.recordschemaservice = {
+      domain.services.recordschemaservice = {
         resolveUpdate,
         validateResolvedArtifact,
         persistSaveUsageReference,
@@ -10697,7 +10796,7 @@ describe('RecordsService', function () {
     it('propagates service authorization through enabled schema validation when no user is supplied', async function () {
       enableRecordSchema();
       enableInternalRecordMutationStorage();
-      mockSails.config.recordValidation = { mode: 'enforce' };
+      domain.config.recordValidation = { mode: 'enforce' };
       const stored = { ...baseRecord(), revision: 1, metadata: { title: 'Stored' } };
       const candidate = { ...structuredClone(stored), metadata: { title: 'Service update' } };
       mockStorageService.getMeta.resolves(stored);
@@ -10718,7 +10817,7 @@ describe('RecordsService', function () {
         issues: [],
         truncated: false,
       });
-      mockSails.services.recordschemaservice = { resolveUpdate, validateResolvedArtifact };
+      domain.services.recordschemaservice = { resolveUpdate, validateResolvedArtifact };
       mockRecordValidationService.resolve.resolves(allowResult({ mode: 'enforce' }));
 
       const result = await RecordsService.updateMetaInternal({
@@ -10744,7 +10843,7 @@ describe('RecordsService', function () {
 
     it('derives pre-applied validation from the persisted candidate and safely retries a stale mismatch', async function () {
       enableRecordSchema();
-      mockSails.config.recordValidation = { mode: 'enforce' };
+      domain.config.recordValidation = { mode: 'enforce' };
       const stored = {
         ...baseRecord(),
         metadata: { title: 'Current', retained: 'concurrent-value' },
@@ -10757,10 +10856,7 @@ describe('RecordsService', function () {
       retryCandidate.metadata.title = 'Retried';
       const actor = { username: 'service-user', roles: [{ name: 'Researcher' }] };
       mockStorageService.getMeta.resolves(stored);
-      const resolveUpdate = sinon.stub().callsFake(async (request: any) => {
-        expect(request.caller.user).to.equal(actor);
-        return updateSchemaResolution('enforce');
-      });
+      const resolveUpdate = sinon.stub().callsFake(async () => updateSchemaResolution('enforce'));
       const validateResolvedArtifact = sinon.stub();
       validateResolvedArtifact.onFirstCall().returns({
         kind: 'validated',
@@ -10774,7 +10870,7 @@ describe('RecordsService', function () {
         issues: [],
         truncated: false,
       });
-      mockSails.services.recordschemaservice = { resolveUpdate, validateResolvedArtifact };
+      domain.services.recordschemaservice = { resolveUpdate, validateResolvedArtifact };
       mockRecordValidationService.resolve.resolves(allowResult({ mode: 'enforce' }));
 
       const staleResult = await RecordsService.updateMeta(
@@ -10790,6 +10886,11 @@ describe('RecordsService', function () {
       );
 
       expect(staleResult.outcome).to.equal('not-saved');
+      sinon.assert.calledOnce(resolveUpdate);
+      sinon.assert.calledOnce(validateResolvedArtifact);
+      expect(resolveUpdate.firstCall.args[0].caller.user).not.to.equal(actor);
+      expect(resolveUpdate.firstCall.args[0].caller.user).to.deep.equal(actor);
+      expect(resolveUpdate.firstCall.args[0].caller.user.roles).to.equal(actor.roles);
       expect(validateResolvedArtifact.firstCall.args[0].input).to.deep.equal({
         title: 42,
         retained: 'stale-value',
@@ -10810,6 +10911,11 @@ describe('RecordsService', function () {
       );
 
       expect(retryResult.wasPersisted()).to.equal(true);
+      sinon.assert.calledTwice(validateResolvedArtifact);
+      const retryActor = resolveUpdate.secondCall.args[0].caller.user;
+      expect(retryActor).not.to.equal(resolveUpdate.firstCall.args[0].caller.user);
+      expect(retryActor).to.deep.equal(actor);
+      expect(mockStorageService.updateMeta.firstCall.args[3]).to.equal(retryActor);
       expect(validateResolvedArtifact.secondCall.args[0].input).to.deep.equal({ title: 'Retried' });
       expect(mockStorageService.updateMeta.firstCall.args[2].metadata).to.deep.equal({
         title: 'Retried',
@@ -10820,7 +10926,7 @@ describe('RecordsService', function () {
 
     it('does not let an omitted submission bypass schema validation for changed legacy metadata', async function () {
       enableRecordSchema();
-      mockSails.config.recordValidation = { mode: 'enforce' };
+      domain.config.recordValidation = { mode: 'enforce' };
       const stored = {
         ...baseRecord(),
         metadata: {
@@ -10838,7 +10944,7 @@ describe('RecordsService', function () {
         issues: [{ code: 'record-schema.array-item', pointer: '/nested/values/0' }],
         truncated: false,
       });
-      mockSails.services.recordschemaservice = { resolveUpdate, validateResolvedArtifact };
+      domain.services.recordschemaservice = { resolveUpdate, validateResolvedArtifact };
       const preSaveHook = sinon.spy(RecordsService, 'triggerPreSaveTriggers');
 
       const result = await RecordsService.updateMeta(
@@ -10862,7 +10968,7 @@ describe('RecordsService', function () {
 
     it('retains an empty own __proto__ value in a derived legacy delta and validates it before hooks or storage', async function () {
       enableRecordSchema();
-      mockSails.config.recordValidation = { mode: 'enforce' };
+      domain.config.recordValidation = { mode: 'enforce' };
       const stored = { ...baseRecord(), metadata: { title: 'Original' } };
       const requestedRecord = structuredClone(stored);
       Object.defineProperty(requestedRecord.metadata, '__proto__', {
@@ -10879,7 +10985,7 @@ describe('RecordsService', function () {
         issues: [{ code: 'record-schema.type', pointer: '/__proto__', expected: { type: 'object' } }],
         truncated: false,
       });
-      mockSails.services.recordschemaservice = { resolveUpdate, validateResolvedArtifact };
+      domain.services.recordschemaservice = { resolveUpdate, validateResolvedArtifact };
       const preSaveHook = sinon.spy(RecordsService, 'triggerPreSaveTriggers');
 
       const result = await RecordsService.updateMeta(
@@ -10911,7 +11017,7 @@ describe('RecordsService', function () {
       const stored = { ...baseRecord(), metadata: { title: 'Original', retained: 'keep' } };
       const rawDelta = { title: 'Merged' };
       mockStorageService.getMeta.resolves(stored);
-      const resolve = (global as any).RecordValidationService.resolve as sinon.SinonStub;
+      const resolve = collaborators.RecordValidationService.resolve as sinon.SinonStub;
       resolve.callsFake(async (request: any) => {
         expect(request.candidate.metadata).to.deep.equal({ title: 'Merged', retained: 'keep' });
         return blockingResult();
@@ -10971,8 +11077,8 @@ describe('RecordsService', function () {
         values: [{ id: 'stored' }, { id: 'incoming' }],
       };
       mockStorageService.getMeta.resolves(stored);
-      (globalThis as Record<string, unknown>).__recordContractMergeHookInput = undefined;
-      (global as any).RecordTypesService.get.returns(
+      collaborators.__recordContractMergeHookInput = undefined;
+      collaborators.RecordTypesService.get.returns(
         of({
           name: 'rdmp',
           hooks: {
@@ -10980,7 +11086,7 @@ describe('RecordsService', function () {
               pre: [
                 {
                   function:
-                    '(_oid, record) => { globalThis.__recordContractMergeHookInput = structuredClone(record.metadata); return record; }',
+                    defineHook((_oid, record) => { collaborators.__recordContractMergeHookInput = structuredClone(record.metadata); return record; }),
                 },
               ],
             },
@@ -10988,7 +11094,7 @@ describe('RecordsService', function () {
           searchable: false,
         })
       );
-      (global as any).RecordValidationService.resolve.resolves(allowResult());
+      collaborators.RecordValidationService.resolve.resolves(allowResult());
 
       try {
         const result = await RecordsService.updateMeta(
@@ -11004,7 +11110,7 @@ describe('RecordsService', function () {
         );
 
         expect(result.wasPersisted()).to.equal(true);
-        expect((globalThis as Record<string, unknown>).__recordContractMergeHookInput).to.deep.equal(
+        expect(collaborators.__recordContractMergeHookInput).to.deep.equal(
           expectedMergedMetadata
         );
         expect(mockStorageService.updateMeta.firstCall.args[2].metadata).to.deep.equal(expectedMergedMetadata);
@@ -11019,7 +11125,7 @@ describe('RecordsService', function () {
           values: [{ id: 'incoming' }],
         });
       } finally {
-        delete (globalThis as Record<string, unknown>).__recordContractMergeHookInput;
+        delete collaborators.__recordContractMergeHookInput;
       }
     });
 
@@ -11034,9 +11140,9 @@ describe('RecordsService', function () {
         const before = structuredClone(stored);
         const rawDelta = { workspaces: incoming };
         mockStorageService.getMeta.resolves(stored);
-        mockSails.config.recordSchema = { enabled: false };
-        mockSails.services.triggerservice = new TriggerServices.Trigger();
-        (global as { RecordTypesService: { get: sinon.SinonStub } }).RecordTypesService.get.returns(
+        domain.config.recordSchema = { enabled: false };
+        domain.services.triggerservice = triggers();
+        collaborators.RecordTypesService.get.returns(
           of({
             name: 'rdmp',
             searchable: false,
@@ -11044,16 +11150,16 @@ describe('RecordsService', function () {
               onUpdate: {
                 pre: [
                   {
-                    function: `async (oid, record) => {
+                    function: defineHook(async (oid, record) => {
                     if (!Array.isArray(record.metadata.workspaces)) {
-                      await sails.services.triggerservice.validateFieldUsingRegex(oid, record, {
+                      await domain.services.triggerservice.validateFieldUsingRegex(oid, record, {
                         fieldDBName: 'metadata.workspaces',
                         errorLanguageCode: '@test-invalid-list',
                         regexPattern: '(?!)', allowNulls: false
                       });
                     }
                     return record;
-                  }`,
+                  }),
                   },
                 ],
               },
@@ -11076,7 +11182,7 @@ describe('RecordsService', function () {
         expect(result.outcome).to.equal('not-saved');
         expect(recordSaveFailureStatus(result)).to.equal(400);
         expect(result.problems[0]).to.include({ kind: 'validation', phase: 'pre-save' });
-        expect(recordSaveDisplayErrors(result, 'Fallback')[0].source.pointer).to.equal('/metadata/workspaces');
+        expect(recordSaveDisplayErrors(result, 'Fallback')[0].source?.pointer).to.equal('/metadata/workspaces');
         expect(mockStorageService.updateMeta.notCalled).to.equal(true);
         expect(mockStorageService.createRecordAudit.notCalled).to.equal(true);
         expect(mockQueueService.now.notCalled).to.equal(true);
@@ -11102,7 +11208,7 @@ describe('RecordsService', function () {
         nested: { values: null },
       };
       mockStorageService.getMeta.resolves(stored);
-      mockSails.config.recordSchema = { enabled: false };
+      domain.config.recordSchema = { enabled: false };
       mockRecordValidationService.resolve.resolves(allowResult());
 
       const result = await RecordsService.updateMeta(
@@ -11129,7 +11235,7 @@ describe('RecordsService', function () {
 
     it('preserves browser recursive merge with array replacement after raw delta validation', async function () {
       enableRecordSchema();
-      mockSails.config.recordValidation = { mode: 'enforce' };
+      domain.config.recordValidation = { mode: 'enforce' };
       const stored = {
         ...baseRecord(),
         metadata: {
@@ -11171,10 +11277,10 @@ describe('RecordsService', function () {
         });
         return { kind: 'validated', valid: true, issues: [], truncated: false };
       });
-      mockSails.services.recordschemaservice = { resolveUpdate, validateResolvedArtifact };
+      domain.services.recordschemaservice = { resolveUpdate, validateResolvedArtifact };
       const applySubmission = sinon.spy(RecordsService, 'applySubmittedMetadata');
       const preSaveHook = sinon.spy(RecordsService, 'triggerPreSaveTriggers');
-      const businessValidation = (global as any).RecordValidationService.resolve as sinon.SinonStub;
+      const businessValidation = collaborators.RecordValidationService.resolve as sinon.SinonStub;
       businessValidation.callsFake(async (request: any) => {
         expect(request.candidate.metadata).to.deep.equal(expectedMergedMetadata);
         return allowResult({ mode: 'enforce' });
@@ -11232,7 +11338,7 @@ describe('RecordsService', function () {
         values: [{ id: 'incoming' }],
       };
       mockStorageService.getMeta.resolves(stored);
-      (global as any).RecordValidationService.resolve.resolves(allowResult());
+      collaborators.RecordValidationService.resolve.resolves(allowResult());
       const structuralValidation = sinon.spy(RecordsService, 'validateUpdateMetadataStructure');
 
       const result = await RecordsService.updateMeta(
@@ -11260,14 +11366,14 @@ describe('RecordsService', function () {
     });
 
     it('resolves brand and record type from the stored snapshot after object-metadata replacement', async function () {
-      mockSails.config.recordtype = { rdmp: { recordValidation: { mode: 'enforce' } } };
+      domain.config.recordtype = { rdmp: { recordValidation: { mode: 'enforce' } } };
       const stored = baseRecord();
       mockStorageService.getMeta.resolves(stored);
       const replacement = {
         ...baseRecord('Replacement object metadata'),
         metaMetadata: { sourceMetadata: 'replacement' },
       };
-      const resolve = (global as any).RecordValidationService.resolve as sinon.SinonStub;
+      const resolve = collaborators.RecordValidationService.resolve as sinon.SinonStub;
       resolve.callsFake(async (request: any) => {
         expect(request.candidate.metaMetadata).to.deep.include({
           brandId: 'brand-1',
@@ -11302,7 +11408,7 @@ describe('RecordsService', function () {
             pre: [
               {
                 function:
-                  '(_oid, record) => ({ ...record, metadata: { ...record.metadata, authoritativeHookRan: true } })',
+                  defineHook((_oid, record) => ({ ...record, metadata: { ...record.metadata, authoritativeHookRan: true } })),
               },
             ],
           },
@@ -11313,12 +11419,12 @@ describe('RecordsService', function () {
         name: 'other-type',
         hooks: {
           onUpdate: {
-            pre: [{ function: '() => { throw new Error("wrong-type hook ran"); }' }],
+            pre: [{ function: defineHook(() => { throw new Error("wrong-type hook ran"); }) }],
           },
         },
         searchable: false,
       };
-      (global as any).RecordTypesService.get.callsFake((_brand: unknown, name: string) =>
+      collaborators.RecordTypesService.get.callsFake((_brand: unknown, name: string) =>
         of(name === 'rdmp' ? authoritativeType : wrongType)
       );
       const triggerPreSave = sinon.spy(RecordsService, 'triggerPreSaveTriggers');
@@ -11340,15 +11446,15 @@ describe('RecordsService', function () {
 
       expect(divergent.outcome).to.equal('not-saved');
       expect(divergent.problems[0].issues[0].code).to.equal('record-validation-authority-context-divergence');
-      expect((global as any).RecordTypesService.get.calledOnce).to.equal(true);
-      expect((global as any).RecordTypesService.get.firstCall.args[1]).to.equal('rdmp');
+      expect(collaborators.RecordTypesService.get.calledOnce).to.equal(true);
+      expect(collaborators.RecordTypesService.get.firstCall.args[1]).to.equal('rdmp');
       expect(triggerPreSave.notCalled).to.equal(true);
-      expect((global as any).RecordValidationService.resolve.notCalled).to.equal(true);
+      expect(collaborators.RecordValidationService.resolve.notCalled).to.equal(true);
       expect(mockStorageService.updateMeta.notCalled).to.equal(true);
 
-      (global as any).RecordTypesService.get.resetHistory();
+      collaborators.RecordTypesService.get.resetHistory();
 
-      (global as any).RecordValidationService.resolve.callsFake(async (request: any) => {
+      collaborators.RecordValidationService.resolve.callsFake(async (request: any) => {
         expect(request.candidate.metaMetadata.type).to.equal('rdmp');
         expect(request.candidate.metadata.authoritativeHookRan).to.equal(true);
         return allowResult();
@@ -11369,15 +11475,15 @@ describe('RecordsService', function () {
       );
 
       expect(authoritative.wasPersisted()).to.equal(true);
-      expect((global as any).RecordTypesService.get.calledOnce).to.equal(true);
-      expect((global as any).RecordTypesService.get.firstCall.args[1]).to.equal('rdmp');
+      expect(collaborators.RecordTypesService.get.calledOnce).to.equal(true);
+      expect(collaborators.RecordTypesService.get.firstCall.args[1]).to.equal('rdmp');
       expect(triggerPreSave.calledOnce).to.equal(true);
       expect(triggerPreSave.firstCall.args[2]).to.equal(authoritativeType);
       expect(mockStorageService.updateMeta.firstCall.args[2].metadata.authoritativeHookRan).to.equal(true);
     });
 
     it('requires authoritative validation when the pre-update snapshot throws or is unusable', async function () {
-      const resolve = (global as any).RecordValidationService.resolve as sinon.SinonStub;
+      const resolve = collaborators.RecordValidationService.resolve as sinon.SinonStub;
       resolve.resolves(blockingResult());
       const snapshotSetups = [
         () => mockStorageService.getMeta.rejects(new Error('snapshot unavailable')),
@@ -11410,7 +11516,7 @@ describe('RecordsService', function () {
     });
 
     it('keeps currentStep identical when the stored snapshot is unavailable', async function () {
-      const resolve = (global as any).RecordValidationService.resolve as sinon.SinonStub;
+      const resolve = collaborators.RecordValidationService.resolve as sinon.SinonStub;
       resolve.resolves(allowResult());
 
       mockStorageService.getMeta.resolves(baseRecord());
@@ -11440,7 +11546,7 @@ describe('RecordsService', function () {
     });
 
     it('normalizes explicit null users into an unauthenticated validation actor', async function () {
-      const resolve = (global as any).RecordValidationService.resolve as sinon.SinonStub;
+      const resolve = collaborators.RecordValidationService.resolve as sinon.SinonStub;
       resolve.resolves(allowResult());
 
       const createResult = await RecordsService.create(
@@ -11470,8 +11576,8 @@ describe('RecordsService', function () {
       const requested = baseRecord('Caller mutation') as any;
       delete requested.storageOnly;
       mockStorageService.getMeta.resolves(stored);
-      (globalThis as any).__partialUpdateHookInput = undefined;
-      (global as any).RecordTypesService.get.returns(
+      collaborators.__partialUpdateHookInput = undefined;
+      collaborators.RecordTypesService.get.returns(
         of({
           name: 'rdmp',
           hooks: {
@@ -11479,7 +11585,7 @@ describe('RecordsService', function () {
               pre: [
                 {
                   function:
-                    '(_oid, record) => { globalThis.__partialUpdateHookInput = structuredClone(record); return { ...record, hookOwned: true }; }',
+                    defineHook((_oid, record) => { collaborators.__partialUpdateHookInput = structuredClone(record); return { ...record, hookOwned: true }; }),
                 },
               ],
             },
@@ -11487,7 +11593,7 @@ describe('RecordsService', function () {
           searchable: false,
         })
       );
-      const resolve = (global as any).RecordValidationService.resolve as sinon.SinonStub;
+      const resolve = collaborators.RecordValidationService.resolve as sinon.SinonStub;
       resolve.callsFake(async (request: any) => {
         expect(request.candidate.storageOnly).to.deep.equal({ revision: 17 });
         expect(request.candidate.hookOwned).to.equal(true);
@@ -11505,20 +11611,20 @@ describe('RecordsService', function () {
         );
 
         expect(result.outcome).to.equal('saved');
-        expect((globalThis as any).__partialUpdateHookInput).not.to.have.property('storageOnly');
+        expect(collaborators.__partialUpdateHookInput).not.to.have.property('storageOnly');
         const persistedMutation = mockStorageService.updateMeta.firstCall.args[2];
         expect(persistedMutation.storageOnly).to.deep.equal({ revision: 17 });
         expect(persistedMutation.hookOwned).to.equal(true);
       } finally {
-        delete (globalThis as any).__partialUpdateHookInput;
+        delete collaborators.__partialUpdateHookInput;
       }
     });
 
     it('exposes current attachmentFields to update hooks and refreshes them after a form change', async function () {
       const stored = baseRecord();
       mockStorageService.getMeta.resolves(stored);
-      (globalThis as any).__updateHookAttachmentFields = undefined;
-      (global as any).FormsService.getFormByName.callsFake((formName: string) =>
+      collaborators.__updateHookAttachmentFields = undefined;
+      collaborators.FormsService.getFormByName.callsFake((formName: string) =>
         of({
           name: formName,
           configuration: {
@@ -11527,7 +11633,7 @@ describe('RecordsService', function () {
           },
         })
       );
-      (global as any).RecordTypesService.get.returns(
+      collaborators.RecordTypesService.get.returns(
         of({
           name: 'rdmp',
           hooks: {
@@ -11535,7 +11641,7 @@ describe('RecordsService', function () {
               pre: [
                 {
                   function:
-                    '(_oid, record) => { globalThis.__updateHookAttachmentFields = [...record.metaMetadata.attachmentFields]; return { ...record, metaMetadata: { ...record.metaMetadata, form: "after-update-hook-form" } }; }',
+                    defineHook((_oid, record) => { collaborators.__updateHookAttachmentFields = [...record.metaMetadata.attachmentFields]; return { ...record, metaMetadata: { ...record.metaMetadata, form: "after-update-hook-form" } }; }),
                 },
               ],
             },
@@ -11543,7 +11649,7 @@ describe('RecordsService', function () {
           searchable: false,
         })
       );
-      (global as any).RecordValidationService.resolve.resolves(allowResult());
+      collaborators.RecordValidationService.resolve.resolves(allowResult());
 
       try {
         const result = await RecordsService.updateMeta(
@@ -11556,20 +11662,20 @@ describe('RecordsService', function () {
         );
 
         expect(result.outcome).to.equal('saved');
-        expect((globalThis as any).__updateHookAttachmentFields).to.deep.equal(['beforeUpdateAttachment']);
+        expect(collaborators.__updateHookAttachmentFields).to.deep.equal(['beforeUpdateAttachment']);
         expect(mockStorageService.updateMeta.firstCall.args[2].metaMetadata).to.deep.include({
           form: 'after-update-hook-form',
           attachmentFields: ['afterUpdateAttachment'],
         });
       } finally {
-        delete (globalThis as any).__updateHookAttachmentFields;
+        delete collaborators.__updateHookAttachmentFields;
       }
     });
 
     it('skips authoritative validation for authorization-only writes but validates form-context changes', async function () {
       const stored = baseRecord();
       mockStorageService.getMeta.resolves(stored);
-      const resolve = (global as any).RecordValidationService.resolve as sinon.SinonStub;
+      const resolve = collaborators.RecordValidationService.resolve as sinon.SinonStub;
 
       const authorizationCandidate = structuredClone(stored);
       authorizationCandidate.authorization.edit.push('editor-2');
@@ -11605,7 +11711,7 @@ describe('RecordsService', function () {
       const { createRecordSaveContext } = require('../../src/RecordSaveResponse');
       const stored = baseRecord();
       mockStorageService.getMeta.resolves(stored);
-      const resolve = (global as any).RecordValidationService.resolve as sinon.SinonStub;
+      const resolve = collaborators.RecordValidationService.resolve as sinon.SinonStub;
       const classifications = [
         {
           name: 'authorization-only',
@@ -11700,13 +11806,13 @@ describe('RecordsService', function () {
       );
 
       expect(result.wasPersisted()).to.equal(true);
-      expect((global as any).RecordValidationService.resolve.notCalled).to.equal(true);
+      expect(collaborators.RecordValidationService.resolve.notCalled).to.equal(true);
       expect(mockStorageService.updateMeta.calledOnce).to.equal(true);
     });
 
     it('keeps soft delete and restore on their dedicated lifecycle CAS boundaries', async function () {
       enableLifecycleStorage();
-      const resolve = (global as any).RecordValidationService.resolve as sinon.SinonStub;
+      const resolve = collaborators.RecordValidationService.resolve as sinon.SinonStub;
       const record = baseRecord();
 
       const deleteResult = await RecordsService.delete(
@@ -11725,7 +11831,7 @@ describe('RecordsService', function () {
         lifecycleState: 'deleted',
         deletedRecordMetadata: { ...record, revision: undefined },
       });
-      (global as any).BrandingService.getBrandById = sinon.stub().resolves({ id: 'brand-1' });
+      collaborators.BrandingService.getBrandById = sinon.stub().resolves({ id: 'brand-1' });
       const restoreResult = await RecordsService.restoreRecord('record-123', { username: 'user-1' });
 
       expect(restoreResult.success).to.equal(true);
@@ -11751,9 +11857,9 @@ describe('RecordsService', function () {
           authorization: { transitionRoles: ['Publisher'], viewRoles: [], editRoles: [] },
         },
       };
-      (global as any).WorkflowStepsService.get.returns(of(nextStep));
-      const resolve = (global as any).RecordValidationService.resolve as sinon.SinonStub;
-      (global as any).RecordTypesService.get.returns(
+      collaborators.WorkflowStepsService.get.returns(of(nextStep));
+      const resolve = collaborators.RecordValidationService.resolve as sinon.SinonStub;
+      collaborators.RecordTypesService.get.returns(
         of({
           name: 'rdmp',
           hooks: {
@@ -11761,7 +11867,7 @@ describe('RecordsService', function () {
               pre: [
                 {
                   function:
-                    '(_oid, record) => ({ ...record, workflow: { ...record.workflow, hookMarker: "update-preserved" }, metadata: { ...record.metadata, transitionHookSawStage: record.workflow.stage } })',
+                    defineHook((_oid, record) => ({ ...record, workflow: { ...record.workflow, hookMarker: "update-preserved" }, metadata: { ...record.metadata, transitionHookSawStage: record.workflow.stage } })),
                 },
               ],
             },
@@ -11815,9 +11921,9 @@ describe('RecordsService', function () {
           authorization: { transitionRoles: [] },
         },
       };
-      (global as any).WorkflowStepsService.get.returns(of(canonicalStep));
+      collaborators.WorkflowStepsService.get.returns(of(canonicalStep));
       const canonicalRecordType = { name: 'rdmp', hooks: {}, searchable: false };
-      (global as any).RecordTypesService.get.returns(of(canonicalRecordType));
+      collaborators.RecordTypesService.get.returns(of(canonicalRecordType));
       const transitionAuthorization = sinon.spy(RecordsService, 'hasTransitionRoleAuthorization');
       const preTransitionHook = sinon.spy(RecordsService, 'triggerPreSaveTransitionWorkflowTriggers');
 
@@ -11833,13 +11939,13 @@ describe('RecordsService', function () {
 
       expect(result.outcome).to.equal('not-saved');
       expect(result.problems[0].issues[0].code).to.equal('record-validation-transition-unauthorized');
-      expect((global as any).WorkflowStepsService.get.calledOnceWithExactly(canonicalRecordType, 'published')).to.equal(
+      expect(collaborators.WorkflowStepsService.get.calledOnceWithExactly(canonicalRecordType, 'published')).to.equal(
         true
       );
       expect(transitionAuthorization.calledOnce).to.equal(true);
       expect(transitionAuthorization.firstCall.args[0]).to.equal(canonicalStep);
       expect(preTransitionHook.notCalled).to.equal(true);
-      expect((global as any).RecordValidationService.resolve.notCalled).to.equal(true);
+      expect(collaborators.RecordValidationService.resolve.notCalled).to.equal(true);
       expect(mockStorageService.updateMeta.notCalled).to.equal(true);
     });
 
@@ -11848,8 +11954,8 @@ describe('RecordsService', function () {
         const { createRecordSaveContext } = require('../../src/RecordSaveResponse');
         const stored = baseRecord();
         mockStorageService.getMeta.resolves(stored);
-        mockSails.config.recordtype = { rdmp: { recordValidation: { mode: 'enforce' } } };
-        (global as any).WorkflowStepsService.get.returns(of(null));
+        domain.config.recordtype = { rdmp: { recordValidation: { mode: 'enforce' } } };
+        collaborators.WorkflowStepsService.get.returns(of(null));
         const triggerPreSave = sinon.spy(RecordsService, 'triggerPreSaveTriggers');
 
         const result = await RecordsService.updateMeta(
@@ -11872,11 +11978,11 @@ describe('RecordsService', function () {
         expect(result.problems[0]).to.deep.include({ kind: 'system', phase: 'pre-save' });
         expect(result.problems[0].issues[0].code).to.equal('record-validation-form-resolution-failed');
         expect(triggerPreSave.notCalled).to.equal(true);
-        expect((global as any).RecordTypesService.get.calledOnce).to.equal(true);
-        expect((global as any).WorkflowStepsService.get.calledOnce).to.equal(true);
-        expect((global as any).RecordValidationService.resolve.notCalled).to.equal(true);
+        expect(collaborators.RecordTypesService.get.calledOnce).to.equal(true);
+        expect(collaborators.WorkflowStepsService.get.calledOnce).to.equal(true);
+        expect(collaborators.RecordValidationService.resolve.notCalled).to.equal(true);
         expect(mockStorageService.updateMeta.notCalled).to.equal(true);
-        const targetLog = mockSails.log.warn
+        const targetLog = domain.log.warn
           .getCalls()
           .map((call: sinon.SinonSpyCall) => call.args[1])
           .find((details: any) => details?.event === 'record_validation_workflow_target_rejected');
@@ -11904,19 +12010,19 @@ describe('RecordsService', function () {
           authorization: { transitionRoles: ['Publisher'], viewRoles: [], editRoles: [] },
         },
       };
-      (global as any).WorkflowStepsService.get.returns(of(nextStep));
-      (global as any).RecordTypesService.get.returns(
+      collaborators.WorkflowStepsService.get.returns(of(nextStep));
+      collaborators.RecordTypesService.get.returns(
         of({
           name: 'rdmp',
           hooks: {
             onTransitionWorkflow: {
-              pre: [{ function: '(_oid, record) => { delete record.metaMetadata.form; return record; }' }],
+              pre: [{ function: defineHook((_oid, record) => { delete record.metaMetadata.form; return record; }) }],
             },
           },
           searchable: false,
         })
       );
-      (global as any).RecordValidationService.resolve.resolves(allowResult());
+      collaborators.RecordValidationService.resolve.resolves(allowResult());
 
       const result = await RecordsService.updateMeta(
         { id: 'brand-1' },
@@ -11929,7 +12035,7 @@ describe('RecordsService', function () {
       );
 
       expect(result.outcome).to.equal('saved');
-      expect((global as any).RecordValidationService.resolve.firstCall.args[0].candidate.metaMetadata.form).to.equal(
+      expect(collaborators.RecordValidationService.resolve.firstCall.args[0].candidate.metaMetadata.form).to.equal(
         'published-form'
       );
       expect(mockStorageService.updateMeta.firstCall.args[2].metaMetadata.form).to.equal('published-form');
@@ -11946,7 +12052,7 @@ describe('RecordsService', function () {
           authorization: { transitionRoles: ['Publisher'] },
         },
       };
-      (global as any).WorkflowStepsService.get.returns(of(nextStep));
+      collaborators.WorkflowStepsService.get.returns(of(nextStep));
 
       const result = await RecordsService.updateMeta(
         { id: 'brand-1' },
@@ -11961,7 +12067,7 @@ describe('RecordsService', function () {
       expect(result.outcome).to.equal('not-saved');
       expect(result.problems[0]).to.deep.include({ kind: 'authorization', phase: 'pre-save' });
       expect(result.problems[0].issues[0].code).to.equal('record-validation-transition-unauthorized');
-      expect((global as any).RecordValidationService.resolve.notCalled).to.equal(true);
+      expect(collaborators.RecordValidationService.resolve.notCalled).to.equal(true);
       expect(mockStorageService.updateMeta.notCalled).to.equal(true);
     });
 
@@ -11983,12 +12089,12 @@ describe('RecordsService', function () {
           hooks: {
             [operation === 'create' ? 'onCreate' : 'onUpdate']: {
               postSync: [{
-                function: '(_oid, record) => ({ ...record, metadata: { ...record.metadata, scratch: "UI", hookField: "kept" } })',
+                function: defineHook((_oid, record) => ({ ...record, metadata: { ...record.metadata, scratch: "UI", hookField: "kept" } })),
               }],
             },
           },
         };
-        (global as any).RecordTypesService.get.returns(of(recordType));
+        collaborators.RecordTypesService.get.returns(of(recordType));
         mockRecordValidationService.resolve.resolves(allowResult());
 
         const result = operation === 'create'
@@ -12021,7 +12127,7 @@ describe('RecordsService', function () {
             configuration: { name: form, metadataWritePolicy: { [field]: { transient: true } } },
           }));
         }
-        const steps = Reflect.get(globalThis, 'WorkflowStepsService') as { get: sinon.SinonStub };
+        const steps = Reflect.get(collaborators, 'WorkflowStepsService') as { get: sinon.SinonStub };
         for (const stage of ['review', 'published']) {
           steps.get.withArgs(sinon.match.any, stage).returns(of({
             name: stage,
@@ -12039,17 +12145,17 @@ describe('RecordsService', function () {
           hooks: {
             [operation === 'create' ? 'onCreate' : 'onUpdate']: {
               postSync: [{
-                function: '(_oid, record) => ({ ...record, workflow: { stage: "review" }, metadata: { ...record.metadata, scratch: "first hook" } })',
+                function: defineHook((_oid, record) => ({ ...record, workflow: { stage: "review" }, metadata: { ...record.metadata, scratch: "first hook" } })),
               }],
             },
             onTransitionWorkflow: {
               postSync: [{
-                function: '(_oid, record) => ({ ...record, workflow: { stage: "published" }, metadata: { ...record.metadata, scratch: "second hook", draftOnly: "draft UI", publicationOnly: "publication UI", reviewed: true } })',
+                function: defineHook((_oid, record) => ({ ...record, workflow: { stage: "published" }, metadata: { ...record.metadata, scratch: "second hook", draftOnly: "draft UI", publicationOnly: "publication UI", reviewed: true } })),
               }],
             },
           },
         };
-        (global as any).RecordTypesService.get.returns(of(recordType));
+        collaborators.RecordTypesService.get.returns(of(recordType));
         mockRecordValidationService.resolve.resolves(allowResult());
 
         const result = operation === 'create'
@@ -12058,14 +12164,14 @@ describe('RecordsService', function () {
 
         expect(result.outcome, JSON.stringify(result)).to.equal('saved');
         expect(mockStorageService.updateMeta.callCount).to.equal(operation === 'create' ? 2 : 3);
-        const postSyncWrites = mockStorageService.updateMeta.getCalls().slice(-2).map(call => call.args[2]);
+        const postSyncWrites = mockStorageService.updateMeta.getCalls().slice(-2).map((call: sinon.SinonSpyCall) => call.args[2]);
         const postSyncValidations = mockRecordValidationService.resolve.getCalls()
-          .map(call => call.args[0]).filter(request => request.phase === 'post-save');
+          .map((call: sinon.SinonSpyCall) => call.args[0]).filter(request => request.phase === 'post-save');
         expect(postSyncValidations.map(request => request.targetStep)).to.deep.equal(['review', 'published']);
         const persisted = await mockStorageService.getMeta(result.oid);
         for (const [index, stage] of ['review', 'published'].entries()) {
           const validation = postSyncValidations[index].candidate;
-          expect(validation.workflow.stage).to.equal(stage);
+          expect(validation.workflow?.stage).to.equal(stage);
           expect(validation.metaMetadata.form).to.equal(`${stage}-form`);
           expect(postSyncWrites[index].workflow.stage).to.equal(stage);
           expect(postSyncWrites[index].metaMetadata.form).to.equal(`${stage}-form`);
@@ -12145,15 +12251,15 @@ describe('RecordsService', function () {
                 {
                   function:
                     scenario.transientTitle
-                      ? '(_oid, record) => ({ ...record, workflow: { stage: "published" }, metadata: { ...record.metadata, scratch: "UI" } })'
-                      : '(_oid, record) => ({ ...record, workflow: { stage: "published" }, metaMetadata: { ...record.metaMetadata, form: "../hook-supplied" } })',
+                      ? defineHook((_oid, record) => ({ ...record, workflow: { stage: "published" }, metadata: { ...record.metadata, scratch: "UI" } }))
+                      : defineHook((_oid, record) => ({ ...record, workflow: { stage: "published" }, metaMetadata: { ...record.metaMetadata, form: "../hook-supplied" } })),
                 },
               ],
             },
           },
         };
-        const types = Reflect.get(globalThis, 'RecordTypesService') as { get: sinon.SinonStub };
-        const steps = Reflect.get(globalThis, 'WorkflowStepsService') as { get: sinon.SinonStub };
+        const types = Reflect.get(collaborators, 'RecordTypesService') as { get: sinon.SinonStub };
+        const steps = Reflect.get(collaborators, 'WorkflowStepsService') as { get: sinon.SinonStub };
         types.get.returns(of(recordType));
         steps.get.returns(
           of(
@@ -12229,7 +12335,7 @@ describe('RecordsService', function () {
           };
           let current: Snapshot | undefined = operation === 'update' ? { ...baseRecord(), revision: 1 } : undefined;
           const events: string[] = [];
-          Reflect.set(globalThis, '__committedHookTransitionEvents', events);
+          Reflect.set(collaborators, '__committedHookTransitionEvents', events);
           mockStorageService.getCapabilities = sinon.stub().returns({
             recordConcurrency: RECORD_STORAGE_CONCURRENCY_CAPABILITY_VERSION,
           });
@@ -12292,12 +12398,12 @@ describe('RecordsService', function () {
                 pre: [
                   {
                     function:
-                      '(_oid, record, _options, _user, _response, context) => { globalThis.__committedHookTransitionEvents.push("pre:" + context.operation + ":" + Object.isFrozen(context)); return record; }',
+                      defineHook((_oid, record, _options, _user, _response, context) => { collaborators.__committedHookTransitionEvents.push("pre:" + context.operation + ":" + Object.isFrozen(context)); return record; }),
                   },
                 ],
                 postSync: [
                   {
-                    function: `(_oid, record) => ({ ...record, workflow: { stage: "${requestedStage}" } })`,
+                    function: defineHook((_oid, record) => ({ ...record, workflow: { stage: requestedStage } })),
                   },
                 ],
               },
@@ -12305,26 +12411,26 @@ describe('RecordsService', function () {
                 pre: [
                   {
                     function:
-                      '(_oid, record) => { globalThis.__committedHookTransitionEvents.push("transition-pre"); return record; }',
+                      defineHook((_oid, record) => { collaborators.__committedHookTransitionEvents.push("transition-pre"); return record; }),
                   },
                 ],
                 postSync: [
                   {
                     function:
-                      '(_oid, record) => { globalThis.__committedHookTransitionEvents.push("transition-sync:" + record.workflow.stage + ":" + record.revision); return { ...record, metadata: { ...record.metadata, transitioned: true } }; }',
+                      defineHook((_oid, record) => { collaborators.__committedHookTransitionEvents.push("transition-sync:" + record.workflow.stage + ":" + record.revision); return { ...record, metadata: { ...record.metadata, transitioned: true } }; }),
                   },
                 ],
                 post: [
                   {
                     function:
-                      '(_oid, record) => globalThis.__committedHookTransitionEvents.push("transition-post:" + record.workflow.stage + ":" + record.revision + ":" + record.metadata.transitioned)',
+                      defineHook((_oid, record) => collaborators.__committedHookTransitionEvents.push("transition-post:" + record.workflow.stage + ":" + record.revision + ":" + record.metadata.transitioned)),
                   },
                 ],
               },
             },
           };
-          const types = Reflect.get(globalThis, 'RecordTypesService') as { get: sinon.SinonStub };
-          const steps = Reflect.get(globalThis, 'WorkflowStepsService') as { get: sinon.SinonStub };
+          const types = Reflect.get(collaborators, 'RecordTypesService') as { get: sinon.SinonStub };
+          const steps = Reflect.get(collaborators, 'WorkflowStepsService') as { get: sinon.SinonStub };
           types.get.returns(of(recordType));
           steps.get.returns(
             of(
@@ -12406,7 +12512,7 @@ describe('RecordsService', function () {
               );
             }
           } finally {
-            Reflect.deleteProperty(globalThis, '__committedHookTransitionEvents');
+            Reflect.deleteProperty(collaborators, '__committedHookTransitionEvents');
           }
         });
       }
@@ -12440,7 +12546,7 @@ describe('RecordsService', function () {
                 postSync: [
                   {
                     function:
-                      '(_oid, record) => ({ ...record, workflow: { stage: "archived" }, metaMetadata: { ...record.metaMetadata, form: "../hook-supplied" } })',
+                      defineHook((_oid, record) => ({ ...record, workflow: { stage: "archived" }, metaMetadata: { ...record.metaMetadata, form: "../hook-supplied" } })),
                   },
                 ],
               },
@@ -12448,14 +12554,14 @@ describe('RecordsService', function () {
                 postSync: [
                   {
                     function:
-                      '(_oid, record) => ({ ...record, metadata: { ...record.metadata, followupStage: record.workflow.stage } })',
+                      defineHook((_oid, record) => ({ ...record, metadata: { ...record.metadata, followupStage: record.workflow.stage } })),
                   },
                 ],
               },
             },
           };
-          const types = Reflect.get(globalThis, 'RecordTypesService') as { get: sinon.SinonStub };
-          const steps = Reflect.get(globalThis, 'WorkflowStepsService') as { get: sinon.SinonStub };
+          const types = Reflect.get(collaborators, 'RecordTypesService') as { get: sinon.SinonStub };
+          const steps = Reflect.get(collaborators, 'WorkflowStepsService') as { get: sinon.SinonStub };
           types.get.returns(of(recordType));
           steps.get.callsFake((_type: unknown, name: string) =>
             of(name === 'published' ? published : name === 'archived' && target !== 'unknown' ? archived : null)
@@ -12519,23 +12625,23 @@ describe('RecordsService', function () {
     }
 
     it('uses one complete candidate for create postSync validation, persistence, and detached hooks', async function () {
-      (globalThis as any).__createPartialPostRecord = undefined;
+      collaborators.__createPartialPostRecord = undefined;
       installAuthoritativeStorage();
       const recordType = {
         name: 'rdmp',
         hooks: {
           onCreate: {
-            postSync: [{ function: '() => ({ metadata: { title: "Partial create postSync" } })' }],
+            postSync: [{ function: defineHook(() => ({ metadata: { title: "Partial create postSync" } })) }],
             post: [
               {
-                function: '(_oid, record) => { globalThis.__createPartialPostRecord = structuredClone(record); }',
+                function: defineHook((_oid, record) => { collaborators.__createPartialPostRecord = structuredClone(record); }),
               },
             ],
           },
         },
         searchable: false,
       };
-      const resolve = (global as any).RecordValidationService.resolve as sinon.SinonStub;
+      const resolve = collaborators.RecordValidationService.resolve as sinon.SinonStub;
       resolve.resolves(allowResult());
 
       try {
@@ -12564,14 +12670,14 @@ describe('RecordsService', function () {
         });
         expect(persisted.workflow).to.deep.equal({ stage: 'draft' });
         expect(persisted.systemMarker).to.deep.equal({ retained: true });
-        expect((globalThis as any).__createPartialPostRecord).to.deep.equal(persisted);
+        expect(collaborators.__createPartialPostRecord).to.deep.equal(persisted);
       } finally {
-        delete (globalThis as any).__createPartialPostRecord;
+        delete collaborators.__createPartialPostRecord;
       }
     });
 
     it('uses one complete candidate for targeted-create transition postSync processing', async function () {
-      (globalThis as any).__createTransitionPartialPostRecord = undefined;
+      collaborators.__createTransitionPartialPostRecord = undefined;
       installAuthoritativeStorage();
       const targetStep = {
         name: 'published',
@@ -12581,23 +12687,23 @@ describe('RecordsService', function () {
           authorization: { transitionRoles: ['Publisher'], viewRoles: [], editRoles: [] },
         },
       };
-      (global as any).WorkflowStepsService.get.returns(of(targetStep));
+      collaborators.WorkflowStepsService.get.returns(of(targetStep));
       const recordType = {
         name: 'rdmp',
         hooks: {
           onTransitionWorkflow: {
-            postSync: [{ function: '() => ({ metadata: { title: "Partial transition postSync" } })' }],
+            postSync: [{ function: defineHook(() => ({ metadata: { title: "Partial transition postSync" } })) }],
             post: [
               {
                 function:
-                  '(_oid, record) => { globalThis.__createTransitionPartialPostRecord = structuredClone(record); }',
+                  defineHook((_oid, record) => { collaborators.__createTransitionPartialPostRecord = structuredClone(record); }),
               },
             ],
           },
         },
         searchable: false,
       };
-      const resolve = (global as any).RecordValidationService.resolve as sinon.SinonStub;
+      const resolve = collaborators.RecordValidationService.resolve as sinon.SinonStub;
       resolve.resolves(allowResult());
 
       try {
@@ -12629,9 +12735,9 @@ describe('RecordsService', function () {
         });
         expect(persisted.workflow).to.deep.equal({ stage: 'published' });
         expect(persisted.systemMarker).to.deep.equal({ retained: true });
-        expect((globalThis as any).__createTransitionPartialPostRecord).to.deep.equal(persisted);
+        expect(collaborators.__createTransitionPartialPostRecord).to.deep.equal(persisted);
       } finally {
-        delete (globalThis as any).__createTransitionPartialPostRecord;
+        delete collaborators.__createTransitionPartialPostRecord;
       }
     });
 
@@ -12644,7 +12750,7 @@ describe('RecordsService', function () {
         persistedCandidates.push(structuredClone(candidate));
         return { success: true, oid: 'record-123', applicationState: 'applied' };
       });
-      (global as any).RecordTypesService.get.returns(
+      collaborators.RecordTypesService.get.returns(
         of({
           name: 'rdmp',
           hooks: {
@@ -12652,7 +12758,7 @@ describe('RecordsService', function () {
               postSync: [
                 {
                   function:
-                    '(_oid, record) => ({ ...record, metadata: { ...record.metadata, title: "Invalid secondary" } })',
+                    defineHook((_oid, record) => ({ ...record, metadata: { ...record.metadata, title: "Invalid secondary" } })),
                 },
               ],
             },
@@ -12660,7 +12766,7 @@ describe('RecordsService', function () {
           searchable: false,
         })
       );
-      const resolve = (global as any).RecordValidationService.resolve as sinon.SinonStub;
+      const resolve = collaborators.RecordValidationService.resolve as sinon.SinonStub;
       resolve.onFirstCall().resolves(allowResult());
       resolve.onSecondCall().resolves(blockingResult());
 
@@ -12682,18 +12788,18 @@ describe('RecordsService', function () {
     });
 
     it('persists the complete authoritative candidate validated after a partial postSync replacement', async function () {
-      (globalThis as any).__updatePartialPostRecord = undefined;
+      collaborators.__updatePartialPostRecord = undefined;
       const stored = baseRecord();
       installAuthoritativeStorage(stored);
-      (global as any).RecordTypesService.get.returns(
+      collaborators.RecordTypesService.get.returns(
         of({
           name: 'rdmp',
           hooks: {
             onUpdate: {
-              postSync: [{ function: '() => ({ metadata: { title: "Partial postSync" } })' }],
+              postSync: [{ function: defineHook(() => ({ metadata: { title: "Partial postSync" } })) }],
               post: [
                 {
-                  function: '(_oid, record) => { globalThis.__updatePartialPostRecord = structuredClone(record); }',
+                  function: defineHook((_oid, record) => { collaborators.__updatePartialPostRecord = structuredClone(record); }),
                 },
               ],
             },
@@ -12701,7 +12807,7 @@ describe('RecordsService', function () {
           searchable: false,
         })
       );
-      const resolve = (global as any).RecordValidationService.resolve as sinon.SinonStub;
+      const resolve = collaborators.RecordValidationService.resolve as sinon.SinonStub;
       resolve.resolves(allowResult());
 
       const result = await RecordsService.updateMeta(
@@ -12727,34 +12833,34 @@ describe('RecordsService', function () {
       expect(persisted.workflow).to.deep.equal({ stage: 'draft' });
       expect(persisted.authorization.edit).to.deep.equal(['user-1']);
       await new Promise(resolveImmediate => setImmediate(resolveImmediate));
-      expect((globalThis as any).__updatePartialPostRecord).to.deep.equal(persisted);
-      delete (globalThis as any).__updatePartialPostRecord;
+      expect(collaborators.__updatePartialPostRecord).to.deep.equal(persisted);
+      delete collaborators.__updatePartialPostRecord;
     });
 
     it('rebinds the route OID between sequential postSync hooks and before detached hooks', async function () {
-      (globalThis as any).__postSyncSecondHookOid = undefined;
-      (globalThis as any).__postSyncDetachedHookOid = undefined;
+      collaborators.__postSyncSecondHookOid = undefined;
+      collaborators.__postSyncDetachedHookOid = undefined;
       mockStorageService.getMeta.resolves(baseRecord());
       mockStorageService.updateMeta.resolves({
         success: true,
         oid: 'adapter-storage-id',
         applicationState: 'applied',
       });
-      (global as any).RecordTypesService.get.returns(
+      collaborators.RecordTypesService.get.returns(
         of({
           name: 'rdmp',
           hooks: {
             onUpdate: {
               postSync: [
-                { function: '() => ({ metadata: { title: "First postSync replacement" } })' },
+                { function: defineHook(() => ({ metadata: { title: "First postSync replacement" } })) },
                 {
                   function:
-                    '(_oid, record) => { globalThis.__postSyncSecondHookOid = record.redboxOid; return { ...record, secondPostSync: true }; }',
+                    defineHook((_oid, record) => { collaborators.__postSyncSecondHookOid = record.redboxOid; return { ...record, secondPostSync: true }; }),
                 },
               ],
               post: [
                 {
-                  function: '(_oid, record) => { globalThis.__postSyncDetachedHookOid = record.redboxOid; }',
+                  function: defineHook((_oid, record) => { collaborators.__postSyncDetachedHookOid = record.redboxOid; }),
                 },
               ],
             },
@@ -12762,7 +12868,7 @@ describe('RecordsService', function () {
           searchable: false,
         })
       );
-      (global as any).RecordValidationService.resolve.resolves(allowResult());
+      collaborators.RecordValidationService.resolve.resolves(allowResult());
 
       try {
         const result = await RecordsService.updateMeta(
@@ -12777,8 +12883,8 @@ describe('RecordsService', function () {
 
         expect(result.outcome).to.equal('saved');
         expect(result.oid).to.equal('record-123');
-        expect((globalThis as any).__postSyncSecondHookOid).to.equal('record-123');
-        expect((globalThis as any).__postSyncDetachedHookOid).to.equal('record-123');
+        expect(collaborators.__postSyncSecondHookOid).to.equal('record-123');
+        expect(collaborators.__postSyncDetachedHookOid).to.equal('record-123');
         expect(mockStorageService.updateMeta.callCount).to.equal(2);
         expect(mockStorageService.updateMeta.secondCall.args[1]).to.equal('record-123');
         expect(mockStorageService.updateMeta.secondCall.args[2]).to.include({
@@ -12786,35 +12892,35 @@ describe('RecordsService', function () {
           secondPostSync: true,
         });
       } finally {
-        delete (globalThis as any).__postSyncSecondHookOid;
-        delete (globalThis as any).__postSyncDetachedHookOid;
+        delete collaborators.__postSyncSecondHookOid;
+        delete collaborators.__postSyncDetachedHookOid;
       }
     });
 
     it('rejects a conflicting postSync OID before later hooks, secondary persistence, or detached effects', async function () {
-      (globalThis as any).__conflictingPostSyncSecondHookRan = false;
-      (globalThis as any).__conflictingPostSyncDetachedHookRan = false;
+      collaborators.__conflictingPostSyncSecondHookRan = false;
+      collaborators.__conflictingPostSyncDetachedHookRan = false;
       mockStorageService.getMeta.resolves(baseRecord());
       mockStorageService.updateMeta.resolves({
         success: true,
         oid: 'adapter-storage-id',
         applicationState: 'applied',
       });
-      (global as any).RecordTypesService.get.returns(
+      collaborators.RecordTypesService.get.returns(
         of({
           name: 'rdmp',
           hooks: {
             onUpdate: {
               postSync: [
-                { function: '(_oid, record) => ({ ...record, redboxOid: "redirected-record" })' },
+                { function: defineHook((_oid, record) => ({ ...record, redboxOid: "redirected-record" })) },
                 {
                   function:
-                    '(_oid, record) => { globalThis.__conflictingPostSyncSecondHookRan = true; return record; }',
+                    defineHook((_oid, record) => { collaborators.__conflictingPostSyncSecondHookRan = true; return record; }),
                 },
               ],
               post: [
                 {
-                  function: '() => { globalThis.__conflictingPostSyncDetachedHookRan = true; }',
+                  function: defineHook(() => { collaborators.__conflictingPostSyncDetachedHookRan = true; }),
                 },
               ],
             },
@@ -12822,7 +12928,7 @@ describe('RecordsService', function () {
           searchable: false,
         })
       );
-      (global as any).RecordValidationService.resolve.resolves(allowResult());
+      collaborators.RecordValidationService.resolve.resolves(allowResult());
 
       try {
         const result = await RecordsService.updateMeta(
@@ -12836,21 +12942,21 @@ describe('RecordsService', function () {
         await new Promise(resolveImmediate => setImmediate(resolveImmediate));
 
         expect(result.outcome).to.equal('saved-with-warnings');
-        expect((globalThis as any).__conflictingPostSyncSecondHookRan).to.equal(false);
-        expect((globalThis as any).__conflictingPostSyncDetachedHookRan).to.equal(false);
+        expect(collaborators.__conflictingPostSyncSecondHookRan).to.equal(false);
+        expect(collaborators.__conflictingPostSyncDetachedHookRan).to.equal(false);
         expect(mockStorageService.updateMeta.calledOnce).to.equal(true);
-        expect((global as any).RecordValidationService.resolve.calledOnce).to.equal(true);
+        expect(collaborators.RecordValidationService.resolve.calledOnce).to.equal(true);
         expect(mockSearchService.index.notCalled).to.equal(true);
       } finally {
-        delete (globalThis as any).__conflictingPostSyncSecondHookRan;
-        delete (globalThis as any).__conflictingPostSyncDetachedHookRan;
+        delete collaborators.__conflictingPostSyncSecondHookRan;
+        delete collaborators.__conflictingPostSyncDetachedHookRan;
       }
     });
 
     it('preserves an actionable post-save validation cause and phase for secondary candidates', async function () {
       const { RECORD_VALIDATION_DIAGNOSTIC_CODES } = require('../../src/services/RecordValidationService');
       mockStorageService.getMeta.resolves(baseRecord());
-      (global as any).RecordTypesService.get.returns(
+      collaborators.RecordTypesService.get.returns(
         of({
           name: 'rdmp',
           hooks: {
@@ -12858,7 +12964,7 @@ describe('RecordsService', function () {
               postSync: [
                 {
                   function:
-                    '(_oid, record) => ({ ...record, metadata: { ...record.metadata, title: "Timed out secondary" } })',
+                    defineHook((_oid, record) => ({ ...record, metadata: { ...record.metadata, title: "Timed out secondary" } })),
                 },
               ],
             },
@@ -12866,7 +12972,7 @@ describe('RecordsService', function () {
           searchable: false,
         })
       );
-      const resolve = (global as any).RecordValidationService.resolve as sinon.SinonStub;
+      const resolve = collaborators.RecordValidationService.resolve as sinon.SinonStub;
       resolve.onFirstCall().resolves(allowResult());
       resolve.onSecondCall().resolves({
         status: 'unresolved',
@@ -12898,14 +13004,14 @@ describe('RecordsService', function () {
 
     it('dispatches transition post hooks only after awaited secondary persistence', async function () {
       const events: string[] = [];
-      (globalThis as any).__transitionPersistenceOrder = events;
+      collaborators.__transitionPersistenceOrder = events;
       const stored = baseRecord();
       mockStorageService.getMeta.resolves(stored);
       mockStorageService.updateMeta.callsFake(async () => {
         events.push(mockStorageService.updateMeta.callCount === 1 ? 'primary' : 'secondary');
         return { success: true, oid: 'record-123', applicationState: 'applied' };
       });
-      (global as any).RecordTypesService.get.returns(
+      collaborators.RecordTypesService.get.returns(
         of({
           name: 'rdmp',
           hooks: {
@@ -12913,12 +13019,12 @@ describe('RecordsService', function () {
               postSync: [
                 {
                   function:
-                    '(_oid, record) => { globalThis.__transitionPersistenceOrder.push("postSync"); return { ...record, metadata: { ...record.metadata, transitioned: true } }; }',
+                    defineHook((_oid, record) => { collaborators.__transitionPersistenceOrder.push("postSync"); return { ...record, metadata: { ...record.metadata, transitioned: true } }; }),
                 },
               ],
               post: [
                 {
-                  function: '() => { globalThis.__transitionPersistenceOrder.push("post"); }',
+                  function: defineHook(() => { collaborators.__transitionPersistenceOrder.push("post"); }),
                 },
               ],
             },
@@ -12926,7 +13032,7 @@ describe('RecordsService', function () {
           searchable: false,
         })
       );
-      (global as any).RecordValidationService.resolve.resolves(allowResult());
+      collaborators.RecordValidationService.resolve.resolves(allowResult());
       const nextStep = {
         name: 'published',
         config: {
@@ -12951,7 +13057,7 @@ describe('RecordsService', function () {
         expect(result.outcome).to.equal('saved');
         expect(events).to.deep.equal(['primary', 'postSync', 'secondary', 'post']);
       } finally {
-        delete (globalThis as any).__transitionPersistenceOrder;
+        delete collaborators.__transitionPersistenceOrder;
       }
     });
 
@@ -13037,9 +13143,9 @@ describe('RecordsService', function () {
               authorizeCreateFromStartingStep('Publisher');
               const events: string[] = [];
               let hookRevision: number | undefined;
-              let olderSnapshot: Snapshot;
+              let olderSnapshot!: Snapshot;
               const saveMode = operation === 'create' ? 'onCreate' : 'onUpdate';
-              const selfPersist = { function: '(oid, record) => globalThis.__postSyncCommit(oid, record)' };
+              const selfPersist = { function: defineHook((oid, record) => collaborators.__postSyncCommit(oid, record)) };
               const laterHooks =
                 replacement === 'full' || replacement === 'committed-partial'
                   ? []
@@ -13047,10 +13153,10 @@ describe('RecordsService', function () {
                       {
                         function:
                           replacement === 'old-full'
-                            ? '() => globalThis.__postSyncOlderCopy()'
+                            ? defineHook(() => collaborators.__postSyncOlderCopy())
                             : replacement === 'partial'
-                              ? '(_oid, record) => ({ metadata: { ...record.metadata, laterHook: true } })'
-                              : '(_oid, record) => ({ ...record, revision: record.revision - 1, metadata: { ...record.metadata, laterHook: true } })',
+                              ? defineHook((_oid, record) => ({ metadata: { ...record.metadata, laterHook: true } }))
+                              : defineHook((_oid, record) => ({ ...record, revision: record.revision - 1, metadata: { ...record.metadata, laterHook: true } })),
                       },
                     ];
               const recordType = {
@@ -13059,22 +13165,22 @@ describe('RecordsService', function () {
                 hooks: {
                   [saveMode]: {
                     postSync: [
-                      phase === 'target-transition' ? { function: '(_oid, record) => record' } : selfPersist,
+                      phase === 'target-transition' ? { function: defineHook((_oid, record) => record) } : selfPersist,
                       ...laterHooks,
                     ],
-                    post: [{ function: '() => globalThis.__postSyncCommitEvents.push("save-post")' }],
+                    post: [{ function: defineHook(() => collaborators.__postSyncCommitEvents.push("save-post")) }],
                   },
                   onTransitionWorkflow: {
                     postSync: [selfPersist, ...laterHooks],
-                    post: [{ function: '() => globalThis.__postSyncCommitEvents.push("transition-post")' }],
+                    post: [{ function: defineHook(() => collaborators.__postSyncCommitEvents.push("transition-post")) }],
                   },
                 },
               };
-              const types = Reflect.get(globalThis, 'RecordTypesService') as { get: sinon.SinonStub };
-              const steps = Reflect.get(globalThis, 'WorkflowStepsService') as { get: sinon.SinonStub };
+              const types = Reflect.get(collaborators, 'RecordTypesService') as { get: sinon.SinonStub };
+              const steps = Reflect.get(collaborators, 'WorkflowStepsService') as { get: sinon.SinonStub };
               types.get.returns(of(recordType));
               steps.get.returns(of(published));
-              Object.assign(globalThis, {
+              Object.assign(collaborators, {
                 __postSyncCommitEvents: events,
                 __postSyncOlderCopy: () => ({
                   ...olderSnapshot,
@@ -13203,9 +13309,9 @@ describe('RecordsService', function () {
                   expect(stored.metaMetadata.form).to.equal('published-form');
                 }
               } finally {
-                Reflect.deleteProperty(globalThis, '__postSyncCommit');
-                Reflect.deleteProperty(globalThis, '__postSyncOlderCopy');
-                Reflect.deleteProperty(globalThis, '__postSyncCommitEvents');
+                Reflect.deleteProperty(collaborators, '__postSyncCommit');
+                Reflect.deleteProperty(collaborators, '__postSyncOlderCopy');
+                Reflect.deleteProperty(collaborators, '__postSyncCommitEvents');
               }
             });
           }
@@ -13218,7 +13324,7 @@ describe('RecordsService', function () {
         const storedSections: unknown[] = [];
         for (const partial of [false, true]) {
           const storage = installStorage();
-          const types = Reflect.get(globalThis, 'RecordTypesService') as { get: sinon.SinonStub };
+          const types = Reflect.get(collaborators, 'RecordTypesService') as { get: sinon.SinonStub };
           types.get.returns(
             of({
               name: 'rdmp',
@@ -13226,16 +13332,16 @@ describe('RecordsService', function () {
               hooks: {
                 onUpdate: {
                   postSync: [
-                    { function: '(oid) => globalThis.__postSyncEquivalence(oid)' },
+                    { function: defineHook((oid) => collaborators.__postSyncEquivalence(oid)) },
                     ...(partial
-                      ? [{ function: '(_oid, record) => ({ metadata: { ...record.metadata, laterHook: true } })' }]
+                      ? [{ function: defineHook((_oid, record) => ({ metadata: { ...record.metadata, laterHook: true } })) }]
                       : []),
                   ],
                 },
               },
             })
           );
-          Reflect.set(globalThis, '__postSyncEquivalence', async (oid: string) => {
+          Reflect.set(collaborators, '__postSyncEquivalence', async (oid: string) => {
             const result = await RecordsService.mutateMetaInternal({
               actor: { kind: 'service', id: 'RecordsServiceTest.equivalence' },
               authorization: { kind: 'service' },
@@ -13267,7 +13373,7 @@ describe('RecordsService', function () {
             storedSections.push({ authorization: stored.authorization, metaMetadata: stored.metaMetadata });
             expect(stored.metadata.laterHook).to.equal(partial ? true : undefined);
           } finally {
-            Reflect.deleteProperty(globalThis, '__postSyncEquivalence');
+            Reflect.deleteProperty(collaborators, '__postSyncEquivalence');
           }
         }
         expect(storedSections[1]).to.deep.equal(storedSections[0]);
@@ -13276,15 +13382,15 @@ describe('RecordsService', function () {
       it('rejects a chained write that restores an archived selection removed at the verified revision', async function () {
         const formats = [{ value: 'archived', details: { volume: '1 TB' } }];
         const storage = installStorage(false, { formats });
-        const types = Reflect.get(globalThis, 'RecordTypesService') as { get: sinon.SinonStub };
+        const types = Reflect.get(collaborators, 'RecordTypesService') as { get: sinon.SinonStub };
         types.get.returns(of({
           name: 'rdmp', searchable: false,
           hooks: { onUpdate: { postSync: [
-            { function: '(oid, record) => globalThis.__removeArchivedFormat(oid, record)' },
-            { function: '(oid, record) => globalThis.__restoreArchivedFormat(oid, record)' },
+            { function: defineHook((oid, record) => collaborators.__removeArchivedFormat(oid, record)) },
+            { function: defineHook((oid, record) => collaborators.__restoreArchivedFormat(oid, record)) },
           ] } },
         }));
-        Reflect.set(globalThis, '__removeArchivedFormat', async (oid: string) => {
+        Reflect.set(collaborators, '__removeArchivedFormat', async (oid: string) => {
           const removed = await RecordsService.mutateMetaInternal({
             actor: { kind: 'service', id: 'RecordsServiceTest.archive' },
             authorization: { kind: 'service' },
@@ -13298,7 +13404,7 @@ describe('RecordsService', function () {
           expect(removed.outcome).to.equal('saved');
           return storage.snapshot();
         });
-        Reflect.set(globalThis, '__restoreArchivedFormat', (_oid: string, snapshot: Snapshot) => ({
+        Reflect.set(collaborators, '__restoreArchivedFormat', (_oid: string, snapshot: Snapshot) => ({
           metadata: { ...snapshot.metadata, formats },
         }));
         const data: FormConfigFrame = {
@@ -13310,8 +13416,8 @@ describe('RecordsService', function () {
         };
         mockRecordValidationService.resolve.callsFake(async (request: RecordValidationRequest) => {
           if (request.phase !== 'post-save' || !request.evaluateFormValidators) return allowResult();
-          const form = await new ConstructFormConfigVisitor(mockSails.log).start({ data, record: request.candidate.metadata });
-          const summaries = await new ValidatorFormConfigVisitor(mockSails.log).start({
+          const form = await new ConstructFormConfigVisitor(domain.log).start({ data, record: request.candidate.metadata });
+          const summaries = await new ValidatorFormConfigVisitor(domain.log, htmlInput()).start({
             form, previousMetadata: request.previousMetadata,
           });
           return summaries.length ? blockingResult({
@@ -13328,7 +13434,7 @@ describe('RecordsService', function () {
           );
           expect(result.outcome, JSON.stringify(result)).to.equal('saved-with-warnings');
           const postSave = mockRecordValidationService.resolve.getCalls()
-            .map(call => call.args[0] as RecordValidationRequest).find(request => request.phase === 'post-save');
+            .map((call: sinon.SinonSpyCall) => call.args[0] as RecordValidationRequest).find(request => request.phase === 'post-save');
           expect(postSave, JSON.stringify(result)).to.exist;
           expect(postSave?.evaluateFormValidators).to.equal(true);
           expect(postSave?.previousMetadata?.formats).to.deep.equal([]);
@@ -13338,8 +13444,8 @@ describe('RecordsService', function () {
           expect(storage.snapshot().metadata).to.have.property('formats').that.deep.equals([]);
           expect(mockStorageService.updateMeta.callCount).to.equal(2);
         } finally {
-          Reflect.deleteProperty(globalThis, '__removeArchivedFormat');
-          Reflect.deleteProperty(globalThis, '__restoreArchivedFormat');
+          Reflect.deleteProperty(collaborators, '__removeArchivedFormat');
+          Reflect.deleteProperty(collaborators, '__restoreArchivedFormat');
         }
       });
 
@@ -13349,14 +13455,14 @@ describe('RecordsService', function () {
             it(`rejects ${operation} ${phase} postSync ${scenario} verification without overwriting storage`, async function () {
               const storage = installStorage();
               authorizeCreateFromStartingStep('Publisher');
-              let expectedSnapshot: Snapshot;
+              let expectedSnapshot!: Snapshot;
               let writesAfterHook = 0;
-              let hookRevision: number;
-              const types = Reflect.get(globalThis, 'RecordTypesService') as { get: sinon.SinonStub };
-              const steps = Reflect.get(globalThis, 'WorkflowStepsService') as { get: sinon.SinonStub };
+              let hookRevision!: number;
+              const types = Reflect.get(collaborators, 'RecordTypesService') as { get: sinon.SinonStub };
+              const steps = Reflect.get(collaborators, 'WorkflowStepsService') as { get: sinon.SinonStub };
               steps.get.returns(of(published));
               const mode = operation === 'create' ? 'onCreate' : 'onUpdate';
-              const chain = [{ function: '(oid, record) => globalThis.__postSyncVerification(oid, record)' }];
+              const chain = [{ function: defineHook((oid, record) => collaborators.__postSyncVerification(oid, record)) }];
               const recordType = {
                 name: 'rdmp',
                 searchable: false,
@@ -13366,7 +13472,7 @@ describe('RecordsService', function () {
                 },
               };
               types.get.returns(of(recordType));
-              Reflect.set(globalThis, '__postSyncVerification', async (oid: string, record: Snapshot) => {
+              Reflect.set(collaborators, '__postSyncVerification', async (oid: string, record: Snapshot) => {
                 if (scenario !== 'bogus') {
                   const result = await RecordsService.mutateMetaInternal({
                     actor: { kind: 'service', id: 'RecordsServiceTest.verification' },
@@ -13438,7 +13544,7 @@ describe('RecordsService', function () {
                   );
                 }
               } finally {
-                Reflect.deleteProperty(globalThis, '__postSyncVerification');
+                Reflect.deleteProperty(collaborators, '__postSyncVerification');
               }
             });
           }
@@ -13451,13 +13557,13 @@ describe('RecordsService', function () {
             const readCounts: number[] = [];
             for (const hook of [
               undefined,
-              '(_oid, record) => record',
-              '(_oid, record) => ({ metadata: record.metadata })',
+              defineHook((_oid, record) => record),
+              defineHook((_oid, record) => ({ metadata: record.metadata })),
             ]) {
               installStorage();
               authorizeCreateFromStartingStep('Publisher');
-              const types = Reflect.get(globalThis, 'RecordTypesService') as { get: sinon.SinonStub };
-              const steps = Reflect.get(globalThis, 'WorkflowStepsService') as { get: sinon.SinonStub };
+              const types = Reflect.get(collaborators, 'RecordTypesService') as { get: sinon.SinonStub };
+              const steps = Reflect.get(collaborators, 'WorkflowStepsService') as { get: sinon.SinonStub };
               steps.get.returns(of(published));
               const mode = operation === 'create' ? 'onCreate' : 'onUpdate';
               const chain = hook ? [{ function: hook }] : [];
@@ -13522,17 +13628,17 @@ describe('RecordsService', function () {
               hooks: {
                 onUpdate: {
                   postSync: [
-                    { function: '(oid, record) => globalThis.__postSyncRevision(oid, record)' },
+                    { function: defineHook((oid, record) => collaborators.__postSyncRevision(oid, record)) },
                     ...(partial
-                      ? [{ function: '(_oid, record) => ({ metadata: { ...record.metadata, laterHook: true } })' }]
+                      ? [{ function: defineHook((_oid, record) => ({ metadata: { ...record.metadata, laterHook: true } })) }]
                       : []),
                   ],
                 },
               },
             };
-            const types = Reflect.get(globalThis, 'RecordTypesService') as { get: sinon.SinonStub };
+            const types = Reflect.get(collaborators, 'RecordTypesService') as { get: sinon.SinonStub };
             types.get.returns(of(recordType));
-            Reflect.set(globalThis, '__postSyncRevision', async (oid: string, record: Snapshot) => {
+            Reflect.set(collaborators, '__postSyncRevision', async (oid: string, record: Snapshot) => {
               if (scenario === 'concurrent') {
                 await RecordsService.mutateMetaInternal({
                   actor: { kind: 'service', id: 'RecordsServiceTest.postSyncRace' },
@@ -13605,7 +13711,7 @@ describe('RecordsService', function () {
                 expect(stored.revision).to.equal(3);
               }
             } finally {
-              Reflect.deleteProperty(globalThis, '__postSyncRevision');
+              Reflect.deleteProperty(collaborators, '__postSyncRevision');
             }
           });
         }
@@ -13652,8 +13758,8 @@ describe('RecordsService', function () {
             };
           }
         );
-        const types = Reflect.get(globalThis, 'RecordTypesService') as { get: sinon.SinonStub };
-        const steps = Reflect.get(globalThis, 'WorkflowStepsService') as { get: sinon.SinonStub };
+        const types = Reflect.get(collaborators, 'RecordTypesService') as { get: sinon.SinonStub };
+        const steps = Reflect.get(collaborators, 'WorkflowStepsService') as { get: sinon.SinonStub };
         const nextStep = {
           name: 'published',
           config: {
@@ -13673,13 +13779,13 @@ describe('RecordsService', function () {
                 postSync: [
                   {
                     function:
-                      '(_oid, record) => ({ ...record, authorization: { edit: [], view: ["user-1"], editRoles: [], viewRoles: [], editPending: [], viewPending: [] } })',
+                      defineHook((_oid, record) => ({ ...record, authorization: { edit: [], view: ["user-1"], editRoles: [], viewRoles: [], editPending: [], viewPending: [] } })),
                   },
                 ],
               },
               onTransitionWorkflow: {
                 postSync: [
-                  { function: '(_oid, record) => ({ ...record, metadata: { ...record.metadata, approved: true } })' },
+                  { function: defineHook((_oid, record) => ({ ...record, metadata: { ...record.metadata, approved: true } })) },
                 ],
               },
             },
@@ -13729,7 +13835,7 @@ describe('RecordsService', function () {
           const request = mockRecordValidationService.resolve.lastCall.args[0];
           expect(request.phase).to.equal('post-save');
           expect(request.candidate.metadata.approved).to.equal(true);
-          expect(request.candidate.authorization).to.deep.equal(current.authorization);
+          expect(Reflect.get(request.candidate, 'authorization')).to.deep.equal(current.authorization);
         }
 
         const beforeReplay = structuredClone(current);
@@ -13785,7 +13891,7 @@ describe('RecordsService', function () {
           };
         }
       );
-      const types = Reflect.get(globalThis, 'RecordTypesService') as { get: sinon.SinonStub };
+      const types = Reflect.get(collaborators, 'RecordTypesService') as { get: sinon.SinonStub };
       types.get.returns(
         of({
           name: 'rdmp',
@@ -13793,18 +13899,18 @@ describe('RecordsService', function () {
           concurrentModification: { mode: 'last-write-wins' },
           hooks: {
             onUpdate: {
-              postSync: [{ function: '(_oid, record) => record' }],
-              post: [{ function: '() => globalThis.__transitionNotificationEvents.push("update-post")' }],
+              postSync: [{ function: defineHook((_oid, record) => record) }],
+              post: [{ function: defineHook(() => collaborators.__transitionNotificationEvents.push("update-post")) }],
             },
             onTransitionWorkflow: {
-              postSync: [{ function: '(_oid, record) => record' }],
-              post: [{ function: '(oid, record) => globalThis.__transitionNotificationAfterCommit(oid, record)' }],
+              postSync: [{ function: defineHook((_oid, record) => record) }],
+              post: [{ function: defineHook((oid, record) => collaborators.__transitionNotificationAfterCommit(oid, record)) }],
             },
           },
         })
       );
       let notificationWrite: Promise<unknown> | undefined;
-      Object.assign(globalThis, {
+      Object.assign(collaborators, {
         __transitionNotificationEvents: events,
         __transitionNotificationAfterCommit: (oid: string, record: Snapshot) => {
           events.push('transition-post');
@@ -13854,8 +13960,8 @@ describe('RecordsService', function () {
         expect(current.metadata.title).to.equal('Submitted title');
         expect(current.notification?.log?.submitted).to.have.length(1);
       } finally {
-        Reflect.deleteProperty(globalThis, '__transitionNotificationEvents');
-        Reflect.deleteProperty(globalThis, '__transitionNotificationAfterCommit');
+        Reflect.deleteProperty(collaborators, '__transitionNotificationEvents');
+        Reflect.deleteProperty(collaborators, '__transitionNotificationAfterCommit');
       }
     });
 
@@ -13867,7 +13973,7 @@ describe('RecordsService', function () {
         oid: 'record-123',
         applicationState: 'applied',
       });
-      (global as any).RecordTypesService.get.returns(
+      collaborators.RecordTypesService.get.returns(
         of({
           name: 'rdmp',
           hooks: {
@@ -13875,7 +13981,7 @@ describe('RecordsService', function () {
               postSync: [
                 {
                   function:
-                    '(_oid, record) => ({ ...record, metaMetadata: { ...record.metaMetadata, form: "../malformed" } })',
+                    defineHook((_oid, record) => ({ ...record, metaMetadata: { ...record.metaMetadata, form: "../malformed" } })),
                 },
               ],
             },
@@ -13883,7 +13989,7 @@ describe('RecordsService', function () {
           searchable: false,
         })
       );
-      (global as any).RecordValidationService.resolve.resolves(allowResult());
+      collaborators.RecordValidationService.resolve.resolves(allowResult());
       const nextStep = {
         name: 'published',
         config: {
@@ -13911,10 +14017,10 @@ describe('RecordsService', function () {
 
     it('requires detached post-hook writes to enter RecordsService validation independently', async function () {
       installAuthoritativeStorage();
-      const resolve = (global as any).RecordValidationService.resolve as sinon.SinonStub;
+      const resolve = collaborators.RecordValidationService.resolve as sinon.SinonStub;
       resolve.resolves(allowResult());
       let detachedWrite: Promise<any> | undefined;
-      (globalThis as any).__detachedValidatedWrite = (oid: string) => {
+      collaborators.__detachedValidatedWrite = (oid: string) => {
         detachedWrite = RecordsService.updateMeta(
           { id: 'brand-1' },
           oid,
@@ -13931,7 +14037,7 @@ describe('RecordsService', function () {
           { metadata: { title: 'Created' } },
           {
             name: 'rdmp',
-            hooks: { onCreate: { post: [{ function: '(oid) => globalThis.__detachedValidatedWrite(oid)' }] } },
+            hooks: { onCreate: { post: [{ function: defineHook((oid) => collaborators.__detachedValidatedWrite(oid)) }] } },
             searchable: false,
           },
           { username: 'user-1' }
@@ -13944,13 +14050,13 @@ describe('RecordsService', function () {
         expect(resolve.secondCall.args[0].writeKind).to.equal('update');
         expect(resolve.secondCall.args[0].candidate.metadata.title).to.equal('Detached mutation');
       } finally {
-        delete (globalThis as any).__detachedValidatedWrite;
+        delete collaborators.__detachedValidatedWrite;
       }
     });
 
     it('validates internal writes by default and accepts only an audited complete internal bypass', async function () {
       const { createRecordSaveContext } = require('../../src/RecordSaveResponse');
-      const resolve = (global as any).RecordValidationService.resolve as sinon.SinonStub;
+      const resolve = collaborators.RecordValidationService.resolve as sinon.SinonStub;
       resolve.resolves(blockingResult());
 
       const strictResult = await RecordsService.create(
@@ -13988,7 +14094,7 @@ describe('RecordsService', function () {
       expect(resolve.notCalled).to.equal(true);
       const bypassAudits = mockStorageService.createRecordAudit
         .getCalls()
-        .filter(call => call.args[0].action === 'validation-bypassed');
+        .filter((call: sinon.SinonSpyCall) => call.args[0].action === 'validation-bypassed');
       expect(bypassAudits).to.have.length(1);
       const audit = bypassAudits[0].args[0];
       expect(audit.action).to.equal('validation-bypassed');
@@ -14006,7 +14112,7 @@ describe('RecordsService', function () {
       expect(audit.record.validationBypass.recordContext.oid).to.be.a('string').and.not.be.empty;
       expect(JSON.stringify(audit)).not.to.include('sensitive-record-value');
       expect(JSON.stringify(audit)).not.to.include('secret-token');
-      const bypassLogCall = mockSails.log.warn
+      const bypassLogCall = domain.log.warn
         .getCalls()
         .find((call: any) => call.args[1]?.event === 'record_validation_bypassed');
       expect(bypassLogCall?.args[1]).to.deep.include({
@@ -14098,7 +14204,7 @@ describe('RecordsService', function () {
       expect(unauditable.outcome).to.equal('not-saved');
       expect(unauditable.problems[0].issues[0].code).to.equal('record-validation-bypass-audit-failed');
       expect(JSON.stringify(unauditable)).not.to.include('secret audit backend failure');
-      expect(JSON.stringify(mockSails.log.error.args)).not.to.include('secret audit backend failure');
+      expect(JSON.stringify(domain.log.error.args)).not.to.include('secret audit backend failure');
       expect(mockStorageService.create.notCalled).to.equal(true);
 
       mockStorageService.createRecordAudit.resetBehavior();
@@ -14124,7 +14230,7 @@ describe('RecordsService', function () {
     });
 
     it('does not accept bypass-shaped HTTP record data as a validation capability', async function () {
-      const resolve = (global as any).RecordValidationService.resolve as sinon.SinonStub;
+      const resolve = collaborators.RecordValidationService.resolve as sinon.SinonStub;
       resolve.resolves(blockingResult());
 
       const result = await RecordsService.create(
@@ -14167,7 +14273,7 @@ describe('RecordsService', function () {
           RecordsService.create(
             { id: 'brand-1' },
             { metadata: { title: 'Rejected create' } },
-            { name: 'rdmp', hooks: { onCreate: { pre: [{ function: '(_oid, record) => record' }] } } },
+            { name: 'rdmp', hooks: { onCreate: { pre: [{ function: defineHook((_oid, record) => record) }] } } },
             { username: 'user-1' },
             true,
             true,
@@ -14402,7 +14508,7 @@ describe('RecordsService', function () {
 
       for (const testCase of cases) {
         mockStorageService.create.resetHistory();
-        (global as any).RecordValidationService.resolve.resolves(testCase.result);
+        collaborators.RecordValidationService.resolve.resolves(testCase.result);
         const result = await RecordsService.create(
           { id: 'brand-1' },
           { metadata: { title: 'private payload' } },
@@ -14416,27 +14522,27 @@ describe('RecordsService', function () {
         expect(JSON.stringify(result), testCase.name).not.to.include('secret');
         expect(JSON.stringify(result), testCase.name).not.to.include('private payload');
         expect(mockStorageService.create.notCalled, testCase.name).to.equal(true);
-        (global as any).RecordValidationService.resolve.reset();
+        collaborators.RecordValidationService.resolve.reset();
       }
     });
 
     it('keeps unexpected validation failures response-neutral in shadow and fails closed in enforce', async function () {
       const failures = [
-        () => (global as any).RecordValidationService.resolve.throws(new Error('secret synchronous failure')),
+        () => collaborators.RecordValidationService.resolve.throws(new Error('secret synchronous failure')),
         () =>
-          (global as any).RecordValidationService.resolve.callsFake(() =>
+          collaborators.RecordValidationService.resolve.callsFake(() =>
             Promise.reject(new Error('secret rejected validation failure'))
           ),
         () =>
-          (global as any).RecordValidationService.resolve.callsFake(() => Promise.reject('secret string rejection')),
+          collaborators.RecordValidationService.resolve.callsFake(() => Promise.reject('secret string rejection')),
         () =>
-          (global as any).RecordValidationService.resolve.callsFake(() =>
+          collaborators.RecordValidationService.resolve.callsFake(() =>
             Promise.reject({ secret: 'secret object rejection' })
           ),
       ];
       for (const configureFailure of failures) {
         configureFailure();
-        mockSails.config.recordValidation = { mode: 'shadow' };
+        domain.config.recordValidation = { mode: 'shadow' };
         const shadowResult = await RecordsService.create(
           { id: 'brand-1' },
           { metadata: { title: 'private payload' } },
@@ -14446,7 +14552,7 @@ describe('RecordsService', function () {
         expect(shadowResult.outcome).to.equal('saved');
         expect(shadowResult.problems).to.deep.equal([]);
 
-        mockSails.config.recordValidation = { mode: 'enforce' };
+        domain.config.recordValidation = { mode: 'enforce' };
         mockStorageService.create.resetHistory();
         const enforceResult = await RecordsService.create(
           { id: 'brand-1' },
@@ -14458,18 +14564,18 @@ describe('RecordsService', function () {
         expect(enforceResult.problems[0].issues[0].code).to.equal('record-validation-configuration-failed');
         expect(JSON.stringify(enforceResult)).not.to.include('secret');
         expect(mockStorageService.create.notCalled).to.equal(true);
-        (global as any).RecordValidationService.resolve.reset();
+        collaborators.RecordValidationService.resolve.reset();
       }
-      expect(JSON.stringify(mockSails.log.error.args)).not.to.match(/secret|private payload/);
-      expect(JSON.stringify(mockSails.log.warn.args)).not.to.match(/secret|private payload/);
+      expect(JSON.stringify(domain.log.error.args)).not.to.match(/secret|private payload/);
+      expect(JSON.stringify(domain.log.warn.args)).not.to.match(/secret|private payload/);
       await new Promise(resolveImmediate => setImmediate(resolveImmediate));
     });
 
     it('handles an unavailable validation service by the effective shadow/enforce rollout mode', async function () {
-      delete (global as any).RecordValidationService;
-      delete mockSails.services.recordvalidationservice;
+      delete collaborators.RecordValidationService;
+      delete domain.services.recordvalidationservice;
 
-      mockSails.config.recordValidation = { mode: 'shadow' };
+      domain.config.recordValidation = { mode: 'shadow' };
       const shadowResult = await RecordsService.create(
         { id: 'brand-1' },
         { metadata: { title: 'Shadow write' } },
@@ -14479,7 +14585,7 @@ describe('RecordsService', function () {
       expect(shadowResult.outcome).to.equal('saved');
       expect(shadowResult.problems).to.deep.equal([]);
 
-      mockSails.config.recordValidation = { mode: 'enforce' };
+      domain.config.recordValidation = { mode: 'enforce' };
       mockStorageService.create.resetHistory();
       const enforceResult = await RecordsService.create(
         { id: 'brand-1' },
@@ -14494,9 +14600,9 @@ describe('RecordsService', function () {
     });
 
     it('uses a validation service that becomes available after RecordsService initialization', async function () {
-      delete (global as any).RecordValidationService;
-      delete mockSails.services.recordvalidationservice;
-      mockSails.config.recordValidation = { mode: 'shadow' };
+      delete collaborators.RecordValidationService;
+      delete domain.services.recordvalidationservice;
+      domain.config.recordValidation = { mode: 'shadow' };
 
       const beforeRegistration = await RecordsService.create(
         { id: 'brand-1' },
@@ -14507,7 +14613,7 @@ describe('RecordsService', function () {
       expect(beforeRegistration.outcome).to.equal('saved');
 
       const lateService = { resolve: sinon.stub().resolves(blockingResult()) };
-      mockSails.services.recordvalidationservice = lateService;
+      domain.services.recordvalidationservice = lateService;
       mockStorageService.create.resetHistory();
       const afterRegistration = await RecordsService.create(
         { id: 'brand-1' },
@@ -14523,9 +14629,9 @@ describe('RecordsService', function () {
 
     it('uses record-type and operation rollout overrides when validation resolution is unavailable', async function () {
       const { createRecordSaveContext } = require('../../src/RecordSaveResponse');
-      delete (global as any).RecordValidationService;
-      delete mockSails.services.recordvalidationservice;
-      mockSails.config.recordValidation = {
+      delete collaborators.RecordValidationService;
+      delete domain.services.recordvalidationservice;
+      domain.config.recordValidation = {
         mode: 'shadow',
         operations: { publish: { mode: 'enforce' } },
       };
@@ -14543,7 +14649,7 @@ describe('RecordsService', function () {
       expect(operationOverride.outcome).to.equal('not-saved');
 
       mockStorageService.create.resetHistory();
-      mockSails.config.recordValidation = { mode: 'shadow' };
+      domain.config.recordValidation = { mode: 'shadow' };
       const recordTypeOverride = await RecordsService.create(
         { id: 'brand-1' },
         { metadata: { title: 'Record type override' } },
@@ -14557,8 +14663,8 @@ describe('RecordsService', function () {
     it('keeps append/remove structural validation active while authorizing the initiating actor', async function () {
       enableRecordSchema();
       enableInternalRecordMutationStorage();
-      mockSails.config.recordValidation = { mode: 'enforce' };
-      (global as any).RecordValidationService.resolve.resolves(allowResult({ mode: 'enforce' }));
+      domain.config.recordValidation = { mode: 'enforce' };
+      collaborators.RecordValidationService.resolve.resolves(allowResult({ mode: 'enforce' }));
       const resolveUpdate = sinon.stub().callsFake(async (request: any) => {
         expect(request.caller.user).to.deep.include({ username: 'owner' });
         return updateSchemaResolution('enforce');
@@ -14569,7 +14675,7 @@ describe('RecordsService', function () {
         issues: [],
         truncated: false,
       });
-      mockSails.services.recordschemaservice = { resolveUpdate, validateResolvedArtifact };
+      domain.services.recordschemaservice = { resolveUpdate, validateResolvedArtifact };
       const user = { username: 'owner', roles: [{ id: 'role-researcher', name: 'Researcher' }] };
 
       const appendStored = {
@@ -14616,7 +14722,7 @@ describe('RecordsService', function () {
     it('detaches append/remove candidates, exposes scalar deletions, and retries without duplicate mutation', async function () {
       enableRecordSchema();
       enableInternalRecordMutationStorage();
-      mockSails.config.recordValidation = { mode: 'enforce' };
+      domain.config.recordValidation = { mode: 'enforce' };
       const actor = { username: 'owner', roles: [{ id: 'role-researcher', name: 'Researcher' }] };
       const stored = {
         ...baseRecord(),
@@ -14651,7 +14757,7 @@ describe('RecordsService', function () {
         issues: [{ code: 'record-schema.type', pointer: '/title' }],
         truncated: false,
       });
-      mockSails.services.recordschemaservice = { resolveUpdate, validateResolvedArtifact };
+      domain.services.recordschemaservice = { resolveUpdate, validateResolvedArtifact };
 
       const rejectedAppend = await RecordsService.appendToRecord(
         'record-123',
@@ -14700,7 +14806,7 @@ describe('RecordsService', function () {
     it('resolves a brandless internal write against the stored non-default brand schema', async function () {
       enableRecordSchema();
       enableInternalRecordMutationStorage();
-      mockSails.config.recordValidation = { mode: 'enforce' };
+      domain.config.recordValidation = { mode: 'enforce' };
       const brand = { id: 'brand-2', name: 'faculty' };
       const stored = {
         ...baseRecord(),
@@ -14709,7 +14815,7 @@ describe('RecordsService', function () {
       };
       const candidate = structuredClone(stored);
       candidate.metadata.title = 'DOI writeback';
-      (global as any).BrandingService.getBrandById.withArgs('brand-2').returns(brand);
+      collaborators.BrandingService.getBrandById.withArgs('brand-2').returns(brand);
       mockStorageService.getMeta.resolves(stored);
       const resolveUpdate = sinon.stub().resolves(updateSchemaResolution('enforce'));
       const validateResolvedArtifact = sinon.stub().returns({
@@ -14718,7 +14824,7 @@ describe('RecordsService', function () {
         issues: [],
         truncated: false,
       });
-      mockSails.services.recordschemaservice = { resolveUpdate, validateResolvedArtifact };
+      domain.services.recordschemaservice = { resolveUpdate, validateResolvedArtifact };
       mockRecordValidationService.resolve.resolves(allowResult({ mode: 'enforce' }));
 
       const result = await RecordsService.updateMetaInternal({
@@ -14734,20 +14840,22 @@ describe('RecordsService', function () {
 
       expect(result.wasPersisted()).to.equal(true);
       expect(resolveUpdate.firstCall.args[0]).to.include({ brand: 'brand-2' });
-      expect(resolveUpdate.firstCall.args[0].caller.brand).to.equal(brand);
-      expect(mockStorageService.updateMeta.firstCall.args[0]).to.equal(brand);
+      const resolvedBrand = resolveUpdate.firstCall.args[0].caller.brand;
+      expect(resolvedBrand).not.to.equal(brand);
+      expect(resolvedBrand).to.deep.equal(brand);
+      expect(mockStorageService.updateMeta.firstCall.args[0]).to.equal(resolvedBrand);
     });
 
     it('resolves authoritative brand and fails closed for append/remove when validation is unavailable', async function () {
-      mockSails.config.recordValidation = { mode: 'shadow' };
+      domain.config.recordValidation = { mode: 'shadow' };
       mockStorageService.getCapabilities = sinon.stub().returns({
         recordConcurrency: RECORD_STORAGE_CONCURRENCY_CAPABILITY_VERSION,
       });
-      (global as any).RecordTypesService.get.returns(
+      collaborators.RecordTypesService.get.returns(
         of({ name: 'rdmp', hooks: {}, searchable: false, recordValidation: { mode: 'enforce' } })
       );
-      delete (global as any).RecordValidationService;
-      delete mockSails.services.recordvalidationservice;
+      delete collaborators.RecordValidationService;
+      delete domain.services.recordvalidationservice;
 
       const appendStored = { ...baseRecord(), revision: 1 };
       mockStorageService.getMeta.resolves(appendStored);
@@ -14761,12 +14869,12 @@ describe('RecordsService', function () {
 
       expect(appendResult.outcome).to.equal('not-saved');
       expect(mockStorageService.updateMeta.notCalled).to.equal(true);
-      expect((global as any).BrandingService.getBrandById.calledWith('brand-1')).to.equal(true);
-      expect((global as any).RecordTypesService.get.calledWithMatch({ id: 'brand-1' }, 'rdmp')).to.equal(true);
-      expect((global as any).RecordTypesService.get.firstCall.args[0]).to.deep.include({ id: 'brand-1' });
+      expect(collaborators.BrandingService.getBrandById.calledWith('brand-1')).to.equal(true);
+      expect(collaborators.RecordTypesService.get.calledWithMatch({ id: 'brand-1' }, 'rdmp')).to.equal(true);
+      expect(collaborators.RecordTypesService.get.firstCall.args[0]).to.deep.include({ id: 'brand-1' });
 
       const rejectingService = { resolve: sinon.stub().rejects(new Error('validation unavailable')) };
-      mockSails.services.recordvalidationservice = rejectingService;
+      domain.services.recordvalidationservice = rejectingService;
       mockStorageService.updateMeta.resetHistory();
       const removeStored = {
         ...baseRecord(),
@@ -14820,7 +14928,7 @@ describe('RecordsService', function () {
 
     it('preserves create ordering and keeps execution metadata out of the business record', async function () {
       const order: string[] = [];
-      (globalThis as any).__effectHookOrder = order;
+      collaborators.__effectHookOrder = order;
       mockStorageService.create.callsFake(async (_brand: unknown, candidate: any) => {
         order.push('persistence');
         const oid = String(candidate.redboxOid);
@@ -14834,11 +14942,11 @@ describe('RecordsService', function () {
       });
       const recordType = recordTypeWithHooks({
         onCreate: {
-          pre: [{ function: '(_oid, record) => { globalThis.__effectHookOrder.push("pre"); return record; }' }],
+          pre: [{ function: defineHook((_oid, record) => { collaborators.__effectHookOrder.push("pre"); return record; }) }],
           postSync: [
-            { function: '(_oid, record) => { globalThis.__effectHookOrder.push("postSync"); return record; }' },
+            { function: defineHook((_oid, record) => { collaborators.__effectHookOrder.push("postSync"); return record; }) },
           ],
-          post: [{ function: '() => { globalThis.__effectHookOrder.push("post"); }' }],
+          post: [{ function: defineHook(() => { collaborators.__effectHookOrder.push("post"); }) }],
         },
       });
 
@@ -14866,7 +14974,7 @@ describe('RecordsService', function () {
           auditSummary.actions.some((action: any) => action.phase === 'post' && action.status === 'succeeded')
         ).to.equal(true);
       } finally {
-        delete (globalThis as any).__effectHookOrder;
+        delete collaborators.__effectHookOrder;
       }
     });
 
@@ -14876,7 +14984,7 @@ describe('RecordsService', function () {
         { id: 'brand-1' },
         { metadata: { title: 'Rejected' } },
         recordTypeWithHooks({
-          onCreate: { pre: [{ function: '() => { throw new Error("secret pre failure"); }' }] },
+          onCreate: { pre: [{ function: defineHook(() => { throw new Error("secret pre failure"); }) }] },
         }),
         { username: 'user-1' }
       );
@@ -14894,7 +15002,7 @@ describe('RecordsService', function () {
         { id: 'brand-1' },
         { metadata: { title: 'Warning' } },
         recordTypeWithHooks({
-          onCreate: { postSync: [{ function: '() => null' }] },
+          onCreate: { postSync: [{ function: defineHook(() => null) }] },
         }),
         { username: 'user-1' }
       );
@@ -14920,16 +15028,16 @@ describe('RecordsService', function () {
           onCreate: {
             pre: [
               {
-                function: `(() => {
-                globalThis.__effectRetryAttempts = 0;
-                return (_oid, record) => {
-                  globalThis.__effectRetryAttempts += 1;
-                  if (globalThis.__effectRetryAttempts === 1) {
+                function: defineHook((() => {
+                collaborators.__effectRetryAttempts = 0;
+                return (_oid: unknown, record: any) => {
+                  collaborators.__effectRetryAttempts += 1;
+                  if (collaborators.__effectRetryAttempts === 1) {
                     throw Object.assign(new Error('transient secret'), { _tag: 'ActionTransientFailure', code: 'temporary' });
                   }
                   return record;
                 };
-              })()`,
+              })()),
                 execution: {
                   retry: { maxAttempts: 2, retryOn: ['transient'], idempotent: true },
                 },
@@ -14941,12 +15049,12 @@ describe('RecordsService', function () {
       );
 
       try {
-        expect((globalThis as any).__effectRetryAttempts).to.equal(2);
+        expect(collaborators.__effectRetryAttempts).to.equal(2);
         expect(mockStorageService.create.calledOnce).to.equal(true);
         expect(result.outcome).to.equal('saved');
         expect(result.problems).to.deep.equal([]);
       } finally {
-        delete (globalThis as any).__effectRetryAttempts;
+        delete collaborators.__effectRetryAttempts;
       }
     });
 
@@ -14956,7 +15064,7 @@ describe('RecordsService', function () {
         { id: 'brand-1' },
         { metadata: { title: 'Pre timeout' } },
         recordTypeWithHooks({
-          onCreate: { pre: [{ function: '() => new Promise(() => undefined)', execution: { timeoutMs: 10 } }] },
+          onCreate: { pre: [{ function: defineHook(() => new Promise(() => undefined)), execution: { timeoutMs: 10 } }] },
         }),
         { username: 'user-1' }
       );
@@ -14967,7 +15075,7 @@ describe('RecordsService', function () {
         { id: 'brand-1' },
         { metadata: { title: 'Post timeout' } },
         recordTypeWithHooks({
-          onCreate: { postSync: [{ function: '() => new Promise(() => undefined)', execution: { timeoutMs: 10 } }] },
+          onCreate: { postSync: [{ function: defineHook(() => new Promise(() => undefined)), execution: { timeoutMs: 10 } }] },
         }),
         { username: 'user-1' }
       );
@@ -14976,12 +15084,12 @@ describe('RecordsService', function () {
     });
 
     it('does not alter a successful response when a detached hook fails afterward', async function () {
-      mockSails.log.error.resetHistory();
+      domain.log.error.resetHistory();
       const result = await RecordsService.create(
         { id: 'brand-1' },
         { metadata: { title: 'Detached' } },
         recordTypeWithHooks({
-          onCreate: { post: [{ function: '() => { throw new Error("detached secret"); }' }] },
+          onCreate: { post: [{ function: defineHook(() => { throw new Error("detached secret"); }) }] },
         }),
         { username: 'user-1' }
       );
@@ -14989,8 +15097,8 @@ describe('RecordsService', function () {
 
       expect(result.outcome).to.equal('saved');
       expect(result.problems).to.deep.equal([]);
-      expect(mockSails.log.error.calledWithMatch('record_hook_detached_action_failed')).to.equal(true);
-      expect(JSON.stringify(mockSails.log.error.args)).not.to.include('detached secret');
+      expect(domain.log.error.calledWithMatch('record_hook_detached_action_failed')).to.equal(true);
+      expect(JSON.stringify(domain.log.error.args)).not.to.include('detached secret');
     });
 
     it('persists the terminal detached outcome instead of a dispatch-only audit result', async function () {
@@ -14999,7 +15107,7 @@ describe('RecordsService', function () {
         { id: 'brand-1' },
         { metadata: { title: 'Detached audit' } },
         recordTypeWithHooks({
-          onCreate: { post: [{ function: '() => { throw new Error("detached audit secret"); }' }] },
+          onCreate: { post: [{ function: defineHook(() => { throw new Error("detached audit secret"); }) }] },
         }),
         { username: 'user-1' }
       );
@@ -15018,8 +15126,8 @@ describe('RecordsService', function () {
     it('finalizes a detached audit after a bounded grace period and does so exactly once', async function () {
       const clock = sinon.useFakeTimers();
       mockStorageService.createRecordAudit.resetHistory();
-      mockSails.log.info.resetHistory();
-      (globalThis as any).__resolvePendingDetached = undefined;
+      domain.log.info.resetHistory();
+      collaborators.__resolvePendingDetached = undefined;
       try {
         const result = await RecordsService.create(
           { id: 'brand-1' },
@@ -15027,9 +15135,9 @@ describe('RecordsService', function () {
           recordTypeWithHooks({
             onCreate: {
               post: [
-                { function: '() => undefined' },
+                { function: defineHook(() => undefined) },
                 {
-                  function: '() => new Promise(resolve => { globalThis.__resolvePendingDetached = resolve; })',
+                  function: defineHook(() => new Promise(resolve => { collaborators.__resolvePendingDetached = resolve; })),
                 },
               ],
             },
@@ -15057,10 +15165,10 @@ describe('RecordsService', function () {
         expect(summary.counts.dispatched).to.equal(1);
         expect(summary.actions.map((action: any) => action.status)).to.deep.equal(['succeeded', 'dispatched']);
 
-        const completedEvents = mockSails.log.info
+        const completedEvents = domain.log.info
           .getCalls()
           .filter((call: any) => String(call.args[0]).includes('record_hook_operation_completed'));
-        const dispatchedEvents = mockSails.log.info
+        const dispatchedEvents = domain.log.info
           .getCalls()
           .filter((call: any) => String(call.args[0]).includes('record_hook_operation_dispatched'));
         expect(dispatchedEvents).to.have.length(1);
@@ -15068,20 +15176,20 @@ describe('RecordsService', function () {
 
         // A terminal result arriving after finalization remains observable at
         // action level but cannot enqueue a second audit document.
-        (globalThis as any).__resolvePendingDetached?.();
+        collaborators.__resolvePendingDetached?.();
         await Promise.resolve();
         await Promise.resolve();
         expect(mockStorageService.createRecordAudit.calledOnce).to.equal(true);
         expect(completedEvents).to.have.length(1);
       } finally {
-        delete (globalThis as any).__resolvePendingDetached;
+        delete collaborators.__resolvePendingDetached;
         clock.restore();
       }
     });
 
     it('does not let malformed detached post configuration block persistence', async function () {
       const calls: string[] = [];
-      (globalThis as any).__effectDetachedCompatibility = calls;
+      collaborators.__effectDetachedCompatibility = calls;
       try {
         const result = await RecordsService.create(
           { id: 'brand-1' },
@@ -15090,7 +15198,7 @@ describe('RecordsService', function () {
             onCreate: {
               post: [
                 { function: '({ invalid: true })' },
-                { function: '() => { globalThis.__effectDetachedCompatibility.push("valid"); }' },
+                { function: defineHook(() => { collaborators.__effectDetachedCompatibility.push("valid"); }) },
               ],
             },
           }),
@@ -15102,20 +15210,20 @@ describe('RecordsService', function () {
         expect(result.outcome).to.equal('saved');
         expect(calls).to.deep.equal(['valid']);
       } finally {
-        delete (globalThis as any).__effectDetachedCompatibility;
+        delete collaborators.__effectDetachedCompatibility;
       }
     });
 
     it('preserves the trigger-flag asymmetry: disabled pre hooks do not disable post hooks', async function () {
       const calls: string[] = [];
-      (globalThis as any).__effectFlagCalls = calls;
+      collaborators.__effectFlagCalls = calls;
       const recordType = recordTypeWithHooks({
         onUpdate: {
-          pre: [{ function: '(_oid, record) => { globalThis.__effectFlagCalls.push("pre"); return record; }' }],
-          post: [{ function: '() => { globalThis.__effectFlagCalls.push("post"); }' }],
+          pre: [{ function: defineHook((_oid, record) => { collaborators.__effectFlagCalls.push("pre"); return record; }) }],
+          post: [{ function: defineHook(() => { collaborators.__effectFlagCalls.push("post"); }) }],
         },
       });
-      (globalThis as any).RecordTypesService.get.returns(of(recordType));
+      collaborators.RecordTypesService.get.returns(of(recordType));
       try {
         const result = await RecordsService.updateMeta(
           { id: 'brand-1' },
@@ -15129,7 +15237,7 @@ describe('RecordsService', function () {
         expect(result.wasPersisted()).to.equal(true);
         expect(calls).to.deep.equal(['post']);
       } finally {
-        delete (globalThis as any).__effectFlagCalls;
+        delete collaborators.__effectFlagCalls;
       }
     });
 
@@ -15160,13 +15268,13 @@ describe('RecordsService', function () {
     });
 
     it('lets a custom RecordsService subclass inherit the core hook coordinator', async function () {
-      const CoreRecords = RecordsService.constructor as any;
+      const CoreRecords: typeof import('../../src/records/Records').Services.Records = RecordsService.constructor;
       class ExtendedRecords extends CoreRecords {
         public extensionMarker = true;
       }
-      const extended = new ExtendedRecords();
+      const extended = new ExtendedRecords(inputs);
       const recordType = recordTypeWithHooks({
-        onCreate: { pre: [{ function: '(_oid, record) => ({ ...record, extended: true })' }] },
+        onCreate: { pre: [{ function: defineHook((_oid, record) => ({ ...record, extended: true })) }] },
       });
       const result = await extended.triggerPreSaveTriggers('record-123', {}, recordType, 'onCreate', {});
 
@@ -15183,23 +15291,23 @@ describe('RecordsService', function () {
     it('threads a postSync replacement to detached hooks without mutating the caller-owned record', async function () {
       const callerRecord = { metadata: { title: 'Original' } };
       const callerSnapshot = structuredClone(callerRecord);
-      (globalThis as any).__deletePostRecord = undefined;
+      collaborators.__deletePostRecord = undefined;
       const recordType = {
         name: 'rdmp',
         searchable: false,
         hooks: {
           onDelete: {
-            postSync: [{ function: '(_oid, record) => ({ ...record, hookReplacement: true })' }],
+            postSync: [{ function: defineHook((_oid, record) => ({ ...record, hookReplacement: true })) }],
             post: [
               {
                 function:
-                  '(_oid, record) => { globalThis.__deletePostRecord = structuredClone(record); return undefined; }',
+                  defineHook((_oid, record) => { collaborators.__deletePostRecord = structuredClone(record); return undefined; }),
               },
             ],
           },
         },
       };
-      (globalThis as any).RecordTypesService.get.returns(of(recordType));
+      collaborators.RecordTypesService.get.returns(of(recordType));
 
       try {
         const result = await RecordsService.delete('record-123', false, callerRecord, recordType, {
@@ -15209,9 +15317,9 @@ describe('RecordsService', function () {
 
         expect(result.success).to.equal(true);
         expect(callerRecord).to.deep.equal(callerSnapshot);
-        expect((globalThis as any).__deletePostRecord).to.deep.include({ hookReplacement: true });
+        expect(collaborators.__deletePostRecord).to.deep.include({ hookReplacement: true });
       } finally {
-        delete (globalThis as any).__deletePostRecord;
+        delete collaborators.__deletePostRecord;
       }
     });
 
@@ -15222,8 +15330,8 @@ describe('RecordsService', function () {
         searchable: false,
         hooks: {
           onDelete: {
-            pre: [{ function: '(_oid, record) => record' }],
-            post: [{ function: '() => undefined' }],
+            pre: [{ function: defineHook((_oid, record) => record) }],
+            post: [{ function: defineHook(() => undefined) }],
           },
         },
       };
@@ -15351,12 +15459,12 @@ describe('RecordsService', function () {
       expect(result.metadata).to.equal(null);
       expect(result.data).to.equal(undefined);
       expect(result.problems[0].issues[0].code).to.equal('record-post-commit-reconciliation-deferred');
-      const deferredLog = mockSails.log.warn
+      const deferredLog = domain.log.warn
         .getCalls()
         .find((call: any) => call.args[1]?.event === 'record_post_commit_reconciliation_deferred');
       expect(deferredLog).not.to.equal(undefined);
       expect(deferredLog!.args[1]).to.deep.include({ handoff: 'unknown', error_type: 'Error' });
-      expect(JSON.stringify(mockSails.log.warn.args)).not.to.contain('private queue failure');
+      expect(JSON.stringify(domain.log.warn.args)).not.to.contain('private queue failure');
     });
 
     it('dispatches save-owned detached hooks only after reload and with the authoritative record', async function () {
@@ -15375,7 +15483,7 @@ describe('RecordsService', function () {
         metadata: { title: 'Authoritative' },
         metaMetadata: { type: 'rdmp' },
       };
-      const recordType = { hooks: { onUpdate: { post: [{ function: 'async () => undefined' }] } } };
+      const recordType = { hooks: { onUpdate: { post: [{ function: defineHook(async () => undefined) }] } } };
       const user = { username: 'user-1' };
 
       RecordsService.triggerPostSaveTriggers(
@@ -15406,11 +15514,11 @@ describe('RecordsService', function () {
       const versioned = sinon.stub().resolves(undefined);
       const ordinary = sinon.stub().resolves(undefined);
       const recordType = { hooks: { onUpdate: { post: [
-        { function: 'sails.services.recovery.versioned', options: { includeSavedRevision: true } },
-        { function: 'sails.services.recovery.ordinary' },
+        { function: 'recovery.versioned', options: { includeSavedRevision: true } },
+        { function: 'recovery.ordinary' },
       ] } } };
-      (global as any).sails.services.recovery = { versioned, ordinary };
-      (global as any).RecordTypesService.get.returns(of(recordType));
+      domain.services.recovery = { versioned, ordinary };
+      collaborators.RecordTypesService.get.returns(of(recordType));
       const record = {
         redboxOid: 'tracker-oid', revision: 8, metadata: { title: 'Saved' },
         metaMetadata: { brandId: 'brand-1', type: 'rdmp' },
@@ -15437,11 +15545,11 @@ describe('RecordsService', function () {
       const service = RecordsService as any;
       const versioned = sinon.stub().onFirstCall().rejects(new Error('registration unavailable'));
       versioned.resolves(undefined);
-      (global as any).sails.services.recovery = { versioned };
+      domain.services.recovery = { versioned };
       const recordType = { hooks: { onUpdate: { post: [
-        { function: 'sails.services.recovery.versioned', options: { includeSavedRevision: true } },
+        { function: 'recovery.versioned', options: { includeSavedRevision: true } },
       ] } } };
-      (global as any).RecordTypesService.get.returns(of(recordType));
+      collaborators.RecordTypesService.get.returns(of(recordType));
       const record = {
         redboxOid: 'tracker-oid', revision: 8, metadata: { title: 'Saved' },
         metaMetadata: { brandId: 'brand-1', type: 'rdmp' },
@@ -15688,13 +15796,13 @@ describe('RecordsService', function () {
       mockStorageService.getCapabilities = sinon.stub().returns({
         recordConcurrency: RECORD_STORAGE_CONCURRENCY_CAPABILITY_VERSION,
       });
-      (global as any).RecordTypesService.get.returns(
+      collaborators.RecordTypesService.get.returns(
         of({ name: 'rdmp', hooks: {}, searchable: true, concurrentModification: { mode } })
       );
     };
 
     describe('workspace provisioning', function () {
-      const link = { function: 'sails.services.triggerservice.linkChildToParentRecord' };
+      const link = { function: 'trigger.linkChildToParentRecord' };
       type StoredRecord = {
         redboxOid: string;
         revision: number;
@@ -15709,11 +15817,11 @@ describe('RecordsService', function () {
 
       beforeEach(function () {
         enableConcurrency('strict');
-        previousRecords = Reflect.get(globalThis, 'RecordsService');
-        Object.assign(globalThis, { RecordsService });
-        mockSails.services.triggerservice = new TriggerServices.Trigger().exports();
+        previousRecords = Reflect.get(collaborators, 'RecordsService');
+        Object.assign(collaborators, { RecordsService });
+        domain.services.triggerservice = triggers();
         failAudit = sinon.stub();
-        mockSails.services.integrationauditservice = { startAudit: sinon.stub().returns({}), failAudit };
+        domain.services.integrationauditservice = { startAudit: sinon.stub().returns({}), failAudit };
         parent = internalRecord(1);
         beforeWrite = undefined;
         children.clear();
@@ -15747,8 +15855,8 @@ describe('RecordsService', function () {
       });
 
       afterEach(function () {
-        if (previousRecords === undefined) Reflect.deleteProperty(globalThis, 'RecordsService');
-        else Object.assign(globalThis, { RecordsService: previousRecords });
+        if (previousRecords === undefined) Reflect.deleteProperty(collaborators, 'RecordsService');
+        else Object.assign(collaborators, { RecordsService: previousRecords });
       });
 
       async function createChild(onCreate: Record<string, unknown> = { post: [link] }, username = 'editor') {
@@ -15765,7 +15873,7 @@ describe('RecordsService', function () {
 
       it('applies authorization guards to the initiating user before storage', async function () {
         const guard = {
-          function: 'sails.services.triggerservice.rejectOperation',
+          function: 'trigger.rejectOperation',
           options: { triggerCondition: "  <%= user && user.username !== 'admin' %>  ", problemKind: 'authorization' },
         };
         const denied = await createChild({ pre: [guard] });
@@ -15778,11 +15886,11 @@ describe('RecordsService', function () {
 
       it('passes create context to preserveSavedFields nested in runHooksSync with an allocated OID', async function () {
         const preserve = {
-          function: 'sails.services.triggerservice.preserveSavedFields',
+          function: 'trigger.preserveSavedFields',
           options: { fields: ['metadata.parentOid'] },
         };
         const result = await createChild({
-          pre: [{ function: 'sails.services.triggerservice.runHooksSync', options: { hooks: [preserve] } }],
+          pre: [{ function: 'trigger.runHooksSync', options: { hooks: [preserve] } }],
         });
         expect(result.outcome).to.equal('saved');
         expect(mockStorageService.create.firstCall.args[1].redboxOid).to.equal(result.oid);
@@ -15793,7 +15901,7 @@ describe('RecordsService', function () {
         const lookup = sinon.spy(RecordsService, 'getMeta');
         const result = await createChild({
           pre: [{
-            function: 'sails.services.triggerservice.patchRecordFields',
+            function: 'trigger.patchRecordFields',
             options: {
               readSavedRecord: true,
               patch: '<%= JSON.stringify({ "metadata.title": original === undefined ? "new" : "existing" }) %>',
@@ -15807,9 +15915,9 @@ describe('RecordsService', function () {
 
       it('persists removals by preserveSavedFields and patchRecordFields through the update pipeline', async function () {
         const pre = [
-          { function: 'sails.services.triggerservice.preserveSavedFields', options: { fields: ['metadata.injected'] } },
+          { function: 'trigger.preserveSavedFields', options: { fields: ['metadata.injected'] } },
           {
-            function: 'sails.services.triggerservice.patchRecordFields',
+            function: 'trigger.patchRecordFields',
             options: {
               readSavedRecord: true,
               patch: '<%= JSON.stringify({ "metadata.title": original.metadata.title + " edited" }) %>',
@@ -15817,7 +15925,7 @@ describe('RecordsService', function () {
             },
           },
         ];
-        (RecordTypesService.get as sinon.SinonStub).returns(of({
+        (collaborators.RecordTypesService.get as sinon.SinonStub).returns(of({
           name: 'rdmp', hooks: { onUpdate: { pre } }, concurrentModification: { mode: 'strict' },
         }));
         const candidate = internalRecord(1);
@@ -15933,7 +16041,7 @@ describe('RecordsService', function () {
         expect(result.outcome).to.equal('saved');
         expect(mockStorageService.updateMeta.calledOnce).to.equal(true);
         expect(parent.metadata.workspaces).to.equal(undefined);
-        expect(mockSails.log.warn.calledWithMatch(
+        expect(domain.log.warn.calledWithMatch(
           sinon.match.string, sinon.match(/no longer has edit access/)
         )).to.equal(true);
       });
@@ -15948,7 +16056,7 @@ describe('RecordsService', function () {
         enableConcurrency('strict');
         current = internalRecord(1);
         mockStorageService.getMeta.callsFake(async () => _.cloneDeep(current));
-        mockStorageService.updateMeta.callsFake(async (_brand, oid, candidate, _user, options) => {
+        mockStorageService.updateMeta.callsFake(async (_brand: any, oid: string, candidate: any, _user: any, options: any) => {
           expect(options.precondition).to.deep.equal({ requireRevision: true, expectedRevision: current.revision });
           current = { ..._.cloneDeep(candidate), redboxOid: oid, revision: current.revision + 1 };
           return {
@@ -16010,9 +16118,9 @@ describe('RecordsService', function () {
         current.metadata.workspaces = null;
         const { Services } =
           require('../../src/services/WorkspaceService') as typeof import('../../src/services/WorkspaceService');
-        const workspaceService = new Services.WorkspaceService();
-        const previousRecordsService = Reflect.get(globalThis, 'RecordsService');
-        Object.assign(globalThis, { RecordsService });
+        const workspaceService = new Services.WorkspaceService({ records: RecordsService, identities: {} as any, log: domain.log });
+        const previousRecordsService = Reflect.get(collaborators, 'RecordsService');
+        Object.assign(collaborators, { RecordsService });
         try {
           const first = await workspaceService.addWorkspaceToRecord(current.redboxOid, firstWorkspace.id, {
             reference: firstWorkspace.reference,
@@ -16027,8 +16135,8 @@ describe('RecordsService', function () {
             workspaces: [firstWorkspace, secondWorkspace],
           });
         } finally {
-          if (previousRecordsService === undefined) Reflect.deleteProperty(globalThis, 'RecordsService');
-          else Object.assign(globalThis, { RecordsService: previousRecordsService });
+          if (previousRecordsService === undefined) Reflect.deleteProperty(collaborators, 'RecordsService');
+          else Object.assign(collaborators, { RecordsService: previousRecordsService });
         }
       });
 
@@ -16036,7 +16144,7 @@ describe('RecordsService', function () {
         it(`recomputes after a stale revision from ${initial === null ? 'null' : 'singleton'} without losing concurrent associations or duplicating the append`, async function () {
           current.metadata.workspaces = _.cloneDeep(initial);
           const concurrentWorkspace = { id: 'workspace-concurrent' };
-          mockStorageService.updateMeta.onFirstCall().callsFake(async (_brand, oid) => {
+          mockStorageService.updateMeta.onFirstCall().callsFake(async (_brand: any, oid: string) => {
             current = {
               ...current,
               revision: 2,
@@ -16147,7 +16255,7 @@ describe('RecordsService', function () {
         enableConcurrency(mode);
         let current = internalRecord(7);
         mockStorageService.getMeta.callsFake(async () => _.cloneDeep(current));
-        mockStorageService.updateMeta.callsFake(async (_brand, oid, candidate, user, options) => {
+        mockStorageService.updateMeta.callsFake(async (_brand: any, oid: string, candidate: any, user: any, options: any) => {
           expect(options.precondition).to.deep.equal({ requireRevision: true, expectedRevision: 7 });
           expect(options.resolution).to.equal('internal');
           expect(user.serviceIdentity).to.equal('DoiService.publishDoiTrigger');
@@ -16208,16 +16316,16 @@ describe('RecordsService', function () {
         pre: sinon.stub().callsFake((_oid, record) => record),
         post: sinon.stub(),
       };
-      (globalThis as any).__w05Hooks = hooks;
-      (global as any).RecordTypesService.get.returns(
+      collaborators.__w05Hooks = hooks;
+      collaborators.RecordTypesService.get.returns(
         of({
           name: 'rdmp',
           searchable: true,
           concurrentModification: { mode: 'observe' },
           hooks: {
             onUpdate: {
-              pre: [{ function: 'globalThis.__w05Hooks.pre' }],
-              post: [{ function: 'globalThis.__w05Hooks.post' }],
+              pre: [{ function: '__w05Hooks.pre' }],
+              post: [{ function: '__w05Hooks.post' }],
             },
           },
         })
@@ -16243,7 +16351,7 @@ describe('RecordsService', function () {
       expect(hooks.post.notCalled).to.equal(true);
       expect(mockSearchService.index.notCalled).to.equal(true);
       expect(mockQueueService.now.notCalled).to.equal(true);
-      delete (globalThis as any).__w05Hooks;
+      delete collaborators.__w05Hooks;
     });
 
     it('reloads and recomputes a declared mutation once per bounded retry with fresh request linkage', async function () {
@@ -16252,7 +16360,7 @@ describe('RecordsService', function () {
       const computedFrom: string[] = [];
       const dispatchedRequestIds: string[] = [];
       mockStorageService.getMeta.callsFake(async () => _.cloneDeep(current));
-      mockStorageService.updateMeta.callsFake(async (_brand, oid, candidate, _user, options) => {
+      mockStorageService.updateMeta.callsFake(async (_brand: any, oid: string, candidate: any, _user: any, options: any) => {
         expect(candidate).not.to.have.property('relatedMetadata');
         dispatchedRequestIds.push(options.requestId);
         if (dispatchedRequestIds.length === 1) {
@@ -16281,7 +16389,7 @@ describe('RecordsService', function () {
         oid: 'internal-record-1',
         triggerPreSaveTriggers: false,
         triggerPostSaveTriggers: false,
-        mutate: snapshot => {
+        mutate: (snapshot: any) => {
           computedFrom.push(String(snapshot.metadata?.title));
           return {
             ...snapshot,
@@ -16344,14 +16452,14 @@ describe('RecordsService', function () {
     it('durably audits the v1 direct-storage bypass and never reports the batch as validated', async function () {
       const records = [{ title: 'Rec 1' }, { title: 'Rec 2' }];
       const storageResult = { accepted: 2 };
-      mockSails.config.record.auditing.enabled = false;
+      domain.config.record.auditing.enabled = false;
       mockStorageService.createBatch.resolves(storageResult);
 
       const result = await RecordsService.createBatch('rdmp', records, 'harvestId');
 
       expect(result).to.equal(storageResult);
       expect(mockStorageService.createBatch.calledWith('rdmp', records, 'harvestId')).to.be.true;
-      expect((global as any).RecordValidationService.resolve.notCalled).to.equal(true);
+      expect(collaborators.RecordValidationService.resolve.notCalled).to.equal(true);
       expect(mockStorageService.createRecordAudit.calledOnce).to.equal(true);
       const audit = mockStorageService.createRecordAudit.firstCall.args[0];
       expect(audit.action).to.equal('batch-validation-bypassed');
@@ -16460,7 +16568,7 @@ describe('RecordsService', function () {
       };
       mockFormsService.getFormByName.returns(of(form));
       mockFormsService.getForm.resolves(form);
-      (global as any).RecordTypesService.get.returns(of(recordType));
+      collaborators.RecordTypesService.get.returns(of(recordType));
       mockStorageService.getMeta.resolves(stored);
     });
     function update(metadata: any, mode = 'replace', next = {}, hooks = false) {
@@ -16575,13 +16683,9 @@ describe('RecordsService', function () {
               .stub(RecordsService, 'triggerPreSaveTransitionWorkflowTriggers')
               .callsFake(async (_oid: any, record: any) => activate(record));
           } else {
-            mockRecordValidationService.resolve.callsFake(async (request: any) => ({
-              status: 'resolved',
-              shouldBlock: false,
-              mode: 'shadow',
-              diagnostics: [],
-              transformedCandidate: activate(request.candidate),
-            }));
+            mockRecordValidationService.resolve.callsFake(async request => buildResolvedRecordValidationResult(request, {
+          shouldBlock: false, mode: 'shadow', diagnostics: [], transformedCandidate: activate(request.candidate),
+        }));
           }
           const result =
             kind === 'create'
@@ -16599,7 +16703,7 @@ describe('RecordsService', function () {
           expect(result.problems[0].issues[0].code).to.equal('related-display-contract-invalid');
           expect(mockStorageService.create.notCalled && mockStorageService.updateMeta.notCalled).to.equal(true);
           expect(
-            mockFormsService.getFormByName.getCalls().filter(call => call.args[0] === 'default-form')
+            mockFormsService.getFormByName.getCalls().filter((call: sinon.SinonSpyCall) => call.args[0] === 'default-form')
           ).to.have.length(1);
           expect(mockFormsService.getFormByName.callCount).to.equal(2);
         });
@@ -16633,8 +16737,8 @@ describe('RecordsService', function () {
           else stored.metaMetadata.form = formName;
           stored.authorization = { edit: ['owner'], view: ['owner'] };
           const step = { name: 'draft', config: { form: formName } };
-          (global as any).WorkflowStepsService.getFirst.returns(of(step));
-          (global as any).WorkflowStepsService.get.returns(of(step));
+          collaborators.WorkflowStepsService.getFirst.returns(of(step));
+          collaborators.WorkflowStepsService.get.returns(of(step));
           mockFormsService.getFormByName.returns(of(null));
           mockFormsService.getForm.resolves(null);
           const context = createRecordSaveContext({ routeFamily: 'api', operation: 'update' });
@@ -16656,7 +16760,7 @@ describe('RecordsService', function () {
       expect(mockStorageService.updateMeta.notCalled).to.equal(true);
     });
     it('rejects a transition with active transient targets to the generated no-form view', async function () {
-      (global as any).WorkflowStepsService.get.withArgs(recordType, 'published').returns(of({
+      collaborators.WorkflowStepsService.get.withArgs(recordType, 'published').returns(of({
         name: 'published', config: { form: 'generated-view-only' },
       }));
       const result = await update({ local: 'new' }, 'merge', { name: 'published' }, true);
@@ -16781,13 +16885,9 @@ describe('RecordsService', function () {
       expect(mockStorageService.updateMeta.notCalled).to.equal(true);
     });
     it('rejects validator transformations that introduce transient values', async function () {
-      mockRecordValidationService.resolve.callsFake(async (request: any) => ({
-        status: 'resolved',
-        shouldBlock: false,
-        mode: 'shadow',
-        diagnostics: [],
-        transformedCandidate: { ...request.candidate, metadata: { ...request.candidate.metadata, display: 'fetched' } },
-      }));
+      mockRecordValidationService.resolve.callsFake(async request => buildResolvedRecordValidationResult(request, {
+          shouldBlock: false, mode: 'shadow', diagnostics: [], transformedCandidate: { ...request.candidate, metadata: { ...request.candidate.metadata, display: 'fetched' } },
+        }));
       const result = await update({ local: 'new' }, 'merge');
       expect(result.problems[0].issues[0].code).to.equal('related-display-field-not-writable');
       expect(mockStorageService.updateMeta.notCalled).to.equal(true);
@@ -16832,7 +16932,7 @@ describe('RecordsService', function () {
       recordType.hooks = {
         onUpdate: {
           postSync: [
-            { function: '(_oid, record) => ({ ...record, metadata: { ...record.metadata, display: "fetched" } })' },
+            { function: defineHook((_oid, record) => ({ ...record, metadata: { ...record.metadata, display: "fetched" } })) },
           ],
         },
       };
@@ -16862,18 +16962,18 @@ describe('RecordsService', function () {
       const brand = { id: 'brand-1', name: 'default' };
       const adminRole = { id: 'brand-1-admin', name: 'Admin' };
       const user = { username: 'admin', roles: [adminRole] };
-      (global as any).RolesService.getRole = sinon.stub().returns(adminRole);
-      (global as any).RecordTypesService.get = sinon.stub().returns(
+      collaborators.RolesService.getRole = sinon.stub().returns(adminRole);
+      collaborators.RecordTypesService.get = sinon.stub().returns(
         of({
           name: 'guardedType',
           packageType: 'guardedType',
           workflowGuards: { initialStages: ['draft', 'reviewing'] },
         })
       );
-      (global as any).WorkflowStepsService.getFirst = sinon.stub().returns(
+      collaborators.WorkflowStepsService.getFirst = sinon.stub().returns(
         of({ name: 'draft', starting: true, config: { authorization: { viewRoles: ['Admin'], editRoles: ['Admin'] } } })
       );
-      (global as any).WorkflowStepsService.get = sinon.stub().returns(
+      collaborators.WorkflowStepsService.get = sinon.stub().returns(
         of({ name: 'published', config: { authorization: { viewRoles: ['Admin'], editRoles: ['Admin'], transitionRoles: ['Admin'] } } })
       );
 
@@ -16885,12 +16985,12 @@ describe('RecordsService', function () {
       const brand = { id: 'brand-1', name: 'default' };
       const adminRole = { id: 'brand-1-admin', name: 'Admin' };
       const librarianRole = { id: 'brand-1-librarian', name: 'Librarians' };
-      (global as any).BrandingService.getBrandById = sinon.stub().withArgs('brand-1').returns(brand);
-      (global as any).RolesService.getRole = sinon
+      collaborators.BrandingService.getBrandById = sinon.stub().withArgs('brand-1').returns(brand);
+      collaborators.RolesService.getRole = sinon
         .stub()
         .callsFake((_b: unknown, name: string) => (name === 'Admin' ? adminRole : librarianRole));
       const recordType = { name: 'guardedType', packageType: 'guardedType', deleteRoles: ['Admin'] };
-      (global as any).RecordTypesService.get = sinon.stub().returns(of(recordType));
+      collaborators.RecordTypesService.get = sinon.stub().returns(of(recordType));
       const stored = {
         redboxOid: 'oid-del-1',
         revision: 1,
@@ -16954,8 +17054,8 @@ describe('RecordsService', function () {
     it('evaluates workflowGuards.transitions and allows service-authorized saves to bypass saves rules', async function () {
       const brand = { id: 'brand-1', name: 'default' };
       const adminRole = { id: 'brand-1-admin', name: 'Admin' };
-      (global as any).BrandingService.getBrandById = sinon.stub().withArgs('brand-1').returns(brand);
-      (global as any).RolesService.getRole = sinon.stub().withArgs(brand, 'Admin').returns(adminRole);
+      collaborators.BrandingService.getBrandById = sinon.stub().withArgs('brand-1').returns(brand);
+      collaborators.RolesService.getRole = sinon.stub().withArgs(brand, 'Admin').returns(adminRole);
       const recordType = {
         name: 'guardedType',
         packageType: 'guardedType',
@@ -16991,13 +17091,13 @@ describe('RecordsService', function () {
         current = { ...JSON.parse(JSON.stringify(rec)), revision: current.revision + 1 };
         return { success: true, applicationState: 'applied', committedRevision: current.revision };
       });
-      (global as any).RecordTypesService.get = sinon.stub().returns(of(recordType));
-      (global as any).FormsService = {
+      collaborators.RecordTypesService.get = sinon.stub().returns(of(recordType));
+      collaborators.FormsService = {
         getForm: sinon.stub().resolves({ name: 'form-1', configuration: { componentDefinitions: [] } }),
         getFormByName: sinon.stub().returns(of({ name: 'form-1', configuration: { componentDefinitions: [] } })),
       };
       const publishedStep = { name: 'published', config: { form: 'form-1', workflow: { stage: 'published' }, authorization: { viewRoles: ['Admin'], editRoles: ['Admin'] } } };
-      (global as any).WorkflowStepsService.get = sinon.stub().returns(of(publishedStep));
+      collaborators.WorkflowStepsService.get = sinon.stub().returns(of(publishedStep));
 
       // Condition fails for Admin when ready is false
       const failedCondition = await RecordsService.updateMeta(
@@ -17090,8 +17190,8 @@ describe('RecordsService', function () {
   });
 
   describe('exports', function () {
-    it('should export all public methods', function () {
-      const exported = RecordsService.exports();
+    it('exposes all public operations on the owned instance', function () {
+      const exported = RecordsService;
 
       expect(exported).to.have.property('create');
       expect(exported).to.have.property('updateMeta');

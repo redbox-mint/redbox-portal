@@ -17,3 +17,7 @@ headers {
 tests {
   test("Second fetch 404 (single use)", function(){ expect(res.getStatus()).to.equal(404); });
 }
+
+script:pre-request {
+  require("./bruno-helpers.js").guard(bru, req);
+}

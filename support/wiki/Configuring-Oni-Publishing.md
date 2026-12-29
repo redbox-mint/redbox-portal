@@ -1,12 +1,12 @@
 # Configuring Oni Publishing
 
 Oni publishing is configured per brand through the `oniPublishing` app-config key.
-`OniService` no longer reads `sails.config.datapubs`.
+`OniService` no longer reads `configuration.datapubs`.
 
 ## Storage
 
 OCFL writes use `StorageManagerService` disks. Configure S3 credentials in
-`sails.config.storage.disks`, then reference the disk from `oniPublishing`.
+`configuration.storage.disks`, then reference the disk from `oniPublishing`.
 
 ```js
 storage: {
@@ -77,7 +77,7 @@ in citations. Blank deployment values are ignored during configuration
 merging. Without another override, the built-in `public` site keeps
 `http://localhost:11000/publication` and `staging` keeps
 `http://localhost:11000`. A root-relative value such as `/datasets` uses
-`sails.config.appUrl` as its base. A custom site with no URL uses that base
+`server.publicUrl` as its base. A custom site with no URL uses that base
 and the site name as its path.
 
 ## Publication safety

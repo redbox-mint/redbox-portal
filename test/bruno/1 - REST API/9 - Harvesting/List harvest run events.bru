@@ -35,3 +35,7 @@ tests {
     expect(event).to.have.property('runId', bru.getEnvVar('trackedHarvestRunId'));
   });
 }
+
+script:pre-request {
+  require("./bruno-helpers.js").guard(bru, req);
+}

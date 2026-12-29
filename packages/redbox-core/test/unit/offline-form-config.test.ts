@@ -1,3 +1,4 @@
+import { graphqlDiagnostic } from '../../src/services/named-query/owned-validation';
 import assert from 'node:assert/strict';
 import { consoleLogger, FormConfigFrame } from '@researchdatabox/sails-ng-common';
 import { migrateFormConfigVerify } from '../../src/visitor/visitor-helpers';
@@ -79,7 +80,6 @@ describe('offline form configuration verification', () => {
   it('does not call partial service globals in an offline process', async () => {
     let calls = 0;
     Object.assign(globalThis, {
-      sails: { config: { auth: { defaultBrand: 'default', defaultPortal: 'rdmp' } } },
       BrandingService: {
         getBrand: () => {
           calls += 1;
@@ -94,7 +94,9 @@ describe('offline form configuration verification', () => {
       },
     });
     assert.ok(!Reflect.has(globalThis, 'NamedQueryService') && !Reflect.has(globalThis, 'RecordGraphqlService'));
+    assert.ok(!Reflect.has(globalThis, 'sails'));
     await migrateFormConfigVerify(frame(), logger);
+    assert.ok(!Reflect.has(globalThis, 'sails'));
     assert.equal(calls, 0);
     assert.ok(warnings.some(message => message.includes('offline config tooling')));
   });
@@ -105,7 +107,6 @@ describe('offline form configuration verification', () => {
       return undefined;
     };
     Object.assign(globalThis, {
-      sails: { config: {} },
       BrandingService: { getBrand: unexpected },
       FormVocabularyService: {
         inspectNamedQueryLookup: async () => {
@@ -116,21 +117,23 @@ describe('offline form configuration verification', () => {
       NamedQueryService: { getNamedQueryConfig: unexpected },
       RecordGraphqlService: { getBootstrapReadSchema: unexpected },
     });
+    assert.ok(!Reflect.has(globalThis, 'sails'));
     await migrateFormConfigVerify(frame(), logger);
+    assert.ok(!Reflect.has(globalThis, 'sails'));
     assert.equal(calls, 0);
     assert.ok(warnings.some(message => message.includes('offline config tooling')));
   });
   it('hydrates ordinary inline vocabulary with explicit branding when auth/defaultPortal is absent', async () => {
     let calls = 0;
-    Object.assign(globalThis, {
-      sails: { config: {} },
-      VocabularyService: {
-        getEntries: async () => {
-          calls += 1;
-          return { entries: [{ label: 'Open', value: 'open' }] };
-        },
+    const vocabulary = {
+      defaultBrand: () => '',
+      getEntries: async () => {
+        calls += 1;
+        return { meta: { total: 1 }, entries: [
+          { id: 'open', vocabulary: 'status', label: 'Open', labelLower: 'open', value: 'open', valueLower: 'open' },
+        ] };
       },
-    });
+    };
     const form = await new ConstructFormConfigVisitor(logger).start({
       data: {
         name: 'inline',
@@ -143,7 +146,7 @@ describe('offline form configuration verification', () => {
       },
       formMode: 'edit',
     });
-    await new VocabInlineFormConfigVisitor(logger).resolveVocabs(form, 'default');
+    await new VocabInlineFormConfigVisitor(logger, vocabulary).resolveVocabs(form, 'default');
     assert.equal(calls, 1);
     const component = form.componentDefinitions[0].component;
     if (component.class !== 'DropdownInputComponent') throw new Error('Expected dropdown');
@@ -153,5 +156,43 @@ describe('offline form configuration verification', () => {
   it('treats unavailable inspection as nonfatal even when a tooling scope was explicitly supplied', async () => {
     await migrateFormConfigVerify(frame(), logger, { branding: 'default', portal: 'rdmp' });
     assert.ok(warnings.some(message => message.includes('LOOKUP_CONFIG_UNAVAILABLE')));
+  });
+
+  it('inspects the selected query in scope and rejects incompatible fields without reading entries', async () => {
+    const calls: string[][] = [];
+    const scope = {
+      branding: 'default', portal: 'rdmp',
+      vocabulary: {
+        defaultBrand: () => 'unused',
+        getEntries: async () => { throw new Error('Unexpected entry read'); },
+        inspectNamedQueryLookup: async (id: string, brand: string, portal: string) => {
+          calls.push([id, brand, portal]);
+          return [];
+        },
+      },
+    };
+    await migrateFormConfigVerify(frame(), logger, scope);
+    assert.deepEqual(calls, [['party', 'default', 'rdmp']]);
+    assert.ok(!warnings.some(message => message.includes('unverified')));
+    await assert.rejects(migrateFormConfigVerify(frame(), logger, {
+      ...scope, vocabulary: { ...scope.vocabulary, inspectNamedQueryLookup: async () => [
+        graphqlDiagnostic('LOOKUP_ALIAS_UNKNOWN', 'queryId', 'Unknown alias', true),
+      ] },
+    }), /Invalid named query lookup configuration: LOOKUP_ALIAS_UNKNOWN/);
+  });
+
+  it('reports failed inspection without exposing the provider error', async () => {
+    let calls = 0;
+    await migrateFormConfigVerify(frame(), logger, {
+      branding: 'default', portal: 'rdmp',
+      vocabulary: {
+        defaultBrand: () => 'default',
+        getEntries: async () => null,
+        inspectNamedQueryLookup: async () => { calls++; throw new Error('private provider detail'); },
+      },
+    });
+    assert.equal(calls, 1);
+    assert.ok(warnings.some(message => message.includes('LOOKUP_CONFIG_UNAVAILABLE')));
+    assert.ok(warnings.every(message => !message.includes('private provider detail')));
   });
 });

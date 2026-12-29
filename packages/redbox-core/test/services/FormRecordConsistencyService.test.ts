@@ -3,17 +3,22 @@ import {createSinonStubLogger} from "../logger.test";
 let expect: Chai.ExpectStatic;
 import("chai").then(mod => expect = mod.expect);
 import * as sinon from 'sinon';
-import { setupServiceTestGlobals, cleanupServiceTestGlobals, createMockSails } from './testHelper';
+import { createDomainFixture } from './testHelper';
 import { of } from 'rxjs';
 import { dataRecordProjectedMetadata, dataRecordProjectionForm } from '../fixtures/metadata-projection.fixtures';
-import { buildNestedViewForm, nestedViewFixture, questionTreeViewFixture } from '../fixtures/nested-view-metadata.fixtures';
+import { buildNestedViewForm, nestedViewFixture, questionTreeViewFixture, fixtureChild, fixtureChildren,
+  fixtureConfig } from '../fixtures/nested-view-metadata.fixtures';
+import { FormConfigFrame, viewMetadataSource, TypeaheadStaticSourceConfigFrame } from '@researchdatabox/sails-ng-common';
+import { referenceFixtures } from '../helpers/serviceRepositories';
+import { Forms } from '../../src/forms/Forms';
 
 describe('FormRecordConsistencyService', function () {
-  let mockSails: any;
+  let environment: any;
   let FormRecordConsistencyService: any;
+  let templateForms: any;
 
   beforeEach(function () {
-    mockSails = createMockSails({
+    environment = createDomainFixture({
       config: {
         validators: {
           definitions: {}
@@ -22,39 +27,27 @@ describe('FormRecordConsistencyService', function () {
       log: createSinonStubLogger(sinon),
     });
 
-    setupServiceTestGlobals(mockSails);
-
-    (global as any).BrandingService = {
-      getDefault: sinon.stub().returns({ id: 'default-brand' }),
-      getBrand: sinon.stub().returns({ id: 'default-brand' }),
-    };
-    (global as any).RecordsService = {
-      getMeta: sinon.stub()
-    };
-    (global as any).FormsService = {
-      getFormByName: sinon.stub().returns(of({})),
-      buildClientFormConfig: sinon.stub().returns({})
-    };
-
-    const { Services } = require('../../src/services/FormRecordConsistencyService');
-    FormRecordConsistencyService = new Services.FormRecordConsistency();
+    const { FormProjection } = require('../../src/forms/FormProjection');
+    FormRecordConsistencyService = new FormProjection(environment.log);
+    templateForms = new Forms({
+      log: environment.log, repository: referenceFixtures(), config: { appmode: {} },
+      vocabulary: { defaultBrand: () => 'default', getEntries: async () => null },
+      records: { getMeta: sinon.stub(), hasViewAccess: sinon.stub(), hasEditAccess: sinon.stub(),
+        hasTransitionRoleAuthorization: sinon.stub(), resolveRelatedMetadata: sinon.stub() },
+      validation: { discoverOperations: sinon.stub() }, recordTypes: { get: sinon.stub() },
+      workflowSteps: { getFirst: sinon.stub(), getAllForRecordType: sinon.stub() },
+      formRegistry: () => ({}), defaultBrand: sinon.stub(),
+    });
   });
-
-  afterEach(function () {
-    cleanupServiceTestGlobals();
-    delete (global as any).BrandingService;
-    delete (global as any).RecordsService;
-    delete (global as any).FormsService;
-    sinon.restore();
-  });
+  afterEach(() => sinon.restore());
 
   describe('mergeRecord', function () {
     it('should merge records', async function () {
       const changed = { redboxOid: 'oid', metaMetadata: { form: 'form' }, metadata: { changed: 'value' } };
       const original = { redboxOid: 'oid', metadata: { original: 'value' } };
 
-      (global as any).RecordsService.getMeta.resolves(original);
-      (global as any).FormsService.getFormByName.returns(of({
+      const getMeta = sinon.stub().resolves(original);
+      const getFormByName = sinon.stub().returns(of({
         name: 'test-form',
         branding: 'default-brand',
         configuration: {
@@ -67,10 +60,23 @@ describe('FormRecordConsistencyService', function () {
       // Mock internal methods to simplify test
       sinon.stub(FormRecordConsistencyService, 'mergeRecordClientFormConfig').returns({ merged: true });
 
-      const result = await FormRecordConsistencyService.mergeRecord(changed, 'edit');
+      const result = await FormRecordConsistencyService.mergeRecord(changed, 'edit', {
+        getMeta, defaultBrandId: () => 'default-brand',
+        forms: { getFormByName, buildClientFormConfig: sinon.stub().resolves({}) },
+      });
 
       expect(result).to.deep.equal({ merged: true });
-      expect((global as any).RecordsService.getMeta.calledWith('oid')).to.be.true;
+      expect(getMeta.calledWith('oid')).to.be.true;
+    });
+
+
+    it('merges explicit record inputs through the projection owner', async function () {
+      const original = { redboxOid: 'oid', metadata: { title: 'before' } };
+      const changed = { redboxOid: 'oid', metadata: { title: 'after' } };
+      const schema = { type: 'object', properties: { title: { type: 'string' } } };
+      sinon.stub(FormRecordConsistencyService, 'buildSchemaForFormConfig').returns(schema);
+      const result = await FormRecordConsistencyService.mergeRecordClientFormConfig(original, changed, {}, 'edit');
+      expect(result.metadata).to.deep.equal({ title: 'after' });
     });
   });
 
@@ -145,11 +151,10 @@ describe('FormRecordConsistencyService', function () {
         it(`keeps authorized question tree answers for ${roles}, retained containers=${retain}`, async function () {
           const { data, metadata, beforeClient } = questionTreeViewFixture(retain);
           const form = await buildNestedViewForm(data, 'view', roles, metadata, beforeClient);
-          const { viewMetadataSource } = require('@researchdatabox/sails-ng-common');
           const tree = form.componentDefinitions[0];
           expect(tree.component.class).to.equal('ContentComponent');
-          expect(tree.component.config.content).to.be.an('array');
-          const authorizedNames = tree[viewMetadataSource].component.config.componentDefinitions.map(child => child.name);
+          expect(fixtureConfig(tree).content).to.be.an('array');
+          const authorizedNames = fixtureChildren(Reflect.get(tree, viewMetadataSource)).map(child => child.name);
           expect(authorizedNames).to.include('question_1');
           expect(authorizedNames.includes('question_2')).to.equal(roles.includes('Admin'));
           expect(authorizedNames).not.to.include('question_3');
@@ -182,14 +187,13 @@ describe('FormRecordConsistencyService', function () {
     });
 
     it('round3 fails closed when a real transformed input loses its provenance', async function () {
-      const { viewMetadataSource } = require('@researchdatabox/sails-ng-common');
-      const data = { name: 'missing-provenance', componentDefinitions: [{ name: 'saved',
+      const data: FormConfigFrame = { name: 'missing-provenance', componentDefinitions: [{ name: 'saved',
         component: { class: 'SimpleInputComponent' }, model: { class: 'SimpleInputModel' },
       }] };
       const metadata = { saved: { nested: 'secret' } };
       const form = await buildNestedViewForm(data, 'view', ['Researcher'], metadata);
       expect(FormRecordConsistencyService.metadataForViewForm(metadata, form)).to.deep.equal(metadata);
-      delete form.componentDefinitions[0][viewMetadataSource];
+      Reflect.deleteProperty(form.componentDefinitions[0], viewMetadataSource);
       expect(FormRecordConsistencyService.metadataForViewForm(metadata, form)).to.deep.equal({});
     });
 
@@ -200,13 +204,16 @@ describe('FormRecordConsistencyService', function () {
           const form = await buildNestedViewForm(data, 'view', roles, metadata);
           expect(form.componentDefinitions[0].component.class).to.equal(retain ? 'GroupComponent' : 'ContentComponent');
           expect(form.componentDefinitions[1].component.class).to.equal(retain ? 'RepeatableComponent' : 'ContentComponent');
-          expect(form.componentDefinitions.find(field => field.name === 'objectLeaf').component.class)
+          const objectLeaf = form.componentDefinitions.find(field => field.name === 'objectLeaf');
+          if (!objectLeaf) throw new Error('Missing object leaf');
+          expect(objectLeaf.component.class)
             .to.equal(retain ? 'SimpleInputComponent' : 'ContentComponent');
           if (roles.includes('Admin')) {
-            for (const name of ['servicenow_teams_result', 'servicenow_irds_result']) {
+            for (const name of ['servicenow_teams_result', 'servicenow_irds_result'] as const) {
               const hiddenLeaf = form.componentDefinitions.find(field => field.name === name);
+              if (!hiddenLeaf) throw new Error('Missing hidden field');
               expect(hiddenLeaf.component.class).to.equal('ContentComponent');
-              expect(hiddenLeaf.component.config.content).to.deep.equal(metadata[name]);
+              expect(fixtureConfig(hiddenLeaf).content).to.deep.equal(metadata[name]);
             }
           }
           const result = FormRecordConsistencyService.metadataForViewForm(metadata, form);
@@ -235,14 +242,13 @@ describe('FormRecordConsistencyService', function () {
 
     it('projects mixed retained parents and transformed nested groups', async function () {
       const { data, metadata, expected } = nestedViewFixture(true);
-      const parent = data.componentDefinitions[0] as any;
-      const repeatable = data.componentDefinitions[1] as any;
-      delete parent.component.config.componentDefinitions.find(field => field.name === 'nested').constraints;
-      delete repeatable.component.config.elementTemplate.component.config.componentDefinitions
-        .find(field => field.name === 'nested').constraints;
+      const [parent, repeatable] = data.componentDefinitions;
+      delete fixtureChild(parent, 'nested').constraints;
+      delete fixtureChild(fixtureConfig(repeatable).elementTemplate, 'nested').constraints;
       const form = await buildNestedViewForm(data, 'view', ['Researcher'], metadata);
-      expect(form.componentDefinitions[0].component.config.componentDefinitions
-        .find(field => field.name === 'nested').component.class).to.equal('ContentComponent');
+      const nested = fixtureChild(form.componentDefinitions[0], 'nested');
+      if (!nested.component || typeof nested.component !== 'object' || !('class' in nested.component)) throw new Error('Missing nested component');
+      expect(nested.component.class).to.equal('ContentComponent');
       expect(FormRecordConsistencyService.metadataForViewForm(metadata, form)).to.deep.equal(expected(['Researcher']));
       for (const secret of ['role-secret', 'mode-secret', 'server-secret', 'top-level-secret']) {
         expect(JSON.stringify(form)).not.to.contain(secret);
@@ -287,15 +293,16 @@ describe('FormRecordConsistencyService', function () {
 
     for (const roles of [['Researcher', 'Guest'], ['Admin', 'Librarians', 'Researcher', 'Guest']]) {
       it(`round2 restores the whole Typeahead leaf object for ${roles}`, async function () {
-        const data = { name: 'school', componentDefinitions: [{ name: 'information_steward',
-          component: { class: 'TypeaheadInputComponent', config: { displayField: 'name' } },
+        const legacy: TypeaheadStaticSourceConfigFrame & { displayField: string } = { displayField: 'name' };
+        const data: FormConfigFrame = { name: 'school', componentDefinitions: [{ name: 'information_steward',
+          component: { class: 'TypeaheadInputComponent', config: legacy },
           model: { class: 'TypeaheadInputModel' },
         }] };
         const metadata = { information_steward: { name: 'School of Testing', code: 'TEST', extra: { saved: true } },
           workspaces: [{ restricted: 'workspace-secret' }] };
         const form = await buildNestedViewForm(data, 'view', roles, metadata);
         expect(form.componentDefinitions[0].component.class).to.equal('ContentComponent');
-        expect(form.componentDefinitions[0].component.config.content).to.be.a('string');
+        expect(fixtureConfig(form.componentDefinitions[0]).content).to.be.a('string');
         expect(FormRecordConsistencyService.metadataForViewForm(metadata, form)).to.deep.equal({
           information_steward: metadata.information_steward,
         });
@@ -308,7 +315,7 @@ describe('FormRecordConsistencyService', function () {
           const { data, metadata } = nestedViewFixture(false);
           const form = await buildNestedViewForm(data, 'view', ['Researcher'], metadata);
           const node = form.componentDefinitions[kind === 'group' ? 0 : 1];
-          node.component.config.content = content;
+          fixtureConfig(node).content = content;
           const projected = FormRecordConsistencyService.metadataForViewForm(metadata, form);
           expect(JSON.stringify(projected)).not.to.contain('role-secret');
           expect(JSON.stringify(projected)).not.to.contain('server-secret');
@@ -320,7 +327,7 @@ describe('FormRecordConsistencyService', function () {
       const { data, metadata } = nestedViewFixture(false);
       metadata.parent = { restricted: 'fallback-role-secret' } as any;
       const form = await buildNestedViewForm(data, 'view', ['Researcher'], metadata);
-      expect(form.componentDefinitions[0].component.config.content).to.have.property('public');
+      expect(fixtureConfig(form.componentDefinitions[0]).content).to.have.property('public');
       expect(FormRecordConsistencyService.metadataForViewForm(metadata, form).parent).to.deep.equal({});
       expect(JSON.stringify(form)).not.to.contain('fallback-role-secret');
     });
@@ -745,7 +752,7 @@ describe('FormRecordConsistencyService', function () {
       // Assuming dependencies are available
 
       try {
-        const result = await FormRecordConsistencyService.extractRawTemplates(item, 'edit');
+        const result = await templateForms.extractRawTemplates(item, 'edit');
         expect(result).to.be.an('array');
       } catch (e) {
         // If dependencies are missing, we might skip
@@ -791,7 +798,7 @@ describe('FormRecordConsistencyService', function () {
         ]
       } as any;
 
-      const result = await FormRecordConsistencyService.extractRawTemplates(item, 'edit');
+      const result = await templateForms.extractRawTemplates(item, 'edit');
 
       expect(result).to.deep.include({
         key: ['behaviours', '0', 'condition'],
@@ -857,7 +864,7 @@ describe('FormRecordConsistencyService', function () {
         ]
       } as any;
 
-      const result = await FormRecordConsistencyService.extractRawTemplates(item, 'edit');
+      const result = await templateForms.extractRawTemplates(item, 'edit');
 
       expect(result).to.deep.include({
         key: ['componentDefinitions', '0', 'expressions', '0', 'config', 'template'],

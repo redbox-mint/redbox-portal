@@ -1,3 +1,4 @@
+import type { GenerationOwner } from './generation/require-service';
 import { Services as services } from '../CoreService';
 import type { GenerationProviderAdapter, GenerationProviderFactory } from '../model/generation';
 import { GenerationError } from '../model/generation';
@@ -7,13 +8,15 @@ import { OpenRouterGenerationProvider } from './generation/providers/OpenRouterG
 
 export namespace Services {
   export class GenerationProviderRegistry extends services.Core.Service {
+    constructor(private readonly owner: GenerationOwner) { super(owner.log); }
+
     protected override _exportedMethods = ['init', 'register', 'get', 'list'];
     private factories = new Map<string, GenerationProviderFactory>();
 
     public override init(): void {
-      const configured = new Set(sails.config.generation.adapters);
-      if (configured.has('bedrock')) this.register('bedrock', () => new BedrockGenerationProvider());
-      if (configured.has('openrouter')) this.register('openrouter', () => new OpenRouterGenerationProvider());
+      const configured = new Set(this.owner.config.generation.adapters);
+      if (configured.has('bedrock')) this.register('bedrock', () => new BedrockGenerationProvider(() => this.owner.config.generation.provider));
+      if (configured.has('openrouter')) this.register('openrouter', () => new OpenRouterGenerationProvider(() => this.owner.config.generation.provider));
       if (configured.has('fake')) this.register('fake', () => new FakeGenerationProvider());
     }
 

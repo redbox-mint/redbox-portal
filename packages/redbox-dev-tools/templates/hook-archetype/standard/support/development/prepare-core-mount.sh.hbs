@@ -28,7 +28,7 @@ fi
 
 for required_path in \
   package.json \
-  app.js \
+  app.express.cjs \
   packages/redbox-core/package.json \
   packages/redbox-dev-tools/package.json \
   packages/sails-ng-common/package.json \
@@ -43,7 +43,7 @@ do
 done
 
 mkdir -p "${TMP_DIR}/attachments/staging" "${TMP_DIR}/mongo" "${TMP_DIR}/minio/data"
-chmod -R 777 "${TMP_DIR}" || true
+
 
 printf 'REDBOX_PORTAL_PATH=%s\n' "${PORTAL_ROOT}" > "${RESOLVED_ENV_FILE}"
 

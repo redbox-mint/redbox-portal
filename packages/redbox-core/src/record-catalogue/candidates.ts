@@ -3,7 +3,7 @@ import { sortBy } from 'lodash';
 import { firstValueFrom } from 'rxjs';
 import type { BrandingModel } from '../model/storage/BrandingModel';
 import type { RecordTypeModel } from '../model/storage/RecordTypeModel';
-import type { FormAttributes } from '../waterline-models';
+import type { FormAttributes } from '../persistence/rows';
 import type { ReadContractCandidate } from './types';
 
 interface ConfiguredReadContractCandidate extends ReadContractCandidate {
@@ -26,25 +26,37 @@ export function isFormInBrand(form: FormAttributes, brand: BrandingModel): boole
  * applies after the editor scope selects its variants.
  */
 export async function configuredReadContracts(
-  brand: BrandingModel
+  brand: BrandingModel,
+  sources: {
+    forms: Pick<import('../forms/Forms').Forms, 'listForms'>;
+    types: Pick<import('../recordTypes').RecordTypes, 'getAll'>;
+    workflows: Pick<import('../workflows/WorkflowSteps').Services.WorkflowSteps, 'getAllForRecordTypeIncludingHidden'>;
+  }
 ): Promise<readonly ConfiguredReadContractCandidate[]> {
   const [forms, types] = await Promise.all([
-    firstValueFrom(FormsService.listForms(brand.id)),
-    firstValueFrom(RecordTypesService.getAll(brand)),
+    firstValueFrom(sources.forms.listForms(brand.id)),
+    firstValueFrom(sources.types.getAll(brand)),
   ]);
   if (types.length > 100 || forms.length > 1_000) throw new Error('Read catalogue exceeds its bound.');
   const byName = new Map(forms.map(form => [form.name, form]));
   if (byName.size !== forms.length) throw new Error('Ambiguous read form names.');
-  return loadCandidates(types, brand, async name => byName.get(name));
+  return loadCandidates(types, brand, async name => byName.get(name), {}, sources.workflows);
+}
+
+export interface ReportingReadSources {
+  forms: Pick<import('../forms/Forms').Forms, 'getFormByName'>;
+  types: Pick<import('../recordTypes').RecordTypes, 'get'>;
+  workflows: Pick<import('../workflows/WorkflowSteps').Services.WorkflowSteps, 'getAllForRecordTypeIncludingHidden'>;
 }
 
 /** Reporting covers one configured type, including workflow steps hidden from dashboards. */
 export async function configuredReadContractsForType(
   brand: BrandingModel,
   recordType: string,
-  workflowStages?: readonly string[]
+  workflowStages: readonly string[] | undefined,
+  sources: ReportingReadSources
 ): Promise<readonly ConfiguredReadContractCandidate[]> {
-  const type = await firstValueFrom(RecordTypesService.get(brand, recordType));
+  const type = await firstValueFrom(sources.types.get(brand, recordType));
   if (!type || Reflect.get(type, 'name') !== recordType) {
     if (workflowStages?.length) throw new UnknownReadWorkflowStageError();
     return [];
@@ -54,11 +66,12 @@ export async function configuredReadContractsForType(
     [type],
     brand,
     name => {
-      const form = forms.get(name) ?? firstValueFrom(FormsService.getFormByName(name, false, brand.id));
+      const form = forms.get(name) ?? firstValueFrom(sources.forms.getFormByName(name, false, brand.id));
       forms.set(name, form);
       return form;
     },
-    { requireForms: true, workflowStages }
+    { requireForms: true, workflowStages },
+    sources.workflows
   );
   return sortBy(candidates, ['recordType', 'workflowStep', 'form']);
 }
@@ -67,13 +80,14 @@ async function loadCandidates(
   types: readonly RecordTypeModel[],
   brand: BrandingModel,
   getForm: (name: string) => Promise<FormAttributes | undefined | null>,
-  { requireForms = false, workflowStages }: { requireForms?: boolean; workflowStages?: readonly string[] } = {}
+  { requireForms = false, workflowStages }: { requireForms?: boolean; workflowStages?: readonly string[] },
+  workflows: ReportingReadSources['workflows']
 ): Promise<readonly ConfiguredReadContractCandidate[]> {
   const candidates: ConfiguredReadContractCandidate[] = [];
   for (const type of types) {
     const name: unknown = Reflect.get(type, 'name');
     if (typeof name !== 'string' || !name) throw new Error('Invalid configured record type.');
-    const steps = await firstValueFrom(WorkflowStepsService.getAllForRecordTypeIncludingHidden(type));
+    const steps = await firstValueFrom(workflows.getAllForRecordTypeIncludingHidden(type));
     if (steps.length > 100) throw new Error('Read workflows exceed their bound.');
     const variants = steps.map(step => {
       const config = isObject(step.config) ? step.config : {};

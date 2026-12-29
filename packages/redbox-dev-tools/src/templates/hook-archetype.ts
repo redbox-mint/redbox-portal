@@ -178,6 +178,7 @@ function buildTemplateContext(options: HookArchetypeOptions): HookTemplateContex
 export function generateHookArchetype(options: HookArchetypeOptions): HookArchetypeResult {
   const force = options.force ?? false;
   const templateName = options.templateName ?? 'standard';
+  if (templateName !== 'standard' && templateName !== 'v6') throw new Error(`Unknown hook archetype template: ${templateName}`);
   const templateRoot = getTemplateRoot(templateName);
 
   if (!fs.existsSync(templateRoot)) {
@@ -185,6 +186,10 @@ export function generateHookArchetype(options: HookArchetypeOptions): HookArchet
   }
 
   const context = buildTemplateContext(options);
+  for (const version of [context.redboxCoreVersion, context.redboxDevToolsVersion]) {
+    if (!/^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/.test(version))
+      throw new Error('The scaffold requires exact installed core and dev-tools versions.');
+  }
   const templateFiles = walkTemplateFiles(templateRoot);
   const created: string[] = [];
   const skipped: string[] = [];

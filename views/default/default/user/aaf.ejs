@@ -6,7 +6,7 @@
         </div>
         <div class="panel-body">
           <% 
-            const brandingAwareConfig = typeof sails.config.brandingAware === 'function' ? sails.config.brandingAware(branding) : {};
+            const brandingAwareConfig = page.settingsFor(branding, portal);
             const brandAuthConfig = brandingAwareConfig.auth || {};
             const aafConfig = brandAuthConfig.aaf || {};
             const aafLoginUrl = aafConfig.loginUrl || '#';

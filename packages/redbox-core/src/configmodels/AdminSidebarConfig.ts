@@ -52,7 +52,7 @@ export interface AdminSidebarItem {
   requiredRoles?: string[];
 
   /**
-   * Optional feature flag key (evaluated via sails.config.appmode)
+   * Optional feature flag key evaluated against appmode
    * @title Feature Flag
    */
   featureFlag?: string;
@@ -110,7 +110,7 @@ export interface AdminSidebarSection {
   hideWhenAuth?: boolean;
 
   /**
-   * Optional feature flag key (evaluated via sails.config.appmode)
+   * Optional feature flag key evaluated against appmode
    * @title Feature Flag
    */
   featureFlag?: string;

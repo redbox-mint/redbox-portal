@@ -1,27 +1,17 @@
-import { Controllers } from '../../src/controllers/BrandingController';
-import { Controllers as WorkspaceControllers } from '../../src/controllers/WorkspaceTypesController';
+import { expect } from 'chai';
+import { BrandingDelivery } from '../../src/http/express/brandingDelivery';
 import { static_assets } from '../../src/config/static_assets.config';
-import { setupServiceTestGlobals, cleanupServiceTestGlobals } from '../services/testHelper';
-
-let expect: Chai.ExpectStatic;
 
 describe('Branding logo delivery', () => {
-  before(async () => { ({ expect } = await import('chai')); });
-  beforeEach(() => {
-    setupServiceTestGlobals({ config: { appPath: '/portal', static_assets: { ...static_assets } } });
-  });
-  afterEach(() => {
-    cleanupServiceTestGlobals();
-    delete (global as any).BrandingConfig;
-    delete (global as any).BrandingLogoService;
-    delete (global as any).BrandingService;
-    delete (global as any).WorkspaceTypesService;
-    delete (global as any).StorageManagerService;
-  });
-
+  const artwork = { ...static_assets };
+  beforeEach(() => { Object.assign(artwork, static_assets); });
   async function render(logo?: object, bytes: Buffer | null = null) {
-    (global as any).BrandingConfig = { findOne: async () => ({ name: 'default', logo }) };
-    (global as any).BrandingLogoService = { getBinaryAsync: async () => bytes };
+    const delivery = new BrandingDelivery({
+      apiConfiguration: {}, staticAssets: artwork,
+      repository: () => ({ getBrand: async () => ({ name: 'default', logo }) }),
+      logos: { getBinaryAsync: async () => bytes },
+      sendAsset: (response: { sendFile(file: string): void }, file: string) => response.sendFile('/portal/assets/' + file),
+    } as unknown as ConstructorParameters<typeof BrandingDelivery>[0]);
     const result = { type: '', file: '', body: null as Buffer | null, headers: {} as Record<string, string> };
     const res = {
       contentType: (value: string) => { result.type = value; },
@@ -29,7 +19,7 @@ describe('Branding logo delivery', () => {
       set: (key: string, value: string) => { result.headers[key] = value; },
       send: (body: Buffer) => { result.body = body; },
     };
-    await new Controllers.Branding().renderImage({ param: () => 'default', headers: {} } as any, res as any);
+    await delivery.renderImage({ params: { branding: 'default' }, headers: {} } as any, res as any);
     return result;
   }
 
@@ -40,7 +30,7 @@ describe('Branding logo delivery', () => {
   });
 
   it('retains deployment-specific static artwork and its MIME type', async () => {
-    (global as any).sails.config.static_assets = { logoName: 'institution.png', imageType: 'image/png' };
+    Object.assign(artwork, { logoName: 'institution.png', imageType: 'image/png' });
     const result = await render();
     expect(result.file).to.equal('/portal/assets/images/institution.png');
     expect(result.type).to.equal('image/png');
@@ -71,22 +61,4 @@ describe('Branding logo delivery', () => {
     expect(result.type).to.equal('image/png');
   });
 
-  it('keeps workspace uploads without MIME metadata independent of the SVG default', async () => {
-    const bytes = Buffer.from('legacy workspace PNG bytes');
-    (global as any).BrandingService = { getBrand: () => ({ id: 'default' }) };
-    (global as any).WorkspaceTypesService = {
-      getOne: () => ({ subscribe: (next: (row: object) => unknown) => next({ logo: 'legacy-workspace-logo' }) }),
-    };
-    (global as any).StorageManagerService = {
-      primaryDisk: () => ({ getBytes: async () => bytes, getMetaData: async () => null }),
-    };
-    let type: string;
-    let body: Buffer;
-    await new WorkspaceControllers.WorkspaceTypes().renderImage({ param: () => 'rdmp', session: {} } as any, {
-      contentType: (value: string) => { type = value; },
-      send: (value: Buffer) => { body = value; },
-    } as any);
-    expect(type).to.equal('image/png');
-    expect(body).to.deep.equal(bytes);
-  });
 });

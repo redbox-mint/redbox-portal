@@ -1,4 +1,4 @@
-import type { AgendaJobConfig, AgendaJobsConfig, AgendaQueueConfig } from '@researchdatabox/redbox-core';
+import type { AgendaJobConfig, AgendaJobsConfig, AgendaQueueConfig } from '@researchdatabox/redbox-core/extensions/storage';
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
   if (value == null || typeof value !== 'object') {

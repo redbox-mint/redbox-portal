@@ -34,3 +34,7 @@ tests {
         .and.to.have.property('redboxOid')
   });
 }
+
+script:pre-request {
+  require("./bruno-helpers.js").guard(bru, req);
+}

@@ -1,3 +1,10 @@
+import { nothingLogger } from '@researchdatabox/sails-ng-common';
+import { Forms } from '../../src/forms/Forms';
+import { FormProjection } from '../../src/forms/FormProjection';
+import { configuredRecordSchemaContributorRegistry } from '../../src/record-catalogue/contributor-state';
+import type { RecordContractContributorDiscoveryState } from '../../src/record-contract';
+import { ReportingEngine, type ReportingServiceDependencies } from '../../src/reporting/engine';
+import { createReportingRuntime, type ReportingRuntimeInput } from '../../src/reporting/runtimeFactory';
 import * as sinon from 'sinon';
 import { BrandingModel, RoleModel, UserModel, type RecordModel } from '../../src/model';
 import { reporting, type ReportingConfig } from '../../src/config/reporting.config';
@@ -114,16 +121,51 @@ export function storedRecord(oid = 'record-1', overrides: Partial<RecordModel> =
   };
 }
 
-/** Each reporting suite owns its Sails fixture, including after unrelated suites remove the global. */
-export function installReportingTestSails(): () => void {
-  const previous = Reflect.get(globalThis, 'sails');
-  Reflect.set(globalThis, 'sails', {
-    config: {},
-    services: {},
-    log: { info: sinon.stub(), warn: sinon.stub(), error: sinon.stub(), debug: sinon.stub(), verbose: sinon.stub() },
+export class TestReporting extends ReportingEngine {
+  constructor(dependencies: ReportingServiceDependencies) {
+    super(dependencies, nothingLogger);
+  }
+}
+
+function unused(): never {
+  throw new Error('Unexpected reporting test dependency');
+}
+
+export function reportingFixture(config: {
+  auth?: { defaultPortal: string };
+  reporting: ReportingConfig;
+  recordtype: RecordTypeConfig;
+  reusableFormDefinitions: ReportingRuntimeInput['reusable'];
+  recordContractContributorState: RecordContractContributorDiscoveryState;
+}) {
+  const forms = new Forms({
+    log: nothingLogger, config: { appmode: {} }, defaultBrand: () => brand,
+    vocabulary: { defaultBrand: () => brand.name, getEntries: async () => null },
+    formRegistry: () => ({}),
+    get repository() { return unused(); },
+    records: {
+      resolveRelatedMetadata: unused, getMeta: unused, hasViewAccess: unused,
+      hasEditAccess: unused, hasTransitionRoleAuthorization: unused,
+    },
+    get validation() { return unused(); },
+    get recordTypes() { return unused(); },
+    get workflowSteps() { return unused(); },
   });
-  return () => {
-    if (previous === undefined) Reflect.deleteProperty(globalThis, 'sails');
-    else Reflect.set(globalThis, 'sails', previous);
+  const ports = {
+    types: { get: sinon.stub().callsFake(unused) },
+    workflows: { getAllForRecordTypeIncludingHidden: sinon.stub().callsFake(unused) },
+    stored: sinon.stub().callsFake(unused),
+    effective: sinon.stub().callsFake(unused),
   };
+  const runtime = createReportingRuntime({
+    identityErrors: 'propagate', log: nothingLogger, forms, projection: new FormProjection(nothingLogger),
+    get reporting() { return config.reporting; },
+    get recordtype() { return config.recordtype; },
+    get reusable() { return config.reusableFormDefinitions; },
+    get portal() { return config.auth?.defaultPortal ?? 'default'; },
+    contributors: () => configuredRecordSchemaContributorRegistry(config.recordContractContributorState),
+    brand: name => name === brand.name ? brand : undefined,
+    ...ports,
+  });
+  return { config, forms, ports, ...runtime };
 }

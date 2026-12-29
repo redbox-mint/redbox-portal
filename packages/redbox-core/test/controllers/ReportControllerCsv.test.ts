@@ -2,20 +2,17 @@ import assert from 'node:assert/strict';
 import { Readable } from 'node:stream';
 import * as sinon from 'sinon';
 import csvParser = require('csv-parser');
-import { Controllers } from '../../src/controllers/ReportController';
-import { Services as BrandingServices } from '../../src/services/BrandingService';
-import { Services as ReportServices } from '../../src/services/ReportsService';
 import { BrandingModel } from '../../src/model/storage/BrandingModel';
 import { ReportModel } from '../../src/model/storage/ReportModel';
 import { ReportFilterType, ReportSource } from '../../src/model/config/ReportConfig';
-import { createMockSails, createQueryObject } from '../services/testHelper';
-
-class CachedBrandingService extends BrandingServices.Branding {
-  constructor(brands: BrandingModel[]) {
-    super();
-    this.brandings = brands;
-  }
-}
+import express from 'express';
+import { once } from 'node:events';
+import { Services as ReportServices } from '../../src/queries/Reports';
+import { createHttpCsrf } from '../../src/http/express/csrf';
+import { createHttpPolicies } from '../../src/http/express/policies';
+import { mountQueryReadRoutes, type QueryReadHttpInput } from '../../src/http/express/queryReads';
+import { httpPolicyFixture } from '../helpers/httpPolicyFixture';
+import { createSinonStubLogger } from '../logger.test';
 
 interface RequestContext {
   session: { branding: string; portal?: string };
@@ -26,7 +23,6 @@ interface RequestContext {
 }
 
 describe('ReportController CSV request context', () => {
-  const globalNames = ['sails', 'RBReport', 'BrandingService', 'NamedQueryService', 'ReportsService'];
   const defaultBrand = Object.assign(new BrandingModel(), { id: 'brand-default', name: 'default' });
   const secondBrand = Object.assign(new BrandingModel(), { id: 'brand-second', name: 'second-brand' });
   const title = 'Research, "quoted" & <literal>\nsecond line';
@@ -42,12 +38,6 @@ describe('ReportController CSV request context', () => {
     { redboxOid: 'oid-2', metadata: { title: '=SUM(1,2)' }, date_object_created: '2028-06-16T00:00:00.000Z' },
   ];
   const namedQueryConfig = { name: 'listRDMPRecords', collection: 'record' };
-  let originals: Map<string, PropertyDescriptor | undefined>;
-  let controller: Controllers.Report;
-  let findReport: sinon.SinonStub;
-  let getNamedQuery: sinon.SinonStub;
-  let runNamedQuery: sinon.SinonStub;
-  let reports: ReportServices.Reports;
 
   function reportFor(brand: BrandingModel): ReportModel & { key: string; branding: string } {
     return {
@@ -87,90 +77,86 @@ describe('ReportController CSV request context', () => {
     };
   }
 
-  beforeEach(() => {
-    originals = new Map(globalNames.map(name => [name, Object.getOwnPropertyDescriptor(globalThis, name)]));
-    Reflect.set(globalThis, 'sails', createMockSails({
-      config: {
-        appPath: '/app', appUrl: 'http://localhost:1500',
-        http: { rootContext: '' }, auth: { defaultBrand: 'default', defaultPortal: 'rdmp' },
-      },
-    }));
-    // Only persistence/query execution is doubled: URL resolution and CSV templates are real services.
-    findReport = sinon.stub().callsFake(({ key }: { key: string }) => {
-      const brand = key.startsWith(`${secondBrand.id}_`) ? secondBrand : defaultBrand;
-      return createQueryObject(reportFor(brand));
-    });
-    getNamedQuery = sinon.stub().resolves(namedQueryConfig);
-    runNamedQuery = sinon.stub().resolves({
-      summary: { numFound: records.length, start: 0, page: 1 }, records,
-    });
-    Reflect.set(globalThis, 'RBReport', { findOne: findReport });
-    Reflect.set(globalThis, 'NamedQueryService', {
-      getNamedQueryConfig: getNamedQuery, performNamedQueryFromConfig: runNamedQuery,
-    });
-    Reflect.set(globalThis, 'BrandingService', new CachedBrandingService([defaultBrand, secondBrand]));
-    reports = new ReportServices.Reports();
-    Reflect.set(globalThis, 'ReportsService', reports);
-    controller = new Controllers.Report();
-  });
-
-  afterEach(() => {
-    sinon.restore();
-    for (const [name, descriptor] of originals) {
-      if (descriptor) Object.defineProperty(globalThis, name, descriptor);
-      else Reflect.deleteProperty(globalThis, name);
-    }
-  });
-
   async function download(context: RequestContext, filters: Record<string, string> = rawFilters) {
-    sails.config.http.rootContext = context.rootContext ?? '';
-    const params = { name: 'rdmpRecords', ...context.params };
-    const request = {
-      user: { username: 'csv-caller' }, params, body: context.body ?? {}, session: { ...context.session }, query: { ...filters },
-      param: (name: string) => Reflect.get(params, name) ?? filters[name],
-    } as unknown as Sails.Req;
-    const response = {
-      attachment: sinon.stub().returnsThis(), set: sinon.stub().returnsThis(),
-      status: sinon.stub().returnsThis(), send: sinon.stub().returnsThis(),
-    };
-    const returned = await controller.downloadCSV(request, response as unknown as Sails.Res);
+    const scope = httpPolicyFixture();
+    const brand = (context.params?.branding ?? context.session.branding) === secondBrand.name ? secondBrand : defaultBrand;
+    const portal = context.params?.portal ?? context.session.portal ?? 'rdmp';
+    const root = context.rootContext ? '/' + context.rootContext : '';
+    scope.getBrand.resolves(brand);
+    scope.authenticate.resolves({ ...scope.actor, username: 'csv-caller',
+      roles: [{ id: 'role', name: 'Admin', brandId: brand.id }] });
+    const findReport = sinon.stub().resolves(reportFor(brand));
+    const getNamedQuery = sinon.stub().resolves(namedQueryConfig);
+    const runNamedQuery = sinon.stub().resolves({ summary: { numFound: 2, start: 0, page: 1 }, records });
+    const reports = new ReportServices.Reports({
+      log: createSinonStubLogger(sinon), reports: { findByKey: findReport },
+      namedQueries: { getNamedQueryConfig: getNamedQuery, performNamedQueryFromConfig: runNamedQuery },
+      portalUrl: (params: { param(name: string): string }) =>
+        'http://localhost:1500' + root + '/' + params.param('branding') + '/' + params.param('portal'),
+    } as unknown as ConstructorParameters<typeof ReportServices.Reports>[0]);
+    const csrf = createHttpCsrf({ origins: ['http://localhost:1500'], authenticateBearer: async () => false });
+    const app = express();
+    const router = express.Router();
+    router.use((req, _res, next) => {
+      Object.assign(req, { session: context.session, body: context.body, isAuthenticated: () => true });
+      next();
+    });
+    mountQueryReadRoutes(router, {
+      policies: createHttpPolicies({ ...scope.input, portals: [portal] }),
+      policyConfiguration: { '*': ['noCache', 'brandingAndPortal', 'isWebServiceAuthenticated', 'brandActor', 'checkAuth'] },
+      csrf: { protect: csrf.protect, apiProtect: csrf.apiProtect }, reports,
+    } as unknown as QueryReadHttpInput);
+    app.use(root || '/', router);
+    const server = app.listen(0, '127.0.0.1');
+    try {
+      await once(server, 'listening');
+      const address = server.address();
+      assert(address && typeof address !== 'string');
+      const params = new URLSearchParams({ name: 'rdmpRecords', ...filters });
+      const response = await fetch('http://127.0.0.1:' + address.port + root + '/' + brand.name + '/' + portal +
+        '/admin/downloadReportCSV?' + params);
+      assert.equal(response.status, 200);
+      assert.equal(response.headers.get('content-disposition'), 'attachment; filename=rdmpRecords.csv');
+      assert.equal(response.headers.get('content-type'), 'text/csv; charset=utf-8');
+      const csv = await response.text();
+      const resolved = getNamedQuery.firstCall.args[0];
+      assert.equal(resolved.id, brand.id);
+      assert.equal(resolved.name, brand.name);
+      const caller = runNamedQuery.firstCall.args[5];
+      assert.equal(caller.username, 'csv-caller');
+      assert.equal(caller.id, scope.actor.id);
+      const rows: Record<string, string>[] = [];
+      for await (const row of Readable.from([csv]).pipe(csvParser())) rows.push(row);
 
-    assert.equal(returned, response);
-    sinon.assert.calledOnceWithExactly(response.attachment, 'rdmpRecords.csv');
-    sinon.assert.calledWithExactly(response.set, 'Content-Type', 'text/csv');
-    sinon.assert.calledWithExactly(response.set, 'Cache-Control', 'no-store');
-    sinon.assert.calledTwice(response.set);
-    sinon.assert.calledOnceWithExactly(response.status, 200);
-    sinon.assert.calledOnce(response.send);
-    assert.equal(typeof response.send.firstCall.args[0], 'string');
-    const csv = response.send.firstCall.args[0] as string;
-    const rows: Record<string, string>[] = [];
-    for await (const row of Readable.from([csv]).pipe(csvParser())) rows.push(row);
+      sinon.assert.calledOnceWithExactly(findReport, `${brand.id}_rdmpRecords`);
+      sinon.assert.calledOnceWithExactly(getNamedQuery, resolved, 'listRDMPRecords');
+      sinon.assert.calledOnceWithExactly(runNamedQuery, namedQueryConfig, {
+        dateCreatedFrom: filters.dateObjectCreatedRange_fromDate,
+        dateCreatedTo: filters.dateObjectCreatedRange_toDate,
+        dateModifiedFrom: filters.dateObjectModifiedRange_fromDate,
+        dateModifiedTo: filters.dateObjectModifiedRange_toDate,
+        title: filters.title,
+      }, resolved, 0, 1000000000, caller);
+      assert.deepEqual(rows, [
+        {
+          Id: 'oid-1', Title: title, 'External URL': `http://localhost:1500${context.expectedPath}/record/view/oid-1`,
+          'Custom Created': 'preserved custom: 2028-06-15T00:00:00.000Z',
+        },
+        {
+          Id: 'oid-2', Title: "'=SUM(1,2)", 'External URL': `http://localhost:1500${context.expectedPath}/record/view/oid-2`,
+          'Custom Created': 'preserved custom: 2028-06-16T00:00:00.000Z',
+        },
+      ]);
+      assert.ok(csv.startsWith('Id,Title,External URL,Custom Created\n'));
+      assert.ok(csv.includes('"Research, ""quoted"" & <literal>\nsecond line"'));
+      assert.ok(!csv.includes('&amp;'));
+      assert.ok(!csv.includes('<a href='));
 
-    const brand = context.session.branding === secondBrand.name ? secondBrand : defaultBrand;
-    sinon.assert.calledOnceWithExactly(findReport, { key: `${brand.id}_rdmpRecords` });
-    sinon.assert.calledOnceWithExactly(getNamedQuery, brand, 'listRDMPRecords');
-    sinon.assert.calledOnceWithExactly(runNamedQuery, namedQueryConfig, {
-      dateCreatedFrom: filters.dateObjectCreatedRange_fromDate,
-      dateCreatedTo: filters.dateObjectCreatedRange_toDate,
-      dateModifiedFrom: filters.dateObjectModifiedRange_fromDate,
-      dateModifiedTo: filters.dateObjectModifiedRange_toDate,
-      title: filters.title,
-    }, brand, 0, 1000000000, { username: 'csv-caller' });
-    assert.deepEqual(rows, [
-      {
-        Id: 'oid-1', Title: title, 'External URL': `http://localhost:1500${context.expectedPath}/record/view/oid-1`,
-        'Custom Created': 'preserved custom: 2028-06-15T00:00:00.000Z',
-      },
-      {
-        Id: 'oid-2', Title: "'=SUM(1,2)", 'External URL': `http://localhost:1500${context.expectedPath}/record/view/oid-2`,
-        'Custom Created': 'preserved custom: 2028-06-16T00:00:00.000Z',
-      },
-    ]);
-    assert.ok(csv.startsWith('Id,Title,External URL,Custom Created\n'));
-    assert.ok(csv.includes('"Research, ""quoted"" & <literal>\nsecond line"'));
-    assert.ok(!csv.includes('&amp;'));
-    assert.ok(!csv.includes('<a href='));
+      assert.equal(response.headers.get('cache-control'), 'no-store, no-cache, must-revalidate, proxy-revalidate');
+    } finally {
+      server.closeAllConnections();
+      await new Promise<void>(resolve => server.close(() => resolve()));
+    }
   }
 
   it('uses the nondefault route brand and portal, including root context, ahead of body/session values', async () => {

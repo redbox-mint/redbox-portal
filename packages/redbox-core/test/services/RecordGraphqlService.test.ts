@@ -5,7 +5,9 @@ import { reusableRelatedObjectsFormDefinitions } from '../../src/config/reusable
 import { GraphQLObjectType, GraphQLNonNull } from 'graphql';
 import { Services, type RecordGraphqlDependencies } from '../../src/services/RecordGraphqlService';
 import { Services as RecordServices } from '../../src/services/RecordsService';
-import { Services as RoleServices } from '../../src/services/RolesService';
+import { Services as RoleServices } from '../../src/identity/Roles';
+import { relatedPipeline } from '../related-records/ownedRecords';
+import { nothingLogger } from '@researchdatabox/sails-ng-common';
 import { RoleModel } from '../../src/model/storage/RoleModel';
 import { createRecordContractFixture } from '../fixtures/record-contract.fixtures';
 import {
@@ -127,7 +129,13 @@ function harness() {
     if (oid !== record.redboxOid) throw new Error('missing');
     return record;
   });
-  const actual = new RecordServices.Records();
+  const unexpected = (): never => { throw new Error('Role lookup must use the supplied brand'); };
+  const roles = new RoleServices.Roles({
+    get repository(): never { return unexpected(); },
+    log: nothingLogger, auth: unexpected, roles: unexpected, defaultBrand: unexpected,
+    refreshBrand: unexpected, loadBrands: unexpected,
+  });
+  const actual = new RecordServices.Records({ ...relatedPipeline(), roles });
   const hasViewAccess = sinon.spy((actor: ReadCaller, value: RecordModel) =>
     actual.hasViewAccess(actor.brand, actor.user, actor.roles, value)
   );
@@ -409,19 +417,12 @@ describe('RecordGraphqlService', () => {
     assert.equal(payload(await h.query('title')).errors, undefined);
     h.record.authorization.edit = [];
     h.record.authorization.viewRoles = ['Viewer'];
-    const previous = Reflect.get(globalThis, 'RolesService');
-    Reflect.set(globalThis, 'RolesService', new RoleServices.Roles());
-    try {
-      const actor = {
-        ...caller,
-        brand: { ...caller.brand, roles: [Object.assign(new RoleModel(), { id: 'viewer', name: 'Viewer' })] },
-      };
-      assert.equal(payload(await h.query('title', 'record', actor)).errors, undefined);
-      assert.equal(payload(await h.query('title')).errors?.[0].extensions.code, 'FORBIDDEN');
-    } finally {
-      if (previous === undefined) Reflect.deleteProperty(globalThis, 'RolesService');
-      else Reflect.set(globalThis, 'RolesService', previous);
-    }
+    const actor = {
+      ...caller,
+      brand: { ...caller.brand, roles: [Object.assign(new RoleModel(), { id: 'viewer', name: 'Viewer' })] },
+    };
+    assert.equal(payload(await h.query('title', 'record', actor)).errors, undefined);
+    assert.equal(payload(await h.query('title')).errors?.[0].extensions.code, 'FORBIDDEN');
   });
   it('keeps the envelope readable when the stored form is no longer configured', async () => {
     const h = harness();

@@ -34,3 +34,7 @@ tests {
     expect(res.getBody().data.diagnostics[0].code).to.equal("INVALID_DEFINITION");
   });
 }
+
+script:post-response {
+  require("./bruno-helpers.js").capture(bru, req, res, "queryEditorCookie", "rotate");
+}

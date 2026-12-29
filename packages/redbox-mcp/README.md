@@ -1,10 +1,10 @@
 # ReDBox MCP reporting
 
-An installable ReDBox hook exposing ReportingService through the official MCP TypeScript SDK v2 and stateless Streamable HTTP. ReportingService lives in redbox-core and works directly or through the REST API. The adapter contains no database query generation.
+An installable ReDBox extension exposing ReportingService through the official MCP TypeScript SDK v2 and stateless Streamable HTTP. ReportingService lives in redbox-core and works directly or through the REST API. The adapter contains no database query generation.
 
-The package is included in this repository's production dependency graph. Reporting and MCP default to off. Enable fields explicitly in each record type and configure institution OAuth, then set **`REDBOX_MCP_ENABLED=true`** on the portal process/container and restart it. Each brand must also set its own `mcp.enabled: true`. Unset, false or invalid environment values keep all MCP endpoints and connection pages disabled. Reporting REST access remains independently controlled by `reporting.enabled`.
+The package is included in this repository's production dependency graph. Reporting and MCP default to off. Enable fields explicitly in each record type and configure institution OAuth, then set **`RBPORTAL_MCP_ENABLED=true`** on the portal process/container and restart it. Each brand must also set its own `mcp.enabled: true`. Unset or false keeps all MCP endpoints and connection pages disabled. The portal rejects invalid flag values at startup. Reporting REST access remains independently controlled by `reporting.enabled`.
 
-Each enabled brand exposes `/:branding/mcp` and `/.well-known/oauth-protected-resource/:branding/mcp`. Its `mcp` and public `mcpSetup` settings come from `sails.config.brandingAware(brandName)`, normally supplied by the hook's `branded-config/<brand>/override/mcp.js` and `mcpSetup.js`. The configured `brand`, resource URL path and token audience must all match that brand. Global OAuth settings and the unbranded `/mcp` endpoint are not used. Multiple brands can have distinct issuers, clients and origins on one deployment.
+Each enabled brand exposes `/:branding/mcp` and `/.well-known/oauth-protected-resource/:branding/mcp`. Its `mcp` and public `mcpSetup` settings come from the application-owned brand resolver. The configured `brand`, resource URL path and token audience must all match that brand. Global OAuth settings and the unbranded `/mcp` endpoint are not used. Multiple brands can have distinct issuers, clients and origins on one deployment.
 
 Users with the Admin or Librarians role can open **Connect your AI assistant** from Admin → Integrations (`/:branding/:portal/admin/mcp`). The page shows the current brand, generates a distinct connection name per brand, and provides readiness checks, public connection settings, instructions for Claude Code, Codex CLI, ChatGPT desktop and web, Claude (web and desktop) and generic clients, and a schema-only verification prompt. The session-only status endpoint is `GET /:branding/:portal/admin/mcp/status`. Both browser endpoints refresh persisted brand roles and require Admin or Librarians; other signed-in users receive 403 and anonymous users follow the standard login redirect. No legacy user routes or redirects are registered. It uses institutional OAuth and never generates ReDBox API keys or stores assistant credentials.
 
@@ -71,3 +71,7 @@ without falling back to `dateCreated` (while sharing static view visibility chec
 for unconditional fields on question-tree forms and failing closed on client-side
 visibility expressions/behaviours). Full-text search in either mode requires a
 configured `searchCore` and `searchFullTextVisibleToAllReportingRoles: true`.
+
+## Native application integration
+
+Use `@researchdatabox/redbox-mcp/extension` for provider discovery. The package root exports the same registration function and the standalone SDK helpers. Supply a tenant-bound identity resolver to `new McpAuthenticator(config, resolve, keys?)` and pass that authenticator to `reportingMcpHttpHandler(config, reporting, auth, audit?)`. The package never infers a repository or a current tenant from global state. For browser requests the host owns session verification, login, CSRF protection and page rendering.

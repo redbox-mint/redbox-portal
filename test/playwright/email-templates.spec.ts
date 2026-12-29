@@ -616,10 +616,47 @@ test.describe('stage 4 email editor regressions', () => {
 
     await page.unroute('**/app/email-templates/context-schema?**');
     page.on('dialog', dialog => dialog.accept());
+    // First verify the registered endpoint and its UI without either schema fixture.
+    const origin = new URL(page.url()).origin;
+    const rdmpDraft = (url: URL) => url.origin === origin && url.pathname === `${api}/context-schema` &&
+      url.searchParams.get('recordType') === 'rdmp' && url.searchParams.get('stage') === 'draft' &&
+      url.searchParams.get('templateId') === templateId;
+    const [registered] = await Promise.all([
+      page.waitForResponse(response => response.request().method() === 'GET' && rdmpDraft(new URL(response.url()))),
+      (async () => {
+        await page.reload();
+        await page.locator('#et-schema-type').selectOption('rdmp');
+      })(),
+    ]);
+    expect(registered.status()).toBe(200);
+    const real = await registered.json();
+    expect(real).toMatchObject({ recordType: 'rdmp', stage: 'draft', contextKind: 'record', precision: 'record-schema' });
+    expect(Object.keys(real.schema.properties.record.properties.metadata.properties).length).toBeGreaterThan(0);
+    await expect(page.locator('#et-schema-status')).toContainText('Using the record schema for rdmp');
+
+    // Exercise the fallback UI separately. Keep the curated context roots and replace the
+    // compiled metadata with an open form field list whose leaves have no declared types.
+    const partial = structuredClone(real);
+    partial.precision = 'form-config';
+    partial.completeness = 'partial';
+    partial.schema.properties.record.properties.metadata = {
+      type: 'object',
+      additionalProperties: true,
+      properties: {
+        planTitle: { title: 'Plan title' },
+        projectSummary: { title: 'Project summary' },
+        contactEmail: { title: 'Contact email' },
+      },
+    };
+    await page.route(rdmpDraft, route => route.request().method() === 'GET'
+      ? route.fulfill({ json: partial })
+      : route.continue());
     await page.reload();
     await page.locator('#et-schema-type').selectOption('rdmp');
     await expect(page.locator('#et-schema-status')).toContainText('Field list from the rdmp form config');
     await page.locator('.et-help summary').click();
+    await expect(page.locator('.et-help-precision')).toBeVisible();
+    await expect(page.locator('.et-field-key', { hasText: /^planTitle$/ }).first()).toBeVisible();
     await shot(page, '11-form-config-precision', page.locator('email-templates-schema-target'));
     await shot(page, '12-field-tree-form-config', page.locator('.et-fields'));
   });

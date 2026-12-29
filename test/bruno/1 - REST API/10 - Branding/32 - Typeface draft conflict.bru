@@ -34,3 +34,7 @@ tests {
     expect(JSON.stringify(body)).to.contain('branding-conflict');
   });
 }
+
+script:pre-request {
+  require("./bruno-helpers.js").guard(bru, req);
+}

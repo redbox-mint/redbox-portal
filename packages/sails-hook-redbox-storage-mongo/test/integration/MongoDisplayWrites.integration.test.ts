@@ -1,9 +1,10 @@
+import { stub } from 'sinon';
+import { storageDoubles } from '../helpers/storagePorts';
 import { MongoClient } from 'mongodb';
 import { of, firstValueFrom } from 'rxjs';
-import * as lodash from 'lodash';
 import { rejects } from 'node:assert/strict';
 const { expect } = require('chai');
-const { Services } = require('../../src/services/MongoStorageService');
+import { prismaStorage } from '../helpers/prismaStorage';
 
 const mongoUrl = process.env.MONGO_CONCURRENCY_TEST_URL;
 (mongoUrl ? describe : describe.skip)('Mongo transient display batch persistence integration', function () {
@@ -13,8 +14,7 @@ const mongoUrl = process.env.MONGO_CONCURRENCY_TEST_URL;
   let records: any;
   let identities: any;
   let service: any;
-  const globals = ['sails', '_', 'RecordTypesService', 'FormsService', 'WorkflowStepsService'];
-  const previous = new Map<string, any>();
+  const doubles = storageDoubles();
   const recordType = {
     name: 'plan',
     relatedTo: [
@@ -28,14 +28,9 @@ const mongoUrl = process.env.MONGO_CONCURRENCY_TEST_URL;
     ],
   };
   before(async function () {
-    for (const key of globals) previous.set(key, (global as any)[key]);
-    const logger = { verbose() {}, debug() {}, info() {}, warn() {}, error() {}, trace() {} };
-    Object.assign(global, {
-      _: lodash,
-      sails: { config: { log: { createNamespaceLogger: () => logger, customLogger: logger } }, log: logger },
-      RecordTypesService: { get: (_brand: any, type: string) => of(type === 'plan' ? recordType : { name: type }) },
-      FormsService: {
-        getFormByName: () =>
+    doubles.RecordTypesService.get.callsFake((_brand: unknown, type: string) => of(type === 'plan' ? recordType : { name: type }));
+    doubles.FormsService.getFormByName.callsFake(
+      () =>
           of({
             configuration: {
               componentDefinitions: [
@@ -47,9 +42,9 @@ const mongoUrl = process.env.MONGO_CONCURRENCY_TEST_URL;
               ],
             },
           }),
-      },
-      WorkflowStepsService: { getAllForRecordType: () => of([{ name: 'draft', config: { form: 'plan-form' } }]) },
-    });
+    );
+    doubles.WorkflowStepsService.getAllForRecordType.returns(of([{ name: 'draft', config: { form: 'plan-form' } }]));
+
     client = new MongoClient(mongoUrl!, { serverSelectionTimeoutMS: 5_000 });
     await client.connect();
     databaseName = `redbox_display_writes_${process.pid}_${Date.now()}`;
@@ -60,20 +55,14 @@ const mongoUrl = process.env.MONGO_CONCURRENCY_TEST_URL;
     await records.createIndex({ redboxOid: 1 }, { unique: true });
     await identities.createIndex({ redboxOid: 1 }, { unique: true });
     await tombstones.createIndex({ redboxOid: 1 }, { unique: true });
-    service = new Services.MongoStorageService();
-    service.getNativeRecordCollection = () => records;
-    service.getNativeRecordIdentityCollection = () => identities;
-    service.getNativeTombstoneCollection = () => tombstones;
+    service = await prismaStorage(client, databaseName, doubles);
   });
   after(async function () {
+    await service?.testClose();
     try {
       if (client && databaseName) await client.db(databaseName).dropDatabase();
     } finally {
       if (client) await client.close();
-      for (const key of globals) {
-        if (previous.get(key) === undefined) delete (global as any)[key];
-        else (global as any)[key] = previous.get(key);
-      }
     }
   });
   beforeEach(async function () {
@@ -95,11 +84,12 @@ const mongoUrl = process.env.MONGO_CONCURRENCY_TEST_URL;
     expect(await identities.countDocuments({})).to.equal(0);
   });
   it('rejects a later non-workflow declared form before any native insert or identity claim', async function () {
-    const forms = (global as any).FormsService;
+    const forms = doubles.FormsService;
     const original = forms.getFormByName;
     const declared = await firstValueFrom(original());
-    forms.getFormByName = (name: string) =>
-      of(name === 'declared-extra-form' ? declared : { configuration: { componentDefinitions: [] } });
+
+    forms.getFormByName = stub().callsFake((name: string) =>
+      of(name === 'declared-extra-form' ? declared : { configuration: { componentDefinitions: [] } }));
     try {
       const first = row('first', null),
         second = row('second', 'source');

@@ -30,3 +30,7 @@ tests {
     bru.setVar('rb_version', body.active.version);
   });
 }
+
+script:pre-request {
+  require("./bruno-helpers.js").guard(bru, req);
+}

@@ -35,3 +35,7 @@ tests {
       expect(candidate.username).to.eql('apilinksecondary34');
   });
 }
+
+script:pre-request {
+  require("./bruno-helpers.js").guard(bru, req);
+}

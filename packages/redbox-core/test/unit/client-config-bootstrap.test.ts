@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { JSDOM } from 'jsdom';
 import ejs from 'ejs';
-import lodash from 'lodash';
+import { clientConfiguration } from '../../src/pages/clientConfiguration';
 
 describe('page client configuration bootstrap', function () {
     let expect: Chai.ExpectStatic;
@@ -11,13 +11,13 @@ describe('page client configuration bootstrap', function () {
     const filename = path.resolve(__dirname, '../../../../views/default/default/layout/client-config.ejs');
     function render(language = 'en', additionalClientConfig = {}) {
         const config = {
-            appUrl: '', vocab: {}, mint: {}, startupMinute: 'version',
+            appUrl: '', vocab: {}, mint: {}, startupMinute: 123,
             record: { transfer: { maxRecordsPerPage: 10 }, search: { maxRecordsPerPage: 10 } },
             i18n: { next: { init: { fallbackLng: 'en', backend: { loadPath: '/server-only' } } }, editor: {} },
             api: { additionalClientConfig }
         };
         const html = ejs.render(fs.readFileSync(filename, 'utf8'), {
-            sails: { config }, _: lodash, req: { session: { branding: 'custom', portal: 'records' } }, lang: language,
+            pageClientConfiguration: clientConfiguration(config, 'custom', 'records', language),
             BrandingService: { getRootContext: () => '/portal' }
         }, { filename });
         return { page: new JSDOM(html).window.document, config };

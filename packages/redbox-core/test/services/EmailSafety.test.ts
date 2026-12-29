@@ -1,3 +1,4 @@
+import _ from 'lodash';
 import assert from 'node:assert/strict';
 import * as sinon from 'sinon';
 import nodemailer = require('nodemailer');
@@ -7,16 +8,41 @@ import { join } from 'node:path';
 import { firstValueFrom } from 'rxjs';
 import { inspect } from 'node:util';
 import { handlebarsInstance } from '@researchdatabox/sails-ng-common';
-import { Controllers as EmailControllers } from '../../src/controllers/EmailController';
+import express from 'express';
+import { httpPolicyFixture } from '../helpers/httpPolicyFixture';
+import { createHttpPolicies } from '../../src/http/express/policies';
+import { portalHttpPolicies } from '../../src/application/portal/httpPolicies';
+import { createHttpCsrf } from '../../src/http/express/csrf';
+import { mountIntegrationOperationRoutes } from '../../src/http/express/integrationOperations';
+
+async function sendHttp(email: EmailServices.Email, body: unknown, name = 'brand-a', id = 'a') {
+  const policy = httpPolicyFixture();
+  policy.getBrand.resolves(id ? { id, name } : undefined);
+  policy.authenticate.resolves({ ...policy.actor, roles: [{ id: 'admin', name: 'Admin', brandId: id }] });
+  const app = express();
+  const csrf = createHttpCsrf({ origins: ['https://portal.example'], authenticateBearer: async token => token === 'fixture' });
+  app.use(express.json());
+  mountIntegrationOperationRoutes(app, {
+    email, log: createDomainFixture().log, csrf, policyConfiguration: portalHttpPolicies(),
+    policies: createHttpPolicies(policy.input), audit: sinon.stub().resolves(),
+    records: { getMeta: sinon.stub(), getRecords: sinon.stub() },
+    search: { index: sinon.stub(), removeBrand: sinon.stub() },
+  });
+  return require('supertest')(app).post('/' + name + '/portal/api/sendNotification')
+    .set('Authorization', 'Bearer fixture').send(body);
+}
 import { Services as EmailServices } from '../../src/services/EmailService';
 import { Services as SanitizerServices } from '../../src/services/DomSanitizerService';
-import { EmailTemplateError, safeEmailTemplateError, validateEmailTemplate } from '../../src/services/EmailTemplateService';
+import { EmailTemplateError, safeEmailTemplateError, validateEmailTemplate as validateConfigured } from '../../src/services/EmailTemplateService';
 import { dompurify } from '../../src/config/dompurify.config';
-import { createMockSails, setupServiceTestGlobals, cleanupServiceTestGlobals } from './testHelper';
+import { createDomainFixture } from './testHelper';
 
 describe('Email template safety', () => {
+  const validateEmailTemplate = (content: Parameters<typeof validateConfigured>[0]) =>
+    validateConfigured(content, true, undefined, fixture.config.emailnotification);
   let email: EmailServices.Email;
-  let mockSails: any;
+  let input: import('../../src/integrations/Email').EmailInput;
+  let fixture: ReturnType<typeof createDomainFixture<{ config: any }>>;
   let sendMail: sinon.SinonStub;
   let sanitizer: SanitizerServices.DomSanitizer;
   let directory: string;
@@ -24,27 +50,27 @@ describe('Email template safety', () => {
 
   beforeEach(() => {
     directory = mkdtempSync(join(tmpdir(), 'email-safety-'));
-    mockSails = createMockSails({ config: {
+    fixture = createDomainFixture({ config: {
       dompurify: _.cloneDeep(dompurify),
       emailnotification: {
         settings: { enabled: true, templateDir: directory, serverOptions: { jsonTransport: true } },
         defaults: { subject: 'Subject', from: 'from@example.com', format: 'html' }, templates: {},
       },
     } });
-    setupServiceTestGlobals(mockSails);
-    email = new EmailServices.Email();
-    sanitizer = new SanitizerServices.DomSanitizer();
-    (global as any).DomSanitizerService = sanitizer;
+    sanitizer = new SanitizerServices.DomSanitizer({ config: fixture.config, log: fixture.log });
+    const unexpected = (): never => { throw new Error('Unexpected email dependency'); };
+    input = {
+      config: fixture.config.emailnotification, templateContext: fixture.config, log: fixture.log,
+      brand: id => ({ id, name: id, css: '', roles: [] }), resolveTemplate: unexpected,
+      sanitize: body => sanitizer.sanitizeEmail(body), enrich: unexpected, resolveHook: unexpected,
+    };
+    email = new EmailServices.Email(input);
     sendMail = sinon.stub().resolves({ messageId: 'safety' });
     sinon.stub(nodemailer, 'createTransport').returns({ sendMail } as any);
   });
 
   afterEach(() => {
     sinon.restore();
-    cleanupServiceTestGlobals();
-    delete (global as any).DomSanitizerService;
-    delete (global as any).EmailTemplateService;
-    delete (global as any).BrandingService;
     rmSync(directory, { force: true, recursive: true });
   });
 
@@ -58,7 +84,7 @@ describe('Email template safety', () => {
       '{{#if oid}}{{else if record.metadata}}{{record.oid}}{{/if}}',
       '{{#each record.metadata}}{{#each this}}{{../../portal.appUrl}}{{/each}}{{/each}}',
     ]) assert.doesNotThrow(() => validateEmailTemplate(content(body)), body);
-    mockSails.config.emailnotification.settings.additionalContextRoots = ['scuEmail'];
+    fixture.config.emailnotification.settings.additionalContextRoots = ['scuEmail'];
     assert.doesNotThrow(() => validateEmailTemplate(content('{{scuEmail.authorName}}')));
   });
 
@@ -302,12 +328,12 @@ describe('Email template safety', () => {
 
   it('validates additional roots and length configuration during bootstrap validation', () => {
     for (const roots of [null, 'scuEmail', [null], ['bad.path'], ['__proto__'], ['']]) {
-      mockSails.config.emailnotification.settings.additionalContextRoots = roots;
+      fixture.config.emailnotification.settings.additionalContextRoots = roots;
       assert.throws(() => email.validateExposedConfig(), { code: 'INVALID_TEMPLATE' });
     }
-    mockSails.config.emailnotification.settings.additionalContextRoots = [];
+    fixture.config.emailnotification.settings.additionalContextRoots = [];
     for (const limit of [null, 0, -1, '100', 1.5, Infinity]) {
-      mockSails.config.emailnotification.settings.maxBodyBytes = limit;
+      fixture.config.emailnotification.settings.maxBodyBytes = limit;
       assert.throws(() => email.validateExposedConfig(), { code: 'INVALID_TEMPLATE' });
     }
   });
@@ -340,44 +366,39 @@ describe('Email template safety', () => {
     writeFileSync(join(directory, 'notice.hbs'), source);
     const data = { data: '<img src="https://institution.test/x" onerror="alert(1)">' };
     await email.sendTemplate('to@example.com', undefined, 'notice', data);
-    (global as any).EmailTemplateService = { resolve: async () => ({ ...content(source), source: 'override' }) };
-    try { await email.sendTemplate('to@example.com', undefined, 'notice', data, { brandId: 'a' }); }
-    finally { delete (global as any).EmailTemplateService; }
+    input.resolveTemplate = async templateId => ({ ...content(source), templateId, source: 'override' });
+    await email.sendTemplate('to@example.com', undefined, 'notice', data, { brandId: 'a' });
     assert.equal(sendMail.callCount, 2);
     for (const call of sendMail.getCalls()) assert.equal(call.args[0].html, '<p><img src="https://institution.test/x"></p>');
   });
 
   it('fails closed for a missing email profile or sanitizer exception without logging content', async () => {
     const chronicle = sinon.spy(email as any, 'updateChronicle');
-    const sanitize = sinon.stub(sanitizer, 'sanitizeEmail').throws(new Error('PRIVATE BODY PRIVATE SUBJECT'));
+    // The owned sanitizer checks the profile before requesting a fresh DOMPurify instance.
+    const freshPurifier = sinon.stub().throws(new Error('PRIVATE BODY PRIVATE SUBJECT'));
+    sanitizer = new SanitizerServices.DomSanitizer({ config: fixture.config, log: fixture.log, freshPurifier });
     await assert.rejects(firstValueFrom(email.sendMessage('to@example.com', 'PRIVATE BODY', 'PRIVATE SUBJECT')), { code: 'SANITISATION_FAILED' });
     assert.equal(sendMail.callCount, 0);
-    delete mockSails.config.dompurify.profiles.email;
-    sanitize.resetHistory();
+    sinon.assert.calledOnce(freshPurifier);
+    delete fixture.config.dompurify.profiles.email;
+    freshPurifier.resetHistory();
     await assert.rejects(firstValueFrom(email.sendMessage('to@example.com', 'PRIVATE BODY', 'PRIVATE SUBJECT')), { code: 'SANITISATION_FAILED' });
-    assert.equal(sanitize.callCount, 0);
-    assert.throws(() => SanitizerServices.DomSanitizer.prototype.sanitizeEmail.call(sanitizer, 'Body'), /email profile/);
+    assert.throws(() => sanitizer.sanitizeEmail('Body'), /email profile/);
+    sinon.assert.notCalled(freshPurifier);
     assert.ok(!JSON.stringify(chronicle.args).includes('PRIVATE'));
     assert.equal(sendMail.callCount, 0);
   });
 
   it('returns the existing HTTP failure envelope when delivery sanitisation fails', async () => {
     writeFileSync(join(directory, 'notice.hbs'), '<p>Body</p>');
-    (global as any).BrandingService = { getBrand: () => ({ id: 'a' }) };
-    (global as any).EmailTemplateService = { resolve: async () => ({
-      ...content('<p>Body</p>'), source: 'default', fileName: 'notice',
-    }) };
-    delete mockSails.config.dompurify.profiles.email;
-    const controller = new EmailControllers.Email();
-    (controller as any).emailService = email;
-    const respond = sinon.stub(controller as any, 'sendResp');
-    await new Promise<void>(resolve => {
-      respond.callsFake(() => resolve());
-      controller.sendNotification({ options: { locals: { branding: 'a' } },
-        apiRequest: { body: { to: 'to@example.com', template: 'notice' } } } as any, {} as Sails.Res);
+    input.resolveTemplate = async templateId => ({
+      ...content('<p>Body</p>'), templateId, source: 'default', fileName: 'notice',
     });
-    assert.equal(respond.lastCall.args[2].status, 500);
-    assert.equal(respond.lastCall.args[2].chronicle.emailErrorCode, 'SANITISATION_FAILED');
+    delete fixture.config.dompurify.profiles.email;
+    const chronicle = sinon.spy(email as any, 'updateChronicle');
+    const response = await sendHttp(email, { to: 'to@example.com', template: 'notice' });
+    assert.equal(response.status, 500);
+    assert.ok(chronicle.calledWithMatch({ emailErrorCode: 'SANITISATION_FAILED' }));
     assert.equal(sendMail.callCount, 0);
   });
 
@@ -392,7 +413,7 @@ describe('Email template safety', () => {
   });
 
   it('leaves text bodies untouched, even without a sanitizer/profile, and strips subject controls', async () => {
-    delete mockSails.config.dompurify;
+    delete fixture.config.dompurify;
     const sanitize = sinon.spy(sanitizer, 'sanitizeEmail');
     const body = '<script>plain text</script>\n<img src="data:...">';
     await firstValueFrom(email.sendMessage('to@example.com', body, 'A\r\nB\u0000\tC\u007f\u0085\u2028\u2029D', undefined, 'text'));
@@ -405,7 +426,7 @@ describe('Email template safety', () => {
   });
 
   it('enforces UTF-8 source and rendered limits for subjects and bodies and direct sends', async () => {
-    const settings = mockSails.config.emailnotification.settings;
+    const settings = fixture.config.emailnotification.settings;
     settings.maxSubjectBytes = 20; settings.maxBodyBytes = 30;
     for (const [field, bytes] of [['subject', 20], ['body', 30]] as const) {
       assert.throws(() => validateEmailTemplate({ ...content('Body'), [field]: 'é'.repeat(bytes / 2 + 1) }), { code: 'LENGTH_LIMIT' });

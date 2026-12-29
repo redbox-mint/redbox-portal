@@ -28,3 +28,7 @@ tests {
     expect(payload.destinations[0].headers["X-Splunk-Token"]).to.equal("__REDACTED__");
   });
 }
+
+script:pre-request {
+  require("./bruno-helpers.js").guard(bru, req);
+}

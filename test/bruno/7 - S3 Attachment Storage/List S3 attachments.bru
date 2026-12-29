@@ -24,3 +24,7 @@ tests {
     expect(JSON.stringify(res.getBody())).to.include(bru.getEnvVar("s3AttachmentId"));
   });
 }
+
+script:pre-request {
+  require("./bruno-helpers.js").guard(bru, req);
+}

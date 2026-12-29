@@ -22,3 +22,7 @@ tests {
     expect(JSON.stringify(res.getBody().data)).to.include("metadata.title");
   });
 }
+
+script:pre-request {
+  require("./bruno-helpers.js").guard(bru, req);
+}

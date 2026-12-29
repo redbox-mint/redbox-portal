@@ -31,3 +31,7 @@ tests {
     expect(bodyText).to.contain("destination");
   });
 }
+
+script:pre-request {
+  require("./bruno-helpers.js").guard(bru, req);
+}

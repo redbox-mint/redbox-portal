@@ -1,15 +1,16 @@
-/**
- * Test helper utilities for service tests
- */
-import * as sinon from 'sinon';
-import { from } from 'rxjs';
-import {createSinonStubLogger} from "../logger.test";
+import { brandingFixtures, configurationFixtures, referenceFixtures } from "../helpers/serviceRepositories";
+import * as sinon from "sinon";
+import { from } from "rxjs";
+import { createSinonStubLogger } from "../logger.test";
 
-/**
- * Creates a mock sails object with common configurations
- */
-export function createMockSails(overrides: any = {}): any {
-  const defaultSails = {
+let brandingStub: sinon.SinonStub | undefined;
+let configurationStub: sinon.SinonStub | undefined;
+let referenceStub: sinon.SinonStub | undefined;
+
+/** Fresh inputs for a domain without installing framework globals. */
+function domainDefaults() {
+  const collaborators: Record<string, unknown> = {};
+  return {
     config: {
       appPath: '/app',
       custom_cache: { cacheExpiry: 3600, checkPeriod: 600 },
@@ -29,11 +30,15 @@ export function createMockSails(overrides: any = {}): any {
       },
     },
     log: createSinonStubLogger(sinon),
-    services: {},
-    on: sinon.stub(), // Add sails.on for event handlers
+    collaborators,
   };
+}
 
-  return { ...defaultSails, ...overrides };
+type DomainDefaults = ReturnType<typeof domainDefaults>;
+export function createDomainFixture(): DomainDefaults;
+export function createDomainFixture<T extends object>(overrides: T): Omit<DomainDefaults, keyof T> & T;
+export function createDomainFixture(overrides: object = {}) {
+  return { ...domainDefaults(), ...overrides };
 }
 
 /**
@@ -44,7 +49,7 @@ export function toObservable(value: any) {
 }
 
 /**
- * Creates a query object that mimics Waterline's chainable queries.
+ * Creates a query object that mimics fixture chainable queries.
  * The exec method uses Node-style callback: callback(error, result)
  */
 export function createQueryObject(result: any, error: any = null): any {
@@ -58,13 +63,8 @@ export function createQueryObject(result: any, error: any = null): any {
     },
     // Make it Thenable so await works
     then: function (onFulfilled: any, onRejected: any) {
-      if (error) {
-        if (onRejected) onRejected(error);
-        return Promise.reject(error);
-      } else {
-        if (onFulfilled) onFulfilled(result);
-        return Promise.resolve(result);
-      }
+      const query = error ? Promise.reject(error) : Promise.resolve(result);
+      return query.then(onFulfilled, onRejected);
     },
     // Support chaining methods
     fetch: sinon.stub().returnsThis(),
@@ -81,7 +81,7 @@ export function createQueryObject(result: any, error: any = null): any {
 }
 
 /**
- * Creates a mock waterline model with proper query chain support
+ * Creates a fixture operation spies with proper query chain support
  * for use with CoreService.getObservable()
  */
 export function createMockModel(name: string): any {
@@ -108,20 +108,33 @@ export function configureModelMethod(stub: sinon.SinonStub, result: any, error: 
   stub.returns(createQueryObject(result, error));
 }
 
-/**
- * Sets up global mock environment for service tests
- */
-export function setupServiceTestGlobals(mockSails?: any): void {
-  (global as any).sails = mockSails || createMockSails();
-  (global as any)._ = require('lodash');
+/** Keep the default Sinon sandbox for suites that restore their own fixtures. */
+export function installRepositoryFixtures(): void {
+  restoreRepositoryFixtures();
+  try {
+    brandingStub = sinon.stub(require('../../src/persistence/branding/runtime'), 'getBrandingRepository').callsFake(brandingFixtures);
+    configurationStub = sinon.stub(require('../../src/persistence/configuration/runtime'), 'getConfigurationRepositories').callsFake(configurationFixtures);
+    referenceStub = sinon.stub(require('../../src/persistence/reference/runtime'), 'getReferenceRepositories').callsFake(referenceFixtures);
+  } catch (error) {
+    restoreRepositoryFixtures();
+    throw error;
+  }
 }
 
-/**
- * Cleans up global mock environment
- */
-export function cleanupServiceTestGlobals(): void {
-  delete (global as any).sails;
-  delete (global as any).StorageManagerService;
+export function restoreRepositoryFixtures(): void {
+  // A suite can call sinon.restore() itself, then a different suite can stub the same getter.
+  if (brandingStub && require('../../src/persistence/branding/runtime').getBrandingRepository === brandingStub) {
+    brandingStub.restore();
+  }
+  brandingStub = undefined;
+  if (configurationStub && require('../../src/persistence/configuration/runtime').getConfigurationRepositories === configurationStub) {
+    configurationStub.restore();
+  }
+  configurationStub = undefined;
+  if (referenceStub && require('../../src/persistence/reference/runtime').getReferenceRepositories === referenceStub) {
+    referenceStub.restore();
+  }
+  referenceStub = undefined;
 }
 
 /** Native Mongo lock metadata shared by multiple simulated portal processes. */

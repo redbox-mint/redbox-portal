@@ -10,9 +10,12 @@ describe('runtime record persistence view', () => {
     const relatedMetadata: RelatedMetadata = {
       activities: { status: 'resolved', records: [activityA], issues: [] },
     };
+    const metadata: Record<string, unknown> & { relatedMetadata: { answer: boolean } } = {
+      ...root.metadata, relatedMetadata: { answer: false },
+    };
     const input = {
       ...root,
-      metadata: { ...root.metadata, relatedMetadata: { answer: false } },
+      metadata,
       integration: { relatedMetadata: 'integration-owned', doi: 'test-doi' },
       relatedMetadata,
     };

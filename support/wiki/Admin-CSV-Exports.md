@@ -74,3 +74,11 @@ The file contains the authorized generation result. Downloading does not rescan 
 - **Expired:** prepare another export. Downloads are blocked at expiry even if a cleanup retry still has to remove the object.
 - **Storage fills up:** verify the maintenance job is running, old disk definitions still resolve, and deletion credentials remain valid. Cleanup failures retain their artifact references for another attempt.
 - **Direct CSV URL still times out:** use the admin page's background export flow. The old binary download contract remains available for compatibility.
+
+## Database upgrades
+
+Before starting the upgraded portal or Agenda workers on an existing database, stop writers and run `npm run persistence:indexes -- --inspect` with the deployment's datastore configuration. The `export-job` group checks the seven existing `exportjob` indexes. Review conflicting definitions and duplicate job IDs, including missing or null IDs, before proceeding. Preserve artifact references when resolving duplicates. The command does not repair data or drop conflicting indexes.
+
+Run `npm run persistence:indexes -- --ensure` to create missing indexes, then repeat inspection and confirm readiness before restarting. Existing compatible indexes are retained. Startup checks readiness without creating indexes. Fresh Mongo volumes using the supplied initialization script already have these indexes.
+
+The unique key is `jobId`. The other indexes cover owner history (`brandId, portal, requestedByUserId, createdAt` with descending creation time), worker recovery (`status, heartbeatAt`), expiry (`status, expiresAt`), submission recovery (`status, createdAt, enqueuedAt`), acknowledged queue timeouts (`status, enqueuedAt`), and artifact references (`diskName, objectKey`). All other keys are ascending. None is a TTL index.

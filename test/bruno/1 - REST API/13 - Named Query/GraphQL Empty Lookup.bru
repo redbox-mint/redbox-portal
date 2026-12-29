@@ -16,6 +16,7 @@ headers {
 }
 
 script:pre-request {
+  require("./bruno-helpers.js").guard(bru, req);
   const axios = require('axios');
   await axios.post(bru.interpolate('{{host}}/default/rdmp/api/named-query'), {
     name: 't07_bruno_lookup',

@@ -33,3 +33,7 @@ tests {
     expect(res.getBody().state.latestVersion).to.equal(bru.getVar("emailAdminPublishedVersion") + 1);
   });
 }
+
+script:post-response {
+  require("./bruno-helpers.js").capture(bru, req, res, "emailAdminCookie", "rotate");
+}

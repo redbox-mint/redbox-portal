@@ -16,19 +16,16 @@ export async function relatedPdfProof(options: {
   // Load compiled server helpers only when the PDF proof runs inside the test image.
   const pdfRequire = createRequire(path.resolve('packages/sails-hook-redbox-pdfgen/package.json'));
   const { Effect, Cause } = pdfRequire('effect');
-  const {
-    installPdfgenTestGlobals,
-    clearPdfgenTestGlobals,
-  } = require('../../packages/sails-hook-redbox-pdfgen/test/support/globals');
+  const { pdfDependencies } = require('../../packages/sails-hook-redbox-pdfgen/test/support/pdfFixture');
   const { relatedPlanPdf } = require('../../packages/redbox-hook-dev/src/config/related-record-examples');
 
   const name = options.requiredError ? 'pdf-required-error' : options.wait ? 'pdf-ready' : 'pdf-without-wait';
-  const globals = globalThis as any;
-  installPdfgenTestGlobals({ appUrl: options.baseURL });
-  const { Services } = pdfRequire('./dist/api/services/PDFService.js');
-  const service = new Services.PDF() as any;
-  service.DatastreamService = globals.sails.services.standarddatastreamservice;
-  const put = globals.StorageManagerService.stagingDisk().put;
+  const { registerRedboxExtension } = pdfRequire('./dist/extension.js');
+  const factory = registerRedboxExtension().modules.find((item: { name: string }) => item.name === 'pdf');
+  if (!factory) throw new Error('The installed PDF extension does not declare its PDF module.');
+  const input = pdfDependencies({ config: { appUrl: options.baseURL } });
+  const service = factory.create(input);
+  const put = input.stagingDisk().put;
   let preprint:
     | {
         text: string;
@@ -180,6 +177,8 @@ export async function relatedPdfProof(options: {
   const abort = new AbortController();
   let generation: Promise<any> | undefined;
   try {
+    await service.initialize();
+    await service.activate();
     generation = Effect.runPromiseExit(
       service.attemptPDFGeneration(
         options.oid,
@@ -232,10 +231,12 @@ export async function relatedPdfProof(options: {
       expect(requiredState).toBe('error');
       expect(printed).toBe(false);
       expect(put.called).toBe(false);
+      expect(input.datastreams.addDatastream.called).toBe(false);
     } else {
       expect(exit._tag, JSON.stringify(exit)).toBe('Success');
       expect(exit.value.pdfBufferSize).toBeGreaterThan(1000);
       expect(put.calledOnce).toBe(true);
+      expect(input.datastreams.addDatastream.calledOnce).toBe(true);
       expect(preprint).toBeDefined();
       expect(preprint!.controls, 'PDF uses the view content presentation').toBe(0);
       if (options.wait) {
@@ -262,12 +263,17 @@ export async function relatedPdfProof(options: {
       }
     }
   } finally {
-    if (controlledPage && !controlledPage.isClosed()) {
-      await controlledPage.evaluate(() => (window as any).__rr20ReleaseRender?.()).catch(() => {});
+    try {
+      if (controlledPage && !controlledPage.isClosed()) {
+        await controlledPage.evaluate(() => (window as any).__rr20ReleaseRender?.()).catch(() => {});
+      }
+    } finally {
+      abort.abort();
+      try {
+        await generation;
+      } finally {
+        await service.close();
+      }
     }
-    abort.abort();
-    await generation;
-    await service.shutdownPDFRetries();
-    clearPdfgenTestGlobals();
   }
 }

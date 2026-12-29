@@ -2,23 +2,28 @@ import assert from 'node:assert/strict';
 import { createHash, createHmac, randomBytes, randomUUID } from 'node:crypto';
 import Ajv from 'ajv';
 import { Decimal128, Double, Int32, Long, MongoClient, ObjectId, type CommandStartedEvent, type Db, type Document } from 'mongodb';
-import { of } from 'rxjs';
+import { firstValueFrom, of } from 'rxjs';
 import sinon from 'sinon';
 import {
   buildOpenApiDocument, figshareAdminApiRoutes, registerCoreApiRoutes, validateApiRouteRequest,
 } from '../../../src/api-routes';
 import { FigsharePublishing } from '../../../src/configmodels/FigsharePublishing';
-import { WebserviceControllerExports, WebserviceControllerNames } from '../../../src/controllers';
-import { figshareAdminSession, getFigshareAdminPrincipal } from '../../../src/policies/figshareAdminSession';
-import { validateApiContractRequest } from '../../../src/policies/validateApiContractRequest';
-import { adminOids, installFigshareAdminFixture } from '../../fixtures/figshare-admin.fixtures';
+import { once } from 'node:events';
+import express from 'express';
+import { portalHttpPolicies } from '../../../src/application/portal/httpPolicies';
+import { createHttpCsrf } from '../../../src/http/express/csrf';
+import { createFigshareBoundary, figshareRecordRoutes, mountFigshareRecords } from '../../../src/http/express/figshareRecords';
+import { createHttpPolicies } from '../../../src/http/express/policies';
+import { httpPolicyFixture } from '../../helpers/httpPolicyFixture';
+import { createWebAdministration } from '../../../src/integrations/figshare/web-administration';
+import { adminOids, installFigshareAdminFixture } from '../../services/figshare-v2/administration';
+
 import { ensureFigshareQueueIndexes } from '../../../src/services/figshare-v2/admin-queue-indexes';
-import { mongoQueueRecords, type QueueRead } from '../../../src/services/figshare-v2/admin-queue-mongo';
+import { mongoQueueRecords, queueRecordAllowed, type QueueRead } from '../../../src/services/figshare-v2/owned-queue-mongo';
 import { inspectionSchema, queueSchema, reconciliationSchema, reviewSchema } from '../../../src/services/figshare-v2/admin-panel';
 import { MongoFigshareAdminPreviewStore } from '../../../src/services/figshare-v2/admin-preview-store';
-import { loadAdminView, resolveAdminReceipt } from '../../../src/services/figshare-v2/admin-inspection';
-import { FigshareSyncStore } from '../../../src/services/figshare-v2/sync-store';
-import { figshareLiveSummary } from '../../../src/services/figshare-v2/status';
+import { configurationUnavailable, queueSummary, resolveAdminReceipt } from '../../../src/services/figshare-v2/owned-inspection';
+
 import { fc, budget } from '../../services/figshare-v2/properties';
 
 const resume = { snapshot: 'view-1', action: 'resume', reason: 'Case 123', arguments: {}, acknowledgements: {} };
@@ -33,7 +38,7 @@ function routeFor(action: Action) {
   return figshareAdminApiRoutes.find(route => route.action === action)!;
 }
 function accepts(action: Action, body: unknown, query = {}) {
-  return validateApiRouteRequest({ params, query, body } as unknown as Sails.Req, routeFor(action)).valid;
+  return validateApiRouteRequest({ params, query, body }, routeFor(action)).valid;
 }
 
 describe('Figshare administration web contracts', () => {
@@ -41,9 +46,9 @@ describe('Figshare administration web contracts', () => {
     const routes = registerCoreApiRoutes().filter(r => r.path.includes('/api/figshare-admin/'));
     assert.deepEqual(routes, figshareAdminApiRoutes);
     assert.deepEqual(routes.map(r => r.action), ['queue', ...actions]);
-    assert.ok(WebserviceControllerNames.includes('FigshareAdminController'));
+    assert.equal(figshareRecordRoutes, figshareAdminApiRoutes);
     for (const route of routes) {
-      assert.equal(typeof Reflect.get(WebserviceControllerExports.FigshareAdminController as object, route.action), 'function');
+      assert.ok(figshareRecordRoutes.some(entry => entry.action === route.action && entry.method === route.method && entry.path === route.path));
       assert.deepEqual(route.extensions?.['x-redbox-roles'], ['Admin']);
       assert.deepEqual(route.security, [{ sessionAuth: [] }]);
       assert.ok(accepts(route.action as Action, route.action === 'queue' ? {} : inputs[route.action as keyof typeof inputs]));
@@ -68,8 +73,8 @@ describe('Figshare administration web contracts', () => {
   });
 
   it('rejects framed inspect bodies even when the parser supplies no fields', () => {
-    const valid = (headers: object) => validateApiRouteRequest(
-      { params, query: {}, headers } as unknown as Sails.Req, routeFor('inspect')
+    const valid = (headers: Record<string, string>) => validateApiRouteRequest(
+      { params, query: {}, headers }, routeFor('inspect')
     ).valid;
     assert.ok(valid({ 'content-length': '0' }));
     assert.ok(!valid({ 'content-length': '1' }));
@@ -169,7 +174,7 @@ describe('Figshare administration web contracts', () => {
   });
 
   it('bounds opaque references and the trimmed reason, rejecting control characters before trimming', () => {
-    const req = { params, query: {}, body: { ...resume, reason: '  Case  ' } } as unknown as Sails.Req;
+    const req = { params, query: {}, body: { ...resume, reason: '  Case  ' } };
     const result = validateApiRouteRequest(req, routeFor('preview'));
     assert.ok(result.valid);
     assert.deepEqual(result.body, { ...resume, reason: 'Case' });
@@ -191,10 +196,11 @@ mongoDescribe('Figshare administration web authority', function () {
   let db: Db;
   let f: Awaited<ReturnType<typeof installFigshareAdminFixture>>;
   let previews: MongoFigshareAdminPreviewStore;
-  let translation: unknown;
+
   let accounts: sinon.SinonSpy;
   let records: sinon.SinonSpy;
-  let sync: sinon.SinonSpy;
+  let sync: sinon.SinonStub;
+  let syncRead: sinon.SinonSpy;
   let readsAllowed: boolean;
   before(async () => {
     client = await MongoClient.connect(process.env.FIGSHARE_TEST_MONGO_URI!, { monitorCommands: true });
@@ -206,21 +212,22 @@ mongoDescribe('Figshare administration web authority', function () {
     f.config.administrationEnabled = true;
     previews = new MongoFigshareAdminPreviewStore(db);
     Object.assign(f.services.RecordsService.getFigshareIntentStorage(), { getFigshareAdminPreviewStore: () => previews });
-    translation = Reflect.get(globalThis, 'TranslationService');
-    Reflect.set(globalThis, 'TranslationService', { t: (value: string) => value });
+
     accounts = sinon.spy(f.services.UsersService, 'getUserWithId');
     records = sinon.spy(f.services.RecordsService, 'getMeta');
-    sync = sinon.spy(f.services.FigshareSync, 'getDatastore');
+    sync = sinon.stub(f, 'syncDatabase').callThrough();
+    syncRead = sinon.spy(f.store, 'get');
   });
   afterEach(async () => {
     sinon.restore();
-    Reflect.set(globalThis, 'TranslationService', translation);
+
     await f.close();
     await db.dropDatabase();
     assert.ok(f.requests.every(request => request.method === 'GET'), 'no provider mutations');
     if (!readsAllowed) {
       assert.deepEqual(f.requests, [], 'guarded HTTP requests must not reach the loopback Figshare provider');
       assert.equal(sync.callCount, 0);
+      assert.equal(syncRead.callCount, 0);
     }
   });
   after(async () => { await client.close(); });
@@ -233,49 +240,89 @@ mongoDescribe('Figshare administration web authority', function () {
     const { account = 'admin', brand = 'north', oid = adminOids.draft } = options;
     const id = account === 'missing' || account === 'anonymous' ? account : f.users[account].id;
     const path = route.path.replace(':branding', brand).replace(':portal', 'rdmp').replace(':oid', oid);
-    const req = {
-      method: route.method.toUpperCase(), path, url: path, route: { path: route.path },
-      params: { branding: brand, portal: 'rdmp', ...(action === 'queue' ? {} : { oid }) },
-      query: options.query ?? {}, body: options.body ?? (action === 'queue' ? {} : inputs[action]),
-      session: options.noSession ? {} : { passport: { user: id } },
-      // A stale session Admin role must never grant authority.
-      user: { id, username: 'stale', roles: f.users.admin.roles }, isAuthenticated: () => account !== 'anonymous',
-      headers: { 'x-redbox-api-version': '2.0', 'x-csrf-token': options.csrf ?? '' },
-    } as unknown as Sails.Req;
-    let status = 0;
-    let body: { data?: unknown; errors?: { code: string }[]; meta: { correlationId?: string } } | undefined;
-    const headers: Record<string, string> = {};
-    const res = {
-      status(value: number) { status = value; return this; },
-      set(values: object) { Object.assign(headers, values); return this; },
-      json(value: typeof body) { body = value; },
-      notFound() { status = 404; },
-    } as unknown as Sails.Res;
-    if (route.method === 'post' && options.csrf === undefined) {
-      const issue = { method: 'GET', session: req.session, csrfToken: () => '' };
-      require('@sailshq/csurf')()(issue, res, assert.ifError);
-      req.headers['x-csrf-token'] = issue.csrfToken();
+    const policy = httpPolicyFixture();
+    const scope = f.services.BrandingService.getBrand(brand);
+    assert.ok(scope);
+    policy.getBrand.resolves(scope);
+    const current = Object.values(f.users).find(user => user.id === id);
+    const actor = current && {
+      ...policy.actor, id, username: current.username,
+      roles: current.roles.map(role => ({ id: role.id, name: role.name, brandId: role.branding.id })),
+    };
+    policy.authenticate.resolves(actor ?? false);
+    const origin = 'https://portal.example';
+    const csrf = createHttpCsrf({ origins: [origin], authenticateBearer: sinon.stub().throws() });
+    const boundary = createFigshareBoundary({
+      csrf, portals: ['rdmp'], enabled: name => name === scope.name && f.config.administrationEnabled === true,
+      translate: (_brand, _language, key) => key,
+      diagnostic: correlationId => f.services.environment.log.error('Figshare administration request failed', { correlationId }),
+    });
+    const load = sinon.spy(f.operations.loadFigshareAdminRecord);
+    const domain = createWebAdministration({
+      ...f.operations, ...f.deps, loadFigshareAdminRecord: load,
+      storage: () => f.deps.records.getFigshareIntentStorage(), access: f.deps.records,
+      identity: {
+        userById: key => firstValueFrom(f.services.UsersService.getUserWithId(key)),
+        enabled: () => f.config.administrationEnabled === true,
+        adminId: value => f.services.RolesService.getAdminFromRoles(value.roles)?.id,
+      },
+      corrections: { ...f.operations, previewStore: () => previews },
+    });
+    const router = express.Router();
+    router.use(boundary.visibility);
+    router.use((req, _res, next) => {
+      Reflect.set(req, 'session', options.noSession ? {} : {
+        branding: brand, portal: 'rdmp', authenticationVersion: 6, passport: { user: id },
+      });
+      if (req.method === 'POST') req.headers['x-csrf-token'] = options.csrf ?? csrf.generateToken(req);
+      next();
+    });
+    router.use(boundary.beforePassportSession);
+    router.use((req, _res, next) => {
+      Reflect.set(req, 'user', actor);
+      Reflect.set(req, 'isAuthenticated', () => !!actor);
+      next();
+    });
+    mountFigshareRecords(router, {
+      boundary, administration: () => domain, adminId: () => f.services.RolesService.getAdminFromRoles(scope.roles)?.id,
+      policyConfiguration: portalHttpPolicies(), policies: createHttpPolicies({ ...policy.input, portals: ['rdmp'] }),
+    });
+    router.use(boundary.errors);
+    const query = new URLSearchParams();
+    for (const [key, value] of Object.entries(options.query ?? {})) {
+      if (Array.isArray(value)) for (const item of value) query.append(key + '[]', String(item));
+      else query.append(key, String(value));
     }
-    let authenticated = false;
-    await figshareAdminSession(req, res, () => { authenticated = true; });
-    if (authenticated) {
-      let valid = false;
-      validateApiContractRequest(req, res, () => { valid = true; });
-      if (valid) {
-        const controller = WebserviceControllerExports.FigshareAdminController as Record<Action, (r: Sails.Req, s: Sails.Res) => Promise<unknown>>;
-        await controller[action](req, res);
+    const server = express().use(router).listen(0, '127.0.0.1');
+    try {
+      await once(server, 'listening');
+      const address = server.address();
+      assert.ok(address && typeof address !== 'string');
+      const response = await fetch('http://127.0.0.1:' + address.port + path + '?' + query, {
+        method: route.method.toUpperCase(),
+        headers: { origin, 'content-type': 'application/json', 'x-redbox-api-version': '2.0' },
+        body: route.method === 'post' ? JSON.stringify(options.body ?? inputs[action as keyof typeof inputs]) : undefined,
+      });
+      const status = response.status;
+      const text = await response.text();
+      const body: { data?: unknown; errors?: { code: string }[]; meta: { correlationId?: string } } | undefined =
+        text ? JSON.parse(text) : undefined;
+      const headers = { 'Cache-Control': response.headers.get('Cache-Control') ?? '',
+        'X-Correlation-ID': response.headers.get('X-Correlation-ID') };
+
+      if (body) {
+        assert.match(headers['Cache-Control'], /no-store/);
+        assert.ok(!JSON.stringify(body).includes('sensitive storage details'));
+        if (status !== 200) {
+          assert.ok(body.meta.correlationId);
+          assert.equal(body.meta.correlationId, headers['X-Correlation-ID']);
+          assert.ok(!JSON.stringify(body).includes(oid));
+        }
       }
+      return { status, code: body?.errors?.[0]?.code, principal: load.firstCall?.args[0], body };
+    } finally {
+      await new Promise<void>(resolve => { server.close(() => resolve()); server.closeAllConnections(); });
     }
-    if (body) {
-      assert.match(headers['Cache-Control'], /no-store/);
-      assert.ok(!JSON.stringify(body).includes('sensitive storage details'));
-      if (status !== 200) {
-        assert.ok(body.meta.correlationId);
-        assert.equal(body.meta.correlationId, headers['X-Correlation-ID']);
-        assert.ok(!JSON.stringify(body).includes(oid));
-      }
-    }
-    return { status, code: body?.errors?.[0]?.code, req, body };
   }
 
   it('hides disabled routes before authentication, validation and store access', async () => {
@@ -325,7 +372,7 @@ mongoDescribe('Figshare administration web authority', function () {
 
   it('redacts unexpected storage failures and supplies a correlation reference', async () => {
     f.services.RecordsService.getMeta = async () => { throw new Error('sensitive storage details'); };
-    const log = f.services.sails.log;
+    const log = f.services.environment.log;
     log.error.resetHistory();
     const result = await call('inspect');
     assert.equal(result.status, 503);
@@ -333,7 +380,7 @@ mongoDescribe('Figshare administration web authority', function () {
     // Support can match the administrator's reference to a diagnostic that omits the cause's details.
     const entry = log.error.args.find(([message]: unknown[]) => message === 'Figshare administration request failed');
     assert.ok(entry);
-    assert.deepEqual(entry[1], { action: 'inspect', correlationId: result.body?.meta.correlationId, errorClass: 'Error' });
+    assert.deepEqual(entry, ['Figshare administration request failed', { correlationId: result.body?.meta.correlationId }]);
     assert.ok(!JSON.stringify(log.error.args).includes('sensitive storage details'));
   });
 
@@ -534,7 +581,7 @@ mongoDescribe('Figshare administration web authority', function () {
       const oid = adminOids.metadata;
       const body = await input(oid);
       const preview = await call('preview', { oid, body });
-      assert.deepEqual(getFigshareAdminPrincipal(preview.req), { user: f.users.admin, brandId: f.home.id });
+      assert.deepEqual(preview.principal, { user: f.users.admin, brandId: f.home.id });
       const data = reviewSchema.parse(preview.body?.data);
       assert.equal(data.actor, f.users.admin.username);
       assert.ok(Date.parse(data.expiresAt) > Date.now());
@@ -682,7 +729,7 @@ mongoDescribe('Figshare administration web authority', function () {
         assert.equal(response.status, 503);
         assert.equal(response.code, 'provider_unavailable');
       }
-      const log = f.services.sails.log;
+      const log = f.services.environment.log;
       const visible = JSON.stringify([data, failed.body, rejected.body, log.debug.args, log.warn.args, log.error.args]);
       for (const secret of [diagnostic, 'ReDBox draft', 'synthetic-hidden-draft', f.config.connection.token, resume.reason])
         assert.ok(!visible.includes(secret));
@@ -693,9 +740,9 @@ mongoDescribe('Figshare administration web authority', function () {
       const oid = adminOids.metadata;
       const { previewId } = await review(oid);
       const roles = f.users.admin.roles;
-      const change = FigshareSyncStore.prototype.change;
+      const change = f.store.change;
       try {
-        FigshareSyncStore.prototype.change = async function (...args) {
+        f.store.change = async function (...args) {
           await change.call(this, ...args);
           f.users.admin.roles = [];
           throw new Error('lost sync response');
@@ -705,7 +752,7 @@ mongoDescribe('Figshare administration web authority', function () {
         assert.deepEqual(result.body?.data, { state: 'unresolved' });
         assert.equal((await outcome(oid, previewId)).code, 'forbidden_role');
       } finally {
-        FigshareSyncStore.prototype.change = change;
+        f.store.change = change;
         f.users.admin.roles = roles;
       }
       const saved = await f.store.get(oid);
@@ -919,9 +966,15 @@ mongoDescribe('Figshare administration web authority', function () {
         for (const fileId of ['0', 'abc', '9007199254740992', 91.5, Decimal128.fromString('91')]) {
           const invalid = { ...f.receipt, key: 'invalid', fileId };
           for (const receipts of [[invalid], [f.receipt, invalid]]) {
-            await db.collection('figsharesync').updateOne({ oid }, { $set: { receipts } });
+            const rows = db.collection('figsharesync');
+            await rows.updateOne({ oid }, { $set: { receipts } });
+            const before = await rows.findOne({ oid }, { promoteValues: false });
             assert.equal((await inspect()).receipts[0].actionBlocks[action], 'file_identity_unknown');
             assert.equal((await call('preview', { oid, body: await input(action) })).code, 'file_identity_unknown');
+            if (fileId instanceof Decimal128) {
+              await assert.rejects(f.store.change(oid, () => {}), /plain JSON/);
+            }
+            assert.deepEqual(await rows.findOne({ oid }, { promoteValues: false }), before);
           }
         }
         assert.deepEqual(f.requests, []);
@@ -1166,13 +1219,13 @@ mongoDescribe('Figshare administration web authority', function () {
           const original = await f.store.get(oid);
           const { previewId } = reviewSchema.parse((await preview(oid, action)).body?.data);
           const evidence = (await f.store.get(source))![field];
-          await f.store.collection.updateOne({ oid }, { $set: { [field]: evidence } });
+          await f.collection.updateOne({ oid }, { $set: { [field]: evidence } });
           const changed = await f.store.get(oid);
           const requests = f.requests.length;
           assert.equal((await apply(oid, previewId)).code, 'stale_snapshot');
           assert.equal(f.requests.length, requests);
           assert.deepEqual(await f.store.get(oid), changed);
-          await f.store.collection.replaceOne({ oid }, original!);
+          await f.collection.replaceOne({ oid }, original!);
         }
       });
     }
@@ -1200,7 +1253,7 @@ mongoDescribe('Figshare administration web authority', function () {
       assert.equal((await preview(observed, 'relink')).code, 'account_mismatch');
       assert.deepEqual(f.requests.map(r => r.path), ['/account', '/account/articles/55', '/account', '/account']);
       f.remote.account.id--;
-      await f.store.collection.updateOne({ oid: observed }, { $set: { 'binding.namespace': 'https://elsewhere.invalid' } });
+      await f.collection.updateOne({ oid: observed }, { $set: { 'binding.namespace': 'https://elsewhere.invalid' } });
       assert.equal((await preview(observed, 'relink')).code, 'account_mismatch');
       assert.equal((await f.store.get(noRow))?.binding, undefined);
       assert.equal((await f.store.get(observed))?.binding?.articleId, '53');
@@ -1345,7 +1398,7 @@ mongoDescribe('Figshare administration web authority', function () {
         await f.store.initialise(oid, f.other.id);
         await db.collection('figsharesync').updateOne({ oid }, { $set: { namespace, articleId: Decimal128.fromString('55') } });
       }
-      await f.store.ensureIndexes();
+      await f.maintain();
       assert.equal((await preview(noRow, 'link')).status, 200);
       assert.equal((await apply(noRow, initial.previewId)).status, 200);
     });
@@ -1361,7 +1414,7 @@ mongoDescribe('Figshare administration web authority', function () {
         $unset: { namespaceKey: '', articleKey: '' },
         $set: { articleId: '053', 'binding.articleId': '053' }
       });
-      await f.store.ensureIndexes();
+      await f.maintain();
       assert.equal((await inspect(observed)).actionBlocks.relink, 'evidence_unmet');
       assert.equal((await preview(observed, 'relink')).code, 'evidence_unmet');
       assert.deepEqual(f.requests, []);
@@ -1543,7 +1596,7 @@ mongoDescribe('Figshare administration web authority', function () {
         const { previewId } = reviewSchema.parse((await preview(body)).body?.data);
         const fields = change === 'attempt' ? { 'pendingMetadata.attempt': 'replacement' } :
           change === 'article' ? { 'binding.articleId': '55' } : { 'work.sync.policies': [] };
-        await f.store.collection.updateOne({ oid }, { $set: fields });
+        await f.collection.updateOne({ oid }, { $set: fields });
         const before = await f.store.get(oid);
         assert.equal((await preview(body)).code, 'stale_snapshot');
         assert.equal((await apply(previewId)).code, 'stale_snapshot');
@@ -1679,7 +1732,7 @@ mongoDescribe('Figshare administration web authority', function () {
         const before = await f.store.get(oid);
         assert.ok(before?.publish);
         const publish = { ...before.publish, ...change };
-        await f.store.collection.updateOne({ oid }, { $set: { publish } });
+        await f.collection.updateOne({ oid }, { $set: { publish } });
         const result = await apply(previewId);
         assert.equal(result.status, 409);
         assert.equal(result.code, 'stale_snapshot');
@@ -1723,7 +1776,7 @@ mongoDescribe('Figshare administration web authority', function () {
         assert.equal(blocked.status, result.status);
         assert.equal(await db.collection('figshareadminpreview').countDocuments({ oid }), 1);
         assert.deepEqual(await f.store.get(oid), after);
-        const log = f.services.sails.log;
+        const log = f.services.environment.log;
         assert.doesNotMatch(JSON.stringify([result.body, recovered.body, blocked.body, log.error.args, log.warn.args]),
           /private-provider-message/);
       });
@@ -1742,7 +1795,7 @@ mongoDescribe('Figshare administration web authority', function () {
       await f.records.createIndex({ redboxOid: 1 }, { unique: true });
       const storage = f.services.RecordsService.getFigshareIntentStorage();
       Object.assign(storage, {
-        figshareQueueRecords: async (request: QueueRead) => mongoQueueRecords(f.records, request)
+        figshareQueueRecords: async (request: QueueRead) => mongoQueueRecords(f.records, request, f.syncDatabase(), f.deps.records)
       });
       client.on('commandStarted', capture);
     });
@@ -1766,6 +1819,7 @@ mongoDescribe('Figshare administration web authority', function () {
       assert.equal((await call('queue', { query: { brandId: 'south' } })).status, 400);
       assert.equal((await call('queue', { query: { limit: ['20'] } })).status, 400);
       assert.equal(sync.callCount, 0);
+      assert.equal(syncRead.callCount, 0);
     });
 
     it('validates a real paginated queue response against the generated OpenAPI contract', async () => {
@@ -1839,7 +1893,7 @@ mongoDescribe('Figshare administration web authority', function () {
             figshareQueueRecords: async () => [{ record, state: await f.store.get(id) }]
           });
         }
-        await f.store.collection.updateOne({ oid: id }, { $set: {
+        await f.collection.updateOne({ oid: id }, { $set: {
           status: 'repair_required', bindingConflict: true, waitingReason: 'duplicate_binding'
         } });
         const { rows, counts } = await page(filter);
@@ -1848,14 +1902,14 @@ mongoDescribe('Figshare administration web authority', function () {
         assert.equal(rows[0].articleId, '53');
         assert.equal(rows[0].operation, 'binding');
         assert.equal(rows[0].blockingReason, 'duplicate_binding');
-        await f.store.collection.updateOne({ oid: id }, { $unset: { bindingConflict: '' } });
+        await f.collection.updateOne({ oid: id }, { $unset: { bindingConflict: '' } });
         const filtered = await page(filter);
         assert.deepEqual(filtered.rows, []);
         assert.deepEqual(filtered.counts, { all: 0, needsRepair: 0, waiting: 0, synced: 0 });
         const [cleared] = (await page({ query: id })).rows;
         assert.equal(cleared.operation, null);
         assert.equal(cleared.blockingReason, 'repair_required');
-        await f.store.collection.updateOne({ oid: id }, { $set: { bindingConflict: true, waitingReason: 'invalid_article_id' } });
+        await f.collection.updateOne({ oid: id }, { $set: { bindingConflict: true, waitingReason: 'invalid_article_id' } });
         assert.deepEqual((await page(filter)).rows, []);
         assert.equal((await page({ query: id })).rows[0].blockingReason, 'evidence_unmet');
       });
@@ -1880,10 +1934,10 @@ mongoDescribe('Figshare administration web authority', function () {
     });
 
     it('does not reveal wrong-brand state, stale title matches or totals through the queue', async () => {
-      await f.store.collection.updateOne({ oid: oid.metadata }, { $set: { brandId: f.other.id } });
+      await f.collection.updateOne({ oid: oid.metadata }, { $set: { brandId: f.other.id } });
       assert.equal((await page({ query: oid.metadata })).total, 0);
       Object.assign(f.services.RecordsService.getFigshareIntentStorage(), {
-        figshareQueueRecords: async (request: QueueRead) => mongoQueueRecords(f.records, { ...request, filters: {} })
+        figshareQueueRecords: async (request: QueueRead) => mongoQueueRecords(f.records, { ...request, filters: {} }, f.syncDatabase(), f.deps.records)
       });
       assert.equal((await page({ query: 'obsolete' })).total, 0);
       assert.deepEqual((await page({}, 'viewer')).counts, { all: 0, needsRepair: 0, waiting: 0, synced: 0 });
@@ -1895,11 +1949,11 @@ mongoDescribe('Figshare administration web authority', function () {
         const states = remote.collection('figsharesync');
         const draft = await f.store.get(oid.draft);
         assert.ok(draft?.create);
-        await states.insertMany(await f.store.collection.find().toArray());
+        await states.insertMany(await f.collection.find().toArray());
         await f.records.updateOne({ redboxOid: oid.draft }, { $set: { 'metadata.title': 'Project ' + draft.create.token } });
-        await f.store.collection.deleteMany({});
+        await f.collection.deleteMany({});
         await f.store.initialise(oid.noRow, f.home.id);
-        f.services.FigshareSync.getDatastore = () => ({ manager: remote });
+        sync.returns(remote);
         const exact = await page({ query: oid.draft });
         assert.equal(exact.rows[0].hasSyncRow, true);
         assert.equal(exact.rows[0].title, null);
@@ -1959,13 +2013,13 @@ mongoDescribe('Figshare administration web authority', function () {
       const receipt = upload.receipts[0];
       const files = { operation: 'files', query: 'Study', limit: '1' };
       for (const state of ['available', 'removed'] as const) {
-        await f.store.collection.updateMany({ oid: /^file-/ }, { $set: {
+        await f.collection.updateMany({ oid: /^file-/ }, { $set: {
           receipts: [{ ...receipt, state }], ...(state === 'removed' && { binding: upload.binding })
         } });
         assert.equal((await page(files)).total, 0);
         assert.deepEqual(reads.map(read => read.commandName), ['aggregate']);
       }
-      await f.store.collection.updateOne({ oid: ids[0] }, { $set: { waitingReason: 'uploads' } });
+      await f.collection.updateOne({ oid: ids[0] }, { $set: { waitingReason: 'uploads' } });
       assert.deepEqual((await page(files)).rows.map(row => row.oid), [ids[0]]);
     });
 
@@ -1973,14 +2027,14 @@ mongoDescribe('Figshare administration web authority', function () {
       let remote: Db;
       beforeEach(async () => {
         remote = client.db('split_' + randomUUID());
-        await remote.collection('figsharesync').insertMany(await f.store.collection.find().toArray());
+        await remote.collection('figsharesync').insertMany(await f.collection.find().toArray());
         await ensureFigshareQueueIndexes(db, 'records', remote);
       });
       afterEach(async () => { await remote.dropDatabase(); });
 
       for (const split of [true, false]) it('finds historical numeric article IDs without a title hit, split=' + split, async () => {
         const manager = split ? remote : db;
-        f.services.FigshareSync.getDatastore = () => ({ manager });
+        sync.returns(manager);
         const states = manager.collection('figsharesync');
         for (const articleId of [new Int32(53), Long.fromNumber(53), new Double(53)]) {
           await states.updateOne({ oid: oid.observed }, { $set: { articleId, 'binding.articleId': articleId } });
@@ -1993,7 +2047,7 @@ mongoDescribe('Figshare administration web authority', function () {
       });
 
       it('makes a malformed article hit indistinguishable from absence without edit access', async () => {
-        f.services.FigshareSync.getDatastore = () => ({ manager: remote });
+        sync.returns(remote);
         const query = { query: '813' };
         const empty = await page(query);
         const id = 'hidden';
@@ -2016,17 +2070,17 @@ mongoDescribe('Figshare administration web authority', function () {
       it('matches Unicode titles identically across split and shared storage', async () => {
         for (const [title, query] of [['İstanbul', 'i\u0307stanbul'], ['Cafe\u0301', 'CAFÉ'], ['Kelvin', 'kelvin']]) {
           await f.records.updateOne({ redboxOid: oid.observed }, { $set: { 'metadata.title': title } });
-          f.services.FigshareSync.getDatastore = () => ({ manager: remote });
+          sync.returns(remote);
           const result = await page({ query });
           assert.deepEqual(result.rows.map(row => row.oid), [oid.observed]);
-          f.services.FigshareSync.getDatastore = () => ({ manager: db });
+          sync.returns(db);
           assert.deepEqual(await page({ query }), result);
         }
       });
 
       it('skips a malformed revision regardless of a hidden title hit on either layout', async () => {
         for (const manager of [remote, db]) {
-          f.services.FigshareSync.getDatastore = () => ({ manager });
+          sync.returns(manager);
           await manager.collection('figsharesync').updateOne({ oid: oid.draft }, { $set: { revision: -1 } });
           const query = { query: 'secretword' };
           await f.records.updateOne({ redboxOid: oid.draft }, { $set: { 'metadata.title': 'ReDBox draft otherword' } });
@@ -2039,7 +2093,7 @@ mongoDescribe('Figshare administration web authority', function () {
       });
 
       for (const early of [false, true]) it('restarts after the entire boundary loses access, early match=' + early, async () => {
-        f.services.FigshareSync.getDatastore = () => ({ manager: remote });
+        sync.returns(remote);
         await f.records.deleteMany({});
         const data = Array.from({ length: 1001 }, (_, i) => study(i, (early && i === 0) || i === 1000 ? 'Needle' : 'Other'));
         await f.records.insertMany(data);
@@ -2067,7 +2121,7 @@ mongoDescribe('Figshare administration web authority', function () {
       });
 
       it('retreats past a legacy OID that would invalidate the scan cursor', async () => {
-        f.services.FigshareSync.getDatastore = () => ({ manager: remote });
+        sync.returns(remote);
         await f.records.deleteMany({});
         const data = Array.from({ length: 10001 }, (_, i) => study(i));
         data[9999].redboxOid += ' legacy';
@@ -2085,7 +2139,7 @@ mongoDescribe('Figshare administration web authority', function () {
       });
 
       it('keeps a denied article hit out of the 1,000-candidate search budget', async () => {
-        f.services.FigshareSync.getDatastore = () => ({ manager: remote });
+        sync.returns(remote);
         await f.records.insertMany(Array.from({ length: 1000 }, (_, i) => study(i)));
         const query = { query: '813' };
         const empty = await page(query);
@@ -2101,7 +2155,7 @@ mongoDescribe('Figshare administration web authority', function () {
       });
 
       it('never charges a redacted draft title as an extra search hit at the budget boundary', async () => {
-        f.services.FigshareSync.getDatastore = () => ({ manager: remote });
+        sync.returns(remote);
         await f.records.insertMany(Array.from({ length: 1000 }, (_, i) => study(i)));
         const empty = await page({ query: '813' });
         assert.equal(empty.total, 0);
@@ -2113,7 +2167,7 @@ mongoDescribe('Figshare administration web authority', function () {
       });
 
       it('does not fail or reveal the denied 1,000th key among 1,001 raw title matches', async () => {
-        f.services.FigshareSync.getDatastore = () => ({ manager: remote });
+        sync.returns(remote);
         const rows = Array.from({ length: 1001 }, (_, i) => study(i));
         const denied = rows.splice(999, 1)[0];
         await f.records.insertMany(rows);
@@ -2126,7 +2180,7 @@ mongoDescribe('Figshare administration web authority', function () {
       });
 
       it('redacts a pending attempt committed between binding discovery and record hydration', async () => {
-        f.services.FigshareSync.getDatastore = () => ({ manager: remote });
+        sync.returns(remote);
         const attempt = randomUUID();
         const find = f.records.find.bind(f.records);
         const stub = sinon.stub(f.records, 'find').callsFake((filter, options) => {
@@ -2152,7 +2206,7 @@ mongoDescribe('Figshare administration web authority', function () {
       });
 
       it('bounds reads across 10,000 unrelated records and continues past an empty scan window', async () => {
-        f.services.FigshareSync.getDatastore = () => ({ manager: remote });
+        sync.returns(remote);
         const data = Array.from({ length: 10200 }, (_, i) => ({
           redboxOid: 'item-' + String(i).padStart(5, '0'), metaMetadata: { brandId: f.home.id },
           authorization: { edit: ['admin'] }, metadata: { title: 'Other' }
@@ -2219,7 +2273,7 @@ mongoDescribe('Figshare administration web authority', function () {
           ...template, _id: new ObjectId(), oid: id,
           binding: { ...template.binding!, articleId: index % 2 && !(index % 3) ? '53' : '61' }
         })).reverse());
-        f.services.FigshareSync.getDatastore = () => ({ manager: remote });
+        sync.returns(remote);
         let cursor: string | null = null;
         const ordered: string[] = [];
         for (const count of [2, 2, 1]) {
@@ -2245,7 +2299,7 @@ mongoDescribe('Figshare administration web authority', function () {
       const template = (await f.store.get(oid.publication))!;
       await f.records.insertMany(unrelated.map(redboxOid => ({ redboxOid, metaMetadata: { brandId: f.home.id },
         metadata: { title: 'Unrelated' }, authorization: { edit: ['admin'] } })));
-      await f.store.collection.insertMany(unrelated.map((id, index) => {
+      await f.collection.insertMany(unrelated.map((id, index) => {
         const articleId = String(1000 + index);
         return { ...template, _id: new ObjectId(), oid: id, articleId, articleKey: articleId, binding: { ...template.binding!, articleId } };
       }));
@@ -2283,7 +2337,7 @@ mongoDescribe('Figshare administration web authority', function () {
       await f.records.updateOne({ redboxOid: 'hidden' }, { $set: { authorization: {} } });
       for (const id of ['51', 'a', 'hidden']) {
         const binding = { articleId: '51', namespace: 'https://' + id + '.invalid', accountId: '1', ownerId: '2' };
-        await f.store.collection.updateOne({ oid: id }, { $set: { binding } });
+        await f.collection.updateOne({ oid: id }, { $set: { binding } });
       }
       const first = await page({ query: '51', limit: '2' });
       assert.deepEqual(first.rows.map(row => row.oid), ['51', 'a']);
@@ -2320,7 +2374,7 @@ mongoDescribe('Figshare administration web authority', function () {
 
     async function insert(ids: string[], status: 'synced' | 'waiting' | 'repair_required', authorization: object = { edit: ['admin'] }) {
       const source = await f.store.get(oid.observed);
-      await f.store.collection.insertMany(ids.map(id => ({
+      await f.collection.insertMany(ids.map(id => ({
         ...source!, _id: new ObjectId(), oid: id, status, binding: undefined, namespace: undefined, articleId: undefined, namespaceKey: undefined, articleKey: undefined,
         publish: undefined, publication: 'private' as const
       })));
@@ -2383,7 +2437,7 @@ mongoDescribe('Figshare administration web authority', function () {
       const storage = f.services.RecordsService.getFigshareIntentStorage();
       Object.assign(storage, { figshareQueueRecords: async (request: QueueRead) => {
         await f.store.change('a', state => { state.status = 'repair_required'; });
-        return mongoQueueRecords(f.records, request);
+        return mongoQueueRecords(f.records, request, f.syncDatabase(), f.deps.records);
       } });
       const changed = await page({ query: 'Study' });
       assert.deepEqual(changed.rows.map(r => r.oid), ['a', 'b', 'c']);
@@ -2398,12 +2452,17 @@ mongoDescribe('Figshare administration web authority', function () {
         const cursor = Buffer.from(JSON.stringify({ ...position, ...extra })).toString('base64url');
         assert.equal((await call('queue', { query: { cursor, limit: '1' } })).status, 400);
       }
-      const path = require.resolve('../../../src/services/figshare-v2/admin-queue');
+      const path = require.resolve('../../../src/services/figshare-v2/owned-admin-queue');
       const cached = require.cache[path];
       try {
         delete require.cache[path];
-        const fresh: typeof import('../../../src/services/figshare-v2/admin-queue') = require(path);
-        const next = await fresh.listFigshareQueue({ user: f.users.admin, brandId: f.home.id },
+        const fresh: typeof import('../../../src/services/figshare-v2/owned-admin-queue') = require(path);
+        const list = fresh.createAdminQueue({
+          ...f.operations, ...f.deps, configurationUnavailable, queueSummary,
+          storage: () => f.deps.records.getFigshareIntentStorage(),
+          allowed: (request, record) => queueRecordAllowed(request, record, f.deps.records),
+        });
+        const next = await list({ user: f.users.admin, brandId: f.home.id },
           { limit: '1', cursor: first.nextCursor });
         assert.equal(next.rows[0].oid, oid.metadata);
       } finally { require.cache[path] = cached; }
@@ -2485,28 +2544,32 @@ mongoDescribe('Figshare administration web authority', function () {
   });
 
   describe('local inspection and read-only draft reconciliation', () => {
-    let originalQueue: unknown;
-    let enqueue: sinon.SinonSpy;
-    beforeEach(() => {
-      readsAllowed = true;
-      originalQueue = Reflect.get(globalThis, 'AgendaQueueService');
-      enqueue = sinon.spy();
-      Reflect.set(globalThis, 'AgendaQueueService', { scheduleUnique: enqueue });
-    });
-    afterEach(() => {
-      if (originalQueue === undefined) Reflect.deleteProperty(globalThis, 'AgendaQueueService');
-      else Reflect.set(globalThis, 'AgendaQueueService', originalQueue);
-      assert.equal(enqueue.callCount, 0);
-    });
+    const writes: string[] = [];
+    const captureWrites = (event: CommandStartedEvent) => {
+      if (['insert', 'update', 'delete', 'findAndModify', 'bulkWrite'].includes(event.commandName)) writes.push(event.commandName);
+    };
+    beforeEach(() => { readsAllowed = true; });
+
     const persisted = async () => ({
       records: await f.records.find().sort({ redboxOid: 1 }).toArray(),
-      rows: await f.store.collection.find().sort({ oid: 1 }).toArray()
+      rows: await f.collection.find().sort({ oid: 1 }).toArray()
     });
     async function read(oid: string, snapshot?: string) {
       const before = await persisted();
       const at = f.requests.length;
-      const result = snapshot === undefined ? await call('inspect', { oid }) :
-        await call('reconcile', { oid, body: { snapshot } });
+      writes.length = 0;
+      client.on('commandStarted', captureWrites);
+      f.syncClient.on('commandStarted', captureWrites);
+      let result: Awaited<ReturnType<typeof call>>;
+      try {
+        result = snapshot === undefined ? await call('inspect', { oid }) :
+          await call('reconcile', { oid, body: { snapshot } });
+      } finally {
+        client.off('commandStarted', captureWrites);
+        f.syncClient.off('commandStarted', captureWrites);
+        assert.deepEqual(writes, [], 'read-only requests must not enqueue work or write to Mongo');
+      }
+
       assert.deepEqual(await persisted(), before, 'inspection and reconciliation must preserve records, work counters and evidence');
       if (snapshot === undefined) assert.equal(f.requests.length, at, 'local inspection contacted Figshare');
       return result;
@@ -2526,7 +2589,7 @@ mongoDescribe('Figshare administration web authority', function () {
       for (const [category, expected] of [
         ['http:401', 'permissions'], ['http:403', 'permissions'], ['http:500', 'http'], ['http:transport', 'transport']
       ]) {
-        await f.store.collection.updateOne({ oid }, { $set: { 'error.category': category } });
+        await f.collection.updateOne({ oid }, { $set: { 'error.category': category } });
         assert.equal((await inspect(oid)).history.workerObservation?.errorCategory, expected);
       }
     });
@@ -2611,7 +2674,7 @@ mongoDescribe('Figshare administration web authority', function () {
       assert.equal(panel.history.corrections[1].legacy, true);
       assert.equal(panel.history.workerObservation?.observedAt, f.intent.requestedAt);
       assert.doesNotMatch(JSON.stringify(panel), /operator-0"|899994|internal-attempt/);
-      const publicSummary = await figshareLiveSummary(oid, (await f.records.findOne({ redboxOid: oid }))!);
+      const publicSummary = await f.operations.figshareLiveSummary(oid, (await f.records.findOne({ redboxOid: oid }))!);
       assert.ok(publicSummary);
       assert.doesNotMatch(JSON.stringify(publicSummary), /operator-|case-10|Support case|snapshot|corrections|receiptRef|availableActions|actionBlocks/);
     });
@@ -2659,8 +2722,10 @@ mongoDescribe('Figshare administration web authority', function () {
       const names = ['measurements.tar.gz', 'release.v2.csv', 'sample.csv',
         localId + '.v2.csv', f.config.connection.token + '.tar.gz', 'private/release.v2.csv'];
       await f.store.change(oid, row => {
+        const initial = { ...f.receipt };
+        delete initial.fileId;
         row.receipts = names.map((name, index) => ({
-          ...f.receipt, name, state: 'initialising', key: randomUUID(), localId: index ? randomUUID() : localId, fileId: undefined
+          ...initial, name, state: 'initialising', key: randomUUID(), localId: index ? randomUUID() : localId
         }));
       });
       const { receipts } = await inspect(oid);
@@ -2677,10 +2742,10 @@ mongoDescribe('Figshare administration web authority', function () {
       assert.equal(panel.actionBlocks.relink, 'active_receipts_block_relink');
       assert.deepEqual(choice.actionBlocks, { 'bind-file': null, 'resume-upload': null });
       const actor = { user: f.users.admin, brandId: f.home.id };
-      const view = await loadAdminView(actor, oid, panel.snapshot);
+      const view = await f.operations.loadAdminView(actor, oid, panel.snapshot);
       assert.equal(resolveAdminReceipt(view, choice.receiptRef).key, f.receipt.key);
       await f.store.change(adminOids.observed, s => { s.receipts = [{ ...f.receipt, articleId: '53' }]; });
-      const other = await loadAdminView(actor, adminOids.observed);
+      const other = await f.operations.loadAdminView(actor, adminOids.observed);
       assert.throws(() => resolveAdminReceipt(other, choice.receiptRef), /receipt_mismatch/);
       await f.store.change(oid, s => {
         s.receipts[0].state = 'deleting';
@@ -2692,7 +2757,7 @@ mongoDescribe('Figshare administration web authority', function () {
       assert.equal(changed.actionBlocks['bind-file'], 'pending_file_delete');
       assert.equal(changed.actionBlocks['resume-upload'], 'pending_file_delete');
       assert.doesNotMatch(JSON.stringify(changed), /587600|876551|other-key/);
-      await assert.rejects(loadAdminView(actor, oid, panel.snapshot), /stale_snapshot/);
+      await assert.rejects(f.operations.loadAdminView(actor, oid, panel.snapshot), /stale_snapshot/);
     });
 
     it('blocks missing policy and excludes link or removed receipts from upload repair', async () => {
@@ -2871,6 +2936,7 @@ mongoDescribe('Figshare administration web authority', function () {
           if (event.commandName === 'find' && (filter.oid?.$ne || filter.redboxOid?.$ne)) reads.push(event);
         };
         client.on('commandStarted', capture);
+        f.syncClient.on('commandStarted', capture);
         try {
           const response = await reconcile();
           assert.equal(response.status, 422);
@@ -2891,6 +2957,7 @@ mongoDescribe('Figshare administration web authority', function () {
           }
           return reads.map(e => JSON.stringify(e.command.filter)).sort();
         } finally {
+          f.syncClient.off('commandStarted', capture);
           client.off('commandStarted', capture);
         }
       }
@@ -2985,7 +3052,7 @@ mongoDescribe('Figshare administration web authority', function () {
 
     it('keeps provider diagnostics and provisional titles out of administrative logs', async () => {
       f.remote.hidden = false;
-      const log = f.services.sails.log;
+      const log = f.services.environment.log;
       const token = (await f.store.get(adminOids.draft))!.create!.token;
       const diagnostic = randomUUID();
       f.remote.failures.set('/account/articles/50', {
@@ -3001,20 +3068,20 @@ mongoDescribe('Figshare administration web authority', function () {
     it('recomputes opaque choices on independent nodes without a shared session signing secret', async () => {
       const oid = adminOids.upload;
       const actor = { user: f.users.admin, brandId: f.home.id };
-      const id = require.resolve('../../../src/services/figshare-v2/admin-inspection');
+      const id = require.resolve('../../../src/services/figshare-v2/owned-inspection');
       const cached = require.cache[id];
-      const config = f.services.sails.config;
-      config.session = false;
-      config.redboxSession = { secret: 'synthetic-session-one' };
+      const config = Object.assign(f.services.environment.config, { session: false, redboxSession: { secret: 'synthetic-session-one' } });
       const first = await inspect(oid);
       const second = await inspect(oid);
       assert.notEqual(first.snapshot, second.snapshot);
       assert.notEqual(first.receipts[0].receiptRef, second.receipts[0].receiptRef);
       try {
         delete require.cache[id];
-        config.redboxSession.secret = 'synthetic-session-two';
-        const node: typeof import('../../../src/services/figshare-v2/admin-inspection') = require(id);
-        assert.notEqual(node.loadAdminView, loadAdminView);
+        config.redboxSession = { secret: 'synthetic-session-two' };
+        const fresh: typeof import('../../../src/services/figshare-v2/owned-inspection') = require(id);
+        const node = { ...fresh, ...fresh.createInspection({ ...f.operations, ...f.deps, refresh: async () => actor }) };
+        assert.notEqual(node.loadAdminView, f.operations.loadAdminView);
+
         const view = await node.loadAdminView(actor, oid, first.snapshot);
         assert.equal(node.resolveAdminReceipt(view, first.receipts[0].receiptRef).key, f.receipt.key);
         assert.throws(() => node.resolveAdminReceipt(view, second.receipts[0].receiptRef), /receipt_mismatch/);
@@ -3027,7 +3094,7 @@ mongoDescribe('Figshare administration web authority', function () {
 
     it('distinguishes a confirmed duplicate from invalid IDs without relaxing correction blocks', async () => {
       const oid = adminOids.observed;
-      await f.store.collection.updateOne({ oid }, { $set: {
+      await f.collection.updateOne({ oid }, { $set: {
         bindingConflict: true, status: 'repair_required', waitingReason: 'duplicate_binding'
       } });
       const duplicate = await inspect(oid);
@@ -3035,7 +3102,7 @@ mongoDescribe('Figshare administration web authority', function () {
       assert.equal(duplicate.summary.nextAction, 'inspect');
       assert.deepEqual(duplicate.availableActions, ['inspect']);
       assert.equal(duplicate.actionBlocks.relink, 'evidence_unmet');
-      await f.store.collection.updateOne({ oid }, { $set: { waitingReason: 'invalid_article_id', 'binding.articleId': '053' } });
+      await f.collection.updateOne({ oid }, { $set: { waitingReason: 'invalid_article_id', 'binding.articleId': '053' } });
       const invalid = await inspect(oid);
       assert.equal(invalid.summary.blockingReason, 'evidence_unmet');
       assert.deepEqual(invalid.actionBlocks, duplicate.actionBlocks);
@@ -3043,14 +3110,14 @@ mongoDescribe('Figshare administration web authority', function () {
 
     it('keeps a cleared duplicate in worker history without warning about the bound article', async () => {
       const oid = adminOids.observed;
-      await f.store.collection.updateOne({ oid }, { $set: { status: 'repair_required', waitingReason: 'duplicate_binding' } });
+      await f.collection.updateOne({ oid }, { $set: { status: 'repair_required', waitingReason: 'duplicate_binding' } });
       const cleared = await inspect(oid);
       assert.equal(cleared.summary.blockingReason, 'repair_required');
       assert.equal(cleared.history.workerObservation?.waitingReason, 'duplicate_binding');
       assert.deepEqual(cleared.availableActions, ['inspect', 'resume', 'relink']);
 
       // Migration also records duplicate waits on unbound articles, without a conflict flag.
-      await f.store.collection.updateOne({ oid }, { $unset: { binding: '', articleId: '' } });
+      await f.collection.updateOne({ oid }, { $unset: { binding: '', articleId: '' } });
       assert.equal((await inspect(oid)).summary.blockingReason, 'duplicate_binding');
     });
 

@@ -4,16 +4,9 @@ networks:
   main:
 
 x-rbportal-env: &rbportal-env
-  - NODE_ENV=integrationtest
-  - NODE_PATH=/opt/redbox-portal/node_modules:/opt/redbox-portal/node_modules/@researchdatabox/redbox-core/node_modules
-  - PORT=1500
-  - sails_redbox__mochaTesting=true
-  - sails_security__csrf=false
-  - LOAD_DEFAULT_FORMS=true
-  - sails_brandingConfigurationDefaults__auth__local__default__token=6b088b4d-d54c-470c-8568-2f2695fcdab9
-  - sails_brandingConfigurationDefaults__pdfgen__token=6b088b4d-d54c-470c-8568-2f2695fcdab9
-  - CI=${CI:-false}
-  - RBPORTAL_COVERAGE_DIR=/tmp/coverage/mocha
+  - NODE_ENV=production
+  - REDBOX_PORT=1500
+  - REDBOX_APPLICATION_CONFIG=/pdf-fixtures/deployment.cjs
 
 x-rbportal-depends: &rbportal-depends
   mongodb:
@@ -23,11 +16,11 @@ x-rbportal-depends: &rbportal-depends
 
 services:
   bruno:
-    image: node:24.22.1-bookworm
+    image: node:26.15.1-bookworm@sha256:46b1474ea201f33d5e7e48161021d9951de265d886ec0e638ebfb430ac3e84be
     pull_policy: "missing"
     volumes:
       - "../../.tmp/junit/backend-bruno:/opt/junit/backend-bruno"
-      - "../../test/bruno:/opt/bruno-tests"
+      - "../../test/bruno:/opt/bruno-tests:ro"
     working_dir: /opt/bruno-tests
     depends_on:
       redboxportal:
@@ -37,7 +30,7 @@ services:
         aliases:
           - bruno
     entrypoint: >-
-      /bin/sh -lc "cd /opt/bruno-tests &&
+      /bin/sh -lc "cp -R /opt/bruno-tests /tmp/pdf-bruno && cd /tmp/pdf-bruno &&
       npm ci --ignore-scripts &&
       node_modules/.bin/bru run
       --env test
@@ -49,65 +42,83 @@ services:
     build:
       context: ../../../..
       dockerfile: Dockerfile
-      target: runtime_pdfgen
+      target: rehearsal
     ports:
-      - "1500:1500"
+      - "127.0.0.1:1500:1500"
     volumes:
-      - "../../:/opt/redbox-portal/node_modules/@researchdatabox/sails-hook-redbox-pdfgen:delegated"
-      - "./recordtype.config.js:/opt/redbox-portal/node_modules/@researchdatabox/redbox-core/dist/config/recordtype.config.js:delegated"
+      - "./:/pdf-fixtures:ro"
+      - "pdf-attachments:/attachments"
     depends_on: *rbportal-depends
     expose:
       - "1500"
     healthcheck:
-      test: ["CMD-SHELL", "curl --fail http://localhost:1500/default/rdmp/home"]
-      interval: "10s"
-      timeout: "5s"
-      retries: 10
-      start_period: "60s"
+      test: ["CMD", "curl", "-fsS", "http://localhost:1500/readyz"]
+      interval: 10s
+      timeout: 5s
+      retries: 18
+      start_period: 60s
     environment: *rbportal-env
     networks:
       main:
         aliases:
           - redboxportal
           - rbportal
+    # Only the empty volume needs root. Drop privileges before reading fixture or application code.
+    user: "0:0"
     init: true
-    entrypoint: >-
-      /bin/bash -c "set -x;
-      cd /opt/redbox-portal &&
-      node --enable-source-maps app.js;"
+    entrypoint:
+      - /usr/local/bin/node
+      - -e
+      - |
+        const fs = require('node:fs');
+        fs.chownSync('/attachments', 1000, 1000);
+        process.setgroups([]);
+        process.setgid('node');
+        process.setuid('node');
+        if (process.getuid() !== 1000 || process.getgid() !== 1000) throw Error('Unexpected node account');
+        for (const path of ['staging', 'primary', 'figshare']) {
+          const dir = '/attachments/' + path;
+          fs.mkdirSync(dir, {recursive: true, mode: 0o700});
+          fs.accessSync(dir, fs.constants.W_OK | fs.constants.X_OK);
+        }
+        process.env.HOME = '/home/node';
+        process.env.REDBOX_SESSION_SECRET = require('node:crypto').randomBytes(48).toString('hex');
+        process.execve('/bin/sh', ['sh', '-ec',
+          'node app.express.cjs --maintenance=indexes:ensure && exec node --enable-source-maps app.express.cjs'
+        ], process.env);
 
   mongodb:
-    image: mongo:7
+    volumes:
+      - "../../../../support/resources/mongodb-persistence-indexes.js:/docker-entrypoint-initdb.d/20-persistence-indexes.js:ro"
+    ulimits:
+      nofile: { soft: 64000, hard: 64000 }
+    image: mongo:9.0.4@sha256:dc28ed5a9d0fc616903c3f463bb1e53b92b49f441721b91926e87d90bf957ce8
     networks:
       main:
         aliases:
           - mongodb
-    ports:
-      - "27017:27017"
     healthcheck:
-      test: ["CMD-SHELL", 'echo ''db.runCommand("ping").ok'' | mongosh']
-      interval: "10s"
-      timeout: "5s"
+      test: ['CMD', 'mongosh', '--quiet', '--host', 'mongodb', '--eval', 'quit(db.adminCommand({ping:1}).ok === 1 ? 0 : 1)']
+      interval: 10s
+      timeout: 5s
       retries: 10
-      start_period: "30s"
+      start_period: 30s
 
   solr:
-    image: solr:8.11.1
+    image: solr:10.0.0@sha256:c2a983cd9a5759c3b802b7b47f48b5cfae2b34d63a9444d62730fdbdb1b5308b
     expose:
       - "8983"
-    ports:
-      - "8983:8983"
     healthcheck:
-      test: ["CMD-SHELL", "curl --fail http://localhost:8983"]
-      interval: "10s"
-      timeout: "5s"
-      retries: 10
-      start_period: "30s"
+      test: ["CMD", "curl", "-fsS", "http://localhost:8983/solr/redbox/select?q=*:*&rows=0"]
+      interval: 10s
+      timeout: 5s
+      retries: 15
+      start_period: 30s
     networks:
       main:
         aliases:
           - solr
-    entrypoint:
-      - docker-entrypoint.sh
-      - solr-precreate
-      - redbox
+    command: [solr-precreate, redbox]
+
+volumes:
+  pdf-attachments:

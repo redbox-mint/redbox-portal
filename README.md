@@ -21,27 +21,29 @@ The [Queensland Cyber Infrastructure Foundation](http://www.qcif.edu.au) (QCIF) 
 
 ### Prerequisites
 
-- Node.js (v24.x recommended)
+- Node.js `26.15.1` and npm `11.20.0` (`nvm install && nvm use` at the repository root)
 - Docker & Docker Compose
 
 ### Development using Docker
 
 1.  **Install Dependencies**:
     ```bash
-    npm ci
+    npm ci --ignore-scripts --strict-peer-deps
     npm run compile:all
     ```
 2.  **Start Dev Environment**:
     ```bash
+    export REDBOX_SESSION_SECRET="$(openssl rand -hex 32)"
     npm run dev:run
     ```
     This spins up the application and dependencies (MongoDB, etc.) using Docker Compose.
 
-Set `STARTUP_TIMING=true` in the app process environment to log elapsed time from
-process start through module loading, shim generation, and completion of the Sails
-lift. Use `STARTUP_TIMING=true npm run dev:run` for the Docker development stack,
-or `STARTUP_TIMING=true node app.js` with the usual database configuration.
-`SHIM_VERBOSE=true` adds loader details.
+Keep the session secret in your private development environment across restarts.
+The host runs `app.express.cjs`; check `/healthz` for liveness and `/readyz` for
+completed initialization. Use `npm run debug` with explicit deployment
+configuration for Node inspector diagnostics. See the
+[development workflow](support/development/README.md) for image mode, logs,
+configuration and existing-volume index preparation.
 
 ### Running Tests
 
@@ -53,20 +55,32 @@ For detailed testing instructions, see [support/wiki/ReDBox-Automated-Tests.md](
 
 ## Response compression
 
-Production defaults to `http.compression.enabled: false` and expects nginx (or
-another reverse proxy) to compress responses. Development, including the Docker
-development environment, defaults to app compression enabled.
+Configure compression at the reverse proxy. Preserve streaming and attachment
+exclusions. The old Sails compression environment switch and generated
+production config file are outside the v6 configuration interface.
 
-For a production deployment without a compressing proxy, set
-`http: { compression: { enabled: true } }` in `config/env/production.js`, or set
-`sails_http__compression__enabled=true`. Set the same option to `false` to disable
-app compression in development. Both boolean config values and the environment
-strings `true` / `false` are supported. Streaming responses and attachments keep
-their existing compression exclusions.
+## MongoDB queue upgrades
 
-## Support
+Earlier Agenda workers could create duplicate recurring jobs during concurrent
+startup. The queue leaves existing jobs in place, so duplicates can still run.
+To find affected names, run this read-only aggregation in the queue database
+using the configured collection (default `agendaJobs`).
 
-For more information, visit the [Redbox Portal Wiki](https://github.com/redbox-mint/redbox-portal/wiki).
+```javascript
+db.agendaJobs.aggregate([
+  { $match: { type: 'single' } },
+  { $group: { _id: '$name', count: { $sum: 1 } } },
+  { $match: { count: { $gt: 1 } } }
+])
+```
+
+Before reconciling a name, drain all workers and stop registrations. Back up
+the collection and inspect each matching job's payload, schedule, lock and
+execution history. Resolve any outstanding deliveries with the job owner.
+Retain the intended schedule and archive confirmed redundant rows by ID only
+after verifying no active locks remain. Repeat the check before restarting.
+The unique index covers new recurring jobs. Leave the internal
+`redboxRegistered` field unchanged on existing rows.
 
 ## Queued Figshare synchronisation
 

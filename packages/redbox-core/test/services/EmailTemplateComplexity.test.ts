@@ -4,25 +4,29 @@ import { join } from 'node:path';
 import * as sinon from 'sinon';
 import { handlebarsInstance } from '@researchdatabox/sails-ng-common';
 import { scanEmailTemplateComplexity } from '../../src/utilities/EmailTemplateComplexity';
-import { Services, validateEmailTemplate } from '../../src/services/EmailTemplateService';
-import { createMockSails, setupServiceTestGlobals, cleanupServiceTestGlobals } from './testHelper';
+import { Services, validateEmailTemplate as validateConfigured } from '../../src/services/EmailTemplateService';
+import { createDomainFixture } from './testHelper';
 
 describe('Email template pre-parse complexity policy', () => {
-  let mock: any;
+  const validateEmailTemplate = (
+    content: Parameters<typeof validateConfigured>[0],
+    validateContext = true,
+    parsed?: Parameters<typeof validateConfigured>[2],
+  ) => validateConfigured(content, validateContext, parsed, fixture.config.emailnotification);
+  let fixture: ReturnType<typeof createDomainFixture<{ config: any }>>;
   const content = (body: string) => ({ subject: 'Subject', body, format: 'text' as const });
   const blocks = (count: number) => '{{#if oid}}'.repeat(count) + '{{oid}}' + '{{/if}}'.repeat(count);
   beforeEach(() => {
-    mock = createMockSails({ config: { emailnotification: { settings: {} } } });
-    setupServiceTestGlobals(mock);
+    fixture = createDomainFixture({ config: { emailnotification: { settings: {} } } });
   });
-  afterEach(() => { sinon.restore(); cleanupServiceTestGlobals(); });
+  afterEach(() => { sinon.restore(); });
 
   it('accepts 64 nested blocks and rejects 65 before any Handlebars parse', () => {
     assert.doesNotThrow(() => validateEmailTemplate(content(blocks(64))));
     const parse = sinon.spy(handlebarsInstance(), 'parse');
     assert.throws(() => validateEmailTemplate(content(blocks(65))), { code: 'TOO_COMPLEX' });
     sinon.assert.notCalled(parse);
-    mock.config.emailnotification.settings.maxSubjectBytes = 10000;
+    fixture.config.emailnotification.settings.maxSubjectBytes = 10000;
     assert.throws(() => validateEmailTemplate({ ...content('Body'), subject: blocks(65) }), { code: 'TOO_COMPLEX' });
     sinon.assert.notCalled(parse);
   });
@@ -146,14 +150,17 @@ describe('Email template pre-parse complexity policy', () => {
   });
 
   it('uses configurable limits and rejects invalid settings at startup', async () => {
-    mock.config.emailnotification.settings = { maxTemplateNesting: 2, maxTemplateExpressions: 3 };
+    fixture.config.emailnotification.settings = { maxTemplateNesting: 2, maxTemplateExpressions: 3 };
     assert.doesNotThrow(() => validateEmailTemplate(content(blocks(2))));
     assert.throws(() => validateEmailTemplate(content(blocks(3))), { code: 'TOO_COMPLEX' });
     assert.throws(() => validateEmailTemplate(content('{{oid}}'.repeat(4))), { code: 'TOO_COMPLEX' });
     for (const key of ['maxTemplateNesting', 'maxTemplateExpressions']) {
       for (const value of [0, -1, 1.5, '64', NaN, Infinity, Number.MAX_SAFE_INTEGER + 1, null]) {
-        mock.config.emailnotification.settings = { [key]: value };
-        await assert.rejects(new Services.EmailTemplates().bootstrap(), new RegExp(key));
+        fixture.config.emailnotification.settings = { [key]: value };
+        await assert.rejects(new Services.EmailTemplates({
+          config: fixture.config.emailnotification, repository: () => { throw new Error('Unexpected repository'); },
+          brand: async () => true, warn: sinon.spy(),
+        }).bootstrap(), new RegExp(key));
       }
     }
   });

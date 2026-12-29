@@ -1,9 +1,8 @@
 import { MongoClient } from 'mongodb';
 // Runtime import keeps the shared fixture outside this package's test rootDir.
 const { createRelatedRecordsFixtures } = require('../../../redbox-core/test/fixtures/related-records.fixtures');
-import * as lodash from 'lodash';
 const { expect } = require('chai');
-const { Services } = require('../../src/services/MongoStorageService');
+import { prismaStorage } from '../helpers/prismaStorage';
 
 const mongoUrl = process.env.MONGO_CONCURRENCY_TEST_URL;
 (mongoUrl ? describe : describe.skip)('Mongo authorized relation reads integration', function () {
@@ -13,35 +12,22 @@ const mongoUrl = process.env.MONGO_CONCURRENCY_TEST_URL;
   let records: any;
   let service: any;
   let fixtures: ReturnType<typeof createRelatedRecordsFixtures>;
-  let previousSails: any;
-  let previousLodash: any;
 
   before(async function () {
-    // Self-contained even when another suite has removed its Sails globals.
-    previousSails = (global as any).sails;
-    previousLodash = (global as any)._;
-    const logger = { verbose() {}, debug() {}, info() {}, warn() {}, error() {}, trace() {} };
-    (global as any)._ = lodash;
-    (global as any).sails = {
-      config: { log: { createNamespaceLogger: () => logger, customLogger: logger } },
-      log: logger,
-    };
     client = new MongoClient(mongoUrl!, { serverSelectionTimeoutMS: 5_000 });
     await client.connect();
     databaseName = `redbox_related_test_${process.pid}_${Date.now()}`;
     records = client.db(databaseName).collection('record');
     await records.createIndex({ redboxOid: 1 }, { unique: true });
-    service = new Services.MongoStorageService();
-    service.getNativeRecordCollection = () => records;
+    service = await prismaStorage(client, databaseName);
   });
 
   after(async function () {
+    await service?.testClose();
     try {
       if (client && databaseName) await client.db(databaseName).dropDatabase();
     } finally {
       if (client) await client.close();
-      (global as any).sails = previousSails;
-      (global as any)._ = previousLodash;
     }
   });
 

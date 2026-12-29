@@ -28,11 +28,11 @@ describe('CoreService exports for hook subclasses', () => {
     return method();
   }
 
-  it('retains inherited bootstrap and the hook override in Mocha mode', () => {
+  it('retains inherited bootstrap and the hook override without exposing unlisted helpers under legacy flags', () => {
     process.env.sails_redbox__mochaTesting = 'true';
     const methods = new HookReports().exports();
     expect(call(methods, 'bootstrapData')).to.equal('hook');
-    expect(call(methods, 'unlistedTestHelper')).to.equal('helper');
+    expect(methods).not.to.have.property('unlistedTestHelper');
     expect(Object.hasOwn(methods, 'hasOwnProperty')).to.equal(false);
     expect(Object.hasOwn(methods, 'constructor')).to.equal(false);
     expect(methods).not.to.have.property('unsafeGetter');

@@ -9,18 +9,15 @@ describe('Report editor view permissions', () => {
     render(template, {
       isAdmin: admin,
       req: { session: { branding: 'default' }, user: { roles: [] }, isAuthenticated: () => true },
-      BrandingService: {
-        getBrand: () => ({ name: 'default' }),
-        getBrandAndPortalPath: () => '/default/rdmp',
-        getRootContext: () => '',
+      page: {
+        reportBrand: { name: 'default' }, base: '/default/rdmp', root: '',
+        t: (key: string) => key, bundleHash: () => '',
       },
       PathRulesService: {
         getRulesFromPath: (path: string) => [{ path }],
         canRead: (rules: Array<{ path: string }>) =>
           rules[0].path.includes('/api/report-config') ? reportAuthor : queryAuthor,
       },
-      CacheService: { getNgAppFileHash: () => '' },
-      TranslationService: { t: (key: string) => key },
       include: () => '',
       branding: 'default',
       portal: 'rdmp',

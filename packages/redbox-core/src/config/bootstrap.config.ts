@@ -1,19 +1,12 @@
-/**
- * Bootstrap Config Interface
- * (sails.config.bootstrap)
- * 
- * App bootstrap lifecycle function.
- * Note: This file contains async runtime code and must stay as JS.
- */
+/** Seed data configuration shared by owned initialization and the Sails host. */
+export interface BootstrapDataConfig {
+  /** Base directory used for development/test bootstrap seed data. */
+  bootstrapDataPath?: string;
+}
 
 export type BootstrapFunction = (done: (err?: Error) => void) => Promise<void> | void;
 
-export interface BootstrapConfig {
-    /** Bootstrap function that runs before Sails app lifts */
-    bootstrap?: BootstrapFunction;
-    /** Base directory used for development/test bootstrap seed data */
-    bootstrapDataPath?: string;
+/** The Sails host also accepts a pre-lift callback. */
+export interface BootstrapConfig extends BootstrapDataConfig {
+  bootstrap?: BootstrapFunction;
 }
-
-// Note: Default values contain async runtime code.
-// The original config/bootstrap.js file must be kept for runtime.

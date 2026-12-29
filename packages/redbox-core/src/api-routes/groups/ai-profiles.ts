@@ -1,7 +1,7 @@
 import { defineApiRoute } from '../define';
 import { z } from '../zod-openapi';
 import { responseField } from '../schemas/common';
-import { profileCreateSchema, profileCopySchema } from '../../services/GenerationProfileAdminService';
+import { profileCreateSchema, profileCopySchema } from '../../services/generation/profile-admin-validation';
 import type { HttpMethod } from '../types';
 const id = z.string().min(1).max(200);
 // The service validates the full definition (profile-admin-validation.ts). Its target field output format is recursive,

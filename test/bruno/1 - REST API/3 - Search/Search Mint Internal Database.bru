@@ -40,3 +40,7 @@ tests {
         expect(jsonData.records[0]).to.have.property('title');
   });
 }
+
+script:pre-request {
+  require("./bruno-helpers.js").guard(bru, req);
+}

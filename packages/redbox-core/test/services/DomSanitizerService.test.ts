@@ -1,19 +1,25 @@
 import {createSinonStubLogger} from "../logger.test";
 
 let expect: Chai.ExpectStatic;
-import("chai").then(mod => expect = mod.expect);
+
 import * as sinon from 'sinon';
-import { setupServiceTestGlobals, cleanupServiceTestGlobals, createMockSails } from './testHelper';
+import { Services } from '../../src/forms/DomSanitizer';
 import { dompurify as dompurifyConfig, safeHtmlUriRegexp, safeSvgUriRegexp } from '../../src/config/dompurify.config';
 
 describe('DomSanitizerService', function() {
-  let mockSails: any;
-  let DomSanitizerService: any;
+  let fixture: {
+    config: { record: { form: { svgMaxBytes?: number } }; dompurify: typeof dompurifyConfig };
+    log: ReturnType<typeof createSinonStubLogger>;
+  };
+  let DomSanitizerService: Services.DomSanitizer;
+
+  before(async () => {
+    expect = (await import('chai')).expect;
+  });
 
   beforeEach(function() {
-    mockSails = createMockSails({
+    fixture = {
       config: {
-        appPath: '/app',
         record: {
           form: {
             svgMaxBytes: 1048576 // 1MB
@@ -21,6 +27,7 @@ describe('DomSanitizerService', function() {
         },
         dompurify: {
           defaultProfile: 'svg',
+          hooks: {},
           globalSettings: {},
           profiles: {
             svg: {
@@ -38,23 +45,35 @@ describe('DomSanitizerService', function() {
         }
       },
       log: createSinonStubLogger(sinon),
-    });
-
-    setupServiceTestGlobals(mockSails);
-
-    // Import after mocks are set up
-    const { Services } = require('../../src/services/DomSanitizerService');
-    DomSanitizerService = new Services.DomSanitizer();
+    };
+    DomSanitizerService = new Services.DomSanitizer(fixture);
   });
 
-  afterEach(function() {
-    cleanupServiceTestGlobals();
+  afterEach(async function() {
+    await DomSanitizerService.close();
     sinon.restore();
   });
 
   describe('service exports', function() {
-    it('should expose public sanitizer methods through the Sails service shim', function() {
-      const exportedMethods = DomSanitizerService.exports();
+    it('exposes both operations on an independent sanitizer with its own byte limit', async () => {
+      const exportedMethods = new Services.DomSanitizer({
+        config: { ...fixture.config, record: { form: { svgMaxBytes: 4 } } },
+        log: createSinonStubLogger(sinon),
+      });
+      try {
+        expect(exportedMethods.sanitize).to.be.a('function');
+        expect(exportedMethods.sanitizeWithProfile).to.be.a('function');
+        expect(exportedMethods.sanitize('<svg></svg>').errors).to.include('too-large');
+        expect(DomSanitizerService.getMaxBytes()).to.equal(1048576);
+        expect(exportedMethods.sanitizeWithProfile('<b>ok</b>', 'minimal')).to.equal('<b>ok</b>');
+        expect(DomSanitizerService.getSanitizerState()).to.equal('cold');
+      } finally {
+        await exportedMethods.close();
+      }
+    });
+
+    it('should expose the owned public sanitizer operations', function() {
+      const exportedMethods = DomSanitizerService;
 
       expect(exportedMethods.sanitize).to.be.a('function');
       expect(exportedMethods.sanitizeWithProfile).to.be.a('function');
@@ -75,7 +94,7 @@ describe('DomSanitizerService', function() {
     });
 
     it('should preserve SVG path geometry and viewBox attributes', function() {
-      mockSails.config.dompurify = dompurifyConfig;
+      fixture.config.dompurify = dompurifyConfig;
       const svg = '<svg viewBox="0 0 100 100"><path d="m 0,0 100,0 0,100 z" fill="#fff"/></svg>';
 
       const result = DomSanitizerService.sanitize(svg);
@@ -86,7 +105,7 @@ describe('DomSanitizerService', function() {
     });
 
     it('should preserve fragment and relative SVG references', function() {
-      mockSails.config.dompurify = dompurifyConfig;
+      fixture.config.dompurify = dompurifyConfig;
       const svg = '<svg><image href="#mark"/><image href="images/logo.svg"/><image href="./images/logo.svg"/><image href="../logo.svg"/><image href="/logo.svg"/></svg>';
 
       const result = DomSanitizerService.sanitize(svg);
@@ -101,7 +120,7 @@ describe('DomSanitizerService', function() {
 
     ['mailto:', 'tel:', 'callto:', 'sms:', 'cid:', 'xmpp:', 'matrix:'].forEach((scheme, index) => {
       it(`should reject ${scheme} SVG references`, function() {
-        mockSails.config.dompurify = dompurifyConfig;
+        fixture.config.dompurify = dompurifyConfig;
         const attribute = index % 2 === 0 ? 'href' : 'xlink:href';
         const svg = `<svg><a ${attribute}="${scheme}attacker"><path d="m 0,0 1,1"/></a></svg>`;
 
@@ -212,7 +231,7 @@ describe('DomSanitizerService', function() {
 
     ['html', 'minimal'].forEach(profile => {
       it(`should preserve safe schemes and relative links with the ${profile} profile`, function() {
-        mockSails.config.dompurify = dompurifyConfig;
+        fixture.config.dompurify = dompurifyConfig;
         const references = [
           'https://example.org/path', 'http://example.org/path',
           'ftp://example.org/file', 'ftps://example.org/file',
@@ -228,7 +247,7 @@ describe('DomSanitizerService', function() {
       });
 
       it(`should remove unsafe and unknown schemes with the ${profile} profile`, function() {
-        mockSails.config.dompurify = dompurifyConfig;
+        fixture.config.dompurify = dompurifyConfig;
         const references = [
           'javascript:alert(1)', 'JaVaScRiPt:alert(1)',
           'java&#9;script:alert(1)', 'java&#10;script:alert(1)',
@@ -267,7 +286,7 @@ describe('DomSanitizerService', function() {
     });
 
     it('should return default when not configured', function() {
-      delete mockSails.config.record.form.svgMaxBytes;
+      delete fixture.config.record.form.svgMaxBytes;
 
       const maxBytes = DomSanitizerService.getMaxBytes();
 

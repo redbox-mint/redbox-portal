@@ -350,7 +350,8 @@ function buildRequestBody(
 export function buildOpenApiDocument(
   routes: readonly ApiRouteDefinition[],
   info: OpenApiDocument['info'],
-  options: OpenApiBuildOptions = {}
+  options: OpenApiBuildOptions = {},
+  configuration?: { readonly redboxSession?: { readonly name?: string } }
 ): OpenApiDocument {
   const { toOpenApiSchema, getComponentSchemas } = createSchemaConverter();
   const paths = ensureUniqueApiRoutes(routes, 'OpenAPI document').reduce(
@@ -378,7 +379,7 @@ export function buildOpenApiDocument(
   );
 
   const componentSchemas = getComponentSchemas();
-  const sessionConfig = typeof sails === 'undefined' ? undefined : sails.config?.redboxSession;
+  const sessionConfig = configuration?.redboxSession;
 
   return sanitizeOpenApiValue(specializeOpenApiDocument({
     openapi: '3.0.3',

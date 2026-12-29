@@ -213,3 +213,7 @@ tests {
       bru.setEnvVar("tempDataPubOid", jsonData.oid);
   });
 }
+
+script:pre-request {
+  require("./bruno-helpers.js").guard(bru, req);
+}

@@ -5,9 +5,9 @@ set -o xtrace
 
 cd /opt/redbox-portal
 
-bash /opt/redbox-portal/support/integration-testing/install-redbox-dependencies-if-writable.sh
-npm --prefix packages/redbox-core exec -- tsc --noEmitOnError false || true
-
+if [[ -f packages/redbox-core/scripts/prisma-contract.cjs ]]; then
+  npm run compile:server
+fi
 mkdir -p /opt/redbox-portal/coverage/bruno-s3
 rm -rf /opt/redbox-portal/coverage/bruno-s3/*
 
@@ -15,6 +15,9 @@ node_cmd=(node)
 if [[ -n "${RBPORTAL_REMOTE_DEBUG:-}" ]]; then
   node_cmd+=(--inspect=0.0.0.0:9876)
 fi
+
+# Disposable integration configuration only: prepare indexes explicitly before serving.
+node app.express.cjs --maintenance=indexes:ensure
 
 exec node_modules/.bin/nyc --no-clean \
   --report-dir /opt/redbox-portal/coverage/bruno-s3 \

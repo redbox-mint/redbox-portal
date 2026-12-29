@@ -59,16 +59,14 @@ export const ServiceExports = {
     expect(fs.existsSync(servicePath)).to.be.true;
 
     const content = fs.readFileSync(servicePath, 'utf-8');
-    expect(content).to.contain('class TestService extends services.Core.Service');
+    expect(content).to.contain('export const registration');
+    expect(content).to.contain('class TestService implements ApplicationModule');
     expect(content).to.contain('public async doSomething');
     expect(content).to.contain('public async processData');
-    expect(content).to.contain("'doSomething'");
-    expect(content).to.contain("'processData'");
+    expect(content).to.contain('initialize()');
+    expect(content).to.contain('close()');
 
     const indexContent = fs.readFileSync(path.join(coreTypesRoot, 'src', 'services', 'index.ts'), 'utf-8');
-    expect(indexContent).to.contain("import * as TestServiceModule from './TestService'");
-    expect(indexContent).to.contain('export { TestServiceModule as TestService }');
-    expect(indexContent).to.contain('get TestService()');
-    expect(indexContent).to.contain("getOrCreateService('TestService'");
+    expect(indexContent).to.contain("export * as TestServiceModule from './TestService'");
   });
 });

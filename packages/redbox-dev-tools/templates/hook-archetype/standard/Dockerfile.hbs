@@ -1,4 +1,4 @@
-ARG REDBOX_PORTAL_IMAGE=qcifengineering/redbox-portal:develop-pdfgen
+ARG REDBOX_PORTAL_IMAGE=redbox-portal:hook-test-26.15.1
 
 FROM ${REDBOX_PORTAL_IMAGE} AS builder
 
@@ -12,7 +12,8 @@ RUN --mount=type=cache,target=/root/.npm \
   && npm run compile \
   && HOOK_TARBALL="$(npm pack --pack-destination /tmp --silent)" \
   && cd /opt/redbox-portal \
-  && npm install --legacy-peer-deps --ignore-scripts "/tmp/${HOOK_TARBALL}" \
+  && mkdir -p node_modules/{{packageName}}/views node_modules/{{packageName}}/assets \
+  && tar -xzf "/tmp/${HOOK_TARBALL}" --strip-components=1 -C node_modules/{{packageName}} \
   && rm -f "/tmp/${HOOK_TARBALL}" \
   && mkdir -p /opt/redbox-portal/views /opt/redbox-portal/assets /opt/redbox-portal/.tmp/public /opt/redbox-portal/language-defaults /opt/redbox-portal/bootstrap-data \
   && if [ -d /opt/{{packageName}}/views ]; then cp -a /opt/{{packageName}}/views/. /opt/redbox-portal/views/; fi \

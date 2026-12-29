@@ -1,5 +1,5 @@
+import { generationOwner } from './generation-run-fixture';
 import { expect } from 'chai';
-import { generation } from '../../src/config/generation.config';
 import { GenerationError, type GenerationProfileDefinitionV1 } from '../../src/model/generation';
 import { Services as ContextServices } from '../../src/services/GenerationContextService';
 import { Services as BindingServices } from '../../src/services/GenerationBindingService';
@@ -19,17 +19,13 @@ function profile(): GenerationProfileDefinitionV1 {
 
 describe('Generation service validation boundaries', () => {
   const marker = '__redboxGenerationBoundaryMarker';
-  let originalSails: unknown;
+  let owner: ReturnType<typeof generationOwner>;
   let originalMarker: PropertyDescriptor | undefined;
   beforeEach(() => {
-    originalSails = Reflect.get(globalThis, 'sails');
+    owner = generationOwner();
     originalMarker = Object.getOwnPropertyDescriptor(Object.prototype, marker);
-    const logger = Object.fromEntries(['debug', 'info', 'warn', 'error', 'trace', 'fatal', 'verbose', 'silly', 'log'].map(name => [name, () => undefined]));
-    Reflect.set(globalThis, 'sails', { config: { generation: structuredClone(generation),
-      log: { createNamespaceLogger: () => logger, customLogger: logger } }, log: logger, services: {} });
   });
   afterEach(() => {
-    Reflect.set(globalThis, 'sails', originalSails);
     if (originalMarker) Object.defineProperty(Object.prototype, marker, originalMarker);
     else Reflect.deleteProperty(Object.prototype, marker);
   });
@@ -37,45 +33,45 @@ describe('Generation service validation boundaries', () => {
   for (const segment of ['__proto__', 'constructor', 'prototype']) {
     it(`rejects ${segment} context projection before prototype mutation`, () => {
       const source = JSON.parse(`{"${segment}":{"${marker}":"private source"}}`);
-      expect(() => new ContextServices.GenerationContextService().projectAllowedPaths(source, [`/${segment}/${marker}`], 1024))
+      expect(() => new ContextServices.GenerationContextService(owner).projectAllowedPaths(source, [`/${segment}/${marker}`], 1024))
         .to.throw(GenerationError);
       expect(Object.getOwnPropertyDescriptor(Object.prototype, marker)).to.deep.equal(originalMarker);
     });
     it(`rejects ${segment} profile source paths`, () => {
       const definition = profile(); definition.sourceSlots[0].allowedPaths = [`/${segment}/secret`];
-      expect(() => new ProfileServices.GenerationProfileService().validateDefinition(definition)).to.throw(GenerationError);
+      expect(() => new ProfileServices.GenerationProfileService(owner).validateDefinition(definition)).to.throw(GenerationError);
     });
     it(`rejects ${segment} profile target paths`, () => {
       const definition = profile(); definition.targetFields[0].metadataPointer = `/${segment}/secret`;
-      expect(() => new ProfileServices.GenerationProfileService().validateDefinition(definition)).to.throw(GenerationError);
+      expect(() => new ProfileServices.GenerationProfileService(owner).validateDefinition(definition)).to.throw(GenerationError);
     });
   }
   it('rejects reserved question default paths even when runtime receives an unvalidated definition', () => {
     const definition = profile(); definition.questions = [{ id: 'question', type: 'text', labelKey: 'Question',
       required: false, sourceDefaultExpression: '/__proto__/toString' }];
-    expect(() => new ContextServices.GenerationContextService().buildQuestionDefaults(definition, {})).to.throw(GenerationError);
+    expect(() => new ContextServices.GenerationContextService(owner).buildQuestionDefaults(definition, {})).to.throw(GenerationError);
   });
   it('rejects reserved completion source mappings', () => {
     const binding = { sourceValueMappings: [{ sourceMetadataPointer: '/__proto__/toString', targetMetadataPointer: '/summary' }] };
-    expect(() => new BindingServices.GenerationBindingService().buildCompletionValues(binding as any, {})).to.throw(GenerationError);
+    expect(() => new BindingServices.GenerationBindingService(owner).buildCompletionValues(binding as any, {})).to.throw(GenerationError);
   });
   it('rejects reserved completion target mappings', () => {
     const binding = { sourceValueMappings: [{ sourceMetadataPointer: '/summary', targetMetadataPointer: '/__proto__/polluted' }] };
-    expect(() => new BindingServices.GenerationBindingService().buildCompletionValues(binding as any, { summary: 'text' })).to.throw(GenerationError);
+    expect(() => new BindingServices.GenerationBindingService(owner).buildCompletionValues(binding as any, { summary: 'text' })).to.throw(GenerationError);
   });
   it('rejects reserved initial relationship mappings', () => {
     const binding = { sourceRelationship: { metadataPointer: '/__proto__/polluted' } };
-    expect(() => new BindingServices.GenerationBindingService().buildInitialValues(binding as any, 'source-1')).to.throw(GenerationError);
+    expect(() => new BindingServices.GenerationBindingService(owner).buildInitialValues(binding as any, 'source-1')).to.throw(GenerationError);
   });
   it('preserves escaped ordinary source projection and profile paths', () => {
     const definition = profile(); definition.sourceSlots[0].allowedPaths = ['/project~1name/title~0text'];
-    expect(new ProfileServices.GenerationProfileService().validateDefinition(definition)).to.equal(definition);
+    expect(new ProfileServices.GenerationProfileService(owner).validateDefinition(definition)).to.equal(definition);
     const source = { 'project/name': { 'title~text': 'Reviewed text' } };
-    expect(new ContextServices.GenerationContextService().projectAllowedPaths(source, definition.sourceSlots[0].allowedPaths, 1024)).to.deep.equal(source);
+    expect(new ContextServices.GenerationContextService(owner).projectAllowedPaths(source, definition.sourceSlots[0].allowedPaths, 1024)).to.deep.equal(source);
   });
 
   function validate(value: unknown, definition = profile()) {
-    return new SchemaServices.GenerationSchemaService().validateCandidate({ runId: 'run-1', definition,
+    return new SchemaServices.GenerationSchemaService(owner).validateCandidate({ runId: 'run-1', definition,
       evidence: [], baseTargetDigest: 'base', rawContent: JSON.stringify({ answers: { summary: { value, evidenceIds: [], rationale: 'Reviewed context' } } }) });
   }
   it('rejects an undeclared own toString property in provider objects', () => {

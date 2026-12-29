@@ -1,75 +1,32 @@
-import {createSinonStubLogger} from "../logger.test";
-
-let expect: Chai.ExpectStatic;
-import("chai").then(mod => expect = mod.expect);
+import { expect } from 'chai';
 import * as sinon from 'sinon';
-import { setupServiceTestGlobals, cleanupServiceTestGlobals, createMockSails, createQueryObject } from './testHelper';
 import { of } from 'rxjs';
+import { Services } from '../../src/identity/Roles';
+import { BrandingModel } from '../../src/model/storage/BrandingModel';
+import { createSinonStubLogger } from '../logger.test';
 
 describe('RolesService', function() {
-  let mockSails: any;
   let RolesService: any;
-  let mockRole: any;
-  let mockBrandingConfig: any;
-
-  beforeEach(function() {
-    mockSails = createMockSails({
-      config: {
-        appPath: '/app',
-        auth: {
-          roles: [
-            { name: 'Admin' },
-            { name: 'Maintainer' },
-            { name: 'Researcher' },
-            { name: 'Guest' }
-          ]
-        }
+  let repository: { list: sinon.SinonStub; create: sinon.SinonStub; assignBrandRoles: sinon.SinonStub };
+  let refreshBrand: sinon.SinonStub;
+  beforeEach(() => {
+    const brand = Object.assign(new BrandingModel(), { id: 'brand-1' });
+    repository = { list: sinon.stub().resolves([]), create: sinon.stub(), assignBrandRoles: sinon.stub().resolves() };
+    refreshBrand = sinon.stub().resolves();
+    RolesService = new Services.Roles({
+      repository: {
+        ...repository, one: sinon.stub(), update: sinon.stub(), remove: sinon.stub(),
+        findOrCreateWorkspace: sinon.stub(), memberships: sinon.stub(), changeMembership: sinon.stub(),
+        addMemberships: sinon.stub(), removeMemberships: sinon.stub(), replaceMemberships: sinon.stub(),
+        verifyPassword: sinon.stub(), findByApiTokenHash: sinon.stub(),
       },
       log: createSinonStubLogger(sinon),
+      auth: () => ({ aaf: { defaultRole: 'Researcher' }, defaultRole: 'Guest' }),
+      roles: () => ['Admin', 'Maintainer', 'Researcher', 'Guest'].map(name => ({ name })),
+      defaultBrand: () => brand, refreshBrand, loadBrands: () => of(brand),
     });
-
-    mockRole = {
-      find: sinon.stub().returns(createQueryObject([])),
-      create: sinon.stub().returns(createQueryObject({ id: 'new-role' })),
-      findOne: sinon.stub().returns(createQueryObject(null))
-    };
-
-    mockBrandingConfig = {
-      addToCollection: sinon.stub().returns({
-        members: sinon.stub().returns(createQueryObject({}))
-      })
-    };
-
-    setupServiceTestGlobals(mockSails);
-    (global as any).Role = mockRole;
-    (global as any).BrandingConfig = mockBrandingConfig;
-    (global as any).ConfigService = {
-      getBrand: sinon.stub().returns({
-        aaf: { defaultRole: 'Researcher' },
-        defaultRole: 'Guest'
-      })
-    };
-    (global as any).BrandingService = {
-      getDefault: sinon.stub().returns({ id: 'brand-1' }),
-      refreshBrandingCache: sinon.stub().resolves(),
-      loadAvailableBrands: sinon.stub().returns(of([]))
-    };
-
-    const { Services } = require('../../src/services/RolesService');
-    RolesService = new Services.Roles();
-
-    // Inject brandingservice into sails.services for bootstrap
-    mockSails.services.brandingservice = (global as any).BrandingService;
   });
-
-  afterEach(function() {
-    cleanupServiceTestGlobals();
-    delete (global as any).Role;
-    delete (global as any).BrandingConfig;
-    delete (global as any).ConfigService;
-    delete (global as any).BrandingService;
-    sinon.restore();
-  });
+  afterEach(() => sinon.restore());
 
   describe('getRoleWithName', function() {
     it('should find role by name', function() {
@@ -146,11 +103,11 @@ describe('RolesService', function() {
   describe('getRolesWithBrand', function() {
     it('should return observable of roles', async function() {
       const brand = { id: 'brand-1' };
-      mockRole.find.returns(createQueryObject([{ id: 'role-1' }]));
+      repository.list.resolves([{ id: 'role-1' }]);
 
       const result = await RolesService.getRolesWithBrand(brand).toPromise();
 
-      expect(mockRole.find.calledWith({ branding: 'brand-1' })).to.be.true;
+      sinon.assert.calledOnceWithExactly(repository.list, 'role', { branding: 'brand-1' }, { populate: ['users'] });
       expect(result).to.have.length(1);
     });
   });
@@ -173,14 +130,13 @@ describe('RolesService', function() {
       // getRolesWithBrand returns empty
       sinon.stub(RolesService, 'getRolesWithBrand').returns(of([]));
 
-      mockRole.create.returns(createQueryObject({ id: 'new-role' }));
-      mockBrandingConfig.addToCollection.returns({ members: sinon.stub().returns(createQueryObject({})) });
+      repository.create.resolves({ id: 'new-role' });
 
       await RolesService.createRoleWithBrand(brand, 'NewRole');
 
-      expect(mockRole.create.called).to.be.true;
-      expect(mockBrandingConfig.addToCollection.called).to.be.true;
-      expect(BrandingService.refreshBrandingCache).to.have.property('calledOnce', true);
+      expect(repository.create.called).to.be.true;
+      sinon.assert.calledOnceWithExactly(repository.assignBrandRoles, brand.id, ['new-role']);
+      sinon.assert.calledOnceWithExactly(refreshBrand, brand.id);
     });
 
     it('should skip creation if role exists', async function() {
@@ -190,7 +146,8 @@ describe('RolesService', function() {
 
       await RolesService.createRoleWithBrand(brand, 'ExistingRole');
 
-      expect(mockRole.create.called).to.be.false;
+      expect(repository.create.called).to.be.false;
+      sinon.assert.notCalled(repository.assignBrandRoles);
     });
   });
 
@@ -211,11 +168,11 @@ describe('RolesService', function() {
       const defBrand = { id: 'brand-1', roles: [] };
       sinon.stub(RolesService, 'getAdmin').returns(null);
       sinon.stub(RolesService, 'getConfigRoles').returns([{ name: 'Admin' }]);
-      mockRole.create.returns(createQueryObject({ id: 'role-admin' }));
+      repository.create.resolves({ id: 'role-admin' });
 
       await RolesService.bootstrap(defBrand).toPromise();
 
-      expect(mockRole.create.called).to.be.true;
+      expect(repository.create.called).to.be.true;
     });
 
     it('should skip bootstrap if admin exists', async function() {
@@ -224,13 +181,14 @@ describe('RolesService', function() {
 
       await RolesService.bootstrap(defBrand).toPromise();
 
-      expect(mockRole.create.called).to.be.false;
+      expect(repository.create.called).to.be.false;
+      sinon.assert.notCalled(repository.assignBrandRoles);
     });
   });
 
   describe('exports', function() {
     it('should export all public methods', function() {
-      const exported = RolesService.exports();
+      const exported = RolesService;
 
       expect(exported).to.have.property('bootstrap');
       expect(exported).to.have.property('getRole');

@@ -75,3 +75,7 @@ tests {
     expect(jsonData.data.databaseQuery).to.deep.equal({ queryName: "listRDMPRecords" });
   });
 }
+
+script:pre-request {
+  require("./bruno-helpers.js").guard(bru, req);
+}

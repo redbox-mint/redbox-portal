@@ -22,3 +22,7 @@ script:pre-request {
 tests {
   test("Unknown stages return typed 400", () => { expect(res.getStatus()).to.equal(400); expect(res.getBody().error.code).to.equal("INVALID_SCHEMA_TARGET"); });
 }
+
+script:post-response {
+  require("./bruno-helpers.js").capture(bru, req, res, "emailAdminCookie", "rotate");
+}

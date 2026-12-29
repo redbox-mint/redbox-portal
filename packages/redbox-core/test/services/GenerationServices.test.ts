@@ -1,7 +1,9 @@
+import { repositoryFixtures, scopeRepositoryFixtures } from '../helpers/repositoryFixtures';
+import { generationOwner, installRunFixture } from './generation-run-fixture';
 import { expect } from 'chai';
 import * as sinon from 'sinon';
 import { canonicalHash, canonicalJson, GenerationError, GenerationProfileDefinitionV1 } from '../../src/model/generation';
-import { generation, validateGenerationConfig } from '../../src/config/generation.config';
+import { generationDefaults, validateGenerationConfig } from '../../src/config/generationDefaults';
 import { Services as SecretServices } from '../../src/services/GenerationSecretResolverService';
 import { Services as CryptoServices } from '../../src/services/GenerationCryptoService';
 import { GENERATION_RUN_TRANSITIONS, Services as PersistenceServices } from '../../src/services/GenerationPersistenceService';
@@ -15,13 +17,7 @@ import { Services as RegistryServices } from '../../src/services/GenerationProvi
 import { BedrockGenerationProvider } from '../../src/services/generation/providers/BedrockGenerationProvider';
 import { FakeGenerationProvider } from '../../src/services/generation/providers/FakeGenerationProvider';
 import { OpenRouterGenerationProvider } from '../../src/services/generation/providers/OpenRouterGenerationProvider';
-import { WaterlineModels } from '../../src/waterline-models';
-
-const logger = {
-  crit: sinon.stub(), error: sinon.stub(), warn: sinon.stub(), debug: sinon.stub(), info: sinon.stub(),
-  verbose: sinon.stub(), silly: sinon.stub(), blank: sinon.stub(), trace: sinon.stub(), log: sinon.stub(),
-  fatal: sinon.stub(), silent: sinon.stub(),
-};
+const contract = require('../../src/persistence/prisma/generated/contract.json');
 
 async function expectRejection(
   promise: Promise<unknown>,
@@ -40,7 +36,7 @@ async function expectRejection(
 }
 
 function cloneGenerationConfig() {
-  return structuredClone(generation);
+  return generationDefaults();
 }
 
 function profileDefinition(): GenerationProfileDefinitionV1 {
@@ -74,31 +70,22 @@ function profileDefinition(): GenerationProfileDefinitionV1 {
 }
 
 describe('Generation core primitives and services', () => {
-  let originalTranslation: unknown;
-  let originalBranding: unknown;
+  scopeRepositoryFixtures('GenerationRun');
+  let owner: ReturnType<typeof generationOwner>;
+  const environment = ['AWS_BEARER_TOKEN_BEDROCK', 'REDBOX_GENERATION_TEST_KEY'];
+  let previous: Map<string, string | undefined>;
   beforeEach(() => {
-    originalTranslation = Reflect.get(globalThis, 'TranslationService');
-    originalBranding = Reflect.get(globalThis, 'BrandingService');
-    Reflect.set(globalThis, 'BrandingService', { getBrandById: (id: string) => ({ id, name: 'default' }) });
-    Reflect.set(globalThis, 'TranslationService', { t: (key: string) => key });
-    (global as any).sails = {
-      config: {
-        generation: cloneGenerationConfig(),
-        log: { createNamespaceLogger: () => logger, customLogger: logger },
-      },
-      log: logger,
-      services: {},
-    };
+    previous = new Map(environment.map(key => [key, process.env[key]]));
+    owner = generationOwner();
+    installRunFixture(owner);
   });
 
   afterEach(() => {
-    if (originalBranding === undefined) Reflect.deleteProperty(globalThis, 'BrandingService');
-    else Reflect.set(globalThis, 'BrandingService', originalBranding);
-    if (originalTranslation === undefined) Reflect.deleteProperty(globalThis, 'TranslationService');
-    else Reflect.set(globalThis, 'TranslationService', originalTranslation);
     sinon.restore();
-    delete process.env.AWS_BEARER_TOKEN_BEDROCK;
-    delete process.env.REDBOX_GENERATION_TEST_KEY;
+    for (const [key, value] of previous) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
   });
 
   it('canonicalises object keys and exposes only safe error metadata', () => {
@@ -131,18 +118,30 @@ describe('Generation core primitives and services', () => {
 
   it('resolves environment secrets without returning them from status', async () => {
     process.env.REDBOX_GENERATION_TEST_KEY = 'top-secret';
-    const service = new SecretServices.GenerationSecretResolverService();
+    const service = new SecretServices.GenerationSecretResolverService(owner);
     expect(await service.resolve('env:REDBOX_GENERATION_TEST_KEY')).to.equal('top-secret');
     expect(await service.status('env:REDBOX_GENERATION_TEST_KEY')).to.deep.equal({ configured: true, scheme: 'env' });
     await expectRejection(service.resolve('vault:item'), 'resolver is not installed');
   });
 
+  it('scopes application secrets to the selected owner and brand without exposing values in status', async () => {
+    const other = generationOwner();
+    owner.readKey = (brand, key) => brand === 'brand-a' && key === 'provider' ? 'fixture-only' : '';
+    other.readKey = () => '';
+    const service = new SecretServices.GenerationSecretResolverService(owner);
+    const reference = 'appconfig:brand-a:provider';
+    expect(await service.resolve(reference)).to.equal('fixture-only');
+    expect(await service.status(reference)).to.deep.equal({ configured: true, scheme: 'appconfig' });
+    await expectRejection(service.resolve('appconfig:brand-b:provider'));
+    await expectRejection(new SecretServices.GenerationSecretResolverService(other).resolve(reference));
+  });
+
   it('encrypts with brand/run AAD and rejects tampering or a different scope', async () => {
     const key = Buffer.alloc(32, 7).toString('base64');
-    sails.config.generation.artifacts.encryptionKeyRef = 'env:key';
-    sails.config.generation.artifacts.encryptionKeyId = 'key-v1';
-    sails.services.generationsecretresolverservice = { resolve: sinon.stub().resolves(key) };
-    const service = new CryptoServices.GenerationCryptoService();
+    owner.config.generation.artifacts.encryptionKeyRef = 'env:key';
+    owner.config.generation.artifacts.encryptionKeyId = 'key-v1';
+    owner.services.generationsecretresolverservice = { resolve: sinon.stub().resolves(key) };
+    const service = new CryptoServices.GenerationCryptoService(owner);
     const first = await service.encrypt('brand-a', 'run-a', { source: 'synthetic' });
     const second = await service.encrypt('brand-a', 'run-a', { source: 'synthetic' });
     expect(first.ciphertext).not.to.equal(second.ciphertext);
@@ -155,8 +154,8 @@ describe('Generation core primitives and services', () => {
     expect(GENERATION_RUN_TRANSITIONS.completed).to.deep.equal(['committing', 'expired']);
     const set = sinon.stub().resolves({ id: 'run', brandId: 'brand', status: 'running' });
     const updateOne = sinon.stub().returns({ set });
-    (global as any).GenerationRun = { updateOne };
-    const service = new PersistenceServices.GenerationPersistenceService();
+    repositoryFixtures.GenerationRun = { updateOne };
+    const service = new PersistenceServices.GenerationPersistenceService(owner);
     const updated = await service.transitionRun('brand', 'run', 'queued', 'running', { phase: 'provider' }, 1);
     expect(updated.status).to.equal('running');
     expect(updateOne.firstCall.args[0]).to.deep.include({ id: 'run', brandId: 'brand', status: 'queued', attemptCount: 1 });
@@ -164,7 +163,7 @@ describe('Generation core primitives and services', () => {
   });
 
   it('validates profiles, question allowlists, output contracts, and context bounds', () => {
-    const service = new ProfileServices.GenerationProfileService();
+    const service = new ProfileServices.GenerationProfileService(owner);
     expect(service.validateDefinition(profileDefinition()).questions).to.have.length(5);
     const badDefault = profileDefinition();
     badDefault.questions[0].sourceDefaultExpression = '/private';
@@ -181,7 +180,7 @@ describe('Generation core primitives and services', () => {
   });
 
   it('builds deterministic completion values from allowlisted binding mappings', () => {
-    const service = new BindingServices.GenerationBindingService();
+    const service = new BindingServices.GenerationBindingService(owner);
     const values = service.buildCompletionValues({
       sourceValueMappings: [
         {
@@ -215,8 +214,8 @@ describe('Generation core primitives and services', () => {
   });
 
   it('resolves editable generation targets nested through tabs and panels', () => {
-    const service = new SchemaServices.GenerationSchemaService();
-    const form = {
+    const service = new SchemaServices.GenerationSchemaService(owner);
+    const form: Parameters<typeof service.resolveFormTargets>[0] = {
       name: 'nested-rdmp',
       type: 'rdmp',
       componentDefinitions: [{
@@ -240,7 +239,8 @@ describe('Generation core primitives and services', () => {
               name: 'review',
               component: {
                 class: 'TabContentComponent',
-                config: {
+                // Legacy panel children are traversed alongside typed tab fields.
+                config: Object.assign({ componentDefinitions: [] }, {
                   panels: [{
                     name: 'restricted',
                     component: {
@@ -254,7 +254,7 @@ describe('Generation core primitives and services', () => {
                       },
                     },
                   }],
-                },
+                }),
               },
             }],
           },
@@ -303,7 +303,7 @@ describe('Generation core primitives and services', () => {
     ['/contributors/0/name', '/contributors'],
   ]) {
     it(`preserves complete allowed source arrays when projecting overlapping paths ${allowedPaths.join(', ')}`, () => {
-      const service = new ContextServices.GenerationContextService();
+      const service = new ContextServices.GenerationContextService(owner);
       const source = {
         contributors: [{ name: 'A', role: 'Author' }, { name: 'B', role: 'Editor' }],
         privateNotes: 'Excluded from context',
@@ -317,14 +317,14 @@ describe('Generation core primitives and services', () => {
   }
 
   it('minimises source and target context and validates reviewed answers', async () => {
-    sails.services.recordsservice = {
+    owner.services.recordsservice = {
       getMeta: sinon.stub().resolves({
         metadata: { summary: 'Synthetic activity', sensitive: false, excluded: 'must not leave server' },
         metaMetadata: { brandId: 'brand-a' },
       }),
       hasViewAccess: sinon.stub().returns(true),
     };
-    const service = new ContextServices.GenerationContextService();
+    const service = new ContextServices.GenerationContextService(owner);
     const definition = profileDefinition();
     const result = await service.prepare({
       actor: { brandId: 'brand-a', branding: 'default', portal: 'rdmp', userId: 'user-a', username: 'researcher', roles: ['Researcher'] },
@@ -357,7 +357,7 @@ describe('Generation core primitives and services', () => {
   });
 
   it('separates untrusted evidence from system instructions', () => {
-    const service = new PromptServices.GenerationPromptService();
+    const service = new PromptServices.GenerationPromptService(owner);
     const request = service.build({
       brandId: 'brand-1', correlationId: 'run-1', definition: profileDefinition(),
       frozenInput: {
@@ -387,7 +387,7 @@ describe('Generation core primitives and services', () => {
   it('maps only known fields, verifies evidence, and applies a review fallback', () => {
     const definition = profileDefinition();
     const sourceEvidence = { id: 'source:1', label: 'Activity summary', kind: 'source' as const, content: 'Synthetic', contentHash: 'hash' };
-    const service = new SchemaServices.GenerationSchemaService();
+    const service = new SchemaServices.GenerationSchemaService(owner);
     const candidate = service.validateCandidate({
       runId: 'run-1', definition, evidence: [sourceEvidence], baseTargetDigest: 'base', maxResponseBytes: 10_000,
       rawContent: JSON.stringify({ answers: {
@@ -415,7 +415,7 @@ describe('Generation core primitives and services', () => {
     ];
     const aliases = buildEvidenceAliases(evidence);
     const answerAlias = aliases.find((item) => item.evidenceId.startsWith('answer:'))!.alias;
-    const service = new SchemaServices.GenerationSchemaService();
+    const service = new SchemaServices.GenerationSchemaService(owner);
     const schema = service.buildProviderSchema(definition, evidence, aliases) as {
       properties: { answers: { properties: Record<string, { properties: { evidenceIds: { items: { enum?: string[] }; maxItems?: number } } }> } };
     };
@@ -442,7 +442,7 @@ describe('Generation core primitives and services', () => {
   });
 
   it('chunks knowledge deterministically within byte bounds', () => {
-    const service = new KnowledgeServices.GenerationKnowledgeService();
+    const service = new KnowledgeServices.GenerationKnowledgeService(owner);
     const input = {
       documentKey: 'policy', title: 'Fictional policy', authority: 'institutionPolicy' as const,
       classification: 'public', content: '# Storage\n\nUse approved storage.\n\nKeep backups.', tags: ['storage'],
@@ -455,8 +455,8 @@ describe('Generation core primitives and services', () => {
   });
 
   it('registers provider factories and returns deterministic fake output', async () => {
-    sails.config.generation.adapters = ['fake'];
-    const registry = new RegistryServices.GenerationProviderRegistry();
+    owner.config.generation.adapters = ['fake'];
+    const registry = new RegistryServices.GenerationProviderRegistry(owner);
     registry.init();
     expect(registry.list()).to.deep.equal(['fake']);
     expect(registry.get('fake')).to.be.instanceOf(FakeGenerationProvider);
@@ -471,8 +471,8 @@ describe('Generation core primitives and services', () => {
   });
 
   it('registers the native Amazon Bedrock provider when configured', () => {
-    sails.config.generation.adapters = ['bedrock', 'fake'];
-    const registry = new RegistryServices.GenerationProviderRegistry();
+    owner.config.generation.adapters = ['bedrock', 'fake'];
+    const registry = new RegistryServices.GenerationProviderRegistry(owner);
     registry.init();
     expect(registry.list()).to.deep.equal(['bedrock', 'fake']);
     expect(registry.get('bedrock')).to.be.instanceOf(BedrockGenerationProvider);
@@ -490,7 +490,7 @@ describe('Generation core primitives and services', () => {
       stopReason: 'tool_use',
       usage: { inputTokens: 1, outputTokens: 2, totalTokens: 3 },
     }), { status: 200 }));
-    const provider = new BedrockGenerationProvider();
+    const provider = new BedrockGenerationProvider(() => owner.config.generation.provider);
     const response = await provider.invoke({
       connection: {
         endpoint: 'https://bedrock-runtime.ap-southeast-2.amazonaws.com/',
@@ -545,7 +545,7 @@ describe('Generation core primitives and services', () => {
       model: 'provider/model', provider: 'provider-a', choices: [{ finish_reason: 'stop', message: { content: '{"answers":{}}' } }],
       usage: { prompt_tokens: 1, completion_tokens: 2, total_tokens: 3, cost: 0.001 },
     }), { status: 200 }));
-    const provider = new OpenRouterGenerationProvider();
+    const provider = new OpenRouterGenerationProvider(() => owner.config.generation.provider);
     const response = await provider.invoke({
       connection: {
         endpoint: 'https://openrouter.ai/api/v1/', secret: 'secret-value', timeoutMs: 1000,
@@ -589,7 +589,7 @@ describe('Generation core primitives and services', () => {
     const fetchStub = sinon.stub(globalThis, 'fetch').resolves(new Response(JSON.stringify({
       error: { message: 'provider detail that must not escape' },
     }), { status: 429 }));
-    const provider = new OpenRouterGenerationProvider();
+    const provider = new OpenRouterGenerationProvider(() => owner.config.generation.provider);
     const error = await expectRejection(provider.invoke({
       connection: { endpoint: 'https://openrouter.ai/api/v1', secret: 'secret-value', timeoutMs: 1000 },
       deployment: { modelId: 'provider/model' }, messages: [{ role: 'user', content: 'Synthetic input' }],
@@ -607,7 +607,7 @@ describe('Generation core primitives and services', () => {
           message: 'Bearer Token has expired: private-provider-detail',
           error: { message: 'Bearer Token has expired: private-provider-detail' },
         }), { status }));
-        const provider = adapter === 'bedrock' ? new BedrockGenerationProvider() : new OpenRouterGenerationProvider();
+        const provider = adapter === 'bedrock' ? new BedrockGenerationProvider(() => owner.config.generation.provider) : new OpenRouterGenerationProvider(() => owner.config.generation.provider);
         const error = await expectRejection(provider.invoke({
           connection: {
             endpoint: adapter === 'bedrock'
@@ -639,7 +639,7 @@ describe('Generation core primitives and services', () => {
       new Promise<Response>((_resolve, reject) => {
         init?.signal?.addEventListener('abort', () => reject(new DOMException('The operation was aborted', 'AbortError')), { once: true });
       }));
-    const provider = new OpenRouterGenerationProvider();
+    const provider = new OpenRouterGenerationProvider(() => owner.config.generation.provider);
     const error = await expectRejection(provider.invoke({
       connection: { endpoint: 'https://openrouter.ai/api/v1', secret: 'secret-value', timeoutMs: 5 },
       deployment: { modelId: 'provider/model' }, messages: [{ role: 'user', content: 'Synthetic input' }],
@@ -650,9 +650,9 @@ describe('Generation core primitives and services', () => {
   });
 
   it('rejects oversized or schema-invalid AI SDK responses', async () => {
-    sails.config.generation.provider.maxResponseBytes = 64;
+    owner.config.generation.provider.maxResponseBytes = 64;
     const fetchStub = sinon.stub(globalThis, 'fetch').resolves(new Response('x'.repeat(65), { status: 200 }));
-    const provider = new OpenRouterGenerationProvider();
+    const provider = new OpenRouterGenerationProvider(() => owner.config.generation.provider);
     const request = {
       connection: { endpoint: 'https://openrouter.ai/api/v1', secret: 'secret-value', timeoutMs: 1000 },
       deployment: { modelId: 'provider/model' }, messages: [{ role: 'user' as const, content: 'Synthetic input' }],
@@ -661,7 +661,7 @@ describe('Generation core primitives and services', () => {
     const oversized = await expectRejection(provider.invoke(request, new AbortController().signal));
     expect(oversized.code).to.equal('GENERATION_OUTPUT_PARSE_FAILED');
 
-    sails.config.generation.provider.maxResponseBytes = 10_000;
+    owner.config.generation.provider.maxResponseBytes = 10_000;
     fetchStub.resolves(new Response(JSON.stringify({
       model: 'provider/model', choices: [{ finish_reason: 'stop', message: { content: 'not-json' } }],
       usage: { total_tokens: 3 },
@@ -671,7 +671,7 @@ describe('Generation core primitives and services', () => {
   });
 
   it('registers all twelve generation model definitions exactly once', () => {
-    const names = Object.keys(WaterlineModels).filter((name) => /generation|knowledge/i.test(name));
+    const names = Object.values<{ model: string }>(contract.roots).map(root => root.model).filter((name) => /generation|knowledge/i.test(name));
     expect(names).to.have.length(12);
     expect(new Set(names).size).to.equal(names.length);
     expect(names).to.include.members([

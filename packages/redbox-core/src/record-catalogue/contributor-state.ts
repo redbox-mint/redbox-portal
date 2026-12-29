@@ -5,21 +5,24 @@ const UNBOUND_RECORD_SCHEMA_CONTRIBUTOR_STATE: RecordContractContributorDiscover
   registrationIssues: Object.freeze([]),
   componentTypes: Object.freeze([]),
 });
-let resolvedRecordSchemaContributorState: RecordContractContributorDiscoveryState | undefined;
-let resolvedRecordSchemaContributorRegistry: RecordContractContributorRegistry | undefined;
 
-export function configuredRecordSchemaContributorState(): RecordContractContributorDiscoveryState {
-  return sails.config.recordContractContributorState ?? UNBOUND_RECORD_SCHEMA_CONTRIBUTOR_STATE;
+const registries = new WeakMap<RecordContractContributorDiscoveryState, RecordContractContributorRegistry>();
+
+export function configuredRecordSchemaContributorState(
+  state: RecordContractContributorDiscoveryState | undefined
+): RecordContractContributorDiscoveryState {
+  return state ?? UNBOUND_RECORD_SCHEMA_CONTRIBUTOR_STATE;
 }
 
-export function configuredRecordSchemaContributorRegistry(): RecordContractContributorRegistry | undefined {
-  const state = configuredRecordSchemaContributorState();
-  if (state !== resolvedRecordSchemaContributorState) {
-    resolvedRecordSchemaContributorRegistry =
-      state.registrationIssues.length === 0 && state.registrations.length > 0
-        ? new RecordContractContributorRegistry(state.registrations)
-        : undefined;
-    resolvedRecordSchemaContributorState = state;
+export function configuredRecordSchemaContributorRegistry(
+  configured: RecordContractContributorDiscoveryState | undefined
+): RecordContractContributorRegistry | undefined {
+  const state = configuredRecordSchemaContributorState(configured);
+  if (state.registrationIssues.length || !state.registrations.length) return undefined;
+  let registry = registries.get(state);
+  if (!registry) {
+    registry = new RecordContractContributorRegistry(state.registrations);
+    registries.set(state, registry);
   }
-  return resolvedRecordSchemaContributorRegistry;
+  return registry;
 }

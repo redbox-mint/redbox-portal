@@ -33,6 +33,16 @@ test('A15 restores one owned record and cancels then confirms permanent deletion
   await modal.getByRole('button', { name: /confirm|delete|destroy/i }).click();
   await expect(purgeRow).toHaveCount(0);
   expect((await adminPage.request.get(`/default/rdmp/record/delete/${purged.oid}`)).status()).toBe(404);
-  await adminPage.goto(`/default/rdmp/record/view/${restored.oid}`);
+  const origin = new URL(adminPage.url()).origin;
+  const [form] = await Promise.all([
+    adminPage.waitForResponse(response => {
+      const url = new URL(response.url());
+      return response.request().method() === 'GET' && url.origin === origin &&
+        url.pathname === `/default/rdmp/record/form/auto/${encodeURIComponent(restored.oid)}`;
+    }),
+    adminPage.goto(`/default/rdmp/record/view/${restored.oid}`),
+  ]);
+  expect(form.status()).toBe(200);
+  expect((await form.json()).meta.generationEnabled).toBe(false);
   await expect(adminPage.locator('redbox-form')).toContainText('Restored content');
 });

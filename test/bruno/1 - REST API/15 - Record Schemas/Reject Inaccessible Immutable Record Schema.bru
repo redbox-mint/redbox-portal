@@ -37,3 +37,7 @@ tests {
     bru.setEnvVar("recordSchemaMissingDigest", missingDigest);
   });
 }
+
+script:pre-request {
+  require("./bruno-helpers.js").guard(bru, req);
+}

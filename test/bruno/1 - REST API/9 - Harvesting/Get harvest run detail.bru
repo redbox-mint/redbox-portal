@@ -30,3 +30,7 @@ tests {
     expect(body.events.length).to.be.greaterThan(0);
   });
 }
+
+script:pre-request {
+  require("./bruno-helpers.js").guard(bru, req);
+}

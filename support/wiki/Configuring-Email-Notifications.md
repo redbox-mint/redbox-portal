@@ -1,12 +1,18 @@
 # Configuring Email Notifications
 
+V6 configuration is explicit: put these section values in a deployment-owned data
+module, select its absolute filename with `REDBOX_APPLICATION_CONFIG`, or return
+them in a neutral extension declaration's `config`. See the [Configuration Guide](Configuration-Guide.md).
+Section fragments below are merged into that object; files are never discovered
+by their name or directory.
+
 ## Introduction
 
 The ReDBox portal has a flexible email notification system that can be customised to your needs.
 
 ## Configuring Email Settings
 
-The `config/emailnotification.js` file provides configuration properties relating to the sending of emails.
+The `emailnotification` section provides configuration properties relating to the sending of emails.
 
 ```
 api
@@ -88,7 +94,7 @@ defaults: {
 Both the subjects and the contents of email notifications can be customised via configuration and templates.
 
 ### Configuring email subjects and templates
-The templates section of the `config/emailnotification.js` file contains configuration to customise the subject and template for an email notification.
+The templates section of the `emailnotification` section contains configuration to customise the subject and template for an email notification.
 
 ```
 <email-code>
@@ -144,7 +150,7 @@ Adding a description does not enable a notification or change any recipient/trig
 
 ### Email Templates
 
-Email templates are located in the directory defined in the `settings/templateDir` property of the `config/emailnotification.js` file. Bodies are `.hbs` files written in [Handlebars](https://handlebarsjs.com/), compiled with `strict: true` and the shared ReDBox helpers. Subjects also support Handlebars. Missing required display values fail rendering; guard optional values with `if` or use the shared `get` helper.
+Email templates are located in the directory defined in the `settings/templateDir` property of the `emailnotification` section. Bodies are `.hbs` files written in [Handlebars](https://handlebarsjs.com/), compiled with `strict: true` and the shared ReDBox helpers. Subjects also support Handlebars. Missing required display values fail rendering; guard optional values with `if` or use the shared `get` helper.
 
 #### Example
 ```
@@ -179,10 +185,10 @@ is preserved.
 ```typescript
 try {
   const result = await EmailService.sendTemplate(to, subject, 'my-template', data);
-  sails.log.info(result.msg);
+  logger.info(result.msg);
 } catch (error) {
   // Handle failed template building or delivery in the calling workflow.
-  sails.log.error(error);
+  logger.error(error);
 }
 ```
 
@@ -204,13 +210,13 @@ Email bodies (supplied files and database overrides), subjects and Handlebars ad
 
 All four keys are always present and contain strings. Unknown values are empty strings, so these paths work with strict Handlebars even without brand context. In particular, a legacy call without a brand gets empty `brandName` and `brandUrl`; it does not infer the default brand. For example, `{{portal.brandName}}` and `{{portal.appUrl}}` can be used in subjects or bodies.
 
-`sailsConfig` is a compatibility alias containing **only `appUrl` by default**. `appUrl` is always present (empty string if unknown), including when the configured allowlist is empty. If `emailnotification.settings` is absent (for example in a minimal hook or test application), the default allowlist `['appUrl']` applies. Configure `sails.config.emailnotification.settings.exposedConfigPaths` to expose additional **non-secret values only**:
+`sailsConfig` is a compatibility alias containing **only `appUrl` by default**. `appUrl` is always present (empty string if unknown), including when the configured allowlist is empty. If `emailnotification.settings` is absent (for example in a minimal hook or test application), the default allowlist `['appUrl']` applies. Configure `config.emailnotification.settings.exposedConfigPaths` to expose additional **non-secret values only**:
 
 ```javascript
 settings: {
   exposedConfigPaths: ['appUrl', 'publicContact.email']
 }
-// A copy of sails.config.publicContact.email is available as:
+// A copy of config.publicContact.email is available as:
 // {{sailsConfig.publicContact.email}}
 ```
 
@@ -315,7 +321,7 @@ The method reads raw rows for the requested validated brand and reports failures
 
 ### HTML sanitisation and delivery failures
 
-Every `html` delivery, including supplied templates, DB overrides and already-rendered `sendMessage` calls, passes through `DomSanitizerService.sanitizeEmail` using `sails.config.dompurify.profiles.email` (defined in `packages/redbox-core/src/config/dompurify.config.ts`). The email profile permits paragraphs/divs/spans, common emphasis, sub/sup, headings, quotes/code, lists, tables/captions/rows/cells and images. Attributes cover presentation (`class`, `title`, `style`, dimensions/alignment and table attributes), link `href`, image `src`/`alt` and list numbering. Inline style declarations are retained for email layout, but CSS resource loading/execution constructs (`url()`, `image-set()`/`image()`/`src()`, unsafe protocols, `expression()`, at-rules, escapes/comments, `behavior`, `-moz-binding`) cause the style attribute to be removed. This is intentionally a presentation profile, not a full CSS parser.
+Every `html` delivery, including supplied templates, DB overrides and already-rendered `sendMessage` calls, passes through `DomSanitizerService.sanitizeEmail` using `config.dompurify.profiles.email` (defined in `packages/redbox-core/src/config/dompurify.config.ts`). The email profile permits paragraphs/divs/spans, common emphasis, sub/sup, headings, quotes/code, lists, tables/captions/rows/cells and images. Attributes cover presentation (`class`, `title`, `style`, dimensions/alignment and table attributes), link `href`, image `src`/`alt` and list numbering. Inline style declarations are retained for email layout, but CSS resource loading/execution constructs (`url()`, `image-set()`/`image()`/`src()`, unsafe protocols, `expression()`, at-rules, escapes/comments, `behavior`, `-moz-binding`) cause the style attribute to be removed. This is intentionally a presentation profile, not a full CSS parser.
 
 Only absolute HTTP/HTTPS or `mailto:` links and absolute HTTP/HTTPS image sources are allowed. Remote images may come from **any host**, to support institution-hosted logos and content. Relative/protocol-relative references, `cid:`, `data:`, `javascript:` and `vbscript:` URLs are removed; attribute-specific checks also block DOMPurify's usual data-image exception. No script/style elements, iframe/object/embed, forms/inputs, SVG/MathML, event attributes or data attributes are permitted. The explicit tag/attribute lists keep ordinary email formatting without enabling interactive content. Deployers can adjust the profile but must preserve these safety restrictions.
 
@@ -337,7 +343,7 @@ A narrower helper allowlist/removing `json`, Handlebars prototype-access options
 
 `EmailTemplateService` manages optional overrides of the supplied hook/core templates. The [email template administration API](Email-Template-Administration) provides a brand Admin boundary for draft, publish, reset, restore and preview operations. Direct service calls remain trusted application code; do not expose these methods through a generic service-invocation endpoint.
 
-The stable template ID is the key in `sails.config.emailnotification.templates`. Its `template` property selects the `.hbs` filename (without extension). Existing file-only IDs in `settings.templateDir` are also supported for bundled templates and legacy hooks. IDs use letters, digits, underscores, dots and hyphens and cannot be paths. Hook config and template directories continue to supply defaults, including recipient aliases; no default rows are seeded or copied into storage. `format` can optionally be set per configured template, falling back to `defaults.format`.
+The stable template ID is the key in `config.emailnotification.templates`. Its `template` property selects the `.hbs` filename (without extension). Existing file-only IDs in `settings.templateDir` are also supported for bundled templates and legacy hooks. IDs use letters, digits, underscores, dots and hyphens and cannot be paths. Hook config and template directories continue to supply defaults, including recipient aliases; no default rows are seeded or copied into storage. `format` can optionally be set per configured template, falling back to `defaults.format`.
 
 For an explicitly supplied brand ID, each render validates that the brand exists and queries the indexed `(brandId, templateId)` override identity. An override supplies **subject, body and format together**. If no row exists, the current supplied configuration and file supply all three. DB failures and invalid stored rows fail rendering and are logged; they are never treated as a missing override. A known configured ID with a missing file fails with `MISSING_DEFAULT` when the default is needed. A valid override can still render if its supplied file later disappears, but management writes/reset require a valid supplied default so reset cannot silently install a broken fallback.
 
@@ -377,9 +383,9 @@ await EmailTemplateService.upsert(brandId, templateId, content, expectedVersionO
 
 Create/update validate brand existence, a known template with a valid supplied default, allowed format, non-empty subject/body, source byte limits, Handlebars syntax and AST expressions as described above. Actual required data is checked at render time. `resolve(templateId, brandId?)` returns the selected raw unit with `source`, and with brand, `id` and revision for an override.
 
-A unique compound Mongo index enforces identity, supplemented by a collision-free unique `uid`. Bootstrap explicitly creates the compound index even with `migrate: safe`; index failure fails startup. Concurrent creates fail with `EmailTemplateConflictError` (`code: REVISION_CONFLICT`). Updates put the expected version token (`_id` plus `revision`) in a native Mongo `findOneAndUpdate` predicate and write the next permanently allocated lifecycle version with an updated timestamp. Failed or rolled-back reservations consume versions, so the new revision can exceed the previous live revision by more than one. The installed sails-mongo fetched Waterline update/destroy implementations first select IDs and then write by ID alone, discarding the original revision condition; this service therefore uses native atomic operations for update and reset. Missing/stale rows and conflicting reset operations fail with the same typed conflict. Reset uses a native conditional `deleteOne` and returns the supplied default; it never writes a default copy. Versions advance across reset/recreate, including a version for each reset. Because the token also includes the row ID, a stale token from before a reset/recreate cycle can never update or delete the replacement override.
+The application-owned email repository uses a unique MongoDB index on `(brandId, templateId)` and keeps the collision-free `uid` on each row. Startup verifies the required indexes. See [History and storage](Email-Template-Administration.md#history-and-storage) for upgrade commands.
 
-Atomic writes need native Mongo access to the `EmailTemplate` datastore. If the datastore's adapter is `sails-mongo` but the native manager or driver `ObjectId` is unavailable, bootstrap fails with `PERSISTENCE`. On another adapter (for example a sails-disk test application), bootstrap logs a warning and skips index creation, reads and supplied defaults keep working, and `create`/`update`/`reset` and admin mutations fail with `PERSISTENCE` rather than falling back to a non-atomic write.
+Concurrent creates and stale updates or resets fail with `EmailTemplateConflictError` (`REVISION_CONFLICT`). Each conditional write matches the brand, template, physical row ID and expected revision atomically. Reset removes the override and returns the supplied default. Versions advance across reset and recreation, and the replacement receives a new ID. A stale token cannot modify the replacement.
 
 Other errors use `EmailTemplateError` codes `UNKNOWN_BRAND`, `UNKNOWN_TEMPLATE`, `MISSING_DEFAULT`, `INVALID_TEMPLATE`, `PERSISTENCE`, `RENDER_FAILED`, `SANITISATION_FAILED` and `LENGTH_LIMIT`. Rendering retains the existing `{ status: 500, body: 'Templating error.', ex }` failure envelope with a typed `ex`; record sends and `sendTemplate` throw it, HTTP returns an error, and integration delivery logs failure and reports unsuccessful delivery.
 

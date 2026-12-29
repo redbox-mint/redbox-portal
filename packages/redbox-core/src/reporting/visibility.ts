@@ -1,4 +1,5 @@
 import {
+  type ILogger, nothingLogger,
   explicitViewComponentTransform,
   FormConfig,
   isQuestionTreeQuestionActivated,
@@ -161,9 +162,10 @@ function schemaLeaves(schema: unknown, tokens: readonly string[]): string[][] {
 async function visiblePaths(
   form: FormConfigFrame,
   roles: string[],
-  reusableFormDefs: ReusableFormDefinitions
+  reusableFormDefs: ReusableFormDefinitions,
+  log: ILogger
 ): Promise<VisibilityByPath> {
-  const constructed = await new ConstructFormConfigVisitor(sails.log).start({
+  const constructed = await new ConstructFormConfigVisitor(log).start({
     data: structuredClone(form),
     formMode: 'view',
     reusableFormDefs,
@@ -187,7 +189,7 @@ async function visiblePaths(
     if (config.elementTemplate) markZeroRowRepeatables(config.elementTemplate);
   };
   for (const node of constructed.componentDefinitions ?? []) markZeroRowRepeatables(node);
-  const client = await new ClientFormConfigVisitor(sails.log).start({
+  const client = await new ClientFormConfigVisitor(log).start({
     form: constructed,
     formMode: 'view',
     userRoles: roles,
@@ -278,7 +280,7 @@ async function visiblePaths(
     }
   };
   for (const node of client.componentDefinitions ?? []) visit(node, ['metadata'], formVisibility);
-  const schemaVisitor = new JsonTypeDefSchemaFormConfigVisitor(sails.log);
+  const schemaVisitor = new JsonTypeDefSchemaFormConfigVisitor(log);
   for (const { source, parents, visibility } of modeledObjects) {
     const leafForm = new FormConfig();
     // These sources are constructed outlines whose own component/model visitors describe their declared keys.
@@ -304,7 +306,8 @@ export class StaticViewVisibilityCache {
     fingerprint: string,
     roles: string[],
     variants: readonly ViewVariant[],
-    reusableFormDefs: ReusableFormDefinitions
+    reusableFormDefs: ReusableFormDefinitions,
+    log: ILogger = nothingLogger
   ): Promise<ReadonlyMap<string, VisibilityByPath>> {
     const canonicalRoles = [...new Set(roles)].sort();
     const key = JSON.stringify([brandId, recordType, fingerprint, canonicalRoles]);
@@ -323,7 +326,7 @@ export class StaticViewVisibilityCache {
     }
     const entry: VisibilityCacheEntry = {
       pending: true,
-      visibility: computeStaticViewVisibility(variants, canonicalRoles, reusableFormDefs)
+      visibility: computeStaticViewVisibility(variants, canonicalRoles, reusableFormDefs, log)
         .then(visibility => {
           if (formatRecordFormCatalogueFingerprint(variants, reusableFormDefs) !== input)
             throw new Error('View configuration changed during visibility resolution.');
@@ -345,12 +348,13 @@ export class StaticViewVisibilityCache {
 export async function computeStaticViewVisibility(
   variants: readonly ViewVariant[],
   roles: string[],
-  reusableFormDefs: ReusableFormDefinitions
+  reusableFormDefs: ReusableFormDefinitions,
+  log: ILogger = nothingLogger
 ): Promise<ReadonlyMap<string, VisibilityByPath>> {
   const result = new Map<string, VisibilityByPath>();
   const forms = new Map<string, VisibilityByPath>();
   for (const { variant, configuration } of variants) {
-    const paths = forms.get(variant.form) ?? (await visiblePaths(configuration, roles, reusableFormDefs));
+    const paths = forms.get(variant.form) ?? (await visiblePaths(configuration, roles, reusableFormDefs, log));
     forms.set(variant.form, paths);
     result.set(variantKey(variant), paths);
   }

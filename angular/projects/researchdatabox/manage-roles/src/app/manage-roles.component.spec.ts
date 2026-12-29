@@ -1,12 +1,14 @@
+import { HttpErrorResponse } from '@angular/common/http';
 import { ChangeDetectorRef } from '@angular/core';
 import { createInstance } from 'i18next';
 import { CommonModule } from '@angular/common';
 import { A11yModule } from '@angular/cdk/a11y';
 import { AdminPagerComponent, AdminDiscardDialogComponent, AdminModalDirective, AdminCountPipe } from '@researchdatabox/portal-ng-common';
+import { By } from '@angular/platform-browser';
 import { TestBed } from '@angular/core/testing';
 import { ManageRolesComponent } from './manage-roles.component';
 import { APP_BASE_HREF } from '@angular/common';
-import { ModalModule } from 'ngx-bootstrap/modal';
+import { ModalDirective, ModalModule } from 'ngx-bootstrap/modal';
 import { FormsModule } from "@angular/forms";
 import { ConfigService, I18NextPipe, LoggerService, TranslationService, UserService, UtilityService } from '@researchdatabox/portal-ng-common';
 import { getStubConfigService, getStubTranslationService, getStubUserService } from '@researchdatabox/portal-ng-common';
@@ -281,7 +283,9 @@ describe('AppComponent', () => {
     app.memberSearch = 'Local';
     app.candidates = [user];
     app.selectedCandidateId = user.id;
-    const save = spyOn(userService, 'updateUserRoles').and.rejectWith(new Error('Save failed'));
+    const logError = spyOn(TestBed.inject(LoggerService), 'error');
+    const failure = new Error('Save failed');
+    const save = spyOn(userService, 'updateUserRoles').and.rejectWith(failure);
     await app.addMember();
     expect(user.roles).toEqual([]);
     expect(app.saveError).toBe('Save failed');
@@ -289,6 +293,10 @@ describe('AppComponent', () => {
     save.and.resolveTo({ status: true, message: '' });
     await app.addMember();
     expect(user.roles.map(role => role.name)).toEqual(['Admin']);
+    expect(logError.calls.allArgs()).toEqual([
+      ['Failed to update role membership', failure],
+    ]);
+    expect(logError.calls.argsFor(0)[1]).toBe(failure);
     fixture.destroy();
   });
   it('uses the brand and portal path for navigation', async () => {
@@ -310,19 +318,29 @@ describe('AppComponent', () => {
     app.requestRemoval(user);
     expect(app.pendingRemoval).toBe(user);
     fixture.detectChanges();
+    await new Promise<void>(resolve => app.removeMemberModal!.onShown.subscribe(() => resolve()));
     await fixture.whenStable();
     fixture.detectChanges();
     expect(document.activeElement?.textContent?.trim()).toBe('manage-users-cancel');
     expect(fixture.nativeElement.querySelector('.modal-body').textContent).toContain('admin-roles-replace-confirm');
     const remove = spyOn(userService, 'removeRoleMember').and.resolveTo({ status: true, roles: [guest] });
+    const hidden = new Promise<void>(resolve => app.removeMemberModal!.onHidden.subscribe(() => resolve()));
     await app.removeMember();
+    await hidden;
+    fixture.detectChanges();
     expect(remove).toHaveBeenCalledOnceWith('r', 'only-role');
     expect(user.roles).toEqual([guest]);
-    app.pendingRemoval = null; app.selectedRole = guest;
+    app.selectedRole = guest;
     app.requestRemoval(user); fixture.detectChanges();
+    fixture.debugElement.injector.get(ChangeDetectorRef).detectChanges();
+    const blocked = fixture.debugElement.query(By.directive(ModalDirective)).injector.get(ModalDirective);
+    await new Promise<void>(resolve => blocked.onShown.subscribe(() => resolve()));
     expect(app.blockedRemoval).toBe('admin-roles-default-blocked');
     expect(fixture.nativeElement.textContent).toContain('admin-roles-default-badge');
     expect(fixture.nativeElement.textContent).toContain('admin-roles-default-note');
+    const blockedHidden = new Promise<void>(resolve => blocked.onHidden.subscribe(() => resolve()));
+    blocked.hide();
+    await blockedHidden;
     fixture.destroy();
   });
 
@@ -401,4 +419,85 @@ describe('AppComponent', () => {
     fixture.destroy();
   });
 
+
+  for (const status of [0, 400, 403, 500]) {
+    for (const shape of ['message', 'errors', 'fallback']) {
+      it(`preserves changes after a rejected save (${status}, ${shape})`, async () => {
+        const detail = 'Rejected operation';
+        const expected = shape === 'fallback' ? translationService.t('admin-roles-save-error') : detail;
+        const failure = new HttpErrorResponse({
+          status,
+          error: shape === 'message' ? { message: detail } : shape === 'errors' ? { errors: [{ detail }] } : status === 0 ? new ProgressEvent('error') : null
+        });
+        const { fixture, app } = await createComponent();
+        try {
+          const user: typeof app.users[number] = { ...app.users[0], roles: [] };
+          app.candidates = [user];
+          app.selectedCandidateId = user.id;
+          const logError = spyOn(TestBed.inject(LoggerService), 'error');
+          spyOn(userService, 'updateUserRoles').and.rejectWith(failure);
+          await app.addMember();
+          expect(userService.updateUserRoles).toHaveBeenCalledOnceWith(user.id, [app.selectedRole!.name]);
+          expect(app.saveError).toBe(expected);
+          expect(app.saving).toBeFalse();
+          expect(app.candidates[0]).toBe(user);
+          expect(app.selectedCandidateId).toBe(user.id);
+          expect(user.roles).toEqual([]);
+
+          const role = app.selectedRole!;
+          const original = role.description;
+          app.startDescriptionEdit();
+          app.descriptionDraft = 'Edited description';
+          const save = spyOn(userService, 'updateRoleDescription').and.rejectWith(failure);
+          await app.saveDescription();
+          expect(save).toHaveBeenCalledOnceWith(role.id, app.descriptionDraft);
+          expect(app.saveError).toBe(expected);
+          expect(app.editingDescription).toBeTrue();
+          expect(role.description).toBe(original);
+          expect(app.descriptionDraft).toBe('Edited description');
+          expect(app.saving).toBeFalse();
+          save.and.resolveTo({ status: true });
+          await app.saveDescription();
+          expect(role.description).toBe('Edited description');
+          expect(app.editingDescription).toBeFalse();
+
+          const member = { ...user, roles: [role, { ...role, id: 'additional' }] };
+          app.roleCounts[role.name] = { ...app.roleCounts[role.name], removableActive: 2 };
+          app.requestRemoval(member);
+          fixture.detectChanges();
+          await new Promise<void>(resolve => app.removeMemberModal!.onShown.subscribe(() => resolve()));
+          const hide = spyOn(app.removeMemberModal!, 'hide').and.callThrough();
+          const remove = spyOn(userService, 'removeRoleMember').and.rejectWith(failure);
+          const roles = [...member.roles];
+          await app.removeMember();
+          expect(remove).toHaveBeenCalledOnceWith(role.id, member.id);
+          expect(app.pendingRemoval).toBe(member);
+          expect(member.roles).toEqual(roles);
+          expect(app.saveError).toBe(expected);
+          expect(app.saving).toBeFalse();
+          remove.and.resolveTo({ status: false, roles: [] });
+          await app.removeMember();
+          expect(app.saveError).toBe(translationService.t('admin-roles-save-error'));
+          expect(app.pendingRemoval).toBe(member);
+          expect(member.roles).toEqual(roles);
+          expect(app.saving).toBeFalse();
+          expect(hide).not.toHaveBeenCalled();
+          remove.and.resolveTo({ status: true, roles: [roles[1]] });
+          const hidden = new Promise<void>(resolve => app.removeMemberModal!.onHidden.subscribe(() => resolve()));
+          await app.removeMember();
+          await hidden;
+          expect(remove).toHaveBeenCalledTimes(3);
+          expect(hide).toHaveBeenCalledTimes(1);
+          expect(member.roles).toEqual([roles[1]]);
+          expect(app.saving).toBeFalse();
+          expect(logError.calls.allArgs()).toEqual([
+            ['Failed to update role membership', failure],
+          ]);
+          expect(logError.calls.argsFor(0)[1]).toBe(failure);
+        } finally {
+          fixture.destroy();
+        }
+      });
+    }
+  }
 });

@@ -23,9 +23,11 @@ body:multipart-form {
 script:pre-request {
   const bruHelper = require("./bruno-helpers.js");
   bruHelper.setCookies({bru, req});
-  const axios = require('axios');
-  const state = await axios.get(bru.interpolate('{{host}}/default/rdmp/app/branding/config'), { headers: req.headers });
+  const configUrl = new URL(bru.interpolate('{{host}}/default/rdmp/app/branding/config'));
+  const state = await bruHelper.get(configUrl, bruHelper.select(bru, "cookie", configUrl));
+  bruHelper.receive(bru, "cookie", configUrl, state.headers["set-cookie"]);
   bru.setVar('image_revision', state.data.draft.revision);
+  await require("./bruno-helpers.js").csrf({bru, req, session: "cookie"});
 }
 
 tests {
@@ -42,4 +44,8 @@ tests {
     var body = typeof raw === 'string' ? JSON.parse(raw) : raw;
     expect(body && /^[a-f0-9]{64}$/.test(body.draft.images.logo.sha256)).to.equal(true);
   });
+}
+
+script:post-response {
+  require("./bruno-helpers.js").capture(bru, req, res, "cookie", "rotate");
 }

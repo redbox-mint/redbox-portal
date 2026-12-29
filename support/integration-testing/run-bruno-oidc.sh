@@ -6,32 +6,25 @@ set -o xtrace
 cd /opt/bruno-tests
 
 # Install dependencies for running bruno
-npm install --ignore-scripts --strict-peer-deps
+rm -f /opt/junit/backend-bruno/backend-bruno-oidc.xml
+npm ci --ignore-scripts --strict-peer-deps --no-audit --no-fund
 
 # Validate the bru syntax
-find . -name '*.bru' -type f \
-  -prune -not -path "*/node_modules/*" \
-  -prune -not -path "**/environments/*" \
-  -exec node validate-bruno-files.js '{}' '+'
+find . \
+  -type d \( -name node_modules -o -name environments \) -prune -o \
+  -type f -name '*.bru' \
+  -exec node validate-bruno-files.js '{}' +
 
-# Remove the output from any previous run
-rm /opt/junit/backend-bruno/backend-bruno-oidc.xml || true
-
-# Run bruno tests
+node validate-bruno-files.js --report oidc - 0
+tmp=$(mktemp -d /opt/junit/backend-bruno/.bru.XXXXXXXX)
+trap 'rm -f "$tmp/report.xml"; rmdir "$tmp" || :' EXIT
+rc=0
 node_modules/.bin/bru run \
-  --disable-cookies --env int-test --format junit --bail \
-  --output /opt/junit/backend-bruno/backend-bruno-oidc.xml
-
-status=$?
-wget -qO- http://redboxportal:1599 || true
-
-# If the redbox container aborts while we're sleeping, ensure the script
-# exits with the bru process status (stored in $status) instead of the
-# signal exit code. Trap TERM/INT to exit with the saved status.
-on_term() {
-  exit ${status:-1}
-}
-trap on_term TERM INT
-
+  --disable-cookies --env int-test --sandbox developer --format junit --bail \
+  --output "$tmp/report.xml" || rc=$?
+if ! node validate-bruno-files.js --report oidc "$tmp/report.xml" "$rc" ||
+   ! mv -T "$tmp/report.xml" /opt/junit/backend-bruno/backend-bruno-oidc.xml; then
+  [ "$rc" -ne 0 ] || exit 1
+fi
+[ "$rc" -eq 0 ] || exit "$rc"
 sleep "${BRUNO_POST_SLEEP_SECONDS:-30}"
-exit $status

@@ -1,7 +1,9 @@
+import { recordRepresentationRevision } from '@researchdatabox/redbox-core';
 import { expect } from 'chai';
 import { randomUUID } from 'node:crypto';
 import { MongoClient, ObjectId } from 'mongodb';
-import { Services } from '../../src/services/MongoStorageService';
+import { prismaStorage } from '../helpers/prismaStorage';
+import type { PrismaStorage } from '../../src/persistence/PrismaStorage';
 
 const mongoUrl = process.env.MONGO_TEST_URL;
 const describeMongo = mongoUrl ? describe : describe.skip;
@@ -15,9 +17,7 @@ describeMongo('Record pagination with MongoDB', function () {
   const username = 'pagination-user';
   const databaseName = `redbox_pagination_test_${randomUUID().replace(/-/g, '')}`;
   let client: MongoClient;
-  let service: Services.MongoStorageService;
-  let originalRecord: unknown;
-  let originalExportPageSize: number;
+  let service: Awaited<ReturnType<typeof prismaStorage>>;
 
   // Large groups of equal timestamps cross page boundaries. OIDs deliberately
   // run opposite to _id order so the tie-breaker is observable.
@@ -34,33 +34,72 @@ describeMongo('Record pagination with MongoDB', function () {
   const expectedOids = [...fixtureOids.slice(recordCount / 2), ...fixtureOids.slice(0, recordCount / 2)];
 
   before(async function () {
-    originalRecord = Reflect.get(global, 'Record');
-    Reflect.set(global, 'Record', { tableName: 'record' });
-    originalExportPageSize = sails.config.record.export.maxRecords;
-    sails.config.record.export.maxRecords = pageSize;
     client = new MongoClient(mongoUrl!, { serverSelectionTimeoutMS: 5000 });
     await client.connect();
     const database = client.db(databaseName);
-    service = new Services.MongoStorageService();
-    service.recordCol = database.collection('record');
-    service.deletedRecordCol = database.collection('deletedrecord');
-    await service.recordCol.insertMany(fixtures);
-    await service.deletedRecordCol.insertMany(fixtures.map((record, index) => ({
+    service = await prismaStorage(client, databaseName);
+    service.testApp.config.record.export.maxRecords = pageSize;
+    await database.collection('record').insertMany(fixtures);
+    await database.collection('deletedrecord').insertMany(fixtures.map((record, index) => ({
       _id: record._id,
       redboxOid: record.redboxOid,
       dateDeleted: index < recordCount / 2 ? '2026-09-04T00:00:00Z' : '2026-09-03T00:00:00Z',
-      deletedRecordMetadata: record,
+      // Match RecordsService.lifecycleSnapshot: physical IDs are not embedded
+      // in the Json record snapshot.
+      deletedRecordMetadata: Object.fromEntries(Object.entries(record).filter(([key]) => key !== '_id')),
     })));
   });
 
   after(async function () {
-    if (originalRecord === undefined) Reflect.deleteProperty(global, 'Record');
-    else Reflect.set(global, 'Record', originalRecord);
-    sails.config.record.export.maxRecords = originalExportPageSize;
+    await service?.testClose?.();
     if (client) {
       // Drop only the uniquely named database created by this test run.
       await client.db(databaseName).dropDatabase();
       await client.close();
+    }
+  });
+
+  it('preserves absent, null and numeric revisions in active and deleted lists', async function () {
+    const revisions = [undefined, null, 0, 1];
+    for (const name of ['record', 'deletedrecord'] as const) {
+      const collection = client.db(databaseName).collection(name);
+      const documents = name === 'record' ? service.recordCol : service.deletedRecordCol;
+      const prefix = randomUUID();
+      const rows = revisions.map((revision, index) => {
+        const metadata = { title: String(index) };
+        return {
+          _id: new ObjectId(),
+          redboxOid: prefix + index,
+          ...(name === 'record' ? { metadata } : { deletedRecordMetadata: { metadata } }),
+          ...(revision === undefined ? {} : { revision }),
+        };
+      });
+      const ids = rows.map(row => row._id);
+      const oids = rows.map(row => row.redboxOid);
+      const title = name === 'record' ? 'metadata.title' : 'deletedRecordMetadata.metadata.title';
+      try {
+        await collection.insertMany(rows);
+        for (const field of [undefined, 'redboxOid', title]) {
+          const result = await documents.list(
+            { redboxOid: { $in: oids } },
+            field ? { sort: { [field]: -1 }, limit: rows.length } : {}
+          );
+          expect(result.map(row => row.redboxOid)).to.have.members(oids);
+          if (field) expect(result.map(row => row.redboxOid)).to.deep.equal([...oids].reverse());
+          for (const row of result) {
+            const revision = revisions[oids.indexOf(row.redboxOid)];
+            expect(Object.hasOwn(row, 'revision')).to.equal(revision !== undefined);
+            expect(row.revision).to.equal(revision);
+            if (revision === null) {
+              expect(() => recordRepresentationRevision(row)).to.throw(TypeError);
+            } else {
+              expect(recordRepresentationRevision(row)).to.equal(revision ?? 0);
+            }
+          }
+        }
+      } finally {
+        await collection.deleteMany({ _id: { $in: ids } });
+      }
     }
   });
 
@@ -137,11 +176,11 @@ describeMongo('Record pagination with MongoDB', function () {
     }));
 
     before(async function () {
-      await service.deletedRecordCol.insertMany(titleFixtures);
+      await client.db(databaseName).collection('deletedrecord').insertMany(titleFixtures);
     });
 
     after(async function () {
-      await service.deletedRecordCol.deleteMany({ _id: { $in: titleFixtures.map(fixture => fixture._id) } });
+      await client.db(databaseName).collection('deletedrecord').deleteMany({ _id: { $in: titleFixtures.map(fixture => fixture._id) } });
     });
 
     for (const field of ['title', 'deletedRecordMetadata.metadata.title']) {
@@ -178,4 +217,61 @@ describeMongo('Record pagination with MongoDB', function () {
       expect(oids).to.deep.equal(expectedOids);
     });
   }
+
+  it('preserves absent wrapper brand and revision fields on deleted record reads', async function () {
+    const collection = client.db(databaseName).collection('deletedrecord');
+    const documents = service.deletedRecordCol;
+    const otherBrand = { ...brand, id: randomUUID() };
+    const combinations = [
+      [brand.id, undefined],
+      [undefined, 7],
+      [undefined, undefined],
+      [brand.id, null],
+      [brand.id, 0],
+      [brand.id, 7],
+      [null, 7]
+    ] as const;
+    const rows = combinations.map(([brandId, revision]) => {
+      const redboxOid = randomUUID();
+      return {
+        _id: new ObjectId(),
+        redboxOid,
+        ...(brandId === undefined ? {} : { brandId }),
+        ...(revision === undefined ? {} : { revision }),
+        deletedRecordMetadata: { redboxOid, metaMetadata: { brandId: brand.id }, revision: 41 }
+      };
+    });
+    const scope = { _id: { $in: rows.map(row => row._id) } };
+    try {
+      await collection.insertMany(rows);
+      const listed = await documents.list(scope);
+      expect(listed).to.have.length(rows.length);
+      expect(await documents.findOne({ _id: new ObjectId() })).to.equal(null);
+      expect(await service.getTombstone(brand, randomUUID())).to.equal(null);
+      for (const [index, row] of rows.entries()) {
+        const [brandId, revision] = combinations[index];
+        const single = await documents.findOne({ _id: row._id });
+        expect(single?.redboxOid).to.equal(row.redboxOid);
+        const item = listed.find(value => value.redboxOid === row.redboxOid);
+        expect(item).to.deep.equal(single);
+        const tombstone = await service.getTombstone(brand, row.redboxOid);
+        expect(await service.getTombstone(otherBrand, row.redboxOid)).to.equal(null);
+        if (brandId === null) expect(tombstone).to.equal(null);
+        else expect(tombstone).to.deep.equal(single);
+        for (const value of [single, item, tombstone]) {
+          if (!value) continue;
+          expect(Object.hasOwn(value, 'brandId')).to.equal(brandId !== undefined);
+          expect(value.brandId).to.equal(brandId);
+          expect(Object.hasOwn(value, 'revision')).to.equal(revision !== undefined);
+          expect(value.revision).to.equal(revision);
+          expect(value.deletedRecordMetadata.revision).to.equal(41);
+          if (revision === null) expect(() => recordRepresentationRevision(value)).to.throw(TypeError);
+          else expect(recordRepresentationRevision(value)).to.equal(revision ?? 0);
+        }
+      }
+      expect(await collection.find(scope).toArray()).to.have.deep.members(rows);
+    } finally {
+      await collection.deleteMany(scope);
+    }
+  });
 });

@@ -1,6 +1,7 @@
 # syntax=docker/dockerfile:1@sha256:87999aa3d42bdc6bea60565083ee17e86d1f3339802f543c0d03998580f9cb89
 
 FROM node:26.15.1-bookworm@sha256:46b1474ea201f33d5e7e48161021d9951de265d886ec0e638ebfb430ac3e84be AS base
+RUN npm install --global npm@11.20.0 --ignore-scripts --no-audit
 
 ENV DEBIAN_FRONTEND=noninteractive
 
@@ -31,7 +32,7 @@ COPY packages/agenda-sqs-backend/package.json packages/agenda-sqs-backend/packag
 COPY packages/sails-ng-common/package.json packages/sails-ng-common/package-lock.json ./packages/sails-ng-common/
 COPY packages/raido/package.json packages/raido/package-lock.json ./packages/raido/
 COPY packages/rva-registry/package.json packages/rva-registry/package-lock.json ./packages/rva-registry/
-COPY packages/redbox-core/package.json packages/redbox-core/package-lock.json ./packages/redbox-core/
+COPY packages/redbox-core/package.json packages/redbox-core/package-lock.json packages/redbox-core/.npmrc ./packages/redbox-core/
 COPY packages/redbox-mcp/package.json packages/redbox-mcp/package-lock.json ./packages/redbox-mcp/
 COPY packages/sails-hook-redbox-storage-mongo/package.json packages/sails-hook-redbox-storage-mongo/package-lock.json ./packages/sails-hook-redbox-storage-mongo/
 COPY packages/redbox-dev-tools/package.json packages/redbox-dev-tools/package-lock.json ./packages/redbox-dev-tools/
@@ -50,12 +51,12 @@ RUN --mount=type=bind,source=.npmrc,target=/opt/redbox-portal/.npmrc npm ci --no
  && (cd packages/sails-ng-common && npm ci --no-audit) \
  && (cd packages/raido && npm ci --no-audit) \
  && (cd packages/rva-registry && npm ci --no-audit) \
- && (cd packages/redbox-core && npm install --no-save --no-audit) \
+ && (cd packages/redbox-core && npm ci --no-audit) \
  && (cd packages/redbox-mcp && npm ci --include=dev --ignore-scripts --strict-peer-deps --no-audit) \
  && (cd packages/sails-hook-redbox-storage-mongo && npm ci --no-audit) \
  && (cd packages/redbox-dev-tools && npm install --include=dev --no-save --ignore-scripts --strict-peer-deps --no-audit) \
  && (cd packages/redbox-hook-dev && npm install --no-save --ignore-scripts --no-audit) \
- && (cd packages/sails-hook-redbox-pdfgen && npm install --include=dev --no-save --ignore-scripts --legacy-peer-deps --no-audit)
+ && (cd packages/sails-hook-redbox-pdfgen && npm install --include=dev --no-save --ignore-scripts --strict-peer-deps --no-audit)
 
 # Compile the only shared package imported by Angular and the asset wrapper.
 FROM dev-deps AS shared-builder
@@ -77,14 +78,11 @@ RUN bash support/build/compileProductionAngular.sh
 FROM angular-builder AS angular-test-builder
 RUN cd angular && node_modules/.bin/ng build @researchdatabox/form --configuration development
 
-# The existing wrapper supports loading these hook/config sources with ts-node.
-# Keep its exact webpack behavior while excluding unrelated backend sources.
+# Load the asset config directly before Core has been compiled.
 FROM shared-builder AS assets-builder
 COPY tsconfig.json ./
 COPY packages/redbox-core/tsconfig.json ./packages/redbox-core/
 COPY packages/redbox-core/src/config/webpack.config.ts ./packages/redbox-core/src/config/
-COPY packages/redbox-core/src/hooks/webpack.ts ./packages/redbox-core/src/hooks/
-COPY packages/redbox-core/src/sails.ts ./packages/redbox-core/src/
 COPY packages/redbox-core/browser ./packages/redbox-core/browser
 COPY packages/redbox-dev-tools/bin/wrapper-webpack.js ./packages/redbox-dev-tools/bin/
 COPY assets ./assets
@@ -120,7 +118,7 @@ RUN cd packages/agenda-sqs-backend && npm run build
 RUN cd packages/raido && npm run build
 RUN cd packages/rva-registry && npm run build
 RUN cd packages/sails-ng-common && npm run compile
-RUN cd packages/redbox-core && npx tsc -p tsconfig.json
+RUN --network=none cd packages/redbox-core && npm run check:prisma && npm run build
 RUN cd packages/redbox-mcp && npm run build
 RUN cd packages/redbox-dev-tools && npm run build
 RUN cd packages/sails-hook-redbox-storage-mongo && npm run compile
@@ -141,11 +139,13 @@ COPY --from=assets-builder /opt/redbox-portal/.tmp/public ./.tmp/public
 RUN bash support/build/api-descriptors/generateAPIDescriptors.sh
 
 FROM builder AS runtime-files
+RUN rm -f config/env/integrationtest.js
 # Drop per-package dev dependencies without snapshotting them into another layer.
 RUN find packages -type d -name node_modules -prune -exec rm -rf '{}' +
 COPY --from=prod-deps /opt/redbox-portal/packages ./packages
 
 FROM node:26.15.1-bookworm-slim@sha256:91800df00693b328158b9ed5ed77eb28d63afdba500fed37789eed57dc17e214 AS runtime
+RUN npm install --global npm@11.20.0 --ignore-scripts --no-audit
 
 ENV NODE_ENV=production
 ENV TZ=Australia/Brisbane
@@ -157,27 +157,30 @@ RUN apt-get update \
     ca-certificates \
     curl \
     tzdata \
+ && test -x /usr/bin/prlimit \
  && rm -rf /var/lib/apt/lists/* \
  && ln -snf /usr/share/zoneinfo/$TZ /etc/localtime \
  && echo $TZ > /etc/timezone
 
 COPY --from=builder --chown=node:node /opt/redbox-portal/package*.json ./
 COPY --from=builder --chown=node:node /opt/redbox-portal/app.js ./app.js
+COPY --from=builder --chown=node:node /opt/redbox-portal/app.express.cjs ./app.express.cjs
 COPY --from=builder --chown=node:node /opt/redbox-portal/api ./api
 COPY --from=builder --chown=node:node /opt/redbox-portal/assets ./assets
 COPY --from=builder --chown=node:node /opt/redbox-portal/.tmp/public ./.tmp/public
-COPY --from=builder --chown=node:node /opt/redbox-portal/config ./config
+COPY --from=runtime-files --chown=node:node /opt/redbox-portal/config ./config
 COPY --from=builder --chown=node:node /opt/redbox-portal/bootstrap-data ./bootstrap-data
 COPY --from=builder --chown=node:node /opt/redbox-portal/language-defaults ./language-defaults
 COPY --from=runtime-files --chown=node:node /opt/redbox-portal/packages ./packages
-RUN rm -rf packages/redbox-hook-dev packages/sails-hook-redbox-pdfgen
+RUN rm -rf packages/redbox-hook-dev packages/sails-hook-redbox-pdfgen \
+    packages/redbox-core/scripts/prisma-contract.cjs packages/redbox-core/prisma.config.ts packages/redbox-core/prisma.storage.config.ts
 COPY --from=builder --chown=node:node /opt/redbox-portal/views ./views
 COPY --from=prod-deps --chown=node:node /opt/redbox-portal/node_modules ./node_modules
 
-EXPOSE 1337
+EXPOSE 1500
 
 HEALTHCHECK --interval=30s --timeout=5s --start-period=60s --retries=5 \
-  CMD ["sh", "-c", "curl -fsS \"http://localhost:${PORT:-1337}/\" >/dev/null"]
+  CMD ["sh", "-c", "curl -fsS \"http://localhost:${REDBOX_PORT:-1500}/readyz\" >/dev/null"]
 
 USER node
 
@@ -187,7 +190,7 @@ RUN npm rebuild --ignore-scripts
 
 RUN node -e "const { createRequire } = require('module'); const corePath = require.resolve('@researchdatabox/redbox-core'); require(corePath); createRequire(corePath)('@uppy/companion')"
 
-CMD ["node", "app.js"]
+CMD ["node", "app.express.cjs"]
 
 FROM runtime AS runtime_puppeteer_base
 USER root
@@ -250,13 +253,24 @@ RUN apt-get purge -y --auto-remove git \
  && rm -rf /var/lib/apt/lists/*
 USER node
 
+# Local upgrade-rehearsal artifact: the bundled development forms act as the
+# institution stand-in, installed in the production graph with the PDF hook.
+# It intentionally retains the runtime dependency tree, never the builder's dev tree.
+FROM runtime_pdfgen AS rehearsal
+COPY --from=runtime-files --chown=node:node /opt/redbox-portal/packages/redbox-hook-dev ./packages/redbox-hook-dev
+RUN npm install --omit=dev --ignore-scripts --save-prod --strict-peer-deps --legacy-peer-deps=false --no-audit \
+    ./packages/redbox-hook-dev
+RUN node -e "require('@researchdatabox/redbox-core/portal'); require('redbox-hook-dev/extension'); require('@researchdatabox/sails-hook-redbox-pdfgen/extension')"
+
 # Optional test/demo image: layers the development hook (redbox-hook-dev: demo
 # record types, workflows, dashboards and forms) on top of the otherwise pristine
 # runtime. Built with `--target test` and used by the integration test suites.
 # The vanilla runtime image never includes it, so published/client images stay
 # pristine. Restore the compiled hook and development dependencies directly
-# from the unpruned builder, then link the hook for redbox-loader discovery.
+# from the unpruned builder, then link the hook for extension discovery.
 FROM runtime AS test
+ENV NODE_ENV=development
+COPY --from=builder --chown=node:node /opt/redbox-portal/config/env/integrationtest.js ./config/env/integrationtest.js
 USER root
 # Mounted regression preparation uses the pinned Angular build Node.
 COPY --from=angular-builder /root/.nvm/versions/node /opt/redbox-build-node
@@ -278,10 +292,40 @@ COPY --from=builder --chown=node:node --exclude=mongodb --exclude=bson /opt/redb
 COPY --from=builder --chown=node:node --exclude=mongodb --exclude=bson /opt/redbox-portal/packages/sails-hook-redbox-storage-mongo/node_modules ./packages/sails-hook-redbox-storage-mongo/node_modules
 COPY --from=builder --chown=node:node /opt/redbox-portal/packages/redbox-dev-tools/node_modules ./packages/redbox-dev-tools/node_modules
 COPY --from=builder --chown=node:node /opt/redbox-portal/packages/redbox-hook-dev/node_modules ./packages/redbox-hook-dev/node_modules
-COPY --from=builder --chown=node:node /opt/redbox-portal/packages/sails-hook-redbox-pdfgen/node_modules ./packages/sails-hook-redbox-pdfgen/node_modules
+COPY --from=builder --chown=node:node /opt/redbox-portal/packages/sails-hook-redbox-pdfgen ./packages/sails-hook-redbox-pdfgen
 RUN ln -sfn ../packages/redbox-hook-dev node_modules/redbox-hook-dev \
  && chown -h node:node node_modules/redbox-hook-dev
 USER node
+
+RUN command -v bash && command -v curl && command -v npm && command -v node \
+ && test -x node_modules/.bin/nyc && test -x node_modules/.bin/mocha && test -x node_modules/.bin/tsc \
+ && node -e "if (typeof require('saxes').SaxesParser !== 'function') process.exit(1); require.resolve('ts-node/register'); require('assert/strict').equal(require('redoc/package.json').version, require('./package.json').devDependencies.redoc)" \
+ && (cd packages/sails-hook-redbox-pdfgen && node --input-type=commonjs -e " \
+      const assert=require('node:assert/strict'), fs=require('node:fs'), path=require('node:path'); \
+      const tools='../redbox-dev-tools', fromTools=require('node:module').createRequire(path.resolve(tools,'package.json')); \
+      for (const lib of ['redbox-core','redbox-dev-tools']) { \
+        const link='node_modules/@researchdatabox/'+lib; \
+        assert(fs.lstatSync(link).isSymbolicLink()); assert.equal(fs.realpathSync(link),path.resolve('..',lib)); } \
+      for (const dir of ['.','dist','.tmp','.tmp/redbox-dev-tools']) if (!dir.startsWith('.tmp') || fs.existsSync(dir)) fs.accessSync(dir,fs.constants.W_OK); \
+      for (const file of ['src/index.ts','dist/index.js','dist/extension.js','tsconfig.json', \
+        '../redbox-dev-tools/bin/run-hook-tsc.js','../redbox-dev-tools/bin/run-hook-mocha.js', \
+        '../redbox-dev-tools/dist/bin/run-hook-tsc.js','../redbox-dev-tools/dist/bin/run-hook-mocha.js', \
+        '../redbox-dev-tools/testing.js','../redbox-dev-tools/dist/testing.js', \
+        'test/unit/.mocharc.cjs','test/tsconfig.json','test/support/pdfFixture.ts', \
+        ...'ConfigExports PDFService.audit PDFService PdfStatusController RecordPdfJob StartupDefaults'.split(' ').map(s=>'test/unit/'+s+'.test.ts')]) { \
+        const st=fs.statSync(file); assert(st.isFile() && st.size>0,file); fs.accessSync(file,fs.constants.R_OK); } \
+      assert.equal(require.resolve('@researchdatabox/redbox-dev-tools/testing'),path.resolve(tools,'testing.js')); \
+      for (const id of ['@researchdatabox/redbox-core','ts-node/register','typescript','puppeteer']) require.resolve(id); \
+      for (const id of ['typescript/bin/tsc','mocha/bin/mocha.js','@researchdatabox/redbox-core/package.json','@tsconfig/node24/tsconfig.json']) fromTools.resolve(id); \
+      for (const type of ['mocha','chai']) fs.accessSync(tools+'/node_modules/@types/'+type+'/index.d.ts',fs.constants.R_OK); \
+      fs.accessSync('node_modules/@types/node/index.d.ts',fs.constants.R_OK); \
+      const opts=require('./test/tsconfig.json').compilerOptions, cfg=require('./test/unit/.mocharc.cjs'); \
+      assert.equal(opts.module,'NodeNext'); assert.equal(opts.moduleResolution,'NodeNext'); \
+      assert.deepEqual(cfg['node-option'],['no-experimental-strip-types']); assert.deepEqual(cfg.require,['ts-node/register']); \
+      assert(cfg.recursive && cfg.extension.includes('ts')); \
+      const pp=require('node:module').createRequire(require.resolve('puppeteer')); \
+      fs.accessSync(path.join(path.dirname(pp.resolve('puppeteer-core')),'common','util.js'),fs.constants.R_OK);") \
+ && touch node_modules/.redbox-test-image
 
 # Keep the vanilla (pristine) runtime image as the default build target.
 FROM runtime

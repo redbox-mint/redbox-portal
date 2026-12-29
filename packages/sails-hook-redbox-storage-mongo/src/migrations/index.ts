@@ -1,11 +1,10 @@
-import type { RedboxMigration } from '@researchdatabox/redbox-core';
-import { recordRevisionBackfillMigration } from './recordRevisionBackfill';
+import { recordRevisionBackfillMigration, type StorageMigration } from './recordRevisionBackfill';
 
 export * from './recordRevisionBackfill';
 
-export const MigrationExports: RedboxMigration[] = [recordRevisionBackfillMigration];
+export const MigrationExports: StorageMigration[] = [recordRevisionBackfillMigration];
 
 /** Synchronous registry consumed by the generated ReDBox migration shim. */
-export function registerRedboxMigrations(): RedboxMigration[] {
+export function registerRedboxMigrations(): StorageMigration[] {
   return MigrationExports;
 }

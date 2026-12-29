@@ -49,3 +49,7 @@ tests {
       expect(researchUserRoles).to.not.contain("Admin");
   });
 }
+
+script:post-response {
+  require("./bruno-helpers.js").capture(bru, req, res, "cookie", "rotate");
+}

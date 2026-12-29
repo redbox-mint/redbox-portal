@@ -2,10 +2,8 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { MongoClient, type Db } from 'mongodb';
 import { FigshareAdminError, type FigshareAdminPrincipal } from '../../src/services/figshare-v2/admin-decision';
-import { loadAdminView } from '../../src/services/figshare-v2/admin-inspection';
-import { adminPreviews } from '../../src/services/figshare-v2/admin-preview';
 import { MongoFigshareAdminPreviewStore } from '../../src/services/figshare-v2/admin-preview-store';
-import { adminOids, installFigshareAdminFixture } from '../fixtures/figshare-admin.fixtures';
+import { adminOids, installFigshareAdminFixture } from './figshare-v2/administration';
 import { budget, fc } from './figshare-v2/properties';
 
 const mongoDescribe = process.env.FIGSHARE_TEST_MONGO_URI ? describe : describe.skip;
@@ -16,12 +14,12 @@ mongoDescribe('Figshare administration previews', function () {
   let fixture: Awaited<ReturnType<typeof installFigshareAdminFixture>>;
   let principal: FigshareAdminPrincipal;
   const oid = adminOids.noRow;
-  const previews = () => adminPreviews(principal, oid);
+  const previews = () => fixture.operations.adminPreviews(principal, oid);
   const collection = () => db.collection<{ _id: string }>('figshareadminpreview');
   const scope = () => ({ userId: principal.user.id, brandId: principal.brandId, oid });
   const stale = (error: unknown) => error instanceof FigshareAdminError && error.code === 'stale_snapshot';
   const input = async () => ({
-    action: 'link' as const, snapshot: (await loadAdminView(principal, oid)).snapshot,
+    action: 'link' as const, snapshot: (await fixture.operations.loadAdminView(principal, oid)).snapshot,
     arguments: { articleId: '55', ownerId: '101' }, acknowledgements: {}, reason: '  Case 1001  '
   });
 
@@ -123,9 +121,9 @@ mongoDescribe('Figshare administration previews', function () {
   it('refuses cross-user reuse, a different OID and a different brand without spending the review', async () => {
     const { previewId } = await previews().create(await input());
     for (const other of [
-      adminPreviews({ ...principal, user: { ...principal.user, id: 'different-user' } }, oid),
-      adminPreviews(principal, adminOids.draft),
-      adminPreviews({ ...principal, brandId: fixture.other.id }, oid)
+      fixture.operations.adminPreviews({ ...principal, user: { ...principal.user, id: 'different-user' } }, oid),
+      fixture.operations.adminPreviews(principal, adminOids.draft),
+      fixture.operations.adminPreviews({ ...principal, brandId: fixture.other.id }, oid)
     ]) {
       assert.equal(await other.claim(previewId), null);
       assert.equal(await other.finish(previewId, { state: 'rejected', code: 'lease_active' }), false);
@@ -151,8 +149,8 @@ mongoDescribe('Figshare administration previews', function () {
   it('cancels the denied review even if edit access returns without a record change', async () => {
     const { previewId } = await previews().create(await input());
     const other = { ...principal, user: { ...principal.user, id: 'second-admin' } };
-    const otherPreviews = adminPreviews(other, oid);
-    const otherReview = await otherPreviews.create({ ...await input(), snapshot: (await loadAdminView(other, oid)).snapshot });
+    const otherPreviews = fixture.operations.adminPreviews(other, oid);
+    const otherReview = await otherPreviews.create({ ...await input(), snapshot: (await fixture.operations.loadAdminView(other, oid)).snapshot });
     const records = fixture.services.RecordsService;
     const access = records.hasEditAccess;
     records.hasEditAccess = () => false;
@@ -179,15 +177,15 @@ mongoDescribe('Figshare administration previews', function () {
     }
     assert.equal((await previews().lookup(previewId))?.state, 'ready');
     const revoked = { ...principal, user: { ...principal.user, roles: [] } };
-    await assert.rejects(adminPreviews(revoked, oid).claim(previewId), /forbidden_role/);
+    await assert.rejects(fixture.operations.adminPreviews(revoked, oid).claim(previewId), /forbidden_role/);
     assert.deepEqual(await previews().lookup(previewId), { state: 'cancelled' });
     assert.equal(await previews().claim(previewId), null);
   });
 
   it('compares the full snapshot even when the sync revision is unchanged', async () => {
     const target = adminOids.metadata;
-    const store = adminPreviews(principal, target);
-    const view = await loadAdminView(principal, target);
+    const store = fixture.operations.adminPreviews(principal, target);
+    const view = await fixture.operations.loadAdminView(principal, target);
     const { previewId } = await store.create({
       action: 'resume', snapshot: view.snapshot, arguments: {}, acknowledgements: {}, reason: 'Support review'
     });

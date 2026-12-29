@@ -2,14 +2,14 @@ networks:
   main:
 
 x-playwright-service: &playwright-service
-  image: mcr.microsoft.com/playwright:v1.66.1-noble
+  image: mcr.microsoft.com/playwright:v1.66.1-noble@sha256:6e51ecafc37cbc4a35e851b5610767561f89e7f0de7d2e91032b74a24f854199
   pull_policy: missing
   working_dir: /opt/redbox-portal
   stop_grace_period: 30m
   environment:
     PLAYWRIGHT_BASE_URL: http://localhost:${RBPORTAL_PLAYWRIGHT_PORT:-1500}
-    PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: '1'
     SCHEMA_ASSIST_MONGO_URL: mongodb://mongodb:27017
+    PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: '1'
     PLAYWRIGHT_BROWSERS_PATH: /ms-playwright
     PLAYWRIGHT_STUB_URL: http://playwright-stubs:${RBPORTAL_PLAYWRIGHT_STUB_PORT:-8787}
     PLAYWRIGHT_PORTAL_STUB_URL: http://playwright-stubs:${RBPORTAL_PLAYWRIGHT_STUB_PORT:-8787}
@@ -32,20 +32,22 @@ x-playwright-service: &playwright-service
 
 x-rbportal-env: &rbportal-env
   - NODE_ENV=integrationtest
-  - REDBOX_MCP_ENABLED=true
-  # Public fixture key for the disposable browser stack; never production data.
+  # playwright-mcp.js supplies the typed brand MCP opt-in.
+  - RBPORTAL_MCP_ENABLED=true
   - PLAYWRIGHT_GENERATION_KEY=0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+  - RBPORTAL_EXPRESS_TEST_PROFILE=general
+  - REDBOX_APPLICATION_CONFIG=/opt/redbox-portal/support/integration-testing/express-integration.config.cjs
+  - REDBOX_SESSION_SECRET=integrationtest-only-v6-session-secret-at-least-32
   - RBPORTAL_PLAYWRIGHT_MODE=${RBPORTAL_PLAYWRIGHT_MODE:-image}
   # Scenario registrations are opt-in. The lifecycle wrapper sets this to true
   # for acceptance runs; a direct portal start remains free of test forms.
   - RBPORTAL_PLAYWRIGHT_SCENARIOS=${RBPORTAL_PLAYWRIGHT_SCENARIOS:-false}
   - PORT=${RBPORTAL_PLAYWRIGHT_PORT:-1500}
-  - sails_appUrl=http://localhost:${RBPORTAL_PLAYWRIGHT_PORT:-1500}
+  - REDBOX_PORT=${RBPORTAL_PLAYWRIGHT_PORT:-1500}
+  - REDBOX_PUBLIC_URL=http://localhost:${RBPORTAL_PLAYWRIGHT_PORT:-1500}
   - NODE_OPTIONS=--max-old-space-size=1024
-  - sails_security__csrf=true
   # Process the real queue promptly so indexing keeps pace with owned fixtures.
-  - sails_agendaQueue__options__processEvery=0.1 seconds
-  - sails_vocab__rva__baseUrl=http://playwright-stubs:${RBPORTAL_PLAYWRIGHT_STUB_PORT:-8787}/rva
+  - REDBOX_AGENDA_PROCESS_EVERY=0.1 seconds
   - PLAYWRIGHT_BROWSER_STUB_URL=http://playwright-stubs:${RBPORTAL_PLAYWRIGHT_STUB_PORT:-8787}
   - 'RBPORTAL_REMOTE_DEBUG=${RBPORTAL_REMOTE_DEBUG:-}'
   - UPPY_COMPANION_ENABLED=true
@@ -59,9 +61,7 @@ x-rbportal-env: &rbportal-env
   - UPPY_GOOGLE_SECRET=integrationtest-google-secret
   - UPPY_ONEDRIVE_KEY=integrationtest-onedrive-key
   - UPPY_ONEDRIVE_SECRET=integrationtest-onedrive-secret
-  - sails_redbox__apiKey=c8e844fc-8550-497f-b970-7900ec8741ca
   - LOAD_DEFAULT_FORMS=true
-  - sails_brandingConfigurationDefaults__auth__local__default__token=d077835a-696b-4728-85cf-3ffd57152b1e
   - RBPORTAL_COVERAGE_DIR=/tmp/coverage/playwright
   - TZ=Australia/Brisbane
 
@@ -82,14 +82,13 @@ x-rbportal-service: &rbportal-service
   pull_policy: never
   user: root
   volumes:
-    - '../../test:/opt/redbox-portal/test'
-    - '../../support:/opt/redbox-portal/support'
-    - '../../app.integrationtest.js:/opt/redbox-portal/app.integrationtest.js'
+    - '../../test:/opt/redbox-portal/test:ro'
+    - '../../support:/opt/redbox-portal/support:ro'
+    - '../../app.integrationtest.js:/opt/redbox-portal/app.integrationtest.js:ro'
     - '../../.tmp/playwright/attachments:/attachments'
-    - '../../test/resources/config/emailnotification.js:/opt/redbox-portal/config/emailnotification.js'
-    - '../../test/resources/config/playwright-mcp.js:/opt/redbox-portal/config/playwright-mcp.js:ro'
     - '../resources/development/bootstrap-data:/opt/redbox-portal/bootstrap-data:ro'
     - '../../coverage/playwright:/tmp/coverage/playwright'
+    - '../../.tmp/playwright/logs:/opt/redbox-portal/.tmp/playwright/logs'
     - '../../.tmp/playwright/application-bundles.json:/opt/redbox-portal/playwright-application-bundles.json:ro'
   stop_grace_period: 30m
   healthcheck:
@@ -134,30 +133,55 @@ services:
     <<: *rbportal-service
     profiles: [ci]
     ports:
-      - '${RBPORTAL_PLAYWRIGHT_PORT:-1500}:${RBPORTAL_PLAYWRIGHT_PORT:-1500}'
+      - '127.0.0.1:${RBPORTAL_PLAYWRIGHT_PORT:-1500}:${RBPORTAL_PLAYWRIGHT_PORT:-1500}'
   redboxportal-mount:
     <<: *rbportal-service
     profiles: [mount]
     ports:
-      - '${RBPORTAL_PLAYWRIGHT_PORT:-1500}:${RBPORTAL_PLAYWRIGHT_PORT:-1500}'
+      - '127.0.0.1:${RBPORTAL_PLAYWRIGHT_PORT:-1500}:${RBPORTAL_PLAYWRIGHT_PORT:-1500}'
     image: ${RBPORTAL_IMAGE:-qcifengineering/redbox-portal:develop}
+    entrypoint: ['bash', '/mnt/source/support/integration-testing/run-playwright-redbox.sh']
+    working_dir: /mnt/source
     volumes:
-      - '../../:/opt/redbox-portal:delegated'
+      - '../../packages:/mnt/source/packages:ro'
+      - '../../angular:/mnt/source/angular:ro'
+      - '../../config:/mnt/source/config:ro'
+      - '../../api:/mnt/source/api:ro'
+      - '../../scripts:/mnt/source/scripts:ro'
+      - '../../views:/mnt/source/views:ro'
+      - '../../assets:/mnt/source/assets:ro'
+      - '../../typescript:/mnt/source/typescript:ro'
+      - '../../language-defaults:/mnt/source/language-defaults:ro'
+      - '../../support/integration-testing:/mnt/source/support/integration-testing:ro'
+      - '../../support/build:/mnt/source/support/build:ro'
+      - '../../support/resources/development/bootstrap-data:/mnt/source/support/resources/development/bootstrap-data:ro'
+      - '../../package.json:/mnt/source/package.json:ro'
+      - '../../package-lock.json:/mnt/source/package-lock.json:ro'
+      - '../../.nvmrc:/mnt/source/.nvmrc:ro'
+      - '../../.npmrc:/mnt/source/.npmrc:ro'
+      - '../../Dockerfile:/mnt/source/Dockerfile:ro'
+      - '../../.dockerignore:/mnt/source/.dockerignore:ro'
+      - '../../app.js:/mnt/source/app.js:ro'
+      - '../../app.integrationtest.js:/mnt/source/app.integrationtest.js:ro'
+      - '../../app.express.cjs:/mnt/source/app.express.cjs:ro'
+      - '../../tsconfig.json:/mnt/source/tsconfig.json:ro'
+      - '../../test/resources/config:/mnt/source/test/resources/config:ro'
       - '../../.tmp/playwright/attachments:/attachments'
-      - '../../.tmp/playwright/application-bundles.json:/opt/redbox-portal/playwright-application-bundles.json:ro'
-      - '../../test/resources/config/emailnotification.js:/opt/redbox-portal/config/emailnotification.js'
-      - '../../test/resources/config/playwright-mcp.js:/opt/redbox-portal/config/playwright-mcp.js:ro'
-      - '../resources/development/bootstrap-data:/opt/redbox-portal/bootstrap-data:ro'
+      - '../../.tmp/playwright/application-bundles.json:/mnt/bundles.json:ro'
+      - '../../.tmp/playwright:/mnt/results'
+      - '../../coverage/playwright:/tmp/coverage/playwright'
     healthcheck:
       test: ['CMD-SHELL', 'curl -fsS http://localhost:$${PORT}/default/rdmp/home']
       interval: '10s'
       timeout: '5s'
       retries: 30
       # Cold preparation builds the package graph, every Angular app, and
-      # webpack before Sails starts; measured runs can exceed 25 minutes under
+      # webpack before the portal starts; measured runs can exceed 25 minutes under
       # disk contention. A healthy response still ends this grace early.
       start_period: '30m'
   mongodb:
+    volumes:
+      - '../resources/mongodb-persistence-indexes.js:/docker-entrypoint-initdb.d/20-persistence-indexes.js:ro'
     image: mongo:9.0.9@sha256:798193aa1672bb8afd04afd2d1cca5db88e9f2f4a269215e984fbb9ecebcdee5
     pull_policy: missing
     networks:
@@ -165,7 +189,7 @@ services:
         aliases:
           - mongodb
     healthcheck:
-      test: ['CMD-SHELL', 'echo ''db.runCommand("ping").ok'' | mongosh']
+      test: ['CMD', 'mongosh', '--quiet', '--host', 'mongodb', '--eval', 'quit(db.adminCommand({ping:1}).ok === 1 ? 0 : 1)']
       interval: '10s'
       timeout: '5s'
       retries: 10
@@ -190,7 +214,7 @@ services:
       - solr-precreate
       - redbox
   keycloak:
-    image: quay.io/keycloak/keycloak:26.8.4-2
+    image: quay.io/keycloak/keycloak:26.8.4-2@sha256:d6fa62cdbf02f731d58ecc23d26dc90d3696a7bd839d6452189ad19b454bb165
     pull_policy: missing
     expose:
       - '8080'
@@ -236,7 +260,7 @@ services:
       retries: 10
       start_period: '10s'
   playwright-stubs:
-    image: node:24.22.1-bookworm@sha256:6449e19d8184d84062525b6a7524def03146c2cb04a7f08b076680d0e8e4240a
+    image: node:26.15.1-bookworm@sha256:46b1474ea201f33d5e7e48161021d9951de265d886ec0e638ebfb430ac3e84be
     pull_policy: missing
     working_dir: /opt/playwright-stubs
     command: ['node', 'server.cjs']

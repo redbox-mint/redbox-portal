@@ -14,6 +14,10 @@ import {
 import { applyReadPresentationHints } from './read-contract';
 import { formatRecordGridFingerprint } from '../RecordFormFingerprint';
 
+export function isGridQueryError(error: unknown): boolean {
+  return error instanceof GraphQLError && typeof error.extensions.code === 'string';
+}
+
 export function gridError(code: string, message: string): never {
   throw new GraphQLError(message, { extensions: { code } });
 }

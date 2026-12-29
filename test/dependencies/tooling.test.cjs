@@ -28,8 +28,12 @@ test('YAML config loaders retain aliases and reject prototype changes', () => {
   const mocha = createRequire(root.resolve('mocha/package.json'));
   const nyc = createRequire(root.resolve('nyc/package.json'));
   const nycConfig = createRequire(nyc.resolve('@istanbuljs/load-nyc-config/package.json'));
+  // js-yaml 5 uses YAML 1.2 by default. Merge keys require its YAML 1.1 schema.
   for (const yaml of [mocha('js-yaml'), nycConfig('js-yaml')]) {
-    const value = yaml.load('base: &base {enabled: true}\nchild: {<<: *base, count: 2}\n');
+    const aliases = yaml.load('base: &base {enabled: true}\nchild: *base\n');
+    assert.equal(aliases.child, aliases.base);
+    assert.deepEqual(aliases.child, { enabled: true });
+    const value = yaml.load('base: &base {enabled: true}\nchild: {<<: *base, count: 2}\n', { schema: yaml.YAML11_SCHEMA ?? yaml.DEFAULT_SCHEMA });
     assert.deepEqual(value.child, { enabled: true, count: 2 });
     const hostile = yaml.load('__proto__: {polluted: true}');
     assert.equal(Object.getPrototypeOf(hostile), Object.prototype);

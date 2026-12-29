@@ -1,82 +1,107 @@
 import assert from 'node:assert/strict';
 import { createSinonStubLogger } from '../logger.test';
 
-let expect: Chai.ExpectStatic;
-import('chai').then(mod => (expect = mod.expect));
+import { expect } from 'chai';
 import * as sinon from 'sinon';
 import { solr, SOLR_EXACT_ACL_FIELDS, SOLR_EXACT_ACL_VERSION } from '../../src/config/solr.config';
 import type { SolrFieldDefinition, SolrCopyFieldDefinition } from '../../src/config/solr.config';
-import { setupServiceTestGlobals, cleanupServiceTestGlobals, createMockSails } from './testHelper';
+import { Services, type SolrInput } from '../../src/queries/Solr';
+
+function solrConfig(): SolrInput['config'] {
+  return {
+    cores: {
+      default: {
+        options: {
+          host: 'localhost',
+          port: 8983,
+          core: 'redbox',
+          https: false,
+        },
+        schema: {},
+        initSchemaFlag: { name: '_schema_init_flag', type: 'string' },
+        preIndex: {
+          move: [{ source: 'metadata', dest: '' }],
+          copy: [{ source: 'redboxOid', dest: 'storage_id' }],
+          jsonString: [],
+          template: [],
+          flatten: {
+            options: { delimiter: '_', safe: true },
+            special: [],
+          },
+        },
+      },
+    },
+    maxWaitTries: 3,
+    waitTime: 1000,
+    createOrUpdateJobName: 'SolrAddOrUpdate',
+    deleteJobName: 'SolrDelete',
+    clientSleepTimeMillis: 100,
+  };
+}
+
+function blockTransport() {
+  sinon.stub(require('axios').defaults, 'adapter').value(async () => {
+    throw new Error('Unexpected Solr transport');
+  });
+}
 
 describe('SolrSearchService', function () {
-  let mockSails: any;
+  let config: SolrInput['config'];
+  let log: ReturnType<typeof createSinonStubLogger>;
   let SolrSearchService: any;
-  let mockQueueService: any;
+  let mockQueueService: { now: sinon.SinonStub } | undefined;
+  let hasEditAccess: sinon.SinonStub;
+  let followups: Promise<unknown>[];
 
   beforeEach(function () {
-    mockQueueService = {
-      now: sinon.stub(),
-    };
-
-    mockSails = createMockSails({
-      config: {
-        appPath: '/app',
-        solr: {
-          cores: {
-            default: {
-              options: {
-                host: 'localhost',
-                port: 8983,
-                core: 'redbox',
-                https: false,
-              },
-              schema: {},
-              initSchemaFlag: { name: '_schema_init_flag', type: 'string' },
-              preIndex: {
-                move: [{ source: 'metadata', dest: '' }],
-                copy: [{ source: 'redboxOid', dest: 'storage_id' }],
-                jsonString: [],
-                template: [],
-                flatten: {
-                  options: { delimiter: '_', safe: true },
-                  special: [],
-                },
-              },
-            },
-          },
-          maxWaitTries: 3,
-          waitTime: 1000,
-          createOrUpdateJobName: 'SolrAddOrUpdate',
-          deleteJobName: 'SolrDelete',
-          clientSleepTimeMillis: 100,
-        },
-        queue: {
-          serviceName: 'agendaqueueservice',
-        },
+    blockTransport();
+    config = solrConfig();
+    log = createSinonStubLogger(sinon);
+    mockQueueService = { now: sinon.stub() };
+    hasEditAccess = sinon.stub().returns(true);
+    followups = [];
+    SolrSearchService = new Services.SolrSearchService({
+      config, log, hasEditAccess,
+      get queue() { return mockQueueService; },
+      retainFollowup(work) {
+        followups.push(work);
+        return work;
       },
-      log: createSinonStubLogger(sinon),
-      services: {
-        agendaqueueservice: mockQueueService,
-      },
-      on: sinon.stub(),
     });
-
-    setupServiceTestGlobals(mockSails);
-    (global as any).RecordsService = {
-      getMeta: sinon.stub().resolves({}),
-      hasEditAccess: sinon.stub().returns(true),
-    };
-
-    // Import after mocks are set up
-    const { Services } = require('../../src/services/SolrSearchService');
-    SolrSearchService = new Services.SolrSearchService();
-    SolrSearchService.queueService = mockQueueService;
   });
 
-  afterEach(function () {
-    cleanupServiceTestGlobals();
-    delete (global as any).RecordsService;
-    sinon.restore();
+  it('bounds failed Solr startup diagnostics without serializing credentials', async function () {
+    const secret = 'private-solr-provider-credential';
+    sinon.stub(require('axios'), 'get').rejects(Object.assign(new Error(secret), { credentials: secret }));
+    config.maxWaitTries = 1;
+    await require('node:assert/strict').rejects(SolrSearchService.waitForSolr('default', SolrSearchService), /unavailable after 1 attempts/);
+    const calls = [...log.info.getCalls(), ...log.error.getCalls()];
+    expect(calls.length).to.be.greaterThan(0);
+    expect(calls.some((call) => call.args.some((arg: unknown) => String(arg).includes(secret)))).to.equal(false);
+  });
+
+  for (const operation of ['add', 'delete', 'commit']) {
+    it(`bounds native Solr ${operation} failure diagnostics and preserves rejection`, async function () {
+      const secret = 'private-solr-write-provider-credential';
+      const failure = Object.assign(new Error(secret), { config: { headers: { Authorization: secret } } });
+      const consoleError = sinon.stub(console, 'error');
+      SolrSearchService.initClient();
+      const client = SolrSearchService.clients.default;
+      sinon.stub(client.axios, 'post').rejects(failure);
+      let caught: unknown;
+      try { await client[operation]('id', 'test'); } catch (error) { caught = error; }
+      expect(caught).to.equal(failure);
+      expect(consoleError.calledOnce).to.equal(true);
+      expect(JSON.stringify(consoleError.args)).not.to.include(secret);
+    });
+  }
+
+  afterEach(async function () {
+    try {
+      await Promise.all(followups);
+    } finally {
+      sinon.restore();
+    }
   });
 
   function exactSchema(): {
@@ -86,7 +111,7 @@ describe('SolrSearchService', function () {
     copyFields: SolrCopyFieldDefinition[];
   } {
     return {
-      fields: [...structuredClone(SOLR_EXACT_ACL_FIELDS), mockSails.config.solr.cores.default.initSchemaFlag],
+      fields: [...structuredClone(SOLR_EXACT_ACL_FIELDS), config.cores.default.initSchemaFlag!],
       fieldTypes: [{ name: 'string', class: 'solr.StrField' }],
       dynamicFields: [], copyFields: []
     };
@@ -465,6 +490,17 @@ describe('SolrSearchService', function () {
       });
     }
 
+    it('omits an absent optional record type without relaxing tenant or actor filters', async function () {
+      const axiosGet = stubAxiosGet();
+      await SolrSearchService.searchFuzzy('default', '', '', 'Andrew', [], [], brand, user, [], ['title']);
+      const filters: string[] = axiosGet.firstCall.args[1].params.getAll('fq');
+      expect(filters).not.to.include('metaMetadata_type:');
+      expect(filters).to.include('metaMetadata_brandId:brand\\-1');
+      expect(filters.some(filter => filter.includes('f=redbox_acl2_edit v=$rbAclUser'))).to.equal(true);
+      expect(axiosGet.firstCall.args[1].params.getAll('rbAclUser')).to.deep.equal([user.username]);
+      expect(axiosGet.firstCall.args[1].params.get('q')).not.to.include('metaMetadata_type:');
+    });
+
     it('should send every filter and facet field to solr', async function () {
       const axiosGet = stubAxiosGet();
 
@@ -524,6 +560,19 @@ describe('SolrSearchService', function () {
       );
     });
 
+    it('preserves a denied edit decision for a readable result', async function () {
+      hasEditAccess.returns(false);
+      const doc = { title: 'Read only' };
+      sinon.stub(require('axios'), 'get').resolves({ data: {
+        response: { numFound: 1, docs: [doc] },
+      } });
+      const result = await SolrSearchService.searchFuzzy(
+        'default', 'rdmp', '', 'terms', [], [], brand, user, [], ['title']
+      );
+      sinon.assert.calledOnceWithExactly(hasEditAccess, brand, user, [], doc);
+      expect(result.records).to.deep.equal([{ title: doc.title, hasEditAccess: false }]);
+    });
+
     it('preserves pagination and facet results with mandatory authorization outside user query syntax', async function() {
       const axiosGet = sinon.stub(require('axios'), 'get').resolves({ data: {
         response: { numFound: 2, docs: [{ title: 'Allowed result' }] },
@@ -541,6 +590,7 @@ describe('SolrSearchService', function () {
       expect(params.getAll('fq')).to.have.length(3);
       expect(params.getAll('fq')[1]).to.equal('{!term f=redbox_acl2_brand v=$rbAclBrand}');
       expect(params.getAll('fq')[2]).not.to.include('* OR *:*');
+      sinon.assert.calledOnceWithExactly(hasEditAccess, brand, user, [], { title: 'Allowed result' });
       expect(result).to.deep.equal({
         records: [{ title: 'Allowed result', hasEditAccess: true }], totalItems: 2,
         facets: [{ name: 'workflow_stage', values: [{ value: 'draft', count: 2 }] }]
@@ -635,7 +685,7 @@ describe('SolrSearchService', function () {
         await expectNotReady();
 
         expect(schemaPost.called).to.equal(false);
-        expect(mockSails.log.error.calledWithMatch('Solr schema definition conflict')).to.equal(true);
+        expect(log.error.calledWithMatch('Solr schema definition conflict')).to.equal(true);
       });
     }
 
@@ -698,7 +748,7 @@ describe('SolrSearchService', function () {
     });
 
     it('does not share schema readiness between configured cores', async function() {
-      mockSails.config.solr.cores.other = structuredClone(mockSails.config.solr.cores.default);
+      config.cores.other = structuredClone(config.cores.default);
       schemaGet.callsFake(async (core: string) => ({ schema: core === 'default' ? exactSchema() : { fields: [] } }));
 
       await assert.rejects(SolrSearchService.buildSchema());
@@ -768,7 +818,7 @@ describe('SolrSearchService', function () {
       schemaGet.onFirstCall().resolves({ schema: { ...exactSchema(), fields: [] } });
       schemaGet.onSecondCall().returns(verifiedSchema.promise);
       schemaPost.returns(schemaWrite.promise);
-      const initialization = SolrSearchService.init();
+      const initialization = SolrSearchService.initialize();
       const first = job('queued-before-ready');
       const second = job('concurrent-job');
       const originalFirst = structuredClone(first);
@@ -841,7 +891,7 @@ describe('SolrSearchService', function () {
         }
         const pending = job('retained-failed-job');
         const original = structuredClone(pending);
-        const initialization = outcome(SolrSearchService.init());
+        const initialization = outcome(SolrSearchService.initialize());
 
         const results = await Promise.all([
           outcome(SolrSearchService.solrAddOrUpdate(pending)),
@@ -849,7 +899,7 @@ describe('SolrSearchService', function () {
           initialization
         ]);
 
-        for (const result of results.slice(0, 2)) {
+        for (const result of results) {
           expect(result).to.be.instanceOf(Error);
           if (!(result instanceof Error)) throw new Error('Expected rejected job');
           expect(result.message).to.match(/schema|Schema/);
@@ -887,7 +937,7 @@ describe('SolrSearchService', function () {
     }
 
     it('returns false from the inline index fallback when schema verification fails', async function() {
-      SolrSearchService.queueService = undefined;
+      mockQueueService = undefined;
       schemaGet.rejects(new Error('Schema unavailable'));
 
       const accepted = await SolrSearchService.index('inline-schema-failure', job('inline-schema-failure').attrs.data);
@@ -932,8 +982,8 @@ describe('SolrSearchService', function () {
 
       expect(await SolrSearchService.index('record-123', data)).to.equal(true);
 
-      expect(mockQueueService.now.called).to.be.true;
-      expect(mockQueueService.now.firstCall.args[0]).to.equal('SolrAddOrUpdate');
+      expect(mockQueueService!.now.called).to.be.true;
+      expect(mockQueueService!.now.firstCall.args[0]).to.equal('SolrAddOrUpdate');
     });
 
     it('should set id on data before queueing', async function () {
@@ -948,7 +998,7 @@ describe('SolrSearchService', function () {
 
     it('should run inline when queue service is unavailable', async function () {
       const solrAddOrUpdateStub = sinon.stub(SolrSearchService, 'solrAddOrUpdate').resolves();
-      SolrSearchService.queueService = undefined;
+      mockQueueService = undefined;
       const data: any = {
         metadata: { title: 'Inline Test' },
       };
@@ -960,10 +1010,10 @@ describe('SolrSearchService', function () {
     });
 
     it('does not acknowledge a failed queue submission', async function () {
-      mockQueueService.now.rejects(new Error('queue unavailable'));
+      mockQueueService!.now.rejects(new Error('queue unavailable'));
 
       expect(await SolrSearchService.index('record-123', { metadata: {} })).to.equal(false);
-      expect(mockSails.log.error.called).to.equal(true);
+      expect(log.error.called).to.equal(true);
     });
   });
 
@@ -971,20 +1021,20 @@ describe('SolrSearchService', function () {
     it('should queue delete job', function () {
       SolrSearchService.remove('record-123');
 
-      expect(mockQueueService.now.called).to.be.true;
-      expect(mockQueueService.now.firstCall.args[0]).to.equal('SolrDelete');
+      expect(mockQueueService!.now.called).to.be.true;
+      expect(mockQueueService!.now.firstCall.args[0]).to.equal('SolrDelete');
     });
 
     it('should pass id in job data', function () {
       SolrSearchService.remove('record-456');
 
-      const jobData = mockQueueService.now.firstCall.args[1];
+      const jobData = mockQueueService!.now.firstCall.args[1];
       expect(jobData.id).to.equal('record-456');
     });
 
     it('should run delete inline when queue service is unavailable', function () {
       const solrDeleteStub = sinon.stub(SolrSearchService, 'solrDelete').resolves();
-      SolrSearchService.queueService = undefined;
+      mockQueueService = undefined;
 
       SolrSearchService.remove('record-inline-delete');
 
@@ -1034,15 +1084,15 @@ describe('SolrSearchService', function () {
     });
 
     it('projects exact ACL arrays from the protected envelope after conflicting move/copy/template/flatten transforms', function() {
-      mockSails.config.solr.cores.default = structuredClone(solr.cores.default);
-      const preIndex = mockSails.config.solr.cores.default.preIndex;
-      preIndex.copy.push({ source: 'metadata.spoof', dest: 'redbox_acl2_view' });
+      config.cores.default = structuredClone(solr.cores.default);
+      const preIndex = config.cores.default.preIndex!;
+      preIndex.copy!.push({ source: 'metadata.spoof', dest: 'redbox_acl2_view' });
       preIndex.template = [
         { dest: 'redbox_acl2_edit', template: 'intruder-template' },
         { dest: 'redbox_acl2_brand', template: 'other-brand' },
         { dest: 'redbox_acl2_version', template: 'spoof-version' }
       ];
-      preIndex.flatten.special.push({
+      preIndex.flatten!.special!.push({
         source: 'metadata.spoof', dest: 'redbox_acl2_view_roles', options: { safe: true, delimiter: '_' }
       });
       const data = {
@@ -1076,7 +1126,7 @@ describe('SolrSearchService', function () {
     });
 
     it('snapshots the protected ACL before a configured template can mutate its source array', function() {
-      mockSails.config.solr.cores.default.preIndex.template = [{
+      config.cores.default.preIndex!.template = [{
         source: 'authorization.view', dest: 'template_output', template: '<% data.push("intruder") %>done'
       }];
       const data = { authorization: { view: ['owner'] }, metaMetadata: { brandId: 'brand-1' }, metadata: {} };
@@ -1173,7 +1223,7 @@ describe('SolrSearchService', function () {
     });
 
     it('normalizes numbered date fields using the production default core configuration', function () {
-      mockSails.config.solr.cores.default = structuredClone(solr.cores.default);
+      config.cores.default = structuredClone(solr.cores.default);
       const data = {
         redboxOid: 'record-123',
         metaMetadata: { createdOn: '2026-09-24T14:30:00+10:00' },
@@ -1240,9 +1290,9 @@ describe('SolrSearchService', function () {
     }
 
     it('normalizes dates produced by templates and special flattening', function () {
-      const preIndex = mockSails.config.solr.cores.default.preIndex;
+      const preIndex = config.cores.default.preIndex!;
       preIndex.template = [{ source: 'metadata.modified', dest: 'date_modified', template: '<%= data %>' }];
-      preIndex.flatten.special = [
+      const special = [
         {
           field: 'events',
           source: 'metadata.events',
@@ -1250,6 +1300,7 @@ describe('SolrSearchService', function () {
           options: { delimiter: '_', safe: true },
         },
       ];
+      preIndex.flatten!.special = special;
 
       const result = SolrSearchService.preIndex({
         metadata: {
@@ -1264,7 +1315,7 @@ describe('SolrSearchService', function () {
     });
 
     it('converts configured objects to JSON and removes empty keys', function () {
-      mockSails.config.solr.cores.default.preIndex.jsonString = [{ source: 'metadata.details', dest: 'details_json' }];
+      config.cores.default.preIndex!.jsonString = [{ source: 'metadata.details', dest: 'details_json' }];
 
       const result = SolrSearchService.preIndex({ metadata: { details: { title: 'Test' }, '': 'remove me' } });
 
@@ -1292,8 +1343,8 @@ describe('SolrSearchService', function () {
     };
 
     function prepareSchemaReconciliation(liveSchema: Record<string, unknown>) {
-      mockSails.config.solr.cores.default.schema = configuredSchema;
-      mockSails.config.solr.cores.default.initSchemaFlag = {
+      config.cores.default.schema = configuredSchema;
+      config.cores.default.initSchemaFlag = {
         name: 'schema_initialised',
         type: 'string',
         indexed: false,
@@ -1391,7 +1442,7 @@ describe('SolrSearchService', function () {
       expect(post.firstCall.args[1]['add-field']).to.deep.equal([
         { name: 'schema_initialised', type: 'string', indexed: false, stored: false },
       ]);
-      expect(mockSails.log.error.calledWithMatch('Solr schema definition conflict')).to.equal(true);
+      expect(log.error.calledWithMatch('Solr schema definition conflict')).to.equal(true);
     });
 
     it('does not duplicate initialization fields across reconciliations', async function () {
@@ -1403,13 +1454,13 @@ describe('SolrSearchService', function () {
       expect(
         post.firstCall.args[1]['add-field'].filter((field: { name: string }) => field.name === 'schema_initialised')
       ).to.have.length(1);
-      expect(mockSails.config.solr.cores.default.schema['add-field']).to.have.length(1);
+      expect(config.cores.default.schema['add-field']).to.have.length(1);
     });
   });
 
   describe('clientSleep', function () {
     it('should resolve immediately when no sleep time configured', async function () {
-      mockSails.config.solr.clientSleepTimeMillis = undefined;
+      config.clientSleepTimeMillis = undefined;
 
       const start = Date.now();
       await (SolrSearchService as any).clientSleep();
@@ -1419,7 +1470,7 @@ describe('SolrSearchService', function () {
     });
 
     it('should sleep for configured time', async function () {
-      mockSails.config.solr.clientSleepTimeMillis = 50;
+      config.clientSleepTimeMillis = 50;
 
       const start = Date.now();
       await (SolrSearchService as any).clientSleep();
@@ -1431,7 +1482,8 @@ describe('SolrSearchService', function () {
 
   describe('exports', function () {
     it('should export all public methods', function () {
-      const exported = SolrSearchService.exports();
+      const exported = SolrSearchService;
+      expect(exported.initialize).to.be.a('function');
 
       expect(exported).to.have.property('index');
       expect(exported).to.have.property('remove');
@@ -1446,52 +1498,21 @@ describe('SolrSearchService', function () {
 
 // Test the SolrClient class separately
 describe('SolrClient', function () {
-  let SolrClient: any;
-  let mockAxios: any;
-
-  beforeEach(function () {
-    // Access the SolrClient class through the module
-    const mockSails = createMockSails({});
-    setupServiceTestGlobals(mockSails);
-    (global as any).RecordsService = {};
-  });
-
-  afterEach(function () {
-    cleanupServiceTestGlobals();
-    delete (global as any).RecordsService;
-    sinon.restore();
-  });
+  beforeEach(blockTransport);
+  afterEach(() => { sinon.restore(); });
 
   describe('constructor', function () {
     it('should create axios instance with correct base URL', function () {
-      // Test through service initialization
-      const mockSails = createMockSails({
-        config: {
-          solr: {
-            cores: {
-              default: {
-                options: {
-                  host: 'localhost',
-                  port: 8983,
-                  core: 'redbox',
-                  https: false,
-                },
-                initSchemaFlag: { name: 'flag' },
-                preIndex: { move: [], copy: [], jsonString: [], template: [], flatten: { options: {}, special: [] } },
-              },
-            },
-          },
-          queue: { serviceName: 'agendaqueueservice' },
-        },
-        services: { agendaqueueservice: { now: sinon.stub() } },
+      const service = new Services.SolrSearchService({
+        config: solrConfig(),
+        log: createSinonStubLogger(sinon),
+        hasEditAccess: sinon.stub().returns(false),
+        retainFollowup: work => work,
       });
-      setupServiceTestGlobals(mockSails);
-
-      const { Services } = require('../../src/services/SolrSearchService');
-      const service = new Services.SolrSearchService();
       (service as any).initClient();
-
-      expect(service.clients.default).to.exist;
+      const clients = (service as any).clients;
+      expect(clients.default).to.exist;
+      expect(clients.default.axios.defaults.baseURL).to.equal('http://localhost:8983/solr/redbox/');
     });
   });
 });

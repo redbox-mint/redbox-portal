@@ -26,6 +26,15 @@ tests {
     const raw = res.getHeader("set-cookie");
     const cookies = (Array.isArray(raw) ? raw : [raw]).filter(Boolean).map(value => value.split(";")[0]).join("; ");
     expect(cookies).to.not.equal("");
-    bru.setVar("backgroundExportCookie", cookies);
   });
+}
+
+script:pre-request {
+  require("./bruno-helpers.js").clear(bru, "backgroundExportCookie");
+  require("./bruno-helpers.js").guard(bru, req);
+  await require("./bruno-helpers.js").csrf({bru, req, session: "backgroundExportCookie"});
+}
+
+script:post-response {
+  require("./bruno-helpers.js").capture(bru, req, res, "backgroundExportCookie", "login");
 }

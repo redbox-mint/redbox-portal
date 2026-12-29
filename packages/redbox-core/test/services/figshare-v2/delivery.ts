@@ -2,13 +2,14 @@ import assert from 'node:assert/strict';
 import type { Db } from 'mongodb';
 import type { FigshareSourceIntent, FigshareSyncModel } from '../../../src/model/storage/FigshareSyncModel';
 import { FigshareSyncStore, FigshareLeaseLost } from '../../../src/services/figshare-v2/sync-store';
-import { dispatchFigshare, importRecordIntent } from '../../../src/services/figshare-v2/worker';
 import { fc, budget } from './properties';
 
 type Model = { generation: number; imported: number; sync: number; cleanup: number; observe: number };
 type Fixture = {
   db: Db;
   store: FigshareSyncStore;
+  importIntent(oid: string): Promise<void>;
+  dispatch(): Promise<void>;
   save: (generation: number) => Promise<{ figshareSyncIntent: FigshareSourceIntent }>;
   reset: () => void;
   deliver: () => Promise<void>;
@@ -54,7 +55,7 @@ function command(action: Action) {
           m[kind]++;
         }
         if (action === 'lost ack') await store.importSource(oid, brand, source);
-        await importRecordIntent(store, await RecordsService.getMeta(oid));
+        await f.importIntent(oid);
       }
       switch (action) {
         case 'save': case 'lost ack': await save('sync'); break;
@@ -66,7 +67,7 @@ function command(action: Action) {
           await save('sync');
           break;
         case 'observe': await store.request(oid, 'observe'); m.observe++; break;
-        case 'dispatch': await Promise.all([dispatchFigshare(), dispatchFigshare()]); break;
+        case 'dispatch': await Promise.all([f.dispatch(), f.dispatch()]); break;
         case 'drop': await jobs.deleteMany(pending); break;
         case 'expire': {
           await save('sync');
@@ -98,7 +99,7 @@ export async function exerciseDelivery(f: Fixture) {
   await fc.assert(fc.property(commands, async sequence => {
     f.reset();
     await f.db.collection('agendaJobs').deleteMany({});
-    await f.store.collection.deleteMany({});
+    await f.db.collection('figsharesync').deleteMany({});
     await f.store.initialise(oid, brand);
     await f.save(1);
     const model = { generation: 1, imported: 0, sync: 0, cleanup: 0, observe: 0 };
@@ -107,7 +108,7 @@ export async function exerciseDelivery(f: Fixture) {
     // End with eligible work, expire the cooldown and deliver through real Agenda.
     await command('save').run(model, f);
     await f.store.change(oid, s => { s.dispatchUntil = 0; });
-    await dispatchFigshare();
+    await f.dispatch();
     assert.equal(await f.db.collection('agendaJobs').countDocuments(pending), 1);
     await f.deliver();
     model.observe++;

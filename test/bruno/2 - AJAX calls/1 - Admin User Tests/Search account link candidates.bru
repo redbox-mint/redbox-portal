@@ -44,3 +44,7 @@ tests {
       bru.setEnvVar("secondaryResearcherUserId", candidate.id);
   });
 }
+
+script:post-response {
+  require("./bruno-helpers.js").capture(bru, req, res, "cookie", "rotate");
+}

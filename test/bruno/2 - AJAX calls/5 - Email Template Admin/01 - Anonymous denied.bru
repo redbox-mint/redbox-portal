@@ -20,3 +20,7 @@ headers {
 tests {
   test("Anonymous access is denied", () => { expect(res.getStatus()).to.equal(403); expect(res.getBody().error.code).to.equal("FORBIDDEN"); });
 }
+
+script:pre-request {
+  require("./bruno-helpers.js").guard(bru, req);
+}

@@ -1,9 +1,10 @@
+import _ from 'lodash';
 import {createSinonStubLogger} from "../logger.test";
 
 let expect: Chai.ExpectStatic;
 import("chai").then(mod => expect = mod.expect);
 import * as sinon from 'sinon';
-import { setupServiceTestGlobals, cleanupServiceTestGlobals, createMockSails } from './testHelper';
+import { createDomainFixture } from './testHelper';
 import nodemailer = require('nodemailer');
 import * as fs from 'graceful-fs';
 import * as os from 'os';
@@ -13,12 +14,15 @@ import { rejects } from 'node:assert/strict';
 import { readEmailTemplateDefault } from '../../src/services/EmailTemplateService';
 
 describe('EmailService', function() {
-  let mockSails: any;
+  let owner: any;
+  let hooks: Map<string, (...args: unknown[]) => unknown>;
+  let input: import('../../src/integrations/Email').EmailInput;
   let EmailService: any;
   let transportStub: any;
 
   beforeEach(function() {
-    mockSails = createMockSails({
+    hooks = new Map();
+    owner = createDomainFixture({
       config: {
         appPath: '/app',
         emailnotification: {
@@ -45,8 +49,6 @@ describe('EmailService', function() {
       log: createSinonStubLogger(sinon),
     });
 
-    setupServiceTestGlobals(mockSails);
-
     // Stub the CommonJS export rather than a non-configurable namespace binding.
     transportStub = {
       sendMail: sinon.stub().resolves({ messageId: '123' })
@@ -60,21 +62,24 @@ describe('EmailService', function() {
     */
 
     const { Services } = require('../../src/services/EmailService');
-    EmailService = new Services.Email();
+    input = {
+      config: owner.config.emailnotification, templateContext: owner.config, log: owner.log,
+      get disabled() { return owner.config.services?.email?.disabled; },
+      brand: () => undefined,
+      resolveTemplate: async id => readEmailTemplateDefault(id, input.config),
+      enrich: async () => { throw new Error('Unexpected record enrichment'); },
+      sanitize: body => ({ sanitized: body, removed: false }),
+      bindHook: (_declaration, name) => typeof name === 'string' ? input.resolveHook(name) : undefined,
+      resolveHook: name => {
+        const hook = hooks.get(name);
+        if (!hook) throw new Error('Unknown notification hook');
+        return hook;
+      },
+    };
+    EmailService = new Services.Email(input);
   });
 
   afterEach(function() {
-    cleanupServiceTestGlobals();
-    // if ((nodemailer.createTransport as any).restore) (nodemailer.createTransport as any).restore();
-    // if ((fs.readFileSync as any).restore) (fs.readFileSync as any).restore();
-    // if ((ejs.render as any).restore) (ejs.render as any).restore();
-    sinon.restore();
-  });
-
-  afterEach(function() {
-    cleanupServiceTestGlobals();
-    // if ((nodemailer.createTransport as any).restore) (nodemailer.createTransport as any).restore();
-    // if ((fs.readFileSync as any).restore) (fs.readFileSync as any).restore();
     sinon.restore();
   });
 
@@ -91,7 +96,7 @@ describe('EmailService', function() {
     });
 
     it('should not mutate defaults or leak message fields into subsequent sends', async function() {
-      const defaults = mockSails.config.emailnotification.defaults.otherSendOptions;
+      const defaults = owner.config.emailnotification.defaults.otherSendOptions;
       defaults.replyTo = 'default-reply@example.com';
       const original = _.cloneDeep(defaults);
       expect(await firstValueFrom(EmailService.sendMessage('first@example.com', 'First body', 'First subject')))
@@ -219,7 +224,7 @@ describe('EmailService', function() {
       try {
         EmailService.sendTemplate('to@example.com', 'Subject', 'greeting', {});
         await new Promise<void>(resolve => setImmediate(resolve));
-        expect(mockSails.log.error.calledWith('EmailService.sendTemplate failed', error)).to.be.true;
+        expect(owner.log.error.calledWith('EmailService.sendTemplate failed', error)).to.be.true;
         expect(unhandled.called).to.be.false;
       } finally {
         process.off('unhandledRejection', unhandled);
@@ -227,7 +232,7 @@ describe('EmailService', function() {
     });
 
     it('preserves the disabled-email success result', async function() {
-      mockSails.config.emailnotification.settings.enabled = false;
+      owner.config.emailnotification.settings.enabled = false;
       sinon.stub(EmailService, 'buildFromTemplate').returns(of({ status: 200, body: 'Body', subject: 'Subject', format: 'text' }));
 
       expect(await EmailService.sendTemplate('to@example.com', 'Subject', 'greeting', {}))
@@ -249,7 +254,7 @@ describe('EmailService', function() {
 
     beforeEach(function() {
       tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'emailtpl-'));
-      mockSails.config.emailnotification.settings.templateDir = tmpDir + path.sep;
+      owner.config.emailnotification.settings.templateDir = tmpDir + path.sep;
     });
 
     afterEach(function() {
@@ -267,7 +272,7 @@ describe('EmailService', function() {
 
     it('builds and delivers a real template through the JSON mail transport', async function() {
       fs.writeFileSync(path.join(tmpDir, 'delivery.hbs'), '<p>Hello {{name}}</p>');
-      mockSails.config.emailnotification.settings.serverOptions = { jsonTransport: true };
+      owner.config.emailnotification.settings.serverOptions = { jsonTransport: true };
       const send = sinon.spy(EmailService, 'sendMessage');
 
       const result = await EmailService.sendTemplate('to@example.com', 'Subject', 'delivery', { name: 'World' });
@@ -377,22 +382,17 @@ describe('EmailService', function() {
         enrich = sinon.stub().callsFake(async candidate => ({ ..._.cloneDeep(candidate), relatedMetadata: {
           activities: { status: 'resolved', issues: [], records: [{ metadata: { title: 'Current', email: 'current@example.com' } }] },
         } }));
-        (global as any).RecordsService = { enrichWithRelatedMetadata: enrich };
-        (global as any).BrandingService = { getBrandById: sinon.stub().withArgs('tenant').returns(brand) };
-        // Brand-scoped sends resolve through EmailTemplateService; use the supplied file defaults.
-        (global as any).EmailTemplateService = { resolve: async (id: string) => readEmailTemplateDefault(id) };
+        input.enrich = enrich;
+        input.brand = sinon.stub().withArgs('tenant').returns(brand);
         send = sinon.stub(EmailService, 'sendMessage').returns(of({ success: true, msg: 'sent' }));
         tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'email-related-'));
-        mockSails.config.emailnotification.settings.templateDir = tmpDir + path.sep;
+        owner.config.emailnotification.settings.templateDir = tmpDir + path.sep;
         fs.writeFileSync(path.join(tmpDir, 'related.hbs'),
           '{{record.relatedMetadata.activities.records.0.metadata.title}}/{{imports.record.relatedMetadata.activities.records.0.metadata.title}}');
       });
 
       afterEach(function() {
         fs.rmSync(tmpDir, { recursive: true, force: true });
-        delete (global as any).RecordsService;
-        delete (global as any).BrandingService;
-        delete (global as any).EmailTemplateService;
       });
 
       function options(): any {
@@ -406,7 +406,7 @@ describe('EmailService', function() {
       }
 
       it('uses the template related-data request for both delivery and trusted previews', async function() {
-        mockSails.config.emailnotification.templates.related = { template: 'related', relatedMetadata: request };
+        owner.config.emailnotification.templates.related = { template: 'related', relatedMetadata: request };
         const original = _.cloneDeep(record);
         const notification = options();
         delete notification.relatedMetadata;
@@ -414,7 +414,7 @@ describe('EmailService', function() {
         const context = await EmailService.buildPreviewContext('related', { record, oid: 'plan' }, 'tenant', user);
         expect(context.record.relatedMetadata.activities.records[0].metadata.title).to.equal('Current');
         expect(context.imports.record).to.deep.equal(context.record);
-        const rendered = await firstValueFrom(EmailService.buildFromTemplate('related', context, { brandId: 'tenant' }));
+        const rendered = await firstValueFrom<Record<string, unknown>>(EmailService.buildFromTemplate('related', context, { brandId: 'tenant' }));
         expect(rendered.body).to.equal(send.firstCall.args[1]);
         expect(enrich.callCount).to.equal(2);
         for (const call of enrich.getCalls()) expect(call.args).to.deep.equal([record,
@@ -423,7 +423,7 @@ describe('EmailService', function() {
       });
 
       it('keeps explicit notification requests ahead of template defaults and allows an explicit opt-out', async function() {
-        mockSails.config.emailnotification.templates.related = { template: 'related',
+        owner.config.emailnotification.templates.related = { template: 'related',
           relatedMetadata: { relations: [{ relationId: 'other' }] } };
         await EmailService.sendRecordNotification('plan', record, options(), user, {});
         expect(enrich.firstCall.args[2]).to.deep.equal(request);
@@ -433,7 +433,7 @@ describe('EmailService', function() {
       });
 
       it('rejects unavailable required preview sources without modifying the input record', async function() {
-        mockSails.config.emailnotification.templates.related = { template: 'related', relatedMetadata: request };
+        owner.config.emailnotification.templates.related = { template: 'related', relatedMetadata: request };
         const original = _.cloneDeep(record);
         const unavailable = new Error('Required related metadata unavailable');
         enrich.rejects(unavailable);
@@ -457,10 +457,22 @@ describe('EmailService', function() {
         expect(record).to.deep.equal(original);
       });
 
+      it('dispatches named notification completions with the records receiver and response', async function() {
+        const callback = sinon.stub().resolves(record);
+        const records = { updateNotificationLog: callback };
+        hooks.set('record.updateNotificationLog', records.updateNotificationLog.bind(records));
+        const response = { status: 200 };
+        const callbackOptions = { action: 'sent' };
+        const opts = { ...options(), onNotifySuccess: [{ function: 'record.updateNotificationLog', options: callbackOptions }] };
+        expect(await EmailService.sendRecordNotification('plan', record, opts, user, response)).to.equal(response);
+        sinon.assert.calledOn(callback, records);
+        sinon.assert.calledOnceWithExactly(callback, 'plan', record, callbackOptions, user, response);
+      });
+
       it('keeps the original record for success mutations and record/response returns', async function() {
         const hook = sinon.spy((_oid, candidate) => { candidate.metadata.notified = true; return of(candidate); });
-        mockSails.services.notificationtest = { success: hook };
-        const opts = { ...options(), onNotifySuccess: [{ function: 'sails.services.notificationtest.success' }] };
+        hooks.set('notification.success', hook);
+        const opts = { ...options(), onNotifySuccess: [{ function: 'notification.success' }] };
         expect(await EmailService.sendRecordNotification('plan', record, opts, user, {})).to.equal(record);
         expect(hook.firstCall.args[1]).to.equal(record);
         expect(record.metadata.notified).to.be.true;
@@ -475,10 +487,10 @@ describe('EmailService', function() {
         const prepare = sinon.stub(EmailService, 'prepareNotificationRecord').resolves(view);
         fs.writeFileSync(path.join(tmpDir, 'projected.hbs'), '{{record.metadata.title}}/{{imports.record.metadata.title}}');
         const hook = sinon.spy((_oid, candidate) => { candidate.metadata.notified = true; return of(candidate); });
-        mockSails.services.notificationtest = { success: hook };
+        hooks.set('notification.success', hook);
         await EmailService.sendRecordNotification('plan', record, { forceRun: true,
           template: 'projected', to: 'current@example.com', subject: '{{record.metadata.title}}',
-          onNotifySuccess: [{ function: 'sails.services.notificationtest.success' }],
+          onNotifySuccess: [{ function: 'notification.success' }],
         }, user, {});
         expect(prepare.firstCall.args[0]).to.equal(record);
         expect(send.firstCall.args.slice(0, 3)).to.deep.equal(['current@example.com',
@@ -526,7 +538,7 @@ describe('EmailService', function() {
       });
 
       it('returns early when disabled without resolution or trigger evaluation', async function() {
-        mockSails.config.services = { email: { disabled: true } };
+        owner.config.services = { email: { disabled: true } };
         const trigger = sinon.spy(EmailService, 'metTriggerCondition');
         const opts = options();
         expect(await EmailService.sendRecordNotification('plan', record, opts, user, {})).to.equal(record);
@@ -571,10 +583,12 @@ describe('EmailService', function() {
       const firstStarted = new Promise<void>(resolve => { markStarted = resolve; });
       const firstFinished = new Promise<void>(resolve => { releaseFirst = resolve; });
       const order: string[] = [];
-      mockSails.services.notificationtest = {
+      const notification = {
         first: async () => { order.push('first-start'); markStarted(); await firstFinished; order.push('first-end'); return record; },
         second: () => { order.push('second'); return of(record); },
       };
+      hooks.set('notification.first', notification.first);
+      hooks.set('notification.second', notification.second);
       sinon.stub(EmailService, 'metTriggerCondition').returns('true');
       sinon.stub(EmailService, 'buildFromTemplateAsync').resolves({ status: 200, body: 'Body', subject: 'Subject', format: 'text' });
       sinon.stub(EmailService, 'sendMessage').returns(of({ success: true, msg: 'sent' }));
@@ -582,8 +596,8 @@ describe('EmailService', function() {
       const sending = EmailService.sendRecordNotification('oid-1', record, {
         template: 'test-template', to: 'to@example.com', triggerCondition: 'true',
         onNotifySuccess: [
-          { function: 'sails.services.notificationtest.first', options: {} },
-          { function: 'sails.services.notificationtest.second', options: {} },
+          { function: 'notification.first', options: {} },
+          { function: 'notification.second', options: {} },
         ],
       }, {}, {}).then(() => { completed = true; });
       await firstStarted;

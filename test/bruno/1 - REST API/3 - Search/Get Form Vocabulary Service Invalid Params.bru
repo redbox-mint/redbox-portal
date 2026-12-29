@@ -35,3 +35,8 @@ tests {
       expect(err.code).to.equal('invalid-query-params');
   });
 }
+
+script:pre-request {
+  require("./bruno-helpers.js").guard(bru, req);
+  await require("./bruno-helpers.js").csrf({bru, req});
+}

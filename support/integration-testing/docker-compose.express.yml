@@ -1,0 +1,26 @@
+# The base Bruno file selects general, oidc or s3. From the repository root run
+# docker compose --profile mount \
+#   -f support/integration-testing/docker-compose.bruno.general.yml \
+#   -f support/integration-testing/docker-compose.express.yml up --abort-on-container-exit --exit-code-from bruno-mount
+services:
+  redboxportal-mount:
+    image: node:26.15.1-bookworm@sha256:46b1474ea201f33d5e7e48161021d9951de265d886ec0e638ebfb430ac3e84be
+    pull_policy: missing
+    entrypoint: [bash, /opt/redbox-portal/support/integration-testing/run-express-integration.sh]
+    healthcheck:
+      test: [CMD-SHELL, 'curl -fsS http://localhost:1500/readyz']
+      interval: 5s
+      timeout: 5s
+      retries: 30
+      start_period: 60s
+  mongodb:
+    ulimits:
+      nofile:
+        soft: 64000
+        hard: 64000
+  email:
+    volumes:
+      - express-email:/data
+volumes:
+  # Each existing profile gets its own fresh provider state under its project.
+  express-email:

@@ -1,15 +1,29 @@
+import assert from 'node:assert/strict';
+import { fixtureResult } from '../helpers/serviceRepositories';
 import * as sinon from 'sinon';
 import { of, firstValueFrom } from 'rxjs';
-import { setupServiceTestGlobals, cleanupServiceTestGlobals, createMockSails, createQueryObject, configureModelMethod } from './testHelper';
+import { createQueryObject, configureModelMethod } from './testHelper';
 import {createSinonStubLogger} from "../logger.test";
 
 let expect: Chai.ExpectStatic;
 
 describe('RDMPService', function () {
-  let mockSails: any;
+  let fixture: any;
   let RDMPService: any;
   let mockUser: any;
-  let mockCounter: any;
+  let collaborators: any;
+  const hooks = new Map<string, unknown>();
+  for (const field of ['onNotifySuccess', 'hooks', 'triggerConfiguration']) {
+    it(`rejects an unregistered queued ${field} operation before invoking its parent`, async () => {
+      const parent = sinon.stub().returns(of({}));
+      hooks.set('email.sendRecordNotification', parent);
+      const child = { function: 'removedInstitution.callback' };
+      const configuration = { function: 'email.sendRecordNotification', options: { [field]: field === 'triggerConfiguration' ? child : [child] } };
+      await assert.rejects(async () => RDMPService.queuedTriggerSubscriptionHandler({ attrs: { data: { oid: 'record', record: {}, triggerConfiguration: configuration, user: {} } } }), /operation|configuration/i);
+      assert.equal(parent.callCount, 0);
+    });
+  }
+
 
   before(async function () {
     const chai = await import('chai');
@@ -17,7 +31,9 @@ describe('RDMPService', function () {
   });
 
   beforeEach(function () {
-    mockSails = createMockSails({
+    hooks.clear();
+    collaborators = {};
+    fixture = {
       config: {
         appPath: '/app',
         record: {
@@ -35,70 +51,40 @@ describe('RDMPService', function () {
           now: sinon.stub().resolves({})
         }
       }
-    });
+    };
 
     mockUser = {
       find: sinon.stub().returns(createQueryObject([])),
       findOne: sinon.stub().returns(createQueryObject(null))
     };
 
-    mockCounter = {
-      findOrCreate: sinon.stub().returns(createQueryObject([{ id: 'counter-1', name: 'rdmpId', value: 100 }])),
-      updateOne: sinon.stub().returns(createQueryObject({ id: 'counter-1', value: 101 }))
-    };
-
-    setupServiceTestGlobals(mockSails);
-    (global as any).User = mockUser;
-    (global as any).Counter = mockCounter;
-    (global as any).RecordType = {
-      findOne: sinon.stub()
-    };
-    (global as any).RecordsService = {
-      getMeta: sinon.stub().resolves({}),
-      updateMeta: sinon.stub().resolves({}),
-      hasEditAccess: sinon.stub().returns(true),
-      hasViewAccess: sinon.stub().returns(true)
-    };
-    (global as any).BrandingService = {
-      getBrand: sinon.stub().returns({ id: 'brand-1', name: 'default' })
-    };
-    (global as any).UsersService = {
+    collaborators.UsersService = {
       hasRole: sinon.stub().returns(false),
       getEffectiveUser: sinon.stub().callsFake((user: unknown) => of(user))
     };
-    (global as any).RolesService = {
-      getAdminFromBrand: sinon.stub().returns({ id: 'admin-role', name: 'Admin' })
-    };
-    (global as any).WorkflowStepsService = {
-      get: sinon.stub().resolves([])
-    };
-    (global as any).TranslationService = {
+    collaborators.TranslationService = {
       t: sinon.stub().callsFake((key: string) => key),
       tInter: sinon.stub().callsFake((msg: string, params: any) => msg)
     };
-    (global as any).WorkspaceService = {
+    collaborators.WorkspaceService = {
       addWorkspaceToRecord: sinon.stub().resolves({}),
       removeWorkspaceFromRecord: sinon.stub().resolves({})
     };
 
-    // Import after mocks are set up
-    const { Services } = require('../../src/services/RDMPService');
-    RDMPService = new Services.RDMPS();
-    RDMPService.queueService = mockSails.services.agendaqueueservice;
+    const { RecordTriggers } = require('../../src/services/RDMPService');
+    RDMPService = new RecordTriggers({
+      config: fixture.config.record, log: fixture.log,
+      identities: { list: (_kind: string, criteria: unknown) => fixtureResult(mockUser.find(criteria)) },
+      counters: { incrementGlobal: async () => 101 },
+      get queue() { return fixture.services.agendaqueueservice; },
+      effectiveUser: (user: unknown) => firstValueFrom(collaborators.UsersService.getEffectiveUser(user)),
+      translate: collaborators.TranslationService.t, interpolate: collaborators.TranslationService.tInter,
+      resolveHook: (name: string) => hooks.get(name), workspaces: collaborators.WorkspaceService,
+    });
   });
 
   afterEach(function () {
-    cleanupServiceTestGlobals();
-    delete (global as any).User;
-    delete (global as any).Counter;
-    delete (global as any).RecordType;
-    delete (global as any).RecordsService;
-    delete (global as any).BrandingService;
-    delete (global as any).UsersService;
-    delete (global as any).RolesService;
-    delete (global as any).WorkflowStepsService;
-    delete (global as any).TranslationService;
-    delete (global as any).WorkspaceService;
+    hooks.clear();
     sinon.restore();
   });
 
@@ -467,7 +453,7 @@ describe('RDMPService', function () {
     });
 
     it('should throw when total size exceeds limit', function () {
-      mockSails.config.record.maxUploadSize = 1000;
+      fixture.config.record.maxUploadSize = 1000;
 
       const record = {
         metadata: {
@@ -484,7 +470,7 @@ describe('RDMPService', function () {
     });
 
     it('should use custom error message code', function () {
-      mockSails.config.record.maxUploadSize = 1000;
+      fixture.config.record.maxUploadSize = 1000;
 
       const record = {
         metadata: {
@@ -502,7 +488,7 @@ describe('RDMPService', function () {
         RDMPService.checkTotalSizeOfFilesInRecord('oid-1', record, options, {});
       }).to.throw();
 
-      expect((global as any).TranslationService.t.calledWith('custom-error-key')).to.be.true;
+      expect(collaborators.TranslationService.t.calledWith('custom-error-key')).to.be.true;
     });
 
     it('should skip records with no attachments', function () {
@@ -686,8 +672,8 @@ describe('RDMPService', function () {
 
       const result = await RDMPService.addWorkspaceToRecord('ws-1', workspaceData, {}, user, response);
 
-      expect((global as any).WorkspaceService.addWorkspaceToRecord.calledWith('rdmp-123', 'ws-1')).to.be.true;
-      expect((global as any).WorkspaceService.addWorkspaceToRecord.firstCall.args[4]).to.equal(user);
+      expect(collaborators.WorkspaceService.addWorkspaceToRecord.calledWith('rdmp-123', 'ws-1')).to.be.true;
+      expect(collaborators.WorkspaceService.addWorkspaceToRecord.firstCall.args[4]).to.equal(user);
       expect(response).to.have.property('workspaceOid', 'ws-1');
     });
 
@@ -699,7 +685,7 @@ describe('RDMPService', function () {
 
       const result = await RDMPService.addWorkspaceToRecord('ws-1', workspaceData, {}, {}, response);
 
-      expect((global as any).WorkspaceService.addWorkspaceToRecord.called).to.be.false;
+      expect(collaborators.WorkspaceService.addWorkspaceToRecord.called).to.be.false;
       expect(result).to.deep.equal(workspaceData);
     });
 
@@ -713,8 +699,8 @@ describe('RDMPService', function () {
 
       await RDMPService.addWorkspaceToRecord('ws-1', workspaceData, options, user, response);
 
-      expect((global as any).WorkspaceService.addWorkspaceToRecord.calledWith('rdmp-custom', 'ws-1')).to.be.true;
-      expect((global as any).WorkspaceService.addWorkspaceToRecord.firstCall.args[4]).to.equal(user);
+      expect(collaborators.WorkspaceService.addWorkspaceToRecord.calledWith('rdmp-custom', 'ws-1')).to.be.true;
+      expect(collaborators.WorkspaceService.addWorkspaceToRecord.firstCall.args[4]).to.equal(user);
     });
   });
 
@@ -728,8 +714,8 @@ describe('RDMPService', function () {
 
       const result = await RDMPService.removeWorkspaceFromRecord('ws-1', workspaceData, {}, user, response);
 
-      expect((global as any).WorkspaceService.removeWorkspaceFromRecord.calledWith('rdmp-123', 'ws-1')).to.be.true;
-      expect((global as any).WorkspaceService.removeWorkspaceFromRecord.firstCall.args[4]).to.equal(user);
+      expect(collaborators.WorkspaceService.removeWorkspaceFromRecord.calledWith('rdmp-123', 'ws-1')).to.be.true;
+      expect(collaborators.WorkspaceService.removeWorkspaceFromRecord.firstCall.args[4]).to.equal(user);
       expect(response).to.have.property('workspaceOid', 'ws-1');
     });
 
@@ -741,7 +727,7 @@ describe('RDMPService', function () {
 
       const result = await RDMPService.removeWorkspaceFromRecord('ws-1', workspaceData, {}, {}, response);
 
-      expect((global as any).WorkspaceService.removeWorkspaceFromRecord.called).to.be.false;
+      expect(collaborators.WorkspaceService.removeWorkspaceFromRecord.called).to.be.false;
       expect(result).to.deep.equal(workspaceData);
     });
   });
@@ -750,7 +736,7 @@ describe('RDMPService', function () {
     it('records enqueue success only after persistence and only once across subscribers', async function () {
       const diagnostics = sinon.spy(RDMPService, 'updateChronicle');
       let finish!: (value: unknown) => void;
-      mockSails.services.agendaqueueservice.now.returns(new Promise(resolve => finish = resolve));
+      fixture.services.agendaqueueservice.now.returns(new Promise(resolve => finish = resolve));
       const record = { metaMetadata: {} };
       const result = RDMPService.queueTriggerCall('one', record, { jobName: 'pdf' }, {});
       expect(diagnostics.called).to.equal(false);
@@ -766,7 +752,7 @@ describe('RDMPService', function () {
     it('records a failed enqueue without claiming success', async function () {
       const diagnostics = sinon.spy(RDMPService, 'updateChronicle');
       const failure = new Error('queue persistence failed');
-      mockSails.services.agendaqueueservice.now.rejects(failure);
+      fixture.services.agendaqueueservice.now.rejects(failure);
       const result = RDMPService.queueTriggerCall('one', { metaMetadata: {} }, { jobName: 'pdf' }, {});
       expect(await firstValueFrom(result).then(() => undefined, err => err)).to.equal(failure);
       expect(diagnostics.args.map(args => args[0].rdmpTriggerPhase)).to.deep.equal(['enqueueing', 'enqueue-failed']);
@@ -774,7 +760,6 @@ describe('RDMPService', function () {
     });
 
     it('durably submits multiple bootstrap requests without waiting for ready', async function () {
-      RDMPService.queueService = undefined;
       const first = { metaMetadata: {}, metadata: { title: 'first' } };
       const second = { metaMetadata: {}, metadata: { title: 'second' } };
       const options = { jobName: 'pdf', triggerConfiguration: { function: 'PDFService.createPDF' } };
@@ -782,15 +767,15 @@ describe('RDMPService', function () {
       const two = RDMPService.queueTriggerCall('two', second, options, {});
       const results = await Promise.all([firstValueFrom(one), firstValueFrom(two), firstValueFrom(one)]);
       expect(results).to.deep.equal([first, second, first]);
-      expect(mockSails.services.agendaqueueservice.now.callCount).to.equal(2);
-      expect(mockSails.services.agendaqueueservice.now.firstCall.args).to.deep.equal(['pdf', {
+      expect(fixture.services.agendaqueueservice.now.callCount).to.equal(2);
+      expect(fixture.services.agendaqueueservice.now.firstCall.args).to.deep.equal(['pdf', {
         oid: 'one', record: first, triggerConfiguration: options.triggerConfiguration, user: { username: 'admin' }
       }]);
     });
 
     it('completes only after persistence, independently of job processing', async function () {
       let persist!: (value: unknown) => void;
-      mockSails.services.agendaqueueservice.now.returns(new Promise(resolve => persist = resolve));
+      fixture.services.agendaqueueservice.now.returns(new Promise(resolve => persist = resolve));
       const record = { metaMetadata: {}, metadata: {} };
       let completed = false;
       const result = firstValueFrom(RDMPService.queueTriggerCall('one', record, { jobName: 'pdf' }, {}))
@@ -803,36 +788,34 @@ describe('RDMPService', function () {
 
     it('reports enqueue rejection to every subscriber and retries only on a new request', async function () {
       const failure = new Error('queue unavailable');
-      mockSails.services.agendaqueueservice.now.onFirstCall().rejects(failure);
+      fixture.services.agendaqueueservice.now.onFirstCall().rejects(failure);
       const record = { metaMetadata: {}, metadata: {} };
       const result = RDMPService.queueTriggerCall('one', record, { jobName: 'pdf' }, {});
       for (let i = 0; i < 2; i++) {
         const error = await firstValueFrom(result).then(() => null, error => error);
         expect(error).to.equal(failure);
       }
-      expect(mockSails.services.agendaqueueservice.now.callCount).to.equal(1);
+      expect(fixture.services.agendaqueueservice.now.callCount).to.equal(1);
       expect(await firstValueFrom(RDMPService.queueTriggerCall('one', record, { jobName: 'pdf' }, {}))).to.equal(record);
-      expect(mockSails.services.agendaqueueservice.now.callCount).to.equal(2);
+      expect(fixture.services.agendaqueueservice.now.callCount).to.equal(2);
     });
 
     it('reports synchronous enqueue errors through the Observable', async function () {
       const failure = new Error('bad job configuration');
-      mockSails.services.agendaqueueservice.now.throws(failure);
+      fixture.services.agendaqueueservice.now.throws(failure);
       const result = RDMPService.queueTriggerCall('one', { metaMetadata: {} }, { jobName: 'bad' }, {});
       expect(await firstValueFrom(result).then(() => null, error => error)).to.equal(failure);
     });
 
     it('reports a missing configured queue as an Observable error', async function () {
-      RDMPService.queueService = undefined;
-      delete mockSails.services.agendaqueueservice;
+      delete fixture.services.agendaqueueservice;
       const result = RDMPService.queueTriggerCall('one', { metaMetadata: {} }, { jobName: 'pdf' }, {});
       const error = await firstValueFrom(result).then(() => null, error => error);
-      expect(error.message).to.equal("RDMPService:: Queue service 'agendaqueueservice' is unavailable.");
+      expect(error.message).to.equal("Record trigger queue is unavailable.");
     });
 
     it('does not resolve the queue for an unmet condition', async function () {
-      RDMPService.queueService = undefined;
-      delete mockSails.services.agendaqueueservice;
+      delete fixture.services.agendaqueueservice;
       sinon.stub(RDMPService, 'metTriggerCondition').returns('false');
       const record = { metaMetadata: {} };
       expect(await firstValueFrom(RDMPService.queueTriggerCall('one', record, { triggerCondition: 'false' }, {}))).to.equal(record);
@@ -846,7 +829,7 @@ describe('RDMPService', function () {
 
       const result = await firstValueFrom(RDMPService.queueTriggerCall('oid-1', record, options, {}));
 
-      expect(RDMPService.queueService.now.calledWith('testJob')).to.be.true;
+      expect(fixture.services.agendaqueueservice.now.calledWith('testJob')).to.be.true;
       expect(result).to.deep.equal(record);
     });
 
@@ -862,15 +845,14 @@ describe('RDMPService', function () {
 
       const result = await firstValueFrom(RDMPService.queueTriggerCall('oid-1', record, options, {}));
 
-      expect(RDMPService.queueService.now.called).to.be.true;
+      expect(fixture.services.agendaqueueservice.now.called).to.be.true;
     });
   });
 
   describe('assignPermissions', function () {
     it('keeps submitted grants alongside creator, resolved and pending contributor permissions when requested', async function () {
-      sinon.stub(RDMPService, 'findPermissionUser').callsFake((email: string) =>
-        of(email === 'known@example.test' ? { username: 'known', email } : null)
-      );
+      mockUser.find.callsFake(({ email }: { email: string }) =>
+        Promise.resolve(email === 'known@example.test' ? [{ username: 'known', email }] : []));
       const record = {
         metaMetadata: { createdBy: 'creator' },
         metadata: { contributors: [{ email: 'known@example.test' }, { email: 'pending@example.test' }] },
@@ -883,14 +865,14 @@ describe('RDMPService', function () {
         emailProperty: 'email', recordCreatorPermissions: 'view&edit',
         editContributorProperties: ['metadata.contributors'], viewContributorProperties: ['metadata.contributors'],
       };
-      const enabled = await firstValueFrom(RDMPService.assignPermissions('example', structuredClone(record), {
+      const enabled = await firstValueFrom<{ authorization: Record<string, string[]> }>(RDMPService.assignPermissions('example', structuredClone(record), {
         ...options, preserveSubmittedGrants: true,
       }));
       expect(enabled.authorization.edit).to.have.members(['explicit-editor', 'known', 'creator']);
       expect(enabled.authorization.view).to.have.members(['explicit-viewer', 'known', 'creator']);
       expect(enabled.authorization.editPending).to.have.members(['explicit-editor@example.test', 'pending@example.test']);
       expect(enabled.authorization.viewPending).to.deep.equal(['pending@example.test']);
-      const disabled = await firstValueFrom(RDMPService.assignPermissions('example', structuredClone(record), options));
+      const disabled = await firstValueFrom<{ authorization: Record<string, string[]> }>(RDMPService.assignPermissions('example', structuredClone(record), options));
       expect(disabled.authorization.edit).to.have.members(['known', 'creator']);
       expect(disabled.authorization.view).to.have.members(['known', 'creator']);
     });
@@ -987,7 +969,7 @@ describe('RDMPService', function () {
       };
 
       configureModelMethod(mockUser.find, [{ username: 'alias-user', email: 'alias@test.com', linkedPrimaryUserId: 'primary-1' }]);
-      (global as any).UsersService.getEffectiveUser = sinon.stub().returns(of({ username: 'primary-user', email: 'alias@test.com' }));
+      collaborators.UsersService.getEffectiveUser = sinon.stub().returns(of({ username: 'primary-user', email: 'alias@test.com' }));
 
       const result: any = await firstValueFrom(RDMPService.assignPermissions('oid-1', record, options));
 
@@ -1014,7 +996,7 @@ describe('RDMPService', function () {
         { username: 'alias-user', email: 'duplicate@test.com', linkedPrimaryUserId: 'primary-1' },
         primaryUser
       ]);
-      (global as any).UsersService.getEffectiveUser = sinon.stub()
+      collaborators.UsersService.getEffectiveUser = sinon.stub()
         .onFirstCall().returns(of(primaryUser))
         .onSecondCall().returns(of(primaryUser));
 
@@ -1042,7 +1024,7 @@ describe('RDMPService', function () {
         { username: 'first-user', email: 'duplicate@test.com' },
         { username: 'second-user', email: 'duplicate@test.com' }
       ]);
-      (global as any).UsersService.getEffectiveUser = sinon.stub()
+      collaborators.UsersService.getEffectiveUser = sinon.stub()
         .onFirstCall().returns(of({ username: 'first-user', email: 'duplicate@test.com' }))
         .onSecondCall().returns(of({ username: 'second-user', email: 'duplicate@test.com' }));
 
@@ -1068,7 +1050,7 @@ describe('RDMPService', function () {
       const duplicateUser = { username: 'duplicate@test.com', email: 'duplicate@test.com' };
 
       configureModelMethod(mockUser.find, [duplicateUser, { ...duplicateUser }]);
-      (global as any).UsersService.getEffectiveUser = sinon.stub()
+      collaborators.UsersService.getEffectiveUser = sinon.stub()
         .onFirstCall().returns(of(duplicateUser))
         .onSecondCall().returns(of({ ...duplicateUser }));
 
@@ -1097,7 +1079,7 @@ describe('RDMPService', function () {
         { ...duplicateUser, linkedPrimaryUserId: 'primary-1' },
         duplicateUser
       ]);
-      (global as any).UsersService.getEffectiveUser = sinon.stub()
+      collaborators.UsersService.getEffectiveUser = sinon.stub()
         .onFirstCall().returns(of(duplicateUser))
         .onSecondCall().returns(of(duplicateUser));
 
@@ -1123,7 +1105,7 @@ describe('RDMPService', function () {
 
       configureModelMethod(mockUser.find, [{ username: 'editor-user', email: 'editor@test.com' }]);
       const getEffectiveUserStub = sinon.stub().returns(of({ username: 'editor-user', email: 'editor@test.com' }));
-      (global as any).UsersService.getEffectiveUser = getEffectiveUserStub;
+      collaborators.UsersService.getEffectiveUser = getEffectiveUserStub;
 
       const result: any = await firstValueFrom(RDMPService.assignPermissions('oid-1', record, options));
 
@@ -1150,7 +1132,7 @@ describe('RDMPService', function () {
 
       mockUser.find.onFirstCall().returns(createQueryObject([{ username: 'creator', email: 'creator@test.com' }]));
       mockUser.find.onSecondCall().returns(createQueryObject([{ username: 'viewer-user', email: 'viewer@test.com' }]));
-      (global as any).UsersService.getEffectiveUser = sinon.stub()
+      collaborators.UsersService.getEffectiveUser = sinon.stub()
         .onFirstCall().returns(of({ username: 'creator', email: 'creator@test.com' }))
         .onSecondCall().throws(new Error('lookup failed'));
 
@@ -1220,7 +1202,7 @@ describe('RDMPService', function () {
         { username: 'alias-user', email: 'duplicate@test.com', linkedPrimaryUserId: 'primary-1' },
         primaryUser
       ]);
-      (global as any).UsersService.getEffectiveUser = sinon.stub()
+      collaborators.UsersService.getEffectiveUser = sinon.stub()
         .onFirstCall().returns(of(primaryUser))
         .onSecondCall().returns(of(primaryUser));
 
@@ -1233,7 +1215,7 @@ describe('RDMPService', function () {
 
   describe('exports', function () {
     it('should export all public methods', function () {
-      const exported = RDMPService.exports();
+      const exported = RDMPService;
 
       expect(exported).to.have.property('assignPermissions');
       expect(exported).to.have.property('complexAssignPermissions');

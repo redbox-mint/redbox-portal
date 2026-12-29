@@ -1,17 +1,49 @@
-import { FormConfigOutline, nothingLogger, QuestionTreeOutcomeInfoKey } from '@researchdatabox/sails-ng-common';
+import {
+  FormConfigFrame, FormConfigOutline, FormModesConfig, nothingLogger, QuestionTreeOutcomeInfoKey,
+  QuestionTreeFormComponentDefinitionFrame, AvailableFormComponentDefinitionFrames,
+  GroupFormComponentDefinitionFrame, SimpleInputFormComponentDefinitionFrame,
+} from '@researchdatabox/sails-ng-common';
+
+export function fixtureConfig(node: unknown): Record<PropertyKey, unknown> {
+  if (!node || typeof node !== 'object' || !('component' in node)) throw new Error('Missing component');
+  const component = node.component;
+  if (!component || typeof component !== 'object' || !('config' in component)) throw new Error('Missing config');
+  const config = component.config;
+  if (!isObject(config)) throw new Error('Invalid component config');
+  return config;
+}
+
+function isObject(value: unknown): value is Record<PropertyKey, unknown> {
+  return !!value && typeof value === 'object' && !Array.isArray(value);
+}
+
+export function fixtureChildren(node: unknown): Record<PropertyKey, unknown>[] {
+  const children: unknown = fixtureConfig(node).componentDefinitions;
+  if (!Array.isArray(children) || !children.every(isObject)) throw new Error('Missing child definitions');
+  return children;
+}
+
+export function fixtureChild(node: unknown, name: string) {
+  const child = fixtureChildren(node).find(field => field.name === name);
+  if (!child) throw new Error('Missing fixture child');
+  return child;
+}
 import { reusableFormDefinitions } from '../../src/config/reusableFormDefinitions.config';
 import { ConstructFormConfigVisitor } from '../../src/visitor/construct.visitor';
 import { ClientFormConfigVisitor } from '../../src/visitor/client.visitor';
 
 /** Both controller paths and the service use real construction and authorization. */
-export async function buildNestedViewForm(data, formMode, userRoles, record, beforeClient?: (form: FormConfigOutline) => void) {
+export async function buildNestedViewForm(
+  data: FormConfigFrame, formMode: FormModesConfig, userRoles: string[], record: Record<string, unknown>,
+  beforeClient?: (form: FormConfigOutline) => void
+) {
   const form = await new ConstructFormConfigVisitor(nothingLogger).start({ data, formMode, record, reusableFormDefs: reusableFormDefinitions });
   if (typeof beforeClient === 'function') beforeClient(form);
   return new ClientFormConfigVisitor(nothingLogger).start({ form, formMode, userRoles });
 }
 
 export function questionTreeViewFixture(retainContainers = false) {
-  const tree = () => ({
+  const tree = (): QuestionTreeFormComponentDefinitionFrame => ({
     name: 'tree',
     component: {
       class: 'QuestionTreeComponent',
@@ -32,7 +64,7 @@ export function questionTreeViewFixture(retainContainers = false) {
     question_1: 'yes', question_2: 'no', question_3: 'yes', unknown: 'secret',
     [QuestionTreeOutcomeInfoKey]: 'secret',
   });
-  const data = {
+  const data: FormConfigFrame = {
     name: 'question-tree-authorization',
     componentDefinitions: [tree(), {
       name: 'parent',
@@ -52,20 +84,19 @@ export function questionTreeViewFixture(retainContainers = false) {
   };
   // The DSL generates the question controls during construction. Apply their
   // constraints before the real client visitor performs authorization.
-  const beforeClient = form => {
-    for (const node of [form.componentDefinitions[0],
-      form.componentDefinitions[1].component.config.componentDefinitions[0],
-      form.componentDefinitions[2].component.config.elementTemplate.component.config.componentDefinitions[0]]) {
-      const children = node.component.config.componentDefinitions;
-      children.find(child => child.name === 'question_2').constraints = { authorization: { allowRoles: ['Admin'] } };
-      children.find(child => child.name === 'question_3').constraints = { allowModes: ['edit'] };
+  const beforeClient = (form: FormConfigOutline) => {
+    const [treeNode, parent, rows] = form.componentDefinitions;
+    const template = fixtureConfig(rows).elementTemplate;
+    for (const node of [treeNode, fixtureChild(parent, 'tree'), fixtureChild(template, 'tree')]) {
+      fixtureChild(node, 'question_2').constraints = { authorization: { allowRoles: ['Admin'] } };
+      fixtureChild(node, 'question_3').constraints = { allowModes: ['edit'] };
     }
   };
   return { data, metadata: { tree: answers(), parent: { tree: answers() }, rows: [{ tree: answers() }] }, beforeClient };
 }
 
 export function nestedViewFixture(retainContainers: boolean) {
-  const leaf = (name: string, extra = {}) => ({
+  const leaf = (name: string, extra = {}): SimpleInputFormComponentDefinitionFrame => ({
     name,
     component: { class: 'SimpleInputComponent', config: {} },
     model: { class: 'SimpleInputModel', config: {} },
@@ -76,13 +107,13 @@ export function nestedViewFixture(retainContainers: boolean) {
     leaf('restricted', { constraints: { authorization: { allowRoles: ['Admin'] } } }),
     leaf('editOnly', { constraints: { allowModes: ['edit'] } }),
   ];
-  const group = (name: string, componentDefinitions) => ({
+  const group = (name: string, componentDefinitions: AvailableFormComponentDefinitionFrames[]): GroupFormComponentDefinitionFrame => ({
     name,
     component: { class: 'GroupComponent', config: { componentDefinitions } },
     model: { class: 'GroupModel', config: {} },
     ...(retainContainers ? { constraints: { allowModes: ['view', 'edit'] } } : {}),
   });
-  const objectLeaf = {
+  const objectLeaf: SimpleInputFormComponentDefinitionFrame = {
     ...leaf('servicenow_teams_result', { constraints: { authorization: { allowRoles: ['Admin'] } } }),
     component: { class: 'SimpleInputComponent', config: { type: 'hidden' } },
   };
@@ -107,7 +138,7 @@ export function nestedViewFixture(retainContainers: boolean) {
     public: 'top-level-secret',
     serverOnly: 'top-level-server-secret',
   };
-  const data = {
+  const data: FormConfigFrame = {
     name: 'nested-authorization',
     type: 'dataset',
     componentDefinitions: [
@@ -148,7 +179,7 @@ export function nestedViewFixture(retainContainers: boolean) {
     ],
   };
   const expected = (roles: string[]) => {
-    const allowedRow = value => ({
+    const allowedRow = (value: ReturnType<typeof row>) => ({
       public: value.public,
       ...(roles.includes('Admin') ? { restricted: value.restricted } : {}),
     });

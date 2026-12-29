@@ -5,7 +5,7 @@ import StorageServiceResponse from './StorageServiceResponse';
 import { cloneDeep, isEqual } from 'lodash';
 import { DatastreamRequestContext } from './DatastreamService';
 import { BrandingModel, DeletedRecordModel, RecordModel, UserModel } from './model';
-import type { FormAttributes } from './waterline-models';
+import type { FormAttributes } from './persistence/rows';
 import { NormalizedRecordRelation } from './config/recordtype.config';
 import type { RecordSaveContext, RecordSaveResponse } from './RecordSaveResponse';
 
@@ -246,14 +246,14 @@ export interface RecordsService {
     fieldType?: string,
     targetRecord?: RecordInput,
     initiatingUser?: UserInput
-  ): Promise<unknown>;
+  ): Promise<RecordSaveResponse>;
   removeFromRecord(
     targetRecordOid: string,
     dataToRemove: unknown,
     fieldName: string,
     targetRecord?: RecordInput,
     initiatingUser?: UserInput
-  ): Promise<unknown>;
+  ): Promise<RecordSaveResponse>;
   setWorkflowStepRelatedMetadata(currentRec: RecordInput, nextStep: AnyRecord): void;
   transitionWorkflowStepMetadata(currentRec: RecordInput, nextStep: AnyRecord): void;
   triggerPreSaveTransitionWorkflowTriggers(
@@ -340,6 +340,7 @@ export interface RecordsService {
   ): Promise<RecordSaveResponse>;
   updateMetaInternal(options: InternalRecordSnapshotSaveOptions): Promise<RecordSaveResponse>;
   mutateMetaInternal(options: InternalRecomputableMutationOptions): Promise<RecordSaveResponse>;
+  provideUserAccessAndRemovePendingAccess(oid: string, userid: unknown, pendingValue: unknown): Promise<RecordSaveResponse>;
   delete(
     oid: string,
     permanentlyDelete: boolean,

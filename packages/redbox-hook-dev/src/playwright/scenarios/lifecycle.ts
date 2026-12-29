@@ -20,7 +20,7 @@ export function lifecycleForm(names: ScenarioNames, id: string): FormConfigFrame
 export function lifecycleRecordType(id: string): Partial<RecordTypeDefinition> {
   if (id === 'lifecycle-two-session-conflict') return { concurrentModification: { mode: 'strict' } };
   if (id !== 'lifecycle-server-writeback' && id !== 'lifecycle-edit-during-save') return {};
-  const pre = [{ function: 'sails.services.rdmpservice.runTemplates', options: { parseObject: false, templates: [
+  const pre = [{ function: 'record.runTemplates', options: { parseObject: false, templates: [
     { field: 'metadata.serverValue', template: 'Server: <%= record.metadata.title %>' },
   ] } }];
   return { hooks: { onCreate: { pre }, onUpdate: { pre }, onTransitionWorkflow: { pre } } };

@@ -8,8 +8,13 @@ import * as path from 'node:path';
 import * as sinon from 'sinon';
 import { ILogger, isLogger, logAtLevel, nothingLogger } from '@researchdatabox/sails-ng-common';
 import { CoreBase } from '../../src/CoreBase';
-import { isPinoLogger, log, logfmtTransportOptions } from '../../src/config/log.config';
+import { applicationLogging } from '../../src/utilities/applicationLogging';
+import { createServiceLogger, isPinoLogger, log, logfmtTransportOptions } from '../../src/config/log.config';
 import { createSinonStubLogger } from '../logger.test';
+import assert from 'node:assert/strict';
+import { InvalidCacheEntryError } from '../../src/persistence/cache/validation';
+import { DuplicateCacheEntryError } from '../../src/persistence/cache/errors';
+import { ApplicationRuntime } from '../../src/application';
 
 type LogLine = { level: string; name?: string; msg?: string; [key: string]: unknown };
 
@@ -39,14 +44,7 @@ class Other extends CoreBase {
 }
 
 describe('log config', function () {
-  let priorSails: unknown;
-
-  beforeEach(function () {
-    priorSails = (global as any).sails;
-  });
-
   afterEach(function () {
-    (global as any).sails = priorSails;
     sinon.restore();
   });
 
@@ -64,16 +62,10 @@ describe('log config', function () {
     const { lines, stream } = createSink();
     const parent = log.createPinoLogger('info', stream);
     const fallback = createSinonStubLogger(sinon);
-    (global as any).sails = {
-      config: {
-        log: { ...log, customLogger: parent },
-        lognamespace: { ProbeService: 'warn' },
-      },
-      log: fallback,
-    };
-
-    const probe = new Probe();
-    const other = new Other();
+    const config = applicationLogging(() => ({ ProbeService: 'warn' }));
+    config.customLogger = parent;
+    const probe = new Probe(createServiceLogger('ProbeService', config, fallback));
+    const other = new Other(createServiceLogger('OtherService', config, fallback));
     probe.publicLogger.info('probe info');
     probe.publicLogger.warn({ structured: { value: 1 } }, 'probe warn');
     other.publicLogger.verbose('other verbose');
@@ -90,20 +82,29 @@ describe('log config', function () {
     expect(lines[0].structured).to.deep.equal({ value: 1 });
   });
 
-  it('falls back to the sails logger when the namespace logger cannot be created', function () {
+  it('falls back to the injected logger when the namespace logger cannot be created', function () {
     const { stream } = createSink();
     const fallback = createSinonStubLogger(sinon);
     const factory = sinon.stub().throws(new Error('broken factory'));
-    (global as any).sails = {
-      config: { log: { createNamespaceLogger: factory, customLogger: log.createPinoLogger('info', stream) } },
-      log: fallback,
-    };
-
-    const probe = new Probe();
+    const config = { createNamespaceLogger: factory, customLogger: log.createPinoLogger('info', stream) };
+    const probe = new Probe(createServiceLogger('ProbeService', config, fallback));
     expect(probe.publicLogger).to.equal(fallback);
     expect(probe.publicLogger).to.equal(fallback);
     expect(factory.callCount).to.equal(1);
     expect(fallback.warn.callCount).to.equal(1);
+  });
+
+  it('returns the fallback even when level lookup and warning delivery fail', function () {
+    const { stream } = createSink();
+    const fallback = createSinonStubLogger(sinon);
+    fallback.warn.throws(new Error('transport'));
+    const config = applicationLogging(() => { throw new Error('levels'); });
+    config.customLogger = log.createPinoLogger('info', stream);
+    assert.equal(createServiceLogger('ProbeService', config, fallback), fallback);
+    assert.equal(fallback.warn.callCount, 1);
+    config.customLogger = nothingLogger;
+    assert.equal(createServiceLogger('ProbeService', config, fallback), fallback);
+    assert.equal(fallback.warn.callCount, 1);
   });
 
   it('keeps the established logger contract for hook implementations', function () {
@@ -133,16 +134,14 @@ describe('log config', function () {
     expect(logger.warn.calledOnce).to.equal(true);
   });
 
-  it('keeps blank calls silent for parent, namespace, and sails loggers', function () {
+  it('keeps blank calls silent for parent, namespace, and injected loggers', function () {
     const { lines, stream } = createSink();
     const parent = log.createPinoLogger('info', stream);
     const child = log.createNamespaceLogger('Example', parent);
-    const captainsLog = require('captains-log');
-    const sailsLog = captainsLog({ custom: parent, inspect: false, level: 'info' });
-
+    const service = new Probe(child);
     parent.blank();
     child.blank('ignored payload');
-    sailsLog.blank();
+    service.publicLogger.blank();
     parent.info('still logs messages');
 
     expect(lines.map(line => [line.level, line.msg])).to.deep.equal([['info', 'still logs messages']]);
@@ -179,17 +178,10 @@ describe('log config', function () {
     }
   });
 
-  it('keeps structured objects when logging through the sails logger', function () {
-    let captainsLog: (config: unknown) => ILogger;
-    try {
-      captainsLog = require('captains-log');
-    } catch {
-      this.skip();
-      return;
-    }
+  it('keeps structured objects through an injected service logger', function () {
     const { lines, stream } = createSink();
-    const sailsLog = captainsLog({ custom: log.createPinoLogger('info', stream), inspect: false, level: 'info' });
-    sailsLog.error({ errors: [{ message: 'failed' }], res: { statusCode: 500 } }, 'Request chronicle');
+    const service = new Probe(log.createPinoLogger('info', stream));
+    service.publicLogger.error({ errors: [{ message: 'failed' }], res: { statusCode: 500 } }, 'Request chronicle');
 
     expect(lines).to.have.length(1);
     expect(lines[0]).to.deep.include({
@@ -198,5 +190,53 @@ describe('log config', function () {
       errors: [{ message: 'failed' }],
       res: { statusCode: 500 },
     });
+  });
+
+  it('redacts cache causes in initialization diagnostics and safe lifecycle status logs', async function () {
+    const native = new Error('synthetic-private-cache-payload');
+    for (const cacheError of [
+      new InvalidCacheEntryError('Stored cache entry does not match the cache persistence contract', { cause: native }),
+      new DuplicateCacheEntryError(native),
+    ]) {
+      for (const failure of [cacheError, new Error('Migration failed', { cause: cacheError })]) {
+        const { lines, stream } = createSink();
+        const logger = log.createPinoLogger('error', stream);
+        const app = new ApplicationRuntime({ config: {}, log: logger }, [], {
+          coreBootstrap: [
+            {
+              name: 'failing-bootstrap',
+              run: async () => {
+                throw failure;
+              },
+            },
+          ],
+        });
+        let returned: unknown;
+        try {
+          await app.initialize();
+        } catch (error) {
+          returned = error;
+          logger.error(error, 'Initialization failed');
+          logger.error({ name: error instanceof Error ? error.name : 'Error', status: app.status() }, 'Startup failed');
+        } finally {
+          await app.stop();
+        }
+        assert.equal(returned, failure);
+        assert.equal(cacheError.cause, native);
+        assert.equal(lines.length, 2);
+        assert.equal(lines[1].msg, 'Startup failed');
+        assert.equal(lines[1].status && Reflect.get(lines[1].status as object, 'ready'), false);
+        assert.doesNotMatch(JSON.stringify(lines), /synthetic-private-cache-payload/);
+        assert.match(JSON.stringify(lines), new RegExp(cacheError.name));
+      }
+    }
+  });
+
+  it('preserves non-cache error diagnostics through the Pino error serializer', function () {
+    const { lines, stream } = createSink();
+    const failure = new Error('ordinary failure', { cause: new Error('ordinary cause') });
+    log.createPinoLogger('error', stream).error(failure, 'Startup failed');
+    assert.match(JSON.stringify(lines), /ordinary failure.*ordinary cause/);
+    assert.match(JSON.stringify(lines), /stack/);
   });
 });

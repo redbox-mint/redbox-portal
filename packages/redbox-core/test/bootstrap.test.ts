@@ -1,13 +1,9 @@
 import { createSinonStubLogger } from './logger.test';
-let expect: Chai.ExpectStatic;
-import('chai').then(mod => (expect = mod.expect));
+import { expect } from 'chai';
 import * as sinon from 'sinon';
-import { of } from 'rxjs';
-import { rejects } from 'node:assert/strict';
+import { ApplicationRuntime } from '../src/application';
 
-import { bootstrapRecordSchema, coreBootstrap, normalizeRefreshConfiguredDefinitions, preLiftSetup } from '../src/bootstrap';
-import * as domSanitizerService from '../src/services/DomSanitizerService';
-import { ApiRouteDefinition, resetResolvedApiRouteCache, resolveApiRouteForRequest } from '../src/api-routes';
+import { ApiRouteDefinition, getMergedApiRoutes } from '../src/api-routes';
 import {
   CORE_RECORD_CONTRACT_COMPONENT_INVENTORY,
   createCoreRecordContractContributors,
@@ -25,189 +21,59 @@ import {
   type RecordSchemaServiceDependencies,
 } from '../src/services/RecordSchemaService';
 
-function createReq(overrides: Partial<Sails.Req> = {}): Sails.Req {
-  return {
-    method: 'GET',
-    path: '/default/rdmp/api/hooks/late',
-    originalUrl: '/default/rdmp/api/hooks/late',
-    url: '/default/rdmp/api/hooks/late',
-    route: { path: '/:branding/:portal/api/hooks/late' },
-    params: { branding: 'default', portal: 'rdmp' },
-    query: {},
-    headers: {},
-    session: { branding: 'default', portal: 'rdmp' } as Sails.Req['session'],
-    isAuthenticated: (() => true) as Sails.Req['isAuthenticated'],
-    ...overrides,
-  } as Sails.Req;
-}
-
-describe('bootstrap pre-lift setup', function () {
-  let originalSails: unknown;
-  let originalLodash: unknown;
-
-  before(async function () {
-    const chai = await import('chai');
-    expect = chai.expect;
-  });
-
-  beforeEach(function () {
-    originalSails = (global as Record<string, unknown>).sails;
-    originalLodash = (global as Record<string, unknown>)._;
-    resetResolvedApiRouteCache();
-  });
-
-  afterEach(function () {
+describe('owned bootstrap ordering', function () {
+  const applications: ApplicationRuntime[] = [];
+  afterEach(async () => {
+    for (const app of applications.splice(0)) await app.stop();
     sinon.restore();
-    resetResolvedApiRouteCache();
-    (global as Record<string, unknown>).sails = originalSails;
-    (global as Record<string, unknown>)._ = originalLodash;
   });
-
-  it('awaits service initialization before clearing the resolved route cache', async function () {
-    const lateHookRoute: ApiRouteDefinition = {
-      method: 'get',
-      path: '/:branding/:portal/api/hooks/late',
-      controller: 'hook/LateController',
-      action: 'show',
-      summary: 'Late hook route',
+  it('awaits module initialization before taking the route snapshot', async function () {
+    const route: ApiRouteDefinition = {
+      method: 'get', path: '/:branding/:portal/api/hooks/late',
+      controller: 'hook/LateController', action: 'show', summary: 'Late hook route',
     };
-    const lateHookReq = createReq();
-
-    const sailsConfig: Record<string, unknown> = {
-      security: { csrf: true },
-      bootstrap: {},
-      environment: 'development',
-      ng2: { force_bundle: false, use_bundled: false },
-      log: { customLogger: { level: 'info' }, level: 'info' },
-      appmode: { bootstrapAlways: false },
-      apiRoutesHooks: [],
-    };
-
+    const config = { apiRoutesHooks: [] as Array<() => ApiRouteDefinition[]> };
+    let routes = getMergedApiRoutes(config);
     const init = sinon.stub().callsFake(async () => {
       await Promise.resolve();
-      expect(resolveApiRouteForRequest(lateHookReq)).to.equal(undefined);
-      sailsConfig.apiRoutesHooks = [() => [lateHookRoute]];
+      expect(routes).not.to.include(route);
+      config.apiRoutesHooks = [() => [route]];
     });
-
-    (global as Record<string, unknown>).sails = {
-      config: sailsConfig,
-      log: createSinonStubLogger(sinon),
-      services: {
-        laterouteservice: { init },
-      },
-      _actions: {},
-    };
-    (global as Record<string, unknown>)._ = require('lodash');
-
-    await preLiftSetup();
-
-    const resolvedRoute = resolveApiRouteForRequest(lateHookReq);
-
+    const app = new ApplicationRuntime({ config: {}, log: createSinonStubLogger(sinon) }, [
+      { name: 'late-routes', create: () => ({ initialize: init, close: async () => {} }) },
+    ], { postBootstrap: [{ name: 'route-snapshot', run: async () => {
+      routes = getMergedApiRoutes(config);
+    } }] });
+    applications.push(app);
+    await app.initialize();
+    const resolved = routes.find(candidate => candidate === route);
     expect(init.calledOnce).to.equal(true);
-    expect(resolvedRoute?.path).to.equal(lateHookRoute.path);
-    expect(resolvedRoute?.controller).to.equal(lateHookRoute.controller);
-    expect(resolvedRoute?.action).to.equal(lateHookRoute.action);
-  });
-
-  it('warms the shared sanitizer once, before service initialisation', async function () {
-    const warm = sinon.stub(domSanitizerService, 'warmSanitizer').returns('warm');
-    const init = sinon.stub().callsFake(async () => {
-      expect(warm.calledOnce).to.equal(true);
-    });
-    (global as Record<string, unknown>).sails = {
-      config: {
-        security: { csrf: true },
-        bootstrap: {},
-        environment: 'development',
-        ng2: { force_bundle: false, use_bundled: false },
-        log: { customLogger: { level: 'info' }, level: 'info' },
-        appmode: { bootstrapAlways: false },
-        apiRoutesHooks: [],
-      },
-      log: createSinonStubLogger(sinon),
-      services: { firstservice: { init } },
-      _actions: {},
-    };
-    (global as Record<string, unknown>)._ = require('lodash');
-
-    await preLiftSetup();
-
-    expect(warm.calledOnce).to.equal(true);
-    expect(init.calledOnce).to.equal(true);
+    expect(resolved?.path).to.equal(route.path);
+    expect(resolved?.controller).to.equal(route.controller);
+    expect(resolved?.action).to.equal(route.action);
   });
 
   it('defers record-schema validation to the post-storage readiness gate', async function () {
-    const storageInit = sinon.stub().resolves();
-    const recordSchemaInit = sinon.stub().throws(new Error('record schema validation ran too early'));
-    (global as Record<string, unknown>).sails = {
-      config: {
-        security: { csrf: true },
-        bootstrap: {},
-        environment: 'development',
-        ng2: { force_bundle: false, use_bundled: false },
-        log: { customLogger: { level: 'info' }, level: 'info' },
-        appmode: { bootstrapAlways: false },
-        apiRoutesHooks: [],
-      },
-      log: createSinonStubLogger(sinon),
-      services: {
-        mongostorageservice: { init: storageInit },
-        recordschemaservice: { init: recordSchemaInit },
-      },
-      _actions: {},
-    };
-    (global as Record<string, unknown>)._ = require('lodash');
-
-    await preLiftSetup();
-
+    let finishStorage!: () => void;
+    const pending = new Promise<void>(resolve => { finishStorage = resolve; });
+    const storageInit = sinon.stub().returns(pending);
+    const recordSchemaInit = sinon.stub().resolves();
+    const app = new ApplicationRuntime({ config: {}, log: createSinonStubLogger(sinon) }, [
+      { name: 'storage', create: () => ({ initialize: storageInit, close: async () => {} }) },
+    ], { postBootstrap: [{ name: 'record-schema', run: recordSchemaInit }] });
+    applications.push(app);
+    const startup = app.initialize();
+    await new Promise<void>(resolve => setImmediate(resolve));
     expect(storageInit.calledOnce).to.equal(true);
     expect(recordSchemaInit.notCalled).to.equal(true);
+    finishStorage();
+    await startup;
+    expect(recordSchemaInit.calledOnce).to.equal(true);
   });
 });
 
 describe('record schema bootstrap lifecycle', function () {
-  let originalSails: unknown;
-  let originalLodash: unknown;
-  let originalAppConfigService: unknown;
-  const originalSiemModels = new Map<string, unknown>();
-  const definitionModels = ['RecordType', 'WorkflowStep', 'Form'];
-  const originalDefinitionModels = new Map<string, PropertyDescriptor | undefined>();
-
-  before(async function () {
-    const chai = await import('chai');
-    expect = chai.expect;
-  });
-
-  beforeEach(function () {
-    originalSails = (global as Record<string, unknown>).sails;
-    originalLodash = (global as Record<string, unknown>)._;
-    originalAppConfigService = (global as Record<string, unknown>).AppConfigService;
-    for (const key of ['SecurityEvent', 'SiemDeliveryAttempt']) {
-      originalSiemModels.set(key, Reflect.get(globalThis, key));
-      Reflect.set(globalThis, key, {
-        tableName: key.toLowerCase(),
-        getDatastore: () => ({ manager: { collection: () => ({ createIndex: async () => 'index' }) } }),
-      });
-    }
-    for (const name of definitionModels) {
-      originalDefinitionModels.set(name, Object.getOwnPropertyDescriptor(globalThis, name));
-    }
-  });
-
-  afterEach(function () {
-    sinon.restore();
-    (global as Record<string, unknown>).sails = originalSails;
-    (global as Record<string, unknown>)._ = originalLodash;
-    (global as Record<string, unknown>).AppConfigService = originalAppConfigService;
-    for (const [key, value] of originalSiemModels) {
-      if (value === undefined) Reflect.deleteProperty(globalThis, key);
-      else Reflect.set(globalThis, key, value);
-    }
-    for (const [name, descriptor] of originalDefinitionModels) {
-      if (descriptor) Object.defineProperty(globalThis, name, descriptor);
-      else Reflect.deleteProperty(globalThis, name);
-    }
-  });
+  afterEach(() => sinon.restore());
 
   function enabledRecordSchemaConfig(overrides: Record<string, unknown> = {}): Record<string, unknown> {
     return {
@@ -233,7 +99,7 @@ describe('record schema bootstrap lifecycle', function () {
       operation: 'strict-all',
       owner: 'integration-owner',
       purpose: 'Retain the integration contract.',
-      expiresAt: '2027-01-01T00:00:00.000Z',
+      expiresAt: new Date(Date.now() + 86_400_000).toISOString(),
     };
   }
 
@@ -265,7 +131,15 @@ describe('record schema bootstrap lifecycle', function () {
     overrides: Partial<RecordSchemaServiceDependencies> = {}
   ): RecordSchemaServices.RecordSchema {
     const registry = coreContributorRegistry();
+    const unexpected = async (): Promise<never> => {
+      throw new Error('Record operations must not run during startup');
+    };
     return new RecordSchemaServices.RecordSchema({
+      resolveContractContext: unexpected,
+      buildContractFormConfig: unexpected,
+      authorizeCreate: unexpected,
+      authorizeUpdate: unexpected,
+      clock: Date.now,
       getConfig: () => enabledRecordSchemaConfig(),
       getStorageProvider: () => completeRecordSchemaStorage(),
       getContributorRegistry: () => registry,
@@ -277,14 +151,10 @@ describe('record schema bootstrap lifecycle', function () {
   }
 
   async function runRecordSchemaLift(service: RecordSchemaServices.RecordSchema): Promise<void> {
-    (global as Record<string, unknown>).sails = {
-      services: {
-        recordschemaservice: {
-          bootstrap: service.bootstrap.bind(service),
-        },
-      },
-    };
-    await bootstrapRecordSchema();
+    const app = new ApplicationRuntime({ config: {}, log: createSinonStubLogger(sinon) }, [], {
+      postBootstrap: [{ name: 'record-schema', run: () => service.bootstrap() }],
+    });
+    try { await app.initialize(); } finally { await app.stop(); }
   }
 
   async function captureLiftFailure(service: RecordSchemaServices.RecordSchema): Promise<RecordSchemaLifecycleError> {
@@ -303,11 +173,12 @@ describe('record schema bootstrap lifecycle', function () {
       complete = resolve;
     });
     const bootstrap = sinon.stub().returns(pending);
-    (global as Record<string, unknown>).sails = {
-      services: { recordschemaservice: { bootstrap } },
-    };
+    const owner = () => ({ config: {}, log: createSinonStubLogger(sinon) });
+    const app = new ApplicationRuntime(owner(), [], {
+      postBootstrap: [{ name: 'record-schema', run: bootstrap }],
+    });
     let settled = false;
-    const startup = bootstrapRecordSchema().then(() => {
+    const startup = app.initialize().then(() => {
       settled = true;
     });
 
@@ -316,12 +187,16 @@ describe('record schema bootstrap lifecycle', function () {
     complete?.();
     await startup;
     expect(bootstrap.calledOnce).to.equal(true);
+    await app.stop();
 
     const failure = new Error('configured form compilation failed');
     bootstrap.rejects(failure);
     let caught: unknown;
     try {
-      await bootstrapRecordSchema();
+      const failing = new ApplicationRuntime(owner(), [], {
+        postBootstrap: [{ name: 'record-schema', run: bootstrap }],
+      });
+      try { await failing.initialize(); } finally { await failing.stop(); }
     } catch (error) {
       caught = error;
     }
@@ -494,163 +369,31 @@ describe('record schema bootstrap lifecycle', function () {
     expect(first.message).to.equal(second.message);
   });
 
-  function setDefinitionDatastores(formAdapter = 'sails-mongo') {
-    for (const name of definitionModels) {
-      Reflect.set(globalThis, name, {
-        tableName: name.toLowerCase(),
-        getDatastore: () => ({
-          config: { adapter: name === 'Form' ? formAdapter : 'sails-mongo' },
-          manager: { collection: () => ({ createIndex: sinon.stub() }) },
-        }),
-      });
-    }
-  }
-
-  it('rejects definition refresh on a non-Mongo datastore before running service bootstraps', async function () {
-    setDefinitionDatastores('sails-disk');
-    const bootstrap = sinon.stub().resolves();
-    Reflect.set(globalThis, 'sails', {
-      config: { appmode: { refreshConfiguredDefinitions: true } },
-      services: { emailtemplateservice: { bootstrap }, recordtypesservice: { bootstrap } },
-    });
-
-    await rejects(coreBootstrap(), {
-      message: "appmode.refreshConfiguredDefinitions requires a MongoDB datastore for 'form'.",
-    });
-    expect(bootstrap.called).to.equal(false);
-  });
-
-  it('treats string environment values for the refresh switch as booleans', function () {
-    for (const value of [true, 'true', ' TRUE ', '1', 'yes']) expect(normalizeRefreshConfiguredDefinitions(value)).to.equal(true);
-    for (const value of [false, 'false', '0', 'no', '', undefined, null, 1]) expect(normalizeRefreshConfiguredDefinitions(value)).to.equal(false);
-  });
-
-  it('does not take the Mongo-only refresh path when the switch is the string "false"', async function () {
-    setDefinitionDatastores('sails-disk');
-    const { createGeneratedBootstrap } = require('../src/loader/bootstrapShimRuntime');
-    const appmode: Record<string, unknown> = { refreshConfiguredDefinitions: 'false' };
-    const core = sinon.stub().resolves();
-    Reflect.set(globalThis, 'sails', {
-      config: { appmode },
-      log: { verbose: sinon.stub(), error: sinon.stub(), warn: sinon.stub(), debug: sinon.stub(), info: sinon.stub() },
-    });
-    const failure = await new Promise<unknown>(resolve => createGeneratedBootstrap(async () => {
-      try { await preLiftSetup(); } catch (error) {
-        // Later pre-lift steps need a fuller sails mock; only the refresh check matters here.
-        if (String((error as Error)?.message).includes('MongoDB datastore')) throw error;
-      }
-    }, core, [], [])(resolve));
-    expect(failure).to.equal(undefined);
-    expect(appmode.refreshConfiguredDefinitions).to.equal(false);
-    expect(core.calledOnce).to.equal(true);
-  });
-
-  it('rejects definition refresh on a non-Mongo datastore in pre-lift setup, before data migrations run', async function () {
-    setDefinitionDatastores('sails-disk');
-    const { createGeneratedBootstrap } = require('../src/loader/bootstrapShimRuntime');
-    const migration = { name: 'test:never-runs', up: sinon.stub().resolves() };
-    const core = sinon.stub().resolves();
-    const error = sinon.stub();
-    Reflect.set(globalThis, 'sails', {
-      config: { appmode: { refreshConfiguredDefinitions: true } },
-      log: { verbose: sinon.stub(), error, warn: sinon.stub(), debug: sinon.stub(), info: sinon.stub() },
-    });
-
-    const failure = await new Promise<unknown>(resolve => createGeneratedBootstrap(preLiftSetup, core, [], [migration])(resolve));
-    expect(String((failure as Error)?.message)).to.equal(
-      "appmode.refreshConfiguredDefinitions requires a MongoDB datastore for 'form'."
-    );
-    expect(migration.up.called).to.equal(false);
-    expect(core.called).to.equal(false);
-  });
-
-  it('keeps the real core bootstrap pending until record-schema startup finishes after storage readiness', async function () {
-    setDefinitionDatastores();
+  it('keeps application initialization pending until record-schema startup finishes after storage readiness', async function () {
     const events: string[] = [];
-    let finishPins: (() => void) | undefined;
-    const pinWrite = new Promise<void>(resolve => {
-      finishPins = resolve;
+    let finishPins!: () => void;
+    const pinWrite = new Promise<void>(resolve => { finishPins = resolve; });
+    const app = new ApplicationRuntime({ config: {}, log: createSinonStubLogger(sinon) }, [], {
+      coreBootstrap: [{ name: 'storage-ready', run: async () => { events.push('storage-ready'); } }],
+      postBootstrap: [
+        { name: 'record-schema', run: async () => {
+          events.push('record-schema-started');
+          await pinWrite;
+          events.push('record-schema-finished');
+        } },
+        { name: 'ready', run: async () => { events.push('ready'); } },
+      ],
     });
-    const immediate = async () => undefined;
-    const brandingservice = {
-      bootstrap: () => of({ id: 'default' }),
-      getDefault: () => ({ id: 'default' }),
-    };
-    const log = {
-      verbose: sinon.stub().callsFake((message: string) => {
-        if (message === 'Bootstrap complete!') events.push('ready');
-      }),
-      debug: sinon.stub(),
-      info: sinon.stub(),
-      error: sinon.stub(),
-    };
-    (global as Record<string, unknown>)._ = require('lodash');
-    (global as Record<string, unknown>).AppConfigService = {
-      getAppConfigurationForBrand: sinon.stub(),
-    };
-    (global as Record<string, unknown>).sails = {
-      config: { crontab: { enabled: false }, appmode: { refreshConfiguredDefinitions: true } },
-      log,
-      services: {
-        emailtemplateservice: { bootstrap: immediate },
-        emailservice: { validateExposedConfig: () => undefined },
-        brandingservice,
-        rolesservice: { bootstrap: () => of([]), getRolesWithBrand: () => of([]) },
-        reportsservice: { bootstrapData: immediate },
-        namedqueryservice: { bootstrapData: async () => { events.push('named-queries'); } },
-        usersservice: { bootstrap: () => of({ defUser: {}, defRoles: [] }) },
-        pathrulesservice: { bootstrap: () => of(undefined) },
-        recordtypesservice: { bootstrap: async () => [] },
-        dashboardtypesservice: { bootstrap: immediate },
-        workflowstepsservice: { bootstrap: async () => [{ config: { form: 'linked-form' } }] },
-        formsservice: {
-          bootstrap: async () => { events.push('linked-forms'); },
-          bootstrapConfiguredForms: async (brandId: string, linked: string[]) => {
-            expect(brandId).to.equal('default');
-            expect(linked).to.deep.equal(['linked-form']);
-            events.push('standalone-forms');
-          },
-        },
-        recordsservice: {
-          auditRecordValidationRollout: immediate,
-          bootstrapData: immediate,
-          checkRedboxRunning: async () => {
-            events.push('storage-ready');
-            return true;
-          },
-        },
-        vocabularyservice: { bootstrapData: immediate },
-        generationpersistenceservice: { bootstrap: immediate },
-        generationbootstrapservice: { bootstrap: immediate },
-        i18nentriesservice: { bootstrap: immediate },
-        translationservice: { bootstrap: immediate },
-        appconfigservice: { bootstrap: immediate },
-        figsharevocabularyservice: { bootstrapData: immediate },
-        agendaqueueservice: { init: immediate },
-        workspacetypesservice: { bootstrap: () => of(undefined) },
-        cacheservice: { bootstrap: immediate },
-        recordschemaservice: {
-          bootstrap: async () => {
-            events.push('record-schema-started');
-            await pinWrite;
-            events.push('record-schema-finished');
-          },
-        },
-      },
-    };
-
-    let settled = false;
-    const startup = coreBootstrap().then(() => {
-      settled = true;
-    });
-    await new Promise<void>(resolve => setImmediate(resolve));
-    expect(events).to.deep.equal(['standalone-forms', 'linked-forms', 'named-queries', 'storage-ready', 'record-schema-started']);
-    expect(settled).to.equal(false);
-    finishPins?.();
-    await startup;
-    expect(events).to.deep.equal([
-      'standalone-forms', 'linked-forms', 'named-queries', 'storage-ready',
-      'record-schema-started', 'record-schema-finished', 'ready',
-    ]);
+    try {
+      let settled = false;
+      const startup = app.initialize().then(() => { settled = true; });
+      await new Promise<void>(resolve => setImmediate(resolve));
+      expect(events).to.deep.equal(['storage-ready', 'record-schema-started']);
+      expect(settled).to.equal(false);
+      expect(app.status().ready).to.equal(false);
+      finishPins();
+      await startup;
+      expect(events).to.deep.equal(['storage-ready', 'record-schema-started', 'record-schema-finished', 'ready']);
+    } finally { await app.stop(); }
   });
 });

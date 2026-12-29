@@ -1,51 +1,92 @@
 import { expect } from 'chai';
 import * as sinon from 'sinon';
 import axios from 'axios';
-import { of } from 'rxjs';
-import type { Response } from 'express';
-import type { BuildResponseType } from '../../src/model';
-import { Controllers } from '../../src/controllers/webservice/ReportingController';
-import { Services } from '../../src/services/SolrSearchService';
+import express from 'express';
+import { once } from 'node:events';
+import { nothingLogger } from '@researchdatabox/sails-ng-common';
+import { portalHttpPolicies } from '../../src/application/portal/httpPolicies';
+import { PathRules } from '../../src/authorization/PathRules';
+import { auth } from '../../src/config/auth.config';
+import { createHttpAuthentication } from '../../src/http/express/authentication';
+import { createHttpCsrf } from '../../src/http/express/csrf';
+import { HttpIdentity } from '../../src/http/express/identity';
+import { createHttpPolicies } from '../../src/http/express/policies';
+import { mountReporting, reportingParser } from '../../src/http/express/reporting';
+import { Services } from '../../src/queries/Solr';
+import { httpPolicyFixture } from '../helpers/httpPolicyFixture';
+import { configuration, principal, recordTypes, reportingFixture, role, user } from './fixtures';
 import { solr, SOLR_EXACT_ACL_FIELDS, SOLR_EXACT_ACL_VERSION } from '../../src/config/solr.config';
 import { ReportingError } from '../../src/reporting/types';
-import { reportingApiRoutes } from '../../src/api-routes/groups/reporting';
-import { validateApiRouteRequest } from '../../src/api-routes/validation';
-import { principal, installReportingTestSails } from './fixtures';
 
-class TestController extends Controllers.Reporting {
-  response!: BuildResponseType;
-  protected override sendResp(_req: Sails.Req, res: Sails.Res, response?: BuildResponseType): Response {
-    this.response = response!;
-    return res;
-  }
-}
 describe('Reporting REST and Solr adapters', () => {
-  const names = ['User', 'UsersService', 'BrandingService', 'ReportingService'];
-  let originals: Map<string, unknown>;
-  let restoreSails: () => void;
   const execute = sinon.stub();
   const schema = sinon.stub();
+  const count = { operation: 'count', recordType: 'rdmp' };
+  let server: ReturnType<express.Express['listen']> | undefined;
+
+  async function mounted() {
+    const policy = httpPolicyFixture();
+    const brand = { id: principal.brand.id, name: principal.brand.name };
+    policy.getBrand.resolves(brand);
+    const actor = {
+      id: user.id, username: user.username, type: user.type,
+      roles: [{ id: role.id, brandId: brand.id, name: role.name }],
+    };
+    const runtime = reportingFixture({
+      reporting: configuration, recordtype: recordTypes, reusableFormDefinitions: {},
+      recordContractContributorState: { registrations: [], registrationIssues: [], componentTypes: [] },
+    });
+    runtime.ports.stored.callsFake(async () => user);
+    runtime.ports.effective.callsFake(async () => user);
+    const identity = sinon.createStubInstance(HttpIdentity);
+    identity.bearer.resolves(false);
+    const authentication = createHttpAuthentication(identity);
+    const csrf = createHttpCsrf({ origins: ['https://portal.example'], authenticateBearer: token => identity.bearer(token) });
+    const grants = auth.rules.filter(rule => rule.path.includes('/api/reporting') && rule.role === 'Researcher')
+      .map(rule => ({ ...rule, role: role.id, branding: brand }));
+    const pathRules = new PathRules(async () => grants);
+    await pathRules.loadRules();
+    const app = express();
+    app.use(reportingParser);
+    app.use((req, _res, next) => {
+      const signedIn = !req.get('anonymous');
+      Reflect.set(req, 'session', {
+        branding: brand.name, portal: 'portal', authenticationVersion: 6,
+        passport: signedIn ? { user: actor.id } : {},
+      });
+      if (signedIn) Reflect.set(req, 'user', actor);
+      Reflect.set(req, 'isAuthenticated', () => signedIn);
+      req.headers['x-csrf-token'] = csrf.generateToken(req);
+      next();
+    });
+    mountReporting(app, {
+      policies: createHttpPolicies({ ...policy.input, pathRules, authenticate: req => authentication.authenticate(req) }),
+      policyConfiguration: portalHttpPolicies(), csrf, pathRules, translate: key => key,
+      reporting: { resolvePrincipal: runtime.resolveReportingPrincipal, service: { execute, getReportingSchema: schema } },
+    });
+    server = app.listen(0, '127.0.0.1');
+    await once(server, 'listening');
+    const address = server.address();
+    if (!address || typeof address === 'string') throw new Error('Missing reporting fixture address');
+    const base = `http://127.0.0.1:${address.port}/${brand.name}/portal/api/reporting/`;
+    const query = (body: unknown = count, anonymous = false) => fetch(base + 'query', {
+      method: 'POST', headers: { 'content-type': 'application/json', ...(anonymous ? { anonymous: '1' } : {}) },
+      body: JSON.stringify(body),
+    });
+    return { query, schema: () => fetch(base + 'schema/rdmp'), ports: runtime.ports };
+  }
+
   beforeEach(() => {
-    originals = new Map(names.map(name => [name, Reflect.get(globalThis, name)]));
-    restoreSails = installReportingTestSails();
     execute.reset();
     execute.resolves({ count: 10 });
     schema.reset();
     schema.resolves({ fields: [] });
-    Reflect.set(globalThis, 'User', {
-      findOne: sinon.stub().returns({ populate: sinon.stub().resolves(principal.user) }),
-    });
-    Reflect.set(globalThis, 'UsersService', { getEffectiveUser: sinon.stub().returns(of(principal.user)) });
-    Reflect.set(globalThis, 'BrandingService', { getBrand: sinon.stub().returns(principal.brand) });
-    Reflect.set(globalThis, 'ReportingService', { execute, getReportingSchema: schema });
   });
-  afterEach(() => {
+  afterEach(async () => {
     sinon.restore();
-    restoreSails();
-    for (const [name, value] of originals) {
-      if (value === undefined) Reflect.deleteProperty(globalThis, name);
-      else Reflect.set(globalThis, name, value);
-    }
+    const active = server;
+    server = undefined;
+    if (active) await new Promise<void>((resolve, reject) => active.close(error => error ? reject(error) : resolve()));
   });
   class ReadySolrService extends Services.SolrSearchService {
     public async verifyReportingSchema(): Promise<void> {
@@ -53,68 +94,64 @@ describe('Reporting REST and Solr adapters', () => {
       Reflect.set(this, 'getSchema', async () => ({
         schema: {
           fields: [
-            ...sails.config.solr.cores.default.schema['add-field'],
+            ...(this.input.config.cores.default.schema['add-field'] ?? []),
             ...structuredClone(SOLR_EXACT_ACL_FIELDS),
-            sails.config.solr.cores.default.initSchemaFlag,
+            this.input.config.cores.default.initSchemaFlag,
           ],
           fieldTypes: [{ name: 'string', class: 'solr.StrField' }],
-          dynamicFields: sails.config.solr.cores.default.schema['add-dynamic-field'],
-          copyFields: sails.config.solr.cores.default.schema['add-copy-field'],
+          dynamicFields: this.input.config.cores.default.schema['add-dynamic-field'],
+          copyFields: this.input.config.cores.default.schema['add-copy-field'],
         },
       }));
       await this.buildSchema();
     }
   }
   async function readySolr(): Promise<ReadySolrService> {
-    const service = new ReadySolrService();
+    const service = new ReadySolrService({
+      config: structuredClone(solr), log: nothingLogger, hasEditAccess: () => false, retainFollowup: work => work,
+    });
     await service.verifyReportingSchema();
     return service;
   }
-  const request = (body: unknown = { operation: 'count', recordType: 'rdmp' }) =>
-    ({
-      user: { id: principal.user.id },
-      options: { locals: { branding: 'a' } },
-      apiRequest: { body, params: { recordType: 'rdmp' } },
-    }) as unknown as Sails.Req;
   it('refreshes the authenticated identity and invokes the shared reporting service', async () => {
-    const controller = new TestController();
-    const req = request();
-    await controller.query(req, {} as Sails.Res);
+    const http = await mounted();
+    const response = await http.query();
+    expect(response.status).to.equal(200);
+    expect(http.ports.stored.firstCall.args).to.deep.equal([user.id]);
+    expect(http.ports.effective.firstCall.args).to.deep.equal([user]);
     expect(execute.firstCall.args[0]).to.deep.equal(principal);
-    expect(execute.firstCall.args[1]).to.deep.equal(req.apiRequest!.body);
+    expect(execute.firstCall.args[1]).to.deep.equal(count);
     expect(execute.firstCall.args[2]).to.deep.equal({ channel: 'rest' });
-    expect(controller.response.data).to.deep.equal({ count: 10 });
-    expect(controller.response.headers?.['Cache-control']).to.include('no-cache');
-    await controller.schema(req, {} as Sails.Res);
+    expect(await response.json()).to.deep.equal({ count: 10 });
+    expect(response.headers.get('cache-control')).to.include('no-cache');
+    const result = await http.schema();
+    expect(result.status).to.equal(200);
+    expect(await result.json()).to.deep.equal({ fields: [] });
     expect(schema.firstCall.args[1]).to.deep.equal({ recordType: 'rdmp' });
+    expect(schema.firstCall.args[2]).to.deep.equal({ channel: 'rest' });
   });
   it('does not execute without authentication and sanitizes errors', async () => {
-    const controller = new TestController();
-    const req = request();
-    Reflect.deleteProperty(req, 'user');
-    await controller.query(req, {} as Sails.Res);
-    expect(controller.response.status).to.equal(401);
+    const http = await mounted();
+    expect((await http.query(count, true)).status).to.equal(401);
     expect(execute.called).to.equal(false);
     execute.rejects(new ReportingError('FORBIDDEN'));
-    await controller.query(request(), {} as Sails.Res);
-    expect(controller.response.status).to.equal(403);
+    expect((await http.query()).status).to.equal(403);
     execute.rejects(new Error('private database details'));
-    await controller.query(request(), {} as Sails.Res);
-    expect(controller.response.status).to.equal(503);
-    expect(JSON.stringify(controller.response)).not.to.include('database');
+    const response = await http.query();
+    expect(response.status).to.equal(503);
+    expect(await response.text()).not.to.include('database');
   });
-  it('uses strict route contracts to reject caller identities and raw queries', () => {
-    const route = reportingApiRoutes[1];
+  it('uses strict route contracts to reject caller identities and raw queries', async () => {
+    const http = await mounted();
     for (const body of [
       { operation: 'count', recordType: 'rdmp', brand: 'other' },
       { operation: 'count', recordType: 'rdmp', pipeline: [{ $where: 'x' }] },
     ]) {
-      const result = validateApiRouteRequest(request(body), route);
-      expect(result.valid).to.equal(false);
+      expect((await http.query(body)).status).to.equal(400);
     }
+    expect(execute.called).to.equal(false);
   });
   it('quotes hostile text as a literal phrase and selects only bounded IDs with tenant and ACL filters', async () => {
-    sails.config = { ...sails.config, solr: structuredClone(solr) };
     const get = sinon.stub(axios, 'get').resolves({
       data: {
         response: {
@@ -152,7 +189,6 @@ describe('Reporting REST and Solr adapters', () => {
   });
   for (const partialResults of [true, 'true', 'omitted']) {
     it(`rejects incomplete Solr reporting pages when partialResults is ${JSON.stringify(partialResults)}`, async () => {
-      sails.config = { ...sails.config, solr: structuredClone(solr) };
       const get = sinon.stub(axios, 'get').resolves({
         data: {
           responseHeader: { partialResults, details: 'private Solr query details' },
@@ -174,7 +210,6 @@ describe('Reporting REST and Solr adapters', () => {
     });
   }
   it('accepts a complete Solr reporting page with an explicit false partial-results flag', async () => {
-    sails.config = { ...sails.config, solr: structuredClone(solr) };
     sinon.stub(axios, 'get').resolves({
       data: {
         responseHeader: { partialResults: false },

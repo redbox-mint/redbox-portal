@@ -1,8 +1,10 @@
+import { Collection } from 'mongodb';
+import { exportJobOperations } from '../../src/persistence/export-job/PrismaExportJobRepository';
 import { expect } from 'chai';
 import * as sinon from 'sinon';
 import { PassThrough, Readable } from 'node:stream';
 import { randomUUID } from 'node:crypto';
-import { of } from 'rxjs';
+import { firstValueFrom, of } from 'rxjs';
 import {
   Services,
   ExportServiceError,
@@ -14,7 +16,6 @@ import type { ExportJobModel } from '../../src/model/storage/ExportJobModel';
 import { BrandingModel } from '../../src/model/storage/BrandingModel';
 import { UserModel } from '../../src/model/storage/UserModel';
 import { RoleModel } from '../../src/model/storage/RoleModel';
-import { createMockSails, setupServiceTestGlobals, cleanupServiceTestGlobals } from './testHelper';
 
 /** A small Mongo-shaped test double; real adapter/queue coverage lives in integration tests. */
 function matches(row: ExportJobModel, filter: Record<string, unknown>): boolean {
@@ -54,14 +55,9 @@ function makeCollection(rows: ExportJobModel[]) {
     return { matchedCount, modifiedCount: matchedCount };
   };
   return {
-    createIndex: sinon.stub().resolves('index'),
     insertOne: sinon.stub().callsFake(async (row: ExportJobModel) => {
       rows.push(structuredClone(row));
       return {};
-    }),
-    findOne: sinon.stub().callsFake(async (filter: Record<string, unknown>) => {
-      const row = rows.find(row => matches(row, filter));
-      return row ? structuredClone(row) : null;
     }),
     findOneAndUpdate: sinon
       .stub()
@@ -111,12 +107,14 @@ function makeCollection(rows: ExportJobModel[]) {
 describe('ExportService', function () {
   let service: Services.Export;
   let rows: ExportJobModel[];
-  let collection: ReturnType<typeof makeCollection>;
+  let resolveJobs: sinon.SinonStub;
   let clock: sinon.SinonFakeTimers;
   let brand: BrandingModel;
   let user: UserModel;
   let context: { brand: BrandingModel; portal: string; user: UserModel };
-  let mockSails: ReturnType<typeof createMockSails>;
+  let background: Record<string, any>;
+  let recordType: sinon.SinonStub;
+  let canRead: sinon.SinonStub;
   let files: Map<string, Buffer>;
   let disk: {
     putStream: sinon.SinonStub;
@@ -138,7 +136,21 @@ describe('ExportService', function () {
       toFake: ['Date', 'setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'],
     });
     rows = [];
-    collection = makeCollection(rows);
+    const collection = Object.assign(sinon.createStubInstance(Collection<ExportJobModel>), makeCollection(rows));
+    const jobs = exportJobOperations(collection, {
+      async create(row) {
+        await collection.insertOne(row);
+      },
+      async acknowledge(jobId, enqueuedAt) {
+        await collection.updateOne({ jobId }, { $set: { enqueuedAt } });
+      },
+      async read(match, recent) {
+        const cursor = collection.find(match);
+        if (recent) cursor.sort({ createdAt: -1, jobId: -1 });
+        return cursor.limit(recent ? 20 : 1).toArray();
+      },
+    });
+    resolveJobs = sinon.stub().returns(jobs);
     brand = Object.assign(new BrandingModel(), { id: 'brand-1', name: 'default' });
     user = Object.assign(new UserModel(), {
       id: 'user-1',
@@ -172,28 +184,27 @@ describe('ExportService', function () {
     queue = { now: sinon.stub().resolves({}) };
     users = { getEffectiveUser: sinon.stub().callsFake(() => of(user)) };
     records = { exportAllPlans: sinon.stub().callsFake(() => Readable.from(['\uFEFF"title"\n"Test"'])) };
-    mockSails = createMockSails({
-      config: { record: { export: { background: { diskName: 'exports', retentionHours: 24, maxRunMinutes: 60 } } } },
+    background = { diskName: 'exports', retentionHours: 24, maxRunMinutes: 60 };
+    recordType = sinon.stub().resolves({ name: 'rdmp' });
+    canRead = sinon.stub().returns(null);
+    service = new Services.Export({
+      repository: resolveJobs,
+      settings: () => background,
+      disks: () => manager,
+      user: id => firstValueFrom<UserModel | null>(users.getEffectiveUser(id)),
+      brand: () => brand,
+      recordType,
+      canRead,
+      enqueue: (name, data) => queue.now(name, data),
+      produce: (...args) => records.exportAllPlans(...args),
+      report: sinon.spy(),
+      accepted: operation => operation(),
     });
-    setupServiceTestGlobals(mockSails);
-    Object.assign(globalThis, {
-      ExportJob: { tableName: 'exportjob', getDatastore: () => ({ manager: { collection: () => collection } }) },
-      StorageManagerService: manager,
-      AgendaQueueService: queue,
-      UsersService: users,
-      RecordsService: records,
-      RecordTypesService: { get: sinon.stub().returns(of({ name: 'rdmp' })) },
-      BrandingService: { getBrandById: sinon.stub().returns(brand) },
-      PathRulesService: { getRulesFromPath: sinon.stub().returns(null), canRead: sinon.stub().returns(true) },
-    });
-    service = new Services.Export();
   });
 
   afterEach(function () {
     clock.restore();
     sinon.restore();
-    cleanupServiceTestGlobals();
-    Reflect.deleteProperty(globalThis, 'ExportJob');
   });
 
   const request = { format: 'csv' as const, recType: 'rdmp' };
@@ -215,9 +226,9 @@ describe('ExportService', function () {
     }
   };
 
-  it('validates config/indexes during initialization without resolving disks before ready', async function () {
+  it('validates config and repository readiness during initialization without resolving disks before ready', async function () {
     await service.init();
-    expect(collection.createIndex.callCount).to.equal(7);
+    expect(resolveJobs.called).to.equal(true);
     expect(manager.bootstrap.called).to.equal(false);
     expect(manager.disk.called).to.equal(false);
   });
@@ -228,7 +239,7 @@ describe('ExportService', function () {
       else manager.getDiskConfig.resetBehavior();
       if (!missing) manager.getDiskConfig.returns({ driver: 'gridfs', config: { visibility: 'public' } });
       await service.init();
-      expect(collection.createIndex.callCount).to.equal(7);
+      expect(resolveJobs.called).to.equal(true);
       expect(manager.disk.called).to.equal(false);
       await error(service.createJob(context, request, filename), 503, 'export-storage-unavailable');
       await error(
@@ -239,8 +250,8 @@ describe('ExportService', function () {
     }
   });
 
-  it('still propagates index initialization failures', async function () {
-    collection.createIndex.rejects(new Error('Index unavailable'));
+  it('still propagates repository readiness failures', async function () {
+    resolveJobs.throws(new Error('Index unavailable'));
     try {
       await service.init();
       expect.fail('Index errors must not be swallowed.');
@@ -304,7 +315,7 @@ describe('ExportService', function () {
   });
 
   it('rejects unsupported record types and private disk configuration failures', async function () {
-    Object.assign(globalThis, { RecordTypesService: { get: () => of(null) } });
+    recordType.resolves(null);
     await error(service.createJob(context, request, filename), 400, 'export-invalid-record-type');
     manager.getDiskConfig.throws(new Error('missing disk'));
     await error(service.createJob(context, request, filename), 503, 'export-storage-unavailable');
@@ -316,7 +327,7 @@ describe('ExportService', function () {
   });
 
   it('streams through the selected disk and publishes only a complete artifact', async function () {
-    mockSails.config.record.export.background.diskName = 'private-s3';
+    background.diskName = 'private-s3';
     manager.getDiskConfig.returns({ driver: 's3', config: { visibility: 'private' } });
     const dto = await service.createJob(context, request, filename);
     const touched = sinon.stub().resolves();
@@ -394,7 +405,8 @@ describe('ExportService', function () {
       roles: [Object.assign(new RoleModel(), { id: 'custom-role', name: 'CustomExport', branding: brand })],
     });
     users.getEffectiveUser.returns(of(custom));
-    Object.assign(globalThis, { PathRulesService: { getRulesFromPath: () => rules, canRead: () => true } });
+    canRead.callsFake((_path, currentBrand, roles) => rules.some(rule => rule.branding === currentBrand &&
+      rule.can_read && roles.some((role: RoleModel) => role.id === rule.role.id)));
     await service.generateCsvJob({ attrs: { data: { jobId: dto.id } } });
     expect(rows[0].status).to.equal('ready');
     expect(records.exportAllPlans.firstCall.args[1][0].name).to.equal('CustomExport');
@@ -585,7 +597,7 @@ describe('ExportService', function () {
   });
 
   it('stops preparation when the execution deadline elapses', async function () {
-    mockSails.config.record.export.background.maxRunMinutes = 0.001;
+    background.maxRunMinutes = 0.001;
     const source = new PassThrough();
     records.exportAllPlans.returns(source);
     const dto = await service.createJob(context, request, filename);
@@ -631,7 +643,7 @@ describe('ExportService', function () {
   });
 
   it('removes a late remote upload that settles after the execution deadline', async function () {
-    mockSails.config.record.export.background.maxRunMinutes = 0.001;
+    background.maxRunMinutes = 0.001;
     let finishUpload: (() => void) | undefined;
     disk.putStream.callsFake(async (key: string) => {
       await new Promise<void>(resolve => {
@@ -651,10 +663,10 @@ describe('ExportService', function () {
   });
 
   it('blocks expired downloads immediately and deletes from the saved disk on maintenance', async function () {
-    mockSails.config.record.export.background.retentionHours = 0.001;
+    background.retentionHours = 0.001;
     const id = await prepare();
     const savedKey = rows[0].objectKey;
-    mockSails.config.record.export.background.diskName = 'new-export-disk';
+    background.diskName = 'new-export-disk';
     await clock.tickAsync(3600);
     await error(service.openDownload(context, id), 410);
     expect((await service.getJob(context, id)).status).to.equal('expired');
@@ -672,7 +684,7 @@ describe('ExportService', function () {
   it('deletes a completed export immediately through its saved disk and hides its metadata', async function () {
     const id = await prepare();
     const key = rows[0].objectKey;
-    mockSails.config.record.export.background.diskName = 'new-export-disk';
+    background.diskName = 'new-export-disk';
     manager.disk.resetHistory();
     await service.deleteJob(context, id);
     expect(rows[0].status).to.equal('deleted');
@@ -796,7 +808,7 @@ describe('ExportService', function () {
   });
 
   it('preserves the failed-worker cleanup grace period and removes a late upload after deletion', async function () {
-    mockSails.config.record.export.background.maxRunMinutes = 0.001;
+    background.maxRunMinutes = 0.001;
     let finishUpload: (() => void) | undefined;
     disk.putStream.callsFake(async (key: string) => {
       await new Promise<void>(resolve => {
@@ -862,7 +874,7 @@ describe('ExportService', function () {
   });
 
   it('fails acknowledged requests at the configured queue deadline and ignores late delivery', async function () {
-    mockSails.config.record.export.background.maxQueueMinutes = 10;
+    background.maxQueueMinutes = 10;
     const old = await service.createJob(context, request, filename);
     rows[0].createdAt -= 48 * 60 * 60000;
     await clock.tickAsync(9 * 60000);
@@ -901,7 +913,7 @@ describe('ExportService', function () {
 
   it('rejects invalid queue age limits', async function () {
     for (const value of [0, -1, '60', NaN, Infinity]) {
-      mockSails.config.record.export.background.maxQueueMinutes = value;
+      background.maxQueueMinutes = value;
       await error(service.createJob(context, request, filename), 503, 'export-invalid-config');
     }
   });

@@ -36,6 +36,8 @@ export const webpack: WebpackConfig = {
                 loggingDebug: ["sass-loader"],
             },
             mode: isDevelopmentAssetMode ? 'development' : 'production',
+            // Preserve Angular-generated HTML while minifying shared JavaScript and CSS.
+            experiments: { html: false },
             devtool: isDevelopmentAssetMode ? 'inline-cheap-source-map' : undefined,
             entry: {
                 main: ['./assets/default/default/styles/default-fonts.css', './assets/default/default/js/client-script.js'],
@@ -93,14 +95,18 @@ export const webpack: WebpackConfig = {
                         // Compile scss files referenced in entry file to css files.
                         test: /\.(sa|sc|c)ss$/,
                         exclude: /\.\.\/angular/,
-                        use: [MiniCssExtractPlugin.loader, "css-loader", "sass-loader"],
+                        use: [
+                            { loader: MiniCssExtractPlugin.loader, options: { publicPath: 'auto' } },
+                            "css-loader",
+                            { loader: "sass-loader", options: { implementation: require('redbox-sass') } },
+                        ],
                         include: [path.resolve(topDir, './assets/styles'), path.resolve(topDir, './assets/default/default/styles')]
                     },
                     {
                         // Keep content-versioned default font URLs predictable for EJS preloads.
                         test: /fonts[\\/]google[\\/].*\.woff2$/,
                         type: 'asset/resource',
-                        generator: { filename: 'fonts/google/[name][ext]', publicPath: '../' },
+                        generator: { filename: 'fonts/google/[name][ext]' },
                     },
                     {
                         // Compile referenced font files referenced in entry file to a separate file and exports the URL

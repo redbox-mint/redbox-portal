@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import * as sinon from 'sinon';
 import { FigsharePublishing } from '../../../src/configmodels/FigsharePublishing';
-import { buildMetadataPayload, syncMetadataPhase } from '../../../src/services/figshare-v2/metadata';
+import { articleMetadata } from './articleMetadata';
+const { buildMetadataPayload, syncMetadataPhase } = articleMetadata({});
 import { RBValidationError } from '../../../src/model/RBValidationError';
 import type { FigshareClient } from '../../../src/services/figshare-v2/http';
 import type { FigshareCategory, RecordModel } from '../../../src/services/figshare-v2/types';

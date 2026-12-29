@@ -15,8 +15,8 @@ headers {
 }
 
 body:multipart-form {
-  face: @file(test-font-regular.woff2)
   expectedDraftRevision: {{rb_revision}}
+  face: @file(test-font-regular.woff2)
 }
 
 tests {
@@ -29,4 +29,8 @@ tests {
     bru.setVar('rb_face_sha', sha);
     bru.setVar('rb_revision', body.draft.revision);
   });
+}
+
+script:pre-request {
+  require("./bruno-helpers.js").guard(bru, req);
 }

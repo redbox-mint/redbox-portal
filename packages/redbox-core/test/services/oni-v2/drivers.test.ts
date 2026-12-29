@@ -10,7 +10,7 @@ import { OniPublishing } from '../../../src/configmodels/OniPublishing';
 import type { DatastreamService } from '../../../src/DatastreamService';
 import type { Services } from '../../../src/services/StorageManagerService';
 import { buildOniRoCrate } from '../../../src/services/oni-v2/crate';
-import { createOniRepository } from '../../../src/services/oni-v2/repository';
+import { createOniRepository } from '../../../src/integrations/oni/repository';
 
 describe('Oni OCFL upgrades with FlyDrive', function () {
   this.timeout(30000);
@@ -22,7 +22,7 @@ describe('Oni OCFL upgrades with FlyDrive', function () {
     const site = config.sites.public;
     const manager = { disk: () => disk } as unknown as Services.StorageManager;
     const streams = { getDatastream: async () => ({ body: 'payload' }) } as unknown as DatastreamService;
-    const open = () => createOniRepository(config, site, streams, manager);
+    const open = () => createOniRepository({ storageManager: manager, log: { verbose() {} } }, config, site, streams);
     const original = open();
     await original.ensureStorageRoot();
     await original.ensureRootCollection(config);
@@ -73,16 +73,6 @@ describe('Oni OCFL upgrades with FlyDrive', function () {
     expect(await disk.driver.exists(content + 'files/other/unclassified.txt')).to.equal(false);
   }
 
-  let previousSails: PropertyDescriptor | undefined;
-  beforeEach(() => {
-    previousSails = Object.getOwnPropertyDescriptor(global, 'sails');
-    Object.assign(global, { sails: { log: { verbose: sinon.stub() } } });
-  });
-  afterEach(() => {
-    if (previousSails) Object.defineProperty(global, 'sails', previousSails);
-    else Reflect.deleteProperty(global, 'sails');
-  });
-
   it('preserves root read errors swallowed by OCFL and never initializes over them', async () => {
     const config = new OniPublishing();
     const failure = Object.assign(new Error('The specified bucket does not exist'), {
@@ -94,8 +84,8 @@ describe('Oni OCFL upgrades with FlyDrive', function () {
       put: sinon.stub().resolves(),
     };
     const repository = createOniRepository(
-      config, config.sites.public, {} as DatastreamService,
-      { disk: () => disk } as unknown as Services.StorageManager
+      { storageManager: { disk: () => disk } as unknown as Services.StorageManager, log: { verbose() {} } },
+      config, config.sites.public, {} as DatastreamService
     );
     await assert.rejects(repository.ensureStorageRoot(), error => error === failure);
     expect(disk.put.called).to.be.false;

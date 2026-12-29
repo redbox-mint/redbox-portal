@@ -17,6 +17,8 @@
       "allowedTargetSteps": ["review"]
     }
   },
+  "debugValue": false,
+  "serverSyncOnSave": "preserveLocalEdits",
   "validators": [],
   "componentDefinitions": [
     {

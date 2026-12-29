@@ -1,3 +1,5 @@
+import { queryFixture, queryOwner, queryResponse } from './NamedQueryFixture';
+import { graphDefaults } from './NamedQueryFixture';
 import assert from 'node:assert/strict';
 import sinon from 'sinon';
 import type { GraphqlNamedQueryDefinition } from '@researchdatabox/sails-ng-common';
@@ -9,16 +11,14 @@ import { Services as EditorServices } from '../../src/services/NamedQueryEditorS
 import { Services as GraphqlServices } from '../../src/services/RecordGraphqlService';
 import { recordGraphql, type RecordGraphqlConfig } from '../../src/config/recordGraphql.config';
 import { RecordContractContributorRegistry, createCoreRecordContractContributors } from '../../src/record-contract';
-import { Controllers } from '../../src/controllers/webservice/NamedQueryController';
 import {
-  executeGraphqlNamedQuery,
+  executeGraphqlNamedQuery as executeOwned,
   GraphqlNamedQueryExecutionError,
 } from '../../src/services/named-query/graphql-execution';
 import { NamedQueryExecutionBudget } from '../../src/utilities/NamedQueryPreview';
 import { GraphqlNamedQueryValidationError } from '../../src/services/named-query/graphql-validation';
 import type { ReadCaller } from '../../src/record-graphql/read-record';
 import type { FormRecordAccessContext } from '../../src/services/FormsService';
-import { createMockSails, setupServiceTestGlobals, cleanupServiceTestGlobals } from './testHelper';
 
 const definition = (): GraphqlNamedQueryDefinition => ({
   source: 'graphql',
@@ -71,7 +71,7 @@ function configFlipReadService(next: Partial<RecordGraphqlConfig> = { enabled: f
       return schema;
     }
   }
-  const service = new ConfigFlipRecordGraphql({
+  const service = new ConfigFlipRecordGraphql({ ...graphDefaults,
     getConfig: () => config,
     getContributorRegistry: () => registry,
     getCandidates: async () => [
@@ -98,6 +98,8 @@ function configFlipReadService(next: Partial<RecordGraphqlConfig> = { enabled: f
   return { service, read };
 }
 
+const fx = queryFixture();
+
 describe('GraphQL named query execution boundary', () => {
   let previous: Record<string, unknown>;
   let h: ReturnType<typeof gridHarness>;
@@ -110,21 +112,21 @@ describe('GraphQL named query execution boundary', () => {
         'NamedQueryEditorService',
         'BrandingService',
         'TranslationService',
-      ].map(k => [k, Reflect.get(globalThis, k)])
+      ].map(k => [k, Reflect.get(fx.bindings, k)])
     );
-    setupServiceTestGlobals(createMockSails());
+    fx.setup(queryOwner());
     h = gridHarness(Array.from({ length: 26 }, (_, i) => `a-${i}`));
     engine = { getReadSchema: sinon.stub().resolves(h.schema), execute: sinon.stub() };
     engine.execute.callsFake(async (scope: ReadCaller, body: { query: string; variables: Record<string, unknown> }) => {
       const result = await h.query(body.query, body.variables, scope);
       return { status: result.status, data: JSON.parse(JSON.stringify(result.body)) };
     });
-    Object.assign(globalThis, { RecordGraphqlService: engine, NamedQueryService: new Services.NamedQueryService() });
+    Object.assign(fx.bindings, { RecordGraphqlService: engine, NamedQueryService: new Services.NamedQueryService(fx.queries) });
   });
   afterEach(() => {
     sinon.restore();
-    cleanupServiceTestGlobals();
-    Object.assign(globalThis, previous);
+    fx.cleanup();
+    Object.assign(fx.bindings, previous);
   });
   const run = (
     input = definition(),
@@ -150,7 +152,7 @@ describe('GraphQL named query execution boundary', () => {
     }
   });
   it('dispatches inline configuration by source without entering the database executor', async () => {
-    const service = new Services.NamedQueryService();
+    const service = new Services.NamedQueryService(fx.queries);
     const database = sinon.spy(service, 'performNamedQuery');
     const result = await service.performNamedQueryFromConfig(
       definition(),
@@ -189,7 +191,7 @@ describe('GraphQL named query execution boundary', () => {
       run(definition(), {}, 0, 25, { ...gridCaller, brand: { ...gridCaller.brand, name: 'foreign' } }),
       code('GRAPHQL_CONTEXT_REQUIRED')
     );
-    const query = new Services.NamedQueryService();
+    const query = new Services.NamedQueryService(fx.queries);
     await assert.rejects(
       query.performNamedQueryFromConfig(definition(), {}, gridCaller.brand, 0, 25, gridCaller.user),
       code('GRAPHQL_CONTEXT_REQUIRED')
@@ -344,9 +346,9 @@ describe('GraphQL named query execution boundary', () => {
     );
   });
   it('returns unavailable when the real record read service is disabled before schema inspection', async () => {
-    const disabled = new GraphqlServices.RecordGraphql({ getConfig: () => ({ ...recordGraphql, enabled: false }) });
+    const disabled = new GraphqlServices.RecordGraphql({ ...graphDefaults, getConfig: () => ({ ...recordGraphql, enabled: false }) });
     const execute = sinon.spy(disabled, 'execute');
-    Reflect.set(globalThis, 'RecordGraphqlService', disabled);
+    Reflect.set(fx.bindings, 'RecordGraphqlService', disabled);
     await assert.rejects(run(), code('GRAPHQL_DISABLED', 503));
     assert.equal(execute.called, false);
   });
@@ -357,7 +359,7 @@ describe('GraphQL named query execution boundary', () => {
     it(`preserves the real ${expected} service response when configuration changes after inspection`, async () => {
       const actual = configFlipReadService(next);
       const execute = sinon.spy(actual.service, 'execute');
-      Reflect.set(globalThis, 'RecordGraphqlService', actual.service);
+      Reflect.set(fx.bindings, 'RecordGraphqlService', actual.service);
       await assert.rejects(run(), code(expected, 503));
       assert.equal(execute.calledOnce, true);
       const response = await execute.firstCall.returnValue;
@@ -392,17 +394,16 @@ describe('GraphQL named query execution boundary', () => {
     it(`preserves the safe ${stage} status/code through both preview response versions`, async () => {
       if (stage === 'disabled schema')
         Reflect.set(
-          globalThis,
+          fx.bindings,
           'RecordGraphqlService',
-          new GraphqlServices.RecordGraphql({ getConfig: () => ({ ...recordGraphql, enabled: false }) })
+          new GraphqlServices.RecordGraphql({ ...graphDefaults, getConfig: () => ({ ...recordGraphql, enabled: false }) })
         );
       else if (stage === 'unexpected execution') engine.execute.rejects(new Error('PRIVATE engine detail'));
-      Object.assign(globalThis, {
+      Object.assign(fx.bindings, {
         BrandingService: { getBrand: () => gridCaller.brand },
-        NamedQueryEditorService: new EditorServices.NamedQueryEditor(),
+        NamedQueryEditorService: new EditorServices.NamedQueryEditor(fx.editor),
         TranslationService: { t: (value: string) => value },
       });
-      const controller = new Controllers.NamedQuery();
       const status = stage === 'unexpected execution' ? 422 : 503;
       const expected =
         stage === 'unexpected execution'
@@ -413,35 +414,20 @@ describe('GraphQL named query execution boundary', () => {
       for (const version of ['1.0', '2.0']) {
         if (stage === 'disabled execution' || stage === 'unavailable execution')
           Reflect.set(
-            globalThis,
+            fx.bindings,
             'RecordGraphqlService',
             configFlipReadService(stage === 'disabled execution' ? { enabled: false } : { cacheEntries: 0 }).service
           );
-        const session: Partial<Sails.Req['session']> = { branding: gridCaller.brand.name, portal: gridCaller.portal };
-        const req: Partial<Sails.Req> = {
-          method: 'POST',
-          session: session as Sails.Req['session'],
-          user: { ...gridCaller.user, roles: gridCaller.roles },
-          body: { definition: definition() },
-          headers: { 'x-redbox-api-version': version },
-          param: () => gridCaller.portal,
-        };
-        const res = {
-          status: sinon.stub().returnsThis(),
-          set: sinon.stub().returnsThis(),
-          json: sinon.stub().returnsThis(),
-        };
-        const response: Partial<Sails.Res> = res;
-        await controller.previewDraft(req as Sails.Req, response as Sails.Res);
-        assert.equal(res.status.lastCall.args[0], status);
-        const body = res.json.lastCall.args[0];
+        const response = await queryResponse(fx, 'previewDraft', version, { definition: definition() }, gridCaller);
+        assert.equal(response.status, status);
+        const body = response.body;
         assert.equal(version === '2.0' ? body.errors[0].code : body.message, expected);
         assert.ok(!JSON.stringify(body).includes('PRIVATE'));
-        assert.equal(res.set.lastCall.args[0]['Cache-Control'], 'no-store');
+        assert.equal(response.headers.get('cache-control'), 'no-store');
       }
     });
   it('previews through the same first-page adapter and real caller context', async () => {
-    const editor = new EditorServices.NamedQueryEditor();
+    const editor = new EditorServices.NamedQueryEditor(fx.editor);
     const caller: FormRecordAccessContext = {
       brand: gridCaller.brand,
       user: { id: 'viewer', username: 'viewer', type: 'local', name: '', email: '', roles: [] },
@@ -460,3 +446,8 @@ describe('GraphQL named query execution boundary', () => {
     );
   });
 });
+
+function executeGraphqlNamedQuery(...args: Parameters<typeof executeOwned>) {
+  args[9] = fx.queries.graphExecution;
+  return executeOwned(...args);
+}

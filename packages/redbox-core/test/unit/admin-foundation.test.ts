@@ -6,6 +6,7 @@ import { JSDOM } from 'jsdom';
 const views = path.resolve(__dirname, '../../../../views/default/default/admin');
 const locals = {
   req: { path: '/brand/portal/admin' },
+  page: { base: '/brand/portal', root: '', t: (key: string) => key, bundleHash: () => '', typeface: { regularUrl: '/custom.woff2' } },
   BrandingService: { getBrandAndPortalPath: () => '/brand/portal' },
   TranslationService: { t: (key: string) => key },
   contentSecurityPolicyNonce: 'test-nonce',

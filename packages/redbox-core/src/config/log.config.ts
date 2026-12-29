@@ -1,6 +1,5 @@
 /**
  * Built-in Log Configuration
- * (sails.config.log)
  *
  * Configure the log level for your app, as well as the transport.
  *
@@ -13,17 +12,16 @@ import type { Logger, LoggerOptions, DestinationStream } from 'pino';
 import { AvailableLogLevels, ILogger, isLogger } from '@researchdatabox/sails-ng-common';
 import { isPinoLogger } from '../utilities/PinoLoggerUtils';
 import { defaultRequestChronicleSettings, RequestChronicleSettings } from '../utilities/RequestChronicleSettings';
+import { cachePersistenceFailureForLog } from '../persistence/cache/errors';
 
 export { isPinoLogger } from '../utilities/PinoLoggerUtils';
 
-// Declare global sails type for namespace logger
-declare const sails: Sails.Application;
-
 /**
- * The sails log levels.
+ * The application log levels.
  * Retained for compatibility; equivalent to {@link AvailableLogLevels}.
  */
-export type SailsLogLevel = AvailableLogLevels;
+export type ApplicationLogLevel = AvailableLogLevels;
+export type SailsLogLevel = ApplicationLogLevel;
 
 const initialLogLevel = 'verbose' as const;
 
@@ -43,7 +41,7 @@ const customLevelMap: Record<'blank' | 'crit' | 'log' | 'verbose' | 'silly', num
 export interface LogConfig {
   custom: ILogger; // Use ILogger instead of custom interface
   inspect: boolean;
-  level: SailsLogLevel;
+  level: ApplicationLogLevel;
   customLogger: ILogger;
   createNamespaceLogger: typeof createNamespaceLogger;
   createPinoLogger: typeof createPinoLogger;
@@ -73,6 +71,10 @@ function createPinoLogger(level?: AvailableLogLevels, destination?: DestinationS
     },
     customLevels: customLevelMap,
     level: level ?? initialLogLevel,
+    serializers: {
+      // Startup diagnostics can include the original cache error.
+      err: error => cachePersistenceFailureForLog(error) ?? pino.stdSerializers.err(error),
+    },
     hooks: {
       logMethod(inputArgs: unknown[], method: (...args: unknown[]) => void, level: number) {
         if (level === customLevelBlank) {
@@ -114,7 +116,7 @@ function createPinoLogger(level?: AvailableLogLevels, destination?: DestinationS
 /**
  * Create a namespaced logger using the pino 'childlogger' feature.
  */
-function createNamespaceLogger(
+export function createNamespaceLogger(
   name: string,
   parentLogger: ILogger,
   prefix?: string,
@@ -129,16 +131,11 @@ function createNamespaceLogger(
     );
   }
 
-  let calcLevel: string | null = level ?? null;
-  if (!calcLevel && typeof sails !== 'undefined') {
-    calcLevel = sails.config?.lognamespace?.[name] ?? calcLevel;
-  }
-
   const bindings = { name: name };
   const options: Record<string, unknown> = {};
 
-  if (calcLevel !== null) {
-    options['level'] = calcLevel;
+  if (level != null) {
+    options['level'] = level;
   }
   if (prefix) {
     options['msgPrefix'] = prefix;
@@ -159,7 +156,27 @@ export const log: LogConfig = {
   inspect: false,
   level: initialLogLevel,
   customLogger: customLogger,
-  createNamespaceLogger: createNamespaceLogger,
+  createNamespaceLogger,
   createPinoLogger: createPinoLogger,
   requestChronicle: { ...defaultRequestChronicleSettings },
 };
+
+/** Resolve once per service construction using the owning application's logging configuration. */
+export function createServiceLogger(
+  name: string,
+  config: Pick<LogConfig, 'createNamespaceLogger' | 'customLogger'>,
+  fallback: ILogger
+): ILogger {
+  try {
+    const parent = config.customLogger;
+    if (!isPinoLogger(parent)) return fallback;
+    return config.createNamespaceLogger(name, parent);
+  } catch (error) {
+    try {
+      fallback.warn(`Could not create namespace logger '${name}', using the default logger.`, error);
+    } catch {
+      // A failed warning must not prevent fallback.
+    }
+    return fallback;
+  }
+}

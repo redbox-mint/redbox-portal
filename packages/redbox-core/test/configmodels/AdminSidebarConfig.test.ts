@@ -1,3 +1,4 @@
+import assert from 'node:assert/strict';
 let expect: Chai.ExpectStatic;
 import("chai").then(mod => expect = mod.expect);
 import { AdminSidebarConfig, DEFAULT_ADMIN_SIDEBAR_CONFIG, ADMIN_SIDEBAR_CONFIG_SCHEMA } from '../../src/configmodels/AdminSidebarConfig';
@@ -44,7 +45,10 @@ describe('AdminSidebarConfig', function() {
   });
 
   it('should expose SIEM in the effective branding sidebar after the sidebar editor', function() {
-    const navigation = brandingConfigurationDefaults.adminSidebar.sections.find(section => section.id === 'site');
+    const sidebar = brandingConfigurationDefaults.adminSidebar;
+    assert.ok(sidebar, 'Missing branding sidebar');
+    const navigation = sidebar.sections.find(section => section.id === 'site');
+    assert.ok(navigation, 'Missing site section in branding sidebar');
     const sidebarEditorIndex = navigation.items.findIndex(item => item.id === 'adminsidebar');
     const contractSiem = DEFAULT_ADMIN_SIDEBAR_CONFIG.sections
       .flatMap(section => section.items)

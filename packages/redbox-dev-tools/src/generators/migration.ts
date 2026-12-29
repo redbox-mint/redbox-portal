@@ -56,25 +56,28 @@ export class MigrationGenerator extends Generator {
 /**
  * Data migration: ${slug}
  *
- * Runs once during application lift, before coreBootstrap().
- * Migrations MUST be idempotent: if the process crashes after up() completes
- * but before the run is logged, the migration runs again on the next lift.
+ * Runs once during application initialization, before bootstrap.
+ * Migrations MUST be idempotent: if the process crashes after run() completes
+ * but before the run is logged, the migration runs again on the next initialization.
  * See the Data Migrations wiki page for the full contract.
  */
 module.exports = {
   name: '${this.migrationName}',
 
-  up: async ({ context: sails } = {}) => {
+  run: async (input) => {
     // TODO: implement the forward data transformation.
     // Example:
-    // await sails.models.appconfig.update({ key: 'oldKey' }, { key: 'newKey' });
+    // Use core repository operations after persistence initialization.
     throw new Error('Migration ${this.migrationName} is not implemented yet');
   },
 
+  // Existing app-local runners still pass a context object.
+  up: async ({ context } = {}) => module.exports.run(context),
+
   // Optional manual rollback - only ever invoked by operator-driven Umzug
-  // usage, never by a normal lift. Omit it entirely if a safe reverse is
+  // usage, never by a normal startup. Omit it entirely if a safe reverse is
   // not possible.
-  // down: async ({ context: sails } = {}) => {
+  // down: async (input) => {
   // },
 };
 `;

@@ -71,7 +71,11 @@ Time ranges include their start and exclude their end: a full 2026 range is `202
 
 Use a built ReDBox development/test image with Node and the normal runtime dependencies. The current host has `redbox-portal:playwright-node24` available (its runtime is Node 26). Set `RBPORTAL_IMAGE` to another compatible built image if necessary. The Compose bind mounts use the compiled core, MCP, Mongo storage, common types, and RVA packages from this checkout; build these packages before changing server code. The mounted source packages need their local dependencies installed.
 
-The demo uses MongoDB 7.0.43 because the host's current Linux kernel prevents the original MongoDB 8 image from starting. Its `mongo7-data` volume contains a freshly seeded demo database. The original `redbox-reporting-demo_mongo-data` volume is retained separately; it has not been downgraded or deleted.
+The persistence runtime requires a supported MongoDB server. Run this demo on a host compatible with the pinned MongoDB 9.0.4 image. The original host had a kernel incompatibility with MongoDB 8. Check compatibility before starting the stack. Keep the original `mongo-data` and `mongo7-data` volumes untouched. The new `mongo9-data` volume starts with fresh demo data and does not migrate an older volume.
+
+The demo pairs `mongo9-data` with a fresh `solr-mongo9-data` search volume. Keep the former `solr-data` volume detached. It can contain duplicate documents keyed by Mongo IDs and permissions from an earlier database. Rebuild any affected demo index into a new empty volume from the matching database before serving searches. Reindexing in place by public OID leaves obsolete keys behind.
+
+On first initialization the Mongo entrypoint prepares the shared persistence indexes in `reporting-demo-portal` and `reporting-demo-storage`. Portal startup waits for the permanent Mongo listener. Restarts reuse the volume without rerunning initialization. If a volume already exists and lacks indexes, stop writers and follow [index preparation](../../wiki/Persistence-Index-Preparation.md) with the demo datastore URLs before restarting. Never attach an older data directory directly to the new image.
 
 From the repository root on this Linux host:
 
@@ -80,6 +84,10 @@ bash support/development/mcp-reporting/run.sh
 docker compose --env-file support/development/mcp-reporting/.dev/demo.env \
   -f support/development/mcp-reporting/docker-compose.yml logs -f portal
 ```
+
+Use an image containing `app.express.cjs`. Run the launcher again after upgrading so that `.dev/demo.env` contains the generated `RBPORTAL_DEMO_SESSION_SECRET`. Keep the generated files private.
+
+Compose waits for the isolated Solr core. The native portal then initializes the search schema, prepares the form and researcher, and checks every persisted fixture before indexing by public OID. Startup requires 324 visible records, 24 hidden records and 12 other-brand records with matching search permissions. An interrupted seed can resume against the same matching volumes. Investigate mismatched data or permissions before retrying.
 
 Wait for `reporting_demo_ready`, then run:
 

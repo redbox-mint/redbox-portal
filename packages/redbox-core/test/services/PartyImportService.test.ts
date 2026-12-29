@@ -1,7 +1,10 @@
+import { BrandingModel } from '../../src/model/storage/BrandingModel';
+import { UserModel } from '../../src/model/storage/UserModel';
+import { RoleModel } from '../../src/model/storage/RoleModel';
 import { expect } from 'chai';
 import * as sinon from 'sinon';
 import { of } from 'rxjs';
-import { parsePartyCsv, mapPartyRows, Services, partyImportHash } from '../../src/services/PartyImportService';
+import { parsePartyCsv, mapPartyRows, Services, partyImportHash } from '../../src/records/PartyImport';
 import { partyImportApiRoutes } from '../../src/api-routes/groups/party-import';
 
 async function rejects(fn: () => Promise<unknown>, code: string) {
@@ -9,17 +12,19 @@ async function rejects(fn: () => Promise<unknown>, code: string) {
   expect(caught?.code).to.equal(code);
 }
 describe('PartyImportService', () => {
-  const brand: any = { id: 'brand-a' };
-  const user: any = { id: 'admin-a', username: 'admin', roles: [] };
-  let service: Services.PartyImport;
-  let records: any;
-  beforeEach(() => {
-    service = new Services.PartyImport();
-    records = { getRecords: sinon.stub().resolves({ isSuccessful: () => true, totalItems: 0, items: [] }), create: sinon.stub().resolves({ wasPersisted: () => true, outcome: 'saved', oid: 'party-created', problems: [] }) };
-    (global as any).RecordsService = records;
-    (global as any).RecordTypesService = { get: sinon.stub().returns(of({ name: 'party' })) };
+  const brand = Object.assign(new BrandingModel(), { id: 'brand-a' });
+  const user = Object.assign(new UserModel(), {
+    id: 'admin-a', username: 'admin', roles: [Object.assign(new RoleModel(), { id: 'admin-role', branding: brand })],
   });
-  afterEach(() => { sinon.restore(); delete (global as any).RecordsService; delete (global as any).RecordTypesService; });
+  let service: Services.PartyImport;
+  let records: { getRecords: sinon.SinonStub; create: sinon.SinonStub };
+  let get: sinon.SinonStub;
+  beforeEach(() => {
+    records = { getRecords: sinon.stub().resolves({ isSuccessful: () => true, totalItems: 0, items: [] }), create: sinon.stub().resolves({ wasPersisted: () => true, outcome: 'saved', oid: 'party-created', problems: [] }) };
+    get = sinon.stub().returns(of({ name: 'party' }));
+    service = new Services.PartyImport({ records, types: { get } });
+  });
+  afterEach(() => { sinon.restore(); });
   it('parses BOM, quotes, commas, CRLF and positional hostile headers without prototype writes', async () => {
     const parsed = await parsePartyCsv('\uFEFF__proto__,Email\r\n"A, ""B""",a@b.org\r\n');
     expect(parsed.headers).to.deep.equal(['__proto__', 'Email']);
@@ -53,10 +58,18 @@ describe('PartyImportService', () => {
     expect(preview.rows[1].reasons).to.include('duplicate-existing');
     expect(records.getRecords.firstCall.args[6]).to.equal(brand);
     const result = await service.apply(csv, { fullName: 0, email: 1 }, brand, user);
+    sinon.assert.calledOnceWithExactly(get, brand, 'party');
+    for (const call of records.getRecords.getCalls()) {
+      expect(call.thisValue).to.equal(records);
+      expect(call.args[4]).to.equal(user.username);
+      expect(call.args[5]).to.deep.equal(user.roles);
+      expect(call.args[6]).to.equal(brand);
+    }
     expect(records.create.calledOnce).to.equal(true);
     const args = records.create.firstCall.args;
     expect(args.slice(0, 1)).to.deep.equal([brand]);
     expect(args[1].metadata.givenName).to.equal('Alice');
+    expect(args[1].authorization).to.deep.equal({ view: [user.username], edit: [user.username] });
     expect(args[3]).to.equal(user);
     expect(args.slice(4, 6)).to.deep.equal([true, true]);
     expect(args[7]).to.include({ routeFamily: 'api', operation: 'create' });

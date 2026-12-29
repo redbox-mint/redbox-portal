@@ -7,21 +7,16 @@ import {
   QuestionTreeOutcomeInfoKey,
   QuestionTreeQuestion,
   RepeatableFieldComponentConfigFrame,
-  TabContentFieldComponentConfigFrame,
-  TabFieldComponentConfigFrame,
   handlebarsCompile,
   SimpleInputFormComponentDefinitionFrame,
   consoleLogger,
 } from '@researchdatabox/sails-ng-common';
 import { formConfigExample1 } from './example-data';
-import {
-  reusableFormDefinitions,
-  VocabInlineFormConfigVisitor,
-  ClientFormConfigVisitor,
-  ConstructFormConfigVisitor,
-  JsonTypeDefSchemaFormConfigVisitor,
-  buildRelatedObjectsFieldDefinition,
-} from '../../src';
+import { ClientFormConfigVisitor } from '../../src/visitor/client.visitor';
+import { ConstructFormConfigVisitor } from '../../src/visitor/construct.visitor';
+import { VocabInlineFormConfigVisitor } from '../../src/forms/VocabInlineFormConfigVisitor';
+import { JsonTypeDefSchemaFormConfigVisitor } from '../../src/visitor/json-type-def.visitor';
+import { reusableFormDefinitions, buildRelatedObjectsFieldDefinition } from '../../src/config/reusableFormDefinitions.config';
 import { FormSaveInputError, mergeFormSaveMetadata } from '../../src/utilities/FormSaveMetadata';
 
 let expect: Chai.ExpectStatic;
@@ -78,7 +73,7 @@ describe('Client Visitor', async () => {
           else metadata.parent = value;
           const form = await buildNestedViewForm(data, mode, ['Researcher'], metadata);
           const parent = form.componentDefinitions[0];
-          const group = nested ? parent.component.config.componentDefinitions.find(field => field.name === 'nested') : parent;
+          const group = nested ? parent.component.config.componentDefinitions.find((field: { name?: string }) => field.name === 'nested') : parent;
           if (mode === 'view') {
             expect(group.model.config).not.to.have.property('value');
             expect(JSON.stringify(form)).not.to.contain('malformed-role-secret');
@@ -1364,18 +1359,17 @@ describe('Client Visitor', async () => {
 
     // tab count
     const formCompDefFirstTabs = actual.componentDefinitions[0].component;
-    expect(formCompDefFirstTabs.class).to.eql('TabComponent');
-    expect((formCompDefFirstTabs.config as TabFieldComponentConfigFrame)?.tabs).to.have.length(2);
+    if (formCompDefFirstTabs.class !== 'TabComponent' || !formCompDefFirstTabs.config?.tabs) {
+      throw new Error('Expected configured tabs');
+    }
+    const { tabs } = formCompDefFirstTabs.config;
+    expect(tabs).to.have.length(2);
 
-    // tab 1 component count
-    const tabFirst = (formCompDefFirstTabs.config as TabFieldComponentConfigFrame)?.tabs[0];
+    const [tabFirst, tabSecond] = tabs;
     expect(tabFirst.component.class).to.eql('TabContentComponent');
-    expect((tabFirst.component.config as TabContentFieldComponentConfigFrame)?.componentDefinitions).to.have.length(15);
-
-    // tab 2 component count
-    const tabSecond = (formCompDefFirstTabs.config as TabFieldComponentConfigFrame)?.tabs[1];
+    expect(tabFirst.component.config?.componentDefinitions).to.have.length(15);
     expect(tabSecond.component.class).to.eql('TabContentComponent');
-    expect((tabSecond.component.config as TabContentFieldComponentConfigFrame)?.componentDefinitions).to.have.length(3);
+    expect(tabSecond.component.config?.componentDefinitions).to.have.length(3);
   });
 
   const cases: {
@@ -2045,7 +2039,7 @@ describe('Client Visitor', async () => {
   });
 
   it('should support denyRoles to hide fields from users with denied roles', async function () {
-    const formConfig = {
+    const formConfig: FormConfigFrame = {
       name: 'role-test-form',
       componentDefinitions: [
         {
@@ -2146,7 +2140,7 @@ describe('Client Visitor', async () => {
   });
 
   it('should inherit denyRoles from nested group components', async function () {
-    const formConfig = {
+    const formConfig: FormConfigFrame = {
       name: 'nested-role-test-form',
       componentDefinitions: [
         {
@@ -3046,7 +3040,7 @@ describe('Client Visitor', async () => {
       reusableFormDefs: reusableFormDefinitions,
     });
 
-    const vocabVisitor = new VocabInlineFormConfigVisitor(consoleLogger);
+    const vocabVisitor = new VocabInlineFormConfigVisitor(consoleLogger, { defaultBrand: () => 'default', getEntries: async () => null });
     await vocabVisitor.resolveVocabs(constructed, 'default');
 
     const visitor = new ClientFormConfigVisitor(consoleLogger);

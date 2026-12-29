@@ -1,0 +1,29 @@
+meta {
+  name: Get dynamic apiClientConfig
+  type: http
+  seq: 1
+}
+
+get {
+  url: {{host}}/dynamic/apiClientConfig
+  body: none
+  auth: none
+}
+
+tests {
+  test("Anonymous client configuration is available", function () {
+    expect(res.getStatus()).to.equal(200);
+  });
+  test("Public settings expose the portal origin and only the active language", function () {
+    const body = res.getBody();
+    expect(body.baseUrl).to.equal(new URL(bru.interpolate("{{host}}")).origin);
+    expect(body.lang).to.be.a("string").and.not.empty;
+    expect(body.i18NextOpts.supportedLngs).to.eql([body.lang]);
+    expect(body.i18NextOpts.preload).to.eql([body.lang]);
+    expect(body.i18NextOpts).not.to.have.property("backend");
+  });
+}
+
+script:pre-request {
+  require("./bruno-helpers.js").guard(bru, req);
+}

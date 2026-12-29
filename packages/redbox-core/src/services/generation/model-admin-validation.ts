@@ -85,3 +85,13 @@ export function validateModelDraft(input: unknown, adapterId: string): ModelDraf
 }
 
 export const sensitiveHeaderName = /authorization|cookie|host|token|key|secret|password/i;
+
+/** Apply the editor's HTTP token and value limits to persisted settings as well. */
+export function validConnectionHeaders(headers: unknown): boolean {
+  if (headers == null) return true;
+  if (typeof headers !== 'object' || Array.isArray(headers)) return false;
+  const entries = Object.entries(headers);
+  return entries.length <= 30 && entries.every(([name, value]) =>
+    /^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/.test(name) && !sensitiveHeaderName.test(name) &&
+    typeof value === 'string' && value.length <= 2000 && !/[\r\n]/.test(value));
+}

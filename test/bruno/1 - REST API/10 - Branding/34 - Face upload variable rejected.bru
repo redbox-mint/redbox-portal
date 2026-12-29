@@ -15,8 +15,8 @@ headers {
 }
 
 body:multipart-form {
-  face: @file(test-font-variable.woff2)
   expectedDraftRevision: {{rb_revision}}
+  face: @file(test-font-variable.woff2)
 }
 
 tests {
@@ -27,4 +27,8 @@ tests {
     var raw = res.getBody();
     expect(JSON.stringify(typeof raw === 'string' ? JSON.parse(raw) : raw)).to.contain('typeface-variable-font');
   });
+}
+
+script:pre-request {
+  require("./bruno-helpers.js").guard(bru, req);
 }

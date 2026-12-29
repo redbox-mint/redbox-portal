@@ -3,12 +3,16 @@ import { randomUUID } from 'node:crypto';
 import { expect } from 'chai';
 import { MongoClient, Collection } from 'mongodb';
 import { NamedQueryParameterError } from '../../src/queries/namedQueryParameters';
-import { cleanupServiceTestGlobals, createMockSails, setupServiceTestGlobals } from '../services/testHelper';
+import { nothingLogger } from '@researchdatabox/sails-ng-common';
+import { stub } from 'sinon';
+import { referenceFixtures, configurationFixtures } from '../helpers/serviceRepositories';
+import { Services } from '../../src/queries/NamedQueries';
+import { namedQueryTarget } from '../../src/persistence/reference/NamedQueryExecution';
 
 describe('declared named-query relations', function () {
   let client: MongoClient;
   let collection: Collection;
-  let service: import('../../src/services/NamedQueryService').Services.NamedQueryService;
+  let service: Services.NamedQueryService;
   let relation: { id: string; recordType: string; localField: string; foreignField: string; oidProperty?: string };
   const brand = { id: 'brand', name: 'brand', css: '', roles: [] };
   const user: { username: string; roles: Array<{ name: string; branding: unknown }> } = { username: 'reader', roles: [] };
@@ -36,15 +40,20 @@ describe('declared named-query relations', function () {
       record('root-denied-source', 'root', { activities: 'hidden-source' }),
     ]);
     relation = { id: 'activities', recordType: 'activity', localField: 'metadata.activities', foreignField: 'redboxOid', oidProperty: 'oid' };
-    const model = { native: (cb: Function) => cb(null, collection) };
-    setupServiceTestGlobals(createMockSails({ models: { record: model }, services: { recordsservice: {
-      getRecordTypeSummary: async () => ({ relatedTo: [relation] })
-    } } }));
-    Reflect.set(global, 'Record', model);
-    const module = require('../../src/services/NamedQueryService');
-    service = new module.Services.NamedQueryService();
+    const references = referenceFixtures();
+    const owner = { config: {}, log: nothingLogger };
+    service = new Services.NamedQueryService({
+      log: nothingLogger, config: { auth: { defaultPortal: 'rdmp' } },
+      references, queries: references.namedQueries, identities: { list: stub() },
+      dashboards: configurationFixtures().dashboards,
+      graphql: { getBootstrapReadSchema: stub() },
+      appConfig: { getMaskedAppConfigurationForBrand: stub() },
+      recordTypeSummary: async () => ({ relatedTo: [relation] }),
+      target: name => namedQueryTarget(owner, name),
+      readRecords: read => read(collection),
+      execute: async () => { throw new Error('Unexpected non-record target'); },
+    });
   });
-  afterEach(() => { cleanupServiceTestGlobals(); Reflect.deleteProperty(global, 'Record'); });
   after(async () => { if (client) { await client.db(collection.dbName).dropDatabase(); await client.close(); } });
   it('counts authorized roots before paging and sorts ties by OID', async () => {
     const result = await run();

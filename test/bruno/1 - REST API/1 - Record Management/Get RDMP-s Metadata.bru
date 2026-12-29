@@ -28,3 +28,7 @@ tests {
       expect(jsonData.title).to.eql("Andrew's integration test");
   });
 }
+
+script:pre-request {
+  require("./bruno-helpers.js").guard(bru, req);
+}

@@ -1,240 +1,143 @@
-import {createSinonStubLogger} from "../logger.test";
+import assert from 'node:assert/strict';
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { PageArtifacts } from '../../src/pages/Artifacts';
+import { pageLocals } from '../../src/pages/locals';
 
-let expect: Chai.ExpectStatic;
-import("chai").then(mod => expect = mod.expect);
-import fs from 'fs';
-import os from 'os';
-import path from 'path';
-import * as sinon from 'sinon';
-import { setupServiceTestGlobals, cleanupServiceTestGlobals, createMockSails } from './testHelper';
+describe('Rendering with request locals and declared view roots', () => {
+  const brand = 'mybrand';
+  const portal = 'myportal';
+  const scope = brand + '/' + portal;
+  let directory: string;
+  let core: string;
+  let extension: string;
+  let artifacts: PageArtifacts;
 
-describe('ViewUtilsService', function() {
-  let ViewUtilsService: any;
-  let mockSails: any;
+  function locals(values: Record<string, unknown> = {}) {
+    return pageLocals({
+      root: '/repository', origin: 'https://example.invalid', brand: { name: brand }, portal,
+      typeface: null, faviconUrl: '', settings: {}, config: {}, t: key => key,
+      param: () => undefined, bundleHash: () => '', hasRole: () => false,
+    }, values);
+  }
 
-  beforeEach(function() {
-    mockSails = createMockSails({
-      config: {
-        appPath: '/app'
-      },
-      log: createSinonStubLogger(sinon),
-    });
-    setupServiceTestGlobals(mockSails);
+  function write(root: string, name: string, source: string) {
+    const file = path.join(root, name);
+    mkdirSync(path.dirname(file), { recursive: true });
+    writeFileSync(file, source);
+    return file;
+  }
+
+  beforeEach(() => {
+    directory = realpathSync(mkdtempSync(path.join(tmpdir(), 'redbox-view-render-')));
+    core = path.join(directory, 'core');
+    extension = path.join(directory, 'extension');
+    const assets = path.join(directory, 'assets');
+    for (const root of [core, extension, assets]) mkdirSync(root);
+    artifacts = new PageArtifacts([extension, core], [assets]);
   });
 
-  afterEach(function() {
-    cleanupServiceTestGlobals();
-    sinon.restore();
-  });
-
-  describe('displayValue', function() {
-    let viewUtils: any;
-
-    beforeEach(function() {
-      // Import after globals are set up
-      const { Services } = require('../../src/services/ViewUtilsService');
-      viewUtils = new Services.ViewUtils();
-    });
-
-    it('should return default value when key path is not found', function() {
-      const req = {
-        options: {
-          locals: {}
-        }
-      };
-
-      const result = viewUtils.displayValue('user.name', req, 'defaultName');
-      expect(result).to.equal('defaultName');
-    });
-
-    it('should return value from request locals for simple key', function() {
-      const req = {
-        options: {
-          locals: {
-            username: 'testuser'
-          }
-        }
-      };
-
-      const result = viewUtils.displayValue('username', req, 'default');
-      expect(result).to.equal('testuser');
-    });
-
-    it('should return default value when intermediate key is null', function() {
-      const req = {
-        options: {
-          locals: {
-            user: null
-          }
-        }
-      };
-
-      const result = viewUtils.displayValue('user.name', req, 'defaultName');
-      expect(result).to.equal('defaultName');
-    });
-
-    it('should return empty string as default when no default specified', function() {
-      const req = {
-        options: {
-          locals: {}
-        }
-      };
-
-      const result = viewUtils.displayValue('nonexistent', req);
-      expect(result).to.equal('');
-    });
-  });
-
-  describe('resolvePartialPath', function() {
-    let viewUtils: any;
-    let appPath: string;
-
-    function writeJson(filePath: string, value: unknown): void {
-      fs.mkdirSync(path.dirname(filePath), { recursive: true });
-      fs.writeFileSync(filePath, JSON.stringify(value, null, 2));
+  afterEach(async () => {
+    try {
+      await artifacts.close();
+    } finally {
+      rmSync(directory, { recursive: true, force: true });
     }
-
-    function writeFile(filePath: string, content = ''): void {
-      fs.mkdirSync(path.dirname(filePath), { recursive: true });
-      fs.writeFileSync(filePath, content);
-    }
-
-    function createHook(packageName = 'redbox-hook-client'): string {
-      const hookRoot = path.join(appPath, 'node_modules', packageName);
-      writeJson(path.join(hookRoot, 'package.json'), {
-        name: packageName,
-        main: 'index.js',
-        sails: { isHook: true },
-      });
-      writeFile(path.join(hookRoot, 'index.js'), 'module.exports = {};');
-      return hookRoot;
-    }
-
-    beforeEach(function() {
-      appPath = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'redbox-view-utils-')));
-      writeJson(path.join(appPath, 'package.json'), {
-        dependencies: {
-          'redbox-hook-client': '1.0.0',
-        },
-      });
-      mockSails.config.appPath = appPath;
-
-      const { Services } = require('../../src/services/ViewUtilsService');
-      viewUtils = new Services.ViewUtils();
-    });
-
-    afterEach(function() {
-      fs.rmSync(appPath, { recursive: true, force: true });
-    });
-
-    it('should return original value when no matching partial exists', function() {
-      const result = viewUtils.resolvePartialPath(
-        'partial.ejs',
-        'default',
-        'portal',
-        path.join(appPath, 'views', 'template.ejs'),
-        false
-      );
-
-      expect(result).to.equal('partial.ejs');
-    });
-
-    it('should check branding/portal specific path first', function() {
-      const partialPath = path.join(appPath, 'views', 'mybrand', 'myportal', 'partial.ejs');
-      const templatePath = path.join(appPath, 'views', 'mybrand', 'myportal', 'pages', 'template.ejs');
-      writeFile(partialPath, 'partial');
-
-      const result = viewUtils.resolvePartialPath(
-        'partial.ejs',
-        'mybrand',
-        'myportal',
-        templatePath,
-        false
-      );
-
-      expect(path.resolve(path.dirname(templatePath), result)).to.equal(partialPath);
-    });
-
-    it('should fallback to default branding with specific portal', function() {
-      const partialPath = path.join(appPath, 'views', 'default', 'myportal', 'partial.ejs');
-      const templatePath = path.join(appPath, 'views', 'mybrand', 'myportal', 'pages', 'template.ejs');
-      writeFile(partialPath, 'partial');
-
-      const result = viewUtils.resolvePartialPath(
-        'partial.ejs',
-        'mybrand',
-        'myportal',
-        templatePath,
-        false
-      );
-
-      expect(path.resolve(path.dirname(templatePath), result)).to.equal(partialPath);
-    });
-
-    it('should fallback to default/default path', function() {
-      const partialPath = path.join(appPath, 'views', 'default', 'default', 'partial.ejs');
-      const templatePath = path.join(appPath, 'views', 'mybrand', 'myportal', 'pages', 'template.ejs');
-      writeFile(partialPath, 'partial');
-
-      const result = viewUtils.resolvePartialPath(
-        'partial.ejs',
-        'mybrand',
-        'myportal',
-        templatePath,
-        false
-      );
-
-      expect(path.resolve(path.dirname(templatePath), result)).to.equal(partialPath);
-    });
-
-    it('should return a relative path from the actual template directory', function() {
-      const partialPath = path.join(appPath, 'views', 'mybrand', 'myportal', 'partial.ejs');
-      const templatePath = path.join(appPath, 'views', 'mybrand', 'myportal', 'pages', 'sub', 'template.ejs');
-      writeFile(partialPath, 'partial');
-
-      const result = viewUtils.resolvePartialPath(
-        'partial.ejs',
-        'mybrand',
-        'myportal',
-        templatePath,
-        false
-      );
-
-      expect(result).to.equal('../../partial.ejs');
-      expect(path.resolve(path.dirname(templatePath), result)).to.equal(partialPath);
-    });
-
-    it('should resolve hook partials from a core layout directory', function() {
-      const hookRoot = createHook();
-      const hookPartialPath = path.join(hookRoot, 'views', 'default', 'default', 'layout', 'footer.ejs');
-      const layoutDirectory = path.join(appPath, 'views', 'default', 'default');
-      writeFile(hookPartialPath, 'hook footer');
-
-      const result = viewUtils.resolvePartialPath(
-        '/layout/footer.ejs',
-        'default',
-        'default',
-        layoutDirectory,
-        true
-      );
-
-      expect(path.resolve(layoutDirectory, result)).to.equal(hookPartialPath);
-    });
   });
 
-  describe('exports', function() {
-    it('should export displayValue and resolvePartialPath methods', function() {
-      // Need to update sails.log to have error function for this test
-      (global as any).sails.log = createSinonStubLogger(sinon);
+  async function renderValue(expression: string, values: Record<string, unknown>) {
+    const file = write(core, scope + '/value.ejs', '<%= ' + expression + ' %>');
+    await artifacts.initialize();
+    return artifacts.render(file, locals(values));
+  }
 
-      const { Services } = require('../../src/services/ViewUtilsService');
-      const viewUtils = new Services.ViewUtils();
-      const exported = viewUtils.exports();
+  it('renders a fallback for an absent nested key', async () => {
+    assert.equal(await renderValue("displayValue('user.name', 'defaultName')", {}), 'defaultName');
+  });
 
-      expect(exported).to.have.property('displayValue');
-      expect(exported).to.have.property('resolvePartialPath');
-      expect(exported.displayValue).to.be.a('function');
-      expect(exported.resolvePartialPath).to.be.a('function');
-    });
+  it('reads a simple local and escapes it independently for each render', async () => {
+    const expression = "displayValue('username', 'default')";
+    assert.equal(await renderValue(expression, { username: 'testuser' }), 'testuser');
+    const file = artifacts.view('value', brand, portal);
+    assert.ok(file);
+    assert.equal(artifacts.render(file, locals({ username: '<reader>' })), '&lt;reader&gt;');
+    assert.equal(artifacts.render(file, locals()), 'default');
+  });
+
+  it('renders a fallback for a null intermediate key', async () => {
+    assert.equal(await renderValue("displayValue('user.name', 'defaultName')", { user: null }), 'defaultName');
+  });
+
+  it('renders an empty string without an explicit fallback', async () => {
+    assert.equal(await renderValue("displayValue('nonexistent')", {}), '');
+  });
+
+  it('leaves an unmatched partial available by its original relative name', async () => {
+    const template = write(core, scope + '/pages/template.ejs', '<%- include("partial.ejs") %>');
+    write(core, scope + '/pages/partial.ejs', 'local partial');
+    await artifacts.initialize();
+    assert.equal(artifacts.view('partial.ejs', brand, portal), undefined);
+    assert.equal(artifacts.render(template, locals()), 'local partial');
+  });
+
+  async function checkPartial(expected: string, text: string) {
+    await artifacts.initialize();
+    const selected = artifacts.view('partial.ejs', brand, portal);
+    assert.equal(selected, expected);
+    assert.equal(artifacts.render(expected, locals()), text);
+  }
+
+  it('selects the exact brand and portal before extension defaults', async () => {
+    const file = write(core, scope + '/partial.ejs', 'exact');
+    write(extension, 'default/myportal/partial.ejs', 'portal');
+    write(extension, 'default/default/partial.ejs', 'default');
+    await checkPartial(file, 'exact');
+  });
+
+  it('selects the default brand for the requested portal', async () => {
+    const file = write(core, 'default/myportal/partial.ejs', 'portal');
+    write(extension, 'default/default/partial.ejs', 'default');
+    await checkPartial(file, 'portal');
+  });
+
+  it('selects the default brand and portal before the root partial', async () => {
+    const file = write(core, 'default/default/partial.ejs', 'default');
+    write(extension, 'partial.ejs', 'root');
+    await checkPartial(file, 'default');
+  });
+
+  it('renders a relative include from the nested template directory', async () => {
+    const file = write(core, scope + '/partial.ejs', '<%= page.base %>');
+    const template = write(core, scope + '/pages/sub/template.ejs', '<%- include("../../partial.ejs") %>');
+    await artifacts.initialize();
+    const selected = artifacts.view('partial.ejs', brand, portal);
+    assert.ok(selected);
+    const relative = path.relative(path.dirname(template), selected).split(path.sep).join('/');
+    assert.equal(relative, '../../partial.ejs');
+    assert.equal(path.resolve(path.dirname(template), relative), file);
+    assert.equal(artifacts.render(template, locals()), '/repository/mybrand/myportal');
+  });
+
+  it('renders the extension footer from the selected core layout', async () => {
+    const layout = write(core, 'default/default/layout.ejs', '<main><%- include("layout/footer.ejs") %></main>');
+    write(core, 'default/default/layout/footer.ejs', 'core footer');
+    const footer = write(extension, 'default/default/layout/footer.ejs', 'hook <%= displayValue("label") %>');
+    await artifacts.initialize();
+    assert.equal(artifacts.layout(brand, portal), layout);
+    assert.equal(artifacts.view('layout/footer.ejs', brand, portal), footer);
+    assert.equal(artifacts.render(layout, locals({ label: 'footer' })), '<main>hook footer</main>');
+  });
+
+  it('exposes display, lookup and rendering operations on their native owners', async () => {
+    const context = locals({ label: 'ready' });
+    assert.equal(typeof context.displayValue, 'function');
+    assert.equal(typeof artifacts.view, 'function');
+    assert.equal(typeof artifacts.render, 'function');
+    write(core, scope + '/status.ejs', '<%= displayValue("label") %>');
+    await artifacts.initialize();
+    const file = artifacts.view('status', brand, portal);
+    assert.ok(file);
+    assert.equal(artifacts.render(file, context), 'ready');
   });
 });

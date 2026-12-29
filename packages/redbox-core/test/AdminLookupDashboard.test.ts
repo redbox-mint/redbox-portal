@@ -13,8 +13,7 @@ describe('Admin lookup dashboard template', () => {
   const TranslationService = { t: (key: string) => translations[key] || key };
   const render = (locals: object = {}, query: object = {}) => ejs.render(template, {
     req: { query }, recordType: 'party', packageType: 'party', dashboardType: 'standard', adminDashboard: true, adminDashboardOptions: defaults.party, adminDashboardTitleKey: defaults.party.titleKey, TranslationService,
-    BrandingService: { getBrandAndPortalPath: () => '/custom/rdmp', getRootContext: () => '', hasActiveCustomTypeface: () => false, getBrandNameFromReq: () => 'custom' },
-    CacheService: { getNgAppFileHash: () => '' },
+    page: { base: '/custom/rdmp', root: '', typeface: null, t: TranslationService.t, bundleHash: () => '' },
     // Exercise the real shared header; the shell's navigation has separate tests.
     include: (name: string, data: object) => name.endsWith('page-header.ejs') ? ejs.render(header, { TranslationService, ...data }) : `<div data-shell="${name}"></div>`,
     ...locals,

@@ -26,3 +26,7 @@ tests {
     expect(res.getBody()).to.deep.equal(JSON.parse(bru.getEnvVar("recordSchemaUpdateDocument")));
   });
 }
+
+script:pre-request {
+  require("./bruno-helpers.js").guard(bru, req);
+}

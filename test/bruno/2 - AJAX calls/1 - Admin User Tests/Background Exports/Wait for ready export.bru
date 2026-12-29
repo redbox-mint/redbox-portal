@@ -17,15 +17,15 @@ headers {
 
 script:pre-request {
   require("./bruno-helpers.js").setCookies({ bru, req, bruCookieVar: "backgroundExportCookie" });
-  const axios = require("axios");
   const url = `${bru.getEnvVar("host")}/default/rdmp/export/jobs/${bru.getVar("backgroundExportId")}`;
   const deadline = Date.now() + 60000;
   let ready = false;
   while (Date.now() < deadline) {
-    const response = await axios.get(url, {
-      headers: { Cookie: bru.getVar("backgroundExportCookie"), "X-ReDBox-Api-Version": "2.0", "X-Source": "jsclient" },
-      timeout: 5000
-    });
+    const route = new URL(require("./bruno-helpers.js").destination(bru, url, false));
+    const helper = require("./bruno-helpers.js");
+    const response = await helper.get(route, helper.select(bru, "backgroundExportCookie", route), false, true);
+    helper.receive(bru, "backgroundExportCookie", route, response.headers["set-cookie"]);
+    helper.setCookies({ bru, req, bruCookieVar: "backgroundExportCookie" });
     const job = response.data.data;
     if (job.status === "ready") { ready = true; break; }
     if (job.status !== "queued" && job.status !== "running") throw new Error(`Export preparation ended with ${job.status}`);
@@ -43,4 +43,8 @@ tests {
     expect(Date.parse(job.expiresAt)).to.be.greaterThan(Date.parse(job.completedAt));
     expect(job.byteLength).to.be.at.least(0);
   });
+}
+
+script:post-response {
+  require("./bruno-helpers.js").capture(bru, req, res, "backgroundExportCookie", "rotate");
 }

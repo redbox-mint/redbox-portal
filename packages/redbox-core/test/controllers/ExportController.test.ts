@@ -4,19 +4,25 @@ import { createServer, request as httpRequest, type IncomingHttpHeaders, type Se
 import express = require('express');
 import * as sinon from 'sinon';
 import type { ExportJobDto } from '@researchdatabox/sails-ng-common';
-import { Controllers } from '../../src/controllers/ExportController';
-import { ExportServiceError } from '../../src/services/ExportService';
-import { BrandingModel, UserModel } from '../../src/model';
-import { routes } from '../../src/config/routes.config';
-import { createSinonStubLogger } from '../logger.test';
+import { nothingLogger } from '@researchdatabox/sails-ng-common';
+import { exportJobHeaders, exportJobRoutes, mountExportJobs } from '../../src/http/express/exportJobs';
+import { cancelExportJobRoute } from '../../src/api-routes/groups/export';
+import { mountRecordReadRoutes, recordReadRoutes, type RecordReadHttpInput } from '../../src/http/express/recordReads';
+import { portalHttpPolicies } from '../../src/application/portal/httpPolicies';
+import { createHttpPolicies } from '../../src/http/express/policies';
+import { createHttpCsrf } from '../../src/http/express/csrf';
+import { httpBodyParser, httpErrorHandler } from '../../src/http/express/middleware';
+import { beginHttpRequest } from '../../src/middleware/requestLifetime';
+import { ExportServiceError } from '../../src/exports/BackgroundExports';
+import { httpPolicyFixture } from '../helpers/httpPolicyFixture';
 
 describe('ExportController background CSV transport', function () {
-  const globals = ['sails', 'BrandingService', 'TranslationService', 'ExportService', 'RecordsService'];
-  const brand = Object.assign(new BrandingModel(), { id: 'brand-one', name: 'institution' });
-  const user = Object.assign(new UserModel(), { id: 'user-one', username: 'librarian' });
-  const baseUrl = '/portal-root/institution/catalogue/export/jobs';
+  const baseUrl = '/portal-root/default/portal/export/jobs';
+  const policy = httpPolicyFixture();
+  const { brand, actor: user } = policy;
+  let delayed: () => Readable;
   const job: ExportJobDto = {
-    id: 'job-one',
+    id: 'de305d54-75b4-431b-adb2-eb6b9e546014',
     recordType: 'rdmp',
     format: 'csv',
     modifiedBefore: null,
@@ -32,7 +38,6 @@ describe('ExportController background CSV transport', function () {
     errorCode: null,
     errorMessage: null,
   };
-  let originals: Map<string, PropertyDescriptor | undefined>;
   let app: express.Express;
   let server: Server;
   let createJob: sinon.SinonStub;
@@ -41,8 +46,7 @@ describe('ExportController background CSV transport', function () {
   let deleteJob: sinon.SinonStub;
   let cancelJob: sinon.SinonStub;
   let openDownload: sinon.SinonStub;
-  let requestUser: UserModel | undefined;
-
+  let authenticated: boolean;
   async function listen(target: Server): Promise<void> {
     await new Promise<void>(resolve => target.listen(0, '127.0.0.1', resolve));
   }
@@ -97,62 +101,49 @@ describe('ExportController background CSV transport', function () {
     });
   }
 
-  beforeEach(async function () {
-    originals = new Map(globals.map(name => [name, Object.getOwnPropertyDescriptor(globalThis, name)]));
-    Reflect.set(globalThis, 'sails', { config: {}, log: createSinonStubLogger(sinon) });
-    Reflect.set(globalThis, 'BrandingService', { getBrand: (name: string) => (name === brand.name ? brand : null) });
-    Reflect.set(globalThis, 'TranslationService', { t: (key: string) => (key === 'rdmp-title' ? 'Plan' : key) });
+  beforeEach(async () => {
+    authenticated = true;
+    delayed = () => { throw new Error('Unexpected direct export'); };
+    const session = { passport: { user: user.id }, authenticationVersion: 6, langCode: 'fr' };
+    policy.authenticate.callsFake(async () => authenticated
+      ? { ...user, roles: [{ id: 'role', name: 'Admin', brandId: brand.id }] } : false);
     createJob = sinon.stub().resolves(job);
     listJobs = sinon.stub().resolves([job]);
     getJob = sinon.stub().resolves(job);
     deleteJob = sinon.stub().resolves();
     cancelJob = sinon.stub().resolves({ ...job, status: 'cancelled' });
     openDownload = sinon.stub();
-    Reflect.set(globalThis, 'ExportService', { createJob, listJobs, getJob, deleteJob, cancelJob, openDownload });
-    requestUser = user;
-
-    const controller = new Controllers.Export();
+    const csrf = createHttpCsrf({ origins: ['https://portal.example'], authenticateBearer: async () => false });
     app = express();
-    app.use(express.json());
-    const adapt = (req: express.Request): Sails.Req =>
-      Object.assign(req, {
-        session: { branding: 'session-brand', portal: 'session-portal' },
-        user: requestUser,
-        param: (name: string, fallback = '') => req.params[name] ?? req.query[name] ?? fallback,
-      }) as Sails.Req;
-    const mount = (
-      method: 'get' | 'post' | 'delete',
-      suffix: string,
-      action: 'createJob' | 'listJobs' | 'getJob' | 'deleteJob' | 'cancelJob' | 'downloadJob'
-    ) => {
-      app[method](`/portal-root/:branding/:portal/export/jobs${suffix}`, (req, res, next) => {
-        void controller[action](adapt(req), res as Sails.Res).catch(next);
-      });
+    const router = express.Router();
+    router.use(exportJobHeaders);
+    router.use(httpBodyParser(undefined, true, true));
+    router.use((req, res, next) => {
+      beginHttpRequest(req, res, () => {});
+      Reflect.set(req, 'isAuthenticated', () => authenticated);
+      if (authenticated) {
+        Reflect.set(req, 'session', session);
+        Reflect.set(req, 'user', user);
+        req.headers['x-csrf-token'] = csrf.generateToken(req);
+      }
+      next();
+    });
+    const input = {
+      policies: createHttpPolicies(policy.input), policyConfiguration: portalHttpPolicies(), csrf,
+      translate: (key: string) => key === 'rdmp-title' ? 'Plan' : key,
     };
-    mount('post', '', 'createJob');
-    mount('get', '', 'listJobs');
-    mount('get', '/:id', 'getJob');
-    mount('delete', '/:id', 'deleteJob');
-    mount('post', '/:id/cancel', 'cancelJob');
-    mount('get', '/:id/download', 'downloadJob');
-    app.get('/portal-root/:branding/:portal/export/record/download/:format', (req, res, next) => {
-      void controller.downloadRecs(adapt(req), res as Sails.Res).catch(next);
-    });
-    app.use((error: unknown, _req: express.Request, res: express.Response, _next: express.NextFunction) => {
-      if (!res.destroyed) res.status(500).json({ message: error instanceof Error ? error.message : 'Request failed' });
-    });
+    mountExportJobs(router, { ...input, rootContext: '/portal-root', service: { createJob, listJobs, getJob, deleteJob, cancelJob, openDownload } });
+    mountRecordReadRoutes(router, { ...input, maxRows: 100, log: nothingLogger,
+      storage: { exportAllPlans: () => delayed() } } as unknown as RecordReadHttpInput);
+    app.use('/portal-root', router);
+    app.use(httpErrorHandler(nothingLogger));
     server = createServer(app);
     await listen(server);
   });
-
-  afterEach(async function () {
+  afterEach(async () => {
     server.closeAllConnections();
     await new Promise<void>(resolve => server.close(() => resolve()));
     sinon.restore();
-    for (const [name, descriptor] of originals) {
-      if (descriptor) Object.defineProperty(globalThis, name, descriptor);
-      else Reflect.deleteProperty(globalThis, name);
-    }
   });
 
   it('accepts a CSV request with a localized filename and preserves the root context in Location', async function () {
@@ -167,8 +158,8 @@ describe('ExportController background CSV transport', function () {
     assert.equal(response.headers.location, `${baseUrl}/${job.id}`);
     assert.equal(response.headers['cache-control'], 'private, no-store');
     sinon.assert.calledOnce(createJob);
-    assert.equal(createJob.firstCall.args[0].brand, brand);
-    assert.equal(createJob.firstCall.args[0].portal, 'catalogue');
+    assert.equal(createJob.firstCall.args[0].brand.id, brand.id);
+    assert.equal(createJob.firstCall.args[0].portal, 'portal');
     assert.equal(createJob.firstCall.args[0].user.id, user.id);
     assert.deepEqual(createJob.firstCall.args[1], input);
     assert.equal(createJob.firstCall.args[2], 'Plan - Exported Records.csv');
@@ -193,12 +184,12 @@ describe('ExportController background CSV transport', function () {
     const status = await request('GET', `${baseUrl}/${job.id}`, 200);
     assert.deepEqual(status.body, job);
     assert.equal(getJob.firstCall.args[1], job.id);
-    assert.equal(listJobs.firstCall.args[0].portal, 'catalogue');
+    assert.equal(listJobs.firstCall.args[0].portal, 'portal');
   });
 
   it('rejects unauthenticated requests before invoking the service', async function () {
-    requestUser = undefined;
-    for (const suffix of ['', '/job-one', '/job-one/download']) {
+    authenticated = false;
+    for (const suffix of ['', '/' + job.id, '/' + job.id + '/download']) {
       await request('GET', `${baseUrl}${suffix}`, 401);
     }
     await request('POST', baseUrl, 401, { format: 'csv', recType: 'rdmp' });
@@ -221,8 +212,8 @@ describe('ExportController background CSV transport', function () {
     );
     assert.equal(response.body.data.status, 'cancelled');
     assert.equal(response.headers['cache-control'], 'private, no-store');
-    assert.equal(cancelJob.firstCall.args[0].brand, brand);
-    assert.equal(cancelJob.firstCall.args[0].portal, 'catalogue');
+    assert.equal(cancelJob.firstCall.args[0].brand.id, brand.id);
+    assert.equal(cancelJob.firstCall.args[0].portal, 'portal');
     assert.equal(cancelJob.firstCall.args[1], job.id);
   });
 
@@ -238,8 +229,8 @@ describe('ExportController background CSV transport', function () {
     assert.equal(response.text, '');
     assert.equal(response.headers['cache-control'], 'private, no-store');
     sinon.assert.calledOnce(deleteJob);
-    assert.equal(deleteJob.firstCall.args[0].brand, brand);
-    assert.equal(deleteJob.firstCall.args[0].portal, 'catalogue');
+    assert.equal(deleteJob.firstCall.args[0].brand.id, brand.id);
+    assert.equal(deleteJob.firstCall.args[0].portal, 'portal');
     assert.equal(deleteJob.firstCall.args[0].user.id, user.id);
     assert.equal(deleteJob.firstCall.args[1], job.id);
   });
@@ -378,20 +369,16 @@ describe('ExportController background CSV transport', function () {
     await assert.rejects(request('GET', `${baseUrl}/${job.id}/download`, 200), /aborted|socket hang up|ECONNRESET/);
   });
 
-  it('registers browser routes with normal CSRF handling', function () {
-    assert.deepEqual(routes['post /:branding/:portal/export/jobs/:id/cancel'], {
-      controller: 'ExportController',
-      action: 'cancelJob',
-      csrf: true,
-    });
-    assert.equal(routes['post /:branding/:portal/export/jobs'], 'ExportController.createJob');
-    assert.equal(routes['get /:branding/:portal/export/jobs'], 'ExportController.listJobs');
-    assert.equal(routes['get /:branding/:portal/export/jobs/:id'], 'ExportController.getJob');
-    assert.equal(routes['delete /:branding/:portal/export/jobs/:id'], 'ExportController.deleteJob');
-    assert.equal(routes['get /:branding/:portal/export/jobs/:id/download'], 'ExportController.downloadJob');
-    assert.equal(routes['get /:branding/:portal/export/record/download/:format'], 'ExportController.downloadRecs');
+  it('registers browser routes with normal CSRF handling', () => {
+    assert.ok(exportJobRoutes.includes(cancelExportJobRoute));
+    assert.deepEqual(exportJobRoutes.map(r => [r.method, r.path, r.action]).sort(), [
+      ['post', '', 'createJob'], ['get', '', 'listJobs'], ['get', '/:id', 'getJob'],
+      ['delete', '/:id', 'deleteJob'], ['post', '/:id/cancel', 'cancelJob'], ['get', '/:id/download', 'downloadJob'],
+    ].map(([method, suffix, action]) => [method, '/:branding/:portal/export/jobs' + suffix, action]).sort());
+    for (const r of exportJobRoutes) if (r.method !== 'get') assert.equal(r.csrf, true);
+    assert(recordReadRoutes.some(r => r.method === 'get' && r.action === 'downloadRecs' &&
+      r.path === '/:branding/:portal/export/record/download/:format'));
   });
-
   it('survives a reverse-proxy idle timeout that aborts the old silent direct CSV request', async function () {
     this.timeout(5_000);
     const csv = Buffer.from('\uFEFF"redboxOid","metadata.lateField"\n"one","preserved"');
@@ -401,7 +388,7 @@ describe('ExportController background CSV transport', function () {
       stream.once('close', () => clearTimeout(timer));
       return stream;
     };
-    Reflect.set(globalThis, 'RecordsService', { exportAllPlans: delayedCsv });
+    delayed = delayedCsv;
     let artifact: Buffer | undefined;
     let resolveReady: (() => void) | undefined;
     const prepared = new Promise<void>(resolve => {
@@ -452,7 +439,7 @@ describe('ExportController background CSV transport', function () {
       await listen(proxy);
       await request(
         'GET',
-        '/portal-root/institution/catalogue/export/record/download/csv?recType=rdmp',
+        '/portal-root/default/portal/export/record/download/csv?recType=rdmp',
         504,
         undefined,
         {},

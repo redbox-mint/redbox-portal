@@ -1,0 +1,56 @@
+{
+  "shared": {
+    "1 - REST API/1 - Record Management/Give role edit permissions to RDMP.bru": "8e8a0e54acae91db87bd372aaa644297959a8831d72fe9b31c33b8b7a6121079",
+    "1 - REST API/1 - Record Management/Give role view permissions to RDMP.bru": "5cf42d2252d89d0efc876968602fa9ed70c244245ab754d3577b4f6fc08d5e76",
+    "1 - REST API/1 - Record Management/Give user edit permissions to RDMP.bru": "b30d5ccee3d6674f9a09d094ac827bf12a86b1948232603c996cfc7805ee9c37",
+    "1 - REST API/1 - Record Management/Give user view permissions to Existing Locations.bru": "36e15c6d738a30247b44136716895f2223fbe275f04a8e75ee988aae45436016",
+    "1 - REST API/1 - Record Management/Remove role edit permissions to RDMP.bru": "a7bf8ad9972f147b2e66b8c967280c231c7861bee4b98de7d9de2ef557a2d852",
+    "1 - REST API/1 - Record Management/Remove role view permissions to RDMP.bru": "0ce2da18640ee52b4bc7ded4ff4913a27857fdf96e4d17a783cc54a62cb47bba",
+    "1 - REST API/1 - Record Management/Remove user edit permissions to RDMP.bru": "c8cb185b1e53cd68e5fc27922c20b84827c7bfaebd94f9e1f129e4e81b1ec02e",
+    "1 - REST API/1 - Record Management/Remove user view permissions to Existing Locations.bru": "df3634ceb545ec8fd1988891ccf39589924e669a51a0ec34817d454c6eaeb818",
+    "1 - REST API/10 - Translation/Get Namespace (translation).bru": "11eff737841266d1f1a5e65b5bb8e982844b8ddfabc25e97445d9f44104766d6",
+    "1 - REST API/10 - Translation/List Languages.bru": "8d0dfda473d82c3d0068bc241eafb5089dd5f079fd79cbab28744a7be8888caa",
+    "1 - REST API/2 - User Management/Generate API Researcher User API Token.bru": "42be31dd1ce45c2decd7d15146f1a9d3be6a35c3a8e1fc8203f29390a9acaf36",
+    "1 - REST API/2 - User Management/Revoke API Researcher User API Token.bru": "3b5b0be37c4f1944e3df930d85b871fb22c4f0d7432cd7cad33688f5a88a59e3",
+    "1 - REST API/4 - Form Management/Get Form.bru": "35e7d9af051062817466845aa46fd4cfd87ebe37f18be5e3aae4e51469e6c099",
+    "1 - REST API/4 - Form Management/List Forms.bru": "a2dfefbd28ae592a8062fcca66225debafef946c2899d3c1a1d023cac7817d85",
+    "1 - REST API/5 - Record Type Management/Get Record Type.bru": "1c8466b228ce640ca37027260e15fd0418e5eeb0ea19ade65a9d2fd30aeedb6d",
+    "1 - REST API/5 - Record Type Management/List Record Types.bru": "bdb80bce171fd4ca1ea3d545b62fa6098a079dd7100e46b8272e7eef9e92defc",
+    "6 - OpenID Connect Allowed/Begin OIDC login for allowed user.bru": "9f75a2615f4d7969160430f7a62f1775f814456be4de2d5047a5504a00793f87",
+    "6 - OpenID Connect Allowed/Keycloak login action for allowed user.bru": "9837dd5ade0fd2e5bd8dae77fdc734dd8c0a694095861f8a5d61391cbe9f8a1d",
+    "6 - OpenID Connect Allowed/Keycloak login page for allowed user.bru": "56e0f63469948d24a6a3209bbe1631bf1cf3cfcd6914c5be456224e1530ff39e",
+    "6 - OpenID Connect Allowed/RedBox OIDC return login for allowed user.bru": "1aad4c17d859903c44505ba857ebe823d049981c4deb3301e19756b75ae7c34a",
+    "bruno-helpers.js": "4402461bfe6897f9df09a0adbd7437b787633ad3bf7988f92c0bd68298b0423f",
+    "bruno.json": "10dff4cdf225024261e1f1911a89af4c3350f120364e1512c3b6503630e920ab"
+  },
+  "bruno-metadata-writes": {
+    "01 persisted entry.bru": "fc5748eba83b25230c256539bd96e10fd2e68383127a08c9698c85c14ec75ce3",
+    "02 read persisted entry.bru": "bf99e1193330c59effa4913472a41b23fbb2d0de13d991cbd94daf9c67586eac",
+    "bruno.json": "b33d0dc6d15a0441921ebb8a17a50b9a2abd3d56e43cb815d90ba92eab4e591d",
+    "collection.bru": "63c62aa5fd3a97e8305459a64bce6285d1c90312ef1eb2364fd174a9d84dc339"
+  },
+  "bruno-query-reads": {
+    "01 named query.bru": "fad2f909505125c7648c5c929f96eb712dfc2cb3c453a25720fb83feee5fbac4",
+    "02 audit.bru": "a6fa62bf77605c08c4681d57670fafb2350b854e34c4706b7b22d26d84e00517",
+    "bruno.json": "fbf672f78a219073750080244f6f65168c366c057f0cf3ba505da9e6ad75d4e6",
+    "collection.bru": "63c62aa5fd3a97e8305459a64bce6285d1c90312ef1eb2364fd174a9d84dc339"
+  },
+  "bruno-record-reads": {
+    "01 metadata.bru": "f28ad1a08cf2d32b894a690184d3cdb036c4ec7db3d1afcb2eba959bb3b1638b",
+    "02 export.bru": "fc533b7618d78dab14060ee8666e59b9bdb94e7a95e35b52e0d930d1b7c7bdfc",
+    "bruno.json": "973cecd0d1b970496a3c5c7c7bdd00723dfc12e7eb2c05152a76f9aab439239a",
+    "collection.bru": "63c62aa5fd3a97e8305459a64bce6285d1c90312ef1eb2364fd174a9d84dc339"
+  },
+  "bruno-security": {
+    "01 missing login token.bru": "5211b1bdf7d7445d177264e0ef5495e641da274ae9bbf2ad20b783b875f3f2db",
+    "02 session token.bru": "e2770405195c0c756af8272a82db37c148625a677a80e9618af33bae2388ce6a",
+    "03 protected login.bru": "a27d4a18204adcf0a2738da4f0369e1ade91f5d43eb4ea785d8c2c7d813b1144",
+    "04 rotated token.bru": "d8a413210faaa411a7e70ce9244638046c8e821fbb17c5c90593d6cd67c6fd83",
+    "05 protected write without token.bru": "edf3035e9b7e5cd8206115d3025a158f2c7865b2c8831fa3d18a94baa6d07e77",
+    "06 protected write with token.bru": "266d4aa7ec8fa4012cefb9c71194578c63ac1eb7a8c4bb36d4fc43600f3c345e",
+    "07 protected logout.bru": "a14470dd8758defd03394bdcad9a4ed7647aa13fb71c1ee4d9b7f21224d8b861",
+    "08 invalidated session.bru": "9cb8a7d859cd0ca8a2ba50ec96ec930cec6fe861353fe70830f2aac51ef91d34",
+    "bruno.json": "3c4a89e2bd1daa01bc421a6a98d96b5213d17eec97e403818f82dc01e7719ff8",
+    "collection.bru": "63c62aa5fd3a97e8305459a64bce6285d1c90312ef1eb2364fd174a9d84dc339"
+  }
+}

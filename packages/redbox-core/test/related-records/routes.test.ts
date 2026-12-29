@@ -4,36 +4,21 @@ import { once } from 'node:events';
 import { createServer, type Server } from 'node:http';
 import { of, Subject } from 'rxjs';
 import * as sinon from 'sinon';
-import { Controllers as Browser } from '../../src/controllers/RecordController';
-import { Controllers as Api } from '../../src/controllers/webservice/RecordController';
-import { routes } from '../../src/config/routes.config';
-import { policies, type ControllerPolicies } from '../../src/config/policies.config';
-import { validateApiContractRequest } from '../../src/policies/validateApiContractRequest';
-import { isAuthenticated } from '../../src/policies/isAuthenticated';
-import { checkAuth } from '../../src/policies/checkAuth';
-import { isWebServiceAuthenticated } from '../../src/policies/isWebServiceAuthenticated';
-import { createMockSails } from '../services/testHelper';
-import { Services as RecordServices } from '../../src/services/RecordsService';
+import { mountRecordActions, relatedRoutes } from '../../src/http/express/recordActions';
+import { createHttpPolicies } from '../../src/http/express/policies';
+import { createHttpCsrf } from '../../src/http/express/csrf';
+import { httpPolicyFixture } from '../helpers/httpPolicyFixture';
+import { Services as RecordServices } from '../../src/records/Records';
+import { relatedPipeline } from './ownedRecords';
 import { RELATED_RESOLUTION_LIMITS } from '../../src/related-records/resolver';
 
-const { Sails } = require('sails');
-const csurf = require('@sailshq/csurf');
 
 describe('related metadata HTTP routes', () => {
-  const names = [
-    'sails',
-    'BrandingService',
-    'RecordTypesService',
-    'WorkflowStepsService',
-    'FormsService',
-    'TranslationService',
-    'RolesService',
-    'PathRulesService',
-  ];
-  let originals: unknown[];
+  let types: { get: sinon.SinonStub };
   let server: Server;
   let base: string;
   let authenticated: boolean;
+  let authorized: boolean;
   let records: any;
   let root: any;
   const relation = {
@@ -46,9 +31,10 @@ describe('related metadata HTTP routes', () => {
   let session: Record<string, unknown>;
   let token: string;
   beforeEach(async () => {
-    originals = names.map(name => Reflect.get(globalThis, name));
     authenticated = true;
-    session = { branding: 'default' };
+    authorized = true;
+    const policy = httpPolicyFixture();
+    session = { passport: { user: policy.actor.id }, authenticationVersion: 6 };
     root = {
       redboxOid: 'root',
       metadata: { activity: 'old' },
@@ -63,66 +49,42 @@ describe('related metadata HTTP routes', () => {
         .stub()
         .resolves({ activity: { status: 'resolved', records: [], issues: [], internal: true } }),
     };
-    Reflect.set(
-      globalThis,
-      'sails',
-      createMockSails({
-        config: {
-          apiRoutesHooks: [],
-          passport: { authenticate: (_strategy: string, callback: any) => () => callback(null, false) },
-        },
-      })
-    );
-    Reflect.set(globalThis, 'BrandingService', { getBrand: () => ({ id: 'brand', name: 'default' }) });
-    Reflect.set(globalThis, 'RecordTypesService', { get: () => of({ name: 'plan', relatedTo: [relation] }) });
-    Reflect.set(globalThis, 'WorkflowStepsService', { getFirst: () => of({ name: 'draft' }) });
-    Reflect.set(globalThis, 'FormsService', { getFormByStartingWorkflowStep: () => of({ name: 'plan-form' }) });
-    Reflect.set(globalThis, 'TranslationService', { t: (value: string) => value });
-    Reflect.set(globalThis, 'RolesService', { getDefUnathenticatedRole: () => ({ name: 'Guest' }) });
-    Reflect.set(globalThis, 'PathRulesService', { getRulesFromPath: () => [{}], canRead: () => authenticated });
-    const router = new Sails();
-    for (const [kind, Controller, action, address] of [
-      ['browser', Browser.Record, 'resolveRelatedMetadata', 'post /:branding/:portal/record/relatedMetadata/resolve'],
-      ['api', Api.Record, 'getResolved', 'get /:branding/:portal/api/records/resolved/:oid'],
-    ] as const) {
-      const controller = new Controller();
-      Object.assign(controller, { recordsService: records, RecordsService: records });
-      const identity = `${kind === 'api' ? 'webservice/' : ''}record/${action.toLowerCase()}`;
-      router._actions[identity] = controller[action as keyof typeof controller].bind(controller);
-      const chain = (
-        policies[kind === 'api' ? 'webservice/RecordController' : 'RecordController'] as ControllerPolicies
-      )[action] as string[];
-      assert.ok(chain.includes('validateApiContractRequest'));
-      router._actionMiddleware[identity] = chain.map(name =>
-        name === 'validateApiContractRequest'
-          ? validateApiContractRequest
-          : name === 'isAuthenticated'
-            ? isAuthenticated
-            : name === 'checkAuth'
-              ? checkAuth
-              : name === 'isWebServiceAuthenticated'
-                ? isWebServiceAuthenticated
-                : (_req: unknown, _res: unknown, next: () => void) => next()
-      );
-      router.router.bind(address, routes[address]);
-    }
-    assert.equal((routes['post /:branding/:portal/record/relatedMetadata/resolve'] as { csrf: boolean }).csrf, true);
+    types = { get: sinon.stub().returns(of({ name: 'plan', relatedTo: [relation] })) };
+    policy.getBrand.resolves({ ...policy.brand, id: 'brand' });
+    policy.authenticate.callsFake(async () => authenticated ? {
+      ...policy.actor, roles: policy.actor.roles.map(role => ({ ...role, brandId: 'brand' })),
+    } : undefined);
+    policy.getRulesFromPath.returns([{}]);
+    policy.canRead.callsFake(() => authorized);
+    const csrf = createHttpCsrf({ origins: ['https://portal.example'] });
+    const browser = relatedRoutes.find(route => route.method === 'post');
+    assert.ok(browser && 'csrf' in browser && browser.csrf === true);
+    for (const route of relatedRoutes) assert.ok(route.request);
+
     const app = express();
-    app.disable('etag'); // Sails' HTTP fixture does not need Express-generated representation tags.
+    app.disable('etag');
     app.use(express.json({ limit: '128kb' }));
     app.use((req, res, next) => {
       Object.assign(req, {
         session,
-        user: authenticated ? { username: 'reader', roles: [] } : undefined,
+        user: authenticated ? policy.actor : undefined,
         isAuthenticated: () => authenticated,
-        param: (name: string) => req.params[name] ?? req.query[name],
       });
       next();
     });
-    // Use the same CSRF middleware as Sails' security hook, backed by a fixture session.
-    app.use(csurf());
-    app.get('/csrf', (req: any, res) => res.json({ token: req.csrfToken() }));
-    app.use(router.router._privateRouter);
+    app.get('/csrf', (req, res) => res.json({ token: csrf.generateToken(req) }));
+    const router = express.Router();
+    mountRecordActions(router, {
+      records, types, csrf,
+      forms: { getFormByStartingWorkflowStep: sinon.stub().returns(of({ name: 'plan-form' })) },
+      workflows: { getFirst: sinon.stub().returns(of({ name: 'draft' })) },
+      policies: createHttpPolicies({ ...policy.input, portals: ['rdmp'] }),
+      policyConfiguration: { '*': ['brandingAndPortal', 'isWebServiceAuthenticated', 'brandActor', 'checkAuth'] },
+      parties: { inspect: sinon.stub(), preview: sinon.stub(), apply: sinon.stub() },
+      tickets: { expirePreviews: sinon.stub(), create: sinon.stub(), consumePartyTicket: sinon.stub() },
+      isAdmin: () => false,
+    });
+    app.use(router);
     app.use((error: any, _req: unknown, res: express.Response, _next: unknown) =>
       res.status(error.code === 'EBADCSRFTOKEN' ? 403 : 400).json({ error: 'Invalid request' })
     );
@@ -134,7 +96,6 @@ describe('related metadata HTTP routes', () => {
   });
   afterEach(async () => {
     if (server?.listening) await new Promise<void>(resolve => server.close(() => resolve()));
-    names.forEach((name, index) => Reflect.set(globalThis, name, originals[index]));
   });
   const post = (body: unknown, csrf = true) =>
     fetch(base + '/default/rdmp/record/relatedMetadata/resolve', {
@@ -147,8 +108,7 @@ describe('related metadata HTTP routes', () => {
       body: JSON.stringify(body),
     });
   function useRealResolver() {
-    const service = new RecordServices.Records();
-    service.storageService = { getMeta: records.getMeta } as never;
+    const service = new RecordServices.Records(relatedPipeline(records.getMeta, types.get));
     service.hasViewAccess = records.hasViewAccess;
     service.hasCreateAccess = records.hasCreateAccess;
     records.resolveRelatedMetadata.callsFake(service.resolveRelatedMetadata.bind(service));
@@ -181,9 +141,9 @@ describe('related metadata HTTP routes', () => {
       const references = ['new', 'missing', 'old'];
       root.metadata.activity = references;
       records.getMeta.withArgs('missing').resolves(null);
-      Reflect.set(globalThis, 'RecordTypesService', { get: () => of({ name: 'plan', relatedTo: [{
+      types.get.returns(of({ name: 'plan', relatedTo: [{
         ...relation, resolution: { metadataFields: ['/title', '/endDate'] },
-      }] }) });
+      }] }));
       const response = kind === 'browser'
         ? await post({ oid: 'root', relations: ['activity'], references: { activity: references } })
         : await request();
@@ -229,7 +189,7 @@ describe('related metadata HTTP routes', () => {
       let entered!: () => void;
       const started = new Promise<void>(resolve => { entered = resolve; });
       const get = sinon.stub().callsFake(() => { entered(); return configuration; });
-      Reflect.set(globalThis, 'RecordTypesService', { get });
+      types.get.callsFake(get);
       try {
         const pending = request();
         await started;
@@ -346,7 +306,7 @@ describe('related metadata HTTP routes', () => {
     sinon.assert.notCalled(records.resolveRelatedMetadata);
   });
   it('requires session authentication', async () => {
-    authenticated = false;
+    session.passport = undefined;
     assert.equal((await post({ oid: 'root', relations: ['activity'] })).status, 403);
     sinon.assert.notCalled(records.resolveRelatedMetadata);
   });
@@ -355,7 +315,15 @@ describe('related metadata HTTP routes', () => {
     const response = await fetch(base + '/default/rdmp/api/records/resolved/root?relations=activity', {
       headers: { 'content-type': 'application/json' },
     });
+    assert.equal(response.status, 401);
+    assert.equal(response.headers.get('www-authenticate'), 'Bearer');
+    sinon.assert.notCalled(records.resolveRelatedMetadata);
+  });
+  it('denies an authenticated API actor without path access before loading the root', async () => {
+    authorized = false;
+    const response = await fetch(base + '/default/rdmp/api/records/resolved/root?relations=activity');
     assert.equal(response.status, 403);
+    sinon.assert.notCalled(records.getMeta);
     sinon.assert.notCalled(records.resolveRelatedMetadata);
   });
   it('requires a valid CSRF token', async () => {

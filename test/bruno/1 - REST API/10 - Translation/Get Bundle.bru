@@ -19,3 +19,7 @@ tests {
       expect([200]).to.include(res.getStatus());
   });
 }
+
+script:pre-request {
+  require("./bruno-helpers.js").guard(bru, req);
+}

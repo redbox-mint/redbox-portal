@@ -1,3 +1,4 @@
+import { serverErrorMessage } from '@researchdatabox/portal-ng-common';
 import { Component, Inject, ViewChild, inject, ChangeDetectionStrategy } from '@angular/core';
 import { DOCUMENT } from '@angular/common';
 import { AdminDateService } from '@researchdatabox/portal-ng-common';
@@ -167,9 +168,9 @@ export class ManageUsersComponent extends BaseComponent {
       }
       this.userActionModal?.hide();
       this.setUpdateMessage(this.translationService.t(kind === 'disable' ? 'manage-users-disable-success' : 'admin-users-key-revoked'), 'success');
-      await this.refreshUsers();
+      await this.refreshAfterMutation();
     } catch (error) {
-      this.actionError = (error as Error)?.message || this.translationService.t('admin-users-action-error');
+      this.actionError = serverErrorMessage(error, this.translationService.t('admin-users-action-error'));
     } finally {
       this.actionPending = false;
     }
@@ -387,6 +388,15 @@ export class ManageUsersComponent extends BaseComponent {
     });
   }
 
+  private async refreshAfterMutation(): Promise<void> {
+    try {
+      await this.refreshUsers();
+    } catch {
+      // The mutation succeeded. Keep the list error separate from editor feedback.
+      if (!this.usersLoadFailed) this.setUpdateMessage(this.translationService.t('admin-users-load-error'), 'danger');
+    }
+  }
+
   private queueUserPage(page: number, request: Omit<UserPageRequest, 'query'> = {}): void {
     this.userPageRequests.next({ ...request, query: this.buildUserQuery(page) });
   }
@@ -547,9 +557,11 @@ export class ManageUsersComponent extends BaseComponent {
         }
         this.setUpdateMessage(result.status ? this.translationService.t('admin-users-key-generated') : result.message, result.status ? 'success' : 'danger');
       }
-      if (result.status) await this.refreshUsers();
+      if (result.status) await this.refreshAfterMutation();
     } catch (error) {
-      this.setUpdateMessage((error as Error)?.message || this.translationService.t('admin-users-action-error'), 'danger');
+      if (this.currentUser?.id === userid) {
+        this.setUpdateMessage(serverErrorMessage(error, this.translationService.t('admin-users-action-error')), 'danger');
+      }
     } finally {
       this.keyPending = false;
     }
@@ -593,14 +605,20 @@ export class ManageUsersComponent extends BaseComponent {
     });
     this.setUpdateMessage(this.translationService.t('admin-users-saving'), 'info');
 
-    const saveRes = (await this.userService.updateUserDetails(user.userid, details)) as unknown as SaveResponse;
-    if (saveRes.status) {
-      this.hideDetailsModal(true);
-      await this.refreshUsers();
-      this.setUpdateMessage();
-    } else {
-      this.setUpdateMessage(saveRes.message, 'danger');
+    let saveRes: SaveResponse;
+    try {
+      saveRes = (await this.userService.updateUserDetails(user.userid, details)) as unknown as SaveResponse;
+    } catch (error) {
+      this.setUpdateMessage(serverErrorMessage(error, this.translationService.t('admin-users-action-error')), 'danger');
+      return;
     }
+    if (!saveRes.status) {
+      this.setUpdateMessage(saveRes.message, 'danger');
+      return;
+    }
+    this.hideDetailsModal(true);
+    this.setUpdateMessage();
+    await this.refreshAfterMutation();
   }
 
   async newUserSubmit(user: UserForm, isValid: boolean) {
@@ -622,14 +640,20 @@ export class ManageUsersComponent extends BaseComponent {
     });
 
     this.setNewUserMessage(this.translationService.t('admin-users-saving'), 'info');
-    const saveRes = await this.userService.addLocalUser(user.username, details) as unknown as SaveResponse;
-    if (saveRes.status) {
-      this.hideNewUserModal(true);
-      await this.refreshUsers();
-      this.setNewUserMessage();
-    } else {
-      this.setNewUserMessage(saveRes.message, 'danger');
+    let saveRes: SaveResponse;
+    try {
+      saveRes = await this.userService.addLocalUser(user.username, details) as unknown as SaveResponse;
+    } catch (error) {
+      this.setNewUserMessage(serverErrorMessage(error, this.translationService.t('admin-users-action-error')), 'danger');
+      return;
     }
+    if (!saveRes.status) {
+      this.setNewUserMessage(saveRes.message, 'danger');
+      return;
+    }
+    this.hideNewUserModal(true);
+    this.setNewUserMessage();
+    await this.refreshAfterMutation();
   }
 
   setUpdateMessage(msg: string = '', type: string = 'primary') {
@@ -762,8 +786,7 @@ export class ManageUsersComponent extends BaseComponent {
     } catch (error: unknown) {
       this.loggerService.error('Failed to load user audit:', error);
       this.auditError =
-        (error as Error)?.message ||
-        this.translationService.t('manage-users-audit-error') ||
+        serverErrorMessage(error, this.translationService.t('manage-users-audit-error')) ||
         'Failed to load audit history.';
       this.auditRecords = [];
       this.auditSummary = { returnedCount: 0, truncated: false };
@@ -811,12 +834,12 @@ export class ManageUsersComponent extends BaseComponent {
           this.translationService.t('manage-users-disable-success') || 'User disabled successfully.',
           'success'
         );
-        await this.refreshUsers();
+        await this.refreshAfterMutation();
       } else {
         this.setUpdateMessage(response.message || 'Failed to disable user.', 'danger');
       }
     } catch (error: unknown) {
-      this.setUpdateMessage((error as Error)?.message || 'Failed to disable user.', 'danger');
+      this.setUpdateMessage(serverErrorMessage(error, this.translationService.t('admin-users-action-error')), 'danger');
     }
   }
 
@@ -827,12 +850,12 @@ export class ManageUsersComponent extends BaseComponent {
         user.loginDisabled = false;
         user.effectiveLoginDisabled = false;
         this.setUpdateMessage(this.translationService.t('manage-users-enable-success') || 'User enabled successfully.', 'success');
-        await this.refreshUsers();
+        await this.refreshAfterMutation();
       } else {
         this.setUpdateMessage(response.message || 'Failed to enable user.', 'danger');
       }
     } catch (error: unknown) {
-      this.setUpdateMessage((error as Error)?.message || 'Failed to enable user.', 'danger');
+      this.setUpdateMessage(serverErrorMessage(error, this.translationService.t('admin-users-action-error')), 'danger');
     }
   }
 
@@ -1005,7 +1028,7 @@ export class ManageUsersComponent extends BaseComponent {
       this.linkedAccounts = response.linkedAccounts || [];
     } catch (error: unknown) {
       this.loggerService.error('Failed to load linked accounts:', error);
-      this.setLinkMessage((error as Error)?.message || 'Failed to load linked accounts.', 'danger');
+      this.setLinkMessage(serverErrorMessage(error, 'Failed to load linked accounts.'), 'danger');
       this.linkedAccounts = [];
     }
   }
@@ -1061,7 +1084,7 @@ export class ManageUsersComponent extends BaseComponent {
     this.setLinkMessage(this.translationService.t('manage-users-link-linking') || 'Linking accounts...', 'primary');
     try {
       const response = await this.userService.linkAccounts(this.linkPrimaryUser.id, this.selectedLinkCandidate.id);
-      await this.refreshUsers();
+      await this.refreshAfterMutation();
       this.linkPrimaryUser =
         _.find(this.allUsers, existingUser => existingUser.id === response.primary.id) || this.linkPrimaryUser;
       this.linkedAccounts = response.linkedAccounts || [];
@@ -1071,8 +1094,7 @@ export class ManageUsersComponent extends BaseComponent {
       this.setLinkMessage(this.buildLinkSuccessMessage(response), 'success');
     } catch (error: unknown) {
       this.setLinkMessage(
-        (error as Error)?.message ||
-          this.translationService.t('manage-users-link-failed') ||
+        serverErrorMessage(error, this.translationService.t('manage-users-link-failed')) ||
           'Failed to link accounts.',
         'danger'
       );

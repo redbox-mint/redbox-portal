@@ -126,3 +126,10 @@ for rollout and repair procedures.
 ### Read-only GraphQL and data grids
 
 The authenticated `POST /:branding/:portal/api/graphql` endpoint supports single-record reads, bounded record collections and a scoped field catalogue. See [Record GraphQL Grids](Record-GraphQL-Grids) for enablement, index preparation, query examples, permissions, pagination and reusable grid configuration IDs. General introspection remains disabled.
+
+Global account mutations (profile/password, enable/disable and API token
+rotation/revocation) cannot be performed by a brand administrator on another
+account with foreign brand memberships. The account owner can use the existing
+self routes. Brand role edits remain scoped to the selected brand and preserve
+foreign memberships. Account linking requires both accounts to have no foreign
+memberships because an alias authenticates as its global primary account.

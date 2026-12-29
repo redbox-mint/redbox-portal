@@ -31,3 +31,7 @@ tests {
     expect(body.active.version).to.equal(parseInt(bru.getVar('rb_version'), 10));
   });
 }
+
+script:pre-request {
+  require("./bruno-helpers.js").guard(bru, req);
+}

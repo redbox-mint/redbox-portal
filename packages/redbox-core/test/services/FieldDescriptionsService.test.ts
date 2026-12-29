@@ -2,11 +2,11 @@ import assert from 'node:assert/strict';
 import type { EditorContextSchema } from '@researchdatabox/sails-ng-common';
 import { of } from 'rxjs';
 import * as sinon from 'sinon';
-import { Services, FieldDescriptionError } from '../../src/services/FieldDescriptionsService';
-import { Services as FormServices } from '../../src/services/FormsService';
+import { Services, FieldDescriptionError } from '../../src/queries/FieldDescriptions';
+import { Forms, type FormRecordAccessContext } from '../../src/forms/Forms';
 import type { BrandingModel } from '../../src/model';
-import type { FormRecordAccessContext } from '../../src/services/FormsService';
-import { createMockSails, setupServiceTestGlobals, cleanupServiceTestGlobals } from './testHelper';
+import { referenceFixtures } from '../helpers/serviceRepositories';
+import { nothingLogger } from '@researchdatabox/sails-ng-common';
 
 // Real form construction and namespaced hook fixtures are also exercised by EmailSchemaAssist.test.ts.
 describe('FieldDescriptionsService', () => {
@@ -31,7 +31,10 @@ describe('FieldDescriptionsService', () => {
     },
     required: ['title'],
   };
-  let mock: ReturnType<typeof createMockSails>;
+  let config: { recordSchema: { enabled: boolean } };
+  let getType: sinon.SinonStub;
+  let build: sinon.SinonStub;
+  let translation: (key: string, options: Record<string, boolean>, language: string, brand: string) => string;
   let access: sinon.SinonStub;
   let describe: sinon.SinonStub;
   let getForm: sinon.SinonStub;
@@ -42,38 +45,24 @@ describe('FieldDescriptionsService', () => {
     getForm = sinon
       .stub()
       .resolves({ branding: 'a', configuration: { fields: [{ name: 'fallback', label: 'Fallback' }] } });
-    mock = createMockSails({
-      config: { recordSchema: { enabled: true } },
-      services: {
-        recordsservice: { hasCreateAccess: access },
-        recordschemaservice: { describeStage: describe },
-      },
+    config = { recordSchema: { enabled: true } };
+    getType = sinon.stub().returns(of({ id: 'type-a', name: 'rdmp', branding: 'a' }));
+    build = sinon.stub().callsFake(async form => form);
+    translation = key => key;
+    service = new Services.FieldDescriptions({
+      config, records: { hasCreateAccess: access }, schema: { describeStage: describe },
+      types: { get: getType, getAll: sinon.stub().returns(of([
+        { id: 'type-a', name: 'rdmp', branding: 'a' }, { name: 'secret', branding: 'b' },
+      ])) },
+      workflows: { getAllForRecordTypeIncludingHidden: sinon.stub().returns(of([
+        { name: 'draft', starting: true, config: { form: 'form-a' } },
+        { name: 'restricted', starting: false, config: { form: 'secret-form' } },
+      ])) },
+      forms: { getForm, buildClientFormConfig: build },
+      translate: (key, scope) => translation(key, { nsSeparator: false, keySeparator: false }, 'en', scope),
     });
-    setupServiceTestGlobals(mock);
-    Object.assign(global, {
-      RecordTypesService: {
-        get: () => of({ id: 'type-a', name: 'rdmp', branding: 'a' }),
-        getAll: () =>
-          of([
-            { id: 'type-a', name: 'rdmp', branding: 'a' },
-            { name: 'secret', branding: 'b' },
-          ]),
-      },
-      WorkflowStepsService: {
-        getAllForRecordTypeIncludingHidden: () =>
-          of([
-            { name: 'draft', starting: true, config: { form: 'form-a' } },
-            { name: 'restricted', starting: false, config: { form: 'secret-form' } },
-          ]),
-      },
-      FormsService: { getForm, buildClientFormConfig: async (form: unknown) => form },
-    });
-    service = new Services.FieldDescriptions();
   });
   afterEach(() => {
-    cleanupServiceTestGlobals();
-    for (const name of ['RecordTypesService', 'WorkflowStepsService', 'FormsService'])
-      Reflect.deleteProperty(global, name);
     sinon.restore();
   });
   const fields = () => service.describeFields(brand, 'rdmp', caller, 'rdmp', 'draft');
@@ -123,7 +112,7 @@ describe('FieldDescriptionsService', () => {
   });
 
   it('authorizes disabled-schema form fallback and never invents leaf types', async () => {
-    mock.config.recordSchema.enabled = false;
+    config.recordSchema.enabled = false;
     const result = await fields();
     assert.equal(result.precision, 'form-config');
     assert.equal(result.completeness, 'partial');
@@ -137,7 +126,7 @@ describe('FieldDescriptionsService', () => {
     sinon.assert.notCalled(getForm);
   });
   it('describes required related-source forms without resolving a synthetic record', async () => {
-    mock.config.recordSchema.enabled = false;
+    config.recordSchema.enabled = false;
     getForm.resolves({ branding: 'a', configuration: {
       name: 'related-plan', type: 'rdmp', componentDefinitions: [
         { name: 'notes', component: { class: 'SimpleInputComponent' } },
@@ -146,15 +135,21 @@ describe('FieldDescriptionsService', () => {
         } } },
       ],
     } });
-    (global as any).RecordTypesService.get = () => of({ id: 'type-a', name: 'rdmp', branding: 'a', relatedTo: [{
+    getType.returns(of({ id: 'type-a', name: 'rdmp', branding: 'a', relatedTo: [{
       id: 'activities', recordType: 'activity', localField: 'metadata.activities', foreignField: 'redboxOid',
       resolution: { metadataFields: ['/title'] },
-    }] });
-    (global as any).WorkflowStepsService.getFirst = () => of({ name: 'draft' });
+    }] }));
     const resolve = sinon.stub().rejects(new Error('Required related source is unavailable without a record'));
-    mock.services.recordsservice.resolveRelatedMetadata = resolve;
-    const forms = new FormServices.Forms();
-    (global as any).FormsService.buildClientFormConfig = forms.buildClientFormConfig.bind(forms);
+    const forms = new Forms({
+      repository: referenceFixtures(), log: nothingLogger, config: { appmode: {} },
+      records: { resolveRelatedMetadata: resolve, getMeta: sinon.stub(), hasViewAccess: sinon.stub(),
+        hasEditAccess: sinon.stub(), hasTransitionRoleAuthorization: sinon.stub() },
+      validation: { discoverOperations: sinon.stub() }, recordTypes: { get: getType },
+      workflowSteps: { getFirst: sinon.stub().returns(of({ name: 'draft' })), getAllForRecordType: sinon.stub() },
+      vocabulary: { defaultBrand: () => brand.name, getEntries: async () => null },
+      formRegistry: () => ({}), defaultBrand: () => brand,
+    });
+    build.callsFake(forms.buildClientFormConfig.bind(forms));
 
     const result = await fields();
 
@@ -163,25 +158,22 @@ describe('FieldDescriptionsService', () => {
     sinon.assert.notCalled(resolve);
   });
   it('resolves SCU-style form label keys with the current brand before field search', async () => {
-    mock.config.recordSchema.enabled = false;
+    config.recordSchema.enabled = false;
     getForm.resolves({ branding: 'a', configuration: { fields: [
       { name: 'title', label: '@dmpt-project-title' },
       { name: 'scu_retention', label: 'Literal label' },
       { name: 'missing', label: '@missing-label' },
     ] } });
     const translate = sinon.stub().callsFake((key: string) => key === '@dmpt-project-title' ? 'Project name:' : key);
-    const previous = Reflect.get(globalThis, 'TranslationService');
-    Reflect.set(globalThis, 'TranslationService', { t: translate });
-    try {
+    translation = translate;
       const result = await fields();
       assert.equal(result.fields.find(field => field.path === 'title')?.title, 'Project name:');
       assert.equal(result.fields.find(field => field.path === 'scu_retention')?.title, 'Literal label');
       assert.equal(result.fields.find(field => field.path === 'missing')?.title, '@missing-label');
       assert.deepEqual(translate.firstCall.args, ['@dmpt-project-title', { nsSeparator: false, keySeparator: false }, 'en', 'brand-a']);
-    } finally { Reflect.set(globalThis, 'TranslationService', previous); }
   });
   it('resolves literal UoN label keys containing colons and dots without treating them as namespaces', async () => {
-    mock.config.recordSchema.enabled = false;
+    config.recordSchema.enabled = false;
     getForm.resolves({ branding: 'a', configuration: { fields: [
       { name: 'foaf:fundedBy_foaf:Agent', label: '@dmpt-foaf:fundedBy_foaf:Agent' },
       { name: 'license_identifier', label: '@dataPublication-dc:license.dc:identifier' },
@@ -192,16 +184,11 @@ describe('FieldDescriptionsService', () => {
       '@dmpt-foaf:fundedBy_foaf:Agent': 'Funding source',
       '@dataPublication-dc:license.dc:identifier': 'The data will be licenced under',
     } } } });
-    const previous = Reflect.get(globalThis, 'TranslationService');
-    Reflect.set(globalThis, 'TranslationService', {
-      t: (key: string, options: Record<string, unknown>) => i18next.t(key, options),
-    });
-    try {
+    translation = (key, options) => i18next.t(key, options);
       const result = await fields();
       assert.equal(result.fields.find(field => field.path === '[foaf:fundedBy_foaf:Agent]')?.title, 'Funding source');
       assert.equal(result.fields.find(field => field.path === 'license_identifier')?.title, 'The data will be licenced under');
       assert.equal(result.fields.find(field => field.path === 'missing')?.title, '@hook:missing.label');
-    } finally { Reflect.set(globalThis, 'TranslationService', previous); }
   });
   for (const outcome of ['forbidden', 'unavailable', 'throws'])
     it(`does not fall back after ${outcome}`, async () => {

@@ -1,50 +1,62 @@
 let expect: Chai.ExpectStatic;
 import * as sinon from 'sinon';
 import { GridFSDriver } from '../../src/storage/GridFSDriver';
-import { setupServiceTestGlobals, cleanupServiceTestGlobals, createMockSails } from './testHelper';
+import { nothingLogger as log } from '@researchdatabox/sails-ng-common';
+import { Services } from '../../src/storage/StorageManager';
+import { cleanupPersistence, initializeOwnedPersistence } from '../../src/persistence/runtime';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 
 describe('StorageManagerService', function () {
-  let mockSails: any;
+  const sandbox = sinon.createSandbox();
+  let root: string;
+  let owner: { config: {}; log: typeof log };
+  let config: { defaultDisk: string; stagingDisk?: string; primaryDisk?: string; disks?: Record<string, any>; serviceName: string };
+
+  function createService() {
+    return new Services.StorageManager({ config, owner, log });
+  }
 
   before(async function () {
     ({ expect } = await import('chai'));
   });
 
   beforeEach(function () {
-    mockSails = createMockSails({
-      config: {
-        appPath: '/app',
-        storage: {
-          serviceName: 'standarddatastreamservice',
-          defaultDisk: 'primary',
-          stagingDisk: 'staging',
-          primaryDisk: 'primary',
-          disks: {
-            staging: {
-              driver: 'fs',
-              config: { root: '/tmp/test-staging' },
-            },
-            primary: {
-              driver: 'fs',
-              config: { root: '/tmp/test-primary' },
-            },
-          },
+    root = mkdtempSync(join(tmpdir(), 'storage-manager-'));
+    owner = { config: {}, log };
+    initializeOwnedPersistence(owner);
+    config = {
+      serviceName: 'standarddatastreamservice',
+      defaultDisk: 'primary',
+      stagingDisk: 'staging',
+      primaryDisk: 'primary',
+      disks: {
+        staging: {
+          driver: 'fs',
+          config: { root: join(root, 'staging') },
+        },
+        primary: {
+          driver: 'fs',
+          config: { root: join(root, 'primary') },
         },
       },
-    });
-    setupServiceTestGlobals(mockSails);
+    };
   });
 
-  afterEach(function () {
-    cleanupServiceTestGlobals();
-    sinon.restore();
+  afterEach(async function () {
+    try {
+      sandbox.restore();
+      await cleanupPersistence(owner);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
   });
 
   describe('exports', function () {
     it('should export bootstrap, disk, stagingDisk, primaryDisk, isBootstrapped, getMergedStorageConfig, getDiskConfig, and getStagingDiskConfig methods', function () {
-      const { Services } = require('../../src/services/StorageManagerService');
-      const service = new Services.StorageManager();
-      const exported = service.exports();
+      const service = createService();
+      const exported = service;
 
       expect(exported).to.have.property('bootstrap');
       expect(exported).to.have.property('disk');
@@ -59,13 +71,11 @@ describe('StorageManagerService', function () {
 
   describe('bootstrap', function () {
     it('should fall back to default disks when no disks are configured', async function () {
-      mockSails.config.storage.disks = {};
-      setupServiceTestGlobals(mockSails);
+      config.disks = {};
 
-      const { Services } = require('../../src/services/StorageManagerService');
-      const service = new Services.StorageManager();
+      const service = createService();
 
-      const mockDisk = { exists: sinon.stub(), get: sinon.stub() };
+      const mockDisk = { exists: sandbox.stub(), get: sandbox.stub() };
       (service as any)._DiskConstructor = class {
         constructor(_driver: unknown) {
           return mockDisk;
@@ -82,13 +92,11 @@ describe('StorageManagerService', function () {
     });
 
     it('should fall back to default disks when disks is undefined', async function () {
-      mockSails.config.storage.disks = undefined;
-      setupServiceTestGlobals(mockSails);
+      config.disks = undefined;
 
-      const { Services } = require('../../src/services/StorageManagerService');
-      const service = new Services.StorageManager();
+      const service = createService();
 
-      const mockDisk = { exists: sinon.stub(), get: sinon.stub() };
+      const mockDisk = { exists: sandbox.stub(), get: sandbox.stub() };
       (service as any)._DiskConstructor = class {
         constructor(_driver: unknown) {
           return mockDisk;
@@ -105,11 +113,9 @@ describe('StorageManagerService', function () {
     });
 
     it('should throw if stagingDisk references a non-existent disk', async function () {
-      mockSails.config.storage.stagingDisk = 'nonexistent';
-      setupServiceTestGlobals(mockSails);
+      config.stagingDisk = 'nonexistent';
 
-      const { Services } = require('../../src/services/StorageManagerService');
-      const service = new Services.StorageManager();
+      const service = createService();
 
       try {
         await service.bootstrap();
@@ -120,11 +126,9 @@ describe('StorageManagerService', function () {
     });
 
     it('should throw if primaryDisk references a non-existent disk', async function () {
-      mockSails.config.storage.primaryDisk = 'nonexistent';
-      setupServiceTestGlobals(mockSails);
+      config.primaryDisk = 'nonexistent';
 
-      const { Services } = require('../../src/services/StorageManagerService');
-      const service = new Services.StorageManager();
+      const service = createService();
 
       try {
         await service.bootstrap();
@@ -135,11 +139,10 @@ describe('StorageManagerService', function () {
     });
 
     it('should not re-bootstrap if already bootstrapped', async function () {
-      const { Services } = require('../../src/services/StorageManagerService');
-      const service = new Services.StorageManager();
+      const service = createService();
 
       // Manually inject a mock Disk constructor to simulate processDynamicImports having run
-      const mockDiskInstance = { exists: sinon.stub(), get: sinon.stub() };
+      const mockDiskInstance = { exists: sandbox.stub(), get: sandbox.stub() };
       (service as any)._DiskConstructor = class {
         constructor(_driver: unknown) {
           return mockDiskInstance;
@@ -158,8 +161,7 @@ describe('StorageManagerService', function () {
     });
 
     it('should create disks when Disk constructor is available', async function () {
-      const { Services } = require('../../src/services/StorageManagerService');
-      const service = new Services.StorageManager();
+      const service = createService();
 
       const createdDisks: unknown[] = [];
       (service as any)._DiskConstructor = class {
@@ -185,10 +187,10 @@ describe('StorageManagerService', function () {
     });
 
     it('should register mixed filesystem staging and S3 primary disks', async function () {
-      mockSails.config.storage.disks = {
+      config.disks = {
         staging: {
           driver: 'fs',
-          config: { root: '/tmp/test-staging' },
+          config: { root: join(root, 'staging') },
         },
         primary: {
           driver: 's3',
@@ -202,13 +204,11 @@ describe('StorageManagerService', function () {
           },
         },
       };
-      setupServiceTestGlobals(mockSails);
 
-      const { Services } = require('../../src/services/StorageManagerService');
-      const service = new Services.StorageManager();
+      const service = createService();
 
-      const mockStagingDisk = { exists: sinon.stub(), name: 'staging-disk' };
-      const mockPrimaryDisk = { exists: sinon.stub(), name: 'primary-disk' };
+      const mockStagingDisk = { exists: sandbox.stub(), name: 'staging-disk' };
+      const mockPrimaryDisk = { exists: sandbox.stub(), name: 'primary-disk' };
       const capturedDrivers: any[] = [];
       let capturedS3Opts: any = null;
 
@@ -244,10 +244,10 @@ describe('StorageManagerService', function () {
     });
 
     it('should omit explicit S3 credentials when key and secret are empty so instance roles can be used', async function () {
-      mockSails.config.storage.disks = {
+      config.disks = {
         staging: {
           driver: 'fs',
-          config: { root: '/tmp/test-staging' },
+          config: { root: join(root, 'staging') },
         },
         primary: {
           driver: 's3',
@@ -259,13 +259,11 @@ describe('StorageManagerService', function () {
           },
         },
       };
-      setupServiceTestGlobals(mockSails);
 
-      const { Services } = require('../../src/services/StorageManagerService');
-      const service = new Services.StorageManager();
+      const service = createService();
 
-      const mockStagingDisk = { exists: sinon.stub(), name: 'staging-disk' };
-      const mockPrimaryDisk = { exists: sinon.stub(), name: 'primary-disk' };
+      const mockStagingDisk = { exists: sandbox.stub(), name: 'staging-disk' };
+      const mockPrimaryDisk = { exists: sandbox.stub(), name: 'primary-disk' };
       let capturedS3Opts: any = null;
 
       (service as any)._DiskConstructor = class {
@@ -292,24 +290,22 @@ describe('StorageManagerService', function () {
     });
 
     it('should register a GridFS primary disk', async function () {
-      mockSails.config.storage.disks = {
+      config.disks = {
         staging: {
           driver: 'fs',
-          config: { root: '/tmp/test-staging' },
+          config: { root: join(root, 'staging') },
         },
         primary: {
           driver: 'gridfs',
           config: { datastore: 'mongodb', bucketName: 'attachments' },
         },
       };
-      setupServiceTestGlobals(mockSails);
 
-      const { Services } = require('../../src/services/StorageManagerService');
-      const service = new Services.StorageManager();
+      const service = createService();
 
       const createdDrivers: unknown[] = [];
-      const mockStagingDisk = { exists: sinon.stub(), name: 'staging-disk' };
-      const mockPrimaryDisk = { exists: sinon.stub(), name: 'gridfs-disk' };
+      const mockStagingDisk = { exists: sandbox.stub(), name: 'staging-disk' };
+      const mockPrimaryDisk = { exists: sandbox.stub(), name: 'gridfs-disk' };
 
       (service as any)._DiskConstructor = class {
         constructor(driver: any) {
@@ -321,7 +317,7 @@ describe('StorageManagerService', function () {
         constructor(_opts: any) { }
       };
       const incomplete = [{ key: 'exports/unfinished.csv', lastModified: new Date() }];
-      const listIncomplete = sinon.stub(GridFSDriver.prototype, 'listIncompleteUploads').resolves(incomplete);
+      const listIncomplete = sandbox.stub(GridFSDriver.prototype, 'listIncompleteUploads').resolves(incomplete);
 
       await service.bootstrap();
 
@@ -334,10 +330,10 @@ describe('StorageManagerService', function () {
     });
 
     it('should not leave partially registered disks when S3 bootstrap fails', async function () {
-      mockSails.config.storage.disks = {
+      config.disks = {
         staging: {
           driver: 'fs',
-          config: { root: '/tmp/test-staging' },
+          config: { root: join(root, 'staging') },
         },
         primary: {
           driver: 's3',
@@ -349,14 +345,12 @@ describe('StorageManagerService', function () {
           },
         },
       };
-      setupServiceTestGlobals(mockSails);
 
-      const { Services } = require('../../src/services/StorageManagerService');
-      const service = new Services.StorageManager();
+      const service = createService();
 
       (service as any)._DiskConstructor = class {
         constructor(_driver: unknown) {
-          return { exists: sinon.stub() };
+          return { exists: sandbox.stub() };
         }
       };
       (service as any)._FSDriver = class {
@@ -387,14 +381,13 @@ describe('StorageManagerService', function () {
     });
 
     it('should share concurrent bootstrap calls without duplicating disk registration', async function () {
-      const { Services } = require('../../src/services/StorageManagerService');
-      const service = new Services.StorageManager();
+      const service = createService();
 
       const createdDisks: unknown[] = [];
       (service as any)._DiskConstructor = class {
         constructor(driver: unknown) {
           createdDisks.push(driver);
-          return { exists: sinon.stub() };
+          return { exists: sandbox.stub() };
         }
       };
       (service as any)._FSDriver = class {
@@ -410,8 +403,7 @@ describe('StorageManagerService', function () {
 
   describe('disk', function () {
     it('should throw when requesting an unregistered disk', function () {
-      const { Services } = require('../../src/services/StorageManagerService');
-      const service = new Services.StorageManager();
+      const service = createService();
 
       try {
         service.disk('nonexistent');
@@ -422,10 +414,9 @@ describe('StorageManagerService', function () {
     });
 
     it('should return a registered disk by name', async function () {
-      const { Services } = require('../../src/services/StorageManagerService');
-      const service = new Services.StorageManager();
+      const service = createService();
 
-      const mockDisk = { exists: sinon.stub(), get: sinon.stub() };
+      const mockDisk = { exists: sandbox.stub(), get: sandbox.stub() };
       (service as any)._DiskConstructor = class {
         constructor(_driver: unknown) {
           return mockDisk;
@@ -442,12 +433,11 @@ describe('StorageManagerService', function () {
     });
 
     it('should include available disks when a registered manager is asked for a missing disk', async function () {
-      const { Services } = require('../../src/services/StorageManagerService');
-      const service = new Services.StorageManager();
+      const service = createService();
 
       (service as any)._DiskConstructor = class {
         constructor(_driver: unknown) {
-          return { exists: sinon.stub() };
+          return { exists: sandbox.stub() };
         }
       };
       (service as any)._FSDriver = class {
@@ -468,12 +458,11 @@ describe('StorageManagerService', function () {
 
   describe('stagingDisk', function () {
     it('should return the disk configured as stagingDisk', async function () {
-      const { Services } = require('../../src/services/StorageManagerService');
-      const service = new Services.StorageManager();
+      const service = createService();
 
       const diskMap = new Map<string, unknown>();
-      const mockStagingDisk = { exists: sinon.stub(), name: 'staging-disk' };
-      const mockPrimaryDisk = { exists: sinon.stub(), name: 'primary-disk' };
+      const mockStagingDisk = { exists: sandbox.stub(), name: 'staging-disk' };
+      const mockPrimaryDisk = { exists: sandbox.stub(), name: 'primary-disk' };
 
       (service as any)._DiskConstructor = class {
         name: string = '';
@@ -500,18 +489,16 @@ describe('StorageManagerService', function () {
 
   describe('getDiskConfig', function () {
     it('should return the merged config for a named disk', function () {
-      const { Services } = require('../../src/services/StorageManagerService');
-      const service = new Services.StorageManager();
+      const service = createService();
 
       expect(service.getDiskConfig('staging')).to.deep.equal({
         driver: 'fs',
-        config: { root: '/tmp/test-staging' },
+        config: { root: join(root, 'staging') },
       });
     });
 
     it('should throw when a disk config is requested for a missing disk', function () {
-      const { Services } = require('../../src/services/StorageManagerService');
-      const service = new Services.StorageManager();
+      const service = createService();
 
       expect(() => service.getDiskConfig('missing')).to.throw("StorageManagerService: disk 'missing' is not registered");
     });
@@ -519,23 +506,21 @@ describe('StorageManagerService', function () {
 
   describe('getStagingDiskConfig', function () {
     it('should return the merged config for the staging disk', function () {
-      const { Services } = require('../../src/services/StorageManagerService');
-      const service = new Services.StorageManager();
+      const service = createService();
 
       expect(service.getStagingDiskConfig()).to.deep.equal({
         driver: 'fs',
-        config: { root: '/tmp/test-staging' },
+        config: { root: join(root, 'staging') },
       });
     });
   });
 
   describe('primaryDisk', function () {
     it('should return the disk configured as primaryDisk', async function () {
-      const { Services } = require('../../src/services/StorageManagerService');
-      const service = new Services.StorageManager();
+      const service = createService();
 
-      const mockStagingDisk = { exists: sinon.stub(), name: 'staging-disk' };
-      const mockPrimaryDisk = { exists: sinon.stub(), name: 'primary-disk' };
+      const mockStagingDisk = { exists: sandbox.stub(), name: 'staging-disk' };
+      const mockPrimaryDisk = { exists: sandbox.stub(), name: 'primary-disk' };
 
       (service as any)._DiskConstructor = class {
         constructor(_driver: any) {
@@ -558,8 +543,7 @@ describe('StorageManagerService', function () {
 
   describe('createDriver', function () {
     it('should throw if FSDriver is not available but disk requires it', async function () {
-      const { Services } = require('../../src/services/StorageManagerService');
-      const service = new Services.StorageManager();
+      const service = createService();
 
       // _FSDriver is null by default (no dynamic import ran)
       (service as any)._DiskConstructor = class {
@@ -576,18 +560,16 @@ describe('StorageManagerService', function () {
     });
 
     it('should throw for an unknown driver type', async function () {
-      mockSails.config.storage.disks = {
+      config.disks = {
         custom: {
           driver: 'gcs',
           config: { bucket: 'test' },
         },
       };
-      mockSails.config.storage.stagingDisk = undefined;
-      mockSails.config.storage.primaryDisk = undefined;
-      setupServiceTestGlobals(mockSails);
+      config.stagingDisk = undefined;
+      config.primaryDisk = undefined;
 
-      const { Services } = require('../../src/services/StorageManagerService');
-      const service = new Services.StorageManager();
+      const service = createService();
 
       (service as any)._DiskConstructor = class {
         constructor(_driver: unknown) { }
@@ -602,7 +584,7 @@ describe('StorageManagerService', function () {
     });
 
     it('should throw if S3Driver is not available but disk requires it', async function () {
-      mockSails.config.storage.disks = {
+      config.disks = {
         s3disk: {
           driver: 's3',
           config: {
@@ -613,12 +595,10 @@ describe('StorageManagerService', function () {
           },
         },
       };
-      mockSails.config.storage.stagingDisk = undefined;
-      mockSails.config.storage.primaryDisk = undefined;
-      setupServiceTestGlobals(mockSails);
+      config.stagingDisk = undefined;
+      config.primaryDisk = undefined;
 
-      const { Services } = require('../../src/services/StorageManagerService');
-      const service = new Services.StorageManager();
+      const service = createService();
 
       (service as any)._DiskConstructor = class {
         constructor(_driver: unknown) { }
@@ -634,7 +614,7 @@ describe('StorageManagerService', function () {
     });
 
     it('should create an S3 driver when S3Driver is available', async function () {
-      mockSails.config.storage.disks = {
+      config.disks = {
         s3disk: {
           driver: 's3',
           config: {
@@ -646,12 +626,10 @@ describe('StorageManagerService', function () {
           },
         },
       };
-      mockSails.config.storage.stagingDisk = undefined;
-      mockSails.config.storage.primaryDisk = undefined;
-      setupServiceTestGlobals(mockSails);
+      config.stagingDisk = undefined;
+      config.primaryDisk = undefined;
 
-      const { Services } = require('../../src/services/StorageManagerService');
-      const service = new Services.StorageManager();
+      const service = createService();
 
       let capturedOpts: any = null;
       (service as any)._DiskConstructor = class {
@@ -678,7 +656,7 @@ describe('StorageManagerService', function () {
     });
 
     it('should create a GridFS driver when configured', async function () {
-      mockSails.config.storage.disks = {
+      config.disks = {
         gridfsdisk: {
           driver: 'gridfs',
           config: {
@@ -687,12 +665,10 @@ describe('StorageManagerService', function () {
           },
         },
       };
-      mockSails.config.storage.stagingDisk = undefined;
-      mockSails.config.storage.primaryDisk = undefined;
-      setupServiceTestGlobals(mockSails);
+      config.stagingDisk = undefined;
+      config.primaryDisk = undefined;
 
-      const { Services } = require('../../src/services/StorageManagerService');
-      const service = new Services.StorageManager();
+      const service = createService();
 
       let capturedDriver: any = null;
       (service as any)._DiskConstructor = class {
@@ -715,7 +691,7 @@ describe('StorageManagerService', function () {
     });
 
     it('should pass through extended S3 driver options when configured', async function () {
-      mockSails.config.storage.disks = {
+      config.disks = {
         s3disk: {
           driver: 's3',
           config: {
@@ -733,12 +709,10 @@ describe('StorageManagerService', function () {
           },
         },
       };
-      mockSails.config.storage.stagingDisk = undefined;
-      mockSails.config.storage.primaryDisk = undefined;
-      setupServiceTestGlobals(mockSails);
+      config.stagingDisk = undefined;
+      config.primaryDisk = undefined;
 
-      const { Services } = require('../../src/services/StorageManagerService');
-      const service = new Services.StorageManager();
+      const service = createService();
 
       let capturedOpts: any = null;
       (service as any)._DiskConstructor = class {
@@ -764,7 +738,7 @@ describe('StorageManagerService', function () {
     });
 
     it('should normalize string S3 boolean options from environment config', async function () {
-      mockSails.config.storage.disks = {
+      config.disks = {
         s3disk: {
           driver: 's3',
           config: {
@@ -780,12 +754,10 @@ describe('StorageManagerService', function () {
           },
         },
       };
-      mockSails.config.storage.stagingDisk = undefined;
-      mockSails.config.storage.primaryDisk = undefined;
-      setupServiceTestGlobals(mockSails);
+      config.stagingDisk = undefined;
+      config.primaryDisk = undefined;
 
-      const { Services } = require('../../src/services/StorageManagerService');
-      const service = new Services.StorageManager();
+      const service = createService();
 
       let capturedOpts: any = null;
       (service as any)._DiskConstructor = class {
@@ -810,7 +782,7 @@ describe('StorageManagerService', function () {
     });
 
     it('should omit extended S3 driver options when they are not configured', async function () {
-      mockSails.config.storage.disks = {
+      config.disks = {
         s3disk: {
           driver: 's3',
           config: {
@@ -821,12 +793,10 @@ describe('StorageManagerService', function () {
           },
         },
       };
-      mockSails.config.storage.stagingDisk = undefined;
-      mockSails.config.storage.primaryDisk = undefined;
-      setupServiceTestGlobals(mockSails);
+      config.stagingDisk = undefined;
+      config.primaryDisk = undefined;
 
-      const { Services } = require('../../src/services/StorageManagerService');
-      const service = new Services.StorageManager();
+      const service = createService();
 
       let capturedOpts: any = null;
       (service as any)._DiskConstructor = class {

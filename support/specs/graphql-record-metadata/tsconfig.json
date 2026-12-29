@@ -6,6 +6,5 @@
     "lib": ["ES2024", "DOM"],
     "types": ["node", "lodash"]
   },
-  "include": ["prototype/**/*.ts", "../../../packages/redbox-core/src/**/*.ts"],
-  "exclude": ["../../../packages/redbox-core/src/sails.d.ts"]
+  "include": ["prototype/**/*.ts", "../../../packages/redbox-core/src/**/*.ts"]
 }

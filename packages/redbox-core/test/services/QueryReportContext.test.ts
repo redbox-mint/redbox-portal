@@ -19,7 +19,7 @@ import { Services as QueryServices } from '../../src/services/NamedQueryService'
 import { ReportConfig, ReportFilterType } from '../../src/model/config/ReportConfig';
 import { Services as ReportServices } from '../../src/services/ReportsService';
 import type { BrandingModel } from '../../src/model';
-import { createMockSails, setupServiceTestGlobals, cleanupServiceTestGlobals } from './testHelper';
+import { queryFixture, queryOwner } from './NamedQueryFixture';
 
 interface Fixture {
   metadataSchema: EditorContextSchema;
@@ -34,14 +34,14 @@ const find = (fields: ContextSchemaField[], path: string) => fields.find(f => f.
 describe('query and report context adapters against execution', () => {
   let query: QueryServices.NamedQueryService;
   let reports: ReportServices.Reports;
+  const fx = queryFixture();
   beforeEach(() => {
-    setupServiceTestGlobals(createMockSails({ config: { namedQuery: { supportedCollections: ['record'] } } }));
-    query = new QueryServices.NamedQueryService();
-    reports = new ReportServices.Reports();
+    fx.setup(queryOwner({ config: { namedQuery: { supportedCollections: ['record'] } } }));
+    query = new QueryServices.NamedQueryService(fx.queries);
+    reports = new ReportServices.Reports(fx.reports);
   });
   afterEach(() => {
-    cleanupServiceTestGlobals();
-    Reflect.deleteProperty(global, 'Record');
+    fx.cleanup();
     sinon.restore();
   });
 
@@ -91,10 +91,7 @@ describe('query and report context adapters against execution', () => {
       },
       find: () => cursor,
     };
-    const model = { native: (callback: (error: null, value: typeof collection) => void) => callback(null, collection) };
-    Object.assign(global, { Record: model });
-    sails.models ??= {};
-    Object.assign(sails.models, { record: model });
+    sinon.stub(query as any, 'readRecords').callsFake((read: any) => read(collection));
     const brand = { id: 'a' } as BrandingModel;
     for (const mapping of [fixture.mapping, {}]) {
       const result = await query.performNamedQuery('', mapping, 'record', {}, {}, {}, brand, 0, 10);

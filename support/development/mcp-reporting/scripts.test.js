@@ -103,6 +103,10 @@ for (const args of [[], ['https://demo.example:9443']]) {
     const port = args.length ? '9443' : '8443';
     const start = f.run('run.sh', args);
     assert.equal(start.status, 0, start.stderr);
+    assert.equal(
+      fs.readFileSync(path.join(f.directory, '.dev/demo.env'), 'utf8'),
+      `REDBOX_DEMO_URL=https://demo.example:${port}\n`
+    );
     assert.match(f.calls(), /prepare\n/);
     assert.match(f.calls(), new RegExp(`"--https=${port}"`));
     const stop = f.run('stop.sh');

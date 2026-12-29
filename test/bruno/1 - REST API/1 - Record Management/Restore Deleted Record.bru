@@ -25,3 +25,7 @@ tests {
       bru.setEnvVar("strictLifecycleRestoredEtag", etag);
   });
 }
+
+script:pre-request {
+  require("./bruno-helpers.js").guard(bru, req);
+}

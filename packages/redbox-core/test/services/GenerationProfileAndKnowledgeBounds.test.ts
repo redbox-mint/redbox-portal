@@ -1,5 +1,5 @@
+import { generationOwner } from './generation-run-fixture';
 import { expect } from 'chai';
-import { generation } from '../../src/config/generation.config';
 import { canonicalHash, GenerationError, type GenerationProfileDefinitionV1 } from '../../src/model/generation';
 import { Services as ProfileServices } from '../../src/services/GenerationProfileService';
 import { Services as ContextServices } from '../../src/services/GenerationContextService';
@@ -18,24 +18,18 @@ function profile(): GenerationProfileDefinitionV1 {
 }
 
 describe('Generation profile and knowledge bounds', () => {
-  let originalSails: unknown;
-  beforeEach(() => {
-    originalSails = Reflect.get(globalThis, 'sails');
-    const logger = Object.fromEntries(['debug', 'info', 'warn', 'error', 'trace', 'fatal', 'verbose', 'silly', 'log'].map(name => [name, () => undefined]));
-    Reflect.set(globalThis, 'sails', { config: { generation: structuredClone(generation),
-      log: { createNamespaceLogger: () => logger, customLogger: logger } }, log: logger, services: {} });
-  });
-  afterEach(() => Reflect.set(globalThis, 'sails', originalSails));
+  let owner: ReturnType<typeof generationOwner>;
+  beforeEach(() => { owner = generationOwner(); });
 
   it('publishes an allowlisted conditionsOfUse pointer and resolves its real question default', () => {
     const definition = profile();
-    expect(new ProfileServices.GenerationProfileService().validateDefinition(definition)).to.equal(definition);
-    expect(new ContextServices.GenerationContextService().buildQuestionDefaults(definition, { conditionsOfUse: 'Approved internal use' }))
+    expect(new ProfileServices.GenerationProfileService(owner).validateDefinition(definition)).to.equal(definition);
+    expect(new ContextServices.GenerationContextService(owner).buildQuestionDefaults(definition, { conditionsOfUse: 'Approved internal use' }))
       .to.deep.equal([{ id: 'conditions', value: 'Approved internal use' }]);
   });
   it('continues to reject a question default outside the source allowlist', () => {
     const definition = profile(); definition.questions[0].sourceDefaultExpression = '/unlisted';
-    expect(() => new ProfileServices.GenerationProfileService().validateDefinition(definition)).to.throw(GenerationError);
+    expect(() => new ProfileServices.GenerationProfileService(owner).validateDefinition(definition)).to.throw(GenerationError);
   });
   const malformed: Array<[string, (definition: any) => unknown]> = [
     ['null', () => null], ['missing questions', definition => ({ ...definition, questions: undefined })],
@@ -56,7 +50,7 @@ describe('Generation profile and knowledge bounds', () => {
       // Remove the unrelated previously rejected valid pointer to isolate envelope behavior.
       const definition: any = profile(); definition.questions = [];
       let failure: unknown;
-      try { new ProfileServices.GenerationProfileService().validateDefinition(malformedDefinition(definition) as GenerationProfileDefinitionV1); }
+      try { new ProfileServices.GenerationProfileService(owner).validateDefinition(malformedDefinition(definition) as GenerationProfileDefinitionV1); }
       catch (error) { failure = error; }
       expect(failure).to.be.instanceOf(GenerationError);
       if (!(failure instanceof GenerationError)) throw new Error('Expected a safe profile error');
@@ -66,7 +60,7 @@ describe('Generation profile and knowledge bounds', () => {
   const document = (content: string) => ({ documentKey: 'guidance', title: 'Guidance', authority: 'institutionPolicy' as const,
     classification: 'public', content, tags: ['usage'] });
   it('preserves supplementary code points and their hashes across byte-bounded chunks', () => {
-    const service = new KnowledgeServices.GenerationKnowledgeService();
+    const service = new KnowledgeServices.GenerationKnowledgeService(owner);
     const chunks = service.chunkDocument(document('a🌊b'), 4);
     expect(chunks.map(chunk => chunk.content)).to.deep.equal(['a', '🌊', 'b']);
     expect(chunks.map(chunk => chunk.contentHash)).to.deep.equal(['a', '🌊', 'b'].map(canonicalHash));
@@ -76,11 +70,11 @@ describe('Generation profile and knowledge bounds', () => {
   });
   for (const bound of [1, 2, 3]) {
     it(`rejects a ${bound}-byte budget that cannot hold a single supplementary code point`, () => {
-      expect(() => new KnowledgeServices.GenerationKnowledgeService().chunkDocument(document('🌊'), bound)).to.throw(GenerationError);
+      expect(() => new KnowledgeServices.GenerationKnowledgeService(owner).chunkDocument(document('🌊'), bound)).to.throw(GenerationError);
     });
   }
   it('retains ordinary single-byte chunking at the smallest valid budget', () => {
-    const chunks = new KnowledgeServices.GenerationKnowledgeService().chunkDocument(document('abc'), 1);
+    const chunks = new KnowledgeServices.GenerationKnowledgeService(owner).chunkDocument(document('abc'), 1);
     expect(chunks.map(chunk => chunk.content)).to.deep.equal(['a', 'b', 'c']);
   });
 });

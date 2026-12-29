@@ -18,5 +18,5 @@ headers {
 }
 
 tests {
-  test("Denies anonymous discovery", () => expect(res.getStatus()).to.equal(403));
+  test("Denies anonymous discovery", () => expect(res.getStatus()).to.equal(401));
 }

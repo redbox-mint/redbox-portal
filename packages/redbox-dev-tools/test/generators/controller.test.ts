@@ -85,18 +85,17 @@ export const auth: any = {
     expect(fs.existsSync(controllerPath)).to.be.true;
 
     const content = fs.readFileSync(controllerPath, 'utf-8');
-    expect(content).to.contain('class Test extends controllers.Core.Controller');
+    expect(content).to.contain('export const handlers');
+    expect(content).to.contain('class Test');
     expect(content).to.contain('public async index');
     expect(content).to.contain('public async save');
-    expect(content).to.contain("'index'");
-    expect(content).to.contain("'save'");
+    expect(content).to.contain('Parameters<RequestHandler>');
+    expect(content).to.contain('TestController-save');
 
     const indexContent = fs.readFileSync(path.join(coreTypesRoot, 'src', 'controllers', 'index.ts'), 'utf-8');
     // console.log('INDEX CONTENT:', indexContent);
-    expect(indexContent).to.contain("import * as TestControllerModule from './TestController'");
+    expect(indexContent).to.contain("export * as TestControllerModule from './TestController'");
     expect(indexContent).to.contain('TestController');
-    expect(indexContent).to.contain("getOrCreate('TestController'");
-    expect(indexContent).to.contain("'TestController'");
   });
 
   it('should update routes and auth', async () => {
@@ -112,8 +111,9 @@ export const auth: any = {
 
     await generator.generate();
 
-    const routesContent = fs.readFileSync(path.join(coreTypesRoot, 'src', 'config', 'routes.config.ts'), 'utf-8');
-    expect(routesContent).to.contain("'get /test-route': 'TestController.index'");
+    const routesContent = fs.readFileSync(path.join(coreTypesRoot, 'src', 'config', 'extensionRoutes.ts'), 'utf-8');
+    expect(routesContent).to.contain('/test-route');
+    expect(routesContent).to.contain('TestController-index');
 
     const authContent = fs.readFileSync(path.join(coreTypesRoot, 'src', 'config', 'auth.config.ts'), 'utf-8');
     expect(authContent).to.contain("{ path: '/test-route', role: 'Admin', can_read: true }");
@@ -148,14 +148,13 @@ export const WebserviceControllerNames: string[] = [];
     expect(fs.existsSync(controllerPath)).to.be.true;
 
     const indexContent = fs.readFileSync(path.join(coreTypesRoot, 'src', 'controllers', 'index.ts'), 'utf-8');
-    expect(indexContent).to.contain("import * as WSTestControllerModule from './webservice/TestController'");
+    expect(indexContent).to.contain("export * as WSTestControllerModule from './webservice/TestController'");
     expect(indexContent).to.contain('TestController');
-    expect(indexContent).to.contain("getOrCreate('WS_TestController'");
 
-    const routesContent = fs.readFileSync(path.join(coreTypesRoot, 'src', 'config', 'routes.config.ts'), 'utf-8');
-    expect(routesContent).to.contain(
-      "'post /api/test': { controller: 'webservice/TestController', action: 'index', csrf: false }"
-    );
+    const routesContent = fs.readFileSync(path.join(coreTypesRoot, 'src', 'config', 'extensionRoutes.ts'), 'utf-8');
+    expect(routesContent).to.contain('/api/test');
+    expect(routesContent).to.contain('api-TestController-index');
+    expect(routesContent).to.contain('csrf');
 
     const authContent = fs.readFileSync(path.join(coreTypesRoot, 'src', 'config', 'auth.config.ts'), 'utf-8');
     expect(authContent).to.contain("{ path: '/api/test', role: 'Admin', can_update: true }");
@@ -209,22 +208,20 @@ export const WebserviceControllerNames: string[] = [];
     expect(content).to.contain('public async updateDashboard');
     expect(content).to.contain('public async deleteDashboard');
 
-    const routesContent = fs.readFileSync(path.join(coreTypesRoot, 'src', 'config', 'routes.config.ts'), 'utf-8');
-    expect(routesContent).to.contain(
-      "'get /:branding/:portal/api/dashboards': { controller: 'webservice/DashboardController', action: 'listDashboards', csrf: false }"
-    );
-    expect(routesContent).to.contain(
-      "'get /:branding/:portal/api/dashboards/:id': { controller: 'webservice/DashboardController', action: 'getDashboard', csrf: false }"
-    );
-    expect(routesContent).to.contain(
-      "'post /:branding/:portal/api/dashboards': { controller: 'webservice/DashboardController', action: 'createDashboard', csrf: false }"
-    );
-    expect(routesContent).to.contain(
-      "'put /:branding/:portal/api/dashboards/:id': { controller: 'webservice/DashboardController', action: 'updateDashboard', csrf: false }"
-    );
-    expect(routesContent).to.contain(
-      "'delete /:branding/:portal/api/dashboards/:id': { controller: 'webservice/DashboardController', action: 'deleteDashboard', csrf: false }"
-    );
+    const routesContent = fs.readFileSync(path.join(coreTypesRoot, 'src', 'config', 'extensionRoutes.ts'), 'utf-8');
+    expect(routesContent).to.contain('/:branding/:portal/api/dashboards');
+    expect(routesContent).to.contain('api-DashboardController-listDashboards');
+    expect(routesContent).to.contain('/:branding/:portal/api/dashboards/:id');
+    expect(routesContent).to.contain('api-DashboardController-getDashboard');
+    expect(routesContent).to.contain('/:branding/:portal/api/dashboards');
+    expect(routesContent).to.contain('api-DashboardController-createDashboard');
+    expect(routesContent).to.contain('csrf');
+    expect(routesContent).to.contain('/:branding/:portal/api/dashboards/:id');
+    expect(routesContent).to.contain('api-DashboardController-updateDashboard');
+    expect(routesContent).to.contain('csrf');
+    expect(routesContent).to.contain('/:branding/:portal/api/dashboards/:id');
+    expect(routesContent).to.contain('api-DashboardController-deleteDashboard');
+    expect(routesContent).to.contain('csrf');
 
     const authContent = fs.readFileSync(path.join(coreTypesRoot, 'src', 'config', 'auth.config.ts'), 'utf-8');
     // GET routes should have can_read for both Admin and Researcher

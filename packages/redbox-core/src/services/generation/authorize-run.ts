@@ -1,13 +1,15 @@
+import { getIdentityRepositories } from '../../persistence/runtime';
+import { getGenerationProfileRepository as profileStore } from '../../persistence/generation-profile/runtime';
 import { GenerationError } from '../../model/generation';
-import type { GenerationRunAttributes } from '../../waterline-models/GenerationRun';
-import { requireService } from './require-service';
+import type { GenerationRunAttributes } from '../../model/generation/GenerationRuns';
+import { requireService, type GenerationOwner } from './require-service';
 
 /** Repeat actor, target, and source authorization when reading or executing a run. */
-export async function authorizeRun(run: GenerationRunAttributes): Promise<void> {
-  const user = await User.findOne({ id: run.initiatedByUserId }).populate('roles');
-  const brand = BrandingService.getBrandById(run.brandId);
-  const binding = await GenerationBinding.findOne({ id: run.bindingId, brandId: run.brandId });
-  const workflow = binding ? sails.config.workflow[binding.targetRecordType] : undefined;
+export async function authorizeRun(owner: GenerationOwner, run: GenerationRunAttributes): Promise<void> {
+  const user = await getIdentityRepositories(owner.persistence).one('user', { id: run.initiatedByUserId }, {populate: ['roles']});
+  const brand = owner.brand(run.brandId);
+  const binding = await profileStore(owner.persistence).binding(run.brandId, run.bindingId);
+  const workflow = binding ? owner.config.workflow[binding.targetRecordType] : undefined;
   const starting = workflow && Object.values(workflow).find(stage => stage.starting);
   const roles =
     user && typeof user === 'object' && Array.isArray(Reflect.get(user, 'roles'))
@@ -29,7 +31,7 @@ export async function authorizeRun(run: GenerationRunAttributes): Promise<void> 
     throw new GenerationError('GENERATION_SOURCE_FORBIDDEN', 'Generation authorization changed');
   }
   if (!run.sourceRefs.length) {
-    const profile = await GenerationProfileVersion.findOne({ id: run.profileVersionId, brandId: run.brandId });
+    const profile = await profileStore(owner.persistence).version(run.brandId, run.profileVersionId);
     if (!profile?.definition.documentSources || profile.definition.sourceSlots.some(slot => slot.required !== false)) {
       throw new GenerationError('GENERATION_SOURCE_FORBIDDEN', 'Generation requires a source record');
     }
@@ -39,7 +41,7 @@ export async function authorizeRun(run: GenerationRunAttributes): Promise<void> 
     getMeta(oid: string): Promise<{ metaMetadata?: Record<string, unknown> }>;
     hasViewAccess(brand: unknown, user: unknown, roles: unknown[], record: unknown): boolean;
     hasEditAccess(brand: unknown, user: unknown, roles: unknown[], record: unknown): boolean;
-  }>('recordsservice', ['getMeta', 'hasViewAccess']);
+   }>(owner, 'recordsservice', ['getMeta', 'hasViewAccess']);
   for (const source of run.sourceRefs) {
     const record = await records.getMeta(source.oid);
     if (

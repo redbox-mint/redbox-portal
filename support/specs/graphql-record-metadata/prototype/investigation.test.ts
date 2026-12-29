@@ -4,19 +4,19 @@ import { GraphQLNonNull, GraphQLObjectType, GraphQLSchema, printSchema } from 'g
 import { renderRecordJsonSchema } from '../../../../packages/redbox-core/src/record-contract/json-schema-renderer';
 import { recordContractPointer } from '../../../../packages/redbox-core/src/record-contract/json-pointer';
 import type { ContractNode, RecordContract } from '../../../../packages/redbox-core/src/record-contract/types';
+import { RoleModel } from '../../../../packages/redbox-core/src/model/storage/RoleModel';
 import { Services } from '../../../../packages/redbox-core/src/services/RecordsService';
-import * as lodash from 'lodash';
+import { relatedPipeline } from '../../../../packages/redbox-core/test/related-records/ownedRecords';
 import { readAuthorizedRecord, ReadError, type ReadCaller, type ReadPorts, type ReadRecord } from './access';
 import { caller, compileForm, fixtureContracts, recordFor, richForm } from './fixtures';
 import { createRecordYoga } from './graphql';
 import { coverage, fieldName, fromJsonSchema, fromTree, metadataTypeName, renderMetadata } from './renderer';
 import { projectMetadata, ProjectionError } from './projection';
 
-Object.assign(globalThis, {
-  _: lodash,
-  RolesService: { getRole: (_brand: unknown, name: string) => ({ id: `${name}-id`, name }) },
+const recordsService = new Services.Records({
+  ...relatedPipeline(),
+  roles: { getRole: (_brand, name) => Object.assign(new RoleModel(), { id: name + '-id', name }) },
 });
-const recordsService = new Services.Records();
 let contracts: RecordContract[];
 before(async () => {
   contracts = await fixtureContracts();
@@ -399,4 +399,45 @@ test('projects nested and repeatable values without altering the default or stor
   ])
     assert.throws(() => projectMetadata(metadata, fields), ProjectionError);
   assert.deepEqual(projectMetadata(metadata, '/__proto__,/constructor'), {});
+});
+
+test('keeps union values opaque across renderers, validates selections and preserves projection defaults', async () => {
+  const text: ContractNode = { kind: 'scalar', scalarType: 'string', nullable: false };
+  const choice: ContractNode = {
+    kind: 'union',
+    nullable: true,
+    alternatives: [
+      text,
+      { kind: 'object', nullable: false, unknownProperties: 'allow', properties: { label: text } },
+    ],
+  };
+  assert.deepEqual(fromTree({ ...choice, alternatives: [text] }), { kind: 'string' });
+  assert.deepEqual(fromTree(choice), { kind: 'json', reason: 'unsupported-union' });
+  const original = contracts[1];
+  const contract: RecordContract = {
+    ...original,
+    root: { ...original.root, properties: { choice } },
+    definitions: {},
+  };
+  const document = renderRecordJsonSchema(contract);
+  assert.deepEqual(fromJsonSchema(document, document.$defs), fromTree(contract.root));
+  const query = (selection: string) =>
+    `{ record(oid: "draft") { metadata { ... on ${metadataTypeName(contract)} { ${selection} } } } }`;
+  for (const value of ['legacy', { label: 'saved' }, null]) {
+    const metadata = { choice: value, extra: 'unconfigured' };
+    const snapshot = structuredClone(metadata);
+    const fixture = harness([contract], { ...recordFor(original), metadata });
+    const invalid = await fixture.query(query('choice { label }'));
+    assert.equal(invalid.status, 400);
+    assert.match(invalid.body.errors[0].message, /must not have a selection/);
+    assert.equal(fixture.reads(), 0);
+    const valid = await fixture.query(query('choice'));
+    assert.equal(valid.status, 200);
+    assert.equal(valid.body.errors, undefined);
+    assert.deepEqual(valid.body.data.record.metadata, { choice: value });
+    assert.equal(fixture.reads(), 1);
+    assert.equal(projectMetadata(metadata), metadata);
+    assert.deepEqual(projectMetadata(metadata, '/choice'), { choice: value });
+    assert.deepEqual(metadata, snapshot);
+  }
 });

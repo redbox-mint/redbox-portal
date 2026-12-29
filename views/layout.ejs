@@ -24,11 +24,11 @@
   <!-- Font Awesome included via compiled SCSS (FA6) -->
 
   <!-- Custom CSS -->
-  <link rel="stylesheet" href="<%= sails.config.appUrl %><%= BrandingService.getRootContext() %>/styles/style.min.css">
+  <link rel="stylesheet" href="<%= page.origin %><%= BrandingService.getRootContext() %>/styles/style.min.css">
   <% /* Theme CSS is versioned by the publication hash so a republish applies immediately instead of waiting out the browser cache. */ %>
   <% var __themeBrand = BrandingService.getBrand(BrandingService.getBrandNameFromReq(req)); %>
   <% var __themeCssVer = (__themeBrand && __themeBrand.hash) ? ('?v=' + __themeBrand.hash) : ''; %>
-  <link rel="stylesheet" href="<%= sails.config.appUrl %><%= BrandingService.getRootContext() %>/<%= typeof theme == 'undefined' ? req.param('theme') : theme %>/<%= typeof portal == 'undefined' ? req.param('portal') : portal %>/styles/theme.css<%= __themeCssVer %>">
+  <link rel="stylesheet" href="<%= page.origin %><%= BrandingService.getRootContext() %>/<%= typeof theme == 'undefined' ? req.param('theme') : theme %>/<%= typeof portal == 'undefined' ? req.param('portal') : portal %>/styles/theme.css<%= __themeCssVer %>">
 
   <angular-bootstrap rootContext="<%= BrandingService.getRootContext() %>"></angular-bootstrap>
 </head>
@@ -59,7 +59,7 @@
       <div class="row">
         <div class="col-sm-10">
           <div class="logo">
-            <h1><img src="images/<%= sails.config.static_assets.logoName %>"/></h1>
+            <h1><img src="images/<%= page.config.static_assets.logoName %>"/></h1>
           </div>
         </div>
 

@@ -55,7 +55,7 @@ export class ControllerGenerator extends Generator {
       },
     });
 
-    this.validateActions();
+
 
     // Handle backwards compatibility: convert single route to routes array
     if (options.routes && options.routes.length > 0) {
@@ -67,6 +67,11 @@ export class ControllerGenerator extends Generator {
     } else {
       this.routes = [];
     }
+    this.actions = [...new Set([...this.actions, ...this.routes.map(route => route.action)])];
+    if (!this.isValidIdentifier(this.name) || !this.isValidIdentifier(this.className))
+      throw new Error('Invalid controller name.');
+    this.validateActions();
+    if (this.routes.some(route => route.csrf === false)) throw new Error('Cannot disable CSRF on an extension route.');
   }
 
   public async generate(): Promise<void> {
@@ -105,7 +110,7 @@ export class ControllerGenerator extends Generator {
         await updateRoutes({
           project: this.project,
           paths: this.paths,
-          root: this.root,
+          target: 'extension',
           route: routeKey,
           controllerName: controllerName,
           action: routeMapping.action,
@@ -164,34 +169,31 @@ export class ControllerGenerator extends Generator {
   }
 
   private generateControllerContent(className: string): string {
-    const importPath = this.webservice ? '../../index' : '../index';
-    const actionsCode = this.actions.map(action => `
-    public async ${action}(req: Sails.Req, res: Sails.Res): Promise<unknown> {
-      return this.sendResp(req, res, { data: { message: 'Action ${action} in ${className}' } });
+    const methods = this.actions.map(action => `
+    public async ${action}(_req: Parameters<RequestHandler>[0], res: Parameters<RequestHandler>[1]): Promise<void> {
+      res.json({ data: { message: 'Action ${action} in ${className}' } });
     }`).join('\n');
+    const handlers = this.actions.map(action => {
+      const name = (this.webservice ? 'api-' : '') + (this.name.endsWith('Controller') ? this.name : this.name + 'Controller') + '-' + action;
+      return `  { name: '${name}', create: (): RequestHandler => {
+    const controller = new ${className}();
+    return controller.${action}.bind(controller);
+  } }`;
+    }).join(',\n');
+    return `import type { RequestHandler } from '@researchdatabox/redbox-core/extensions';
 
-    const exportedMethods = ['init', ...this.actions].map(a => `'${a}'`).join(',\n      ');
-
-    return `import { Controllers as controllers } from '${importPath}';
-
-export namespace Controllers {
-  export class ${className} extends controllers.Core.Controller {
-
-    protected override _exportedMethods: string[] = [
-      ${exportedMethods}
-    ];
-
-    public init(): void {
-      // Initialize services here
-    }
-${actionsCode}
-  }
+export class ${className} {
+${methods}
 }
+
+export const handlers = [
+${handlers}
+];
 `;
   }
 
   private validateActions(): void {
-    const invalidActions = this.actions.filter(action => !this.isValidIdentifier(action));
+    const invalidActions = this.actions.filter(action => !this.isValidIdentifier(action) || action === 'constructor' || action.includes('$'));
     if (invalidActions.length > 0) {
       throw new Error(`Invalid action name(s): ${invalidActions.join(', ')}`);
     }

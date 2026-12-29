@@ -1,37 +1,16 @@
-export function assertDefinitionRefreshDatastores(models: readonly Sails.Model<unknown>[]): void {
-  for (const model of models) {
-    const datastore = model.getDatastore() as (Sails.Datastore & { config?: { adapter?: string } }) | undefined;
-    if (datastore?.config?.adapter !== 'sails-mongo' ||
-        typeof datastore.manager?.collection !== 'function' ||
-        typeof datastore.manager.collection(model.tableName).createIndex !== 'function') {
-      throw new Error(`appmode.refreshConfiguredDefinitions requires a MongoDB datastore for '${model.tableName}'.`);
-    }
-  }
-}
-
-/**
- * Coordinate first-time creation between portal processes. The partial index
- * protects rows created by refresh without requiring deduplication of legacy
- * rows whose IDs may still be referenced.
- */
-export async function createRefreshManagedDefinition<T>(
-  model: Sails.Model<T>,
+/** Only recover a unique collision when the exact managed identity won. */
+export async function createRefreshManagedDefinition<T extends DefinitionRow>(
+  repository: { createDefinition(values: Record<string, unknown>): Promise<T> },
   identity: Record<string, string>,
-  values: object
+  values: object,
+  lookup: () => Promise<T | null>
 ): Promise<T> {
-  const collection = model.getDatastore().manager.collection(model.tableName);
-  await collection.createIndex(Object.fromEntries(Object.keys(identity).map(field => [field, 1])), {
-    name: 'refresh_managed_definition',
-    unique: true,
-    partialFilterExpression: { refreshManaged: true },
-  });
   try {
-    return await model.create({ ...values, ...identity, refreshManaged: true }).fetch();
+    return await repository.createDefinition({ ...values, ...identity, refreshManaged: true });
   } catch (error) {
-    const code = (error as { code?: unknown } | null)?.code;
-    if (code !== 'E_UNIQUE' && code !== 11000) throw error;
-    const existing = await model.findOne({ ...identity, refreshManaged: true });
-    if (!existing) throw error;
+    if ((error as { code?: unknown } | null)?.code !== 'E_UNIQUE') throw error;
+    const existing = await lookup();
+    if (existing?.refreshManaged !== true) throw error;
     return existing;
   }
 }
@@ -43,7 +22,7 @@ function createdTime(row: DefinitionRow): number {
 }
 
 interface DefinitionRow {
-  id?: unknown;
+  id: string;
   refreshManaged?: boolean;
   createdAt?: unknown;
 }
@@ -56,7 +35,7 @@ interface DefinitionRow {
  * links to the kept row before the others are removed.
  */
 export async function collapseDuplicateDefinitions<T extends DefinitionRow>(
-  model: Sails.Model<unknown>,
+  repository: { removeDuplicate(id: string): Promise<void> },
   rows: T[],
   identityOf: (row: T) => string,
   repoint?: (kept: T, removedIds: string[]) => Promise<void>
@@ -64,7 +43,9 @@ export async function collapseDuplicateDefinitions<T extends DefinitionRow>(
   const groups = new Map<string, T[]>();
   for (const row of rows) {
     const key = identityOf(row);
-    groups.set(key, [...(groups.get(key) ?? []), row]);
+    const group = groups.get(key);
+    if (group) group.push(row);
+    else groups.set(key, [row]);
   }
   const removed = new Set<T>();
   for (const group of groups.values()) {
@@ -72,11 +53,11 @@ export async function collapseDuplicateDefinitions<T extends DefinitionRow>(
     const [kept, ...others] = [...group].sort((a, b) =>
       Number(b.refreshManaged === true) - Number(a.refreshManaged === true) ||
       createdTime(a) - createdTime(b) ||
-      String(a.id).localeCompare(String(b.id))
+      a.id.localeCompare(b.id)
     );
-    const removedIds = others.map(row => String(row.id));
+    const removedIds = others.map(row => row.id);
     if (repoint) await repoint(kept, removedIds);
-    await model.destroy({ id: { in: removedIds } });
+    for (const id of removedIds) await repository.removeDuplicate(id);
     others.forEach(row => removed.add(row));
   }
   return rows.filter(row => !removed.has(row));

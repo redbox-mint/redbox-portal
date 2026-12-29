@@ -10,6 +10,12 @@ import "../../../styles/style.scss";
 // only consumer and already awaits this getter.
 import type { FormValidatorDefinition } from "@researchdatabox/sails-ng-common";
 
+declare let __webpack_public_path__: string;
+const pageScript = typeof document === 'undefined' ? null : document.currentScript as HTMLScriptElement | null;
+if (pageScript?.dataset.redboxRoot !== undefined) {
+  __webpack_public_path__ = `${pageScript.dataset.redboxRoot}/`;
+}
+
 let formValidatorDefinitionsPromise: Promise<FormValidatorDefinition[]> | undefined;
 
 /**

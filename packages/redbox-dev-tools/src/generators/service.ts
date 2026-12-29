@@ -34,6 +34,9 @@ export class ServiceGenerator extends Generator {
       ? this.name.replace(/Service$/, '')
       : this.name;
 
+    if (![serviceName, ...this.methods].every(name => /^[A-Za-z_][A-Za-z0-9_]*$/.test(name)) ||
+        this.methods.some(name => ['initialize', 'close', 'constructor'].includes(name)))
+      throw new Error('Invalid service identifier or reserved lifecycle method.');
     const serviceDir = path.join(this.paths.coreTypes, 'src', 'services');
     const servicePath = path.join(serviceDir, `${serviceName}.ts`);
 
@@ -53,38 +56,19 @@ export class ServiceGenerator extends Generator {
   }
 
   private generateServiceContent(className: string, serviceName: string): string {
-    const methodsCode = this.methods.map(method => `
-    public async ${method}(..._args: unknown[]): Promise<Record<string, unknown>> {
-      sails.log.verbose(\`\${this.logHeader} ${method} called\`);
-      return { message: 'Method ${method} in ${serviceName}' };
-    }`).join('\n');
+    const methods = this.methods.map(method => `
+  public async ${method}(..._args: unknown[]): Promise<Record<string, unknown>> {
+    return { message: 'Method ${method} in ${serviceName}' };
+  }`).join('\n');
+    return `import type { ApplicationModule } from '@researchdatabox/redbox-core/application';
 
-    const exportedMethods = ['init', ...this.methods].map(m => `'${m}'`).join(',\n      ');
-
-    return `import { Services as services } from '../CoreService';
-
-export namespace Services {
-  export class ${className}Service extends services.Core.Service {
-
-    constructor() {
-      super();
-      this.logHeader = "${serviceName}::";
-    }
-
-    protected override _exportedMethods: string[] = [
-      ${exportedMethods}
-    ];
-
-    public init(): void {
-      // Initialize service here
-    }
-${methodsCode}
-  }
+export class ${className}Service implements ApplicationModule {
+  async initialize(): Promise<void> {}
+  async close(): Promise<void> {}
+${methods}
 }
 
-declare global {
-  let ${className}Service: Services.${className}Service;
-}
+export const registration = { name: '${serviceName}', create: () => new ${className}Service() };
 `;
   }
 }

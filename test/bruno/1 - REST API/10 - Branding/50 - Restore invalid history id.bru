@@ -33,3 +33,7 @@ tests {
     expect(body.message).to.equal('history-not-found');
   });
 }
+
+script:pre-request {
+  require("./bruno-helpers.js").guard(bru, req);
+}

@@ -1,6 +1,5 @@
 /**
  * Content Security Policy Config Interface
- * (sails.config.csp)
  * 
  * CSP header configuration for the contentSecurityPolicy policy.
  */

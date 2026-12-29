@@ -3,6 +3,8 @@
   "version": "0.0.1",
   "files": [
     "README.md",
+    "fesm2022",
+    "types",
     "src",
     "!src/**/*.spec.ts",
     "ng-package.json",
@@ -18,7 +20,9 @@
     "@researchdatabox/sails-ng-common": "../../../../packages/sails-ng-common"
   },
   "devDependencies": {
-    "@types/numeral": "2.0.5",
+    "@types/numeral": "2.0.5"
+  },
+  "dependencies": {
     "tslib": "2.9.1"
   }
 }

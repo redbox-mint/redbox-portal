@@ -25,7 +25,7 @@ A hook with a requester-dependent `triggerCondition` needs a separate, user-inde
 
 ```javascript
 {
-  function: 'sails.services.figshareservice.validateFigshareRecord',
+  function: 'figshare.validateFigshareRecord',
   options: {
     policyId: 'publication-sync',
     triggerCondition: '<%= user.username !== "migration" && record.workflow.stage === "queued" %>',
@@ -132,11 +132,17 @@ Bindings are exclusive by API namespace and article ID, independent of owner. CI
 
 Pause publication, worker and CLI activity across all brands and drain old processes before deploying the new writers. Keep independent writers of legacy article fields paused during migration and repairs. A legacy reference inserted after the last lookup is outside the atomic update of the sync row.
 
-The first sync-store index check builds a unique index on `namespaceKey` and `articleKey` in `figsharesync`. It derives the keys for existing bindings and preserves the original API URL and article fields. Equivalent URL spellings such as different host case, default ports and trailing slashes share one key. New worker, CLI and portal writes maintain it.
+Startup only checks readiness. It cannot create indexes or backfill bindings. Back up both databases and stop all writers, including workers, portal instances and migration jobs. Use the deployment configuration and credentials for [offline index preparation](Persistence-Index-Preparation.md).
+
+1. Run `npm run persistence:indexes -- --inspect`. In split deployments check the sync indexes in the core database and the scoped record and preview TTL indexes in the records database. Resolve duplicate identities and incompatible index definitions with the data owner before proceeding.
+2. With writers still stopped, run `npm run persistence:indexes -- --ensure`. This creates missing indexes, including the unique partial index on `namespaceKey` and `articleKey` in `figsharesync`, and backfills existing bindings while preserving the original API URL and article fields.
+3. Review binding conflicts and repeat inspection. An interrupted backfill can report `oid_1_namespaceKey_1` as missing even when the index exists. Rerun maintenance under the same pause. Restart with processing disabled only after inspection reports ready, then complete the legacy migration dry-run before enabling workers.
+
+Equivalent URL spellings such as different host case, default ports and trailing slashes share one key. New worker, CLI and portal writes maintain it.
 
 Enter an article ID as decimal digits from 1 through 9007199254740991 without leading zeros. Existing numeric IDs must be safe integers stored as Int32, Int64 or Double. The worker preserves their BSON types. Decimal128, fractional, unsafe and malformed IDs require repair. A padded value such as `055` reserves `55` while the row remains blocked. A conflicting historical `55` also remains blocked. If the identity cannot be determined, new bindings in that API can be refused until the evidence is reconciled.
 
-If the log reports **Figshare binding conflict**, inspect all `figsharesync` rows with `bindingConflict: true` under the maintenance pause. Both sides of an existing collision are blocked, and the index reserves the disputed key. Verify the intended record, API, account, owner and article against the provider and check legacy references across brands. Resolve inconsistent or ambiguous stored IDs with the data owner. Keep unresolved rows blocked. After an approved repair, clear the affected rows’ derived keys and conflict markers together under the pause and rerun the index check. Verify the bindings and logs before resuming processing. The upgrade does not select a winner or change either article.
+If the log reports **Figshare binding conflict**, inspect all `figsharesync` rows with `bindingConflict: true` under the maintenance pause. Both sides of an existing collision are blocked, and the index reserves the disputed key. Verify the intended record, API, account, owner and article against the provider and check legacy references across brands. Resolve inconsistent or ambiguous stored IDs with the data owner. Keep unresolved rows blocked. After an approved repair, clear the affected rows’ derived keys and conflict markers together under the pause and rerun `--ensure` followed by `--inspect`. Verify the bindings and logs before resuming processing. The upgrade does not select a winner or change either article.
 
 ## Worker, files and publication
 
@@ -228,8 +234,8 @@ For a web pilot, complete the [release checklist](https://github.com/redbox-mint
 
 1. Back up record and core databases. Record the deployed core, Mongo storage hook, CQU hook and stored per-brand AppConfig versions.
 2. Pause old workers, schedules and source traffic as appropriate. Drain in-flight mutations; do not run old and new consumers concurrently against the same records.
-3. Deploy core, matching Mongo storage package, model shims and customer hook together with processing disabled. Verify service identity and account context. Ensure new Mongo indexes can be created.
-4. Follow the [legacy migration checks](#legacy-migration), including disabled publishers and equivalent API URLs. Resolve duplicate legacy article IDs and uncertain creates before applying verified backfill. Legacy files without receipts remain unmanaged.
+3. Deploy core, matching Prisma storage package, generated contracts and migrated customer hook together with processing disabled. Verify service identity and account context. Prepare required indexes explicitly with writers stopped; startup only inspects them.
+4. Run `node support/figshare/admin.js migrate --username ADMIN` without `--apply` and review the dry-run. Follow the [legacy migration checks](#legacy-migration), including disabled publishers and equivalent API URLs. Resolve duplicate legacy article IDs and uncertain creates before applying verified backfill. Legacy files without receipts remain unmanaged.
 5. Enable one staging brand. Verify create-as-owner/update-as-token with distinct account/author IDs, hidden-create recovery, slow uploads, curation, review, manual publication, embargo access and workflow permissions against the institution's real Figshare environment.
 6. Enable production processing only after staging acceptance. Observe queue/source lag, lease renewals, waiting reasons, retry episodes and repair-required records. Save latency should no longer include remote mutation time.
 

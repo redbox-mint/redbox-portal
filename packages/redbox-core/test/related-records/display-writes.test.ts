@@ -19,7 +19,7 @@ const contract: RelatedFormDescriptors = {
 };
 
 describe('transient display write normalization', () => {
-  function stored() {
+  function stored(): Record<string, unknown> {
     return { ...createRelatedRecordsFixtures().root.metadata, null: null };
   }
   for (const mode of ['replace', 'merge']) {
@@ -80,7 +80,7 @@ describe('transient display write normalization', () => {
       rows: [],
       null: null,
     };
-    const metadata = { ...cloneDeep(original), ...input };
+    const metadata: Record<string, unknown> = { ...cloneDeep(original), ...input };
     normalizeDisplayWrites({ metadata, stored: original, input: cloneDeep(input), contract });
     expect(metadata.retainedActivityTitle).to.equal(original.retainedActivityTitle);
     expect(metadata.rows).to.deep.equal([]);

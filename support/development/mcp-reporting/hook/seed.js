@@ -117,87 +117,13 @@ function expectedResults() {
     machineLearning: visible.filter(record => record.metadata.title.startsWith('Machine learning')).length,
   };
 }
-async function seed(formConfiguration) {
-  const { createRecordSaveContext } = require('@researchdatabox/redbox-core');
-  const brand = BrandingService.getDefault();
-  if (!brand || !sails.config.reporting.enabled) throw new Error('Reporting demo branding/configuration missing');
-  // This isolated development hook owns this one form; keep its persisted layout current on restart.
-  if (formConfiguration?.name !== 'rdmp-reporting-demo') throw new Error('Reporting demo form missing');
-  const form = await Form.findOne({ name: formConfiguration.name, branding: brand.id });
-  if (!form) throw new Error('Reporting demo form was not bootstrapped');
-  if (JSON.stringify(form.configuration) !== JSON.stringify(formConfiguration))
-    await Form.updateOne({ id: form.id }).set({ configuration: formConfiguration });
-  const role = brand.roles.find(candidate => candidate.name === 'Researcher');
-  if (!role) throw new Error('Reporting demo researcher role missing');
-  const user = await User.findOrCreate(
-    { username: 'reporting-researcher' },
-    {
-      username: 'reporting-researcher',
-      type: 'oidc',
-      name: 'Reporting Demo Researcher',
-      email: 'reporting-researcher@example.invalid',
-    }
-  );
-  const populated = await User.findOne({ id: user.id }).populate('roles');
-  if (!populated.roles.some(candidate => candidate.id === role.id))
-    await User.addToCollection(user.id, 'roles', [role.id]);
-  const other = await BrandingConfig.findOrCreate({ name: 'reporting-demo-other' }, { name: 'reporting-demo-other' });
-  let created = 0;
-  for (const fixture of fixtures()) {
-    const { demoVisibility, ...record } = fixture;
-    const tenant = demoVisibility === 'otherBrand' ? { ...brand, id: other.id, name: other.name } : brand;
-    record.metaMetadata.brandId = tenant.id;
-    const existing = await RecordsService.getMeta(record.redboxOid);
-    if (!existing?.redboxOid) {
-      const result = await RecordsService.create(
-        tenant,
-        record,
-        {},
-        { username: 'reporting-demo-loader' },
-        false,
-        false,
-        undefined,
-        createRecordSaveContext({
-          routeFamily: 'internal',
-          operation: 'create',
-          validationBypass: {
-            mode: 'bypass',
-            reason: 'trusted-data-migration',
-            actor: { kind: 'service', id: 'reporting-demo-loader' },
-          },
-        })
-      );
-      if (!result.isSuccessful()) throw new Error(`Demo fixture creation failed: ${record.redboxOid}`);
-      created++;
-    }
-  }
-  // Solr clients and schema are initialized on Sails ready, after bootstrap completes.
-  sails.on('ready', () => {
-    setImmediate(async () => {
-      try {
-        const core = sails.config.solr.cores.default.options;
-        const solr = `http://${core.host}:${core.port}/solr/${core.core}`;
-        let ready = false;
-        for (let attempt = 0; attempt < 30; attempt++) {
-          const schema = await fetch(`${solr}/schema`).then(response => response.json());
-          if (schema.schema?.fields?.some(field => field.name === 'full_text')) {
-            ready = true;
-            break;
-          }
-          await new Promise(resolve => setTimeout(resolve, 1000));
-        }
-        if (!ready) throw new Error('Solr demo schema did not initialize');
-        for (const fixture of fixtures()) {
-          // Reuse ReDBox indexing, including ACL flattening and field mapping.
-          await SolrSearchService.solrAddOrUpdate({ attrs: { data: await RecordsService.getMeta(fixture.redboxOid) } });
-        }
-        const indexed = await fetch(`${solr}/select?q=*:*&rows=0`).then(response => response.json());
-        if (indexed.response?.numFound !== fixtures().length) throw new Error('Demo search index is incomplete');
-        console.log(JSON.stringify({ event: 'reporting_demo_ready', created, expected: expectedResults() }));
-      } catch (error) {
-        console.error('Reporting demo indexing failed:', error.message);
-      }
-    });
-  });
+async function indexFixture(oid, records, search) {
+  // Match index(oid, record) and remove(oid). getMeta returns the
+  // physical Mongo ID, which must never become a second Solr key.
+  const record = await records.getMeta(oid);
+  if (record?.redboxOid !== oid) throw new Error('Reporting demo record missing or mismatched');
+  await search.solrAddOrUpdate({ attrs: { data: { ...record, id: record.redboxOid } } });
 }
-module.exports = { fixtures, expectedResults, seed };
+
+// The native reporting-demo.seed bootstrap owns writes and readiness.
+module.exports = { fixtures, expectedResults, indexFixture };

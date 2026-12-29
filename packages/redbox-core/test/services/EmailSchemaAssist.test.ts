@@ -1,3 +1,6 @@
+import { Services as Fields, formMetadataSchema as emailFormMetadataSchema } from '../../src/queries/FieldDescriptions';
+import { curatedEmailContextSchema as curate } from '../../src/integrations/EmailTemplateContext';
+import { emailnotification } from '../../src/config/emailnotification.config';
 import { generateSampleContext } from '../../../../angular/projects/researchdatabox/email-templates/src/app/context-sample';
 import { flattenContextFields } from '@researchdatabox/sails-ng-common';
 import { buildFieldTree } from '../../../../angular/projects/researchdatabox/portal-ng-common/src/lib/schema-assist/field-tree';
@@ -12,24 +15,21 @@ import { of } from 'rxjs';
 import * as sinon from 'sinon';
 import {
   emailSchemaTargets,
-  emailFormMetadataSchema,
   emailContextSchema,
-  curatedEmailContextSchema,
   MAX_EMAIL_SCHEMA_BYTES,
-} from '../../src/utilities/EmailContextSchema';
+} from '../../src/integrations/EmailSchema';
 import { validateEmailTemplate } from '../../src/services/EmailTemplateService';
 import type { EmailTemplateAsts } from '../../src/services/EmailTemplateService';
 import { Services as FormServices } from '../../src/services/FormsService';
 import { Services as AdminServices } from '../../src/services/EmailTemplateAdminService';
-import { lintEmailTemplateSchema } from '../../src/utilities/EmailTemplateSchemaLint';
+import { lintEmailTemplateSchema as lintConfiguredTemplate } from '../../src/integrations/EmailTemplateSchemaLint';
 import {
-  issueEmailPreviewFrame,
-  readEmailPreviewFrame,
+  createEmailPreviewFrames,
   EMAIL_PREVIEW_CSP,
   EMAIL_PREVIEW_TTL_MS,
-} from '../../src/utilities/EmailPreviewFrame';
+} from '../../src/integrations/EmailPreviewFrame';
 import { handlebarsInstance, parseEmailContextJson } from '@researchdatabox/sails-ng-common';
-import { createMockSails, setupServiceTestGlobals, cleanupServiceTestGlobals } from './testHelper';
+import { createDomainFixture } from './testHelper';
 
 describe('Email schema assistance', () => {
   const brand = { id: 'a', name: 'brand-a' } as any;
@@ -65,12 +65,40 @@ describe('Email schema assistance', () => {
     required: ['title', 'authors', 'details'],
   };
   let describe: sinon.SinonStub;
-  let mock: any;
+  let fixture: ReturnType<typeof createDomainFixture<{ config: any }>>;
+  let records: { hasCreateAccess: sinon.SinonStub };
+  let schemaService: { describeStage: sinon.SinonStub } | undefined;
+  let types: { get: sinon.SinonStub; getAll: sinon.SinonStub };
+  let workflows: { getAllForRecordTypeIncludingHidden: sinon.SinonStub };
+  let formReader: { getForm: sinon.SinonStub; buildClientFormConfig: sinon.SinonStub };
+  const fields = () => new Fields.FieldDescriptions({
+    config: fixture.config, records, types, workflows,
+    schema: schemaService, forms: formReader,
+  });
+  const ports = () => ({
+    fields, config: fixture.config.emailnotification, integrationConfig: async () => ({}),
+    email: () => { throw new Error('Unexpected integration preview'); },
+  });
+  const curatedEmailContextSchema = (metadata: Parameters<typeof curate>[0]) => curate(metadata, ports().config);
+  const lintEmailTemplateSchema = (content: Parameters<typeof lintConfiguredTemplate>[1], schema: Parameters<typeof lintConfiguredTemplate>[2],
+    optional = false, precision?: Parameters<typeof lintConfiguredTemplate>[4], parsed?: Parameters<typeof lintConfiguredTemplate>[5]) =>
+    lintConfiguredTemplate(ports().config, content, schema, optional, precision, parsed);
+  const unexpected = (): never => { throw new Error('Unexpected form dependency'); };
+  const createForms = (getEntries = sinon.stub().throws('Unexpected vocabulary lookup')) => new FormServices.Forms({
+    config: fixture.config, log: fixture.log, vocabulary: { getEntries, defaultBrand: () => brand.name }, defaultBrand: () => brand,
+    formRegistry: () => ({}), recordTypes: types,
+    get repository(): never { return unexpected(); },
+    get records(): never { return unexpected(); },
+    get validation(): never { return unexpected(); },
+    get workflowSteps(): never { return unexpected(); },
+  });
   beforeEach(() => {
-    mock = createMockSails({
+    fixture = createDomainFixture({
       config: {
         emailnotification: {
+          ...emailnotification,
           settings: {
+            ...emailnotification.settings,
             additionalContextRoots: ['scuEmail'],
             exposedConfigPaths: ['appUrl', 'public.support'],
           },
@@ -78,14 +106,13 @@ describe('Email schema assistance', () => {
         recordSchema: { enabled: true },
       },
     });
-    setupServiceTestGlobals(mock);
-    mock.services.recordsservice = { hasCreateAccess: sinon.stub().resolves(true) };
+    records = { hasCreateAccess: sinon.stub().resolves(true) };
     const type = { id: 'rdmp-a', name: 'rdmp', label: 'Research plan', branding: 'a' };
-    (global as any).RecordTypesService = {
+    types = {
       getAll: sinon.stub().returns(of([type])),
       get: sinon.stub().returns(of(type)),
     };
-    (global as any).WorkflowStepsService = {
+    workflows = {
       getAllForRecordTypeIncludingHidden: sinon.stub().returns(
         of([
           { name: 'draft', starting: true, config: { label: 'Draft', form: 'rdmp-draft' } },
@@ -93,7 +120,7 @@ describe('Email schema assistance', () => {
         ])
       ),
     };
-    (global as any).FormsService = {
+    formReader = {
       getForm: sinon.stub().resolves({
         branding: 'a',
         configuration: {
@@ -106,28 +133,26 @@ describe('Email schema assistance', () => {
       buildClientFormConfig: sinon.stub().callsFake(async (form: unknown) => form),
     };
     describe = sinon.stub().resolves({ kind: 'resolved', completeness: 'complete', document: metadata });
-    mock.services.recordschemaservice = { describeStage: describe };
+    schemaService = { describeStage: describe };
   });
   afterEach(() => {
-    cleanupServiceTestGlobals();
     sinon.restore();
-    for (const name of ['RecordTypesService', 'WorkflowStepsService', 'FormsService']) delete (global as any)[name];
   });
-  const schema = () => emailContextSchema(brand, 'rdmp', caller, 'rdmp', 'draft');
+  const schema = () => emailContextSchema(ports(), brand, 'rdmp', caller, 'rdmp', 'draft');
   it('lists only route-brand types and their labelled workflow stages', async () => {
-    (global as any).RecordTypesService.getAll.returns(
+    types.getAll.returns(
       of([
         { name: 'foreign', branding: 'b' },
         { id: 'a-rdmp', name: 'rdmp', branding: 'a' },
       ])
     );
-    const result = await emailSchemaTargets(brand, caller);
+    const result = await emailSchemaTargets(fields, brand, caller);
     assert.deepEqual(
       result.recordTypes.map(t => t.id),
       ['rdmp']
     );
     assert.deepEqual(result.recordTypes[0].stages[0], { id: 'draft', label: 'Draft', starting: true });
-    assert.deepEqual((global as any).RecordTypesService.getAll.firstCall.args, [brand]);
+    assert.deepEqual(types.getAll.firstCall.args, [brand]);
   });
   it('uses describeStage with the requesting caller, internal brand and public route; keeps annotations', async () => {
     const result = await schema();
@@ -163,8 +188,8 @@ describe('Email schema assistance', () => {
   });
   for (const reason of ['disabled', 'absent', 'unavailable']) {
     it(`falls back to brand-scoped permissive form fields when describeStage is ${reason}`, async () => {
-      if (reason === 'disabled') mock.config.recordSchema.enabled = false;
-      if (reason === 'absent') delete mock.services.recordschemaservice;
+      if (reason === 'disabled') fixture.config.recordSchema.enabled = false;
+      if (reason === 'absent') schemaService = undefined;
       if (reason === 'unavailable') describe.resolves({ kind: 'unavailable', code: 'not-resolvable' });
       const result = await schema();
       assert.equal(result.precision, 'form-config');
@@ -172,12 +197,12 @@ describe('Email schema assistance', () => {
       assert.equal(metadata.additionalProperties, true);
       assert.equal(metadata.properties!.title.title, 'Title');
       assert.equal(metadata.properties!.details.properties!.summary.title, 'Summary');
-      assert.deepEqual((global as any).FormsService.getForm.firstCall.args, [brand, 'rdmp-draft', true, 'rdmp', {}]);
-      assert.deepEqual((global as any).FormsService.buildClientFormConfig.firstCall.args.slice(1), [
+      assert.deepEqual(formReader.getForm.firstCall.args, [brand, 'rdmp-draft', true, 'rdmp', {}]);
+      assert.deepEqual(formReader.buildClientFormConfig.firstCall.args.slice(1), [
         'edit',
         ['Admin'],
         null,
-        mock.config.reusableFormDefinitions,
+        fixture.config.reusableFormDefinitions,
         'brand-a',
         undefined,
         caller,
@@ -194,8 +219,8 @@ describe('Email schema assistance', () => {
     form.configuration.fields.push(
       ...['__proto__', 'constructor', 'prototype', 'details.__proto__.bad'].map(name => ({ name, model: true }))
     );
-    mock.config.recordSchema.enabled = false;
-    (global as any).FormsService.getForm.resolves(form);
+    fixture.config.recordSchema.enabled = false;
+    formReader.getForm.resolves(form);
     const result = await schema();
     assert.equal(result.precision, 'form-config');
     const fields = result.schema.properties!.record.properties!.metadata.properties!;
@@ -207,7 +232,7 @@ describe('Email schema assistance', () => {
     assert.equal(Object.hasOwn(fields, '__proto__'), false);
     const literal = '{{record.metadata.[dc:accessRights]}}';
     // Stage 2b already consumes parsed AST parts, including segment literals.
-    assert.doesNotThrow(() => validateEmailTemplate({ subject: 'Subject', body: literal, format: 'html' }));
+    assert.doesNotThrow(() => validateEmailTemplate({ subject: 'Subject', body: literal, format: 'html' }, true, undefined, ports().config));
     assert.deepEqual(
       lintEmailTemplateSchema(
         { subject: 'Subject', body: literal, format: 'html' },
@@ -269,7 +294,7 @@ describe('Email schema assistance', () => {
       delivered.componentDefinitions[0].component.config.tabs[0].component.config.componentDefinitions;
     const index = definitions.findIndex((item: any) => item.name === 'contributor_ci');
     const contributor = definitions[index];
-    mock.config.reusableFormDefinitions = {
+    fixture.config.reusableFormDefinitions = {
       standard_contributor_fields: [{ ...contributor, name: 'standard_contributor_fields_group' }],
     };
     definitions[index] = {
@@ -288,10 +313,10 @@ describe('Email schema assistance', () => {
         },
       },
     };
-    mock.config.recordSchema.enabled = false;
-    (global as any).FormsService.getForm.resolves({ branding: 'a', configuration: delivered });
-    const forms = new FormServices.Forms();
-    (global as any).FormsService.buildClientFormConfig.callsFake(forms.buildClientFormConfig.bind(forms));
+    fixture.config.recordSchema.enabled = false;
+    formReader.getForm.resolves({ branding: 'a', configuration: delivered });
+    const forms = createForms();
+    formReader.buildClientFormConfig.callsFake(forms.buildClientFormConfig.bind(forms));
     const result = await schema();
     assert.equal(result.precision, 'form-config');
     const fields = result.schema.properties!.record.properties!.metadata.properties!;
@@ -335,10 +360,10 @@ describe('Email schema assistance', () => {
           },
         ],
       };
-      mock.config.recordSchema.enabled = false;
-      (global as any).FormsService.getForm.resolves({ branding: 'a', configuration: form });
-      const forms = new FormServices.Forms();
-      (global as any).FormsService.buildClientFormConfig.callsFake(forms.buildClientFormConfig.bind(forms));
+      fixture.config.recordSchema.enabled = false;
+      formReader.getForm.resolves({ branding: 'a', configuration: form });
+      const forms = createForms();
+      formReader.buildClientFormConfig.callsFake(forms.buildClientFormConfig.bind(forms));
       const result = await schema();
       assert.equal(result.precision, 'form-config');
       const metadata = result.schema.properties!.record.properties!.metadata;
@@ -357,54 +382,47 @@ describe('Email schema assistance', () => {
   }
 
   it('does no vocabulary reads for a schema fallback with many inline vocabulary fields', async () => {
-    const previous = (global as any).VocabularyService;
     const getEntries = sinon.stub().resolves({ entries: [], meta: { total: 0 } });
-    (global as any).VocabularyService = { getEntries };
-    try {
-      const form = {
-        name: 'vocabulary-form',
-        componentDefinitions: Array.from({ length: 30 }, (_, index) => ({
-          name: `field_${index}`,
-          constraints: index === 29 ? { authorization: { allowRoles: ['OtherRole'] } } : undefined,
-          component: { class: 'DropdownInputComponent', config: { inlineVocab: true, vocabRef: `vocab_${index}` } },
-        })),
-      };
-      mock.config.recordSchema.enabled = false;
-      (global as any).FormsService.getForm.resolves({ branding: 'a', configuration: form });
-      const forms = new FormServices.Forms();
-      (global as any).FormsService.buildClientFormConfig.callsFake(forms.buildClientFormConfig.bind(forms));
-      for (let request = 0; request < 2; request++) {
-        const result = await schema();
-        assert.equal(result.precision, 'form-config');
-        const fields = result.schema.properties!.record.properties!.metadata.properties!;
-        assert.equal(Object.keys(fields).length, 29);
-        assert.equal(Object.hasOwn(fields, 'field_29'), false);
-      }
-      sinon.assert.notCalled(getEntries);
-      // Ordinary client construction still hydrates by default.
-      await forms.buildClientFormConfig(form as any, 'edit', ['Admin'], null, {}, 'brand-a');
-      assert.equal(getEntries.callCount, 30);
-    } finally {
-      if (previous === undefined) delete (global as any).VocabularyService;
-      else (global as any).VocabularyService = previous;
+    const form = {
+      name: 'vocabulary-form',
+      componentDefinitions: Array.from({ length: 30 }, (_, index) => ({
+        name: `field_${index}`,
+        constraints: index === 29 ? { authorization: { allowRoles: ['OtherRole'] } } : undefined,
+        component: { class: 'DropdownInputComponent', config: { inlineVocab: true, vocabRef: `vocab_${index}` } },
+      })),
+    };
+    fixture.config.recordSchema.enabled = false;
+    formReader.getForm.resolves({ branding: 'a', configuration: form });
+    const forms = createForms(getEntries);
+    formReader.buildClientFormConfig.callsFake(forms.buildClientFormConfig.bind(forms));
+    for (let request = 0; request < 2; request++) {
+      const result = await schema();
+      assert.equal(result.precision, 'form-config');
+      const fields = result.schema.properties!.record.properties!.metadata.properties!;
+      assert.equal(Object.keys(fields).length, 29);
+      assert.equal(Object.hasOwn(fields, 'field_29'), false);
     }
+    sinon.assert.notCalled(getEntries);
+    // Ordinary client construction still hydrates by default.
+    await forms.buildClientFormConfig(form as any, 'edit', ['Admin'], null, {}, 'brand-a');
+    assert.equal(getEntries.callCount, 30);
   });
 
   it('returns none without disclosing foreign forms, and rejects foreign/unknown types before schema access', async () => {
     describe.resolves({ kind: 'unavailable' });
-    (global as any).FormsService.getForm.resolves({ branding: 'b', configuration: { fields: [{ name: 'SECRET' }] } });
+    formReader.getForm.resolves({ branding: 'b', configuration: { fields: [{ name: 'SECRET' }] } });
     assert.equal((await schema()).precision, 'none');
-    (global as any).RecordTypesService.get.returns(of({ name: 'rdmp', branding: 'b' }));
+    types.get.returns(of({ name: 'rdmp', branding: 'b' }));
     await assert.rejects(schema(), { code: 'UNKNOWN_RECORD_TYPE' });
-    (global as any).RecordTypesService.get.returns(of(undefined));
+    types.get.returns(of(undefined));
     await assert.rejects(schema(), { code: 'UNKNOWN_RECORD_TYPE' });
     assert.equal(describe.callCount, 1);
   });
   it('rejects malformed/unknown stages and caps the response', async () => {
-    await assert.rejects(emailContextSchema(brand, 'rdmp', caller, 'rdmp', 'missing'), {
+    await assert.rejects(emailContextSchema(ports(), brand, 'rdmp', caller, 'rdmp', 'missing'), {
       code: 'INVALID_SCHEMA_TARGET',
     });
-    await assert.rejects(emailContextSchema(brand, 'rdmp', caller, ['rdmp']), { code: 'INVALID_SCHEMA_TARGET' });
+    await assert.rejects(emailContextSchema(ports(), brand, 'rdmp', caller, ['rdmp']), { code: 'INVALID_SCHEMA_TARGET' });
     describe.resolves({ kind: 'resolved', document: { description: 'x'.repeat(MAX_EMAIL_SCHEMA_BYTES) } });
     await assert.rejects(schema(), { code: 'LENGTH_LIMIT' });
   });
@@ -415,7 +433,7 @@ describe('Email schema assistance', () => {
       optional
     );
   it('describes title and record URLs as optional editable strings for field discovery and sample generation', () => {
-    mock.config.emailnotification.settings.additionalContextRoots.push('title');
+    fixture.config.emailnotification.settings.additionalContextRoots.push('title');
     const schema = curatedEmailContextSchema(metadata);
     assert.deepEqual(schema.properties!.title, {
       type: 'string',
@@ -469,7 +487,7 @@ describe('Email schema assistance', () => {
   it('keeps the integration recordUrl root permissive, including additional context root configuration', () => {
     assert.deepEqual(curatedEmailContextSchema(metadata).properties!.recordUrl, {});
     assert.deepEqual(lint('{{recordUrl}} {{recordUrl.custom}}'), []);
-    mock.config.emailnotification.settings.additionalContextRoots.push('recordUrl');
+    fixture.config.emailnotification.settings.additionalContextRoots.push('recordUrl');
     assert.deepEqual(curatedEmailContextSchema(metadata).properties!.recordUrl, {
       type: 'object',
       properties: {},
@@ -624,7 +642,9 @@ describe('Email schema assistance', () => {
   it('reuses original policy ASTs from admin validation without parsing again or leaking placeholder ASTs', () => {
     const content = { subject: '{{oid}}', body: '{{record.metadata.titel}}', format: 'html' as const };
     const parsed: EmailTemplateAsts = {};
-    assert.deepEqual(new AdminServices.EmailTemplateAdmin().validate(content, parsed), []);
+    assert.deepEqual(new AdminServices.EmailTemplateAdmin({
+      config: ports().config, repository: unexpected, brand: async () => true, warn: unexpected,
+    }, { integrationConfig: async () => ({}), cleanupFailed: unexpected }).validate(content, parsed), []);
     const parse = sinon.spy(handlebarsInstance(), 'parse');
     const warnings = lintEmailTemplateSchema(
       content,
@@ -678,6 +698,9 @@ describe('Email schema assistance', () => {
 });
 
 describe('ET-07 preview frame capabilities', () => {
+  const frames = createEmailPreviewFrames();
+  const { issueEmailPreviewFrame, readEmailPreviewFrame } = frames;
+  after(() => frames.close());
   it('binds sanitized output to brand, user and session, ignores query HTML and bounds reuse', () => {
     const token = issueEmailPreviewFrame('a', 'admin', 'session', '<p style="color:red">Rendered</p>');
     for (const args of [

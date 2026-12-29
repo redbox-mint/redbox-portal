@@ -31,7 +31,7 @@ import demoRdmpDraft from './demoRdmp-1.0-draft';
  *
  * Moved out of @researchdatabox/redbox-core so the core ships pristine. The
  * framework-generated 'generated-view-only' form remains in core; everything
- * here is supplied to the portal via redbox-hook-dev's registerRedboxFormConfigs().
+ * here is supplied to the portal via the development extension.
  */
 export const FormConfigExports: Record<string, FormConfigFrame> = {
   ...manualForms,

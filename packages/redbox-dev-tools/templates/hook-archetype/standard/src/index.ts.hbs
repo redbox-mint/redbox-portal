@@ -1,55 +1,23 @@
-import '@researchdatabox/redbox-core';
-import { defineRedboxHook, type HookRegistrationMap } from '@researchdatabox/redbox-core';
-import type { FormConfigFrame } from '@researchdatabox/sails-ng-common';
-import type { HookRedboxControllers } from './api/controllers';
-import type { HookRedboxServices } from './api/services';
+import type { RedboxExtension } from '@researchdatabox/redbox-core/extensions';
+import { ExampleService } from './api/services';
+import { createStatus } from './api/controllers';
 import { brandingConfigurationDefaults } from './config/brandingConfigurationDefaults';
 import { reusableFormDefinitions } from './config/reusableFormDefinitions';
-import { MigrationExports, registerRedboxMigrations } from './migrations';
+import { FormConfigExports } from './form-config';
+import { migrateExample, bootstrapExample } from './migrations';
 
-export {};
-
-const hook = defineRedboxHook({
-  initialize(_sails, done) {
-    done();
-  },
-  routes() {
-    return {
-      before: {},
-      after: {
-        'GET /hooks/{{hookShortName}}/status': 'ExampleController.index'
-      }
-    };
-  },
-  configure() {},
-  defaults: {
-    __configKey__: {
-      _hookTimeout: 120000
-    },
-    policies: {}
-  },
-  registerRedboxConfig(): HookRegistrationMap {
-    return {
-      brandingConfigurationDefaults,
-      reusableFormDefinitions
-    };
-  },
-  registerRedboxControllers(): HookRedboxControllers {
-    return require('./api/controllers').ControllerExports as HookRedboxControllers;
-  },
-  registerRedboxServices(): HookRedboxServices {
-    return require('./api/services').ServiceExports as HookRedboxServices;
-  },
-  registerRedboxFormConfigs(): Record<string, FormConfigFrame> {
-    return require('./form-config').FormConfigExports as Record<string, FormConfigFrame>;
-  },
-  additionalExports: {
-    ControllerExports: require('./api/controllers').ControllerExports,
-    ServiceExports: require('./api/services').ServiceExports,
-    FormConfigExports: require('./form-config').FormConfigExports,
-    MigrationExports,
-    registerRedboxMigrations
-  }
-});
-
-module.exports = hook;
+export function registerRedboxExtension(): RedboxExtension {
+  const name = 'Example{{hookPascalName}}';
+  const handler = 'Status{{hookPascalName}}';
+  return {
+    apiVersion: 1,
+    config: { brandingConfigurationDefaults, reusableFormDefinitions },
+    forms: FormConfigExports,
+    modules: [{ name, create: () => new ExampleService() }],
+    handlers: [{ name: handler, requires: [name], create: createStatus }],
+    routes: [{ name: handler, method: 'get', path: '/hooks/{{hookShortName}}/status', handler, access: 'public' }],
+    migrations: [{ name: '20261023-{{hookShortName}}-named-query', requires: [name], run: migrateExample }],
+    bootstrap: [{ name: '{{hookPascalName}}Dashboard', requires: [name], run: bootstrapExample }],
+    views: ['views'], assets: ['assets'],
+  };
+}

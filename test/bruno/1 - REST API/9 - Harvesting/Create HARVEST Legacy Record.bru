@@ -16,6 +16,7 @@ headers {
 }
 
 script:pre-request {
+  require("./bruno-helpers.js").guard(bru, req);
   // Reuse harvestId if already set, else create one for legacy path
   var hid = bru.getEnvVar('harvestId');
   if(!hid) {

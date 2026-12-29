@@ -1,4 +1,4 @@
-import type { RecordRenditionJobRow, RecordRenditionJobState } from '@researchdatabox/redbox-core';
+import type { RecordRenditionJobRow, RecordRenditionJobState } from '@researchdatabox/redbox-core/extensions/storage';
 
 export const PDF_RENDITION_WORKER = 'pdf';
 export const PDF_PREFIX_PATTERN = /^[a-zA-Z0-9_-]{1,64}$/;

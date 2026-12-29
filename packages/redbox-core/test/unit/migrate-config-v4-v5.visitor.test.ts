@@ -16,23 +16,6 @@ describe('Migrate v4 to v5 Visitor', async () => {
   const relPath = path.relative(path.join(__dirname, 'packages/sails-ng-common'), __dirname);
 
   describe('full migration', async () => {
-    beforeEach(() => {
-      (globalThis as any).sails = { config: { auth: { defaultBrand: 'default' } } };
-      (globalThis as any).VocabularyService = {
-        getEntries: async () => ({
-          entries: [
-            { label: 'Open', value: 'open' },
-            { label: 'Closed', value: 'closed' },
-          ],
-        }),
-      };
-    });
-
-    afterEach(() => {
-      delete (globalThis as any).sails;
-      delete (globalThis as any).VocabularyService;
-    });
-
     // Full form config migration tests
     [
       {
@@ -1314,7 +1297,7 @@ describe('Migrate v4 to v5 Visitor', async () => {
     if (nameField.component?.class === 'ReusableComponent') {
       expect(nameField.component?.config?.componentDefinitions).to.have.length(1);
       expect(
-        (nameField.component?.config?.componentDefinitions[0].component.config as Record<string, unknown>)
+        (nameField.component?.config?.componentDefinitions?.[0].component.config as Record<string, unknown>)
           ?.requireSelection
       ).to.be.true;
     } else {
@@ -1325,7 +1308,7 @@ describe('Migrate v4 to v5 Visitor', async () => {
     if (emailField.component?.class === 'ReusableComponent') {
       expect(emailField.component?.config?.componentDefinitions).to.have.length(1);
       expect(
-        (emailField.component?.config?.componentDefinitions[0].component.config as Record<string, unknown>)?.readonly
+        (emailField.component?.config?.componentDefinitions?.[0].component.config as Record<string, unknown>)?.readonly
       ).to.be.true;
     } else {
       expect((emailField.component?.config as Record<string, unknown>)?.requireSelection).to.be.true;

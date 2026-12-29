@@ -11,4 +11,3 @@ BASE_DIR="${1}"
 # Copy the test resources to the correct places.
 echo "Copying test resources..."
 cp --recursive --verbose "${BASE_DIR}/test/resources/." "${BASE_DIR}/"
-cat "${BASE_DIR}/config/emailnotification.js"

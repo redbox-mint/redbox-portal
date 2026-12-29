@@ -1,7 +1,7 @@
 /**
  * Queue Config Interface
- * (sails.config.queue)
- * 
+ * (configuration.queue)
+ *
  * Queue service configuration.
  */
 

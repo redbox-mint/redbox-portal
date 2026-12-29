@@ -1,3 +1,4 @@
+import { HttpErrorResponse } from '@angular/common/http';
 import { CommonModule } from '@angular/common';
 import { A11yModule, CdkTrapFocus } from '@angular/cdk/a11y';
 import { HttpRequest, provideHttpClient } from '@angular/common/http';
@@ -6,12 +7,37 @@ import { AdminPagerComponent, AdminDiscardDialogComponent, AdminModalDirective, 
 import { By } from '@angular/platform-browser';
 import { TestBed, ComponentFixture, fakeAsync, tick } from '@angular/core/testing';
 import { ManageUsersComponent } from './manage-users.component';
-import { ApplicationRef, ChangeDetectorRef, InjectionToken, Injector, NgZone, runInInjectionContext } from '@angular/core';
+import { ApplicationRef, Directive, inject, ChangeDetectorRef, InjectionToken, Injector, NgZone, runInInjectionContext } from '@angular/core';
 import { APP_BASE_HREF } from '@angular/common';
 import { FormsModule, FormBuilder, ReactiveFormsModule } from '@angular/forms';
 import { UtilityService, LoggerService, TranslationService, ConfigService, UserService, I18NextPipe, AdminDatePipe } from '@researchdatabox/portal-ng-common';
 import { getStubConfigService, getStubTranslationService, getStubUserService } from '@researchdatabox/portal-ng-common';
-import { ModalModule } from 'ngx-bootstrap/modal';
+import { ModalDirective, ModalModule } from 'ngx-bootstrap/modal';
+
+// Subscribe at creation, before the scheduled initial show or any close action.
+@Directive({ selector: '[bsModal]', standalone: true })
+class ModalLifetime {
+  readonly modal = inject(ModalDirective);
+  readonly shown = new Promise<void>(resolve => this.modal.onShown.subscribe(() => resolve()));
+  readonly hidden = new Promise<void>(resolve => this.modal.onHidden.subscribe(() => resolve()));
+
+  async close(): Promise<void> {
+    await this.shown;
+    if (this.modal.isShown) this.modal.hide();
+    await this.hidden;
+  }
+}
+
+function dialog(
+  fixture: ComponentFixture<ManageUsersComponent>,
+  key: 'userDetailsModal' | 'userNewModal' | 'userActionModal' | 'userAuditModal',
+): ModalLifetime {
+  if (!fixture.componentInstance[key]) fixture.debugElement.injector.get(ChangeDetectorRef).detectChanges();
+  const modal = fixture.componentInstance[key];
+  return fixture.debugElement.queryAll(By.directive(ModalLifetime))
+    .map(element => element.injector.get(ModalLifetime))
+    .find(lifetime => lifetime.modal === modal)!;
+}
 
 let configService: any;
 let userService: any;
@@ -144,7 +170,7 @@ describe('ManageUsersComponent', () => {
       declarations: [
         ManageUsersComponent
       ],
-      imports: [AdminPagerComponent, AdminDiscardDialogComponent, AdminModalDirective, CommonModule, A11yModule, AdminCountPipe,
+      imports: [ModalLifetime, AdminPagerComponent, AdminDiscardDialogComponent, AdminModalDirective, CommonModule, A11yModule, AdminCountPipe,
         FormsModule,
         ReactiveFormsModule,
         I18NextPipe,
@@ -186,20 +212,11 @@ describe('ManageUsersComponent', () => {
 
   afterEach(async () => {
     for (const fixture of fixtures) {
-      await fixture.whenStable();
-      // Let ngx-bootstrap finish its deferred initial show before tearing down its injector.
-      await new Promise(resolve => setTimeout(resolve, 350));
-      const app = fixture.componentInstance;
-      app.confirmDiscard = null;
-      app.pendingUserAction = null;
-      app.hideDetailsModal(true);
-      app.onDetailsModalHidden();
-      app.hideNewUserModal(true);
-      app.onNewUserHidden();
-      app.hideLinkModal();
-      app.onLinkModalHidden();
-      app.hideAuditModal();
-      app.onAuditModalHidden();
+      if (fixture.componentRef.hostView.destroyed) continue;
+      // The confirmation is rendered after its parent editor.
+      for (const element of fixture.debugElement.queryAll(By.directive(ModalLifetime)).reverse()) {
+        await element.injector.get(ModalLifetime).close();
+      }
       await fixture.whenStable();
       fixture.destroy();
     }
@@ -617,6 +634,7 @@ describe('ManageUsersComponent', () => {
     const {fixture, app} = await createComponent();
     app.editUser('admin');
     fixture.detectChanges();
+    await dialog(fixture, 'userDetailsModal').shown;
     const generate = spyOn(userService, 'genKey').and.resolveTo({status: true, message: 'generated-token'});
     const revoke = spyOn(userService, 'revokeKey').and.resolveTo({status: true, message: 'revoked'});
 
@@ -630,7 +648,11 @@ describe('ManageUsersComponent', () => {
     expect(document.body.querySelector('.mu-token-display')?.textContent).toContain('generated-token');
 
     app.requestUserAction('revoke', app.currentUser!);
+    fixture.detectChanges();
+    await dialog(fixture, 'userActionModal').shown;
+    const closed = dialog(fixture, 'userActionModal').hidden;
     await app.confirmUserAction();
+    await closed;
     await fixture.whenStable();
     fixture.detectChanges();
     expect(revoke).toHaveBeenCalledOnceWith('ABC123');
@@ -642,6 +664,8 @@ describe('ManageUsersComponent', () => {
   it('keeps the current token and reports an API key failure', async () => {
     const {fixture, app} = await createComponent();
     app.editUser('admin');
+    fixture.detectChanges();
+    await dialog(fixture, 'userDetailsModal').shown;
     app.currentUser!.token = 'existing-token';
     spyOn(userService, 'genKey').and.resolveTo({status: false, message: 'Generation denied'});
     spyOn(userService, 'revokeKey').and.resolveTo({status: false, message: 'Revocation denied'});
@@ -653,6 +677,8 @@ describe('ManageUsersComponent', () => {
     expect(app.updateDetailsMsgType).toBe('danger');
 
     app.requestUserAction('revoke', app.currentUser!);
+    fixture.detectChanges();
+    await dialog(fixture, 'userActionModal').shown;
     await app.confirmUserAction();
     await fixture.whenStable();
     expect(app.currentUser?.token).toBe('existing-token');
@@ -680,6 +706,7 @@ describe('ManageUsersComponent', () => {
       .find(item => item.textContent?.includes('manage-users-audit-action'))!;
     button.click();
     fixture.detectChanges();
+    await dialog(fixture, 'userAuditModal').shown;
     await fixture.whenStable();
     fixture.detectChanges();
     expect(fixture.nativeElement.textContent).toContain('manage-users-audit-loading');
@@ -694,10 +721,16 @@ describe('ManageUsersComponent', () => {
     fixture.detectChanges();
     expect(fixture.nativeElement.textContent).toContain('manage-users-audit-truncated');
 
-    userService.getUserAudit.and.rejectWith(new Error('failed'));
+    const logError = spyOn(TestBed.inject(LoggerService), 'error');
+    const auditFailure = new Error('failed');
+    userService.getUserAudit.and.rejectWith(auditFailure);
     await app.viewAudit(usersData[0] as any);
     fixture.detectChanges();
     expect(fixture.nativeElement.textContent).toContain('failed');
+    expect(logError.calls.allArgs()).toEqual([
+      ['Failed to load user audit:', auditFailure],
+    ]);
+    expect(logError.calls.argsFor(0)[1]).toBe(auditFailure);
   });
 
   it('should expand raw audit details and show the technical data heading', async () => {
@@ -706,6 +739,7 @@ describe('ManageUsersComponent', () => {
     app.isAuditModalShown = true;
     app.auditRecords = [auditRecords[0] as any];
     fixture.detectChanges();
+    await dialog(fixture, 'userAuditModal').shown;
     await fixture.whenStable();
     fixture.detectChanges();
 
@@ -767,6 +801,7 @@ describe('ManageUsersComponent', () => {
     app.setupForms(false);
     app.isDetailsModalShown = true;
     fixture.detectChanges();
+    await dialog(fixture, 'userDetailsModal').shown;
     await fixture.whenStable();
     fixture.detectChanges();
 
@@ -842,7 +877,9 @@ describe('ManageUsersComponent', () => {
         }
       }
     }
-    app.newUser(); fixture.detectChanges(); fixture.debugElement.injector.get(ChangeDetectorRef).detectChanges(); await fixture.whenStable(); fixture.detectChanges(); fixture.debugElement.injector.get(ChangeDetectorRef).detectChanges();
+    app.newUser(); fixture.detectChanges(); fixture.debugElement.injector.get(ChangeDetectorRef).detectChanges();
+    await dialog(fixture, 'userNewModal').shown;
+    await fixture.whenStable(); fixture.detectChanges(); fixture.debugElement.injector.get(ChangeDetectorRef).detectChanges();
     app.submitted = false; app.newUserForm!.markAsUntouched(); fixture.detectChanges(); fixture.debugElement.injector.get(ChangeDetectorRef).detectChanges();
     expect(fixture.nativeElement.querySelector('#newform-username').getAttribute('aria-describedby')).toBeNull();
     checkReferences();
@@ -850,8 +887,11 @@ describe('ManageUsersComponent', () => {
     expect(fixture.nativeElement.querySelector('#newform-password').getAttribute('aria-describedby')).toBe('newform-password-error');
     checkReferences();
     app.newUserForm!.get('passwords.confirmPassword')!.markAsTouched(); fixture.detectChanges(); fixture.debugElement.injector.get(ChangeDetectorRef).detectChanges(); checkReferences();
-    app.hideNewUserModal(); fixture.detectChanges(); fixture.debugElement.injector.get(ChangeDetectorRef).detectChanges(); await fixture.whenStable();
-    app.editUser('admin'); fixture.detectChanges(); fixture.debugElement.injector.get(ChangeDetectorRef).detectChanges(); await fixture.whenStable(); fixture.detectChanges(); fixture.debugElement.injector.get(ChangeDetectorRef).detectChanges();
+    const closed = dialog(fixture, 'userNewModal').hidden;
+    app.hideNewUserModal(); fixture.detectChanges(); fixture.debugElement.injector.get(ChangeDetectorRef).detectChanges(); await closed; await fixture.whenStable();
+    app.editUser('admin'); fixture.detectChanges(); fixture.debugElement.injector.get(ChangeDetectorRef).detectChanges();
+    await dialog(fixture, 'userDetailsModal').shown;
+    await fixture.whenStable(); fixture.detectChanges(); fixture.debugElement.injector.get(ChangeDetectorRef).detectChanges();
     app.submitted = false; app.updateUserForm!.markAsUntouched(); fixture.detectChanges(); fixture.debugElement.injector.get(ChangeDetectorRef).detectChanges();
     expect(fixture.nativeElement.querySelector('#detailsform-name').getAttribute('aria-describedby')).toBeNull();
     checkReferences();
@@ -861,7 +901,9 @@ describe('ManageUsersComponent', () => {
 
   it('links invalid fields to their errors and focuses the first invalid field in both user forms', async () => {
     const { fixture, app } = await createComponent();
-    app.newUser(); fixture.detectChanges(); await fixture.whenStable(); fixture.detectChanges();
+    app.newUser(); fixture.detectChanges();
+    await dialog(fixture, 'userNewModal').shown;
+    await fixture.whenStable(); fixture.detectChanges();
     await app.newUserSubmit({} as any, false);
     fixture.detectChanges();
     const username: HTMLInputElement = fixture.nativeElement.querySelector('#newform-username');
@@ -876,7 +918,9 @@ describe('ManageUsersComponent', () => {
     for (const id of password.getAttribute('aria-describedby')!.split(' ')) expect(fixture.nativeElement.querySelector('#' + id)).not.toBeNull();
     const hidden = new Promise<void>(resolve => app.userNewModal!.onHidden.subscribe(() => resolve()));
     app.hideNewUserModal(true); fixture.detectChanges(); await hidden; await fixture.whenStable();
-    app.editUser('admin'); fixture.detectChanges(); await fixture.whenStable(); fixture.detectChanges();
+    app.editUser('admin'); fixture.detectChanges();
+    await dialog(fixture, 'userDetailsModal').shown;
+    await fixture.whenStable(); fixture.detectChanges();
     app.updateUserForm!.get('name')!.setValue('');
     await app.updateUserSubmit({} as any, false); fixture.detectChanges();
     const name: HTMLInputElement = fixture.nativeElement.querySelector('#detailsform-name');
@@ -990,12 +1034,15 @@ describe('ManageUsersComponent', () => {
     expect(app.linkMsgType).toBe('warning');
     expect(app.linkMsg).toBe('No matching accounts found.');
 
-    (userService.searchLinkCandidates as jasmine.Spy).and.rejectWith(new Error('search failed'));
+    const logError = spyOn(TestBed.inject(LoggerService), 'error');
+    const searchFailure = new Error('search failed');
+    (userService.searchLinkCandidates as jasmine.Spy).and.rejectWith(searchFailure);
     await app.searchCandidates();
     expect(app.linkMsgType).toBe('danger');
     expect(app.linkMsg).toBe('Failed to search accounts.');
 
-    spyOn(userService, 'getUserLinks').and.rejectWith(new Error('load failed'));
+    const refreshFailure = new Error('load failed');
+    spyOn(userService, 'getUserLinks').and.rejectWith(refreshFailure);
     await app.refreshLinkModalData();
     expect(app.linkMsg).toBe('load failed');
     expect(app.linkedAccounts).toEqual([]);
@@ -1007,6 +1054,12 @@ describe('ManageUsersComponent', () => {
     app.selectedLinkCandidate = { id: 'ALIAS123', username: 'alias' } as any;
     await app.submitLink();
     expect(app.linkMsg).toBe('link failed');
+    expect(logError.calls.allArgs()).toEqual([
+      ['Failed to search link candidates:', searchFailure],
+      ['Failed to load linked accounts:', refreshFailure],
+    ]);
+    expect(logError.calls.argsFor(0)[1]).toBe(searchFailure);
+    expect(logError.calls.argsFor(1)[1]).toBe(refreshFailure);
   });
 
   it('should derive audit titles, actors, toggle labels, and raw content', async () => {
@@ -1033,7 +1086,9 @@ describe('ManageUsersComponent', () => {
     const app = createBareComponent();
     app.allUsers = usersData as any;
     app.filteredUsers = usersData as any;
-    (userService.getUserAudit as jasmine.Spy).and.rejectWith(new Error('audit failed'));
+    const logError = spyOn(TestBed.inject(LoggerService), 'error');
+    const auditFailure = new Error('audit failed');
+    (userService.getUserAudit as jasmine.Spy).and.rejectWith(auditFailure);
 
     await app.viewAudit(usersData[0] as any);
 
@@ -1041,6 +1096,10 @@ describe('ManageUsersComponent', () => {
     expect(app.auditRecords).toEqual([]);
     expect(app.auditSummary).toEqual({ returnedCount: 0, truncated: false });
     expect(app.isAuditLoading).toBeFalse();
+    expect(logError.calls.allArgs()).toEqual([
+      ['Failed to load user audit:', auditFailure],
+    ]);
+    expect(logError.calls.argsFor(0)[1]).toBe(auditFailure);
     expect(app.getAuditDetailsLabel({ action: 'logout', details: 'fallback', actor: { username: 'admin' } } as any)).toBe('User logged out');
     expect(app.getAuditDetailsLabel({ action: 'disable-user', details: 'fallback', actor: { username: 'admin' } } as any)).toBe('Admin disabled this account');
     expect(app.getAuditDetailsLabel({ action: 'enable-user', details: 'fallback', actor: { username: 'admin' } } as any)).toBe('Admin enabled this account');
@@ -1225,13 +1284,19 @@ describe('ManageUsersComponent', () => {
 
   it('suspends the edit trap while confirming and closes only the confirmation on Escape', async () => {
     const { fixture, app } = await createComponent();
-    app.editUser('admin'); fixture.detectChanges(); await fixture.whenStable();
-    app.requestUserAction('disable', app.currentUser!); fixture.detectChanges(); await fixture.whenStable(); fixture.detectChanges();
+    app.editUser('admin'); fixture.detectChanges();
+    await dialog(fixture, 'userDetailsModal').shown;
+    await fixture.whenStable();
+    app.requestUserAction('disable', app.currentUser!); fixture.detectChanges();
+    await dialog(fixture, 'userActionModal').shown;
+    await fixture.whenStable(); fixture.detectChanges();
     const details = fixture.nativeElement.querySelector('[aria-labelledby="edit-user-title"]');
     expect(details.inert).toBeTrue();
     const traps = fixture.debugElement.queryAll(By.directive(CdkTrapFocus)).map(el => el.injector.get(CdkTrapFocus));
     expect(traps.filter(trap => trap.enabled).length).toBe(1);
+    const closed = dialog(fixture, 'userActionModal').hidden;
     fixture.nativeElement.querySelector('[aria-labelledby="user-action-title"]').dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    await closed;
     fixture.detectChanges(); await fixture.whenStable(); fixture.detectChanges();
     expect(app.pendingUserAction).toBeNull();
     expect(app.isDetailsModalShown).toBeTrue();
@@ -1316,9 +1381,141 @@ describe('ManageUsersComponent', () => {
     expect(fixture.nativeElement.querySelector('tbody').textContent).toContain('06/11/2026');
     expect(fixture.nativeElement.querySelector('tbody').textContent).toContain('admin-users-never');
     app.editUser('admin'); fixture.detectChanges(); fixture.debugElement.injector.get(ChangeDetectorRef).detectChanges();
+    await dialog(fixture, 'userDetailsModal').shown;
     await fixture.whenStable(); fixture.detectChanges(); fixture.debugElement.injector.get(ChangeDetectorRef).detectChanges();
     expect(document.activeElement?.id).toBe('detailsform-name');
     expect(fixture.nativeElement.querySelector('.modal-body').textContent).toContain('06/11/2026');
   });
 
+
+  for (const status of [0, 400, 403, 500]) {
+    for (const shape of ['message', 'errors', 'fallback']) {
+      it(`preserves changes after a rejected save (${status}, ${shape})`, async () => {
+        const detail = 'Rejected operation';
+        const expected = shape === 'fallback' ? translationService.t('admin-users-action-error') : detail;
+        const failure = new HttpErrorResponse({
+          status,
+          error: shape === 'message' ? { message: detail } : shape === 'errors' ? { errors: [{ detail }] } : status === 0 ? new ProgressEvent('error') : null
+        });
+        const app = createBareComponent();
+        const user = cloneTestData(usersData[0]);
+        app.currentUser = user;
+        const before = cloneTestData(user);
+        app.isDetailsModalShown = true;
+        app.isNewUserModalShown = true;
+        const refresh = spyOn(app, 'refreshUsers');
+        for (const action of ['updateUserDetails', 'addLocalUser', 'genKey', 'revokeKey', 'disableUser', 'enableUser']) {
+          userService[action] = jasmine.createSpy(action).and.rejectWith(failure);
+        }
+        const untouched = () => {
+          expect(app.showToken).toBeFalse();
+          expect(app.currentUser).toBe(user);
+          expect(user).toEqual(before);
+          expect(refresh).not.toHaveBeenCalled();
+        };
+        app.setUpdateMessage('', '');
+        await app.updateUserSubmit(user as any, true);
+        expect(userService.updateUserDetails).toHaveBeenCalledOnceWith(user.userid, jasmine.any(Object));
+        expect(app.updateDetailsMsgType).toBe('danger');
+        untouched();
+        expect(app.updateDetailsMsg).toBe(expected);
+        expect(app.isDetailsModalShown).toBeTrue();
+        app.setNewUserMessage('', '');
+        await app.newUserSubmit(user as any, true);
+        expect(userService.addLocalUser).toHaveBeenCalledOnceWith(user.username, jasmine.any(Object));
+        expect(app.newUserMsgType).toBe('danger');
+        untouched();
+        expect(app.newUserMsg).toBe(expected);
+        expect(app.isNewUserModalShown).toBeTrue();
+        for (const action of ['disableUser', 'enableUser'] as const) {
+          app.setUpdateMessage('', '');
+          await app[action](user as any);
+          expect(userService[action]).toHaveBeenCalledOnceWith(user.id);
+          expect(app.updateDetailsMsgType).toBe('danger');
+          untouched();
+          expect(app.updateDetailsMsg).toBe(expected);
+        }
+        app.setUpdateMessage('', '');
+        await app.genKey(user.id);
+        expect(userService.genKey).toHaveBeenCalledOnceWith(user.id);
+        expect(app.updateDetailsMsgType).toBe('danger');
+        untouched();
+        expect(app.updateDetailsMsg).toBe(expected);
+        expect(app.keyPending).toBeFalse();
+        for (const kind of ['revoke', 'disable'] as const) {
+          const operation = kind === 'revoke' ? userService.revokeKey : userService.disableUser;
+          operation.calls.reset();
+          app.requestUserAction(kind, user);
+          expect(app.actionError).toBe('');
+          expect(operation).not.toHaveBeenCalled();
+          await app.confirmUserAction();
+          expect(operation).toHaveBeenCalledOnceWith(user.id);
+          expect(app.pendingUserAction?.kind).toBe(kind);
+          untouched();
+          expect(app.actionError).toBe(expected);
+          expect(app.actionPending).toBeFalse();
+          expect(app.pendingUserAction?.user).toBe(user);
+        }
+        expect(app.currentUser).toBe(user);
+        expect(user).toEqual(before);
+        expect(refresh).not.toHaveBeenCalled();
+      });
+    }
+  }
+
+  it('keeps the list error after successful edits and creation when refreshing fails', async () => {
+    const app = createBareComponent();
+    const user = cloneTestData(usersData[0]);
+    const update = spyOn(userService, 'updateUserDetails').and.resolveTo({ status: true });
+    const create = spyOn(userService, 'addLocalUser').and.resolveTo({ status: true });
+    const refresh = spyOn(app, 'refreshUsers').and.callFake(async () => {
+      app.setUpdateMessage(translationService.t('admin-users-load-error'), 'danger');
+      throw new Error('Refresh failed');
+    });
+    const closeDetails = spyOn(app, 'hideDetailsModal');
+    const closeNew = spyOn(app, 'hideNewUserModal');
+    await app.updateUserSubmit(user, true);
+    expect(update).toHaveBeenCalledOnceWith(user.userid, jasmine.any(Object));
+    expect(closeDetails).toHaveBeenCalledOnceWith(true);
+    expect(app.updateDetailsMsg).toBe(translationService.t('admin-users-load-error'));
+    expect(app.updateDetailsMsgType).toBe('danger');
+    app.setUpdateMessage('', '');
+    app.setNewUserMessage('Previous error', 'danger');
+    await app.newUserSubmit(user, true);
+    expect(create).toHaveBeenCalledOnceWith(user.username, jasmine.any(Object));
+    expect(closeNew).toHaveBeenCalledOnceWith(true);
+    expect(app.newUserMsg).toBe('');
+    expect(app.updateDetailsMsg).toBe(translationService.t('admin-users-load-error'));
+    expect(app.updateDetailsMsgType).toBe('danger');
+    expect(refresh).toHaveBeenCalledTimes(2);
+  });
+
+  it('keeps the new editor intact when a previous key request settles', async () => {
+    const app = createBareComponent();
+    const generate = spyOn(userService, 'genKey');
+    const refresh = spyOn(app, 'refreshUsers').and.resolveTo();
+    for (const rejected of [true, false]) {
+      let finish!: () => void;
+      generate.and.returnValue(new Promise((resolve, reject) => {
+        finish = () => rejected ? reject(new Error('Late failure')) : resolve({ status: true, message: 'Late result' });
+      }));
+      app.currentUser = usersData[0];
+      const pending = app.genKey(usersData[0].id);
+      expect(app.keyPending).toBeTrue();
+      const next = cloneTestData(usersData[1]);
+      const before = cloneTestData(next);
+      app.currentUser = next;
+      app.setUpdateMessage('Current editor', 'info');
+      finish();
+      await pending;
+      expect(app.keyPending).toBeFalse();
+      expect(app.currentUser).toBe(next);
+      expect(next).toEqual(before);
+      expect(app.showToken).toBeFalse();
+      expect(app.updateDetailsMsg).toBe('Current editor');
+      expect(app.updateDetailsMsgType).toBe('info');
+    }
+    expect(generate).toHaveBeenCalledTimes(2);
+    expect(refresh).toHaveBeenCalledTimes(1);
+  });
 });

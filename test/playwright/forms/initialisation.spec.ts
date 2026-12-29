@@ -28,28 +28,38 @@ test('F01 initialisation modes hydrate defaults, stored values and a read-only f
   await expect(field(adminPage, 'Calculated description')).toHaveValue('Initial title / calculated');
   await expect(field(adminPage, 'RDMP')).toHaveValue('Translated field');
   const owned = await records.create('e2e-initialisation-modes', { title: 'Stored title', translated: 'Stored translated field' });
-  // The fields become visible before provenance finishes loading. Let each
-  // document finish its own request before reloading or switching modes.
-  const loadRecord = async (navigate: () => Promise<unknown>) => {
+  const origin = new URL(adminPage.url()).origin;
+  const record = '/default/rdmp/record';
+  const oid = encodeURIComponent(owned.oid);
+  // The fields can be visible while the saved form is still loading provenance.
+  const openSaved = async (navigate: () => Promise<unknown>) => {
     const [response] = await Promise.all([
-      adminPage.waitForResponse(`/default/rdmp/record/${owned.oid}/generation-provenance`),
+      adminPage.waitForResponse(async response => {
+        const url = new URL(response.url());
+        if (response.request().method() !== 'GET' || url.origin !== origin) return false;
+        if (url.pathname === `${record}/form/auto/${oid}`) {
+          return !response.ok() || (await response.json()).meta.generationEnabled === false;
+        }
+        return url.pathname === `${record}/${oid}/generation-provenance`;
+      }),
       navigate(),
     ]);
-    expect(response.ok()).toBeTruthy();
+    if (!response.ok()) throw new Error(`Saved form request failed: HTTP ${response.status()}`);
     expect(await response.finished()).toBeNull();
+    await response.body();
   };
-  await loadRecord(() => adminPage.goto(`/default/rdmp/record/edit/${owned.oid}`));
+  await openSaved(() => adminPage.goto(`/default/rdmp/record/edit/${owned.oid}`));
   await expect(field(adminPage, 'Title')).toHaveValue('Stored title');
   await expect(field(adminPage, 'Calculated description')).toHaveValue('Stored title / calculated');
-  await loadRecord(() => adminPage.reload());
+  await openSaved(() => adminPage.reload());
   await expect(field(adminPage, 'Title')).toHaveValue('Stored title');
-  await loadRecord(() => adminPage.goto(`/default/rdmp/record/view/${owned.oid}`));
+  await openSaved(() => adminPage.goto(`/default/rdmp/record/view/${owned.oid}`));
   const form = adminPage.locator('redbox-form');
   await expect(form).toContainText('Stored title');
   await expect(form).toContainText('Stored translated field');
   await expect(form.locator('input, textarea, select')).toHaveCount(0);
   await expect(form.getByRole('button', { name: 'Save', exact: true })).toHaveCount(0);
-  await loadRecord(() => adminPage.reload());
+  await openSaved(() => adminPage.reload());
   await expect(form).toContainText('Stored title');
   await expect(form.locator('input, textarea, select')).toHaveCount(0);
 });

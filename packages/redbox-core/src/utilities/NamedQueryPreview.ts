@@ -91,6 +91,7 @@ export function previewDeadlineIssue(definition: Record<string, unknown>): strin
   if (definition.expandRelations === true) return 'Relation expansion cannot guarantee a database deadline in preview.';
   if (Array.isArray(definition.relatedRecordFilters) && definition.relatedRecordFilters.length)
     return 'Related-filter reads cannot guarantee a database deadline in preview.';
+  return undefined;
 }
 
 export class NamedQueryAssistanceError extends Error {

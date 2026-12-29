@@ -33,3 +33,7 @@ tests {
     expect(res.getBody().diagnostics.some(item => item.code === "OPTIONAL_UNGUARDED" && item.severity === "warning")).to.equal(true);
   });
 }
+
+script:post-response {
+  require("./bruno-helpers.js").capture(bru, req, res, "emailAdminCookie", "rotate");
+}

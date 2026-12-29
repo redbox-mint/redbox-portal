@@ -1,0 +1,49 @@
+meta {
+  name: 14 - Report Config - CSRF session login
+  type: http
+  seq: 12.5
+}
+
+post {
+  url: {{host}}/user/login_local
+  body: json
+  auth: none
+}
+
+headers {
+  X-Source: jsclient
+  Content-Type: application/json
+  Accept: application/json
+  X-CSRF-Token: {{reportEditorCsrf}}
+}
+
+body:json {
+  {
+    "username": "admin",
+    "password": "rbadmin",
+    "branding": "default",
+    "portal": "rdmp"
+  }
+}
+
+script:pre-request {
+  bru.setVar("reportEditorAuthenticated", false);
+  if (!bru.getVar("reportEditorCsrf")) throw new Error("Login CSRF seed required");
+  require("./bruno-helpers.js").setCookies({ bru, req, bruCookieVar: "reportEditorCookie" });
+
+}
+
+tests {
+  test("Authenticates the brand Admin", () => {
+    expect(res.getStatus()).to.equal(200);
+    expect(res.getBody().user.username).to.equal("admin");
+  });
+}
+
+script:post-response {
+  const helper = require("./bruno-helpers.js");
+  helper.clear(bru, "reportEditorCookie");
+  helper.capture(bru, req, res, "reportEditorCookie", "login");
+  bru.setVar("reportEditorAuthenticated", res.getStatus() === 200 && !!res.getBody()?.user);
+  bru.setVar("reportEditorCsrf", "");
+}

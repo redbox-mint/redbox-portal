@@ -36,3 +36,7 @@ tests {
       expect(jsonData.impact).to.have.property('recordsRewritten');
   });
 }
+
+script:pre-request {
+  require("./bruno-helpers.js").guard(bru, req);
+}

@@ -35,3 +35,7 @@ tests {
       expect(viewUsers).to.include("user");
   });
 }
+
+script:pre-request {
+  require("./bruno-helpers.js").guard(bru, req);
+}

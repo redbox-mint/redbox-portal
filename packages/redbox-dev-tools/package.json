@@ -23,8 +23,8 @@
     "README.md"
   ],
   "scripts": {
-    "build": "tsc",
-    "test": "TS_NODE_PROJECT=test/tsconfig.json node --no-experimental-strip-types -r ts-node/register ./node_modules/mocha/bin/mocha.js --config .mocharc.js --exit"
+    "build": "rm -rf dist && tsc",
+    "test": "TS_NODE_PROJECT=test/tsconfig.json mocha --node-option no-experimental-strip-types --require ts-node/register --config .mocharc.js --exit"
   },
   "repository": {
     "type": "git",

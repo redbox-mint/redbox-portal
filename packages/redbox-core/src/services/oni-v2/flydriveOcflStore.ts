@@ -1,4 +1,5 @@
 import { PassThrough, Readable, Writable } from 'node:stream';
+import { finished } from 'node:stream/promises';
 import { ReadableStream, WritableStream } from 'node:stream/web';
 import { posix as pathPosix, relative } from 'node:path';
 import type { Services as StorageManagerServices } from '../StorageManagerService';
@@ -50,7 +51,11 @@ async function listDiskEntries(
 }
 
 function normalizePrefix(prefix = ''): string {
-  return String(prefix).replace(/^\/+|\/+$/g, '');
+  const value = String(prefix).replace(/^\/+|\/+$/g, '');
+  if (value.includes('\\') || value.includes('\0') || value.split('/').includes('..')) {
+    throw new Error('OCFL keys must stay within their configured storage prefix');
+  }
+  return value;
 }
 
 function encodeFlydriveKey(key: string): string {
@@ -72,6 +77,9 @@ function decodeKey(filePath: string, options: { preserveEquals?: boolean } = {})
 
 function withPrefix(prefix: string, filePath: string, options: { preserveEquals?: boolean } = {}): string {
   const key = normalizeKey(filePath, options);
+  if ([prefix, key].some(value => value.includes('\\') || value.includes('\0') || value.split('/').includes('..'))) {
+    throw new Error('OCFL keys must stay within their configured storage prefix');
+  }
   if (!prefix) {
     return key;
   }
@@ -162,7 +170,9 @@ export function createStorageManagerOcflStoreClass(
       this.disk = options.disk;
       const keyEncoding = options.keyEncoding ?? 'flydrive';
       const underlyingDriver = (options.disk as DiskWithDriver).driver;
-      // FlyDrive's normalizer rejects both '%' (encoded markers) and '=' (raw markers).
+      // Both encodings may contain characters rejected by Disk's URL-oriented
+      // normalizer (including the percent signs in the existing encoded layout).
+      // Retain the on-disk representation and use the owned driver's key API.
       this.ioDisk = underlyingDriver ?? options.disk;
       this.root = options.root;
       this.workspace = options.workspace;
@@ -233,11 +243,11 @@ export function createStorageManagerOcflStoreClass(
       throw toError('ENOENT', filePath);
     }
 
-    async createReadStream(filePath: string): Promise<NodeJS.ReadableStream> {
+    async createReadStream(filePath: string): Promise<Readable> {
       return this.ioDisk.getStream(this.keyFor(filePath));
     }
 
-    async createWriteStream(filePath: string): Promise<NodeJS.WritableStream> {
+    async createWriteStream(filePath: string): Promise<Writable> {
       const key = this.keyFor(filePath);
       const uploadStream = new PassThrough();
       const upload = this.ioDisk.putStream(key, uploadStream);
@@ -254,7 +264,12 @@ export function createStorageManagerOcflStoreClass(
         },
         destroy(error: Error | null, callback: (error?: Error | null) => void) {
           uploadStream.destroy(error ?? undefined);
-          callback(error);
+          // Stream destruction is not proof that the disk finished abort cleanup.
+          // Keep pipeline/Web Writable completion joined to the actual upload.
+          upload.then(
+            () => callback(error),
+            reason => callback(error ?? (reason instanceof Error ? reason : new Error(String(reason))))
+          );
         },
       });
       upload.catch(error => writable.destroy(error instanceof Error ? error : new Error(String(error))));
@@ -262,11 +277,22 @@ export function createStorageManagerOcflStoreClass(
     }
 
     async createReadable(filePath: string): Promise<ReadableStream> {
-      return Readable.toWeb(await this.ioDisk.getStream(this.keyFor(filePath)));
+      return Readable.toWeb(await this.createReadStream(filePath));
     }
 
     async createWritable(filePath: string): Promise<WritableStream> {
-      return Writable.toWeb(await this.createWriteStream(filePath) as Writable);
+      const writable = await this.createWriteStream(filePath);
+      const writer = Writable.toWeb(writable).getWriter();
+      return new WritableStream({
+        write: chunk => writer.write(chunk),
+        close: () => writer.close(),
+        abort: async reason => {
+          // Node's toWeb abort resolves before _destroy's callback. Join that
+          // callback as well so OCFL cannot release an upload still cleaning up.
+          const completion = finished(writable).catch(() => {});
+          try { await writer.abort(reason); } finally { await completion; }
+        },
+      });
     }
 
     async readFile(

@@ -9,6 +9,7 @@
             "chai"
         ]
     },
+    "files": ["../src/http/express/sessionData.ts"],
     "include": [
         "./**/*.ts",
         "./**/*.d.ts",

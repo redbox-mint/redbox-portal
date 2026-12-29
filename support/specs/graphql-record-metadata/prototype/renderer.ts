@@ -67,6 +67,12 @@ export function fromTree(node: ContractNode): ReadShape {
       const then = fromTree(node.thenNode);
       return node.elseNode ? merge(then, fromTree(node.elseNode)) : then;
     }
+    case 'union':
+      // Match the non-null anyOf branches in fromJsonSchema. Distinct alternatives
+      // cannot promise a common selectable shape for historical values.
+      return node.alternatives.length === 1
+        ? fromTree(node.alternatives[0])
+        : { kind: 'json', reason: 'unsupported-union' };
     case 'any':
       return { kind: 'json', reason: node.reason ?? 'unconstrained' };
   }

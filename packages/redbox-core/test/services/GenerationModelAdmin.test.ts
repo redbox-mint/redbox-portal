@@ -1,15 +1,17 @@
+import { generationOwner } from './generation-run-fixture';
+import { repositoryFixtures, scopeRepositoryFixtures } from '../helpers/repositoryFixtures';
+import { rejectPublishedUpdate } from '../../src/model/generation/generation-model-helpers';
+import { normalizeConnection, normalizeDeployment } from '../../src/model/generation/GenerationModels';
+import { installProfileFixture } from './generation-profile-fixture';
+import { installModelFixture } from './generation-model-fixture';
 import { strict as assert } from 'node:assert';
 import * as sinon from 'sinon';
-import { generation } from '../../src/config/generation.config';
 import { Services } from '../../src/services/GenerationModelService';
 import { Services as ProfileServices } from '../../src/services/GenerationProfileService';
 import { Services as SecretServices } from '../../src/services/GenerationSecretResolverService';
 import { FakeGenerationProvider } from '../../src/services/generation/providers/FakeGenerationProvider';
 import { GenerationError, canonicalHash } from '../../src/model/generation';
-import { GenerationModelConnectionWLDef } from '../../src/waterline-models/GenerationModelConnection';
-import { GenerationModelDeploymentWLDef } from '../../src/waterline-models/GenerationModelDeployment';
-import { generationDeploymentContent } from '../../src/waterline-models/generation-model-helpers';
-import { createMockSails } from './testHelper';
+import { generationDeploymentContent } from '../../src/model/generation/generation-model-helpers';
 
 const modelDraft = (overrides = {}) => ({ name: 'Model', connectionId: 'c1', modelId: 'test-model', parameters: {}, ...overrides });
 const connectionDraft = (overrides = {}) => ({ key: 'provider', name: 'Provider', adapterId: 'openrouter', enabled: true,
@@ -18,32 +20,37 @@ const rejects = (promise: Promise<unknown>, code = 'GENERATION_REQUEST_INVALID')
   assert.rejects(promise, (error: GenerationError) => error instanceof GenerationError && error.code === code);
 
 describe('Generation model Admin service', () => {
+  scopeRepositoryFixtures('GenerationModelConnection', 'GenerationModelDeployment', 'GenerationProfile', 'GenerationProfileVersion');
   let service: Services.GenerationModelService;
   let tables: Record<string, any[]>;
-  let originals: Map<string, unknown>;
+  let owner: ReturnType<typeof generationOwner>;
+  let writeKey: sinon.SinonStub;
+  let resolverService: SecretServices.GenerationSecretResolverService;
+  let previousKey: string | undefined;
   let health: sinon.SinonStub;
   let invoke: sinon.SinonStub;
-  function install(name: string, definition?: any) {
-    const rows = tables[name] = [];
+  function install(name: string, normalize?: typeof normalizeConnection) {
+    tables[name] = [];
+    const rows = tables[name];
     const matches = (row: any, criteria: any) => Object.entries(criteria).every(([key, value]: [string, any]) =>
       value === null ? row[key] == null : value && typeof value === 'object' && 'in' in value ? value.in.includes(row[key]) : row[key] === value);
-    const hook = (name: string, values: any) => new Promise<void>((resolve, reject) => {
-      if (!definition?.[name]) return resolve();
-      definition[name](values, (error?: Error) => error ? reject(error) : resolve());
+    const hook = (values: any, patch = false) => new Promise<void>((resolve, reject) => {
+      if (!normalize) return resolve();
+      (patch && normalize === normalizeDeployment ? rejectPublishedUpdate : normalize)(values, (error?: Error) => error ? reject(error) : resolve());
     });
-    Reflect.set(globalThis, name, {
+    Reflect.set(repositoryFixtures, name, {
       destroyOne: async (criteria: any) => { const index = rows.findIndex(row => matches(row, criteria)); return index < 0 ? undefined : rows.splice(index, 1)[0]; },
       destroy: async (criteria: any) => { for (let i = rows.length - 1; i >= 0; i--) if (matches(rows[i], criteria)) rows.splice(i, 1); },
       find: async (criteria: any) => structuredClone(rows.filter(row => matches(row, criteria))),
       findOne: async (criteria: any) => structuredClone(rows.find(row => matches(row, criteria))),
       create: (values: any) => ({ fetch: async () => {
         const row = { id: name + (rows.length + 1), ...structuredClone(values) };
-        await hook('beforeCreate', row);
+        await hook(row);
         if (name === 'GenerationModelConnection' && rows.some(r => r.brandId === row.brandId && r.key === row.key)) throw Object.assign(new Error('Duplicate connection'), { code: 'E_UNIQUE' });
         rows.push(row); return structuredClone(row);
       } }),
       updateOne: (criteria: any) => ({ set: async (values: any) => {
-        await hook('beforeUpdate', values);
+        await hook(values, true);
         const row = rows.find(row => matches(row, criteria));
         if (!row) return undefined;
         Object.assign(row, structuredClone(values)); return structuredClone(row);
@@ -51,28 +58,33 @@ describe('Generation model Admin service', () => {
     });
   }
   beforeEach(() => {
-    originals = new Map(['sails', 'GenerationModelConnection', 'GenerationModelDeployment', 'GenerationProfile', 'GenerationProfileVersion', 'AppConfigService']
-      .map(name => [name, Reflect.get(globalThis, name)]));
-    const mock = createMockSails(); mock.config.generation = structuredClone(generation); mock.config.generation.enabled = true;
-    Reflect.set(globalThis, 'sails', mock);
-    tables = {}; install('GenerationModelConnection', GenerationModelConnectionWLDef);
-    install('GenerationModelDeployment', GenerationModelDeploymentWLDef); install('GenerationProfile'); install('GenerationProfileVersion');
+    owner = generationOwner();
+    previousKey = process.env.AI_MODELS_TEST_KEY;
+    installProfileFixture(owner);
+    installModelFixture(owner);
+    owner.config.generation.enabled = true;
+    tables = {}; install('GenerationModelConnection', normalizeConnection);
+    install('GenerationModelDeployment', normalizeDeployment); install('GenerationProfile'); install('GenerationProfileVersion');
     tables.GenerationModelConnection.push({ id: 'c1', brandId: 'a', ...connectionDraft(), endpoint: 'https://openrouter.ai/api/v1',
       nameLower: 'provider', createdBy: 'actor', updatedBy: 'actor', updatedAt: '2026-11-17T00:00:00Z', dataPolicy: { retentionDays: 0 } });
     process.env.AI_MODELS_TEST_KEY = 'RESOLVED_PRIVATE_CREDENTIAL';
-    sails.services.generationsecretresolverservice = new SecretServices.GenerationSecretResolverService();
+    resolverService = new SecretServices.GenerationSecretResolverService(owner);
+    owner.services.generationsecretresolverservice = resolverService;
     health = sinon.stub().resolves({ ok: true, checkedAt: 'now', capabilities: { structuredOutput: true, nonStreaming: true, textInput: true },
       safeMessage: 'RESOLVED_PRIVATE_CREDENTIAL', providerBody: 'PRIVATE BODY' });
     invoke = sinon.stub().resolves({ content: 'answer RESOLVED_PRIVATE_CREDENTIAL', requestedModel: 'test-model', actualModel: 'actual',
       actualProvider: 'provider', finishReason: 'stop', usage: { inputTokens: 1, outputTokens: 2, totalTokens: 3, cost: 0.001, body: 'PRIVATE BODY' }, body: 'PRIVATE BODY' });
-    sails.services.generationproviderregistryservice = { list: () => ['openrouter', 'bedrock', 'fake', 'unconfigured'],
+    owner.services.generationproviderregistryservice = { list: () => ['openrouter', 'bedrock', 'fake', 'unconfigured'],
       get: () => ({ healthCheck: health, invoke }) };
-    Reflect.set(globalThis, 'AppConfigService', { setGenerationProviderKey: sinon.stub().resolves(), getGenerationProviderKey: () => 'STORED_KEY' });
-    service = new Services.GenerationModelService();
+    writeKey = sinon.stub().resolves();
+    owner.writeKey = writeKey;
+    owner.readKey = () => 'STORED_KEY';
+    service = new Services.GenerationModelService(owner);
   });
   afterEach(() => {
-    sinon.restore(); delete process.env.AI_MODELS_TEST_KEY;
-    for (const [name, value] of originals) value === undefined ? Reflect.deleteProperty(globalThis, name) : Reflect.set(globalThis, name, value);
+    sinon.restore();
+    if (previousKey === undefined) delete process.env.AI_MODELS_TEST_KEY;
+    else process.env.AI_MODELS_TEST_KEY = previousKey;
   });
   async function create(parameters = {}, routingPolicy = {}) {
     return service.createModel('a', { key: 'alias', ...modelDraft({ parameters, routingPolicy }) }, 'actor');
@@ -89,14 +101,14 @@ describe('Generation model Admin service', () => {
   it('leaves the saved credential untouched when a stale browser creates a duplicate provider', async () => {
     const existing = tables.GenerationModelConnection[0]; existing.secretRef = 'appconfig:a:provider';
     await assert.rejects(service.saveAdminConnection('a', connectionDraft({ apiKey: 'REJECTED_KEY', secretRef: undefined }), 'other'));
-    assert.equal((AppConfigService.setGenerationProviderKey as any).callCount, 0);
-    assert.equal(await sails.services.generationsecretresolverservice.resolve(existing.secretRef), 'STORED_KEY');
+    assert.equal(writeKey.callCount, 0);
+    assert.equal(await resolverService.resolve(existing.secretRef), 'STORED_KEY');
   });
   it('reserves a concurrent provider identity before either request can replace its credential', async () => {
     const writes: string[] = []; let release!: () => void; let entered!: () => void;
     const writing = new Promise<void>(resolve => { entered = resolve; });
     const wait = new Promise<void>(resolve => { release = resolve; });
-    (AppConfigService.setGenerationProviderKey as any).callsFake(async (_brand: string, _key: string, value: string) => { writes.push(value); entered(); await wait; });
+    writeKey.callsFake(async (_brand: string, _key: string, value: string) => { writes.push(value); entered(); await wait; });
     const input = connectionDraft({ key: 'new-provider', name: 'New provider', apiKey: 'WINNING_KEY', secretRef: undefined });
     const first = service.saveAdminConnection('a', input, 'first');
     await writing;
@@ -106,7 +118,7 @@ describe('Generation model Admin service', () => {
     assert.deepEqual(writes, ['WINNING_KEY']); assert.equal(saved.enabled, true); assert.equal(saved.secretRef, 'appconfig:a:new-provider');
   });
   it('clears a partially written credential before releasing a failed provider reservation', async () => {
-    const writer = AppConfigService.setGenerationProviderKey as any;
+    const writer = writeKey;
     writer.onFirstCall().rejects(new Error('Write failed')); writer.onSecondCall().resolves();
     await assert.rejects(service.saveAdminConnection('a', connectionDraft({ key: 'failed', name: 'Failed', apiKey: 'PRIVATE', secretRef: undefined }), 'actor'));
     assert.deepEqual(writer.secondCall.args, ['a', 'failed', '']);
@@ -127,11 +139,12 @@ describe('Generation model Admin service', () => {
   });
   for (const mode of ['sample', 'text'] as const) it('tries an admin-created demo model in ' + mode + ' mode without fixtures', async () => {
     const provider = new FakeGenerationProvider();
-    sails.services.generationproviderregistryservice.get = () => provider;
+    Object.assign(owner.services.generationproviderregistryservice, { get: () => provider });
     const connection: any = await service.saveAdminConnection('a', connectionDraft({ key: 'demo', name: 'Demo', adapterId: 'fake', authStrategy: 'none', secretRef: undefined }), 'actor');
     const draft = modelDraft({ connectionId: connection.id, modelId: 'demo' });
     await service.createModel('a', { key: 'demo', ...draft }, 'actor');
     const result = await service.tryPrompt('a', 'actor', { draft, prompt: 'Synthetic example', mode });
+    assert.ok(result.output);
     assert.equal(mode === 'sample' ? JSON.parse(result.output).answer : result.output, 'Synthetic demonstration response');
     provider.registerFixture('default', 'Deliberately invalid output');
     const explicit = await service.tryPrompt('a', 'other', { draft, prompt: 'Synthetic example', mode });
@@ -144,7 +157,7 @@ describe('Generation model Admin service', () => {
     const row = await create({ temperature: 2, topP: 0, maxOutputTokens: 1, presencePenalty: -2, frequencyPenalty: 2,
       seed: -42, stopSequences: ['a','b','c','d'] });
     assert.equal(row.status, 'draft'); assert.equal(row.version, 1);
-    assert.equal(row.contentHash, canonicalHash(generationDeploymentContent(row)));
+    assert.equal(row.contentHash, canonicalHash(generationDeploymentContent({ ...row })));
     assert.deepEqual(row.requiredCapabilities, { structuredOutput: true, nonStreaming: true, textInput: true });
   });
   it('limits Bedrock temperature to one and derives a region endpoint for AWS default credentials', async () => {
@@ -176,7 +189,7 @@ describe('Generation model Admin service', () => {
     });
   }
   it('offers only registered secret schemes and configured installed adapters', async () => {
-    const resolver = sails.services.generationsecretresolverservice;
+    const resolver = resolverService;
     resolver.register('vault', async () => 'PRIVATE');
     const result = await service.adminOverview('a');
     assert.deepEqual(result.secretSchemes, ['appconfig','env','vault']);
@@ -239,7 +252,7 @@ describe('Generation model Admin service', () => {
     await service.testConnectionDraft('b', 'actor', { connection: connectionDraft() });
   });
   it('bounds connection health and prompt invocation by the provider time limit and aborts invoke', async () => {
-    sails.config.generation.provider.timeoutMs = 10;
+    owner.config.generation.provider.timeoutMs = 10;
     tables.GenerationModelConnection[0].timeoutMs = 10;
     invoke.returns(new Promise(() => {}));
     assert.equal((await service.testConnectionDraft('a', 'actor', { connection: connectionDraft({ timeoutMs: 10 }) })).errorCode, 'GENERATION_PROVIDER_TIMEOUT');
@@ -261,7 +274,7 @@ describe('Generation model Admin service', () => {
     assert.equal(invoke.firstCall.args[0].responseSchema, undefined);
   });
   it('does not test while generation is disabled, but still returns the disabled overview', async () => {
-    sails.config.generation.enabled = false;
+    owner.config.generation.enabled = false;
     assert.equal((await service.adminOverview('a')).enabled, false);
     await rejects(service.testConnectionDraft('a', 'actor', { connection: connectionDraft() }), 'GENERATION_NOT_CONFIGURED');
     assert.equal(health.callCount, 0);
@@ -292,7 +305,7 @@ describe('Generation model Admin service', () => {
   });
   it('guards the draft write atomically against changes after reading', async () => {
     const row = await create();
-    sinon.stub(GenerationModelDeployment, 'updateOne').returns({ set: async () => undefined } as any);
+    sinon.stub(repositoryFixtures.GenerationModelDeployment, 'updateOne').returns({ set: async () => undefined } as any);
     await rejects(service.updateDeploymentDraft('a', row.id, { ...modelDraft(), expectedContentHash: row.contentHash }), 'GENERATION_TARGET_CONFLICT');
   });
   for (const status of ['published','retired']) {
@@ -333,7 +346,7 @@ describe('Generation model Admin service', () => {
     tables.GenerationProfile.push({ id: 'p', brandId: 'a', key: 'profile', name: 'Profile', publishedVersionId: 'pv', enabled: true });
     tables.GenerationProfileVersion.push({ id: 'pv', brandId: 'a', profileId: 'p', status: 'published', definition: { modelDeploymentId: row.id } });
     await rejects(service.retireDeployment('a', row.id), 'GENERATION_INVALID_STATE');
-    const profiles = new ProfileServices.GenerationProfileService();
+    const profiles = new ProfileServices.GenerationProfileService(owner);
     assert.equal((await profiles.retire('a', 'pv', 'actor')).status, 'retired');
     assert.equal(tables.GenerationProfile[0].publishedVersionId, 'pv');
     assert.equal((await service.retireDeployment('a', row.id))?.status, 'retired');
@@ -355,7 +368,7 @@ describe('Generation model Admin service', () => {
   });
   it('stores replacements with AppConfig and retains a stored key without exposing its value', async () => {
     const safe: any = await service.saveAdminConnection('a', connectionDraft({ apiKey: 'NEW_PRIVATE_KEY', secretRef: undefined }), 'actor', 'c1');
-    assert.deepEqual((AppConfigService.setGenerationProviderKey as any).firstCall.args, ['a', 'provider', 'NEW_PRIVATE_KEY']);
+    assert.deepEqual(writeKey.firstCall.args, ['a', 'provider', 'NEW_PRIVATE_KEY']);
     assert.equal(safe.secretRef, 'appconfig:a:provider');
     assert.equal(safe.apiKey, undefined); assert.ok(!JSON.stringify(safe).includes('NEW_PRIVATE_KEY'));
     await service.saveAdminConnection('a', connectionDraft({ secretRef: undefined }), 'actor', 'c1');
@@ -368,7 +381,7 @@ describe('Generation model Admin service', () => {
     assert.equal(invoke.firstCall.args[0].deployment.modelId, 'test-model');
     assert.equal(invoke.firstCall.args[0].deployment.parameters.maxOutputTokens, 1);
     assert.equal(invoke.firstCall.args[0].responseSchema, undefined);
-    assert.equal((AppConfigService.setGenerationProviderKey as any).callCount, 0);
+    assert.equal(writeKey.callCount, 0);
     assert.equal(tables.GenerationModelConnection[0].lastHealthStatus, undefined);
   });
   it('returns only a safe failure code, stamps unchanged providers and enforces outbound hosts', async () => {
@@ -377,7 +390,7 @@ describe('Generation model Admin service', () => {
     assert.equal(result.ok, false); assert.equal(result.errorCode, 'GENERATION_PROVIDER_AUTH_FAILED');
     assert.equal(tables.GenerationModelConnection[0].lastHealthStatus, 'unhealthy');
     assert.ok(!JSON.stringify(result).includes('PRIVATE'));
-    sails.config.generation.outbound.allowedHosts = [];
+    owner.config.generation.outbound.allowedHosts = [];
     invoke.resetHistory();
     const blocked = await service.testConnectionDraft('a', 'other', { connection: connectionDraft() });
     assert.equal(blocked.errorCode, 'GENERATION_DEPLOYMENT_INCOMPATIBLE'); assert.equal(invoke.callCount, 0);
@@ -387,7 +400,7 @@ describe('Generation model Admin service', () => {
     assert.deepEqual(await service.deleteConnection('a', 'c1'), { deleted: false, uses: [{ key: 'alias', name: 'Model' }] });
     tables.GenerationModelDeployment.length = 0;
     assert.equal((await service.deleteConnection('a', 'c1')).deleted, true);
-    assert.deepEqual((AppConfigService.setGenerationProviderKey as any).lastCall.args, ['a', 'provider', '']);
+    assert.deepEqual(writeKey.lastCall.args, ['a', 'provider', '']);
     assert.equal(tables.GenerationModelConnection.length, 0);
   });
   it('discards only unused drafts and deletes a model only when no profile version uses it', async () => {
@@ -412,9 +425,9 @@ describe('Generation model Admin service', () => {
     const saved = operation === 'save' ? await create() : undefined;
     tables.GenerationModelConnection.push({ ...tables.GenerationModelConnection[0], id: 'c2', key: 'second' });
     const method = operation === 'create' ? 'create' : 'updateOne';
-    const original = (GenerationModelDeployment as any)[method].bind(GenerationModelDeployment);
+    const original = repositoryFixtures.GenerationModelDeployment[method].bind(repositoryFixtures.GenerationModelDeployment);
     let intercepted = false;
-    sinon.stub(GenerationModelDeployment, method as any).callsFake((...args: any[]) => {
+    sinon.stub(repositoryFixtures.GenerationModelDeployment, method as any).callsFake((...args: any[]) => {
       const query = original(...args); const terminal = method === 'create' ? 'fetch' : 'set';
       return { [terminal]: async (...values: any[]) => {
         if (!intercepted) { intercepted = true; assert.equal((await service.deleteConnection('a', 'c2')).deleted, true); }
@@ -430,7 +443,7 @@ describe('Generation model Admin service', () => {
   it('rejects attachments during a provider deletion claim and releases blocked claims without clearing credentials', async () => {
     await create();
     assert.equal((await service.deleteConnection('a', 'c1')).deleted, false);
-    assert.equal((AppConfigService.setGenerationProviderKey as any).callCount, 0);
+    assert.equal(writeKey.callCount, 0);
     assert.ok(!tables.GenerationModelConnection[0].deletionClaim);
     tables.GenerationModelConnection[0].deletionClaim = 'deleting';
     await rejects(service.createModel('a', { key: 'another', ...modelDraft() }, 'admin'), 'GENERATION_DEPLOYMENT_INCOMPATIBLE');

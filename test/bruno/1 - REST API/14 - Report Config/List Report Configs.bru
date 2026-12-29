@@ -29,3 +29,7 @@ tests {
     expect(report.title).to.equal("Bruno Report Config");
   });
 }
+
+script:pre-request {
+  require("./bruno-helpers.js").guard(bru, req);
+}

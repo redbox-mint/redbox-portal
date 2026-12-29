@@ -40,3 +40,7 @@ tests {
   test("Request succeeds", () => expect(res.getStatus()).to.equal(200));
   test("Mapped alias uses result metadata wrapper", () => expect(JSON.stringify(res.getBody().data.result)).to.include("metadata.projectTitle"));
 }
+
+script:post-response {
+  require("./bruno-helpers.js").capture(bru, req, res, "queryEditorCookie", "rotate");
+}

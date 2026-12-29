@@ -2,6 +2,7 @@ import {
   nothingLogger,
   type FormConfigFrame,
   type MetadataReadShape,
+  type SimpleInputFormComponentDefinitionFrame,
   type TypeaheadInputFormComponentDefinitionFrame,
 } from '@researchdatabox/sails-ng-common';
 import { ConstructFormConfigVisitor } from '../../../src/visitor/construct.visitor';
@@ -76,16 +77,14 @@ describe('Explicit persisted metadata read authoring', () => {
     assert.ok(result.errors.every(error => error.extensions.code === 'HISTORICAL_VALUE_TYPE'));
   });
   it('rejects numeric hidden values and preserves the declared contributor types', async () => {
-    const contract = compiled(await compile({
-      name: 'hidden-contributor',
-      componentDefinitions: [{
-        name: 'contributor_ci',
-        component: { class: 'SimpleInputComponent', config: {
-          type: 'hidden',
-          hiddenValueTypes: ['string', 'object', 'null'],
-        } },
-      }],
-    }));
+    const componentDefinitions: SimpleInputFormComponentDefinitionFrame[] = [{
+      name: 'contributor_ci',
+      component: { class: 'SimpleInputComponent', config: {
+        type: 'hidden',
+        hiddenValueTypes: ['string', 'object', 'null'],
+      } },
+    }];
+    const contract = compiled(await compile({ name: 'hidden-contributor', componentDefinitions }));
     const query = '{ metadata { contributor_ci } }';
     const invalid = await read(contract, { contributor_ci: 42 }, query);
     assert.equal(invalid.errors?.length, 1);
@@ -119,13 +118,11 @@ describe('Explicit persisted metadata read authoring', () => {
     },
   ] as const) {
     it(`validates ${label} while preserving object properties`, async () => {
-      const contract = compiled(await compile({
-        name: 'hidden-objects',
-        componentDefinitions: [{
-          name: 'value',
-          component: { class: 'SimpleInputComponent', config: { type: 'hidden', hiddenValueTypes } },
-        }],
-      }));
+      const componentDefinitions: SimpleInputFormComponentDefinitionFrame[] = [{
+        name: 'value',
+        component: { class: 'SimpleInputComponent', config: { type: 'hidden', hiddenValueTypes } },
+      }];
+      const contract = compiled(await compile({ name: 'hidden-objects', componentDefinitions }));
       const query = '{ metadata { value } }';
       const invalid = await read(contract, { value: invalidValue }, query);
       assert.equal(invalid.errors?.length, 1);
@@ -447,16 +444,14 @@ describe('Hidden metadata array alternatives', () => {
   const query = '{ metadata { value } }';
 
   before(async () => {
-    contract = compiled(await compile({
-      name: 'hidden-array-alternatives',
-      componentDefinitions: [{
-        name: 'value',
-        component: {
-          class: 'SimpleInputComponent',
-          config: { type: 'hidden', hiddenValueTypes: [{ items: ['string'] }, { items: ['number'] }] },
-        },
-      }],
-    }));
+    const componentDefinitions: SimpleInputFormComponentDefinitionFrame[] = [{
+      name: 'value',
+      component: {
+        class: 'SimpleInputComponent',
+        config: { type: 'hidden', hiddenValueTypes: [{ items: ['string'] }, { items: ['number'] }] },
+      },
+    }];
+    contract = compiled(await compile({ name: 'hidden-array-alternatives', componentDefinitions }));
   });
 
   it('rejects a mixed array when no single alternative matches all items', async () => {
@@ -537,33 +532,31 @@ describe('Typeahead metadata projection', () => {
   });
 
   it('requires one typeahead alternative to match all its declared object properties', async () => {
-    const variants = compiled(await compile({
-      name: 'typeahead-variants',
-      componentDefinitions: [
-        {
-          name: 'value',
-          component: {
-            class: 'TypeaheadInputComponent',
-            config: {
-              valueMode: 'optionObject',
-              freeTextValueMode: 'string',
-              optionObjectPropertyTypes: { x: ['string'], y: ['number'], first: ['string'] },
-            },
+    const componentDefinitions: TypeaheadInputFormComponentDefinitionFrame[] = [
+      {
+        name: 'value',
+        component: {
+          class: 'TypeaheadInputComponent',
+          config: {
+            valueMode: 'optionObject',
+            freeTextValueMode: 'string',
+            optionObjectPropertyTypes: { x: ['string'], y: ['number'], first: ['string'] },
           },
         },
-        {
-          name: 'value',
-          component: {
-            class: 'TypeaheadInputComponent',
-            config: {
-              valueMode: 'optionObject',
-              freeTextValueMode: 'string',
-              optionObjectPropertyTypes: { x: ['number'], y: ['string'], second: ['string'] },
-            },
+      },
+      {
+        name: 'value',
+        component: {
+          class: 'TypeaheadInputComponent',
+          config: {
+            valueMode: 'optionObject',
+            freeTextValueMode: 'string',
+            optionObjectPropertyTypes: { x: ['number'], y: ['string'], second: ['string'] },
           },
         },
-      ],
-    }));
+      },
+    ];
+    const variants = compiled(await compile({ name: 'typeahead-variants', componentDefinitions }));
     const query = '{ metadata { value } }';
     for (const value of [{ x: 1, y: 2 }, { x: null, y: 2 }]) {
       const result = await read(variants, { value }, query);

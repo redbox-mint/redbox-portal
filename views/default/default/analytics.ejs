@@ -12,10 +12,7 @@
   var analyticsPosition = (typeof position !== 'undefined') ? position : 'head';
   var webAnalyticsConfig = {};
   try {
-    if (typeof sails !== 'undefined' && typeof sails.config.brandingAware === 'function') {
-      var analyticsBrandName = BrandingService.getBrandNameFromReq(req);
-      webAnalyticsConfig = sails.config.brandingAware(analyticsBrandName).webAnalytics || {};
-    }
+    webAnalyticsConfig = page.settingsFor(page.brand.name, page.portal).webAnalytics || {};
   } catch (e) {
     webAnalyticsConfig = {};
   }

@@ -278,3 +278,7 @@ See the main [ReDBox Portal repository](https://github.com/redbox-mint/redbox-po
 ## License
 
 ISC
+
+## Explicit extension generation
+
+Use the init command with `--template v6` to generate a native extension in a new directory. Build it with `npm run build`. Omitting the template retains the standard Sails scaffold. Existing controller, service and migration commands still target Sails. Use the v6 template examples for native bindings.

@@ -22,9 +22,10 @@ linuxDescribe('Generation document process memory isolation', function () {
       const fs = require('node:fs');
       const { inflateRawSync } = require('node:zlib');
       const vmKiB = Number(fs.readFileSync('/proc/self/status', 'utf8').match(/^VmSize:\\s+(\\d+)/m)[1]);
-      process.send({ ready: true, vmKiB, pools: [process.env.UV_THREADPOOL_SIZE, process.env.RAYON_NUM_THREADS, process.env.MALLOC_ARENA_MAX],
+      const limits = fs.readFileSync('/proc/self/limits', 'utf8');
+      process.send({ ready: true, vmKiB, limits, pools: [process.env.UV_THREADPOOL_SIZE, process.env.RAYON_NUM_THREADS, process.env.MALLOC_ARENA_MAX],
         credentialPresent: ['REDBOX_PARSER_PROBE_SECRET', 'AWS_SECRET_ACCESS_KEY', 'OPENAI_API_KEY'].some(name => process.env[name] !== undefined),
-        runtimeEnv: Object.fromEntries(['NODE_OPTIONS', 'NODE_PATH', 'TS_NODE_PROJECT', 'TS_NODE_COMPILER_OPTIONS', 'TS_NODE_TRANSPILE_ONLY', 'LANG', 'LC_ALL', 'TZ'].map(name => [name, process.env[name]]))
+        runtimeEnv: Object.fromEntries(['NODE_OPTIONS', 'NODE_PATH', 'TS_NODE_PROJECT', 'TS_NODE_COMPILER_OPTIONS', 'TS_NODE_TRANSPILE_ONLY', 'LANG', 'LC_ALL', 'TZ', 'DISABLE_SYSTEM_FONTS_LOAD'].map(name => [name, process.env[name]]))
       });
       process.once('message', input => {
         process.send({ inflating: true });
@@ -53,14 +54,14 @@ linuxDescribe('Generation document process memory isolation', function () {
     expect(parser.spawnargs).to.include('--disable-wasm-trap-handler');
     expect(parser.spawnargs.at(-1)).to.equal(script);
     return new Promise<{
-      ready?: { vmKiB: number; pools: string[]; credentialPresent?: boolean; runtimeEnv?: Record<string, string> };
+      ready?: { vmKiB: number; limits: string; pools: string[]; credentialPresent?: boolean; runtimeEnv?: Record<string, string> };
       expandedBytes?: number;
       inflating: boolean;
       code: number | null;
       signal: string | null;
     }>((resolve, reject) => {
       let ready:
-        | { vmKiB: number; pools: string[]; credentialPresent?: boolean; runtimeEnv?: Record<string, string> }
+        | { vmKiB: number; limits: string; pools: string[]; credentialPresent?: boolean; runtimeEnv?: Record<string, string> }
         | undefined;
       let expandedBytes: number | undefined;
       let inflating = false;
@@ -73,6 +74,7 @@ linuxDescribe('Generation document process memory isolation', function () {
         (message: {
           ready?: boolean;
           vmKiB: number;
+          limits: string;
           pools: string[];
           expandedBytes?: number;
           inflating?: boolean;
@@ -82,6 +84,7 @@ linuxDescribe('Generation document process memory isolation', function () {
           if (message.ready) {
             ready = {
               vmKiB: message.vmKiB,
+              limits: message.limits,
               pools: message.pools,
               credentialPresent: message.credentialPresent,
               runtimeEnv: message.runtimeEnv,
@@ -106,6 +109,8 @@ linuxDescribe('Generation document process memory isolation', function () {
 
   it('starts a real constrained child with literal arguments and bounded native pools', async () => {
     const result = await probe();
+    expect(result.ready?.limits).to.match(/^Max core file size\s+0\s+0\s+bytes/m);
+    expect(result.ready?.limits).to.match(/^Max address space\s+1073741824\s+1073741824\s+bytes/m);
     expect(result.ready?.vmKiB).to.be.greaterThan(0);
     expect(result.ready?.vmKiB).to.be.lessThan(1024 * 1024);
     expect(result.ready?.pools).to.deep.equal(['1', '1', '1']);
@@ -124,6 +129,7 @@ linuxDescribe('Generation document process memory isolation', function () {
     };
     const values = {
       ...runtime,
+      DISABLE_SYSTEM_FONTS_LOAD: '',
       REDBOX_PARSER_PROBE_SECRET: 'synthetic-private-provider-credential',
       AWS_SECRET_ACCESS_KEY: 'synthetic-aws-secret',
       OPENAI_API_KEY: 'synthetic-provider-key',
@@ -135,7 +141,9 @@ linuxDescribe('Generation document process memory isolation', function () {
       expect(result.ready?.credentialPresent).to.equal(false);
       // NYC legitimately appends its own --require preload when wrapping spawn.
       expect(result.ready?.runtimeEnv?.NODE_OPTIONS).to.include(runtime.NODE_OPTIONS);
-      expect({ ...result.ready?.runtimeEnv, NODE_OPTIONS: runtime.NODE_OPTIONS }).to.deep.equal(runtime);
+      expect({ ...result.ready?.runtimeEnv, NODE_OPTIONS: runtime.NODE_OPTIONS }).to.deep.equal({
+        ...runtime, DISABLE_SYSTEM_FONTS_LOAD: '1',
+      });
       expect(result.ready?.pools).to.deep.equal(['1', '1', '1']);
     } finally {
       for (const [name, value] of previous) {

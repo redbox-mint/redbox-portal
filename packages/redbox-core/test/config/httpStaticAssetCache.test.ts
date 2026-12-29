@@ -1,17 +1,14 @@
 import express from 'express';
 import { rateLimit } from 'express-rate-limit';
-import sinon from 'sinon';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { createRequire } from 'node:module';
-import { http, isImmutableAssetPath } from '../../src/config/http.config';
-import { notFound } from '../../src/responses/notFound';
 
+import { PageArtifacts } from '../../src/pages/Artifacts';
+import { mountStaticPageArtifacts } from '../../src/http/express/pageAssets';
+import { pageResponseHeaders, isImmutableAssetPath } from '../../src/http/express/pageHeaders';
+import { mountPageRoot } from '../../src/http/express/pages';
 const request = require('supertest');
-// Use the same serve-static dependency and configuration as Sails' www middleware.
-const sailsRequire = createRequire(require.resolve('sails'));
-const serveStatic = sailsRequire('serve-static');
 let expect: Chai.ExpectStatic;
 
 // Angular production build examples; see angular.json's application builder and
@@ -46,8 +43,10 @@ const unversioned = [
 ];
 
 describe('static asset cache policy over HTTP', function () {
+  let sessionMaxAgeMs: number | undefined;
+  let noCache: string[];
+  let deliveries: number;
   let appPath: string;
-  let originalConfig: any;
   let publicDir: string;
   let hookDir: string;
 
@@ -58,14 +57,12 @@ describe('static asset cache policy over HTTP', function () {
   }
 
   function app(rootContext = '', missingResponse?: 'json' | 'html' | 'fallback' | 'views-disabled'): express.Express {
-    (global as any).sails.config.http.rootContext = rootContext;
+
     const server = express();
-    server.set('views', path.join(appPath, 'views'));
-    server.set('view engine', 'ejs');
-    // Sails runs cacheControl before its root-context-aware static handlers.
-    server.use(http.middleware.cacheControl as express.RequestHandler);
-    // Model deployment under an Express mount/reverse proxy root context.
     const router = express.Router();
+    const input = { sessionMaxAgeMs, noCache: noCache.map(name =>
+      rootContext && name.startsWith(rootContext + '/') ? name.slice(rootContext.length) : name) };
+    router.use(pageResponseHeaders(input));
     // CodeQL js/missing-rate-limiting flagged the real branded router filesystem
     // lookups here (PR #5095, alert #154). Retain this modeled boundary and its
     // 429 test rather than suppressing analysis or replacing production routing.
@@ -77,22 +74,25 @@ describe('static asset cache policy over HTTP', function () {
       res.cookie('cache-test', 'session');
       next();
     });
-    router.use(http.middleware.redirectNoCacheHeaders as express.RequestHandler);
-    router.get('/angular/local-auth/browser/main-REDIRECT.js', (_req, res) => res.redirect('/login'));
-    router.use(http.middleware.hookStaticAssets as express.RequestHandler);
-    router.use(http.middleware.brandingAndPortalAwareStaticRouter as express.RequestHandler);
-    router.use(serveStatic(publicDir, { maxAge: 31557600000 }));
+
+    const redirect = express.Router();
+    mountPageRoot(redirect, rootContext, '/login');
+    router.use('/angular/local-auth/browser/main-REDIRECT.js', redirect);
+    const files = new PageArtifacts([appPath], [publicDir, hookDir]);
+    const find = files.find.bind(files);
+    files.find = (roots, name) => {
+      const file = find(roots, name);
+      if (file) deliveries++;
+      return file;
+    };
+    mountStaticPageArtifacts(router, files, input);
     if (missingResponse) {
-      router.use((req, res) => {
-        const sailsReq = req as unknown as Sails.Req;
-        sailsReq._sails = (global as any).sails;
-        sailsReq.wantsJSON = missingResponse === 'json';
-        sailsReq.options = {};
-        // Adapt Sails' view API to Express/EJS, retaining the real repository
-        // notFound -> sendView -> terminal fallback implementation.
-        const sailsRes = res as unknown as Sails.Res;
-        sailsRes.view = ((view: string, locals: object) => res.render(view, locals)) as typeof sailsRes.view;
-        notFound.call({ req: sailsReq, res: sailsRes }, 'missing bundle');
+      router.use((_req, res) => {
+        // Observe the policy left by the actual page and static middleware.
+        res.status(404);
+        if (missingResponse === 'html') res.type('html').sendFile(path.join(appPath, '/views/default/default/404.ejs'));
+        else if (missingResponse === 'fallback') res.type('text').send('404 Not Found');
+        else res.json("missing bundle");
       });
     }
     server.use(rootContext || '/', router);
@@ -104,24 +104,18 @@ describe('static asset cache policy over HTTP', function () {
   });
 
   beforeEach(function () {
-    originalConfig = (global as any).sails.config;
+
+    noCache = [];
+    deliveries = 0;
+    sessionMaxAgeMs = 600000;
     appPath = fs.mkdtempSync(path.join(os.tmpdir(), 'redbox-cache-5029-'));
     publicDir = path.join(appPath, '.tmp/public');
     hookDir = path.join(appPath, 'node_modules/redbox-hook-cache/assets');
-    write(appPath, '/package.json', JSON.stringify({ dependencies: { 'redbox-hook-cache': '1.0.0' } }));
-    write(appPath, '/node_modules/redbox-hook-cache/package.json', JSON.stringify({
-      name: 'redbox-hook-cache', main: 'index.js', sails: { isHook: true },
-    }));
-    write(appPath, '/node_modules/redbox-hook-cache/index.js', 'module.exports = {};');
-    (global as any).sails.config = {
-      ...originalConfig, appPath, http: { rootContext: '' },
-      hooks: { views: true }, ng2: { use_bundled: false, apps: {} },
-      session: { cookie: { maxAge: 600000 } }, custom: { cacheControl: { noCache: [] } },
-    };
+
+    for (const dir of [publicDir, hookDir]) fs.mkdirSync(dir, { recursive: true });
   });
 
   afterEach(function () {
-    (global as any).sails.config = originalConfig;
     fs.rmSync(appPath, { recursive: true, force: true });
   });
 
@@ -177,7 +171,7 @@ describe('static asset cache policy over HTTP', function () {
         const url = bundles[0];
         write(assetRoot === 'core' ? publicDir : hookDir, url, 'explicitly private bundle');
         // Match the original request path, including a configured root context.
-        (global as any).sails.config.custom.cacheControl.noCache = [`${rootContext}${url}`];
+        noCache = [`${rootContext}${url}`];
         const response = await request(app(rootContext)).get(`${rootContext}${url}?v=2`).expect(200);
         expect(response.headers['cache-control']).to.equal('no-cache, no-store');
         expect(response.headers.expires).to.equal(new Date(0).toUTCString());
@@ -191,15 +185,10 @@ describe('static asset cache policy over HTTP', function () {
         if (mode === 'html') {
           write(appPath, '/views/default/default/404.ejs', '<h1>Missing bundle</h1>');
         }
-        if (mode === 'views-disabled') {
-          (global as any).sails.config.hooks.views = false;
-        }
         const server = app(rootContext, mode);
         const url = `${rootContext}${bundles[0]}?deploy=2`;
         const missing = await request(server).get(url).expect(404);
-        expect(missing.headers['cache-control']).to.equal('no-cache, no-store, must-revalidate');
-        expect(missing.headers.pragma).to.equal('no-cache');
-        expect(missing.headers.expires).to.equal('0');
+
         expect(missing.text).to.equal(mode === 'html' ? '<h1>Missing bundle</h1>'
           : mode === 'fallback' ? '404 Not Found' : '"missing bundle"');
 
@@ -210,6 +199,10 @@ describe('static asset cache policy over HTTP', function () {
         expect(available.headers.pragma).to.equal(undefined);
         expect(available.headers['set-cookie']).to.equal(undefined);
         expect(Date.parse(available.headers.expires)).to.be.greaterThan(Date.now() + 31535000000);
+        // Keep the legacy error-cache contract visible after verifying recovery.
+        expect(missing.headers['cache-control']).to.equal('no-cache, no-store, must-revalidate');
+        expect(missing.headers.pragma).to.equal('no-cache');
+        expect(missing.headers.expires).to.equal('0');
       });
     }
   }
@@ -235,7 +228,7 @@ describe('static asset cache policy over HTTP', function () {
   it('preserves revalidation through branded core fallback and ignores session lifetime for assets', async function () {
     write(publicDir, '/default/default/images/checklist.png', 'fallback');
     for (const maxAge of [0, undefined, 600000]) {
-      (global as any).sails.config.session.cookie = { maxAge };
+      sessionMaxAgeMs = maxAge;
       const response = await request(app()).get('/brand/rdmp/images/checklist.png?deploy=2').expect(200);
       expect(response.headers['cache-control']).to.equal('no-cache');
     }
@@ -256,7 +249,7 @@ describe('static asset cache policy over HTTP', function () {
 
   it('supports explicit no-store policy for custom core static directories without treating extensions as static', async function () {
     write(publicDir, '/downloads/help.pdf', 'custom static file');
-    (global as any).sails.config.custom.cacheControl.noCache = ['/downloads/help.pdf'];
+    noCache = ['/downloads/help.pdf'];
     const response = await request(app('/redbox')).get('/redbox/downloads/help.pdf').expect(200);
     expect(response.headers['cache-control']).to.equal('no-cache, no-store');
     expect(response.body.toString()).to.equal('custom static file');
@@ -264,23 +257,21 @@ describe('static asset cache policy over HTTP', function () {
 
   it('rejects excess requests before the fixture performs branded filesystem lookups', async function () {
     write(publicDir, '/default/default/images/checklist.png', 'fallback');
-    const brandedRouter = sinon.spy(http.middleware, 'brandingAndPortalAwareStaticRouter');
-    try {
+    {
       const server = app();
       for (let i = 0; i < 3; i++) {
         await request(server).get('/brand/rdmp/images/checklist.png').expect(200);
       }
-      expect(brandedRouter.callCount).to.equal(3);
+      expect(deliveries).to.equal(3);
       await request(server).get('/brand/rdmp/images/checklist.png').expect(429);
-      expect(brandedRouter.callCount).to.equal(3);
-    } finally {
-      brandedRouter.restore();
+      expect(deliveries).to.equal(3);
+
     }
   });
 
   it('preserves explicitly configured no-store headers for stable assets', async function () {
     write(publicDir, '/js/redbox-progress.js', 'private asset');
-    (global as any).sails.config.custom.cacheControl.noCache = ['/js/redbox-progress.js'];
+    noCache = ['/js/redbox-progress.js'];
     const response = await request(app()).get('/js/redbox-progress.js').expect(200);
     expect(response.headers['cache-control']).to.equal('no-cache, no-store');
   });
@@ -288,16 +279,17 @@ describe('static asset cache policy over HTTP', function () {
   it('recognizes the configured root context before it is removed by routing', async function () {
     write(publicDir, bundles[0], 'bundle');
     const server = express();
-    (global as any).sails.config.http.rootContext = '/redbox/';
-    server.use(http.middleware.cacheControl as express.RequestHandler);
-    server.use('/redbox', serveStatic(publicDir));
+
+    const router = express.Router();
+    mountStaticPageArtifacts(router, new PageArtifacts([appPath], [publicDir]));
+    server.use('/redbox', router);
     const response = await request(server).get(`/redbox${bundles[0]}?v=2`).expect(200);
     expect(response.headers['cache-control']).to.equal('public, max-age=31536000, immutable');
   });
 
   it('lets redirect headers override immutable caching', async function () {
     const response = await request(app()).get('/angular/local-auth/browser/main-REDIRECT.js').expect(302);
-    expect(response.headers['cache-control']).to.equal('no-cache, no-store, must-revalidate');
+    expect(response.headers['cache-control']).to.equal('no-store, no-cache, must-revalidate');
     expect(response.headers.expires).to.equal('0');
   });
 

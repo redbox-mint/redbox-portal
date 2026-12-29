@@ -2,11 +2,18 @@ import assert from 'node:assert/strict';
 import { of } from 'rxjs';
 import type { SimpleInputFormComponentDefinitionFrame } from '@researchdatabox/sails-ng-common';
 import { Services, type RecordGraphqlDependencies } from '../../../src/services/RecordGraphqlService';
-import { Services as SavedGridServices } from '../../../src/services/SavedGridService';
-import { Controllers } from '../../../src/controllers/SavedGridController';
+import { once } from 'node:events';
+import express from 'express';
+import sinon from 'sinon';
+import { configuredReadContracts } from '../../../src/record-catalogue/candidates';
+import { SavedGrids } from '../../../src/queries/SavedGrids';
+import { portalHttpPolicies } from '../../../src/application/portal/httpPolicies';
+import { createHttpPolicies } from '../../../src/http/express/policies';
+import { createHttpCsrf } from '../../../src/http/express/csrf';
+import { mountSavedGrids, savedGridErrors } from '../../../src/http/express/savedGrids';
+import { httpPolicyFixture } from '../../helpers/httpPolicyFixture';
 import { createCoreRecordContractContributors, RecordContractContributorRegistry } from '../../../src/record-contract';
 import { recordGraphql } from '../../../src/config/recordGraphql.config';
-import type { BuildResponseType } from '../../../src/model';
 import type { ReadContractCandidate } from '../../../src/record-graphql/read-contract';
 import { gridCaller } from '../../fixtures/record-grid.fixtures';
 
@@ -45,21 +52,16 @@ function graphqlService(dependencies: Partial<RecordGraphqlDependencies> = {}) {
     getConfig: () => ({ ...recordGraphql, enabled: true }),
     getContributorRegistry: () => registry,
     getReusableDefinitions: () => ({}),
+    getContributorRegistrationIssues: () => [],
+    getCandidates: async () => { throw new Error('Missing catalogue'); },
+    getGridEnvironment: async () => { throw new Error('Unexpected grid access'); },
+    getRecord: async () => { throw new Error('Unexpected record access'); },
+    hasViewAccess: () => { throw new Error('Unexpected authorization'); },
     ...dependencies,
   });
 }
 
 describe('Scoped explorer editor schema', () => {
-  const originals = new Map<string, unknown>();
-  const setGlobal = (key: string, value: unknown) => {
-    originals.set(key, Reflect.get(globalThis, key));
-    Reflect.set(globalThis, key, value);
-  };
-  afterEach(() => {
-    for (const [key, value] of originals) Reflect.set(globalThis, key, value);
-    originals.clear();
-  });
-
   it('discovers editor SDL while global schema compilation and query execution fail closed', async () => {
     let reads = 0;
     const service = graphqlService({
@@ -83,30 +85,23 @@ describe('Scoped explorer editor schema', () => {
 
   it('loads one scoped variant from a configured catalogue that exceeds maxVariants', async () => {
     const unrelated = { name: 'other-draft', type: 'other', componentDefinitions: [title] };
-    setGlobal('FormsService', {
-      listForms: () =>
-        of(
-          [publication.configuration, unrelated].map(configuration => ({
-            name: configuration.name,
-            branding: gridCaller.brand.id,
-            configuration,
-          }))
-        ),
-    });
-    setGlobal('RecordTypesService', { getAll: () => of([{ name: 'publication' }, { name: 'other' }]) });
-    setGlobal('WorkflowStepsService', {
-      getAllForRecordTypeIncludingHidden: ({ name }: { name: string }) =>
-        of(
-          name === 'publication'
+    const forms = [publication.configuration, unrelated].map(configuration => ({
+      name: configuration.name, branding: gridCaller.brand.id, configuration,
+    }));
+    const sources = {
+      forms: { listForms: sinon.stub().returns(of(forms)) },
+      types: { getAll: sinon.stub().returns(of([{ name: 'publication' }, { name: 'other' }])) },
+      workflows: {
+        getAllForRecordTypeIncludingHidden: sinon.stub().callsFake(({ name }: { name: string }) =>
+          of(name === 'publication'
             ? [{ name: 'draft', config: { form: publication.form } }]
             : Array.from({ length: recordGraphql.maxVariants }, (_, index) => ({
-                name: `stage-${index}`,
-                config: { form: unrelated.name },
-              }))
+                name: `stage-${index}`, config: { form: unrelated.name },
+              })))
         ),
-    });
-
-    const service = graphqlService();
+      },
+    };
+    const service = graphqlService({ getCandidates: caller => configuredReadContracts(caller.brand, sources) });
     const sdl = await service.describeReadSchema(gridCaller, { recordType: 'publication' });
     assert.ok(sdl.includes('M_publication_draft'));
     assert.ok(!sdl.includes('M_other'));
@@ -175,28 +170,56 @@ describe('Scoped explorer editor schema', () => {
     },
   ]) {
     it(`returns HTTP ${status} for ${name}`, async () => {
-      const admin = { id: 'admin' };
-      setGlobal('RecordGraphqlService', graphqlService({ getCandidates: async () => candidates }));
-      setGlobal('SavedGridService', new SavedGridServices.SavedGrids());
-      setGlobal('BrandingService', { getBrand: () => gridCaller.brand });
-      setGlobal('RolesService', { getAdmin: () => admin });
-      class CaptureController extends Controllers.SavedGrid {
-        response?: BuildResponseType;
-        protected override sendResp(_req: Sails.Req, res: Sails.Res, response?: BuildResponseType) {
-          this.response = response;
-          return res;
-        }
+      const policy = httpPolicyFixture();
+      const actor = { ...policy.actor, roles: [{ id: 'admin', name: 'Admin', brandId: policy.brand.id }] };
+      policy.authenticate.resolves(actor);
+      policy.getRulesFromPath.returns([{ role: 'admin' }]);
+      const graph = graphqlService({ getCandidates: async () => candidates });
+      const describe = sinon.spy(graph, 'describeReadSchema');
+      const unexpected = (): never => { throw new Error('Unexpected schema dependency'); };
+      const grids = new SavedGrids({
+        graph: () => graph,
+        repository: unexpected,
+        forms: { listForms: unexpected },
+        types: { get: unexpected },
+        workflows: { getAllForRecordTypeIncludingHidden: unexpected },
+      });
+      const router = express.Router();
+      router.use((req, _res, next) => {
+        Reflect.set(req, 'session', {
+          branding: policy.brand.name, portal: 'portal', passport: { user: actor.id }, authenticationVersion: 6,
+        });
+        Reflect.set(req, 'user', actor);
+        Reflect.set(req, 'isAuthenticated', () => true);
+        next();
+      });
+      mountSavedGrids(router, {
+        grids, listForBrand: unexpected, adminId: () => 'admin',
+        csrf: createHttpCsrf({ origins: ['https://portal.example'] }),
+        pathRules: { ...policy.input.pathRules, canWrite: unexpected },
+        policies: createHttpPolicies(policy.input), policyConfiguration: portalHttpPolicies(),
+      });
+      router.use(savedGridErrors(value => value));
+      const server = express().use(router).listen(0, '127.0.0.1');
+      try {
+        await once(server, 'listening');
+        const address = server.address();
+        assert.ok(address && typeof address === 'object');
+        const url = new URL('/default/portal/app/data-grids/schema', 'http://127.0.0.1:' + address.port);
+        url.searchParams.set('recordType', query.recordType);
+        if (query.workflowStage) url.searchParams.set('workflowStage', query.workflowStage);
+        const response = await fetch(url, { headers: { 'x-redbox-api-version': '2.0' }, redirect: 'manual' });
+        assert.equal(response.status, status);
+        const body = JSON.parse(await response.text());
+        assert.equal(body.errors[0].code, code);
+        assert.equal(body.errors[0].status, String(status));
+        assert.equal(describe.callCount, 1);
+      } finally {
+        await new Promise<void>((resolve, reject) => {
+          server.close(error => error ? reject(error) : resolve());
+          server.closeAllConnections();
+        });
       }
-      const req = {
-        params: { branding: gridCaller.brand.name, portal: gridCaller.portal },
-        user: { ...gridCaller.user, roles: [admin] },
-        isAuthenticated: () => true,
-        query,
-      };
-      const controller = new CaptureController();
-      await controller.schema(req as unknown as Sails.Req, {} as Sails.Res);
-      assert.equal(controller.response?.status, status);
-      assert.equal(controller.response?.displayErrors?.[0].code, code);
     });
   }
 });

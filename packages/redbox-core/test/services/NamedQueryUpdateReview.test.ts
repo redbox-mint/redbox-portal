@@ -1,9 +1,11 @@
+import { queryFixture, queryOwner } from './NamedQueryFixture';
+import { repositoryFixtures } from '../helpers/repositoryFixtures';
 import assert from 'node:assert/strict';
 import * as sinon from 'sinon';
 import type { GraphqlNamedQueryDefinition, GraphqlNamedQueryVariable } from '@researchdatabox/sails-ng-common';
 import { Services } from '../../src/services/NamedQueryService';
 import { Services as EditorServices } from '../../src/services/NamedQueryEditorService';
-import type { NamedQueryAttributes } from '../../src/waterline-models/NamedQuery';
+import type { NamedQueryAttributes } from '../../src/persistence/rows';
 import {
   NamedQueryUpdateConfirmationError,
   NamedQueryUpdateConflictError,
@@ -12,7 +14,7 @@ import {
 import { gridContracts } from '../fixtures/record-grid.fixtures';
 import { createRecordYoga } from '../../src/record-graphql/schema';
 import { metadataTypeName } from '../../src/record-graphql/renderer';
-import { createMockSails, createQueryObject, setupServiceTestGlobals, cleanupServiceTestGlobals } from './testHelper';
+import { createQueryObject } from './testHelper';
 
 const brand = { id: 'brand-1', name: 'brand-1', css: '', roles: [] };
 const caller = {
@@ -64,14 +66,16 @@ const scopedLookup = (): GraphqlNamedQueryDefinition => ({
   },
 });
 
+const fx = queryFixture();
+
 describe('named query update review', () => {
   let service: Services.NamedQueryService;
   let row: NamedQueryAttributes;
   let update: sinon.SinonStub;
   let usage: sinon.SinonStub;
   beforeEach(() => {
-    setupServiceTestGlobals(createMockSails());
-    Reflect.set(globalThis, 'RecordGraphqlService', {
+    fx.setup(queryOwner());
+    Reflect.set(fx.bindings, 'RecordGraphqlService', {
       getReadSchema: async () =>
         createRecordYoga(contracts, { getRecord: async () => null, hasViewAccess: () => false }).schema,
     });
@@ -91,16 +95,17 @@ describe('named query update review', () => {
         return createQueryObject(row);
       },
     }));
-    Reflect.set(globalThis, 'NamedQuery', { findOne: async () => ({ ...row }), updateOne: update });
-    service = new Services.NamedQueryService();
+    repositoryFixtures.NamedQuery = { findOne: async () => ({ ...row }), updateOne: update };
+    service = new Services.NamedQueryService(fx.queries);
+    fx.bindings.NamedQueryService = service;
     usage = sinon
       .stub(service, 'getUsage')
       .resolves({ review: [{ type: 'form', name: 'Known form', path: '/record/form/known' }] });
   });
   afterEach(() => {
-    cleanupServiceTestGlobals();
-    Reflect.deleteProperty(globalThis, 'RecordGraphqlService');
-    Reflect.deleteProperty(globalThis, 'NamedQuery');
+    delete repositoryFixtures.NamedQuery;
+    fx.cleanup();
+    Reflect.deleteProperty(fx.bindings, 'RecordGraphqlService');
     sinon.restore();
   });
   const changed = () => {
@@ -265,7 +270,7 @@ describe('named query update review', () => {
       'recordType: "rdmp", filters: [{field: "title", contains: $search}]'
     );
     row.graphql = JSON.stringify(lookup.graphql);
-    const editor = new EditorServices.NamedQueryEditor();
+    const editor = new EditorServices.NamedQueryEditor(fx.editor);
     const context = { brand, user: caller.user };
     const before = await editor.describeDraft(brand, caller.portal, context, { definition: lookup });
     assert.equal(before.valid, true);
@@ -295,7 +300,7 @@ describe('named query update review', () => {
   it('reviews fixed scope changes with unchanged document and mappings before lookup compatibility is lost', async () => {
     const previous = scopedLookup();
     row.graphql = JSON.stringify(previous.graphql);
-    const editor = new EditorServices.NamedQueryEditor();
+    const editor = new EditorServices.NamedQueryEditor(fx.editor);
     const context = { brand, user: caller.user };
     const before = await editor.describeDraft(brand, caller.portal, context, { definition: previous });
     assert.equal(before.valid, true);
@@ -430,7 +435,7 @@ describe('named query update review', () => {
   it('does not claim an operation default satisfies a required variable when none is declared', async () => {
     const definition = structuredClone(graphql);
     definition.graphql.document = definition.graphql.document.replace(' = "rdmp"', '');
-    const editor = new EditorServices.NamedQueryEditor();
+    const editor = new EditorServices.NamedQueryEditor(fx.editor);
     const described = await editor.describeDraft(brand, caller.portal, { brand, user: caller.user }, { definition });
     assert.equal(described.source, 'graphql');
     if (described.source === 'graphql') {
@@ -439,7 +444,7 @@ describe('named query update review', () => {
     }
   });
   it('describes operation-default satisfaction from the actual schema without record execution', async () => {
-    const editor = new EditorServices.NamedQueryEditor();
+    const editor = new EditorServices.NamedQueryEditor(fx.editor);
     const description = await editor.describeDraft(
       brand,
       caller.portal,

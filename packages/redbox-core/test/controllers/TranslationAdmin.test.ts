@@ -1,129 +1,161 @@
-import { expect } from 'chai';
+import assert from 'node:assert/strict';
+import { once } from 'node:events';
+import express from 'express';
 import * as sinon from 'sinon';
-import { Controllers } from '../../src/controllers/TranslationController';
+import { portalHttpPolicies } from '../../src/application/portal/httpPolicies';
+import { PathRules } from '../../src/authorization/PathRules';
+import { createHttpCsrf } from '../../src/http/express/csrf';
+import { createHttpPolicies } from '../../src/http/express/policies';
+import {
+  mountTranslationAdmin, translationAdminErrors, translationAdminParser,
+} from '../../src/http/express/translationAdmin';
+import { TranslationImportError } from '../../src/translations/I18nEntries';
+import { httpPolicyFixture } from '../helpers/httpPolicyFixture';
+
+import { expect } from 'chai';
 import { adminTranslationApiRoutes } from '../../src/api-routes/groups/admin-translation';
 import { auth } from '../../src/config/auth.config';
 
-describe('Translation admin endpoints', () => {
-  let controller: Controllers.Translation;
-  let req: any;
-  let res: any;
-  let service: any;
-  beforeEach(() => {
-    service = { updateDisplayName: sinon.stub().resolves({ locale: 'en', namespace: 'translation', displayName: 'English' }) };
-    Object.assign(global, {
-      BrandingService: { getBrand: sinon.stub().returns({ id: 'brand-1' }) },
-      RolesService: { getAdminFromBrand: sinon.stub().returns({ id: 'admin-brand-1' }) },
-      UsersService: { hasRole: sinon.stub().returns(true) },
-      I18nEntriesService: service,
-    });
-    controller = new Controllers.Translation();
-    req = { user: {}, params: { branding: 'default', locale: 'en', namespace: 'translation' }, body: { displayName: ' English ' } };
-    req.query = {};
-    res = Object.fromEntries(['json', 'badRequest', 'notFound', 'forbidden', 'serverError', 'status', 'set'].map(k => [k, sinon.stub()]));
-    res.status.returns(res);
+const base = '/default/portal/admin/translation';
+const target = '/en/translation';
+const preview = target + '/import/preview';
+const apply = target + '/import/apply';
+
+async function fixture(entries: any, root = '') {
+  const policy = httpPolicyFixture();
+  const role = { id: 'admin', brandId: policy.brand.id, name: 'Admin' };
+  const actor = { ...policy.actor, roles: [role] };
+  policy.authenticate.resolves(actor);
+  const rule = { path: base + '(/*)', branding: policy.brand, role, can_read: true, can_update: true };
+  const pathRules = new PathRules(async () => [rule]);
+  await pathRules.loadRules();
+  const session = { branding: 'default', portal: 'portal', passport: { user: actor.id }, authenticationVersion: 6 };
+  const csrf = createHttpCsrf({ origins: ['https://portal.example'] });
+  const router = express.Router();
+  router.use(translationAdminParser);
+  router.use((req, res, next) => {
+    Reflect.set(req, 'session', session);
+    if (!req.get('guest')) Reflect.set(req, 'user', actor);
+    Reflect.set(req, 'isAuthenticated', () => !!req.user);
+    if (req.method === 'POST' && !req.get('skip-token')) req.headers['x-csrf-token'] = csrf.generateToken(req);
+    next();
   });
-  afterEach(() => { for (const key of ['BrandingService', 'RolesService', 'UsersService', 'I18nEntriesService']) delete (global as any)[key]; sinon.restore(); });
+  mountTranslationAdmin(router, { entries, importError: TranslationImportError, adminId: () => 'admin', csrf, pathRules,
+    policies: createHttpPolicies({ ...policy.input, pathRules }), policyConfiguration: portalHttpPolicies() });
+  router.use(translationAdminErrors);
+  const server = express().use(root || '/', router).listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  const address = server.address();
+  assert(address && typeof address !== 'string');
+  const request = async (suffix: string, body?: unknown, headers = {}, prefix = base) => {
+    const response = await fetch('http://127.0.0.1:' + address.port + root + prefix + suffix, {
+      method: body === undefined ? 'GET' : 'POST', body: typeof body === 'string' ? body : JSON.stringify(body),
+      headers: { 'content-type': 'application/json', 'x-redbox-api-version': '2.0', ...headers },
+    });
+    const text = await response.text();
+    if (!response.ok) assert.doesNotMatch(text, /private-value|previewToken|[a-f0-9]{64}|stack/);
+    if (prefix === base && suffix) assert.match(response.headers.get('cache-control') ?? '', /no-store/);
+    return { status: response.status, data: JSON.parse(text), headers: response.headers };
+  };
+  return { request, actor, brand: policy.brand,
+    close: () => new Promise<void>(resolve => { server.close(() => resolve()); server.closeAllConnections(); }) };
+}
+
+describe('Translation admin endpoints', () => {
+  let f: Awaited<ReturnType<typeof fixture>>;
+  let service: Record<string, sinon.SinonStub>;
+  const rename = target + '/display-name';
+  beforeEach(async () => {
+    service = Object.fromEntries(['updateDisplayName', 'editorEntries', 'languageSummaries', 'revertEntry',
+      'previewImport', 'applyImport', 'exportBundle'].map(name => [name, sinon.stub().resolves({})]));
+    f = await fixture(service);
+  });
+  afterEach(async () => { try { await f?.close(); } finally { sinon.restore(); } });
+  function called(name: string, ...args: unknown[]) {
+    const [brand, ...rest] = service[name].firstCall.args;
+    assert.equal(brand.id, f.brand.id);
+    assert.equal(brand.name, f.brand.name);
+    assert.deepEqual(rest, args);
+  }
   it('renames metadata for the route brand without accepting bundle data', async () => {
-    await controller.updateDisplayName(req, res);
-    expect(service.updateDisplayName.firstCall.args).to.deep.equal([{ id: 'brand-1' }, 'en', 'translation', 'English']);
-    expect(res.json.calledOnce).to.equal(true);
-    req.body.data = { label: 'unexpected' };
-    await controller.updateDisplayName(req, res);
-    expect(res.badRequest.calledOnce).to.equal(true);
-    expect(service.updateDisplayName.calledOnce).to.equal(true);
+    const body = { displayName: ' English ' };
+    assert.equal((await f.request(rename, body)).status, 200);
+    called('updateDisplayName', 'en', 'translation', 'English');
+    assert.equal((await f.request(rename, { ...body, data: { label: 'unexpected' } })).status, 400);
+    sinon.assert.calledOnce(service.updateDisplayName);
   });
   for (const name of ['', 'x'.repeat(101), '<script>', 'hello\nworld', 1, null]) {
     it(`rejects invalid display name ${JSON.stringify(name)}`, async () => {
-      req.body.displayName = name;
-      await controller.updateDisplayName(req, res);
-      expect(res.badRequest.calledOnce).to.equal(true);
-      expect(service.updateDisplayName.called).to.equal(false);
+      assert.equal((await f.request(rename, { displayName: name })).status, 400);
+      sinon.assert.notCalled(service.updateDisplayName);
     });
   }
   it('rejects unsafe locale paths', async () => {
-    req.params.locale = '../en';
-    await controller.updateDisplayName(req, res);
-    expect(res.badRequest.calledOnce).to.equal(true);
+    assert.equal((await f.request('/..%2Fen/translation/display-name', { displayName: 'English' })).status, 400);
+    sinon.assert.notCalled(service.updateDisplayName);
   });
   it('returns 404 for a missing brand-scoped bundle', async () => {
     service.updateDisplayName.resolves(null);
-    await controller.updateDisplayName(req, res);
-    expect(res.notFound.calledOnce).to.equal(true);
+    assert.equal((await f.request(rename, { displayName: 'English' })).status, 404);
   });
   it('denies anonymous users and users without this brand Admin role', async () => {
-    (global as any).UsersService.hasRole.returns(false);
-    await controller.updateDisplayName(req, res);
-    req.user = undefined;
-    await controller.updateDisplayName(req, res);
-    expect(res.forbidden.callCount).to.equal(2);
-    expect(service.updateDisplayName.called).to.equal(false);
+    const body = { displayName: 'English' };
+    assert.equal((await f.request(rename, body, { guest: '1' })).status, 403);
+    f.actor.roles.length = 0;
+    assert.equal((await f.request(rename, body)).status, 403);
+    sinon.assert.notCalled(service.updateDisplayName);
   });
   it('loads provenance/counts and reverts only for the route brand', async () => {
-    service.editorEntries = sinon.stub().resolves([{ key: 'label', value: 'Custom', provenance: 'override' }]);
-    service.languageSummaries = sinon.stub().resolves([{ code: 'en', translated: 1, total: 2 }]);
-    service.revertEntry = sinon.stub().resolves({ key: 'label', value: 'Default' });
-    await controller.editorEntries(req, res);
-    expect(service.editorEntries.firstCall.args).to.deep.equal([{ id: 'brand-1' }, 'en', 'translation']);
-    await controller.languageSummaries(req, res);
-    expect(service.languageSummaries.firstCall.args).to.deep.equal([{ id: 'brand-1' }]);
-    req.body = { key: 'label' };
-    await controller.revertEntry(req, res);
-    expect(service.revertEntry.firstCall.args).to.deep.equal([{ id: 'brand-1' }, 'en', 'translation', 'label']);
+    service.editorEntries.resolves([{ key: 'label', value: 'Custom', provenance: 'override' }]);
+    service.languageSummaries.resolves([{ code: 'en', translated: 1, total: 2 }]);
+    service.revertEntry.resolves({ key: 'label', value: 'Default' });
+    assert.equal((await f.request(target + '/editor')).status, 200);
+    called('editorEntries', 'en', 'translation');
+    assert.equal((await f.request('/languages')).status, 200);
+    called('languageSummaries');
+    assert.equal((await f.request(target + '/revert', { key: 'label' })).status, 200);
+    called('revertEntry', 'en', 'translation', 'label');
     service.revertEntry.resolves(null);
-    await controller.revertEntry(req, res);
-    expect(res.notFound.calledOnce).to.equal(true);
+    assert.equal((await f.request(target + '/revert', { key: 'label' })).status, 404);
   });
   it('denies non-Admins on every provenance route', async () => {
-    (global as any).UsersService.hasRole.returns(false);
-    for (const action of ['editorEntries', 'languageSummaries', 'revertEntry']) await controller[action](req, res);
-    expect(res.forbidden.callCount).to.equal(3);
+    f.actor.roles.length = 0;
+    for (const path of [target + '/editor', '/languages', target + '/revert'])
+      assert.equal((await f.request(path, path.endsWith('/revert') ? { key: 'label' } : undefined)).status, 403);
   });
-
   it('keeps preview read-only and requires its token for apply', async () => {
-    const preview = { previewToken: 'a'.repeat(64), counts: { added: 1 } };
-    service.previewImport = sinon.stub().resolves(preview);
-    service.applyImport = sinon.stub().resolves({ applied: 1 });
-    req.body = { json: '{"key":"value"}' };
-    await controller.previewImport(req, res);
-    expect(service.previewImport.firstCall.args).to.deep.equal([{ id: 'brand-1' }, 'en', 'translation', req.body.json, false]);
-    expect(service.applyImport.called).to.equal(false);
-    await controller.applyImport(req, res);
-    expect(res.badRequest.calledOnce).to.equal(true);
-    req.body.previewToken = preview.previewToken;
-    await controller.applyImport(req, res);
-    expect(service.applyImport.firstCall.args.slice(0, 3)).to.deep.equal([{ id: 'brand-1' }, 'en', 'translation']);
+    const json = '{"key":"value"}', previewToken = 'a'.repeat(64);
+    service.previewImport.resolves({ previewToken, counts: { added: 1 } });
+    assert.equal((await f.request(preview, { json })).data.previewToken, previewToken);
+    called('previewImport', 'en', 'translation', json, false);
+    sinon.assert.notCalled(service.applyImport);
+    assert.equal((await f.request(apply, { json })).status, 400);
+    assert.equal((await f.request(apply, { json, previewToken })).status, 200);
+    called('applyImport', 'en', 'translation', json, false, previewToken);
   });
   it('returns size/stale errors safely and rejects non-boolean unknown options', async () => {
-    service.previewImport = sinon.stub();
-    req.body = { json: 'x'.repeat(2 * 1024 * 1024 + 1) };
-    await controller.previewImport(req, res);
-    expect(res.status.calledWith(413)).to.equal(true);
-    req.body = { json: '{}', keepUnknown: 'true' };
-    await controller.previewImport(req, res);
-    expect(res.badRequest.calledOnce).to.equal(true);
-    service.applyImport = sinon.stub().rejects(Object.assign(new Error('Preview is stale; preview again'), { status: 409 }));
-    req.body = { json: '{}', keepUnknown: false, previewToken: 'a'.repeat(64) };
-    await controller.applyImport(req, res);
-    expect(res.status.calledWith(409)).to.equal(true);
+    assert.equal((await f.request(preview, { json: 'x'.repeat(2 * 1024 * 1024 + 1) })).status, 413);
+    assert.equal((await f.request(preview, { json: '{}', keepUnknown: 'true' })).status, 400);
+    service.applyImport.rejects(new TranslationImportError('private-value', 409));
+    assert.equal((await f.request(apply, { json: '{}', keepUnknown: false, previewToken: 'a'.repeat(64) })).status, 409);
   });
   it('exports JSON with a safe download filename', async () => {
-    service.exportBundle = sinon.stub().resolves({ label: 'Parent', 'label.help': 'Help' });
-    await controller.exportBundle(req, res);
-    expect(service.exportBundle.firstCall.args).to.deep.equal([{ id: 'brand-1' }, 'en', 'translation', false]);
-    expect(res.set.calledWith('Content-Disposition', 'attachment; filename="translations-en-translation.json"')).to.equal(true);
-    expect(res.json.firstCall.args[0]).to.deep.equal({ label: 'Parent', 'label.help': 'Help' });
+    const data = { label: 'Parent', 'label.help': 'Help' };
+    service.exportBundle.resolves(data);
+    const response = await f.request(target + '/export');
+    called('exportBundle', 'en', 'translation', false);
+    assert.equal(response.headers.get('content-disposition'), 'attachment; filename="translations-en-translation.json"');
+    assert.deepEqual(response.data, data);
   });
   it('denies every import/export action to users without the route brand Admin role', async () => {
-    (global as any).UsersService.hasRole.returns(false);
-    for (const action of ['previewImport', 'applyImport', 'exportBundle']) await controller[action](req, res);
-    expect(res.forbidden.callCount).to.equal(3);
+    f.actor.roles.length = 0;
+    for (const path of [preview, apply, target + '/export'])
+      assert.equal((await f.request(path, path.endsWith('/export') ? undefined : {})).status, 403);
   });
-
   it('registers contract routes with CSRF and brand Admin protection', () => {
     for (const route of adminTranslationApiRoutes) {
       expect(route.csrf).to.equal(true);
-      expect(route.extensions['x-redbox-roles']).to.deep.equal(['Admin']);
+      expect(route.extensions?.['x-redbox-roles']).to.deep.equal(['Admin']);
     }
     expect(auth.rules.some(r => r.path === '/:branding/:portal/admin/translation(/*)' && r.role === 'Admin')).to.equal(true);
   });

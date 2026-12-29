@@ -13,10 +13,10 @@ export interface FSDriverOptions {
 }
 
 export interface S3DriverOptions {
-  key: string;
-  secret: string;
+  key?: string;
+  secret?: string;
   bucket: string;
-  region: string;
+  region?: string;
   endpoint?: string;
   forcePathStyle?: boolean;
   bucketEndpoint?: boolean;
@@ -41,6 +41,12 @@ export type DiskConfig =
   | { driver: 'gridfs'; config: GridFSDriverOptions };
 
 export interface StorageConfig {
+  /** Additional/overridden storage indexes inspected by explicit maintenance. */
+  mongodb?: {
+    indices?: import('mongodb').IndexDescription[];
+    deletedRecordIndices?: import('mongodb').IndexDescription[];
+    recordIdentityIndices?: import('mongodb').IndexDescription[];
+  };
   /** Name of the storage service to use */
   serviceName: string;
   /** Default disk name (used when no specific disk is requested) */

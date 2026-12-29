@@ -1,3 +1,4 @@
+import { TestReporting } from './fixtures';
 import { expect } from 'chai';
 import { MongoClient, type Collection } from 'mongodb';
 import { randomUUID } from 'node:crypto';
@@ -6,8 +7,7 @@ import { compileReportingPipeline, MongoReportingProvider } from '../../src/repo
 import type { MongoReportingQuery } from '../../src/reporting/query';
 import { ReportingError } from '../../src/reporting/types';
 import { validateReportingQuery } from '../../src/reporting/registry';
-import { Services as ReportingServices } from '../../src/services/ReportingService';
-import { installReportingTestSails, principal, registry, storedRecord } from './fixtures';
+import { principal, registry, storedRecord } from './fixtures';
 
 // Use an isolated real database. This suite never touches portal records or existing test databases.
 (process.env.REDBOX_REPORTING_MONGO_URL ? describe : describe.skip)(
@@ -136,39 +136,34 @@ import { installReportingTestSails, principal, registry, storedRecord } from './
       });
       const provider = new MongoReportingProvider(isolated, loadRegistry);
       const records = new Map([covered, historical, excluded].map(record => [record.redboxOid, record]));
-      const restoreSails = installReportingTestSails();
-      try {
-        const service = new ReportingServices.Reporting({
-          registry: loadRegistry,
-          provider: () => provider,
-          records: { getMeta: async oid => records.get(oid)!, hasViewAccess: () => true },
-          project: async (_principal, record) => {
-            expect(record.redboxOid).to.equal('covered');
-            return record.metadata;
-          },
-          search: async () => [],
-        });
-        const recordType = 'rdmp';
-        expect(await service.execute(principal, { recordType, operation: 'count' })).to.deep.equal({ count: 3 });
-        const listed = await service.execute(principal, { recordType, operation: 'records' });
-        expect(listed).to.include({ total: 3, returned: 3 });
-        expect(listed).to.have.nested.property('items[0].oid', 'covered');
-        expect(listed).to.have.nested.property('items[0].fields.faculty', 'A');
-        expect(listed).to.have.nested.property('items[1].oid', 'excluded');
-        expect(listed).to.have.nested.property('items[1].fields.faculty', null);
-        expect(listed).to.have.nested.property('items[2].oid', 'historical');
-        expect(listed).to.have.nested.property('items[2].fields.faculty', null);
+      const service = new TestReporting({
+        registry: loadRegistry,
+        provider: () => provider,
+        records: { getMeta: async oid => records.get(oid)!, hasViewAccess: () => true },
+        project: async (_principal, record) => {
+          expect(record.redboxOid).to.equal('covered');
+          return record.metadata;
+        },
+        search: async () => [],
+      });
+      const recordType = 'rdmp';
+      expect(await service.execute(principal, { recordType, operation: 'count' })).to.deep.equal({ count: 3 });
+      const listed = await service.execute(principal, { recordType, operation: 'records' });
+      expect(listed).to.include({ total: 3, returned: 3 });
+      expect(listed).to.have.nested.property('items[0].oid', 'covered');
+      expect(listed).to.have.nested.property('items[0].fields.faculty', 'A');
+      expect(listed).to.have.nested.property('items[1].oid', 'excluded');
+      expect(listed).to.have.nested.property('items[1].fields.faculty', null);
+      expect(listed).to.have.nested.property('items[2].oid', 'historical');
+      expect(listed).to.have.nested.property('items[2].fields.faculty', null);
 
-        const filters = [{ field: 'faculty', operator: 'eq' as const, value: 'A' }];
-        expect(await service.execute(principal, { recordType, filters, operation: 'count' })).to.deep.equal({
-          count: 1,
-        });
-        expect(await service.execute(principal, { recordType, filters, operation: 'records' }))
-          .to.include({ total: 1, returned: 1 })
-          .and.to.have.nested.property('items[0].oid', 'covered');
-      } finally {
-        restoreSails();
-      }
+      const filters = [{ field: 'faculty', operator: 'eq' as const, value: 'A' }];
+      expect(await service.execute(principal, { recordType, filters, operation: 'count' })).to.deep.equal({
+        count: 1,
+      });
+      expect(await service.execute(principal, { recordType, filters, operation: 'records' }))
+        .to.include({ total: 1, returned: 1 })
+        .and.to.have.nested.property('items[0].oid', 'covered');
     });
 
     it('counts only username/role view/edit records in the active brand/type', async () => {

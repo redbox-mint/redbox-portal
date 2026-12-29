@@ -1,11 +1,12 @@
 import { strict as assert } from 'node:assert';
-import { QuestionTreeHelper, type FormConfigFrame } from '@researchdatabox/sails-ng-common';
+import { QuestionTreeHelper, QuestionTreeFieldComponentDefinition, type FormConfigFrame } from '@researchdatabox/sails-ng-common';
 import developmentForm from '../../../redbox-hook-dev/src/form-config/default-1.0-draft';
 import { profileFormFields } from '../../src/services/generation/profile-admin-fields';
 
 describe('Drafting profile choice catalogue', () => {
   const translate = (text: string) => 'Translated ' + text;
   const formWith = (component: string, config: Record<string, unknown>): FormConfigFrame => ({
+    name: 'choice-form',
     componentDefinitions: [{ name: 'choice', model: { class: component.replace('Component', 'Model') }, component: { class: component, config } }],
   } as FormConfigFrame);
 
@@ -67,7 +68,7 @@ describe('Drafting profile choice catalogue', () => {
     const question: any = { id: 'decision', answersMin: 1, answersMax, answers: [{ value: 'yes', label: 'Yes meaning' }, { value: 'no', label: 'No meaning' }], rules: { op: 'true' } };
     const helper = new QuestionTreeHelper({} as any);
     const child = helper.transformQuestionConfig('tree', { angularComponentsJsonPointer: '/tree' } as any,
-      { class: 'QuestionTreeComponent' }, {}, question.id, [question]);
+      new QuestionTreeFieldComponentDefinition(), {}, question.id, [question]);
     // Runtime reusable expansion supplies the model and replaces the answer name.
     const answer: any = child.component.config!.componentDefinitions![0];
     answer.name = question.id;

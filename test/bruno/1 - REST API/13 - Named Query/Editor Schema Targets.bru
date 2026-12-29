@@ -20,3 +20,7 @@ tests {
   test("Request succeeds", () => expect(res.getStatus()).to.equal(200));
   test("Authorized targets are returned", () => expect(res.getBody().data.recordTypes).to.be.an("array"));
 }
+
+script:pre-request {
+  require("./bruno-helpers.js").guard(bru, req);
+}

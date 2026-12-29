@@ -5,6 +5,7 @@ const { createRequire } = require('node:module');
 const { execFileSync } = require('node:child_process');
 const path = require('node:path');
 const os = require('node:os');
+const { Readable } = require('node:stream');
 const { test } = require('node:test');
 
 const core = createRequire(path.resolve('packages/redbox-core/package.json'));
@@ -46,7 +47,7 @@ test('glob preserves application patterns and stops filesystem work after cancel
     };
     const options = { cwd, signal: controller.signal, fs: countedFs };
     const walk = mode === 'promise' ? glob.glob('**', options) :
-      new Promise((resolve, reject) => glob.globStream('**', options).on('error', reject).on('end', resolve).resume());
+      new Promise((resolve, reject) => Readable.from(glob.globIterate('**', options)).on('error', reject).on('end', resolve).resume());
     await assert.rejects(walk, error => error === reason);
     const atRejection = calls;
     await drained;
@@ -66,10 +67,12 @@ test('glob applies absolute exclusions when the root contains literal braces', a
 
 test('minimatch bounds globstar parent preprocessing without losing normal matches', () => {
   const { Minimatch, minimatch } = createRequire(core.resolve('glob/package.json'))('minimatch');
-  assert.throws(
-    () => new Minimatch(Array(8).fill('**/../a/b').join('/'), { optimizationLevel: 2, braceExpandMax: 32 }),
-    { name: 'RangeError', message: /too many patterns/ }
-  );
+  const options = { optimizationLevel: 2, braceExpandMax: 32 };
+  assert.throws(() => new Minimatch(Array(8).fill('**/../a/b').join('/'), options), {
+    name: 'RangeError',
+    message: /too many patterns/,
+  });
+  assert.ok(new Minimatch('**/../a/b', options).set.length <= 32);
   assert.equal(minimatch('records/item.json', 'records/*.{json,yaml}'), true);
   assert.equal(minimatch('records/.private.json', 'records/*.json'), false);
   assert.equal(minimatch('records/.private.json', 'records/*.json', { dot: true }), true);

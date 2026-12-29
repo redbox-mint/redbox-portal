@@ -64,8 +64,13 @@ export interface DashboardTableConfig {
     groupRowRulesConfig?: DashboardRulesConfig[];
 }
 
+// Startup declarations can leave columns to the dashboard normalizer or legacy converter.
+export type DashboardTableSeedConfig = Omit<DashboardTableConfig, 'rowConfig'> & {
+    rowConfig?: DashboardRowConfig[];
+};
+
 export interface DashboardConfig {
-    table?: DashboardTableConfig;
+    table?: DashboardTableSeedConfig;
     showAdminSideBar?: boolean;
 }
 

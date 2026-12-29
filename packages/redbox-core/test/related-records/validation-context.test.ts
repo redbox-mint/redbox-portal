@@ -2,18 +2,22 @@ import assert from 'node:assert/strict';
 import { cloneDeep } from 'lodash';
 import { formValidatorsSharedDefinitions } from '@researchdatabox/sails-ng-common';
 import type { RelatedMetadataRequest } from '@researchdatabox/sails-ng-common';
-import { Services } from '../../src/services/RecordValidationService';
-import { Services as RecordServices } from '../../src/services/RecordsService';
+import { RecordValidation, type RecordValidationServiceDependencies } from '../../src/forms/RecordValidation';
+import { Services as RecordServices } from '../../src/records/Records';
+import { relatedPipeline } from './ownedRecords';
+import { nothingLogger } from '@researchdatabox/sails-ng-common';
+import { Services as Sanitizers } from '../../src/forms/DomSanitizer';
+import { dompurify } from '../../src/config/dompurify.config';
+import type { RecordValidationConfig } from '../../src/config/recordValidation.config';
 import { normalizeDisplayWrites } from '../../src/related-records/normalize-display-writes';
 import { buildResolvedRecordValidationResult } from '../fixtures/record-validation.fixtures';
-import type { RecordValidationRequest, RecordValidationResult } from '../../src/services/RecordValidationService';
+import type { RecordValidationRequest, RecordValidationResult } from '../../src/forms/RecordValidation';
 import { resolveRelatedMetadata } from '../../src/related-records/resolver';
 import type { RecordModel } from '../../src/model';
 import type { RelatedRecordReadContext } from '../../src/related-records/types';
 import type { RecordRelation } from '../../src/config/recordtype.config';
 import { createRecordValidationFixture, validationForm } from '../fixtures/record-validation.fixtures';
 import { createRelatedRecordsFixtures } from '../fixtures/related-records.fixtures';
-import { createMockSails } from '../services/testHelper';
 
 const relationId = 'primary-activity';
 const selection = (required = false): RelatedMetadataRequest => ({ relations: [{ relationId, required }] });
@@ -24,14 +28,19 @@ function resolved(result: RecordValidationResult) {
 }
 
 describe('validation operation related context', () => {
-  let priorSails: unknown;
-  beforeEach(() => {
-    priorSails = (global as any).sails;
-    (global as any).sails = createMockSails();
-    (global as any).sails.config.recordValidation = { mode: 'enforce', timeoutMs: 5000 };
-    (global as any).sails.config.validators = { definitions: formValidatorsSharedDefinitions };
-  });
-  afterEach(() => { (global as any).sails = priorSails; });
+  let recordValidation: RecordValidationConfig;
+  const sanitizer = new Sanitizers.DomSanitizer({ config: { dompurify }, log: nothingLogger });
+  after(async () => sanitizer.close());
+  beforeEach(() => { recordValidation = { mode: 'enforce', timeoutMs: 5000 }; });
+  function validator(readers: Omit<RecordValidationServiceDependencies, 'constructForm' | 'executeValidators'>) {
+    return new RecordValidation({
+      log: nothingLogger, readers, config: { recordValidation, validators: { definitions: formValidatorsSharedDefinitions } },
+      html: {
+        sanitizeWithProfile: (value, profile) => sanitizer.sanitizeWithProfile(value, profile),
+        htmlSanitizationMode: () => 'sanitize',
+      },
+    }, readers);
+  }
 
   function fixture(required = false) {
     const data = createRelatedRecordsFixtures();
@@ -49,6 +58,7 @@ describe('validation operation related context', () => {
       assert.equal(actualContext, context);
       return resolveRelatedMetadata(candidate as unknown as RecordModel, actualContext, request, {
         storage: { getMeta: async oid => {
+          if (typeof oid !== 'string') throw new TypeError('Expected a string record identifier');
           reads.push(oid);
           const record = data.activeRecords.find(item => item.redboxOid === oid);
           return record ? { ...cloneDeep(record), metaMetadata: { ...record.metaMetadata,
@@ -76,7 +86,7 @@ describe('validation operation related context', () => {
       assert.equal(await evaluator('$count($keys($))')(candidate.metadata), Object.keys(candidate.metadata).length);
       return { summaries: [], transformations: [] };
     };
-    const service = new Services.RecordValidation(f.dependencies);
+    const service = validator(f.dependencies);
     const first = resolved(await service.resolve({ ...f.request, candidate }));
     assert.equal(first.shouldBlock, false);
     assert.deepEqual(first.transformedCandidate.metadata, candidate.metadata);
@@ -96,10 +106,10 @@ describe('validation operation related context', () => {
 
   for (const state of ['missing', 'denied', 'deleted', 'crossTenant', 'empty'] as const) {
     it(`blocks required ${state} before validators even in shadow mode`, async () => {
-      (global as any).sails.config.recordValidation.mode = 'shadow';
+      recordValidation.mode = 'shadow';
       const f = fixture(true);
       const candidate = { ...f.request.candidate, metadata: { primaryActivity: state === 'empty' ? '' : f.data.ids[state] } };
-      const result = await new Services.RecordValidation(f.dependencies).resolve({ ...f.request, candidate });
+      const result = await validator(f.dependencies).resolve({ ...f.request, candidate });
       assert.equal(result.shouldBlock, true);
       assert.deepEqual(f.calls.validatorGroups, []);
       assert.ok(!JSON.stringify(result.diagnostics).includes('Private source'));
@@ -113,9 +123,16 @@ describe('validation operation related context', () => {
       calls++;
       assert.deepEqual(groups, ['submit']);
       assert.equal(await evaluator('$relatedMetadata.`primary-activity`.status = "unavailable"')('scalar control'), true);
-      return { summaries: [{ id: 'local', message: '@local', errors: [{ class: 'required', message: '@validator-error-required' }] }], transformations: [] };
+      return {
+        summaries: [{
+          id: 'local', message: '@local',
+          errors: [{ class: 'required', message: '@validator-error-required', params: {} }],
+          lineagePaths: { formConfig: [], dataModel: ['local'], angularComponents: ['local'], layout: ['local-layout'] },
+        }],
+        transformations: [],
+      };
     };
-    const result = resolved(await new Services.RecordValidation(f.dependencies).resolve({
+    const result = resolved(await validator(f.dependencies).resolve({
       ...f.request, candidate: { ...f.request.candidate, metadata: { primaryActivity: f.data.ids.denied } },
     }));
     assert.equal(calls, 1);
@@ -125,7 +142,7 @@ describe('validation operation related context', () => {
 
   it('never manufactures read authority from authenticated Admin or service role names', async () => {
     const f = fixture();
-    const result = await new Services.RecordValidation(f.dependencies).resolve({
+    const result = await validator(f.dependencies).resolve({
       ...f.request, relatedReadContext: undefined, actor: { authenticated: true, roles: ['Admin', 'service'] },
     });
     assert.equal(result.shouldBlock, true);
@@ -135,16 +152,16 @@ describe('validation operation related context', () => {
 
   it('adds no resolution for legacy operations, strict-all, exempt writes or unauthorized operations', async () => {
     const f = fixture();
-    const service = new Services.RecordValidation(f.dependencies);
+    const service = validator(f.dependencies);
     resolved(await service.resolve({ ...f.request, validationOperation: undefined }));
     resolved(await service.resolve({ ...f.request, evaluateFormValidators: false }));
     const legacy = createRecordValidationFixture();
     legacy.dependencies.resolveRelatedMetadata = f.dependencies.resolveRelatedMetadata;
-    resolved(await new Services.RecordValidation(legacy.dependencies).resolve({ ...legacy.request, validationOperation: 'submit' }));
+    resolved(await validator(legacy.dependencies).resolve({ ...legacy.request, validationOperation: 'submit' }));
     f.dependencies.loadForm = async () => ({ name: 'dataset-2.4-draft', branding: 'brand-1', configuration: validationForm({ validationOperations: {
       submit: { enabledValidationGroups: ['submit'], roles: ['Librarian'], relatedMetadata: selection() },
     } }) }) as never;
-    assert.equal((await new Services.RecordValidation(f.dependencies).resolve(f.request)).shouldBlock, true);
+    assert.equal((await validator(f.dependencies).resolve(f.request)).shouldBlock, true);
     assert.equal(f.resolutions(), 0);
     assert.deepEqual(f.reads, []);
   });
@@ -155,7 +172,7 @@ describe('validation operation related context', () => {
       operations: { submit: { relatedMetadata: selection(false) } },
     } });
     const request = { ...f.request, candidate: { ...f.request.candidate, metadata: { primaryActivity: '' } } };
-    const result = resolved(await new Services.RecordValidation(f.dependencies).resolve(request));
+    const result = resolved(await validator(f.dependencies).resolve(request));
     assert.equal(result.shouldBlock, false);
     assert.equal(result.resolved.expressionContext!.relatedMetadata![relationId].status, 'empty');
     const draftStep = { name: 'draft', config: { form: 'dataset-2.4-draft',
@@ -164,14 +181,14 @@ describe('validation operation related context', () => {
     // The stored stage resolves from the step list, with the single-step lookup as fallback.
     f.dependencies.loadWorkflowSteps = async () => [draftStep] as never;
     f.dependencies.loadWorkflowStep = async () => draftStep as never;
-    assert.equal((await new Services.RecordValidation(f.dependencies).resolve(request)).shouldBlock, true);
+    assert.equal((await validator(f.dependencies).resolve(request)).shouldBlock, true);
   });
 
   it('blocks incomplete opted-in validation in shadow mode', async () => {
-    (global as any).sails.config.recordValidation.mode = 'shadow';
+    recordValidation.mode = 'shadow';
     const f = fixture();
     f.dependencies.executeValidators = async () => { throw new Error('legacy validator failed'); };
-    assert.equal((await new Services.RecordValidation(f.dependencies).resolve(f.request)).shouldBlock, true);
+    assert.equal((await validator(f.dependencies).resolve(f.request)).shouldBlock, true);
   });
 
   it('runs production validators with optional related context and unknown dependencies intact', async () => {
@@ -186,7 +203,7 @@ describe('validation operation related context', () => {
     });
     f.dependencies.loadForm = async () => ({ name: form.name, branding: 'brand-1', configuration: form }) as never;
     const { constructForm: _construct, executeValidators: _execute, ...production } = f.dependencies;
-    const service = new Services.RecordValidation(production);
+    const service = validator(production);
     assert.equal(resolved(await service.resolve(f.request)).shouldBlock, false);
     const failure = resolved(await service.resolve({ ...f.request, candidate: { ...f.request.candidate,
       metadata: { ...f.request.candidate.metadata, title: '' },
@@ -198,7 +215,7 @@ describe('validation operation related context', () => {
   it('shares one frozen result between blocking and advisory validators, including array projections', async () => {
     const f = fixture();
     const form = validationForm({ validationOperations: { submit: { enabledValidationGroups: ['submit'], relatedMetadata: selection() } },
-      validationGroups: { ...validationForm().validationGroups, advisory: { initialMembership: 'none' } },
+      validationGroups: { ...validationForm().validationGroups, advisory: { description: 'Advisory checks', initialMembership: 'none' } },
       componentDefinitions: [{ name: 'suggestions', component: { class: 'SuggestedValidationSummaryComponent',
         config: { enabledValidationGroups: ['advisory'] } } } as never],
     });
@@ -211,26 +228,26 @@ describe('validation operation related context', () => {
       assert.equal(await evaluator('$relatedMetadata.`primary-activity`.records.metadata.title')({}), 'Activity A');
       return { summaries: [], transformations: [] };
     };
-    assert.equal(resolved(await new Services.RecordValidation(f.dependencies).resolve(f.request)).shouldBlock, false);
+    assert.equal(resolved(await validator(f.dependencies).resolve(f.request)).shouldBlock, false);
     assert.equal(calls, 2);
     assert.equal(f.resolutions(), 1);
     assert.equal(f.reads.length, 1);
   });
 
   it('blocks a timed-out opted-in validation in shadow mode', async () => {
-    (global as any).sails.config.recordValidation = { mode: 'shadow', timeoutMs: 5 };
+    recordValidation = { mode: 'shadow', timeoutMs: 5 };
     const f = fixture();
     f.dependencies.executeValidators = async () => {
       await new Promise(resolve => setTimeout(resolve, 15));
       return { summaries: [], transformations: [] };
     };
-    const result = await new Services.RecordValidation(f.dependencies).resolve(f.request);
+    const result = await validator(f.dependencies).resolve(f.request);
     assert.equal(result.shouldBlock, true);
     assert.ok(result.diagnostics.some(item => item.code === 'record-validation-timeout'));
   });
 
   it('marks only pre-save creates as unpersisted related roots using server write context', async () => {
-    const service = new RecordServices.Records() as any;
+    const service = new RecordServices.Records(relatedPipeline()) as any;
     const f = fixture();
     service.normalizeCandidateDisplay = async () => undefined;
     service.normalizeAuthoritativeCandidateContext = () => true;
@@ -255,7 +272,7 @@ describe('validation operation related context', () => {
   });
 
   it('passes the actual save principal and re-normalizes display targets after validator transformations', async () => {
-    const service = new RecordServices.Records() as any;
+    const service = new RecordServices.Records(relatedPipeline()) as any;
     const f = fixture();
     const user = { username: 'actual-editor', roles: [{ name: 'Researcher' }], customAuthority: 'retained' };
     const brand = { id: 'brand-1', name: 'Actual brand' };

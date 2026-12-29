@@ -209,10 +209,11 @@ export class TabComponent extends FormFieldBaseComponent<undefined> {
     await this.untilViewIsInitialised();
     this.loggerService.debug(`${this.logName}: Initializing TabComponent with ${this.tabs.length} tabs.`);
     this.tabsContainer.clear();
+    const configuredTabs = this.tabConfig.tabs ?? [];
     let selectedTabName = null;
     for (let index = 0; index < this.tabs.length; index++) {
       const tab = this.tabs[index];
-      const configIndex = this.tabConfig.tabs.indexOf(tab);
+      const configIndex = configuredTabs.indexOf(tab);
       const tabWrapperRef = this.tabsContainer.createComponent(FormBaseWrapperComponent<null>);
       // Keep positional names stable when an earlier tab has been pruned.
       tab.name = `${tab.name || configIndex}`;

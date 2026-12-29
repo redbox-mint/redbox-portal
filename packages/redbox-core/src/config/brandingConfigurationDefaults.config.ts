@@ -44,29 +44,32 @@ export interface BrandAuthAafConfig extends UserPostHookConfig {
 }
 
 export interface BrandAuthOidcConfig extends UserPostHookConfig {
-    debugMode: boolean;
-    discoverAttemptsMax: number;
-    discoverFailureSleep: number;
-    defaultRole: string;
-    postLoginRedir: string;
-    claimMappings: Record<string, string>;
+    identifier?: string;
+    debugMode?: boolean;
+    discoverAttemptsMax?: number;
+    discoverFailureSleep?: number;
+    defaultRole?: string;
+    postLoginRedir?: string;
+    claimMappings?: Record<string, string>;
     claimMappingOptions?: {
         /** Lowercase the mapped username before looking up or creating the user. */
         usernameToLowercase?: boolean;
     };
+    userInfoSource?: string;
     opts: {
-        issuer: string;
+        issuer: string | { issuer: string; [key: string]: unknown };
         client: {
             client_id: string;
-            client_secret: string;
-            redirect_uris: string[];
-            post_logout_redirect_uris: string[];
+            client_secret?: string;
+            redirect_uris?: string[];
+            post_logout_redirect_uris?: string[];
         };
-        params: {
-            scope: string;
+        params?: {
+            scope?: string;
+            claims?: Record<string, unknown>;
         };
     };
-    templatePath: string;
+    templatePath?: string;
 }
 
 export interface BrandAuthConfig {
@@ -74,11 +77,11 @@ export interface BrandAuthConfig {
     active: string[];
     local: BrandAuthLocalConfig;
     aaf: BrandAuthAafConfig;
-    oidc: BrandAuthOidcConfig;
+    oidc: BrandAuthOidcConfig | BrandAuthOidcConfig[];
 }
 
 export interface MenuItemConfig {
-    id: string;
+    id?: string;
     labelKey: string;
     href: string;
     requiresAuth?: boolean;
@@ -94,16 +97,16 @@ export interface BrandingMenuConfig {
 }
 
 export interface HomePanelItemConfig {
-    id: string;
+    id?: string;
     labelKey: string;
     href: string;
 }
 
 export interface BrandingHomePanelConfig {
-    id: string;
+    id?: string;
     titleKey: string;
     iconClass: string;
-    columnClass: string;
+    columnClass?: string;
     items: HomePanelItemConfig[];
 }
 
@@ -156,7 +159,7 @@ export interface BrandingConfigurationDefaultsConfig {
     homePanels: BrandingHomePanelsConfig;
     adminSidebar: BrandingAdminSidebarConfig;
     doiPublishing?: DoiPublishingConfigData;
-    figsharePublishing?: import('../configmodels/FigsharePublishing').FigsharePublishingConfigData;
+    figsharePublishing?: import('../configmodels/FigsharePublishing').FigsharePublishingConfigOverrides;
     raidPublishing?: RaidPublishingConfigData;
     oniPublishing?: OniPublishingConfigData;
 }

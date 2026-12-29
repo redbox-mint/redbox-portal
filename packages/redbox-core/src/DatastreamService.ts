@@ -1,7 +1,7 @@
 import DatastreamServiceResponse from './DatastreamServiceResponse';
 import Datastream from './Datastream';
 import { Observable } from 'rxjs';
-import type { Services as StorageManagerServices } from './services/StorageManagerService';
+import type { Services as StorageManagerServices } from './storage/StorageManager';
 
 type DatastreamContent = {
   readstream?: NodeJS.ReadableStream;
@@ -10,6 +10,8 @@ type DatastreamContent = {
 
 export type DatastreamRequestContext = {
   username?: string;
+  actorId?: string;
+  brandId?: string;
 };
 
 export interface DatastreamService {
@@ -24,10 +26,15 @@ export interface DatastreamService {
   /** Remove a file; lifecycle purges supply its known brand after the active record is gone. */
   removeDatastream(oid: string, datastream: Datastream, brandId?: string): Promise<unknown>;
   /** Delete an abandoned upload from staging without touching primary data. */
-  removeStagedDatastream?(fileId: string): Promise<void>;
+  removeStagedDatastream?(fileId: string, context?: DatastreamRequestContext & { oid: string }): Promise<void>;
   /** Probe all final/TUS objects for one normalized staging identity. */
   stagingDatastreamExists?(fileId: string): Promise<boolean>;
-  addDatastream(oid: string, datastream: Datastream, stagingDisk?: StorageManagerServices.IDisk): Promise<unknown>;
+  addDatastream(
+    oid: string,
+    datastream: Datastream,
+    stagingDisk?: StorageManagerServices.IDisk,
+    requestContext?: DatastreamRequestContext
+  ): Promise<unknown>;
   addAndRemoveDatastreams(
     oid: string,
     addDatastreams: Datastream[],

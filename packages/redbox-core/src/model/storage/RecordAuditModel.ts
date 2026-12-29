@@ -18,12 +18,13 @@ export class RecordAuditModel {
     concurrency?: RecordMutationAuditConcurrency;
 
     constructor(oid: string, record: Record<string, unknown>, user: Record<string, unknown> | null, action: RecordAuditActionType = RecordAuditActionType.updated, executionSummary?: RecordHookExecutionAuditSummary, concurrency?: RecordMutationAuditConcurrency) {
-        if (user!= null && !_.isEmpty(user.password)) {
-            delete user.password;
-        }
         this.redboxOid = oid;
         this.record = record;
-        this.user = user;
+        this.user = user == null ? null : { ...user };
+        if (this.user) {
+            delete this.user.password;
+            delete this.user.token;
+        }
         this.action = action;
         this.executionSummary = executionSummary;
         this.concurrency = concurrency;

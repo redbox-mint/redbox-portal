@@ -33,3 +33,7 @@ tests {
       expect(err.code).to.equal('too-many-notations');
   });
 }
+
+script:pre-request {
+  require("./bruno-helpers.js").guard(bru, req);
+}

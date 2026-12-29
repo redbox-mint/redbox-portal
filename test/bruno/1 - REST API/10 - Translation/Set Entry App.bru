@@ -35,3 +35,8 @@ tests {
       expect(data.value).to.equal("Test Value");
   });
 }
+
+script:pre-request {
+  require("./bruno-helpers.js").guard(bru, req);
+  await require("./bruno-helpers.js").csrf({bru, req});
+}

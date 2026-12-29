@@ -1,6 +1,5 @@
 /**
  * Custom Cache Config Interface
- * (sails.config.custom_cache)
  * 
  * Custom caching configuration.
  */

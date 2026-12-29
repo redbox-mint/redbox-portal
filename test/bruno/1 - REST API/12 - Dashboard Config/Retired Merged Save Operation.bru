@@ -24,3 +24,7 @@ tests {
     expect(res.getStatus()).to.equal(410);
   });
 }
+
+script:pre-request {
+  require("./bruno-helpers.js").guard(bru, req);
+}

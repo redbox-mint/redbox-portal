@@ -1,3 +1,4 @@
+import type { GenerationOwner } from './generation/require-service';
 import { Services as services } from '../CoreService';
 import { GenerationError } from '../model/generation';
 
@@ -5,12 +6,14 @@ export type GenerationSecretResolver = (reference: string) => Promise<string>;
 
 export namespace Services {
   export class GenerationSecretResolverService extends services.Core.Service {
+    constructor(private readonly owner: GenerationOwner) { super(owner.log); }
+
     protected override _exportedMethods = ['register', 'resolve', 'status', 'schemes'];
     private resolvers = new Map<string, GenerationSecretResolver>([
       ['appconfig', async (reference: string) => {
         const [brandId, key, extra] = reference.split(':');
         if (!brandId || !key || extra) return '';
-        return AppConfigService.getGenerationProviderKey(brandId, key);
+        return this.owner.readKey(brandId, key);
       }],
       ['env', async (reference: string) => process.env[reference] ?? ''],
     ]);

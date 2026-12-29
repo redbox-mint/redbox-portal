@@ -2,27 +2,103 @@ networks:
   main:
 
 x-bruno-service: &bruno-service
-  image: node:24.22.1-bookworm@sha256:6449e19d8184d84062525b6a7524def03146c2cb04a7f08b076680d0e8e4240a
+  image: node:26.15.1-bookworm@sha256:46b1474ea201f33d5e7e48161021d9951de265d886ec0e638ebfb430ac3e84be
   pull_policy: 'missing'
   volumes:
     - '../../.tmp/junit/backend-bruno:/opt/junit/backend-bruno'
-    - '../../test/bruno/bruno.json:/opt/bruno-tests/bruno.json'
-    - '../../test/bruno/package.json:/opt/bruno-tests/package.json'
-    - '../../test/bruno/package-lock.json:/opt/bruno-tests/package-lock.json'
-    - '../../test/bruno/attachment.png:/opt/bruno-tests/attachment.png'
-    - '../../test/bruno/test-font-regular.woff2:/opt/bruno-tests/test-font-regular.woff2'
-    - '../../test/bruno/test-font-bold.woff2:/opt/bruno-tests/test-font-bold.woff2'
-    - '../../test/bruno/test-font-variable.woff2:/opt/bruno-tests/test-font-variable.woff2'
-    - '../../test/bruno/environments:/opt/bruno-tests/environments'
-    - '../../test/bruno/1 - REST API:/opt/bruno-tests/1 - REST API'
-    - '../../test/bruno/2 - AJAX calls:/opt/bruno-tests/2 - AJAX calls'
-    - '../../test/bruno/3 - OpenID Connect:/opt/bruno-tests/3 - OpenID Connect'
-    - '../../test/bruno/4 - General:/opt/bruno-tests/4 - General'
-    - '../../test/bruno/bruno-helpers.js:/opt/bruno-tests/bruno-helpers.js'
-    - '../../support/integration-testing/run-bruno-general.sh:/opt/bruno-tests/run-bruno-general.sh'
-    - '../../test/bruno/validate-bruno-files.js:/opt/bruno-tests/validate-bruno-files.js'
+    - type: bind
+      source: ../../test/bruno/1 - REST API
+      target: /opt/bruno-tests/1 - REST API
+      read_only: true
+      bind:
+        create_host_path: false
+    - type: bind
+      source: ../../test/bruno/2 - AJAX calls
+      target: /opt/bruno-tests/2 - AJAX calls
+      read_only: true
+      bind:
+        create_host_path: false
+    - type: bind
+      source: ../../test/bruno/3 - OpenID Connect
+      target: /opt/bruno-tests/3 - OpenID Connect
+      read_only: true
+      bind:
+        create_host_path: false
+    - type: bind
+      source: ../../test/bruno/4 - General
+      target: /opt/bruno-tests/4 - General
+      read_only: true
+      bind:
+        create_host_path: false
+    - type: bind
+      source: ../../test/bruno/attachment.png
+      target: /opt/bruno-tests/attachment.png
+      read_only: true
+      bind:
+        create_host_path: false
+    - type: bind
+      source: ../../test/bruno/bruno-helpers.js
+      target: /opt/bruno-tests/bruno-helpers.js
+      read_only: true
+      bind:
+        create_host_path: false
+    - type: bind
+      source: ../../test/bruno/bruno.json
+      target: /opt/bruno-tests/bruno.json
+      read_only: true
+      bind:
+        create_host_path: false
+    - type: bind
+      source: ../../test/bruno/environments
+      target: /opt/bruno-tests/environments
+      read_only: true
+      bind:
+        create_host_path: false
+    - type: bind
+      source: ../../test/bruno/package-lock.json
+      target: /opt/bruno-tests/package-lock.json
+      read_only: true
+      bind:
+        create_host_path: false
+    - type: bind
+      source: ../../test/bruno/package.json
+      target: /opt/bruno-tests/package.json
+      read_only: true
+      bind:
+        create_host_path: false
+    - type: bind
+      source: ../../test/bruno/test-font-bold.woff2
+      target: /opt/bruno-tests/test-font-bold.woff2
+      read_only: true
+      bind:
+        create_host_path: false
+    - type: bind
+      source: ../../test/bruno/test-font-regular.woff2
+      target: /opt/bruno-tests/test-font-regular.woff2
+      read_only: true
+      bind:
+        create_host_path: false
+    - type: bind
+      source: ../../test/bruno/test-font-variable.woff2
+      target: /opt/bruno-tests/test-font-variable.woff2
+      read_only: true
+      bind:
+        create_host_path: false
+    - type: bind
+      source: ../../test/bruno/validate-bruno-files.js
+      target: /opt/bruno-tests/validate-bruno-files.js
+      read_only: true
+      bind:
+        create_host_path: false
+    - type: bind
+      source: ../../support/integration-testing/run-bruno-general.sh
+      target: /opt/bruno-tests/run-bruno-general.sh
+      read_only: true
+      bind:
+        create_host_path: false
   environment:
     - RUN_LIVE_INTEGRATION_TESTS=${RUN_LIVE_INTEGRATION_TESTS:-false}
+    - BRUNO_POST_SLEEP_SECONDS=${BRUNO_POST_SLEEP_SECONDS:-30}
   working_dir: /opt/bruno-tests
   stop_grace_period: 30m
   networks:
@@ -36,8 +112,10 @@ x-bruno-service: &bruno-service
 
 x-rbportal-env: &rbportal-env
   - NODE_ENV=integrationtest
-  # Test-only GraphQL/lookup fixtures shared by the CI and mount portal services.
-  - sails_config=/opt/redbox-portal/test/resources/config/named-query-lookups.json
+  - RBPORTAL_EXPRESS_TEST_PROFILE=general
+  - RBPORTAL_GENERATION_BRUNO_KEY=ExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExM=
+  - REDBOX_APPLICATION_CONFIG=/opt/redbox-portal/support/integration-testing/express-integration.config.cjs
+  - REDBOX_SESSION_SECRET=integrationtest-only-v6-session-secret-at-least-32
   - PORT=1500
   - NODE_OPTIONS=--max-old-space-size=1024
   - 'RBPORTAL_REMOTE_DEBUG=${RBPORTAL_REMOTE_DEBUG:-}'
@@ -52,27 +130,8 @@ x-rbportal-env: &rbportal-env
   - UPPY_GOOGLE_SECRET=integrationtest-google-secret
   - UPPY_ONEDRIVE_KEY=integrationtest-onedrive-key
   - UPPY_ONEDRIVE_SECRET=integrationtest-onedrive-secret
-  - sails__generation_enabled=true
-  - sails__generation_adapters=fake
-  - sails__generation_artifacts_encryptionKeyRef=env:REDBOX_GENERATION_BRUNO_KEY
-  - sails__generation_artifacts_diagnosticRetentionDays=0
-  - REDBOX_GENERATION_BRUNO_KEY=ExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExM=
-  - sails_redbox__apiKey=c8e844fc-8550-497f-b970-7900ec8741ca
-  - sails_record__baseUrl_redbox=http://redbox:9000/redbox
-  - sails_record__baseUrl_mint=http://203.101.226.160/mint
   - LOAD_DEFAULT_FORMS=true
-  # - sails_log__level=verbose
-  - sails_brandingConfigurationDefaults__auth__local__default__token=d077835a-696b-4728-85cf-3ffd57152b1e
-  - sails_recordSchema__enabled=true
-  - sails_recordSchema__unknownProperties=allow
-  - sails_recordValidation__mode=shadow
-  - sails_recordtype__dataPublication__recordValidation__mode=enforce
-  - sails_security__csrf=false
-  # Use service DNS so disposable Compose project names work for email tests.
-  - sails_emailnotification__settings__serverOptions__host=email
-  # Exercise the real DOI adapter without depending on public DataCite availability.
-  - sails_vocab__services__dataciteDois__options__baseUrl=http://bruno-stubs:8787
-  - 'BRUNO_POST_SLEEP_SECONDS=${BRUNO_POST_SLEEP_SECONDS:-30}'
+  - BRUNO_DATACITE_BASE_URL=http://bruno-stubs:8787
 
 x-rbportal-depends: &rbportal-depends
   bruno-stubs:
@@ -99,13 +158,12 @@ x-rbportal-service: &rbportal-service
     - '../../coverage/bruno-general:/opt/redbox-portal/coverage/bruno-general'
     - '../../app.integrationtest.js:/opt/redbox-portal/app.integrationtest.js'
     - '../../.tmp/attachments:/attachments'
-    - '../../test/resources/config/emailnotification.js:/opt/redbox-portal/config/emailnotification.js'
     - '../resources/development/bootstrap-data:/opt/redbox-portal/bootstrap-data:ro'
     - '../../package.json:/opt/redbox-portal/package.json:ro'
     - '../../package-lock.json:/opt/redbox-portal/package-lock.json:ro'
   stop_grace_period: 30m
   healthcheck:
-    test: ['CMD-SHELL', 'curl http://localhost:1500/default/rdmp/home']
+    test: ['CMD-SHELL', 'curl -fsS http://localhost:1500/readyz']
     interval: '10s'
     timeout: '5s'
     retries: 10
@@ -127,7 +185,7 @@ x-rbportal-service: &rbportal-service
 
 services:
   bruno-stubs:
-    image: node:24.22.1-bookworm@sha256:6449e19d8184d84062525b6a7524def03146c2cb04a7f08b076680d0e8e4240a
+    image: node:26.15.1-bookworm@sha256:46b1474ea201f33d5e7e48161021d9951de265d886ec0e638ebfb430ac3e84be
     pull_policy: 'missing'
     working_dir: /opt/bruno-stubs
     command: ['node', 'server.cjs']
@@ -162,16 +220,17 @@ services:
     volumes:
       - '../../:/opt/redbox-portal:delegated'
       - '../../.tmp/attachments:/attachments'
-      - '../../test/resources/config/emailnotification.js:/opt/redbox-portal/config/emailnotification.js'
       - '../resources/development/bootstrap-data:/opt/redbox-portal/bootstrap-data:ro'
     # Mount version runs npm install so needs longer startup time
     healthcheck:
-      test: ['CMD-SHELL', 'curl http://localhost:1500/default/rdmp/home']
+      test: ['CMD-SHELL', 'curl -fsS http://localhost:1500/readyz']
       interval: '10s'
       timeout: '5s'
       retries: 30
       start_period: '600s'
   mongodb:
+    volumes:
+      - '../resources/mongodb-persistence-indexes.js:/docker-entrypoint-initdb.d/20-persistence-indexes.js:ro'
     image: mongo:9.0.4@sha256:452bdaf2127b8ff851e31410a267809b9829eded219979f2210e7c7efb85a058
     pull_policy: 'missing'
     networks:
@@ -180,7 +239,7 @@ services:
           - mongodb
     # No published ports needed in CI
     healthcheck:
-      test: ['CMD-SHELL', 'echo ''db.runCommand("ping").ok'' | mongosh']
+      test: ['CMD', 'mongosh', '--quiet', '--host', 'mongodb', '--eval', 'quit(db.adminCommand({ping:1}).ok === 1 ? 0 : 1)']
       interval: '10s'
       timeout: '5s'
       retries: 10
@@ -245,3 +304,4 @@ services:
       main:
         aliases:
           - 'email'
+          - 'integration-testing-email-1'

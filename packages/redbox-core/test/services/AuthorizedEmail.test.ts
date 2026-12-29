@@ -1,8 +1,8 @@
 import { expect } from 'chai';
 import * as sinon from 'sinon';
-import { Services } from '../../src/services/UsersService';
+import { AuthenticationAccounts } from '../../src/authentication/Accounts';
 import { evaluateAuthorizedEmail } from '../../src/utilities/AuthorizedEmailAccess';
-import { createMockSails } from './testHelper';
+import { createDomainFixture } from './testHelper';
 
 // Characterization of the sign-in gate. Case/whitespace normalization intentionally fixes the legacy rule bug.
 export const authorizedEmailCases: [string, unknown, any, string, boolean][] = [
@@ -37,21 +37,16 @@ export const authorizedEmailCases: [string, unknown, any, string, boolean][] = [
 ];
 
 describe('Authorized email sign-in semantics', () => {
-  let previous: any;
-  let users: Services.Users;
-  beforeEach(() => {
-    previous = (global as any).sails;
-    (global as any).sails = createMockSails();
-    users = new Services.Users();
-    sinon.stub(users, 'updateChronicle');
-  });
-  afterEach(() => {
-    sinon.restore();
-    (global as any).sails = previous;
-  });
+  const unexpected = (): never => { throw new Error('Unexpected account lookup'); };
+  afterEach(() => sinon.restore());
   for (const [name, email, config, provider, allowed] of authorizedEmailCases) {
     it(name, () => {
-      (global as any).sails.config.brandingAware = sinon.stub().withArgs('brand').returns({ authorizedDomainsEmails: config });
+      const users = new AuthenticationAccounts({
+        get repository(): never { return unexpected(); },
+        log: createDomainFixture().log, authConfig: unexpected, defaultBrand: unexpected, getBrand: unexpected,
+        defaultAuthenticatedRole: unexpected, nestedRoles: unexpected, resolveHook: unexpected, event: sinon.spy(),
+        authorizedEmails: sinon.stub().withArgs('brand').returns(config),
+      });
       expect(users.checkAuthorizedEmail(email as string, 'brand', provider)).to.equal(allowed);
       expect(evaluateAuthorizedEmail(email as string, config, provider).allowed).to.equal(allowed);
     });

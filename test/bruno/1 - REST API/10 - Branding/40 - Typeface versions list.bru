@@ -23,3 +23,7 @@ tests {
     bru.setVar('rb_version_id', body[0].id);
   });
 }
+
+script:pre-request {
+  require("./bruno-helpers.js").guard(bru, req);
+}

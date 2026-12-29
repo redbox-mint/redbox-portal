@@ -20,3 +20,7 @@ tests {
   test("Request succeeds", () => expect(res.getStatus()).to.equal(200));
   test("Stored record field context", () => expect(JSON.stringify(res.getBody().data)).to.include("redboxOid"));
 }
+
+script:pre-request {
+  require("./bruno-helpers.js").guard(bru, req);
+}

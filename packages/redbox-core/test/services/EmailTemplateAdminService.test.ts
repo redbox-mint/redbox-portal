@@ -1,3 +1,5 @@
+import { BrandingModel } from '../../src/model/storage/BrandingModel';
+import type { IntegrationConfig } from '../../src/utilities/EmailTemplateContextKind';
 import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync, writeFileSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -7,21 +9,23 @@ import * as nodemailer from 'nodemailer';
 import { firstValueFrom, of } from 'rxjs';
 import { handlebarsInstance } from '@researchdatabox/sails-ng-common';
 import { UserModel } from '../../src/model/storage/UserModel';
-import { emailContextSchema, integrationEmailContextSchema } from '../../src/utilities/EmailContextSchema';
+import { emailContextSchema, type EmailSchemaInputs } from '../../src/integrations/EmailSchema';
+import { integrationEmailContextSchema } from '../../src/integrations/EmailTemplateContext';
+import { emailTemplateContextRoots } from '../../src/integrations/EmailTemplates';
 import { emailTemplateContextKind, integrationEmailTemplateIds } from '../../src/utilities/EmailTemplateContextKind';
-import { lintEmailTemplateSchema } from '../../src/utilities/EmailTemplateSchemaLint';
+import { lintEmailTemplateSchema } from '../../src/integrations/EmailTemplateSchemaLint';
 import { EmailChannel } from '../../src/services/IntegrationNotificationService';
 import { generateSampleContext } from '../../../../angular/projects/researchdatabox/email-templates/src/app/context-sample';
 import { validateContextJson } from '../../../../angular/projects/researchdatabox/email-templates/src/app/context-validation';
 import { compileEmailTemplatePreview } from '../../src/utilities/EmailTemplatePreview';
 import { diagnosticExpressionAt } from '../../../../angular/projects/researchdatabox/email-templates/src/app/diagnostic-expression';
 import { EmailMongoFake } from '../helpers/EmailMongoFake';
-import { Services as AdminServices, filterEmailPreviewContext } from '../../src/services/EmailTemplateAdminService';
+import { EmailTemplatePreview, filterEmailPreviewContext } from '../../src/services/EmailTemplateAdminService';
 import { Services as TemplateServices, EmailTemplateError } from '../../src/services/EmailTemplateService';
 import { Services as EmailServices } from '../../src/services/EmailService';
 import { Services as SanitizerServices } from '../../src/services/DomSanitizerService';
 import { dompurify } from '../../src/config/dompurify.config';
-import { createMockSails, setupServiceTestGlobals, cleanupServiceTestGlobals } from './testHelper';
+import { createDomainFixture } from './testHelper';
 
 const actor = { id: 'editor', name: 'Template Editor' };
 const content = (label = 'Draft') => ({
@@ -31,20 +35,29 @@ const content = (label = 'Draft') => ({
 });
 
 describe('Email template administration', () => {
+  let lifecycle: ConstructorParameters<typeof TemplateServices.EmailTemplates>[0];
+  const schemaInputs = (): EmailSchemaInputs => ({
+    config: lifecycle.config, integrationConfig: load, email: () => renderer,
+    fields: () => { throw new Error('Unexpected integration field lookup'); },
+  });
+  const filterPreview = (value: unknown) => filterEmailPreviewContext(value, emailTemplateContextRoots(lifecycle.config));
+  let load: IntegrationConfig;
+  let mailInput: ConstructorParameters<typeof EmailServices.Email>[0];
+  let sanitizer: SanitizerServices.DomSanitizer;
+  let recordReader: { getMeta: sinon.SinonStub; hasViewAccess: sinon.SinonStub };
+  let renderer: Pick<EmailServices.Email, 'buildPreviewContext' | 'buildFromTemplate' | 'buildFromTemplateAsync'>;
   let dir: string;
-  let previousSails: unknown;
   let mock: any;
   let mongo: EmailMongoFake;
-  let admin: AdminServices.EmailTemplateAdmin;
+  let admin: EmailTemplatePreview;
   let live: TemplateServices.EmailTemplates;
   let email: EmailServices.Email;
   let transport: sinon.SinonStub;
   beforeEach(async () => {
-    previousSails = (global as any).sails;
     dir = mkdtempSync(join(tmpdir(), 'email-admin-'));
     writeFileSync(join(dir, 'notice.hbs'), 'Default {{record.metadata.title}}');
     writeFileSync(join(dir, 'file-only.hbs'), 'File only');
-    mock = createMockSails({
+    mock = createDomainFixture({
       config: {
         appUrl: 'https://portal.example',
         dompurify,
@@ -57,21 +70,11 @@ describe('Email template administration', () => {
         },
       },
     });
-    setupServiceTestGlobals(mock);
     mongo = new EmailMongoFake();
-    (global as any).EmailTemplate = {
-      tableName: 'emailtemplate',
-      getDatastore: mongo.datastore,
-      findOne: async (criteria: any) => [...mongo.live.values()].find(row => mongo.matches(row, criteria)),
-      find: async (criteria: any) => [...mongo.live.values()].filter(row => mongo.matches(row, criteria)),
-    };
-    (global as any).EmailTemplateDraft = { tableName: 'emailtemplatedraft' };
-    (global as any).EmailTemplateHistory = { tableName: 'emailtemplatehistory' };
-    (global as any).BrandingConfig = {
-      findOne: async ({ id }: any) => (['a', 'b'].includes(id) ? { id, name: id } : null),
-    };
-    (global as any).BrandingService = { getBrandById: (id: string) => ({ id, name: id }) };
-    (global as any).RecordsService = {
+    const repository = mongo.repository();
+    const brand = (id: string) => ['a', 'b'].includes(id)
+      ? Object.assign(new BrandingModel(), { id, name: id }) : undefined;
+    recordReader = {
       getMeta: sinon
         .stub()
         .resolves({
@@ -84,33 +87,35 @@ describe('Email template administration', () => {
         }),
       hasViewAccess: sinon.stub().returns(true),
     };
-    admin = new AdminServices.EmailTemplateAdmin();
-    live = new TemplateServices.EmailTemplates();
-    email = new EmailServices.Email();
-    (global as any).EmailTemplateService = live;
-    (global as any).EmailService = email;
-    (global as any).DomSanitizerService = new SanitizerServices.DomSanitizer();
+    load = async () => ({});
+    lifecycle = {
+      config: mock.config.emailnotification, repository: () => repository,
+      brand: async id => Boolean(brand(id)), warn: outcome => mock.log.warn(outcome),
+    };
+    live = new TemplateServices.EmailTemplates(lifecycle);
+    sanitizer = new SanitizerServices.DomSanitizer({ config: mock.config, log: mock.log });
+    mailInput = {
+      config: lifecycle.config, templateContext: mock.config, log: mock.log, brand,
+      resolveTemplate: (name, id) => live.resolve(name, id),
+      sanitize: body => sanitizer.sanitizeEmail(body),
+      enrich: async () => { throw new Error('Unexpected related record lookup'); },
+      resolveHook: () => { throw new Error('Unexpected hook lookup'); },
+    };
+    email = new EmailServices.Email(mailInput);
+    renderer = email;
+    admin = new EmailTemplatePreview(lifecycle, {
+      integrationConfig: id => load(id), cleanupFailed: () => mock.log.warn('cleanup'),
+    }, {
+      brand, records: () => recordReader, storage: () => mock.collaborators.storage,
+      email: () => renderer, sanitizeEmail: (body, details) => sanitizer.sanitizeEmail(body, details),
+      label: type => mock.config.recordtype?.[type]?.labels?.name,
+    });
     transport = sinon.stub(nodemailer, 'createTransport').throws(new Error('Preview attempted to send'));
     await live.bootstrap();
   });
   afterEach(() => {
     assert.equal(transport.callCount, 0, 'Admin operations must never create a mail transport');
     sinon.restore();
-    cleanupServiceTestGlobals();
-    if (previousSails !== undefined) (global as any).sails = previousSails;
-    for (const key of [
-      'EmailTemplate',
-      'EmailTemplateDraft',
-      'EmailTemplateHistory',
-      'BrandingConfig',
-      'BrandingService',
-      'RecordsService',
-      'EmailService',
-      'EmailTemplateService',
-      'DomSanitizerService',
-      'AppConfigService',
-    ])
-      delete (global as any)[key];
     rmSync(dir, { recursive: true, force: true });
   });
   it('UR-U05 returns optional purpose descriptions separately from supplied subjects', async () => {
@@ -229,11 +234,11 @@ describe('Email template administration', () => {
   });
   it('fences a create delayed before reservation across reset and history pruning', async () => {
     mock.config.emailnotification.settings.historyMaxVersions = 1;
-    const delayed = new TemplateServices.EmailTemplates();
+    const delayed = new TemplateServices.EmailTemplates(lifecycle);
     const heads = mongo.collection('emailtemplatelifecyclehead');
     const reserve = heads.findOneAndUpdate;
     let paused = false;
-    sinon.stub(delayed as any, 'heads').returns({ ...heads, findOneAndUpdate: async (criteria: any, update: any, opts: any) => {
+    sinon.stub(heads, 'findOneAndUpdate').callsFake(async (criteria: any, update: any, opts: any) => {
       if (!paused) {
         paused = true;
         const winner = await live.create('a', 'notice', content('Winner'));
@@ -241,7 +246,7 @@ describe('Email template administration', () => {
         assert.deepEqual((await admin.listHistory('a', 'notice')).map(row => row.version), [2]);
       }
       return reserve(criteria, update, opts);
-    } });
+    });
     await assert.rejects(delayed.create('a', 'notice', content('Stale')), { code: 'REVISION_CONFLICT' });
     assert.equal(await live.get('a', 'notice'), null);
     assert.deepEqual(await live.reportInconsistencies('a'), []);
@@ -249,14 +254,15 @@ describe('Email template administration', () => {
   });
   it('rejects a late history insertion after recovery and another reset advanced the head', async () => {
     mock.config.emailnotification.settings.historyMaxVersions = 1;
-    const delayed = new TemplateServices.EmailTemplates();
+    const delayed = new TemplateServices.EmailTemplates(lifecycle);
     const history = mongo.collection('emailtemplatehistory');
-    sinon.stub(delayed as any, 'historyCollection').returns({ ...history, insertOne: async (row: any) => {
+    const insert = history.insertOne;
+    sinon.stub(history, 'insertOne').callThrough().onFirstCall().callsFake(async (row: any) => {
       await live.reconcileTransition('a', 'notice', { action: 'rollback', expectedVersion: 1, writersQuiesced: true, actor });
       const next = await live.create('a', 'notice', content('Winner'));
       await live.reset('a', 'notice', { id: next.id, revision: next.revision });
-      return history.insertOne(row);
-    } });
+      return insert(row);
+    });
     await assert.rejects(delayed.create('a', 'notice', content('Stale')), { code: 'REVISION_CONFLICT' });
     assert.equal(await live.get('a', 'notice'), null);
     assert.equal((await admin.getHistoryVersion('a', 'notice', 1)).applied, false);
@@ -273,9 +279,9 @@ describe('Email template administration', () => {
   });
   it('bounds delayed pruning below its own commit and protects live v2 during the v3 reservation', async () => {
     mock.config.emailnotification.settings.historyMaxVersions = 1;
-    const oldPruner = new TemplateServices.EmailTemplates();
+    const oldPruner = new TemplateServices.EmailTemplates(lifecycle);
     let heldVersion = 0;
-    sinon.stub(oldPruner as any, 'pruneHistory').callsFake(async (_b: string, _t: string, v: number) => { heldVersion = v; });
+    sinon.stub(oldPruner as any, 'pruneHistory').callsFake(async (...args: unknown[]) => { heldVersion = Number(args[2]); });
     const one = await oldPruner.create('a', 'notice', content('One'));
     const two = await live.update('a', 'notice', content('Two'), { id: one.id, revision: one.revision });
     sinon.stub(mongo.collection('emailtemplate'), 'findOneAndUpdate').rejects(new Error('failed write'));
@@ -324,7 +330,7 @@ describe('Email template administration', () => {
     assert.equal((await live.reconcileTransition('a', 'notice', options(4, 'complete'))).outcome, 'completed');
     assert.equal(await live.get('a', 'notice'), null);
     assert.equal((await live.create('a', 'notice', content('Five'))).revision, 5);
-    assert.equal(mongo.stores.get('emailtemplatereconciliation')!.size, 3);
+    assert.equal(mongo.stores.get('emailtemplatereconciliation')?.size ?? 0, 3);
     assert.deepEqual(await live.reportInconsistencies('a'), []);
   });
   it('inspects without writes and reconciles a headless failed create after a legacy reset', async () => {
@@ -352,7 +358,7 @@ describe('Email template administration', () => {
     write.restore();
     mongo.live.get(JSON.stringify(['a', 'notice'])).revision = 99;
     await assert.rejects(live.reconcileTransition('a', 'notice', { action: 'rollback', expectedVersion: 99, writersQuiesced: true, actor }), { code: 'REVISION_CONFLICT' });
-    assert.equal(mongo.stores.get('emailtemplatereconciliation')!.size, 0);
+    assert.equal(mongo.stores.get('emailtemplatereconciliation')?.size ?? 0, 0);
     assert.equal(mongo.live.get(JSON.stringify(['a', 'notice'])).revision, 99);
   });
   it('rolls back a reservation with no history and keeps its version consumed', async () => {
@@ -394,7 +400,7 @@ describe('Email template administration', () => {
     ]);
     assert.equal(outcomes.filter(value => value.status === 'fulfilled').length, 1);
     assert.equal((outcomes.find(value => value.status === 'rejected') as PromiseRejectedResult).reason.code, 'REVISION_CONFLICT');
-    assert.equal(mongo.stores.get('emailtemplatereconciliation')!.size, 1);
+    assert.equal(mongo.stores.get('emailtemplatereconciliation')?.size ?? 0, 1);
     assert.equal((await live.reconcileTransition('a', 'notice')).outcome, 'consistent');
   });
   it('keeps recovery resumable if audit is durable but head finalization fails', async () => {
@@ -445,12 +451,12 @@ describe('Email template administration', () => {
         return result;
       }
     }
-    const hooked = new HookEmail();
-    (global as any).EmailService = hooked;
+    const hooked = new HookEmail(mailInput);
+    renderer = hooked;
     const template = { subject: '{{scuEmail.title}}', body: '<p>{{scuEmail.title}}</p>', format: 'html' as const };
     const preview = await admin.preview('a', 'notice', template, '{"scuEmail":{"title":"Edited"},"config":{"secret":"PRIVATE"}}');
     assert.equal(hooked.calls, 1);
-    assert.equal(Object.hasOwn(hooked.exports(), 'renderEmailAdminPreview'), false);
+    assert.equal(Object.hasOwn(renderer, 'renderEmailAdminPreview'), false);
     assert.equal(preview.subject, 'EditedFooter');
     assert.equal(preview.html, '<p>Edited</p>Hook footer');
     assert.ok(preview.sanitiserRemovals.some(removal => removal.element === 'script'));
@@ -464,43 +470,89 @@ describe('Email template administration', () => {
   it('shares private preview requests with a hook that loads another core module instance', async () => {
     const modulePath = require.resolve('../../src/services/EmailService');
     const templateModulePath = require.resolve('../../src/services/EmailTemplateService');
-    const original = require.cache[modulePath];
-    const originalTemplates = require.cache[templateModulePath];
+    const rendererPath = require.resolve('../../src/integrations/Email');
+    const errorsPath = require.resolve('../../src/integrations/EmailTemplates');
+    const lifecyclePath = require.resolve('../../src/integrations/EmailTemplateLifecycle');
+    const paths = [modulePath, templateModulePath, rendererPath, errorsPath, lifecyclePath];
+    const originals = paths.map(path => ({ path, entry: require.cache[path], present: Object.hasOwn(require.cache, path) }));
+    const children = module.children.slice();
     let HookBase: typeof EmailServices.Email;
+    let HookError: typeof EmailTemplateError;
+    // Only these five modules belong to the second copy. Never yield while the cache is isolated.
     try {
-      delete require.cache[modulePath];
-      delete require.cache[templateModulePath];
+      const renderer: typeof import('../../src/integrations/Email') = require(rendererPath);
+      const lifecycle: typeof import('../../src/integrations/EmailTemplateLifecycle') = require(lifecyclePath);
+      assert.equal(EmailTemplateError, require(errorsPath).EmailTemplateError);
+      assert.equal(EmailServices.Email.prototype.buildFromTemplateAsync, renderer.Services.Email.prototype.buildFromTemplateAsync);
+      assert.equal(TemplateServices.EmailTemplates.prototype.resolve, lifecycle.EmailTemplateLifecycle.prototype.resolve);
+      for (const path of paths) delete require.cache[path];
       HookBase = require(modulePath).Services.Email;
+      const hookRenderer: typeof import('../../src/integrations/Email') = require(rendererPath);
+      const hookLifecycle: typeof import('../../src/integrations/EmailTemplateLifecycle') = require(lifecyclePath);
+      HookError = require(errorsPath).EmailTemplateError;
       assert.notEqual(require(templateModulePath).EmailTemplateError, EmailTemplateError);
+      assert.equal(require(templateModulePath).EmailTemplateError, HookError);
+      assert.notEqual(hookRenderer.Services.Email, renderer.Services.Email);
+      assert.notEqual(hookRenderer.Services.Email.prototype.buildFromTemplateAsync, renderer.Services.Email.prototype.buildFromTemplateAsync);
+      assert.equal(HookBase.prototype.buildFromTemplateAsync, hookRenderer.Services.Email.prototype.buildFromTemplateAsync);
+      assert.notEqual(hookLifecycle.EmailTemplateLifecycle, lifecycle.EmailTemplateLifecycle);
+      assert.equal(require(templateModulePath).Services.EmailTemplates.prototype.resolve, hookLifecycle.EmailTemplateLifecycle.prototype.resolve);
     } finally {
-      require.cache[modulePath] = original;
-      require.cache[templateModulePath] = originalTemplates;
+      for (const { path, entry, present } of originals) {
+        if (present) require.cache[path] = entry;
+        else delete require.cache[path];
+      }
+      module.children.splice(0, module.children.length, ...children);
     }
+    for (const { path, entry, present } of originals) {
+      assert.equal(Object.hasOwn(require.cache, path), present);
+      assert.equal(require.cache[path], entry);
+    }
+    assert.equal(module.children.length, children.length);
+    assert.ok(children.every((child, index) => module.children[index] === child));
+    let hookFailure: unknown;
     assert.notEqual(HookBase, EmailServices.Email);
     class HookEmail extends HookBase {
       override async buildFromTemplateAsync(name: string, data: Record<string, unknown> = {}, response: Record<string, unknown> = {}) {
         const result = await super.buildFromTemplateAsync(name, { ...data, scuEmail: { title: 'Injected' } }, response);
+        hookFailure = result['ex'];
         if (result.status === 200 && typeof result.body === 'string') result.body += '<p>Hook footer</p>';
         return result;
       }
     }
-    const hooked = new HookEmail();
-    (global as any).EmailService = hooked.exports();
-    const template = { subject: '{{scuEmail.title}}', body: '<p>{{scuEmail.title}}</p>', format: 'html' as const };
-    const preview = await admin.preview('a', 'notice', template, '{"scuEmail":{"title":"Edited"}}');
-    assert.equal(preview.subject, 'Edited');
-    assert.equal(preview.html, '<p>Edited</p><p>Hook footer</p>');
-    assert.deepEqual(preview.diagnostics, []);
-    await assert.rejects(admin.preview('a', 'notice', template,
-      JSON.stringify({ scuEmail: { title: 'x'.repeat(999) } })), { code: 'LENGTH_LIMIT' });
-    const missing = await admin.preview('a', 'notice', template, '{}');
-    assert.equal(missing.diagnostics[0].code, 'RENDER_FAILED');
-    assert.equal(missing.diagnostics[0].field, 'body');
-    // The response registration is removed even though the hook uses another module.
-    const sent = await firstValueFrom(hooked.buildFromTemplate('notice', { record: { metadata: { title: 'Send' } } }, { brandId: 'a' }));
-    assert.equal(sent.subject, 'Default');
-    assert.equal(sent.body, 'Default Send<p>Hook footer</p>');
-    assert.equal(Object.hasOwn(hooked.exports(), 'renderEmailAdminPreview'), false);
+    const hooked = new HookEmail(mailInput);
+    const previousEmail = renderer;
+    const hookRendererInput = {
+      buildPreviewContext: hooked.buildPreviewContext.bind(hooked),
+      buildFromTemplate: hooked.buildFromTemplate.bind(hooked),
+      buildFromTemplateAsync: hooked.buildFromTemplateAsync.bind(hooked),
+    };
+    try {
+      renderer = hookRendererInput;
+      const template = { subject: '{{scuEmail.title}}', body: '<p>{{scuEmail.title}}</p>', format: 'html' as const };
+      const preview = await admin.preview('a', 'notice', template, '{"scuEmail":{"title":"Edited"}}');
+      assert.equal(preview.subject, 'Edited');
+      assert.equal(preview.html, '<p>Edited</p><p>Hook footer</p>');
+      assert.deepEqual(preview.diagnostics, []);
+      await assert.rejects(admin.preview('a', 'notice', template,
+        JSON.stringify({ scuEmail: { title: 'x'.repeat(999) } })).catch((error: unknown) => {
+          assert.ok(hookFailure instanceof HookError);
+          assert.equal(hookFailure.code, 'LENGTH_LIMIT');
+          assert.ok(error instanceof EmailTemplateError);
+          assert.notEqual(error, hookFailure);
+          throw error;
+        }), { code: 'LENGTH_LIMIT' });
+      const missing = await admin.preview('a', 'notice', template, '{}');
+      assert.equal(missing.diagnostics[0].code, 'RENDER_FAILED');
+      assert.equal(missing.diagnostics[0].field, 'body');
+      // The response registration is removed even though the hook uses another module.
+      const sent = await firstValueFrom(hooked.buildFromTemplate('notice', { record: { metadata: { title: 'Send' } } }, { brandId: 'a' }));
+      assert.equal(sent.subject, 'Default');
+      assert.equal(sent.body, 'Default Send<p>Hook footer</p>');
+      assert.equal(Object.hasOwn(renderer, 'renderEmailAdminPreview'), false);
+    } finally {
+      renderer = previousEmail;
+    }
   });
   it('starts from the current default and clears the restore marker', async () => {
     const row = await save();
@@ -583,7 +635,7 @@ describe('Email template administration', () => {
     await assert.rejects(admin.catalogue('missing'), { code: 'UNKNOWN_BRAND' });
   });
   it('requires exact record brand plus view access, using one indistinguishable unavailable error', async () => {
-    const records = (global as any).RecordsService;
+    const records = recordReader;
     const user: any = { username: 'reader', roles: [{ id: 'reader-a' }] };
     const failures: string[] = [];
     for (const mode of ['missing', 'foreign', 'denied']) {
@@ -612,7 +664,7 @@ describe('Email template administration', () => {
         return super.buildFromTemplateAsync(name, { ...data, scuEmail: { title: data.record.metadata.title } }, result);
       }
     }
-    (global as any).EmailService = new HookEmail();
+    renderer = new HookEmail(mailInput);
     const result = await admin.previewContextFromRecord('a', 'oid-a', { roles: [] } as any, 'notice');
     assert.equal((result.context.scuEmail as any).title, 'Record title');
     assert.equal((result.context.record as any).authorization, undefined);
@@ -691,29 +743,29 @@ describe('Email template administration', () => {
         perIntegration: { DATACITE: { channels: [{ type: 'email', template: 'file-only' }] } },
       } : { channels: [{ type: 'email', template: 'brand-b-only' }] };
     });
-    (global as any).AppConfigService = { getAppConfigByBrandAndKey: config };
-    assert.equal(await emailTemplateContextKind('a', 'notice'), 'integration');
-    assert.equal(await emailTemplateContextKind('b', 'notice'), 'record');
-    assert.equal(await emailTemplateContextKind('a', 'brand-b-only'), 'record');
+    load = id => config(id, 'integrationNotification');
+    assert.equal(await emailTemplateContextKind('a', 'notice', load), 'integration');
+    assert.equal(await emailTemplateContextKind('b', 'notice', load), 'record');
+    assert.equal(await emailTemplateContextKind('a', 'brand-b-only', load), 'record');
     const catalogue = await admin.catalogue('a');
     assert.ok(catalogue.every(entry => entry.contextKind === 'integration'));
     assert.equal((await admin.getEditorState('a', 'notice')).contextKind, 'integration');
     assert.equal((await admin.getEditorState('b', 'notice')).contextKind, 'record');
     config.resolves({ channels: [{ type: 'webhook', template: 'notice' }], perIntegration: { DOI: {} } });
-    assert.equal(await emailTemplateContextKind('a', 'notice'), 'record');
+    assert.equal(await emailTemplateContextKind('a', 'notice', load), 'record');
     config.rejects(new Error('PRIVATE CONFIG'));
-    assert.deepEqual([...await integrationEmailTemplateIds('a')], ['integrationFailure', 'integrationRecovery']);
+    assert.deepEqual([...await integrationEmailTemplateIds('a', load)], ['integrationFailure', 'integrationRecovery']);
   });
-  it('uses global integration defaults only when the app-config resolver is absent', async () => {
-    mock.config.brandingConfigurationDefaults = { integrationNotification: { channels: [{ type: 'email', template: 'notice' }] } };
-    assert.equal(await emailTemplateContextKind('a', 'notice'), 'integration');
-    (global as any).AppConfigService = { getAppConfigByBrandAndKey: sinon.stub().resolves({}) };
-    assert.equal(await emailTemplateContextKind('a', 'notice'), 'record');
+  it('uses explicitly supplied integration defaults only for the selected resolver', async () => {
+    load = async () => ({ channels: [{ type: 'email', template: 'notice' }] });
+    assert.equal(await emailTemplateContextKind('a', 'notice', load), 'integration');
+    load = async () => ({});
+    assert.equal(await emailTemplateContextKind('a', 'notice', load), 'record');
   });
   for (const id of ['integrationFailure', 'integrationRecovery']) {
     it(`describes and samples ${id} without record selectors, internals or lint warnings`, async () => {
       integrationSetup();
-      const response = await emailContextSchema({ id: 'a', name: 'a' } as any, 'rdmp', {} as any, undefined, undefined, id);
+      const response = await emailContextSchema(schemaInputs(), { id: 'a', name: 'a' } as any, 'rdmp', {} as any, undefined, undefined, id);
       assert.equal(response.contextKind, 'integration');
       assert.equal(response.precision, 'integration');
       assert.equal(response.recordType, '');
@@ -736,19 +788,19 @@ describe('Email template administration', () => {
       const state = await admin.getEditorState('a', id);
       assert.ok(state.help.contextRoots.includes('summary'));
       assert.ok(!state.help.contextRoots.includes('record'));
-      assert.deepEqual(lintEmailTemplateSchema(state.suppliedDefault, response.schema, true, response.precision), []);
+      assert.deepEqual(lintEmailTemplateSchema(lifecycle.config, state.suppliedDefault, response.schema, true, response.precision), []);
       const preview = await admin.preview('a', id, state.suppliedDefault, JSON.stringify(payload));
       const sent = await firstValueFrom(email.buildFromTemplate(id, payload, { brandId: 'a', defaultSubject: payload.title }));
       assert.equal(preview.subject, sent.subject);
-      assert.equal(preview.html, DomSanitizerService.sanitizeEmail(sent.body as string, true).sanitized);
+      assert.equal(preview.html, sanitizer.sanitizeEmail(sent.body as string, true).sanitized);
       assert.deepEqual(preview.diagnostics, []);
     });
   }
   it('previews configured integration templates through the send builder with subject fallback and hook parity', async () => {
     integrationSetup();
-    (global as any).AppConfigService = { getAppConfigByBrandAndKey: sinon.stub().resolves({ channels: [{ type: 'email', template: 'notice' }] }) };
+    load = async () => ({ channels: [{ type: 'email', template: 'notice' }] });
     writeFileSync(join(dir, 'notice.hbs'), '{{summary}}|{{redboxOid}}|{{portal.brandUrl}}|{{#if record}}wrong{{/if}}{{#if imports}}wrong{{/if}}');
-    const schema = integrationEmailContextSchema('notice', 'a', { brandUrl: 'https://portal.example/root/a/rdmp' });
+    const schema = integrationEmailContextSchema('notice', 'a', lifecycle.config, { brandUrl: 'https://portal.example/root/a/rdmp' });
     const payload = generateSampleContext(schema) as any;
     class HookEmail extends EmailServices.Email {
       override async buildFromTemplateAsync(name: string, data: any, response: any) {
@@ -758,12 +810,12 @@ describe('Email template administration', () => {
         return result;
       }
     }
-    email = new HookEmail();
-    (global as any).EmailService = email;
+    email = new HookEmail(mailInput);
+    renderer = email;
     const content = (await admin.getEditorState('a', 'notice')).suppliedDefault;
     const build = sinon.spy(email, 'buildFromTemplate');
     const send = sinon.stub(email, 'sendMessage').returns(of({ success: true, msg: 'sent' }));
-    assert.equal(await new EmailChannel().send(payload, { recipients: ['admin@example.org'], channelConfig: { template: 'notice' } }), true);
+    assert.equal(await new EmailChannel({ email, log: mock.log }).send(payload, { recipients: ['admin@example.org'], channelConfig: { template: 'notice' } }), true);
     const preview = await admin.preview('a', 'notice', content, JSON.stringify({ ...payload, record: { secret: 'PRIVATE' }, imports: { record: {} }, portal: { brandUrl: 'untrusted' } }), 'default');
     assert.equal(build.callCount, 2);
     assert.deepEqual(build.lastCall.args[2], { brandId: 'a', defaultSubject: payload.title });
@@ -785,19 +837,19 @@ describe('Email template administration', () => {
     assert.equal(inferredOverride.subject, content.subject);
     const explicitDefault = await admin.preview('a', 'notice', content, JSON.stringify(payload), 'default');
     assert.equal(explicitDefault.subject, payload.title);
-    const foreign = await emailContextSchema({ id: 'b', name: 'b' } as any, 'rdmp', {} as any, undefined, undefined, 'integrationFailure');
+    const foreign = await emailContextSchema(schemaInputs(), { id: 'b', name: 'b' } as any, 'rdmp', {} as any, undefined, undefined, 'integrationFailure');
     assert.equal(generateSampleContext(foreign.schema).brandId, 'b');
-    assert.equal((RecordsService.getMeta as sinon.SinonStub).callCount, 0);
+    assert.equal(recordReader.getMeta.callCount, 0);
   });
   it('lints integration typos and unguarded optional fields against the payload contract', () => {
-    const schema = integrationEmailContextSchema('integrationFailure', 'a');
-    const diagnostics = lintEmailTemplateSchema({ subject: '{{title}}', body: '{{summray}} {{recordUrl}}', format: 'text' }, schema, true, 'integration');
+    const schema = integrationEmailContextSchema('integrationFailure', 'a', lifecycle.config);
+    const diagnostics = lintEmailTemplateSchema(lifecycle.config, { subject: '{{title}}', body: '{{summray}} {{recordUrl}}', format: 'text' }, schema, true, 'integration');
     assert.deepEqual(diagnostics.map(item => item.code), ['UNKNOWN_FIELD', 'OPTIONAL_UNGUARDED']);
     assert.equal(diagnostics[0].suggestion, 'summary');
-    assert.deepEqual(lintEmailTemplateSchema({ subject: '{{title}}', body: '{{#if recordUrl}}{{recordUrl}}{{/if}} {{#if (isDefined durationMs)}}{{durationMs}}{{/if}}', format: 'text' }, schema, true, 'integration'), []);
+    assert.deepEqual(lintEmailTemplateSchema(lifecycle.config, { subject: '{{title}}', body: '{{#if recordUrl}}{{recordUrl}}{{/if}} {{#if (isDefined durationMs)}}{{durationMs}}{{/if}}', format: 'text' }, schema, true, 'integration'), []);
   });
   it('drops unknown roots and prototype keys recursively without invoking accessors or walking prototypes', () => {
-    const filtered = filterEmailPreviewContext(
+    const filtered = filterPreview(
       JSON.parse(
         '{"sails":{"secret":true},"record":{"metadata":{"title":"Safe","__proto__":{"secret":true},"constructor":{"secret":true}}},"scuEmail":{"name":"Display"}}'
       )
@@ -807,12 +859,12 @@ describe('Email template administration', () => {
     assert.equal((filtered.record as any).metadata.constructor, undefined);
     assert.equal((filtered.record as any).metadata.secret, undefined);
     const getter = sinon.spy();
-    assert.throws(() => filterEmailPreviewContext(Object.defineProperty({}, 'record', { get: getter })), {
+    assert.throws(() => filterPreview(Object.defineProperty({}, 'record', { get: getter })), {
       code: 'INVALID_CONTEXT',
     });
     assert.equal(getter.callCount, 0);
     const inherited = Object.create({ record: { metadata: { title: 'Inherited' } } });
-    assert.equal(filterEmailPreviewContext(inherited).record, undefined);
+    assert.equal(filterPreview(inherited).record, undefined);
   });
   it('previews edited JSON with strict rendering and only the hook values present in JSON', async () => {
     const input = {
@@ -824,11 +876,7 @@ describe('Email template administration', () => {
       'a',
       'notice',
       input,
-      JSON.stringify({
-        record: { metadata: { title: 'Edited' } },
-        scuEmail: { title: 'Hook' },
-        sails: { secret: true },
-      })
+      '{"record":{"metadata":{"title":"Edited"}},"scuEmail":{"title":"Hook"},"sails":{"secret":true}}'
     );
     assert.equal(rendered.subject, 'HookInjected');
     assert.equal(rendered.text, 'Edited');
@@ -1131,7 +1179,7 @@ describe('Email template administration', () => {
     const source = '<p onclick="PRIVATE()">Hello</p><script>PRIVATE()</script><img src="javascript:PRIVATE()">';
     const input = { subject: 'Safe', body: source, format: 'html' as const };
     const result = await admin.preview('a', 'notice', input, '{}');
-    const sendResult = (global as any).DomSanitizerService.sanitizeEmail(source);
+    const sendResult = sanitizer.sanitizeEmail(source);
     assert.equal(result.html, sendResult.sanitized);
     assert.ok(result.sanitiserRemovals.some(row => row.attribute === 'onclick'));
     assert.ok(result.sanitiserRemovals.some(row => row.element === 'script'));
@@ -1158,9 +1206,9 @@ describe('Email template administration', () => {
         .filter(record => args[14].afterOid === null || record.redboxOid > args[14].afterOid)
         .slice(0, args[3]),
     }));
-    mock.services.storage = { getRecords: search };
-    mock.services.search = { searchFuzzy: sinon.stub().throws(new Error('Solr unavailable')) };
-    const records = (global as any).RecordsService;
+    mock.collaborators.storage = { getRecords: search };
+    mock.collaborators.search = { searchFuzzy: sinon.stub().throws(new Error('Solr unavailable')) };
+    const records = recordReader;
     records.hasViewAccess.callsFake((_brand: any, _user: any, _roles: any, record: any) => {
       if (record.metadata.title === 'PRIVATE') throw new Error('Permission hook denied this record');
       return true;
@@ -1179,7 +1227,7 @@ describe('Email template administration', () => {
     );
     assert.equal(second.hasMore, false);
     assert.ok(!JSON.stringify([first, second]).includes('PRIVATE'));
-    assert.equal(mock.services.search.searchFuzzy.callCount, 0);
+    assert.equal(mock.collaborators.search.searchFuzzy.callCount, 0);
     assert.equal(records.getMeta.callCount, 0);
     assert.equal(search.firstCall.args[6].id, 'a');
     assert.deepEqual(search.firstCall.args[14].anyOf, [
@@ -1200,7 +1248,7 @@ describe('Email template administration', () => {
       { redboxOid: 'oid-3', metaMetadata: { brandId: 'a' } },
       { redboxOid: 'oid-4', metaMetadata: { brandId: 'a', type: 'dataset' } },
     ].map(record => ({ ...record, metadata: { title: 'Shared title' } }));
-    mock.services.storage = { getRecords: sinon.stub().resolves({ success: true, items }) };
+    mock.collaborators.storage = { getRecords: sinon.stub().resolves({ success: true, items }) };
 
     const result = await admin.searchPreviewRecords('a', new UserModel(), 'Shared title');
     assert.deepEqual(result.records.map(({ recordTypeLabel, recordTypeLabelKey }) => [recordTypeLabel, recordTypeLabelKey]), [
@@ -1217,14 +1265,14 @@ describe('Email template administration', () => {
       metadata: { title: index < 10 ? 'Allowed' : 'PRIVATE' },
       metaMetadata: { brandId: 'a' },
     }));
-    mock.services.storage = { getRecords: sinon.stub().resolves({ success: true, items: candidates }) };
-    (global as any).RecordsService.hasViewAccess.callsFake(
+    mock.collaborators.storage = { getRecords: sinon.stub().resolves({ success: true, items: candidates }) };
+    recordReader.hasViewAccess.callsFake(
       (_brand: any, _user: any, _roles: any, record: any) => record.metadata.title !== 'PRIVATE'
     );
     const result = await admin.searchPreviewRecords('a', { roles: [] } as any, '');
     assert.equal(result.records.length, 10);
     assert.equal(result.hasMore, false);
-    mock.services.storage.getRecords.resolves({ success: true, items: [candidates[10]] });
+    mock.collaborators.storage.getRecords.resolves({ success: true, items: [candidates[10]] });
     assert.deepEqual(await admin.searchPreviewRecords('a', { roles: [] } as any, 'oid-010'), {
       records: [],
       page: 1,
@@ -1234,7 +1282,7 @@ describe('Email template administration', () => {
 
   it('retains preview search validation and fails safely for unsupported or unavailable storage', async () => {
     const search = sinon.stub().resolves({ success: true, items: [] });
-    mock.services.storage = { getRecords: search };
+    mock.collaborators.storage = { getRecords: search };
     for (const [query, page] of [
       [null, 1],
       ['x'.repeat(201), 1],
@@ -1252,9 +1300,9 @@ describe('Email template administration', () => {
       page: 1000,
       hasMore: false,
     });
-    delete mock.services.storage.getRecords;
+    delete mock.collaborators.storage.getRecords;
     await assert.rejects(admin.searchPreviewRecords('a', { roles: [] } as any, ''), { code: 'PERSISTENCE' });
-    mock.services.storage.getRecords = sinon.stub().rejects(new Error('storage down'));
+    mock.collaborators.storage.getRecords = sinon.stub().rejects(new Error('storage down'));
     await assert.rejects(admin.searchPreviewRecords('a', { roles: [] } as any, ''), { code: 'PERSISTENCE' });
   });
 

@@ -8,7 +8,6 @@ import {
 
 /**
  * Branding Config Interface
- * (sails.config.branding)
  *
  * Branding variable allowlist and settings.
  * Values are runtime CSS custom properties, not Sass variables.
@@ -60,33 +59,25 @@ export const branding: BrandingConfig = {
     typefaceOrphanGraceMs: BRANDING_TYPEFACE_ORPHAN_GRACE_MS,
 };
 
-/**
- * Branding sails globals shape for validated config lookup.
- */
-interface BrandingSailsGlobals {
-    sails?: {
-        config?: { branding?: Partial<Record<keyof BrandingConfig, unknown>> };
-        log?: { warn?: (message: string) => void };
-    };
-}
+type BrandingWarning = { warn(message: string): void };
 
-/**
- * Read a finite positive integer from `sails.config.branding`, falling back
- * to `defaultValue` with a logged warning for invalid operator configuration.
- */
-export function getBrandingPositiveInt(key: keyof BrandingConfig, defaultValue: number): number {
+/** Read the supplied operator setting, warning and using the default if invalid. */
+export function getBrandingPositiveInt(
+    config: object,
+    log: BrandingWarning,
+    key: string,
+    defaultValue: number
+): number {
     try {
-        const configured = (globalThis as BrandingSailsGlobals).sails?.config?.branding?.[key];
+        const configured: unknown = Reflect.get(config, key);
         if (typeof configured === 'number' && Number.isSafeInteger(configured) && configured > 0) {
             return configured;
         }
     } catch {
-        // Fall through to the default below.
+        // A configuration getter can fail before validation.
     }
     try {
-        (globalThis as BrandingSailsGlobals).sails?.log?.warn?.(
-            `Invalid branding config '${String(key)}', falling back to default ${defaultValue}`
-        );
+        log.warn(`Invalid branding config '${key}', falling back to default ${defaultValue}`);
     } catch {
         // Logging must never break config lookup.
     }

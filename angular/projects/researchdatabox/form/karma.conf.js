@@ -1,8 +1,16 @@
 module.exports = function (config) {
   const isCI = process.env.CI === 'true';
+  const spinner = require('path').resolve(__dirname, '../../../../assets/images/loading.svg');
 
   config.set({
     basePath: './',
+    files: [
+      { pattern: spinner, included: false, served: true, watched: false },
+    ],
+    proxies: {
+      '/images/loading.svg': '/absolute' + spinner,
+      '/redbox/images/loading.svg': '/absolute' + spinner,
+    },
     frameworks: ['jasmine', '@angular-devkit/build-angular'],
     plugins: [
       require('karma-jasmine'),

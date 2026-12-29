@@ -10,7 +10,6 @@
   ],
   "sails": {
     "isHook": true,
-    "hasModels": true,
     "hasServices": true,
     "hasConfig": true,
     "hasMigrations": true
@@ -21,9 +20,9 @@
   },
   "scripts": {
     "compile": "npm run build",
-    "build": "tsc -p tsconfig.json",
-    "test": "TS_NODE_PROJECT=test/tsconfig.json mocha --require ts-node/register --require test/setup.ts --extension ts --recursive test",
-    "test:coverage": "TS_NODE_PROJECT=test/tsconfig.json nyc --no-clean --report-dir ./coverage/storage-mongo --reporter=lcov --reporter=text --exclude-after-remap=false mocha --require ts-node/register --require test/setup.ts --extension ts --recursive test",
+    "build": "rm -rf dist && tsc -p tsconfig.json",
+    "test": "TS_NODE_PROJECT=test/tsconfig.json mocha --node-option no-experimental-strip-types --require chai --require ts-node/register --require test/setup.ts --extension ts --recursive test",
+    "test:coverage": "TS_NODE_PROJECT=test/tsconfig.json nyc --no-clean --report-dir ./coverage/storage-mongo --reporter=lcov --reporter=text --exclude-after-remap=false mocha --node-option no-experimental-strip-types --require chai --require ts-node/register --require test/setup.ts --extension ts --recursive test",
     "test:compile": "tsc -p test/tsconfig.json",
     "lint": "cd ../.. && oxlint packages/sails-hook-redbox-storage-mongo/src packages/sails-hook-redbox-storage-mongo/test",
     "lint:fix": "cd ../.. && oxlint packages/sails-hook-redbox-storage-mongo/src packages/sails-hook-redbox-storage-mongo/test --fix",
@@ -52,7 +51,6 @@
     "mocha": "12.0.3",
     "mongodb": "7.10.1",
     "nyc": "18.0.0",
-    "sails": "1.5.18",
     "sinon": "22.0.0",
     "serialize-javascript": "7.1.5",
     "ts-node": "10.9.2",
@@ -108,5 +106,22 @@
       "lcov",
       "text"
     ]
+  },
+  "redbox": {
+    "extension": "./extension"
+  },
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./extension": {
+      "types": "./dist/extension.d.ts",
+      "default": "./dist/extension.js"
+    },
+    "./package.json": "./package.json",
+    "./dist/persistence/preflight": "./dist/persistence/preflight.js",
+    "./dist/persistence/PrismaStorage": "./dist/persistence/PrismaStorage.js",
+    "./dist/*": "./dist/*"
   }
 }

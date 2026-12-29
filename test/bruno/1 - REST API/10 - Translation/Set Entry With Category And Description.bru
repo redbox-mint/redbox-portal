@@ -33,3 +33,7 @@ tests {
       expect(data.description).to.equal("Greeting updated");
   });
 }
+
+script:pre-request {
+  require("./bruno-helpers.js").guard(bru, req);
+}

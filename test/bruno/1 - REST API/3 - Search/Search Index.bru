@@ -28,3 +28,7 @@ tests {
       expect(jsonData).to.have.property("records");
   });
 }
+
+script:pre-request {
+  require("./bruno-helpers.js").guard(bru, req);
+}

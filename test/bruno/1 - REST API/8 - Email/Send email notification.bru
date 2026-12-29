@@ -35,3 +35,7 @@ tests {
       expect(res.getBody().message).to.contain("Email sent successfully.");
   });
 }
+
+script:pre-request {
+  require("./bruno-helpers.js").guard(bru, req);
+}

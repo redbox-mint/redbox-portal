@@ -1,5 +1,4 @@
 import assert from 'node:assert/strict';
-import { createSinonStubLogger } from '../logger.test';
 import * as sinon from 'sinon';
 import { cloneDeep } from 'lodash';
 import { of } from 'rxjs';
@@ -15,7 +14,11 @@ import { normalizeRelatedReferences } from '../../src/related-records/references
 import { projectRelatedMetadata } from '../../src/related-records/projection';
 import { relatedOutputBytes } from '../../src/related-records/output-size';
 import { projectRelatedSource } from '../../src/related-records/source-projection';
-import { Services } from '../../src/services/RecordsService';
+import { Services, type RecordPipelineInput } from '../../src/records/Records';
+import { relatedPipeline } from './ownedRecords';
+import { Forms } from '../../src/forms/Forms';
+import { FormProjection } from '../../src/forms/FormProjection';
+import { referenceFixtures } from '../helpers/serviceRepositories';
 import type { RelatedRecordReadContext } from '../../src/related-records/types';
 import type { RecordModel } from '../../src/model';
 import type { RecordRelation } from '../../src/config/recordtype.config';
@@ -48,7 +51,7 @@ describe('shared related metadata resolver', () => {
   let dependencies: RelatedResolverDependencies;
   let getMeta: sinon.SinonStub;
   const request = { relations: [{ relationId: 'primary-activity' }] };
-  const run = (root?: unknown, selected = request) =>
+  const run = (root?: unknown, selected: Parameters<typeof resolveRelatedMetadata>[2] = request) =>
     resolveRelatedMetadata(asRecord(root ?? fixture.root), context, selected, dependencies);
   beforeEach(() => {
     fixture = createRelatedRecordsFixtures();
@@ -560,8 +563,8 @@ describe('related reference and field projection helpers', () => {
 
 describe('related source projection and RecordsService integration', () => {
   let fixture: ReturnType<typeof createRelatedRecordsFixtures>;
-  let context: RelatedRecordReadContext;
-  let saved: Record<string, unknown>;
+  let context: Extract<RelatedRecordReadContext, { audience: 'browser' | 'api' }>;
+  let input: RecordPipelineInput;
   let forms: { getFormByName: sinon.SinonStub; buildClientFormConfig: sinon.SinonStub };
   let project: sinon.SinonStub;
   let service: Services.Records;
@@ -586,36 +589,24 @@ describe('related source projection and RecordsService integration', () => {
       buildClientFormConfig: sinon.stub().resolves({ componentDefinitions: [] }),
     };
     project = sinon.stub().callsFake(async metadata => ({ title: metadata.title, emptyText: metadata.emptyText }));
-    saved = Object.fromEntries(
-      ['sails', 'FormsService', 'FormRecordConsistencyService', 'RecordTypesService', 'RolesService', '_'].map(key => [
-        key,
-        Reflect.get(globalThis, key),
-      ])
-    );
-    Object.assign(globalThis, {
-      sails: { config: { auth: { defaultPortal: 'rdmp' }, reusableFormDefinitions: {}, record: {} }, log: createSinonStubLogger(sinon) },
-      RolesService: { getRole: (_brand: unknown, name: string) => ({ id: name, name }) },
-      FormsService: forms,
-      FormRecordConsistencyService: { projectMetadataClientFormConfig: project },
-      RecordTypesService: {
-        get: sinon
-          .stub()
-          .callsFake((_brand, type) => of({ name: type, relatedTo: type === 'related-plan' ? relations : [] })),
-      },
-      _: require('lodash'),
-    });
-    service = new Services.Records();
+    const get = sinon.stub().callsFake((_brand, type) =>
+      of({ name: type, relatedTo: type === 'related-plan' ? relations : [] }));
     getMeta = sinon
       .stub()
       .callsFake(async oid => cloneDeep(fixture.activeRecords.find(record => record.redboxOid === oid)));
-    service.storageService = { getMeta } as never;
+    const pipeline = relatedPipeline(getMeta, get);
+    input = { ...pipeline, forms: { ...pipeline.forms, ...forms }, consistency: { projectMetadataClientFormConfig: project } };
+    service = new Services.Records(input);
   });
-  afterEach(() => {
-    for (const [key, value] of Object.entries(saved)) {
-      if (value === undefined) Reflect.deleteProperty(globalThis, key);
-      else Reflect.set(globalThis, key, value);
-    }
-  });
+  function ownedForms() {
+    return new Forms({
+      repository: referenceFixtures(), log: input.log, config: { ...input.config, appmode: {} },
+      records: service, validation: { discoverOperations: sinon.stub() },
+      recordTypes: input.recordTypes, workflowSteps: input.workflows,
+      vocabulary: { defaultBrand: () => context.brand.name, getEntries: async () => null },
+      formRegistry: () => ({}), defaultBrand: () => context.brand,
+    });
+  }
   it('reuses caller-effective browser selection and intersects its output without raw fallback', async () => {
     const result = await service.resolveRelatedMetadata(asRecord(fixture.root), context, request);
     assert.deepEqual(result['primary-activity'].records[0].metadata, { title: 'Activity A', emptyText: '' });
@@ -635,10 +626,8 @@ describe('related source projection and RecordsService integration', () => {
     assert.equal(failed['primary-activity'].records.length, 0);
   });
   function useModeConstrainedSourceForm() {
-    const { Services: FormServices } = require('../../src/services/FormsService');
-    const { Services: ConsistencyServices } = require('../../src/services/FormRecordConsistencyService');
-    const formService = new FormServices.Forms();
-    const consistency = new ConsistencyServices.FormRecordConsistency();
+    const formService = ownedForms();
+    const consistency = new FormProjection(input.log);
     const configuration = {
       name: 'related-activity-1.0-draft',
       type: 'related-activity',
@@ -686,10 +675,8 @@ describe('related source projection and RecordsService integration', () => {
 
   for (const populated of [false, true]) {
     it(`scopes related field visibility to the source brand with ${populated ? 'populated' : 'primitive'} role branding`, async () => {
-      const { Services: FormServices } = require('../../src/services/FormsService');
-      const { Services: ConsistencyServices } = require('../../src/services/FormRecordConsistencyService');
-      const formService = new FormServices.Forms();
-      const consistency = new ConsistencyServices.FormRecordConsistency();
+      const formService = ownedForms();
+      const consistency = new FormProjection(input.log);
       const roleBrand = (id: string) => populated ? { id } : id;
       const roles = [
         { id: 'local-researcher', name: 'researcher', branding: roleBrand(fixture.tenants.primary) },
@@ -741,12 +728,12 @@ describe('related source projection and RecordsService integration', () => {
       { name: 'researcher', branding: fixture.tenants.primary },
     ];
     const req = { user: { ...fixture.users.reader, roles }, session: {}, headers: {}, param: () => undefined };
-    await getEffectiveRelatedClientForm(req, context.brand, fixture.activityA, 'related-activity-1.0-draft', false, 'view', true);
+    await getEffectiveRelatedClientForm(req, context.brand, fixture.activityA, 'related-activity-1.0-draft', false, 'view', true, input);
     assert.equal(forms.buildClientFormConfig.lastCall.args[1], 'view');
     assert.deepEqual(forms.buildClientFormConfig.lastCall.args[2], ['researcher']);
     for (const id of [undefined, null, {}, false, '']) {
       const malformedReq = { ...req, user: { ...req.user, roles: [{ name: 'admin', branding: String(id) }] } };
-      await getEffectiveRelatedClientForm(malformedReq, { id }, fixture.activityA, 'related-activity-1.0-draft', false, 'view', true);
+      await getEffectiveRelatedClientForm(malformedReq, { id }, fixture.activityA, 'related-activity-1.0-draft', false, 'view', true, input);
       assert.deepEqual(forms.buildClientFormConfig.lastCall.args[2], []);
     }
   });
@@ -866,15 +853,7 @@ describe('related source projection and RecordsService integration', () => {
     assert.equal(getMeta.getCalls().filter(call => call.args[0] === fixture.ids.root).length, 1);
     const raw = await service.getMeta(fixture.ids.root);
     assert.deepEqual(raw, fixture.root);
-    const testing = process.env.sails_redbox__mochaTesting;
-    let exported: Record<string, unknown>;
-    try {
-      process.env.sails_redbox__mochaTesting = 'false';
-      exported = service.exports();
-    } finally {
-      if (testing === undefined) delete process.env.sails_redbox__mochaTesting;
-      else process.env.sails_redbox__mochaTesting = testing;
-    }
+    const exported = service;
     for (const method of [
       'resolveRelatedMetadata',
       'enrichWithRelatedMetadata',
@@ -883,7 +862,7 @@ describe('related source projection and RecordsService integration', () => {
       'getRelatedRecords',
       'getMetaWithRelationships',
     ])
-      assert.equal(typeof exported[method], 'function');
+      assert.equal(typeof Reflect.get(exported, method), 'function');
   });
   it('includes stalled stored-root reads in the operation deadline and starts no late source reads', async () => {
     const clock = sinon.useFakeTimers();
@@ -940,8 +919,7 @@ describe('related source projection and RecordsService integration', () => {
       ],
     };
     forms.getFormByName.returns(of({ configuration: canonical }));
-    Reflect.set(globalThis, 'RecordTypesService', {
-      get: () =>
+    const selected = { ...input, recordTypes: { get: sinon.stub().returns(
         of({
           relatedTo: [
             {
@@ -952,18 +930,18 @@ describe('related source projection and RecordsService integration', () => {
               resolution: { metadataFields: ['/title'] },
             },
           ],
-        }),
-    });
+        })),
+    } };
     fixture.activityA.metadata['parent'] = fixture.ids.activityB;
     await assert.rejects(
-      projectRelatedSource(asRecord(fixture.activityA), ['/title'], { ...context, audience: 'api' }, service),
+      projectRelatedSource(asRecord(fixture.activityA), ['/title'], { ...context, audience: 'api' }, service, selected),
       UnsupportedCalculatedSource
     );
     assert.equal(getMeta.callCount, 0);
     assert.equal(forms.buildClientFormConfig.callCount, 0);
     delete fixture.activityA.metadata['parent'];
     assert.equal(
-      await projectRelatedSource(asRecord(fixture.activityA), ['/title'], { ...context, audience: 'api' }, service),
+      await projectRelatedSource(asRecord(fixture.activityA), ['/title'], { ...context, audience: 'api' }, service, selected),
       fixture.activityA.metadata
     );
   });

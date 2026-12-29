@@ -1,21 +1,14 @@
+import { reportingFixture, TestReporting } from './fixtures';
 import { expect } from 'chai';
-import { of } from 'rxjs';
+import { firstValueFrom, of } from 'rxjs';
 import * as sinon from 'sinon';
 import type { FormConfigFrame, SimpleInputFormComponentDefinitionFrame } from '@researchdatabox/sails-ng-common';
-import {
-  runtimeReportingRegistry,
-  projectReportingMetadata,
-  resolveReportingPrincipal,
-} from '../../src/reporting/runtime';
 import { reusableFormDefinitions } from '../../src/config/reusableFormDefinitions.config';
 import { createCoreRecordContractContributors } from '../../src/record-contract';
 import { variantKey, viewPath } from '../../src/reporting/field-path';
 import { computeStaticViewVisibility } from '../../src/reporting/visibility';
-import { Services as ReportingServices } from '../../src/services/ReportingService';
-import { Services as FormServices } from '../../src/services/FormsService';
-import { Services as ProjectionServices } from '../../src/services/FormRecordConsistencyService';
 import { ClientFormConfigVisitor } from '../../src/visitor/client.visitor';
-import { configuration, recordTypes, principal, storedRecord, installReportingTestSails } from './fixtures';
+import { configuration, recordTypes, principal, storedRecord } from './fixtures';
 
 const text = (name: string): SimpleInputFormComponentDefinitionFrame => ({
   name,
@@ -41,51 +34,34 @@ async function expectFailure(promise: Promise<unknown>, code: string): Promise<v
 }
 
 describe('Reporting runtime form and identity boundaries', () => {
-  const names = [
-    'FormsService',
-    'FormRecordConsistencyService',
-    'User',
-    'UsersService',
-    'BrandingService',
-    'RecordTypesService',
-    'WorkflowStepsService',
-  ];
-  let originals: Map<string, unknown>;
-  let restoreSails: () => void;
+  let app: ReturnType<typeof reportingFixture>;
+  let runtimeReportingRegistry: typeof app.runtimeReportingRegistry;
+  let projectReportingMetadata: typeof app.projectReportingMetadata;
+  let resolveReportingPrincipal: typeof app.resolveReportingPrincipal;
   beforeEach(() => {
-    originals = new Map(names.map(name => [name, Reflect.get(globalThis, name)]));
-    restoreSails = installReportingTestSails();
-    sails.config = {
-      ...sails.config,
-      auth: { ...sails.config.auth, defaultPortal: 'default' },
+    app = reportingFixture({
+      auth: { defaultPortal: 'default' },
       reporting: configuration,
-      recordtype: recordTypes,
+      recordtype: structuredClone(recordTypes),
       reusableFormDefinitions,
       recordContractContributorState: {
         registrations: createCoreRecordContractContributors().map(contributor => ({ contributor, source: 'core' })),
         registrationIssues: [],
         componentTypes: [],
       },
-      validators: { definitions: [] },
-    };
-    const forms = new FormServices.Forms();
+    });
+    ({ runtimeReportingRegistry, projectReportingMetadata, resolveReportingPrincipal } = app);
+    const forms = app.forms;
     sinon.stub(forms, 'getFormByName').callsFake(() =>
       of({
         name: 'rdmp-view',
         branding: principal.brand.id,
         configuration: structuredClone(outline),
-      } as import('../../src/waterline-models').FormAttributes)
+      } as import('../../src/persistence/rows').FormAttributes)
     );
-    Reflect.set(globalThis, 'FormsService', forms);
-    Reflect.set(globalThis, 'FormRecordConsistencyService', new ProjectionServices.FormRecordConsistency());
   });
   afterEach(() => {
     sinon.restore();
-    restoreSails();
-    for (const [name, value] of originals) {
-      if (value === undefined) Reflect.deleteProperty(globalThis, name);
-      else Reflect.set(globalThis, name, value);
-    }
   });
   it('derives metadata access from real effective view-form constraints', async () => {
     const fields = await runtimeReportingRegistry(principal, 'rdmp');
@@ -131,7 +107,7 @@ describe('Reporting runtime form and identity boundaries', () => {
   function useForms(forms: Record<string, FormConfigFrame>) {
     sinon.restore();
     return sinon
-      .stub(FormsService, 'getFormByName')
+      .stub(app.forms, 'getFormByName')
       .callsFake((name, _edit, branding) =>
         of(forms[name] ? { id: name, name, branding: branding!, configuration: structuredClone(forms[name]) } : null)
       );
@@ -139,7 +115,7 @@ describe('Reporting runtime form and identity boundaries', () => {
   function useCatalogue(
     overrides: import('../../src/reporting/types').RecordTypeReportingConfig['overrides'] = {}
   ): void {
-    sails.config.recordtype = {
+    app.config.recordtype = {
       rdmp: {
         ...recordTypes.rdmp,
         reporting: {
@@ -152,19 +128,15 @@ describe('Reporting runtime form and identity boundaries', () => {
         },
       },
     };
-    Reflect.set(globalThis, 'RecordTypesService', {
-      get: (brand: { id: string }, name: string) => of({ id: 'type-id', name, branding: brand.id }),
-    });
-    Reflect.set(globalThis, 'WorkflowStepsService', {
-      getAllForRecordTypeIncludingHidden: () =>
-        of([{ name: 'draft', config: { form: 'rdmp-view', workflow: { stage: 'draft' } } }]),
-    });
+    app.ports.types.get.callsFake((brand: { id: string }, name: string) => of({ id: 'type-id', name, branding: brand.id }));
+    app.ports.workflows.getAllForRecordTypeIncludingHidden.callsFake(() =>
+        of([{ name: 'draft', config: { form: 'rdmp-view', workflow: { stage: 'draft' } } }]));
   }
 
   it('allows catalogue full-text search only when the core and visibility opt-in are configured', async () => {
     useCatalogue();
     const search = sinon.stub().resolves(['record-1']);
-    const service = new ReportingServices.Reporting({
+    const service = new TestReporting({
       registry: runtimeReportingRegistry,
       provider: () => {
         throw new Error('Unexpected storage query');
@@ -174,7 +146,7 @@ describe('Reporting runtime form and identity boundaries', () => {
       search,
     });
     const query = { operation: 'search' as const, recordType: 'rdmp', text: 'research' };
-    const config = sails.config.recordtype.rdmp.reporting!;
+    const config = app.config.recordtype.rdmp.reporting!;
     await expectFailure(service.execute(principal, query), 'FORBIDDEN');
     config.searchFullTextVisibleToAllReportingRoles = true;
     await expectFailure(service.execute(principal, query), 'FORBIDDEN');
@@ -187,7 +159,7 @@ describe('Reporting runtime form and identity boundaries', () => {
     expect(await service.execute(principal, query)).to.have.nested.property('items[0].fields.faculty', 'A');
     expect(search.firstCall.args.slice(1, 4)).to.deep.equal(['catalogue_core', 'rdmp', 'research']);
     for (const patch of [{ fields: [] }, { forms: [] }]) {
-      sails.config.recordtype.rdmp.reporting = { ...config, ...patch };
+      app.config.recordtype.rdmp.reporting = { ...config, ...patch };
       await expectFailure(service.execute(principal, query), 'FORBIDDEN');
     }
     expect(search.callCount).to.equal(1);
@@ -200,7 +172,7 @@ describe('Reporting runtime form and identity boundaries', () => {
       { name: 'archived', config: { form: 'archived-form', workflow: { stage: 'published' } } },
       { name: 'draft', config: { form: 'rdmp-view' } },
     ];
-    Reflect.set(globalThis, 'WorkflowStepsService', { getAllForRecordTypeIncludingHidden: () => of(steps) });
+    app.ports.workflows.getAllForRecordTypeIncludingHidden.callsFake(() => of(steps));
     const first = await runtimeReportingRegistry(principal, 'rdmp');
     steps.reverse();
     const next = await runtimeReportingRegistry(principal, 'rdmp');
@@ -218,15 +190,13 @@ describe('Reporting runtime form and identity boundaries', () => {
   it('narrows workflow stages before requiring forms and rejects unconfigured stages', async () => {
     const getForm = useForms({ 'rdmp-view': outline });
     useCatalogue();
-    Reflect.set(globalThis, 'WorkflowStepsService', {
-      getAllForRecordTypeIncludingHidden: () =>
+    app.ports.workflows.getAllForRecordTypeIncludingHidden.callsFake(() =>
         of([
           { name: 'obsolete', hidden: true, config: {} },
           { name: 'legacy', hidden: true, config: { form: 'missing-form' } },
           { name: 'initial', config: { form: 'rdmp-view', workflow: { stage: 'draft' } } },
-        ]),
-    });
-    const config = sails.config.recordtype.rdmp.reporting!;
+        ]));
+    const config = app.config.recordtype.rdmp.reporting!;
     config.workflowStages = ['draft'];
     const narrowed = await runtimeReportingRegistry(principal, 'rdmp');
     expect(narrowed.variants).to.deep.equal([{ workflowStage: 'draft', form: 'rdmp-view' }]);
@@ -240,7 +210,7 @@ describe('Reporting runtime form and identity boundaries', () => {
   it('uses the default portal when authentication configuration is absent', async () => {
     useCatalogue();
     const configured = await runtimeReportingRegistry(principal, 'rdmp');
-    Reflect.deleteProperty(sails.config, 'auth');
+    Reflect.deleteProperty(app.config, 'auth');
     const fallback = await runtimeReportingRegistry(principal, 'rdmp');
     expect(fallback.schemaRevision).to.equal(configured.schemaRevision);
     expect(fallback.fields.has('faculty')).to.equal(true);
@@ -265,7 +235,7 @@ describe('Reporting runtime form and identity boundaries', () => {
     expect(firstField?.operations).to.include('group');
     expect(followupField?.operations).to.deep.equal(['read']);
     let record = storedRecord('rdmp-record', { metadata: { branch: { first: 'yes', followup: 'yes' }, faculty: 'A' } });
-    const service = new ReportingServices.Reporting({
+    const service = new TestReporting({
       registry: runtimeReportingRegistry,
       provider: () => ({
         executeReporting: async () => ({
@@ -317,7 +287,7 @@ describe('Reporting runtime form and identity boundaries', () => {
       'rdmp-view': outline,
       restricted: { ...outline, componentDefinitions: [restricted, group, staticContent] },
     });
-    sails.config.recordtype = {
+    app.config.recordtype = {
       rdmp: {
         ...recordTypes.rdmp,
         reporting: {
@@ -331,19 +301,17 @@ describe('Reporting runtime form and identity boundaries', () => {
       'workflowStage',
     ]);
     useCatalogue();
-    Reflect.set(globalThis, 'WorkflowStepsService', {
-      getAllForRecordTypeIncludingHidden: () =>
+    app.ports.workflows.getAllForRecordTypeIncludingHidden.callsFake(() =>
         of([
           { name: 'draft', config: { form: 'rdmp-view' } },
           { name: 'hidden', hidden: true, config: { form: 'restricted' } },
-        ]),
-    });
+        ]));
     const fields = (await runtimeReportingRegistry(principal, 'rdmp')).fields;
     expect(fields.has('faculty')).to.equal(false);
     expect([...fields.values()].some(field => field.catalogueId === 'metadata:/group/child')).to.equal(false);
     expect(fields.has('sensitiveData')).to.equal(false);
     expect(fields.has('amount')).to.equal(false);
-    const reporting = sails.config.recordtype.rdmp.reporting!;
+    const reporting = app.config.recordtype.rdmp.reporting!;
     reporting.workflowStages = ['draft'];
     const narrowed = await runtimeReportingRegistry(principal, 'rdmp');
     expect(narrowed.variants).to.deep.equal([{ workflowStage: 'draft', form: 'rdmp-view' }]);
@@ -369,7 +337,7 @@ describe('Reporting runtime form and identity boundaries', () => {
     const record = storedRecord('exact', {
       metadata: { [exact]: 'literal', 'dc:access-rights': { v2: ['wrong'] }, custom: { omitted: 'private' } },
     });
-    const service = new ReportingServices.Reporting({
+    const service = new TestReporting({
       registry: runtimeReportingRegistry,
       provider: () => {
         throw new Error('Unexpected storage query');
@@ -397,7 +365,7 @@ describe('Reporting runtime form and identity boundaries', () => {
       model: { class: 'TypeaheadInputModel', config: {} },
     };
     useForms({ 'rdmp-view': { ...outline, componentDefinitions: [contributor] } });
-    sails.config.recordtype = {
+    app.config.recordtype = {
       rdmp: {
         ...recordTypes.rdmp,
         reporting: {
@@ -434,7 +402,7 @@ describe('Reporting runtime form and identity boundaries', () => {
   it('fails closed on record retrieval and analytics for expressions, behaviours, runTemplate, and parent-container expressions', async () => {
     const asRecord = (result: unknown) => result as import('../../src/reporting/types').ReportingRecord;
     const createService = (record: ReturnType<typeof storedRecord>) =>
-      new ReportingServices.Reporting({
+      new TestReporting({
         registry: runtimeReportingRegistry,
         provider: () => ({
           executeReporting: async () => ({
@@ -457,8 +425,8 @@ describe('Reporting runtime form and identity boundaries', () => {
     };
     useForms({ 'rdmp-view': { ...outline, componentDefinitions: [expression, text('regular')] } });
     useCatalogue();
-    sails.config.recordtype.rdmp.reporting!.searchCore = 'safe_core';
-    sails.config.recordtype.rdmp.reporting!.searchFullTextVisibleToAllReportingRoles = true;
+    app.config.recordtype.rdmp.reporting!.searchCore = 'safe_core';
+    app.config.recordtype.rdmp.reporting!.searchFullTextVisibleToAllReportingRoles = true;
     const exprRecord = storedRecord('expr-1', { metadata: { faculty: 'Secret Faculty', regular: 'Visible' } });
     const exprService = createService(exprRecord);
     const exprRegistry = await runtimeReportingRegistry(principal, 'rdmp');
@@ -479,7 +447,7 @@ describe('Reporting runtime form and identity boundaries', () => {
     expect(await projectReportingMetadata(principal, exprRecord)).to.deep.equal({ regular: 'Visible' });
 
     // Explicit mode also fails closed for expression-controlled fields even with includeConditionalReadFields: true.
-    sails.config.recordtype = {
+    app.config.recordtype = {
       rdmp: {
         ...recordTypes.rdmp,
         reporting: { ...recordTypes.rdmp.reporting!, includeConditionalReadFields: true },
@@ -595,7 +563,7 @@ describe('Reporting runtime form and identity boundaries', () => {
     const asRecord = (result: unknown) => result as import('../../src/reporting/types').ReportingRecord;
     const withoutCreatedOn = storedRecord('no-created', { dateCreated: '2026-05-01T00:00:00Z' });
     delete (withoutCreatedOn.metaMetadata as { createdOn?: string }).createdOn;
-    const service = new ReportingServices.Reporting({
+    const service = new TestReporting({
       registry: runtimeReportingRegistry,
       provider: () => {
         throw new Error('Unexpected storage query');
@@ -746,7 +714,7 @@ describe('Reporting runtime form and identity boundaries', () => {
         hiddenList: ['Secret3'],
       },
     });
-    const service = new ReportingServices.Reporting({
+    const service = new TestReporting({
       registry: runtimeReportingRegistry,
       provider: () => {
         throw new Error('Unexpected storage query');
@@ -814,7 +782,7 @@ describe('Reporting runtime form and identity boundaries', () => {
     let current = storedRecord('populated-list', {
       metadata: { tags: ['ai', 'ml'], authoredHidden: ['ai'], layoutHidden: ['ml'] },
     });
-    const service = new ReportingServices.Reporting({
+    const service = new TestReporting({
       registry: runtimeReportingRegistry,
       provider: () => {
         throw new Error('Unexpected storage query');
@@ -836,7 +804,7 @@ describe('Reporting runtime form and identity boundaries', () => {
 
   it('fails closed when a configured form is missing instead of exposing raw metadata', async () => {
     sinon.restore();
-    sinon.stub(FormsService, 'getFormByName').returns(of(null));
+    sinon.stub(app.forms, 'getFormByName').returns(of(null));
     const fields = await runtimeReportingRegistry(principal, 'rdmp');
     expect([...fields.fields.keys()]).to.deep.equal(['created', 'workflowStage']);
     try {
@@ -849,9 +817,8 @@ describe('Reporting runtime form and identity boundaries', () => {
   it('loads the exact authenticated user ID, refreshes effective roles and blocks disabled identities', async () => {
     const findOne = sinon.stub().returns({ populate: sinon.stub().resolves(principal.user) });
     const effective = sinon.stub().returns(of(principal.user));
-    Reflect.set(globalThis, 'User', { findOne });
-    Reflect.set(globalThis, 'UsersService', { getEffectiveUser: effective });
-    Reflect.set(globalThis, 'BrandingService', { getBrand: sinon.stub().returns(principal.brand) });
+    app.ports.stored.callsFake((id: string) => findOne({ id }).populate('roles'));
+    app.ports.effective.callsFake((row: Record<string, unknown>) => firstValueFrom(effective(row)));
     const resolved = await resolveReportingPrincipal('a', 'alice-id');
     expect(findOne.firstCall.args).to.deep.equal([{ id: 'alice-id' }]);
     expect(resolved.user).to.equal(principal.user);

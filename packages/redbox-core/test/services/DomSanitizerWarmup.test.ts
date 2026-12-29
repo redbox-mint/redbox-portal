@@ -2,40 +2,40 @@ import Module = require('module');
 import domPurify = require('dompurify');
 import * as sinon from 'sinon';
 import { createSinonStubLogger } from '../logger.test';
-import { cleanupServiceTestGlobals, createMockSails, setupServiceTestGlobals } from './testHelper';
+import { getSanitizerState, warmSanitizer } from '../../src/services/DomSanitizerService';
+import { dompurify } from '../../src/config/dompurify.config';
 
 let expect: Chai.ExpectStatic;
 
-type SanitizerModule = typeof import('../../src/services/DomSanitizerService');
+type SanitizerModule = typeof import('../../src/forms/DomSanitizer');
 type ModuleLoader = (request: string, parent: unknown, isMain: boolean) => unknown;
 type ModuleWithLoader = { _load: ModuleLoader };
 
-const servicePath = require.resolve('../../src/services/DomSanitizerService');
-const windowCacheKey = '__domSanitizerWindow';
-const cacheKey = (version: string) => Symbol.for(`@researchdatabox/redbox-core/domSanitizerWarmUp/${version}`);
-const sanitizerCacheKey = cacheKey(domPurify.version);
+const servicePath = require.resolve('../../src/forms/DomSanitizer');
 const otherVersion = 'warmup-test-other-version';
 const otherDomPurify = Object.assign(
   (...args: Parameters<typeof domPurify>) => domPurify(...args),
   { version: otherVersion }
 );
-const globalCache = globalThis as Record<PropertyKey, unknown>;
 
 describe('DomSanitizerService warm-up', function () {
-  let mockSails: ReturnType<typeof createMockSails>;
+  let log: ReturnType<typeof createSinonStubLogger>;
+  const owners: SanitizerModule['Services']['DomSanitizer']['prototype'][] = [];
   let jsdomLoads: number;
   let failJsdomLoads: number;
   let useOtherVersion: boolean;
   let loadSpy: sinon.SinonStub;
   let savedModule: NodeModule | undefined;
-  let savedWindow: unknown;
-  let savedWindowCache: unknown;
-  let savedSanitizerCache: unknown;
-  let savedDomPurify: PropertyDescriptor | undefined;
-
-  const loadFreshModule = (): SanitizerModule => {
+  const loadFreshModule = () => {
     delete require.cache[servicePath];
-    return require('../../src/services/DomSanitizerService') as SanitizerModule;
+    const module: SanitizerModule = require(servicePath);
+    const owner = new module.Services.DomSanitizer({
+      log, config: { dompurify: { ...dompurify, profiles: {
+        ...dompurify.profiles, minimal: { ALLOWED_TAGS: ['b'] },
+      } } },
+    });
+    owners.push(owner);
+    return owner;
   };
 
   before(async function () {
@@ -44,28 +44,10 @@ describe('DomSanitizerService warm-up', function () {
 
   beforeEach(function () {
     savedModule = require.cache[servicePath];
-    savedWindow = globalCache.window;
-    savedWindowCache = globalCache[windowCacheKey];
-    savedSanitizerCache = globalCache[sanitizerCacheKey];
-    savedDomPurify = Object.getOwnPropertyDescriptor(globalThis, 'DOMPurify');
-    delete globalCache.window;
-    delete globalCache[windowCacheKey];
-    delete globalCache[sanitizerCacheKey];
     jsdomLoads = 0;
     failJsdomLoads = 0;
     useOtherVersion = false;
-    mockSails = createMockSails({
-      config: {
-        appPath: '/app',
-        dompurify: {
-          defaultProfile: 'html',
-          globalSettings: {},
-          profiles: { html: { USE_PROFILES: { html: true } }, minimal: { ALLOWED_TAGS: ['b'] } },
-        },
-      },
-      log: createSinonStubLogger(sinon),
-    });
-    setupServiceTestGlobals(mockSails);
+    log = createSinonStubLogger(sinon);
 
     const moduleWithLoader = Module as typeof Module & ModuleWithLoader;
     const originalLoad = moduleWithLoader._load;
@@ -82,25 +64,17 @@ describe('DomSanitizerService warm-up', function () {
     });
   });
 
-  afterEach(function () {
+  afterEach(async function () {
     sinon.restore();
-    cleanupServiceTestGlobals();
     delete require.cache[servicePath];
-    delete globalCache[windowCacheKey];
-    delete globalCache[sanitizerCacheKey];
-    delete globalCache[cacheKey(otherVersion)];
-    delete globalCache.DOMPurify;
     if (savedModule) require.cache[servicePath] = savedModule;
-    if (savedWindowCache !== undefined) globalCache[windowCacheKey] = savedWindowCache;
-    if (savedSanitizerCache !== undefined) globalCache[sanitizerCacheKey] = savedSanitizerCache;
-    if (savedDomPurify) Object.defineProperty(globalThis, 'DOMPurify', savedDomPurify);
-    if (savedWindow !== undefined) globalCache.window = savedWindow;
+    for (const owner of owners.splice(0)) await owner.close();
   });
 
   it('does not load JSDOM when the module is only imported', function () {
     const sanitizer = loadFreshModule();
 
-    expect(sanitizer.getSanitizerState()).to.equal('cold');
+    expect(getSanitizerState(sanitizer)).to.equal('cold');
     expect(jsdomLoads).to.equal(0);
     expect(loadSpy.calledWith('jsdom')).to.equal(false);
   });
@@ -108,78 +82,72 @@ describe('DomSanitizerService warm-up', function () {
   it('reports cold then warm and warms once, idempotently', function () {
     const sanitizer = loadFreshModule();
 
-    expect(sanitizer.warmSanitizer()).to.equal('warm');
-    expect(sanitizer.getSanitizerState()).to.equal('warm');
+    expect(getSanitizerState(sanitizer)).to.equal('cold');
+    expect(warmSanitizer(sanitizer)).to.equal('warm');
+    const purifier = sanitizer.getPurifier();
+    expect(getSanitizerState(sanitizer)).to.equal('warm');
     expect(jsdomLoads).to.equal(1);
-
-    expect(sanitizer.warmSanitizer()).to.equal('warm');
-    expect(sanitizer.warmSanitizer()).to.equal('warm');
+    expect(warmSanitizer(sanitizer)).to.equal('warm');
+    expect(sanitizer.getPurifier()).to.equal(purifier);
+    expect(warmSanitizer(sanitizer)).to.equal('warm');
+    expect(sanitizer.getPurifier()).to.equal(purifier);
     expect(jsdomLoads).to.equal(1);
-
-    const verbose = mockSails.log.verbose as sinon.SinonStub;
-    expect(verbose.callCount).to.equal(1);
-    expect(String(verbose.firstCall.args[0])).to.match(/warmed in \d+(\.\d+)?ms/);
-    expect((mockSails.log.warn as sinon.SinonStub).called).to.equal(false);
+    expect((log.warn as sinon.SinonStub).called).to.equal(false);
   });
 
   it('keeps warm-state reads side-effect free', function () {
     const sanitizer = loadFreshModule();
 
-    sanitizer.getSanitizerState();
-    sanitizer.getSanitizerState();
+    getSanitizerState(sanitizer);
+    getSanitizerState(sanitizer);
 
     expect(jsdomLoads).to.equal(0);
-    expect((mockSails.log.verbose as sinon.SinonStub).called).to.equal(false);
+    expect((log.verbose as sinon.SinonStub).called).to.equal(false);
   });
 
-  it('shares warm-up state and keeps purifier instances local to each module copy', function () {
+  it('isolates warm-up state and purifiers across module copies and closes each owner', async function () {
     const first = loadFreshModule();
-    expect(first.warmSanitizer()).to.equal('warm');
-    const purifier = globalCache.DOMPurify;
+    const purifier = first.getPurifier();
     const second = loadFreshModule();
-
     expect(first).not.to.equal(second);
+    expect(first.getSanitizerState()).to.equal('warm');
+    expect(second.getSanitizerState()).to.equal('cold');
+    expect(second.getPurifier()).not.to.equal(purifier);
+    expect(jsdomLoads).to.equal(2);
+    await first.close();
+    expect(first.getSanitizerState()).to.equal('cold');
     expect(second.getSanitizerState()).to.equal('warm');
-    expect(second.warmSanitizer()).to.equal('warm');
-    expect(globalCache.DOMPurify).not.to.equal(purifier);
-    expect(jsdomLoads).to.equal(1);
-    expect((mockSails.log.verbose as sinon.SinonStub).calledOnce).to.equal(true);
   });
 
   it('keeps a separate purifier for another installed DOMPurify version', function () {
     const first = loadFreshModule();
-    expect(first.warmSanitizer()).to.equal('warm');
-    const purifier = globalCache.DOMPurify;
+    const purifier = first.getPurifier();
 
     useOtherVersion = true;
     const other = loadFreshModule();
     expect(other.getSanitizerState()).to.equal('cold');
-    expect(other.warmSanitizer()).to.equal('warm');
-    expect(globalCache.DOMPurify).not.to.equal(purifier);
+    expect(other.getPurifier()).not.to.equal(purifier);
+    expect(other.getSanitizerState()).to.equal('warm');
     expect(first.getSanitizerState()).to.equal('warm');
   });
 
-  it('warns on warm-up failure, stays cold, and recovers through lazy initialisation', function () {
+  it('propagates warm-up failure, stays cold, and recovers through lazy initialisation', function () {
     const sanitizer = loadFreshModule();
     failJsdomLoads = 1;
 
-    expect(sanitizer.warmSanitizer()).to.equal('cold');
-    expect(sanitizer.getSanitizerState()).to.equal('cold');
-    expect(sanitizer.warmSanitizer()).to.equal('cold');
+    expect(() => warmSanitizer(sanitizer)).to.throw('simulated jsdom load failure');
+    expect(getSanitizerState(sanitizer)).to.equal('cold');
     expect(jsdomLoads).to.equal(1);
-    expect((mockSails.log.warn as sinon.SinonStub).calledOnce).to.equal(true);
-    expect((mockSails.log.verbose as sinon.SinonStub).called).to.equal(false);
+    expect(sanitizer.sanitizeWithProfile('<b>ok</b><script>x</script>', 'minimal')).to.equal('<b>ok</b>');
 
-    const service = new sanitizer.Services.DomSanitizer();
-    expect(service.sanitizeWithProfile('<b>ok</b><script>x</script>', 'minimal')).to.equal('<b>ok</b>');
-
-    expect(sanitizer.getSanitizerState()).to.equal('warm');
+    expect(getSanitizerState(sanitizer)).to.equal('warm');
     expect(jsdomLoads).to.equal(2);
   });
 
-  it('keeps startup available when the warm-up logger throws', function () {
+  it('warms independently of a throwing verbose logger', function () {
     const sanitizer = loadFreshModule();
-    (mockSails.log.verbose as sinon.SinonStub).throws(new Error('logger unavailable'));
-    expect(sanitizer.warmSanitizer()).to.equal('warm');
+    (log.verbose as sinon.SinonStub).throws(new Error('logger unavailable'));
+    expect(warmSanitizer(sanitizer)).to.equal('warm');
+    expect(getSanitizerState(sanitizer)).to.equal('warm');
   });
 });

@@ -22,6 +22,7 @@ body:json {
 
 script:pre-request {
   require("./bruno-helpers.js").setCookies({ bru, req, bruCookieVar: "backgroundExportCookie" });
+  await require("./bruno-helpers.js").csrf({bru, req, session: "backgroundExportCookie"});
 }
 
 tests {
@@ -29,4 +30,8 @@ tests {
     expect(res.getStatus()).to.equal(400);
     expect(res.getBody().errors).to.be.an("array").that.is.not.empty;
   });
+}
+
+script:post-response {
+  require("./bruno-helpers.js").capture(bru, req, res, "backgroundExportCookie", "rotate");
 }

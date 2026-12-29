@@ -37,3 +37,8 @@ tests {
       expect(data.data.test.message).to.equal("Test bundle message");
   });
 }
+
+script:pre-request {
+  require("./bruno-helpers.js").guard(bru, req);
+  await require("./bruno-helpers.js").csrf({bru, req});
+}

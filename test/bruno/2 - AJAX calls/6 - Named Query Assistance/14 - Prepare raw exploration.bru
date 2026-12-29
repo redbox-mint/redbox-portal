@@ -68,3 +68,7 @@ docs {
   general harness disables token issuance, so it must refuse the session request.
   Mounted NamedQueryPromotion HTTP tests cover successful preparation with real CSRF.
 }
+
+script:post-response {
+  require("./bruno-helpers.js").capture(bru, req, res, "queryEditorCookie", "rotate");
+}

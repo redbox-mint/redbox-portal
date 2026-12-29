@@ -1,61 +1,64 @@
-import { expect } from 'chai';
-import * as sinon from 'sinon';
+import assert from 'node:assert/strict';
+import { once } from 'node:events';
+import express from 'express';
+import { translationAdminParser } from '../../src/http/express/translationAdmin';
 
-describe('Translation import body parser', () => {
-  let oldSails: any;
-  let httpPath: string;
-  let skipperPath: string;
-  let oldHttp: any;
-  let oldSkipper: any;
-  let options: any;
-  let parserError: any;
-  let http: any;
-  beforeEach(() => {
-    oldSails = (global as any).sails;
-    (global as any).sails = { config: { custom: { bodyParser: { skipPaths: {} } } } };
-    httpPath = require.resolve('../../src/config/http.config');
-    skipperPath = require.resolve('skipper');
-    require(skipperPath);
-    oldHttp = require.cache[httpPath];
-    oldSkipper = require.cache[skipperPath].exports;
-    parserError = undefined;
-    require.cache[skipperPath].exports = (input: any) => {
-      options = input;
-      return (_req: any, _res: any, next: any) => next(parserError);
-    };
-    delete require.cache[httpPath];
-    http = require(httpPath).http;
-  });
-  afterEach(() => {
-    (global as any).sails = oldSails;
-    require.cache[skipperPath].exports = oldSkipper;
-    if (oldHttp) require.cache[httpPath] = oldHttp;
-    else delete require.cache[httpPath];
-    sinon.restore();
-  });
-  function run(path: string) {
-    const next = sinon.stub();
-    const res = { status: sinon.stub(), json: sinon.stub() };
-    res.status.returns(res);
-    http.middleware.myBodyParser({ originalUrl: path, url: path }, res, next);
-    return { next, res };
-  }
-  it('allows the escaped import envelope while retaining limits on other routes', () => {
-    for (const action of ['preview', 'apply']) {
-      const { next } = run('/default/rdmp/admin/translation/en/translation/import/' + action);
-      expect(options.limit).to.equal(5 * 1024 * 1024);
-      expect(next.calledOnce).to.equal(true);
-    }
-    run('/default/rdmp/app/i18n/bundles/en/translation');
-    expect(options.limit).to.equal(undefined);
-  });
-  for (const status of [400, 413]) {
-    it(`returns a safe ${status} for import parser failures without forwarding the raw body`, () => {
-      parserError = Object.assign(new Error('SECRET RAW JSON'), { status, body: 'SECRET RAW JSON' });
-      const { next, res } = run('/default/rdmp/admin/translation/en/translation/import/preview');
-      expect(res.status.calledWith(status)).to.equal(true);
-      expect(JSON.stringify(res.json.firstCall.args)).not.to.contain('SECRET');
-      expect(next.called).to.equal(false);
+describe('translation import parser boundaries', () => {
+  const app = express();
+  const target = '/default/portal/admin/translation/en/common/';
+  const limit = 5 * 1024 * 1024;
+  let server: ReturnType<typeof app.listen>;
+  let origin: string;
+  let forwarded = 0;
+
+  before(async () => {
+    app.use(translationAdminParser);
+    app.use((req, res) => {
+      forwarded++;
+      res.json({ parsed: typeof req.body?.json === 'string' });
     });
+    server = app.listen(0, '127.0.0.1');
+    await once(server, 'listening');
+    const address = server.address();
+    assert(address && typeof address !== 'string');
+    origin = 'http://127.0.0.1:' + address.port;
+  });
+  after(async () => {
+    await new Promise<void>((resolve, reject) => server.close(error => error ? reject(error) : resolve()));
+  });
+  beforeEach(() => { forwarded = 0; });
+
+  function post(action: string, body: string) {
+    return fetch(origin + target + action, { method: 'POST', headers: { 'content-type': 'application/json' }, body });
   }
+
+  const marker = 'private-parser-marker';
+  const envelope = JSON.stringify({ json: JSON.stringify({ value: marker }) });
+  const exact = envelope.replace(marker, marker.padEnd(limit - envelope.length + marker.length, 'x'));
+  for (const action of ['import/preview', 'import/apply']) {
+    it(`parses the full escaped envelope once for ${action}`, async () => {
+      const response = await post(action, exact);
+      assert.equal(response.status, 200);
+      assert.deepEqual(await response.json(), { parsed: true });
+      assert.equal(forwarded, 1);
+    });
+    for (const [status, body] of [[400, envelope.slice(0, -1)], [413, exact + ' ']] as const) {
+      it(`returns a sanitized ${status} without forwarding ${action}`, async () => {
+        const response = await post(action, body);
+        assert.equal(response.status, status);
+        assert.match(response.headers.get('content-type')!, /application[/]json/);
+        assert(!(await response.text()).includes(marker));
+        assert.equal(forwarded, 0);
+      });
+    }
+  }
+  it('keeps the ordinary limit for display-name and bypasses unrelated paths', async () => {
+    const ordinary = await post('display-name', exact);
+    assert.equal(ordinary.status, 413);
+    assert(!(await ordinary.text()).includes(marker));
+    assert.equal(forwarded, 0);
+    const unrelated = await post('unrelated', envelope);
+    assert.deepEqual(await unrelated.json(), { parsed: false });
+    assert.equal(forwarded, 1);
+  });
 });

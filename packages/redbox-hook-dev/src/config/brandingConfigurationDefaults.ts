@@ -12,7 +12,7 @@ import type {
     BrandingConfigurationDefaultsConfig,
 } from '@researchdatabox/redbox-core';
 import { relatedPlanDoiProfile } from './related-record-examples';
-import { createDefaultBinding, type DoiPublishingConfigData } from '@researchdatabox/redbox-core';
+import { createDefaultBinding, type DoiPublishingConfigData } from '@researchdatabox/redbox-core/extensions/config';
 
 const demoMenuConfig: BrandingMenuConfig = {
     items: [

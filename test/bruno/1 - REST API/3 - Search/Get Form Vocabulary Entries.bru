@@ -37,3 +37,7 @@ tests {
       expect(jsonData.meta).to.have.property('total');
   });
 }
+
+script:pre-request {
+  require("./bruno-helpers.js").guard(bru, req);
+}

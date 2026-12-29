@@ -9,7 +9,7 @@ import { adminUsersApiRoutes } from './groups/admin-users';
 import { deletedRecordsApiRoutes } from './groups/deleted-records';
 import { buildApiBlueprint } from './apib';
 import { buildOpenApiDocument } from './openapi';
-import { buildSailsRouteConfig, ensureUniqueApiRoutes, isRecord, toRouteMap, validateApiRouteConsistency } from './helpers';
+import { buildSailsRouteConfig, resolveRouteExtensions, type AuthRuleLike, ensureUniqueApiRoutes, isRecord, toRouteMap, validateApiRouteConsistency } from './helpers';
 import { ApiRouteDefinition, type ApiRouteProvider } from './types';
 import { appConfigApiRoutes } from './groups/appconfig';
 import { adminApiRoutes } from './groups/admin';
@@ -82,10 +82,16 @@ export function registerCoreApiRoutes(): ApiRouteDefinition[] {
   return [...ensureUniqueApiRoutes(coreApiRouteGroups.flat(), 'core API routes')];
 }
 
-export function registerHookApiRoutes(): ApiRouteDefinition[] {
-  const sailsConfig =
-    typeof sails === 'undefined' ? {} : ((sails as unknown as { config?: Record<string, unknown> }).config ?? {});
-  const hookProviders = sailsConfig['apiRoutesHooks'] as ApiRouteProvider[] | undefined;
+export interface ApiRouteConfiguration {
+  readonly [key: string]: unknown;
+  readonly redboxSession?: { readonly name?: string };
+  readonly auth?: { readonly rules?: readonly AuthRuleLike[] };
+  readonly routes?: Record<string, unknown>;
+  readonly apiRoutesHooks?: readonly ApiRouteProvider[];
+}
+
+export function registerHookApiRoutes(config: ApiRouteConfiguration = {}): ApiRouteDefinition[] {
+  const hookProviders = config.apiRoutesHooks;
   if (!Array.isArray(hookProviders)) {
     return [];
   }
@@ -101,20 +107,18 @@ export function registerHookApiRoutes(): ApiRouteDefinition[] {
   return [...ensureUniqueApiRoutes(routes, 'hook API routes')];
 }
 
-function getRuntimeRouteTable(): Record<string, unknown> | undefined {
-  const sailsConfig =
-    typeof sails === 'undefined' ? {} : ((sails as unknown as { config?: Record<string, unknown> }).config ?? {});
-  const runtimeRoutes = sailsConfig['routes'];
-  return isRecord(runtimeRoutes) ? runtimeRoutes : undefined;
-}
-
-export function getMergedApiRoutes(): ApiRouteDefinition[] {
-  const routes = [...ensureUniqueApiRoutes([...registerCoreApiRoutes(), ...registerHookApiRoutes()], 'merged API routes')];
-  const runtimeRoutes = getRuntimeRouteTable();
-  if (runtimeRoutes) {
+export function getMergedApiRoutes(config: ApiRouteConfiguration = {}): ApiRouteDefinition[] {
+  const routes = [...ensureUniqueApiRoutes([...registerCoreApiRoutes(), ...registerHookApiRoutes(config)], 'merged API routes')];
+  const runtimeRoutes = config['routes'];
+  if (isRecord(runtimeRoutes)) {
     validateApiRouteConsistency(routes, runtimeRoutes, 'merged runtime route table');
   }
-  return routes;
+  const rules = config?.auth?.rules;
+  if (!Array.isArray(rules)) return routes;
+  return routes.map(route => ({
+    ...route,
+    extensions: resolveRouteExtensions(route.path, route.extensions, rules)
+  }));
 }
 
 export function getCoreApiRouteMap() {
@@ -125,8 +129,8 @@ export function buildCoreApiRouteConfig() {
   return buildSailsRouteConfig(registerCoreApiRoutes());
 }
 
-export function buildMergedApiRouteConfig() {
-  return buildSailsRouteConfig(getMergedApiRoutes());
+export function buildMergedApiRouteConfig(configuration?: ApiRouteConfiguration) {
+  return buildSailsRouteConfig(getMergedApiRoutes(configuration));
 }
 
 function buildApiOpenApiDocumentForRoutes(
@@ -147,14 +151,20 @@ export function buildCoreApiOpenApiDocument(options: { branding?: string; portal
   return buildApiOpenApiDocumentForRoutes(registerCoreApiRoutes(), options);
 }
 
-export function buildMergedApiOpenApiDocument(options: { branding?: string; portal?: string } = {}) {
-  return buildApiOpenApiDocumentForRoutes(getMergedApiRoutes(), options);
+export function buildMergedApiOpenApiDocument(
+  options: { branding?: string; portal?: string } = {},
+  configuration?: ApiRouteConfiguration
+) {
+  return buildOpenApiDocument(getMergedApiRoutes(configuration), apiDocumentInfo, options, configuration);
 }
 
 export function buildCoreApiBlueprint(options: { branding?: string; portal?: string } = {}) {
   return buildApiBlueprintForRoutes(registerCoreApiRoutes(), options);
 }
 
-export function buildMergedApiBlueprint(options: { branding?: string; portal?: string } = {}) {
-  return buildApiBlueprintForRoutes(getMergedApiRoutes(), options);
+export function buildMergedApiBlueprint(
+  options: { branding?: string; portal?: string } = {},
+  configuration?: ApiRouteConfiguration
+) {
+  return buildApiBlueprintForRoutes(getMergedApiRoutes(configuration), options);
 }

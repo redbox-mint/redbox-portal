@@ -16,13 +16,14 @@ headers {
 }
 
 body:multipart-form {
-  face: @file(test-font-regular.woff2)
   expectedDraftRevision: {{app_revision}}
+  face: @file(test-font-regular.woff2)
 }
 
 script:pre-request {
   const bruHelper = require("./bruno-helpers.js");
   bruHelper.setCookies({bru, req});
+  await require("./bruno-helpers.js").csrf({bru, req, session: "cookie"});
 }
 
 tests {
@@ -37,4 +38,8 @@ tests {
     bru.setVar('app_face_sha', sha);
     bru.setVar('app_revision', body.draft.revision);
   });
+}
+
+script:post-response {
+  require("./bruno-helpers.js").capture(bru, req, res, "cookie", "rotate");
 }

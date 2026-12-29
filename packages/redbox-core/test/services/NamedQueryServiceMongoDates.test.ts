@@ -1,10 +1,13 @@
+import { queryFixture, queryOwner } from './NamedQueryFixture';
 import { randomUUID } from 'node:crypto';
 import { expect } from 'chai';
 import { Collection, MongoClient } from 'mongodb';
-import { cleanupServiceTestGlobals, createMockSails, setupServiceTestGlobals } from './testHelper';
+
 import type { NamedQueryConfig, Services } from '../../src/services/NamedQueryService';
 
 // Opt in to native Mongo regression coverage; never use the application database.
+const fx = queryFixture();
+
 describe('NamedQueryService native Mongo date comparisons', function () {
   let client: MongoClient;
   let collection: Collection;
@@ -47,16 +50,17 @@ describe('NamedQueryService native Mongo date comparisons', function () {
 
   beforeEach(function () {
     const model = { native: (callback: (error: Error | null, native: Collection) => void) => callback(null, collection) };
-    setupServiceTestGlobals(createMockSails({ models: { record: model } }));
-    Reflect.set(global, 'Record', model);
+    fx.setup(queryOwner({ models: { record: model } }));
+    Reflect.set(fx.bindings, 'Record', model);
     const module: typeof import('../../src/services/NamedQueryService') = require('../../src/services/NamedQueryService');
-    service = new module.Services.NamedQueryService();
+    service = new module.Services.NamedQueryService(fx.queries);
+    Reflect.set(service, "readRecords", async (read: Function) => read(collection));
     QueryConfig = module.NamedQueryConfig;
   });
 
   afterEach(function () {
-    cleanupServiceTestGlobals();
-    Reflect.deleteProperty(global, 'Record');
+    fx.cleanup();
+    Reflect.deleteProperty(fx.bindings, 'Record');
   });
 
   after(async function () {

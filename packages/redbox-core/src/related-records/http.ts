@@ -17,8 +17,13 @@ export class RelatedHttpError extends Error {
 export async function relatedHttpCandidate(
   input: { oid?: string; recordType?: string; relations: string[]; references?: Record<string, unknown> },
   context: RelatedRecordReadContext,
-  service: RecordsService,
-  startedAt = Date.now()
+  service: Pick<RecordsService, 'getMeta' | 'hasViewAccess' | 'hasCreateAccess'>,
+  startedAt = Date.now(),
+  sources: {
+    types: Pick<import('../recordTypes').RecordTypes, 'get'>;
+    workflows: Pick<import('../workflows/WorkflowSteps').Services.WorkflowSteps, 'getFirst'>;
+    forms: Pick<import('../forms/Forms').Forms, 'getFormByStartingWorkflowStep'>;
+  }
 ): Promise<{ root: RecordModel; options: RelatedMetadataOperationOptions }> {
   const bounded = <T>(work: () => Promise<T>) => withinRelatedResolutionDeadline(work, startedAt);
   let loadedRoot: RecordModel | undefined;
@@ -34,14 +39,14 @@ export async function relatedHttpCandidate(
     loadedRoot = root;
     root = cloneDeep(root);
   } else {
-    const type = await bounded(() => firstValueFrom(RecordTypesService.get(brand, input.recordType!)));
+    const type = await bounded(() => firstValueFrom(sources.types.get(brand, input.recordType!)));
     if (!type) throw new RelatedHttpError(400);
-    const step = (await bounded(() => firstValueFrom(WorkflowStepsService.getFirst(type)))) as { name?: string } | null;
+    const step = (await bounded(() => firstValueFrom(sources.workflows.getFirst(type)))) as { name?: string } | null;
     const stepName = step?.name;
     if (!stepName) throw new RelatedHttpError(500);
     if (!(await bounded(() => service.hasCreateAccess(brand, user, roles, input.recordType!, stepName))))
       throw new RelatedHttpError(403);
-    const form = await bounded(() => firstValueFrom(FormsService.getFormByStartingWorkflowStep(brand, input.recordType!, true)));
+    const form = await bounded(() => firstValueFrom(sources.forms.getFormByStartingWorkflowStep(brand, input.recordType!, true)));
     if (!form?.name) throw new RelatedHttpError(500);
     root = {
       metadata: {},
@@ -49,7 +54,7 @@ export async function relatedHttpCandidate(
       workflow: { stage: stepName },
     } as RecordModel;
   }
-  const type = await bounded(() => firstValueFrom(RecordTypesService.get(brand, String(root.metaMetadata.type))));
+  const type = await bounded(() => firstValueFrom(sources.types.get(brand, String(root.metaMetadata.type))));
   if (!type) throw new RelatedHttpError(500);
   const relations = normalizeRecordRelations(String(root.metaMetadata.type), type.relatedTo ?? []);
   for (const id of input.relations) {

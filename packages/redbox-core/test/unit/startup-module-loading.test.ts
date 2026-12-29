@@ -16,15 +16,33 @@ describe('startup module loading', function () {
         '-e',
         `
         const assert = require('node:assert/strict');
+        const assertPrivate = () => assert.equal(Object.hasOwn(globalThis, 'DOMPurify'), false);
+        assertPrivate();
+        const factory = require('dompurify');
+        const entry = require.cache[require.resolve('dompurify')];
+        let creations = 0;
+        entry.exports = new Proxy(factory, {
+          apply(target, receiver, args) {
+            creations++;
+            return Reflect.apply(target, receiver, args);
+          },
+        });
         const core = require('./src');
+        assert.equal(Object.keys(require.cache).some(file => file.includes('/@prisma/orm-mongo/')), false);
         assert.equal(Object.keys(require.cache).some(file => file.includes('/jsdom/')), false);
         assert.equal(Boolean(require.cache[require.resolve('effect')]), false);
+        assert.equal(Object.keys(require.cache).some(file => /\\/persistence\\/(migration|reference|configuration|progress|harvest|siem|figshare|vocabulary|branding|identity|storage)\\/(Prisma|physical|preflight|validation)/.test(file)), false);
         const html = require('./src/utilities/TranslationHtml');
+        assertPrivate();
+        assert.equal(creations, 0);
+        assert.equal(Object.keys(require.cache).some(file => file.includes('/jsdom/')), false);
         assert.equal(html.sanitizeTranslationHtml('<p onclick="bad()">Hello</p>'), '<p>Hello</p>');
-        const purifier = globalThis.DOMPurify;
-        assert.equal(typeof purifier.sanitize, 'function');
-        assert.equal(globalThis.DOMPurify, purifier);
-        assert.equal(purifier.sanitize('<p>Hello<script>bad()</script></p>'), '<p>Hello</p>');
+        assert.equal(creations, 1);
+        assertPrivate();
+        assert.equal(html.sanitizeTranslationHtml('<p onclick="bad()">Hello<script>bad()</script></p>'), '<p>Hello</p>');
+        assert.equal(creations, 1);
+        assertPrivate();
+        entry.exports = factory;
       `,
       ],
       {

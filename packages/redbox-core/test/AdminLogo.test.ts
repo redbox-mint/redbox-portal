@@ -12,10 +12,11 @@ describe('Portal logo heading scope', () => {
   const render = (route: string, heading = '', adminDashboard = false, portalPath = '/default/rdmp',
     image: { logo?: object; logoName?: string } = {}, adminInitialStyles = false) => ejs.render(template, {
     req: { path: portalPath + route }, adminDashboard, adminInitialStyles,
-    sails: { config: { static_assets: { logoName: image.logoName || static_assets.logoName } } },
-    BrandingService: { getBrandAndPortalPath: () => portalPath,
-      getBrandNameFromReq: () => 'default', getBrand: () => ({ logo: image.logo }) },
-    TranslationService: { t: (key: string) => key === 'logo-heading-text' ? heading : 'ReDBox Logo' }
+    page: {
+      base: portalPath, brand: { logo: image.logo },
+      config: { static_assets: { logoName: image.logoName || static_assets.logoName } },
+      t: (key: string) => key === 'logo-heading-text' ? heading : 'ReDBox Logo'
+    }
   }, { filename });
 
   it('inlines only the stock SVG when explicitly opted in, retaining the accessible name and isolated clip paths', () => {

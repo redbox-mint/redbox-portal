@@ -37,6 +37,12 @@ function getTabConfig(config: FormConfigFrame) {
   return component.config;
 }
 
+function getTabs(config: FormConfigFrame) {
+  const tabs = getTabConfig(config).tabs;
+  if (!tabs) throw new Error('Expected configured tabs');
+  return tabs;
+}
+
 async function render(removed: number[], selected: number[] = [], configure?: (config: FormConfigFrame) => void) {
   const config = tabFixture(removed, selected);
   configure?.(config);
@@ -75,7 +81,7 @@ describe('Authorization-pruned tabs', () => {
       url.search = focus ? `?focusTabId=${focus}` : '';
       window.history.replaceState({}, '', url);
       const { fixture, mainTab, element, compiledKeys } = await render([0], [], config => {
-        const tabs = getTabConfig(config).tabs;
+        const tabs = getTabs(config);
         tabs[1].name = '';
         tabs[2].name = '';
       });
@@ -90,7 +96,7 @@ describe('Authorization-pruned tabs', () => {
 
   it('keeps a positional fallback distinct from an explicitly numbered surviving tab', async () => {
     const { fixture, mainTab, element } = await render([1], [], config => {
-      const tabs = getTabConfig(config).tabs;
+      const tabs = getTabs(config);
       tabs[0].name = '1';
       tabs[2].name = '';
     });
@@ -109,7 +115,7 @@ describe('Authorization-pruned tabs', () => {
 
   it('skips a layout-only placeholder while retaining an explicitly empty component-bearing tab', async () => {
     const { fixture, mainTab, element, formComponent, compiledKeys } = await render([], [], config => {
-      const tabs = getTabConfig(config).tabs;
+      const tabs = getTabs(config);
       Reflect.deleteProperty(tabs[0], 'component');
       delete tabs[1].component.config;
     });
@@ -155,7 +161,7 @@ describe('Authorization-pruned tabs', () => {
       expect(mainTab.activeTabId).toBe(remaining.length ? `tab${remaining[0]}` : null);
       expect(element.querySelectorAll('[role="tab"].active').length).toBe(remaining.length ? 1 : 0);
       expect(Object.keys(formComponent.form?.controls ?? {}).sort()).toEqual(remaining.map(index => `field${index}`));
-      expect(getTabConfig(config).tabs.length).toBe(3);
+      expect(getTabs(config).length).toBe(3);
       for (const index of remaining) {
         const button = element.querySelector<HTMLButtonElement>(`#tab${index}-tab-button`)!;
         expect(button.textContent?.trim()).toBe(`Tab ${index}`);

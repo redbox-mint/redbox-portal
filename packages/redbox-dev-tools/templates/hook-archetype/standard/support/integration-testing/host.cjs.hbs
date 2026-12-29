@@ -1,0 +1,92 @@
+'use strict';
+const path = require('node:path');
+const fs = require('node:fs/promises');
+const { randomBytes } = require('node:crypto');
+const { firstValueFrom } = require('rxjs');
+const { nothingLogger: log } = require('@researchdatabox/sails-ng-common');
+const { createPortalHost } = require('@researchdatabox/redbox-core/dist/application/portal/host');
+const { prepareSelectedPersistenceIndexes } = require('@researchdatabox/redbox-core/dist/persistence/maintenance');
+const runtime = require('@researchdatabox/redbox-core/dist/persistence/runtime');
+let portal;
+let directory;
+
+async function start() {
+  await fs.mkdir('.tmp', { recursive: true });
+  directory = await fs.mkdtemp(path.resolve('.tmp/hook-host-'));
+  const dependencies = {};
+  for (const folder of ['@researchdatabox/sails-hook-redbox-storage-mongo', 'redbox-hook-dev', '{{packageName}}']) {
+    const source = path.resolve('node_modules', folder);
+    const pkg = JSON.parse(await fs.readFile(path.join(source, 'package.json'), 'utf8'));
+    dependencies[pkg.name] = pkg.version;
+    const link = path.join(directory, 'node_modules', pkg.name);
+    await fs.mkdir(path.dirname(link), { recursive: true });
+    await fs.symlink(source, link);
+  }
+  await fs.writeFile(path.join(directory, 'package.json'), JSON.stringify({ name: 'generated-host', version: '1.0.0', dependencies }));
+  for (const name of ['views', 'assets', 'bootstrap-data']) await fs.symlink(path.resolve(name), path.join(directory, name));
+  let example;
+  portal = await createPortalHost({
+    appPath: directory, log, files: { application: path.join(__dirname, 'application.cjs') },
+    localesDirectory: path.resolve('language-defaults'), assetRoots: [path.resolve('.tmp/public')],
+    env: { REDBOX_SESSION_SECRET: randomBytes(48).toString('hex') },
+    bindings: {
+      module({ declaration }) {
+        if (declaration.name !== 'Example{{hookPascalName}}') throw Error('Unknown module ' + declaration.name);
+        return () => (example = declaration.create());
+      },
+      handler({ declaration }) {
+        if (declaration.name !== 'Status{{hookPascalName}}') throw Error('Unknown handler ' + declaration.name);
+        return () => declaration.create({ example });
+      },
+      work({ declaration }, owner) {
+        return () => declaration.run({
+          async ensureNamedQuery(name, query) {
+            const brand = await firstValueFrom(portal.data.reference.branding.get().bootstrap());
+            const queries = runtime.getReferenceRepositories(owner).namedQueries;
+            const key = brand.id + '_' + name;
+            const values = {
+              name,
+              key,
+              branding: brand.id,
+              collectionName: 'record',
+              mongoQuery: JSON.stringify(query),
+              queryParams: '{}',
+              resultObjectMapping: '{}',
+            };
+            if (await queries.findByKey(key)) await queries.reviseDefinition(key, values);
+            else await queries.createDefinition(values);
+          },
+        });
+      },
+    },
+  });
+  const maintenance = { config: portal.config, log };
+  try {
+    const result = await prepareSelectedPersistenceIndexes(maintenance, 'ensure', {
+      storage: portal.preflight, agenda: portal.config.agendaQueue.options, session: portal.config.redboxSession,
+    });
+    if (!result.ready) throw Error('Persistence indexes are not ready');
+  } finally { await runtime.cleanupPersistence(maintenance); }
+  await portal.host.initialize();
+  await portal.host.activate();
+}
+
+async function stop() {
+  try { await portal?.host.stop(); }
+  finally { if (directory) await fs.rm(directory, { recursive: true, force: true }); }
+}
+exports.queries = async () => {
+  const brand = portal.data.reference.branding.get().getDefault();
+  return (await runtime.getReferenceRepositories(portal.owner).namedQueries.listForBrand(brand.id)).map(row => row.name);
+};
+exports.mochaGlobalSetup = async () => {
+  try { await start(); } catch (error) { await stop(); throw error; }
+};
+exports.mochaGlobalTeardown = stop;
+if (require.main === module) {
+  start().then(() => portal.host.installSignalHandlers({
+    onStopped: () => stop().then(() => process.exit(0), fail),
+    onError: fail,
+  })).catch(async error => { try { await stop(); } finally { fail(error); } });
+}
+function fail(error) { console.error(error); process.exit(1); }

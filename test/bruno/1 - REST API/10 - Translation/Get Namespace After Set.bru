@@ -24,3 +24,7 @@ tests {
       expect(data["hello-world"]).to.equal("Hello World!!");
   });
 }
+
+script:pre-request {
+  require("./bruno-helpers.js").guard(bru, req);
+}

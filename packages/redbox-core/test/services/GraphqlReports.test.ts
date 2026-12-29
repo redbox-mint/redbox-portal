@@ -1,13 +1,13 @@
+import { queryFixture, queryOwner, queryResponse } from './NamedQueryFixture';
+import { repositoryFixtures, scopeRepositoryFixtures } from '../helpers/repositoryFixtures';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import type { Response } from 'express';
-import type { BuildResponseType } from '../../src/model';
 import sinon from 'sinon';
 import type { GraphqlNamedQueryDefinition } from '@researchdatabox/sails-ng-common';
 import { gridHarness, gridCaller, gridContracts } from '../fixtures/record-grid.fixtures';
 import { fieldName, metadataTypeName } from '../../src/record-graphql/renderer';
-import { executeGraphqlNamedQuery } from '../../src/services/named-query/graphql-execution';
-import { createMockSails, createQueryObject } from './testHelper';
+import { executeGraphqlNamedQuery as executeOwned } from '../../src/services/named-query/graphql-execution';
+import { createQueryObject } from './testHelper';
 import {
   graphqlQueryVersion,
   graphqlReportPage,
@@ -16,18 +16,10 @@ import {
   graphqlQueryVersionMatches,
 } from '../../src/services/reports/graphql';
 import { Services } from '../../src/services/ReportsService';
-import { Controllers } from '../../src/controllers/ReportController';
 import { ReportSource } from '../../src/model/config/ReportConfig';
 import type { ReadCaller } from '../../src/record-graphql/read-record';
 import type { RecordGraphqlResponse } from '../../src/services/RecordGraphqlService';
 import { GraphqlNamedQueryConfig } from '../../src/services/NamedQueryService';
-
-class ReportControllerHarness extends Controllers.Report {
-  public override sendResp(req: Sails.Req, res: Sails.Res, options?: BuildResponseType): Response {
-    return super.sendResp(req, res, options);
-  }
-  public override updateChronicle(_req: Sails.Req): void {}
-}
 
 const definition = (): GraphqlNamedQueryDefinition => ({
   name: 'scoped',
@@ -166,6 +158,8 @@ function legacyQueryVersion(query: unknown): string {
     .digest('hex');
 }
 
+const fx = queryFixture();
+
 describe('GraphQL report query versions', () => {
   const resolved = () => new GraphqlNamedQueryConfig({ ...definition(), branding: 'default', key: 'default_scoped' });
   it('uses a namespaced version stable across persistence and key order', () => {
@@ -235,8 +229,7 @@ describe('GraphQL report query versions', () => {
 });
 
 describe('GraphQL reports security and bounded export', () => {
-  const names = ['sails', 'RecordGraphqlService', 'NamedQueryService', 'RBReport', 'BrandingService', 'ReportsService'];
-  let originals: Map<string, PropertyDescriptor | undefined>;
+  scopeRepositoryFixtures('RBReport');
   let h: ReturnType<typeof gridHarness>;
   let query: GraphqlNamedQueryDefinition;
   let report: ReturnType<typeof makeReport>;
@@ -255,14 +248,11 @@ describe('GraphQL reports security and bounded export', () => {
     };
   }
   beforeEach(() => {
-    originals = new Map(names.map(name => [name, Object.getOwnPropertyDescriptor(globalThis, name)]));
     h = gridHarness(Array.from({ length: 60 }, (_, i) => String(i).padStart(2, '0')));
     query = definition();
     report = makeReport();
-    Reflect.set(
-      globalThis,
-      'sails',
-      createMockSails({
+    fx.setup(
+      queryOwner({
         config: {
           recordGraphql: {
             enabled: true,
@@ -276,22 +266,19 @@ describe('GraphQL reports security and bounded export', () => {
       const result = await h.query(body.query, body.variables, caller);
       return { status: result.status, data: result.body };
     });
-    Reflect.set(globalThis, 'RecordGraphqlService', { getReadSchema: async () => h.schema, execute });
-    Reflect.set(globalThis, 'NamedQueryService', { getNamedQueryConfig: async () => query });
-    Reflect.set(globalThis, 'RBReport', { findOne: () => createQueryObject(report) });
-    Reflect.set(globalThis, 'BrandingService', {
+    Reflect.set(fx.bindings, 'RecordGraphqlService', { getReadSchema: async () => h.schema, execute });
+    Reflect.set(fx.bindings, 'NamedQueryService', { getNamedQueryConfig: async () => query });
+    repositoryFixtures.RBReport = { findOne: () => createQueryObject(report) };
+    Reflect.set(fx.bindings, 'BrandingService', {
       getBrand: () => gridCaller.brand,
       getFullPath: () => '/default/rdmp',
     });
-    service = new Services.Reports();
-    Reflect.set(globalThis, 'ReportsService', service);
+    service = new Services.Reports(fx.reports);
+    Reflect.set(fx.bindings, 'ReportsService', service);
   });
   afterEach(() => {
     sinon.restore();
-    for (const [name, descriptor] of originals) {
-      if (descriptor) Object.defineProperty(globalThis, name, descriptor);
-      else Reflect.deleteProperty(globalThis, name);
-    }
+    fx.cleanup();
   });
   const author = {
     brand: gridCaller.brand,
@@ -392,11 +379,11 @@ describe('GraphQL reports security and bounded export', () => {
       }))
     );
     const before = structuredClone(query);
-    const page = await graphqlReportPage(gridCaller.brand, report, query, {}, undefined, 25, gridCaller);
+    const page = await graphqlReportPage(fx.reports, gridCaller.brand, report, query, {}, undefined, 25, gridCaller);
     assert.equal(page.records.length, 25);
     assert.equal(Object.hasOwn(page.records[0], 'title'), false);
     assert.equal(page.pagination.hasNextPage, true);
-    const next = await graphqlReportPage(
+    const next = await graphqlReportPage(fx.reports,
       gridCaller.brand,
       report,
       query,
@@ -435,7 +422,7 @@ describe('GraphQL reports security and bounded export', () => {
       code('GRAPHQL_REPORT_PAGING_REQUIRED')
     );
     await assert.rejects(
-      graphqlReportPage(gridCaller.brand, report, query, {}, undefined, 25, gridCaller),
+      graphqlReportPage(fx.reports, gridCaller.brand, report, query, {}, undefined, 25, gridCaller),
       code('GRAPHQL_REPORT_PAGING_REQUIRED')
     );
     await assert.rejects(
@@ -474,7 +461,7 @@ describe('GraphQL reports security and bounded export', () => {
     assert.equal(description.valid, false);
     assert.ok(description.diagnostics.some(item => item.code === 'GRAPHQL_REPORT_PAGING_REQUIRED'));
     await assert.rejects(
-      graphqlReportPage(gridCaller.brand, report, query, {}, undefined, 25, gridCaller),
+      graphqlReportPage(fx.reports, gridCaller.brand, report, query, {}, undefined, 25, gridCaller),
       code('GRAPHQL_REPORT_PAGING_REQUIRED')
     );
   });
@@ -487,7 +474,7 @@ describe('GraphQL reports security and bounded export', () => {
       true
     );
     assert.equal(
-      (await graphqlReportPage(gridCaller.brand, report, query, {}, undefined, 25, gridCaller)).records.length,
+      (await graphqlReportPage(fx.reports, gridCaller.brand, report, query, {}, undefined, 25, gridCaller)).records.length,
       25
     );
   });
@@ -527,10 +514,10 @@ describe('GraphQL reports security and bounded export', () => {
       });
   }
   it('keeps page continuations, CSV and preview usable after descriptive changes', async () => {
-    const page = await graphqlReportPage(gridCaller.brand, report, query, {}, undefined, 25, gridCaller);
+    const page = await graphqlReportPage(fx.reports, gridCaller.brand, report, query, {}, undefined, 25, gridCaller);
     query.description = 'Updated description';
     query.graphql.provenance = { explorerId: 'copy', explorerRevision: 2, explorerPortal: 'rdmp' };
-    const next = await graphqlReportPage(
+    const next = await graphqlReportPage(fx.reports,
       gridCaller.brand,
       report,
       query,
@@ -607,10 +594,10 @@ describe('GraphQL reports security and bounded export', () => {
       assert.equal(execute.callCount, 0);
     });
   it('pages once per request using opaque report tokens and rejects offsets', async () => {
-    const first = await graphqlReportPage(gridCaller.brand, report, query, {}, undefined, 2, gridCaller);
+    const first = await graphqlReportPage(fx.reports, gridCaller.brand, report, query, {}, undefined, 2, gridCaller);
     assert.equal(execute.callCount, 1);
     assert.equal(first.pagination.start, 0);
-    const next = await graphqlReportPage(
+    const next = await graphqlReportPage(fx.reports,
       gridCaller.brand,
       report,
       query,
@@ -628,7 +615,7 @@ describe('GraphQL reports security and bounded export', () => {
     );
   });
   it('rejects tampered, raw engine, noncanonical and oversized cursors before execution', async () => {
-    const page = await graphqlReportPage(gridCaller.brand, report, query, {}, undefined, 2, gridCaller);
+    const page = await graphqlReportPage(fx.reports, gridCaller.brand, report, query, {}, undefined, 2, gridCaller);
     const token = page.pagination.nextCursor!;
     for (const value of [
       token.slice(0, 20) + '!' + token.slice(21),
@@ -641,14 +628,14 @@ describe('GraphQL reports security and bounded export', () => {
     ]) {
       if (value === null) continue;
       await assert.rejects(
-        graphqlReportPage(gridCaller.brand, report, query, {}, value, 2, gridCaller),
+        graphqlReportPage(fx.reports, gridCaller.brand, report, query, {}, value, 2, gridCaller),
         code('REPORT_CURSOR_INVALID')
       );
     }
     assert.equal(execute.callCount, 1);
   });
   it('binds continuation to report, query version, parameters, page size, user, roles, brand and portal', async () => {
-    const page = await graphqlReportPage(gridCaller.brand, report, query, {}, undefined, 2, gridCaller),
+    const page = await graphqlReportPage(fx.reports, gridCaller.brand, report, query, {}, undefined, 2, gridCaller),
       token = page.pagination.nextCursor;
     const alternatives: Array<[typeof report, Record<string, unknown>, number, ReadCaller]> = [
       [{ ...report, name: 'other' }, {}, 2, gridCaller],
@@ -661,22 +648,22 @@ describe('GraphQL reports security and bounded export', () => {
     ];
     for (const [r, p, size, caller] of alternatives)
       await assert.rejects(
-        graphqlReportPage(gridCaller.brand, r, query, p, token, size, caller),
+        graphqlReportPage(fx.reports, gridCaller.brand, r, query, p, token, size, caller),
         code('REPORT_CURSOR_INVALID')
       );
     query.graphql.variables = { unused: { ownership: 'omitted' } };
     await assert.rejects(
-      graphqlReportPage(gridCaller.brand, report, query, {}, token, 2, gridCaller),
+      graphqlReportPage(fx.reports, gridCaller.brand, report, query, {}, token, 2, gridCaller),
       code('REPORT_QUERY_CHANGED')
     );
     assert.equal(execute.callCount, 1);
   });
   it('expires issued report cursors', async () => {
-    const page = await graphqlReportPage(gridCaller.brand, report, query, {}, undefined, 2, gridCaller);
+    const page = await graphqlReportPage(fx.reports, gridCaller.brand, report, query, {}, undefined, 2, gridCaller);
     const clock = sinon.useFakeTimers({ now: Date.now() + 3600001, toFake: ['Date'] });
     try {
       await assert.rejects(
-        graphqlReportPage(gridCaller.brand, report, query, {}, page.pagination.nextCursor, 2, gridCaller),
+        graphqlReportPage(fx.reports, gridCaller.brand, report, query, {}, page.pagination.nextCursor, 2, gridCaller),
         code('REPORT_CURSOR_INVALID')
       );
     } finally {
@@ -689,10 +676,10 @@ describe('GraphQL reports security and bounded export', () => {
     ['maxBytes', 20, 'REPORT_EXPORT_BYTE_LIMIT'],
   ] as const)
     it(`returns an explicit ${key} error and no partial CSV`, async () => {
-      sails.config.recordGraphql.reportExport![key] = value;
+      fx.reports.config.recordGraphql!.reportExport![key] = value;
       let rendered = false;
       await assert.rejects(
-        graphqlReportCsv(gridCaller.brand, report, query, {}, gridCaller, () => {
+        graphqlReportCsv(fx.reports, gridCaller.brand, report, query, {}, gridCaller, () => {
           rendered = true;
           return 'partial';
         }),
@@ -701,8 +688,8 @@ describe('GraphQL reports security and bounded export', () => {
       assert.equal(rendered, false);
     });
   it('returns a complete CSV at exactly the configured row/page bounds', async () => {
-    sails.config.recordGraphql.reportExport!.maxRows = 60;
-    sails.config.recordGraphql.reportExport!.maxPages = 3;
+    fx.reports.config.recordGraphql!.reportExport!.maxRows = 60;
+    fx.reports.config.recordGraphql!.reportExport!.maxPages = 3;
     const csv = await service.getCSVResult(
       gridCaller.brand,
       'report',
@@ -714,8 +701,8 @@ describe('GraphQL reports security and bounded export', () => {
     assert.equal(csv.trim().split('\n').length, 61);
   });
   it('bounds pending execution by the export wall-clock deadline', async () => {
-    sails.config.recordGraphql.reportExport!.timeoutMs = 10;
-    Reflect.set(globalThis, 'RecordGraphqlService', { getReadSchema: () => new Promise(() => {}), execute });
+    fx.reports.config.recordGraphql!.reportExport!.timeoutMs = 10;
+    Reflect.set(fx.bindings, 'RecordGraphqlService', { getReadSchema: () => new Promise(() => {}), execute });
     await assert.rejects(
       service.getCSVResult(gridCaller.brand, 'report', { param: () => undefined }, 0, undefined, undefined, gridCaller),
       code('REPORT_EXPORT_TIMEOUT')
@@ -726,9 +713,9 @@ describe('GraphQL reports security and bounded export', () => {
     const original = execute;
     const initialQuery = structuredClone(query);
     let changeOnPage = 1;
-    Reflect.set(globalThis, 'RecordGraphqlService', {
+    Reflect.set(fx.bindings, 'RecordGraphqlService', {
       getReadSchema: async () => h.schema,
-      execute: async (...args: Parameters<typeof RecordGraphqlService.execute>) => {
+      execute: async (...args: Parameters<typeof fx.editor.graph.execute>) => {
         const result = await original(...args);
         if (execute.callCount === changeOnPage)
           query = { ...query, graphql: { ...query.graphql, document: query.graphql.document + ' ' } };
@@ -748,9 +735,9 @@ describe('GraphQL reports security and bounded export', () => {
   it('rechecks current record ACLs and reads changed values during a live export', async () => {
     report.columns.push({ label: 'Title', property: 'title', hide: false, template: '', exportTemplate: '' });
     const original = execute;
-    Reflect.set(globalThis, 'RecordGraphqlService', {
+    Reflect.set(fx.bindings, 'RecordGraphqlService', {
       getReadSchema: async () => h.schema,
-      execute: async (...args: Parameters<typeof RecordGraphqlService.execute>) => {
+      execute: async (...args: Parameters<typeof fx.editor.graph.execute>) => {
         const result = await original(...args);
         if (execute.callCount === 1) {
           h.denied.add('40');
@@ -774,7 +761,7 @@ describe('GraphQL reports security and bounded export', () => {
     assert.equal(csv.trim().split('\n').length, 60);
   });
   it('rejects a nonadvancing engine continuation instead of looping', async () => {
-    Reflect.set(globalThis, 'RecordGraphqlService', {
+    Reflect.set(fx.bindings, 'RecordGraphqlService', {
       getReadSchema: async () => h.schema,
       execute: async (
         _caller: ReadCaller,
@@ -805,7 +792,7 @@ describe('GraphQL reports security and bounded export', () => {
     );
   });
   it('rejects a bound query changed to a database source before execution', async () => {
-    Reflect.set(globalThis, 'NamedQueryService', {
+    Reflect.set(fx.bindings, 'NamedQueryService', {
       getNamedQueryConfig: async () => ({ name: 'scoped', collection: 'record' }),
     });
     await assert.rejects(
@@ -819,49 +806,24 @@ describe('GraphQL reports security and bounded export', () => {
     assert.equal(execute.callCount, 0);
   });
   it('derives controller caller from authenticated request state, ignoring supplied body identity', async () => {
-    const controller = new ReportControllerHarness();
-    const send = sinon.stub(controller, 'sendResp').callsFake((_req, res) => res);
-    sinon.stub(controller, 'updateChronicle');
-    const request = {
-      session: { branding: 'default', portal: gridCaller.portal },
-      isAuthenticated: () => true,
-      user: { ...gridCaller.user, roles: gridCaller.roles },
-      param: (key: string) => (key === 'name' ? 'report' : undefined),
-      body: { user: { username: 'admin' }, roles: [{ name: 'Admin' }] },
-    };
-    const attachment = sinon.spy();
-    const response = {
-      attachment,
-      set: sinon.stub().returnsThis(),
-      status: sinon.stub().returnsThis(),
-      send: sinon.stub().returnsThis(),
-    };
-    await controller.downloadCSV(request as unknown as Sails.Req, response as unknown as Sails.Res);
-    assert.equal(attachment.callCount, 1);
-    assert.equal(send.callCount, 0);
+    const result = await queryResponse(fx, 'downloadCSV', '1.0', {
+      user: { username: 'admin' }, roles: [{ name: 'Admin' }],
+    }, gridCaller);
+    assert.equal(result.status, 200);
+    assert.match(result.headers.get('content-disposition') ?? '', /attachment/);
     assert.equal(execute.firstCall.args[0].user.username, gridCaller.user.username);
     assert.equal(execute.firstCall.args[0].portal, gridCaller.portal);
   });
   it('controller returns a safe limit error with no attachment', async () => {
-    sails.config.recordGraphql.reportExport!.maxRows = 1;
-    const controller = new ReportControllerHarness();
-    sinon.stub(controller, 'updateChronicle');
-    const send = sinon.stub(controller, 'sendResp').callsFake((_req, res) => res);
-    const response = {
-      attachment: sinon.spy(),
-      set: sinon.stub().returnsThis(),
-      status: sinon.stub().returnsThis(),
-      send: sinon.stub().returnsThis(),
-    };
-    const request = {
-      session: { branding: 'default', portal: gridCaller.portal },
-      isAuthenticated: () => true,
-      user: { ...gridCaller.user, roles: gridCaller.roles },
-      param: (key: string) => (key === 'name' ? 'report' : undefined),
-    };
-    await controller.downloadCSV(request as unknown as Sails.Req, response as unknown as Sails.Res);
-    assert.equal(response.attachment.callCount, 0);
-    assert.equal(send.firstCall.args[2]!.status, 413);
-    assert.deepEqual(send.firstCall.args[2]!.data, { status: false, message: 'REPORT_EXPORT_ROW_LIMIT' });
+    fx.reports.config.recordGraphql!.reportExport!.maxRows = 1;
+    const result = await queryResponse(fx, 'downloadCSV', '1.0', undefined, gridCaller);
+    assert.equal(result.headers.has('content-disposition'), false);
+    assert.equal(result.status, 413);
+    assert.equal(result.body.message, 'REPORT_EXPORT_ROW_LIMIT');
   });
 });
+
+function executeGraphqlNamedQuery(...args: Parameters<typeof executeOwned>) {
+  args[9] = fx.queries.graphExecution;
+  return executeOwned(...args);
+}

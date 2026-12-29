@@ -42,11 +42,15 @@ script:pre-request {
 }
 
 tests {
-  // The token setup stores an empty string only after a successful /csrfToken
-  // response without a token, as returned by the CSRF-disabled CI harness.
-  if (bru.getVar("queryEditorCsrf") === "") {
-    console.warn("Skipping CSRF rejection assertion: the test server has CSRF disabled.");
-  } else {
-    test("Rejects preview without CSRF", () => expect(res.getStatus()).to.equal(403));
-  }
+  test("Rejects preview without CSRF", () => {
+    expect(res.getStatus()).to.equal(403);
+    expect(res.getBody()).to.eql({
+      errors: [{ code: "FORBIDDEN", title: "FORBIDDEN", status: "403" }],
+      meta: {}
+    });
+  });
+}
+
+script:post-response {
+  require("./bruno-helpers.js").capture(bru, req, res, "queryEditorCookie", "rotate");
 }

@@ -27,7 +27,7 @@ Use `npm run docs:test` for lifecycle parsing and inheritance tests.
 
 ## Classification metadata
 
-Only explicitly classified contracts are published. Add `@extensionPoint` to a supported service, controller, hook protocol, form contract, or form component. Combine it with `@experimental` or `@deprecated` for those lifecycle states. Mark non-public contracts with `@internal`. Registered surfaces without a lifecycle tag remain unpublished and appear as `unclassified` in the health report.
+Only explicitly classified contracts are published as extension points. The extractor reads v6 declarations and owned domains directly; removed shim registries and controller base classes are not catalogue inputs. Add `@extensionPoint` to a supported owned domain, v6 extension/lifecycle protocol, form contract, or form component. Combine it with `@experimental` or `@deprecated` for those lifecycle states. Mark non-public contracts with `@internal`. Registered surfaces without a lifecycle tag appear as `unclassified` in the health report. Selected signatures remain visible for reference without acquiring extension status.
 
 The `@extensionPoint` text should explain how hooks extend or replace the contract. Use `@remarks` for important caveats and canonical GitHub Wiki URLs in `@see` tags for longer guidance. Validated examples live in `support/documentation/examples` rather than source comments.
 
@@ -43,14 +43,17 @@ The site contains searchable HTML plus:
 The generated form contract includes `FormConfig.validationOperations` and the
 `SaveButtonComponent.operation` property. Its tested save-button example shows
 how operation intent coexists with the legacy interactive group array. The
-generated extension catalogue also publishes `RecordValidationService`,
-including its metrics-hook and bounded shadow-report surfaces. The REST
+extension catalogue describes `RecordValidationService` through its public
+`resolve`, `resolveContractContext` and `discoverOperations` methods. Telemetry
+is private. The service exposes neither a metrics hook nor a bounded shadow
+report. The REST
 reference documents `?operation=` on create, metadata update, and workflow
 transition routes plus the additive safe validation issue fields.
 
-The catalogue also publishes the `RecordsService` concurrency extension
-contract and the exported value-free concurrency observability contract. The
-REST reference is expected to include `If-Match`, successful `ETag` headers,
+The catalogue keeps `RecordsService`, concurrency and validation telemetry
+signatures in `recordReferences`. The unclassified page at `extensions/records.html`
+documents these types and methods for inspection. They lack lifecycle
+classification and carry no extension contract. The REST reference is expected to include `If-Match`, successful `ETag` headers,
 form fingerprints, and the typed 409/412/428 response variants. Run both
 `npm run validate:api-routes` and `npm run docs:audit` after changing these
 contracts.
@@ -83,8 +86,8 @@ npm run docs:audit
 
 The REST registry supplies the resolved GET and unsaved-reference refresh POST,
 strict request bodies, safe status/result schemas and private/no-store responses.
-The extension reference derives the three RecordsService related-metadata helper
-signatures; the form schema derives `relatedDisplay` from current contracts.
+The unclassified reference lists the related-metadata helper signatures
+from `RecordsService`. Separately, the form schema derives `relatedDisplay` from current contracts.
 `RelatedObjectDataComponent` is currently reported as unclassified (no lifecycle
 tag), so its dedicated generated contract page and member documentation are not
 published. Its implemented `relationId`/`required` configuration is documented in
@@ -103,3 +106,26 @@ schema assistance, detached explorer preparation and signed breaking-update revi
 Regenerate both REST and composed references when changing those contracts. The standard
 Mocha CI runner typechecks the cold-bootstrap/restart fixtures before running any tests;
 a lifecycle type error intentionally fails the run before Mocha.
+
+
+## V6 retirement reference
+
+Run both `npm run doc:api` and `npm run docs:generate` after changing public
+transport or extension contracts, then `npm run docs:audit` and `npm run docs:test`.
+The validated hook example declares Express handlers and supplies an
+`ExtensionBindings['handler']` implementation for a `RedboxExtension`. The contributor example exports a
+compiler for explicit binding. Review the declarations for offline factories,
+routes, work and host integrations. `ApplicationModule` remains unclassified
+and has no separate published extension contract.
+
+The Express inventory uses an empty root context with Companion disabled and
+includes implicit HEAD routes. The default policy resolver applies to manifest
+actions with both controller and action identifiers. Other host route identities
+alone establish no access policy. Check the independent REST reference separately.
+
+Review the health report and record the source revision with each generation.
+[Historical P8 evidence](../specs/sails-retirement/evidence-summary.md) does
+not qualify a later build.
+
+Operators/API clients must also review [all intentional v6 behavior changes](V6-Client-Compatibility.md).
+Generated extension references do not replace the upgrade and recovery runbook.

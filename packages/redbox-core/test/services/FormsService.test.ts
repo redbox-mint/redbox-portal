@@ -1,14 +1,27 @@
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { loadFormRegistry } from '../../src/services/FormsService';
+import type { FormsInput } from '../../src/forms/Forms';
+import type { RelatedRecordFormsInput } from '../../src/related-records/providers';
+import { referenceFixtures } from '../helpers/serviceRepositories';
+const collaborators: any = {};
+import { repositoryFixtures } from '../helpers/repositoryFixtures';
 import { createSinonStubLogger } from '../logger.test';
 
 let expect: Chai.ExpectStatic;
 import('chai').then(mod => (expect = mod.expect));
 import * as sinon from 'sinon';
-import { setupServiceTestGlobals, cleanupServiceTestGlobals, createMockSails, createQueryObject } from './testHelper';
+import { installRepositoryFixtures, restoreRepositoryFixtures, createDomainFixture, createQueryObject } from './testHelper';
 import { of } from 'rxjs';
 import { FormConfigFrame, FormModesConfig } from '@researchdatabox/sails-ng-common';
+import { assertJsonValue } from '../../src/persistence/cache/validation';
+import assert from 'node:assert/strict';
 import type { AvailableFormComponentDefinitionOutlines } from '@researchdatabox/sails-ng-common';
 import { formConfigExample1 } from '../unit/example-data';
-import { reusableFormDefinitions, TemplateFormConfigVisitor } from '../../src';
+import { reusableFormDefinitions } from '../../src/config/reusableFormDefinitions.config';
+import { TemplateFormConfigVisitor } from '../../src/visitor/template.visitor';
+import type { TabContentFormComponentDefinitionFrame } from '@researchdatabox/sails-ng-common';
 import type { RecordContractContext } from '../../src/record-contract/record-contract-context';
 
 function findComponentDefinitionByName(componentDefinitions: unknown[] | undefined, targetName: string): any {
@@ -29,14 +42,20 @@ function findComponentDefinitionByName(componentDefinitions: unknown[] | undefin
 }
 
 describe('FormsService', function () {
-  let mockSails: any;
+  let fixture: any;
   let FormsService: any;
   let mockForm: any;
   let mockWorkflowStep: any;
   let mockRecordType: any;
+  let registryRoot: string | undefined;
+
+  function useMissingRegistry() {
+    registryRoot = mkdtempSync(join(tmpdir(), 'missing-form-registry-'));
+    fixture.config.appPath = registryRoot;
+  }
 
   beforeEach(function () {
-    mockSails = createMockSails({
+    fixture = createDomainFixture({
       config: {
         auth: { defaultPortal: 'rdmp' },
         appPath: '/app',
@@ -82,29 +101,46 @@ describe('FormsService', function () {
       findOne: sinon.stub().returns(createQueryObject(null)),
     };
 
-    setupServiceTestGlobals(mockSails);
-    (global as any).BrandingService = {
+    installRepositoryFixtures();
+    collaborators.BrandingService = {
       getDefault: sinon.stub().returns({ id: 'default-brand' }),
       getBrand: sinon.stub().returns({ id: 'default-brand' }),
       getBrandFromReq: sinon.stub().returns('default'),
     };
-    (global as any).Form = mockForm;
-    (global as any).WorkflowStep = mockWorkflowStep;
-    (global as any).RecordType = mockRecordType;
-    (global as any).WorkflowStepsService = { getFirst: sinon.stub().returns(of({ name: 'draft' })) };
+    repositoryFixtures.Form = mockForm;
+    repositoryFixtures.WorkflowStep = mockWorkflowStep;
+    repositoryFixtures.RecordType = mockRecordType;
+    collaborators.WorkflowStepsService = { getFirst: sinon.stub().returns(of({ name: 'draft' })) };
 
-    const { Services } = require('../../src/services/FormsService');
-    FormsService = new Services.Forms();
+    const { Forms } = require('../../src/forms/Forms');
+    FormsService = new Forms({
+      repository: referenceFixtures(),
+      log: fixture.log,
+      config: fixture.config,
+      get records() { return collaborators.RecordsService ?? fixture.collaborators.recordsservice; },
+      get validation() { return collaborators.RecordValidationService ?? fixture.collaborators.recordvalidationservice; },
+      get recordTypes() { return collaborators.RecordTypesService; },
+      get workflowSteps() { return collaborators.WorkflowStepsService; },
+      vocabulary: {
+        getEntries: (...args: Parameters<FormsInput['vocabulary']['getEntries']>) => collaborators.VocabularyService.getEntries(...args),
+        defaultBrand: () => collaborators.BrandingService.getDefault().name ?? 'default',
+      },
+      formRegistry: () => loadFormRegistry(fixture.config, fixture.log),
+      defaultBrand: () => collaborators.BrandingService.getDefault(),
+      translate: (...args: Parameters<NonNullable<FormsInput['translate']>>) => collaborators.TranslationService?.t(...args),
+    });
   });
 
   afterEach(function () {
-    cleanupServiceTestGlobals();
-    delete (global as any).BrandingService;
-    delete (global as any).Form;
-    delete (global as any).WorkflowStep;
-    delete (global as any).RecordType;
-    delete (global as any).RecordTypesService;
-    delete (global as any).WorkflowStepsService;
+    if (registryRoot) {
+      rmSync(registryRoot, { recursive: true, force: true });
+      registryRoot = undefined;
+    }
+    restoreRepositoryFixtures();
+    for (const key of Object.keys(collaborators)) delete collaborators[key];
+    delete repositoryFixtures.Form;
+    delete repositoryFixtures.WorkflowStep;
+    delete repositoryFixtures.RecordType;
     sinon.restore();
   });
 
@@ -297,17 +333,17 @@ describe('FormsService', function () {
           exceptionText: 'database password',
         },
       ]);
-      mockSails.services = {
+      fixture.collaborators = {
         recordsservice: {
           hasEditAccess: sinon.stub().returns(true),
           hasTransitionRoleAuthorization: sinon.stub().callsFake((step: any) => step.name !== 'private'),
         },
         recordvalidationservice: { discoverOperations },
       };
-      (global as any).RecordTypesService = {
+      collaborators.RecordTypesService = {
         get: sinon.stub().returns(of({ id: 'record-type-1', name: 'dataset' })),
       };
-      (global as any).WorkflowStepsService = {
+      collaborators.WorkflowStepsService = {
         getAllForRecordType: sinon.stub().returns(
           of([
             { name: 'review', config: { authorization: { transitionRoles: ['Researcher'] } } },
@@ -343,8 +379,8 @@ describe('FormsService', function () {
         type: 'dataset',
         form: 'dataset-draft',
       });
-      expect((global as any).RecordTypesService.get.firstCall.args[1]).to.equal('dataset');
-      expect((global as any).WorkflowStepsService.getAllForRecordType.calledOnce).to.equal(true);
+      expect(collaborators.RecordTypesService.get.firstCall.args[1]).to.equal('dataset');
+      expect(collaborators.WorkflowStepsService.getAllForRecordType.calledOnce).to.equal(true);
       expect(JSON.stringify(discoverOperations.args)).not.to.include('private-stage');
       expect(JSON.stringify(operations)).not.to.include('SecretRole');
       expect(JSON.stringify(operations)).not.to.include('secret-group');
@@ -354,7 +390,7 @@ describe('FormsService', function () {
 
     it('fails closed when a record form is attached to a different requested form payload', async function () {
       const discoverOperations = sinon.stub().resolves([{ name: 'submit' }]);
-      mockSails.services = {
+      fixture.collaborators = {
         recordsservice: {
           hasEditAccess: sinon.stub().returns(true),
           hasTransitionRoleAuthorization: sinon.stub().returns(true),
@@ -380,7 +416,7 @@ describe('FormsService', function () {
 
     it('omits discovery when the actor lacks edit access or context is missing', async function () {
       const discoverOperations = sinon.stub().resolves([{ name: 'submit' }]);
-      mockSails.services = {
+      fixture.collaborators = {
         recordsservice: {
           hasEditAccess: sinon.stub().returns(false),
           hasTransitionRoleAuthorization: sinon.stub().returns(true),
@@ -416,7 +452,7 @@ describe('FormsService', function () {
 
     it('does not mix a caller-supplied record type or unrelated form into create discovery', async function () {
       const discoverOperations = sinon.stub().resolves([{ name: 'submit' }]);
-      mockSails.services = {
+      fixture.collaborators = {
         recordsservice: {
           hasEditAccess: sinon.stub().returns(true),
           hasTransitionRoleAuthorization: sinon.stub().returns(true),
@@ -424,8 +460,8 @@ describe('FormsService', function () {
         recordvalidationservice: { discoverOperations },
       };
       const getRecordType = sinon.stub().returns(of({ id: 'record-type-1', name: 'dataset' }));
-      (global as any).RecordTypesService = { get: getRecordType };
-      (global as any).WorkflowStepsService = {
+      collaborators.RecordTypesService = { get: getRecordType };
+      collaborators.WorkflowStepsService = {
         getAllForRecordType: sinon.stub().returns(
           of([
             { name: 'draft', starting: true, config: { form: 'dataset-draft' } },
@@ -471,6 +507,7 @@ describe('FormsService', function () {
       await FormsService.bootstrap(workflowStep, 'brand-1');
 
       expect(mockForm.create.called).to.be.true;
+      assertJsonValue(mockForm.create.firstCall.args[0].configuration);
       expect(mockWorkflowStep.update.calledWith({ id: 'step-1' })).to.be.true;
     });
 
@@ -529,6 +566,36 @@ describe('FormsService', function () {
       ]);
     });
 
+    it('snapshots optional and native authoring defaults into the existing JSON form shape', async function () {
+      const defaults = { omitted: undefined, at: new Date(0), pattern: /legacy/i, values: [undefined, null, false, 0, ''] };
+      sinon.stub(FormsService, 'getFormConfigRegistry').returns({
+        'default-form': { type: 'rdmp', componentDefinitions: [], defaultComponentConfig: defaults },
+      });
+      mockForm.find.resolves([]);
+      mockForm.create.resolves({ id: 'form-1' });
+      await FormsService.bootstrap({ id: 'step-1', config: { form: 'default-form' } }, 'brand-1');
+      const configuration = mockForm.create.firstCall.args[0].configuration;
+      assertJsonValue(configuration);
+      assert(configuration !== null && typeof configuration === 'object' && !Array.isArray(configuration));
+      assert.deepEqual(configuration.defaultComponentConfig, {
+        at: '1970-01-01T00:00:00.000Z', pattern: {}, values: [null, null, false, 0, ''],
+      });
+      assert.equal(Object.hasOwn(configuration, 'domId'), false);
+      assert(defaults.at instanceof Date);
+      assert(defaults.pattern instanceof RegExp);
+      assert.equal(Object.hasOwn(defaults, 'omitted'), true);
+    });
+
+    it('refuses nonfinite form defaults before creating a persisted form', async function () {
+      sinon.stub(FormsService, 'getFormConfigRegistry').returns({
+        'default-form': { type: 'rdmp', defaultComponentConfig: { invalid: NaN } },
+      });
+      mockForm.find.resolves([]);
+      await assert.rejects(FormsService.bootstrap({ id: 'step-1', config: { form: 'default-form' } }, 'brand-1'),
+        (error: unknown) => error instanceof Error && error.message.includes('Form configuration requires plain data'));
+      assert.equal(mockForm.create.called, false);
+    });
+
     it('should preserve validation operations when bootstrapping form config from the registry', async function () {
       const workflowStep = { id: 'step-1', config: { form: 'default-form' } };
       const validationOperations = {
@@ -583,8 +650,25 @@ describe('FormsService', function () {
       expect(mockForm.create.called).to.be.false;
     });
 
+    it('should destroy and recreate if bootstrapAlways is true', async function () {
+      fixture.config.appmode.bootstrapAlways = true;
+      sinon.stub(FormsService, 'getFormConfigRegistry').returns({
+        'default-form': { type: 'rdmp', fields: [], messages: {}, attachmentFields: [] },
+      });
+      const workflowStep = { id: 'step-1', config: { form: 'default-form' } };
+
+      mockForm.find.resolves([{ id: 'existing-linked' }]);
+      mockForm.destroyOne.resolves({});
+      mockForm.create.resolves({ id: 'form-1' });
+
+      await FormsService.bootstrap(workflowStep, 'brand-1');
+
+      expect(mockForm.destroyOne.called).to.be.true;
+      expect(mockForm.create.called).to.be.true;
+    });
+
     it('refreshes configured standalone forms without touching linked forms a second time', async function () {
-      mockSails.config.appmode.refreshConfiguredDefinitions = true;
+      fixture.config.appmode.refreshConfiguredDefinitions = true;
       sinon.stub(FormsService, 'getFormConfigRegistry').returns({
         linked: { type: 'dataset', componentDefinitions: [] },
         standalone: { type: 'dataset', componentDefinitions: [], expressions: [{ name: 'standalone-expression' }] },
@@ -603,12 +687,13 @@ describe('FormsService', function () {
     });
 
     it('fails configured refresh when the form registry cannot be loaded or is malformed', async function () {
-      mockSails.config.appmode.refreshConfiguredDefinitions = true;
-      // '/app' has no api/form-config, so the require fails.
+      fixture.config.appmode.refreshConfiguredDefinitions = true;
+      useMissingRegistry();
       try {
         await FormsService.bootstrapConfiguredForms('brand-1', []);
         expect.fail('Refresh accepted a missing form registry');
       } catch (error) {
+        if (!(error instanceof Error)) throw error;
         expect(error.message).to.include('Unable to load form-config registry for definition refresh');
       }
       const fs = require('node:fs');
@@ -617,7 +702,7 @@ describe('FormsService', function () {
       const appPath = fs.mkdtempSync(path.join(os.tmpdir(), 'form-registry-'));
       fs.mkdirSync(path.join(appPath, 'api', 'form-config'), { recursive: true });
       const registryFile = path.join(appPath, 'api', 'form-config', 'index.js');
-      mockSails.config.appPath = appPath;
+      fixture.config.appPath = appPath;
       try {
         // A non-object export, and a hook module mounted directly (no `forms` key).
         for (const source of ['module.exports = { forms: [] };', 'module.exports = { FormConfigExports: { a: {} } };']) {
@@ -631,15 +716,16 @@ describe('FormsService', function () {
     });
 
     it('requires a registry definition for every configured workflow form during refresh', async function () {
-      mockSails.config.appmode.refreshConfiguredDefinitions = true;
-      mockSails.config.recordtype = { rdmp: {} };
-      mockSails.config.workflow = { rdmp: { draft: { config: { form: 'default-1.0-draft' } }, queued: { config: {} } } };
+      fixture.config.appmode.refreshConfiguredDefinitions = true;
+      fixture.config.recordtype = { rdmp: {} };
+      fixture.config.workflow = { rdmp: { draft: { config: { form: 'default-1.0-draft' } }, queued: { config: {} } } };
       mockForm.find = sinon.stub().resolves([]);
       sinon.stub(FormsService, 'getFormConfigRegistry').returns({ 'generated-view-only': { type: 'rdmp', componentDefinitions: [] } });
       try {
         await FormsService.bootstrapConfiguredForms('brand-1', []);
         expect.fail('Refresh accepted a configured stage without a registry form');
       } catch (error) {
+        if (!(error instanceof Error)) throw error;
         expect(error.message).to.equal('Configured workflow forms are missing or invalid in the form-config registry: default-1.0-draft.');
       }
       // An entry that is not a form definition must not keep or blank the stored form.
@@ -651,6 +737,7 @@ describe('FormsService', function () {
           await FormsService.bootstrapConfiguredForms('brand-1', []);
           expect.fail(`Refresh accepted ${JSON.stringify(invalid)} as a configured form`);
         } catch (error) {
+          if (!(error instanceof Error)) throw error;
           expect(error.message).to.include('missing or invalid in the form-config registry: default-1.0-draft');
         }
       }
@@ -658,9 +745,9 @@ describe('FormsService', function () {
     });
 
     it('keeps a stored historical form when its registry entry is malformed', async function () {
-      mockSails.config.appmode.refreshConfiguredDefinitions = true;
-      mockSails.config.recordtype = {};
-      mockSails.config.workflow = {};
+      fixture.config.appmode.refreshConfiguredDefinitions = true;
+      fixture.config.recordtype = {};
+      fixture.config.workflow = {};
       const stored = { id: 'historical-id', name: 'historical', configuration: { componentDefinitions: [{ name: 'kept' }] } };
       mockForm.find = sinon.stub().callsFake(async (criteria: { name?: string }) => criteria.name ? [stored] : []);
       mockForm.updateOne = sinon.stub();
@@ -675,27 +762,30 @@ describe('FormsService', function () {
     });
 
     it('keeps tolerating a missing form registry when configured refresh is off', function () {
-      mockSails.config.appmode.refreshConfiguredDefinitions = false;
+      fixture.config.appmode.refreshConfiguredDefinitions = false;
+      useMissingRegistry();
       expect(FormsService.listConfiguredRecordContractForms()).to.deep.equal([]);
+      sinon.assert.calledWithMatch(fixture.log.warn, /^Unable to load form-config registry:/);
     });
 
     it('rejects an unresolved configured workflow form in configured refresh mode', async function () {
-      mockSails.config.appmode.refreshConfiguredDefinitions = true;
-      mockSails.config.recordtype = { rdmp: {} };
-      mockSails.config.workflow = { rdmp: { draft: { config: { form: 'missing' } } } };
+      fixture.config.appmode.refreshConfiguredDefinitions = true;
+      fixture.config.recordtype = { rdmp: {} };
+      fixture.config.workflow = { rdmp: { draft: { config: { form: 'missing' } } } };
       sinon.stub(FormsService, 'getFormConfigRegistry').returns({});
       try {
         await FormsService.bootstrap({ id: 'step-1', config: { form: 'missing' } }, 'brand-1');
         expect.fail('Bootstrap accepted a missing workflow form');
       } catch (error) {
+        if (!(error instanceof Error)) throw error;
         expect(error.message).to.include("Form 'missing' is unavailable");
       }
     });
 
     it('warns instead of failing for a historical stage whose form cannot be recovered', async function () {
-      mockSails.config.appmode.refreshConfiguredDefinitions = true;
-      mockSails.config.recordtype = { rdmp: {} };
-      mockSails.config.workflow = { rdmp: { draft: { config: { form: 'current-form' } } } };
+      fixture.config.appmode.refreshConfiguredDefinitions = true;
+      fixture.config.recordtype = { rdmp: {} };
+      fixture.config.workflow = { rdmp: { draft: { config: { form: 'current-form' } } } };
       sinon.stub(FormsService, 'getFormConfigRegistry').returns({});
       mockForm.find = sinon.stub().resolves([]);
       const warn = (FormsService as any).logger.warn as sinon.SinonStub;
@@ -707,7 +797,7 @@ describe('FormsService', function () {
     });
 
     it('refreshes an existing form and reuses its ID for every workflow link', async function () {
-      mockSails.config.appmode = { bootstrapAlways: true, refreshConfiguredDefinitions: true };
+      fixture.config.appmode = { bootstrapAlways: true, refreshConfiguredDefinitions: true };
       const policy = { fixed: { readOnly: true } };
       sinon.stub(FormsService, 'getFormConfigRegistry').returns({
         'default-form': { type: 'rdmp', componentDefinitions: [], metadataWritePolicy: policy },
@@ -727,7 +817,7 @@ describe('FormsService', function () {
       expect(existing.configuration).to.have.deep.property('metadataWritePolicy', policy);
       expect(mockForm.create.called).to.equal(false);
       expect(mockForm.destroyOne.called).to.equal(false);
-      expect(mockWorkflowStep.update.getCalls().map(call => call.args[0].id)).to.deep.equal(['step-1', 'step-2']);
+      expect(mockWorkflowStep.update.getCalls().map((call: sinon.SinonSpyCall) => call.args[0].id)).to.deep.equal(['step-1', 'step-2']);
       expect(mockWorkflowStep.update.returnValues[0].set.args).to.deep.equal([[{ form: existing.id }], [{ form: existing.id }]]);
     });
   });
@@ -737,7 +827,7 @@ describe('FormsService', function () {
       const firstForm = { name: 'a-form', componentDefinitions: [{ name: 'title' }] };
       const secondForm = { name: 'z-form', componentDefinitions: [{ name: 'description' }] };
       const reusable = { common: [{ name: 'shared' }] };
-      mockSails.config.reusableFormDefinitions = reusable;
+      fixture.config.reusableFormDefinitions = reusable;
       sinon.stub(FormsService, 'getFormConfigRegistry').returns({
         'z-form': secondForm,
         'a-form': firstForm,
@@ -833,7 +923,7 @@ describe('FormsService', function () {
         it(`tracks only surviving related sources in ${mode} mode (suppressed=${suppressResolution})`, async function () {
           const relation = (id: string) => ({ id, recordType: 'activity', localField: `metadata.${id}`,
             foreignField: 'redboxOid', resolution: { metadataFields: ['/title'] } });
-          (global as any).RecordTypesService = { get: sinon.stub().returns(of({ relatedTo: [
+          collaborators.RecordTypesService = { get: sinon.stub().returns(of({ relatedTo: [
             relation('activity'), relation('private'), relation('mode'),
           ] })) };
           const source = (name: string, relationId: string, required = false): any => ({ name,
@@ -847,7 +937,7 @@ describe('FormsService', function () {
             { ...source('wrongMode', 'mode', true), constraints: { allowModes: [mode === 'edit' ? 'view' : 'edit'] } },
           ] };
           const resolver = sinon.stub().resolves({ activity: { status: 'empty', records: [], issues: [] } });
-          mockSails.services.recordsservice = { resolveRelatedMetadata: resolver };
+          fixture.collaborators.recordsservice = { resolveRelatedMetadata: resolver };
           const snapshot = JSON.stringify(item);
           const result = await FormsService.buildClientFormConfig(item, mode, ['Researcher'], {}, {}, 'default', {},
             { user: { roles: [] }, brand: { id: 'brand-1' }, record: { redboxOid: 'plan' } }, false, suppressResolution);
@@ -863,7 +953,7 @@ describe('FormsService', function () {
     }
 
     it('removes readiness sources flattened into view content after hydration', async function () {
-      (global as any).RecordTypesService = { get: sinon.stub().returns(of({ relatedTo: [{ id: 'activity',
+      collaborators.RecordTypesService = { get: sinon.stub().returns(of({ relatedTo: [{ id: 'activity',
         recordType: 'activity', localField: 'metadata.details.reference', foreignField: 'redboxOid',
         resolution: { metadataFields: ['/title'] } }] })) };
       const item: FormConfigFrame = { name: 'flattened-source', type: 'plan', componentDefinitions: [{
@@ -875,7 +965,7 @@ describe('FormsService', function () {
         } },
       }] };
       const resolver = sinon.stub().resolves({ activity: { status: 'empty', records: [], issues: [] } });
-      mockSails.services.recordsservice = { resolveRelatedMetadata: resolver };
+      fixture.collaborators.recordsservice = { resolveRelatedMetadata: resolver };
       const result = await FormsService.buildClientFormConfig(item, 'view', ['Researcher'], { details: { reference: '' } }, {},
         'default', {}, { user: { roles: [] }, brand: { id: 'brand-1' }, record: { redboxOid: 'plan' } });
       expect(resolver.callCount).to.equal(1);
@@ -899,7 +989,7 @@ describe('FormsService', function () {
     });
 
     it('keeps canonical display targets while removing readiness sources excluded by role pruning', async function () {
-      (global as any).RecordTypesService = { get: sinon.stub().returns(of({ relatedTo: [{ id: 'activities',
+      collaborators.RecordTypesService = { get: sinon.stub().returns(of({ relatedTo: [{ id: 'activities',
         recordType: 'activity', localField: 'metadata.activities', foreignField: 'redboxOid',
         resolution: { metadataFields: ['/title'] } }] })) };
       const item: FormConfigFrame = { name: 'plan', type: 'plan', componentDefinitions: [
@@ -936,7 +1026,7 @@ describe('FormsService', function () {
           config: { allowZeroRows: true, elementTemplate: group('') } } },
         { name: 'source', component: { class: 'RelatedObjectDataComponent', config: { relationId: 'activity' } } },
       ] };
-      (global as any).RecordTypesService = { get: sinon.stub().returns(of({ relatedTo: [{ id: 'activity',
+      collaborators.RecordTypesService = { get: sinon.stub().returns(of({ relatedTo: [{ id: 'activity',
         recordType: 'activity', localField: 'metadata.group.reference', foreignField: 'redboxOid',
         resolution: { metadataFields: ['/title'] } }] })) };
       const visitor = require('../../src/visitor/related-object-data-inline.visitor').RelatedObjectDataInlineFormConfigVisitor;
@@ -951,11 +1041,11 @@ describe('FormsService', function () {
         for (const removed of ['secret', 'SECRET', 'editOnly', 'EDIT_ONLY', 'ROW_SECRET', 'ROW_EDIT_ONLY']) {
           expect(serialized, removed).not.to.contain(removed);
         }
-        const container: any = result.componentDefinitions.find(field => field.name === 'group');
+        const container: any = result.componentDefinitions.find((field: { name?: string }) => field.name === 'group');
         expect(container.component.class).to.equal('ContentComponent');
         expect(container.model).not.to.exist;
         expect(container.component.config.content).to.deep.equal({ reference: 'A' });
-        const rows: any = result.componentDefinitions.find(field => field.name === 'rows');
+        const rows: any = result.componentDefinitions.find((field: { name?: string }) => field.name === 'rows');
         expect(rows.component.class).to.equal('ContentComponent');
         expect(rows.component.config.content).to.deep.equal([]);
       } finally { resolve.restore(); }
@@ -983,7 +1073,7 @@ describe('FormsService', function () {
           ] } } },
         { name: 'source', component: { class: 'RelatedObjectDataComponent', config: { relationId: 'activity' } } },
       ] };
-      (global as any).RecordTypesService = { get: sinon.stub().returns(of({ relatedTo: [{ id: 'activity',
+      collaborators.RecordTypesService = { get: sinon.stub().returns(of({ relatedTo: [{ id: 'activity',
         recordType: 'activity', localField: 'metadata.outer.nested.reference', foreignField: 'redboxOid',
         resolution: { metadataFields: ['/title'] } }] })) };
       const visitor = require('../../src/visitor/related-object-data-inline.visitor').RelatedObjectDataInlineFormConfigVisitor;
@@ -999,7 +1089,7 @@ describe('FormsService', function () {
               expect(serialized, denied).not.to.contain(denied);
             }
           }
-          const outer: any = result.componentDefinitions.find(field => field.name === 'outer');
+          const outer: any = result.componentDefinitions.find((field: { name?: string }) => field.name === 'outer');
           const expected = role === 'Admin' ? snapshot : { reference: 'A', secretPublic: 'PUBLIC', 'literal/key~name': 'LITERAL' };
           expect(outer.component.class).to.equal('ContentComponent');
           expect(outer.model).not.to.exist;
@@ -1013,11 +1103,9 @@ describe('FormsService', function () {
       const plan = require('../../../redbox-hook-dev/src/form-config/related-plan-1.0-draft').default;
       const snapshot = JSON.stringify(plan);
       const relations = require('../../../redbox-hook-dev/src/config/recordtype').recordtype['related-plan'].relatedTo;
-      (global as any).RecordTypesService = { get: sinon.stub().returns(of({ relatedTo: relations })) };
+      collaborators.RecordTypesService = { get: sinon.stub().returns(of({ relatedTo: relations })) };
       const visitor = require('../../src/visitor/related-object-data-inline.visitor').RelatedObjectDataInlineFormConfigVisitor;
       const resolve = sinon.stub(visitor.prototype, 'resolve').resolves();
-      const savedForms = (global as any).FormsService;
-      (global as any).FormsService = FormsService;
       try {
         for (const role of ['Admin', 'Librarians']) {
           const metadata = { title: 'Local title', primaryActivity: 'A',
@@ -1028,16 +1116,15 @@ describe('FormsService', function () {
           expect(serialized).not.to.contain('DENIED_ROW');
           expect(serialized).not.to.contain('\"secret\"');
           const result = JSON.parse(serialized);
-          const { Services } = require('../../src/services/FormRecordConsistencyService');
-          const consistency = new Services.FormRecordConsistency();
+          const consistency = FormsService;
           const compiled = await consistency.extractRawTemplates(plan, 'view', [role], metadata, {}, access);
-          const expected = await new TemplateFormConfigVisitor(mockSails.log).start({ form: built });
+          const expected = await new TemplateFormConfigVisitor(fixture.log).start({ form: built });
           expect(compiled.map((entry: any) => entry.key)).to.deep.equal(expected.map((entry: any) => entry.key));
           const withBehaviour = { ...plan, behaviours: [{ name: 'view-ready',
             conditionKind: 'jsonata_query', condition: 'true', actions: [] }] };
           const behaviourTemplates = await consistency.extractRawTemplates(withBehaviour, 'view', [role], metadata, {}, access);
           expect(behaviourTemplates).to.deep.include({ key: ['behaviours', '0', 'condition'], kind: 'jsonata', value: 'true' });
-          const field = (name: string): any => result.componentDefinitions.find(item => item.name === name);
+          const field = (name: string): any => result.componentDefinitions.find((item: { name?: string }) => item.name === name);
           expect(field('title').component.class).to.equal('ContentComponent');
           expect(field('title').component.config.relatedViewPreserved).not.to.equal(true);
           expect(field('primaryActivity').component.class).to.equal('ContentComponent');
@@ -1051,7 +1138,7 @@ describe('FormsService', function () {
           expect(field('primarySource').component.class).to.equal('RelatedObjectDataComponent');
         }
         expect(JSON.stringify(plan)).to.equal(snapshot);
-      } finally { resolve.restore(); (global as any).FormsService = savedForms; }
+      } finally { resolve.restore(); }
     });
 
     it('preserves allowed nested content siblings and prunes their denied descendants under a retained ancestor', async function () {
@@ -1070,7 +1157,7 @@ describe('FormsService', function () {
           { name: 'rows', model: { class: 'RepeatableModel' },
             component: { class: 'RepeatableComponent', config: { elementTemplate: group('') } } },
         ] } } }, { name: 'source', component: { class: 'RelatedObjectDataComponent', config: { relationId: 'activity' } } }] };
-      (global as any).RecordTypesService = { get: sinon.stub().returns(of({ relatedTo: [{ id: 'activity',
+      collaborators.RecordTypesService = { get: sinon.stub().returns(of({ relatedTo: [{ id: 'activity',
         recordType: 'activity', localField: 'metadata.outer.reference', foreignField: 'redboxOid',
         resolution: { metadataFields: ['/title'] } }] })) };
       const visitor = require('../../src/visitor/related-object-data-inline.visitor').RelatedObjectDataInlineFormConfigVisitor;
@@ -1119,15 +1206,15 @@ describe('FormsService', function () {
           ] } } },
         { name: 'source', component: { class: 'RelatedObjectDataComponent', config: { relationId: 'activity' } } },
       ] };
-      (global as any).RecordTypesService = { get: sinon.stub().returns(of({ relatedTo: [{ id: 'activity',
+      collaborators.RecordTypesService = { get: sinon.stub().returns(of({ relatedTo: [{ id: 'activity',
         recordType: 'activity', localField: 'metadata.reference', foreignField: 'redboxOid',
         resolution: { metadataFields: ['/title', '/option'] } }] })) };
-      const savedVocabulary = (global as any).VocabularyService;
-      (global as any).VocabularyService = { getEntries: sinon.stub().resolves({ entries: [
+      const savedVocabulary = collaborators.VocabularyService;
+      collaborators.VocabularyService = { getEntries: sinon.stub().resolves({ entries: [
         { value: 'Applied research', label: 'Applied research label' },
         { value: 'Strategic research', label: 'Strategic research label' },
       ] }) };
-      mockSails.services.recordsservice = { resolveRelatedMetadata: sinon.stub().resolves({ activity: {
+      fixture.collaborators.recordsservice = { resolveRelatedMetadata: sinon.stub().resolves({ activity: {
         status: 'resolved', records: [{ redboxOid: 'A', metadata: { title: 'Current linked title', option: 'Applied research' } }], issues: [],
       } }) };
       const metadata = { reference: 'A', title: 'STALE_TITLE', option: 'Strategic research' };
@@ -1149,20 +1236,17 @@ describe('FormsService', function () {
         expect(details.every((field: any) => field.component.class === 'ContentComponent' && !field.model)).to.equal(true);
         // Compiled assets must use the hydrated selection too. An unresolved
         // linked dropdown chooses the empty-value template (<span></span>).
-        const savedForms = (global as any).FormsService;
-        (global as any).FormsService = FormsService;
-        try {
-          const { Services } = require('../../src/services/FormRecordConsistencyService');
-          const consistency = new Services.FormRecordConsistency();
+        {
+          const consistency = FormsService;
           const compiled = await consistency.extractRawTemplates(item, 'view', ['Librarians'], metadata, {},
             { user: { username: 'reader' }, brand: { id: 'brand-1' }, record: { redboxOid: 'plan', workflow: { stage: 'submitted' } } });
-          const expected = await new TemplateFormConfigVisitor(mockSails.log).start({ form: result });
+          const expected = await new TemplateFormConfigVisitor(fixture.log).start({ form: result });
           expect(compiled).to.deep.equal(expected);
-        } finally { (global as any).FormsService = savedForms; }
+        }
         expect(JSON.stringify(result)).not.to.contain('STALE_TITLE');
         expect(JSON.stringify(result)).not.to.contain('__relatedViewOriginal');
         expect(JSON.stringify(metadata)).to.equal(snapshot);
-      } finally { (global as any).VocabularyService = savedVocabulary; }
+      } finally { collaborators.VocabularyService = savedVocabulary; }
     });
 
     it('hydrates authorized current scalar, option, date, group and repeatable content before view conversion', async function () {
@@ -1185,14 +1269,14 @@ describe('FormsService', function () {
           model: { class: 'RepeatableModel' } },
         { name: 'source', component: { class: 'RelatedObjectDataComponent', config: { relationId: 'activity', required: true } } },
       ] };
-      (global as any).RecordTypesService = { get: sinon.stub().returns(of({ relatedTo: [{ id: 'activity',
+      collaborators.RecordTypesService = { get: sinon.stub().returns(of({ relatedTo: [{ id: 'activity',
         recordType: 'activity', localField: 'metadata.reference', foreignField: 'redboxOid',
         resolution: { metadataFields: ['/title', '/option', '/end', '/person', '/rows'] } }] })) };
       const resultEntry = { status: 'resolved', records: [{ redboxOid: 'A', metadata: { title: 'Current title',
         option: 'selected', end: '2028-12-31', person: { name: 'Current person', secret: 'DENIED_PERSON' },
         rows: [{ name: 'Current row', secret: 'DENIED_ROW' }] } }], issues: [] };
       const resolver = sinon.stub().resolves({ activity: resultEntry });
-      mockSails.services.recordsservice = { resolveRelatedMetadata: resolver };
+      fixture.collaborators.recordsservice = { resolveRelatedMetadata: resolver };
       const metadata = { reference: 'A', title: 'STALE_TITLE', person: { name: 'STALE_PERSON' }, rows: [{ name: 'STALE_ROW' }] };
       const snapshot = JSON.stringify(metadata);
       const access = { user: { username: 'reader', roles: [{ name: 'Librarians' }] }, brand: { id: 'brand-1' },
@@ -1212,9 +1296,9 @@ describe('FormsService', function () {
       expect(JSON.stringify(result.componentDefinitions)).not.to.contain('STALE_');
       expect(JSON.stringify(metadata)).to.equal(snapshot);
       expect(resolver.callCount).to.equal(1);
-      const expected = await new TemplateFormConfigVisitor(mockSails.log).start({ form: result });
+      const expected = await new TemplateFormConfigVisitor(fixture.log).start({ form: result });
       const rebuilt = await FormsService.buildClientFormConfig(item, 'view', ['Librarians'], metadata, {}, 'default', {}, access);
-      expect(await new TemplateFormConfigVisitor(mockSails.log).start({ form: rebuilt })).to.deep.equal(expected);
+      expect(await new TemplateFormConfigVisitor(fixture.log).start({ form: rebuilt })).to.deep.equal(expected);
       resolver.resolves({ activity: { status: 'unavailable', records: [], issues: [] } });
       const unavailable = await FormsService.buildClientFormConfig(item, 'view', ['Librarians'], metadata, {}, 'default', {}, access);
       expect(unavailable.componentDefinitions.find((entry: any) => entry.name === 'title').component.config.content).to.equal('');
@@ -1225,7 +1309,7 @@ describe('FormsService', function () {
     it('builds distinct dev-plan role presentations with identical persistence descriptors', async function () {
       const plan = require('../../../redbox-hook-dev/src/form-config/related-plan-1.0-draft').default;
       const relations = require('../../../redbox-hook-dev/src/config/recordtype').recordtype['related-plan'].relatedTo;
-      (global as any).RecordTypesService = { get: sinon.stub().returns(of({ relatedTo: relations })) };
+      collaborators.RecordTypesService = { get: sinon.stub().returns(of({ relatedTo: relations })) };
       const visitor = require('../../src/visitor/related-object-data-inline.visitor').RelatedObjectDataInlineFormConfigVisitor;
       // Resolve tests cover source access separately; this test exercises real construction and role pruning.
       const resolve = sinon.stub(visitor.prototype, 'resolve').resolves();
@@ -1266,37 +1350,42 @@ describe('FormsService', function () {
         { name: 'source', component: { class: 'RelatedObjectDataComponent', config: { relationId: 'activities' } } },
       ] };
       let records: any;
+      let relatedForms: RelatedRecordFormsInput;
       let root: any;
       let getMeta: sinon.SinonStub;
-      let savedRoles: any;
-      let savedForms: any;
       beforeEach(function () {
-        const { Services } = require('../../src/services/RecordsService');
+        const { Services } = require('../../src/records/Records');
         const type = { name: 'plan', relatedTo: [{ id: 'activities', recordType: 'activity',
           localField: 'metadata.activities', foreignField: 'redboxOid', cardinality: 'many',
           resolution: { metadataFields: ['/title'] } }] };
-        (global as any).RecordTypesService = { get: sinon.stub().returns(of(type)) };
-        (global as any).WorkflowStepsService = { getFirst: sinon.stub().returns(of({ name: 'draft',
+        collaborators.RecordTypesService = { get: sinon.stub().returns(of(type)) };
+        collaborators.WorkflowStepsService = { getFirst: sinon.stub().returns(of({ name: 'draft',
           config: { form: 'plan', authorization: { editRoles: ['creator'] } } })) };
-        savedRoles = (global as any).RolesService;
-        (global as any).RolesService = { getRole: (_brand: unknown, name: string) => ({ id: name, name }) };
-        mockSails.config.record = {};
+        collaborators.RolesService = { getRole: (_brand: unknown, name: string) => ({ id: name, name }) };
+        fixture.config.record = {};
         root = { redboxOid: 'root', metaMetadata: { type: 'plan', brandId: 'brand-1', form: 'plan' },
           workflow: { stage: 'review' }, metadata: { activities: 'activity' },
           authorization: { view: ['reader'] } };
         const source = { redboxOid: 'activity', metaMetadata: { type: 'activity', brandId: 'brand-1' },
           metadata: { title: 'Current', secret: 'private' }, authorization: { view: ['reader'] } };
-        records = new Services.Records();
+        relatedForms = {
+          config: fixture.config,
+          recordTypes: collaborators.RecordTypesService,
+          workflows: collaborators.WorkflowStepsService,
+          forms: FormsService,
+          branding: collaborators.BrandingService,
+          consistency: new (require('../../src/forms/FormProjection').FormProjection)(fixture.log),
+          evaluateContextVariables: () => ({}),
+        };
+        records = new Services.Records({
+          ...relatedForms,
+          log: fixture.log,
+          roles: collaborators.RolesService,
+        });
         getMeta = sinon.stub().callsFake(async (oid: string) => oid === 'root' ? root : source);
         records.storageService = { getMeta };
-        mockSails.services.recordsservice = records;
-        savedForms = (global as any).FormsService;
-        (global as any).FormsService = FormsService;
+        fixture.collaborators.recordsservice = records;
         sinon.stub(FormsService, 'getFormByName').returns(of({ configuration: item }));
-      });
-      afterEach(function () {
-        (global as any).RolesService = savedRoles;
-        (global as any).FormsService = savedForms;
       });
       const user = (authorised: boolean) => ({ username: 'reader',
         roles: authorised ? [{ id: 'creator', name: 'creator' }] : [] });
@@ -1319,7 +1408,7 @@ describe('FormsService', function () {
               expect(String(error)).to.contain('Record unavailable');
               expect(getMeta.callCount).to.equal(0);
             }
-            expect((global as any).WorkflowStepsService.getFirst.called).to.equal(true);
+            expect(collaborators.WorkflowStepsService.getFirst.called).to.equal(true);
           });
         }
       }
@@ -1327,13 +1416,13 @@ describe('FormsService', function () {
         it(`preserves stored root identity in the effective-form ${mode} path for a reader without create permission`, async function () {
           const { getEffectiveRelatedClientForm } = require('../../src/related-records/effective-form');
           const req = { user: user(false), session: {}, headers: {}, param: () => undefined };
-          const result = await getEffectiveRelatedClientForm(req, { id: 'brand-1' }, root, 'plan', mode === 'edit', mode);
+          const result = await getEffectiveRelatedClientForm(req, { id: 'brand-1' }, root, 'plan', mode === 'edit', mode, false, relatedForms);
           expect(result.relatedRecords.sources[0].initialResult.status).to.equal('resolved');
           expect(getMeta.calledWith('root')).to.equal(true);
-          expect((global as any).WorkflowStepsService.getFirst.called).to.equal(false);
+          expect(collaborators.WorkflowStepsService.getFirst.called).to.equal(false);
           root.authorization.view = [];
           let error: unknown;
-          try { await getEffectiveRelatedClientForm(req, { id: 'brand-1' }, root, 'plan', mode === 'edit', mode); }
+          try { await getEffectiveRelatedClientForm(req, { id: 'brand-1' }, root, 'plan', mode === 'edit', mode, false, relatedForms); }
           catch (caught) { error = caught; }
           expect(String(error)).to.contain('Record unavailable');
         });
@@ -1358,21 +1447,21 @@ describe('FormsService', function () {
       it('keeps source projection builds free of recursive resolution and create authorization', async function () {
         const { getEffectiveRelatedClientForm } = require('../../src/related-records/effective-form');
         const req = { user: user(false), session: {}, headers: {}, param: () => undefined };
-        const result = await getEffectiveRelatedClientForm(req, { id: 'brand-1' }, root, 'plan', false, 'view', true);
+        const result = await getEffectiveRelatedClientForm(req, { id: 'brand-1' }, root, 'plan', false, 'view', true, relatedForms);
         expect(result.relatedRecords.sources[0]).not.to.have.property('initialResult');
         expect(getMeta.callCount).to.equal(0);
-        expect((global as any).WorkflowStepsService.getFirst.called).to.equal(false);
+        expect(collaborators.WorkflowStepsService.getFirst.called).to.equal(false);
       });
     });
 
     it('delivers safe initial results for a visually hidden source and skips them for projection builds', async function () {
-      (global as any).RecordTypesService = { get: sinon.stub().returns(of({ relatedTo: [{ id: 'activities',
+      collaborators.RecordTypesService = { get: sinon.stub().returns(of({ relatedTo: [{ id: 'activities',
         recordType: 'activity', localField: 'metadata.activities', foreignField: 'redboxOid',
         resolution: { metadataFields: ['/title'] } }] })) };
       const entry = { status: 'resolved', records: [{ redboxOid: 'activity',
         metaMetadata: { type: 'activity', brandId: 'brand-1' }, metadata: { title: 'Current' } }], issues: [] };
       const resolve = sinon.stub().resolves({ activities: entry });
-      mockSails.services.recordsservice = { resolveRelatedMetadata: resolve };
+      fixture.collaborators.recordsservice = { resolveRelatedMetadata: resolve };
       const item: FormConfigFrame = { name: 'plan', type: 'plan', componentDefinitions: [
         { name: 'source', component: { class: 'RelatedObjectDataComponent', config: { relationId: 'activities' } },
           layout: { class: 'DefaultLayout', config: { visible: false } } },
@@ -1420,7 +1509,7 @@ describe('FormsService', function () {
         recordMetadata,
         reusableFormDefs
       );
-      const visitor = new TemplateFormConfigVisitor(mockSails.log);
+      const visitor = new TemplateFormConfigVisitor(fixture.log);
 
       expect(form).to.have.property('name');
       expect(form.name).to.eql(item.name);
@@ -1703,7 +1792,7 @@ describe('FormsService', function () {
     });
 
     it('omits a role-restricted tab that the caller cannot see instead of failing', async function () {
-      const tab = (name: string, allowRoles: string[]) => ({
+      const tab = (name: string, allowRoles: string[]): TabContentFormComponentDefinitionFrame => ({
         name,
         constraints: { authorization: { allowRoles }, allowModes: [] },
         component: {

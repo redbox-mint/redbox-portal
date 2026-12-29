@@ -1,3 +1,4 @@
+import { ReportingEngine } from '../../src/reporting/engine';
 import { expect } from 'chai';
 import * as sinon from 'sinon';
 import {
@@ -10,7 +11,6 @@ import { ReportingError } from '../../src/reporting/types';
 import { validateReportingQuery, resolveReportingRegistry, reportingDate } from '../../src/reporting/registry';
 import { compileReportingPipeline } from '../../src/reporting/mongo';
 import { reportingSearchInput } from '../../src/reporting/query';
-import { Services } from '../../src/services/ReportingService';
 import {
   principal,
   brand,
@@ -20,7 +20,6 @@ import {
   storedRecord,
   configuration,
   recordTypes,
-  installReportingTestSails,
 } from './fixtures';
 
 const bad = async (action: () => unknown, code = 'INVALID_QUERY') => {
@@ -180,8 +179,8 @@ describe('Reporting authorization and validation', () => {
 });
 
 describe('ReportingService safety and independent use', () => {
-  let service: Services.Reporting;
-  let restoreSails: () => void;
+  let service: ReportingEngine;
+  let log: { info: sinon.SinonSpy };
   const record = storedRecord();
   const getMeta = sinon.stub();
   const project = sinon.stub();
@@ -189,7 +188,7 @@ describe('ReportingService safety and independent use', () => {
   const executeReporting = sinon.stub();
   const resolveRegistry = sinon.stub();
   beforeEach(() => {
-    restoreSails = installReportingTestSails();
+    log = { info: sinon.spy() };
     getMeta.reset();
     project.reset();
     search.reset();
@@ -200,7 +199,7 @@ describe('ReportingService safety and independent use', () => {
     project.resolves({ faculty: 'A' });
     search.resolves(['record-1']);
     executeReporting.resolves({ count: 10 });
-    service = new Services.Reporting({
+    service = new ReportingEngine({
       registry: resolveRegistry,
       provider: () => ({ executeReporting }),
       records: {
@@ -215,11 +214,10 @@ describe('ReportingService safety and independent use', () => {
       },
       project,
       search,
-    });
+    }, log);
   });
   afterEach(() => {
     sinon.restore();
-    restoreSails();
   });
   it('executes directly without MCP and emits bounded schemas without paths', async () => {
     expect(await service.count(principal, { recordType: 'rdmp' })).to.deep.equal({ count: 10 });
@@ -311,12 +309,12 @@ describe('ReportingService safety and independent use', () => {
   });
   it('rejects excessive output and audits safe metadata without record values or search text', async () => {
     const info = sinon.spy();
-    const originalInfo = sails.log.info;
-    sails.log.info = info;
+    const originalInfo = log.info;
+    log.info = info;
     try {
       await service.search(principal, { recordType: 'rdmp', text: 'never log this phrase' });
     } finally {
-      sails.log.info = originalInfo;
+      log.info = originalInfo;
     }
     const event = info.lastCall.args[0];
     expect(event).to.include({

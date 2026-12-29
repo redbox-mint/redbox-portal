@@ -1,3 +1,6 @@
+import { configurationFixtures } from '../helpers/serviceRepositories';
+import { ConfigModelRegistry } from '../../src/configuration/ConfigModelRegistry';
+import { BrandingModel } from '../../src/model/storage/BrandingModel';
 import { expect } from 'chai';
 import * as sinon from 'sinon';
 import axios from 'axios';
@@ -5,7 +8,7 @@ import { createServer, type Server } from 'node:http';
 import { testIntegrationConnection } from '../../src/services/IntegrationConnectionTest';
 import { Services } from '../../src/services/AppConfigService';
 import { integrationConnectionBody, type IntegrationKey } from '../../src/api-routes/groups/appconfig';
-import { createMockSails } from './testHelper';
+import { createDomainFixture } from './testHelper';
 
 const secret = 'private-connection-test-secret';
 const keys: IntegrationKey[] = ['figsharePublishing', 'doiPublishing', 'raidPublishing', 'oniPublishing'];
@@ -18,9 +21,15 @@ const body = (key: IntegrationKey) => ({
 })[key];
 
 describe('Integration connection tests', () => {
-  let previous: any;
-  beforeEach(() => { previous = (global as any).sails; (global as any).sails = createMockSails(); });
-  afterEach(() => { sinon.restore(); (global as any).sails = previous; });
+  afterEach(() => sinon.restore());
+  function settings() {
+    return new Services.AppConfigs({
+      config: {}, models: new ConfigModelRegistry(), repository: configurationFixtures(),
+      log: createDomainFixture().log, availableBrands: () => ['default'],
+      getBrand: name => Object.assign(new BrandingModel(), { id: name, name }),
+      testIntegrationConnection,
+    });
+  }
   for (const key of keys) {
     describe(key, () => {
       it('uses the configured URL, real authentication format, bounded timeout, strict TLS and no redirects', async () => {
@@ -46,8 +55,8 @@ describe('Integration connection tests', () => {
         ['ECONNABORTED', 'timeout'], ['ETIMEDOUT', 'timeout'], ['ENOTFOUND', 'unreachable'],
         ['ECONNREFUSED', 'unreachable'], ['CERT_HAS_EXPIRED', 'tls_error'], ['DEPTH_ZERO_SELF_SIGNED_CERT', 'tls_error'],
       ]) it(`classifies ${code} without logging or returning the raw error`, async () => {
-        const logger = sails.log.error as sinon.SinonStub;
-        const warn = sails.log.warn as sinon.SinonStub;
+        const logger = sinon.spy(console, 'error');
+        const warn = sinon.spy(console, 'warn');
         sinon.stub(axios, 'request').rejects(Object.assign(new Error(secret), { code, config: { headers: { Authorization: secret } } }));
         const result = await testIntegrationConnection(key, config(key));
         expect(result.status).to.equal(status);
@@ -72,7 +81,7 @@ describe('Integration connection tests', () => {
         expect(request.firstCall.args[0].signal!.aborted).to.equal(true);
       });
       it('merges a draft URL and retains blank secrets without modifying the runtime config', async () => {
-        const service = new Services.AppConfigs();
+        const service = settings();
         const saved = config(key);
         service.brandingAppConfigMap.default = { [key]: saved } as any;
         const before = JSON.stringify(saved);
@@ -93,7 +102,7 @@ describe('Integration connection tests', () => {
     const previous = process.env[name];
     try {
       process.env[name] = secret;
-      const service = new Services.AppConfigs();
+      const service = settings();
       const saved = config(key) as any;
       saved.connection[key === 'figsharePublishing' ? 'token' : 'password'] = '$' + name;
       service.brandingAppConfigMap.default = { [key]: saved } as any;
@@ -157,7 +166,7 @@ describe('Integration connection tests', () => {
   });
   it('scopes the cooldown to the user and brand across integrations; another user/brand is independent', async () => {
     const clock = sinon.useFakeTimers();
-    const service = new Services.AppConfigs();
+    const service = settings();
     const a = await service.testConnection('one', 'user', 'figsharePublishing');
     expect(a.retryAfter).to.equal(undefined);
     expect((await service.testConnection('one', 'user', 'doiPublishing')).retryAfter).to.equal(5);
@@ -167,7 +176,7 @@ describe('Integration connection tests', () => {
     expect((await service.testConnection('one', 'user', 'figsharePublishing')).retryAfter).to.equal(undefined);
   });
   it('handles explicit secret removal and backend masks without persistence', async () => {
-    const service = new Services.AppConfigs();
+    const service = settings();
     service.brandingAppConfigMap.default = { figsharePublishing: config('figsharePublishing') } as any;
     const request = sinon.stub(axios, 'request').resolves({ status: 200, data: { id: 1 } });
     expect((await service.testConnection('default', 'one', 'figsharePublishing', { connection: { token: '__REDACTED__' } })).result.ok).to.equal(true);

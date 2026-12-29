@@ -5,8 +5,7 @@ import {
   FigshareAdminError, parseFigshareAdminCommand, type FigshareAdminCommand,
   type FigshareAdminPrincipal, type RecordCommand
 } from '../../src/services/figshare-v2/admin-decision';
-import { previewFigshareAdmin } from '../../src/services/figshare-v2/admin-record';
-import { adminOids as oid, installFigshareAdminFixture } from '../fixtures/figshare-admin.fixtures';
+import { adminOids as oid, installFigshareAdminFixture } from './figshare-v2/administration';
 import { fc, budget } from './figshare-v2/properties';
 
 describe('Figshare administration command validation', () => {
@@ -87,11 +86,11 @@ mongoDescribe('Figshare administration decisions', function () {
   after(async () => { await mongo.close(); });
 
   const snapshot = () => Promise.all([
-    f.store.collection.find().sort({ oid: 1 }).toArray(), f.records.find().sort({ redboxOid: 1 }).toArray()
+    f.collection.find().sort({ oid: 1 }).toArray(), f.records.find().sort({ redboxOid: 1 }).toArray()
   ]);
   async function preview(command: RecordCommand, actor = principal) {
     const before = await snapshot();
-    const result = await previewFigshareAdmin(actor, command);
+    const result = await f.operations.previewFigshareAdmin(actor, command);
     assert.deepEqual(await snapshot(), before);
     return result;
   }

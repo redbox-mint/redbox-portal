@@ -1,12 +1,14 @@
+import { queryFixture, queryOwner } from './NamedQueryFixture';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { Collection, MongoClient } from 'mongodb';
 import { Services } from '../../src/services/NamedQueryService';
 import { NamedQueryExecutionBudget } from '../../src/utilities/NamedQueryPreview';
-import { cleanupServiceTestGlobals, createMockSails, setupServiceTestGlobals } from './testHelper';
 
 // Opt in with an isolated test database. Failpoints additionally require a disposable
 // mongod started with --setParameter enableTestCommands=1 and the flag below.
+const fx = queryFixture();
+
 describe('Named query preview native Mongo deadlines', function () {
   let client: MongoClient;
   let collection: Collection;
@@ -52,18 +54,19 @@ describe('Named query preview native Mongo deadlines', function () {
   beforeEach(() => {
     commands = [];
     native = collection;
-    setupServiceTestGlobals(
-      createMockSails({
+    fx.setup(
+      queryOwner({
         models: {
           record: { native: (callback: (error: null, value: typeof native) => void) => callback(null, native) },
         },
       })
     );
-    service = new Services.NamedQueryService();
+    service = new Services.NamedQueryService(fx.queries);
+    Reflect.set(service, "readRecords", async (read: Function) => read(native));
   });
   afterEach(async () => {
     if (client && failpoints) await failpoint('off');
-    cleanupServiceTestGlobals();
+    fx.cleanup();
   });
   after(async () => {
     if (collection) await collection.drop();

@@ -24,10 +24,15 @@ type AnyRecord = Record<string, unknown>;
 /** Resolves a configured hook definition to the callable it names. */
 export type RecordHookResolver = (hook: unknown, mode: string, phase: string) => (...args: unknown[]) => unknown;
 
-export interface RecordHookCoordinatorOptions {
+interface HookResolution {
+  resolveHook: RecordHookResolver;
+  /** Sails resolves expressions dynamically. Never expand its lookup to children. */
+  resolutionMode?: 'named' | 'legacy-expression';
+}
+
+export interface RecordHookCoordinatorOptions extends HookResolution {
   operation: ActionExecutionOperation;
   dependencies?: ActionExecutionDependencies;
-  resolveHook: RecordHookResolver;
   normalizeRecord?: (record: AnyRecord) => AnyRecord;
 }
 
@@ -79,6 +84,14 @@ function hookOptions(hook: unknown): AnyRecord {
   return options && typeof options === 'object' && !Array.isArray(options) ? (options as AnyRecord) : {};
 }
 
+// Named operations receive the original options. A structural getter could
+// return a different callback after planning, so only accept data properties.
+function checkDeclarationField(target: object, key: string | number, mode: string, phase: string): void {
+  if (!(key in target)) return;
+  const descriptor = Object.getOwnPropertyDescriptor(target, key);
+  if (!descriptor || !('value' in descriptor)) invalidConfiguration(mode, phase);
+}
+
 function configuredDefinitions(recordType: unknown, mode: string, phase: string): RecordHookDefinition[] {
   const configured = get(recordType, `hooks.${mode}.${phase}`) as unknown;
   if (configured === undefined) {
@@ -96,21 +109,54 @@ function parseHookDefinition(
   phase: ActionExecutionPhase,
   index: number,
   seenIds: Set<string>,
-  resolveHook: RecordHookResolver
+  resolution: HookResolution,
+  ancestors = new Set<RecordHookDefinition>()
 ): { hook: RecordHookDefinition; actionId: string; index: number } {
   if (!hook || typeof hook !== 'object' || Array.isArray(hook)) {
     invalidConfiguration(mode, phase);
   }
-  const expression = String(get(hook, 'function') ?? '').trim();
-  if (!expression) {
+  const named = resolution.resolutionMode !== 'legacy-expression';
+  if (named) {
+    for (const key of ['function', 'id', 'execution', 'options']) {
+      checkDeclarationField(hook, key, mode, phase);
+    }
+  }
+  const options = named ? hook.options : undefined;
+  if (options !== undefined && (!options || typeof options !== 'object' || Array.isArray(options))) {
     invalidConfiguration(mode, phase);
   }
-  const actionId = resolveActionId(get(hook, 'id'), mode, phase, index, expression);
+  const expression = hook.function;
+  if (typeof expression !== 'string' || !expression.trim() || ancestors.has(hook)) {
+    invalidConfiguration(mode, phase);
+  }
+  const actionId = resolveActionId(get(hook, 'id'), mode, phase, index, expression.trim());
   if (seenIds.has(actionId)) {
     throw new RecordHookConfigurationError(`Duplicate ${phase} hook id '${actionId}' for ${mode}.`);
   }
   validateActionExecutionPolicy(hook.execution);
-  resolveHook(hook, mode, phase);
+  resolution.resolveHook(hook, mode, phase);
+  if (options !== undefined) {
+    // Track only this path. Separate sibling lists may share definitions and ids.
+    ancestors.add(hook);
+    for (const key of ['hooks', 'onNotifySuccess']) {
+      checkDeclarationField(options, key, mode, phase);
+      const children = options[key];
+      if (children === undefined) continue;
+      if (!Array.isArray(children)) invalidConfiguration(mode, phase);
+      const childIds = new Set<string>();
+      for (let i = 0; i < children.length; i++) {
+        if (!Object.hasOwn(children, i)) invalidConfiguration(mode, phase);
+        checkDeclarationField(children, i, mode, phase);
+        parseHookDefinition(children[i], mode, phase, i, childIds, resolution, ancestors);
+      }
+    }
+    checkDeclarationField(options, 'triggerConfiguration', mode, phase);
+    const trigger = options.triggerConfiguration;
+    if (trigger !== undefined) {
+      parseHookDefinition(trigger as RecordHookDefinition, mode, phase, 0, new Set(), resolution, ancestors);
+    }
+    ancestors.delete(hook);
+  }
   seenIds.add(actionId);
   return { hook, actionId, index };
 }
@@ -124,11 +170,17 @@ function planPhase(
   recordType: unknown,
   mode: string,
   phase: ActionExecutionPhase,
-  resolveHook: RecordHookResolver
+  resolution: HookResolution
 ): Array<{ hook: RecordHookDefinition; actionId: string; index: number }> {
   const hooks = configuredDefinitions(recordType, mode, phase);
   const seenIds = new Set<string>();
-  return hooks.map((hook, index) => parseHookDefinition(hook, mode, phase, index, seenIds, resolveHook));
+  const plan = [];
+  for (let index = 0; index < hooks.length; index++) {
+    if (!Object.hasOwn(hooks, index)) invalidConfiguration(mode, phase);
+    if (resolution.resolutionMode !== 'legacy-expression') checkDeclarationField(hooks, index, mode, phase);
+    plan.push(parseHookDefinition(hooks[index], mode, phase, index, seenIds, resolution));
+  }
+  return plan;
 }
 
 /**
@@ -138,10 +190,11 @@ function planPhase(
 export function validateRecordHookConfiguration(
   recordType: unknown,
   modes: readonly string[],
-  resolveHook: RecordHookResolver
+  resolveHook: RecordHookResolver,
+  resolutionMode: HookResolution['resolutionMode'] = 'named'
 ): void {
   for (const mode of modes) {
-    planPhase(recordType, mode, 'pre', resolveHook);
+    planPhase(recordType, mode, 'pre', { resolveHook, resolutionMode });
   }
 }
 
@@ -193,7 +246,7 @@ export class RecordHookCoordinator {
     phase: ActionExecutionPhase,
     invoke: (hook: RecordHookDefinition, index: number) => unknown
   ): ActionExecutionAction[] {
-    return planPhase(recordType, mode, phase, this.options.resolveHook).map(({ hook, actionId, index }) => {
+    return planPhase(recordType, mode, phase, this.options).map(({ hook, actionId, index }) => {
       return this.action(hook, actionId, mode, phase, index, invoke);
     });
   }
@@ -206,6 +259,7 @@ export class RecordHookCoordinator {
     index: number,
     invoke: (hook: RecordHookDefinition, index: number) => unknown
   ): ActionExecutionAction {
+    const dependencies = this.dependencies;
     const cancellation = { value: true };
     return {
       actionId,
@@ -214,7 +268,7 @@ export class RecordHookCoordinator {
       index,
       policy: hook.execution,
       cooperativeCancellation: () => cancellation.value,
-      invoke: () => legacyHookToEffect(() => invoke(hook, index), cancellation),
+      invoke: () => legacyHookToEffect(() => invoke(hook, index), cancellation, dependencies),
     };
   }
 
@@ -237,16 +291,19 @@ export class RecordHookCoordinator {
     }
     const seenIds = new Set<string>();
     const actions: ActionExecutionAction[] = [];
-    configured.forEach((hook, index) => {
-      if (!include(hook)) return;
+    for (let index = 0; index < configured.length; index++) {
       try {
+        if (!Object.hasOwn(configured, index)) invalidConfiguration(mode, 'post');
+        if (this.options.resolutionMode !== 'legacy-expression') checkDeclarationField(configured, index, mode, 'post');
+        const hook = configured[index];
+        if (!include(hook)) continue;
         const parsed = parseHookDefinition(
           hook as RecordHookDefinition,
           mode,
           'post',
           index,
           seenIds,
-          this.options.resolveHook
+          this.options
         );
         actions.push(this.action(parsed.hook, parsed.actionId, mode, 'post', parsed.index, invoke));
       } catch (_error) {
@@ -266,7 +323,7 @@ export class RecordHookCoordinator {
         }
         this.dependencies.logger?.warn?.('record_hook_detached_action_skipped', fields);
       }
-    });
+    }
     return actions;
   }
 

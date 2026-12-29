@@ -34,3 +34,7 @@ tests {
       expect(res.getBody().message).to.contain("An error has occurred");
   });
 }
+
+script:pre-request {
+  require("./bruno-helpers.js").guard(bru, req);
+}

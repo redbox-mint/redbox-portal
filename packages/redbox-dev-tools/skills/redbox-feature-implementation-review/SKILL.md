@@ -26,47 +26,37 @@ Use this skill after a feature implementation lands (services, controllers, mode
 ### Type-safety / Any-casts
 
 1. Search the implementation for usages of `as any`, `(object as any)`, `as unknown as`, or other patterns that cast to `any` to bypass TypeScript types.
-   - Rationale: model and service code must adhere to declared Waterline model interfaces; casting to `any` hides mismatches and leads to runtime failures.
+   - Rationale: model and service code must adhere to declared Prisma contracts and repository interfaces; casting to `any` hides mismatches and leads to runtime failures.
    - Expected behavior: replace casts with proper interfaces, refine types, or add clear TODOs referencing a follow-up task (do not permanently use `as any`).
-   - Area mapping: set `area` to match the location of the cast (use `services` for service code, `models` for Waterline models, `controllers` for backend controllers, and `angular` for Angular/front-end code).
+   - Area mapping: set `area` to match the location of the cast (use `services` for service code, `models` for Prisma contracts, `controllers` for backend controllers, and `angular` for Angular/front-end code).
      Example: `packages/redbox-core/src/services/FooService.ts` -> `area: services`.
    - Severity: treat `as any` casts in model/service code as `blocker`; in controllers or angular code treat as `major` or `minor` depending on context but always report.
    - Evidence: include the exact file, line range, and code snippet where the cast occurs, and ensure the reported `area` matches the file type where the cast appears.
 
 ### Services
 
-1. Services extend `CoreService`.
+1. Domains receive concrete typed collaborators; `Services.Core.Service` utilities are optional.
    - Expected location: `packages/redbox-core/src/services`.
 2. Each service has a unit test in `packages/redbox-core/test`.
 3. Each service has at least one integration test in `typescript/test/unit` (prefer `typescript/test/unit/services`).
 4. Avoid redundant local service declarations.
-   - Rationale: Sails places services on the global scope (and via `sails.services`), so declaring `declare const SomeService` or creating local service aliases in controllers or other modules (a common pattern added by debugging agents) is unnecessary and can cause confusion or type drift.
-   - Expected behavior: reference services via the canonical global (e.g. `SomeService`, `sails.services.someservice`, or via dependency access patterns used elsewhere in the repo) and remove local `declare const` statements or redundant `const X = globalThis.X` aliases.
+   - Rationale: V6 domains and transports receive explicit typed collaborators. Ambient service declarations hide ownership and permit type drift.
+   - Expected behavior: pass collaborators through the selected factory input and remove ambient service declarations and global aliases.
    - Area mapping: `controllers` or `angular` depending on where the declaration appears.
    - Severity: `minor` for stylistic fixes, `major` if the declaration hides or masks a different service implementation.
    - Evidence: include the exact file, line range, and snippet where the local declaration occurs (e.g., `declare const VocabularyService: ...`).
-   - Suggested fix: remove the local declaration and use the global service reference; update typings if necessary instead of duplicating runtime declarations.
+   - Suggested fix: remove the ambient declaration and bind the required collaborator through the selected factory input.
 
-### Waterline Models
+### Persistence
 
-1. The schema matches `implementation_plan.md`.
-2. Models are defined in `packages/redbox-core/src/waterline-models`.
-3. Avoid using `globalThis` to access Waterline models.
-   - Rationale: Waterline models are exposed as global variables (for example `Vocabulary`, `VocabularyEntry`) by Sails at runtime. Wrapping them again with `globalThis` lookups (e.g., `globalThis as typeof globalThis & { Vocabulary?: ... }`) is unnecessary and noisy; prefer referencing the global model by name and, if needed, cast to the appropriate model interface for typing only (e.g., `const VocabularyModel = Vocabulary as unknown as VocabularyWaterlineModel`).
-   - Expected behavior: use direct global model references in service/controller code instead of building `globalThis` accessor objects.
-   - Area mapping: `services`, `controllers` where Waterline models are used.
-   - Severity: `minor` for stylistic/clarity fixes, `major` if the `globalThis` indirection caused incorrect model resolution.
-   - Evidence: include file path, line range, and snippet where `globalThis` is used to access models.
-   - Suggested fix: replace `globalThis` lookups with direct model names and add a local typed alias only for TypeScript typing (see example above).
+Use declared Prisma fields and repository interfaces. No model globals, model registration or direct driver CRUD. Raw commands require a supported-model-API gap and an entry in the PostgreSQL rewrite register. GridFS stays on the driver with app-owned pools. See `support/wiki/Persistence-Migration.md`.
 
 ### Controllers
 
-1. Controllers extend `CoreController`.
-2. All controller actions use `this.sendResp` for responses.
-   - Never use `res.json`, `res.send`, `this.apiRespond`, or `this.ajaxRespond`.
-3. Routing includes both:
-   - CSRF-secured routes on `/:branding/:portal/<path>`.
-   - Non-CSRF routes on `/:branding/:portal/api/<path>`.
+1. HTTP handlers use explicit typed dependencies and owned response contracts.
+2. Route groups bind declared policy implementations before mounting.
+3. Mutations require browser CSRF or the host's independently verified bearer
+   exemption, including `/api` paths. Preserve current actor, brand and object ACLs.
 4. Navigation configuration is set for any new pages or menus.
    - Check core-types config models (for example `packages/redbox-core/src/configmodels/MenuConfig.ts`) and any branding defaults touched by the feature.
 5. Controllers include unit tests.
@@ -103,15 +93,15 @@ Example payload when issues exist:
 {
 "issues": [
 {
-"id": "controller-sendresp",
+"id": "handler-safe-errors",
 "area": "controllers",
-"rule": "All controller actions use this.sendResp for responses.",
+"rule": "HTTP handlers select safe display errors through the owned response contract.",
 "severity": "major",
-"message": "Controller action uses res.json instead of this.sendResp.",
-"file": "packages/redbox-core/src/controllers/MyController.ts",
+"message": "Handler exposes the original provider error to the client.",
+"file": "packages/redbox-core/src/http/express/institution.ts",
 "lines": "L88-L96",
-"evidence": "res.json({ ok: true })",
-"suggested_fix": "Replace res.json with this.sendResp(res, 200, payload)."
+"evidence": "res.status(500).json(error)",
+"suggested_fix": "Use sendApiErrors with a safe code/title and record the original error in the existing request chronicle."
 }
 ]
 }

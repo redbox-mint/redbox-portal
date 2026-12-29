@@ -1,11 +1,10 @@
+import { fixture } from './identity';
 import assert from 'node:assert/strict';
-import { createServer, type ServerResponse } from 'node:http';
+import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { of } from 'rxjs';
 import { z } from 'zod';
 import {
   BrandingModel,
-  Controllers,
   RoleModel,
   UserModel,
   reportingPrincipal,
@@ -34,23 +33,14 @@ const settings = (name: string) => ({
 });
 
 describe('MCP brand configuration and browser isolation', () => {
-  const globals = ['sails', 'BrandingService', 'User', 'UsersService'] as const;
-  let previous: unknown[];
   let previousFlag: string | undefined;
   beforeEach(() => {
-    previous = globals.map(name => Reflect.get(globalThis, name));
-    previousFlag = process.env.REDBOX_MCP_ENABLED;
-    process.env.REDBOX_MCP_ENABLED = 'true';
-    Reflect.set(globalThis, 'BrandingService', { getBrand: (name: string) => brands[name] });
+    previousFlag = process.env.RBPORTAL_MCP_ENABLED;
+    process.env.RBPORTAL_MCP_ENABLED = 'true';
   });
   afterEach(() => {
-    globals.forEach((name, index) =>
-      previous[index] === undefined
-        ? Reflect.deleteProperty(globalThis, name)
-        : Reflect.set(globalThis, name, previous[index])
-    );
-    if (previousFlag === undefined) delete process.env.REDBOX_MCP_ENABLED;
-    else process.env.REDBOX_MCP_ENABLED = previousFlag;
+    if (previousFlag === undefined) delete process.env.RBPORTAL_MCP_ENABLED;
+    else process.env.RBPORTAL_MCP_ENABLED = previousFlag;
   });
 
   it('requires a canonical brand resource URL and exact requested-brand binding', () => {
@@ -74,56 +64,41 @@ describe('MCP brand configuration and browser isolation', () => {
       alpha: settings('alpha'),
       beta: settings('beta'),
     };
-    const runtime = {
-      config: {
-        mcp: settings('alpha').mcp,
-        brandingAware: (name: string) => {
-          reads++;
-          return configurations[name];
-        },
+    const { host } = fixture({
+      brand(name) {
+        if (!Object.hasOwn(brands, name)) return;
+        reads++;
+        return { id: brands[name].id, name, ...configurations[name] };
       },
-    };
-    Reflect.set(globalThis, 'sails', runtime);
-    assert.deepEqual(brandMcpSettings('alpha'), configurations.alpha);
-    assert.deepEqual(brandMcpSettings('beta'), configurations.beta);
+    });
+    const lookup = (name: unknown) => brandMcpSettings(name, host);
+    assert.deepEqual(lookup('alpha'), configurations.alpha);
+    assert.deepEqual(lookup('beta'), configurations.beta);
     const beforeUnknown = reads;
     for (const name of [undefined, '', 'missing', '../alpha', 'alpha/beta'])
-      assert.equal(brandMcpSettings(name), undefined);
+      assert.equal(lookup(name), undefined);
     assert.equal(reads, beforeUnknown);
     configurations.beta = configurations.alpha;
-    assert.equal(brandMcpSettings('beta'), undefined);
+    assert.equal(lookup('beta'), undefined);
     configurations.beta = settings('beta');
     configurations.beta.mcp.enabled = false;
-    assert.equal(brandMcpSettings('beta'), undefined);
-    assert.ok(brandMcpSettings('alpha'));
-    process.env.REDBOX_MCP_ENABLED = 'false';
-    assert.equal(brandMcpSettings('alpha'), undefined);
+    assert.equal(lookup('beta'), undefined);
+    assert.ok(lookup('alpha'));
+    Object.assign(host, { enabled: false });
+    assert.equal(lookup('alpha'), undefined);
   });
 
   it('keeps discovery caches independent and immediately observes per-brand changes and disablement', async () => {
-    const hook = require('../src/index') as {
-      registerRedboxControllers(): {
-        McpController: { handle(req: unknown, res: unknown): Promise<unknown> };
-      };
-    };
-    const prototype = Controllers.Core.Controller.prototype;
-    const original = Reflect.get(prototype, 'sendResp');
-    Reflect.set(prototype, 'sendResp', (_req: unknown, res: ServerResponse, response: { status: number }) => {
-      res.writeHead(response.status);
-      res.end();
-    });
     const configurations: Record<string, ReturnType<typeof settings>> = {
       alpha: settings('alpha'),
       beta: settings('beta'),
     };
-    Reflect.set(globalThis, 'sails', {
-      config: { brandingAware: (name: string) => configurations[name], reporting: { enabled: true } },
-      services: { reportingservice: {} },
-      log: { info() {} },
+    const { resource } = fixture({
+      brand: name => brands[name] && { id: brands[name].id, name, ...configurations[name] },
     });
     const server = createServer((req, res) => {
       const branding = new URL(req.url!, 'http://localhost').pathname.split('/').at(-2);
-      void hook.registerRedboxControllers().McpController.handle(Object.assign(req, { params: { branding } }), res);
+      void resource(req, res, branding);
     });
     try {
       await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
@@ -161,27 +136,10 @@ describe('MCP brand configuration and browser isolation', () => {
     } finally {
       server.closeAllConnections();
       await new Promise<void>((resolve, reject) => server.close(error => (error ? reject(error) : resolve())));
-      Reflect.set(prototype, 'sendResp', original);
     }
   });
 
   it('returns only the URL brand OAuth registration after refreshing session identity', async () => {
-    const hook = require('../src/index') as {
-      registerRedboxControllers(): {
-        McpSetupController: {
-          status(
-            req: unknown,
-            res: unknown
-          ): Promise<{
-            data?: { connection?: { brand: string; endpoint: string; clients: unknown } };
-            status?: number;
-          }>;
-        };
-      };
-    };
-    const prototype = Controllers.Core.Controller.prototype;
-    const original = Reflect.get(prototype, 'sendResp');
-    Reflect.set(prototype, 'sendResp', (_req: unknown, _res: unknown, response: unknown) => response);
     const configurations: Record<string, ReturnType<typeof settings>> = {
       alpha: settings('alpha'),
       beta: settings('beta'),
@@ -191,41 +149,32 @@ describe('MCP brand configuration and browser isolation', () => {
       brand.roles = [role];
       return role;
     });
-    Reflect.set(globalThis, 'BrandingService', {
-      getBrand: (name: string) => brands[name],
-      getBrandAndPortalPath: (req: { params: { branding: string } }) => `/${req.params.branding}/rdmp`,
-    });
     const user = Object.assign(new UserModel(), { id: 'session-user', username: 'user', type: 'oidc', roles });
-    Reflect.set(globalThis, 'User', { findOne: () => ({ populate: async () => user }) });
-    Reflect.set(globalThis, 'UsersService', { getEffectiveUser: () => of(user) });
-    Reflect.set(globalThis, 'sails', {
-      config: { brandingAware: (name: string) => configurations[name], reporting: { enabled: true } },
-      services: { reportingservice: {} },
+    const { request } = fixture({
+      brand: name => brands[name] && { id: brands[name].id, name, ...configurations[name] },
+      session: req => ({ userId: user.id, brandId: brands[String(req.params.branding)].id, loginUrl: '/login' }),
+      oidcIds: async username => username === user.username ? [user.id] : [],
+      async resolvePrincipal(name, id) {
+        assert.equal(id, user.id);
+        return reportingPrincipal(brands[name], user);
+      },
     });
-    try {
-      const controller = hook.registerRedboxControllers().McpSetupController;
-      for (const branding of ['alpha', 'beta']) {
-        const response = await controller.status(
-          {
-            params: { branding },
-            body: { branding: branding === 'alpha' ? 'beta' : 'alpha' },
-            session: { branding: 'another' },
-            user,
-            isAuthenticated: () => true,
-          },
-          {}
-        );
-        assert.equal(response.data?.connection?.brand, branding);
-        assert.equal(response.data?.connection?.endpoint, configurations[branding].mcp.resourceUrl);
-        assert.deepEqual(response.data?.connection?.clients, configurations[branding].mcpSetup.clients);
-      }
-      assert.equal(
-        (await controller.status({ session: { branding: 'alpha' }, user, isAuthenticated: () => true }, {})).status,
-        404
-      );
-    } finally {
-      Reflect.set(prototype, 'sendResp', original);
+    for (const branding of ['alpha', 'beta']) {
+      const response = await request('status', {
+          params: { branding },
+          body: { branding: branding === 'alpha' ? 'beta' : 'alpha' },
+          session: { branding: 'another' },
+          user,
+          isAuthenticated: () => true,
+        });
+      assert.equal(response.data?.connection?.brand, branding);
+      assert.equal(response.data?.connection?.endpoint, configurations[branding].mcp.resourceUrl);
+      assert.deepEqual(response.data?.connection?.clients, configurations[branding].mcpSetup.clients);
     }
+    assert.equal(
+      (await request('status', { params: {}, session: { branding: 'alpha' }, user, isAuthenticated: () => true })).status,
+      404
+    );
   });
 
   it('withholds connection settings and schema discovery when the principal brand mismatches', async () => {
@@ -242,7 +191,9 @@ describe('MCP brand configuration and browser isolation', () => {
       },
     };
     const other = settings('beta');
-    const response = await connectionSetup(other.mcp, other.mcpSetup, true, ['rdmp'], principal, api);
+    const response = await connectionSetup({
+      linkedAccounts: async () => [], resolve: async () => principal,
+    }, true, other.mcp, other.mcpSetup, true, ['rdmp'], principal, api);
     assert.equal(response.state, 'needs-configuration');
     assert.equal(response.connection, undefined);
     assert.deepEqual(response.recordTypes, []);

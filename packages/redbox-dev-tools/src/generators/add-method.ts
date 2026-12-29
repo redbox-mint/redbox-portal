@@ -1,3 +1,4 @@
+import { VariableDeclarationKind } from 'ts-morph';
 import * as path from 'path';
 import * as fs from 'fs';
 import { Project, QuoteKind, SyntaxKind, ClassDeclaration, Scope } from 'ts-morph';
@@ -20,7 +21,7 @@ export class AddMethodGenerator extends Generator {
   private filePath: string;
   private method: string;
   private route?: string;
-  private http?: string;
+  private readonly http: string;
   private auth?: string[];
   private navigation: NavigationMapping[];
   private languageDefaults: LanguageDefaultEntry[];
@@ -31,6 +32,8 @@ export class AddMethodGenerator extends Generator {
     super(options);
     this.filePath = path.isAbsolute(options.file) ? options.file : path.resolve(this.root, options.file);
     this.method = options.method;
+    if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(this.method) || this.method === 'constructor')
+      throw new Error('Invalid method identifier.');
     this.route = options.route;
     this.http = options.http || 'GET';
     this.auth = options.auth;
@@ -66,6 +69,21 @@ export class AddMethodGenerator extends Generator {
       throw new Error('Could not find a class in the target file');
     }
     this.updateClass(targetClass, isController);
+    if (isController) {
+      const className = targetClass.getNameOrThrow();
+      const prefix = this.filePath.includes(path.join('controllers', 'webservice')) ? 'api-' : '';
+      const name = prefix + path.basename(this.filePath, '.ts') + '-' + this.method;
+      if (!/^[A-Za-z][A-Za-z0-9_-]{0,99}$/.test(name)) throw new Error('Invalid handler name');
+      const variable = sourceFile.getVariableDeclaration('handlers') ??
+        sourceFile.addVariableStatement({ isExported: true, declarationKind: VariableDeclarationKind.Const,
+          declarations: [{ name: 'handlers', initializer: '[]' }] }).getDeclarations()[0];
+      const handlers = variable.getInitializerIfKindOrThrow(SyntaxKind.ArrayLiteralExpression);
+      if (!handlers.getElements().some(item => item.getText().includes(`'${name}'`)))
+        handlers.addElement(`{ name: '${name}', create: (): import('@researchdatabox/redbox-core/extensions').RequestHandler => {
+          const controller = new ${className}();
+          return controller.${this.method}.bind(controller);
+        } }`);
+    }
 
     sourceFile.formatText();
 
@@ -104,7 +122,8 @@ export class AddMethodGenerator extends Generator {
 
     // 3. Update routes and auth if it's a controller and route is provided
     if (isController && this.route) {
-      const trimmedRoute = this.route.trim();
+      const raw = this.route.trim();
+      const trimmedRoute = raw.startsWith('/') ? this.http.toLowerCase() + ' ' + raw : raw;
       if (!trimmedRoute) {
         throw new Error('Route cannot be empty or whitespace.');
       }
@@ -115,7 +134,7 @@ export class AddMethodGenerator extends Generator {
       await updateRoutes({
         project: this.project,
         paths: this.paths,
-        root: this.root,
+        target: 'extension',
         route: trimmedRoute,
         controllerName: controllerName,
         action: this.method,
@@ -176,12 +195,12 @@ export class AddMethodGenerator extends Generator {
           name: this.method,
           scope: Scope.Public,
           isAsync: true,
-          returnType: 'Promise<unknown>',
+          returnType: 'Promise<void>',
           parameters: [
-            { name: 'req', type: 'Sails.Req' },
-            { name: 'res', type: 'Sails.Res' }
+            { name: 'req', type: "Parameters<import('@researchdatabox/redbox-core/extensions').RequestHandler>[0]" },
+            { name: 'res', type: "Parameters<import('@researchdatabox/redbox-core/extensions').RequestHandler>[1]" }
           ],
-          statements: `return this.sendResp(req, res, { data: { message: 'Action ${this.method} in ${klass.getName()}' } });`
+          statements: `res.json({ data: { message: 'Action ${this.method} in ${klass.getName()}' } });`
         });
       } else {
         klass.addMethod({
@@ -193,33 +212,11 @@ export class AddMethodGenerator extends Generator {
             { name: '..._args', type: 'unknown[]' }
           ],
           statements: [
-            `sails.log.verbose(\`\${this.logHeader} ${this.method} called\`);`,
             `return { message: 'Method ${this.method} in ${klass.getName()}' };`
           ]
         });
       }
     }
 
-    // 2. Update _exportedMethods
-    const exportedMethodsProp = klass.getProperty('_exportedMethods');
-    if (exportedMethodsProp) {
-      const initializer = exportedMethodsProp.getInitializerIfKind(SyntaxKind.ArrayLiteralExpression);
-      if (initializer) {
-        if (!initializer.getElements().some((e: any) => e.getText().replace(/['"]/g, '') === this.method)) {
-          initializer.addElement(`'${this.method}'`);
-        }
-      }
-    } else {
-      // Create _exportedMethods if missing
-      const hasInit = !!klass.getMethod('init');
-      const methods = hasInit ? ['init', this.method] : [this.method];
-      klass.addProperty({
-        name: '_exportedMethods',
-        scope: Scope.Protected,
-        hasOverrideKeyword: true,
-        type: 'string[]',
-        initializer: `[${methods.map(m => `'${m}'`).join(', ')}]`
-      });
-    }
   }
 }

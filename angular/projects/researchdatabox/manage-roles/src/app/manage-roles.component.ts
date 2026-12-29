@@ -1,3 +1,4 @@
+import { serverErrorMessage } from '@researchdatabox/portal-ng-common';
 import { Component, Inject, ViewChild, ChangeDetectionStrategy } from '@angular/core';
 import { ModalDirective } from 'ngx-bootstrap/modal';
 import { LoggerService, TranslationService, UserService, BaseComponent, Role, User, SaveResult } from '@researchdatabox/portal-ng-common';
@@ -82,7 +83,7 @@ export class ManageRolesComponent extends BaseComponent {
       if (!result.status) throw new Error(this.translationService.t('admin-roles-save-error'));
       this.selectedRole.description = this.descriptionDraft.trim();
       this.editingDescription = false;
-    } catch { this.saveError = this.translationService.t('admin-roles-save-error'); }
+    } catch (error) { this.saveError = serverErrorMessage(error, this.translationService.t('admin-roles-save-error')); }
     finally { this.saving = false; }
   }
   saveError = '';
@@ -177,11 +178,14 @@ export class ManageRolesComponent extends BaseComponent {
     this.saving = true; this.saveError = '';
     try {
       const result = await this.userService.removeRoleMember(this.selectedRole!.id, this.pendingRemoval.id);
-      if (!result.status) throw new Error('Membership update failed');
+      if (!result.status) {
+        this.saveError = this.translationService.t('admin-roles-save-error');
+        return;
+      }
       this.pendingRemoval.roles = result.roles;
       this.removeMemberModal?.hide();
       await this.loadMembers(this.page);
-    } catch { this.saveError = this.translationService.t('admin-roles-save-error'); }
+    } catch (error) { this.saveError = serverErrorMessage(error, this.translationService.t('admin-roles-save-error')); }
     finally { this.saving = false; }
   }
 
@@ -202,7 +206,7 @@ export class ManageRolesComponent extends BaseComponent {
       return true;
     } catch (error) {
       this.loggerService.error('Failed to update role membership', error);
-      this.saveError = (error as Error)?.message || this.translationService.t('admin-roles-save-error');
+      this.saveError = serverErrorMessage(error, this.translationService.t('admin-roles-save-error'));
       return false;
     } finally {
       this.saving = false;

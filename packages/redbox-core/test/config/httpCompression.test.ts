@@ -1,24 +1,45 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs/promises';
+import path from 'node:path';
+import os from 'node:os';
+import { rateLimit } from 'express-rate-limit';
+import { nothingLogger } from '@researchdatabox/sails-ng-common';
+import { ApplicationRuntime } from '../../src/application';
+import { ExpressHost } from '../../src/http/express/ExpressHost';
+import { PageArtifacts } from '../../src/pages/Artifacts';
+import { mountStaticPageArtifacts } from '../../src/http/express/pageAssets';
+import { pageResponseHeaders } from '../../src/http/express/pageHeaders';
 import express from 'express';
 import { gzipSync } from 'node:zlib';
-import { http } from '../../src/config/http.config';
+
+// The portal has no compression switch. Exercise the installed Express middleware
+// with explicit deployment options, without depending on process-wide settings.
+type Compression = {
+  (options: { filter(req: express.Request, res: express.Response): boolean }): express.RequestHandler;
+  filter(req: express.Request, res: express.Response): boolean;
+};
+const compression: Compression = require('compression');
 
 const request = require('supertest');
 let expect: Chai.ExpectStatic;
 
-describe('HTTP response compression', function () {
-  let originalHttp: unknown;
+describe('Express compression middleware contract', function () {
   const text = 'Compressible portal response. '.repeat(200);
 
   before(async function () { ({ expect } = await import('chai')); });
-  beforeEach(function () {
-    originalHttp = (global as any).sails.config.http;
-    (global as any).sails.config.http = { ...http, compression: { enabled: true } };
-  });
-  afterEach(function () { (global as any).sails.config.http = originalHttp; });
 
-  function app(headers: Record<string, string> = {}, status = 200) {
+  function app(headers: Record<string, string> = {}, status = 200, enabled: boolean | string = true) {
     const server = express();
-    server.use(http.middleware.compress as express.RequestHandler);
+    if (String(enabled) === 'true') {
+      server.use(compression({
+        filter(req, res) {
+          return res.statusCode !== 206 && !req.headers.range &&
+            !res.hasHeader('Content-Disposition') && res.getHeader('X-Accel-Buffering') !== 'no' &&
+            !String(res.getHeader('Content-Type')).startsWith('text/event-stream') &&
+            compression.filter(req, res);
+        },
+      }));
+    }
     server.get('/response', (_req, res) => {
       res.set({ 'Content-Type': 'text/plain', ...headers });
       res.status(status).send(headers['Content-Encoding'] ? gzipSync(text) : text);
@@ -26,38 +47,31 @@ describe('HTTP response compression', function () {
     return server;
   }
 
-  it('defaults off behind the production nginx proxy and on in development, including docker', function () {
-    const modulePath = require.resolve('../../src/config/http.config');
-    const cached = require.cache[modulePath];
-    const previous = process.env.NODE_ENV;
-    try {
-      for (const environment of ['production', 'development', 'docker', undefined]) {
-        if (environment === undefined) delete process.env.NODE_ENV;
-        else process.env.NODE_ENV = environment;
-        delete require.cache[modulePath];
-        expect(require(modulePath).http.compression.enabled, environment || 'unset')
-          .to.equal(environment !== 'production');
-      }
-    } finally {
-      require.cache[modulePath] = cached;
-      if (previous === undefined) delete process.env.NODE_ENV;
-      else process.env.NODE_ENV = previous;
-    }
+  it('negotiates gzip by default and leaves identity requests unchanged', async function () {
+    const server = app();
+    const zipped = await request(server).get('/response').set('Accept-Encoding', 'gzip').expect(200);
+    expect(zipped.headers['content-encoding']).to.equal('gzip');
+    expect(zipped.text).to.equal(text);
+    const plain = await request(server).get('/response').set('Accept-Encoding', 'identity').expect(200);
+    expect(plain.headers['content-encoding']).to.equal(undefined);
+    expect(plain.text).to.equal(text);
   });
 
-  it('honors explicit nested Sails environment overrides in either direction', async function () {
+  it('honors explicit boolean and string compression options', async function () {
     for (const enabled of [true, 'true', false, 'false']) {
-      (global as any).sails.config.http.compression.enabled = enabled;
-      const response = await request(app()).get('/response').set('Accept-Encoding', 'gzip');
+      const response = await request(app({}, 200, enabled)).get('/response').set('Accept-Encoding', 'gzip');
       expect(response.headers['content-encoding']).to.equal(String(enabled) === 'true' ? 'gzip' : undefined);
       expect(response.text).to.equal(text);
     }
   });
 
-  it('runs before routing and all static handlers', function () {
-    for (const handler of ['router', 'hookStaticAssets', 'brandingAndPortalAwareStaticRouter', 'www']) {
-      expect(http.middleware.order.indexOf('compress')).to.be.lessThan(http.middleware.order.indexOf(handler));
-    }
+
+  it('compresses a response from a nested Express router', async function () {
+    const parent = express();
+    parent.use('/nested', app());
+    const response = await request(parent).get('/nested' + '/response').set('Accept-Encoding', 'gzip').expect(200);
+    expect(response.headers['content-encoding']).to.equal('gzip');
+    expect(response.text).to.equal(text);
   });
 
   it('negotiates gzip, varies by encoding and preserves security/session/cache headers', async function () {
@@ -79,19 +93,19 @@ describe('HTTP response compression', function () {
     const identity = await request(app()).get('/response').set('Accept-Encoding', 'identity');
     expect(identity.headers['content-encoding']).to.equal(undefined);
     expect(identity.headers.vary).to.include('Accept-Encoding');
-    (global as any).sails.config.http.compression.enabled = false;
-    const disabled = await request(app()).get('/response').set('Accept-Encoding', 'gzip');
+    const disabled = await request(app({}, 200, false)).get('/response').set('Accept-Encoding', 'gzip');
     expect(disabled.headers['content-encoding']).to.equal(undefined);
     expect(disabled.text).to.equal(text);
   });
 
-  for (const headers of [
+  const exclusions: Record<string, string>[] = [
     { 'Content-Type': 'text/event-stream' },
     { 'Content-Disposition': 'attachment; filename="export.csv"' },
     { 'X-Accel-Buffering': 'no' },
     { 'Cache-Control': 'no-transform' },
     { 'Content-Type': 'image/png' },
-  ]) {
+  ];
+  for (const headers of exclusions) {
     it(`leaves ${JSON.stringify(headers)} uncompressed`, async function () {
       const response = await request(app(headers)).get('/response').set('Accept-Encoding', 'gzip');
       expect(response.headers['content-encoding']).to.equal(undefined);
@@ -107,4 +121,53 @@ describe('HTTP response compression', function () {
       .set('Accept-Encoding', 'gzip').set('Range', 'bytes=0-100');
     expect(ranged.headers['content-encoding']).to.equal(undefined);
   });
+});
+
+describe('ExpressHost static delivery with and without deployment middleware', function () {
+  for (const rootContext of ['', '/nested/portal']) {
+    for (const withMiddleware of [false, true]) {
+      it(`checks compression and the fourth request at ${rootContext || '/'} with middleware ${withMiddleware}`, async function () {
+        this.timeout(15000);
+        const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'host-delivery-'));
+        const content = 'body { color: navy; }\n'.repeat(256);
+        const owner = { config: {}, log: nothingLogger };
+        const host = new ExpressHost(new ApplicationRuntime(owner), {
+          owner,
+          hostname: '127.0.0.1',
+          port: 0,
+          rootContext,
+          prepare: async router => {
+            if (withMiddleware) {
+              router.use(rateLimit({ windowMs: 60000, limit: 3 }) as unknown as express.RequestHandler);
+              router.use(compression({ filter: compression.filter }));
+            }
+            router.use(pageResponseHeaders({ sessionMaxAgeMs: 600000 }));
+            mountStaticPageArtifacts(router, new PageArtifacts([directory], [directory]));
+          },
+        });
+        try {
+          await fs.writeFile(path.join(directory, 'delivery.css'), content);
+          await host.initialize();
+          await host.activate();
+          const url = `http://127.0.0.1:${host.address()!.port}${rootContext}/delivery.css`;
+          for (let index = 0; index < 4; index++) {
+            const encoding = index === 1 ? 'identity' : 'gzip';
+            const response = await fetch(url, { headers: { 'Accept-Encoding': encoding, Connection: 'close' } });
+            const bytes = await response.text();
+            if (withMiddleware && index === 3) {
+              assert.equal(response.status, 429);
+              assert.notEqual(bytes, content);
+            } else {
+              assert.equal(response.status, 200);
+              assert.equal(response.headers.get('content-encoding'), withMiddleware && encoding === 'gzip' ? 'gzip' : null);
+              assert.equal(response.headers.get('cache-control'), 'no-cache');
+              assert.equal(bytes, content);
+            }
+          }
+        } finally {
+          try { await host.stop(); } finally { await fs.rm(directory, { recursive: true, force: true }); }
+        }
+      });
+    }
+  }
 });

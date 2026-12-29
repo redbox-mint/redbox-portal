@@ -63,18 +63,54 @@ export const auth: any = {
     fs.rmSync(tempRoot, { recursive: true, force: true });
   });
 
+  it('defaults a bare route to GET and emits a callable native handler', async function () {
+    this.timeout(30000);
+    const ts = require('typescript') as typeof import('typescript');
+    const file = path.join(coreTypesRoot, 'src', 'controllers', 'StatusController.ts');
+    fs.writeFileSync(file, 'export class Status {}\n');
+    const paths = pathsModule.resolvePaths({ root: tempRoot });
+    await new addMethodGeneratorModule.AddMethodGenerator({
+      file, method: 'show', route: '/status', root: tempRoot, paths,
+    }).generate();
+
+    // Resolve the same public package exports as the dev-tools consumer.
+    const scope = path.join(tempRoot, 'node_modules', '@researchdatabox');
+    fs.mkdirSync(scope, { recursive: true });
+    fs.symlinkSync(path.dirname(require.resolve('@researchdatabox/redbox-core/package.json')),
+      path.join(scope, 'redbox-core'), 'junction');
+    const entry = path.join(coreTypesRoot, 'src', 'registration.ts');
+    fs.writeFileSync(entry, `
+      import type { RedboxExtension } from '@researchdatabox/redbox-core/extensions';
+      import { handlers } from './controllers/StatusController';
+      import { routes } from './config/extensionRoutes';
+      export const registration = { apiVersion: 1, handlers, routes } satisfies RedboxExtension;
+    `);
+    const outDir = path.join(tempRoot, 'compiled');
+    const program = ts.createProgram([entry], {
+      strict: true, skipLibCheck: true, target: ts.ScriptTarget.ES2022,
+      module: ts.ModuleKind.NodeNext, moduleResolution: ts.ModuleResolutionKind.NodeNext,
+      rootDir: path.dirname(entry), outDir, noEmitOnError: true,
+    });
+    const emitted = program.emit();
+    const diagnostics = [...ts.getPreEmitDiagnostics(program), ...emitted.diagnostics];
+    expect(diagnostics.map(d => ts.flattenDiagnosticMessageText(d.messageText, '\n'))).to.deep.equal([]);
+    const { registration } = require(path.join(outDir, 'registration.js'));
+    expect(registration.routes).to.have.length(1);
+    expect(registration.handlers).to.have.length(1);
+    const [factory] = registration.handlers;
+    expect(factory.name).to.equal('StatusController-show');
+    expect(registration.routes[0]).to.include({ method: 'get', path: '/status', handler: factory.name });
+    const responses: unknown[] = [];
+    await factory.create()({}, { json: (value: unknown) => responses.push(value) }, () => {});
+    expect(responses).to.deep.equal([{ data: { message: 'Action show in Status' } }]);
+  });
+
   it('should add a method to an existing controller', async () => {
     const controllerPath = path.join(coreTypesRoot, 'src', 'controllers', 'TestController.ts');
     fs.writeFileSync(
       controllerPath,
       `
-export namespace Controllers {
-  export class Test extends controllers.Core.Controller {
-    protected override _exportedMethods: string[] = [
-      'init'
-    ];
-    public init(): void {}
-  }
+export class Test {
 }
 `
     );
@@ -94,16 +130,18 @@ export namespace Controllers {
     const content = fs.readFileSync(controllerPath, 'utf-8');
     // console.log('CONTENT:', content);
     expect(content).to.contain('newMethod');
-    expect(content).to.contain('this.sendResp(req, res');
+    expect(content).to.contain('TestController-newMethod');
+    expect(content).to.contain('res.json(');
 
-    const routesContent = fs.readFileSync(path.join(coreTypesRoot, 'src', 'config', 'routes.config.ts'), 'utf-8');
-    expect(routesContent).to.contain("'get /new-route': 'TestController.newMethod'");
+    const routesContent = fs.readFileSync(path.join(coreTypesRoot, 'src', 'config', 'extensionRoutes.ts'), 'utf-8');
+    expect(routesContent).to.contain('/new-route');
+    expect(routesContent).to.contain('TestController-newMethod');
 
     const authContent = fs.readFileSync(path.join(coreTypesRoot, 'src', 'config', 'auth.config.ts'), 'utf-8');
     expect(authContent).to.contain("{ path: '/new-route', role: 'Admin', can_read: true }");
 
     const indexContent = fs.readFileSync(path.join(coreTypesRoot, 'src', 'controllers', 'index.ts'), 'utf-8');
-    expect(indexContent).to.contain("import * as TestControllerModule from './TestController'");
+    expect(indexContent).to.contain("export * as TestControllerModule from './TestController'");
   });
 
   it('should add a method to an existing service', async () => {
@@ -111,13 +149,7 @@ export namespace Controllers {
     fs.writeFileSync(
       servicePath,
       `
-export namespace Services {
-  export class Test extends services.Core.Service {
-    protected override _exportedMethods: string[] = [
-      'init'
-    ];
-    public init(): void {}
-  }
+export class Test {
 }
 `
     );
@@ -134,9 +166,9 @@ export namespace Services {
 
     const content = fs.readFileSync(servicePath, 'utf-8');
     expect(content).to.contain('newServiceMethod');
-    expect(content).to.contain('sails.log.verbose');
+    expect(content).to.contain('Method newServiceMethod in Test');
 
     const indexContent = fs.readFileSync(path.join(coreTypesRoot, 'src', 'services', 'index.ts'), 'utf-8');
-    expect(indexContent).to.contain("import * as TestServiceModule from './TestService'");
+    expect(indexContent).to.contain("export * as TestServiceModule from './TestService'");
   });
 });

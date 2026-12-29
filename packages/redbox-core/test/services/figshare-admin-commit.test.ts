@@ -5,18 +5,9 @@ import { buffer } from 'node:stream/consumers';
 import axios from 'axios';
 import { Long, MongoClient, type Db } from 'mongodb';
 import { FigsharePublishing } from '../../src/configmodels/FigsharePublishing';
-import { figshareAdmin } from '../../src/services/figshare-v2/admin';
-import { applyFigshareAdmin, figshareAdminOutcome, reviewFigshareAdmin } from '../../src/services/figshare-v2/admin-commit';
 import type { FigshareAdminPrincipal } from '../../src/services/figshare-v2/admin-decision';
-import { inspectFigshareAdmin, loadAdminView } from '../../src/services/figshare-v2/admin-inspection';
-import { adminClient } from '../../src/services/figshare-v2/admin-record';
-import { mirrorManagedAssets } from '../../src/services/figshare-v2/managed-assets';
-import { adminPreviews } from '../../src/services/figshare-v2/admin-preview';
 import { MongoFigshareAdminPreviewStore } from '../../src/services/figshare-v2/admin-preview-store';
-import { figshareLiveSummary } from '../../src/services/figshare-v2/status';
-import { runFigshareWorker } from '../../src/services/figshare-v2/worker';
-import { FigshareSyncStore } from '../../src/services/figshare-v2/sync-store';
-import { adminOids as ids, installFigshareAdminFixture } from '../fixtures/figshare-admin.fixtures';
+import { adminOids as ids, installFigshareAdminFixture } from './figshare-v2/administration';
 
 const mongoDescribe = process.env.FIGSHARE_TEST_MONGO_URI ? describe : describe.skip;
 mongoDescribe('Guarded Figshare corrections', function () {
@@ -28,15 +19,15 @@ mongoDescribe('Guarded Figshare corrections', function () {
   let store: MongoFigshareAdminPreviewStore;
   const oid = ids.metadata;
   const reason = 'Support case 105';
-  const resume = async (actor = principal, id: string = oid) => (await adminPreviews(actor, id).create({
-    action: 'resume', snapshot: (await loadAdminView(actor, id)).snapshot, reason, arguments: {}, acknowledgements: {}
+  const resume = async (actor = principal, id: string = oid) => (await f.operations.adminPreviews(actor, id).create({
+    action: 'resume', snapshot: (await f.operations.loadAdminView(actor, id)).snapshot, reason, arguments: {}, acknowledgements: {}
   })).previewId;
-  const link = async () => (await adminPreviews(principal, ids.noRow).create({
-    action: 'link', snapshot: (await loadAdminView(principal, ids.noRow)).snapshot, reason,
+  const link = async () => (await f.operations.adminPreviews(principal, ids.noRow).create({
+    action: 'link', snapshot: (await f.operations.loadAdminView(principal, ids.noRow)).snapshot, reason,
     arguments: { articleId: '55', ownerId: '101' }, acknowledgements: {}
   })).previewId;
-  const publication = async () => (await adminPreviews(principal, ids.publication).create({
-    action: 'confirm-publication-return', snapshot: (await loadAdminView(principal, ids.publication)).snapshot,
+  const publication = async () => (await f.operations.adminPreviews(principal, ids.publication).create({
+    action: 'confirm-publication-return', snapshot: (await f.operations.loadAdminView(principal, ids.publication)).snapshot,
     reason, arguments: {}, acknowledgements: { permanentReturn: true }
   })).previewId;
   const row = async (id: string = oid) => {
@@ -44,8 +35,8 @@ mongoDescribe('Guarded Figshare corrections', function () {
     assert.ok(state);
     return state;
   };
-  const apply = (previewId: string) => applyFigshareAdmin(principal, oid, previewId);
-  const outcome = (previewId: string) => figshareAdminOutcome(principal, oid, previewId);
+  const apply = (previewId: string) => f.operations.applyFigshareAdmin(principal, oid, previewId);
+  const outcome = (previewId: string) => f.operations.figshareAdminOutcome(principal, oid, previewId);
   const success = (correctionRef: string) => ({ state: 'applied', correctionRef, effect: 'sync_queued' });
   const stale = { state: 'rejected', code: 'stale_snapshot' };
 
@@ -90,8 +81,8 @@ mongoDescribe('Guarded Figshare corrections', function () {
     f.services.AppConfigService.getAppConfigurationForBrand = name => ({
       figsharePublishing: name === f.other.name ? otherConfig : f.config
     });
-    const review = async (actor: FigshareAdminPrincipal, id: string) => reviewFigshareAdmin(actor, id, {
-      action: 'link', snapshot: (await inspectFigshareAdmin(actor, id)).snapshot, reason,
+    const review = async (actor: FigshareAdminPrincipal, id: string) => f.operations.reviewFigshareAdmin(actor, id, {
+      action: 'link', snapshot: (await f.operations.inspectFigshareAdmin(actor, id)).snapshot, reason,
       arguments: { articleId: '55' }, acknowledgements: {}
     });
     const firstReview = await review(principal, ids.noRow);
@@ -117,12 +108,12 @@ mongoDescribe('Guarded Figshare corrections', function () {
       }
       return getMeta(id);
     };
-    const results = await Promise.all([applyFigshareAdmin(principal, ids.noRow, firstReview.previewId),
-      applyFigshareAdmin(second, ids.other, secondReview.previewId)]);
+    const results = await Promise.all([f.operations.applyFigshareAdmin(principal, ids.noRow, firstReview.previewId),
+      f.operations.applyFigshareAdmin(second, ids.other, secondReview.previewId)]);
     assert.equal(waiting.size, 2);
     assert.equal(results.filter(result => result.state === 'applied').length, 1);
     assert.ok(results.some(result => result.state === 'rejected' && result.code === 'duplicate_binding'));
-    const rows = await f.store.collection.find({ articleId: '55' }).toArray();
+    const rows = await f.collection.find({ articleId: '55' }).toArray();
     assert.equal(rows.length, 1);
     assert.equal(rows[0].namespaceKey, f.config.connection.baseUrl);
     assert.equal(rows[0].bindingConflict, undefined);
@@ -137,7 +128,7 @@ mongoDescribe('Guarded Figshare corrections', function () {
         state.articleId = '55';
       });
     }, 3);
-    assert.deepEqual(await applyFigshareAdmin(principal, ids.noRow, previewId), { state: 'rejected', code: 'duplicate_binding' });
+    assert.deepEqual(await f.operations.applyFigshareAdmin(principal, ids.noRow, previewId), { state: 'rejected', code: 'duplicate_binding' });
     assert.equal((await row(ids.noRow)).binding, undefined);
     assert.equal((await row(ids.other)).namespaceKey, f.config.connection.baseUrl);
   });
@@ -156,11 +147,11 @@ mongoDescribe('Guarded Figshare corrections', function () {
         $set: { namespace, articleId, binding: { namespace, articleId, accountId: '1', ownerId: '101' }, nextActionAt: 1 }
       });
     }
-    const log = f.services.sails.log.error;
-    await f.store.ensureIndexes();
+    const log = f.services.environment.log.error;
+    await f.maintain();
     assert.match(String(log.firstCall.args[0]), /bindingConflict=true/);
     const indexed = await raw.find().sort({ oid: 1 }).toArray();
-    await f.store.ensureIndexes();
+    await f.maintain();
     assert.deepEqual(await raw.find().sort({ oid: 1 }).toArray(), indexed);
     for (const [id, namespace, articleId] of legacy) {
       const saved = await row(id);
@@ -176,7 +167,7 @@ mongoDescribe('Guarded Figshare corrections', function () {
       assert.equal(await f.store.claimAdmin(id, f.home.id, saved.revision, 'admin', 1000), null);
       await assert.rejects(f.store.request(id, 'sync'), /binding conflict/);
     }
-    assert.equal((await inspectFigshareAdmin(principal, ids.observed)).actionBlocks.relink, 'evidence_unmet');
+    assert.equal((await f.operations.inspectFigshareAdmin(principal, ids.observed)).actionBlocks.relink, 'evidence_unmet');
   });
 
   it('admits one of sixteen duplicate submits and returns the same correction on replay', async () => {
@@ -199,11 +190,11 @@ mongoDescribe('Guarded Figshare corrections', function () {
     assert.equal(entry.actor, principal.user.username);
     assert.equal(entry.action, 'resume');
     assert.deepEqual(f.requests.map(r => r.path), ['/account', '/account']);
-    const history = (await inspectFigshareAdmin(principal, oid)).history.corrections[0];
+    const history = (await f.operations.inspectFigshareAdmin(principal, oid)).history.corrections[0];
     assert.equal(history.correctionRef, previewId);
     assert.equal(history.reason, reason);
     assert.equal(history.legacy, false);
-    const summary = JSON.stringify(await figshareLiveSummary(oid, (await f.records.findOne({ redboxOid: oid }))!));
+    const summary = JSON.stringify(await f.operations.figshareLiveSummary(oid, (await f.records.findOne({ redboxOid: oid }))!));
     assert.ok(!summary.includes(reason) && !summary.includes(previewId));
   });
 
@@ -211,13 +202,13 @@ mongoDescribe('Guarded Figshare corrections', function () {
     const other = { ...principal, user: f.users.viewer };
     await f.records.updateOne({ redboxOid: oid }, { $set: { 'authorization.edit': ['viewer', 'admin'] } });
     const [first, second] = await Promise.all([resume(), resume(other)]);
-    const results = await Promise.all([apply(first), applyFigshareAdmin(other, oid, second)]);
+    const results = await Promise.all([apply(first), f.operations.applyFigshareAdmin(other, oid, second)]);
     assert.deepEqual(results.map(r => r.state).sort(), ['applied', 'rejected']);
     const saved = await row();
     assert.equal(saved.work.sync.requested, 2);
     assert.equal(saved.corrections?.length, 1);
     assert.equal(saved.corrections[0].correctionRef, results[0].state === 'applied' ? first : second);
-    assert.deepEqual(await figshareAdminOutcome(other, oid, first), { state: 'unresolved' });
+    assert.deepEqual(await f.operations.figshareAdminOutcome(other, oid, first), { state: 'unresolved' });
   });
 
   it('takes exactly one exclusive first lease and refuses a stale absence after release', async () => {
@@ -233,7 +224,7 @@ mongoDescribe('Guarded Figshare corrections', function () {
   it('leaves only an inert first row on provider refusal and requires a fresh review to bind', async () => {
     const previewId = await link();
     f.remote.articles.target.account_id = 202;
-    assert.deepEqual(await applyFigshareAdmin(principal, ids.noRow, previewId), { state: 'rejected', code: 'owner_mismatch' });
+    assert.deepEqual(await f.operations.applyFigshareAdmin(principal, ids.noRow, previewId), { state: 'rejected', code: 'owner_mismatch' });
     const empty = await row(ids.noRow);
     assert.equal(empty.leaseOwner, null);
     assert.equal(empty.nextActionAt, null);
@@ -246,20 +237,25 @@ mongoDescribe('Guarded Figshare corrections', function () {
     assert.equal(await f.store.dispatchClaim(ids.noRow), false);
     f.config.processing.enabled = true;
     const noWork = (): never => assert.fail('An inert row cannot start provider work');
+    const { createFigshareWorker } = require('../../src/integrations/figshare/worker');
+    const { runFigshareWorker } = createFigshareWorker({
+      ...f.deps, recordType: noWork, workflowStep: noWork, eligible: noWork, assets: {}, embargo: noWork,
+      audit: { startFigshareAudit: noWork, completeFigshareAudit: noWork, failFigshareAudit: noWork }, queue: { now: noWork, scheduleUnique: noWork },
+    });
     await runFigshareWorker({ makeClient: noWork, syncMetadata: noWork },
       { attrs: { data: { oid: ids.noRow, brandId: f.home.id } } }, f.store);
     assert.deepEqual(await row(ids.noRow), empty);
     f.remote.articles.target.account_id = 101;
-    assert.equal((await applyFigshareAdmin(principal, ids.noRow, previewId)).state, 'rejected');
-    assert.equal((await applyFigshareAdmin(principal, ids.noRow, await link())).state, 'applied');
+    assert.equal((await f.operations.applyFigshareAdmin(principal, ids.noRow, previewId)).state, 'rejected');
+    assert.equal((await f.operations.applyFigshareAdmin(principal, ids.noRow, await link())).state, 'applied');
     assert.equal((await row(ids.noRow)).work.observe.requested, 1);
   });
 
   for (const action of ['link', 'relink'] as const) {
     it(`rejects a changed provider owner on ${action} when no owner was supplied`, async () => {
       const id = action === 'link' ? ids.noRow : ids.observed;
-      const reviews = adminPreviews(principal, id);
-      const common = { snapshot: (await loadAdminView(principal, id)).snapshot, reason, arguments: { articleId: '55' } };
+      const reviews = f.operations.adminPreviews(principal, id);
+      const common = { snapshot: (await f.operations.loadAdminView(principal, id)).snapshot, reason, arguments: { articleId: '55' } };
       const { previewId } = await reviews.create(action === 'link' ? { ...common, action, acknowledgements: {} } :
         { ...common, action, acknowledgements: { changeBinding: true } });
       const ready = await reviews.lookup(previewId);
@@ -269,7 +265,7 @@ mongoDescribe('Guarded Figshare corrections', function () {
       });
       const before = await f.store.get(id);
       f.remote.articles.target.account_id = 202;
-      assert.deepEqual(await applyFigshareAdmin(principal, id, previewId), stale);
+      assert.deepEqual(await f.operations.applyFigshareAdmin(principal, id, previewId), stale);
       const saved = await row(id);
       assert.deepEqual(saved.binding, before?.binding);
       assert.equal(saved.work.observe.requested, before?.work.observe.requested ?? 0);
@@ -281,8 +277,8 @@ mongoDescribe('Guarded Figshare corrections', function () {
   it('refuses a link review without remote owner evidence', async () => {
     const id = ids.noRow;
     delete f.remote.articles.target.account_id;
-    await assert.rejects(adminPreviews(principal, id).create({
-      action: 'link', snapshot: (await loadAdminView(principal, id)).snapshot, reason,
+    await assert.rejects(f.operations.adminPreviews(principal, id).create({
+      action: 'link', snapshot: (await f.operations.loadAdminView(principal, id)).snapshot, reason,
       arguments: { articleId: '55' }, acknowledgements: {}
     }), /evidence_unmet/);
     assert.equal(await f.store.get(id), null);
@@ -293,8 +289,8 @@ mongoDescribe('Guarded Figshare corrections', function () {
     f.remote.failures.set('/account', { status: 301, location: '/account/', body: {} });
     f.remote.failures.set('/account/', { status: 200, body: f.remote.account });
     const command = { action: 'resume', username: 'admin', oid } as const;
-    await figshareAdmin(command);
-    await figshareAdmin({ ...command, apply: true });
+    await f.operations.figshareAdmin(command);
+    await f.operations.figshareAdmin({ ...command, apply: true });
     assert.equal((await row()).work.sync.requested, 2);
     assert.deepEqual(f.requests.map(r => r.path), Array(3).fill(['/account', '/account/']).flat());
   });
@@ -302,7 +298,7 @@ mongoDescribe('Guarded Figshare corrections', function () {
   it('rejects resource-changing redirects in both CLI verification stages', async () => {
     f.remote.failures.set('/account', { status: 301, location: '/account/articles/55', body: {} });
     for (const apply of [false, true])
-      await assert.rejects(figshareAdmin({ action: 'resume', username: 'admin', oid, apply }), /HTTP request failed/);
+      await assert.rejects(f.operations.figshareAdmin({ action: 'resume', username: 'admin', oid, apply }), /HTTP request failed/);
     assert.deepEqual(f.requests.map(r => r.path), ['/account', '/account']);
     assert.equal((await row()).corrections, undefined);
   });
@@ -358,13 +354,13 @@ mongoDescribe('Guarded Figshare corrections', function () {
             break;
           case 'binding':
             // Exercise the full evidence filter, including a change without a revision bump.
-            await f.store.collection.updateOne({ oid }, { $set: { 'binding.ownerId': '202' } });
+            await f.collection.updateOne({ oid }, { $set: { 'binding.ownerId': '202' } });
             break;
           case 'source import':
             await f.store.importSource(oid, f.home.id, { ...f.intent, generation: 18 });
             break;
           case 'worker takeover':
-            await f.store.collection.updateOne({ oid }, { $set: { leaseUntil: 0, nextActionAt: Date.now() } });
+            await f.collection.updateOne({ oid }, { $set: { leaseUntil: 0, nextActionAt: Date.now() } });
             assert.ok(await f.store.claim(oid, f.home.id, 'worker', 60000));
         }
       }, 2);
@@ -391,7 +387,7 @@ mongoDescribe('Guarded Figshare corrections', function () {
 
   it('treats a matching CLI correction as a conflict, never as this preview’s effect', async () => {
     const previewId = await resume();
-    await figshareAdmin({ action: 'resume', username: 'admin', oid, apply: true });
+    await f.operations.figshareAdmin({ action: 'resume', username: 'admin', oid, apply: true });
     assert.deepEqual(await apply(previewId), stale);
     assert.deepEqual(await outcome(previewId), stale);
     const saved = await row();
@@ -409,10 +405,10 @@ mongoDescribe('Guarded Figshare corrections', function () {
         Object.assign(f.remote.articles.publication, { is_public: true, published_date: '2026-05-01', version: 4 });
       }, mode === 'cli' ? 1 : 2);
       if (mode === 'cli') {
-        await assert.rejects(figshareAdmin({ action: 'reset-publish', oid: id, username: 'admin', apply: true,
+        await assert.rejects(f.operations.figshareAdmin({ action: 'reset-publish', oid: id, username: 'admin', apply: true,
           confirmedReturn: before.publish!.submittedAt }), /published the article/);
       } else {
-        assert.deepEqual(await applyFigshareAdmin(principal, id, previewId), { state: 'rejected', code: 'newer_version_visible' });
+        assert.deepEqual(await f.operations.applyFigshareAdmin(principal, id, previewId), { state: 'rejected', code: 'newer_version_visible' });
       }
       const saved = await row(id);
       assert.deepEqual(saved.publish, before.publish);
@@ -437,7 +433,7 @@ mongoDescribe('Guarded Figshare corrections', function () {
         return config;
       });
       try {
-        const attempt = applyFigshareAdmin(principal, id, previewId);
+        const attempt = f.operations.applyFigshareAdmin(principal, id, previewId);
         if (change === 'permission') await assert.rejects(attempt, /record_not_found/);
         else if (change === 'disabled') await assert.rejects(attempt, /forbidden_role/);
         else assert.deepEqual(await attempt, stale);
@@ -455,11 +451,11 @@ mongoDescribe('Guarded Figshare corrections', function () {
     const id = ids.publication;
     const previewId = await publication();
     duringLease(id, async () => { Object.assign(f.remote.articles.publication, { status: 'curating' }); });
-    assert.deepEqual(await applyFigshareAdmin(principal, id, previewId), { state: 'rejected', code: 'curation_locked' });
+    assert.deepEqual(await f.operations.applyFigshareAdmin(principal, id, previewId), { state: 'rejected', code: 'curation_locked' });
     Object.assign(f.remote.articles.publication, { status: 'private' });
     const before = await row(id);
     const next = await publication();
-    assert.deepEqual(await applyFigshareAdmin(principal, id, next),
+    assert.deepEqual(await f.operations.applyFigshareAdmin(principal, id, next),
       { state: 'applied', correctionRef: next, effect: 'publication_cleared' });
     const saved = await row(id);
     assert.equal(saved.publish, undefined);
@@ -469,7 +465,7 @@ mongoDescribe('Guarded Figshare corrections', function () {
   });
 
   const settlementInput = async () => ({
-    action: 'confirm-metadata-settlement', snapshot: (await loadAdminView(principal, oid)).snapshot, reason,
+    action: 'confirm-metadata-settlement', snapshot: (await f.operations.loadAdminView(principal, oid)).snapshot, reason,
     arguments: {}, acknowledgements: { workerStopped: true, providerConfirmed: true }
   } as const);
 
@@ -489,10 +485,10 @@ mongoDescribe('Guarded Figshare corrections', function () {
   });
 
   it('preserves a replacement PUT arriving during leased settlement verification without a revision change', async () => {
-    const { previewId } = await adminPreviews(principal, oid).create(await settlementInput());
+    const { previewId } = await f.operations.adminPreviews(principal, oid).create(await settlementInput());
     const before = await row();
     duringLease(oid, async () => {
-      await f.store.collection.updateOne({ oid }, { $set: { 'pendingMetadata.attempt': 'replacement' } });
+      await f.collection.updateOne({ oid }, { $set: { 'pendingMetadata.attempt': 'replacement' } });
     });
     assert.deepEqual(await apply(previewId), stale);
     const saved = await row();
@@ -503,7 +499,7 @@ mongoDescribe('Guarded Figshare corrections', function () {
   });
 
   it('records the exact settled attempt and its attestations with one new comparison', async () => {
-    const entry = await adminPreviews(principal, oid).create(await settlementInput());
+    const entry = await f.operations.adminPreviews(principal, oid).create(await settlementInput());
     const before = await row();
     assert.deepEqual(await apply(entry.previewId), success(entry.previewId));
     const saved = await row();
@@ -516,32 +512,32 @@ mongoDescribe('Guarded Figshare corrections', function () {
 
   it('resolves a reviewed receipt, retaining file evidence only in restricted history', async () => {
     const id = ids.upload;
-    const inspected = await inspectFigshareAdmin(principal, id);
-    const { previewId } = await adminPreviews(principal, id).create({
+    const inspected = await f.operations.inspectFigshareAdmin(principal, id);
+    const { previewId } = await f.operations.adminPreviews(principal, id).create({
       action: 'resume-upload', snapshot: inspected.snapshot, reason,
       arguments: { receiptRef: inspected.receipts[0].receiptRef, fileId: '91' }, acknowledgements: { uploaderStopped: true }
     });
-    const preview = await adminPreviews(principal, id).lookup(previewId);
+    const preview = await f.operations.adminPreviews(principal, id).lookup(previewId);
     assert.ok(preview?.state === 'ready' && preview.review.file);
     assert.equal(preview.review.file.fileId, '91');
     assert.ok(Object.isFrozen(preview.review.file));
-    assert.deepEqual(await applyFigshareAdmin(principal, id, previewId), success(previewId));
+    assert.deepEqual(await f.operations.applyFigshareAdmin(principal, id, previewId), success(previewId));
     const saved = await row(id);
     assert.equal(saved.receipts[0].resumeApproved, true);
     assert.equal(saved.corrections?.[0].fileId, '91');
     assert.equal(saved.corrections?.[0].receiptKey, f.receipt.key);
-    assert.ok(!JSON.stringify(await inspectFigshareAdmin(principal, id)).includes(f.receipt.key));
+    assert.ok(!JSON.stringify(await f.operations.inspectFigshareAdmin(principal, id)).includes(f.receipt.key));
   });
 
   it('resumes the reviewed file in the worker and sends only the remaining multipart bytes', async () => {
     const id = ids.upload;
-    const inspected = await inspectFigshareAdmin(principal, id);
-    const { previewId } = await reviewFigshareAdmin(principal, id, {
+    const inspected = await f.operations.inspectFigshareAdmin(principal, id);
+    const { previewId } = await f.operations.reviewFigshareAdmin(principal, id, {
       action: 'resume-upload', snapshot: inspected.snapshot, reason,
       arguments: { receiptRef: inspected.receipts[0].receiptRef, fileId: '91' }, acknowledgements: { uploaderStopped: true }
     });
-    assert.deepEqual(await applyFigshareAdmin(principal, id, previewId), success(previewId));
-    const { config, record } = await loadAdminView(principal, id);
+    assert.deepEqual(await f.operations.applyFigshareAdmin(principal, id, previewId), success(previewId));
+    const { config, record } = await f.operations.loadAdminView(principal, id);
     assert.ok(config);
     const bytes = Buffer.from('synthetic attachment');
     const upload = config.connection.baseUrl + '/upload/91';
@@ -551,7 +547,7 @@ mongoDescribe('Guarded Figshare corrections', function () {
       { partNo: 2, startOffset: 5, endOffset: 9, status: 'completed' },
       { partNo: 3, startOffset: 10, endOffset: bytes.length - 1, status: 'PENDING' }
     ] } });
-    const provider = adminClient(record, config);
+    const provider = f.operations.adminClient(record, config);
     provider.listArticleFiles = async () => [f.remote.file];
     const sent: string[] = [];
     provider.uploadFilePart = async (url, part, stream) => {
@@ -568,16 +564,15 @@ mongoDescribe('Guarded Figshare corrections', function () {
       getMetaData: async () => ({ contentLength: bytes.length }),
       getStream: async () => Readable.from(bytes), delete: async () => {}
     };
-    const previous = Reflect.get(globalThis, 'StorageManagerService');
-    Reflect.set(globalThis, 'StorageManagerService', { disk: () => disk, stagingDisk: () => disk });
-    try {
-      Object.assign(sails.config, { record: { datastreamService: 'attachments' } });
-      Reflect.set(sails, 'services', { attachments: { getDatastream: async () => ({ readstream: Readable.from(bytes) }) } });
-      await mirrorManagedAssets(provider, config, record, '54', await row(id), change => f.store.change(id, change));
-    } finally {
-      if (previous === undefined) Reflect.deleteProperty(globalThis, 'StorageManagerService');
-      else Reflect.set(globalThis, 'StorageManagerService', previous);
-    }
+    const { createFigshareAssets } = require('../../src/integrations/figshare/assets');
+    const { createFigshareManagedAssets } = require('../../src/integrations/figshare/managed-assets');
+    const assets = createFigshareAssets({
+      disks: { disk: () => disk, stagingDisk: () => disk },
+      datastream: () => ({ getDatastream: async () => ({ readstream: Readable.from(bytes) }) }),
+      log: f.services.environment.log,
+    });
+    const { mirrorManagedAssets }: ReturnType<typeof import('../../src/integrations/figshare/managed-assets').createFigshareManagedAssets> = createFigshareManagedAssets(assets);
+    await mirrorManagedAssets(provider, config, record, '54', await row(id), change => f.store.change(id, change));
     assert.deepEqual(sent, [upload + ' 3 attachment']);
     const saved = await row(id);
     assert.equal(saved.receipts.length, 1);
@@ -589,16 +584,16 @@ mongoDescribe('Guarded Figshare corrections', function () {
   for (const field of ['state', 'fingerprint'] as const) {
     it('refuses an unversioned receipt ' + field + ' change under the lease during descriptor verification', async () => {
       const id = ids.upload;
-      const inspected = await inspectFigshareAdmin(principal, id);
-      const { previewId } = await reviewFigshareAdmin(principal, id, {
+      const inspected = await f.operations.inspectFigshareAdmin(principal, id);
+      const { previewId } = await f.operations.reviewFigshareAdmin(principal, id, {
         action: 'resume-upload', snapshot: inspected.snapshot, reason,
         arguments: { receiptRef: inspected.receipts[0].receiptRef, fileId: '91' }, acknowledgements: { uploaderStopped: true }
       });
       const changed = field === 'state' ? 'deleting' : 'replacement';
       duringLease(id, async () => {
-        await f.store.collection.updateOne({ oid: id }, { $set: { ['receipts.0.' + field]: changed } });
+        await f.collection.updateOne({ oid: id }, { $set: { ['receipts.0.' + field]: changed } });
       }, 3);
-      assert.deepEqual(await applyFigshareAdmin(principal, id, previewId), stale);
+      assert.deepEqual(await f.operations.applyFigshareAdmin(principal, id, previewId), stale);
       const saved = await row(id);
       assert.equal(saved.receipts[0][field], changed);
       assert.equal(saved.receipts[0].resumeApproved, undefined);
@@ -611,7 +606,7 @@ mongoDescribe('Guarded Figshare corrections', function () {
   for (const fault of ['claim', 'lease', 'before CAS', 'release', 'finish'] as const) {
     it(`does not repeat work after a lost response at ${fault}`, async () => {
       const previewId = await resume();
-      const sync = FigshareSyncStore.prototype;
+      const sync = f.store;
       const { claimAdmin, change, release } = sync;
       const { claim, finish } = store;
       const fail = (): never => { throw new Error('injected failure'); };
@@ -650,7 +645,7 @@ mongoDescribe('Guarded Figshare corrections', function () {
         assert.ok(retry.state === 'unresolved' || retry.state === 'pending');
         assert.equal(saved.work.sync.requested, 1);
         assert.equal(saved.corrections, undefined);
-        const claim = await adminPreviews(principal, oid).lookup(previewId);
+        const claim = await f.operations.adminPreviews(principal, oid).lookup(previewId);
         assert.equal(claim?.state, 'applying');
         assert.equal(claim.action, 'resume');
         assert.ok(claim.claimedAt instanceof Date);
@@ -662,14 +657,14 @@ mongoDescribe('Guarded Figshare corrections', function () {
 
   it('recovers a lost sync CAS reply without rejecting or repeating the correction', async () => {
     const previewId = await resume();
-    const change = FigshareSyncStore.prototype.change;
+    const change = f.store.change;
     try {
-      FigshareSyncStore.prototype.change = async function (...args) {
+      f.store.change = async function (...args) {
         await change.call(this, ...args);
         throw new Error('lost sync response');
       };
       assert.deepEqual(await apply(previewId), success(previewId));
-    } finally { FigshareSyncStore.prototype.change = change; }
+    } finally { f.store.change = change; }
     assert.deepEqual(await apply(previewId), success(previewId));
     assert.equal((await row()).work.sync.requested, 2);
     assert.deepEqual(f.requests.map(r => r.path), ['/account', '/account']);
@@ -683,11 +678,11 @@ mongoDescribe('Guarded Figshare corrections', function () {
     const saved = await row();
     assert.equal(saved.work.sync.requested, 2);
     assert.equal(saved.corrections?.[0].correctionRef, previewId);
-    assert.equal((await adminPreviews(principal, oid).lookup(previewId))?.state, 'applying');
+    assert.equal((await f.operations.adminPreviews(principal, oid).lookup(previewId))?.state, 'applying');
     store.finish = finish;
     const results = await Promise.all([outcome(previewId), apply(previewId), outcome(previewId)]);
     assert.deepEqual(results, Array(3).fill(success(previewId)));
-    assert.deepEqual(await adminPreviews(principal, oid).lookup(previewId), success(previewId));
+    assert.deepEqual(await f.operations.adminPreviews(principal, oid).lookup(previewId), success(previewId));
     assert.deepEqual(await row(), saved);
     assert.deepEqual(f.requests.map(r => r.path), ['/account', '/account']);
   });
@@ -707,20 +702,20 @@ mongoDescribe('Guarded Figshare corrections', function () {
     assert.equal(saved.corrections?.length, 50);
     assert.ok(!saved.corrections.some(entry => entry.correctionRef === previewId));
     for (const read of [outcome, apply]) assert.deepEqual(await read(previewId), { state: 'unresolved' });
-    assert.equal((await adminPreviews(principal, oid).lookup(previewId))?.state, 'applying');
+    assert.equal((await f.operations.adminPreviews(principal, oid).lookup(previewId))?.state, 'applying');
     assert.deepEqual(await row(), saved);
   });
 
   it('keeps evidence when the sync row cannot be read and never reclaims an abandoned apply', async () => {
     const previewId = await resume();
-    const previews = adminPreviews(principal, oid);
+    const previews = f.operations.adminPreviews(principal, oid);
     assert.ok(await previews.claim(previewId));
     const before = await previews.lookup(previewId);
-    const get = FigshareSyncStore.prototype.get;
+    const get = f.store.get;
     try {
-      FigshareSyncStore.prototype.get = async () => { throw new Error('unavailable'); };
+      f.store.get = async () => { throw new Error('unavailable'); };
       assert.deepEqual(await outcome(previewId), { state: 'unresolved' });
-    } finally { FigshareSyncStore.prototype.get = get; }
+    } finally { f.store.get = get; }
     assert.deepEqual(await apply(previewId), { state: 'unresolved' });
     assert.deepEqual(await previews.lookup(previewId), before);
     assert.equal((await row()).corrections, undefined);

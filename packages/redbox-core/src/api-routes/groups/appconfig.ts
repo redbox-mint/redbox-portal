@@ -96,6 +96,8 @@ export const testAuthorizedEmailRoute = defineApiRoute({
   action: 'testAuthorizedEmail',
   csrf: true,
   request: {
+    // Validate both strict objects before extraction can discard unknown fields.
+    strictInput: true,
     headers: z.object({ 'x-csrf-token': z.string().optional() }),
     body: { required: true, content: { 'application/json': { schema: authorizedEmailTestBody } } },
   },
@@ -118,6 +120,7 @@ export const resetAppConfigRoute = defineApiRoute({
   action: 'resetAppConfig',
   csrf: true,
   request: {
+    strictInput: true,
     params: z.object({ appConfigId: z.string().regex(/^[a-zA-Z][a-zA-Z0-9_-]*$/).max(100) }),
     headers: z.object({ 'x-csrf-token': z.string().optional() }),
     body: { required: true, content: { 'application/json': { schema: resetAppConfigBody } } },
@@ -173,6 +176,7 @@ export const testIntegrationConnectionRoute = defineApiRoute({
   action: 'testConnection',
   csrf: true,
   request: {
+    strictInput: true,
     params: z.object({ integration: integrationKeySchema }),
     headers: z.object({ 'x-csrf-token': z.string().optional() }),
     body: { required: true, content: { 'application/json': { schema: integrationConnectionBody } } },

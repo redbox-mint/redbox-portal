@@ -1,7 +1,13 @@
+import assert from 'node:assert/strict';
+import { ApplicationRuntime } from '../../src/application';
+import { persistenceOperation, runAcceptedPersistenceWork } from '../../src/persistence/runtime';
+import { Services } from '../../src/CoreService';
+import { convertToType } from '../../src/utilities/convertToType';
+import { metTriggerCondition } from '../../src/utilities/metTriggerCondition';
 import { Effect } from 'effect';
 import { expect } from 'chai';
-import { Observable, of } from 'rxjs';
-import { ActionTransientFailure, createActionExecutionOperation } from '../../src/action-execution/index';
+import { from, Observable, of } from 'rxjs';
+import { ActionTransientFailure, createActionExecutionOperation, createActionExecutionSupervisor, type ActionExecutionDependencies } from '../../src/action-execution/index';
 import { RecordHookCoordinator } from '../../src/services/record-hooks/coordinator';
 
 type AnyRecord = Record<string, unknown>;
@@ -448,5 +454,179 @@ describe('record-hook legacy compatibility characterization', function () {
 
     expect(errors).to.have.length(2);
     expect(JSON.stringify(errors)).not.to.include('secret');
+  });
+});
+
+describe('legacy hook lifetime ownership', () => {
+  function execute(dependencies: ActionExecutionDependencies, hook: () => unknown) {
+    const instance = new RecordHookCoordinator({
+      operation: createActionExecutionOperation('onUpdate'),
+      resolveHook: () => hook,
+      dependencies,
+    });
+    const execution = { timeoutMs: 15, retry: { maxAttempts: 2, idempotent: true, retryOn: ['timeout'] } };
+    return instance.runPre('oid', {}, { hooks: { onUpdate: { pre: [{ function: 'run', execution }] } } }, 'onUpdate', {});
+  }
+
+  for (const kind of ['promise', 'observable', 'effect', 'deferred admission']) {
+    it(`retains ${kind} through a failed stop and allows only accepted continuations`, async () => {
+      const owner = { config: {}, log: console };
+      const supervisor = createActionExecutionSupervisor();
+      const gate = Promise.withResolvers<void>();
+      const stale = Promise.withResolvers<void>();
+      let later!: Promise<unknown>;
+      let admissions = 0;
+      let calls = 0;
+      let writes = 0;
+      let closes = 0;
+      const app = new ApplicationRuntime(owner, [{
+        name: 'records',
+        create: () => ({
+          initialize: async () => {},
+          drain: supervisor.drain,
+          close: async () => { closes++; },
+        }),
+      }]);
+      await app.initialize();
+      await app.activate();
+      try {
+        const result = await execute({
+          supervisor,
+          runLegacyWork(operation) {
+            admissions++;
+            return runAcceptedPersistenceWork(owner, async () => {
+              if (kind === 'deferred admission') await gate.promise;
+              return operation();
+            });
+          },
+        }, () => {
+          calls++;
+          later = stale.promise.then(() => persistenceOperation(owner, async () => { writes++; }));
+          const pending = gate.promise.then(() => persistenceOperation(owner, async () => {
+            assert.equal(closes, 0);
+            writes++;
+            return {};
+          }));
+          if (kind === 'observable') return from(pending);
+          if (kind === 'effect') return Effect.promise(() => pending);
+          return pending;
+        });
+        const action = result.report.actions[0];
+        assert.equal(action.status, 'timed_out');
+        assert.equal(action.failure?.cancellationCooperative, false);
+        assert.equal(action.attempts, 1);
+        assert.equal(admissions, 1);
+        await assert.rejects(app.stop({ deadlineMs: 15 }), /deadline/);
+        assert.equal(app.status().cleanupPending, true);
+        assert.equal(closes, 0);
+        await assert.rejects(persistenceOperation(owner, async () => {}), /draining/);
+        gate.resolve();
+        await supervisor.drain();
+        stale.resolve();
+        await assert.rejects(later, /draining/);
+        await app.stop();
+        assert.deepEqual([calls, writes, closes], [1, 1, 1]);
+      } finally {
+        gate.resolve();
+        await app.stop();
+      }
+    });
+  }
+
+  it('keeps interrupted detached work registered until its saved-revision hook settles', async () => {
+    const supervisor = createActionExecutionSupervisor();
+    const operation = createActionExecutionOperation('onUpdate');
+    const gate = Promise.withResolvers<void>();
+    const revisions: unknown[] = [];
+    let drained = false;
+    const instance = new RecordHookCoordinator({
+      operation,
+      dependencies: { supervisor, runLegacyWork: run => run() },
+      resolveHook: () => (...args: unknown[]) => {
+        revisions.push(args[4]);
+        return gate.promise;
+      },
+    });
+    const post = [{ function: 'save', options: { includeSavedRevision: true } }];
+    instance.dispatchPost('oid', {}, { hooks: { onUpdate: { post } } }, 'onUpdate', {}, 42);
+    await tick();
+    supervisor.interruptAll();
+    const drain = supervisor.drain().then(() => { drained = true; });
+    try {
+      await tick();
+      assert.equal(drained, false);
+      assert.equal(operation.detachedPending, 0);
+      assert.deepEqual(revisions, [42]);
+    } finally {
+      gate.resolve();
+      await drain;
+    }
+    assert.equal(operation.detachedResults?.length, 1);
+  });
+
+  it('interrupts unowned Sails subscriptions and Effects without retrying opaque I/O', async () => {
+    for (const kind of ['observable', 'effect']) {
+      let calls = 0;
+      let cleanups = 0;
+      const supervisor = createActionExecutionSupervisor();
+      const result = await execute({ supervisor }, () => {
+        calls++;
+        const cleanup = () => { cleanups++; };
+        return kind === 'observable' ? new Observable(() => cleanup) : Effect.never.pipe(Effect.ensuring(Effect.sync(cleanup)));
+      });
+      await supervisor.drain();
+      assert.equal(result.report.actions[0].status, 'timed_out');
+      assert.deepEqual([calls, cleanups], [1, 1]);
+    }
+  });
+
+  it('does not bypass failed admission and preserves synchronous hook failures', async () => {
+    for (const kind of ['throw', 'reject', 'hook']) {
+      const supervisor = createActionExecutionSupervisor();
+      const error = Error('private detail');
+      let calls = 0;
+      const result = await execute({
+        supervisor,
+        runLegacyWork(operation) {
+          if (kind === 'throw') throw error;
+          if (kind === 'reject') return Promise.reject(error);
+          return operation();
+        },
+      }, () => { calls++; throw error; });
+      await supervisor.drain();
+      assert.equal(calls, kind === 'hook' ? 1 : 0);
+      assert.equal(result.terminalCause, error);
+      assert.doesNotMatch(JSON.stringify(result.report), /private detail/);
+    }
+  });
+});
+
+describe('host-independent legacy utilities', () => {
+  class Legacy extends Services.Core.Service {
+    readonly trigger = this.metTriggerCondition.bind(this);
+  }
+  const service = new Legacy();
+
+  it('matches replacement, append, nested paths and in-place conversion', () => {
+    const source = { name: 'new', flag: false };
+    const mappings: Array<Record<string, string> | undefined> = [undefined, {}, { name: 'details.title', flag: 'rows[0].active' }];
+    for (const mapping of mappings) {
+      for (const append of [true, false]) {
+        const target = { name: 'old', missing: 1 };
+        const expected = service.convertToType(source, { ...target }, mapping, append);
+        assert.equal(convertToType(source, target, mapping, append), target);
+        assert.deepEqual(target, expected);
+      }
+    }
+  });
+
+  it('matches trigger imports, null user, expression precedence and forceRun fallback', () => {
+    for (const options of [{}, { forceRun: true }, { forceRun: true, triggerCondition: '<%= record.active %>' },
+      { triggerCondition: '<%= oid %>/<%= user && user.id %>' }]) {
+      for (const user of [undefined, { id: 'actor' }]) {
+        const record = { active: false };
+        assert.equal(metTriggerCondition('id', record, options, user), service.trigger('id', record, options, user));
+      }
+    }
   });
 });

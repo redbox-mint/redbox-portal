@@ -11,7 +11,6 @@ post {
 }
 
 headers {
-  Authorization: Bearer {{token}}
   X-ReDBox-Api-Version: 2.0
   Accept: application/json
 }
@@ -32,15 +31,23 @@ body:json {
 }
 
 script:pre-request {
+  if (bru.getVar("queryEditorAuthenticated") !== true) throw new Error("Editor login required");
   require("./bruno-helpers.js").setCookies({ bru, req, bruCookieVar: "queryEditorCookie" });
+  if (!req.headers.Cookie?.split("; ").some(pair => pair.startsWith("redbox.sid="))) {
+    throw new Error("Editor session required");
+  }
 }
 
 tests {
-  // The token setup stores an empty string only after a successful /csrfToken
-  // response without a token, as returned by the CSRF-disabled CI harness.
-  if (bru.getVar("queryEditorCsrf") === "") {
-    console.warn("Skipping CSRF rejection assertion: the test server has CSRF disabled.");
-  } else {
-    test("Missing CSRF is rejected", () => expect(res.getStatus()).to.equal(403));
-  }
+  test("Missing CSRF is rejected", () => {
+    expect(res.getStatus()).to.equal(403);
+    expect(res.getBody()).to.eql({
+      errors: [{ code: "FORBIDDEN", title: "FORBIDDEN", status: "403" }],
+      meta: {}
+    });
+  });
+}
+
+script:post-response {
+  require("./bruno-helpers.js").capture(bru, req, res, "queryEditorCookie", "rotate");
 }

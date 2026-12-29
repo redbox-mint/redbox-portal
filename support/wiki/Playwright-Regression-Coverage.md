@@ -3,12 +3,12 @@
 The browser baseline runs Chromium with one worker, zero retries, locale
 `en-AU`, and timezone `Australia/Brisbane`. It covers all embedded Angular
 applications and the opt-in `e2e-` form scenario catalogue through the normal
-portal loader and bootstrap pipeline.
+Express portal initialization and bootstrap pipeline.
 
-The implementation corrects one assumption in the design plan, as agreed during
-implementation: `fetchMetadata` reads an existing portal record through
-`RecordService.getRecordMeta`, `RecordController.getMeta` and the configured
-storage service. It has no external-provider URL setting. F06–F10 therefore use
+The `fetchMetadata` behaviour reads an existing portal record through
+`RecordService.getRecordMeta`, the Express
+[record metadata route](../../packages/redbox-core/src/http/express/recordReads.ts)
+at `/record/metadata/:oid` and the configured storage service. It has no external-provider URL setting. F06–F10 therefore use
 test-owned portal records, record the actual metadata requests, and hold real
 portal responses for asynchronous cases. F09 uses a real missing-record response
 to exercise `onError`. External-service stubs remain applicable to the actual
@@ -205,25 +205,25 @@ qualification.
 | [F13](../../test/playwright/forms/validation.spec.ts) | Validation navigation opens ancestor containers and focuses the field. | [Implementation](../../angular/projects/researchdatabox/form/src/app/form-state/events/form-component-focus-request-coordinator.service.ts), [diagnostic](../../angular/projects/researchdatabox/form/src/app/component/validation-summary.component.spec.ts) |
 | [F16](../../test/playwright/forms/structure.spec.ts) | Collapsing an accordion retains its controls and values. | [Implementation](../../angular/projects/researchdatabox/form/src/app/component/accordion.component.ts), [diagnostic](../../angular/projects/researchdatabox/form/src/app/component/accordion.component.spec.ts) |
 | [F20](../../test/playwright/forms/components-basic.spec.ts) | Server date writeback uses the date control’s supported conversion. | [Implementation](../../angular/projects/researchdatabox/form/src/app/component/date-input.component.ts), [diagnostic](../../angular/projects/researchdatabox/form/src/app/form-server-sync.service.spec.ts) |
-| [F21, F25 and editor journeys](../../test/playwright/forms/components-integrations.spec.ts) | CSP-compatible markup and required typeahead/upload policies allow real interactions. | [Implementation](../../packages/redbox-core/src/config/csp.config.ts), [diagnostic](../../packages/redbox-core/test/policies/contentSecurityPolicy.test.ts) |
+| [F21, F25 and editor journeys](../../test/playwright/forms/components-integrations.spec.ts) | CSP-compatible markup and required typeahead/upload policies allow real interactions. | [Defaults](../../packages/redbox-core/src/config/csp.config.ts), [page policy](../../packages/redbox-core/src/pages/csp.ts), [diagnostic](../../packages/redbox-core/test/policies/contentSecurityPolicy.express.test.ts) |
 | [F27](../../test/playwright/forms/lifecycle.spec.ts), [F30](../../test/playwright/forms/concurrency.spec.ts) | Failed saves remain retryable; dirty navigation and conflict outcomes retain the correct record identity. | [Implementation](../../angular/projects/researchdatabox/form/src/app/form.component.ts), [diagnostic](../../angular/projects/researchdatabox/form/src/app/form.component.spec.ts) |
 | [F15](../../test/playwright/forms/validation.spec.ts), [F26, F29](../../test/playwright/forms/lifecycle.spec.ts) | Every save completion updates the state, including successive successes or failures inside 250 ms; the form does not remain busy after a completed request. | [Adapter](../../angular/projects/researchdatabox/form/src/app/form-state/effects/form-event-bus-adapter.effects.ts), [diagnostic](../../angular/projects/researchdatabox/form/src/app/form-state/effects/form-event-bus-adapter.effects.spec.ts) |
 | [A06, A12](../../test/playwright/apps/users-and-roles.spec.ts) | New roles refresh the branding cache before assignment. | [Implementation](../../packages/redbox-core/src/services/RolesService.ts), [diagnostic](../../packages/redbox-core/test/services/RolesService.test.ts) |
-| [A10](../../test/playwright/apps/configuration-editors.spec.ts) | Workflow responses resolve saved dashboard table overrides consistently with compiled templates. | [Implementation](../../packages/redbox-core/src/controllers/RecordController.ts), [diagnostic](../../packages/redbox-core/test/controllers/RecordController.test.ts) |
-| [A10](../../test/playwright/apps/configuration-editors.spec.ts) | Dashboard CRUD routes use the existing Admin policy and missing types return 404. | [Controller](../../packages/redbox-core/src/controllers/webservice/DashboardConfigController.ts), [diagnostic](../../packages/redbox-core/test/controllers/webservice/DashboardConfigController.test.ts) |
+| [A10](../../test/playwright/apps/configuration-editors.spec.ts) | A10 saves a workflow column and renders owned records with the saved settings. | [Express workflow reads](../../packages/redbox-core/src/http/express/metadata.ts), [stage and runtime settings diagnostics](../../packages/redbox-core/test/services/DashboardConfigService.owned.test.ts) |
+| [A10](../../test/playwright/apps/configuration-editors.spec.ts) | The editor validates and saves settings through the admin session API. The route diagnostics cover CSRF, unknown brands (404) and retired profile operations (410). | [Express writes](../../packages/redbox-core/src/http/express/configurationWrites.ts), [route diagnostics](../../packages/redbox-core/test/controllers/webservice/DashboardConfigController.express.test.ts) |
 | [A15](../../test/playwright/apps/deleted-records.spec.ts) | Deleted-record title filtering addresses stored metadata; purged records return 404. | [Implementation](../../angular/projects/researchdatabox/deleted-records/src/app/deleted-records.component.ts), [diagnostic](../../angular/projects/researchdatabox/deleted-records/src/app/deleted-records.component.spec.ts) |
 | [A18](../../test/playwright/apps/portal-settings.spec.ts) | The translation editor uses the shared HTTP backend and supplies TipTap with the page CSP nonce. | [Implementation](../../angular/projects/researchdatabox/translation/src/main.ts), [diagnostic](../../angular/projects/researchdatabox/translation/src/app/translation.component.spec.ts) |
 | [A19](../../test/playwright/apps/dashboard-and-search.spec.ts) | Applying a refiner returns to page one so a narrower result set remains visible. | [Implementation](../../angular/projects/researchdatabox/record-search/src/app/record-search.component.ts), [diagnostic](../../angular/projects/researchdatabox/record-search/src/app/record-search.component.spec.ts) |
 
-Focused backend and Angular tests accompany product fixes. Their passing results
-are diagnostic evidence, separate from the required browser qualification.
+Use the focused backend and Angular tests to diagnose failures. Browser
+qualification still requires a complete run on the candidate image.
 
-## Merge-check audit
+## Historical merge-check audit
 
-The merge target `develop` requires `ci/circleci: test-playwright`. The rule was
+The merge target `develop` required `ci/circleci: test-playwright`. The rule was
 applied and read back on 2026-09-12 after a successful full PR run; existing
 protection fields and strictness were preserved. Both ordinary and Dependabot
-PR workflows contain the same complete Playwright job.
+PR workflows contained the same complete Playwright job.
 
 [CircleCI job 145128](https://circleci.com/gh/redbox-mint/redbox-portal/145128)
 passed 117 browser tests and 19 harness checks for candidate `179cfe11f`, and

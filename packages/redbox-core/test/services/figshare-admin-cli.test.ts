@@ -1,52 +1,126 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
-import { readFileSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
 import path from 'node:path';
-import { parseArgs, type ParseArgsConfig } from 'node:util';
-import { Script } from 'node:vm';
 import { MongoClient, type Db } from 'mongodb';
 import { figshareAdminPreviewInput } from '../../src/api-routes/groups/figshare-admin';
 import type { FigshareSyncModel } from '../../src/model/storage/FigshareSyncModel';
-import { figshareAdmin } from '../../src/services/figshare-v2/admin';
-import { applyFigshareAdmin, reviewFigshareAdmin } from '../../src/services/figshare-v2/admin-commit';
-import { inspectFigshareAdmin } from '../../src/services/figshare-v2/admin-inspection';
 import { MongoFigshareAdminPreviewStore } from '../../src/services/figshare-v2/admin-preview-store';
-import { adminOids as oid, installFigshareAdminFixture } from '../fixtures/figshare-admin.fixtures';
+import { adminOids as oid, installFigshareAdminFixture } from './figshare-v2/administration';
 
 const directory = path.resolve(__dirname, '../../../../support/figshare');
 const filename = path.join(directory, 'admin.js');
-const script = new Script(readFileSync(filename, 'utf8'), { filename });
+type Admin = Awaited<ReturnType<typeof installFigshareAdminFixture>>['operations']['figshareAdmin'];
+const { run } = require(filename);
 
-// Run the actual flag parser, adapter and JSON output. Substitute the source service for dist
-// and isolate the process and Sails bootstrap so no deployment configuration or queues are loaded.
-async function cli(args: string[]) {
-  const proc = { env: {} as Record<string, string>, chdir() {}, exitCode: 0,
-    exit(code: number) { throw new Error(`CLI exited with status ${code}`); } };
-  const modules: Record<string, unknown> = {
-    'node:path': path,
-    'node:util': { parseArgs: (options: ParseArgsConfig) => parseArgs({ ...options, args }) },
-    sails: { Sails: class {
-      load(_options: unknown, done: () => void) { done(); }
-      lower(done: () => void) { done(); }
-    } },
-    '@researchdatabox/redbox-core': { generateAllShims: async () => {} },
-    '@researchdatabox/redbox-core/dist/services/figshare-v2/admin': { figshareAdmin }
-  };
+async function invokeCli(args: string[], figshareAdmin: Admin) {
+  const env: NodeJS.ProcessEnv = {};
+  let opened = false;
   let output = '';
-  let error = '';
-  await script.runInNewContext({
-    __dirname: directory, process: proc, require: (id: string) => modules[id],
-    console: { log: (value: string) => { output = value; }, error: (message: string) => { error = message; } }
-  });
-  assert.equal(proc.env.REDBOX_FIGSHARE_ADMIN, 'true');
-  if (error) {
-    assert.equal(proc.exitCode, 1);
+  const events: string[] = [];
+  const code = await run(args, env, {
+    log(value: string) { output = value; },
+    error(message: string) { assert.fail(message); },
+  }, async () => {
+    opened = true;
+    return {
+      application: {
+        async initialize() { events.push('initialize'); },
+        async stop() { events.push('stop'); },
+      },
+      providers: { figshare: { get: () => ({ administration: { figshareAdmin } }) } },
+    };
+  }).catch((error: unknown) => {
+    if (args.includes('--unknown')) {
+      assert.equal(opened, false);
+      assert.deepEqual(events, []);
+      assert.ok(error instanceof Error && 'code' in error && error.code === 'ERR_PARSE_ARGS_UNKNOWN_OPTION');
+    } else {
+      assert.equal(opened, true);
+      assert.deepEqual(events, ['initialize', 'stop']);
+    }
     assert.equal(output, '');
-    throw new Error(error);
+    throw error;
+  });
+  assert.equal(env.REDBOX_FIGSHARE_ADMIN, 'true');
+  if (code !== 0) {
+    assert.equal(code, 1);
+    assert.deepEqual(events, []);
+    throw new Error('CLI exited with status ' + code);
   }
-  assert.equal(proc.exitCode, 0);
+  assert.deepEqual(events, ['initialize', 'stop']);
+  assert.equal(code, 0);
   return JSON.parse(output);
 }
+
+describe('Figshare administration command ownership', () => {
+  it('prints help in a fresh process without opening the application', () => {
+    const child = spawnSync(process.execPath, [filename, '--help'], { encoding: 'utf8', env: {} });
+    assert.equal(child.status, 0);
+    assert.equal(child.stderr, '');
+    assert.match(child.stdout, /Changes default to dry-run/);
+  });
+
+  for (const failure of ['none', 'initialize', 'command', 'stop', 'both']) {
+    it('owns initialization and shutdown in a fresh process: ' + failure, () => {
+      const child = spawnSync(process.execPath, ['-e', `
+        const assert = require('node:assert/strict');
+        const { run } = require(process.argv[1]);
+        const failure = process.argv[2];
+        const events = [];
+        const output = [];
+        const errors = [];
+        const env = { REDBOX_LOCAL_CONFIG: 'local-file' };
+        run(['inspect', '--username', 'actor', '--oid', 'target'], env, {
+          log: value => output.push(value), error: value => errors.push(value)
+        }, async options => {
+          assert.equal(options.environment, 'production');
+          assert.equal(options.files.local, 'local-file');
+          assert.equal(options.env.REDBOX_LOCAL_CONFIG, undefined);
+          assert.deepEqual(options.argv, []);
+          return {
+            application: {
+              async initialize() {
+                events.push('initialize');
+                if (failure === 'initialize') throw Error('initialize');
+              },
+              async stop() {
+                events.push('stop');
+                if (failure === 'stop' || failure === 'both') throw Error('stop');
+              },
+            },
+            providers: { figshare: { get: () => ({ administration: {
+              async figshareAdmin(command) {
+                events.push('command');
+                assert.equal(command.apply, false);
+                assert.equal(command.username, 'actor');
+                assert.equal(command.oid, 'target');
+                if (failure === 'command' || failure === 'both') throw Error('command');
+                return { dryRun: true };
+              }
+            } }) } }
+          };
+        }).then(code => {
+          assert.equal(code, 0);
+          assert.equal(failure, 'none');
+          assert.deepEqual(JSON.parse(output[0]), { dryRun: true });
+        }, error => {
+          assert.notEqual(failure, 'none');
+          assert.equal(output.length, 0);
+          if (failure === 'stop') assert.match(error.message, /shutdown failed/);
+          else assert.equal(error.message, failure === 'both' ? 'command' : failure);
+        }).then(() => {
+          assert.equal(errors.length, failure === 'both' ? 1 : 0);
+          assert.deepEqual(events, failure === 'initialize' ? ['initialize', 'stop'] : ['initialize', 'command', 'stop']);
+          process.stdout.write('ok');
+        });
+      `, filename, failure], { encoding: 'utf8', env: {} });
+      assert.equal(child.status, 0);
+      assert.equal(child.stderr, '');
+      assert.equal(child.stdout, 'ok');
+    });
+  }
+});
 
 const mongoDescribe = process.env.FIGSHARE_TEST_MONGO_URI ? describe : describe.skip;
 mongoDescribe('Figshare administration CLI baseline', function () {
@@ -54,6 +128,7 @@ mongoDescribe('Figshare administration CLI baseline', function () {
   let mongo: MongoClient;
   let db: Db;
   let f: Awaited<ReturnType<typeof installFigshareAdminFixture>>;
+  const cli = (args: string[]) => invokeCli(args, f.operations.figshareAdmin);
   before(async () => {
     mongo = await MongoClient.connect(process.env.FIGSHARE_TEST_MONGO_URI!);
     db = mongo.db(`figshare_admin_test_${randomUUID()}`);
@@ -68,7 +143,7 @@ mongoDescribe('Figshare administration CLI baseline', function () {
 
   const command = (action: string, id: string, ...flags: string[]) => [action, '--username', 'admin', '--oid', id, ...flags];
   const snapshot = () => Promise.all([
-    f.store.collection.find().sort({ oid: 1 }).toArray(), f.records.find().sort({ redboxOid: 1 }).toArray()
+    f.collection.find().sort({ oid: 1 }).toArray(), f.records.find().sort({ redboxOid: 1 }).toArray()
   ]);
   const json = (value: unknown) => JSON.parse(JSON.stringify(value));
   async function state(id: string) {
@@ -104,11 +179,9 @@ mongoDescribe('Figshare administration CLI baseline', function () {
     assert.equal(saved.leaseUntil, 0);
     assert.match(result.state.leaseOwner, /^admin:/);
     assert.ok(result.state.leaseUntil > 0);
-    // The CLI omits undefined correction fields that the Mongo driver persists as null.
     const committed = json(saved);
-    const correction = committed.corrections[0];
-    if (correction.articleId === null) delete correction.articleId;
-    if (correction.confirmedAttempt === null) delete correction.confirmedAttempt;
+    assert.notEqual(committed.corrections[0].articleId, null);
+    assert.notEqual(committed.corrections[0].confirmedAttempt, null);
     // CLI serialises the commit before finally releases the lease and increments revision.
     assert.deepEqual(result, { oid: id, retainedLocalBytes: true, state: {
       ...committed, revision: saved.revision - 1, leaseOwner: result.state.leaseOwner, leaseUntil: result.state.leaseUntil
@@ -190,7 +263,7 @@ mongoDescribe('Figshare administration CLI baseline', function () {
     for (const action of ['unknown', 'abandon', 'confirm-metadata-settlement']) {
       await refuse(command(action, oid.draft), /CLI exited with status 1/);
       // @ts-expect-error JavaScript callers can bypass both the argument parser and the CLI action union.
-      await assert.rejects(figshareAdmin({ action, username: 'admin', oid: oid.draft, apply: true }), /Invalid command/);
+      await assert.rejects(f.operations.figshareAdmin({ action, username: 'admin', oid: oid.draft, apply: true }), /Invalid command/);
     }
     assert.deepEqual(await snapshot(), before);
     assert.deepEqual(f.requests, []);
@@ -205,7 +278,8 @@ mongoDescribe('Figshare administration CLI baseline', function () {
     assert.deepEqual(f.requests, []);
   });
   it('refuses a sync row for a different brand before inspection or correction', async () => {
-    await f.store.change(oid.draft, s => { s.brandId = f.other.id; });
+    await assert.rejects(f.store.change(oid.draft, s => { s.brandId = f.other.id; }), /immutable/);
+    await f.collection.updateOne({ oid: oid.draft }, { $set: { brandId: f.other.id } });
     for (const action of ['inspect', 'resume']) await refuse(command(action, oid.draft), /does not have access/);
     assert.deepEqual(f.requests, []);
   });
@@ -462,9 +536,9 @@ mongoDescribe('Figshare administration CLI baseline', function () {
       await previews.ensureIndexes();
       Object.assign(f.services.RecordsService.getFigshareIntentStorage(), { getFigshareAdminPreviewStore: () => previews });
       const principal = { user: f.users.admin, brandId: f.home.id };
-      const initial = await f.store.collection.findOne({ oid: id });
+      const initial = await f.collection.findOne({ oid: id });
       if (action === 'bind-file') completeFile();
-      const panel = await inspectFigshareAdmin(principal, id);
+      const panel = await f.operations.inspectFigshareAdmin(principal, id);
       const article = action === 'link' || action === 'relink';
       const file = action === 'bind-file' || action === 'resume-upload';
       const input = figshareAdminPreviewInput.parse({
@@ -472,14 +546,14 @@ mongoDescribe('Figshare administration CLI baseline', function () {
         arguments: article ? { articleId: '55', ownerId: '101' } :
           file ? { receiptRef: panel.receipts[0].receiptRef, fileId: '91' } : {}
       });
-      const review = await reviewFigshareAdmin(principal, id, input);
-      assert.equal((await applyFigshareAdmin(principal, id, review.previewId)).state, 'applied');
+      const review = await f.operations.reviewFigshareAdmin(principal, id, input);
+      assert.equal((await f.operations.applyFigshareAdmin(principal, id, review.previewId)).state, 'applied');
       const web = await state(id);
       assert.equal(web.corrections?.length, 1);
 
       // Reset just this disposable target, including absence for link. Keep the same provider and namespace.
-      await f.store.collection.deleteOne({ oid: id });
-      if (initial) await f.store.collection.insertOne(initial);
+      await f.collection.deleteOne({ oid: id });
+      if (initial) await f.collection.insertOne(initial);
       await cli([...await cliArgs(), '--apply']);
       const saved = await state(id);
       assert.equal(saved.corrections?.length, 1);
@@ -555,7 +629,7 @@ mongoDescribe('Figshare administration CLI baseline', function () {
     f.config.impersonation.operations.read = 'owner';
     await legacy(oid.noRow, 55);
     // Make both legacy articles unbound so neither read can reuse a stored owner.
-    await f.store.collection.deleteOne({ oid: oid.observed });
+    await f.collection.deleteOne({ oid: oid.observed });
     await legacy(oid.observed, '53');
     const args = [...migrate, '--owner-id', '101'];
     const before = await snapshot();

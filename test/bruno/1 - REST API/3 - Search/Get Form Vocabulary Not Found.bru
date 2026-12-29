@@ -27,3 +27,7 @@ tests {
       expect(err.code).to.equal('vocabulary-not-found');
   });
 }
+
+script:pre-request {
+  require("./bruno-helpers.js").guard(bru, req);
+}

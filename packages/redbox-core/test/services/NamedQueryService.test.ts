@@ -1,3 +1,8 @@
+import { httpPolicyFixture } from '../helpers/httpPolicyFixture';
+import { queryFixture, queryOwner } from './NamedQueryFixture';
+import { repositoryFixtures } from '../helpers/repositoryFixtures';
+import { installIdentityRepositoryMock } from '../helpers/identityMock';
+import { registerNamedQueryTarget, namedQueryCriteria } from '../../src/persistence/reference/NamedQueryExecution';
 import {createSinonStubLogger} from "../logger.test";
 import { RequestChronicleHelper } from '../../src/utilities/RequestChronicle';
 import { runWithRequestChronicle } from '../../src/utilities/RequestChronicleContext';
@@ -6,13 +11,16 @@ let expect: Chai.ExpectStatic;
 import("chai").then(mod => expect = mod.expect);
 import * as sinon from 'sinon';
 import { NamedQueryParameterError } from '../../src/queries/namedQueryParameters';
-import { setupServiceTestGlobals, cleanupServiceTestGlobals, createMockSails, createQueryObject } from './testHelper';
+import { createQueryObject } from './testHelper';
+
+const fx = queryFixture();
 
 describe('NamedQueryService', function() {
-  let mockSails: any;
+  let owner: any;
   let NamedQueryService: any;
   let NamedQueryConfig: any;
   let mockNamedQuery: any;
+  let identities: ReturnType<typeof installIdentityRepositoryMock>;
   let mockUser: any;
   let mockUserLink: any;
   let mockRecord: any;
@@ -21,7 +29,8 @@ describe('NamedQueryService', function() {
   let mockRecordsService: any;
 
   beforeEach(function() {
-    mockSails = createMockSails({
+    identities = installIdentityRepositoryMock();
+    owner = queryOwner({
       config: {
         appPath: '/app',
         namedQuery: {
@@ -32,7 +41,7 @@ describe('NamedQueryService', function() {
         }
       },
       log: createSinonStubLogger(sinon),
-      models: {}
+      queryFixtures: {}
     });
 
     mockNamedQuery = {
@@ -81,18 +90,19 @@ describe('NamedQueryService', function() {
       getRelatedRecords: sinon.stub().resolves({ rootOid: 'oid-1', edges: [], relatedObjects: {}, omittedByAccess: {} })
     };
 
-    mockSails.services = {
+    owner.services = {
       recordsservice: mockRecordsService
     };
 
-    setupServiceTestGlobals(mockSails);
-    (global as any).NamedQuery = mockNamedQuery;
-    (global as any).User = mockUser;
-    (global as any).UserLink = mockUserLink;
-    (global as any).Record = mockRecord;
+    fx.setup(owner);
+    repositoryFixtures.NamedQuery = mockNamedQuery;
+    repositoryFixtures.User = mockUser;
+    repositoryFixtures.UserLink = mockUserLink;
+    repositoryFixtures.Record = mockRecord;
 
-    mockSails.models = {
+    owner.queryFixtures = {
       user: mockUser,
+      userlink: mockUserLink,
       record: mockRecord,
       relatedmodel: mockRelatedRecordModel,
       custommodel: {
@@ -107,18 +117,34 @@ describe('NamedQueryService', function() {
       }
     };
 
+    for (const name of ['custommodel', 'relatedmodel']) {
+      registerNamedQueryTarget(owner, {
+        metadata: { name, scope: { type: 'field', fieldPath: 'branding' } },
+        async execute(request) {
+          const model = owner.queryFixtures[name];
+          const where = namedQueryCriteria(request.expression, false);
+          const total = request.rows === undefined ? 0 : await model.count(where).meta({ enableExperimentalDeepTargets: true });
+          const records = await model.find({ where, ...(request.select ? { select: request.select } : {}),
+            ...(request.rows !== undefined ? { skip: request.start, limit: request.rows } : {}),
+            ...(request.sort?.length ? { sort: request.sort } : {}) }).meta({ enableExperimentalDeepTargets: true });
+          return { total, records };
+        },
+      });
+    }
+
     const module = require('../../src/services/NamedQueryService');
     const { Services } = module;
     NamedQueryConfig = module.NamedQueryConfig;
-    NamedQueryService = new Services.NamedQueryService();
+    NamedQueryService = new Services.NamedQueryService(fx.queries);
+    sinon.stub(NamedQueryService, 'readRecords').callsFake((read: any) => read(mockRecordNativeCollection));
   });
 
   afterEach(function() {
-    cleanupServiceTestGlobals();
-    delete (global as any).NamedQuery;
-    delete (global as any).User;
-    delete (global as any).UserLink;
-    delete (global as any).Record;
+    fx.cleanup();
+    delete repositoryFixtures.NamedQuery;
+    delete repositoryFixtures.User;
+    delete repositoryFixtures.UserLink;
+    delete repositoryFixtures.Record;
     sinon.restore();
   });
 
@@ -167,7 +193,7 @@ describe('NamedQueryService', function() {
 
     it('keeps file seeds ahead of config seeds with the same name', async function() {
       const file = { collectionName: 'record', mongoQuery: {}, queryParams: {}, resultObjectMapping: {} };
-      mockSails.config.namedQuery.queries = { same: { ...file, collectionName: 'user' } };
+      owner.config.namedQuery.queries = { same: { ...file, collectionName: 'user' } };
       stubFileOps({ readdir: sinon.stub().resolves([{ name: 'same.json', isFile: () => true }]), readFile: sinon.stub().resolves(JSON.stringify(file)) });
       mockNamedQuery.findOne.onFirstCall().resolves(null);
       mockNamedQuery.findOne.onSecondCall().resolves({ key: 'brand-1_same' });
@@ -178,7 +204,7 @@ describe('NamedQueryService', function() {
     });
 
     it('loads config seeds even without a file directory and preserves existing entries', async function() {
-      mockSails.config.namedQuery = { queries: {
+      owner.config.namedQuery = { queries: {
         fresh: { collectionName: 'record', mongoQuery: {}, queryParams: {}, resultObjectMapping: {} },
         edited: { collectionName: 'record' },
         invalid: {}
@@ -190,7 +216,7 @@ describe('NamedQueryService', function() {
       await NamedQueryService.bootstrapData({ id: 'brand-1' });
       expect(create.calledOnce).to.be.true;
       expect(create.firstCall.args[1]).to.equal('fresh');
-      expect(mockSails.log.error.called).to.be.true;
+      expect(owner.log.error.called).to.be.true;
     });
 
     it('should be a no-op when the bootstrap data directory is missing', async function() {
@@ -260,7 +286,7 @@ describe('NamedQueryService', function() {
       await NamedQueryService.update({ id: 'brand-1' }, existing.name, definition);
       const saved = mockNamedQuery.updateOne.firstCall.returnValue.set.firstCall.args[0];
       for (const key of ['mongoQuery', 'queryParams', 'resultObjectMapping', 'sort', 'relatedRecordFilters'])
-        expect(saved[key], key).to.equal(existing[key]);
+        expect(saved[key], key).to.equal(existing[key as keyof typeof existing]);
     });
 
     it('serializes changed query values and still permits clearing nonempty sort and related filters', async function() {
@@ -332,7 +358,7 @@ describe('NamedQueryService', function() {
       expect(result).to.deep.equal({ id: 'new-query' });
     });
 
-    it('should derive branding field from scoped Waterline model definitions', async function() {
+    it('should use explicitly registered institution target metadata', async function() {
       const brand = { id: 'brand-1' };
       const config = {
         mongoQuery: {},
@@ -376,7 +402,8 @@ describe('NamedQueryService', function() {
         await NamedQueryService.create(brand, 'unsafe-query', config);
         expect.fail('Expected error to be thrown');
       } catch (error: any) {
-        expect(error.message).to.equal("Invalid collectionName 'unscopedmodel': model does not expose a brand scope");
+        expect(error.code).to.equal('named-query-compatibility');
+        expect(error.message).to.include('register an explicit tenant-scoped');
       }
     });
 
@@ -565,12 +592,28 @@ describe('NamedQueryService', function() {
     });
 
     it('should return an empty array when none are configured', function() {
-      delete mockSails.config.namedQuery.supportedCollections;
+      delete owner.config.namedQuery.supportedCollections;
       expect(NamedQueryService.getSupportedCollections()).to.deep.equal([]);
     });
   });
 
   describe('performNamedQuery', function() {
+    it('requests case-insensitive matching for user name searches', async function() {
+      const list = sinon.spy(identities, 'list');
+      mockUser.find.returns({ populate: sinon.stub().returnsThis(), meta: sinon.stub().resolves([]) });
+      const search = 'MiX.*';
+      await NamedQueryService.performNamedQuery(
+        '', {}, 'user', { name: null },
+        { search: { path: 'name', type: 'string', queryType: 'contains' } },
+        { search }, { id: 'tenant' }, 0, 10
+      );
+      expect(mockUser.find.firstCall.args[0]).to.deep.equal({ name: { contains: search } });
+      expect(list.firstCall.args[0]).to.equal('user');
+      expect(list.firstCall.args[2]).to.deep.include({ caseInsensitiveUserText: true, populate: ['roles'] });
+      expect(list.secondCall.args[0]).to.equal('userlink');
+      expect(list.secondCall.args[2]).not.to.have.property('caseInsensitiveUserText');
+    });
+
     const declaredRelationQuery = () => {
       mockRecordsService.getRecordTypeSummary = sinon.stub().resolves({ relatedTo: [{
         id: 'activities', recordType: 'activity', localField: 'metadata.activityOid',
@@ -611,7 +654,18 @@ describe('NamedQueryService', function() {
       expect(mockRecordNativeCollection.cursor.skip.notCalled).to.equal(true);
     });
 
-    it('preserves a document operand across the native MongoDB and Waterline query paths', async function() {
+    it('refuses native record identity predicates before dispatch', async function() {
+      for (const field of ['id', '_id']) {
+        const failure = await NamedQueryService.performNamedQuery(
+          '', {}, 'record', { $or: [{ [field]: 'private' }] }, {}, {}, { id: 'brand-1' }, 0, 10
+        ).catch((error: unknown) => error);
+        expect(failure).to.have.property('code', 'named-query-compatibility');
+      }
+      expect(mockRecordNativeCollection.countDocuments.notCalled).to.equal(true);
+      expect(mockRecordNativeCollection.find.notCalled).to.equal(true);
+    });
+
+    it('preserves a document operand across the native MongoDB and registered query paths', async function() {
       const operand = { $schema: 'catalogue', 'schema.name': 'Dataset', contains: 'example' };
       const brand = { id: 'brand-1' };
       const path = 'metadata.schema';
@@ -624,8 +678,8 @@ describe('NamedQueryService', function() {
       await NamedQueryService.performNamedQuery('', {}, 'custommodel', {}, {
         schema: { path, type: 'object', queryType: '!=' }
       }, { schema: operand }, brand, 0, 10);
-      expect(mockSails.models.custommodel.count.firstCall.args[0][path]).to.deep.equal({ '!=': operand });
-      expect(mockSails.models.custommodel.find.firstCall.args[0].where[path]).to.deep.equal({ '!=': operand });
+      expect(owner.queryFixtures.custommodel.count.firstCall.args[0][path]).to.deep.equal({ '!=': operand });
+      expect(owner.queryFixtures.custommodel.find.firstCall.args[0].where[path]).to.deep.equal({ '!=': operand });
     });
 
     it('should perform query on Record model', async function() {
@@ -654,23 +708,6 @@ describe('NamedQueryService', function() {
       expect(mockRecordNativeCollection.find.called).to.be.true;
       expect(result.records).to.have.length(1);
       expect(result.records[0].oid).to.equal('oid-1');
-    });
-
-    it('requests case-insensitive matching for user name searches', async function() {
-      const userQuery = {
-        populate: sinon.stub().returnsThis(),
-        meta: sinon.stub().resolves([])
-      };
-      mockUser.find.returns(userQuery);
-
-      await NamedQueryService.performNamedQuery(
-        'branding', {}, 'user', { name: null },
-        { search: { path: 'name', type: 'string', queryType: 'contains' } },
-        { search: 'aDa' }, { id: 'brand-1' }, 0, 10
-      );
-
-      expect(mockUser.find.firstCall.args[0].where).to.deep.equal({ name: { contains: 'aDa' } });
-      expect(userQuery.meta.firstCall.args[0]).to.include({ makeLikeModifierCaseInsensitive: true });
     });
 
     it('should perform query on User model', async function() {
@@ -792,7 +829,7 @@ describe('NamedQueryService', function() {
       expect(result.records[0].metadata).to.deep.equal({ password: '', token: '' });
     });
 
-    it('should perform query on arbitrary dynamic model', async function() {
+    it('should execute an explicitly registered institution target', async function() {
       const brand = { id: 'brand-1' };
       const result = await NamedQueryService.performNamedQuery(
         'branding',
@@ -806,9 +843,9 @@ describe('NamedQueryService', function() {
         10
       );
 
-      expect(mockSails.models.custommodel.count.called).to.be.true;
-      expect(mockSails.models.custommodel.count.firstCall.args[0].branding).to.equal('brand-1');
-      expect(mockSails.models.custommodel.find.called).to.be.true;
+      expect(owner.queryFixtures.custommodel.count.called).to.be.true;
+      expect(owner.queryFixtures.custommodel.count.firstCall.args[0].branding).to.equal('brand-1');
+      expect(owner.queryFixtures.custommodel.find.called).to.be.true;
       expect(result.records).to.have.length(1);
       expect(result.records[0].metadata.customName).to.equal('Custom Record');
     });
@@ -830,12 +867,13 @@ describe('NamedQueryService', function() {
         );
         expect.fail('Expected error to be thrown');
       } catch (error: any) {
-        expect(error.message).to.equal("Invalid collectionName 'unscopedmodel': model does not expose a brand scope");
+        expect(error.code).to.equal('named-query-compatibility');
+        expect(error.message).to.include('register an explicit tenant-scoped');
       }
     });
 
     it('captures pagination and counts without logging criteria or parameter values', async function() {
-      const item = RequestChronicleHelper.fromReq(mockSails.log, { options: {} } as Sails.Req);
+      const item = RequestChronicleHelper.fromReq(owner.log, httpPolicyFixture().req);
       item.start();
       const response = await runWithRequestChronicle(item, () => NamedQueryService.performNamedQueryFromConfig(
         { collectionName: 'record', mongoQuery: { 'metadata.title': 'PRIVATE TITLE' } },
@@ -867,7 +905,7 @@ describe('NamedQueryService', function() {
         true
       );
 
-      expect(mockSails.log.debug.calledWithMatch({ info: { namedQueryRelationsIgnored: true } }, 'Service operation')).to.be.true;
+      expect(owner.log.debug.calledWithMatch({ info: { namedQueryRelationsIgnored: true } }, 'Service operation')).to.be.true;
     });
 
     it('should expand record relationships when configured', async function() {
@@ -1001,7 +1039,7 @@ describe('NamedQueryService', function() {
       );
 
       const relatedCriteria = mockRelatedRecordModel.find.firstCall.args[0];
-      expect(relatedCriteria.where).to.deep.equal({ status: 'active' });
+      expect(relatedCriteria.where).to.deep.equal({ status: 'active', branding: 'brand-1' });
     });
   });
 
@@ -1083,7 +1121,7 @@ describe('NamedQueryService', function() {
       expect(() => {
         NamedQueryService.runTemplate('{{#if title}}', { title: 'Broken' });
       }).to.throw();
-      expect(mockSails.log.error.calledOnce).to.be.true;
+      expect(owner.log.error.calledOnce).to.be.true;
     });
   });
 
@@ -1115,6 +1153,25 @@ describe('NamedQueryService', function() {
           .to.throw(NamedQueryParameterError, 'filter contains an unsafe query parameter');
       }
       expect(mongoQuery).to.deep.equal({ metadata: 'existing' });
+    });
+
+    it('merges configured criteria without modifying the supplied parameter', function() {
+      const filter = { nested: { label: 'supplied', tags: ['one', 'two'] } };
+      const mongoQuery = { metadata: { nested: { label: 'configured', tags: ['first'] } } };
+      NamedQueryService.setParamsInQuery(mongoQuery, { filter: { path: 'metadata', type: 'object' } }, { filter });
+      expect(mongoQuery.metadata.nested).to.deep.equal({ label: 'configured', tags: ['first', 'two'] });
+      expect(filter.nested).to.deep.equal({ label: 'supplied', tags: ['one', 'two'] });
+    });
+
+    it('rejects reserved object keys in nested structured operands before merging', function() {
+      for (const key of ['__proto__', 'constructor', 'prototype']) {
+        const filter = JSON.stringify({ nested: [{ [key]: 'invalid' }] });
+        for (const queryType of [undefined, '$eq']) {
+          const params = { filter: { path: 'metadata', type: 'object', queryType } };
+          expect(() => NamedQueryService.setParamsInQuery({ metadata: {} }, params, { filter }))
+            .to.throw(NamedQueryParameterError, 'unsafe query parameter');
+        }
+      }
     });
 
     it('rejects operator and dotted keys in structured parameters while allowing literal operands', function() {
@@ -1274,6 +1331,19 @@ describe('NamedQueryService', function() {
       NamedQueryService.setParamsInQuery(mongoQuery, queryParams, { title: 'abc', constraints: { status: 'active' } });
       expect(mongoQuery['metadata.title']).to.equal('abc-suffix');
       expect(mongoQuery.constraints).to.deep.equal({ status: 'active' });
+    });
+
+    it('should reject invalid object parameters', function() {
+      const mongoQuery: any = {};
+      const queryParams = {
+        'constraints': { path: 'constraints', type: 'object', whenUndefined: 'ignore' }
+      };
+
+      expect(() => {
+        NamedQueryService.setParamsInQuery(mongoQuery, queryParams, {
+          constraints: 'not-json'
+        });
+      }).to.throw('constraints must be a valid JSON object');
     });
 
     it('rejects malformed JSON and non-object JSON with a parameter error', function() {

@@ -2,39 +2,33 @@ const { Cause, Effect } = require('effect');
 const sinon = require('sinon');
 const { expect } = require('@researchdatabox/redbox-dev-tools/testing');
 const {
-  clearPdfgenTestGlobals,
-  installPdfgenTestGlobals,
+  pdfDependencies,
   waitForAssertion,
   navigationResponse,
   navigationRequest,
-} = require('../support/globals');
+} = require('../support/pdfFixture');
 
-const globalAny = global as any;
+
 
 describe('PDFService Unit Tests', () => {
   let pdfService: any;
+  let input: any;
   let mockPage: any;
   let mockBrowser: any;
   let storageDiskPutStub: any;
   let storageDiskDeleteStub: any;
   let addDatastreamStub: any;
 
-  beforeEach(function () {
+  beforeEach(async function () {
     this.timeout(10000);
-    installPdfgenTestGlobals();
-    const stagingDisk = globalAny.sails.services.storagemanagerservice.stagingDisk();
-    storageDiskPutStub = stagingDisk.put;
-    storageDiskDeleteStub = stagingDisk.delete;
-    addDatastreamStub = globalAny.sails.services.standarddatastreamservice.addDatastream;
-
-    const compiledServicePath = require.resolve('../../dist/api/services/PDFService.js');
-    const requireCache = (require as NodeJS.Require & { cache?: Record<string, unknown> }).cache;
-    if (requireCache?.[compiledServicePath]) {
-      delete requireCache[compiledServicePath];
-    }
-    const compiledService = require(compiledServicePath);
-    pdfService = new compiledService.Services.PDF();
-    pdfService.DatastreamService = globalAny.sails.services.standarddatastreamservice;
+    input = pdfDependencies();
+    storageDiskPutStub = input.stagingDisk().put;
+    storageDiskDeleteStub = input.stagingDisk().delete;
+    addDatastreamStub = input.datastreams.addDatastream;
+    const { Services } = require('../../dist/extension.js');
+    pdfService = new Services.PDF(input);
+    await pdfService.initialize();
+    await pdfService.activate();
 
     mockPage = {
       setRequestInterception: sinon.stub().resolves(),
@@ -60,9 +54,8 @@ describe('PDFService Unit Tests', () => {
   });
 
   afterEach(async () => {
-    await pdfService?.shutdownPDFRetries();
+    await pdfService?.close();
     sinon.restore();
-    clearPdfgenTestGlobals();
   });
 
   it('should accept an assertion that passes on the final retry', async () => {
@@ -82,8 +75,7 @@ describe('PDFService Unit Tests', () => {
   });
 
   it('should fail fast if required services are missing', async () => {
-    delete globalAny.sails.services.storagemanagerservice;
-    delete globalAny.StorageManagerService;
+    input.stagingDisk = undefined;
 
     const service: any = pdfService;
     const exit = await Effect.runPromiseExit(
@@ -94,32 +86,22 @@ describe('PDFService Unit Tests', () => {
     expect((exit as any).cause).to.exist;
   });
 
-  it('should await PDF cleanup before delegating to sails.lower', async () => {
+  it('waits for retry cleanup before closing the module', async () => {
     let finishCleanup!: () => void;
-    const cleanup = new Promise<void>((resolve) => {
-      finishCleanup = resolve;
-    });
-    const originalLower = sinon.stub();
-    const lowerOptions = { hardShutdown: true };
-    const lowerCallback = sinon.stub();
-    globalAny.sails.lower = originalLower;
-    sinon.stub(pdfService, 'registerSailsHook');
-    const shutdownStub = sinon.stub(pdfService, 'shutdownPDFRetries').returns(cleanup);
-
-    pdfService.init();
-    globalAny.sails.lower(lowerOptions, lowerCallback);
-
-    expect(shutdownStub.calledOnce).to.be.true;
-    expect(originalLower.called).to.be.false;
-
+    const cleanup = new Promise<void>(resolve => { finishCleanup = resolve; });
+    const shutdown = sinon.stub(pdfService, 'shutdownPDFRetries').returns(cleanup);
+    const closed = sinon.stub();
+    const closing = pdfService.close().then(closed);
+    sinon.assert.calledOnce(shutdown);
+    sinon.assert.notCalled(closed);
     finishCleanup();
-    await waitForAssertion(() => {
-      expect(originalLower.calledOnceWithExactly(lowerOptions, lowerCallback)).to.be.true;
-    });
+    await closing;
+    sinon.assert.calledOnce(closed);
+    sinon.assert.calledOnce(shutdown);
   });
 
   it('should return the record and log in the background when its brand cannot be resolved', async () => {
-    globalAny.BrandingService.getBrandById.returns(null);
+    input.brandById.returns(null);
     const record = { metaMetadata: { brandId: 404 } };
 
     let observable: any;
@@ -133,7 +115,7 @@ describe('PDFService Unit Tests', () => {
 
     expect(result).to.equal(record);
     await waitForAssertion(() => {
-      expect(globalAny.sails.log.error.calledWithMatch(/Background PDF generation failed/)).to.be.true;
+      expect(input.log.error.calledWithMatch(/Background PDF generation failed/)).to.be.true;
     });
     expect(mockPage.goto.called).to.be.false;
   });
@@ -502,7 +484,7 @@ describe('PDFService Unit Tests', () => {
     await Effect.runPromise(service.attemptPDFGeneration('oid-1', record, options, { name: 'default' }, 1));
 
     expect(mockPage.waitForNetworkIdle.called).to.be.true;
-    expect(globalAny.sails.log.warn.calledWithMatch(/Unknown readinessStrategy/)).to.be.true;
+    expect(input.log.warn.calledWithMatch(/Unknown readinessStrategy/)).to.be.true;
   });
 
   it('awaits print media before loading and waiting for the printable form', async () => {
@@ -567,7 +549,7 @@ describe('PDFService Unit Tests', () => {
   });
 
   it('renders a form without related sources when waiting is enabled for the branding', async () => {
-    globalAny.sails.config.brandingAware = () => ({ pdfgen: { token: 'test-token', waitForRelatedData: true } });
+    input.optionsForBrand = () => ({ token: 'test-token', waitForRelatedData: true });
     let state = 'pending';
     mockPage.waitForFunction.callsFake(async (predicate: string) => {
       const evaluate = () => require('vm').runInNewContext(predicate, {
@@ -776,7 +758,7 @@ describe('PDFService Unit Tests', () => {
 
     expect(mockBrowser.newPage.calledOnce).to.be.true;
     expect(mockPage.goto.called).to.be.false;
-    expect(globalAny.sails.log.warn.calledWithMatch(/already in progress/)).to.be.true;
+    expect(input.log.warn.calledWithMatch(/already in progress/)).to.be.true;
 
     releaseHeaders?.();
     await firstGeneration;
@@ -803,6 +785,17 @@ describe('PDFService Unit Tests', () => {
       expect(mockPage.goto.callCount).to.equal(2);
     });
   });
+
+  for (const { options, expected } of require('../support/pdfFixture').paperCases) {
+    it('renders without overriding paper options ' + JSON.stringify(options), async () => {
+      const PDFOptions = Object.freeze({ ...options, path: '/tmp/ignored.pdf' });
+      const record = { metaMetadata: { brandId: 1 } };
+      await Effect.runPromise(pdfService.attemptPDFGeneration('oid-1', record, { PDFOptions }, { name: 'default' }, 1));
+      sinon.assert.calledOnce(mockPage.pdf);
+      expect(mockPage.pdf.firstCall.args[0]).to.deep.equal({ printBackground: true, ...expected });
+      expect(PDFOptions).to.deep.equal({ ...options, path: '/tmp/ignored.pdf' });
+    });
+  }
 
   it('should omit PDFOptions path without mutating the provided options object', async () => {
     const record = { metaMetadata: { brandId: 1 } };
@@ -881,7 +874,7 @@ describe('PDFService Unit Tests', () => {
     });
 
     await waitForAssertion(() => {
-      expect(globalAny.sails.log.warn.calledWithMatch(/Retry scheduled: true/)).to.be.true;
+      expect(input.log.warn.calledWithMatch(/Retry scheduled: true/)).to.be.true;
     });
 
     const secondObservable = pdfService.createPDF('oid-1', record, options, {});

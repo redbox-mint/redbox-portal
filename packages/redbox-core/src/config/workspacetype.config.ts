@@ -1,6 +1,5 @@
 /**
  * Workspace Type Config Interface
- * (sails.config.workspacetype)
  * 
  * Workspace type definitions.
  */
@@ -13,13 +12,15 @@ export interface WorkspaceTypeDefinition {
     label: string;
 
     /** Subtitle translation key */
-    subtitle: string;
+    subtitle?: string;
 
     /** Description translation key */
-    description: string;
+    description?: string;
 
     /** Logo image path */
-    logo: string;
+    logo?: string;
+
+    externallyProvisioned?: boolean;
 }
 
 export interface WorkspaceTypeConfig {

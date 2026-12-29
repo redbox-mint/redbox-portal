@@ -6,11 +6,12 @@ import * as sinon from 'sinon';
 import { createSinonStubLogger } from './logger.test';
 import { ConstructFormConfigVisitor } from '../src/visitor/construct.visitor';
 import { TemplateFormConfigVisitor } from '../src/visitor/template.visitor';
-import { Services as TemplateServices } from '../src/services/TemplateService';
+import { Services as TemplateServices } from '../src/pages/Templates';
 import generatedViewOnly from '../src/form-config/generated-view-only';
 let expect: Chai.ExpectStatic;
 import('chai').then(mod => (expect = mod.expect));
-import { FormConfigExports, reusableFormDefinitions } from '../src';
+import { FormConfigExports } from '../src/form-config';
+import { reusableFormDefinitions } from '../src/config/reusableFormDefinitions.config';
 
 describe('FormConfigExports', function () {
   it('should expose default form config', function () {
@@ -35,7 +36,7 @@ describe('Generated related-record heading', () => {
       );
       const key = ['componentDefinitions', headingIndex, 'component', 'config', 'template'];
       expect(inputs.some(input => buildKeyString(input.key) === buildKeyString(key))).to.equal(true);
-      const service = new TemplateServices.Template();
+      const service = new TemplateServices.Template(logger);
       const entries = service
         .buildClientMapping(inputs)
         .map(entry => ({ key: buildKeyString(entry.key), value: entry.value }));

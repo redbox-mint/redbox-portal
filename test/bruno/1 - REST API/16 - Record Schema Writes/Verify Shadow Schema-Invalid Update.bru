@@ -20,3 +20,7 @@ tests {
     expect(res.getBody().text_1_event).to.deep.equal({ invalid: true });
   });
 }
+
+script:pre-request {
+  require("./bruno-helpers.js").guard(bru, req);
+}

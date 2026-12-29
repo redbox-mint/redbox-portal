@@ -9,13 +9,20 @@ import {
   formValidatorsSharedDefinitions,
   handlebarsCompile,
 } from '@researchdatabox/sails-ng-common';
-import {
-  ClientFormConfigVisitor,
-  ConstructFormConfigVisitor,
-  ContextVariablesFormConfigVisitor,
-  ValidatorFormConfigVisitor,
-  VocabInlineFormConfigVisitor,
-} from '../../src';
+import { ClientFormConfigVisitor } from '../../src/visitor/client.visitor';
+import { ConstructFormConfigVisitor } from '../../src/visitor/construct.visitor';
+import { VocabInlineFormConfigVisitor } from '../../src/forms/VocabInlineFormConfigVisitor';
+import { ContextVariablesFormConfigVisitor } from '../../src/visitor/context-variables.visitor';
+import { ValidatorFormConfigVisitor } from '../../src/forms/ValidatorFormConfigVisitor';
+import { Services as Sanitizers } from '../../src/forms/DomSanitizer';
+import { dompurify } from '../../src/config/dompurify.config';
+
+const sanitizer = new Sanitizers.DomSanitizer({ config: { dompurify }, log: consoleLogger });
+after(async () => { await sanitizer.close(); });
+const validator = () => new ValidatorFormConfigVisitor(consoleLogger, {
+  sanitizeWithProfile: (value, profile) => sanitizer.sanitizeWithProfile(value, profile),
+  htmlSanitizationMode: () => 'sanitize',
+});
 
 const other = 'other./~:format';
 const row = (value: string, details: Record<string, string | null> = {}) => ({ value, details });
@@ -232,7 +239,7 @@ describe('Checkbox with details form', () => {
     };
     const validate = async (projects: unknown[], prior = previousMetadata) => {
       const form = await new ConstructFormConfigVisitor(consoleLogger).start({ data, record: { projects } });
-      return new ValidatorFormConfigVisitor(consoleLogger).start({
+      return validator().start({
         form,
         previousMetadata: prior,
         enabledValidationGroups: ['none'],
@@ -300,7 +307,7 @@ describe('Checkbox with details form', () => {
       previousMetadata: { projects: readonly (typeof second)[] } = { projects: [first, second] }
     ) => {
       const form = await new ConstructFormConfigVisitor(consoleLogger).start({ data, record: { projects } });
-      return new ValidatorFormConfigVisitor(consoleLogger).start({
+      return validator().start({
         form, previousMetadata, enabledValidationGroups: ['none'],
       });
     };
@@ -329,7 +336,7 @@ describe('Checkbox with details form', () => {
     };
     const validate = async (group: string) => {
       const form = await new ConstructFormConfigVisitor(consoleLogger).start({ data: frame(), record: metadata });
-      return new ValidatorFormConfigVisitor(consoleLogger).start({
+      return validator().start({
         form,
         enabledValidationGroups: [group],
         validatorDefinitions: formValidatorsSharedDefinitions,
@@ -353,7 +360,7 @@ describe('Checkbox with details form', () => {
     data.validationGroups = { release: { description: 'Validate estimates', initialMembership: 'none' } };
     const metadata = { formats: [row('table')] };
     const form = await new ConstructFormConfigVisitor(consoleLogger).start({ data, record: metadata });
-    const validate = (group: string) => new ValidatorFormConfigVisitor(consoleLogger).start({
+    const validate = (group: string) => validator().start({
       form,
       enabledValidationGroups: [group],
       previousMetadata: metadata,
@@ -373,7 +380,7 @@ describe('Checkbox with details form', () => {
     const previousMetadata = { formats: [row('table', { volume: '2 TB' })], otherFormats: [row(other)] };
     const validate = async (otherFormats: typeof previousMetadata.otherFormats) => {
       const form = await new ConstructFormConfigVisitor(consoleLogger).start({ data, record: { formats: [], otherFormats } });
-      return new ValidatorFormConfigVisitor(consoleLogger).start({ form, previousMetadata, enabledValidationGroups: ['none'] });
+      return validator().start({ form, previousMetadata, enabledValidationGroups: ['none'] });
     };
     assert.deepEqual(await validate(previousMetadata.otherFormats), []);
     const borrowed = await validate(previousMetadata.formats);
@@ -385,7 +392,7 @@ describe('Checkbox with details form', () => {
     const archival = row('removed', { volume: '1 TB', notes: 'Before retirement', blank: null });
     const validate = async (formats: unknown, previousMetadata?: Record<string, unknown>) => {
       const form = await new ConstructFormConfigVisitor(consoleLogger).start({ data: frame(), record: { formats } });
-      return new ValidatorFormConfigVisitor(consoleLogger).start({
+      return validator().start({
         form,
         enabledValidationGroups: ['none'],
         previousMetadata,
@@ -427,7 +434,7 @@ describe('Checkbox with details form', () => {
       const previousMetadata = { formats: [row('table', { volume: '1 TB', originalNote: null })] };
       const validate = async (formats: ReturnType<typeof row>[]) => {
         const form = await new ConstructFormConfigVisitor(consoleLogger).start({ data: frame(field), record: { formats } });
-        return new ValidatorFormConfigVisitor(consoleLogger).start({ form, previousMetadata, enabledValidationGroups: ['none'] });
+        return validator().start({ form, previousMetadata, enabledValidationGroups: ['none'] });
       };
       assert.deepEqual(await validate([row('table', { originalNote: null })]), []);
       assert.deepEqual(await validate([]), []);
@@ -446,7 +453,7 @@ describe('Checkbox with details form', () => {
       detail[disabledOn]!.config = { ...detail[disabledOn]!.config, disabled: true };
       const validate = async (formats: ReturnType<typeof row>[], previous = { volume: 'Saved' } as Record<string, string | null>) => {
         const form = await new ConstructFormConfigVisitor(consoleLogger).start({ data: frame(field), record: { formats } });
-        return new ValidatorFormConfigVisitor(consoleLogger).start({
+        return validator().start({
           form, previousMetadata: { formats: [row(other, previous)] }, enabledValidationGroups: ['none'],
         });
       };
@@ -510,61 +517,55 @@ describe('Checkbox with details form', () => {
     Object.assign(field.component.config!, { vocabRef: 'formats', inlineVocab: true });
     const formats = [row(other, { volume: '3 TB', description: 'Instrument bundles', oldNote: 'Original notes' })];
     const record = { formats };
-    const service = Object.getOwnPropertyDescriptor(globalThis, 'VocabularyService');
-    try {
-      Object.defineProperty(globalThis, 'VocabularyService', {
-        configurable: true,
-        value: {
-          getEntries: async () => ({ meta: { total: 1 }, entries: [{ label: 'Tabulated files', value: 'table' }] }),
-        },
-      });
-      const construct = (formMode: 'edit' | 'view', metadata: Record<string, unknown> | null) =>
-        new ConstructFormConfigVisitor(consoleLogger).start({ data: frame(field), formMode, record: metadata });
-      const warnings: unknown[] = [];
-      const resolve = (form: Awaited<ReturnType<typeof construct>>) =>
-        new VocabInlineFormConfigVisitor({ ...consoleLogger, warn: message => warnings.push(message) })
-          .resolveVocabs(form, 'default');
-      for (const metadata of [null, { otherFormats: formats }, { formats: [row('table', { volume: '2 TB' })] }]) {
-        const unrelated = await construct('edit', metadata);
-        await resolve(unrelated);
-        assert.deepEqual(
-          await new ValidatorFormConfigVisitor(consoleLogger).start({
-            form: unrelated,
-            enabledValidationGroups: ['none'],
-          }),
-          []
-        );
-      }
-      assert.equal(warnings.length, 3);
-      assert.match(String(warnings[0]), /vocabulary 'formats' has no entries for detail mappings/);
-
-      const source = await construct('edit', record);
-      await resolve(source);
-      const validation = await new ValidatorFormConfigVisitor(consoleLogger).start({
-        form: source,
-        previousMetadata: record,
-        enabledValidationGroups: ['all'],
-        validatorDefinitions: formValidatorsSharedDefinitions,
-      });
-      assert.deepEqual(validation, []);
-      const untrusted = await new ValidatorFormConfigVisitor(consoleLogger).start({
-        form: source,
-        enabledValidationGroups: ['none'],
-      });
-      assert.equal(untrusted[0].errors[0].message, '@validator-error-checkbox-details-option');
-      const edit = await new ClientFormConfigVisitor(consoleLogger).start({ form: source, formMode: 'edit' });
-      assert.deepEqual(edit!.componentDefinitions[0].model?.config?.value, formats);
-
-      const viewSource = await construct('view', record);
-      await resolve(viewSource);
-      const view = await new ClientFormConfigVisitor(consoleLogger).start({ form: viewSource, formMode: 'view' });
-      const output = view!.componentDefinitions[0].component.config as { content: unknown; template: string };
-      const rendered = handlebarsCompile(output.template)({ content: output.content });
-      assert.match(rendered, /other\.\/.*Volume.*3 TB.*Description.*Instrument bundles.*oldNote.*Original notes/s);
-    } finally {
-      if (service) Object.defineProperty(globalThis, 'VocabularyService', service);
-      else Reflect.deleteProperty(globalThis, 'VocabularyService');
+    const vocabulary = { defaultBrand: () => 'default',
+        getEntries: async () => ({ meta: { total: 1 }, entries: [
+          { id: 'table', vocabulary: 'formats', label: 'Tabulated files', labelLower: 'tabulated files',
+            value: 'table', valueLower: 'table' },
+        ] }),
+      };
+    const construct = (formMode: 'edit' | 'view', metadata: Record<string, unknown> | null) =>
+      new ConstructFormConfigVisitor(consoleLogger).start({ data: frame(field), formMode, record: metadata });
+    const warnings: unknown[] = [];
+    const resolve = (form: Awaited<ReturnType<typeof construct>>) =>
+      new VocabInlineFormConfigVisitor({ ...consoleLogger, warn: message => warnings.push(message) }, vocabulary)
+        .resolveVocabs(form, 'default');
+    for (const metadata of [null, { otherFormats: formats }, { formats: [row('table', { volume: '2 TB' })] }]) {
+      const unrelated = await construct('edit', metadata);
+      await resolve(unrelated);
+      assert.deepEqual(
+        await validator().start({
+          form: unrelated,
+          enabledValidationGroups: ['none'],
+        }),
+        []
+      );
     }
+    assert.equal(warnings.length, 3);
+    assert.match(String(warnings[0]), /vocabulary 'formats' has no entries for detail mappings/);
+
+    const source = await construct('edit', record);
+    await resolve(source);
+    const validation = await validator().start({
+      form: source,
+      previousMetadata: record,
+      enabledValidationGroups: ['all'],
+      validatorDefinitions: formValidatorsSharedDefinitions,
+    });
+    assert.deepEqual(validation, []);
+    const untrusted = await validator().start({
+      form: source,
+      enabledValidationGroups: ['none'],
+    });
+    assert.equal(untrusted[0].errors[0].message, '@validator-error-checkbox-details-option');
+    const edit = await new ClientFormConfigVisitor(consoleLogger).start({ form: source, formMode: 'edit' });
+    assert.deepEqual(edit!.componentDefinitions[0].model?.config?.value, formats);
+
+    const viewSource = await construct('view', record);
+    await resolve(viewSource);
+    const view = await new ClientFormConfigVisitor(consoleLogger).start({ form: viewSource, formMode: 'view' });
+    const output = view!.componentDefinitions[0].component.config as { content: unknown; template: string };
+    const rendered = handlebarsCompile(output.template)({ content: output.content });
+    assert.match(rendered, /other\.\/.*Volume.*3 TB.*Description.*Instrument bundles.*oldNote.*Original notes/s);
   });
 
   it('uses the retired label when available and renders older detail keys without exposing hidden details', async () => {
@@ -609,32 +610,26 @@ describe('Checkbox with details form', () => {
     const vocabularyField = definition();
     delete vocabularyField.component.config!.options;
     vocabularyField.component.config!.vocabRef = 'formats';
-    const service = Object.getOwnPropertyDescriptor(globalThis, 'VocabularyService');
-    try {
-      const mockEntries = [{ label: 'Other files', value: other, historical: true }];
-      Object.defineProperty(globalThis, 'VocabularyService', {
-        configurable: true,
-        value: { getEntries: async () => ({ meta: { total: mockEntries.length }, entries: mockEntries }) },
-      });
-      const form = await construct(vocabularyField);
-      await new VocabInlineFormConfigVisitor(consoleLogger).resolveVocabs(form, 'default', {
+    const mockEntries = [{
+      id: 'other', vocabulary: 'formats', label: 'Other files', labelLower: 'other files',
+      value: other, valueLower: other.toLowerCase(), historical: true,
+    }];
+    const vocabulary = { defaultBrand: () => 'default', getEntries: async () => ({ meta: { total: mockEntries.length }, entries: mockEntries }) };
+    const form = await construct(vocabularyField);
+    await new VocabInlineFormConfigVisitor(consoleLogger, vocabulary).resolveVocabs(form, 'default', {
+      resolveDeferredCheckboxDetails: true,
+    });
+    assert.deepEqual(
+      (form.componentDefinitions[0].component.config as typeof vocabularyField.component.config)?.options,
+      [{ label: 'Other files', value: other, historical: true }]
+    );
+    mockEntries.push({ ...mockEntries[0] });
+    await assert.rejects(
+      new VocabInlineFormConfigVisitor(consoleLogger, vocabulary).resolveVocabs(form, 'default', {
         resolveDeferredCheckboxDetails: true,
-      });
-      assert.deepEqual(
-        (form.componentDefinitions[0].component.config as typeof vocabularyField.component.config)?.options,
-        [{ label: 'Other files', value: other, historical: true }]
-      );
-      mockEntries.push({ ...mockEntries[0] });
-      await assert.rejects(
-        new VocabInlineFormConfigVisitor(consoleLogger).resolveVocabs(form, 'default', {
-          resolveDeferredCheckboxDetails: true,
-        }),
-        /unique nonempty string values/
-      );
-    } finally {
-      if (service) Object.defineProperty(globalThis, 'VocabularyService', service);
-      else Reflect.deleteProperty(globalThis, 'VocabularyService');
-    }
+      }),
+      /unique nonempty string values/
+    );
   });
   it('resolves deferred checkbox choices inside a QuestionTree without inlining sibling lookups', async () => {
     const field = definition();
@@ -654,26 +649,23 @@ describe('Checkbox with details form', () => {
     }] }, record: record.tree, formMode: 'edit' });
     children.push(...nested.componentDefinitions);
 
-    const service = Object.getOwnPropertyDescriptor(globalThis, 'VocabularyService');
     const reads: string[] = [];
-    try {
-      Object.defineProperty(globalThis, 'VocabularyService', { configurable: true, value: {
-        getEntries: async (_brand: string, ref: string) => {
-          reads.push(ref);
-          return { entries: [{ value: 'table', label: 'Tabulated files' }, { value: other, label: 'Other' }] };
-        },
-      } });
-      await new VocabInlineFormConfigVisitor(consoleLogger).resolveVocabs(form, 'default', {
-        resolveDeferredCheckboxDetails: true,
-      });
-      assert.deepEqual(reads, ['formats']);
-      assert.deepEqual(await new ValidatorFormConfigVisitor(consoleLogger).start({
-        form, validatorDefinitions: formValidatorsSharedDefinitions,
-      }), []);
-    } finally {
-      if (service) Object.defineProperty(globalThis, 'VocabularyService', service);
-      else Reflect.deleteProperty(globalThis, 'VocabularyService');
-    }
+    const vocabulary = { defaultBrand: () => 'default',
+      getEntries: async (_brand: string, ref: string) => {
+        reads.push(ref);
+        return { meta: { total: 2 }, entries: [
+          { id: 'table', vocabulary: ref, value: 'table', valueLower: 'table', label: 'Tabulated files', labelLower: 'tabulated files' },
+          { id: 'other', vocabulary: ref, value: other, valueLower: other.toLowerCase(), label: 'Other', labelLower: 'other' },
+        ] };
+      },
+    };
+    await new VocabInlineFormConfigVisitor(consoleLogger, vocabulary).resolveVocabs(form, 'default', {
+      resolveDeferredCheckboxDetails: true,
+    });
+    assert.deepEqual(reads, ['formats']);
+    assert.deepEqual(await validator().start({
+      form, validatorDefinitions: formValidatorsSharedDefinitions,
+    }), []);
   });
 
   it('observes a queued lookup rejection before traversal finishes and propagates the failure', async () => {
@@ -693,23 +685,20 @@ describe('Checkbox with details form', () => {
       }
     }
     const failure = new Error('Vocabulary read failed');
-    const service = Object.getOwnPropertyDescriptor(globalThis, 'VocabularyService');
     const unexpected: unknown[] = [];
     const observe = (error: unknown) => unexpected.push(error);
     process.on('unhandledRejection', observe);
     try {
-      Object.defineProperty(globalThis, 'VocabularyService', { configurable: true, value: {
+      const vocabulary = { defaultBrand: () => 'default',
         getEntries: async () => { throw failure; },
-      } });
-      await assert.rejects(new PausedTraversal(consoleLogger).resolveVocabs(form, 'default', {
+      };
+      await assert.rejects(new PausedTraversal(consoleLogger, vocabulary).resolveVocabs(form, 'default', {
         resolveDeferredCheckboxDetails: true,
       }), error => error === failure);
       assert.equal(paused, true);
       assert.deepEqual(unexpected, []);
     } finally {
       process.removeListener('unhandledRejection', observe);
-      if (service) Object.defineProperty(globalThis, 'VocabularyService', service);
-      else Reflect.deleteProperty(globalThis, 'VocabularyService');
     }
   });
 });

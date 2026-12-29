@@ -24,14 +24,14 @@
   <!-- Font Awesome included via compiled SCSS (FA6) -->
 
   <!-- Custom CSS -->
-  <link rel="stylesheet" href="<%= sails.config.appUrl %><%= BrandingService.getRootContext() %>/styles/style.min.css">
+  <link rel="stylesheet" href="<%= page.origin %><%= BrandingService.getRootContext() %>/styles/style.min.css">
   <% if (req.query && req.query.previewToken) { %>
-    <link rel="stylesheet" href="<%= sails.config.appUrl %><%= BrandingService.getRootContext() %>/<%= typeof theme == 'undefined' ? req.param('theme') : theme %>/<%= typeof portal == 'undefined' ? req.param('portal') : portal %>/preview/<%= req.query.previewToken %>.css">
+    <link rel="stylesheet" href="<%= page.origin %><%= BrandingService.getRootContext() %>/<%= typeof theme == 'undefined' ? req.param('theme') : theme %>/<%= typeof portal == 'undefined' ? req.param('portal') : portal %>/preview/<%= req.query.previewToken %>.css">
   <% } else { %>
     <% /* Theme CSS is versioned by the publication hash so a republish applies immediately instead of waiting out the browser cache. */ %>
     <% var __themeBrand = BrandingService.getBrand(BrandingService.getBrandNameFromReq(req)); %>
     <% var __themeCssVer = (__themeBrand && __themeBrand.hash) ? ('?v=' + __themeBrand.hash) : ''; %>
-    <link rel="stylesheet" href="<%= sails.config.appUrl %><%= BrandingService.getRootContext() %>/<%= typeof theme == 'undefined' ? req.param('theme') : theme %>/<%= typeof portal == 'undefined' ? req.param('portal') : portal %>/styles/theme.css<%= __themeCssVer %>">
+    <link rel="stylesheet" href="<%= page.origin %><%= BrandingService.getRootContext() %>/<%= typeof theme == 'undefined' ? req.param('theme') : theme %>/<%= typeof portal == 'undefined' ? req.param('portal') : portal %>/styles/theme.css<%= __themeCssVer %>">
   <% } %>
   <!-- Hook extension point: renders nothing unless a hook overrides /layout/head-extra.ejs -->
   <%- superPartial("/layout/head-extra.ejs",
@@ -66,7 +66,7 @@
       <div class="row">
         <div class="col-sm-10">
           <div class="logo">
-            <h1><img src="images/<%= sails.config.static_assets.logoName %>"/></h1>
+            <h1><img src="images/<%= page.config.static_assets.logoName %>"/></h1>
           </div>
         </div>
 

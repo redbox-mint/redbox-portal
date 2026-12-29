@@ -1,3 +1,7 @@
+import { queryFixture, queryOwner } from './NamedQueryFixture';
+import { installIdentityRepositoryMock } from '../helpers/identityMock';
+import { namedQueryCriteria, registerNamedQueryTarget } from '../../src/persistence/reference/NamedQueryExecution';
+import { repositoryFixtures, scopeRepositoryFixtures } from '../helpers/repositoryFixtures';
 import assert from 'node:assert/strict';
 import { Readable } from 'node:stream';
 import * as sinon from 'sinon';
@@ -12,19 +16,12 @@ import {
 import { Services as ReportServices } from '../../src/services/ReportsService';
 import { Services as EditorServices } from '../../src/services/NamedQueryEditorService';
 import { Services as QueryServices, NamedQueryConfig } from '../../src/services/NamedQueryService';
-import { Services as SanitizerServices } from '../../src/services/DomSanitizerService';
 import { BrandingModel } from '../../src/model/storage/BrandingModel';
 import type { FormRecordAccessContext } from '../../src/services/FormsService';
 import { dompurify } from '../../src/config/dompurify.config';
 import { NAMED_QUERY_PREVIEW_LIMITS, NamedQueryExecutionBudget } from '../../src/utilities/NamedQueryPreview';
 import { reportStructure, reportTemplateAdvice } from '../../src/utilities/ReportConfigAssistance';
-import {
-  createMockSails,
-  createMockModel,
-  createQueryObject,
-  setupServiceTestGlobals,
-  cleanupServiceTestGlobals,
-} from './testHelper';
+import { createQueryObject } from './testHelper';
 
 const brand = Object.assign(new BrandingModel(), { id: 'a', name: 'brand-a' });
 const caller: FormRecordAccessContext = {
@@ -99,7 +96,20 @@ const config = (): ReportConfigDto => ({
   canPreview: true,
 });
 
+const fx = queryFixture();
+
 describe('Report authoring assistance', () => {
+  scopeRepositoryFixtures('RBReport', 'User', 'UserLink');
+  function registerTarget(name: string, find: sinon.SinonStub) {
+    registerNamedQueryTarget(fx.app(), {
+      metadata: { name, scope: { type: 'field', fieldPath: 'branding' } },
+      async execute(request) {
+        const where = namedQueryCriteria(request.expression, false);
+        const records = await find({ where, limit: request.rows, select: request.select });
+        return { total: records.length, records };
+      },
+    });
+  }
   let reports: ReportServices.Reports;
   let executor: QueryServices.NamedQueryService;
   let editor: EditorServices.NamedQueryEditor;
@@ -127,9 +137,8 @@ describe('Report authoring assistance', () => {
         'NamedQueryEditorService',
         'ReportsService',
         'DomSanitizerService',
-        'RBReport',
         'BrandingService',
-      ].map(name => [name, Reflect.get(globalThis, name)])
+      ].map(name => [name, Reflect.get(fx.bindings, name)])
     );
     saved = definition();
     fields = sinon.stub().resolves(structuredClone(schema));
@@ -145,34 +154,31 @@ describe('Report authoring assistance', () => {
       create: sinon.stub().returns(createQueryObject({ ...config(), id: 'new' })),
       updateOne: sinon.stub().returns({ set: sinon.stub().resolves({ ...config(), id: 'new' }) }),
     };
-    setupServiceTestGlobals(
-      createMockSails({
+    fx.setup(
+      queryOwner({
         config: { dompurify },
         services: { fielddescriptionsservice: { describeFields: fields } },
-        models: {
-          record: { native: (callback: (error: null, value: typeof collection) => void) => callback(null, collection) },
-        },
       })
     );
-    reports = new ReportServices.Reports();
-    executor = new QueryServices.NamedQueryService();
-    editor = new EditorServices.NamedQueryEditor();
+    reports = new ReportServices.Reports(fx.reports);
+    executor = new QueryServices.NamedQueryService(fx.queries);
+    sinon.stub(executor as any, 'readRecords').callsFake((read: any) => read(collection));
+    repositoryFixtures.RBReport = model;
+    editor = new EditorServices.NamedQueryEditor(fx.editor);
     lookup = sinon
       .stub(executor, 'getNamedQueryConfig')
       .callsFake(async selectedBrand => (selectedBrand.id === brand.id ? saved : null));
-    Object.assign(globalThis, {
+    Object.assign(fx.bindings, {
       NamedQueryService: executor,
       NamedQueryEditorService: editor,
       ReportsService: reports,
-      RBReport: model,
-      DomSanitizerService: new SanitizerServices.DomSanitizer(),
       BrandingService: { getFullPath: () => '/brand-a/rdmp' },
     });
   });
   afterEach(() => {
     sinon.restore();
-    cleanupServiceTestGlobals();
-    for (const [name, value] of previous) Reflect.set(globalThis, name, value);
+    fx.cleanup();
+    for (const [name, value] of previous) Reflect.set(fx.bindings, name, value);
   });
 
   it('describes the saved brand-effective query with report roles and separate display/CSV val contexts', async () => {
@@ -624,7 +630,7 @@ describe('Report authoring assistance', () => {
     saved.expandRelations = true;
     saved.resultObjectMapping.related = 'record.relationships.label';
     const related = sinon.stub().resolves({ label: 'Expanded relation' });
-    sails.services.recordsservice = { getRelatedRecords: related };
+    Object.assign(fx.app().services, { recordsservice: { getRelatedRecords: related } });
     rows([{ redboxOid: 'one', metadata: { title: 'A' } }]);
     const draft = config();
     draft.columns = [{ label: 'Related', property: 'metadata.related' }];
@@ -641,12 +647,12 @@ describe('Report authoring assistance', () => {
       { collectionName: 'related', mongoQuery: { 'metadata.title': '' }, localField: 'relatedId', foreignField: 'id' },
     ];
     const find = sinon.stub().returns(createQueryObject([{ id: 'joined' }]));
-    sails.models.related = { ...createMockModel('related'), find };
+    registerTarget('related', find);
     rows([{ metadata: { title: 'A' } }]);
     const result = await preview(config(), { title: 'Needle' });
     assert.equal(result.success, true);
     assert.equal(result.deadlineEnforced, false);
-    assert.deepEqual(find.firstCall.args[0].where, { 'metadata.title': 'Needle' });
+    assert.deepEqual(find.firstCall.args[0].where, { 'metadata.title': 'Needle', branding: brand.id });
     assert.deepEqual(collection.find.firstCall.args[0].relatedId, { $in: ['joined'] });
     assert.equal((result.records[0].metadata as Record<string, unknown>).projectTitle, 'A');
   });
@@ -661,7 +667,9 @@ describe('Report authoring assistance', () => {
         { id: 'theirs', name: 'Other author', roles: [{ branding: 'b' }] },
       ])
     );
-    sails.models.user = { ...createMockModel('user'), find };
+    installIdentityRepositoryMock();
+    repositoryFixtures.User = { find };
+    repositoryFixtures.UserLink = { find: sinon.stub().resolves([]) };
     const result = await preview();
     assert.equal(result.success, true);
     assert.equal(result.deadlineEnforced, false);
@@ -676,12 +684,7 @@ describe('Report authoring assistance', () => {
     saved.queryParams = {};
     saved.resultObjectMapping = { projectTitle: 'record.name' };
     const find = sinon.stub().returns(createQueryObject([{ id: 'custom-one', name: 'Custom output' }]));
-    sails.models.custom = {
-      ...createMockModel('custom'),
-      attributes: { branding: {} },
-      count: sinon.stub().returns(createQueryObject(1)),
-      find,
-    };
+    registerTarget('custom', find);
     const result = await preview();
     assert.equal(result.success, true);
     assert.equal(result.deadlineEnforced, false);

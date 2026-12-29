@@ -46,3 +46,7 @@ tests {
     expect(res.getHeader("link")).to.equal(undefined);
   });
 }
+
+script:pre-request {
+  require("./bruno-helpers.js").guard(bru, req);
+}

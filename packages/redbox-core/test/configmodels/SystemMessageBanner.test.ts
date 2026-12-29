@@ -13,7 +13,7 @@ const render = (config: object) =>
   ejs.render(template, {
     req: {},
     BrandingService: { getBrandNameFromReq: () => 'brand', getPortalFromReq: () => 'portal' },
-    sails: { config: { brandingAware: () => ({ systemMessage: config }) } },
+    page: { settingsFor: (brand: string, portal: string) => brand === 'brand' && portal === 'portal' ? { systemMessage: config } : {} },
   });
 describe('Portal system message banner', () => {
   for (const [style, expectedStyle, role] of [

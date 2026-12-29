@@ -77,3 +77,7 @@ tests {
     }
   });
 }
+
+script:post-response {
+  require("./bruno-helpers.js").capture(bru, req, res, "reportEditorCookie", "rotate");
+}

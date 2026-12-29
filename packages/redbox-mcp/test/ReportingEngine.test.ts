@@ -6,7 +6,6 @@ import {
   BrandingModel,
   RoleModel,
   UserModel,
-  ReportingService,
   MongoReportingProvider,
   reportingPrincipal,
   resolveReportingRegistry,
@@ -15,6 +14,7 @@ import {
   type RecordTypeConfig,
   type RecordModel,
 } from '@researchdatabox/redbox-core';
+import { ReportingEngine } from '@researchdatabox/redbox-core/reporting/engine';
 import { createReportingMcpServer } from '../src/server';
 
 (process.env.REDBOX_REPORTING_MONGO_URL ? describe : describe.skip)(
@@ -80,7 +80,7 @@ import { createReportingMcpServer } from '../src/server';
           })
         );
       const provider = new MongoReportingProvider(collection, registry);
-      const service = new ReportingService.Services.Reporting({
+      const service = new ReportingEngine({
         registry,
         provider: () => provider,
         records: {
@@ -95,7 +95,7 @@ import { createReportingMcpServer } from '../src/server';
         },
         project: async (_actor, record) => ({ faculty: record.metadata.faculty }),
         search: async () => ['visible', 'hidden'],
-      });
+      }, { info() {} });
       const document: RecordModel = {
         redboxOid: 'visible',
         id: 'visible',

@@ -1,4 +1,4 @@
-<% const brandPortalPath = BrandingService.getBrandAndPortalPath(req); %>
+<% const brandPortalPath = page.base; %>
 <%- include('layout/start.ejs') %>
 <%- include('layout/page-header.ejs', {
   breadcrumbs: [{ labelKey: 'menu-admin', href: brandPortalPath + '/admin' }, { labelKey: 'admin-nav-developer' }, { labelKey: 'admin-api-docs-heading' }],
@@ -6,6 +6,6 @@
   actions: [{ labelKey: 'admin-api-docs-json', href: brandPortalPath + '/api-docs.json', download: 'openapi.json' }, { labelKey: 'admin-api-docs-yaml', href: brandPortalPath + '/api-docs.yaml', download: 'openapi.yaml' }, { labelKey: 'admin-api-docs-key', href: brandPortalPath + '/admin/users', primary: true }]
 }) %>
 <div class="rb-admin-api-reference">
-  <iframe class="rb-admin-api-frame" src="<%= brandPortalPath %>/admin/api-docs/reference" title="<%= TranslationService.t('admin-api-docs-heading') %>"></iframe>
+  <iframe class="rb-admin-api-frame" src="<%= brandPortalPath %>/admin/api-docs/reference" title="<%= page.t('admin-api-docs-heading') %>"></iframe>
 </div>
 <%- include('layout/end.ejs') %>

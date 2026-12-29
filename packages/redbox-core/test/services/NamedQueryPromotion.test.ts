@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict';
 import * as sinon from 'sinon';
 import { graphqlFailure } from '../../src/services/RecordGraphqlService';
-import { prepareExplorerNamedQuery } from '../../src/services/named-query/explorer-promotion';
-import { Services as Editors } from '../../src/services/NamedQueryEditorService';
-import { Services as Rules } from '../../src/services/PathRulesService';
+import { prepareExplorerNamedQuery as prepareOwned } from '../../src/services/named-query/explorer-promotion';
+import { queryDestination } from '../../src/application/portal/queryDestination';
+import { PathRules } from '../../src/authorization/PathRules';
 import { createRecordYoga } from '../../src/record-graphql/schema';
 import { gridContracts, gridHarness } from '../fixtures/record-grid.fixtures';
 import { metadataTypeName } from '../../src/record-graphql/renderer';
@@ -70,21 +70,13 @@ const fields = () => [
 ];
 
 describe('Detached explorer named-query promotion', () => {
-  let previous: Record<string, unknown>;
   let execute: sinon.SinonStub;
+  const prepareExplorerNamedQuery = (input: unknown, actor: Parameters<typeof prepareOwned>[1]) =>
+    prepareOwned(input, actor, { execute });
   beforeEach(() => {
-    previous = Object.fromEntries(
-      ['RecordGraphqlService', 'BrandingService', 'PathRulesService'].map(key => [key, Reflect.get(globalThis, key)])
-    );
     execute = sinon.stub().resolves({ status: 200, data: { data: { recordFields: { fields: fields() } } } });
-    Reflect.set(globalThis, 'RecordGraphqlService', { execute });
-    Reflect.set(globalThis, 'BrandingService', { getRootContext: () => '/context' });
   });
-  afterEach(() => {
-    for (const [key, value] of Object.entries(previous)) Reflect.set(globalThis, key, value);
-    sinon.restore();
-  });
-
+  afterEach(() => sinon.restore());
   it('copies current raw values, aliases and provenance without executing or choosing ownership/defaults', async () => {
     const input = { ...raw(), id: '0123456789abcdef01234567', revision: 7 };
     const before = structuredClone(input);
@@ -379,32 +371,22 @@ describe('Detached explorer named-query promotion', () => {
     assert.equal(execute.called, false);
   });
   it('requires destination write rules independently, including fail-closed missing rules', () => {
-    const editor = new Editors.NamedQueryEditor();
-    const rules = new Rules.PathRules();
+    const rules = new PathRules(async () => []);
     const getRules = sinon.stub().returns([
       {
-        path: '/context/default/rdmp/api/named-query',
+        path: '/default/rdmp/api/named-query',
         branding: { id: brand.id, name: brand.name },
         role: { id: 'admin' },
         can_read: true,
         can_update: false,
       },
     ]);
-    Reflect.set(globalThis, 'PathRulesService', { getRulesFromPath: getRules, canWrite: rules.canWrite });
-    assert.equal(editor.canCreate(brand, caller.portal, caller.user), false);
+    const canCreate = queryDestination({ getRulesFromPath: getRules, canWrite: rules.canWrite.bind(rules) });
+    assert.equal(canCreate(brand, caller.portal, caller.user), false);
     getRules.returns([{ branding: { id: brand.id, name: brand.name }, role: { id: 'admin' }, can_update: true }]);
-    assert.equal(editor.canCreate(brand, caller.portal, caller.user), true);
-    assert.equal(getRules.lastCall.args[0], '/context/default/rdmp/api/named-query');
+    assert.equal(canCreate(brand, caller.portal, caller.user), true);
+    assert.equal(getRules.lastCall.args[0], '/default/rdmp/api/named-query');
     getRules.returns(null);
-    assert.equal(editor.canCreate(brand, caller.portal, caller.user), false);
-  });
-  it('denies preparation before discovery when only explorer access is available', async () => {
-    const editor = new Editors.NamedQueryEditor();
-    sinon.stub(editor, 'canCreate').returns(false);
-    assert.throws(() => editor.preparePromotion(visual(), caller), {
-      code: 'NAMED_QUERY_CREATE_FORBIDDEN',
-      status: 403,
-    });
-    assert.equal(execute.called, false);
+    assert.equal(canCreate(brand, caller.portal, caller.user), false);
   });
 });

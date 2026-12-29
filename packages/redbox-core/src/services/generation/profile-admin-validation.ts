@@ -30,3 +30,8 @@ export const profileDefinitionSchema: z.ZodType<GenerationProfileDefinition> = z
   contextLimits: z.object({ totalBytes: z.number(), maxKnowledgeChunks: z.number(), maxChunkBytes: z.number() }),
   fixtureTests: z.array(profileTestCaseSchema).max(5).optional(),
 });
+
+const nameSchema = z.string().trim().min(1).max(160);
+export const profileCreateSchema = z.object({ name: nameSchema, sourceRecordType: z.string().min(1).max(200), targetFormName: z.string().min(1).max(200) }).strict();
+export const profileSaveSchema = z.object({ name: nameSchema, definition: profileDefinitionSchema, expectedContentHash: z.string().min(1).max(100) }).strict();
+export const profileCopySchema = z.object({ name: nameSchema }).strict();

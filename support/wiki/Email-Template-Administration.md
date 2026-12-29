@@ -28,7 +28,9 @@ The private native `emailtemplatelifecyclehead` collection has one permanent doc
 
 Existing deployments need no migration/seeding. The first live mutation lazily derives a head from the existing live revision and latest retained history. Its unique index arbitrates concurrent initializers; each loser reloads the winning head. Stage-1 live rows with no history establish their existing revision as the baseline. Reads of the catalogue/editor do not create heads. An unmatched pre-head history event becomes an incomplete reservation requiring reconciliation.
 
-Bootstrap creates unique indexes for the live identity, draft identity, history version, lifecycle-head identity and reconciliation identity/version, including under `migrate: safe`. The revision ledger uses Mongo's built-in unique `_id` index. Automatic action, REST and shortcut blueprints remain disabled. Writes require the model's native Mongo datastore/driver handles; another adapter can continue resolving supplied/live templates through the existing read path, but cannot perform admin writes.
+The managed email repository uses the application MongoDB pool. Startup checks the unique indexes for live identity, draft identity, history version, lifecycle-head identity and reconciliation identity/version. The revision counter uses MongoDB's built-in unique `_id` index. Automatic action, REST and shortcut blueprints remain disabled.
+
+Fresh volumes receive these indexes from the MongoDB initialization script. For an upgrade, run `npm run persistence:indexes -- --inspect` with the deployment configuration. Existing compatible indexes are accepted. Resolve any conflicts or duplicate keys before proceeding. With all writers stopped, run `npm run persistence:indexes -- --ensure` to add missing indexes, then inspect again before starting the application. Index preparation preserves existing rows and never drops indexes.
 
 ## Preview and record access
 

@@ -27,3 +27,7 @@ tests {
     expect(payload).to.have.property("destinations");
   });
 }
+
+script:pre-request {
+  require("./bruno-helpers.js").guard(bru, req);
+}

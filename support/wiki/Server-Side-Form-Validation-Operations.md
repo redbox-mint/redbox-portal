@@ -1,5 +1,11 @@
 # Operating Authoritative Server-Side Form Validation
 
+V6 configuration is explicit: put these section values in a deployment-owned data
+module, select its absolute filename with `REDBOX_APPLICATION_CONFIG`, or return
+them in a neutral extension declaration's `config`. See the [Configuration Guide](Configuration-Guide.md).
+Section fragments below are merged into that object; files are never discovered
+by their name or directory.
+
 ReDBox executes the validators declared by the exact form on every in-scope
 metadata-changing save. The browser still provides immediate feedback, but the
 server independently resolves the form, operation, validation groups, and
@@ -37,7 +43,7 @@ global -> global operation -> record type -> record-type operation
 For example:
 
 ```javascript
-// config/recordValidation.js or an environment/hook override
+// recordValidation section or an environment/hook override
 module.exports.recordValidation = {
   mode: 'shadow',
   timeoutMs: 5000,
@@ -46,7 +52,7 @@ module.exports.recordValidation = {
   }
 };
 
-// config/recordtype.js
+// recordtype section
 recordValidation: {
   mode: 'shadow',
   operations: {
@@ -255,7 +261,7 @@ that authoritative form before persistence, while explicit
 brand/type/workflow divergence is rejected. Update hooks are selected from the
 stored authoritative record type only. `redboxOid` is the public record UUID
 and is the only identity bound to the update route OID; a conflicting
-`redboxOid` is rejected before hooks or persistence. Waterline `id` and Mongo
+`redboxOid` is rejected before hooks or persistence. Repository `id` and Mongo
 `_id` are distinct storage primary keys, remain distinct in authoritative
 snapshots and hook candidates, and are stripped only from adapter-bound create
 and update payloads. They are never overwritten with the route UUID. The route

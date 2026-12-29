@@ -1,6 +1,10 @@
+import { generationOwner } from './generation-run-fixture';
+import { repositoryFixtures, scopeRepositoryFixtures } from '../helpers/repositoryFixtures';
+import { installActorRepositoryMock } from '../helpers/identityMock';
+import { installRunFixture } from './generation-run-fixture';
+import { installProfileFixture } from './generation-profile-fixture';
 import { expect } from 'chai';
 import * as sinon from 'sinon';
-import { generation } from '../../src/config/generation.config';
 import { Services as BindingServices } from '../../src/services/GenerationBindingService';
 import { Services as RunServices } from '../../src/services/GenerationRunService';
 import { Services as PersistenceServices } from '../../src/services/GenerationPersistenceService';
@@ -12,8 +16,11 @@ const past = '2020-01-01T00:00:00.000Z';
 const future = '2099-01-01T00:00:00.000Z';
 
 describe('Generation run lifecycle', () => {
-  const globalNames = ['sails', 'GenerationRun', 'GenerationRunArtifact', 'GenerationProfileVersion', 'GenerationBinding', 'User', 'BrandingService'];
-  let originals: Map<string, unknown>;
+  scopeRepositoryFixtures('GenerationBinding', 'GenerationProfileVersion', 'GenerationRun', 'GenerationRunArtifact');
+  let owner: ReturnType<typeof generationOwner>;
+  let prepare: sinon.SinonStub;
+  let now: sinon.SinonStub;
+  let persistence: PersistenceServices.GenerationPersistenceService;
   let rows: Array<Record<string, any>>;
   let artifacts: Array<Record<string, any>>;
   let binding: Record<string, any>;
@@ -34,7 +41,9 @@ describe('Generation run lifecycle', () => {
   }
 
   beforeEach(() => {
-    originals = new Map(globalNames.map(name => [name, Reflect.get(globalThis, name)]));
+    owner = generationOwner();
+    installRunFixture(owner);
+    installProfileFixture(owner);
     rows = [];
     artifacts = [];
     beforeUpdate = undefined;
@@ -49,20 +58,19 @@ describe('Generation run lifecycle', () => {
         documentSources: { formats: ['txt'], maxFiles: 1, maxFileBytes: 1000, maxTextBytes: 1000 },
       },
     };
-    const logger = Object.fromEntries(['crit', 'error', 'warn', 'debug', 'info', 'verbose', 'silly', 'blank', 'trace', 'log', 'fatal', 'silent']
-      .map(name => [name, sinon.stub()]));
-    const config = structuredClone(generation);
+    const config = owner.config.generation;
+    config.enabled = true;
+    now = sinon.stub().resolves({ attrs: { id: 'job-1' } });
+    prepare = sinon.stub().resolves({ sources: [], baseTargetDigest: 'base-target' });
+    persistence = new PersistenceServices.GenerationPersistenceService(owner);
     const payloads = new Map<string, unknown>();
     let ciphertext = 0;
     buildTargetUrl = sinon.stub().callsFake((target, _actor, runId) => `/target?formName=${target.targetFormName}&generationRunId=${runId}`);
-    Reflect.set(globalThis, 'sails', {
-      config: {
-        generation: config,
-        workflow: { projectSummary: { draft: { starting: true, config: { form: 'summary-1.0-draft', workflow: { stage: 'draft' }, authorization: { editRoles: ['Researcher'] } } } } },
-        log: { createNamespaceLogger: () => logger, customLogger: logger },
-      },
-      log: logger,
-      services: {
+    owner.config.workflow.projectSummary = { draft: { starting: true, config: {
+      form: 'summary-1.0-draft', workflow: { stage: 'draft', stageLabel: 'Draft' },
+      authorization: { editRoles: ['Researcher'], viewRoles: ['Researcher'] },
+    } } };
+    Object.assign(owner.services, {
         generationbindingservice: {
           authorizeLaunch: sinon.stub().callsFake(async () => ({ binding, profileVersion: profile })),
           buildTargetUrl,
@@ -70,7 +78,7 @@ describe('Generation run lifecycle', () => {
         },
         generationcontextservice: {
           buildQuestionDefaults: sinon.stub().returns([]),
-          prepare: sinon.stub().resolves({ sources: [], baseTargetDigest: 'base-target' }),
+          prepare,
         },
         generationcryptoservice: {
           encrypt: async (_brand: string, _run: string, payload: unknown) => {
@@ -80,11 +88,10 @@ describe('Generation run lifecycle', () => {
           },
           decrypt: async (_brand: string, _run: string, envelope: { ciphertext: string }) => structuredClone(payloads.get(envelope.ciphertext)),
         },
-        generationpersistenceservice: new PersistenceServices.GenerationPersistenceService(),
-        agendaqueueservice: { now: sinon.stub().resolves({ attrs: { id: 'job-1' } }) },
-      },
+        generationpersistenceservice: persistence,
+        agendaqueueservice: { now },
     });
-    Reflect.set(globalThis, 'GenerationRun', {
+    Reflect.set(repositoryFixtures, 'GenerationRun', {
       create: (values: Record<string, unknown>) => ({ fetch: async () => {
         const row = { id: `run-${rows.length + 1}`, createdAt: new Date().toISOString(), admissionPending: false, ...structuredClone(values) };
         rows.push(row);
@@ -105,7 +112,7 @@ describe('Generation run lifecycle', () => {
         return structuredClone(row);
       } }),
     });
-    Reflect.set(globalThis, 'GenerationRunArtifact', {
+    Reflect.set(repositoryFixtures, 'GenerationRunArtifact', {
       create: (values: Record<string, unknown>) => ({ fetch: async () => {
         const artifact = { id: 'artifact-1', ...structuredClone(values) };
         artifacts.push(artifact);
@@ -123,36 +130,30 @@ describe('Generation run lifecycle', () => {
         return structuredClone(artifact);
       } }),
     });
-    Reflect.set(globalThis, 'GenerationProfileVersion', { findOne: sinon.stub().resolves(profile) });
-    Reflect.set(globalThis, 'GenerationBinding', { findOne: sinon.stub().callsFake(async () => binding) });
-    Reflect.set(globalThis, 'User', { findOne: () => ({ populate: async () => ({ id: actor.userId, roles: [{ name: 'Researcher' }] }) }) });
-    Reflect.set(globalThis, 'BrandingService', { getBrandById: () => ({ id: actor.brandId }) });
-    service = new RunServices.GenerationRunService();
+    Reflect.set(repositoryFixtures, 'GenerationProfileVersion', { findOne: sinon.stub().resolves(profile) });
+    Reflect.set(repositoryFixtures, 'GenerationBinding', { findOne: sinon.stub().callsFake(async () => binding) });
+    installActorRepositoryMock({ findOne: () => ({ populate: async () => ({ id: actor.userId, roles: [{ name: 'Researcher' }] }) }) });
+    service = new RunServices.GenerationRunService(owner);
   });
 
   afterEach(() => {
     sinon.restore();
-    for (const [name, value] of originals) {
-      if (value === undefined) Reflect.deleteProperty(globalThis, name);
-      else Reflect.set(globalThis, name, value);
-    }
   });
 
   for (const failure of ['defaults', 'encryption', 'artifact', 'target-url']) {
     it(`reclaims draft quota and artifacts after repeated launch ${failure} failures`, async () => {
-      const runtime = Reflect.get(globalThis, 'sails');
-      runtime.config.generation.limits.perUserConcurrentRuns = 1;
-      runtime.config.generation.limits.perUserDailyRuns = 1;
-      const holder = failure === 'defaults' ? runtime.services.generationcontextservice
-        : failure === 'encryption' ? runtime.services.generationcryptoservice
-        : failure === 'artifact' ? Reflect.get(globalThis, 'GenerationRunArtifact')
-        : runtime.services.generationbindingservice;
+      owner.config.generation.limits.perUserConcurrentRuns = 1;
+      owner.config.generation.limits.perUserDailyRuns = 1;
+      const holder = failure === 'defaults' ? owner.services.generationcontextservice
+        : failure === 'encryption' ? owner.services.generationcryptoservice
+        : failure === 'artifact' ? repositoryFixtures.GenerationRunArtifact
+        : owner.services.generationbindingservice;
       const method = failure === 'defaults' ? 'buildQuestionDefaults' : failure === 'encryption' ? 'encrypt'
         : failure === 'artifact' ? 'create' : 'buildTargetUrl';
-      const original = holder[method];
+      const original = Reflect.get(holder, method);
       const fault = new Error(`injected ${failure} failure`);
-      holder[method] = failure === 'artifact' ? () => ({ fetch: async () => { throw fault; } })
-        : failure === 'encryption' ? async () => { throw fault; } : () => { throw fault; };
+      Reflect.set(holder, method, failure === 'artifact' ? () => ({ fetch: async () => { throw fault; } })
+        : failure === 'encryption' ? async () => { throw fault; } : () => { throw fault; });
       for (let index = 0; index < 2; index++) {
         let rejection: unknown;
         try { await service.launch({ actor, brand: {} as any, user: {} as any, bindingKey: binding.key }); }
@@ -161,7 +162,7 @@ describe('Generation run lifecycle', () => {
         expect(rows).to.have.length(0);
         expect(artifacts).to.have.length(0);
       }
-      holder[method] = original;
+      Reflect.set(holder, method, original);
       expect(await service.launch({ actor, brand: {} as any, user: {} as any, bindingKey: binding.key })).to.have.property('runId');
       expect(rows).to.have.length(1);
       expect(artifacts).to.have.length(1);
@@ -169,11 +170,10 @@ describe('Generation run lifecycle', () => {
   }
 
   it('does not delete a run or its artifact after a concurrent request advances the draft', async () => {
-    const runtime = Reflect.get(globalThis, 'sails');
-    runtime.services.generationbindingservice.buildTargetUrl = () => {
+    Object.assign(owner.services.generationbindingservice, { buildTargetUrl: () => {
       rows[0].status = 'queued'; rows[0].attemptCount = 1;
       throw new Error('late failed launch');
-    };
+    } });
     let rejection: unknown;
     try { await service.launch({ actor, brand: {} as any, user: {} as any, bindingKey: binding.key }); }
     catch (error) { rejection = error; }
@@ -183,16 +183,15 @@ describe('Generation run lifecycle', () => {
   });
 
   async function installSourceBinding(sourceModes: Array<'view' | 'edit'>, canEdit: boolean) {
-    const runtime = Reflect.get(globalThis, 'sails');
-    runtime.config.generation.enabled = true;
+    owner.config.generation.enabled = true;
     Object.assign(binding, {
       profileId: 'profile-1', sourceRecordType: 'activity', sourceModes,
       sourceRelationship: { sourceSlotId: 'activity', metadataPointer: '/activity' }, action: {},
     });
-    const profile = await GenerationProfileVersion.findOne({ id: 'profile-1' });
+    const profile = await repositoryFixtures.GenerationProfileVersion.findOne({ id: 'profile-1' });
     profile!.definition.sourceSlots = [{ id: 'activity', recordType: 'activity', allowedPaths: ['/summary'], maxBytes: 1024 }];
-    Reflect.set(globalThis, 'GenerationProfileVersion', { findOne: sinon.stub().resolves(profile) });
-    Reflect.set(globalThis, 'GenerationBinding', {
+    Reflect.set(repositoryFixtures, 'GenerationProfileVersion', { findOne: sinon.stub().resolves(profile) });
+    Reflect.set(repositoryFixtures, 'GenerationBinding', {
       find: sinon.stub().resolves([binding]), findOne: sinon.stub().resolves(binding),
     });
     const records = {
@@ -202,10 +201,10 @@ describe('Generation run lifecycle', () => {
       })),
       hasViewAccess: sinon.stub().returns(true), hasEditAccess: sinon.stub().returns(canEdit),
     };
-    runtime.services.recordsservice = records;
-    runtime.services.generationprofileservice = { resolvePublished: sinon.stub().resolves(profile) };
-    const bindings = new BindingServices.GenerationBindingService();
-    runtime.services.generationbindingservice = bindings;
+    owner.services.recordsservice = records;
+    owner.services.generationprofileservice = { resolvePublished: sinon.stub().resolves(profile) };
+    const bindings = new BindingServices.GenerationBindingService(owner);
+    owner.services.generationbindingservice = bindings;
     return { bindings, records, user: { id: actor.userId, roles: [{ name: 'Researcher' }] } as any };
   }
 
@@ -275,9 +274,9 @@ describe('Generation run lifecycle', () => {
     expect(buildTargetUrl.firstCall.args[0].targetFormName).to.equal('summary-special');
   });
 
-  for (const limit of ['perUserConcurrentRuns', 'perBrandConcurrentRuns', 'perUserDailyRuns', 'perBrandDailyRuns']) {
+  for (const limit of ['perUserConcurrentRuns', 'perBrandConcurrentRuns', 'perUserDailyRuns', 'perBrandDailyRuns'] as const) {
     it(`does not admit simultaneous launches above ${limit}`, async () => {
-      Reflect.get(globalThis, 'sails').config.generation.limits[limit] = 1;
+      owner.config.generation.limits[limit] = 1;
       const results = await Promise.allSettled([1, 2].map(() => service.launch({
         actor, brand: {} as any, user: {} as any, bindingKey: binding.key,
       })));
@@ -287,8 +286,7 @@ describe('Generation run lifecycle', () => {
   }
 
   it('does not queue a failed retry when another run fills the concurrent quota', async () => {
-    const runtime = Reflect.get(globalThis, 'sails');
-    runtime.config.generation.limits.perUserConcurrentRuns = 1;
+    owner.config.generation.limits.perUserConcurrentRuns = 1;
     await service.launch({ actor, brand: {} as any, user: {} as any, bindingKey: binding.key });
     Object.assign(rows[0], { status: 'failed', attemptCount: 1, retryable: true });
     await service.launch({ actor, brand: {} as any, user: {} as any, bindingKey: binding.key });
@@ -300,34 +298,32 @@ describe('Generation run lifecycle', () => {
       });
     } catch (error) { rejection = error; }
     expect(rejection).to.have.property('code', 'GENERATION_RATE_LIMITED');
-    expect(runtime.services.agendaqueueservice.now.called).to.equal(false);
-    expect(runtime.services.generationcontextservice.prepare.called).to.equal(false);
+    expect(now.called).to.equal(false);
+    expect(prepare.called).to.equal(false);
     expect(rows[0].admissionPending).to.equal(false);
     expect(rows[0].status).to.equal('failed');
   });
 
-  for (const limit of ['perUserConcurrentRuns', 'perBrandConcurrentRuns']) {
+  for (const limit of ['perUserConcurrentRuns', 'perBrandConcurrentRuns'] as const) {
     it(`does not admit simultaneous failed retries above ${limit}`, async () => {
-      const runtime = Reflect.get(globalThis, 'sails');
       for (let index = 0; index < 2; index++) {
         await service.launch({ actor, brand: {} as any, user: {} as any, bindingKey: binding.key });
         Object.assign(rows[index], { status: 'failed', attemptCount: 1, retryable: true });
       }
-      runtime.config.generation.limits[limit] = 1;
+      owner.config.generation.limits[limit] = 1;
       await Promise.allSettled(rows.map(row => service.execute({
         actor, brand: {} as any, user: {} as any, runId: row.id, answers: [],
         targetForm: { recordType: 'projectSummary', formName: 'summary-1.0-draft', mode: 'create' }, targetDraft: {},
       })));
       expect(rows.filter(row => row.status === 'queued').length).to.be.at.most(1);
-      expect(runtime.services.agendaqueueservice.now.callCount).to.be.at.most(1);
+      expect(now.callCount).to.be.at.most(1);
       expect(rows.every(row => row.admissionPending === false)).to.equal(true);
     });
   }
 
   it('does not charge a retry as a new daily creation intent', async () => {
-    const runtime = Reflect.get(globalThis, 'sails');
-    runtime.config.generation.limits.perUserDailyRuns = 1;
-    runtime.config.generation.limits.perBrandDailyRuns = 1;
+    owner.config.generation.limits.perUserDailyRuns = 1;
+    owner.config.generation.limits.perBrandDailyRuns = 1;
     await service.launch({ actor, brand: {} as any, user: {} as any, bindingKey: binding.key });
     Object.assign(rows[0], { status: 'failed', attemptCount: 1, retryable: true });
     const result = await service.execute({
@@ -339,14 +335,13 @@ describe('Generation run lifecycle', () => {
   });
 
   it("does not clear another request's pending retry admission", async () => {
-    const runtime = Reflect.get(globalThis, 'sails');
     await service.launch({ actor, brand: {} as any, user: {} as any, bindingKey: binding.key });
     Object.assign(rows[0], { status: 'failed', attemptCount: 1, retryable: true });
     let prepared!: () => void;
     let release!: () => void;
     const reachedPreparation = new Promise<void>(resolve => { prepared = resolve; });
     const continuePreparation = new Promise<void>(resolve => { release = resolve; });
-    runtime.services.generationcontextservice.prepare.callsFake(async () => {
+    prepare.callsFake(async () => {
       prepared(); await continuePreparation;
       return { sources: [], baseTargetDigest: 'base-target' };
     });
@@ -363,11 +358,11 @@ describe('Generation run lifecycle', () => {
     release();
     expect((await winner).status).to.equal('queued');
     expect(rows[0].admissionPending).to.equal(false);
-    expect(runtime.services.agendaqueueservice.now.callCount).to.equal(1);
+    expect(now.callCount).to.equal(1);
   });
 
   it('holds concurrent capacity until requested cancellation is acknowledged', async () => {
-    Reflect.get(globalThis, 'sails').config.generation.limits.perUserConcurrentRuns = 1;
+    owner.config.generation.limits.perUserConcurrentRuns = 1;
     const launch = () => service.launch({ actor, brand: {} as any, user: {} as any, bindingKey: binding.key });
     await launch();
     rows[0].status = 'cancelRequested';
@@ -382,9 +377,8 @@ describe('Generation run lifecycle', () => {
 
   for (const maxRetries of [0, 1]) {
     it(`stops advertising retries after the final allowed attempt with maxRetries=${maxRetries}`, async () => {
-      const runtime = Reflect.get(globalThis, 'sails');
-      runtime.config.generation.provider.maxRetries = maxRetries;
-      runtime.services.agendaqueueservice.now.rejects(new Error('queue unavailable'));
+      owner.config.generation.provider.maxRetries = maxRetries;
+      now.rejects(new Error('queue unavailable'));
       await service.launch({ actor, brand: {} as any, user: {} as any, bindingKey: binding.key });
       const input = {
         actor, brand: {} as any, user: {} as any, runId: 'run-1', answers: [],
@@ -406,7 +400,7 @@ describe('Generation run lifecycle', () => {
       let rejection: unknown;
       try { await service.execute(input); } catch (error) { rejection = error; }
       expect(rejection).to.have.property('code', 'GENERATION_INVALID_STATE');
-      expect(runtime.services.agendaqueueservice.now.callCount).to.equal(maxRetries + 1);
+      expect(now.callCount).to.equal(maxRetries + 1);
     });
   }
 
@@ -488,4 +482,36 @@ describe('Generation run lifecycle', () => {
     await service.expireAbandonedRuns();
     expect(rows[0]).to.include({ status: 'running', attemptCount: 1, artifactExpiresAt: future });
   });
+
+  for (const [configured, expected] of [['', 'summary-1.0-draft'], ['custom', 'custom']]) {
+    it('resolves the effective target form as ' + expected, async () => {
+      binding.targetFormName = configured;
+      const options = { actor, brand: {}, user: {}, bindingKey: binding.key } as Parameters<typeof service.launch>[0];
+      await service.launch(options);
+      expect(rows[0].targetDescriptor.formName).to.equal(expected);
+      expect(buildTargetUrl.firstCall.args[0].targetFormName).to.equal(expected);
+    });
+  }
+
+  for (const lateFailure of [false, true]) {
+    it('keeps the retry owner after a delayed queue ' + (lateFailure ? 'failure' : 'success'), async () => {
+      const options = { actor, brand: {}, user: {}, bindingKey: binding.key } as Parameters<typeof service.launch>[0];
+      const { runId } = await service.launch(options);
+      const input = { ...options, runId, answers: [], targetDraft: {},
+        targetForm: { recordType: 'projectSummary', formName: 'summary-1.0-draft', mode: 'create' as const } };
+      owner.config.generation.provider.maxRetries = 1;
+      const dispatch = now;
+      dispatch.onFirstCall().callsFake(async () => {
+        await persistence.transitionRun(actor.brandId, runId, 'queued', 'failed', { retryable: true }, 1);
+        await service.execute(input);
+        if (lateFailure) throw new Error('delayed disconnect');
+        return { attrs: { id: 'old' } };
+      });
+      dispatch.onSecondCall().resolves({ attrs: { id: 'second' } });
+      try { await service.execute(input); }
+      catch (error) { expect(error).to.have.property('code', 'GENERATION_INVALID_STATE'); }
+      expect(dispatch.secondCall.args[1]).to.include({ attemptCount: 2 });
+      expect(rows[0]).to.include({ queueJobId: 'second', attemptCount: 2, status: 'queued' });
+    });
+  }
 });

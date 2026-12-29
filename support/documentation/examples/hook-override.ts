@@ -1,30 +1,54 @@
-import { defineRedboxHook } from '../../../packages/redbox-core/src/hooks';
-import { Services as RecordsServiceNamespace } from '../../../packages/redbox-core/src/services/RecordsService';
-import { Controllers as RecordControllerNamespace } from '../../../packages/redbox-core/src/controllers/RecordController';
+import type { ExtensionBindings, ExtensionFactory, RedboxExtension, RequestHandler } from '../../../packages/redbox-core/src/extensions';
 
-class ExampleRecordsService extends RecordsServiceNamespace.Records {
-  public constructor() {
-    super();
-    this._exportedMethods = [...this._exportedMethods, 'extensionHealth'];
-  }
-
-  public extensionHealth(): { ready: true } {
-    return { ready: true };
-  }
+// The application supplies the health check. Registration itself acquires no resources.
+interface HealthInput {
+  ready(): boolean;
 }
 
-class ExampleRecordController extends RecordControllerNamespace.Record {
-  public constructor() {
-    super();
-    this._exportedMethods = [...this._exportedMethods, 'extensionHealth'];
-  }
+const health: ExtensionFactory<HealthInput, RequestHandler> = {
+  name: 'extensionHealth',
+  create: input => (_request, response) => {
+    const ready = input.ready();
+    response.status(ready ? 200 : 503).json({ data: { ready } });
+  },
+};
 
-  public extensionHealth(req: Sails.Req, res: Sails.Res) {
-    return this.sendResp(req, res, { data: { ready: true } });
-  }
+export function registerRedboxExtension(): RedboxExtension {
+  return {
+    apiVersion: 1,
+    handlers: [health],
+    routes: [{
+      name: 'extensionHealth',
+      method: 'get',
+      path: '/example/health',
+      handler: health.name,
+      access: 'public',
+    }],
+  };
 }
 
-export default defineRedboxHook({
-  registerRedboxServices: () => ({ RecordsService: new ExampleRecordsService().exports() }),
-  registerRedboxControllers: () => ({ RecordController: new ExampleRecordController().exports() }),
-});
+// Register this second declaration only in a higher-precedence provider.
+// The original route and access policy stay in place.
+export function healthOverride(): RedboxExtension {
+  const replacement: ExtensionFactory<HealthInput, RequestHandler> = {
+    ...health,
+    replaces: true,
+    create: input => {
+      const handle = health.create(input);
+      return (request, response, next) => {
+        response.set('Cache-Control', 'no-store');
+        return handle(request, response, next);
+      };
+    },
+  };
+  return { apiVersion: 1, handlers: [replacement] };
+}
+
+// Pass the result as bindings.handler for the two example providers.
+export function bindHealth(input: HealthInput): NonNullable<ExtensionBindings['handler']> {
+  return ({ declaration }: { declaration: ExtensionFactory<never, RequestHandler> }) => {
+    if (declaration.name !== health.name) throw new Error('Unknown example handler');
+    const factory = declaration as ExtensionFactory<HealthInput, RequestHandler>;
+    return () => factory.create(input);
+  };
+}

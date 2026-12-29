@@ -1,3 +1,6 @@
+import { solr as solrDefaults } from '../../src/config/solr.config';
+import { queryFixture, queryOwner } from './NamedQueryFixture';
+import { repositoryFixtures, scopeRepositoryFixtures } from '../helpers/repositoryFixtures';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
@@ -7,11 +10,11 @@ import { reportSortFields, requestedReportSort } from '../../src/services/report
 import { ReportConfig, ReportSource } from '../../src/model/config/ReportConfig';
 import { NamedQueryConfig } from '../../src/services/NamedQueryService';
 import { Services } from '../../src/services/ReportsService';
-import { setupServiceTestGlobals, cleanupServiceTestGlobals, createMockSails, createQueryObject } from './testHelper';
+import { createQueryObject } from './testHelper';
 
 const brand = { id: 'brand-1' } as any;
 const request = (values: Record<string, unknown> = {}) =>
-  ({ param: (key: string) => values[key] }) as Sails.ReqParamProvider;
+  ({ param: (key: string) => values[key] }) as import('../../src/queries/Reports').ReportParameters;
 const column = (property: string, extra = {}) => ({
   property,
   label: property,
@@ -55,42 +58,45 @@ const solr = Object.assign(new ReportConfig(), {
   columns: ['title', 'code', 'tags', 'date_created', 'unknown', 'code desc,id'].map(p => column(p)),
 });
 
+const fx = queryFixture();
+
 describe('Report server sorting', () => {
+  scopeRepositoryFixtures('RBReport');
   beforeEach(() => {
-    setupServiceTestGlobals(
-      createMockSails({
-        config: { search: { serviceName: 'solrsearchservice' }, solr: { cores: { default: { schema } } } },
+    fx.setup(
+      queryOwner({
+        config: { search: { serviceName: 'solrsearchservice' }, solr: { cores: { default: { ...solrDefaults.cores.default, schema } } } },
       })
     );
-    (global as any).BrandingService = { getFullPath: () => 'http://portal' };
-    (global as any).NamedQueryService = {
+    fx.bindings.BrandingService = { getFullPath: () => 'http://portal' };
+    Object.assign(fx.bindings, { NamedQueryService: {
       getNamedQueryConfig: sinon.stub().resolves(named),
       performNamedQueryFromConfig: sinon
         .stub()
         .resolves({ summary: { numFound: 2, page: 2 }, records: [{ title: 'A' }, { title: 'Z' }] }),
-    };
+    } });
   });
   afterEach(() => {
-    cleanupServiceTestGlobals();
-    for (const key of ['RBReport', 'NamedQueryService', 'BrandingService']) Reflect.deleteProperty(globalThis, key);
+    fx.cleanup();
+    for (const key of ['NamedQueryService', 'BrandingService']) Reflect.deleteProperty(fx.bindings, key);
     sinon.restore();
   });
 
   for (const directory of ['bootstrap-data', 'support/resources/development/bootstrap-data']) {
     it(`maps the stock RDMP modified date and sorts before paging and CSV (${directory})`, async () => {
       const root = resolve(__dirname, '../../../..', directory);
-      const report = Object.assign(new ReportConfig(), JSON.parse(readFileSync(resolve(root, 'reports/rdmpRecords.json'), 'utf8')), { name: 'rdmpRecords' });
+      const report: ReportConfig = Object.assign(new ReportConfig(), JSON.parse(readFileSync(resolve(root, 'reports/rdmpRecords.json'), 'utf8')), { name: 'rdmpRecords' });
       const query = new NamedQueryConfig(JSON.parse(readFileSync(resolve(root, 'namedqueries/listRDMPRecords.json'), 'utf8')));
       const modified = report.columns.find(c => c.label === 'Date Modified')!;
       const row = new NamedQueryResponseRecord({ oid: 'record-1', title: 'RDMP', metadata: {},
         lastSaveDate: '2026-11-05T12:00:00.000Z', dateCreated: '2026-11-01T12:00:00.000Z' });
       assert.equal((row as any)[modified.property], row.lastSaveDate);
       assert.equal(reportSortFields(report, query).get(modified.property), 'lastSaveDate');
-      (global as any).RBReport = { findOne: () => createQueryObject(report) };
-      (NamedQueryService.getNamedQueryConfig as sinon.SinonStub).resolves(query);
-      const execute = NamedQueryService.performNamedQueryFromConfig as sinon.SinonStub;
+      repositoryFixtures.RBReport = { findOne: () => createQueryObject(report) };
+      (fx.bindings.NamedQueryService!.getNamedQueryConfig as sinon.SinonStub).resolves(query);
+      const execute = fx.bindings.NamedQueryService!.performNamedQueryFromConfig as sinon.SinonStub;
       execute.resolves({ summary: { numFound: 1, page: 1 }, records: [row] });
-      const service = new Services.Reports();
+      const service = new Services.Reports(fx.reports);
       const dto = await service.getReportDto(report as any, brand);
       assert.equal(dto.columns.find(c => c.property === modified.property)?.sortable, true);
       for (const direction of ['asc', 'desc']) {
@@ -159,6 +165,30 @@ describe('Report server sorting', () => {
       ]
     );
     assert.equal(reportSortFields(solr).size, 0);
+    assert.equal(reportSortFields(solr, undefined, {}).size, 0);
+    assert.deepEqual([...reportSortFields(solr, undefined, { 'add-field': schema['add-field'] })], [['code', 'code']]);
+    assert.deepEqual(
+      [...reportSortFields(solr, undefined, { 'add-dynamic-field': schema['add-dynamic-field'] })],
+      [['date_created', 'date_created']]
+    );
+  });
+
+  it('reads only the two sort parameters in order with the provider as receiver', () => {
+    const keys: string[] = [];
+    const provider = {
+      values: new Map([['sortField', 'metadata.alias'], ['sortDirection', 'desc']]),
+      param(key: string) {
+        keys.push(key);
+        return this.values.get(key);
+      },
+    };
+    const fields = new Map([['metadata.alias', 'metadata.name']]);
+    assert.deepEqual(requestedReportSort(provider, fields), { field: 'metadata.name', direction: 'desc' });
+    assert.deepEqual(keys, ['sortField', 'sortDirection']);
+    keys.length = 0;
+    provider.values.delete('sortField');
+    assert.equal(requestedReportSort(provider, fields), undefined);
+    assert.deepEqual(keys, ['sortField', 'sortDirection']);
   });
 
   it('ignores missing, malformed, hidden, multivalue and injected sort input for both sources', () => {
@@ -182,9 +212,9 @@ describe('Report server sorting', () => {
   });
 
   it('applies database sort before paging and identically to CSV without mutating the named query', async () => {
-    (global as any).RBReport = { findOne: () => createQueryObject(db) };
-    const service = new Services.Reports();
-    const execute = NamedQueryService.performNamedQueryFromConfig as sinon.SinonStub;
+    repositoryFixtures.RBReport = { findOne: () => createQueryObject(db) };
+    const service = new Services.Reports(fx.reports);
+    const execute = fx.bindings.NamedQueryService!.performNamedQueryFromConfig as sinon.SinonStub;
     for (const direction of ['asc', 'desc']) {
       const req = request({ sortField: 'metadata.alias', sortDirection: direction });
       await service.getResults(brand, 'sorting', req, 10, 5);
@@ -199,10 +229,10 @@ describe('Report server sorting', () => {
   });
 
   it('maps Solr clauses in both directions and uses the same clause for CSV', async () => {
-    (global as any).RBReport = { findOne: () => createQueryObject(solr) };
+    repositoryFixtures.RBReport = { findOne: () => createQueryObject(solr) };
     const search = sinon.stub().resolves({ response: { numFound: 1, start: 10, docs: [{ code: 'A' }] } });
-    (sails.services as any).solrsearchservice = { searchAdvanced: search };
-    const service = new Services.Reports();
+    Object.assign(fx.app().services, { solrsearchservice: { searchAdvanced: search } });
+    const service = new Services.Reports(fx.reports);
     for (const direction of ['asc', 'desc']) {
       const req = request({ sortField: 'code', sortDirection: direction });
       await service.getResults(brand, 'sorting', req, 10, 5);
@@ -216,7 +246,7 @@ describe('Report server sorting', () => {
   });
 
   it('exposes only safe viewer source metadata and column capabilities', async () => {
-    const service = new Services.Reports();
+    const service = new Services.Reports(fx.reports);
     const dto = await service.getReportDto(db as any, brand);
     assert.deepEqual(dto.databaseQuery, { queryName: 'safeQuery' });
     assert.equal(dto.reportSource, 'database');

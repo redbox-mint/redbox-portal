@@ -1,3 +1,7 @@
+import { queryFixture, queryOwner } from './NamedQueryFixture';
+import { repositoryFixtures } from '../helpers/repositoryFixtures';
+import { installIdentityRepositoryMock } from '../helpers/identityMock';
+import { registerNamedQueryTarget } from '../../src/persistence/reference/NamedQueryExecution';
 import assert from 'node:assert/strict';
 import * as sinon from 'sinon';
 import {
@@ -17,7 +21,7 @@ import {
   NAMED_QUERY_PREVIEW_LIMITS as limits,
   NamedQueryExecutionBudget,
 } from '../../src/utilities/NamedQueryPreview';
-import { createMockSails, setupServiceTestGlobals, cleanupServiceTestGlobals, createQueryObject } from './testHelper';
+import { createQueryObject } from './testHelper';
 
 const brand = Object.assign(new BrandingModel(), { id: 'a', name: 'brand-a' });
 const caller: FormRecordAccessContext = {
@@ -58,6 +62,8 @@ const draft = (overrides: Record<string, unknown> = {}): Record<string, unknown>
   ...overrides,
 });
 
+const fx = queryFixture();
+
 describe('NamedQueryEditorService', () => {
   let editor: EditorServices.NamedQueryEditor;
   let executor: QueryServices.NamedQueryService;
@@ -69,16 +75,14 @@ describe('NamedQueryEditorService', () => {
   let links: { find: sinon.SinonStub };
   let foreign: { attributes: { branding: object }; find: sinon.SinonStub; count: sinon.SinonStub };
   let relations: { getRelatedRecords: sinon.SinonStub };
-  let previous: Record<'query' | 'editor' | 'model' | 'links', unknown>;
+  let previous: Record<'query' | 'editor', unknown>;
   const validate = (definition: unknown, extra: Partial<NamedQueryDraftRequest> = {}) =>
     editor.validateDraft(brand, 'rdmp', caller, { definition, guidance: { recordType: 'rdmp' }, ...extra });
 
   beforeEach(() => {
     previous = {
-      query: Reflect.get(globalThis, 'NamedQueryService'),
-      editor: Reflect.get(globalThis, 'NamedQueryEditorService'),
-      model: Reflect.get(globalThis, 'NamedQuery'),
-      links: Reflect.get(globalThis, 'UserLink'),
+      query: Reflect.get(fx.bindings, 'NamedQueryService'),
+      editor: Reflect.get(fx.bindings, 'NamedQueryEditorService'),
     };
     fields = {
       describeFields: sinon.stub().resolves(schema),
@@ -113,8 +117,8 @@ describe('NamedQueryEditorService', () => {
       create: sinon.stub().returns(createQueryObject({})),
       updateOne: sinon.stub().returns(createQueryObject({})),
     };
-    setupServiceTestGlobals(
-      createMockSails({
+    fx.setup(
+      queryOwner({
         models: {
           record: { native: (callback: (error: null, value: typeof collection) => void) => callback(null, collection) },
           user: users,
@@ -124,23 +128,34 @@ describe('NamedQueryEditorService', () => {
         services: { fielddescriptionsservice: fields, recordsservice: relations },
       })
     );
-    executor = new QueryServices.NamedQueryService();
-    editor = new EditorServices.NamedQueryEditor();
-    Object.assign(globalThis, {
+    installIdentityRepositoryMock();
+    repositoryFixtures.User = users;
+    repositoryFixtures.UserLink = links;
+    registerNamedQueryTarget(fx.app(), {
+      metadata: {name: 'foreign', scope: {type:'field', fieldPath:'branding'}},
+      execute: async request => ({
+        total: await foreign.count(request.expression).meta({}),
+        records: await foreign.find({where:request.expression}).meta({}),
+      }),
+    });
+    executor = new QueryServices.NamedQueryService(fx.queries);
+    sinon.stub(executor as any, 'readRecords').callsFake((read: any) => read(collection));
+    editor = new EditorServices.NamedQueryEditor(fx.editor);
+    Object.assign(fx.bindings, {
       NamedQueryService: executor,
       NamedQueryEditorService: editor,
-      NamedQuery: saved,
-      UserLink: links,
     });
+    repositoryFixtures.NamedQuery = saved;
   });
   afterEach(() => {
     sinon.restore();
-    cleanupServiceTestGlobals();
-    Object.assign(globalThis, {
+    delete repositoryFixtures.User;
+    delete repositoryFixtures.UserLink;
+    delete repositoryFixtures.NamedQuery;
+    fx.cleanup();
+    Object.assign(fx.bindings, {
       NamedQueryService: previous.query,
       NamedQueryEditorService: previous.editor,
-      NamedQuery: previous.model,
-      UserLink: previous.links,
     });
   });
 
@@ -565,7 +580,7 @@ describe('NamedQueryEditorService', () => {
       0,
       100
     );
-    assert.equal(foreign.find.firstCall.args[0].where.branding, 'b');
+    assert.equal(foreign.find.firstCall.args[0].where.branding, 'a');
     assert.equal(foreign.find.firstCall.args[0].limit, undefined);
     assert.deepEqual(collection.countDocuments.firstCall.args[0].redboxOid, { $in: ['oid-a'] });
     assert.equal(result.records.length, 1);
@@ -705,7 +720,7 @@ describe('NamedQueryEditorService', () => {
     assert.deepEqual(result.records[0].metadata, { join: 'oid-a' });
   });
   it('refuses record adapters without native deadline support', async () => {
-    Reflect.set(sails.models, 'record', { find: sinon.stub(), count: sinon.stub() });
+    (executor as any).readRecords.callsFake((read: any) => read({}));
     await assert.rejects(
       editor.previewDraft(brand, 'rdmp', caller, { definition: draft() }),
       /PREVIEW_DEADLINE_UNSUPPORTED/

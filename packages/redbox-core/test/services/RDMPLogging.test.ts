@@ -1,47 +1,41 @@
 import assert from 'node:assert/strict';
 import { inspect } from 'node:util';
 import * as sinon from 'sinon';
-import { firstValueFrom, isObservable, of } from 'rxjs';
+import { firstValueFrom } from 'rxjs';
 import { QueueService } from '../../src/QueueService';
 import { Services } from '../../src/services/RDMPService';
 import { RequestChronicleHelper } from '../../src/utilities/RequestChronicle';
 import { runWithRequestChronicle } from '../../src/utilities/RequestChronicleContext';
 import { createSinonStubLogger } from '../logger.test';
 
-class TestRDMP extends Services.RDMPS {
-  public useQueue(queue: QueueService): void {
-    this.queueService = queue;
-  }
-}
 
 describe('RDMP logging privacy', () => {
   let logger: ReturnType<typeof createSinonStubLogger>;
-  let service: TestRDMP;
-  const globals = new Map<string, unknown>();
+  let service: Services.RDMPS;
+  let queue: Pick<QueueService, 'now'>;
+  const operations = new Map<string, unknown>();
   const description = 'PRIVATE-RDMP-DESCRIPTION';
   const tokenHash = 'PRIVATE-STORED-TOKEN-HASH';
   const email = 'private-contributor@example.test';
 
   beforeEach(() => {
-    for (const name of ['sails', 'User', 'UsersService', 'TranslationService'])
-      globals.set(name, Reflect.get(globalThis, name));
     logger = createSinonStubLogger(sinon);
-    Reflect.set(globalThis, 'sails', {
-      log: logger,
-      config: { record: { processRecordCountersLogLevel: 'verbose', maxUploadSize: 100 } },
+    operations.clear();
+    queue = { now: sinon.stub() };
+    service = new Services.RDMPS({
+      config: { maxUploadSize: 100, processRecordCountersLogLevel: 'verbose', checkTotalSizeOfFilesInRecordLogLevel: 'verbose' },
+      log: logger, get queue() { return queue; }, resolveHook: name => operations.get(name),
+      identities: { list: sinon.stub().resolves([]) },
+      counters: { incrementGlobal: sinon.stub() },
+      effectiveUser: async user => user, interpolate: message => message,
+      workspaces: { addWorkspaceToRecord: sinon.stub(), removeWorkspaceFromRecord: sinon.stub() },
+      translate: () => '',
     });
-    Reflect.set(globalThis, 'User', {
-      find: () => ({ exec: (callback: (error: null, users: unknown[]) => void) => callback(null, []) }),
-    });
-    Reflect.set(globalThis, 'UsersService', { getEffectiveUser: (user: unknown) => of(user) });
-    Reflect.set(globalThis, 'TranslationService', { t: () => '' });
-    service = new TestRDMP();
   });
 
   afterEach(() => {
     sinon.restore();
-    for (const [name, value] of globals) Reflect.set(globalThis, name, value);
-    globals.clear();
+    operations.clear();
   });
 
   function record() {
@@ -64,7 +58,7 @@ describe('RDMP logging privacy', () => {
   for (const context of ['http', 'background'] as const) {
     function run<T>(work: () => T): { result: T; helper?: RequestChronicleHelper } {
       const helper =
-        context === 'http' ? RequestChronicleHelper.fromReq(logger, { options: {} } as Sails.Req) : undefined;
+        context === 'http' ? RequestChronicleHelper.fromReq(logger, {} as Parameters<typeof RequestChronicleHelper.fromReq>[1]) : undefined;
       helper?.start();
       return { result: runWithRequestChronicle(helper, work), helper };
     }
@@ -199,9 +193,10 @@ describe('RDMP logging privacy', () => {
     it(`excludes job payloads during ${context} trigger queueing and consumption`, async () => {
       const input = record();
       const now = sinon.stub().resolves();
-      service.useQueue({ now, every: () => {}, schedule: async () => undefined });
+      queue = { now };
       const user = { username: 'admin', token: tokenHash };
-      const triggerConfiguration = { function: '(_oid, record) => Promise.resolve(record)', options: { description } };
+      operations.set('fixture-complete', (_oid: unknown, record: unknown) => Promise.resolve(record));
+      const triggerConfiguration = { function: 'fixture-complete', options: { description } };
       const { result, helper } = run(async () => {
         await firstValueFrom(
           service.queueTriggerCall('rdmp-oid', input, { jobName: 'test-job', triggerConfiguration }, user)
@@ -214,24 +209,27 @@ describe('RDMP logging privacy', () => {
       assertPrivateDataExcluded(helper);
     });
 
-    it(`excludes an invalid resolved hook value from ${context} queue warnings`, async () => {
+    it(`rejects invalid queued hook bindings without exposing their ${context} private data`, async () => {
       const input = record();
       const data = {
         oid: 'rdmp-oid',
         record: input,
         user: { token: tokenHash },
         triggerConfiguration: {
-          function: `({ private: '${description}' })`,
+          function: 'fixture-invalid',
         },
       };
-      const { result, helper } = run(() =>
+      operations.set('fixture-invalid', { description, tokenHash, email });
+      const { result, helper } = run(async () =>
         service.queuedTriggerSubscriptionHandler({ attrs: { name: 'configured-trigger-job', data } })
       );
-      assert.ok(isObservable(result));
-      assert.equal(await firstValueFrom(result), input);
+      await assert.rejects(result, {
+        name: 'RecordHookConfigurationError',
+        message: 'Unregistered queued record operation',
+      });
       assertPrivateDataExcluded(helper);
       if (helper) assert.equal(helper.data.rdmpTriggerJobName, 'configured-trigger-job');
-      else sinon.assert.calledWithMatch(logger.warn, { info: { rdmpTriggerJobName: 'configured-trigger-job' } });
+      else sinon.assert.calledWithMatch(logger.debug, { info: { rdmpTriggerJobName: 'configured-trigger-job' } });
     });
 
     it(`excludes counter templates and generated values from ${context} diagnostics`, async () => {

@@ -42,20 +42,21 @@
          </div>
          <div class="panel-body">
            <p>
-             <% if( typeof req.session.data == 'undefined') { %>
+             <% const errorData = typeof data !== 'undefined' && data && data.message ? data : req.session.data; %>
+             <% if( typeof errorData == 'undefined') { %>
               You don't have permission on this page, please contact an administrator.
-            <% } else if( typeof req.session.data == 'object') { %>
-              <%= TranslationService.t(req.session.data.message) %>
+            <% } else if( typeof errorData == 'object') { %>
+              <%= TranslationService.t(errorData.message) %>
             </p>
             <p>
-              <% if( req.session.data.interpolation === true) { %>
-                <%= TranslationService.tInter(req.session.data.detailedMessage, req.session.data.interpolationObj) %>
+              <% if( errorData.interpolation === true) { %>
+                <%= TranslationService.tInter(errorData.detailedMessage, errorData.interpolationObj) %>
                <% }  else { %>
-                 <%= TranslationService.t(req.session.data.detailedMessage) %>
+                 <%= TranslationService.t(errorData.detailedMessage) %>
                <% } %>
 
             <% }  else { %>
-              <%= TranslationService.t(req.session.data) %>
+              <%= TranslationService.t(errorData) %>
             <% } %>
            </p>
            <p>

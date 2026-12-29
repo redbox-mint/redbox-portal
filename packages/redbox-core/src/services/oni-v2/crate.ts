@@ -11,7 +11,7 @@ import type {
   OniUserModel,
 } from './types';
 import type { OniPublishingConfigData } from '../../configmodels/OniPublishing';
-import { resolveBrandId } from './config';
+import { resolveBrandId } from '../../integrations/oni/config';
 import { isHttpUrl } from './links';
 import { planOniOutputs, validateOutputPath } from './outputPaths';
 import { RBValidationError } from '../../model/RBValidationError';

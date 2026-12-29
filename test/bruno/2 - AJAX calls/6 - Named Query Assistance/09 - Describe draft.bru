@@ -51,3 +51,7 @@ tests {
     expect(data.result.fields.some(field => field.path === "metadata.projectTitle")).to.equal(true);
   });
 }
+
+script:post-response {
+  require("./bruno-helpers.js").capture(bru, req, res, "queryEditorCookie", "rotate");
+}

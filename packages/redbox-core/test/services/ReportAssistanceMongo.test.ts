@@ -1,18 +1,24 @@
+import { queryFixture, queryOwner } from './NamedQueryFixture';
+import { repositoryFixtures, scopeRepositoryFixtures } from '../helpers/repositoryFixtures';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
-import { MongoClient, type Collection } from 'mongodb';
+import type { MongoClient, Collection } from 'mongodb';
+import { initializePersistence, mongoDatabase, cleanupPersistence } from '../../src/persistence/runtime';
 import * as sinon from 'sinon';
 import type { ReportConfigDto } from '@researchdatabox/sails-ng-common';
 import { Services as Reports } from '../../src/services/ReportsService';
 import { Services as Queries, NamedQueryConfig } from '../../src/services/NamedQueryService';
 import { Services as Editors } from '../../src/services/NamedQueryEditorService';
-import { Services as Sanitizers } from '../../src/services/DomSanitizerService';
 import { BrandingModel } from '../../src/model/storage/BrandingModel';
 import type { FormRecordAccessContext } from '../../src/services/FormsService';
 import { dompurify } from '../../src/config/dompurify.config';
-import { setupServiceTestGlobals, cleanupServiceTestGlobals, createMockSails, createQueryObject } from './testHelper';
+import { createQueryObject } from './testHelper';
+
+const fx = queryFixture();
 
 describe('Report assistance native Mongo execution', () => {
+  scopeRepositoryFixtures('RBReport');
+  let app: ReturnType<typeof queryOwner>;
   let client: MongoClient;
   let collection: Collection;
   let reports: Reports.Reports;
@@ -66,12 +72,18 @@ describe('Report assistance native Mongo execution', () => {
   before(async function () {
     const url = process.env.NAMED_QUERY_TEST_MONGO_URL;
     if (!url) this.skip();
-    client = new MongoClient(url, { monitorCommands: true });
+    const storage = new URL(url);
+    storage.pathname = '/report_assist_' + randomUUID().replaceAll('-', '');
+    app = queryOwner({
+      config: { dompurify, datastores: { redboxStorage: { url: storage.href, monitorCommands: true } } },
+    });
+    await initializePersistence(app);
+    const db = await mongoDatabase(app, 'redboxStorage');
+    client = db.client;
     client.on('commandStarted', event =>
       commands?.push({ name: event.commandName, maxTimeMS: event.command.maxTimeMS })
     );
-    await client.connect();
-    collection = client.db('redbox_report_assist_regression').collection(`report_${randomUUID().replace(/-/g, '')}`);
+    collection = db.collection('record');
     await collection.insertMany([
       ...Array.from({ length: 102 }, (_, i) => ({
         redboxOid: `ours-${i}`,
@@ -102,8 +114,7 @@ describe('Report assistance native Mongo execution', () => {
         'ReportsService',
         'DomSanitizerService',
         'BrandingService',
-        'RBReport',
-      ].map(name => [name, Reflect.get(globalThis, name)])
+      ].map(name => [name, Reflect.get(fx.bindings, name)])
     );
     commands = [];
     query = new NamedQueryConfig({
@@ -115,38 +126,36 @@ describe('Report assistance native Mongo execution', () => {
       },
       resultObjectMapping: { projectTitle: 'record.metadata.title' },
     });
-    setupServiceTestGlobals(
-      createMockSails({
-        config: { dompurify },
-        models: {
-          record: { native: (callback: (error: null, value: typeof collection) => void) => callback(null, collection) },
-        },
-      })
-    );
-    reports = new Reports.Reports();
-    const executor = new Queries.NamedQueryService();
+    fx.setup(app);
+    repositoryFixtures.RBReport = { findOne: () => createQueryObject(draft) };
+    reports = new Reports.Reports(fx.reports);
+    const executor = new Queries.NamedQueryService(fx.queries);
     sinon
       .stub(executor, 'getNamedQueryConfig')
       .callsFake(async selectedBrand => (selectedBrand.id === brand.id ? query : null));
-    Object.assign(globalThis, {
+    Object.assign(fx.bindings, {
       NamedQueryService: executor,
-      NamedQueryEditorService: new Editors.NamedQueryEditor(),
+      NamedQueryEditorService: new Editors.NamedQueryEditor(fx.editor),
       ReportsService: reports,
-      DomSanitizerService: new Sanitizers.DomSanitizer(),
       BrandingService: { getFullPath: () => '/brand/rdmp' },
-      RBReport: { findOne: () => createQueryObject(draft) },
     });
   });
   afterEach(async () => {
-    if (client && process.env.NAMED_QUERY_TEST_MONGO_FAILPOINTS === 'true')
-      await client.db('admin').command({ configureFailPoint: 'maxTimeAlwaysTimeOut', mode: 'off' });
-    sinon.restore();
-    cleanupServiceTestGlobals();
-    for (const [name, value] of previous ?? []) Reflect.set(globalThis, name, value);
+    try {
+      if (client && process.env.NAMED_QUERY_TEST_MONGO_FAILPOINTS === 'true')
+        await client.db('admin').command({ configureFailPoint: 'maxTimeAlwaysTimeOut', mode: 'off' });
+    } finally {
+      sinon.restore();
+      fx.cleanup();
+      for (const [name, value] of previous ?? []) Reflect.set(fx.bindings, name, value);
+    }
   });
   after(async () => {
-    if (collection) await collection.drop();
-    if (client) await client.close();
+    try {
+      if (collection) await client.db(collection.dbName).dropDatabase();
+    } finally {
+      if (app) await cleanupPersistence(app);
+    }
   });
 
   it('uses parameter keys for date coercion, enforces brand scope and sends server deadlines', async () => {
@@ -183,7 +192,7 @@ describe('Report assistance native Mongo execution', () => {
         { label: 'Templated', property: 'dateCreated', exportTemplate: '{{dateCreated}}', template: '{{dateCreated}}' },
       ],
     };
-    sinon.stub(RBReport, 'findOne').returns(createQueryObject(dateDraft));
+    sinon.stub(repositoryFixtures.RBReport, 'findOne').returns(createQueryObject(dateDraft));
     const result = await preview(dateDraft);
     const date = new Date('2026-05-01T00:00:00Z');
     assert.deepEqual(result.renderedRows[0].cells, [

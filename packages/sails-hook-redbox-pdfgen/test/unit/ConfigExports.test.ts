@@ -98,49 +98,21 @@ describe('Config exports', () => {
     expect(PDFGEN_CONFIG_SCHEMA.properties.sourceUrlBase).to.not.have.property('default');
   });
 
-  it('registers the PDF status route and controller', () => {
-    expect(hookFactory.registerRedboxConfig()).to.deep.equal({
-      pdfgen,
-      routes: {
-        'get /:branding/:portal/record/pdfStatus/:oid': 'PdfStatusController.status',
-      },
+  it('exposes the protected status handler and merges existing jobs', () => {
+    const extension = hookFactory.registerRedboxExtension();
+    expect(extension.config.pdfgen).to.equal(pdfgen);
+    expect(extension.routes[0]).to.deep.include({
+      method: 'get', path: '/:branding/:portal/record/pdfStatus/:oid', handler: 'pdfStatus',
+      access: ['nocache', 'brandingandportal', 'iswebserviceauthenticated', 'checkauth'],
     });
-    expect(hookFactory.registerRedboxControllers().PdfStatusController.status).to.be.a('function');
+    expect(extension.handlers[0].create({})).to.be.a('function');
   });
 
-  it('adds the PDF queue job during runtime initialization without replacing existing jobs', async () => {
-    const existingJobs = {
-      'SolrSearchService-CreateOrUpdateIndex': {
-        fnName: 'solrsearchservice.createOrUpdateIndex',
-      },
-    };
-    const sails = {
-      config: {
-        agendaQueue: {
-          options: {
-            backend: 'mongodb',
-          },
-          jobs: existingJobs,
-        },
-      },
-      services: {
-        configservice: {
-          mergeHookConfig: () => {},
-        },
-      },
-      after: () => {},
-      log: {
-        warn: () => {},
-        error: () => {},
-      },
-    };
-
-    await hookFactory(sails).initialize();
-
-    expect(Object.keys(sails.config.agendaQueue.jobs)).to.deep.equal([
-      'SolrSearchService-CreateOrUpdateIndex',
-      'PDFService-ProcessSavedRenditions',
-      'PDFService-CreatePDF',
+  it('merges both declared PDF jobs without removing existing jobs', () => {
+    const extension = hookFactory.registerRedboxExtension();
+    const existing = { 'SolrSearchService-CreateOrUpdateIndex': { fnName: 'solrsearchservice.createOrUpdateIndex' } };
+    expect(Object.keys(mergeAgendaQueueJobs(existing, extension.jobs))).to.deep.equal([
+      'SolrSearchService-CreateOrUpdateIndex', 'PDFService-ProcessSavedRenditions', 'PDFService-CreatePDF',
     ]);
   });
 
@@ -170,5 +142,19 @@ describe('Config exports', () => {
     const properties = PDFGEN_CONFIG_SCHEMA.properties.PDFOptions.properties;
 
     expect(properties).to.not.have.property('path');
+  });
+});
+
+describe('Explicit native PDF declaration', () => {
+  it('exposes both queues and the same module through both entrypoints', () => {
+    const native = require('../../dist/extension.js').registerRedboxExtension();
+    expect(native.config.pdfgen).to.equal(pdfgen);
+    expect(native.modules[0].requires).to.deep.equal(['storage']);
+    expect(native.routes[0].handler).to.equal('pdfStatus');
+    expect(native.jobs).to.include.keys('PDFService-CreatePDF', 'PDFService-ProcessSavedRenditions');
+    expect(hookFactory.Services.PDF).to.equal(require('../../dist/extension.js').Services.PDF);
+    expect(native.modules[0].create({})).to.be.instanceOf(hookFactory.Services.PDF);
+    expect(pdfgen.waitForRelatedData).to.equal(false);
+    expect(PDFGEN_CONFIG_SCHEMA.properties.PDFOptions.properties.format.enum).to.include.members(['a4', 'LETTER', 'legal']);
   });
 });

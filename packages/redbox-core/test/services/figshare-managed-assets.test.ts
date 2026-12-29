@@ -5,9 +5,19 @@ import type { FigshareSyncModel } from '../../src/model/storage/FigshareSyncMode
 import type { FigshareFile } from '../../src/services/figshare-v2/types';
 const requireTest = createRequire(__filename);
 const { fc, budget }: typeof import('./figshare-v2/properties') = requireTest('./figshare-v2/properties');
-const { createMockSails } = requireTest('./testHelper');
+const { createDomainFixture } = requireTest('./testHelper');
 const { FigsharePublishing } = requireTest('../../src/configmodels/FigsharePublishing');
-const { mirrorManagedAssets, cleanupProjection } = requireTest('../../src/services/figshare-v2/managed-assets');
+let environment: ReturnType<typeof createDomainFixture>;
+type Managed = ReturnType<typeof import('../../src/integrations/figshare/managed-assets').createFigshareManagedAssets>;
+let assets: Managed;
+type Mirror = Parameters<Managed['mirrorManagedAssets']>;
+type Projection = Parameters<Managed['cleanupProjection']>;
+function mirrorManagedAssets(client: object, config: Mirror[1], record: object, ...args: [Mirror[3], Mirror[4], Mirror[5]]) {
+  return assets.mirrorManagedAssets(client as Mirror[0], config, record as Mirror[2], ...args);
+}
+function cleanupProjection(client: object, config: Projection[1], record: object, article: object, state: Projection[4]) {
+  return assets.cleanupProjection(client as Projection[0], config, record as Projection[2], article as Projection[3], state);
+}
 const { FigshareWaiting, FigshareRepairRequired } = requireTest('../../src/services/figshare-v2/execution');
 const { FigshareLeaseLost } = requireTest('../../src/services/figshare-v2/sync-store');
 
@@ -22,9 +32,6 @@ describe('Figshare managed asset receipts and retained-byte cleanup', () => {
   let failInit: boolean;
   let pending: boolean;
   let config: InstanceType<typeof FigsharePublishing>;
-  let savedManager: unknown;
-  let savedServices: unknown;
-  let savedSails: unknown;
   const staged = new Map<string, Buffer>();
   const checkpoint = async (change: (s: FigshareSyncModel) => void) => { change(state); return state; };
   const record = () => ({ redboxOid: 'oid', metadata: { dataLocations: [{ type: 'attachment', fileId: 'local', name: 'same.txt', selected: true }] } });
@@ -56,20 +63,22 @@ describe('Figshare managed asset receipts and retained-byte cleanup', () => {
       nextActionAt: null, dispatchUntil: 0, leaseOwner: null, leaseUntil: 0, receipts: [], checkpoints: {}, status: 'running' };
   }
   beforeEach(() => {
-    savedSails = Reflect.get(globalThis, 'sails');
-    Reflect.set(globalThis, 'sails', createMockSails());
+    environment = createDomainFixture();
     resetAssets();
     const disk = {
       putStream: async (key: string, stream: Readable) => { const chunks: Buffer[] = []; for await (const chunk of stream) chunks.push(Buffer.from(chunk)); staged.set(key, Buffer.concat(chunks)); },
       getMetaData: async (key: string) => ({ contentLength: staged.get(key)!.length }),
       getStream: async (key: string) => Readable.from(staged.get(key)!), delete: async (key: string) => { staged.delete(key); }
     };
-    savedManager = Reflect.get(globalThis, 'StorageManagerService'); savedServices = sails.services;
-    Reflect.set(globalThis, 'StorageManagerService', { disk: () => disk, stagingDisk: () => disk });
-    Object.assign(sails.config, { record: { datastreamService: 'teststreams' } });
-    Reflect.set(sails, 'services', { teststreams: { getDatastream: async () => ({ size: bytes.length, readstream: Readable.from(bytes) }), removeDatastream: async () => { throw new Error('Local bytes must never be deleted'); } } });
+    const disks = { disk: () => disk, stagingDisk: () => disk };
+    Object.assign(environment.config, { record: { datastreamService: 'teststreams' } });
+    Reflect.set(environment, 'collaborators', { teststreams: { getDatastream: async () => ({ size: bytes.length, readstream: Readable.from(bytes) }), removeDatastream: async () => { throw new Error('Local bytes must never be deleted'); } } });
+    const { createFigshareAssets } = requireTest('../../src/integrations/figshare/assets');
+    const { createFigshareManagedAssets } = requireTest('../../src/integrations/figshare/managed-assets');
+    (assets = createFigshareManagedAssets(createFigshareAssets({ disks, datastream: () => environment.collaborators.teststreams, log: environment.log })));
+
   });
-  afterEach(() => { Reflect.set(globalThis, 'StorageManagerService', savedManager); Reflect.set(sails, 'services', savedServices); staged.clear(); Reflect.set(globalThis, 'sails', savedSails); });
+  afterEach(() => staged.clear());
   const url = 'https://example.org/0';
   const selectedLink = (location: string) => ({ type: 'url', selected: true, location });
   const syncLinks = (...urls: string[]) => mirrorManagedAssets(client(), config,
@@ -268,7 +277,7 @@ describe('Figshare managed asset receipts and retained-byte cleanup', () => {
   });
   it('skips re-reading an unchanged attachment, and re-reads it once its stored bytes change', async () => {
     let reads = 0;
-    const streams = Reflect.get(sails.services, 'teststreams');
+    const streams = Reflect.get(environment.collaborators, 'teststreams');
     const read = streams.getDatastream;
     Object.assign(streams, { getDatastream: async () => { reads++; return read(); }, getDatastreamFingerprint: async () => `etag-${bytes.toString('hex')}` });
     const current = record(); const remote = client();
@@ -282,7 +291,7 @@ describe('Figshare managed asset receipts and retained-byte cleanup', () => {
   });
   it('re-reads once to fingerprint a receipt verified before fingerprints were recorded', async () => {
     let reads = 0;
-    const streams = Reflect.get(sails.services, 'teststreams');
+    const streams = Reflect.get(environment.collaborators, 'teststreams');
     const read = streams.getDatastream;
     streams.getDatastream = async () => { reads++; return read(); };
     const current = record(); const remote = client();

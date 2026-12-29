@@ -30,3 +30,7 @@ tests {
     expect(res.getHeader("etag")).to.equal(bru.getEnvVar("dmpAuthoritativeEtag"));
   });
 }
+
+script:pre-request {
+  require("./bruno-helpers.js").guard(bru, req);
+}

@@ -3,7 +3,7 @@ import * as fs from 'node:fs';
 import * as path from 'node:path';
 import * as ejs from 'ejs';
 import { JSDOM } from 'jsdom';
-import { isImmutableAssetPath } from '../../src/config/http.config';
+import { isImmutableAssetPath } from '../../src/http/express/pageHeaders';
 
 const filename = path.resolve(__dirname, '../../../../views/default/default/layout.ejs');
 const layout = fs.readFileSync(filename, 'utf8');

@@ -1,7 +1,8 @@
+import { historicalActionNames } from '../configuration/legacyInventoryTypes';
 import { Context, Effect, Fiber } from 'effect';
 import * as TestClock from 'effect/testing/TestClock';
 import { expect } from 'chai';
-import { Observable, of } from 'rxjs';
+import { Observable, of, type Observer } from 'rxjs';
 import {
   ActionTransientFailure,
   createActionExecutionOperation,
@@ -57,10 +58,10 @@ function dispatchedReport(
 
 describe('Effect action execution', function () {
   it('derives stable bounded IDs without including the function expression', function () {
-    const id = deriveActionId('onCreate', 'pre', 0, 'sails.services.example.run');
+    const id = deriveActionId('onCreate', 'pre', 0, historicalActionNames.persistedAction);
     expect(id).to.match(/^onCreate\.pre\.0\.[a-f0-9]{12}$/);
     expect(id).not.to.include('sails');
-    expect(deriveActionId('onCreate', 'pre', 0, 'sails.services.example.run')).to.equal(id);
+    expect(deriveActionId('onCreate', 'pre', 0, historicalActionNames.persistedAction)).to.equal(id);
   });
 
   it('validates bounded retry policies and requires idempotency acknowledgement', function () {
@@ -547,4 +548,120 @@ describe('Effect action execution', function () {
     }
     expect((thrown as Error | undefined)?.message).to.contain("Duplicate pre hook id 'same'");
   });
+});
+
+describe('action execution shutdown', () => {
+  it('joins interrupted fiber cleanup and work added during drain', async () => {
+    const supervisor = createActionExecutionSupervisor();
+    const cleanup = Promise.withResolvers<void>();
+    const started = Promise.withResolvers<void>();
+    const continuation = Promise.withResolvers<void>();
+    const fiber = Effect.runFork(Effect.never.pipe(Effect.ensuring(Effect.promise(async () => {
+      started.resolve();
+      await cleanup.promise;
+      supervisor.track(continuation.promise);
+    }))));
+    supervisor.register(fiber);
+    await new Promise(resolve => setImmediate(resolve));
+    supervisor.interruptAll();
+    await started.promise;
+    let done = false;
+    const drain = supervisor.drain().then(() => { done = true; });
+    try {
+      await new Promise(resolve => setImmediate(resolve));
+      expect(done).to.equal(false);
+      cleanup.resolve();
+      await new Promise(resolve => setImmediate(resolve));
+      expect(done).to.equal(false);
+    } finally {
+      cleanup.resolve();
+      continuation.resolve();
+      await drain;
+    }
+    expect(done).to.equal(true);
+  });
+
+  it('retains late rejection after timeout without repeating a subscription', async () => {
+    const supervisor = createActionExecutionSupervisor();
+    let reject!: () => void;
+    let subscriptions = 0;
+    let cleanup = 0;
+    const observable = new Observable(subscriber => {
+      subscriptions++;
+      reject = () => subscriber.error(new Error('late'));
+      return () => { cleanup++; };
+    });
+    const action = legacyHookToEffect(() => observable, { value: true }, {
+      supervisor, runLegacyWork: operation => operation(),
+    });
+    await Effect.runPromise(action.pipe(Effect.timeoutOrElse({ duration: '10 millis', orElse: () => Effect.void })));
+    expect(subscriptions).to.equal(1);
+    expect(cleanup).to.equal(0);
+    reject();
+    await supervisor.drain();
+    expect(cleanup).to.equal(1);
+  });
+
+  it('closes synchronous subscriptions on the first value and observes teardown errors', async () => {
+    for (const fail of [false, true]) {
+      let closed = false;
+      let cleaned = 0;
+      const action = legacyHookToEffect(() => new Observable(subscriber => {
+        subscriber.next(1);
+        closed = subscriber.closed;
+        subscriber.next(2);
+        return () => {
+          cleaned++;
+          if (fail) throw Error('cleanup');
+        };
+      }), { value: true }, { runLegacyWork: operation => operation() });
+      const exit = await Effect.runPromiseExit(action);
+      expect(closed).to.equal(true);
+      expect(cleaned).to.equal(1);
+      expect(exit._tag).to.equal(fail ? 'Failure' : 'Success');
+      if (exit._tag === 'Success') expect(exit.value).to.equal(1);
+    }
+  });
+});
+
+describe('legacy Observable forwarding subscriptions', () => {
+  class ForwardingObservable extends Observable<number> {
+    override subscribe(observer?: Partial<Observer<number>> | ((value: number) => void) | null) {
+      if (!observer || typeof observer === 'function') return super.subscribe(observer);
+      return super.subscribe({
+        next: value => observer.next?.(value),
+        error: (error: unknown) => observer.error?.(error),
+        complete: () => observer.complete?.(),
+      });
+    }
+  }
+
+  for (const mode of ['sync', 'async', 'timeout', 'owned', 'sync failure', 'async failure']) {
+    it(`releases the returned subscription exactly once on ${mode}`, async () => {
+      const supervisor = createActionExecutionSupervisor();
+      let calls = 0;
+      let released = 0;
+      const source = new ForwardingObservable(subscriber => {
+        calls++;
+        if (mode.startsWith('sync')) subscriber.next(1);
+        else if (mode !== 'timeout') setImmediate(() => subscriber.next(1));
+        return () => {
+          released++;
+          if (mode.endsWith('failure')) throw Error('teardown');
+        };
+      });
+      const action = legacyHookToEffect(() => source, { value: true }, {
+        supervisor,
+        runLegacyWork: mode === 'owned' ? operation => operation() : undefined,
+      });
+      const exit = await Effect.runPromiseExit(
+        action.pipe(Effect.timeoutOrElse({ duration: '100 millis', orElse: () => Effect.succeed('timeout') }))
+      );
+      await supervisor.drain();
+      expect(calls).to.equal(1);
+      expect(released).to.equal(1);
+      expect(exit._tag).to.equal(mode.endsWith('failure') ? 'Failure' : 'Success');
+      if (exit._tag === 'Success') expect(exit.value).to.equal(mode === 'timeout' ? 'timeout' : 1);
+    });
+  }
 });

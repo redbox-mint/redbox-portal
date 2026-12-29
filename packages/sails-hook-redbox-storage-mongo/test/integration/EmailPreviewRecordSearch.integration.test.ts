@@ -1,11 +1,10 @@
+import { EmailTemplateAdminService, emailnotification } from '@researchdatabox/redbox-core';
+import { hasViewAccess } from '@researchdatabox/redbox-core/records/access';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { MongoClient, ObjectId } from 'mongodb';
 import * as sinon from 'sinon';
-import { Services as AdminServices } from '@researchdatabox/redbox-core/dist/services/EmailTemplateAdminService';
-import { Services as RecordServices } from '@researchdatabox/redbox-core/dist/services/RecordsService';
-import { Services as RoleServices } from '@researchdatabox/redbox-core/dist/services/RolesService';
-import { Services } from '../../src/services/MongoStorageService';
+import { prismaStorage } from '../helpers/prismaStorage';
 import { storage as storageConfig } from '../../src/config/storage';
 
 const mongoUrl = process.env.MONGO_TEST_URL;
@@ -18,9 +17,11 @@ describeMongo('Email preview record search with real Mongo storage', function ()
   let client: MongoClient;
   let databaseName: string;
   let collection: any;
-  let storage: Services.MongoStorageService;
-  let admin: AdminServices.EmailTemplateAdmin;
-  let globals: Map<string, unknown>;
+  let storage: Awaited<ReturnType<typeof prismaStorage>>;
+  let admin: EmailTemplateAdminService.EmailTemplatePreview;
+  const records = { hasViewAccess, getMeta: unexpected };
+  const solrService = { searchFuzzy: async (): Promise<unknown> => { throw new Error('Solr unavailable'); } };
+  function unexpected(): never { throw new Error('Unexpected preview dependency'); }
   let sandbox: sinon.SinonSandbox;
   const brand: any = {
     id: 'brand-a',
@@ -43,42 +44,20 @@ describeMongo('Email preview record search with real Mongo storage', function ()
   });
 
   before(async () => {
-    globals = new Map(
-      ['sails', 'BrandingConfig', 'BrandingService', 'RecordsService', 'RolesService', 'Record'].map(name => [
-        name,
-        (global as any)[name],
-      ])
-    );
     client = new MongoClient(mongoUrl!, { serverSelectionTimeoutMS: 5000 });
     await client.connect();
     databaseName = `redbox_email_preview_${randomUUID().replaceAll('-', '')}`;
     collection = client.db(databaseName).collection('record');
     await collection.createIndexes(storageConfig.mongodb.indices);
-    storage = new Services.MongoStorageService();
-    storage.recordCol = collection;
-    admin = new AdminServices.EmailTemplateAdmin();
-    (global as any).sails = {
-      ...(globals.get('sails') as any),
-      config: {
-        ...(globals.get('sails') as any).config,
-        storage: { serviceName: 'storage' },
-        search: { serviceName: 'solr' },
-        recordtype: { rdmp: { labels: { name: 'Data Management Plan' } } },
-      },
-      services: {
-        storage,
-        solr: {
-          searchFuzzy: () => {
-            throw new Error('Solr unavailable');
-          },
-        },
-      },
-    };
-    (global as any).BrandingConfig = { findOne: async ({ id }: any) => [brand, foreign].find(item => item.id === id) };
-    (global as any).BrandingService = { getBrandById: (id: string) => [brand, foreign].find(item => item.id === id) };
-    (global as any).Record = { tableName: 'record' };
-    (global as any).RecordsService = new RecordServices.Records().exports();
-    (global as any).RolesService = new RoleServices.Roles().exports();
+    storage = await prismaStorage(client, databaseName);
+    const lookup = (id: string) => [brand, foreign].find(item => item.id === id);
+    admin = new EmailTemplateAdminService.EmailTemplatePreview({
+      config: emailnotification, repository: unexpected, brand: async id => Boolean(lookup(id)), warn() {},
+    }, { integrationConfig: unexpected, cleanupFailed: unexpected }, {
+      brand: lookup, records: () => records, storage: () => storage,
+      email: unexpected, sanitizeEmail: unexpected,
+      label: type => type === 'rdmp' ? 'Data Management Plan' : undefined,
+    });
   });
   beforeEach(async () => {
     sandbox = sinon.createSandbox();
@@ -86,13 +65,10 @@ describeMongo('Email preview record search with real Mongo storage', function ()
   });
   afterEach(() => sandbox.restore());
   after(async () => {
+    await storage?.testClose();
     if (client) {
       if (databaseName) await client.db(databaseName).dropDatabase();
       await client.close();
-    }
-    for (const [name, value] of globals ?? []) {
-      if (value === undefined) delete (global as any)[name];
-      else (global as any)[name] = value;
     }
   });
 
@@ -100,11 +76,11 @@ describeMongo('Email preview record search with real Mongo storage', function ()
     const wanted = row('title-oid', 'SCU research: water, land & people (2026).');
     const expected = { oid: wanted.redboxOid, title: wanted.metadata.title, recordTypeLabel: 'Data Management Plan' };
     await collection.insertMany([wanted, row('other', 'Unrelated')]);
-    const solr = sandbox.spy((global as any).sails.services.solr, 'searchFuzzy');
+    const solr = sandbox.spy(solrService, 'searchFuzzy');
     assert.deepEqual((await search('research: water, land & people')).records, [expected]);
     assert.equal(solr.callCount, 0);
     solr.restore();
-    const stale = sandbox.stub((global as any).sails.services.solr, 'searchFuzzy').resolves({
+    const stale = sandbox.stub(solrService, 'searchFuzzy').resolves({
       records: [{ storage_id: 'stale-phantom', metadata_title: 'PRIVATE' }],
       totalItems: 999,
     });
@@ -228,10 +204,10 @@ describeMongo('Email preview record search with real Mongo storage', function ()
     await collection.insertMany(
       Array.from({ length: 123 }, (_, i) => row(`hook-${String(i).padStart(3, '0')}`, `Hook ${i}`))
     );
-    const real = (global as any).RecordsService.hasViewAccess;
+    const real = records.hasViewAccess;
     sandbox
-      .stub((global as any).RecordsService, 'hasViewAccess')
-      .callsFake((...args: any[]) => real(...args) && Number(args[3].redboxOid.slice(-3)) >= 101);
+      .stub(records, 'hasViewAccess')
+      .callsFake((...args: Parameters<typeof hasViewAccess>) => real(...args) && Number(String(args[3].redboxOid).slice(-3)) >= 101);
     const first = await search();
     const second = await search('', 2);
     const third = await search('', 3);
@@ -252,7 +228,8 @@ describeMongo('Email preview record search with real Mongo storage', function ()
 
   it('uses bounded brand-scoped OID queries, excludes Mongo IDs and never requests a count', async () => {
     await collection.insertMany([row('index-a', 'A'), row('index-b', 'B')]);
-    const count = sandbox.spy(collection, 'countDocuments');
+    sandbox.stub(storage as any, 'gridFsDatabase').resolves({ collection: () => collection });
+    const count = sandbox.spy(storage.recordCol, 'count');
     const find = sandbox.spy(collection, 'find');
     assert.equal((await search()).records.length, 2);
     assert.equal(count.callCount, 0);

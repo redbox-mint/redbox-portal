@@ -1,3 +1,9 @@
+import { articleMetadata } from './figshare-v2/articleMetadata';
+import { figshareVocabularyInput } from '../helpers/figshareVocabularyInput';
+import { createDomainFixture } from './testHelper';
+let environment: any;
+import { repositoryFixtures } from '../helpers/repositoryFixtures';
+import {stubVocabularyPersistence} from '../fixtures/vocabulary-stubs';
 let expect: Chai.ExpectStatic;
 import("chai").then(mod => expect = mod.expect);
 import * as sinon from 'sinon';
@@ -7,8 +13,7 @@ const MODEL_GLOBALS = [
   'FigshareVocabularySource',
   'FigshareVocabularyCrosswalkMapping',
   'FigshareVocabularyCategory',
-  'VocabularyEntry',
-  'FigshareVocabularyService'
+  'VocabularyEntry'
 ] as const;
 
 /**
@@ -29,10 +34,9 @@ describe('FigshareVocabularyService crosswalk resolution', function () {
   let mappingFind: sinon.SinonStub;
   let categoryFind: sinon.SinonStub;
 
-  const savedGlobals = new Map<string, unknown>();
-  let createdSailsGlobal = false;
+  const savedFixtures = new Map<string, unknown>();
+  let createdEnvironment = false;
   let savedServices: unknown;
-  let savedWarn: unknown;
 
   /** Two live categories plus one retired upstream. */
   const CATEGORIES = [
@@ -63,8 +67,9 @@ describe('FigshareVocabularyService crosswalk resolution', function () {
   }
 
   beforeEach(function () {
+    stubVocabularyPersistence();
     for (const name of MODEL_GLOBALS) {
-      savedGlobals.set(name, (global as any)[name]);
+      savedFixtures.set(name, repositoryFixtures[name]);
     }
 
     crosswalkFindOne = sinon.stub().resolves({
@@ -84,44 +89,31 @@ describe('FigshareVocabularyService crosswalk resolution', function () {
     ]);
     categoryFind = sinon.stub().resolves(CATEGORIES);
 
-    (global as any).FigshareVocabularyCrosswalk = { findOne: crosswalkFindOne };
-    (global as any).FigshareVocabularySource = { findOne: sourceFindOne };
-    (global as any).FigshareVocabularyCrosswalkMapping = { find: mappingFind };
-    (global as any).FigshareVocabularyCategory = { find: categoryFind };
-    (global as any).VocabularyEntry = { find: entryFind };
+    repositoryFixtures.FigshareVocabularyCrosswalk = { findOne: crosswalkFindOne };
+    repositoryFixtures.FigshareVocabularySource = { findOne: sourceFindOne };
+    repositoryFixtures.FigshareVocabularyCrosswalkMapping = { find: mappingFind };
+    repositoryFixtures.FigshareVocabularyCategory = { find: categoryFind };
+    repositoryFixtures.VocabularyEntry = { find: entryFind };
 
-    createdSailsGlobal = (global as any).sails == null;
-    if (createdSailsGlobal) {
-      const { createMockSails } = require('./testHelper');
-      (global as any).sails = createMockSails();
-    }
-    savedServices = (global as any).sails.services;
-    savedWarn = (global as any).sails.log.warn;
-    (global as any).sails.log.warn = sinon.stub();
+    environment = createDomainFixture();
+    savedServices = environment.collaborators;
 
-    delete require.cache[require.resolve('../../src/services/FigshareVocabularyService')];
-    const { Services } = require('../../src/services/FigshareVocabularyService');
-    service = new Services.FigshareVocabularyService();
+    delete require.cache[require.resolve('../../src/vocabulary/FigshareVocabulary')];
+    const { Services } = require('../../src/vocabulary/FigshareVocabulary');
+    service = new Services.FigshareVocabularyService(figshareVocabularyInput(environment));
   });
 
   afterEach(function () {
     for (const name of MODEL_GLOBALS) {
-      const previous = savedGlobals.get(name);
+      const previous = savedFixtures.get(name);
       if (previous === undefined) {
-        delete (global as any)[name];
+        delete repositoryFixtures[name];
       } else {
-        (global as any)[name] = previous;
+        repositoryFixtures[name] = previous;
       }
     }
-    savedGlobals.clear();
+    savedFixtures.clear();
 
-    (global as any).sails.log.warn = savedWarn;
-    if (createdSailsGlobal) {
-      delete (global as any).sails;
-      createdSailsGlobal = false;
-    } else {
-      (global as any).sails.services = savedServices;
-    }
     sinon.restore();
   });
 
@@ -186,7 +178,7 @@ describe('FigshareVocabularyService crosswalk resolution', function () {
 
       expect(result.values).to.deep.equal(['Agricultural hydrology', 'src-2']);
       expect(result.unresolvedCodes).to.deep.equal([]);
-      sinon.assert.calledWithMatch((global as any).sails.log.warn, /src-2 has no mirrored label/);
+      sinon.assert.calledWithMatch(environment.log.warn, /src-2 has no mirrored label/);
     });
 
     it('defaults to categoryId output when none is supplied', async function () {
@@ -244,16 +236,17 @@ describe('FigshareVocabularyService crosswalk resolution', function () {
 
   describe('article publishing selectability', function () {
     const { FigsharePublishing } = require('../../src/configmodels/FigsharePublishing');
-    const { buildMetadataPayload, syncMetadataPhase } = require('../../src/services/figshare-v2/metadata');
+    let buildMetadataPayload: ReturnType<typeof articleMetadata>['buildMetadataPayload'];
+    let syncMetadataPhase: ReturnType<typeof articleMetadata>['syncMetadataPhase'];
     let config: any;
 
-    function record(codes: string[]) {
+    function record(codes: string[]): import('../../src/services/figshare-v2/types').RecordModel {
       return { redboxOid: 'record-1', metaMetadata: { brandId: BRAND },
-        metadata: { title: 'Dataset', description: 'Description', forCodes: codes, figshare_article_id: '34989604' } };
+        metadata: { title: 'Dataset', description: 'Description', forCodes: codes, figshare_article_id: '34989604' } } as unknown as import('../../src/services/figshare-v2/types').RecordModel;
     }
 
     beforeEach(function () {
-      (global as any).FigshareVocabularyService = service;
+      ({ buildMetadataPayload, syncMetadataPhase } = articleMetadata(service));
       config = new FigsharePublishing();
       config.metadata.license.required = false;
       config.metadata.categories.source = {
@@ -273,7 +266,7 @@ describe('FigshareVocabularyService crosswalk resolution', function () {
       const updateArticle = sinon.stub().resolves({ status: 'draft' });
       const createArticle = sinon.stub();
       const source = record(['40', '4099', '409999']);
-      const article = await syncMetadataPhase({ updateArticle, createArticle }, config, source, { action: 'update', articleId: '34989604' });
+      const article = await syncMetadataPhase({ updateArticle, createArticle } as unknown as import('../../src/services/figshare-v2/http').FigshareClient, config, source, { action: 'update', articleId: '34989604', sameJob: false, syncState: { status: 'idle' } });
       expect(updateArticle.firstCall.args[0]).to.equal('34989604');
       expect(updateArticle.firstCall.args[1].categories).to.deep.equal([26860]);
       expect(article.id).to.equal('34989604');
@@ -286,7 +279,7 @@ describe('FigshareVocabularyService crosswalk resolution', function () {
         config.categories.allowUnmapped = allowUnmapped;
         const client = { updateArticle: sinon.stub(), createArticle: sinon.stub() };
         try {
-          await syncMetadataPhase(client, config, record(['40', '4099']), { action: 'update', articleId: '34989604' });
+          await syncMetadataPhase(client as unknown as import('../../src/services/figshare-v2/http').FigshareClient, config, record(['40', '4099']), { action: 'update', articleId: '34989604', sameJob: false, syncState: { status: 'idle' } });
           expect.fail('Expected category validation to fail');
         } catch (error) {
           expect((error as any).displayErrors[0].detail).to.match(/Choose at least one selectable category/);
@@ -435,7 +428,7 @@ describe('FigshareVocabularyService crosswalk resolution', function () {
    */
   describe('getCrosswalkUsage', function () {
     function withConfig(figsharePublishing: unknown) {
-      (global as any).sails.services = {
+      environment.collaborators = {
         appconfigservice: {
           getAppConfigurationForBrand: sinon.stub().returns({ figsharePublishing })
         }

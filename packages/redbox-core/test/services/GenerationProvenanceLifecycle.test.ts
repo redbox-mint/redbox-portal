@@ -1,3 +1,9 @@
+import { generationOwner } from './generation-run-fixture';
+import { repositoryFixtures, scopeRepositoryFixtures } from '../helpers/repositoryFixtures';
+import { installActorRepositoryMock } from '../helpers/identityMock';
+import * as provenanceRuntime from '../../src/persistence/generation-provenance/runtime';
+import { installRunFixture } from './generation-run-fixture';
+import { installProfileFixture } from './generation-profile-fixture';
 import { expect } from 'chai';
 import * as sinon from 'sinon';
 import { Services as ProvenanceServices } from '../../src/services/GenerationProvenanceService';
@@ -8,19 +14,18 @@ import type { FormConfigFrame } from '@researchdatabox/sails-ng-common';
 
 // Real service lifecycle over scoped rows, with database failures and interrupted ownership.
 describe('Generation provenance commit recovery', () => {
-  const names = ['sails', 'GenerationRun', 'GenerationRunArtifact', 'GenerationBinding', 'GenerationProfileVersion',
-    'GenerationFieldProvenance', 'User', 'BrandingService'];
+  scopeRepositoryFixtures('GenerationBinding', 'GenerationFieldProvenance', 'GenerationProfileVersion', 'GenerationRun', 'GenerationRunArtifact');
+  let owner: ReturnType<typeof generationOwner>;
   const actor = { brandId: 'brand-1', userId: 'user-1', username: 'researcher', branding: 'default', portal: 'rdmp', roles: ['Editor'] };
-  let originals: Map<string, unknown>;
   let run: Record<string, any>;
   let artifact: Record<string, any> | null;
-  let rows: Array<Record<string, any>>;
+  let rows: Array<import('../../src/model/generation/GenerationProvenance').GenerationFieldProvenanceAttributes>;
   let payload: Record<string, any>;
   let service: ProvenanceServices.GenerationProvenanceService;
   let savedMetadata: Record<string, unknown>;
   let destroy: sinon.SinonStub;
   let artifactUpdate: sinon.SinonStub;
-  let beforeCreate: ((values: Record<string, any>) => Promise<void>) | undefined;
+  let beforeCreate: ((values: import('../../src/persistence/generation-provenance/GenerationProvenanceRepository').ReceiptField) => Promise<void>) | undefined;
   let beforeFinalise: (() => void) | undefined;
   let beforeRunUpdate: (() => void) | undefined;
   const request = () => ({ targetOid: 'target-1', candidateDigest: run.candidateDigest, reviewedFieldIds: ['title'], appliedFieldIds: ['title', 'description'] });
@@ -36,27 +41,28 @@ describe('Generation provenance commit recovery', () => {
     });
   }
   beforeEach(() => {
-    originals = new Map(names.map(name => [name, Reflect.get(globalThis, name)]));
+    owner = generationOwner();
+    installRunFixture(owner);
+    installProfileFixture(owner);
     savedMetadata = { title: 'title value', description: 'description value' };
     rows = []; beforeCreate = undefined; beforeFinalise = undefined; beforeRunUpdate = undefined;
     const items = ['title', 'description'].map(fieldId => ({ fieldId, metadataPointer: '/'+fieldId,
       value: fieldId+' value', valueHash: canonicalHash(fieldId+' value'), reviewRequired: true,
-      evidence: [], rationale: 'Approved context', groundingState: 'grounded' }));
+      evidence: [], rationale: 'Approved context', groundingState: 'sourceBacked' }));
     payload = { candidate: { runId: 'run-1', items,
       candidateDigest: canonicalHash(items.map(({ fieldId, value, valueHash }) => ({ fieldId, value, valueHash }))) },
       frozenInput: { secretSourceText: 'must be removed' }, documents: [{ text: 'private document text' }] };
     run = { id: 'run-1', brandId: actor.brandId, initiatedByUserId: actor.userId, initiatedByUsername: actor.username,
       bindingId: 'binding-1', profileVersionId: 'profile-1', sourceRefs: [], attemptCount: 1,
       targetDescriptor: { recordType: 'plan' }, status: 'completed', phase: 'population',
-      completedAt: '2026-01-01T00:00:00.000Z', candidateDigest: payload.candidate.candidateDigest, diagnosticRetentionDays: 0 };
+      artifactExpiresAt: '2099-01-01T00:00:00.000Z', completedAt: '2026-01-01T00:00:00.000Z', candidateDigest: payload.candidate.candidateDigest, diagnosticRetentionDays: 0 };
     artifact = { id: 'artifact-1', brandId: actor.brandId, runId: run.id,
       payloadVersion: 1, encryptionKeyId: 'test', iv: 'iv', authTag: 'tag', ciphertext: 'original',
       expiresAt: '2099-01-01T00:00:00.000Z', contentKinds: ['candidate', 'frozenInput', 'documents'] };
-    const logger = Object.fromEntries(['debug', 'info', 'warn', 'error', 'trace', 'fatal', 'verbose', 'silly', 'log'].map(name => [name, sinon.stub()]));
-    Reflect.set(globalThis, 'sails', { config: { workflow: { plan: { draft: { starting: true, config: {
-      workflow: { stage: 'draft' }, authorization: { editRoles: ['Editor'] },
-    } } } }, log: { createNamespaceLogger: () => logger, customLogger: logger } }, log: logger, services: {} });
-    Reflect.set(globalThis, 'GenerationRun', {
+    owner.config.workflow.plan = { draft: { starting: true, config: {
+      form: 'plan-form', workflow: { stage: 'draft', stageLabel: 'Draft' }, authorization: { editRoles: ['Editor'], viewRoles: ['Editor'] },
+    } } };
+    Reflect.set(repositoryFixtures, 'GenerationRun', {
       findOne: async (criteria: Record<string, any>) => matches(run, criteria) ? structuredClone(run) : null,
       updateOne: (criteria: Record<string, any>) => ({ set: async (changes: Record<string, any>) => {
         beforeRunUpdate?.();
@@ -70,44 +76,42 @@ describe('Generation provenance commit recovery', () => {
       if (!artifact || !matches(artifact, criteria)) return null;
       Object.assign(artifact, changes); return structuredClone(artifact);
     } }));
-    Reflect.set(globalThis, 'GenerationRunArtifact', {
+    Reflect.set(repositoryFixtures, 'GenerationRunArtifact', {
       findOne: async () => artifact && structuredClone(artifact), destroy, updateOne: artifactUpdate,
     });
-    Reflect.set(globalThis, 'GenerationFieldProvenance', {
-      count: async () => rows.length,
-      find: async (criteria: Record<string, any>) => structuredClone(rows.filter(row => matches(row, criteria))),
-      findOne: async (criteria: Record<string, any>) => structuredClone(rows.find(row => matches(row, criteria)) ?? null),
-      create: (values: Record<string, any>) => ({ fetch: async () => {
-        await beforeCreate?.(values);
-        if (rows.some(row => row.profileFieldId === values.profileFieldId)) throw new Error('duplicate');
-        const row = { id: String(rows.length+1), ...structuredClone(values) }; rows.push(row); return structuredClone(row);
-      } }),
-      updateOne: (criteria: Record<string, any>) => ({ set: async (values: Record<string, any>) => {
-        const row = rows.find(row => matches(row, criteria)); if (!row) return null;
-        Object.assign(row, values); return structuredClone(row);
-      } }),
+    sinon.stub(provenanceRuntime, 'getGenerationProvenanceRepository').returns({
+      forRun: async (brandId, runId) => structuredClone(rows.filter(row => matches(row, { brandId, runId }))),
+      forRecord: async (brandId, targetRecordOid) => structuredClone(rows.filter(row => matches(row, { brandId, targetRecordOid }))),
+      field: async (brandId, id) => structuredClone(rows.find(row => matches(row, { brandId, id })) ?? null),
+      insertOnce: async values => {
+        const existing = () => rows.find(row => row.profileFieldId === values.profileFieldId);
+        if (!existing()) await beforeCreate?.(values);
+        if (!existing()) rows.push({ id: String(rows.length+1), ...structuredClone(values) });
+        return structuredClone(existing()!);
+      },
+      review: async ({ id, brandId }, reviewedBy) => {
+        const row = rows.find(row => matches(row, { id, brandId })); if (!row) return null;
+        Object.assign(row, { reviewRequired: false, reviewedBy, reviewedAt: new Date().toISOString() });
+        return structuredClone(row);
+      },
     });
-    Reflect.set(globalThis, 'GenerationBinding', { findOne: async () => ({ enabled: true, targetRecordType: 'plan',
+    Reflect.set(repositoryFixtures, 'GenerationBinding', { findOne: async () => ({ enabled: true, targetRecordType: 'plan',
       targetStartingWorkflowStage: 'draft', allowedRoles: ['Editor'] }) });
-    Reflect.set(globalThis, 'GenerationProfileVersion', { findOne: async () => ({ definition: { documentSources: {}, sourceSlots: [] } }) });
-    Reflect.set(globalThis, 'User', { findOne: () => ({ populate: async () => ({ roles: [{ name: 'Editor' }] }) }) });
-    Reflect.set(globalThis, 'BrandingService', { getBrandById: () => ({ id: actor.brandId }) });
-    sails.services.recordsservice = { getMeta: async () => ({ metadata: savedMetadata,
+    Reflect.set(repositoryFixtures, 'GenerationProfileVersion', { findOne: async () => ({ definition: { documentSources: {}, sourceSlots: [] } }) });
+    installActorRepositoryMock({ findOne: () => ({ populate: async () => ({ roles: [{ name: 'Editor' }] }) }) });
+    owner.services.recordsservice = { getMeta: async () => ({ metadata: savedMetadata,
       metaMetadata: { brandId: actor.brandId, type: 'plan', createdBy: actor.username } }), hasViewAccess: () => true, hasEditAccess: () => true };
-    sails.services.generationcryptoservice = {
+    owner.services.generationcryptoservice = {
       decrypt: async () => structuredClone(payload),
       encrypt: async (_brand: string, _run: string, value: any) => {
         payload = structuredClone(value); return { encryptionKeyId: 'test', iv: 'iv2', authTag: 'tag2', ciphertext: 'reduced', payloadVersion: 1 };
       },
     };
-    sails.services.generationpersistenceservice = new PersistenceServices.GenerationPersistenceService();
-    service = new ProvenanceServices.GenerationProvenanceService();
+    owner.services.generationpersistenceservice = new PersistenceServices.GenerationPersistenceService(owner);
+    service = new ProvenanceServices.GenerationProvenanceService(owner);
   });
   afterEach(() => {
     sinon.restore();
-    for (const [name, value] of originals) {
-      if (value === undefined) Reflect.deleteProperty(globalThis, name); else Reflect.set(globalThis, name, value);
-    }
   });
   async function rejectCommit(): Promise<void> {
     let failed = false;
@@ -133,7 +137,7 @@ describe('Generation provenance commit recovery', () => {
       targetFields: [{ id: 'summary', metadataPointer: '/summary', expectedComponentClasses: ['TextAreaComponent'],
         output: { kind: 'string', maxLength: 200 }, operation: 'fill', grounding: 'inferenceAllowed' }],
     };
-    const targets = new SchemaServices.GenerationSchemaService().validateTargets(definition, form);
+    const targets = new SchemaServices.GenerationSchemaService(owner).validateTargets(definition, form);
     expect(targets.get('/summary')?.metadataPointer).to.equal('/summary');
     const item = { ...payload.candidate.items[0], fieldId: 'summary', metadataPointer: '/summary', value: 'Generated summary',
       valueHash: canonicalHash('Generated summary') };
@@ -207,6 +211,14 @@ describe('Generation provenance commit recovery', () => {
     const reloaded = await service.getForRecord(actor, { roles: [] } as any, {} as any, 'target-1');
     expect(reviewed).to.deep.equal(reloaded.fields.find(item => item.id === row.id));
   });
+  it('allows an absent legacy candidate run ID but rejects an explicit mismatch', async () => {
+    payload.candidate.runId = 'different-run';
+    await rejectCommit();
+    expect(rows).to.be.empty;
+    delete payload.candidate.runId;
+    await commit();
+    expect(rows).to.have.length(2);
+  });
   it('pins the target before the first provenance write', async () => {
     beforeCreate = async () => { expect(run.targetDescriptor.targetOid).to.equal('target-1'); };
     await commit(); expect(run.status).to.equal('committed'); expect(rows).to.have.length(2);
@@ -216,6 +228,8 @@ describe('Generation provenance commit recovery', () => {
     run.commitToken = 'dead-process'; run.commitLeaseExpiresAt = '2020-01-01T00:00:00.000Z';
     run.commitStartedAt = '2026-01-02T00:00:00.000Z'; run.commitReviewedFieldIds = ['title'];
     rows.push({ id: '1', brandId: actor.brandId, runId: run.id, profileFieldId: 'title',
+      metadataPointer: '/title', generatedValueHash: canonicalHash('title value'), evidenceRefs: [],
+      rationale: 'Approved context', groundingState: 'sourceBacked', generatedAt: run.completedAt, committedAt: run.commitStartedAt,
       targetRecordOid: 'target-1', candidateDigest: run.candidateDigest, reviewRequired: false, reviewedBy: 'later-human' });
     await commit();
     expect(run.status).to.equal('committed'); expect(rows).to.have.length(2);
@@ -286,4 +300,16 @@ describe('Generation provenance commit recovery', () => {
     expect(payload).to.have.keys(['candidate']);
     await commit(); expect(artifact?.expiresAt).to.equal(deadline);
   });
+
+  for (const deadline of ['run', 'artifact']) {
+    it('refuses an expired ' + deadline + ' before physical TTL deletion', async () => {
+      if (deadline === 'run') run.artifactExpiresAt = new Date(0).toISOString();
+      else artifact!.expiresAt = new Date(0).toISOString();
+      run.diagnosticRetentionDays = 2;
+      await rejectCommit();
+      expect(run.status).to.equal('completed');
+      expect(rows).to.be.empty;
+      expect(artifactUpdate.called).to.equal(false);
+    });
+  }
 });

@@ -9,15 +9,17 @@ export function deletedRecordSummary(
   const key = `${recordType}-title`;
   const label = recordType ? translate(key) : '';
   const actor = doc.deletedBy as { brandId?: unknown; id?: unknown; username?: unknown } | undefined;
+  let deletedBy = null;
+  if (actor && typeof brandId === 'string' && brandId.length > 0 && brandId.trim() === brandId && actor.brandId === brandId) {
+    const { id, username } = actor;
+    deletedBy = {
+      ...(typeof id === 'string' ? { id } : {}),
+      ...(typeof username === 'string' ? { username } : {}),
+    };
+  }
   return {
     recordType,
     ...(label && label !== key ? { recordTypeLabel: label } : {}),
-    deletedBy:
-      actor && String(actor.brandId) === String(brandId)
-        ? {
-            ...(typeof actor.id === 'string' ? { id: actor.id } : {}),
-            ...(typeof actor.username === 'string' ? { username: actor.username } : {}),
-          }
-        : null,
+    deletedBy,
   };
 }

@@ -1,3 +1,4 @@
+import assert from 'node:assert/strict';
 import { Readable } from 'node:stream';
 import { createRequire } from 'node:module';
 import * as sinon from 'sinon';
@@ -87,6 +88,26 @@ describe('TusStorageManagerDataStore with Flydrive S3 contract', function () {
   });
   afterEach(function () {
     sinon.restore();
+  });
+
+  it('distinguishes missing metadata after HEAD from a provider outage with enoent in the key', async function () {
+    const { disk, objects, send, client } = await s3Fixture('enoent');
+    try {
+      const store = new TusStorageManagerDataStore({ disk });
+      objects.set('tus/enoent/info.json', Buffer.from('{}'));
+      const missing = Object.assign(new Error('gone'), { name: 'NoSuchKey', $metadata: { httpStatusCode: 404 } });
+      const outage = Object.assign(new Error('busy'), { name: 'SlowDown', $metadata: { httpStatusCode: 503 } });
+      send.onCall(1).rejects(missing);
+      send.onCall(3).rejects(outage);
+      await assert.rejects(store.getUpload('enoent'), error => error === ERRORS.FILE_NOT_FOUND);
+      await assert.rejects(store.getUpload('enoent'), error =>
+        error instanceof Error && error.cause === outage);
+      expect(send.getCalls().map(call => call.args[0].constructor)).to.deep.equal([
+        HeadObjectCommand, GetObjectCommand, HeadObjectCommand, GetObjectCommand,
+      ]);
+    } finally {
+      client.destroy();
+    }
   });
 
   it('recovers from failed composition across restart and different PATCH boundaries with paginated stale parts', async function () {

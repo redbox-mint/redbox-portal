@@ -8,9 +8,10 @@
     "outDir": "./dist",
     "rootDir": "./src",
     "strict": true,
+    "resolveJsonModule": true,
     "allowUmdGlobalAccess": true,
     "types": ["node", "lodash"]
   },
   "include": ["src/**/*.ts", "src/**/*.d.ts"],
-  "exclude": ["dist/**/*.ts", "dist/**/*.d.ts"]
+  "exclude": ["dist/**/*.ts", "dist/**/*.d.ts", "src/persistence/prisma/contract.ts", "src/persistence/prisma/storage-contract.ts"]
 }

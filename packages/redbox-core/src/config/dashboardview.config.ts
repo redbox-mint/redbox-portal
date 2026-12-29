@@ -1,4 +1,4 @@
-import type { DashboardTableConfig } from './workflow.config';
+import type { DashboardTableSeedConfig } from './workflow.config';
 
 export type DashboardViewFetchMode = 'allForRecordType' | 'workflowStage';
 
@@ -7,7 +7,7 @@ export interface DashboardViewStepDefinition {
     sourceRecordType: string;
     sourceWorkflowStage?: string;
     fetchMode: DashboardViewFetchMode;
-    dashboardTable: DashboardTableConfig;
+    dashboardTable?: DashboardTableSeedConfig;
     baseRecordType?: string;
 }
 

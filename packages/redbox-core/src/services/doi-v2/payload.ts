@@ -11,7 +11,7 @@ import type {
 } from '../../configmodels/DoiPublishing';
 import { RBValidationError } from '../../model/RBValidationError';
 import { asStringArray, asTrimmedString, evaluateBinding } from './bindings';
-import { createBindingContext } from './context';
+import { createBindingContext } from './owned-context';
 import type { DoiAction, DoiRecordModel } from './types';
 
 type JsonObject = Record<string, unknown>;

@@ -1,14 +1,16 @@
+import { queryFixture, queryOwner } from './NamedQueryFixture';
+import { repositoryFixtures } from '../helpers/repositoryFixtures';
 import { createRecordYoga } from '../../src/record-graphql/schema';
 import assert from 'node:assert/strict';
 import * as fs from 'node:fs/promises';
 import * as path from 'node:path';
 import * as sinon from 'sinon';
 import type { GraphqlNamedQueryDefinition } from '@researchdatabox/sails-ng-common';
-import type { NamedQueryAttributes } from '../../src/waterline-models/NamedQuery';
-import { NamedQueryWLDef } from '../../src/waterline-models/NamedQuery';
+import type { NamedQueryAttributes } from '../../src/persistence/rows';
+import { referenceFields } from '../../src/persistence/reference/physical';
 import { Services, readNamedQueryConfig } from '../../src/services/NamedQueryService';
 import { DATABASE_NAMED_QUERY_FIELDS, NamedQueryDefinitionError } from '../../src/services/named-query/definition';
-import { createMockSails, createQueryObject, setupServiceTestGlobals, cleanupServiceTestGlobals } from './testHelper';
+import { createQueryObject } from './testHelper';
 
 const graphql: GraphqlNamedQueryDefinition = {
   source: 'graphql',
@@ -41,14 +43,16 @@ const brand = { id: 'brand-1', name: 'brand-1', css: '', roles: [] };
 
 const caller = { brand, portal: 'rdmp', user: { username: 'author' }, roles: [] };
 
+const fx = queryFixture();
+
 describe('named query source persistence boundaries', () => {
   let service: Services.NamedQueryService;
-  let mockSails: ReturnType<typeof createMockSails>;
+  let owner: ReturnType<typeof queryOwner>;
   let store: Map<string, NamedQueryAttributes>;
   let model: { create: sinon.SinonStub; findOne: sinon.SinonStub; find: sinon.SinonStub; updateOne: sinon.SinonStub };
   beforeEach(() => {
-    mockSails = createMockSails();
-    setupServiceTestGlobals(mockSails);
+    owner = queryOwner();
+    fx.setup(owner);
     store = new Map();
     model = {
       create: sinon.stub().callsFake((attrs: Partial<NamedQueryAttributes>) => {
@@ -73,18 +77,18 @@ describe('named query source persistence boundaries', () => {
         },
       })),
     };
-    Reflect.set(globalThis, 'NamedQuery', model);
-    Reflect.set(globalThis, 'RecordGraphqlService', {
+    repositoryFixtures.NamedQuery = model;
+    Reflect.set(fx.bindings, 'RecordGraphqlService', {
       getReadSchema: async () => schema,
       getBootstrapReadSchema: async () => schema,
     });
-    service = new Services.NamedQueryService();
+    service = new Services.NamedQueryService(fx.queries);
     sinon.stub(service, 'getUsage').resolves({});
   });
   afterEach(() => {
-    cleanupServiceTestGlobals();
-    Reflect.deleteProperty(globalThis, 'NamedQuery');
-    Reflect.deleteProperty(globalThis, 'RecordGraphqlService');
+    delete repositoryFixtures.NamedQuery;
+    fx.cleanup();
+    Reflect.deleteProperty(fx.bindings, 'RecordGraphqlService');
     sinon.restore();
   });
 
@@ -106,7 +110,7 @@ describe('named query source persistence boundaries', () => {
         expandRelations: true,
       };
       store.set(stored.key, stored);
-      const reloaded = await new Services.NamedQueryService().getNamedQueryConfig(brand, 'legacy');
+      const reloaded = await new Services.NamedQueryService(fx.queries).getNamedQueryConfig(brand, 'legacy');
       assert.ok(reloaded);
       await service.update(brand, 'legacy', reloaded);
       const saved = store.get(stored.key)!;
@@ -134,7 +138,7 @@ describe('named query source persistence boundaries', () => {
     assert.ok(!('valid' in listed));
     assert.equal(listed.source, 'graphql');
     assert.deepEqual(listed.graphql, graphql.graphql);
-    const reloaded = await new Services.NamedQueryService().getNamedQueryConfig(brand, 'graphql');
+    const reloaded = await new Services.NamedQueryService(fx.queries).getNamedQueryConfig(brand, 'graphql');
     assert.ok(reloaded && reloaded.source === 'graphql');
     assert.deepEqual(reloaded.graphql, graphql.graphql);
     reloaded.graphql.document = reloaded.graphql.document.replace('query Lookup', 'query Changed');
@@ -195,18 +199,18 @@ describe('named query source persistence boundaries', () => {
     try {
       for (const [name, value] of Object.entries(fixtures))
         await fs.writeFile(path.join(root, 'namedqueries', `${name}.json`), JSON.stringify(value));
-      mockSails.config.bootstrap = { ...mockSails.config.bootstrap, bootstrapDataPath: root };
+      owner.config.bootstrap = { ...owner.config.bootstrap, bootstrapDataPath: root };
       await service.bootstrapData(brand);
       assert.deepEqual([...store.keys()].sort(), ['brand-1_database', 'brand-1_graphql']);
-      assert.equal(mockSails.log.error.callCount, 4);
+      assert.equal(owner.log.error.callCount, 4);
       for (const name of ['unknown', 'malformed', 'contradictory', 'schemaInvalid'])
-        assert.ok(mockSails.log.error.calledWithMatch(`Failed to bootstrap named query from file: ${name}.json`));
-      const schemaFailure = mockSails.log.error
+        assert.ok(owner.log.error.calledWithMatch(`Failed to bootstrap named query from file: ${name}.json`));
+      const schemaFailure = owner.log.error
         .getCalls()
         .find((call: sinon.SinonSpyCall) => String(call.args[0]).includes('schemaInvalid.json'));
       assert.match(String(schemaFailure?.args[1]), /GRAPHQL_SCHEMA at graphql.document/);
       assert.ok(!String(schemaFailure?.args[1]).includes('removedField'));
-      const restarted = new Services.NamedQueryService();
+      const restarted = new Services.NamedQueryService(fx.queries);
       assert.deepEqual((await restarted.getNamedQueryConfig(brand, 'graphql'))?.source, 'graphql');
       const original = store.get('brand-1_graphql');
       await restarted.bootstrapData(brand);
@@ -235,10 +239,10 @@ describe('named query source persistence boundaries', () => {
   });
 
   it('registers source-specific storage without required database fields or a source default', () => {
-    const attributes = NamedQueryWLDef.attributes;
+    const attributes = referenceFields.namedquery;
     for (const field of ['mongoQuery', 'queryParams', 'collectionName', 'resultObjectMapping'])
       assert.notEqual(attributes[field].required, true);
-    assert.equal(attributes.source.defaultsTo, undefined);
+    assert.equal(Reflect.get(attributes.source, "defaultsTo"), undefined);
     assert.equal(attributes.graphql.type, 'string');
   });
 });

@@ -2,8 +2,11 @@ import assert from 'node:assert/strict';
 import { registerCoreApiRoutes } from '../../../src/api-routes';
 import { buildContractApiPolicies } from '../../../src/config/policies.config';
 import { recordGraphql } from '../../../src/config/recordGraphql.config';
-import { WebserviceControllerNames } from '../../../src/controllers';
-import { ServiceExports } from '../../../src/services';
+import { portalHttpPolicies } from '../../../src/application/portal/httpPolicies';
+import { resolveEffectivePolicies } from '../../../src/http/express/policies';
+import { ownedHttpDeclarations } from '../../../src/http/express/apiManifest';
+import { recordGraphqlRoutes } from '../../../src/http/express/recordGraphql';
+import { Services } from '../../../src/record-graphql/RecordGraphql';
 
 describe('GraphQL registration', () => {
   it('registers one authenticated POST action with explicit route authorization', () => {
@@ -27,8 +30,13 @@ describe('GraphQL registration', () => {
       'contentSecurityPolicy',
       'validateApiContractRequest',
     ]);
-    assert.ok(WebserviceControllerNames.includes('RecordGraphqlController'));
-    assert.equal(typeof Reflect.get(ServiceExports.RecordGraphqlService as object, 'execute'), 'function');
+    assert.deepEqual(recordGraphqlRoutes, routes);
+    assert.deepEqual(ownedHttpDeclarations.filter(route => route.path === routes[0].path), routes);
+    assert.equal(recordGraphqlRoutes[0].action, 'execute');
+    assert.deepEqual(resolveEffectivePolicies(recordGraphqlRoutes[0], portalHttpPolicies()), [
+      'nocache', 'brandingandportal', 'iswebserviceauthenticated', 'brandactor', 'checkauth',
+    ]);
+    assert.equal(typeof Services.RecordGraphql.prototype.execute, 'function');
     assert.equal(recordGraphql.enabled, false);
   });
 });

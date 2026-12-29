@@ -22,9 +22,9 @@ import {
   SimpleInputFormComponentDefinitionFrame,
   consoleLogger,
 } from '@researchdatabox/sails-ng-common';
-import { ConstructFormConfigVisitor } from '../../src';
+import { ConstructFormConfigVisitor } from '../../src/visitor/construct.visitor';
 import { formConfigExample2, reusableFormDefinitionsExample2 } from './example-data';
-import { reusableFormDefinitions } from '../../src';
+import { reusableFormDefinitions } from '../../src/config/reusableFormDefinitions.config';
 
 let expect: Chai.ExpectStatic;
 import('chai').then(mod => (expect = mod.expect));
@@ -73,7 +73,11 @@ describe('Construct Visitor', async () => {
           data: {
             name: 'options',
             componentDefinitions: [
-              { name: 'choice', component: { class: className, config: { enabledOptionValues } } },
+              className === 'CheckboxInputComponent'
+                ? { name: 'choice', component: { class: className, config: { enabledOptionValues } } }
+                : className === 'RadioInputComponent'
+                  ? { name: 'choice', component: { class: className, config: { enabledOptionValues } } }
+                  : { name: 'choice', component: { class: className, config: { enabledOptionValues } } },
             ],
           },
         });
@@ -2669,34 +2673,41 @@ describe('related-record construction contracts', () => {
   });
 
   it('normalizes legacy ISO timestamps to calendar dates for dateOnly inputs', async () => {
-    const prevSails = Object.getOwnPropertyDescriptor(globalThis, 'sails');
-    (globalThis as any).sails = { config: { record: { calendarTimeZone: 'Australia/Sydney' } } };
-    try {
-      const visitor = new ConstructFormConfigVisitor(consoleLogger);
-      const result = await visitor.start({
-        data: {
-          name: 'date-only-form',
-          componentDefinitions: [
-            {
-              name: 'startDate',
-              component: { class: 'DateInputComponent' },
-              model: { config: { dateOnly: true } },
-            },
-            {
-              name: 'endDate',
-              component: { class: 'DateInputComponent' },
-              model: { config: { dateOnly: true } },
-            },
-          ],
-        },
-        formMode: 'edit',
-        record: { startDate: '2026-11-26T13:00:00.000Z', endDate: '2026-11-27' },
+    const visitor = new ConstructFormConfigVisitor(consoleLogger, { calendarTimeZone: 'Australia/Sydney' });
+    const result = await visitor.start({
+      data: {
+        name: 'date-only-form',
+        componentDefinitions: [
+          {
+            name: 'startDate',
+            component: { class: 'DateInputComponent' },
+            model: { class: 'DateInputModel', config: { dateOnly: true } },
+          },
+          {
+            name: 'endDate',
+            component: { class: 'DateInputComponent' },
+            model: { class: 'DateInputModel', config: { dateOnly: true } },
+          },
+        ],
+      },
+      formMode: 'edit',
+      record: { startDate: '2026-11-26T13:00:00.000Z', endDate: '2026-11-27' },
+    });
+    expect((result.componentDefinitions[0].model?.config as any)?.value).to.equal('2026-11-27');
+    expect((result.componentDefinitions[1].model?.config as any)?.value).to.equal('2026-11-27');
+  });
+
+  it('keeps calendar zones isolated across construct visitors', async () => {
+    const day = async (calendarTimeZone: string) => {
+      const form = await new ConstructFormConfigVisitor(consoleLogger, { calendarTimeZone }).start({
+        data: { name: 'calendar', componentDefinitions: [
+          { name: 'day', component: { class: 'DateInputComponent' }, model: { class: 'DateInputModel', config: { dateOnly: true } } },
+        ] },
+        formMode: 'edit', record: { day: '2026-11-26T13:00:00.000Z' },
       });
-      expect((result.componentDefinitions[0].model?.config as any)?.value).to.equal('2026-11-27');
-      expect((result.componentDefinitions[1].model?.config as any)?.value).to.equal('2026-11-27');
-    } finally {
-      if (prevSails) Object.defineProperty(globalThis, 'sails', prevSails);
-      else Reflect.deleteProperty(globalThis, 'sails');
-    }
+      return form.componentDefinitions[0].model?.config?.value;
+    };
+    expect(await Promise.all([day('UTC'), day('Australia/Sydney'), day('UTC')]))
+      .to.deep.equal(['2026-11-26', '2026-11-27', '2026-11-26']);
   });
 });

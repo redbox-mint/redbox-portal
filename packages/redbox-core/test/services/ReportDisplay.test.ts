@@ -1,10 +1,13 @@
+import { queryFixture } from './NamedQueryFixture';
 import assert from 'node:assert/strict';
 import { reportDisplayValue, choiceValue } from '@researchdatabox/sails-ng-common';
 import { Services } from '../../src/services/ReportsService';
 import { reportStructure } from '../../src/utilities/ReportConfigAssistance';
 
+const fx = queryFixture();
+
 describe('Report screen formatting across sources', () => {
-  const reports = new Services.Reports();
+  const reports = new Services.Reports(fx.reports);
   it('uses fixed English short month names for every screen date', () => {
     const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
     months.forEach((month, index) => {

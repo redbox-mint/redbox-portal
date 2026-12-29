@@ -1,9 +1,11 @@
-let expect: Chai.ExpectStatic;
-import('chai').then(mod => (expect = mod.expect));
+import assert from 'node:assert/strict';
 import * as sinon from 'sinon';
 import { of } from 'rxjs';
 import { Readable } from 'node:stream';
-import { setupServiceTestGlobals, cleanupServiceTestGlobals, createMockSails } from './testHelper';
+import { expect } from 'chai';
+import { nothingLogger } from '@researchdatabox/sails-ng-common';
+import { Services } from '../../src/storage/StandardDatastream';
+import type { AttachmentMetadataServiceContract } from '../../src/persistence/storage/StorageRepositories';
 import { Datastream } from '../../src/Datastream';
 
 async function waitFor(predicate: () => boolean): Promise<void> {
@@ -16,7 +18,47 @@ async function waitFor(predicate: () => boolean): Promise<void> {
 }
 
 describe('StandardDatastreamService', function () {
-  let mockSails: any;
+  const sandbox = sinon.createSandbox();
+  let warn: sinon.SinonStub;
+  let forms: { getFormByName: sinon.SinonStub };
+  let attachments: AttachmentMetadataServiceContract | undefined;
+
+  function metadata(overrides: Partial<AttachmentMetadataServiceContract>): AttachmentMetadataServiceContract {
+    const unexpected = (): never => { throw new Error('Unexpected attachment operation'); };
+    return {
+      upsert: sandbox.stub().resolves(), recordAccess: sandbox.stub().resolves(),
+      findByOid: unexpected, findUnresolvedByOid: unexpected, findUnresolvedByStagingFileId: unexpected,
+      findOneByStorageKey: unexpected, prepareMutations: unexpected, markMutation: unexpected,
+      hasCleanupClaim: unexpected, claimExpiredStagingCleanup: unexpected, beginStagingCleanup: unexpected,
+      authorizeStagingCleanup: unexpected, releaseStagingCleanup: unexpected, completeStagingCleanup: unexpected,
+      recoverStagingCleanup: unexpected, rebindOid: unexpected, markDeleted: unexpected,
+      deleteByStorageKey: unexpected, ...overrides,
+    };
+  }
+
+  const authority = { actorId: 'actor-1', brandId: 'brand-1' };
+
+  function bindStaging(id: string) {
+    mockStagingDisk.get.resolves(JSON.stringify({
+      id, size: 9, offset: 9,
+      metadata: { redboxActor: authority.actorId, redboxBrand: authority.brandId, redboxRecord: 'oid-123' },
+    }));
+    mockStagingDisk.getMetaData.resolves({ contentLength: 9 });
+  }
+
+  // Exercise the host dispatch contract separately from the standalone instance.
+  class HostedDatastream extends Services.StandardDatastream {
+    protected override get host(): Services.StandardDatastream { return this; }
+  }
+
+  function createService(Service = Services.StandardDatastream) {
+    return new Service({
+      disks: mockStorageManager,
+      forms,
+      get attachments() { return attachments; },
+      log: { ...nothingLogger, warn },
+    });
+  }
   let mockStorageManager: any;
   let mockStagingDisk: any;
   let mockPrimaryDisk: any;
@@ -24,93 +66,65 @@ describe('StandardDatastreamService', function () {
   beforeEach(function () {
     // Create mock disks
     mockStagingDisk = {
-      exists: sinon.stub().resolves(true),
-      get: sinon.stub().resolves('file-contents'),
-      getStream: sinon.stub().resolves(Readable.from(Buffer.from('test-data'))),
-      move: sinon.stub().rejects(new Error('move not supported')),
-      getBytes: sinon.stub().resolves(new Uint8Array([1, 2, 3])),
-      getMetaData: sinon.stub().resolves({
+      exists: sandbox.stub().resolves(true),
+      get: sandbox.stub().resolves('file-contents'),
+      getStream: sandbox.stub().resolves(Readable.from(Buffer.from('test-data'))),
+      move: sandbox.stub().rejects(new Error('move not supported')),
+      getBytes: sandbox.stub().resolves(new Uint8Array([1, 2, 3])),
+      getMetaData: sandbox.stub().resolves({
         contentType: 'application/pdf',
         contentLength: 1024,
         etag: 'abc123',
         lastModified: new Date(),
       }),
-      put: sinon.stub().resolves(),
-      putStream: sinon.stub().resolves(),
-      delete: sinon.stub().resolves(),
-      deleteAll: sinon.stub().resolves(),
-      listAll: sinon.stub().resolves({ objects: [] }),
+      put: sandbox.stub().resolves(),
+      putStream: sandbox.stub().resolves(),
+      delete: sandbox.stub().resolves(),
+      deleteAll: sandbox.stub().resolves(),
+      listAll: sandbox.stub().resolves({ objects: [] }),
     };
 
     mockPrimaryDisk = {
-      exists: sinon.stub().resolves(true),
-      get: sinon.stub().resolves('file-contents'),
-      getStream: sinon.stub().resolves(Readable.from(Buffer.from('test-data'))),
-      getBytes: sinon.stub().resolves(new Uint8Array([1, 2, 3])),
-      getMetaData: sinon.stub().resolves({
+      exists: sandbox.stub().resolves(true),
+      get: sandbox.stub().resolves('file-contents'),
+      getStream: sandbox.stub().resolves(Readable.from(Buffer.from('test-data'))),
+      getBytes: sandbox.stub().resolves(new Uint8Array([1, 2, 3])),
+      getMetaData: sandbox.stub().resolves({
         contentType: 'application/pdf',
         contentLength: 1024,
         etag: 'abc123',
         lastModified: new Date(),
       }),
-      put: sinon.stub().resolves(),
-      putStream: sinon.stub().resolves(),
-      delete: sinon.stub().resolves(),
-      deleteAll: sinon.stub().resolves(),
-      listAll: sinon.stub().resolves({ objects: [] }),
+      put: sandbox.stub().resolves(),
+      putStream: sandbox.stub().resolves(),
+      delete: sandbox.stub().resolves(),
+      deleteAll: sandbox.stub().resolves(),
+      listAll: sandbox.stub().resolves({ objects: [] }),
     };
 
     mockStorageManager = {
-      stagingDisk: sinon.stub().returns(mockStagingDisk),
-      primaryDisk: sinon.stub().returns(mockPrimaryDisk),
-      getMergedStorageConfig: sinon.stub().returns({ keyPrefix: 'attachments/' }),
-      disk: sinon.stub().callsFake((name: string) => {
+      stagingDisk: sandbox.stub().returns(mockStagingDisk),
+      primaryDisk: sandbox.stub().returns(mockPrimaryDisk),
+      getMergedStorageConfig: sandbox.stub().returns({ keyPrefix: 'attachments/' }),
+      disk: sandbox.stub().callsFake((name: string) => {
         if (name === 'staging') return mockStagingDisk;
         if (name === 'primary') return mockPrimaryDisk;
         throw new Error(`Unknown disk: ${name}`);
       }),
-      isBootstrapped: sinon.stub().returns(true),
+      isBootstrapped: sandbox.stub().returns(true),
     };
 
-    mockSails = createMockSails({
-      config: {
-        appPath: '/app',
-        storage: {
-          serviceName: 'standarddatastreamservice',
-          defaultDisk: 'primary',
-          stagingDisk: 'staging',
-          primaryDisk: 'primary',
-          disks: {},
-        },
-        record: {
-          attachments: {
-            file: {
-              directory: '/tmp/staging',
-            },
-          },
-        },
-      },
-      services: {
-        storagemanagerservice: mockStorageManager,
-      },
-    });
-
-    setupServiceTestGlobals(mockSails);
-    (global as any).StorageManagerService = mockStorageManager;
+    warn = sandbox.stub();
+    forms = { getFormByName: sandbox.stub().throws(new Error('Unexpected form lookup')) };
+    attachments = undefined;
   });
 
-  afterEach(function () {
-    const { Services } = require('../../src/services/StandardDatastreamService');
-    (Services.StandardDatastream as any).promotionGuards?.clear?.();
-    cleanupServiceTestGlobals();
-    sinon.restore();
-  });
+  afterEach(() => { sandbox.restore(); });
 
   describe('exports', function () {
     it('should export all DatastreamService methods', function () {
-      const { Services } = require('../../src/services/StandardDatastreamService');
-      const service = new Services.StandardDatastream();
-      const exported = service.exports();
+      const service = createService();
+      const exported = service;
 
       expect(exported).to.have.property('addDatastreams');
       expect(exported).to.have.property('updateDatastream');
@@ -125,8 +139,7 @@ describe('StandardDatastreamService', function () {
 
   describe('getDatastreamFingerprint', function () {
     it('identifies stored bytes from primary disk metadata without reading them', async function () {
-      const { Services } = require('../../src/services/StandardDatastreamService');
-      const service = new Services.StandardDatastream();
+      const service = createService();
       mockPrimaryDisk.getMetaData.resolves({ contentLength: 9, etag: 'etag-1', lastModified: new Date('2026-01-01T00:00:00.000Z') });
       expect(await service.getDatastreamFingerprint('oid-123', 'file-1')).to.equal('etag-1:9:2026-01-01T00:00:00.000Z');
       expect(mockPrimaryDisk.getMetaData.calledWith('attachments/oid-123/file-1')).to.be.true;
@@ -134,8 +147,7 @@ describe('StandardDatastreamService', function () {
     });
 
     it('reports no fingerprint without an ETag or before the attachment reaches the primary disk', async function () {
-      const { Services } = require('../../src/services/StandardDatastreamService');
-      const service = new Services.StandardDatastream();
+      const service = createService();
       mockPrimaryDisk.getMetaData.resolves({ contentLength: 9, etag: '', lastModified: new Date() });
       expect(await service.getDatastreamFingerprint('oid-123', 'file-1')).to.equal(undefined);
       mockPrimaryDisk.getMetaData.rejects(Object.assign(new Error('not found'), { code: 'ENOENT' }));
@@ -145,8 +157,7 @@ describe('StandardDatastreamService', function () {
 
   describe('addDatastream', function () {
     it('should read from staging disk and write to primary disk', async function () {
-      const { Services } = require('../../src/services/StandardDatastreamService');
-      const service = new Services.StandardDatastream();
+      const service = createService();
 
       const ds = new Datastream({ fileId: 'test-file-id' });
       await service.addDatastream('oid-123', ds);
@@ -164,8 +175,7 @@ describe('StandardDatastreamService', function () {
     });
 
     it('should not use staging disk move for cross-disk promotion', async function () {
-      const { Services } = require('../../src/services/StandardDatastreamService');
-      const service = new Services.StandardDatastream();
+      const service = createService();
 
       mockStagingDisk.move.resolves();
 
@@ -179,8 +189,7 @@ describe('StandardDatastreamService', function () {
     });
 
     it('should delete the staged file only after a successful primary write', async function () {
-      const { Services } = require('../../src/services/StandardDatastreamService');
-      const service = new Services.StandardDatastream();
+      const service = createService();
 
       const ds = new Datastream({ fileId: 'ordered-file-id' });
       await service.addDatastream('oid-123', ds);
@@ -191,8 +200,7 @@ describe('StandardDatastreamService', function () {
     });
 
     it('should keep the staged file when the primary write fails', async function () {
-      const { Services } = require('../../src/services/StandardDatastreamService');
-      const service = new Services.StandardDatastream();
+      const service = createService();
 
       mockPrimaryDisk.putStream.rejects(new Error('primary write failed'));
 
@@ -208,8 +216,7 @@ describe('StandardDatastreamService', function () {
     });
 
     it('should normalize a key prefix without a trailing slash', async function () {
-      const { Services } = require('../../src/services/StandardDatastreamService');
-      const service = new Services.StandardDatastream();
+      const service = createService();
 
       mockStorageManager.getMergedStorageConfig.returns({ keyPrefix: 'uploads' });
 
@@ -221,25 +228,24 @@ describe('StandardDatastreamService', function () {
     });
 
     it('should write to a GridFS-backed primary disk through the storage manager abstraction', async function () {
-      const { Services } = require('../../src/services/StandardDatastreamService');
-      const service = new Services.StandardDatastream();
+      const service = createService();
 
       const gridfsPrimaryDisk = {
-        exists: sinon.stub().resolves(true),
-        get: sinon.stub().resolves('file-contents'),
-        getStream: sinon.stub().resolves(Readable.from(Buffer.from('test-data'))),
-        getBytes: sinon.stub().resolves(new Uint8Array([1, 2, 3])),
-        getMetaData: sinon.stub().resolves({
+        exists: sandbox.stub().resolves(true),
+        get: sandbox.stub().resolves('file-contents'),
+        getStream: sandbox.stub().resolves(Readable.from(Buffer.from('test-data'))),
+        getBytes: sandbox.stub().resolves(new Uint8Array([1, 2, 3])),
+        getMetaData: sandbox.stub().resolves({
           contentType: 'application/pdf',
           contentLength: 1024,
           etag: 'abc123',
           lastModified: new Date(),
         }),
-        put: sinon.stub().resolves(),
-        putStream: sinon.stub().resolves(),
-        delete: sinon.stub().resolves(),
-        deleteAll: sinon.stub().resolves(),
-        listAll: sinon.stub().resolves({ objects: [] }),
+        put: sandbox.stub().resolves(),
+        putStream: sandbox.stub().resolves(),
+        delete: sandbox.stub().resolves(),
+        deleteAll: sandbox.stub().resolves(),
+        listAll: sandbox.stub().resolves({ objects: [] }),
       };
 
       mockStorageManager.primaryDisk.returns(gridfsPrimaryDisk);
@@ -252,8 +258,7 @@ describe('StandardDatastreamService', function () {
     });
 
     it('should throw when staging file does not exist', async function () {
-      const { Services } = require('../../src/services/StandardDatastreamService');
-      const service = new Services.StandardDatastream();
+      const service = createService();
 
       mockStagingDisk.exists.resolves(false);
       mockPrimaryDisk.exists.resolves(false);
@@ -269,8 +274,7 @@ describe('StandardDatastreamService', function () {
     });
 
     it('should treat wrapped S3 not found metadata errors as a missing primary object', async function () {
-      const { Services } = require('../../src/services/StandardDatastreamService');
-      const service = new Services.StandardDatastream();
+      const service = createService();
 
       mockStagingDisk.exists.resolves(false);
       mockPrimaryDisk.exists.resolves(false);
@@ -287,12 +291,11 @@ describe('StandardDatastreamService', function () {
         expect(err.message).to.include('Attachment not found in staging');
       }
 
-      expect(mockSails.log.warn.called).to.be.false;
+      expect(warn.called).to.be.false;
     });
 
     it('should bound recursive storage not found checks for circular cause chains', async function () {
-      const { Services } = require('../../src/services/StandardDatastreamService');
-      const service = new Services.StandardDatastream();
+      const service = createService();
 
       mockStagingDisk.exists.resolves(false);
       mockPrimaryDisk.exists.resolves(false);
@@ -303,19 +306,23 @@ describe('StandardDatastreamService', function () {
       mockPrimaryDisk.getMetaData.rejects(circularError);
 
       const ds = new Datastream({ fileId: 'missing-file' });
+      await assert.rejects(service.addDatastream('oid-123', ds), error => error === circularError);
+      expect(warn.calledOnce).to.be.true;
+      expect(mockPrimaryDisk.putStream.notCalled).to.be.true;
+      warn.resetHistory();
+      const hosted = createService(HostedDatastream);
       try {
-        await service.addDatastream('oid-123', ds);
+        await hosted.addDatastream('oid-123', ds);
         expect.fail('Should have thrown');
       } catch (err: any) {
         expect(err.message).to.include('Attachment not found in staging');
       }
 
-      expect(mockSails.log.warn.called).to.be.true;
+      expect(warn.called).to.be.true;
     });
 
     it('should treat an already-promoted primary object as a successful add', async function () {
-      const { Services } = require('../../src/services/StandardDatastreamService');
-      const service = new Services.StandardDatastream();
+      const service = createService();
 
       mockStagingDisk.exists.resolves(false);
       mockPrimaryDisk.exists.withArgs('attachments/oid-123/already-promoted-file').resolves(true);
@@ -330,8 +337,7 @@ describe('StandardDatastreamService', function () {
     });
 
     it('should succeed when a concurrent promotion completes during the TUS parts attempt', async function () {
-      const { Services } = require('../../src/services/StandardDatastreamService');
-      const service = new Services.StandardDatastream();
+      const service = createService();
 
       mockStagingDisk.exists.resolves(false);
       // First primary check loses the race; the re-check after the TUS attempt wins.
@@ -348,8 +354,7 @@ describe('StandardDatastreamService', function () {
     });
 
     it('should treat primary metadata as proof of an already-promoted object', async function () {
-      const { Services } = require('../../src/services/StandardDatastreamService');
-      const service = new Services.StandardDatastream();
+      const service = createService();
 
       mockStagingDisk.exists.resolves(false);
       mockPrimaryDisk.exists.withArgs('attachments/oid-123/metadata-visible-file').resolves(false);
@@ -371,8 +376,7 @@ describe('StandardDatastreamService', function () {
     });
 
     it('should promote TUS parts when legacy and current prefixes contain equivalent parts', async function () {
-      const { Services } = require('../../src/services/StandardDatastreamService');
-      const service = new Services.StandardDatastream();
+      const service = createService();
 
       mockStagingDisk.exists.resolves(false);
       mockPrimaryDisk.exists.resolves(false);
@@ -409,8 +413,7 @@ describe('StandardDatastreamService', function () {
     });
 
     it('should reject TUS parts when legacy and current prefixes contain different parts', async function () {
-      const { Services } = require('../../src/services/StandardDatastreamService');
-      const service = new Services.StandardDatastream();
+      const service = createService();
 
       mockStagingDisk.exists.resolves(false);
       mockPrimaryDisk.exists.resolves(false);
@@ -438,8 +441,7 @@ describe('StandardDatastreamService', function () {
 
   describe('addDatastreams', function () {
     it('should add multiple datastreams and return success response', async function () {
-      const { Services } = require('../../src/services/StandardDatastreamService');
-      const service = new Services.StandardDatastream();
+      const service = createService();
 
       const ds1 = new Datastream({ fileId: 'file-1' });
       const ds2 = new Datastream({ fileId: 'file-2' });
@@ -453,8 +455,7 @@ describe('StandardDatastreamService', function () {
     });
 
     it('should report failure when a datastream upload fails', async function () {
-      const { Services } = require('../../src/services/StandardDatastreamService');
-      const service = new Services.StandardDatastream();
+      const service = createService();
 
       // Make the second getStream call fail
       mockStagingDisk.getStream.onSecondCall().rejects(new Error('read error'));
@@ -470,8 +471,7 @@ describe('StandardDatastreamService', function () {
     });
 
     it('should return success for an empty datastreams array', async function () {
-      const { Services } = require('../../src/services/StandardDatastreamService');
-      const service = new Services.StandardDatastream();
+      const service = createService();
 
       const response = await service.addDatastreams('oid-123', []);
 
@@ -482,13 +482,12 @@ describe('StandardDatastreamService', function () {
   describe('removeDatastream', function () {
     it('reaps an applied physical delete tombstone once object absence is confirmed', async function () {
       const metadataService = {
-        markDeleted: sinon.stub().resolves(),
-        deleteByStorageKey: sinon.stub().resolves(),
-        recordAccess: sinon.stub().resolves(),
+        markDeleted: sandbox.stub().resolves(),
+        deleteByStorageKey: sandbox.stub().resolves(),
+        recordAccess: sandbox.stub().resolves(),
       };
-      mockSails.services.attachmentmetadataservice = metadataService;
-      const { Services } = require('../../src/services/StandardDatastreamService');
-      const service = new Services.StandardDatastream();
+      attachments = metadata(metadataService);
+      const service = createService();
       const ds = new Datastream({
         fileId: 'file-to-delete',
         attachmentId: 'attachment-1',
@@ -505,8 +504,7 @@ describe('StandardDatastreamService', function () {
     });
 
     it('should delete the file from primary disk', async function () {
-      const { Services } = require('../../src/services/StandardDatastreamService');
-      const service = new Services.StandardDatastream();
+      const service = createService();
 
       const ds = new Datastream({ fileId: 'file-to-delete' });
       await service.removeDatastream('oid-123', ds);
@@ -516,13 +514,14 @@ describe('StandardDatastreamService', function () {
     });
 
     it('should not throw when file does not exist', async function () {
-      const { Services } = require('../../src/services/StandardDatastreamService');
-      const service = new Services.StandardDatastream();
+      const service = createService();
 
-      mockPrimaryDisk.delete.rejects(new Error('file not found'));
+      mockPrimaryDisk.delete.rejects(Object.assign(new Error('file not found'), { code: 'ENOENT' }));
 
       const ds = new Datastream({ fileId: 'missing-file' });
-      // Should not throw
+      const missing = new Error('file not found');
+      mockPrimaryDisk.delete.onFirstCall().rejects(missing);
+      await assert.rejects(service.removeDatastream('oid-123', ds), error => error === missing);
       const result = await service.removeDatastream('oid-123', ds);
       expect(result).to.deep.equal({ success: true });
     });
@@ -530,10 +529,10 @@ describe('StandardDatastreamService', function () {
 
   describe('removeStagedDatastream', function () {
     it('removes only the bounded staging object and its TUS sidecars', async function () {
-      const { Services } = require('../../src/services/StandardDatastreamService');
-      const service = new Services.StandardDatastream();
+      const service = createService();
 
-      await service.removeStagedDatastream('staged-file-1');
+      bindStaging('staged-file-1');
+      await service.removeStagedDatastream('staged-file-1', { ...authority, oid: 'oid-123' });
 
       expect(mockStagingDisk.delete.firstCall.args[0]).to.equal('staged-file-1');
       expect(mockStagingDisk.deleteAll.getCalls().map((call: sinon.SinonSpyCall) => call.args[0])).to.deep.equal([
@@ -544,8 +543,7 @@ describe('StandardDatastreamService', function () {
     });
 
     it('rejects a path-shaped staging identity before accessing storage', async function () {
-      const { Services } = require('../../src/services/StandardDatastreamService');
-      const service = new Services.StandardDatastream();
+      const service = createService();
 
       let failure: unknown;
       try {
@@ -564,8 +562,7 @@ describe('StandardDatastreamService', function () {
 
   describe('addAndRemoveDatastreams', function () {
     it('should add then remove datastreams in order', async function () {
-      const { Services } = require('../../src/services/StandardDatastreamService');
-      const service = new Services.StandardDatastream();
+      const service = createService();
 
       const addDs = new Datastream({ fileId: 'add-file' });
       const removeDs = new Datastream({ fileId: 'remove-file' });
@@ -581,11 +578,10 @@ describe('StandardDatastreamService', function () {
 
   describe('getDatastream', function () {
     it('does not open an S3 body while attachment metadata is still pending', async function () {
-      const { Services } = require('../../src/services/StandardDatastreamService');
-      const service = new Services.StandardDatastream();
+      const service = createService();
       let resolveMetadata!: (row: undefined) => void;
-      const findOneByStorageKey = sinon.stub().returns(new Promise(resolve => { resolveMetadata = resolve; }));
-      mockSails.services.attachmentmetadataservice = { findOneByStorageKey };
+      const findOneByStorageKey = sandbox.stub().returns(new Promise(resolve => { resolveMetadata = resolve; }));
+      attachments = metadata({ findOneByStorageKey });
 
       const reading = service.getDatastream('oid-123', 'file-123');
       await waitFor(() => findOneByStorageKey.called);
@@ -599,12 +595,11 @@ describe('StandardDatastreamService', function () {
     });
 
     it('does not leak an open body when attachment metadata lookup fails', async function () {
-      const { Services } = require('../../src/services/StandardDatastreamService');
-      const service = new Services.StandardDatastream();
+      const service = createService();
       const failure = new Error('metadata database unavailable');
-      mockSails.services.attachmentmetadataservice = {
-        findOneByStorageKey: sinon.stub().rejects(failure),
-      };
+      attachments = metadata({
+        findOneByStorageKey: sandbox.stub().rejects(failure),
+      });
 
       try {
         await service.getDatastream('oid-123', 'file-123');
@@ -616,8 +611,7 @@ describe('StandardDatastreamService', function () {
     });
 
     it('should return an object with a readstream', async function () {
-      const { Services } = require('../../src/services/StandardDatastreamService');
-      const service = new Services.StandardDatastream();
+      const service = createService();
 
       const result = await service.getDatastream('oid-123', 'file-123');
 
@@ -631,8 +625,7 @@ describe('StandardDatastreamService', function () {
     });
 
     it('should throw when file does not exist', async function () {
-      const { Services } = require('../../src/services/StandardDatastreamService');
-      const service = new Services.StandardDatastream();
+      const service = createService();
 
       mockPrimaryDisk.exists.resolves(false);
       mockStagingDisk.exists.resolves(false);
@@ -647,15 +640,15 @@ describe('StandardDatastreamService', function () {
     });
 
     it('promotes a stranded staging file when primary is missing', async function () {
-      const { Services } = require('../../src/services/StandardDatastreamService');
-      const service = new Services.StandardDatastream();
+      const service = createService();
+      bindStaging('file-123');
 
       mockPrimaryDisk.exists.onFirstCall().resolves(false);
       mockPrimaryDisk.exists.onSecondCall().resolves(false);
       mockPrimaryDisk.getMetaData.rejects(Object.assign(new Error('not found'), { code: 'ENOENT' }));
       mockStagingDisk.exists.resolves(true);
 
-      const result = await service.getDatastream('oid-123', 'file-123');
+      const result = await service.getDatastream('oid-123', 'file-123', authority);
 
       expect(result).to.have.property('readstream');
       expect(mockStagingDisk.getStream.firstCall.args[0]).to.equal('file-123');
@@ -665,8 +658,8 @@ describe('StandardDatastreamService', function () {
     });
 
     it('keeps a stranded staging file when promotion to primary fails', async function () {
-      const { Services } = require('../../src/services/StandardDatastreamService');
-      const service = new Services.StandardDatastream();
+      const service = createService();
+      bindStaging('file-123');
 
       mockPrimaryDisk.exists.resolves(false);
       mockStagingDisk.exists.resolves(true);
@@ -674,7 +667,7 @@ describe('StandardDatastreamService', function () {
       mockPrimaryDisk.putStream.rejects(new Error('primary promotion failed'));
 
       try {
-        await service.getDatastream('oid-123', 'file-123');
+        await service.getDatastream('oid-123', 'file-123', authority);
         expect.fail('Should have thrown');
       } catch (err: any) {
         expect(err.message).to.include('primary promotion failed');
@@ -684,8 +677,7 @@ describe('StandardDatastreamService', function () {
     });
 
     it('should still return readstream when getMetaData fails', async function () {
-      const { Services } = require('../../src/services/StandardDatastreamService');
-      const service = new Services.StandardDatastream();
+      const service = createService();
 
       mockPrimaryDisk.getMetaData.rejects(new Error('no metadata'));
 
@@ -697,8 +689,8 @@ describe('StandardDatastreamService', function () {
     });
 
     it('coalesces concurrent staging promotions for the same file', async function () {
-      const { Services } = require('../../src/services/StandardDatastreamService');
-      const service = new Services.StandardDatastream();
+      const service = createService();
+      bindStaging('file-123');
 
       let resolvePromotion: (() => void) | undefined;
       mockPrimaryDisk.exists.onCall(0).resolves(false);
@@ -713,8 +705,8 @@ describe('StandardDatastreamService', function () {
           })
       );
 
-      const firstRead = service.getDatastream('oid-123', 'file-123');
-      const secondRead = service.getDatastream('oid-123', 'file-123');
+      const firstRead = service.getDatastream('oid-123', 'file-123', authority);
+      const secondRead = service.getDatastream('oid-123', 'file-123', authority);
 
       await waitFor(() => mockPrimaryDisk.putStream.calledOnce);
 
@@ -731,8 +723,8 @@ describe('StandardDatastreamService', function () {
     });
 
     it('treats already-promoted writes as successful', async function () {
-      const { Services } = require('../../src/services/StandardDatastreamService');
-      const service = new Services.StandardDatastream();
+      const service = createService();
+      bindStaging('file-123');
 
       mockPrimaryDisk.exists.onCall(0).resolves(false);
       mockPrimaryDisk.exists.onCall(1).resolves(false);
@@ -741,23 +733,23 @@ describe('StandardDatastreamService', function () {
       mockStagingDisk.exists.resolves(true);
       mockPrimaryDisk.putStream.rejects(new Error('already exists'));
 
-      const result = await service.getDatastream('oid-123', 'file-123');
+      const result = await service.getDatastream('oid-123', 'file-123', authority);
 
       expect(result).to.have.property('readstream');
       expect(mockStagingDisk.delete.calledOnce).to.be.true;
     });
 
     it('ignores already-deleted staging files after promotion', async function () {
-      const { Services } = require('../../src/services/StandardDatastreamService');
-      const service = new Services.StandardDatastream();
+      const service = createService();
+      bindStaging('file-123');
 
       mockPrimaryDisk.exists.onFirstCall().resolves(false);
       mockPrimaryDisk.exists.onSecondCall().resolves(false);
       mockPrimaryDisk.getMetaData.rejects(Object.assign(new Error('not found'), { code: 'ENOENT' }));
       mockStagingDisk.exists.resolves(true);
-      mockStagingDisk.delete.rejects(new Error('ENOENT'));
+      mockStagingDisk.delete.rejects(Object.assign(new Error('ENOENT'), { code: 'ENOENT' }));
 
-      const result = await service.getDatastream('oid-123', 'file-123');
+      const result = await service.getDatastream('oid-123', 'file-123', authority);
 
       expect(result).to.have.property('readstream');
       expect(mockPrimaryDisk.putStream.calledOnce).to.be.true;
@@ -766,8 +758,7 @@ describe('StandardDatastreamService', function () {
 
   describe('listDatastreams', function () {
     it('should list a specific file when fileId is provided', async function () {
-      const { Services } = require('../../src/services/StandardDatastreamService');
-      const service = new Services.StandardDatastream();
+      const service = createService();
 
       const result = await service.listDatastreams('oid-123', 'file-123');
 
@@ -777,8 +768,7 @@ describe('StandardDatastreamService', function () {
     });
 
     it('should return empty array when specific file does not exist', async function () {
-      const { Services } = require('../../src/services/StandardDatastreamService');
-      const service = new Services.StandardDatastream();
+      const service = createService();
 
       mockPrimaryDisk.exists.resolves(false);
 
@@ -788,8 +778,7 @@ describe('StandardDatastreamService', function () {
     });
 
     it('should list all files under an oid prefix when fileId is empty', async function () {
-      const { Services } = require('../../src/services/StandardDatastreamService');
-      const service = new Services.StandardDatastream();
+      const service = createService();
       const lastModified = new Date('2026-05-13T07:01:32.533Z');
 
       mockPrimaryDisk.listAll.resolves({
@@ -822,8 +811,7 @@ describe('StandardDatastreamService', function () {
     });
 
     it('should still list all files when metadata lookup fails', async function () {
-      const { Services } = require('../../src/services/StandardDatastreamService');
-      const service = new Services.StandardDatastream();
+      const service = createService();
 
       mockPrimaryDisk.listAll.resolves({
         objects: [{ key: 'attachments/oid-123/file-a', name: 'file-a' }],
@@ -838,8 +826,7 @@ describe('StandardDatastreamService', function () {
     });
 
     it('should batch metadata lookups when listing many files', async function () {
-      const { Services } = require('../../src/services/StandardDatastreamService');
-      const service = new Services.StandardDatastream();
+      const service = createService();
       const lastModified = new Date('2026-05-13T07:01:32.533Z');
       const pendingMetadataResolvers: Array<(value: unknown) => void> = [];
 
@@ -893,8 +880,7 @@ describe('StandardDatastreamService', function () {
     });
 
     it('should normalize a key prefix without a trailing slash when listing all files', async function () {
-      const { Services } = require('../../src/services/StandardDatastreamService');
-      const service = new Services.StandardDatastream();
+      const service = createService();
 
       mockStorageManager.getMergedStorageConfig.returns({ keyPrefix: 'uploads' });
 
@@ -905,8 +891,7 @@ describe('StandardDatastreamService', function () {
     });
 
     it('should fall back to an empty key prefix when storage config does not provide one', async function () {
-      const { Services } = require('../../src/services/StandardDatastreamService');
-      const service = new Services.StandardDatastream();
+      const service = createService();
       mockStorageManager.getMergedStorageConfig.returns({});
 
       await service.getDatastream('oid-123', 'file-123');
@@ -915,8 +900,7 @@ describe('StandardDatastreamService', function () {
     });
 
     it('should use the configured key prefix for migration-compatible keys', async function () {
-      const { Services } = require('../../src/services/StandardDatastreamService');
-      const service = new Services.StandardDatastream();
+      const service = createService();
       const ds = new Datastream({ fileId: 'file-123' });
 
       await service.addDatastream('oid-123', ds);
@@ -927,14 +911,12 @@ describe('StandardDatastreamService', function () {
 
   describe('updateDatastream', function () {
     it('should call FormsService.getFormByName and process attachment diffs', function (done) {
-      // Set up a global FormsService mock
       const mockFormsService = {
-        getFormByName: sinon.stub().returns(of({ configuration: { attachmentFields: ['dataLocations'] } })),
+        getFormByName: sandbox.stub().returns(of({ configuration: { attachmentFields: ['dataLocations'] } })),
       };
-      (global as any).FormsService = mockFormsService;
+      forms = mockFormsService;
 
-      const { Services } = require('../../src/services/StandardDatastreamService');
-      const service = new Services.StandardDatastream();
+      const service = createService();
 
       const record = {
         metaMetadata: { form: 'test-form-1.0-draft', brandId: 'brand-1' },
@@ -966,11 +948,9 @@ describe('StandardDatastreamService', function () {
           const addedFileIds = fileIdsAdded.map((ds: any) => ds.fileId);
           expect(addedFileIds).to.include('new-file');
 
-          delete (global as any).FormsService;
           done();
         },
         error: (err: any) => {
-          delete (global as any).FormsService;
           done(err);
         },
       });
@@ -978,12 +958,11 @@ describe('StandardDatastreamService', function () {
 
     it('should support legacy top-level form attachmentFields', function (done) {
       const mockFormsService = {
-        getFormByName: sinon.stub().returns(of({ attachmentFields: ['dataLocations'] })),
+        getFormByName: sandbox.stub().returns(of({ attachmentFields: ['dataLocations'] })),
       };
-      (global as any).FormsService = mockFormsService;
+      forms = mockFormsService;
 
-      const { Services } = require('../../src/services/StandardDatastreamService');
-      const service = new Services.StandardDatastream();
+      const service = createService();
 
       const record = {
         metaMetadata: { form: 'test-form-1.0-draft', brandId: 'brand-1' },
@@ -1003,11 +982,9 @@ describe('StandardDatastreamService', function () {
           expect(reqs).to.have.length(1);
           expect(fileIdsAdded.map((ds: any) => ds.fileId)).to.deep.equal(['new-file']);
 
-          delete (global as any).FormsService;
           done();
         },
         error: (err: any) => {
-          delete (global as any).FormsService;
           done(err);
         },
       });
@@ -1015,12 +992,11 @@ describe('StandardDatastreamService', function () {
 
     it('should handle null form gracefully', function (done) {
       const mockFormsService = {
-        getFormByName: sinon.stub().returns(of(null)),
+        getFormByName: sandbox.stub().returns(of(null)),
       };
-      (global as any).FormsService = mockFormsService;
+      forms = mockFormsService;
 
-      const { Services } = require('../../src/services/StandardDatastreamService');
-      const service = new Services.StandardDatastream();
+      const service = createService();
 
       const record = {
         metaMetadata: { form: 'unknown-form' },
@@ -1032,11 +1008,9 @@ describe('StandardDatastreamService', function () {
       service.updateDatastream('oid-123', record, {}, mockStagingDisk, fileIdsAdded).subscribe({
         next: () => {
           // Should complete without errors even with null form
-          delete (global as any).FormsService;
           done();
         },
         error: (err: any) => {
-          delete (global as any).FormsService;
           done(err);
         },
       });

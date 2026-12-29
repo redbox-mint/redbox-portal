@@ -1,3 +1,4 @@
+import { emailnotification } from '../../src/config/emailnotification.config';
 import {
   DOCUMENTED_HELPERS,
   helperInsertion,
@@ -10,21 +11,16 @@ import { inspect } from 'node:util';
 import { handlebarsInstance } from '@researchdatabox/sails-ng-common';
 import { emailSyntaxDiagnostic } from '../../src/utilities/EmailTemplateSyntax';
 import { compileEmailTemplatePreview } from '../../src/utilities/EmailTemplatePreview';
-import { EmailTemplateError, validateEmailTemplate } from '../../src/services/EmailTemplateService';
+import { EmailTemplateError, validateEmailTemplate as validateConfigured } from '../../src/services/EmailTemplateService';
 import { Services } from '../../src/services/EmailTemplateAdminService';
-import { createMockSails, setupServiceTestGlobals, cleanupServiceTestGlobals } from './testHelper';
 
 describe('UR-U02 safe syntax diagnostics', () => {
-  beforeEach(() =>
-    setupServiceTestGlobals(
-      createMockSails({
-        config: {
-          emailnotification: { settings: { additionalContextRoots: [] } },
-        },
-      })
-    )
-  );
-  afterEach(() => cleanupServiceTestGlobals());
+  const validateEmailTemplate = (content: Parameters<typeof validateConfigured>[0]) =>
+    validateConfigured(content, true, undefined, emailnotification);
+  const editor = new Services.EmailTemplateAdmin({
+    config: emailnotification, repository: () => { throw new Error('Unexpected repository'); },
+    brand: async () => true, warn: () => {},
+  }, { integrationConfig: async () => ({}), cleanupFailed: () => {} });
 
   for (const helper of ['each', 'if', 'unless', 'with'] as const) {
     it(`locates an unclosed ${helper} at its actual opening in either field`, () => {
@@ -47,7 +43,7 @@ describe('UR-U02 safe syntax diagnostics', () => {
             return true;
           }
         );
-        assert.deepEqual(new Services.EmailTemplateAdmin().validate(content), [
+        assert.deepEqual(editor.validate(content), [
           { code: 'INVALID_TEMPLATE', severity: 'error', ...expected },
         ]);
       }
@@ -86,7 +82,7 @@ describe('UR-U02 safe syntax diagnostics', () => {
   });
   it('maps normalized syntax positions back to the original editor buffer', () => {
     const body = 'ﬁ e\u0301 {{#each oid}}';
-    const [diagnostic] = new Services.EmailTemplateAdmin().validate({ subject: 'S', body, format: 'text' });
+    const [diagnostic] = editor.validate({ subject: 'S', body, format: 'text' });
     assert.equal(diagnostic.reason, 'UNCLOSED_BLOCK');
     assert.equal(diagnostic.column, body.indexOf('{{') + 1);
   });

@@ -1,10 +1,11 @@
+import { queryFixture, queryOwner, queryResponse } from './NamedQueryFixture';
+import { repositoryFixtures, scopeRepositoryFixtures } from '../helpers/repositoryFixtures';
 import assert from 'node:assert/strict';
 import * as fs from 'node:fs/promises';
 import * as path from 'node:path';
 import { tmpdir } from 'node:os';
 import * as sinon from 'sinon';
 import type { GraphqlNamedQueryDefinition, GraphqlNamedQueryVariable } from '@researchdatabox/sails-ng-common';
-import { Controllers } from '../../src/controllers/webservice/NamedQueryController';
 import { Services } from '../../src/services/NamedQueryService';
 import { assertNamedQueryDefinition, NamedQueryDefinitionError } from '../../src/services/named-query/definition';
 import {
@@ -19,7 +20,6 @@ import { createNamedQueryRoute } from '../../src/api-routes/groups/named-query';
 import { createRecordYoga } from '../../src/record-graphql/schema';
 import { GRID_LIMITS } from '../../src/record-graphql/grid-types';
 import { gridHarness } from '../fixtures/record-grid.fixtures';
-import { createMockSails, setupServiceTestGlobals, cleanupServiceTestGlobals } from './testHelper';
 
 const schema = gridHarness().schema;
 const malformed = (key: string) => ({
@@ -39,6 +39,8 @@ function structuralError(value: unknown): NamedQueryDefinitionError {
   }
   throw new Error('Expected a structural definition error.');
 }
+
+const fx = queryFixture();
 
 describe('Named query safe structural diagnostic paths', () => {
   for (const key of ['PRIVATE_KEY <b>\n x', 'PRIVATE_KEY.part', 'PRIVATE_KEY[0]'])
@@ -73,7 +75,7 @@ describe('Named query safe structural diagnostic paths', () => {
       {
         body: { ...malformed('PRIVATE_KEY <b>\n x'), name: 'safe' },
         headers: { 'content-type': 'application/json' },
-      } as unknown as Sails.Req,
+      } as Parameters<typeof validateApiRouteRequest>[0],
       createNamedQueryRoute
     );
     assert.equal(result.valid, false);
@@ -82,30 +84,26 @@ describe('Named query safe structural diagnostic paths', () => {
   });
 
   describe('response and bootstrap boundaries', () => {
-    class TestController extends Controllers.NamedQuery {
-      public override sendResp(...args: Parameters<Controllers.NamedQuery['sendResp']>) {
-        return super.sendResp(...args);
-      }
-    }
+    scopeRepositoryFixtures('NamedQuery');
     const brand = { id: 'brand', name: 'default', css: '', roles: [] };
     let previous: Record<string, unknown>;
-    let mockSails: ReturnType<typeof createMockSails>;
+    let owner: ReturnType<typeof queryOwner>;
     beforeEach(() => {
       previous = Object.fromEntries(
-        ['BrandingService', 'NamedQueryService', 'NamedQueryEditorService', 'TranslationService', 'NamedQuery'].map(
-          key => [key, Reflect.get(globalThis, key)]
+        ['BrandingService', 'NamedQueryService', 'NamedQueryEditorService', 'TranslationService'].map(
+          key => [key, Reflect.get(fx.bindings, key)]
         )
       );
-      mockSails = createMockSails();
-      setupServiceTestGlobals(mockSails);
-      Object.assign(globalThis, {
+      owner = queryOwner();
+      fx.setup(owner);
+      Object.assign(fx.bindings, {
         BrandingService: { getBrand: () => brand },
         TranslationService: { t: (text: string) => text },
       });
     });
     afterEach(() => {
-      cleanupServiceTestGlobals();
-      Object.assign(globalThis, previous);
+      fx.cleanup();
+      Object.assign(fx.bindings, previous);
       sinon.restore();
     });
     for (const action of ['previewDraft', 'createQuery', 'updateQuery'] as const)
@@ -115,7 +113,7 @@ describe('Named query safe structural diagnostic paths', () => {
         it(`${action} does not reflect malformed keys in ${failure} errors for either API version`, async () => {
           const definition = malformed('PRIVATE_KEY <b>\n x');
           const validation = validateGraphqlNamedQuery(definition, schema).validation;
-          Object.assign(globalThis, {
+          Object.assign(fx.bindings, {
             NamedQueryEditorService: {
               canCreate: () => true,
               previewDraft: sinon.stub().rejects(new GraphqlNamedQueryValidationError(validation.diagnostics)),
@@ -137,31 +135,24 @@ describe('Named query safe structural diagnostic paths', () => {
                 ),
             },
           });
-          const controller = new TestController();
           for (const version of ['1.0', '2.0']) {
-            const req = {
-              body: action === 'previewDraft' ? { definition } : { ...definition, name: 'safe' },
-              session: { branding: 'default' },
-              param: (name: string) => (name === 'name' ? 'safe' : 'rdmp'),
-              headers: { 'x-redbox-api-version': version },
-              isAuthenticated: () => true,
-              user: { username: 'author', roles: [] },
-            };
-            const res = {
-              status: sinon.stub().returnsThis(),
-              set: sinon.stub().returnsThis(),
-              json: sinon.stub().returnsThis(),
-            };
-            await controller[action](req as unknown as Sails.Req, res as unknown as Sails.Res);
+            // Reject malformed transport keys independently of the injected domain error.
+            if (action !== 'previewDraft') {
+              const rejected = await queryResponse(fx, action, version, { ...definition, name: 'safe' });
+              assert.equal(rejected.status, 400);
+              assert.ok(!JSON.stringify(rejected.body).includes('PRIVATE_KEY'));
+            }
+            const result = await queryResponse(fx, action, version,
+              action === 'previewDraft' ? { definition: malformed('safe') } : { ...malformed('safe'), name: 'safe' });
             // Structural authoring failures are safe client errors; diagnostics keep
             // their explicit 400/422 status on both response versions.
             assert.equal(
-              res.status.lastCall.args[0],
+              result.status,
               action === 'previewDraft' ? 422 : 400
             );
-            const response = res.json.lastCall.args[0];
+            const response = result.body;
             assert.ok(!JSON.stringify(response).includes('PRIVATE_KEY'));
-            for (const call of mockSails.log.error.getCalls()) {
+            for (const call of owner.log.error.getCalls()) {
               assert.ok(!JSON.stringify(call.args).includes('PRIVATE_KEY'));
               for (const value of call.args)
                 if (value instanceof Error) assert.ok(!String(value.stack).includes('PRIVATE_KEY'));
@@ -206,24 +197,11 @@ describe('Named query safe structural diagnostic paths', () => {
             error = caught;
           }
           assert.deepEqual(error.field, ['parameters', parameter]);
-          Reflect.set(globalThis, 'NamedQueryEditorService', { previewDraft: sinon.stub().rejects(error) });
+          Reflect.set(fx.bindings, 'NamedQueryEditorService', { previewDraft: sinon.stub().rejects(error) });
           for (const version of ['1.0', '2.0']) {
-            const req = {
-              body: { definition, parameters },
-              session: { branding: 'default' },
-              param: () => 'rdmp',
-              headers: { 'x-redbox-api-version': version },
-              user: { username: 'author', roles: [] },
-              isAuthenticated: () => true,
-            };
-            const res = {
-              status: sinon.stub().returnsThis(),
-              set: sinon.stub().returnsThis(),
-              json: sinon.stub().returnsThis(),
-            };
-            await new TestController().previewDraft(req as unknown as Sails.Req, res as unknown as Sails.Res);
-            assert.equal(res.status.lastCall.args[0], 400);
-            const response = res.json.lastCall.args[0];
+            const result = await queryResponse(fx, 'previewDraft', version, { definition, parameters });
+            assert.equal(result.status, 400);
+            const response = result.body;
             const field = parameter === 'simple' ? 'parameters.simple' : 'parameters';
             if (version === '2.0') assert.equal(response.meta.diagnostics[0].field, field);
             else assert.equal(response.details, `${field}: Provide a value that satisfies the declared input type.`);
@@ -239,17 +217,17 @@ describe('Named query safe structural diagnostic paths', () => {
           path.join(root, 'namedqueries', 'safe.json'),
           JSON.stringify(malformed('PRIVATE_KEY <b>\n x'))
         );
-        mockSails.config.bootstrap = { ...mockSails.config.bootstrap, bootstrapDataPath: root };
+        owner.config.bootstrap = { ...owner.config.bootstrap, bootstrapDataPath: root };
         const findOne = sinon.stub().throws(new Error('Should fail before persistence.'));
-        Reflect.set(globalThis, 'NamedQuery', { findOne });
-        await new Services.NamedQueryService().bootstrapData(brand);
+        repositoryFixtures.NamedQuery = { findOne };
+        await new Services.NamedQueryService(fx.queries).bootstrapData(brand);
         assert.equal(findOne.called, false);
-        assert.equal(mockSails.log.error.callCount, 1);
-        const error = mockSails.log.error.firstCall.args[1];
+        assert.equal(owner.log.error.callCount, 1);
+        const error = owner.log.error.firstCall.args[1];
         assert.ok(error instanceof NamedQueryDefinitionError);
         assert.equal(error.field, 'graphql.variables');
         assert.ok(!String(error.stack).includes('PRIVATE_KEY'));
-        assert.ok(!JSON.stringify(mockSails.log.error.firstCall.args).includes('PRIVATE_KEY'));
+        assert.ok(!JSON.stringify(owner.log.error.firstCall.args).includes('PRIVATE_KEY'));
       } finally {
         await fs.rm(root, { recursive: true, force: true });
       }

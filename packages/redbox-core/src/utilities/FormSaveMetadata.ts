@@ -1,3 +1,4 @@
+import _ from 'lodash';
 import { createHmac, randomBytes } from 'node:crypto';
 import type { FormRowProofs, MetadataValueType, MetadataValueTypes } from '@researchdatabox/sails-ng-common';
 import { hydratedName, selectionPropertyNames } from './FormEditProjection';
@@ -19,7 +20,7 @@ export class FormSaveInputError extends Error {}
 type Path = (string | number)[];
 
 // The proof binds a row position to its stored contents without disclosing them.
-export function formRowSigner(req: Sails.Req, oid: string) {
+export function formRowSigner(req: { session: { formRowProofKey?: string } }, oid: string) {
   const key = req.session.formRowProofKey ??= randomBytes(32).toString('hex');
   return (path: Path, index: number, row: unknown) => createHmac('sha256', key)
     .update(JSON.stringify([oid, path.filter(part => typeof part === 'string'), index, row], (_key, value: unknown) =>

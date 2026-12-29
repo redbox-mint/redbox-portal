@@ -1,3 +1,4 @@
+import type { ReusableFormDefinitions } from '@researchdatabox/sails-ng-common';
 import { recordSchema } from '../config/recordSchema.config';
 import { formatRecordFormCatalogueFingerprint, formatRecordFormFingerprint } from '../RecordFormFingerprint';
 import {
@@ -8,17 +9,16 @@ import {
 import { buildSharedCatalogue } from './catalogue';
 import type { ReadContractCandidate, SharedFieldCatalogue } from './types';
 
-type ReusableDefinitions = typeof sails.config.reusableFormDefinitions;
-
 export async function compileReadContracts(
   candidates: readonly ReadContractCandidate[],
-  reusableFormDefinitions: ReusableDefinitions,
+  reusableFormDefinitions: ReusableFormDefinitions,
   registry: RecordContractContributorRegistry,
   context: { brand: string; portal: string },
   fingerprint: string,
-  deadline: number
+  deadline: number,
+  limits = recordSchema.limits
 ): Promise<RecordContract[]> {
-  const compiler = new RecordContractCompiler(registry, recordSchema.limits);
+  const compiler = new RecordContractCompiler(registry, limits);
   const contracts: RecordContract[] = [];
   for (const candidate of candidates) {
     if (Date.now() > deadline) throw new Error('Read compilation timed out.');
@@ -50,7 +50,7 @@ interface CatalogueRequest {
   portal: string;
   recordType: string;
   candidates: readonly ReadContractCandidate[];
-  reusableFormDefinitions: ReusableDefinitions;
+  reusableFormDefinitions: ReusableFormDefinitions;
   registry: RecordContractContributorRegistry;
   recordTypeLabel?: string;
 }
@@ -62,6 +62,7 @@ interface CacheEntry {
 }
 
 export class SharedReadCatalogueCache {
+  constructor(private readonly limits = recordSchema.limits) {}
   private readonly entries = new Map<string, CacheEntry>();
 
   get(request: CatalogueRequest): { fingerprint: string; catalogue: Promise<SharedFieldCatalogue> } {
@@ -93,7 +94,8 @@ export class SharedReadCatalogueCache {
         registry,
         { brand: brand.name, portal },
         inputFingerprint,
-        Date.now() + 5_000
+        Date.now() + 5_000,
+        this.limits
       )
         .then(contracts => buildSharedCatalogue(contracts, recordType, [], { recordTypeLabel }))
         .catch((error: unknown) => {

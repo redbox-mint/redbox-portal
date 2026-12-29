@@ -1,5 +1,6 @@
+import type { ReportParameters } from '../../queries/Reports';
 import type { ReportConfig } from '../../model/config/ReportConfig';
-import type { NamedQueryConfig } from '../NamedQueryService';
+import type { NamedQueryConfig } from '../../queries/NamedQueries';
 import type { SolrCoreSchema } from '../../config/solr.config';
 
 const safePath = (value: string) =>
@@ -46,9 +47,9 @@ export function reportSortFields(
       if (source && safePath(source)) fields.set(property, source);
     } else {
       const definition =
-        schema?.['add-field'].find(field => field.name === property) ??
+        schema?.['add-field']?.find(field => field.name === property) ??
         schema?.['add-dynamic-field']
-          .filter(field => {
+          ?.filter(field => {
             const parts = field.name.split('*');
             return parts.length === 2 && property.startsWith(parts[0]) && property.endsWith(parts[1]);
           })
@@ -79,13 +80,19 @@ export function reportSortFields(
   return fields;
 }
 
+type SortParameter = 'sortField' | 'sortDirection';
+
+function readSortParameters(parameters: ReportParameters): Record<SortParameter, unknown> {
+  const read = (key: SortParameter) => parameters.param(key);
+  return { sortField: read('sortField'), sortDirection: read('sortDirection') };
+}
+
 /** Invalid or unsupported requests safely retain the report's default ordering. */
 export function requestedReportSort(
-  req: Sails.ReqParamProvider,
+  parameters: ReportParameters,
   fields: Map<string, string>
 ): { field: string; direction: 'asc' | 'desc' } | undefined {
-  const property: unknown = req.param('sortField');
-  const direction: unknown = req.param('sortDirection');
+  const { sortField: property, sortDirection: direction } = readSortParameters(parameters);
   if (typeof property !== 'string' || (direction !== 'asc' && direction !== 'desc')) return undefined;
   const field = fields.get(property);
   return field ? { field, direction } : undefined;

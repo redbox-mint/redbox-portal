@@ -5,13 +5,14 @@ import { ensureHarvestRunIndexes, preflightHarvestRunIndexes } from '../../src/u
 
 const mongoUrl = process.env.HARVEST_MONGO_TEST_URL;
 
-(mongoUrl ? describe : describe.skip)('Harvest indexes against MongoDB', function () {
+describe('Harvest indexes against MongoDB', function () {
   this.timeout(15000);
   let client: MongoClient;
   let db: Db;
 
   before(async () => {
-    client = new MongoClient(mongoUrl!);
+    assert.ok(mongoUrl, 'HARVEST_MONGO_TEST_URL is required');
+    client = new MongoClient(mongoUrl);
     await client.connect();
   });
   beforeEach(() => {
@@ -99,7 +100,7 @@ const mongoUrl = process.env.HARVEST_MONGO_TEST_URL;
     assert.doesNotMatch(JSON.stringify(chunks.queryPlanner.winningPlan), /"stage":"(?:SORT|COLLSCAN)"/);
     const pipeline = [{ $match: { runId: 'run', brandId: 'brand' } }, { $count: 'total' }];
     const count = await db.collection('harvestrecordevent').aggregate(pipeline).explain('executionStats');
-    const cursor = count.stages?.find(stage => stage.$cursor)?.$cursor ?? count;
+    const cursor = count.stages?.find((stage: { $cursor?: unknown }) => stage.$cursor)?.$cursor ?? count;
     assert.equal(cursor.executionStats.totalDocsExamined, 0);
     assert.equal((await db.collection('harvestrecordevent').aggregate(pipeline).toArray())[0].total, 500);
   });

@@ -4,16 +4,19 @@
   "description": "Authenticated MCP reporting adapter for ReDBox",
   "main": "dist/index.js",
   "types": "dist/index.d.ts",
+  "redbox": { "extension": "./extension" },
+  "exports": {
+    ".": { "types": "./dist/index.d.ts", "default": "./dist/index.js" },
+    "./extension": { "types": "./dist/extension.d.ts", "default": "./dist/extension.js" },
+    "./package.json": "./package.json",
+    "./dist/*.js": "./dist/*.js",
+    "./dist/*": { "types": "./dist/*.d.ts", "default": "./dist/*.js" }
+  },
   "files": [
     "dist",
     "README.md"
   ],
   "license": "GPL-3.0",
-  "sails": {
-    "isHook": true,
-    "hasControllers": true,
-    "hasConfig": true
-  },
   "scripts": {
     "build": "tsc -p tsconfig.json",
     "test": "TS_NODE_PROJECT=tsconfig.test.json mocha --no-config --exit --node-option no-experimental-strip-types --require ts-node/register --timeout 10000 test/**/*.test.ts",

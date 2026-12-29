@@ -36,3 +36,7 @@ tests {
     bru.setEnvVar('trackedHarvestRunId', run.id);
   });
 }
+
+script:pre-request {
+  require("./bruno-helpers.js").guard(bru, req);
+}

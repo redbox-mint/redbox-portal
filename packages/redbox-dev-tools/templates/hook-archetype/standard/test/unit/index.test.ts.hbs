@@ -1,46 +1,30 @@
-const { expect, firstValueFrom } = require('@researchdatabox/redbox-dev-tools/testing');
-const { clearHookTestGlobals, installHookTestGlobals } = require('../support/globals');
+import assert from 'node:assert/strict';
+const { registerRedboxExtension } = require('../../dist/index.js');
 
-const hookModulePath = require.resolve('../../dist/index.js');
-
-let hookModule;
-
-describe('hook entrypoint', function () {
-  beforeEach(() => {
-    installHookTestGlobals();
-    delete require.cache[hookModulePath];
-    hookModule = require(hookModulePath);
+describe('native registration', () => {
+  it('declares forms and config without starting the module', () => {
+    const extension = registerRedboxExtension();
+    assert.equal(extension.apiVersion, 1);
+    assert.deepEqual(extension.config.brandingConfigurationDefaults.menu, { items: [], showSearch: true });
+    assert.deepEqual(extension.config.brandingConfigurationDefaults.homePanels, { panels: [] });
+    assert.ok(extension.config.reusableFormDefinitions);
+    assert.ok(extension.forms['generated-view-only']);
+    assert.ok(extension.forms['default-1.0-draft']);
+    assert.equal(extension.routes[0].handler, extension.handlers[0].name);
+    assert.deepEqual(extension.handlers[0].requires, [extension.modules[0].name]);
   });
 
-  afterEach(() => {
-    clearHookTestGlobals();
-    delete require.cache[hookModulePath];
-  });
-
-  it('exports the standard hook registrations and aliases', async function () {
-    const config = hookModule.registerRedboxConfig();
-
-    expect(config).to.have.property('brandingConfigurationDefaults');
-    expect(config).to.have.property('reusableFormDefinitions');
-    expect(config.brandingConfigurationDefaults.menu).to.deep.equal({ items: [], showSearch: true });
-    expect(config.brandingConfigurationDefaults.homePanels).to.deep.equal({ panels: [] });
-    expect(hookModule.registerRedboxServices()).to.have.property('ExampleService');
-    expect(hookModule.registerRedboxControllers()).to.have.property('ExampleController');
-    expect(hookModule.registerRedboxFormConfigs()).to.have.property('generated-view-only');
-    expect(hookModule.registerRedboxMigrations()).to.deep.equal([]);
-    expect(hookModule.MigrationExports).to.equal(hookModule.registerRedboxMigrations());
-    expect(hookModule.registerFormConfig()).to.equal(hookModule.registerRedboxFormConfigs());
-
-    const result = await firstValueFrom(hookModule.registerRedboxServices().ExampleService.describe());
-    expect(result).to.deep.equal({ hook: '{{packageName}}', status: 'ready' });
-  });
-
-  it('keeps configure empty while config is provided through registerRedboxConfig', function () {
-    const hook = hookModule((global as any).sails);
-
-    hook.configure?.();
-
-    expect((global as any).sails.config.brandingConfigurationDefaults).to.deep.equal({});
-    expect((global as any).sails.config.reusableFormDefinitions).to.deep.equal({});
+  it('binds a fresh service and idempotent named-query work', async () => {
+    const extension = registerRedboxExtension();
+    const example = extension.modules[0].create();
+    assert.notEqual(example, extension.modules[0].create());
+    await example.initialize();
+    try {
+      assert.deepEqual(example.describe(), { hook: '{{packageName}}', status: 'ready' });
+      const queries = new Map();
+      for (const work of [...extension.migrations, ...extension.bootstrap])
+        await work.run({ ensureNamedQuery: async (name: string, query: object) => { queries.set(name, query); } });
+      assert.deepEqual([...queries.keys()], ['{{hookShortName}}-records', '{{hookShortName}}-dashboard']);
+    } finally { await example.close(); }
   });
 });

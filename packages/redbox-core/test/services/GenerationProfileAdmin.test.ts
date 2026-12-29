@@ -1,9 +1,13 @@
+import { generationOwner } from './generation-run-fixture';
+import { repositoryFixtures, scopeRepositoryFixtures } from '../helpers/repositoryFixtures';
+import { installRunFixture } from './generation-run-fixture';
+import { installProfileFixture } from './generation-profile-fixture';
+import { installModelFixture } from './generation-model-fixture';
 import { createRecordContractFixture } from '../fixtures/record-contract.fixtures';
 import { profileDefinitionSchema } from '../../src/services/generation/profile-admin-validation';
 import { GENERATION_QUESTION_OPTION_LIMIT } from '@researchdatabox/sails-ng-common';
 import { strict as assert } from 'node:assert';
 import * as sinon from 'sinon';
-import { generation } from '../../src/config/generation.config';
 import { Services } from '../../src/services/GenerationProfileAdminService';
 import { profileQuestionContract, launchedQuestionContract } from '../../../../angular/projects/researchdatabox/form/src/app/generation/generation-question-contract.fixture';
 import { Services as Runs } from '../../src/services/GenerationRunService';
@@ -18,24 +22,38 @@ import { profileFormFields } from '../../src/services/generation/profile-admin-f
 import developmentForm from '../../../redbox-hook-dev/src/form-config/default-1.0-draft';
 import staticTypeaheadCatalogue from '../../../../angular/projects/researchdatabox/admin-ai-profiles/src/app/static-typeahead-catalogue.fixture.json';
 import type { ProfileOverview, GenerationProfileDefinition } from '@researchdatabox/sails-ng-common';
-import { createMockSails } from './testHelper';
 const definition = (): GenerationProfileDefinition => ({ purpose: 'Draft a plan', systemInstructions: 'Use supplied facts',
   sourceSlots: [{ id: 'source', recordType: 'activity', allowedPaths: ['/title'], maxBytes: 1024 }],
   targetForm: { recordType: 'plan', formName: 'plan-form' }, questions: [], targetFields: [{ id: 'summary', label: 'Summary', metadataPointer: '/summary', expectedComponentClasses: ['TextAreaComponent'], output: { kind: 'string', maxLength: 200 }, operation: 'fill', grounding: 'sourceRequired' }],
   modelDeploymentId: 'model', knowledgeCollectionVersionIds: [], contextLimits: { totalBytes: 4096, maxKnowledgeChunks: 5, maxChunkBytes: 1024 }, fixtureTests: [] });
-const names = ['sails', 'GenerationProfile', 'GenerationProfileVersion', 'GenerationBinding', 'GenerationRun', 'GenerationRunArtifact', 'GenerationModelDeployment', 'GenerationModelConnection', 'TranslationService', 'User', 'BrandingService'];
+const tablesToMock = ['GenerationProfile', 'GenerationProfileVersion', 'GenerationBinding', 'GenerationRun', 'GenerationRunArtifact', 'GenerationModelDeployment', 'GenerationModelConnection'];
 describe('Drafting profile administration', () => {
-  let service: Services.GenerationProfileAdminService, tables: Record<string, any[]>, originals: Map<string, unknown>, catalog: Omit<ProfileOverview, 'profiles'>;
+  scopeRepositoryFixtures('GenerationBinding', 'GenerationModelConnection', 'GenerationModelDeployment', 'GenerationProfile', 'GenerationProfileVersion', 'GenerationRun', 'GenerationRunArtifact');
+  let owner: ReturnType<typeof generationOwner>;
+  let service: Services.GenerationProfileAdminService, tables: Record<string, any[]>, catalog: Omit<ProfileOverview, 'profiles'>;
+  function dependencies(app: ReturnType<typeof generationOwner>) {
+    return Object.assign(app.services, {
+      generationcontextservice: new Context.GenerationContextService(app),
+      generationprofileservice: new Profiles.GenerationProfileService(app),
+      generationschemaservice: new Schemas.GenerationSchemaService(app),
+      generationpromptservice: new Prompts.GenerationPromptService(app),
+    });
+  }
+  let services: ReturnType<typeof dependencies>;
   const matches = (r: any, c: any) => Object.entries(c).every(([k, v]: [string, any]) => k === 'or' ? v.some((branch: any) => matches(r, branch)) : v === null ? r[k] == null : Array.isArray(v) ? v.includes(r[k]) : v && typeof v === 'object' && v.in ? v.in.includes(r[k]) : r[k] === v);
   beforeEach(() => {
-    originals = new Map(names.map(n => [n, Reflect.get(globalThis, n)]));
-    const mock = createMockSails(); mock.config.generation = { ...structuredClone(generation), enabled: true }; Reflect.set(globalThis, 'sails', mock);
-    Reflect.set(globalThis, 'TranslationService', { t: (s: string) => s });
-    Reflect.set(globalThis, 'BrandingService', { getBrandById: (id: string) => ({ id, name: id === 'a' ? 'research-brand' : 'default' }) });
+    owner = generationOwner();
+    installRunFixture(owner);
+    installProfileFixture(owner);
+    installModelFixture(owner);
+    const generation = owner.config.generation;
+    generation.enabled = true;
+    const brand = owner.brand;
+    owner.brand = id => Object.assign(brand(id), { name: id === 'a' ? 'research-brand' : 'default' });
     tables = {};
-    for (const n of names.filter(n => !['sails','TranslationService','User','BrandingService'].includes(n))) {
-      const rows = tables[n] = [];
-      Reflect.set(globalThis, n, { find: async (c: any) => structuredClone(rows.filter(r => matches(r, c))), findOne: async (c: any) => structuredClone(rows.find(r => matches(r, c))),
+    for (const n of tablesToMock) {
+      const rows: typeof tables[string] = tables[n] = [];
+      Reflect.set(repositoryFixtures, n, { find: async (c: any) => structuredClone(rows.filter(r => matches(r, c))), findOne: async (c: any) => structuredClone(rows.find(r => matches(r, c))),
         count: async (c: any) => rows.filter(r => matches(r, c)).length,
         create: (v: any) => ({ fetch: async () => { const r = { id: n + (rows.length + 1), ...structuredClone(v) }; rows.push(r); return structuredClone(r); } }),
         updateOne: (c: any) => ({ set: async (v: any) => { const r = rows.find(r => matches(r, c)); if (r) Object.assign(r, structuredClone(v)); return structuredClone(r); } }),
@@ -47,21 +65,18 @@ describe('Drafting profile administration', () => {
       recordTypes: [{ name: 'activity', label: 'Activity', formName: 'activity-form' }, { name: 'plan', label: 'Plan', formName: 'plan-form' }],
       forms: [{ name: 'activity-form', label: 'Activity', recordType: 'activity', fields: [{ pointer: '/title', label: 'Project title', group: 'Project', component: 'SimpleInputComponent', output: { kind: 'string' } }] },
         { name: 'plan-form', label: 'Plan', recordType: 'plan', fields: [{ pointer: '/summary', label: 'Summary', group: 'Plan', component: 'TextAreaComponent', output: { kind: 'string', maxLength: 200 } }] }],
-      limits: { context: generation.context, documents: { ...generation.documents, formats: ['pdf', 'docx', 'txt'] }, cooldownMs: 5000 } };
-    sails.services.generationcontextservice = new Context.GenerationContextService();
-    sails.services.generationprofileservice = new Profiles.GenerationProfileService();
-    sails.services.generationschemaservice = new Schemas.GenerationSchemaService();
-    sails.services.generationpromptservice = new Prompts.GenerationPromptService();
-    service = new Services.GenerationProfileAdminService(); sinon.stub(service, 'catalog').resolves(catalog);
+      limits: { context: generation.context, documents: { ...owner.config.generation.documents, formats: ['pdf', 'docx', 'txt'] }, cooldownMs: 5000 } };
+    services = dependencies(owner);
+    service = new Services.GenerationProfileAdminService(owner); sinon.stub(service, 'catalog').resolves(catalog);
     tables.GenerationProfile.push({ id: 'p', brandId: 'a', key: 'plan', name: 'Plan', enabled: true, latestVersionId: 'v' });
     tables.GenerationProfileVersion.push({ id: 'v', brandId: 'a', profileId: 'p', version: 1, status: 'draft', definition: definition(), contentHash: canonicalHash(definition()), createdBy: 'admin' });
   });
-  afterEach(() => { sinon.restore(); for (const [n, v] of originals) v === undefined ? Reflect.deleteProperty(globalThis, n) : Reflect.set(globalThis, n, v); });
+  afterEach(() => { sinon.restore(); });
   it('preserves a publication that wins after deletion reads its version snapshot', async () => {
     const validate = service.validate.bind(service); let published = false;
     sinon.stub(service, 'validate').callsFake(async (...args) => {
       const problems = await validate(...args);
-      if (!published) { published = true; await sails.services.generationprofileservice.publish('a', 'v', 'publisher', tables.GenerationProfileVersion[0].contentHash); }
+      if (!published) { published = true; await services.generationprofileservice.publish('a', 'v', 'publisher', tables.GenerationProfileVersion[0].contentHash); }
       return problems;
     });
     await assert.rejects(service.remove('a', 'plan'), (e: GenerationError) => e.code === 'GENERATION_TARGET_CONFLICT');
@@ -70,30 +85,30 @@ describe('Drafting profile administration', () => {
     assert.equal(tables.GenerationProfile[0].publishedVersionId, 'v');
   });
   it('blocks deletion even while a winning publication has reserved the parent but not updated its version', async () => {
-    const update = GenerationProfileVersion.updateOne.bind(GenerationProfileVersion);
+    const update = repositoryFixtures.GenerationProfileVersion.updateOne.bind(repositoryFixtures.GenerationProfileVersion);
     let deletion: Promise<unknown> | undefined;
-    sinon.stub(GenerationProfileVersion, 'updateOne').callsFake((criteria: any) => ({ set: async (values: any) => {
+    sinon.stub(repositoryFixtures.GenerationProfileVersion, 'updateOne').callsFake((criteria: any) => ({ set: async (values: any) => {
       if (values.status === 'published') {
         deletion = assert.rejects(service.remove('a', 'plan'), (e: GenerationError) => e.code === 'GENERATION_TARGET_CONFLICT');
         await deletion;
       }
       return update(criteria).set(values);
     } }) as any);
-    await sails.services.generationprofileservice.publish('a', 'v', 'publisher', tables.GenerationProfileVersion[0].contentHash);
+    await services.generationprofileservice.publish('a', 'v', 'publisher', tables.GenerationProfileVersion[0].contentHash);
     assert.ok(deletion); assert.equal(tables.GenerationProfileVersion[0].status, 'published');
   });
   it('refuses publication when deletion wins the parent claim after the publisher reads its parent', async () => {
-    const update = GenerationProfile.updateOne.bind(GenerationProfile);
-    sinon.stub(GenerationProfile, 'updateOne').callsFake((criteria: any) => ({ set: async (values: any) => {
+    const update = repositoryFixtures.GenerationProfile.updateOne.bind(repositoryFixtures.GenerationProfile);
+    sinon.stub(repositoryFixtures.GenerationProfile, 'updateOne').callsFake((criteria: any) => ({ set: async (values: any) => {
       assert.equal((await service.remove('a', 'plan')).deleted, true);
       return update(criteria).set(values);
     } }) as any);
-    await assert.rejects(sails.services.generationprofileservice.publish('a', 'v', 'publisher', tables.GenerationProfileVersion[0].contentHash), (e: GenerationError) => e.code === 'GENERATION_TARGET_CONFLICT');
+    await assert.rejects(services.generationprofileservice.publish('a', 'v', 'publisher', tables.GenerationProfileVersion[0].contentHash), (e: GenerationError) => e.code === 'GENERATION_TARGET_CONFLICT');
     assert.equal(tables.GenerationProfile.length, 0); assert.equal(tables.GenerationProfileVersion.length, 0);
   });
   it('releases the parent publication reservation when a draft changes before its version update', async () => {
-    sinon.stub(GenerationProfileVersion, 'updateOne').returns({ set: async () => undefined } as any);
-    await assert.rejects(sails.services.generationprofileservice.publish('a', 'v', 'publisher', tables.GenerationProfileVersion[0].contentHash));
+    sinon.stub(repositoryFixtures.GenerationProfileVersion, 'updateOne').returns({ set: async () => undefined } as any);
+    await assert.rejects(services.generationprofileservice.publish('a', 'v', 'publisher', tables.GenerationProfileVersion[0].contentHash));
     assert.equal(tables.GenerationProfile[0].publishedVersionId, '');
     assert.equal((await service.remove('a', 'plan')).deleted, true);
   });
@@ -104,15 +119,15 @@ describe('Drafting profile administration', () => {
     assert.equal((await service.validate('a', v.definition, 'p')).length, 0);
     if (mismatch === 'record type') { v.definition.sourceSlots[0].recordType = 'plan'; v.definition.sourceSlots[0].allowedPaths = ['/summary']; }
     if (mismatch === 'slot') v.definition.sourceSlots[0].id = 'replacement';
-    if (mismatch === 'document-only') { v.definition.sourceSlots = []; v.definition.documentSources = { ...generation.documents, formats: ['txt'] }; }
-    if (mismatch === 'required record') { delete binding.sourceRecordType; delete binding.sourceRelationship; v.definition.documentSources = { ...generation.documents, formats: ['txt'] }; }
+    if (mismatch === 'document-only') { v.definition.sourceSlots = []; v.definition.documentSources = { ...owner.config.generation.documents, formats: ['txt'] }; }
+    if (mismatch === 'required record') { delete binding.sourceRecordType; delete binding.sourceRelationship; v.definition.documentSources = { ...owner.config.generation.documents, formats: ['txt'] }; }
     if (mismatch === 'extra required record') v.definition.sourceSlots.push({ ...v.definition.sourceSlots[0], id: 'extra', required: true });
     const problems = await service.validate('a', v.definition, 'p');
     assert.ok(problems.some(p => p.section === 'source' && p.messageKey === 'ai-profiles-problem-action-source' && p.label === binding.name));
     await assert.rejects(service.publish('a', 'v', { expectedContentHash: v.contentHash }, 'admin'), (e: GenerationError) => e.code === 'GENERATION_PROFILE_INVALID');
   });
   it('accepts document-only actions with no required records and matching record actions with optional extra records', async () => {
-    const d = definition(); d.documentSources = { ...generation.documents, formats: ['txt'] }; d.sourceSlots[0].required = false;
+    const d = definition(); d.documentSources = { ...owner.config.generation.documents, formats: ['txt'] }; d.sourceSlots[0].required = false;
     tables.GenerationBinding.push({ brandId: 'a', profileId: 'p', name: 'Documents', targetRecordType: 'plan', targetFormName: 'plan-form' });
     assert.deepEqual(await service.validate('a', d, 'p'), []);
     tables.GenerationBinding[0].sourceRecordType = 'activity'; tables.GenerationBinding[0].sourceRelationship = { sourceSlotId: 'source' };
@@ -130,7 +145,7 @@ describe('Drafting profile administration', () => {
   });
   it('inherits real model maxLength validators using the form validation groups through publication and candidate validation', async () => {
     const form: any = createRecordContractFixture().form;
-    const title = form.componentDefinitions.find(f => f.name === 'title');
+    const title = form.componentDefinitions.find((f: { name: string }) => f.name === 'title');
     title.model.config.validators.push({ class: 'maxLength', config: { maxLength: 10 }, groups: { include: ['submit'] } });
     const derive = () => profileFormFields(form, s => s).find(f => f.pointer === '/title')!;
     assert.deepEqual(derive().output, { kind: 'string', maxLength: 256 });
@@ -143,9 +158,9 @@ describe('Drafting profile administration', () => {
     catalog.forms[1].fields = [derive()];
     const d = definition(); Object.assign(d.targetFields[0], { metadataPointer: '/title', expectedComponentClasses: ['SimpleInputComponent'], output: derive().output });
     assert.deepEqual(await service.validate('a', d), []);
-    const schema: any = sails.services.generationschemaservice.buildProviderSchema(d);
+    const schema: any = services.generationschemaservice.buildProviderSchema(d);
     assert.equal(schema.properties.answers.properties.summary.properties.value.maxLength, 256);
-    const validateCandidate = (value: string) => sails.services.generationschemaservice.validateCandidate({ runId: 'r', definition: { ...d, targetFields: [{ ...d.targetFields[0], grounding: 'inferenceAllowed' }] }, evidence: [], baseTargetDigest: '', rawContent: JSON.stringify({ answers: { summary: { value, evidenceIds: [], rationale: '' } } }) });
+    const validateCandidate = (value: string) => services.generationschemaservice.validateCandidate({ runId: 'r', definition: { ...d, targetFields: [{ ...d.targetFields[0], grounding: 'inferenceAllowed' }] }, evidence: [], baseTargetDigest: '', rawContent: JSON.stringify({ answers: { summary: { value, evidenceIds: [], rationale: '' } } }) });
     assert.doesNotThrow(() => validateCandidate('a'.repeat(256)));
     assert.throws(() => validateCandidate('a'.repeat(300)));
     for (const output of [{ kind: 'string' }, { kind: 'string', maxLength: 300 }] as const) {
@@ -155,7 +170,7 @@ describe('Drafting profile administration', () => {
   });
   for (const disabledAt of ['field', 'group']) it('excludes model-disabled targets inherited from ' + disabledAt + ' and blocks existing profile publication', async () => {
     const form: any = createRecordContractFixture().form;
-    const group = form.componentDefinitions.find(f => f.name === 'details');
+    const group = form.componentDefinitions.find((f: { name: string }) => f.name === 'details');
     const child = group.component.config.componentDefinitions[0];
     (disabledAt === 'group' ? group : child).model.config.disabled = true;
     const fields = profileFormFields(form, s => s);
@@ -170,7 +185,7 @@ describe('Drafting profile administration', () => {
   });
   it('excludes dropdown placeholders from drafting enums and prefilled questions without changing form options', async () => {
     const form: any = createRecordContractFixture().form;
-    const dropdown = form.componentDefinitions.find(f => f.name === 'fixed_choice');
+    const dropdown = form.componentDefinitions.find((f: { name: string }) => f.name === 'fixed_choice');
     // Same empty-value placeholder supported by the real dropdown, plus a legacy whitespace placeholder.
     dropdown.component.config.options.unshift({ value: '', label: 'Please select' }, { value: '  ', label: 'Please select' });
     const before = structuredClone(dropdown.component.config.options);
@@ -184,7 +199,7 @@ describe('Drafting profile administration', () => {
     const saved = await service.save('a', 'v', { name: 'Plan', definition: d, expectedContentHash: tables.GenerationProfileVersion[0].contentHash }, 'admin');
     assert.deepEqual(saved.problems, []);
     await service.publish('a', 'v', { expectedContentHash: saved.contentHash }, 'admin');
-    assert.deepEqual((sails.services.generationschemaservice.buildProviderSchema(saved.definition) as any).properties.answers.properties.summary.properties.value.enum, ['alpha', 'beta']);
+    assert.deepEqual((services.generationschemaservice.buildProviderSchema(saved.definition) as any).properties.answers.properties.summary.properties.value.enum, ['alpha', 'beta']);
   });
   it('shares the question option count boundary with the save API and publication checks', async () => {
     const d = definition();
@@ -197,24 +212,27 @@ describe('Drafting profile administration', () => {
   });
   it('preserves saved profile question text across publication, run launch and the researcher API contract consumed by the panel', async () => {
     const d = definition(); d.questions = structuredClone(profileQuestionContract);
-    d.sourceSlots[0].required = false; d.documentSources = { ...generation.documents, formats: ['txt'] };
+    d.sourceSlots[0].required = false; d.documentSources = { ...owner.config.generation.documents, formats: ['txt'] };
     const saved = await service.save('a', 'v', { name: 'Plan', definition: d, expectedContentHash: tables.GenerationProfileVersion[0].contentHash }, 'admin');
     await service.publish('a', 'v', { expectedContentHash: saved.contentHash }, 'admin');
     const binding = { id: 'binding', brandId: 'a', key: 'create-plan', profileId: 'p', enabled: true, allowedRoles: ['Researcher'], targetRecordType: 'plan', targetFormName: 'plan-form', targetStartingWorkflowStage: 'draft' };
     tables.GenerationBinding.push(binding);
-    sails.config.workflow = { plan: { draft: { starting: true, config: { form: 'plan-form', workflow: { stage: 'draft' }, authorization: { editRoles: ['Researcher'] } } } } } as any;
-    Reflect.set(globalThis, 'User', { findOne: () => ({ populate: async () => ({ id: 'researcher', roles: [{ name: 'Researcher' }] }) }) });
-    Reflect.set(globalThis, 'BrandingService', { getBrandById: () => ({ id: 'a' }) });
-    sails.services.generationbindingservice = {
-      authorizeLaunch: async () => ({ binding, profileVersion: await sails.services.generationprofileservice.resolvePublished('a', 'p') }),
+    owner.config.workflow = { plan: { draft: { starting: true, config: { form: 'plan-form', workflow: { stage: 'draft' }, authorization: { editRoles: ['Researcher'] } } } } } as any;
+    sinon.stub(require('../../src/persistence/identity/runtime'), 'getIdentityRepositories').returns({
+      one: async () => ({ id: 'researcher', roles: [{ name: 'Researcher' }] }),
+    });
+    const launchBrand = owner.brand('a');
+    owner.brand = () => launchBrand;
+    services.generationbindingservice = {
+      authorizeLaunch: async () => ({ binding, profileVersion: await services.generationprofileservice.resolvePublished('a', 'p') }),
       buildTargetUrl: () => '/plan', buildCompletionValues: () => [],
     };
-    sails.services.generationcryptoservice = {
+    services.generationcryptoservice = {
       encrypt: async (_brand: string, _run: string, payload: unknown) => ({ payloadVersion: 1, encryptionKeyId: 'test', iv: 'iv', authTag: 'tag', ciphertext: JSON.stringify(payload) }),
       decrypt: async (_brand: string, _run: string, envelope: any) => JSON.parse(envelope.ciphertext),
     };
     const actor = { brandId: 'a', branding: 'default', portal: 'rdmp', userId: 'researcher', username: 'researcher', roles: ['Researcher'] };
-    const runs = new Runs.GenerationRunService();
+    const runs = new Runs.GenerationRunService(owner);
     const launch = await runs.launch({ actor, brand: {} as any, user: {} as any, bindingKey: binding.key });
     const view = await runs.getForActor(actor, launch.runId);
     assert.deepEqual(JSON.parse(JSON.stringify(view.questions)), launchedQuestionContract);
@@ -244,8 +262,8 @@ describe('Drafting profile administration', () => {
   });
   it('accepts ordinary question/help/choice text while retaining bootstrap keys', () => {
     const d = definition(); d.questions = [{ id: 'question', label: 'Which kind?', helpText: 'Pick a kind', type: 'enum', required: true, options: [{ value: 'One', label: 'One' }] }];
-    assert.equal(new Profiles.GenerationProfileService().validateDefinition(d), d); d.questions[0] = { id: 'old', labelKey: 'old-question', type: 'text', required: false };
-    assert.equal(new Profiles.GenerationProfileService().validateDefinition(d), d);
+    assert.equal(new Profiles.GenerationProfileService(owner).validateDefinition(d), d); d.questions[0] = { id: 'old', labelKey: 'old-question', type: 'text', required: false };
+    assert.equal(new Profiles.GenerationProfileService(owner).validateDefinition(d), d);
   });
   it('saves incomplete drafts with translated warnings and a new content hash', async () => {
     const d = definition(); d.purpose = ''; d.targetFields[0].metadataPointer = '/gone';
@@ -258,7 +276,7 @@ describe('Drafting profile administration', () => {
   });
   it('refuses two suggestions for the same target field', () => {
     const d = definition(); d.targetFields.push({ ...d.targetFields[0], id: 'second-answer' });
-    assert.throws(() => new Profiles.GenerationProfileService().validateDefinition(d), GenerationError);
+    assert.throws(() => new Profiles.GenerationProfileService(owner).validateDefinition(d), GenerationError);
   });
   it('refuses stale hashes and immutable versions without overwriting content', async () => {
     await assert.rejects(service.save('a', 'v', { name: 'Plan', definition: definition(), expectedContentHash: 'stale' }, 'admin'), (e: GenerationError) => e.status === 409);
@@ -325,9 +343,9 @@ describe('Drafting profile administration', () => {
   });
   it('runs synthetic cases through the model/schema path without writing a GenerationRun', async () => {
     tables.GenerationProfileVersion[0].definition.fixtureTests = [{ name: 'Synthetic project', source: { '/title': 'Synthetic title' }, answers: {} }];
-    sails.services.generationknowledgeservice = { retrieve: async () => [] };
+    services.generationknowledgeservice = { retrieve: async () => [] };
     const invoke = sinon.stub().resolves([{ content: JSON.stringify({ answers: { summary: { value: 'Synthetic title', evidenceIds: ['E1'], rationale: 'Source' } } }) }]);
-    sails.services.generationmodelservice = { testProfileRequests: invoke };
+    services.generationmodelservice = { testProfileRequests: invoke };
     const result = await service.runTests('a', 'v', 'admin'); assert.equal(result[0].passed, true); assert.equal(result[0].fields[0].label, 'Summary'); assert.equal(result[0].fields[0].value, 'Synthetic title'); assert.equal(tables.GenerationRun.length, 0); assert.equal(invoke.firstCall.args[0], 'a'); assert.ok(invoke.firstCall.args[3][0].messages.some((m: any) => m.content.includes('\"label\":\"Summary\"')));
     invoke.resolves([{ content: JSON.stringify({ answers: { summary: { value: 'X', evidenceIds: ['UNKNOWN'], rationale: 'Bad' } } }) }]);
     assert.equal((await service.runTests('a', 'v', 'admin'))[0].passed, false);
@@ -335,9 +353,9 @@ describe('Drafting profile administration', () => {
   it('shares cooldown with model tests, enforces provider limits and redacts resolved keys', async () => {
     Object.assign(tables.GenerationModelDeployment.find(v => v.id === 'model'), { id: 'model', brandId: 'a', status: 'published', connectionId: 'c', modelId: 'demo' });
     tables.GenerationModelConnection.push({ id: 'c', brandId: 'a', enabled: true, adapterId: 'fake', endpoint: '', timeoutMs: 1000, secretRef: 'env:key' });
-    sails.services.generationproviderregistryservice = { list: () => ['fake'], get: () => ({ invoke: async () => ({ content: 'secret value', requestedModel: 'demo' }) }) };
-    sails.services.generationsecretresolverservice = { schemes: () => ['env'], status: async () => ({ configured: true }), resolve: async () => 'secret' };
-    const model = new Models.GenerationModelService(); const requests: any[] = [{ messages: [], correlationId: 'test', connection: {}, deployment: {} }];
+    services.generationproviderregistryservice = { list: () => ['fake'], get: () => ({ invoke: async () => ({ content: 'secret value', requestedModel: 'demo' }) }) };
+    services.generationsecretresolverservice = { schemes: () => ['env'], status: async () => ({ configured: true }), resolve: async () => 'secret' };
+    const model = new Models.GenerationModelService(owner); const requests: any[] = [{ messages: [], correlationId: 'test', connection: {}, deployment: {} }];
     assert.equal((await model.testProfileRequests('a', 'admin', 'model', requests))[0].content, '[redacted] value');
     await assert.rejects(model.testProfileRequests('a', 'admin', 'model', requests), (e: GenerationError) => e.code === 'GENERATION_RATE_LIMITED');
   });
@@ -346,10 +364,10 @@ describe('Drafting profile administration', () => {
     tables.GenerationProfileVersion[0].definition = d;
     Object.assign(tables.GenerationModelDeployment.find(v => v.id === 'model'), { id: 'model', brandId: 'a', status: 'published', connectionId: 'c', modelId: 'demo' });
     tables.GenerationModelConnection.push({ id: 'c', brandId: 'a', enabled: true, adapterId: 'fake', endpoint: '', timeoutMs: 1000 });
-    sails.services.generationproviderregistryservice = { list: () => ['fake'], get: () => new FakeGenerationProvider() };
-    sails.services.generationsecretresolverservice = { schemes: () => [], status: async () => ({ configured: false }), resolve: async () => '' };
-    sails.services.generationmodelservice = new Models.GenerationModelService();
-    sails.services.generationknowledgeservice = { retrieve: async () => [] };
+    services.generationproviderregistryservice = { list: () => ['fake'], get: () => new FakeGenerationProvider() };
+    services.generationsecretresolverservice = { schemes: () => [], status: async () => ({ configured: false }), resolve: async () => '' };
+    services.generationmodelservice = new Models.GenerationModelService(owner);
+    services.generationknowledgeservice = { retrieve: async () => [] };
     const result = await service.runTests('a', 'v', 'admin');
     assert.equal(result[0].passed, true); assert.equal(result[0].fields[0].value, 'Synthetic project');
   });
@@ -361,11 +379,11 @@ describe('Drafting profile administration', () => {
     d.fixtureTests = [{ name: 'Ethics example', source: { '/title': 'Approval has been granted' }, answers: {} }];
     const saved = await service.save('a', 'v', { name: 'Plan', definition: d, expectedContentHash: tables.GenerationProfileVersion[0].contentHash }, 'admin');
     assert.deepEqual(saved.definition.targetFields[0].options, options);
-    sails.services.generationknowledgeservice = { retrieve: async () => [] };
-    const invoke = sinon.stub().resolves([{ content: '{}' }]); sails.services.generationmodelservice = { testProfileRequests: invoke };
+    services.generationknowledgeservice = { retrieve: async () => [] };
+    const invoke = sinon.stub().resolves([{ content: '{}' }]); services.generationmodelservice = { testProfileRequests: invoke };
     await service.runTests('a', 'v', 'admin');
     const request = invoke.firstCall.args[3][0];
-    const catalogue = JSON.parse(request.messages.find(m => m.content.startsWith('OUTPUT FIELD CATALOGUE')).content.split('\n')[1]);
+    const catalogue = JSON.parse(request.messages.find((m: { content: string }) => m.content.startsWith('OUTPUT FIELD CATALOGUE')).content.split('\n')[1]);
     assert.deepEqual(catalogue[0].options, options);
     const output = request.responseSchema.properties.answers.properties.summary.properties.value;
     assert.deepEqual(kind === 'enum' ? output.enum : output.items.enum, ['1', '2']);
@@ -373,7 +391,7 @@ describe('Drafting profile administration', () => {
     delete tables.GenerationProfileVersion[0].definition.targetFields[0].options;
     await service.runTests('a', 'v', 'admin');
     const legacy = invoke.secondCall.args[3][0];
-    const legacyCatalogue = JSON.parse(legacy.messages.find(m => m.content.startsWith('OUTPUT FIELD CATALOGUE')).content.split('\n')[1]);
+    const legacyCatalogue = JSON.parse(legacy.messages.find((m: { content: string }) => m.content.startsWith('OUTPUT FIELD CATALOGUE')).content.split('\n')[1]);
     assert.equal(legacyCatalogue[0].options, undefined);
     assert.deepEqual(legacy.responseSchema, request.responseSchema);
   });
@@ -394,9 +412,9 @@ describe('Drafting profile administration', () => {
       const contentHash = canonicalHash(value);
       let request: any;
       if (path === 'synthetic') {
-        sails.services.generationknowledgeservice = { retrieve: async () => [] };
+        services.generationknowledgeservice = { retrieve: async () => [] };
         const invoke = sinon.stub().callsFake(async (_brand, _actor, _model, requests) => requests.map(() => ({ content: JSON.stringify({ answers: { summary: { value: 'Approval is awaited', evidenceIds: ['E1'], rationale: 'Source choice' } } }) })));
-        sails.services.generationmodelservice = { testProfileRequests: invoke };
+        services.generationmodelservice = { testProfileRequests: invoke };
         const results = await service.runTests('a', 'v', 'admin');
         assert.equal(results[0].passed, true);
         assert.deepEqual(results[0].fields[0].evidence, ['Project ethics decision']);
@@ -409,9 +427,9 @@ describe('Drafting profile administration', () => {
         assert.equal(legacy.projectFacts[0].id, 'E1');
       } else {
         await service.publish('a', 'v', { expectedContentHash: saved.contentHash }, 'admin');
-        const published = await sails.services.generationprofileservice.resolvePublished('a', 'p');
-        sails.services.recordsservice = { getMeta: async () => ({ metadata: { ethicsStatus: value, secret: 'Excluded source' }, metaMetadata: { brandId: 'a' } }), hasViewAccess: () => true };
-        const prepare = (definition: GenerationProfileDefinition) => sails.services.generationcontextservice.prepare({
+        const published = await services.generationprofileservice.resolvePublished('a', 'p');
+        services.recordsservice = { getMeta: async () => ({ metadata: { ethicsStatus: value, secret: 'Excluded source' }, metaMetadata: { brandId: 'a' } }), hasViewAccess: () => true };
+        const prepare = (definition: GenerationProfileDefinition) => services.generationcontextservice.prepare({
           actor: { brandId: 'a', branding: 'default', portal: 'rdmp', userId: 'user', username: 'researcher', roles: [] },
           brand: {}, user: {}, sourceRefs: [{ slotId: 'source', oid: 'activity-1', recordType: 'activity' }], definition,
           answers: [], targetForm: { recordType: 'plan', mode: 'create' }, targetDraft: {},
@@ -423,7 +441,7 @@ describe('Drafting profile administration', () => {
         assert.deepEqual(fact.content, value);
         assert.deepEqual(frozenInput.sources[0].values, { ethicsStatus: value });
         assert.deepEqual(fact.selectedOptions, [{ value: '2', label: 'Awaiting approval' }]);
-        request = sails.services.generationpromptservice.build({ brandId: 'a', correlationId: 'real-source', definition: published.definition, frozenInput, knowledge: [],
+        request = services.generationpromptservice.build({ brandId: 'a', correlationId: 'real-source', definition: published.definition, frozenInput, knowledge: [],
           evidenceAliases: [{ alias: 'E1', evidenceId: fact.id }], responseSchema: {}, connection: { endpoint: '', timeoutMs: 1000 }, deployment: { modelId: 'demo' } });
         delete published.definition.sourceSlots[0].fields;
         const legacy = (await prepare(published.definition)).sourceEvidence[0];
@@ -434,7 +452,7 @@ describe('Drafting profile administration', () => {
       const untrusted = JSON.parse(request.messages.at(-1).content.split('\n')[1]);
       assert.deepEqual(untrusted.reviewedAnswers, []);
       assert.deepEqual(untrusted.projectFacts, [{ id: 'E1', label: 'Project ethics decision', content: value, selectedOptions: [{ value: '2', label: 'Awaiting approval' }] }]);
-      assert.ok(request.messages.filter(m => m.role === 'system').every(m => !/Project ethics decision|Awaiting approval|Changed form meaning/.test(m.content)));
+      assert.ok(request.messages.filter((m: { role: string }) => m.role === 'system').every((m: { content: string }) => !/Project ethics decision|Awaiting approval|Changed form meaning/.test(m.content)));
       assert.ok(!JSON.stringify(request).includes('Excluded source'));
       assert.ok(!JSON.stringify(untrusted).includes('Approved'));
     });
@@ -465,24 +483,24 @@ describe('Drafting profile administration', () => {
     field.options![1].label = 'Later catalogue meaning';
     let request: any;
     if (path === 'synthetic') {
-      sails.services.generationknowledgeservice = { retrieve: async () => [] };
+      services.generationknowledgeservice = { retrieve: async () => [] };
       const invoke = sinon.stub().resolves([{ content: JSON.stringify({ answers: { summary: { value: 'Second option selected', evidenceIds: ['E1'], rationale: 'Source choice' } } }) }]);
-      sails.services.generationmodelservice = { testProfileRequests: invoke };
+      services.generationmodelservice = { testProfileRequests: invoke };
       const results = await service.runTests('a', 'v', 'admin');
       assert.equal(results[0].passed, true);
       assert.deepEqual(results[0].fields[0].evidence, [field.label]);
       request = invoke.firstCall.args[3][0];
     } else {
       await service.publish('a', 'v', { expectedContentHash: saved.contentHash }, 'admin');
-      const published = await sails.services.generationprofileservice.resolvePublished('a', 'p');
+      const published = await services.generationprofileservice.resolvePublished('a', 'p');
       const metadata: Record<string, any> = {};
       const tokens = field.pointer.slice(1).split('/');
       let parent = metadata;
       for (const token of tokens.slice(0, -1)) parent = parent[token] = {};
       parent[tokens.at(-1)!] = 'option2';
       metadata.secret = 'Excluded source';
-      sails.services.recordsservice = { getMeta: async () => ({ metadata, metaMetadata: { brandId: 'a' } }), hasViewAccess: () => true };
-      const frozenInput = await sails.services.generationcontextservice.prepare({
+      services.recordsservice = { getMeta: async () => ({ metadata, metaMetadata: { brandId: 'a' } }), hasViewAccess: () => true };
+      const frozenInput = await services.generationcontextservice.prepare({
         actor: { brandId: 'a', branding: 'default', portal: 'rdmp', userId: 'user', username: 'researcher', roles: [] },
         brand: {}, user: {}, sourceRefs: [{ slotId: 'source', oid: 'activity-1', recordType: 'activity' }], definition: published.definition,
         answers: [], targetForm: { recordType: 'plan', mode: 'create' }, targetDraft: {},
@@ -492,13 +510,13 @@ describe('Drafting profile administration', () => {
       assert.equal(fact.contentHash, canonicalHash('option2'));
       assert.equal(fact.id, `source:source:${field.pointer}:${canonicalHash('option2')}`);
       assert.deepEqual(fact.selectedOptions, [{ value: 'option2', label: 'Second option meaning' }]);
-      request = sails.services.generationpromptservice.build({ brandId: 'a', correlationId: 'static-source', definition: published.definition, frozenInput, knowledge: [],
+      request = services.generationpromptservice.build({ brandId: 'a', correlationId: 'static-source', definition: published.definition, frozenInput, knowledge: [],
         evidenceAliases: [{ alias: 'E1', evidenceId: fact.id }], responseSchema: {}, connection: { endpoint: '', timeoutMs: 1000 }, deployment: { modelId: 'demo' } });
     }
     const untrusted = JSON.parse(request.messages.at(-1).content.split('\n')[1]);
     assert.deepEqual(untrusted.reviewedAnswers, []);
     assert.deepEqual(untrusted.projectFacts, [{ id: 'E1', label: field.label, content: 'option2', selectedOptions: [{ value: 'option2', label: 'Second option meaning' }] }]);
-    assert.ok(request.messages.filter(m => m.role === 'system').every(m => !m.content.includes('Second option meaning')));
+    assert.ok(request.messages.filter((m: { role: string }) => m.role === 'system').every((m: { content: string }) => !m.content.includes('Second option meaning')));
     assert.ok(!JSON.stringify(request).includes('Excluded source'));
     assert.ok(!JSON.stringify(untrusted).includes('Option 1'));
     assert.ok(!JSON.stringify(untrusted).includes('Later catalogue meaning'));
@@ -510,10 +528,10 @@ describe('Drafting profile administration', () => {
       { id: 'method', label: 'Main method?', type: 'enum', required: true, options: [{ value: 'one', label: 'Interviews' }, { value: 'two', label: 'Surveys' }] },
       { id: 'methods', label: 'Other methods?', type: 'multiEnum', required: true, options: [{ value: 'one', label: 'Interviews' }, { value: 'two', labelKey: 'legacy-surveys' }, { value: 'three', label: 'Unselected method' }] },
     ];
-    Reflect.set(globalThis, 'TranslationService', { t: (key: string) => key === 'legacy-surveys' ? 'Surveys' : key });
+    owner.translate = key => key === 'legacy-surveys' ? 'Surveys' : key;
     d.fixtureTests = [{ name: 'Choice example', source: {}, answers: { method: 'one', methods: ['one', 'two'] } }];
-    sails.services.generationknowledgeservice = { retrieve: async () => [] };
-    const invoke = sinon.stub().resolves([{ content: '{}' }]); sails.services.generationmodelservice = { testProfileRequests: invoke };
+    services.generationknowledgeservice = { retrieve: async () => [] };
+    const invoke = sinon.stub().resolves([{ content: '{}' }]); services.generationmodelservice = { testProfileRequests: invoke };
     await service.runTests('a', 'v', 'admin');
     const messages = invoke.firstCall.args[3][0].messages;
     const untrusted = JSON.parse(messages.at(-1).content.split('\n')[1]);
@@ -521,29 +539,29 @@ describe('Drafting profile administration', () => {
     assert.deepEqual(untrusted.reviewedAnswers[1].selectedOptions, [{ value: 'one', label: 'Interviews' }, { value: 'two', label: 'Surveys' }]);
     assert.deepEqual(untrusted.reviewedAnswers[1].value, ['one', 'two']);
     assert.match(untrusted.reviewedAnswers[1].evidenceId, /^E/);
-    assert.ok(messages.filter(m => m.role === 'system').every(m => !/Interviews|Surveys|Unselected method/.test(m.content)));
+    assert.ok(messages.filter((m: { role: string }) => m.role === 'system').every((m: { content: string }) => !/Interviews|Surveys|Unselected method/.test(m.content)));
   });
   it('resolves legacy question, help and option keys in the synthetic test brand', async () => {
     const d = tables.GenerationProfileVersion[0].definition;
     d.questions = [{ id: 'method', labelKey: 'question-key', helpTextKey: 'help-key', type: 'enum', required: true, options: [{ value: 'one', labelKey: 'option-key' }] }];
     d.fixtureTests = [{ name: 'Brand example', source: {}, answers: { method: 'one' } }];
     const translate = sinon.stub().callsFake((key, _context, _lang, brand = 'default') => brand + ':' + key);
-    Reflect.set(globalThis, 'TranslationService', { t: translate });
-    sails.services.generationknowledgeservice = { retrieve: async () => [] };
-    const invoke = sinon.stub().resolves([{ content: '{}' }]); sails.services.generationmodelservice = { testProfileRequests: invoke };
+    owner.translate = (key, name) => translate(key, undefined, undefined, name);
+    services.generationknowledgeservice = { retrieve: async () => [] };
+    const invoke = sinon.stub().resolves([{ content: '{}' }]); services.generationmodelservice = { testProfileRequests: invoke };
     await service.runTests('a', 'v', 'admin');
     const messages = invoke.firstCall.args[3][0].messages;
     const answer = JSON.parse(messages.at(-1).content.split('\n')[1]).reviewedAnswers[0];
     assert.equal(answer.label, 'research-brand:question-key'); assert.equal(answer.helpText, 'research-brand:help-key');
     assert.deepEqual(answer.selectedOptions, [{ value: 'one', label: 'research-brand:option-key' }]);
-    assert.ok(messages.filter(m => m.role === 'system').every(m => !m.content.includes('research-brand:')));
+    assert.ok(messages.filter((m: { role: string }) => m.role === 'system').every((m: { content: string }) => !m.content.includes('research-brand:')));
   });
   it('keeps an explicitly cleared test answer empty instead of restoring a removed prefilled choice', async () => {
     const d = tables.GenerationProfileVersion[0].definition;
     d.questions = [{ id: 'method', label: 'Method?', type: 'enum', required: false, sourceDefaultExpression: '/title', options: [{ value: 'two', label: 'Surveys' }] }];
     d.fixtureTests = [{ name: 'Cleared example', source: { '/title': 'one' }, answers: { method: null } }];
-    sails.services.generationknowledgeservice = { retrieve: async () => [] };
-    const invoke = sinon.stub().resolves([{ content: '{}' }]); sails.services.generationmodelservice = { testProfileRequests: invoke };
+    services.generationknowledgeservice = { retrieve: async () => [] };
+    const invoke = sinon.stub().resolves([{ content: '{}' }]); services.generationmodelservice = { testProfileRequests: invoke };
     await service.runTests('a', 'v', 'admin');
     const answer = JSON.parse(invoke.firstCall.args[3][0].messages.at(-1).content.split('\n')[1]).reviewedAnswers[0];
     assert.equal(answer.value, null);
@@ -557,15 +575,15 @@ describe('Drafting profile administration', () => {
     d.questions = [{ id: 'question-opaque-123', type: 'boolean', ...(legacy
       ? { labelKey: 'legacy-question', helpTextKey: 'legacy-help' }
       : { label: 'Will participant names be retained?', helpText: 'Consider the final dataset.' }) }];
-    Reflect.set(globalThis, 'TranslationService', { t: (key: string) => key === 'legacy-question' ? 'Will participant names be retained?' : 'Consider the final dataset.' });
+    owner.translate = key => key === 'legacy-question' ? 'Will participant names be retained?' : 'Consider the final dataset.';
     d.fixtureTests = [{ name: 'Boolean', source: { '/title': 'Synthetic' }, answers: { 'question-opaque-123': true } }];
-    sails.services.generationknowledgeservice = { retrieve: async () => [] };
+    services.generationknowledgeservice = { retrieve: async () => [] };
     Object.assign(tables.GenerationModelDeployment.find(v => v.id === 'model'), { id: 'model', brandId: 'a', status: 'published', connectionId: 'c', modelId: 'demo' });
     tables.GenerationModelConnection.push({ id: 'c', brandId: 'a', enabled: true, adapterId: 'fake', endpoint: '', timeoutMs: 1000 });
     const invoke = sinon.stub().resolves({ content: '{}' });
-    sails.services.generationproviderregistryservice = { list: () => ['fake'], get: () => ({ invoke }) };
-    sails.services.generationsecretresolverservice = { schemes: () => [], resolve: async () => '', status: async () => ({ configured: false }) };
-    sails.services.generationmodelservice = new Models.GenerationModelService();
+    services.generationproviderregistryservice = { list: () => ['fake'], get: () => ({ invoke }) };
+    services.generationsecretresolverservice = { schemes: () => [], resolve: async () => '', status: async () => ({ configured: false }) };
+    services.generationmodelservice = new Models.GenerationModelService(owner);
     await service.runTests('a', 'v', 'admin');
     const messages = invoke.firstCall.args[0].messages;
     const user = messages.find((m: any) => m.role === 'user').content;
@@ -586,14 +604,14 @@ describe('Drafting profile administration', () => {
   });
   for (const operation of ['create', 'createDraft', 'updateDraft', 'adminCreate', 'adminSave']) {
     it(`compensates a profile ${operation} when model deletion wins before its reference is stored`, async () => {
-      const model = new Models.GenerationModelService(); const profiles = sails.services.generationprofileservice;
+      const model = new Models.GenerationModelService(owner); const profiles = services.generationprofileservice;
       tables.GenerationModelDeployment.push({ id: 'new-model', key: 'new-model', brandId: 'a', status: 'published', contentHash: 'model-hash' });
       const d = { ...definition(), modelDeploymentId: 'new-model' };
       if (operation === 'createDraft') tables.GenerationProfileVersion[0].definition = d;
       const method = ['updateDraft', 'adminSave'].includes(operation) ? 'updateOne' : 'create';
-      const original = (GenerationProfileVersion as any)[method].bind(GenerationProfileVersion);
+      const original = (repositoryFixtures.GenerationProfileVersion as any)[method].bind(repositoryFixtures.GenerationProfileVersion);
       let intercepted = false;
-      sinon.stub(GenerationProfileVersion, method as any).callsFake((...args: any[]) => {
+      sinon.stub(repositoryFixtures.GenerationProfileVersion, method as any).callsFake((...args: any[]) => {
         const query = original(...args); const terminal = method === 'create' ? 'fetch' : 'set';
         return { [terminal]: async (...values: any[]) => {
           // Snapshot taken by deletion predates this reference; deletion finishes first.
@@ -616,17 +634,17 @@ describe('Drafting profile administration', () => {
   }
   it('keeps a model when a profile reference wins before the deletion scan', async () => {
     tables.GenerationModelDeployment.push({ id: 'new-model', key: 'new-model', brandId: 'a', status: 'published', contentHash: 'hash' });
-    await sails.services.generationprofileservice.updateDraft('a', 'v', { ...definition(), modelDeploymentId: 'new-model' });
-    const result = await new Models.GenerationModelService().deleteModel('a', 'new-model');
+    await services.generationprofileservice.updateDraft('a', 'v', { ...definition(), modelDeploymentId: 'new-model' });
+    const result = await new Models.GenerationModelService(owner).deleteModel('a', 'new-model');
     assert.equal(result.deleted, false); assert.equal(tables.GenerationModelDeployment.find(v => v.id === 'new-model').status, 'published');
   });
 
   it('rejects an admin save while model deletion holds its claim before scanning references', async () => {
     tables.GenerationModelDeployment.push({ id: 'new-model', key: 'new-model', brandId: 'a', status: 'published', contentHash: 'hash' });
     catalog.models.push({ ...catalog.models[0], id: 'new-model' });
-    const find = GenerationProfileVersion.find.bind(GenerationProfileVersion);
+    const find = repositoryFixtures.GenerationProfileVersion.find.bind(repositoryFixtures.GenerationProfileVersion);
     let attempted = false;
-    sinon.stub(GenerationProfileVersion, 'find').callsFake(async (criteria: any) => {
+    sinon.stub(repositoryFixtures.GenerationProfileVersion, 'find').callsFake(async (criteria: any) => {
       if (!attempted) {
         attempted = true;
         await assert.rejects(service.save('a', 'v', { name: 'Plan', expectedContentHash: tables.GenerationProfileVersion[0].contentHash,
@@ -634,7 +652,7 @@ describe('Drafting profile administration', () => {
       }
       return find(criteria);
     });
-    assert.equal((await new Models.GenerationModelService().deleteModel('a', 'new-model')).deleted, true);
+    assert.equal((await new Models.GenerationModelService(owner).deleteModel('a', 'new-model')).deleted, true);
     assert.ok(attempted); assert.equal(tables.GenerationProfileVersion[0].definition.modelDeploymentId, 'model');
   });
 

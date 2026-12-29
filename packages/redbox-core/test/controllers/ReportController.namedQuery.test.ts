@@ -1,30 +1,29 @@
-import * as assert from 'node:assert/strict';
+import assert from 'node:assert/strict';
 import * as sinon from 'sinon';
-import { Controllers } from '../../src/controllers/webservice/ReportController';
+import { httpRouteFixture } from '../helpers/httpRouteFixture';
+import { mountQueryReadRoutes, type QueryReadHttpInput } from '../../src/http/express/queryReads';
 
 describe('ReportController authenticated named queries', () => {
   it('passes the authenticated user to relation-filter execution', async () => {
-    const names = ['BrandingService', 'NamedQueryService'];
-    const previous = names.map(name => (global as any)[name]);
-    const user = { username: 'caller' };
     const config = { relatedRecordFilters: [{ relationId: 'activities' }] };
-    (global as any).BrandingService = { getBrand: () => ({ id: 'brand-1' }) };
-    const execute = sinon.stub().callsFake(async (...args: any[]) => {
-      assert.equal(args[5], user);
-      return { total: 1, records: [{ title: 'Authorized match' }] };
+    const result = { total: 1, records: [{ title: 'Authorized match' }] };
+    const execute = sinon.stub().resolves(result);
+    const f = await httpRouteFixture((router, input) => {
+      router.use((req, _res, next) => { Object.assign(req, { isAuthenticated: () => true }); next(); });
+      mountQueryReadRoutes(router, { ...input, queries: {
+        getNamedQueryConfig: async () => config, performNamedQueryFromConfig: execute,
+      } } as unknown as QueryReadHttpInput);
     });
-    (global as any).NamedQueryService = { getNamedQueryConfig: async () => config, performNamedQueryFromConfig: execute };
     try {
-      const controller = new Controllers.Report();
-      sinon.stub(controller as any, 'updateChronicle');
-      sinon.stub(controller as any, 'getNoCacheHeaders').returns({});
-      const send = sinon.stub(controller as any, 'sendResp');
-      await controller.executeNamedQuery({ user, session: { branding: 'default' }, apiRequest: { query: { queryName: 'related' } } } as any, {} as any);
+      const response = await f.request('/default/portal/api/report/namedQuery?queryName=related');
+      assert.equal(response.status, 200);
+      assert.deepEqual(response.body, result);
       assert.equal(execute.callCount, 1);
-      assert.equal(send.firstCall.args[2].status, 200);
-    } finally {
-      names.forEach((name, i) => (global as any)[name] = previous[i]);
-      sinon.restore();
-    }
+      const args = execute.firstCall.args;
+      assert.equal(args[0], config);
+      assert.equal(args[5].id, f.actor.id);
+      assert.equal(args[5].username, f.actor.username);
+      assert.deepEqual(args[7].user, { ...args[5] });
+    } finally { await f.close(); }
   });
 });

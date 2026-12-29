@@ -1,19 +1,11 @@
+import { stubSavedGrids, type SavedGridDocument } from '../helpers/SavedGridMongoFake';
 import assert from 'node:assert/strict';
 import sinon from 'sinon';
 import { ObjectId } from 'mongodb';
 import type { GraphqlNamedQueryDefinition } from '@researchdatabox/sails-ng-common';
-import { Services as Editors } from '../../src/services/NamedQueryEditorService';
-import {
-  Services as Grids,
-  type SavedGridDocument,
-  type SavedGridDefinition,
-} from '../../src/services/SavedGridService';
-import {
-  explorerRecordType,
-  namedQueryExplorerSources,
-  publishedExplorations,
-  validateExplorerReference,
-} from '../../src/services/named-query/explorer-links';
+import { createQueryExplorer } from '../../src/queries/QueryExplorer';
+import { listSavedGrids, savedGridRepository, type SavedGridDefinition } from '../../src/queries/savedGrid';
+import { createExplorerLinks, explorerRecordType } from '../../src/services/named-query/explorer-links';
 
 const scope = { brandId: 'brand', portal: 'rdmp' };
 const caller = {
@@ -71,26 +63,23 @@ function matches(row: object, criteria: object): boolean {
 
 describe('Saved explorer publication contracts', () => {
   let rows: SavedGridDocument[];
-  let previous: Record<string, unknown>;
+  const owner = { config: {}, log: { warn() {} } };
+  const label = (tenant: typeof scope, type: string | null) =>
+    type === 'plan' ? (tenant.brandId === scope.brandId ? 'Research plan' : 'Other plan') : type;
+  const { namedQueryExplorerSources, publishedExplorations, validateExplorerReference } =
+    createExplorerLinks(owner, type => type);
+  const repository = () => savedGridRepository(owner);
+  let findGrids: sinon.SinonSpy;
   let findNamed: sinon.SinonStub;
-  let editor: Editors.NamedQueryEditor;
-  let grids: Grids.SavedGrids;
+  let editor: ReturnType<typeof createQueryExplorer>;
   const add = (definition: SavedGridDefinition = raw(), extra: Partial<SavedGridDocument> = {}) => {
     const row: SavedGridDocument = { ...scope, _id: new ObjectId(), revision: 1, definition, ...extra };
     rows.push(row);
     return row;
   };
   beforeEach(() => {
-    previous = Object.fromEntries(
-      ['sails', 'SavedGrid', 'SavedGridService', 'NamedQuery', 'RecordGraphqlService'].map(key => [
-        key,
-        Reflect.get(globalThis, key),
-      ])
-    );
     rows = [];
-    Reflect.set(globalThis, 'sails', { config: { recordtype: { plan: { labels: { name: 'Research plan' } } } } });
     const collection = {
-      findOne: async (criteria: object) => rows.find(row => matches(row, criteria)),
       find: (criteria: object) => {
         let limit = Infinity;
         const cursor = {
@@ -108,31 +97,55 @@ describe('Saved explorer publication contracts', () => {
         return cursor;
       },
     };
-    Reflect.set(globalThis, 'SavedGrid', {
-      tableName: 'savedgrid',
-      getDatastore: () => ({ manager: { collection: () => collection }, driver: { mongodb: { ObjectId } } }),
-    });
+    findGrids = sinon.spy(collection, 'find');
+    stubSavedGrids(collection);
     findNamed = sinon.stub().resolves([]);
-    Reflect.set(globalThis, 'NamedQuery', { find: findNamed });
-    Reflect.set(globalThis, 'RecordGraphqlService', {
-      execute: sinon.stub().rejects(new Error('Raw draft must not execute')),
+    sinon
+      .stub(require('../../src/persistence/reference/runtime'), 'getReferenceRepositories')
+      .returns({
+        namedQueries: { listForBrand: findNamed },
+        recordTypes: {
+          listForBrand: async (brandId: string) => [
+            { branding: brandId, name: 'plan', definitionSettings: { labels: { name: label({ ...scope, brandId }, 'plan') } } },
+            { branding: 'unrelated', name: 'plan', labels: { name: 'Wrong tenant' } },
+          ],
+        },
+      });
+    editor = createQueryExplorer({
+      grids: repository,
+      listForBrand: findNamed,
+      label: type => label(scope, type),
+      graph: { execute: sinon.stub().rejects(new Error('Raw draft must not execute')) },
     });
-    grids = new Grids.SavedGrids();
-    Reflect.set(globalThis, 'SavedGridService', grids);
-    editor = new Editors.NamedQueryEditor();
-    sinon.stub(editor, 'canCreate').returns(true);
   });
-  afterEach(() => {
-    sinon.restore();
-    for (const [key, value] of Object.entries(previous)) Reflect.set(globalThis, key, value);
+  afterEach(() => sinon.restore());
+  it('keeps identical IDs, labels and publication reads separate across brands', async () => {
+    const first = add(raw());
+    const foreign = { ...scope, brandId: 'other' };
+    const second = add({ ...raw(), name: 'Other plans' }, { _id: first._id, ...foreign });
+    const linked = candidate(String(first._id));
+    const [left, right] = await Promise.all([
+      namedQueryExplorerSources(scope, [linked]),
+      namedQueryExplorerSources(foreign, [linked]),
+    ]);
+    assert.equal(left[0].sourceSavedQuery?.name, first.definition.name);
+    assert.equal(right[0].sourceSavedQuery?.name, second.definition.name);
+    assert.equal(left[0].sourceSavedQuery?.recordTypeLabel, 'Research plan');
+    assert.equal(right[0].sourceSavedQuery?.recordTypeLabel, 'Other plan');
+    const empty = { ...scope, brandId: 'absent' };
+    const [missing] = await namedQueryExplorerSources(empty, [linked]);
+    assert.equal(missing.sourceSavedQuery?.missing, true);
+    assert.equal(missing.sourceSavedQuery?.recordTypeLabel, null);
+    await publishedExplorations(foreign, [{ id: String(first._id), revision: 1 }]);
+    sinon.assert.calledOnceWithExactly(findNamed, foreign.brandId);
   });
   it('filters modes including legacy visual, escapes literal search and paginates within scope', async () => {
     const first = add();
     for (let i = 0; i < 101; i++) add(raw(), { definition: { ...visual(), name: `Plan ${i}` } });
     add(raw(), { portal: 'other' });
     add(raw(), { brandId: 'other' });
-    assert.equal((await grids.list(scope, undefined, { q: '[plans]' })).grids.length, 1);
-    assert.equal((await grids.list(scope, undefined, { mode: 'graphql' })).grids[0].id, String(first._id));
+    assert.equal((await listSavedGrids(repository, scope, undefined, { q: '[plans]' })).grids.length, 1);
+    assert.equal((await listSavedGrids(repository, scope, undefined, { mode: 'graphql' })).grids[0].id, String(first._id));
     const page = await editor.savedExplorations(caller, undefined, { mode: 'visual', q: 'PLAN' });
     assert.equal(page.grids.length, 100);
     assert.equal(page.next, page.grids.at(-1)!.id);
@@ -142,10 +155,10 @@ describe('Saved explorer publication contracts', () => {
     assert.deepEqual(page.grids[0].publishedAs, []);
     assert.equal(Object.hasOwn(page.grids[0], 'document'), false);
     assert.equal((await editor.savedExplorations(caller, page.next!, { mode: 'visual', q: 'PLAN' })).grids.length, 1);
-    await assert.rejects(grids.list(scope, undefined, { mode: 'bad' } as never), { status: 400 });
-    await assert.rejects(grids.list(scope, 'bad'), { status: 400 });
+    await assert.rejects(listSavedGrids(repository, scope, undefined, { mode: 'bad' } as never), { status: 400 });
+    await assert.rejects(listSavedGrids(repository, scope, 'bad'), { status: 400 });
   });
-  it('prepares an exact saved revision without writes/execution and requires destination permission first', async () => {
+  it('prepares an exact saved revision without writes or execution', async () => {
     const row = add(raw(), {
       updatedBy: { username: 'author', displayName: 'Query Author' },
       updatedAt: '2026-11-12T00:00:00Z',
@@ -161,12 +174,24 @@ describe('Saved explorer publication contracts', () => {
     });
     await assert.rejects(editor.prepareSavedExploration(input, { ...caller, portal: 'other' }), { status: 404 });
     await assert.rejects(editor.prepareSavedExploration({ ...input, extra: true }, caller), { status: 400 });
-    sinon.stub(grids, 'read').rejects(new Error('Do not read before permission'));
-    (editor.canCreate as sinon.SinonStub).returns(false);
-    await assert.rejects(editor.prepareSavedExploration(input, caller), {
-      status: 403,
-      code: 'NAMED_QUERY_CREATE_FORBIDDEN',
-    });
+    // Destination permission precedes the repository read at the Express boundary (QueryExplorer.test.ts).
+  });
+  it('resolves distinct local links in one scoped read and excludes foreign portals', async () => {
+    const first = add();
+    const second = add(visual());
+    const linked = candidate(String(first._id));
+    const result = await namedQueryExplorerSources(scope, [
+      linked,
+      linked,
+      candidate(String(second._id)),
+      candidate(String(add()._id), 1, 'other'),
+    ]);
+    assert.equal(findGrids.callCount, 1);
+    assert.deepEqual(findGrids.firstCall.args, [{ ...scope, _id: { $in: [first._id, second._id] } }]);
+    assert.deepEqual(
+      result.map(row => row.sourceSavedQuery?.id),
+      [String(first._id), String(first._id), String(second._id), undefined]
+    );
   });
   it('reports multiple publications, revision drift, author and missing sources without following other portals', async () => {
     const row = add(raw(), { revision: 2, updatedBy: { username: 'author', displayName: 'Query Author' } });
@@ -184,13 +209,15 @@ describe('Saved explorer publication contracts', () => {
             }),
           },
         ])
+        .map(row => ({ ...row, source: 'graphql' }))
+        .concat([{ name: 'ignored', source: 'database', graphql: JSON.stringify(linked.graphql) }])
     );
     const published = await publishedExplorations(scope, [{ id: String(row._id), revision: row.revision }]);
     assert.deepEqual(
       published[0].publishedAs,
       ['a', 'z'].map(name => ({ name, publishedRevision: 1, changedSincePublished: true }))
     );
-    assert.deepEqual(findNamed.firstCall.args[0], { branding: scope.brandId, source: 'graphql' });
+    assert.deepEqual(findNamed.firstCall.args[0], scope.brandId);
     const [resolved] = await namedQueryExplorerSources(scope, [linked]);
     assert.equal(resolved.sourceSavedQuery!.changedSincePublished, true);
     assert.equal(resolved.sourceSavedQuery!.name, row.definition.name);

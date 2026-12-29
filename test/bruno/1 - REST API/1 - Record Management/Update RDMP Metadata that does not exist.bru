@@ -73,3 +73,7 @@ tests {
       expect(jsonData.message).to.eql("Failed to update meta, cannot find existing record with oid: doesNotExist.");
   });
 }
+
+script:pre-request {
+  require("./bruno-helpers.js").guard(bru, req);
+}

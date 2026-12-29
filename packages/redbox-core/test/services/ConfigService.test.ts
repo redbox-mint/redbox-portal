@@ -1,145 +1,107 @@
-import {createSinonStubLogger} from "../logger.test";
-
-let expect: Chai.ExpectStatic;
-import("chai").then(mod => expect = mod.expect);
 import * as sinon from 'sinon';
-import { setupServiceTestGlobals, cleanupServiceTestGlobals, createMockSails } from './testHelper';
+import { z } from 'zod';
+import * as brand from '../../src/configuration/brand';
+import * as startup from '../../src/configuration/resolution';
 
 describe('ConfigService', function() {
-  let mockSails: any;
+  let expect: Chai.ExpectStatic;
+  let readBrand: sinon.SinonStub;
+  let defaults: Record<string, unknown>;
+  let legacy: Record<string, unknown>;
 
-  beforeEach(function() {
-    mockSails = createMockSails({
-      config: {
-        appPath: '/app',
-        auth: {
-          defaultBrand: 'default'
-        },
-        brandingConfigurationDefaults: {
-          feature: {
-            enabled: true
-          }
-        },
-        brandingAware: sinon.stub()
-      },
-      log: createSinonStubLogger(sinon),
-    });
-
-    setupServiceTestGlobals(mockSails);
-    (global as any).AppConfigService = {
-      createConfig: sinon.stub().resolves({}),
-      createOrUpdateConfig: sinon.stub().resolves({})
-    };
-    (global as any).BrandingService = {
-      getBrand: sinon.stub().returns({ id: '1', name: 'default' })
-    };
-    (global as any).CacheEntry = {};
+  before(async () => {
+    expect = (await import('chai')).expect;
   });
 
-  afterEach(function() {
-    cleanupServiceTestGlobals();
-    delete (global as any).AppConfigService;
-    delete (global as any).BrandingService;
-    delete (global as any).CacheEntry;
-    sinon.restore();
+  beforeEach(() => {
+    readBrand = sinon.stub();
+    defaults = { feature: { enabled: true } };
+    legacy = {};
   });
 
   describe('getBrand', function() {
     it('should return config from brandingAware function when available', function() {
-      mockSails.config.brandingAware = sinon.stub().returns({
+      readBrand.returns({
         feature: { customValue: true }
       });
 
-      const { Services } = require('../../src/services/ConfigService');
-      const configService = new Services.Config();
-
-      const result = configService.getBrand('mybrand', 'feature');
+      const result = brand.resolveBrandConfiguration('mybrand', 'feature', { defaultBrand: 'default', readBrand, defaults, legacy });
 
       expect(result).to.deep.equal({ customValue: true });
-      expect(mockSails.config.brandingAware.calledWith('mybrand')).to.be.true;
+      expect(readBrand.calledWith('mybrand')).to.be.true;
     });
 
     it('should fallback to default brand when specific brand config not found', function() {
-      mockSails.config.brandingAware = sinon.stub().callsFake((brandName: string) => {
+      readBrand.callsFake((brandName: string) => {
         if (brandName === 'default') {
           return { feature: { defaultValue: true } };
         }
         return {};
       });
 
-      const { Services } = require('../../src/services/ConfigService');
-      const configService = new Services.Config();
-
-      const result = configService.getBrand('mybrand', 'feature');
+      const result = brand.resolveBrandConfiguration('mybrand', 'feature', { defaultBrand: 'default', readBrand, defaults, legacy });
 
       expect(result).to.deep.equal({ defaultValue: true });
     });
 
     it('should fallback to brandingConfigurationDefaults when no brand-specific config', function() {
-      mockSails.config.brandingAware = sinon.stub().returns({});
+      readBrand.returns({});
 
-      const { Services } = require('../../src/services/ConfigService');
-      const configService = new Services.Config();
-
-      const result = configService.getBrand('mybrand', 'feature');
+      const result = brand.resolveBrandConfiguration('mybrand', 'feature', { defaultBrand: 'default', readBrand, defaults, legacy });
 
       expect(result).to.deep.equal({ enabled: true });
     });
 
     it('should return undefined when no config found anywhere', function() {
-      mockSails.config.brandingAware = sinon.stub().returns({});
-      mockSails.config.brandingConfigurationDefaults = {};
+      readBrand.returns({});
+      defaults = {};
 
-      const { Services } = require('../../src/services/ConfigService');
-      const configService = new Services.Config();
-
-      const result = configService.getBrand('mybrand', 'nonexistent');
+      const result = brand.resolveBrandConfiguration('mybrand', 'nonexistent', { defaultBrand: 'default', readBrand, defaults, legacy });
 
       expect(result).to.be.undefined;
     });
 
     it('should handle legacy config structure', function() {
-      mockSails.config.brandingAware = sinon.stub().returns({});
-      mockSails.config.brandingConfigurationDefaults = {};
-      mockSails.config.feature = {
+      readBrand.returns({});
+      defaults = {};
+      legacy.feature = {
         mybrand: { legacyValue: true },
         default: { defaultLegacy: true }
       };
 
-      const { Services } = require('../../src/services/ConfigService');
-      const configService = new Services.Config();
-
-      const result = configService.getBrand('mybrand', 'feature');
+      const result = brand.resolveBrandConfiguration('mybrand', 'feature', { defaultBrand: 'default', readBrand, defaults, legacy });
 
       expect(result).to.deep.equal({ legacyValue: true });
     });
 
     it('should fallback to default brand in legacy config', function() {
-      mockSails.config.brandingAware = sinon.stub().returns({});
-      mockSails.config.brandingConfigurationDefaults = {};
-      mockSails.config.feature = {
+      readBrand.returns({});
+      defaults = {};
+      legacy.feature = {
         default: { defaultLegacy: true }
       };
 
-      const { Services } = require('../../src/services/ConfigService');
-      const configService = new Services.Config();
-
-      const result = configService.getBrand('mybrand', 'feature');
+      const result = brand.resolveBrandConfiguration('mybrand', 'feature', { defaultBrand: 'default', readBrand, defaults, legacy });
 
       expect(result).to.deep.equal({ defaultLegacy: true });
     });
   });
 
-  describe('exports', function() {
-    it('should export getBrand and mergeHookConfig methods', function() {
-      const { Services } = require('../../src/services/ConfigService');
-      const configService = new Services.Config();
-      const exported = configService.exports();
+  it('exports brand lookup and explicit extension configuration resolution', () => {
+    expect(brand).to.have.property('resolveBrandConfiguration');
+    expect(startup).to.have.property('resolveStartupConfiguration');
+    expect(brand.resolveBrandConfiguration).to.be.a('function');
+    expect(startup.resolveStartupConfiguration).to.be.a('function');
 
-      expect(exported).to.have.property('getBrand');
-      expect(exported).to.have.property('mergeHookConfig');
-      expect(exported.getBrand).to.be.a('function');
-      expect(exported.mergeHookConfig).to.be.a('function');
+    const core = { source: 'core', values: { feature: { enabled: false, retained: true } } };
+    const config = { feature: { enabled: true } };
+    const resolved = startup.resolveStartupConfiguration({
+      schema: z.object({ feature: z.object({ enabled: z.boolean(), retained: z.boolean() }) }),
+      core,
+      extensions: { providers: [{ name: 'example', root: __dirname, declaration: { apiVersion: 1, config } }] },
     });
+    expect(resolved.feature).to.deep.equal({ enabled: true, retained: true });
+    expect(core.values.feature.enabled).to.equal(false);
+    expect(config).to.deep.equal({ feature: { enabled: true } });
   });
 });

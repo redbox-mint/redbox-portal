@@ -26,3 +26,7 @@ tests {
     expect(jsonData.data.name).to.eql("bruno-test-query");
   });
 }
+
+script:pre-request {
+  require("./bruno-helpers.js").guard(bru, req);
+}

@@ -250,26 +250,7 @@ export class AccordionComponent extends FormFieldBaseComponent<undefined> {
       <span class="sr-only" aria-live="polite">{{ ariaLiveMessage }}</span>
     </div>
   `,
-  styles: [
-    `
-      .panel.panel-default {
-        border: 0;
-        border-radius: 0.5rem;
-        overflow: hidden;
-        margin-bottom: 1rem;
-      }
-
-      .panel-heading .btn {
-        font-weight: 600;
-        padding: 1rem 1.25rem !important;
-        transition: background-color 0.2s ease;
-      }
-
-      .panel-toggle-icon {
-        margin-right: 0.5rem;
-      }
-    `,
-  ],
+  styleUrl: './accordion-panel.component.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,
   standalone: false,
 })

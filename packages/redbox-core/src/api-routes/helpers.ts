@@ -1,3 +1,4 @@
+import type { ApiRequestInput } from './types';
 import {
   ZodArray,
   ZodBoolean,
@@ -85,7 +86,7 @@ export function isApiRoutePath(path: string): boolean {
   return path.split('/').some(segment => segment === 'api');
 }
 
-type AuthRuleLike = {
+export type AuthRuleLike = {
   path: string;
   role: string;
   can_read?: boolean;
@@ -97,14 +98,6 @@ function isAuthRuleLike(rule: unknown): rule is AuthRuleLike {
 }
 
 function getAuthRules(): AuthRuleLike[] {
-  const globalWithSails = globalThis as typeof globalThis & {
-    sails?: { config?: Record<string, unknown> };
-  };
-  const runtimeRules = globalWithSails.sails?.config?.auth;
-  if (isRecord(runtimeRules) && Array.isArray(runtimeRules.rules)) {
-    return runtimeRules.rules.filter(isAuthRuleLike);
-  }
-
   return defaultAuthConfig.rules.filter(isAuthRuleLike);
 }
 
@@ -141,12 +134,29 @@ function getRoutePathVariants(path: string): string[] {
   return variants.map(variant => `/${variant.join('/')}`);
 }
 
-export function getRedboxRoleExtension(path: string): Record<string, unknown> | undefined {
+export function resolveRouteExtensions(
+  path: string,
+  extensions: Record<string, unknown> | undefined,
+  rules?: readonly AuthRuleLike[]
+): Record<string, unknown> | undefined {
+  const roles = getRedboxRoleExtension(path, rules);
+  if (!extensions) return roles;
+  // Omitted rules overlay the static defaults. An explicit list replaces any previous role metadata.
+  if (rules === undefined) return { ...extensions, ...roles };
+  const { 'x-redbox-roles': _oldRoles, ...rest } = extensions;
+  return { ...rest, ...roles };
+}
+
+export function getRedboxRoleExtension(
+  path: string,
+  rules: readonly AuthRuleLike[] = getAuthRules()
+): Record<string, unknown> | undefined {
   const roles: string[] = [];
   const seenRoles = new Set<string>();
   const routePathVariants = getRoutePathVariants(path);
 
-  for (const rule of getAuthRules()) {
+  for (const rule of rules) {
+    if (!isAuthRuleLike(rule)) continue;
     const pattern = new UrlPattern(rule.path);
     if (!routePathVariants.some(routePathVariant => pattern.match(routePathVariant) != null)) {
       continue;
@@ -374,7 +384,7 @@ function normalizeMatchedRoutePath(routeValue: unknown): string | undefined {
   return undefined;
 }
 
-export function getMatchedRoutePath(req: Sails.Req): string | undefined {
+export function getMatchedRoutePath(req: ApiRequestInput): string | undefined {
   const matched = normalizeMatchedRoutePath(req.route);
   if (matched) {
     return matched;
@@ -423,7 +433,7 @@ function getHeaderValue(headers: unknown, key: string): unknown {
   return undefined;
 }
 
-export function extractFromSource(req: Sails.Req, source: RequestSource, key: string): unknown {
+export function extractFromSource(req: ApiRequestInput, source: RequestSource, key: string): unknown {
   const request = req as unknown as Record<string, unknown>;
   switch (source) {
     case 'params':
@@ -439,7 +449,7 @@ export function extractFromSource(req: Sails.Req, source: RequestSource, key: st
   }
 }
 
-export function getRequestFiles(req: Sails.Req): Record<string, unknown[]> {
+export function getRequestFiles(req: ApiRequestInput): Record<string, unknown[]> {
   const request = req as unknown as Record<string, unknown>;
   const files = request.files;
   if (Array.isArray(files)) {
@@ -480,7 +490,7 @@ export function ensureSchemaObject(field: ApiSchemaField | undefined): ApiSchema
   return z.object({}).passthrough();
 }
 
-export function routeExtractor(route: ApiRequestDefinition | undefined, req: Sails.Req): unknown {
+export function routeExtractor(route: ApiRequestDefinition | undefined, req: ApiRequestInput): unknown {
   if (!route?.extractor) {
     return undefined;
   }

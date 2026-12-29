@@ -20,10 +20,14 @@ const credentials = fs.existsSync(credentialsPath)
 function write(name, value) {
   fs.writeFileSync(path.join(directory, name), value, { mode: 0o600 });
 }
+// Upgrade an existing local demo without rotating its account credentials.
+if (credentials.sessionSecret === undefined) credentials.sessionSecret = randomBytes(32).toString('base64url');
+if (typeof credentials.sessionSecret !== 'string' || !/^[A-Za-z0-9_-]{32,}$/.test(credentials.sessionSecret))
+  throw new Error('Invalid reporting demo session secret');
 write('credentials.json', JSON.stringify(credentials, null, 2));
 write(
   'demo.env',
-  `REDBOX_DEMO_URL=${base}\nREDBOX_DEMO_ADMIN_PASSWORD=${credentials.admin}\nREDBOX_DEMO_OIDC_SECRET=${credentials.oidcSecret}\nsails__redboxSession_secret=${credentials.sessionSecret}\n`
+  `REDBOX_DEMO_URL=${base}\nREDBOX_DEMO_ADMIN_PASSWORD=${credentials.admin}\nREDBOX_DEMO_OIDC_SECRET=${credentials.oidcSecret}\nRBPORTAL_DEMO_SESSION_SECRET=${credentials.sessionSecret}\n`
 );
 const manifest = JSON.parse(fs.readFileSync(path.resolve(__dirname, '../../../package.json')));
 manifest.dependencies['redbox-hook-reporting-demo'] = 'file:support/development/mcp-reporting/hook';

@@ -27,3 +27,7 @@ tests {
       bru.setEnvVar("brandId", jsonData.brandId);
   });
 }
+
+script:pre-request {
+  require("./bruno-helpers.js").guard(bru, req);
+}

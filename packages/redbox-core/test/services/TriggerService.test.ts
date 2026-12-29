@@ -1,47 +1,134 @@
+import { historicalActionNames } from '../configuration/legacyInventoryTypes';
 import { createSinonStubLogger } from '../logger.test';
 
 let expect: Chai.ExpectStatic;
 import('chai').then(mod => (expect = mod.expect));
 import * as sinon from 'sinon';
 import i18next from 'i18next';
-import { of, from } from 'rxjs';
-import { setupServiceTestGlobals, cleanupServiceTestGlobals, createMockSails } from './testHelper';
+import { of, from, firstValueFrom } from 'rxjs';
+import { portalRecordOperations } from '../../src/application/portal/recordOperations';
 import { rejects } from 'node:assert/strict';
 import { Services as AuditServices } from '../../src/services/IntegrationAuditService';
 import { RBValidationError } from '../../src/model/RBValidationError';
 
 describe('TriggerService', function () {
-  let mockSails: any;
+  let fixture: any;
+  let RecordsService: any, TranslationService: any, BrandingService: any;
+  let resolveHook: (name: string) => unknown;
   let TriggerService: any;
 
   beforeEach(function () {
-    mockSails = createMockSails({
-      log: createSinonStubLogger(sinon),
+    fixture = { log: createSinonStubLogger(sinon), services: {}, config: {} };
+    const registry = portalRecordOperations({
+      workflows: () => TriggerService,
+      triggers: () => fixture.services.rdmpservice,
+      records: () => fixture.services.recordsservice,
+      email: () => fixture.services.emailservice,
+      doi: sinon.stub(), raid: sinon.stub(), oni: sinon.stub(), figshare: sinon.stub(),
     });
+    resolveHook = name => name === 'pdf.create'
+      ? fixture.services.pdfservice.createPDF.bind(fixture.services.pdfservice)
+      : registry.resolveHook(name);
 
-    setupServiceTestGlobals(mockSails);
-
-    (global as any).RecordsService = {
+    RecordsService = {
       getMeta: sinon.stub(),
       updateMetaInternal: sinon.stub().resolves({ wasPersisted: () => true, isComplete: () => true }),
     };
-    (global as any).TranslationService = {
+    TranslationService = {
       t: sinon.stub().callsFake(key => key),
+      tInter: sinon.stub().callsFake(key => key),
     };
-    (global as any).BrandingService = {
+    BrandingService = {
       getBrandById: sinon.stub().returns({}),
     };
 
     const { Services } = require('../../src/services/TriggerService');
-    TriggerService = new Services.Trigger();
+    TriggerService = new Services.Trigger({
+      log: fixture.log, records: RecordsService, translation: TranslationService,
+      brand: (id: string) => BrandingService.getBrandById(id), resolveHook,
+      get calendarTimeZone() { return fixture.config.record?.calendarTimeZone; },
+      get defaultPortal() { return fixture.config.auth?.defaultPortal; },
+      get integrationAudit() { return fixture.services.integrationauditservice; },
+    });
   });
 
   afterEach(function () {
-    cleanupServiceTestGlobals();
-    delete (global as any).RecordsService;
-    delete (global as any).TranslationService;
-    delete (global as any).BrandingService;
     sinon.restore();
+  });
+
+  describe('synchronous portal bindings', () => {
+    it('plans nested email and workflow operations, then runs only direct hooks in order', async () => {
+      const record = {};
+      const actor = {};
+      const response = {};
+      const context = { operation: 'create' };
+      const notification = sinon.stub().returns(of(record));
+      const completion = sinon.stub().resolves(record);
+      const transition = sinon.stub(TriggerService, 'transitionWorkflow').returns(of(record));
+      fixture.services.emailservice = { sendRecordNotification: notification };
+      fixture.services.recordsservice = { updateNotificationLog: completion };
+      const email = Object.freeze({ onNotifySuccess: [{ function: 'record.updateNotificationLog' }] });
+      const hooks = [
+        { function: 'workflow.runHooksSync', options: { hooks: [
+          { function: 'email.sendRecordNotification', options: email },
+          { function: 'workflow.transition', options: { starting: true } },
+        ] } },
+        { function: 'email.sendRecordNotification', options: {} },
+      ];
+      const result = TriggerService.runHooksSync('record', record, { hooks }, actor, response, context);
+      sinon.assert.notCalled(notification);
+      expect(await firstValueFrom(result)).to.equal(record);
+      sinon.assert.calledTwice(notification);
+      sinon.assert.calledOn(notification, fixture.services.emailservice);
+      expect(notification.firstCall.args).to.deep.equal(['record', record, email, actor, response, context]);
+      sinon.assert.calledOnceWithExactly(transition, 'record', record, { starting: true }, actor, response, context);
+      expect(notification.firstCall.calledBefore(transition.firstCall)).to.equal(true);
+      expect(notification.lastCall.calledAfter(transition.firstCall)).to.equal(true);
+      sinon.assert.notCalled(completion);
+    });
+
+    it('preflights queued callbacks and binds the selected record service receiver', async () => {
+      const record = {};
+      const triggerConfiguration = { function: 'pdf.create', options: {} };
+      const queue = sinon.stub().returns(of(record));
+      const createPDF = sinon.stub().resolves(record);
+      fixture.services.rdmpservice = { queueTriggerCall: queue };
+      fixture.services.pdfservice = { createPDF };
+      const hooks = [{ function: 'record.queueTriggerCall', options: { triggerConfiguration } }];
+      await firstValueFrom(TriggerService.runHooksSync('record', record, { hooks }, {}));
+      sinon.assert.calledOn(queue, fixture.services.rdmpservice);
+      expect(queue.firstCall.args[2].triggerConfiguration).to.equal(triggerConfiguration);
+      sinon.assert.notCalled(createPDF);
+      const { Services } = require('../../src/services/RDMPService');
+      const worker = new Services.RDMPS({
+        log: fixture.log, config: {}, resolveHook, queue: { now: sinon.stub() },
+      identities: { list: sinon.stub().resolves([]) },
+      counters: { incrementGlobal: sinon.stub() },
+      effectiveUser: async (user: unknown) => user, translate: (key: string) => key, interpolate: (message: string) => message,
+      workspaces: { addWorkspaceToRecord: sinon.stub(), removeWorkspaceFromRecord: sinon.stub() },
+      });
+      const data = { oid: 'record', record, triggerConfiguration: { function: 'pdf.create', options: {} }, user: {} };
+      expect(await worker.queuedTriggerSubscriptionHandler({ attrs: { data } })).to.equal(record);
+      sinon.assert.calledOnceWithExactly(createPDF, 'record', record, {}, data.user);
+      sinon.assert.calledOn(createPDF, fixture.services.pdfservice);
+    });
+
+    it('rejects unknown or inherited declarations throughout the group before dispatch', () => {
+      const notify = sinon.stub().returns(of({}));
+      fixture.services.emailservice = { sendRecordNotification: notify };
+      const valid = { function: 'email.sendRecordNotification' };
+      for (const invalid of [
+        { function: 'constructor' }, { function: 'workflow.toString' },
+        { function: historicalActionNames.inheritedEmail }, { function: 'unknown.operation' },
+        Object.create({ function: 'email.sendRecordNotification' }),
+      ]) {
+        for (const options of [{ hooks: [invalid] }, { onNotifySuccess: [invalid] }, { triggerConfiguration: invalid }]) {
+          const hooks = [valid, { ...valid, options }];
+          expect(() => TriggerService.runHooksSync('record', {}, { hooks }, {})).to.throw();
+        }
+      }
+      sinon.assert.notCalled(notify);
+    });
   });
 
   it('renders readable English errors for workspace triggers without custom language codes', async function () {
@@ -82,7 +169,7 @@ describe('TriggerService', function () {
   });
 
   it('patches fields using the saved record and normalizes legacy timestamps to calendar dates', async function () {
-    mockSails.config.record = { calendarTimeZone: 'Australia/Sydney' };
+    fixture.config.record = { calendarTimeZone: 'Australia/Sydney' };
     const metaMetadata = { brandId: 'brand-1', type: 'publication' };
     const record = { metaMetadata, metadata: { embargoUntil: null as string | null, citation: 'submitted' } };
     (RecordsService.getMeta as sinon.SinonStub).resolves({
@@ -218,7 +305,7 @@ describe('TriggerService', function () {
 
   describe('validateFieldUsingRegex', function () {
     it('retains a safe field error code and escaped pointer when translation returns prose', async function () {
-      const translation = Reflect.get(globalThis, 'TranslationService') as { t: sinon.SinonStub };
+      const translation = TranslationService as { t: sinon.SinonStub };
       translation.t.returns('Translated validation message');
       await rejects(
         TriggerService.validateFieldUsingRegex(
@@ -514,23 +601,23 @@ describe('TriggerService', function () {
   });
 
   describe('validateFieldsUsingTemplate', function () {
-    it.skip('should validate using template', async function () {
+    it('should validate using template', async function () {
       const record = { metadata: { field: 'value' } };
       const options = {
         template:
-          '<% var errorFieldList = []; if (record.metadata.field !== "value") { addError(errorFieldList, "field", "Label", "Error"); } %>',
+          '<% var errorFieldList = []; if (record.metadata.field !== "value") { addError(errorFieldList, "field", "Label", "Error"); } return errorFieldList; %>',
         triggerCondition: 'true',
       };
       sinon.stub(TriggerService, 'metTriggerCondition').returns('true');
 
-      await TriggerService.validateFieldsUsingTemplate('oid', record, options);
+      expect(await TriggerService.validateFieldsUsingTemplate('oid', record, options)).to.equal(record);
     });
 
-    it.skip('should throw if template returns errors', async function () {
+    it('should throw if template returns errors', async function () {
       const record = { metadata: { field: 'invalid' } };
       const options = {
         template:
-          '<% var errorFieldList = []; if (record.metadata.field !== "value") { addError(errorFieldList, "field", "Label", "Error"); } %>',
+          '<% var errorFieldList = []; if (record.metadata.field !== "value") { addError(errorFieldList, "field", "Label", "Error"); } return errorFieldList; %>',
         triggerCondition: 'true',
       };
       sinon.stub(TriggerService, 'metTriggerCondition').returns('true');
@@ -556,8 +643,9 @@ describe('TriggerService', function () {
       };
 
       sinon.stub(TriggerService, 'metTriggerCondition').returns('true');
-      (global as any).RecordsService.getMeta.resolves(relatedMeta);
-      (global as any).RecordsService.updateMetaInternal.resolves({
+      (BrandingService.getBrandById as sinon.SinonStub).returns({ id: 'brand-1' });
+      RecordsService.getMeta.resolves(relatedMeta);
+      RecordsService.updateMetaInternal.resolves({
         outcome: 'saved-with-warnings',
         wasPersisted: () => true,
         isComplete: () => false,
@@ -565,8 +653,8 @@ describe('TriggerService', function () {
 
       await TriggerService.runTemplatesOnRelatedRecord('oid', relatedRecord, options, {});
 
-      expect((global as any).RecordsService.updateMetaInternal.called).to.be.true;
-      const updateOptions = (global as any).RecordsService.updateMetaInternal.firstCall.args[0];
+      expect(RecordsService.updateMetaInternal.called).to.be.true;
+      const updateOptions = RecordsService.updateMetaInternal.firstCall.args[0];
       expect(updateOptions.oid).to.equal('related-oid');
       expect(updateOptions.record.metadata.updated).to.equal('true');
       expect(updateOptions.metadataMode).to.equal('pre-applied');
@@ -584,9 +672,9 @@ describe('TriggerService', function () {
     };
 
     beforeEach(function () {
-      (global as any).BrandingService.getBrandById.withArgs('brand-1').returns(brand);
-      (global as any).RecordsService.getMeta.withArgs('parent-1').resolves(parent);
-      (global as any).RecordsService.hasEditAccess = sinon.stub().returns(true);
+      BrandingService.getBrandById.withArgs('brand-1').returns(brand);
+      RecordsService.getMeta.withArgs('parent-1').resolves(parent);
+      RecordsService.hasEditAccess = sinon.stub().returns(true);
     });
 
     it('allows create when caller has edit access on same-brand parent at primary or fallback path', async function () {
@@ -626,23 +714,23 @@ describe('TriggerService', function () {
       await expectDenied({ metaMetadata: { brandId: 'brand-1' }, metadata: {} });
 
       // Non-existent parent
-      (global as any).RecordsService.getMeta.withArgs('missing').resolves(undefined);
+      RecordsService.getMeta.withArgs('missing').resolves(undefined);
       await expectDenied({ metaMetadata: { brandId: 'brand-1' }, metadata: { rdmpOid: 'missing' } });
 
       // Wrong brand
-      (global as any).RecordsService.getMeta.withArgs('other-brand').resolves({
+      RecordsService.getMeta.withArgs('other-brand').resolves({
         metaMetadata: { brandId: 'brand-2', type: 'rdmp' },
       });
       await expectDenied({ metaMetadata: { brandId: 'brand-1' }, metadata: { rdmpOid: 'other-brand' } });
 
       // Wrong type
-      (global as any).RecordsService.getMeta.withArgs('wrong-type').resolves({
+      RecordsService.getMeta.withArgs('wrong-type').resolves({
         metaMetadata: { brandId: 'brand-1', type: 'dataRecord' },
       });
       await expectDenied({ metaMetadata: { brandId: 'brand-1' }, metadata: { rdmpOid: 'wrong-type' } });
 
       // No edit access
-      (global as any).RecordsService.hasEditAccess.returns(false);
+      RecordsService.hasEditAccess.returns(false);
       await expectDenied({ metaMetadata: { brandId: 'brand-1' }, metadata: { rdmpOid: 'parent-1' } });
     });
 
@@ -672,12 +760,12 @@ describe('TriggerService', function () {
       };
       let mutateCalls = 0;
 
-      (global as any).BrandingService.getBrandById.withArgs('brand-1').returns(brand);
-      (global as any).RecordsService.getMeta.callsFake(async (oid: string) =>
+      BrandingService.getBrandById.withArgs('brand-1').returns(brand);
+      RecordsService.getMeta.callsFake(async (oid: string) =>
         oid === 'parent-1' ? structuredClone(storedParent) : { ...child, redboxOid: oid }
       );
-      (global as any).RecordsService.hasEditAccess = sinon.stub().returns(true);
-      (global as any).RecordsService.mutateMetaInternal = sinon.stub().callsFake(async (opts: any) => {
+      RecordsService.hasEditAccess = sinon.stub().returns(true);
+      RecordsService.mutateMetaInternal = sinon.stub().callsFake(async (opts: any) => {
         mutateCalls += 1;
         expect(opts.triggerPreSaveTriggers).to.equal(false);
         expect(opts.triggerPostSaveTriggers).to.equal(false);
@@ -716,21 +804,21 @@ describe('TriggerService', function () {
 
     it('audits failure when the initiating user lacks edit access', async function () {
       const auditFailures: any[] = [];
-      mockSails.services = {
+      fixture.services = {
         integrationauditservice: {
           startAudit: (oid: string, action: string, opts: any) => ({ oid, action, opts }),
           failAudit: (ctx: any, error: any, details: any) => auditFailures.push({ ctx, error, details }),
         },
       };
 
-      (global as any).BrandingService.getBrandById.withArgs('brand-1').returns(brand);
-      (global as any).RecordsService.getMeta.resolves({
+      BrandingService.getBrandById.withArgs('brand-1').returns(brand);
+      RecordsService.getMeta.resolves({
         redboxOid: 'parent-1',
         metaMetadata: { brandId: 'brand-1', type: 'rdmp' },
         metadata: { workspaces: [] },
       });
-      (global as any).RecordsService.hasEditAccess = sinon.stub().returns(false);
-      (global as any).RecordsService.mutateMetaInternal = sinon.stub();
+      RecordsService.hasEditAccess = sinon.stub().returns(false);
+      RecordsService.mutateMetaInternal = sinon.stub();
 
       const options = {
         parentOidPaths: ['metadata.rdmpOid'],
@@ -744,7 +832,7 @@ describe('TriggerService', function () {
         user
       );
 
-      expect((global as any).RecordsService.mutateMetaInternal.called).to.be.false;
+      expect(RecordsService.mutateMetaInternal.called).to.be.false;
       expect(auditFailures).to.have.length(1);
       expect(auditFailures[0].ctx.oid).to.equal('ws-unauth');
       expect(auditFailures[0].details.responseSummary.parentOid).to.equal('parent-1');
@@ -752,16 +840,15 @@ describe('TriggerService', function () {
 
     it('persists the mutation outcome and problems through IntegrationAuditService', async function () {
       const createIntegrationAudit = sinon.stub().resolves({ success: true });
-      mockSails.config.environment = 'integrationtest';
-      mockSails.config.storage = { serviceName: 'storage' };
-      mockSails.services.storage = { createIntegrationAudit };
-      const audit = new AuditServices.IntegrationAuditService();
-      audit.getStorageService();
-      mockSails.services.integrationauditservice = audit;
+      const audit = new AuditServices.IntegrationAuditService({
+        environment: 'integrationtest', log: fixture.log, enqueue: sinon.stub(),
+        storage: { createIntegrationAudit, getIntegrationAudit: sinon.stub(), countIntegrationAudit: sinon.stub() },
+      });
+      fixture.services.integrationauditservice = audit;
       const problems = [{ kind: 'conflict', issues: [{ code: 'record-revision-stale' }] }];
-      const branding = Reflect.get(globalThis, 'BrandingService');
+      const branding = BrandingService;
       branding.getBrandById.returns(brand);
-      Object.assign(Reflect.get(globalThis, 'RecordsService'), {
+      Object.assign(RecordsService, {
         getMeta: sinon.stub().callsFake(async (oid: string) => ({
           redboxOid: oid, metaMetadata: { brandId: brand.id }, metadata: { parentOid: 'parent-1' },
         })),
@@ -784,7 +871,7 @@ describe('TriggerService', function () {
 
   describe('preserveSavedFields', function () {
     it('restores present fields and unsets absent fields on update, and skips on create', async function () {
-      (global as any).RecordsService.getMeta.withArgs('ws-1').resolves({
+      RecordsService.getMeta.withArgs('ws-1').resolves({
         redboxOid: 'ws-1',
         metaMetadata: { brandId: 'brand-1', type: 'genericWorkspace' },
         metadata: { rdmpOid: 'rdmp-1', rdmpTitle: 'Plan 1' },
@@ -810,7 +897,7 @@ describe('TriggerService', function () {
     });
 
     it('rejects when the saved record and candidate both lack brand or type', async function () {
-      (global as any).RecordsService.getMeta.withArgs('ws-blank').resolves({ redboxOid: 'ws-blank', metaMetadata: {}, metadata: {} });
+      RecordsService.getMeta.withArgs('ws-blank').resolves({ redboxOid: 'ws-blank', metaMetadata: {}, metadata: {} });
       await rejects(
         TriggerService.preserveSavedFields(
           'ws-blank',
@@ -825,7 +912,7 @@ describe('TriggerService', function () {
     });
 
     it('rejects with processing error when saved record brand or type mismatches', async function () {
-      (global as any).RecordsService.getMeta.withArgs('ws-1').resolves({
+      RecordsService.getMeta.withArgs('ws-1').resolves({
         redboxOid: 'ws-1',
         metaMetadata: { brandId: 'brand-other', type: 'genericWorkspace' },
         metadata: {},
@@ -883,15 +970,15 @@ describe('TriggerService', function () {
     };
 
     beforeEach(function () {
-      (global as any).BrandingService.getBrandById.withArgs('brand-1').returns(brand);
-      (global as any).RecordsService.getMeta.withArgs('rdmp-1').resolves(parent);
-      (global as any).RecordsService.hasViewAccess = sinon
+      BrandingService.getBrandById.withArgs('brand-1').returns(brand);
+      RecordsService.getMeta.withArgs('rdmp-1').resolves(parent);
+      RecordsService.hasViewAccess = sinon
         .stub()
         .callsFake((_b: any, u: any) => u?.username === 'viewer' || u?.username === 'editor');
-      (global as any).RecordsService.hasEditAccess = sinon
+      RecordsService.hasEditAccess = sinon
         .stub()
         .callsFake((_b: any, u: any) => u?.username === 'editor');
-      mockSails.config = { auth: { defaultPortal: 'rdmp' } };
+      fixture.config = { auth: { defaultPortal: 'rdmp' } };
     });
 
     it('rejects invalid requiredAccess values before looking up a parent', async function () {
@@ -904,12 +991,12 @@ describe('TriggerService', function () {
             error.displayErrors[0].code === 'invalid-hook-configuration'
         );
       }
-      expect(Reflect.get(globalThis, 'RecordsService').getMeta.notCalled).to.equal(true);
+      expect(RecordsService.getMeta.notCalled).to.equal(true);
     });
 
     it('prevents hydration from a different brand even when view access would pass', async function () {
       const record = { metaMetadata: { brandId: 'other-brand' }, metadata: { rdmpOid: 'rdmp-1' } };
-      Reflect.get(globalThis, 'BrandingService').getBrandById.withArgs('other-brand').returns({ id: 'other-brand' });
+      BrandingService.getBrandById.withArgs('other-brand').returns({ id: 'other-brand' });
       await rejects(
         TriggerService.hydrateFromRelatedRecord('ws-1', record, { ...baseOptions, requiredAccess: 'view' }, viewer),
         (error: unknown) => RBValidationError.isRBValidationError(error) &&

@@ -63,13 +63,13 @@ CHROME_BIN=/usr/bin/chromium ./node_modules/.bin/ng test @researchdatabox/data-g
 
 Result: **200 passing**. The test browser requires local server binding outside the sandbox.
 
-Repository Docker integration harness, project `scu-grid-regression`, after package builds and shim generation:
+Current Express equivalent after package builds, using the isolated Mocha launcher:
 
-```sh
-sudo -n docker compose -p scu-grid-regression --profile mount -f support/integration-testing/docker-compose.mocha.yml run --rm --no-deps --entrypoint bash redboxportal-mount -lc 'TS_NODE_PROJECT=tsconfig.json TS_NODE_TRANSPILE_ONLY=true node --no-experimental-strip-types node_modules/mocha/bin/mocha.js --config test/integration/.mocharc.js --exit test/bootstrap.test.ts test/integration/services/RecordGraphqlService.test.ts test/integration/services/RecordGraphqlGrid.test.ts test/integration/services/SavedGridService.test.ts'
+```bash
+RBPORTAL_MOCHA_TEST_PATHS=$'test/express/services/RecordGraphqlService.test.ts\ntest/express/services/RecordGraphqlGrid.test.ts\ntest/express/services/SavedGridService.test.ts' npm run test:mocha:mount
 ```
 
-Result: **37 passing** over Sails, Mongo and Solr: authenticated read/discovery, route permissions, non-admin schema denial, brand/portal isolation, typed filters/sorts, cursor paging and saved-query lifecycle. An initial wrapper invocation treated space-separated paths as one filename and ran zero tests; that result is excluded. The corrected command above is the accepted integration run.
+Historical Result: **37 passing** over Sails, Mongo and Solr: authenticated read/discovery, route permissions, non-admin schema denial, brand/portal isolation, typed filters/sorts, cursor paging and saved-query lifecycle. An initial wrapper invocation treated space-separated paths as one filename and ran zero tests; that result is excluded. The corrected command above is the accepted integration run.
 
 The separate exact-configuration browser harness uses the full deployed v5 forms and hook definitions with explicit proposed read/index opt-ins. It materialized **144 synthetic records**, including 36 draft RDMPs, three publications, 25 each Party/Activity/Funding/Jira. Indexing all records twice left **144 indexed documents**. It uses a local test-only cursor secret. No shared test host was deployed, restarted, modified or reindexed; other thread containers were untouched.
 

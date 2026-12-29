@@ -1,3 +1,6 @@
+import { queryFixture, queryOwner } from './NamedQueryFixture';
+import { inspectGraphqlNamedQuery } from '../../src/services/named-query/owned-validation';
+import type { InlineVocabularyInput } from '../../src/forms/VocabInlineFormConfigVisitor';
 import assert from 'node:assert/strict';
 import sinon from 'sinon';
 import type { FormConfigFrame, GraphqlNamedQueryDefinition } from '@researchdatabox/sails-ng-common';
@@ -9,7 +12,7 @@ import { VocabInlineFormConfigVisitor } from '../../src/visitor/vocab-inline.vis
 import { ValidatorFormConfigVisitor } from '../../src/visitor/validator.visitor';
 import { ClientFormConfigVisitor } from '../../src/visitor/client.visitor';
 import { migrateFormConfigVerify } from '../../src/visitor/visitor-helpers';
-import { createMockSails, setupServiceTestGlobals, cleanupServiceTestGlobals } from './testHelper';
+
 import type { ReadCaller } from '../../src/record-graphql/read-record';
 import { createSinonStubLogger } from '../logger.test';
 
@@ -37,6 +40,8 @@ const definition = (): GraphqlNamedQueryDefinition => ({
   },
 });
 
+const fx = queryFixture();
+
 describe('named query lookup consumer contracts', () => {
   let previous: Record<string, unknown>;
   let service: Services.FormVocabulary;
@@ -45,6 +50,17 @@ describe('named query lookup consumer contracts', () => {
   let h: ReturnType<typeof gridHarness>;
   let engine: { getReadSchema: sinon.SinonStub; getBootstrapReadSchema: sinon.SinonStub; execute: sinon.SinonStub };
   const logger = createSinonStubLogger(sinon);
+  let vocab: ConstructorParameters<typeof Services.FormVocabulary>[0]['config'];
+  function lookupScope(branding = 'default', portal = 'rdmp') {
+    const vocabulary: InlineVocabularyInput = {
+      defaultBrand: () => branding,
+      defaultPortal: () => portal,
+      getEntries: (...args) => Reflect.get(fx.bindings, 'VocabularyService').getEntries(...args),
+      inspectNamedQueryLookup: (id, name, context, config, actor) =>
+        service.inspectNamedQueryLookup(id, fx.bindings.BrandingService!.getBrand!(name), context, config, actor),
+    };
+    return { branding, portal, vocabulary };
+  }
   beforeEach(() => {
     previous = Object.fromEntries(
       [
@@ -53,27 +69,23 @@ describe('named query lookup consumer contracts', () => {
         'FormVocabularyService',
         'BrandingService',
         'VocabularyService',
-      ].map(key => [key, Reflect.get(globalThis, key)])
+      ].map(key => [key, Reflect.get(fx.bindings, key)])
     );
-    setupServiceTestGlobals(
-      createMockSails({
-        config: {
-          auth: { defaultBrand: 'default', defaultPortal: 'rdmp' },
-          vocab: {
-            queries: {
-              party: {
-                querySource: 'database',
-                databaseQuery: { queryName: 'lookup' },
-                queryField: { property: 'search', type: 'text' },
-              },
-            },
-          },
+    vocab = {
+      external: {},
+      services: {},
+      queries: {
+        party: {
+          querySource: 'database',
+          databaseQuery: { queryName: 'lookup' },
+          queryField: { property: 'search', type: 'text' },
         },
-      })
-    );
+      },
+    };
+    fx.setup(queryOwner({ config: { auth: { defaultBrand: 'default', defaultPortal: 'rdmp' }, vocab } }));
     h = gridHarness(Array.from({ length: 26 }, (_, i) => `match-${i}`));
     saved = definition();
-    named = new NamedServices.NamedQueryService();
+    named = new NamedServices.NamedQueryService(fx.queries);
     sinon
       .stub(named, 'getNamedQueryConfig')
       .callsFake(async () => new GraphqlNamedQueryConfig({ name: 'lookup', graphql: saved.graphql }));
@@ -88,8 +100,14 @@ describe('named query lookup consumer contracts', () => {
         return { status: result.status, data: JSON.parse(JSON.stringify(result.body)) };
       }
     );
-    service = new Services.FormVocabulary();
-    Object.assign(globalThis, {
+    service = new Services.FormVocabulary({
+      config: vocab, log: logger, queries: named,
+      search: { searchAdvanced: sinon.stub().throws() },
+      bootstrapSchema: (brand, portal) => engine.getBootstrapReadSchema(brand, portal),
+      inspectGraphql: (definition, caller, id) => inspectGraphqlNamedQuery(definition, caller, id, engine),
+      resolveLookup: () => undefined,
+    });
+    Object.assign(fx.bindings, {
       RecordGraphqlService: engine,
       NamedQueryService: named,
       FormVocabularyService: service,
@@ -98,8 +116,8 @@ describe('named query lookup consumer contracts', () => {
   });
   afterEach(() => {
     sinon.restore();
-    cleanupServiceTestGlobals();
-    Object.assign(globalThis, previous);
+    fx.cleanup();
+    Object.assign(fx.bindings, previous);
   });
   const run = (search = 'match', start = 0, rows = 25, caller: ReadCaller | undefined = gridCaller) =>
     service.findRecords('party', gridCaller.brand, search, start, rows, {}, caller);
@@ -139,7 +157,7 @@ describe('named query lookup consumer contracts', () => {
     assert.equal(engine.execute.callCount, 0);
   });
   it('validates alias search binding, wrapper fields and template incompatibility without executing records', async () => {
-    const config = sails.config.vocab.queries.party;
+    const config = vocab.queries.party;
     config.queryField.property = 'wrong';
     assert.equal(
       (await service.inspectNamedQueryLookup('party', gridCaller.brand, 'rdmp'))[0].code,
@@ -175,9 +193,9 @@ describe('named query lookup consumer contracts', () => {
       if (!compatible) delete saved.graphql.lookup;
       const json: FormConfigFrame = JSON.parse(JSON.stringify(frame));
       if (compatible) {
-        await migrateFormConfigVerify(json, logger);
+        await migrateFormConfigVerify(json, logger, lookupScope());
       } else {
-        await assert.rejects(migrateFormConfigVerify(json, logger), /Invalid named query lookup configuration/);
+        await assert.rejects(migrateFormConfigVerify(json, logger, lookupScope()), /Invalid named query lookup configuration/);
       }
       assert.ok(engine.getBootstrapReadSchema.calledWith(gridCaller.brand, 'rdmp'));
       assert.equal(engine.getReadSchema.callCount, compatible ? 0 : 1);
@@ -185,8 +203,8 @@ describe('named query lookup consumer contracts', () => {
         data: JSON.parse(JSON.stringify(frame)),
         formMode: 'edit',
       });
-      await new VocabInlineFormConfigVisitor(logger).resolveVocabs(form, 'default', { lookupCaller: gridCaller });
-      const errors = await new ValidatorFormConfigVisitor(logger).start({ form });
+      await new VocabInlineFormConfigVisitor(logger, lookupScope().vocabulary).resolveVocabs(form, 'default', { lookupCaller: gridCaller });
+      const errors = await new ValidatorFormConfigVisitor(logger, { sanitizeWithProfile: () => { throw new Error('Unexpected HTML validation'); }, htmlSanitizationMode: () => 'reject' }).start({ form });
       // Client diagnostics describe lookup availability, not the saved record's validity.
       assert.deepEqual(errors, []);
       assert.ok(engine.getReadSchema.calledWith(gridCaller));
@@ -212,7 +230,7 @@ describe('named query lookup consumer contracts', () => {
           },
         ],
       },
-      logger
+      logger, lookupScope()
     );
     assert.ok(form);
     assert.ok(logger.warn.calledWithMatch(/compatibility is unverified: LOOKUP_CONFIG_UNAVAILABLE/));
@@ -222,7 +240,7 @@ describe('named query lookup consumer contracts', () => {
     const target = { ...gridCaller.brand, id: 'scoped-brand' };
     const getBrand = sinon.stub().withArgs('scoped').returns(target);
     const getEntries = sinon.stub().rejects(new Error('Config inspection must not fetch inline entries'));
-    Object.assign(globalThis, { BrandingService: { getBrand }, VocabularyService: { getEntries } });
+    Object.assign(fx.bindings, { BrandingService: { getBrand }, VocabularyService: { getEntries } });
     const json: FormConfigFrame = JSON.parse(
       JSON.stringify({
         name: 'scoped-config',
@@ -243,7 +261,7 @@ describe('named query lookup consumer contracts', () => {
       component: { class: 'DropdownInputComponent', config: { inlineVocab: true, vocabRef: 'not-fetched' } },
       model: { class: 'DropdownInputModel', config: {} },
     });
-    await migrateFormConfigVerify(json, logger, { branding: 'scoped', portal: 'alternate' });
+    await migrateFormConfigVerify(json, logger, lookupScope('scoped', 'alternate'));
     assert.equal(getEntries.callCount, 0);
     assert.ok(getBrand.calledOnceWithExactly('scoped'));
     assert.ok(engine.getBootstrapReadSchema.calledOnceWithExactly(target, 'alternate'));

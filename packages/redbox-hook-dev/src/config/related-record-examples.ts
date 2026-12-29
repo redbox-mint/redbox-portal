@@ -8,7 +8,7 @@ export const relatedPlanRequest: RelatedMetadataRequest = {
 // Deliberately false even if the installation has enabled outbound email.
 // Tests may clone these options, override the condition and mock delivery.
 export const relatedPlanEmail: RecordHookDefinition = {
-  function: 'sails.services.emailservice.sendRecordNotification',
+  function: 'email.sendRecordNotification',
   options: {
     triggerCondition: '<%= false %>',
     relatedMetadata: relatedPlanRequest,
@@ -18,7 +18,7 @@ export const relatedPlanEmail: RecordHookDefinition = {
   },
 };
 export const relatedPlanDoi: RecordHookDefinition = {
-  function: 'sails.services.doiservice.publishDoiTrigger',
+  function: 'doi.publish',
   options: {
     triggerCondition: '<%= false %>',
     profile: 'related-plan',

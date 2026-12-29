@@ -1,68 +1,83 @@
 const assert = require('node:assert/strict');
 const { once } = require('node:events');
-const fs = require('node:fs/promises');
+const fs = require('node:fs');
 const http = require('node:http');
 const { createRequire } = require('node:module');
-const os = require('node:os');
 const path = require('node:path');
 const { test } = require('node:test');
 const zlib = require('node:zlib');
 
 const root = createRequire(path.resolve(__dirname, '../../package.json'));
 const core = createRequire(path.resolve(__dirname, '../../packages/redbox-core/package.json'));
-const storage = createRequire(path.resolve(__dirname, '../../packages/sails-hook-redbox-storage-mongo/package.json'));
 const request = root('supertest');
+const express = core('express');
+const fromExpress = createRequire(core.resolve('express'));
+const fromRouter = createRequire(fromExpress.resolve('router'));
+const fromSocket = createRequire(core.resolve('socket.io'));
+const fromEngine = createRequire(fromSocket.resolve('engine.io'));
+const { StreamingMultipart, MultipartError } = core('./dist/http/express/multipart.js');
 
-// Resolve through each consumer, since the portal and standalone packages have
-// independent installs and use different body-parser majors / Skipper versions.
-for (const [name, consumer, dependency] of [
-  ['portal Skipper', root, 'skipper'],
-  ['core Skipper', core, 'skipper'],
-  ['storage Skipper', storage, 'skipper'],
-  ['core Express', core, 'express'],
-]) {
-  const fromConsumer = createRequire(consumer.resolve(`${dependency}/package.json`));
-  const bodyParser = fromConsumer('body-parser');
-
-  test(`${name}: compressed JSON, size limits and malformed compressed bodies`, async () => {
-    const parser = bodyParser.json({ limit: '128b' });
-    const app = http.createServer((req, res) => parser(req, res, (error) => {
-      res.statusCode = error ? error.status || 500 : 200;
-      res.setHeader('Content-Type', 'application/json');
-      res.end(JSON.stringify(error ? { type: error.type } : req.body));
-    }));
-
-    for (const [encoding, encode] of [['gzip', zlib.gzipSync], ['deflate', zlib.deflateSync]]) {
-      const response = await request(app).post('/').type('json').serialize((data) => data)
-        .set('Content-Encoding', encoding).send(encode(Buffer.from('{"ok":true}'))).expect(200);
-      assert.deepEqual(response.body, { ok: true });
-      await request(app).post('/').type('json').serialize((data) => data).set('Content-Encoding', encoding)
-        .send(encode(Buffer.from(JSON.stringify({ text: 'x'.repeat(512) })))).expect(413);
-      const trailing = await request(app).post('/').type('json').serialize((data) => data)
-        .set('Content-Encoding', encoding)
-        .send(Buffer.concat([encode(Buffer.from('{"ok":true}')), Buffer.from('trailing garbage')]));
-      // A complete frame may finish before the decoder encounters trailing
-      // bytes. The security requirement is safe cleanup in either case.
-      assert.ok([200, 400].includes(trailing.status));
-      if (trailing.status === 200) assert.deepEqual(trailing.body, { ok: true });
-      await request(app).post('/').type('json').serialize((data) => data)
-        .set('Content-Encoding', encoding).send(Buffer.from('invalid compressed frame')).expect(400);
+// Read the consumer's installed copy even when package exports hide its manifest.
+function installedVersion(owner, name) {
+  let dir = path.dirname(owner.resolve(name));
+  while (dir !== path.dirname(dir)) {
+    const manifest = path.join(dir, 'package.json');
+    if (fs.existsSync(manifest)) {
+      const pkg = JSON.parse(fs.readFileSync(manifest, 'utf8'));
+      if (pkg.name === name) return pkg.version;
     }
-    // Decoder errors can arrive after parsing completes. A subsequent request
-    // also verifies that malformed input has not terminated the server.
-    await request(app).post('/').send({ stillAlive: true }).expect(200);
-    assert.throws(() => bodyParser.json({ limit: 'not-a-limit' }));
-    assert.throws(() => bodyParser.json({ limit: NaN }));
-  });
+    dir = path.dirname(dir);
+  }
+  throw new Error('Missing package metadata for ' + name);
 }
 
-test('Sails router preserves named, optional, wildcard and custom-regexp routes', async () => {
-  const Router = createRequire(root.resolve('sails/package.json'))('@sailshq/router');
-  const router = Router();
+test('ingress consumers resolve patched dependencies', () => {
+  const pins = core('./package.json').dependencies;
+  assert.equal(installedVersion(core, 'express'), pins.express);
+  assert.equal(installedVersion(core, '@fastify/busboy'), pins['@fastify/busboy']);
+  assert.equal(installedVersion(fromExpress, 'body-parser'), '2.4.0');
+  assert.equal(installedVersion(fromRouter, 'path-to-regexp'), pins['path-to-regexp']);
+  assert.equal(installedVersion(fromSocket, 'engine.io'), root('./package.json').overrides['engine.io']);
+  assert.equal(installedVersion(fromEngine, 'ws'), root('./package.json').overrides.ws);
+});
+
+test('Express: compressed JSON, size limits and malformed compressed bodies', async () => {
+  const parser = express.json({ limit: '128b' });
+  const app = http.createServer((req, res) => parser(req, res, (error) => {
+    res.statusCode = error ? error.status || 500 : 200;
+    res.setHeader('Content-Type', 'application/json');
+    res.end(JSON.stringify(error ? { type: error.type } : req.body));
+  }));
+
+  for (const [encoding, encode] of [['gzip', zlib.gzipSync], ['deflate', zlib.deflateSync]]) {
+    const response = await request(app).post('/').type('json').serialize((data) => data)
+      .set('Content-Encoding', encoding).send(encode(Buffer.from('{"ok":true}'))).expect(200);
+    assert.deepEqual(response.body, { ok: true });
+    await request(app).post('/').type('json').serialize((data) => data).set('Content-Encoding', encoding)
+      .send(encode(Buffer.from(JSON.stringify({ text: 'x'.repeat(512) })))).expect(413);
+    const trailing = await request(app).post('/').type('json').serialize((data) => data)
+      .set('Content-Encoding', encoding)
+      .send(Buffer.concat([encode(Buffer.from('{"ok":true}')), Buffer.from('trailing garbage')]));
+    // A complete frame may finish before the decoder encounters trailing
+    // bytes. The security requirement is safe cleanup in either case.
+    assert.ok([200, 400].includes(trailing.status));
+    if (trailing.status === 200) assert.deepEqual(trailing.body, { ok: true });
+    await request(app).post('/').type('json').serialize((data) => data)
+      .set('Content-Encoding', encoding).send(Buffer.from('invalid compressed frame')).expect(400);
+  }
+  // Decoder errors can arrive after parsing completes. A subsequent request
+  // also verifies that malformed input has not terminated the server.
+  await request(app).post('/').send({ stillAlive: true }).expect(200);
+  assert.throws(() => express.json({ limit: 'not-a-limit' }));
+  assert.throws(() => express.json({ limit: NaN }));
+});
+
+test('Express router preserves named, optional, wildcard and custom-regexp routes', async () => {
+  const router = express.Router();
   router.get('/:branding/:portal/record/view/:oid', (req, res) => res.end(JSON.stringify(req.params)));
-  router.get('/preview/:token([a-z0-9]+).css', (req, res) => res.end(req.params.token));
-  router.get('/optional/:id?', (req, res) => res.end(req.params.id || 'empty'));
-  router.get('/files/*', (req, res) => res.end(req.params[0]));
+  router.get(/^\/preview\/([a-z0-9]+)\.css$/, (req, res) => res.end(req.params[0]));
+  router.get('/optional{/:id}', (req, res) => res.end(req.params.id || 'empty'));
+  router.get('/files/*parts', (req, res) => res.end(req.params.parts.join('/')));
   router.get('/:a-:b', (req, res) => res.end(JSON.stringify(req.params)));
   const app = http.createServer((req, res) => router(req, res, (error) => {
     res.statusCode = error ? error.status || 500 : 404;
@@ -80,60 +95,60 @@ test('Sails router preserves named, optional, wildcard and custom-regexp routes'
   assert.deepEqual(JSON.parse(pair.text), { a: 'left', b: 'right' });
 });
 
-test('Sails router rejects ambiguous parameter attack without quadratic backtracking', () => {
-  const routerRequire = createRequire(root.resolve('@sailshq/router/package.json'));
-  const regexp = routerRequire('path-to-regexp')('/:a-:b');
+test('Express router rejects ambiguous parameter attack without quadratic backtracking', () => {
+  const { regexp } = fromRouter('path-to-regexp').pathToRegexp('/:a-:b');
   const start = performance.now();
   assert.equal(regexp.test(`/a${'-a'.repeat(32_000)}/a`), false);
   assert.ok(performance.now() - start < 1000, '64 KB route rejection should finish within one second');
 });
 
-for (const [name, consumer] of [['portal', root], ['storage', storage]]) {
-  const skipperRequire = createRequire(consumer.resolve('skipper/package.json'));
-  const multiparty = skipperRequire('multiparty');
-
-  test(`${name}: multipart inherited field names do not crash and malformed input is rejected`, async () => {
-    const app = http.createServer((req, res) => {
-      new multiparty.Form().parse(req, (error, fields) => {
-        res.statusCode = error ? 400 : 200;
-        res.setHeader('Content-Type', 'application/json');
-        res.end(JSON.stringify(error ? { error: error.message } : fields));
-      });
-    });
-    const response = await request(app).post('/')
-      .field('__proto__', 'first').field('__proto__', 'second')
-      .field('constructor', 'first').field('constructor', 'second').field('toString', 'string-data')
-      .field('normal', 'ordinary-data').expect(200);
-    assert.deepEqual(response.body.constructor, ['first', 'second']);
-    assert.deepEqual(response.body.toString, ['string-data']);
-    assert.deepEqual(response.body.normal, ['ordinary-data']);
-    assert.equal(Object.prototype[0], undefined);
-    await request(app).post('/').set('Content-Type', 'multipart/form-data; boundary=broken')
-      .send('--broken\r\nContent-Disposition: form-data; name="field"\r\n\r\nunfinished').expect(400);
-    await request(app).post('/').field('normal', 'still alive').expect(200);
-  });
-
-  test(`${name}: Skipper still streams multipart uploads and text fields`, async () => {
-    const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'redbox-upload-'));
+test('streaming multipart validates fields, bounds uploads and removes staged bytes', { timeout: 10000 }, async (t) => {
+  const staged = new Map();
+  const multipart = new StreamingMultipart({
+    async putStream(key, stream) {
+      const chunks = [];
+      for await (const chunk of stream) chunks.push(chunk);
+      staged.set(key, Buffer.concat(chunks));
+    },
+    async exists(key) { return staged.has(key); },
+    async delete(key) { staged.delete(key); },
+  }, { files: 1, fileSize: 64, fields: 4, fieldSize: 32 });
+  t.after(() => multipart.close());
+  const app = express();
+  let consumed = 0;
+  app.post('/', async (req, res) => {
     try {
-      const skipper = consumer('skipper')();
-      const app = core('express')();
-      app.use(skipper);
-      app.post('/', (req, res) => {
-        req.file('attachment').upload({ dirname: directory }, async (uploadError, files) => {
-          try {
-            assert.ifError(uploadError);
-            assert.equal(files.length, 1);
-            assert.equal(await fs.readFile(files[0].fd, 'utf8'), 'uploaded content');
-            res.end(req.body.title);
-          } catch (failure) { res.statusCode = 500; res.end(failure.message); }
-        });
+      const result = await multipart.receive(req, async ({ fields, files }) => {
+        consumed++;
+        return { fields, files: files.map(file => ({
+          field: file.field, filename: file.filename, size: file.size, text: staged.get(file.key).toString(),
+        })) };
       });
-      await request(app).post('/').field('title', 'dataset')
-        .attach('attachment', Buffer.from('uploaded content'), 'dataset.txt').expect(200, 'dataset');
-    } finally { await fs.rm(directory, { recursive: true, force: true }); }
+      res.json(result);
+    } catch (error) {
+      if (!(error instanceof MultipartError)) throw error;
+      res.sendStatus(error.status);
+    }
   });
-}
+  const post = () => request(app).post('/').timeout({ deadline: 2000 });
+  for (const name of ['__proto__', 'constructor']) await post().field(name, 'first').expect(400);
+  await post().field('normal', 'first').field('normal', 'second').expect(400);
+  await post().set('Content-Type', 'multipart/form-data; boundary=broken')
+    .send('--broken\r\nContent-Disposition: form-data; name="field"\r\n\r\nunfinished').expect(400);
+  await post().field('normal', 'x'.repeat(33)).expect(413);
+  await post().attach('attachment', Buffer.alloc(65), 'large.txt').expect(413);
+  assert.equal(consumed, 0);
+  assert.equal(staged.size, 0);
+  assert.equal(Object.prototype[0], undefined);
+  const response = await post().field('toString', 'string-data').field('title', 'dataset')
+    .attach('attachment', Buffer.from('uploaded content'), 'dataset.txt').expect(200);
+  assert.deepEqual(response.body.fields, { toString: 'string-data', title: 'dataset' });
+  assert.deepEqual(response.body.files, [
+    { field: 'attachment', filename: 'dataset.txt', size: 16, text: 'uploaded content' },
+  ]);
+  assert.equal(consumed, 1);
+  assert.equal(staged.size, 0);
+});
 
 test('compression returns a readable gzip response', async () => {
   const compression = root('compression')({ threshold: 0 });
@@ -148,7 +163,7 @@ test('compression returns a readable gzip response', async () => {
 });
 
 test('WebSocket fragmented messages and TypedArray close reasons preserve their bytes', async () => {
-  const { WebSocket, WebSocketServer, Sender } = root('ws');
+  const { WebSocket, WebSocketServer, Sender } = fromEngine('ws');
   // Unsupported TypedArrays must be rejected before a close frame is sent.
   assert.throws(() => new Sender({}).close(1000, new Float32Array(20), false, () => {}), TypeError);
   const server = new WebSocketServer({ port: 0, host: '127.0.0.1', skipUTF8Validation: true });
@@ -176,7 +191,7 @@ test('WebSocket fragmented messages and TypedArray close reasons preserve their 
 });
 
 test('WebSocket fragment limits reject an excessive tiny-fragment stream', async () => {
-  const { WebSocket, WebSocketServer } = root('ws');
+  const { WebSocket, WebSocketServer } = fromEngine('ws');
   const server = new WebSocketServer({ port: 0, host: '127.0.0.1', maxFragments: 4 });
   await once(server, 'listening');
   const connected = once(server, 'connection');
@@ -199,8 +214,8 @@ test('WebSocket fragment limits reject an excessive tiny-fragment stream', async
 });
 
 test('Engine.IO accepts matching WebSocket upgrades and rejects mismatched protocol revisions', async () => {
-  const engine = root('engine.io');
-  const WebSocket = root('ws');
+  const engine = fromSocket('engine.io');
+  const WebSocket = fromEngine('ws');
   const app = http.createServer();
   const server = engine.attach(app, { allowEIO3: false });
   app.listen(0, '127.0.0.1');

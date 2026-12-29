@@ -1,28 +1,52 @@
+import { strict as assert } from 'node:assert';
+import { brandingConfigurationDefaults } from '../../src/config/brandingConfigurationDefaults.config';
 let expect: Chai.ExpectStatic;
 import * as sinon from 'sinon';
-import { strict as assert } from 'node:assert';
 import axios from 'axios';
-import { of } from 'rxjs';
+import { of, firstValueFrom } from 'rxjs';
 import { finished } from 'node:stream/promises';
-import { Services } from '../../src/services/OniService';
+import { Services } from '../../src/integrations/Oni';
 import { OniPublishing } from '../../src/configmodels/OniPublishing';
-import { brandingConfigurationDefaults } from '../../src/config/brandingConfigurationDefaults.config';
 import { IntegrationAuditAction, IntegrationAuditName } from '../../src/model/storage/IntegrationAuditModel';
 import { buildOniRoCrate, getLicense, getPerson, getSelectedAttachments } from '../../src/services/oni-v2/crate';
 import { validateHandlebarsTemplate } from '../../src/services/oni-v2/bindings';
 import { mapDatasetFields, mapGraphEntities, validateMappedDataset } from '../../src/services/oni-v2/mapping';
-import { getBrandName, resolveOniPublishingConfig, resolveOniSite } from '../../src/services/oni-v2/config';
+import {
+  getBrandName as getBrandNameWithInput,
+  getBrand,
+  resolveOniPublishingConfig as resolveOniPublishingConfigWithInput,
+  resolveOniSite,
+} from '../../src/integrations/oni/config';
+import { makeOniAuditService } from '../../src/integrations/oni/audit';
 import { createStorageManagerOcflStoreClass } from '../../src/services/oni-v2/flydriveOcflStore';
-import { runPublishDatasetProgram } from '../../src/services/oni-v2/runtime';
+import { runPublishDatasetProgram as runPublishWithLog } from '../../src/integrations/oni/runtime';
 import * as ingestionModule from '../../src/services/oni-v2/ingestion';
 import { ingestOniRepository } from '../../src/services/oni-v2/ingestion';
 import type { Services as StorageManagerServices } from '../../src/services/StorageManagerService';
 import { RBValidationError } from '../../src/model/RBValidationError';
-import { cleanupServiceTestGlobals, createMockSails, setupServiceTestGlobals } from './testHelper';
+import { createDomainFixture } from './testHelper';
 
 describe('OniService', function () {
   let service: InstanceType<typeof Services.OniService>;
   let oniPublishing: OniPublishing;
+  let fixture: any;
+  let collaborators: any;
+  function configInput() {
+    return {
+      deployment: fixture.config.brandingConfigurationDefaults?.oniPublishing,
+      appUrl: fixture.config.appUrl,
+      configuration: (name: string) =>
+        collaborators.AppConfigService?.getAppConfigurationForBrand(name) ?? fixture.config.brandingAware(name),
+      brandById: (value: string) => collaborators.BrandingService.getBrandById(value),
+      brandByName: (value: string) => collaborators.BrandingService.getBrand(value),
+      warn: (message: string) => fixture.log.warn(message),
+    };
+  }
+  const resolveOniPublishingConfig = (record?: any) => resolveOniPublishingConfigWithInput(configInput(), record);
+  const getBrandName = (record?: any) => getBrandNameWithInput(configInput(), record);
+  const runPublishDatasetProgram = (
+    ...args: Parameters<import('../../src/integrations/oni/input').OniInput['publish']>
+  ) => runPublishWithLog(fixture.log, ...args);
 
   before(async function () {
     ({ expect } = await import('chai'));
@@ -47,24 +71,24 @@ describe('OniService', function () {
         },
       },
     };
-    const mockSails = createMockSails();
-    mockSails.config.brandingConfigurationDefaults = { oniPublishing };
-    mockSails.config.brandingAware = sinon.stub().withArgs('default').returns({ oniPublishing });
-    mockSails.config.record = { datastreamService: 'datastreamservice' };
-    setupServiceTestGlobals(mockSails);
+    fixture = createDomainFixture();
+    collaborators = {};
+    fixture.config.brandingConfigurationDefaults = { oniPublishing };
+    fixture.config.brandingAware = sinon.stub().withArgs('default').returns({ oniPublishing });
+    fixture.config.record = { datastreamService: 'datastreamservice' };
 
-    (global as unknown as { BrandingService: unknown }).BrandingService = {
+    collaborators.BrandingService = {
       getBrandById: sinon.stub().withArgs('brand-1').returns({ id: 'brand-1', name: 'default' }),
       getBrand: sinon.stub().withArgs('default').returns({ id: 'brand-1', name: 'default' }),
     };
-    (global as unknown as { UsersService: unknown }).UsersService = {
+    collaborators.UsersService = {
       getUserWithUsername: sinon.stub().returns(of({ email: 'creator@example.edu', text_full_name: 'Creator User' })),
     };
-    (global as unknown as { RecordsService: unknown }).RecordsService = {
+    collaborators.RecordsService = {
       getMeta: sinon.stub(),
       updateMetaInternal: sinon.stub().resolves({ success: true, wasPersisted: () => true, isComplete: () => true }),
     };
-    (global as unknown as { IntegrationAuditService: unknown }).IntegrationAuditService = {
+    collaborators.IntegrationAuditService = {
       startAudit: sinon.stub().returns({
         redboxOid: 'pub-1',
         brandId: 'brand-1',
@@ -78,16 +102,23 @@ describe('OniService', function () {
       failAudit: sinon.stub(),
     };
 
-    service = new Services.OniService();
+    service = new Services.OniService({
+      log: fixture.log,
+      configuration: record => resolveOniPublishingConfig(record),
+      brand: record => getBrand(configInput(), record),
+      brandName: record => getBrandName(record),
+      creator: username => firstValueFrom(collaborators.UsersService.getUserWithUsername(username)),
+      records: collaborators.RecordsService,
+      audit: makeOniAuditService(collaborators.IntegrationAuditService),
+      createRepository() {
+        throw new Error('Bind a controlled repository in publishing tests');
+      },
+      runWork: operation => operation(),
+      publish: (...args) => runPublishDatasetProgram(...args),
+    });
   });
 
   afterEach(function () {
-    cleanupServiceTestGlobals();
-    delete (global as unknown as { AppConfigService?: unknown }).AppConfigService;
-    delete (global as unknown as { BrandingService?: unknown }).BrandingService;
-    delete (global as unknown as { UsersService?: unknown }).UsersService;
-    delete (global as unknown as { RecordsService?: unknown }).RecordsService;
-    delete (global as unknown as { IntegrationAuditService?: unknown }).IntegrationAuditService;
     sinon.restore();
   });
 
@@ -144,7 +175,7 @@ describe('OniService', function () {
   }
 
   it('exports the canonical trigger method', function () {
-    const exported = service.exports();
+    const exported = service;
     expect(exported).to.have.property('exportDataset');
   });
 
@@ -157,7 +188,7 @@ describe('OniService', function () {
 
   it('permits unclassified locations only for explicit configuration opt-ins', function () {
     for (const [value, allowed] of [['true', true], ['false', false], ['invalid', false]] as const) {
-      (sails.config.brandingAware as sinon.SinonStub).withArgs('default').returns({
+      (fixture.config.brandingAware as sinon.SinonStub).withArgs('default').returns({
         oniPublishing: { selection: { allowUnclassified: value } },
       });
       expect(resolveOniPublishingConfig(publicationRecord())?.selection.allowUnclassified).to.equal(allowed);
@@ -165,9 +196,9 @@ describe('OniService', function () {
   });
 
   it('honours the environment default licence switch when no licence was supplied', function () {
-    (sails.config.brandingAware as sinon.SinonStub).withArgs('default').returns({});
+    (fixture.config.brandingAware as sinon.SinonStub).withArgs('default').returns({});
     for (const value of ['false', '0', 'no', 'true', '']) {
-      Object.assign(sails.config.brandingConfigurationDefaults, {
+      Object.assign(fixture.config.brandingConfigurationDefaults, {
         oniPublishing: { rootCollection: { enableDatasetToUseDefaultLicense: value } },
       });
       const config = resolveOniPublishingConfig(publicationRecord())!;
@@ -213,7 +244,7 @@ describe('OniService', function () {
     });
     expect(merged).to.not.equal(null);
 
-    (sails.config.brandingAware as sinon.SinonStub).withArgs('default').returns({
+    (fixture.config.brandingAware as sinon.SinonStub).withArgs('default').returns({
       oniPublishing: {
         ...oniDefaults,
         rootCollection: { ...oniDefaults!.rootCollection, targetRepoColName: 'Custom Portal' },
@@ -243,11 +274,11 @@ describe('OniService', function () {
       enumerable: false,
     });
 
-    (global as unknown as { BrandingService: unknown }).BrandingService = {
+    collaborators.BrandingService = {
       getBrandById: sinon.stub().withArgs('brand-2').returns({ id: 'brand-2', name: 'faculty' }),
       getBrand: sinon.stub().callsFake((name: string) => ({ id: name === 'faculty' ? 'brand-2' : 'brand-1', name })),
     };
-    (global as unknown as { AppConfigService: unknown }).AppConfigService = {
+    collaborators.AppConfigService = {
       getAppConfigurationForBrand: sinon.stub().callsFake((name: string) => {
         if (name === 'default') {
           return { oniPublishing: defaultOniPublishing };
@@ -266,16 +297,16 @@ describe('OniService', function () {
   });
 
   it('throws when oniPublishing app-config is missing', function () {
-    (sails.config.brandingAware as sinon.SinonStub).withArgs('default').returns({});
-    sails.config.brandingConfigurationDefaults = {} as typeof sails.config.brandingConfigurationDefaults;
+    (fixture.config.brandingAware as sinon.SinonStub).withArgs('default').returns({});
+    fixture.config.brandingConfigurationDefaults = {} as typeof fixture.config.brandingConfigurationDefaults;
     expect(() => resolveOniPublishingConfig(publicationRecord())).to.throw('oniPublishing app-config is missing');
   });
 
   it('layers built-in defaults, deployment config, stored default brand, and secondary brand', function () {
     const presentKeys = Symbol.for('redbox.appConfig.presentKeys');
-    sails.config.appUrl = 'https://portal.example.edu/';
-    sails.config.brandingConfigurationDefaults = {
-      ...sails.config.brandingConfigurationDefaults,
+    fixture.config.appUrl = 'https://portal.example.edu/';
+    fixture.config.brandingConfigurationDefaults = {
+      ...fixture.config.brandingConfigurationDefaults,
       oniPublishing: {
         ...new OniPublishing(),
         metadata: {
@@ -333,7 +364,7 @@ describe('OniService', function () {
     };
     Object.defineProperty(storedSecondary, presentKeys, { value: new Set(['oniPublishing']), enumerable: false });
 
-    (global as unknown as { BrandingService: unknown }).BrandingService = {
+    collaborators.BrandingService = {
       getBrandById: sinon.stub().callsFake((id: string) =>
         id === 'brand-2' ? { id: 'brand-2', name: 'faculty' } : { id: 'brand-1', name: 'default' }
       ),
@@ -341,7 +372,7 @@ describe('OniService', function () {
         name === 'faculty' ? { id: 'brand-2', name: 'faculty' } : { id: 'brand-1', name: 'default' }
       ),
     };
-    (global as unknown as { AppConfigService: unknown }).AppConfigService = {
+    collaborators.AppConfigService = {
       getAppConfigurationForBrand: sinon.stub().callsFake((name: string) => {
         if (name === 'default') return storedDefault;
         if (name === 'faculty') return storedSecondary;
@@ -376,8 +407,8 @@ describe('OniService', function () {
   });
 
   it('ignores blank env-sourced strings in deployment defaults and derives missing site URLs from appUrl', function () {
-    sails.config.appUrl = 'https://uat.example.edu/';
-    sails.config.brandingConfigurationDefaults = {
+    fixture.config.appUrl = 'https://uat.example.edu/';
+    fixture.config.brandingConfigurationDefaults = {
       oniPublishing: {
         sites: {
           staged: {
@@ -402,9 +433,9 @@ describe('OniService', function () {
           },
         },
       },
-    } as unknown as typeof sails.config.brandingConfigurationDefaults;
-    (sails.config.brandingAware as sinon.SinonStub).withArgs('default').returns(
-      sails.config.brandingConfigurationDefaults
+    } as unknown as typeof fixture.config.brandingConfigurationDefaults;
+    (fixture.config.brandingAware as sinon.SinonStub).withArgs('default').returns(
+      fixture.config.brandingConfigurationDefaults
     );
 
     const resolved = resolveOniPublishingConfig(publicationRecord())!;
@@ -417,30 +448,30 @@ describe('OniService', function () {
   });
 
   it('uses deployment-only site settings when the brand has no stored Oni configuration', function () {
-    sails.config.appUrl = 'https://portal.example.edu/';
+    fixture.config.appUrl = 'https://portal.example.edu/';
     const defaults = new OniPublishing();
     defaults.sites.public.publicUrl = '/datasets';
     defaults.sites.staging.publicUrl = '  ';
-    sails.config.brandingConfigurationDefaults = {
-      ...sails.config.brandingConfigurationDefaults,
+    fixture.config.brandingConfigurationDefaults = {
+      ...fixture.config.brandingConfigurationDefaults,
       oniPublishing: defaults,
     };
-    (sails.config.brandingAware as sinon.SinonStub).withArgs('default').returns({});
+    (fixture.config.brandingAware as sinon.SinonStub).withArgs('default').returns({});
     const resolved = resolveOniPublishingConfig(publicationRecord())!;
     expect(resolved.sites.public.publicUrl).to.equal('https://portal.example.edu/datasets');
     expect(resolved.sites.staging.publicUrl).to.equal('http://localhost:11000');
   });
 
   it('keeps protocol-relative site URLs instead of prefixing appUrl', function () {
-    const defaults = sails.config.brandingConfigurationDefaults as unknown as { oniPublishing: { sites: Record<string, { publicUrl?: string }> } };
-    sails.config.brandingConfigurationDefaults = {
-      ...sails.config.brandingConfigurationDefaults,
+    const defaults = fixture.config.brandingConfigurationDefaults as unknown as { oniPublishing: { sites: Record<string, { publicUrl?: string }> } };
+    fixture.config.brandingConfigurationDefaults = {
+      ...fixture.config.brandingConfigurationDefaults,
       oniPublishing: {
         ...defaults.oniPublishing,
         sites: { ...defaults.oniPublishing.sites, public: { ...new OniPublishing().sites.public, publicUrl: '//data.example.edu/publication' } },
       },
-    } as unknown as typeof sails.config.brandingConfigurationDefaults;
-    (sails.config.brandingAware as sinon.SinonStub).withArgs('default').returns(sails.config.brandingConfigurationDefaults);
+    } as unknown as typeof fixture.config.brandingConfigurationDefaults;
+    (fixture.config.brandingAware as sinon.SinonStub).withArgs('default').returns(fixture.config.brandingConfigurationDefaults);
     expect(resolveOniPublishingConfig(publicationRecord())!.sites.public.publicUrl).to.equal('//data.example.edu/publication');
   });
 
@@ -844,7 +875,7 @@ describe('OniService', function () {
   });
 
   it('resolves brand ids to brand names for Oni config lookup', function () {
-    (global as unknown as { BrandingService: unknown }).BrandingService = {
+    collaborators.BrandingService = {
       getBrandById: sinon.stub().returns(undefined),
       getBrand: sinon.stub().withArgs('brand-2').returns({ id: 'brand-2', name: 'configured-brand' }),
     };
@@ -866,9 +897,7 @@ describe('OniService', function () {
   });
 
   it('runs publish workflow, audits it, and persists with the record brand', async function () {
-    (
-      global as unknown as { RecordsService: { updateMetaInternal: sinon.SinonStub } }
-    ).RecordsService.updateMetaInternal.resolves({
+    collaborators.RecordsService.updateMetaInternal.resolves({
       outcome: 'saved-with-warnings',
       wasPersisted: () => true,
       isComplete: () => false,
@@ -905,15 +934,13 @@ describe('OniService', function () {
     );
 
     expect(
-      (
-        global as unknown as { IntegrationAuditService: { startAudit: sinon.SinonStub } }
-      ).IntegrationAuditService.startAudit.calledWith(
+      collaborators.IntegrationAuditService.startAudit.calledWith(
         'pub-1',
         IntegrationAuditAction.publishOniDataset,
         sinon.match({ integrationName: IntegrationAuditName.oni, requestSummary: sinon.match({ startedBy: 'approver' }) })
       )
     ).to.equal(true);
-    const updateMeta = (global as unknown as { RecordsService: { updateMetaInternal: sinon.SinonStub } }).RecordsService
+    const updateMeta = collaborators.RecordsService
       .updateMetaInternal;
     expect(updateMeta.calledOnce).to.equal(true);
     const updateOptions = updateMeta.firstCall.args[0];
@@ -925,8 +952,7 @@ describe('OniService', function () {
     expect(updateOptions.metadataMode).to.equal('pre-applied');
     expect(updateOptions.metadata.citation_url).to.equal('https://data.example.edu/pub-1');
     expect(ingestStub.calledOnce).to.equal(true);
-    const completeAudit = (global as unknown as { IntegrationAuditService: { completeAudit: sinon.SinonStub } })
-      .IntegrationAuditService.completeAudit;
+    const completeAudit = collaborators.IntegrationAuditService.completeAudit;
     expect(completeAudit.firstCall.args[1].responseSummary).to.include({
       structuralObjects: 2,
       searchItems: 1,
@@ -946,7 +972,7 @@ describe('OniService', function () {
       const publish = () => service.exportDataset(
         'pub-1', record, { site: 'test-site', forceRun: true }, { email: 'approver@example.edu' }
       );
-      return { record, repository, publish, lookup: RecordsService.getMeta as sinon.SinonStub };
+      return { record, repository, publish, lookup: collaborators.RecordsService.getMeta as sinon.SinonStub };
     }
 
     const file = { type: 'attachment', fileId: 'file-1', isc: 'public' };
@@ -1002,7 +1028,7 @@ describe('OniService', function () {
       const { publish, record } = setupPublication();
       record.metadata.dataLocations = [{ type: 'url', selected: true, isc: 'public', location: 'http://' }];
       await publish();
-      const details = (IntegrationAuditService.completeAudit as sinon.SinonStub).firstCall.args[1];
+      const details = (collaborators.IntegrationAuditService.completeAudit as sinon.SinonStub).firstCall.args[1];
       expect(details.responseSummary).to.include({ warning: 'oni-invalid-urls-excluded', invalidUrlCount: 1 });
       expect(details.message).to.include('1 invalid URL.');
     });
@@ -1017,7 +1043,7 @@ describe('OniService', function () {
       ];
       await publish();
       sinon.assert.notCalled(lookup);
-      const details = (IntegrationAuditService.completeAudit as sinon.SinonStub).firstCall.args[1];
+      const details = (collaborators.IntegrationAuditService.completeAudit as sinon.SinonStub).firstCall.args[1];
       expect(details.responseSummary).to.include({ invalidUrlCount: 3, excludedByClassification: 1 });
       expect(details.message).to.include('3 invalid URLs');
       expect(JSON.stringify(details)).not.to.include('private.example.org');
@@ -1044,7 +1070,7 @@ describe('OniService', function () {
     sinon.stub(internals, 'createRepository').returns(repository);
     await service.exportDataset('pub-1', record, { site: 'test-site', forceRun: true }, { email: 'approver@example.edu' });
     expect(repository.writeDatasetObject.firstCall.args[0].attachments).to.deep.equal([]);
-    const complete = IntegrationAuditService.completeAudit as sinon.SinonStub;
+    const complete = collaborators.IntegrationAuditService.completeAudit as sinon.SinonStub;
     const details = complete.firstCall.args[1];
     expect(details.responseSummary).to.include({
       attachmentCount: 0, excludedByClassification: 2, warning: 'oni-locations-excluded-by-classification',
@@ -1109,16 +1135,8 @@ describe('OniService', function () {
     expect(published.metadata.citation_url).to.equal('https://data.example.edu/pub-1');
     expect(published.metadata).not.to.have.property('citation_doi');
     expect(published.metadata).not.to.have.property('publication_error');
-    const audit = (
-      global as unknown as {
-        IntegrationAuditService: {
-          startAudit: sinon.SinonStub;
-          completeAudit: sinon.SinonStub;
-          failAudit: sinon.SinonStub;
-        };
-      }
-    ).IntegrationAuditService;
-    expect(audit.startAudit.getCalls().map(call => call.args[1])).to.deep.equal([
+    const audit = collaborators.IntegrationAuditService;
+    expect(audit.startAudit.getCalls().map((call: sinon.SinonSpyCall) => call.args[1])).to.deep.equal([
       IntegrationAuditAction.publishOniDataset,
       IntegrationAuditAction.buildOniRoCrate,
       IntegrationAuditAction.writeOniOcflObject,
@@ -1150,8 +1168,7 @@ describe('OniService', function () {
       { email: 'approver@example.edu' }
     );
 
-    const completeAudit = (global as unknown as { IntegrationAuditService: { completeAudit: sinon.SinonStub } })
-      .IntegrationAuditService.completeAudit;
+    const completeAudit = collaborators.IntegrationAuditService.completeAudit;
     expect(completeAudit.firstCall.args[1].responseSummary).not.to.have.property('structuralObjects');
     expect(completeAudit.firstCall.args[1].responseSummary).not.to.have.property('searchItems');
   });
@@ -1187,7 +1204,7 @@ describe('OniService', function () {
       );
     }
 
-    const updateMeta = (global as unknown as { RecordsService: { updateMetaInternal: sinon.SinonStub } }).RecordsService
+    const updateMeta = collaborators.RecordsService
       .updateMetaInternal;
     expect(updateMeta.firstCall.args[0].record.metadata.citation_url).to.equal('https://data.example.edu/pub-1');
     expect(updateMeta.firstCall.args[0].record.metadata.citation_doi).to.equal(
@@ -1195,8 +1212,7 @@ describe('OniService', function () {
     );
     expect(updateMeta.firstCall.args[0].record.metadata.publication_error).to.include('Oni indexing failed');
 
-    const failAudit = (global as unknown as { IntegrationAuditService: { failAudit: sinon.SinonStub } })
-      .IntegrationAuditService.failAudit;
+    const failAudit = collaborators.IntegrationAuditService.failAudit;
     expect(failAudit.firstCall.args[2]).to.deep.include({
       message: 'Oni OCFL write completed, but repository ingestion failed.',
       responseSummary: {
@@ -1219,7 +1235,7 @@ describe('OniService', function () {
 
     expect(result).to.equal(undefined);
     expect(
-      (global as unknown as { IntegrationAuditService: { startAudit: sinon.SinonStub } }).IntegrationAuditService
+      collaborators.IntegrationAuditService
         .startAudit.called
     ).to.equal(false);
   });
@@ -1254,15 +1270,7 @@ describe('OniService', function () {
     expect(result).to.deep.equal({ structuralObjects: 3, searchItems: 4 });
     expect(ingestStub.calledOnceWithExactly(site.ingestion)).to.equal(true);
 
-    const auditService = (
-      global as unknown as {
-        IntegrationAuditService: {
-          startAudit: sinon.SinonStub;
-          completeAudit: sinon.SinonStub;
-          failAudit: sinon.SinonStub;
-        };
-      }
-    ).IntegrationAuditService;
+    const auditService = collaborators.IntegrationAuditService;
     expect(auditService.startAudit.firstCall.args[1]).to.equal(IntegrationAuditAction.ingestOniDataset);
     expect(auditService.completeAudit.firstCall.args[1].responseSummary).to.include({
       structuralObjects: 3,
@@ -1437,10 +1445,8 @@ describe('OniService', function () {
       expect((error as RBValidationError).displayErrors[0].code).to.equal('oni-site-unknown');
     }
 
-    const auditService = (
-      global as unknown as { IntegrationAuditService: { startAudit: sinon.SinonStub; failAudit: sinon.SinonStub } }
-    ).IntegrationAuditService;
-    const updateMeta = (global as unknown as { RecordsService: { updateMetaInternal: sinon.SinonStub } }).RecordsService
+    const auditService = collaborators.IntegrationAuditService;
+    const updateMeta = collaborators.RecordsService
       .updateMetaInternal;
     expect(auditService.startAudit.calledOnce).to.equal(true);
     expect(auditService.failAudit.calledOnce).to.equal(true);

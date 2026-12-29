@@ -28,6 +28,28 @@ describe('cli smoke test', function () {
   this.timeout(60000);
   let tempRoot: string | undefined;
 
+  it('selects the minimal v6 scaffold explicitly', () => {
+    const directory: string = fs.mkdtempSync(path.join(os.tmpdir(), 'redbox-explicit-'));
+    tempRoot = directory;
+    const run = runCli(['init', 'demo', '--template', 'v6'], directory);
+    expect(run.status).to.equal(0, run.stderr);
+    const pkg = JSON.parse(fs.readFileSync(path.join(directory, 'package.json'), 'utf8'));
+    expect(pkg.redbox.extension).to.equal('.');
+    expect(pkg.sails).to.equal(undefined);
+    expect(runCli(['init', 'demo', '--template', 'invalid'], directory).status).not.to.equal(0);
+  });
+
+  it('defaults to native registration with a standalone host', () => {
+    const directory: string = fs.mkdtempSync(path.join(os.tmpdir(), 'redbox-standard-'));
+    tempRoot = directory;
+    const run = runCli(['init', 'demo'], directory);
+    expect(run.status).to.equal(0, run.stderr);
+    const pkg = JSON.parse(fs.readFileSync(path.join(directory, 'package.json'), 'utf8'));
+    expect(pkg.redbox.extension).to.equal('.');
+    expect(pkg.scripts).to.have.property('dev:run:core');
+    expect(fs.existsSync(path.join(directory, 'support/integration-testing/host.cjs'))).to.equal(true);
+  });
+
   afterEach(() => {
     if (tempRoot) {
       fs.rmSync(tempRoot, { recursive: true, force: true });

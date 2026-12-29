@@ -1,60 +1,5 @@
-export interface GenerationConfig {
-  documents: {
-    maxFiles: number;
-    maxFileBytes: number;
-    maxTextBytes: number;
-    maxPages: number;
-    timeoutMs: number;
-    concurrency: number;
-  };
-  enabled: boolean;
-  adapters: string[];
-  bootstrap: {
-    enabled: boolean;
-    directory: string;
-  };
-  artifacts: {
-    encryptionKeyRef: string;
-    encryptionKeyId: string;
-    operationalExpiryMinutes: number;
-    diagnosticRetentionDays: number;
-    maxDiagnosticRetentionDays: number;
-  };
-  provider: {
-    timeoutMs: number;
-    maxRequestBytes: number;
-    maxResponseBytes: number;
-    maxRetries: number;
-  };
-  context: {
-    maxTotalBytes: number;
-    maxFieldBytes: number;
-    maxKnowledgeChunks: number;
-    maxChunkBytes: number;
-  };
-  queue: {
-    executeJobName: string;
-    cleanupJobName: string;
-    concurrency: number;
-    lockLifetimeMs: number;
-  };
-  limits: {
-    perUserConcurrentRuns: number;
-    perBrandConcurrentRuns: number;
-    perUserDailyRuns: number;
-    perBrandDailyRuns: number;
-  };
-  polling: {
-    minMs: number;
-    maxMs: number;
-  };
-  outbound: {
-    allowedHosts: string[];
-  };
-  diagnostics: {
-    allowAdminDiagnostics: boolean;
-  };
-}
+import { generationDefaults, type GenerationConfig } from './generationDefaults';
+export { validateGenerationConfig, type GenerationConfig } from './generationDefaults';
 
 function envBoolean(name: string, fallback: boolean): boolean {
   const value = process.env[name];
@@ -80,109 +25,53 @@ function envList(name: string, fallback: string[]): string[] {
     : value.split(',').map((item) => item.trim()).filter(Boolean);
 }
 
+const defaults = generationDefaults();
 export const generation: GenerationConfig = {
-  documents: {
-    maxFiles: 5,
-    maxFileBytes: 5 * 1024 * 1024,
-    maxTextBytes: 64_000,
-    maxPages: 200,
-    timeoutMs: 15_000,
-    concurrency: 2,
-  },
-  enabled: envBoolean('sails__generation_enabled', false),
-  adapters: envList('sails__generation_adapters', ['bedrock', 'openrouter', 'fake']),
+  ...defaults,
+  enabled: envBoolean('sails__generation_enabled', defaults.enabled),
+  adapters: envList('sails__generation_adapters', defaults.adapters),
   bootstrap: {
-    enabled: envBoolean('sails__generation_bootstrap_enabled', true),
-    directory: process.env['sails__generation_bootstrap_directory'] ?? 'generation',
+    enabled: envBoolean('sails__generation_bootstrap_enabled', defaults.bootstrap.enabled),
+    directory: process.env['sails__generation_bootstrap_directory'] ?? defaults.bootstrap.directory,
   },
   artifacts: {
-    encryptionKeyRef: process.env['sails__generation_artifacts_encryptionKeyRef'] ?? '',
-    encryptionKeyId: process.env['sails__generation_artifacts_encryptionKeyId'] ?? 'generation-v1',
-    operationalExpiryMinutes: envNumber('sails__generation_artifacts_operationalExpiryMinutes', 120),
-    diagnosticRetentionDays: envNumber('sails__generation_artifacts_diagnosticRetentionDays', 7),
-    maxDiagnosticRetentionDays: 30,
+    encryptionKeyRef: process.env['sails__generation_artifacts_encryptionKeyRef'] ?? defaults.artifacts.encryptionKeyRef,
+    encryptionKeyId: process.env['sails__generation_artifacts_encryptionKeyId'] ?? defaults.artifacts.encryptionKeyId,
+    operationalExpiryMinutes: envNumber('sails__generation_artifacts_operationalExpiryMinutes', defaults.artifacts.operationalExpiryMinutes),
+    diagnosticRetentionDays: envNumber('sails__generation_artifacts_diagnosticRetentionDays', defaults.artifacts.diagnosticRetentionDays),
+    maxDiagnosticRetentionDays: defaults.artifacts.maxDiagnosticRetentionDays,
   },
   provider: {
-    timeoutMs: envNumber('sails__generation_provider_timeoutMs', 90_000),
-    maxRequestBytes: envNumber('sails__generation_provider_maxRequestBytes', 512_000),
-    maxResponseBytes: envNumber('sails__generation_provider_maxResponseBytes', 256_000),
-    maxRetries: envNumber('sails__generation_provider_maxRetries', 1),
+    timeoutMs: envNumber('sails__generation_provider_timeoutMs', defaults.provider.timeoutMs),
+    maxRequestBytes: envNumber('sails__generation_provider_maxRequestBytes', defaults.provider.maxRequestBytes),
+    maxResponseBytes: envNumber('sails__generation_provider_maxResponseBytes', defaults.provider.maxResponseBytes),
+    maxRetries: envNumber('sails__generation_provider_maxRetries', defaults.provider.maxRetries),
   },
   context: {
-    maxTotalBytes: envNumber('sails__generation_context_maxTotalBytes', 256_000),
-    maxFieldBytes: envNumber('sails__generation_context_maxFieldBytes', 16_000),
-    maxKnowledgeChunks: envNumber('sails__generation_context_maxKnowledgeChunks', 40),
-    maxChunkBytes: envNumber('sails__generation_context_maxChunkBytes', 8_000),
+    maxTotalBytes: envNumber('sails__generation_context_maxTotalBytes', defaults.context.maxTotalBytes),
+    maxFieldBytes: envNumber('sails__generation_context_maxFieldBytes', defaults.context.maxFieldBytes),
+    maxKnowledgeChunks: envNumber('sails__generation_context_maxKnowledgeChunks', defaults.context.maxKnowledgeChunks),
+    maxChunkBytes: envNumber('sails__generation_context_maxChunkBytes', defaults.context.maxChunkBytes),
   },
   queue: {
-    executeJobName: 'GenerationRunService-Execute',
-    cleanupJobName: 'GenerationRunService-ExpireArtifacts',
-    concurrency: envNumber('sails__generation_queue_concurrency', 2),
-    lockLifetimeMs: envNumber('sails__generation_queue_lockLifetimeMs', 120_000),
+    ...defaults.queue,
+    concurrency: envNumber('sails__generation_queue_concurrency', defaults.queue.concurrency),
+    lockLifetimeMs: envNumber('sails__generation_queue_lockLifetimeMs', defaults.queue.lockLifetimeMs),
   },
   limits: {
-    perUserConcurrentRuns: envNumber('sails__generation_limits_perUserConcurrentRuns', 2),
-    perBrandConcurrentRuns: envNumber('sails__generation_limits_perBrandConcurrentRuns', 10),
-    perUserDailyRuns: envNumber('sails__generation_limits_perUserDailyRuns', 25),
-    perBrandDailyRuns: envNumber('sails__generation_limits_perBrandDailyRuns', 500),
+    perUserConcurrentRuns: envNumber('sails__generation_limits_perUserConcurrentRuns', defaults.limits.perUserConcurrentRuns),
+    perBrandConcurrentRuns: envNumber('sails__generation_limits_perBrandConcurrentRuns', defaults.limits.perBrandConcurrentRuns),
+    perUserDailyRuns: envNumber('sails__generation_limits_perUserDailyRuns', defaults.limits.perUserDailyRuns),
+    perBrandDailyRuns: envNumber('sails__generation_limits_perBrandDailyRuns', defaults.limits.perBrandDailyRuns),
   },
   polling: {
-    minMs: envNumber('sails__generation_polling_minMs', 1_000),
-    maxMs: envNumber('sails__generation_polling_maxMs', 10_000),
+    minMs: envNumber('sails__generation_polling_minMs', defaults.polling.minMs),
+    maxMs: envNumber('sails__generation_polling_maxMs', defaults.polling.maxMs),
   },
   outbound: {
-    allowedHosts: envList('sails__generation_outbound_allowedHosts', ['openrouter.ai']),
+    allowedHosts: envList('sails__generation_outbound_allowedHosts', defaults.outbound.allowedHosts),
   },
   diagnostics: {
-    allowAdminDiagnostics: envBoolean('sails__generation_diagnostics_allowAdminDiagnostics', false),
+    allowAdminDiagnostics: envBoolean('sails__generation_diagnostics_allowAdminDiagnostics', defaults.diagnostics.allowAdminDiagnostics),
   },
 };
-
-export function validateGenerationConfig(config: GenerationConfig): GenerationConfig {
-  const fail = (message: string): never => {
-    throw new Error(`Invalid generation configuration: ${message}`);
-  };
-  if (config.artifacts.diagnosticRetentionDays < 0 || config.artifacts.diagnosticRetentionDays > config.artifacts.maxDiagnosticRetentionDays) {
-    fail(`diagnosticRetentionDays must be between 0 and ${config.artifacts.maxDiagnosticRetentionDays}`);
-  }
-  const positiveValues: Array<[string, number]> = [
-    ...Object.entries(config.documents).map(([key, value]): [string, number] => [`documents.${key}`, value]),
-    ['operationalExpiryMinutes', config.artifacts.operationalExpiryMinutes],
-    ['provider.timeoutMs', config.provider.timeoutMs],
-    ['provider.maxRequestBytes', config.provider.maxRequestBytes],
-    ['provider.maxResponseBytes', config.provider.maxResponseBytes],
-    ['context.maxTotalBytes', config.context.maxTotalBytes],
-    ['context.maxFieldBytes', config.context.maxFieldBytes],
-    ['context.maxKnowledgeChunks', config.context.maxKnowledgeChunks],
-    ['context.maxChunkBytes', config.context.maxChunkBytes],
-    ['queue.concurrency', config.queue.concurrency],
-    ['queue.lockLifetimeMs', config.queue.lockLifetimeMs],
-    ['limits.perUserConcurrentRuns', config.limits.perUserConcurrentRuns],
-    ['limits.perBrandConcurrentRuns', config.limits.perBrandConcurrentRuns],
-    ['limits.perUserDailyRuns', config.limits.perUserDailyRuns],
-    ['limits.perBrandDailyRuns', config.limits.perBrandDailyRuns],
-    ['polling.minMs', config.polling.minMs],
-    ['polling.maxMs', config.polling.maxMs],
-  ];
-  for (const [name, value] of positiveValues) {
-    if (!Number.isFinite(value) || value <= 0) {
-      fail(`${name} must be positive`);
-    }
-  }
-  if (!Number.isInteger(config.provider.maxRetries) || config.provider.maxRetries < 0) {
-    fail('provider.maxRetries must be a non-negative integer');
-  }
-  if (config.context.maxFieldBytes > config.context.maxTotalBytes || config.context.maxChunkBytes > config.context.maxTotalBytes) {
-    fail('individual context limits must not exceed context.maxTotalBytes');
-  }
-  if (config.polling.maxMs < config.polling.minMs) {
-    fail('polling.maxMs must be greater than or equal to polling.minMs');
-  }
-  if (config.enabled && !config.artifacts.encryptionKeyRef.trim()) {
-    fail('artifacts.encryptionKeyRef is required when generation is enabled');
-  }
-  if (!config.adapters.length) {
-    fail('at least one adapter must be configured');
-  }
-  return config;
-}

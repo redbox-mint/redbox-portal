@@ -1,89 +1,75 @@
-import { expect } from 'chai';
+import assert from 'node:assert/strict';
 import * as sinon from 'sinon';
-import { Controllers } from '../../src/controllers/UserController';
-import { isWebServiceAuthenticated } from '../../src/policies/isWebServiceAuthenticated';
-import { createMockSails } from '../services/testHelper';
+import { mountAuthenticationRoutes } from '../../src/http/express/login';
+import { httpRouteFixture } from '../helpers/httpRouteFixture';
 
-describe('Interactive sign-in lastLogin boundary', () => {
-  const keys = ['sails', 'UsersService', 'BrandingService', 'ConfigService'];
-  let old: any;
-  beforeEach(() => {
-    old = Object.fromEntries(keys.map(key => [key, (global as any)[key]]));
-    (global as any).sails = createMockSails();
-    (global as any).sails.getActions = () => ({ 'user/redirpostlogin': sinon.stub() });
-    (global as any).UsersService = {
-      recordSuccessfulLogin: sinon.stub().resolves(),
-      addUserAuditEvent: sinon.stub().resolves(),
-    };
-    (global as any).BrandingService = { getBrandNameFromReq: () => 'brand', getBrandFromReq: () => ({ id: 'brand-id' }), getPortalFromReq: () => 'rdmp' };
-    (global as any).ConfigService = { getBrand: () => ({ oidc: {} }) };
-  });
-  afterEach(() => {
-    sinon.restore();
-    keys.forEach(key => ((global as any)[key] = old[key]));
-  });
-  for (const [action, strategy, identifier] of [
-    ['localLogin', 'local', ''],
-    ['aafLogin', 'aaf-jwt', ''],
-    ['openidConnectLogin', 'oidc', ''],
-    ['openidConnectLogin', 'oidc-campus', 'campus'],
+describe('Interactive sign-in completion boundary', () => {
+  for (const [path, strategy] of [
+    ['/user/login_local', 'local'],
+    ['/user/login_aaf', 'aaf-jwt'],
+    ['/user/login_oidc', 'oidc'],
+    ['/user/login_oidc?id=campus', 'oidc-campus'],
   ]) {
-    for (const outcome of ['success', 'rejected', 'session-error']) {
-      it(`${strategy}: updates only after successful authentication and session (${outcome})`, async () => {
-        const user = { id: 'signed-in-user', username: 'user', type: strategy };
-        let completion: Promise<unknown> | undefined;
-        let loggedIn = false;
-        const req: any = {
-          body: {},
-          headers: {},
-          session: {},
-          param: () => identifier,
-          logIn: (_user: unknown, cb: (err?: Error) => Promise<unknown>) => {
-            loggedIn = outcome === 'success';
-            completion = cb(outcome === 'session-error' ? new Error('session failed') : undefined);
-          },
-        };
-        const persist = (global as any).UsersService.recordSuccessfulLogin;
-        persist.callsFake(async () => {
-          expect(loggedIn).to.equal(true);
+    for (const outcome of ['success', 'rejected', 'session-error', 'save-error', 'audit-error', 'timestamp-error']) {
+      it(`${strategy}: publishes login only after authentication and session save (${outcome})`, async () => {
+        const actor = { id: 'signed-in-user', username: 'user', type: strategy, roles: [{ brandId: 'b' }] };
+        const result = { id: actor.id };
+        const audit = sinon.stub().resolves();
+        const recordSuccessfulLogin = sinon.stub().resolves();
+        if (outcome === 'audit-error') audit.rejects(new Error('private audit failure'));
+        if (outcome === 'timestamp-error') recordSuccessfulLogin.rejects(new Error('private timestamp failure'));
+        const failure = sinon.stub().resolves();
+        const authenticate = sinon.stub().callsFake((_name, done) => () =>
+          done(null, outcome === 'rejected' ? false : result));
+        const save = sinon.stub().callsFake(done => done(outcome === 'save-error' ? new Error('save failed') : undefined));
+        const destroy = sinon.stub().callsFake(done => done());
+        const logIn = sinon.stub().callsFake((_user, done) =>
+          done(outcome === 'session-error' ? new Error('session failed') : undefined));
+        const f = await httpRouteFixture((router, input) => {
+          router.use((req, _res, next) => {
+            Object.assign(req, { logIn, session: { branding: 'default', portal: 'rdmp', save, destroy } });
+            next();
+          });
+          mountAuthenticationRoutes(router, {
+            recordSuccessfulLogin, passport: { authenticate }, identity: { session: sinon.stub().resolves(actor),
+              profile: sinon.stub().resolves({ id: actor.id }) } as any,
+            defaultBrand: 'default', defaultPortal: 'rdmp', validContext: () => true,
+            brandId: () => 'b', postLoginPath: () => '/home', audit, loginFailure: failure, csrf: input.csrf.protect,
+          });
         });
-        (global as any).sails.config.passport = {
-          authenticate: (name: string, cb: Function) => {
-            expect(name).to.equal(strategy);
-            return () => cb(null, outcome === 'rejected' ? false : user, { message: 'Rejected' });
-          },
-        };
-        const res: any = {
-          send: sinon.stub(),
-          forbidden: sinon.stub(),
-          serverError: sinon.stub(),
-          redirect: sinon.stub(),
-        };
-        const controller = new Controllers.User();
-        sinon.stub(controller as any, 'sendResp');
-        (controller as any)[action](req, res);
-        await completion;
-        expect(persist.callCount).to.equal(outcome === 'success' ? 1 : 0);
-        if (outcome === 'success') expect(persist.firstCall.args).to.deep.equal([user]);
+        try {
+          const response = await fetch(f.url + path, {
+            redirect: 'manual', method: strategy.startsWith('oidc') ? 'GET' : 'POST',
+            headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+            body: strategy.startsWith('oidc') ? undefined : JSON.stringify({ username: 'user', password: 'fixture', assertion: 'fixture' }),
+          });
+          await response.arrayBuffer();
+          sinon.assert.calledOnceWithExactly(authenticate, strategy, sinon.match.func);
+          const saved = ['success', 'audit-error', 'timestamp-error'].includes(outcome);
+          assert.equal(audit.callCount, saved ? 1 : 0);
+          assert.equal(recordSuccessfulLogin.callCount, outcome === 'success' || outcome === 'timestamp-error' ? 1 : 0);
+          if (recordSuccessfulLogin.called) {
+            sinon.assert.calledOnceWithExactly(recordSuccessfulLogin, sinon.match.same(result));
+            sinon.assert.callOrder(logIn, save, audit, recordSuccessfulLogin);
+          }
+          assert.equal(failure.callCount, outcome === 'success' ? 0 : 1);
+          assert.equal(logIn.callCount, outcome === 'rejected' ? 0 : 1);
+          assert.equal(save.callCount, saved || outcome === 'save-error' ? 1 : 0);
+          if (outcome === 'success') {
+            assert.equal(response.status, 302);
+            sinon.assert.callOrder(logIn, save, audit);
+            sinon.assert.calledOnceWithExactly(audit, 'login', actor, sinon.match.object);
+          } else if (outcome === 'rejected') {
+            assert.equal(response.status, strategy === 'local' ? 200 : 403);
+          } else {
+            assert.equal(response.status, 500);
+            sinon.assert.calledOnce(destroy);
+            assert.ok(response.headers.get('set-cookie')?.startsWith('redbox.v6.sid=;'));
+          }
+        } finally {
+          await f.close();
+        }
       });
     }
   }
-
-  it('bearer API-key authentication never records a sign-in', () => {
-    (global as any).sails.config.passport = {
-      authenticate: (strategy: string, cb: Function) => {
-        expect(strategy).to.equal('bearer');
-        return () => cb(null, { id: 'api-user' }, {});
-      },
-    };
-    const next = sinon.stub();
-    isWebServiceAuthenticated({ isAuthenticated: () => false } as any, {} as any, next);
-    expect(next.calledOnce).to.equal(true);
-    expect((global as any).UsersService.recordSuccessfulLogin.called).to.equal(false);
-  });
-
-  it('an existing session request never records a sign-in', () => {
-    isWebServiceAuthenticated({ isAuthenticated: () => true } as any, {} as any, sinon.stub());
-    expect((global as any).UsersService.recordSuccessfulLogin.called).to.equal(false);
-  });
 });
