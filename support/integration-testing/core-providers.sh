@@ -5,6 +5,7 @@ umask 077
 set +x
 test "$CI" = true
 test "$(node -v)" = "v$(cat ../../.nvmrc)"
+node ../../support/integration-testing/core-discovery.cjs
 test -s ../../test/bruno/node_modules/@usebruno/cli/bin/bru.js
 test -s dist/index.js
 test -s ../sails-hook-redbox-storage-mongo/dist/persistence/PrismaStorage.js

@@ -3,6 +3,16 @@ const assert = require('node:assert/strict');
 const path = require('node:path');
 const { globSync } = require('node:fs');
 
+function expectedTestFiles() {
+  const files = new Set(globSync('test/**/*.test.ts'));
+  assert.equal(files.size, 662, 'Review changes to the Core discovery inventory');
+  assert(files.delete('test/logger.test.ts')); // shared stub factory
+  return files;
+}
+
+// Check the inventory before provisioning services as well as after the suite runs.
+if (require.main === module) expectedTestFiles();
+
 // Only absent optional external artifacts and the
 // separately enforced isolated Prisma pass may be pending here.
 const optional = new Map(Object.entries({
@@ -18,9 +28,7 @@ if (process.env.REDBOX_ANGULAR_BROWSER_OUTPUT) optional.delete('test/config/http
 if (process.env.SCU_EMAIL_REPO) optional.delete('test/services/EmailTemplateCompatibility.test.ts');
 exports.mochaHooks = {
   afterAll() {
-    const expected = new Set(globSync('test/**/*.test.ts'));
-    assert.equal(expected.size, 661, 'Review changes to the Core discovery inventory');
-    assert(expected.delete('test/logger.test.ts')); // shared stub factory
+    const expected = expectedTestFiles();
     const prisma = 'test/integration/PrismaPersistence.test.ts';
     let isolated = 0;
     const seen = new Set();
