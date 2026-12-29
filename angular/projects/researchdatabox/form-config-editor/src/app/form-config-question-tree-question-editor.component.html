@@ -1,0 +1,191 @@
+<section class="qt-question-editor" (focusin)="reveal($event)" aria-labelledby="qt-edit-title">
+  <header class="qt-edit-header">
+    @if (narrow) {
+      <div class="qt-edit-actions">
+        <button type="button" class="fc-link" (click)="closed.emit()">← Back to flow</button>
+        <span class="qt-health-pill" [class.qt-danger]="tree.issues.length || invalid">
+          {{ tree.issues.length || invalid ? issueCount(tree.issues.length + (invalid ? 1 : 0)) : '✓ ' + tree.questions.length + ' valid' }}
+        </span>
+        <button type="button" (click)="closeBuilder.emit()">Close builder</button>
+      </div>
+    }
+    <div class="qt-edit-title">
+      <h3 id="qt-edit-title" tabindex="-1">Edit Q{{ question.index + 1 }}</h3>
+      @if (narrow) {
+        <button type="button" class="qt-primary" [attr.aria-disabled]="!changeCount || null" (click)="changeCount && review.emit()">
+          Review changes ({{ changeCount }})
+        </button>
+      } @else { <button type="button" (click)="closed.emit()">Close panel</button> }
+    </div>
+    @if (tab === 'rules') { <p>{{ question.prompt }}</p> }
+    <nav class="qt-edit-actions" aria-label="Question editor views">
+      <button id="qt-question-tab-question" type="button" [attr.aria-current]="tab === 'question' ? 'page' : null"
+        (click)="show('question')">Question and answers</button>
+      <button id="qt-question-tab-rules" type="button" [attr.aria-current]="tab === 'rules' ? 'page' : null"
+        (click)="show('rules')">Rules</button>
+    </nav>
+  </header>
+  <div class="qt-editor-scroll" role="region" aria-label="Question editor settings" tabindex="0">
+    @if (tab === 'rules') {
+      <form-config-question-tree-rule-editor [question]="question" [tree]="tree" [rule]="copy.ruleFor(current)"
+        (changed)="setRule($event.rule, $event.message, $event.advanced)" />
+    } @else {
+      <div class="qt-edit-stack">
+        <div class="qt-field">
+          <label for="qt-question-prompt">Prompt</label>
+          <textarea id="qt-question-prompt" rows="2" [value]="question.prompt"
+            (change)="suggestId()" (input)="setPrompt($any($event.target).value)" aria-describedby="qt-question-key"></textarea>
+          <p class="fc-muted" id="qt-question-key">Translation key <code>{{ question.promptKey }}</code></p>
+          @if (current.label && !current.label.startsWith('@') && copy.hasTranslation(current.labelKey)) {
+            <button type="button" class="fc-link" (click)="setPrompt(); focus('qt-question-prompt')">Use translation again</button>
+          }
+        </div>
+        <details>
+          <summary>Help text</summary>
+          <div class="qt-field">
+            <label for="qt-question-help">Help text</label>
+            <textarea id="qt-question-help" rows="3" [value]="question.help" (input)="setHelp($any($event.target).value)"></textarea>
+            <p class="fc-muted">Translation key <code>{{ question.helpKey }}</code></p>
+            @if (current.help !== undefined && copy.hasTranslation(current.helpKey)) {
+              <button type="button" class="fc-link" (click)="setHelp(); focus('qt-question-help')">Use help translation again</button>
+            }
+          </div>
+        </details>
+        <div class="qt-field">
+          <label for="qt-question-id">Question ID</label>
+          <input id="qt-question-id" [value]="current.id" (change)="rename($any($event.target).value)"
+            [attr.aria-invalid]="idIssue ? 'true' : null" [attr.aria-describedby]="idIssue ? 'qt-question-id-issue' : null" />
+          @if (idIssue) { <p class="qt-control-errors" id="qt-question-id-issue">{{ idIssue }}</p> }
+        </div>
+        <fieldset class="qt-selection">
+          <legend>Selection</legend>
+          <div class="qt-selection-grid">
+            <label>Mode
+              <select [value]="current.answersMax === 1 ? 'single' : 'multi'" (change)="mode($any($event.target).value === 'multi')">
+                <option value="single">Single</option><option value="multi" [disabled]="current.answers.length < 2">Multi</option>
+              </select>
+            </label>
+            <label>Minimum
+              <input type="number" min="1" step="1" [value]="current.answersMin" (input)="bounds('answersMin', $any($event.target))"
+                [attr.aria-invalid]="rangeIssue ? 'true' : null" [attr.aria-describedby]="rangeIssue ? 'qt-selection-issue' : null" />
+            </label>
+            <label>Maximum
+              <input type="number" min="1" step="1" [value]="current.answersMax" (input)="bounds('answersMax', $any($event.target))"
+                [attr.aria-invalid]="rangeIssue ? 'true' : null" [attr.aria-describedby]="rangeIssue ? 'qt-selection-issue' : null" />
+            </label>
+          </div>
+          @if (rangeIssue) { <p class="qt-control-errors" id="qt-selection-issue">{{ rangeIssue }}</p> }
+          @if (singleWarning) { <p class="qt-warning-note">A follow-up uses “Is only” with several answers. A single answer cannot match it.</p> }
+        </fieldset>
+        <section aria-labelledby="qt-answer-title">
+          <h4 id="qt-answer-title">Answers ({{ question.answers.length }})</h4>
+          <ol class="qt-answer-list">
+            @for (definition of current.answers; track definition; let row = $index) {
+              @let answer = question.answers[row];
+              @let opens = answerFollowUps(answer.value);
+              <li>
+                <details [open]="answerRows.has(row)" (toggle)="toggleRow(row, $event)">
+                  <summary [id]="'qt-answer-summary-' + row">
+                    <strong>{{ short(answer.label) }}</strong>
+                    @if (answer.outcomeLabel) { <span class="qt-answer-pill">{{ answer.outcomeLabel }}</span> }
+                    @for (tag of answer.tags; track $index) { <span class="qt-answer-tag">{{ tag }}</span> }
+                    @if (opens) { <span class="qt-opens">Opens {{ opens }}</span> }
+                  </summary>
+                  <div class="qt-edit-stack qt-answer-fields">
+                    @if (short(answer.label) !== answer.label) { <p>{{ answer.label }}</p> }
+                    <label>Answer label
+                      <textarea rows="2" [id]="'qt-answer-label-' + row" [value]="answer.label"
+                        (input)="setAnswerLabel(row, $any($event.target).value)"></textarea>
+                    </label>
+                    @if (definition.label && !definition.label.startsWith('@') && copy.hasTranslation(definition.labelKey)) {
+                      <button type="button" class="fc-link" (click)="setAnswerLabel(row); focus('qt-answer-label-' + row)">Use answer translation again</button>
+                    }
+                    <div class="qt-answer-options">
+                      <div class="qt-field">
+                        <label>Stored value
+                          <input #stored [value]="answer.value" (change)="renameAnswer(row, stored.value)"
+                            [attr.aria-invalid]="answerIssues.has(row) ? 'true' : null"
+                            [attr.aria-describedby]="answerIssues.has(row) ? 'qt-answer-issue-' + row :
+                              answer.value !== answer.value.trim() ? 'qt-answer-space-' + row : null" />
+                        </label>
+                        @if (answer.value !== answer.value.trim()) {
+                          <p class="qt-warning-note" [id]="'qt-answer-space-' + row">Leading or trailing spaces can prevent a match.</p>
+                          <button class="fc-link" type="button" (click)="stored.focus(); renameAnswer(row, answer.value.trim())">Trim spaces</button>
+                        }
+                      </div>
+                      <div class="qt-field">
+                        <label [for]="'qt-answer-outcome-' + row">Outcome</label>
+                        <select [id]="'qt-answer-outcome-' + row" [value]="answer.outcome ?? ''" (change)="setOutcome(row, $any($event.target).value)">
+                          <option value="">No outcome</option>
+                          @if (answer.outcome && !outcomeExists(answer.outcome)) { <option [value]="answer.outcome" selected>{{ answer.outcome }} (missing)</option> }
+                          @for (outcome of copy.outcomes; track $index) {
+                            <option [value]="outcome.value" [selected]="answer.outcome === outcome.value">{{ tree.outcomeLabel(outcome.value, outcome.label) }}</option>
+                          }
+                        </select>
+                      </div>
+                      @for (item of metadata; track item[0]; let group = $index) {
+                        @let value = definition.meta?.[item[0]] ?? '';
+                        @let control = 'qt-answer-tag-' + row + '-' + group;
+                        <div class="qt-field">
+                          <label [for]="control">{{ item[0] === 'metadataTag' ? 'Metadata tag' : item[0] + ' tag' }}</label>
+                          <select [id]="control" [value]="value" (change)="setTag(row, item[0], $any($event.target).value)">
+                            <option value="">No tag</option>
+                            @if (value && !tagExists(item[1], value)) { <option [value]="value" selected>{{ value }} (missing)</option> }
+                            @for (tag of item[1] | keyvalue; track tag.key) {
+                              <option [value]="tag.key" [selected]="value === tag.key">{{ metaLabel(item[0], tag.key) }}</option>
+                            }
+                          </select>
+                        </div>
+                      }
+                    </div>
+                    @if (!answer.outcome && metadata.length) {
+                      <p class="fc-muted">Tags are recorded only when this answer also has an outcome.</p>
+                    }
+                    @if (answerIssues.get(row); as issue) { <p class="qt-control-errors" [id]="'qt-answer-issue-' + row">{{ issue }}</p> }
+                    <div class="qt-edit-actions">
+                      <button type="button" [attr.aria-disabled]="row === 0 || invalid || null" (click)="moveAnswer(row, -1)">Move up</button>
+                      <button type="button" [attr.aria-disabled]="row === question.answers.length - 1 || invalid || null" (click)="moveAnswer(row, 1)">Move down</button>
+                      <button type="button" class="fc-link qt-danger" (click)="removeAnswer(row)">Delete answer</button>
+                    </div>
+                  </div>
+                </details>
+              </li>
+            }
+          </ol>
+        </section>
+        @if (followUp) {
+          <fieldset class="qt-rule-group">
+            <legend>Any of these answers opens the follow-up</legend>
+            @for (answer of question.answers; track $index) {
+              <label class="fc-inline"><input type="checkbox" [id]="'qt-follow-answer-' + $index"
+                [checked]="followAnswers.has(answer.value)" (change)="chooseAnswer(answer.value, $any($event.target).checked)" /> {{ answer.label }}</label>
+            }
+            <div class="qt-edit-actions">
+              <button type="button" (click)="openFollowUp()">Cancel</button>
+              <button type="button" class="qt-primary" [attr.aria-disabled]="!followAnswers.size || invalid || null" (click)="addFollowUp()">Add follow-up</button>
+            </div>
+          </fieldset>
+        }
+        <details>
+          <summary>Question actions</summary>
+          <div class="qt-edit-actions">
+            <button type="button" (click)="moveQuestion(-1)" [attr.aria-disabled]="question.index === 0 || invalid || null">Move question up</button>
+            <button type="button" (click)="moveQuestion(1)" [attr.aria-disabled]="question.index === tree.questions.length - 1 || invalid || null">Move question down</button>
+            <button type="button" class="fc-link qt-danger" (click)="deleteQuestion.emit()">Delete question</button>
+          </div>
+        </details>
+        @if (question.issues.length) {
+          <ul class="qt-control-errors" aria-label="Question validation issues">
+            @for (issue of question.issues; track $index) { <li>{{ issue }}</li> }
+          </ul>
+        }
+      </div>
+    }
+  </div>
+  @if (tab === 'question') {
+    <footer class="qt-edit-footer qt-edit-actions">
+      <button id="qt-add-answer" type="button" (click)="addAnswer()">+ Answer</button>
+      <button id="qt-open-followup" type="button" [attr.aria-expanded]="followUp" (click)="openFollowUp()">+ Follow-up</button>
+    </footer>
+  }
+</section>

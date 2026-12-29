@@ -1,0 +1,162 @@
+<form novalidate (submit)="$event.preventDefault(); check()">
+  @if (review; as proposed) {
+    <h3 class="fc-special-review" tabindex="-1" [id]="controlId + '-review'">Review lookup changes</h3>
+    <ul>
+      @for (item of proposed.summary; track $index) { <li>{{ item }}</li> }
+    </ul>
+    <div class="fc-special-actions">
+      <button type="button" (click)="back()">Back</button>
+      <button type="button" (click)="closed.emit()">Cancel</button>
+      <button type="button" class="fc-primary" (click)="apply()" [disabled]="stale || editor.workbenchDisabled">Apply changes</button>
+    </div>
+  } @else if (custom) {
+    <p class="fc-muted">This lookup uses a display template or custom selection settings. Inspect its saved settings in Advanced / Raw JSON.</p>
+    <div><button type="button" [id]="controlId + '-source'" (click)="closed.emit()">Close lookup editor</button></div>
+  } @else {
+    <fieldset [disabled]="working || stale || editor.workbenchDisabled" [id]="controlId + '-source'" tabindex="-1">
+      <legend>Source type</legend>
+      <div class="fc-special-options">
+        @for (entry of sources; track entry[0]) {
+          <div>
+            <label class="fc-special-option">
+              <input type="radio" name="lookup-source" [value]="entry[0]" [checked]="source === entry[0]"
+                [attr.aria-describedby]="controlId + '-hint-' + entry[0]" (change)="changeSource(entry[0])">{{ entry[1] }}
+            </label>
+            <p class="fc-muted" [id]="controlId + '-hint-' + entry[0]">{{ entry[2] }}</p>
+          </div>
+        }
+      </div>
+    </fieldset>
+    @if (source && source !== 'static') {
+      <label>Lookup source
+        <select [ngModelOptions]="{ standalone: true }" [ngModel]="sourceId" (ngModelChange)="changeProvider($event)" [disabled]="working || stale">
+          <option value="">Choose a source</option>
+          @if (sourceId && !provider) { <option [value]="sourceId">{{ sourceId }} (unavailable)</option> }
+          @for (entry of providers; track entry[0]) {
+            <option [value]="entry[0]">{{ entry[1].name }}{{ entry[1].available === false ? ' (unavailable)' : '' }}</option>
+          }
+        </select>
+      </label>
+      @if (sourceId && (!provider || provider.available === false)) {
+        <p class="fc-muted">Choose an available source before applying these settings.</p>
+      } @else if (provider && !fields.length) {
+        <p class="fc-muted">This provider has no declared result fields. Use Advanced / Raw JSON to inspect its mapping, or choose another source.</p>
+      }
+    }
+    @if (source === 'static') {
+      <fieldset [disabled]="working || stale">
+        <legend>Fixed suggestions</legend>
+        @for (option of options; track $index) {
+          <div class="fc-special-row">
+            <div class="fc-special-grid">
+              <label>Label {{ $index + 1 }}
+                <input [id]="controlId + '-option-' + $index" [value]="optionText(option, 'label')" (input)="editOption($index, 'label', $any($event.target).value)">
+              </label>
+              <label>Stored code {{ $index + 1 }}
+                <input [id]="controlId + '-option-value-' + $index" [value]="optionText(option, 'value')" (input)="editOption($index, 'value', $any($event.target).value)">
+              </label>
+            </div>
+            <button type="button" (click)="removeOption($index)" [attr.aria-label]="'Remove suggestion ' + ($index + 1)">Remove suggestion</button>
+          </div>
+        }
+        <button type="button" (click)="addOption()">Add suggestion</button>
+      </fieldset>
+    }
+    @if (fields.length) {
+      <div class="fc-special-grid">
+        <label>Show in suggestions
+          <select [ngModelOptions]="{ standalone: true }" [ngModel]="labelPath" (ngModelChange)="labelPath = $event; issue = ''" [disabled]="!mappedSource || working || stale">
+            @if (!fields.some(hasLabel)) { <option [value]="labelPath">Custom label field</option> }
+            @for (field of fields; track field[0]) {
+              @if (mappedSource || field[0] === 'label') { <option [value]="field[0]">{{ field[1] }}</option> }
+            }
+          </select>
+        </label>
+        <label>Store as the answer
+          <select [id]="controlId + '-answer'" [ngModelOptions]="{ standalone: true }" [ngModel]="answerChoice" (ngModelChange)="chooseAnswer($event)" [disabled]="working || stale"
+            [attr.aria-describedby]="controlId + '-answer-example'">
+            @if (storage === 'custom') { <option value="custom">Custom answer shape</option> }
+            @if (storage === 'value' && !storageFields.some(hasStoredField)) { <option [value]="answerChoice">Custom saved field</option> }
+            @for (field of storageFields; track field[0]) {
+              <option [value]="'field:' + field[0]">{{ field[1] }} (text)</option>
+            }
+            <option value="object">Label, value and source type</option>
+            <option value="mapped">Choose saved fields</option>
+          </select>
+        </label>
+      </div>
+      @if (storage === 'object' || storage === 'mapped') {
+        <label>{{ storage === 'object' ? 'Value saved with the label' : 'Result field used for the selected value' }}
+          <select [ngModelOptions]="{ standalone: true }" [ngModel]="valuePath" (ngModelChange)="valuePath = $event; issue = ''"
+            [disabled]="!mappedSource || working || stale" [attr.aria-describedby]="controlId + '-answer-example'">
+            @if (!storageFields.some(hasStoredField)) { <option [value]="valuePath">{{ valuePath || 'Choose a field' }}</option> }
+            @for (field of storageFields; track field[0]) {
+              <option [value]="field[0]">{{ field[1] }}</option>
+            }
+          </select>
+        </label>
+      }
+      <p class="fc-muted" [id]="controlId + '-answer-example'">{{ answerExample }}</p>
+      @if (storage === 'mapped') {
+        @if (!mapping.some(hasValueMapping)) {
+          <p class="fc-muted">Used to recognise the chosen suggestion. ReDBox saves it only if a saved field maps Value.</p>
+        }
+        <fieldset [disabled]="working || stale">
+          <legend>Saved fields</legend>
+          @for (row of mapping; track row) {
+            <div class="fc-special-row">
+              <div class="fc-special-grid">
+                <label>Saved name {{ $index + 1 }}
+                  <input [value]="row.key" (input)="row.key = $any($event.target).value; issue = ''">
+                </label>
+                <label>Result field {{ $index + 1 }}
+                  <select [ngModelOptions]="{ standalone: true }" [ngModel]="row.path" (ngModelChange)="row.path = $event; issue = ''">
+                    @if (!knownField(row.path)) { <option [value]="row.path">Custom result field</option> }
+                    @for (field of objectFields; track field[0]) { <option [value]="field[0]">{{ field[1] }}</option> }
+                  </select>
+                </label>
+              </div>
+              <button type="button" (click)="mapping.splice($index, 1); issue = ''" [attr.aria-label]="'Remove saved field ' + ($index + 1)">Remove saved field</button>
+            </div>
+          }
+          <button type="button" (click)="mapping.push({key: '', path: 'value'}); issue = ''">Add saved field</button>
+        </fieldset>
+      }
+    }
+    <div class="fc-special-grid">
+      <label>Minimum characters
+        <input type="number" min="0" step="1" [attr.aria-describedby]="searchGuidance ? controlId + '-search-guidance' : null" [value]="minimum" (input)="minimum = $any($event.target).value; issue = ''" [disabled]="working || stale">
+      </label>
+      <label>Typed answers
+        <select [ngModelOptions]="{ standalone: true }" [ngModel]="selection || !canType ? 'choose' : 'text'" (ngModelChange)="selection = $event === 'choose'; issue = ''"
+          [disabled]="!canType || working || stale" [attr.aria-describedby]="controlId + '-typed-note'">
+          <option value="text">Allow free text</option>
+          <option value="choose">Require a suggestion</option>
+        </select>
+      </label>
+    </div>
+    <p class="fc-muted" [id]="controlId + '-typed-note'">{{ typedNote }}</p>
+    @if (searchGuidance; as guidance) {
+      <p class="fc-muted" [id]="controlId + '-search-guidance'">{{ guidance }}</p>
+    }
+    <details>
+      <summary>Try in Preview</summary>
+      <p>Apply the settings, then open Edit Preview. Type at least the minimum number of characters, choose a suggestion and inspect Sample JSON.</p>
+      <p>Search sources use sample suggestions in Preview, including vocabulary search. Fixed vocabulary choice fields load real entries, and fixed suggestions use the options entered here.</p>
+      <button type="button" (click)="preview()" [disabled]="working">Open Preview</button>
+    </details>
+    <div class="fc-special-actions">
+      <button type="button" (click)="closed.emit()">Cancel</button>
+      <button type="submit" class="fc-primary" [disabled]="working || stale || editor.workbenchDisabled">Review changes</button>
+    </div>
+  }
+  @if (working) { <p role="status">Checking the proposed settings…</p> }
+  <p class="fc-inline-error fc-special-feedback" role="alert" tabindex="-1" [id]="controlId + '-issue'">{{ issue || (stale ? 'The draft changed. Reopen the editor for the current settings.' : '') }}</p>
+</form>
+
+@if (issue && issueFinding?.code === 'lookup-shape-view-template') {
+  <div class="fc-special-actions">
+    <button type="button" class="fc-primary" (click)="focusStorage()">Go to Store as the answer</button>
+    <button #templateButton type="button" (click)="showViewTemplate(templateButton)">Show View template in Raw JSON</button>
+  </div>
+}

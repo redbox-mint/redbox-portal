@@ -1,0 +1,49 @@
+:host {
+  display: block;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+form, label:not(.fc-special-option) {
+  display: grid;
+  gap: .35rem;
+  min-width: 0;
+}
+
+form { gap: .85rem; margin-block: .7rem; }
+form p, form ul { margin-block: .25rem; }
+form ul { padding-inline-start: 1.35rem; }
+
+fieldset {
+  min-inline-size: 0;
+  border: 1px solid var(--dc-border);
+  border-radius: .45rem;
+  padding: .5rem .7rem .7rem;
+}
+
+legend { float: none; width: auto; padding-inline: .25rem; margin: 0; font-size: inherit; font-weight: 600; }
+
+.fc-special-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 190px), 1fr));
+  gap: .65rem;
+}
+
+.fc-special-options, .fc-special-actions { display: flex; gap: .45rem .9rem; flex-wrap: wrap; }
+.fc-special-option { display: inline-flex; align-items: center; gap: .45rem; min-block-size: 28px; }
+.fc-special-option input { flex: 0 0 auto; }
+.fc-special-actions { margin-block-start: .4rem; }
+.fc-special-actions button { max-inline-size: 100%; white-space: normal; }
+
+input:not([type=checkbox], [type=radio]), select, textarea { inline-size: 100%; min-inline-size: 0; }
+.fc-special-row { display: grid; gap: .5rem; align-items: end; margin-block: .55rem; }
+.fc-special-row button { justify-self: start; }
+.fc-special-feedback:empty { display: none; }
+.fc-special-review { scroll-margin-block: 6rem; }
+
+
+.fc-special-option:has(input:disabled) { color: var(--dc-text-muted); cursor: default; }
+.fc-special-option-help { margin-inline-start: 2rem; }
+@media (forced-colors: active) {
+  .fc-special-option:has(input:disabled) { color: GrayText; }
+}

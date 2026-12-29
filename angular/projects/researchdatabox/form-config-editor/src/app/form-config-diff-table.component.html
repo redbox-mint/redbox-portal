@@ -1,0 +1,40 @@
+<colgroup>
+  <col class="fc-diff-path" />
+  <col />
+  <col />
+</colgroup>
+<thead>
+  <tr>
+    <th scope="col">Location</th>
+    <th scope="col">Before</th>
+    <th scope="col">Draft</th>
+  </tr>
+</thead>
+<tbody>
+  @for (change of diff; track change.pointer) {
+    <tr>
+      <th scope="row">
+        @if (change.owner; as owner) {
+          {{ editor.arrangementLabel(owner) }}{{ change.property ? ' › ' + change.property : '' }}
+          <small><code>{{ change.pointer }}</code></small>
+        } @else {
+          <code>{{ change.pointer }}</code>
+        }
+      </th>
+      <td>
+        @if (change.before) {
+          <pre>{{ change.before }}</pre>
+        } @else {
+          <span class="fc-muted">(not set)</span>
+        }
+      </td>
+      <td>
+        @if (change.after) {
+          <pre>{{ change.after }}</pre>
+        } @else {
+          <span class="fc-muted">(not set)</span>
+        }
+      </td>
+    </tr>
+  }
+</tbody>

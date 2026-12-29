@@ -1,0 +1,134 @@
+<div class="qt-assets">
+  <section class="qt-asset-card" aria-labelledby="qt-outcome-title">
+    <header>
+      <div class="qt-edit-title">
+        <h3 id="qt-outcome-title">Outcome ladder</h3>
+        <button id="qt-add-outcome" type="button" (click)="begin('outcome')">+ Outcome</button>
+      </div>
+      <p>The highest triggered outcome wins.</p>
+      <button type="button" class="fc-link qt-tag-jump" (click)="focus('qt-metadata-group')">Go to tag manager</button>
+    </header>
+    <div class="qt-assets-body">
+      @if (creating === 'outcome') {
+        <ng-container [ngTemplateOutlet]="newAsset" [ngTemplateOutletContext]="{ label: 'Add outcome', showLabel: true }" />
+      }
+      <div class="qt-edit-title fc-muted"><span>Lowest priority</span><span>Highest priority ↓</span></div>
+      <ol class="qt-assets-list">
+        @for (outcome of copy.outcomes; track outcome; let row = $index) {
+          @let name = tree.outcomeLabel(outcome.value, outcome.label);
+          @let usage = uses(outcome.value);
+          <li>
+            <div class="qt-asset-row">
+              <div><strong>{{ row + 1 }}. {{ name }}</strong>
+                <button type="button" class="fc-link" [attr.aria-expanded]="expanded(outcome.value)"
+                  (click)="toggleUse(outcome.value)">{{ usageLabel(usage) }}<span class="fc-sr-only"> using {{ name }}</span></button>
+              </div>
+              <div class="qt-edit-actions">
+                <button type="button" [id]="'qt-outcome-' + row + '-up'" [attr.aria-label]="'Move ' + name + ' up'"
+                  [attr.aria-disabled]="row === 0 || null" (click)="move(row, -1)">↑</button>
+                <button type="button" [id]="'qt-outcome-' + row + '-down'" [attr.aria-label]="'Move ' + name + ' down'"
+                  [attr.aria-disabled]="row === copy.outcomes.length - 1 || null" (click)="move(row, 1)">↓</button>
+                <button type="button" [id]="'qt-outcome-rename-' + row" (click)="rename(outcome.value, name)">Rename<span class="fc-sr-only"> {{ name }}</span></button>
+                <button type="button" class="fc-link qt-danger" (click)="review.emit({ value: outcome.value, kind: 'delete' })">Delete<span class="fc-sr-only"> {{ name }}</span></button>
+              </div>
+            </div>
+            @if (editing?.value === outcome.value && editing?.group === undefined) {
+              <ng-container [ngTemplateOutlet]="renameAsset" [ngTemplateOutletContext]="{ label: 'Outcome label' }" />
+            }
+            @if (expanded(outcome.value)) { <ng-container [ngTemplateOutlet]="usedBy" [ngTemplateOutletContext]="{ $implicit: usage }" /> }
+          </li>
+        } @empty { <li>No configured outcomes.</li> }
+      </ol>
+    </div>
+  </section>
+
+  <section class="qt-asset-card" aria-labelledby="qt-tag-title">
+    <header>
+      <div class="qt-edit-title">
+        <h3 id="qt-tag-title">Tag manager</h3>
+        <button id="qt-add-tag" type="button" (click)="begin(selectedGroup ? 'tag' : 'group')">+ Tag</button>
+      </div>
+      <p>{{ tree.tagCount }} tags in {{ groups.length }} {{ groups.length === 1 ? 'metadata group' : 'metadata groups' }}</p>
+    </header>
+    <div class="qt-assets-body qt-edit-stack">
+      <div class="qt-tag-filter">
+        <label>Metadata group
+          <select id="qt-metadata-group" [value]="selectedGroup ?? ''" (change)="group = $any($event.target).value">
+            @if (!groups.length) { <option value="">No groups</option> }
+            @for (item of groups; track item) { <option [value]="item" [selected]="item === selectedGroup">{{ item }}</option> }
+          </select>
+        </label>
+        <label>Search tags <input type="search" [value]="search" (input)="search = $any($event.target).value" /></label>
+      </div>
+      <div class="qt-edit-actions">
+        <button type="button" (click)="begin('group')">+ Metadata group</button>
+        @if (selectedGroup; as groupName) {
+          <button type="button" class="fc-link qt-danger" (click)="review.emit({ group: groupName, value: groupName, kind: 'group' })">Delete metadata group</button>
+        }
+      </div>
+      @if (creating && creating !== 'outcome') {
+        <ng-container [ngTemplateOutlet]="newAsset" [ngTemplateOutletContext]="{
+          label: creating === 'group' ? 'Add metadata group' : 'Add tag', showLabel: creating === 'tag' }" />
+      }
+      <p class="fc-muted">{{ tags.length }} of {{ allTags.length }} tags</p>
+      <ul class="qt-assets-list qt-tags-list">
+        @for (item of tags; track item[0]; let row = $index) {
+          @let groupName = selectedGroup!;
+          @let value = item[0];
+          @let name = tree.tagLabel(groupName, value);
+          @let usage = uses(value, groupName);
+          <li>
+            <div class="qt-asset-row">
+              <div><strong>{{ name }}</strong><code>{{ value }}</code>
+                <button type="button" class="fc-link" [attr.aria-expanded]="expanded(value, groupName)"
+                  (click)="toggleUse(value, groupName)">{{ usageLabel(usage) }}<span class="fc-sr-only"> using {{ name }}</span></button>
+              </div>
+              <div class="qt-edit-actions">
+                <button type="button" [id]="'qt-tag-rename-' + row" (click)="rename(value, name, groupName)">Rename<span class="fc-sr-only"> {{ name }}</span></button>
+                <button type="button" (click)="review.emit({ group: groupName, value, kind: 'value' })">Change value<span class="fc-sr-only"> for {{ name }}</span></button>
+                <button type="button" class="fc-link qt-danger" (click)="review.emit({ group: groupName, value, kind: 'delete' })">Delete<span class="fc-sr-only"> {{ name }}</span></button>
+              </div>
+            </div>
+            @if (editing?.value === value && editing?.group === groupName) {
+              <ng-container [ngTemplateOutlet]="renameAsset" [ngTemplateOutletContext]="{ label: 'Tag label' }" />
+            }
+            @if (expanded(value, groupName)) { <ng-container [ngTemplateOutlet]="usedBy" [ngTemplateOutletContext]="{ $implicit: usage }" /> }
+          </li>
+        } @empty { <li>{{ search ? 'No matching tags.' : 'No tags in this group.' }}</li> }
+      </ul>
+    </div>
+  </section>
+</div>
+
+<ng-template #usedBy let-items>
+  <ul class="qt-usage">
+    @for (use of items; track use.index) {
+      <li><button type="button" class="fc-link" (click)="locate.emit(use.index)">{{ questionLabel(tree.questions[use.index]) }}</button></li>
+    } @empty { <li>No answers use this setting.</li> }
+  </ul>
+</ng-template>
+
+<ng-template #renameAsset let-label="label">
+  @if (editing; as edit) {
+    <div class="qt-asset-form qt-edit-stack">
+      <label>{{ label }} <input id="qt-asset-label" [value]="edit.label" (input)="edit.label = $any($event.target).value" /></label>
+      <div class="qt-edit-actions">
+        <button type="button" (click)="renameClose()">Cancel</button>
+        <button type="button" class="qt-primary" [attr.aria-disabled]="!edit.label.trim() || null" (click)="renameApply()">Update label</button>
+      </div>
+    </div>
+  }
+</ng-template>
+
+<ng-template #newAsset let-label="label" let-showLabel="showLabel">
+  <fieldset class="qt-asset-form qt-edit-stack">
+    <legend>{{ label }}</legend>
+    <label>Stored value <input id="qt-new-asset-value" [value]="newValue" (input)="newValue = $any($event.target).value; problem = ''" /></label>
+    @if (showLabel) { <label>Label <input [value]="newLabel" (input)="newLabel = $any($event.target).value" /></label> }
+    @if (problem) { <p class="qt-control-errors" role="status">{{ problem }}</p> }
+    <div class="qt-edit-actions">
+      <button type="button" (click)="begin(undefined)">Cancel</button>
+      <button type="button" class="qt-primary" (click)="add()">{{ label }}</button>
+    </div>
+  </fieldset>
+</ng-template>

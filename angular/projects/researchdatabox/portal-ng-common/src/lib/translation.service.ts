@@ -287,6 +287,23 @@ export class TranslationService extends HttpClientService implements Service {
     return this.i18NextService.language;
   }
 
+  public translationResources() {
+    return {
+      scope: this.brandingAndPortalUrl,
+      languages: [...(this.i18NextService.languages ?? [this.getCurrentLanguage()])],
+      resource: (locale: string): Readonly<Record<string, unknown>> | undefined =>
+        this.i18NextService.getResourceBundle(locale, 'translation'),
+    };
+  }
+
+  public async loadTranslationResource(locale: string): Promise<Readonly<Record<string, unknown>>> {
+    await this.waitForInit();
+    return firstValueFrom(this.http.get<Record<string, unknown>>(
+      `${this.brandingAndPortalUrl}/locales/${encodeURIComponent(locale)}/translation.json`,
+      { headers: { 'Cache-Control': 'no-cache' } }
+    ));
+  }
+
   public override getInitSubject(): Subject<any> {
     return this.subjects['init'];
   }

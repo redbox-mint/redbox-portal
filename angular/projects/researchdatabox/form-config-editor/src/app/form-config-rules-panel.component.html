@@ -1,0 +1,299 @@
+<div class="rules">
+  @if (canReturn) { <button type="button" (click)="goBack()">Back to the source field</button> }
+  <div class="rule-heading">
+    <h3>Rules on {{ editor.arrangementLabel(node) }}</h3>
+    <button id="fc-add-rule" type="button" [attr.aria-expanded]="ruleMenuOpen"
+      (click)="ruleMenuOpen = !ruleMenuOpen" [disabled]="newRule || !!builder || !!editor.expressionsError">Add rule</button>
+  </div>
+  @if (ruleMenuOpen) {
+    <div class="rule-actions" role="group" aria-label="Add rule options" (keydown.escape)="closeRuleMenu()">
+      @for (effect of effects; track effect.value) {
+        <button type="button" (click)="openBuilder(effect.value)">{{ effect.label }}</button>
+      }
+      @if (canCalculate) { <button type="button" (click)="openBuilder('calculate')">Calculate this field</button> }
+      <button type="button" (click)="add()">Advanced rule</button>
+    </div>
+  }
+  @if (builder; as draft) {
+    @defer (when !!builder) {
+      <form-config-rule-builder [node]="node" [editor]="editor" [kind]="draft.kind" [index]="draft.index"
+        [lockOnly]="!!draft.lockOnly" [close]="closeBuilder" [advanced]="openAdvancedRule"></form-config-rule-builder>
+    }
+  } @else {
+    @if (calculatedIndex >= 0) {
+      <button id="fc-calculated-settings" type="button" (click)="openBuilder('calculate', calculatedIndex, true)">Calculated field settings</button>
+    }
+    @if (canTryPreview) {
+      <button id="fc-try-rule-preview" type="button" (click)="tryPreview()">Try in Preview</button>
+    }
+  }
+  <details [open]="rawArrayOpen" (toggle)="rawArrayOpen = $any($event.target).open">
+    <summary>Advanced · Raw rules array</summary>
+    @if (editor.rules; as index) {
+      @if (index.unresolved) {
+        <p class="fc-muted">{{ index.unresolved }} {{ index.unresolved === 1 ? 'rule has' : 'rules have' }} dependencies that can only be checked at runtime.</p>
+      }
+    }
+    <form-config-expression-source [node]="node" [editor]="editor"></form-config-expression-source>
+  </details>
+  @if (!entries.length) { <p class="fc-muted">This field has no rules.</p> }
+  @if (entries.length) {
+    <ol class="rule-list">
+      @for (entry of entries; track entry.index) {
+        @let i = entry.index;
+        @let rule = entry.rule;
+        @let id = 'fc-rule-' + i;
+        @let issues = findings(i);
+        @let isNew = newRule && i === rules.length;
+        @let missing = entry.pair ? missingSources(entry.pair) : [];
+        <li class="rule">
+          <div class="rule-heading">
+            <div class="rule-label">
+              <p [id]="id + '-summary'">
+                @if (isNew) { New advanced rule }
+                @else if (entry.pair) { {{ pairSummary(entry.pair) }} }
+                @else { <ng-container *ngTemplateOutlet="ruleSummary; context: { $implicit: summary(rule) }"></ng-container> }
+              </p>
+              @if (!isNew) { <p class="fc-muted rule-name">{{ name(rule, i) }}</p> }
+              @for (source of missing; track $index) { <p class="fc-muted">Source field missing: {{ source }}</p> }
+              @if (entry.pair?.editOnly || entry.pair?.effect === 'read-only-when') { <p class="fc-muted">Edit only</p> }
+            </div>
+            @if (entry.pair; as pair) {
+              <button [id]="id" class="rule-toggle" type="button" [attr.aria-describedby]="id + '-summary'"
+                [disabled]="!!builder" (click)="openBuilder(pair.effect, i)">{{ missing.length ? 'Choose a source field' : 'Edit rule' }}</button>
+            } @else {
+              <button [id]="id" class="rule-toggle" type="button" [attr.aria-expanded]="isOpen(i)"
+                [attr.aria-describedby]="id + '-summary'" (click)="toggle(i)">{{ isOpen(i) ? 'Close rule' : 'Edit rule' }}</button>
+            }
+          </div>
+          <div [id]="id + '-issues'" class="rule-findings" [attr.aria-live]="editor.quietLint ? null : 'polite'" [hidden]="!issues.length">
+            @if (issues.length) {
+              <p><strong>{{ editor.visibilityLocation(node) }}</strong></p>
+              @for (finding of issues; track finding) {
+                <p [class.fc-error]="finding.severity === 'error'">{{ editor.lintMessage(finding) }}</p>
+              }
+            }
+          </div>
+          @if (!entry.pair && isOpen(i)) {
+            @let draft = buffer(i);
+            @let target = targetKind(draft);
+            @let kind = conditionKind(draft);
+            @let result = action(draft);
+            <div class="rule-fields" role="group" [attr.aria-labelledby]="id + '-heading'">
+              <div class="rule-heading">
+                <h3 [id]="id + '-heading'">Advanced rule</h3>
+                @if (hasStructuredControls(draft)) {
+                  <button type="button" [id]="id + '-raw-toggle'" [attr.aria-expanded]="draft.rawMode"
+                    (click)="draft.rawMode = !draft.rawMode">Raw JSON</button>
+                }
+                @if (isNew) { <button type="button" (click)="cancel(i)">Cancel new rule</button> }
+              </div>
+              @if (!draft.rawMode) {
+                @if (draft.rawDirty) { <p class="fc-muted">Raw edits are pending.</p> }
+                <div class="rule-grid">
+                  <label [for]="id + '-name'">Rule name
+                    <input [id]="id + '-name'" [ngModel]="draft.value['name']" (ngModelChange)="change(draft, 'name', $event)">
+                  </label>
+                  <label [for]="id + '-description'">Description
+                    <input [id]="id + '-description'" [ngModel]="draft.value['description']" (ngModelChange)="change(draft, 'description', $event || undefined)">
+                  </label>
+                  <label [for]="id + '-target'">Target property
+                    <select [id]="id + '-target'" [ngModel]="target" (ngModelChange)="changeTarget(draft, $event)"
+                      [attr.aria-describedby]="findings(i, 'target').length ? id + '-issues' : null">
+                      @for (choice of targetChoices(draft); track choice) {
+                        <option [value]="choice">{{ choice === 'layout.' ? 'Layout property' : choice === 'component.' ? 'Component property' : targetName(choice) }}</option>
+                      }
+                    </select>
+                  </label>
+                  @if (target === 'layout.' || target === 'component.') {
+                    <label [for]="id + '-subproperty'">Property
+                      <select [id]="id + '-subproperty'" [ngModel]="value(draft, 'target').slice(target.length)"
+                        (ngModelChange)="change(draft, 'target', target + $event)">
+                        @for (property of pathProperties(draft); track property) {
+                          <option [value]="property">{{ propertyName(property) }}</option>
+                        }
+                      </select>
+                    </label>
+                  }
+                  <label [for]="id + '-kind'">Condition kind
+                    <select [id]="id + '-kind'" [ngModel]="kind" (ngModelChange)="changeCondition(draft, $event)">
+                      @for (choice of conditions; track choice.value) { <option [value]="choice.value">{{ choice.label }}</option> }
+                      @if (kind && kind !== 'jsonpointer' && kind !== 'jsonata' && kind !== 'jsonata_query') {
+                        <option [value]="kind">{{ kind }} (authored)</option>
+                      }
+                    </select>
+                  </label>
+                  <label [for]="id + '-result'">Result
+                    <select [id]="id + '-result'" [ngModel]="result" (ngModelChange)="changeAction(draft, $event)">
+                      <option value="template">JSONata template</option>
+                      <option value="operation" [disabled]="!operations.length && result !== 'operation'">Registered operation</option>
+                      <option value="both" [disabled]="!operations.length && result !== 'both'">Template and operation</option>
+                    </select>
+                  </label>
+                  @if (result !== 'template') {
+                    @let operation = value(draft, 'operation');
+                    <label [for]="id + '-operation'">Operation
+                      <select [id]="id + '-operation'" [ngModel]="operation" (ngModelChange)="change(draft, 'operation', $event)">
+                        @for (choice of operations; track choice) { <option [value]="choice">Fetch record metadata</option> }
+                        @if (operation && !operations.includes(operation)) { <option [value]="operation">{{ operation }} (authored)</option> }
+                      </select>
+                    </label>
+                  }
+                </div>
+                @if (kind) {
+                  <label [for]="id + '-condition'">{{ kind === 'jsonpointer' ? 'Event trigger' : 'Condition' }}
+                    <textarea [id]="id + '-condition'" rows="2" spellcheck="false"
+                      [attr.aria-invalid]="hasCompileError(i, 'condition') || null"
+                      [attr.aria-describedby]="findings(i, 'condition').length ? id + '-issues' : null"
+                      [ngModel]="value(draft, 'condition')" (ngModelChange)="change(draft, 'condition', $event)"></textarea>
+                  </label>
+                }
+                <div [hidden]="result === 'operation'">
+                  <label [for]="id + '-template'">JSONata template
+                    <textarea #template [id]="id + '-template'" rows="3" spellcheck="false"
+                      [attr.aria-invalid]="hasCompileError(i, 'template') || null"
+                      [attr.aria-describedby]="findings(i, 'template').length ? id + '-issues' : null"
+                      [ngModel]="value(draft, 'template')" (ngModelChange)="change(draft, 'template', $event)"></textarea>
+                  </label>
+                  @if (target === 'field.visible' || target === 'field.readonly') { <p class="fc-muted">Use a true or false result for this target.</p> }
+                </div>
+                <details class="rule-picker">
+                  <summary>Choose a lineage path</summary>
+                  <p class="fc-muted">Choose a field or layout to insert its event trigger or a stored answer reference.</p>
+                  <label>Reference type
+                    <select [(ngModel)]="draft.referenceType">
+                      <option value="event">Field event</option>
+                      <option value="layout">Layout event</option>
+                      <option value="data" [disabled]="result === 'operation'">Stored answer in template</option>
+                    </select>
+                  </label>
+                  @if (draft.referenceType !== 'data') {
+                    <label>Event type
+                      <select [(ngModel)]="draft.eventType">
+                        <option value="">Any event</option>
+                        @for (event of eventTypes; track event[0]) { <option [value]="event[0]">{{ event[1] }}</option> }
+                      </select>
+                    </label>
+                    <ng-container *ngTemplateOutlet="lineage; context: { $implicit: editor.roots, draft, kind: draft.referenceType, event: draft.eventType, template }"></ng-container>
+                  } @else {
+                    <ng-container *ngTemplateOutlet="lineage; context: { $implicit: editor.roots, draft, kind: draft.referenceType, event: '', template }"></ng-container>
+                  }
+                </details>
+                <label class="rule-checkbox" [for]="id + '-ready'">
+                  <input [id]="id + '-ready'" type="checkbox" [checked]="ready(draft)"
+                    [attr.aria-describedby]="id + '-ready-help'" (change)="change(draft, 'runOnFormReady', $any($event.target).checked)">
+                  Run when the form opens
+                </label>
+                <p [id]="id + '-ready-help'" class="fc-muted">{{ kind
+                  ? 'The condition must match for the rule to run.'
+                  : 'Rules with no condition run on opening and on eligible events.' }}</p>
+                <button type="button" (click)="apply(i)" [disabled]="draft.rawDirty">Apply rule</button>
+              } @else {
+                <label [for]="id + '-raw'">This rule’s JSON
+                  <textarea [id]="id + '-raw'" rows="8" spellcheck="false" class="rule-raw"
+                    [attr.aria-invalid]="!!draft.error || hasCompileError(i) || null"
+                    [attr.aria-describedby]="id + '-error' + (issues.length ? ' ' + id + '-issues' : '')"
+                    [ngModel]="draft.raw" (ngModelChange)="rawInput(draft, $event)"></textarea>
+                </label>
+                <div class="rule-actions">
+                  <button type="button" (click)="apply(i, true)">Apply JSON</button>
+                  <button type="button" (click)="discard(i)">Discard raw edits</button>
+                </div>
+              }
+              <div [id]="id + '-error'" aria-live="polite">
+                @if (draft.error) { <p class="fc-error">{{ draft.error }}</p> }
+              </div>
+            </div>
+          }
+        </li>
+      }
+    </ol>
+  }
+  @for (warning of disabledAnswerWarnings; track warning.message) {
+    <div class="fc-warning-status rule-findings">
+      <p><strong>{{ editor.visibilityLocation(node) }}</strong></p>
+      <p>{{ warning.message }}</p>
+      <p class="rule-name">Affected rules: {{ warning.names.join(', ') }}</p>
+      @if (warning.repair; as repair) {
+        <button type="button" [disabled]="editor.checking" [attr.aria-label]="'Make read-only instead for ' + editor.visibilityLocation(node) + ' in rule ' + ($index + 1)"
+          (click)="editor.fix(repair, true)">Make read-only instead</button>
+      }
+    </div>
+  }
+  @for (finding of editor.nodeFindings(node); track finding) {
+    @if (finding.code === 'rule-cannot-compile' && finding.pointer === node.pointer) {
+      <div class="rule-findings">
+        <p><strong>{{ editor.visibilityLocation(node) }}</strong></p>
+        <p class="fc-error">{{ editor.lintMessage(finding) }}</p>
+      </div>
+    }
+  }
+  <h3 id="fc-rules-incoming" tabindex="-1">Rules that use this field</h3>
+  @if (incoming; as rows) {
+    @if (rows.length) {
+      <ul class="rule-list">
+        @for (row of rows; track row.pointer) {
+          <li class="rule rule-incoming">
+            @let id = 'fc-rule-use-' + $index;
+            <p [id]="id">
+              @if (row.sentence) { {{ row.sentence }} }
+              @else { <ng-container *ngTemplateOutlet="ruleSummary; context: { $implicit: summary(row.rule, row.node) }"></ng-container> }
+            </p>
+            <p class="fc-muted">{{ editor.visibilityLocation(row.node) }} · {{ editor.modeBadge(row.node) ?? 'Edit and View' }}</p>
+            <p class="fc-muted rule-name">{{ name(row.rule) }}</p>
+            <button type="button" [attr.aria-describedby]="id" (click)="goTo(row.pointer)">Show location</button>
+          </li>
+        }
+      </ul>
+    } @else { <p class="fc-muted">No field rules have a known reference to this field.</p> }
+  }
+  @if (!editor.checking && !editor.checkFailed && editor.rules?.behaviours; as behaviours) {
+    <h3 id="fc-rules-behaviours" tabindex="-1">Behaviours that use this field</h3>
+    @if (behaviours.uses[node.pointer]?.length) {
+      <ul class="rule-list">
+        @for (row of behaviours.uses[node.pointer]; track row.pointer + row.relation) {
+          <li class="rule rule-incoming">
+            @let id = 'fc-behaviour-use-' + $index;
+            <p [id]="id"><strong>{{ row.name }}</strong> · {{ row.relation }}@if (row.fallback) { · On error }@if (row.paused) { · Paused }</p>
+            <button type="button" [id]="id + '-show'" [attr.aria-describedby]="id"
+              (click)="editor.showBehaviourLocation(row.pointer, { pointer: node.pointer, id: id + '-show' })">Show location</button>
+          </li>
+        }
+      </ul>
+    } @else { <p class="fc-muted">No behaviours have a known reference to this field.</p> }
+    @if (behaviours.unresolved) { <p class="fc-muted">Some formulas choose fields at runtime.</p> }
+  }
+</div>
+
+<ng-template #ruleSummary let-sentence>{{ sentence.lead }}@if (sentence.source) {<strong>{{ sentence.source }}</strong>{{ sentence.end }}}</ng-template>
+
+<ng-template #lineage let-nodes let-draft="draft" let-kind="kind" let-event="event" let-template="template">
+  <ul class="lineage">
+    @for (entry of nodes; track entry.pointer) {
+      @let path = source(entry);
+      <li>
+        <ng-template #action>
+          @if (path && (kind !== 'data' || path.data)) {
+            @let label = editor.arrangementLabel(entry);
+            @let mode = editor.modeBadge(entry);
+            <div class="lineage-entry">
+              <span>{{ label }} @if (mode) { · {{ mode }} }</span>
+              <button type="button" [attr.aria-label]="'Insert ' + label + (mode ? ' · ' + mode : '')"
+                (click)="insert(draft, entry, kind, event, template)">Insert</button>
+            </div>
+            @if (path.repeatable) { <p class="fc-muted">This event trigger can match more than one repeated item.</p> }
+          } @else if (!entry.children.length) {
+            <span class="fc-muted">{{ editor.arrangementLabel(entry) }}</span>
+          }
+        </ng-template>
+        @if (entry.children.length) {
+          <details>
+            <summary>{{ editor.arrangementLabel(entry) }}</summary>
+            <ng-container *ngTemplateOutlet="action"></ng-container>
+            <ng-container *ngTemplateOutlet="lineage; context: { $implicit: entry.children, draft, kind, event, template }"></ng-container>
+          </details>
+        } @else { <ng-container *ngTemplateOutlet="action"></ng-container> }
+      </li>
+    }
+  </ul>
+</ng-template>

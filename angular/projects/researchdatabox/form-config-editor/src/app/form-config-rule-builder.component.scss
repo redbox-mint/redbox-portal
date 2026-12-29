@@ -1,0 +1,9 @@
+.rule-condition-list, .rule-condition { min-width: 0; }
+.rule-condition + .rule-condition { border-block-start: 1px solid var(--dc-border); margin-block-start: .75rem; padding-block-start: .5rem; }
+.rule-condition-list { margin: 0; padding: 0; border: 0; }
+.rule-list .rule-replacement-status { margin-block-start: .25rem; font-weight: 650; }
+#fc-builder-review:focus { outline: none; box-shadow: none; }
+
+a {
+  text-decoration: underline;
+}

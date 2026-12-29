@@ -1,109 +1,113 @@
-import {
-    FieldComponentConfig,
-    FieldComponentDefinition,
-} from "../field-component.model";
+import { FieldComponentConfig, FieldComponentDefinition } from '../field-component.model';
 
+import { FieldModelConfig, FieldModelDefinition } from '../field-model.model';
+import { FormComponentDefinition } from '../form-component.model';
+import { FormConfigVisitorOutline } from '../visitor/base.outline';
 import {
-    FieldModelConfig,
-    FieldModelDefinition
-} from "../field-model.model";
-import {FormComponentDefinition,} from "../form-component.model";
-import {FormConfigVisitorOutline} from "../visitor/base.outline";
+  FieldComponentConfigKind,
+  FieldComponentDefinitionKind,
+  FieldModelConfigKind,
+  FieldModelDefinitionKind,
+  FormComponentDefinitionKind,
+} from '../shared.outline';
 import {
-    FieldComponentConfigKind,
-    FieldComponentDefinitionKind,
-    FieldModelConfigKind,
-    FieldModelDefinitionKind, FormComponentDefinitionKind
-} from "../shared.outline";
-import {
-    TextAreaComponentName,
-    TextAreaFieldComponentConfigOutline,
-    TextAreaFieldComponentDefinitionOutline,
-    TextAreaFieldModelConfigOutline, TextAreaFieldModelDefinitionOutline,
-    TextAreaFormComponentDefinitionOutline, TextAreaModelName, TextAreaModelValueType
-} from "./text-area.outline";
-import {AvailableFieldLayoutDefinitionOutlines} from "../dictionary.outline";
-
+  TextAreaComponentName,
+  TextAreaFieldComponentConfigOutline,
+  TextAreaFieldComponentDefinitionOutline,
+  TextAreaFieldModelConfigOutline,
+  TextAreaFieldModelDefinitionOutline,
+  TextAreaFormComponentDefinitionOutline,
+  TextAreaModelName,
+  TextAreaModelValueType,
+} from './text-area.outline';
+import { AvailableFieldLayoutDefinitionOutlines } from '../dictionary.outline';
 
 /* Text Area Component */
 
-
 export class TextAreaFieldComponentConfig extends FieldComponentConfig implements TextAreaFieldComponentConfigOutline {
-    public rows: number = 2;
-    public cols: number = 20;
-    public placeholder?: string = '';
+  public rows: number | string = 2;
+  public cols: number | string = 20;
+  public placeholder?: string = '';
 
-    constructor() {
-        super();
-    }
+  constructor() {
+    super();
+  }
 }
 
+export class TextAreaFieldComponentDefinition
+  extends FieldComponentDefinition
+  implements TextAreaFieldComponentDefinitionOutline
+{
+  class = TextAreaComponentName;
+  config?: TextAreaFieldComponentConfigOutline;
 
-export class TextAreaFieldComponentDefinition extends FieldComponentDefinition implements TextAreaFieldComponentDefinitionOutline {
-    class = TextAreaComponentName;
-    config?: TextAreaFieldComponentConfigOutline;
+  constructor() {
+    super();
+  }
 
-    constructor() {
-        super();
-    }
-
-    async accept(visitor: FormConfigVisitorOutline) {
-        await visitor.visitTextAreaFieldComponentDefinition(this);
-    }
+  async accept(visitor: FormConfigVisitorOutline) {
+    await visitor.visitTextAreaFieldComponentDefinition(this);
+  }
 }
-
 
 /* Text Area Model */
 
-
-export class TextAreaFieldModelConfig extends FieldModelConfig<TextAreaModelValueType> implements TextAreaFieldModelConfigOutline {
-    constructor() {
-        super();
-    }
+export class TextAreaFieldModelConfig
+  extends FieldModelConfig<TextAreaModelValueType>
+  implements TextAreaFieldModelConfigOutline
+{
+  constructor() {
+    super();
+  }
 }
 
-export class TextAreaFieldModelDefinition extends FieldModelDefinition<TextAreaModelValueType> implements TextAreaFieldModelDefinitionOutline {
-    class = TextAreaModelName;
-    config?: TextAreaFieldModelConfigOutline;
+export class TextAreaFieldModelDefinition
+  extends FieldModelDefinition<TextAreaModelValueType>
+  implements TextAreaFieldModelDefinitionOutline
+{
+  class = TextAreaModelName;
+  config?: TextAreaFieldModelConfigOutline;
 
-    constructor() {
-        super();
-    }
+  constructor() {
+    super();
+  }
 
-    async accept(visitor: FormConfigVisitorOutline) {
-        await visitor.visitTextAreaFieldModelDefinition(this);
-    }
+  async accept(visitor: FormConfigVisitorOutline) {
+    await visitor.visitTextAreaFieldModelDefinition(this);
+  }
 }
 
 /* Text Area Form Component */
 
+export class TextAreaFormComponentDefinition
+  extends FormComponentDefinition
+  implements TextAreaFormComponentDefinitionOutline
+{
+  public component!: TextAreaFieldComponentDefinitionOutline;
+  public model?: TextAreaFieldModelDefinitionOutline;
+  public layout?: AvailableFieldLayoutDefinitionOutlines;
 
-export class TextAreaFormComponentDefinition extends FormComponentDefinition implements TextAreaFormComponentDefinitionOutline {
-    public component!: TextAreaFieldComponentDefinitionOutline;
-    public model?: TextAreaFieldModelDefinitionOutline;
-    public layout?: AvailableFieldLayoutDefinitionOutlines;
+  constructor() {
+    super();
+  }
 
-    constructor() {
-        super();
-    }
-
-    async accept(visitor: FormConfigVisitorOutline) {
-        await visitor.visitTextAreaFormComponentDefinition(this);
-    }
+  async accept(visitor: FormConfigVisitorOutline) {
+    await visitor.visitTextAreaFormComponentDefinition(this);
+  }
 }
 
 export const TextAreaMap = [
-    {kind: FieldComponentConfigKind, def: TextAreaFieldComponentConfig},
-    {kind: FieldComponentDefinitionKind, def: TextAreaFieldComponentDefinition, class: TextAreaComponentName},
-    {kind: FieldModelConfigKind, def: TextAreaFieldModelConfig},
-    {kind: FieldModelDefinitionKind, def: TextAreaFieldModelDefinition, class: TextAreaModelName},
-    {kind: FormComponentDefinitionKind, def: TextAreaFormComponentDefinition, class:TextAreaComponentName},
+  { kind: FieldComponentConfigKind, def: TextAreaFieldComponentConfig },
+  { kind: FieldComponentDefinitionKind, def: TextAreaFieldComponentDefinition, class: TextAreaComponentName },
+  { kind: FieldModelConfigKind, def: TextAreaFieldModelConfig },
+  { kind: FieldModelDefinitionKind, def: TextAreaFieldModelDefinition, class: TextAreaModelName },
+  { kind: FormComponentDefinitionKind, def: TextAreaFormComponentDefinition, class: TextAreaComponentName },
 ];
 export const TextAreaDefaults = {
-    [FormComponentDefinitionKind]: {
-        [TextAreaComponentName]: {
-            [FieldComponentDefinitionKind]: TextAreaComponentName,
-            [FieldModelDefinitionKind]: TextAreaModelName,
-        },
+  [FormComponentDefinitionKind]: {
+    [TextAreaComponentName]: {
+      [FieldComponentDefinitionKind]: TextAreaComponentName,
+      [FieldModelDefinitionKind]: TextAreaModelName,
     },
+  },
 };

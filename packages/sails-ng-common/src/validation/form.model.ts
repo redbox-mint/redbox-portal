@@ -1,5 +1,5 @@
-import { get as _get } from 'lodash';
-import {LineagePath, LineagePaths, LineagePathsPartial} from "../config/names/naming-helpers";
+import lodash from 'lodash';
+import { LineagePath, LineagePaths, LineagePathsPartial } from '../config/names/naming-helpers';
 
 /**
  * The parameters for a validator error.
@@ -12,7 +12,7 @@ import {LineagePath, LineagePaths, LineagePathsPartial} from "../config/names/na
  */
 export type FormValidatorErrorParams = {
   [key: string]: unknown;
-}
+};
 
 /**
  * The map of validation errors.
@@ -77,6 +77,8 @@ export interface FormValidatorControl {
    * @see https://angular.dev/api/forms/AbstractControl#value
    */
   value: unknown;
+  /** Whether all selected answers are retired choices. */
+  readonly isChoiceDisabled?: boolean;
   /**
    * Get the descendant control that matches the path.
    * @see https://angular.dev/api/forms/AbstractControl#get
@@ -91,20 +93,24 @@ export interface FormValidatorControl {
  * Do not use this on the client-side.
  */
 export class SimpleServerFormValidatorControl implements FormValidatorControl {
-    value: unknown;
+  value: unknown;
 
-    constructor(value: unknown) {
-        this.value = value;
-    }
+  constructor(
+    value: unknown,
+    readonly isChoiceDisabled = false,
+  ) {
+    this.value = value;
+  }
 
-    get<P extends string | LineagePath>(path: P): FormValidatorControl | null {
-        const result = _get(this.value, path) ?? null;
-
-        // For debugging:
-        // console.debug(`SimpleServerFormValidatorControl.get path ${JSON.stringify(path)} with result ${JSON.stringify(result)} from value ${JSON.stringify(this.value)}`);
-
-        return result;
-    }
+  get<P extends string | LineagePath>(path: P): FormValidatorControl | null {
+    const [key, ...rest] = lodash.toPath(path);
+    if (key === undefined) return null;
+    const value = lodash.get(this.value, [key]);
+    if (value === undefined) return null;
+    const child =
+      value instanceof SimpleServerFormValidatorControl ? value : new SimpleServerFormValidatorControl(value);
+    return rest.length ? child.get(rest) : child;
+  }
 }
 
 /**
@@ -115,7 +121,7 @@ export class SimpleServerFormValidatorControl implements FormValidatorControl {
  * This is similar to the angular form ValidatorFn interface.
  */
 export interface FormValidatorFn {
-    (control: FormValidatorControl): FormValidatorErrors | null;
+  (control: FormValidatorControl): FormValidatorErrors | null;
 }
 
 /**
@@ -129,7 +135,7 @@ export interface FormAsyncValidatorFn {
   (control: FormValidatorControl): Promise<FormValidatorErrors | null>;
 }
 
-export type FormValidatorFns = {syncDefs: FormValidatorFn[], asyncDefs: FormAsyncValidatorFn[]};
+export type FormValidatorFns = { syncDefs: FormValidatorFn[]; asyncDefs: FormAsyncValidatorFn[] };
 
 /**
  * The validation function creator.
@@ -188,6 +194,31 @@ export interface FormAsyncValidatorDefinition extends FormBaseValidatorDefinitio
  */
 export type FormValidatorDefinition = FormSyncValidatorDefinition | FormAsyncValidatorDefinition;
 
+/** A comparison against an authoritative stored answer path. */
+export type RequiredPredicate = { sourcePath: string[] } & (
+  | { operator: 'is'; valueKind: 'string'; value: string }
+  | { operator: 'is'; valueKind: 'number'; value: number }
+  | { operator: 'is'; valueKind: 'boolean'; value: boolean }
+  | { operator: 'includes'; valueKind: 'code-list' | 'tree-list'; value: string }
+);
+
+/** All predicates must match. The supported list length is one to three. */
+export type RequiredWhen =
+  | RequiredPredicate
+  | {
+      all:
+        | [RequiredPredicate]
+        | [RequiredPredicate, RequiredPredicate]
+        | [RequiredPredicate, RequiredPredicate, RequiredPredicate];
+    };
+
+export interface RequiredConditionResult {
+  lineagePaths: LineagePaths;
+  index: number;
+  pass: 'blocking' | 'advisory';
+  status: 'applies' | 'skipped' | 'invalid' | 'group-excluded';
+}
+
 /**
  * The configuration block for a validator for a form or a form control.
  */
@@ -197,6 +228,8 @@ export interface FormValidatorConfig {
    * The optional message and config will be applied to the validator definition with this class.
    */
   class: string;
+  /** Optional condition for a field-level Required validator. Invalid conditions leave Required active. */
+  requiredWhen?: RequiredWhen;
   /**
    * The optional message id to display when the validator fails.
    * This is only needed if the message to show is different to the validator definition.
@@ -232,8 +265,7 @@ export interface FormValidatorTargetField {
 /**
  * Form-level validator config that allows specifying a field to 'own' any validation failures.
  */
-export interface FormValidatorTargetFieldConfig extends FormValidatorConfig, FormValidatorTargetField {
-}
+export interface FormValidatorTargetFieldConfig extends FormValidatorConfig, FormValidatorTargetField {}
 
 /**
  * One validator error.
@@ -296,10 +328,10 @@ export interface FormValidatorSummaryErrors {
  * Form validation groups, where the key is the name, and the value is the definition.
  */
 export interface FormValidationGroups {
-    /**
-     * The key is the name of the validation group.
-     */
-    [key: string]: FormValidationGroup;
+  /**
+   * The key is the name of the validation group.
+   */
+  [key: string]: FormValidationGroup;
 }
 
 /**
@@ -307,16 +339,16 @@ export interface FormValidationGroups {
  * which describes the purpose or usage of the group and the initial membership of the group.
  */
 export interface FormValidationGroup {
-    /**
-     * A short description of the purpose or usage of the validation group.
-     */
-    description: string;
-    /**
-     * The approach this validation group uses to specify which validators are included.
-     *
-     * Default is "none".
-     */
-    initialMembership?: FormValidationGroupMembership;
+  /**
+   * A short description of the purpose or usage of the validation group.
+   */
+  description: string;
+  /**
+   * The approach this validation group uses to specify which validators are included.
+   *
+   * Default is "none".
+   */
+  initialMembership?: FormValidationGroupMembership;
 }
 
 /**
@@ -326,11 +358,11 @@ export interface FormValidationGroup {
  * - 'all': Every known / available validator.
  * - 'none': An empty array / no validators.
  */
-export const formValidationGroupMembership = ["all", "none"] as const;
+export const formValidationGroupMembership = ['all', 'none'] as const;
 /**
  * The type for the available form validation group membership approaches.
  */
-export type FormValidationGroupMembership = typeof formValidationGroupMembership[number];
+export type FormValidationGroupMembership = (typeof formValidationGroupMembership)[number];
 
 /**
  * Specify the validation groups to include or exclude.
@@ -338,18 +370,18 @@ export type FormValidationGroupMembership = typeof formValidationGroupMembership
  * The groups will be added or removed from some list of validation groups.
  */
 export interface FormFieldValidationGroup {
-    /**
-     * A list of the validation groups to include / add / enable.
-     *
-     * Default is empty array.
-     * Use when a validator should be included in a group with initial membership of none.
-     */
-    include?: string[];
-    /**
-     * A list of the validation groups to exclude / remove / disable.
-     *
-     * Default is empty array.
-     * Use when a validator should be excluded from a group with initial membership of all.
-     */
-    exclude?: string[];
+  /**
+   * A list of the validation groups to include / add / enable.
+   *
+   * Default is empty array.
+   * Use when a validator should be included in a group with initial membership of none.
+   */
+  include?: string[];
+  /**
+   * A list of the validation groups to exclude / remove / disable.
+   *
+   * Default is empty array.
+   * Use when a validator should be excluded from a group with initial membership of all.
+   */
+  exclude?: string[];
 }

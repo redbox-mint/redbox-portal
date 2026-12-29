@@ -1,0 +1,67 @@
+.qt-health {
+  justify-content: space-between;
+}
+.qt-health p {
+  margin: 0;
+}
+.qt-pill {
+  display: inline-block;
+  width: fit-content;
+  padding: 0.15rem 0.6rem;
+  border: 1px solid var(--dc-border);
+  border-radius: 1rem;
+  background: var(--dc-accent-soft);
+  overflow-wrap: anywhere;
+}
+.qt-warning {
+  border-color: var(--dc-warning);
+  background: var(--dc-warning-soft);
+}
+.qt-outcomes,
+.qt-jumps {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.qt-outcomes {
+  display: flex;
+  gap: 0.35rem;
+  flex-wrap: wrap;
+}
+.qt-jumps > li {
+  padding: 0.4rem 0;
+  border-block-end: 1px solid var(--dc-border);
+}
+.qt-jumps button {
+  display: block;
+  margin-block-end: 0.2rem;
+  text-align: start;
+}
+.qt-jumps span {
+  margin-inline-end: 0.3rem;
+}
+.qt-pages {
+  justify-content: space-between;
+}
+.qt-pages [aria-disabled='true'] {
+  color: var(--dc-text-muted);
+  cursor: default;
+}
+.qt-binding + .qt-binding {
+  margin-block-start: .65rem;
+}
+.qt-binding p {
+  margin-block: .25rem;
+}
+.qt-binding-links {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 0.2rem 0.75rem;
+}
+.qt-inspector button.fc-link {
+  min-height: 24px;
+}
+.qt-inspector h4 {
+  margin-block: 0.3rem 0;
+}

@@ -39,6 +39,8 @@ export const CheckboxWithDetailsComponentName = 'CheckboxWithDetailsComponent' a
 export type CheckboxWithDetailsComponentNameType = typeof CheckboxWithDetailsComponentName;
 
 export interface CheckboxWithDetailsOption extends CheckboxOption {
+  /** Detail fields and vocabulary codes are keyed by strings. */
+  value: string;
   /** Resolved by the vocabulary visitor for retired entries. */
   historical?: boolean;
 }

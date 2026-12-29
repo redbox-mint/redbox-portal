@@ -1,0 +1,130 @@
+<h2 id="fc-record-preview-title">{{ editor.previewText('title') }}</h2>
+<div class="fc-inline fc-record-preview-controls">
+  <label>
+    {{ editor.previewText('preview-as') }}
+    <select [ngModel]="editor.role" (ngModelChange)="editor.selectPreviewRole($event)">
+      @for (item of editor.catalog?.roles; track item.name) {
+        <option [value]="item.name">{{ item.name }}</option>
+      } @empty {
+        <option value="">{{ editor.previewText('no-roles') }}</option>
+      }
+    </select>
+  </label>
+  <label>
+    {{ editor.previewText('mode') }}
+    <select [ngModel]="editor.mode" (ngModelChange)="editor.selectPreviewMode($event)" aria-describedby="fc-preview-view-sample">
+      <option value="edit">{{ editor.previewText('edit') }}</option>
+      <option value="view">{{ editor.previewText('view') }}</option>
+    </select>
+  </label>
+</div>
+<p id="fc-preview-view-sample" class="fc-muted">{{ editor.previewText('view-sample') }}</p>
+<div class="fc-inline fc-record-preview-controls">
+  <button id="fc-focus-record-preview" type="button" (click)="editor.focusRecordPreview()"
+    [disabled]="!editor.recordPreviewUrl || editor.previewLoading || editor.previewBlocked || !!editor.previewError || !!editor.sampleError">{{ editor.previewText('enter') }}</button>
+  <button id="fc-refresh-preview" type="button" (click)="editor.reloadRecordPreview()"
+    [attr.aria-disabled]="editor.previewLoading || editor.previewBlocked || editor.sampleError ? 'true' : null"
+    [attr.aria-describedby]="editor.sampleError ? 'fc-preview-sample-error' : null">
+    {{ editor.previewText(editor.previewError ? 'retry' : 'refresh') }}
+  </button>
+  <button type="button" (click)="editor.focusValidationTest()">{{ editor.previewText('test-validation') }}</button>
+  @if (!editor.sampleError) {
+    <button id="fc-reset-preview-sample" type="button" (click)="editor.resetSample()">{{ editor.previewText('reset') }}</button>
+  }
+</div>
+<details #previewRoles class="fc-preview-options">
+  <summary>{{ editor.previewText('additional-roles') }}@if (editor.additionalRoles.length) { ({{ editor.additionalRoles.length }}) }</summary>
+  @defer (when previewRoles.open) {
+    <form-config-chip-picker controlId="fc-preview-additional-roles" [label]="editor.previewText('additional-roles')"
+      [options]="editor.additionalRoleChoices" [selected]="editor.additionalRoles"
+      (selectionChange)="editor.selectAdditionalRoles($event)"
+    ></form-config-chip-picker>
+  }
+</details>
+<p id="fc-preview-notice" class="fc-guidance">{{ editor.previewText('notice') }}</p>
+@if (editor.previewDiagnostics) {
+  <p>Diagnostics are on for this Preview session. Use the Debug tab at the right of the form.</p>
+}
+@if (editor.behaviourPreviewNote) { <p id="fc-preview-behaviour-note" tabindex="-1">{{ editor.behaviourPreviewNote }}</p> }
+@if (editor.sampleError) {
+  <div id="fc-preview-sample-error" class="fc-result fc-error">
+    <p>{{ editor.previewText('invalid-sample') }} {{ editor.sampleError }}</p>
+    @if (editor.recordPreviewUrl) { <p>{{ editor.previewText('last-valid-sample') }}</p> }
+  </div>
+  <div class="fc-inline">
+    <button type="button" (click)="editor.fixSample()">{{ editor.previewText('fix-sample') }}</button>
+    <button id="fc-reset-invalid-sample" type="button" (click)="editor.resetSample()">{{ editor.previewText('reset') }}</button>
+  </div>
+} @else if ((editor.previewLoading || editor.recordPreviewUrl) && !editor.previewError && !editor.previewRuleError) {
+  @for (finding of editor.previewBrokenRules; track finding.pointer) {
+    <div class="fc-guidance">
+      <p>“{{ finding.brokenVisibility?.field }}” can be hidden by a rule with a missing source field.</p>
+      <button type="button" (click)="editor.jump(finding)">Show location</button>
+    </div>
+  }
+  @if (editor.previewGuidance; as guidance) {
+    <div class="fc-guidance" id="fc-preview-visibility-help" tabindex="-1" role="group"
+      aria-labelledby="fc-preview-visibility-message">
+      <p id="fc-preview-visibility-message">{{ guidance.text }}</p>
+      <div class="fc-inline">
+        @if (guidance.questionLink; as field) {
+          <button type="button" (click)="editor.goToPreviewQuestion(field)">
+            {{ editor.previewText('go-to-question') || 'Go to the question' }}
+          </button>
+        }
+        <button type="button" (click)="editor.dismissPreviewGuidance()">
+          {{ editor.previewText('dismiss-guidance') || 'Dismiss guidance' }}
+        </button>
+      </div>
+    </div>
+  } @else {
+    <p class="fc-muted">{{ editor.saveBlockedReason ? 'Save is blocked. ' + editor.saveBlockedReason : editor.previewText(editor.previewLoading ? 'updating' : 'ready') }}</p>
+  }
+}
+@if (editor.previewError) {
+  <p class="fc-result fc-error">{{ editor.previewError }} @if (editor.recordPreviewUrl) { Showing the last valid Preview. }</p>
+}
+@if (editor.previewRuleError; as finding) {
+  <div class="fc-warning-status">
+    <p>{{ editor.recordPreviewUrl ? 'Preview is out of date. Showing the last valid draft.' : 'Preview is unavailable.' }} {{ finding.message }}</p>
+    @if (finding.help === 'shared-reference-modes') {
+      <p>Shared fields currently appear in both versions when you split a reference into Edit and View.</p>
+      <a class="fc-issue-link" href="https://github.com/redbox-mint/redbox-portal/issues/5504">See the shared-field limitation (#5504)</a>
+    }
+    <div class="fc-inline">
+      <button type="button" (click)="editor.jump(finding)">Show location<span class="fc-sr-only">{{ finding.code.includes('template')
+        ? ' of the template error' : finding.code.endsWith('cannot-compile') ? ' of the formula that cannot compile' : ' of the Preview error' }}</span></button>
+    </div>
+  </div>
+} @else if (editor.previewBlocked) {
+  <p class="fc-muted">{{ editor.previewText('blocked') }}</p>
+}
+<div class="fc-preview-selection">
+  @if (editor.previewSelected; as node) {
+    @let label = editor.previewText('selected', { field: editor.arrangementLabel(node) });
+    <span>{{ label }}</span>
+    <button type="button" (click)="editor.editPreviewSelection(node)">{{ editor.previewText('edit-selection') }}</button>
+  } @else {
+    <p class="fc-muted">{{ editor.previewText('select-field') || 'Select a field in the preview to edit its settings.' }}</p>
+  }
+</div>
+@if (editor.previewLimitations; as limitations) {
+  @let skippedCount = limitations.behaviours - (editor.skippedPreviewBehaviour ? 1 : 0);
+  @if (limitations.components.length || limitations.operations || skippedCount) {
+    <details class="fc-preview-options">
+      <summary>{{ editor.previewText('limitations') }}</summary>
+      @if (limitations.components.length) {
+        <p>{{ limitations.components.join(', ') }} — {{ editor.previewText('unsupported-components') }}</p>
+      }
+      @if (limitations.operations) { <p>{{ editor.previewText('unsupported-operations') }} ({{ limitations.operations }})</p> }
+      @if (skippedCount) { <p>{{ editor.previewText('unsupported-behaviours') }} ({{ skippedCount }})</p> }
+      @for (skipped of limitations.skippedBehaviours; track skipped.index) {
+        @if (skipped.index !== editor.skippedPreviewBehaviour?.index) {
+          <p><strong>{{ skipped.name }}</strong> was skipped. {{ skipped.reason === 'record-lookup'
+            ? 'Fetch record metadata needs access to a linked record. Preview uses sample answers.'
+            : 'A process step is unavailable in Preview.' }}</p>
+        }
+      }
+    </details>
+  }
+}

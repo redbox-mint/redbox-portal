@@ -1,0 +1,17 @@
+:host { display: block; min-width: 0; }
+.fc-behaviour-actions { display: flex; flex-wrap: wrap; gap: .5rem; align-items: end; margin-block: .6rem; }
+.fc-sync-choice { display: flex; align-items: center; gap: .5rem; }
+.fc-pipeline-section { min-width: 0; border: 1px solid #aeb8c3; padding: .75rem; margin-block: .875rem; }
+.fc-pipeline-fields { display: grid; gap: .65rem; min-width: 0; }
+.fc-pipeline-fields > *, .fc-pipeline-step > * { min-width: 0; }
+.fc-pipeline-fields h3, .fc-pipeline-fields h4, .fc-pipeline-fields p { margin: 0; }
+.fc-pipeline-section select, .fc-pipeline-fields select, .fc-pipeline-fields input:not([type=checkbox]), .fc-pipeline-fields textarea {
+  display: block;
+  max-width: 100%;
+}
+.fc-pipeline-list { display: grid; gap: .75rem; list-style: none; padding-inline-start: 0; }
+.fc-pipeline-step { padding: .65rem; border: 1px solid #aeb8c3; min-width: 0; }
+.fc-pipeline-step legend { padding-inline: 4px; }
+@media (forced-colors: active) {
+  .fc-pipeline-step, .fc-pipeline-section { border-color: CanvasText; }
+}

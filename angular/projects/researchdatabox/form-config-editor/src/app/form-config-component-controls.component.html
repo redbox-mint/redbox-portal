@@ -1,0 +1,78 @@
+@for (setting of ordinary; track setting.key) {
+  <ng-container *ngTemplateOutlet="control; context: { $implicit: setting }"></ng-container>
+}
+@if (advanced.length) {
+  <details class="fc-control-stack">
+    <summary>Advanced field settings</summary>
+    @for (setting of advanced; track setting.key) {
+      <ng-container *ngTemplateOutlet="control; context: { $implicit: setting }"></ng-container>
+    }
+  </details>
+}
+
+<ng-template #control let-setting>
+  @let value = values[setting.key];
+  @let id = 'fc-setting-' + setting.key;
+  @let error = errors?.get(setting.key);
+  <div class="fc-control-stack">
+    @switch (setting.control) {
+      @case ('select') {
+        <label [for]="id">{{ setting.label }}</label>
+        <select [id]="id" [attr.aria-describedby]="setting.key === 'type' ? id + '-help' : null"
+          (change)="change(setting.key, $any($event.target).value || undefined)">
+          <option value="" [selected]="value === undefined">Use form default{{ setting.default ? ' (' + setting.default + ')' : '' }}</option>
+          @if (legacy(setting, value)) { <option [value]="value" [selected]="true">{{ setting.key === 'buttonCssClasses' ? 'Custom style' : value }} (current)</option> }
+          @for (option of setting.options; track option[0]) {
+            @if (!advancedType(setting.key, option[0])) {
+              <option [value]="option[0]" [selected]="option[0] === value">{{ option[1] }}</option>
+            }
+          }
+          @if (setting.key === 'type') {
+            <optgroup label="Advanced input types">
+              @for (option of setting.options; track option[0]) {
+                @if (advancedType(setting.key, option[0])) {
+                  <option [value]="option[0]" [selected]="option[0] === value">{{ option[1] }}</option>
+                }
+              }
+            </optgroup>
+          }
+        </select>
+        @if (setting.key === 'type') {
+          <p class="fc-muted" [id]="id + '-help'">Under Advanced input types, Password masks the answer on screen and Hidden hides the input.</p>
+        }
+      }
+      @case ('toggle') {
+        <div class="fc-inline">
+          <label class="fc-inline" [for]="id">
+            <input [id]="id" type="checkbox" [checked]="value ?? setting.default ?? false"
+              (change)="change(setting.key, $any($event.target).checked)">
+            {{ setting.label }}
+          </label>
+          @if (value !== undefined) {
+            <button type="button" (click)="change(setting.key, undefined)" [attr.aria-label]="'Use form default for ' + setting.label">Use form default</button>
+          }
+        </div>
+      }
+      @case ('translation') {
+        @defer (when true) {
+          <form-config-translation-picker [controlId]="id" [label]="setting.label" [value]="string(value)" [owner]="owner"
+            [translations]="translations" (committed)="change(setting.key, $event || undefined)"></form-config-translation-picker>
+        }
+      }
+      @case ('path') {
+        <label [for]="id">{{ setting.label }}</label>
+        <input [id]="id" type="text" [value]="value ?? ''" [attr.aria-invalid]="!!error || null"
+          [attr.aria-describedby]="id + '-help ' + id + '-error'" (input)="path(setting.key, $any($event.target).value)">
+        <p class="fc-muted" [id]="id + '-help'">Use a portal path beginning with /, or leave blank for the default destination.</p>
+      }
+      @default {
+        <label [for]="id">{{ setting.label }}</label>
+        <input #numberInput [id]="id" type="number" [min]="setting.minimum ?? 0" [step]="setting.control === 'integer' ? 1 : 'any'"
+          [value]="value ?? ''" [attr.aria-invalid]="!!error || null" [attr.aria-describedby]="id + '-help ' + id + '-error'"
+          (input)="numeric(setting, numberInput)">
+        <p class="fc-muted" [id]="id + '-help'">Form default {{ setting.default ?? 'when unspecified' }}.</p>
+      }
+    }
+    <p [id]="id + '-error'" class="fc-error" role="status">{{ error }}</p>
+  </div>
+</ng-template>

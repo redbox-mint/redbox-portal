@@ -1661,6 +1661,7 @@ workflows:
                 - admin-ai-profiles
                 - admin-figshare-vocabulary
                 - dashboard-config-editor
+                - form-config-editor
                 - named-query-editor
                 - data-grids
                 - manage-roles
@@ -1842,6 +1843,7 @@ workflows:
                 - admin-ai-profiles
                 - admin-figshare-vocabulary
                 - dashboard-config-editor
+                - form-config-editor
                 - named-query-editor
                 - data-grids
                 - manage-roles
@@ -2003,6 +2005,7 @@ workflows:
                 - admin-ai-profiles
                 - admin-figshare-vocabulary
                 - dashboard-config-editor
+                - form-config-editor
                 - named-query-editor
                 - data-grids
                 - manage-roles

@@ -1,0 +1,53 @@
+<form novalidate (submit)="$event.preventDefault(); check()">
+  <div class="dialog-body" [attr.tabindex]="review ? 0 : null" [attr.role]="review ? 'region' : null"
+    [attr.aria-labelledby]="review ? 'fc-reuse-review' : null">
+    @if (review; as confirmed) {
+      <h3 id="fc-reuse-review" tabindex="-1">Review shared fields</h3>
+      <p>Updates to the shared definition will reach this form.</p>
+      <dl>
+        @for (field of paths(confirmed.fields); track $index) {
+          <div><dt>{{ field.label }}</dt><dd><code>{{ field.path }}</code></dd></div>
+        }
+      </dl>
+    } @else {
+      <label for="fc-reuse-search">Find a reusable definition</label>
+      <input id="fc-reuse-search" type="search" [value]="query" (input)="query = $any($event.target).value" [disabled]="working">
+      <label for="fc-reuse-definition">Reusable definition</label>
+      <select id="fc-reuse-definition" [ngModelOptions]="{ standalone: true }" [ngModel]="selected" (ngModelChange)="select($event)" [disabled]="working">
+        <option value="">Choose a definition</option>
+        @for (option of options; track option.id) { <option [value]="option.id">{{ option.label }} · {{ option.id }}</option> }
+      </select>
+      @if (inherited.length) {
+        <h3>From the shared definition</h3>
+        <p class="hint">Updates to the definition will reach this form. {{ access }}</p>
+        <form-config-translation-picker controlId="fc-reuse-caption" [label]="group ? 'Group caption' : 'Caption'"
+          [value]="caption" [owner]="selected" [disabled]="working" [invalid]="invalidCaption"
+          [describedBy]="invalidCaption ? 'fc-reuse-issue' : ''" (committed)="caption = $event; issue = ''" />
+        @if (group) {
+          <label for="fc-reuse-name">Stored group name</label>
+          <input id="fc-reuse-name" spellcheck="false" [value]="groupName" (input)="groupName = $any($event.target).value; issue = ''"
+            [disabled]="working" [attr.aria-invalid]="invalidName || null" aria-describedby="fc-reuse-issue fc-reuse-help">
+        }
+      }
+      <p class="error" role="alert" id="fc-reuse-issue">{{ issue }}</p>
+      @if (inherited.length) {
+        @if (group) { <p class="hint" id="fc-reuse-help">Use a unique group name for the saved answers.</p> }
+        <dl>
+          @for (field of paths(inherited, true); track $index) {
+            <div><dt>{{ field.label }}</dt><dd><code>{{ field.path }}</code></dd></div>
+          }
+        </dl>
+      }
+    }
+    @if (working) { <p role="status">Checking the shared fields and answer paths…</p> }
+  </div>
+  <footer>
+    <button type="button" (click)="review ? edit() : back.emit()" [disabled]="working">Back</button>
+    <button type="button" (click)="cancelled.emit()">Cancel</button>
+    @if (review) {
+      <button type="button" class="fc-primary" (click)="apply()">Insert shared reference</button>
+    } @else {
+      <button type="submit" class="fc-primary" [disabled]="working || !selected">Review shared fields</button>
+    }
+  </footer>
+</form>

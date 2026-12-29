@@ -1,0 +1,92 @@
+@if (inspection; as result) {
+  @if (!editing && problems.length) {
+    <ul class="fc-lint-list">
+      @for (problem of problems; track $index) {
+        @let messageId = location + '-finding-' + $index;
+        <li [class.fc-error]="problem.severity === 'error'" [class.fc-warning]="problem.severity === 'warning'">
+          <div class="fc-lint-detail">
+            <p [id]="messageId">{{ problem.severity === 'error' ? 'Error' : 'Warning' }}: {{ editor.lintMessage(problem) }}</p>
+          </div>
+          <button type="button" [attr.aria-describedby]="messageId" (click)="showLocation(problem)">
+            Show location<span class="fc-sr-only"> for {{ editor.visibilityLocation(node) }}</span>
+          </button>
+        </li>
+      }
+    </ul>
+  }
+  @if (!editing && result.note) { <p class="fc-muted">{{ result.note }}</p> }
+  @if (editLabel; as label) {
+    @if (!editing) {
+      <p><button type="button" [id]="location + '-edit'" (click)="editing = true"
+        [disabled]="editor.workbenchDisabled">{{ label }}</button></p>
+    }
+    @if (title === 'Suggestions and stored answer') {
+      @defer (when editing) {
+        @if (editing) {
+          <form-config-lookup-edit [node]="node" [editor]="editor" [controlId]="location + '-edit'" (closed)="closeEditor()" />
+        }
+      } @loading { <p role="status">Loading lookup editor…</p> }
+      @error { <p role="alert">Reopen the lookup settings to retry loading the editor.</p> }
+    } @else {
+      @defer (when editing) {
+        @if (editing) {
+          <form-config-files-edit [node]="node" [editor]="editor" [controlId]="location + '-edit'" [focusVersion]="focusVersion" (closed)="closeEditor()" />
+        }
+      } @loading { <p role="status">Loading settings editor…</p> }
+      @error { <p role="alert">Reopen the settings to retry loading the editor.</p> }
+    }
+  }
+  @if (!editing) {
+  <div class="fc-inspection-sections" [class.fc-inspection-columns]="result.sections.length === 2">
+    @for (section of result.sections; track $index) {
+      <div [class.fc-inspection-version]="section.pointer">
+        @if (section.title) { <h3>{{ section.title }}</h3> }
+        @if (section.rows?.length) {
+          <dl class="fc-inspection-values">
+            @for (row of section.rows; track $index) {
+              <div>
+                <dt>{{ row.label }}</dt>
+                <dd>
+                  {{ row.value }}
+                  @if (row.note) { <p>{{ row.note }}</p> }
+                  @if (row.rules; as version) {
+                    <button type="button" class="fc-link" (click)="editor.openFieldRules(version)">Show {{ section.title }} rules</button>
+                  }
+                </dd>
+              </div>
+            }
+          </dl>
+        }
+        @if (section.items?.length) {
+          @if (section.itemsTitle) { <h3>{{ section.itemsTitle }}</h3> }
+          <ul>
+            @for (item of section.items; track $index) { <li>{{ item }}</li> }
+          </ul>
+        }
+        @if (section.pointer; as pointer) {
+          <details>
+            <summary>Inspect {{ section.title }}</summary>
+            @if (section.detail) { <p>{{ section.detail }}</p> }
+            <form-config-inspection-raw [editor]="editor" [draftVersion]="editor.draftGeneration" [pointer]="pointer" [location]="location"
+              [label]="section.title + ' JSON'" [controlId]="location + '-raw-' + $index" />
+          </details>
+        } @else if (section.detail) {
+          <p class="fc-muted">{{ section.detail }}</p>
+        }
+      </div>
+    }
+  </div>
+  @if (title === 'Edit and View') {
+    <form-config-mode-pair [editor]="editor" [node]="node" [controlId]="location" />
+  }
+  @if (result.rawLabel; as label) {
+    <form-config-inspection-raw [editor]="editor" [draftVersion]="editor.draftGeneration" [pointer]="node.pointer" [location]="location"
+      [label]="label" [controlId]="location + '-raw'" />
+  }
+  }
+} @else if (failed) {
+  <p class="fc-muted">The settings could not load.</p>
+  <button type="button" (click)="load()">Retry</button>
+} @else {
+  <p class="fc-muted" [attr.role]="editor.quietLint ? null : 'status'">Loading settings…</p>
+}

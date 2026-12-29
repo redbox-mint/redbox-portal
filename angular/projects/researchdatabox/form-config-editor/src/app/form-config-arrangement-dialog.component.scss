@@ -1,0 +1,105 @@
+dialog {
+  width: min(560px, calc(100% - 20px));
+  max-height: calc(100dvh - 20px);
+  overflow: hidden;
+  padding: 0;
+  border: 1px solid var(--dc-control-border);
+  border-radius: 6px;
+  color: var(--dc-text);
+  background: var(--dc-surface);
+  overflow-wrap: anywhere;
+}
+
+dialog[open], form {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+
+dialog::backdrop { background: rgb(15 23 42 / 54%); }
+header, footer { padding: 12px 16px; background: var(--dc-surface-muted); }
+header p:last-child { margin-block-end: 0; }
+header p, .hint, small { color: var(--dc-text-muted); }
+
+.dialog-scroll { display: contents; }
+
+.dialog-body {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px;
+  padding: 12px 16px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scroll-padding-block: 12px;
+}
+
+label { font-weight: 650; }
+input, select, textarea, button { min-height: 44px; max-width: 100%; }
+select { min-width: 0; }
+p:empty:not([role]) { display: none; }
+summary { cursor: pointer; min-height: 32px; padding-block: 5px; }
+.error { color: var(--dc-danger); font-weight: 600; }
+ul { padding-inline-start: 22px; margin: 0; }
+
+fieldset {
+  padding: 6px;
+  border: 1px solid var(--dc-border);
+  min-width: 0;
+}
+
+legend { float: none; width: auto; margin: 0; font: inherit; font-weight: 650; }
+.option { display: flex; gap: 8px; align-items: center; min-height: 44px; padding: 4px; }
+small { display: block; font-size: 13px; font-weight: normal; }
+
+.palette-group { display: grid; gap: 6px; }
+
+.palette-entry {
+  text-align: start;
+  padding: 7px 10px;
+  border: 1px solid var(--dc-control-border);
+}
+
+.palette-entry:hover { background: var(--dc-accent-soft); }
+.palette-entry:focus-visible { outline: 3px solid var(--dc-accent); outline-offset: 2px; }
+
+footer {
+  flex: none;
+  display: flex;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 8px;
+  border-top: 1px solid var(--dc-border);
+}
+
+.position {
+  flex: 1 0 100%;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 8px;
+  align-items: center;
+}
+
+.move-selection, .move-notice {
+  margin: 0;
+}
+
+@media (max-height: 440px) {
+  dialog[open] {
+    display: block;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    scroll-padding-block: 8px;
+  }
+  form { display: block; }
+  .dialog-body { overflow: visible; }
+}
+
+@media (forced-colors: active) {
+  .fc-primary { border: 2px solid ButtonText; }
+  .palette-entry { border-color: ButtonText; }
+  .palette-entry:focus-visible { outline-color: Highlight; }
+}
+.fc-validator-detach input[type='checkbox'] {
+  min-height: 0;
+  margin-block-start: .25em;
+}

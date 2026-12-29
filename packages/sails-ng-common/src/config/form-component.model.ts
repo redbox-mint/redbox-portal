@@ -24,6 +24,7 @@ export class FormExpressionsConfig implements FormExpressionsConfigOutline {
 export class FormConstraintConfig implements FormConstraintConfigOutline {
     authorization?: FormConstraintAuthorizationConfig;
     allowModes?: FormModesConfig[]
+    declare denyModes?: FormModesConfig[];
 }
 
 /**

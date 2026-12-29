@@ -1,0 +1,65 @@
+<div class="fc-guidance">
+  @let access = editor.accessSummary(node);
+  <p>@if (displays.length) { <strong>{{ editor.arrangementLabel(node) }}</strong> · }{{ access }}</p>
+  @if (inherited.length) {
+    <p class="fc-muted">Includes visibility rules inherited from {{ inherited.join(', ') }}.</p>
+  }
+  @if (displays.length) {
+    @for (other of displays; track other.node.pointer) {
+      <div class="fc-visibility-counterpart">
+        @if (other.version) {
+          <p>{{ other.version === 'view' ? 'View' : 'Edit' }}-mode version · <strong>{{ other.label }}</strong> ({{ other.location }})</p>
+          <p>{{ other.access }}</p>
+          @if (other.differs) {
+            <p class="fc-choice-warning">This version has different visibility rules from the selected field.</p>
+          }
+        } @else {
+          <p [class.fc-choice-warning]="other.differs">
+            People who can see <strong>{{ other.label }}</strong> ({{ other.location }}) can still read this answer there@if (other.differs) { under different access rules}. {{ other.access }}
+          </p>
+        }
+        <p><a href="#fc-field-modes" (click)="$event.preventDefault(); editor.selectVisibilityCounterpart(other.node)">Go to field<span class="fc-sr-only"> {{ other.label }} in {{ other.location }}</span></a></p>
+      </div>
+    }
+    @if (canApply) {
+      <div id="fc-apply-visibility-effects">
+        <p><strong>After applying these mode and role rules</strong></p>
+        <ul>
+          <li><strong>{{ editor.arrangementLabel(node) }}</strong> · {{ access }}</li>
+          @for (other of displays; track other.node.pointer) {
+            <li><strong>{{ other.label }}</strong> ({{ other.location }}) · {{ other.projected }}
+              @if (other.widens) { <strong class="fc-choice-warning">This would widen access to this display.</strong> }
+            </li>
+          }
+        </ul>
+      </div>
+      @if (!versionsOnly) {
+        @for (other of displays; track other.node.pointer) {
+          @if (!other.version && other.canApply) {
+            <div class="fc-guidance">
+              <p>{{ editor.projectedAccessSummary(other.node, node) }}
+                @if (other.widensSelected) { <strong class="fc-choice-warning">This would widen access to the selected display.</strong> }
+              </p>
+              <button type="button" (click)="applyRules(other.node)">Apply {{ other.label }} rules to {{ editor.arrangementLabel(node) }}</button>
+            </div>
+          }
+        }
+      }
+      <button type="button" id="fc-apply-visibility" aria-describedby="fc-apply-visibility-effects" (click)="applyRules()">
+        @if (versionsOnly) { Apply these rules to all {{ displays.length + 1 }} displays }
+        @else if (displays.length === 1) { Apply {{ editor.arrangementLabel(node) }} rules to {{ displays[0].label }} }
+        @else { Apply {{ editor.arrangementLabel(node) }} rules to all {{ displays.length + 1 }} displays }
+      </button>
+    } @else if (differs) {
+      <p class="fc-muted">These displays share the same field rules. Rules from their sections or display settings still affect access.</p>
+    } @else {
+      <p id="fc-visibility-synced" class="fc-muted" tabindex="-1">{{ versionsOnly
+        ? 'All versions of this field share these visibility rules.' : 'All displays of this answer share these visibility rules.' }}</p>
+    }
+    @if (canUndo) {
+      <button type="button" id="fc-undo-visibility" (click)="editor.undoStructure()">Undo<span class="fc-sr-only"> applying visibility rules</span></button>
+    }
+  } @else if (node.definition.overrides?.formModeClasses?.view) {
+    <p class="fc-muted">This definition changes how the value is displayed in View mode. These visibility rules apply to both displays.</p>
+  }
+</div>

@@ -1,0 +1,9 @@
+:host { display: flex; flex-direction: column; min-height: 0; }
+form { flex: 1 1 auto; }
+h3, h4 { margin-block: .35rem; }
+dl { display: grid; gap: .45rem; margin: 0; }
+dl > div { min-inline-size: 0; overflow-wrap: anywhere; }
+dt { font-weight: 600; }
+dd { margin: 0; }
+#fc-reuse-search { min-width: 0; }
+form-config-translation-picker { --fc-translation-hint-size: 14px; }

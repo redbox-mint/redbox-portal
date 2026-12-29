@@ -1,0 +1,1581 @@
+<section class="panel fc-workbench" aria-labelledby="fc-title">
+  <p class="fc-sr-only" aria-live="polite" aria-atomic="true">{{ announcement }}</p>
+  <ng-container #arrangementHost></ng-container>
+  <header class="panel-heading">
+    <h1 id="fc-title" class="panel-title">Form Configuration</h1>
+  </header>
+
+  @if (loading) {
+    <p class="fc-message" role="status">Loading form configuration…</p>
+  }
+  <div class="fc-message fc-error" role="alert">{{ error }}</div>
+  <div id="fc-save-notice" class="fc-message fc-success" tabindex="-1">{{ notice }}</div>
+  @if (error && !loading && !detail) {
+    <button type="button" class="fc-retry" (click)="refresh()">Retry</button>
+  }
+  @if (error && !loading && detail && !dirty) {
+    <button type="button" class="fc-retry" (click)="reload()">Reload form</button>
+  }
+
+  @if (catalog?.forms?.length) {
+    <div class="fc-toolbar">
+      <label class="fc-inline" for="fc-form"
+        >Form
+        <select
+          id="fc-form"
+          #formSelect
+          [value]="formName"
+          (change)="switchForm(formSelect)"
+          [disabled]="loading || saving"
+        >
+          @for (form of catalog?.forms; track form.name) {
+            <option [value]="form.name">{{ form.name }}</option>
+          }
+        </select>
+      </label>
+      @if (detail) {
+        <span class="fc-tag" [class.fc-warning]="detail.overridden">
+          {{ detail.overridden ? 'Override' : detail.source === 'registered' ? 'Registered default' : 'Database form' }}
+        </span>
+        @if (dirty) {
+          <span class="fc-tag fc-warning">Unsaved changes</span>
+        }
+        <div class="fc-actions">
+          <button type="button" (click)="showFormSettings()">Form settings</button>
+          <button
+            id="fc-toggle-source"
+            type="button"
+            aria-controls="fc-source-drawer"
+            [attr.aria-expanded]="sourceOpen"
+            (click)="showSource()"
+          >
+            <span aria-hidden="true">&lt;/&gt;</span> JSON
+          </button>
+          <button
+            id="fc-toggle-diff"
+            type="button"
+            aria-controls="fc-diff"
+            [attr.aria-expanded]="!!diff"
+            (click)="showDiff()"
+            [disabled]="!!sourceError"
+          >
+            Diff
+          </button>
+          <button
+            id="fc-reset" class="fc-destructive"
+            type="button"
+            (click)="reset()"
+            [disabled]="!saving && (loading || !!resetBlockedReason)"
+            [attr.aria-disabled]="saving ? 'true' : null"
+            [attr.aria-describedby]="resetBlockedReason ? 'fc-reset-reason' : null"
+          >
+            Reset to default
+          </button>
+          <button
+            id="fc-discard" class="fc-destructive"
+            type="button"
+            (click)="reload()"
+            [disabled]="saving || loading || !dirty"
+          >
+            Discard changes
+          </button>
+          <button
+            id="fc-save"
+            type="button"
+            class="fc-primary"
+            (click)="save()"
+            [disabled]="!saving && saveUnavailable"
+            [attr.aria-disabled]="saving ? 'true' : null"
+            [attr.aria-describedby]="saveBlockedReason ? 'fc-save-reason' : null"
+          >
+            {{ saving ? 'Saving…' : 'Save changes' }}
+          </button>
+        </div>
+        <p id="fc-reset-reason" class="fc-action-reason fc-muted">{{ resetBlockedReason }}</p>
+        <p id="fc-save-reason" class="fc-action-reason fc-inline-error" tabindex="-1">{{ saveBlockedReason }}</p>
+      }
+    </div>
+  } @else if (!loading && !error) {
+    <p class="fc-message">No forms are installed for this brand.</p>
+  }
+
+  @if (detail) {
+    <section id="fc-source-drawer" class="fc-source" [hidden]="!sourceOpen" aria-label="FormConfig source">
+      <div class="fc-drawer-head">
+        <label for="fc-source">FormConfig JSON</label>
+        <button type="button" (click)="closeDrawer('source')">Close JSON</button>
+      </div>
+      <textarea
+        id="fc-source"
+        rows="12"
+        wrap="off"
+        spellcheck="false"
+        [ngModel]="source"
+        (ngModelChange)="editSource($event)"
+        [disabled]="saving || loading"
+        [attr.aria-invalid]="sourceError || errors ? 'true' : null"
+        aria-describedby="fc-source-feedback"
+      ></textarea>
+      <div id="fc-source-feedback">
+        {{
+          sourceError ||
+            (checking
+              ? 'Checking schema…'
+              : errors
+                ? errors + (errors === 1 ? ' configuration error.' : ' configuration errors.') + ' See server enforcement lint.'
+                : 'JSON is valid.')
+        }}
+      </div>
+      @if (sourceProblem?.line; as line) {
+        <button type="button" (click)="focusSourceError()">Go to line {{ line }}</button>
+      }
+    </section>
+
+    <section id="fc-diff" class="fc-diff" aria-label="Configuration diff" [hidden]="!diff">
+      <div class="fc-drawer-head">
+        <label class="fc-inline"
+          >Compare with
+          <select [ngModel]="diffBase" (ngModelChange)="computeDiff($event)">
+            <option value="saved">Saved form</option>
+            <option value="registered" [disabled]="detail.defaultConfiguration === undefined">Registered default</option>
+          </select>
+        </label>
+        <button type="button" (click)="closeDrawer('diff')">Close diff</button>
+      </div>
+      @if (hasPendingBrowserGroups) {
+        <p class="fc-guidance fc-choice-warning" role="status">
+          Select a browser validation group or choose a different browser policy to save. The diff shows the last complete policy.
+        </p>
+      }
+      @if (hasPendingBlocking) {
+        <p class="fc-guidance fc-choice-warning" role="status">
+          Select a blocking group or choose a different blocking mode to save. The diff shows the last complete policy.
+        </p>
+      }
+      @if (!diff?.length && !hasPendingBlocking && !hasPendingBrowserGroups) {
+        <p>No changes.</p>
+      }
+      @if (diff?.length) {
+        <p id="fc-diff-scroll-hint" class="fc-scroll-hint">Scroll sideways to see more columns</p>
+        @defer (when !!diff) {
+          <div #scrollTable class="fc-table-scroll" role="region" aria-label="Diff table" tabindex="0">
+            <table formConfigDiffTable [editor]="this" [diff]="diff"></table>
+          </div>
+        } @loading {
+          <p role="status">Loading diff…</p>
+        }
+        @if (diff?.length === 200) {
+          <p>Showing up to 200 changes.</p>
+        }
+      }
+    </section>
+
+    <div class="fc-tabs" role="tablist" aria-label="Form configuration workbench">
+      @for (item of tabs; track item.id) {
+        <button
+          type="button"
+          role="tab"
+          [id]="'fc-tab-' + item.id"
+          [attr.aria-controls]="'fc-panel-' + item.id"
+          [attr.aria-selected]="tab === item.id"
+          [tabIndex]="tab === item.id ? 0 : -1"
+          (click)="showTab(item.id)"
+          (keydown)="tabKey($event, item.id)"
+        >
+          {{ item.label }}
+        </button>
+      }
+    </div>
+
+    @if (!draft && !sourceError) {
+      <p class="fc-message fc-error" role="status">
+        Correct the configuration in the JSON drawer to use the workbench.
+      </p>
+    }
+
+    <ng-template #pausedPanel>
+      <div class="fc-paused" [class.fc-sr-only]="!sourceError">
+        <p role="status">{{ sourceError ? 'Paused — the form JSON is invalid. Fix the syntax to continue.' : '' }}</p>
+        @if (sourceError) {
+          <button #openJson type="button" aria-controls="fc-source-drawer" (click)="openSource(openJson)">Open JSON</button>
+        }
+      </div>
+    </ng-template>
+
+    <div>
+      <section
+        id="fc-panel-structure"
+        role="tabpanel"
+        aria-labelledby="fc-tab-structure"
+        [hidden]="tab !== 'structure'"
+      >
+        <ng-container *ngTemplateOutlet="pausedPanel"></ng-container>
+        <fieldset *ngIf="draft" class="fc-panel-content" [disabled]="workbenchDisabled" [attr.inert]="sourceError ? '' : null">
+          <div class="fc-structure">
+            @let nodes = visibleNodes;
+            <div class="fc-outline">
+              <h2>Form outline</h2>
+              @if (checking && !findings.length) { <p class="fc-muted">Checking the draft…</p> }
+              <div class="fc-filters">
+                @for (item of filters; track item) {
+                  <button type="button" class="fc-pill" [attr.aria-pressed]="filter === item" (click)="filterOutline(item, search)">
+                    {{ item }}
+                  </button>
+                }
+                <input type="search" aria-label="Filter fields" aria-describedby="fc-filter-hint" placeholder="Filter fields" [ngModel]="search" (ngModelChange)="filterOutline(filter, $event)" />
+                <span id="fc-filter-hint" class="fc-sr-only">Search by translated label, field name, component type or @translation-key.</span>
+              </div>
+              <div class="fc-inline">
+                <button type="button" id="fc-add-root" (click)="arrange('root', $event)">Add at root</button>
+                @if (structureUndo; as undo) {
+                  @if (undo.kind !== 'JSON change' && (undo.kind !== 'repair' || !repairUndoInInspector) && (undo.kind !== 'visibility' || undo.definition !== selected?.definition)) {
+                    <button type="button" (click)="undoStructure()">Undo {{ undo.kind }}</button>
+                  }
+                }
+              </div>
+              @if (arrangementRetry; as retry) {
+                <div class="fc-inline">
+                  <p>Arrangement tools could not load.</p>
+                  <button type="button" (click)="retry()">Retry</button>
+                </div>
+              }
+              <p class="fc-muted" id="fc-tree-keys" [hidden]="!!sourceError">
+                Use arrow keys to navigate, <kbd>Home</kbd> or <kbd>End</kbd> to jump to the first or last field,
+                and <kbd>Enter</kbd> or <kbd>Space</kbd> to expand or collapse.
+                Use <kbd>Alt</kbd> + <kbd>↑</kbd> or <kbd>↓</kbd> to reorder.
+              </p>
+              @if (nodes.length) {
+                <div class="fc-tree-wrap">
+                  @let focusablePointer = rovingPointer(nodes);
+                  <div
+                    class="fc-tree"
+                    role="tree"
+                    aria-label="Form components"
+                    aria-describedby="fc-tree-keys"
+                    [attr.aria-disabled]="sourceError ? 'true' : null"
+                  >
+                    @for (node of nodes; track node.pointer) {
+                      @let children = outlineChildren(node);
+                      @let position = outlinePosition(node);
+                      <div
+                        role="treeitem"
+                        [id]="'fc-node-' + node.pointer"
+                        [attr.aria-level]="node.depth"
+                        [attr.aria-posinset]="position[0]"
+                        [attr.aria-setsize]="position[1]"
+                        [attr.aria-expanded]="
+                          children.length && !filtering
+                            ? !collapsed.has(node.pointer)
+                            : children.length
+                              ? true
+                              : null
+                        "
+                        [attr.aria-selected]="selected && outlineRow(selected) === node"
+                        [tabIndex]="!sourceError && focusablePointer === node.pointer ? 0 : -1"
+                        [style.--depth]="node.depth"
+                        (focus)="(!selected || outlineRow(selected) !== node) && select(node)"
+                        (click)="activateRow(node)"
+                        (keydown)="treeKey($event, node)"
+                      >
+                        <span class="fc-expander" aria-hidden="true" (click)="expandFromPointer($event, node)" [class.fc-expandable]="children.length && !filtering">
+                          {{
+                            children.length
+                              ? collapsed.has(node.pointer) && !filtering
+                                ? '▸'
+                                : '▾'
+                              : '·'
+                          }}
+                        </span>
+                        <span class="fc-node-name">
+                          @let label = arrangementLabel(node);
+                          {{ label }}
+                          @if (label !== node.label && node.siblings) {
+                            <small>{{ node.label }}</small>
+                          }
+                        </span>
+                        @let issues = outlineFindings(node);
+                        @if (issues.length) {
+                          <span class="fc-tag" [class.fc-error]="hasErrors(issues)" [class.fc-warning]="!hasErrors(issues)">
+                            {{ issues.length }} {{ issues.length === 1 ? 'finding' : 'findings' }}
+                          </span>
+                        }
+                        <span class="fc-tag">{{ node.definition.component.class === 'ReusableComponent' ? 'Shared reference' :
+                          catalogItem(node.definition.component.class)?.displayName || node.definition.component.class }}</span>
+                        @if (inspectionVersions(node).length && outlineRow(inspectionVersions(node)[1].node) === outlineRow(inspectionVersions(node)[0].node)) {
+                          <span class="fc-tag">Edit and View</span>
+                        } @else if (modeBadge(node); as badge) { <span class="fc-tag">{{ badge }}</span> }
+                      </div>
+                    }
+                  </div>
+                  @if (selected; as node) {
+                    <div class="fc-inline fc-arrange-actions" role="group" aria-labelledby="fc-arrangement-name">
+                      <strong id="fc-arrangement-name">{{ arrangementLabel(node) }}</strong>
+                      @if (canArrangeList(node)) {
+                        <button type="button" (click)="arrange('below', $event, node)">Add below</button>
+                        <button type="button" (click)="arrange('move', $event, node)">Move to…</button>
+                      }
+                      @if (canAddInside(node)) {
+                        <button type="button" (click)="arrange('inside', $event, node)">Add inside</button>
+                      }
+                    </div>
+                    <div class="fc-inspector-shortcut">
+                      @if (viewFallbackNotice) {
+                        <p id="fc-phone-view-fallback" class="fc-guidance fc-view-fallback-row">{{ viewFallbackNotice }}</p>
+                      }
+                      <button type="button" class="fc-inspector-link"
+                        [attr.aria-describedby]="viewFallbackNotice ? 'fc-phone-view-fallback' : null"
+                        (click)="focusInspector()">Edit {{ arrangementLabel(node) }}</button>
+                    </div>
+                  }
+                </div>
+              } @else {
+                <p class="fc-muted">
+                  {{ search || filter !== 'All' ? 'No fields match this filter.' : 'This form has no components.' }}
+                </p>
+              }
+            </div>
+
+            <section class="fc-inspector" aria-label="Field inspector">
+              @if (selected; as node) {
+                <div class="fc-inspector-head">
+                  @let heading = arrangementLabel(node);
+                  @let missingKey = missingLabelKey(node.definition);
+                  <h2 id="fc-inspector-heading" tabindex="-1" [attr.aria-describedby]="missingKey ? 'fc-inspector-missing-key' : null">{{ heading }}</h2>
+                  @if (missingKey) {
+                    <p id="fc-inspector-missing-key" class="fc-guidance">Missing translation <code>{{ missingKey }}</code>.</p>
+                  }
+                  <p class="fc-muted">{{ catalogItem(node.definition.component.class)?.displayName || node.definition.component.class }}</p>
+                  @if (viewFallbackNotice) {
+                    <p class="fc-guidance fc-view-fallback">{{ viewFallbackNotice }}</p>
+                  }
+                  @if (!nodes.includes(outlineRow(node))) {
+                    <p class="fc-guidance">The selected field is outside the current filter.</p>
+                  }
+                  <div class="fc-inline">
+                    @if (node.definition.name) {
+                      <button type="button" (click)="showInPreview(node)">{{ previewText('show-field') }}</button>
+                    }
+                    <button type="button" id="fc-move-up" (click)="move(node, -1)" [disabled]="!canMove(node, -1)">Move up</button>
+                    <button type="button" id="fc-move-down" (click)="move(node, 1)" [disabled]="!canMove(node, 1)">Move down</button>
+                    <button type="button" id="fc-duplicate" (click)="arrange('duplicate', $event, node)" [disabled]="!node.siblings">Duplicate</button>
+                    <button type="button" (click)="arrange('remove', $event, node)" [disabled]="!node.siblings">Remove</button>
+                  </div>
+                </div>
+                @if (structureUndo?.kind === 'JSON change') {
+                  <div class="fc-card"><button type="button" (click)="undoStructure()">Undo JSON change</button></div>
+                }
+                @if (node.definition.component.class === 'QuestionTreeComponent') {
+                  @defer (when selectedPointer === node.pointer) {
+                    <form-config-question-tree [node]="node" [editor]="this"
+                      [generation]="draftGeneration" [translations]="translations" />
+                  } @loading {
+                    <p class="fc-muted">Loading question tree…</p>
+                  } @error {
+                    <p class="fc-error">The question tree could not load.</p>
+                  }
+                }
+                @for (title of inspectionTitles(node); track title) {
+                  @let location = title === 'Edit and View' ? 'fc-inspection-pair' : 'fc-inspection-summary';
+                  <details class="fc-card" #inspection (toggle)="inspection.open">
+                    <summary [id]="location">{{ title }}</summary>
+                    @defer (when inspection.open) {
+                      @if (inspection.open) {
+                        <form-config-specialised-inspection [editor]="this" [node]="node" [title]="title"
+                          [location]="location" [jump]="inspectionJump" [sharedFields]="sharedFields" [stage]="draft?.attachmentFields" [presentations]="presentations" />
+                      }
+                    } @loading {
+                      <p class="fc-muted">Loading settings…</p>
+                    } @error {
+                      <p class="fc-muted">The settings could not load. Open the form JSON to see the saved settings.</p>
+                    }
+                  </details>
+                }
+                @if (catalogItem(node.definition.component.class); as settingsItem) {
+                  <section class="fc-card">
+                    <h3>Label and guidance</h3>
+                    @let labelFindings = inspectorFindings(node, 'label');
+                    @let differentLabels = labelsDiffer(node.definition);
+                    @defer (when tab === 'structure') {
+                      <form-config-common-settings group="guidance" [node]="node" [item]="settingsItem"
+                        [active]="tab === 'structure'" [layouts]="catalog?.layoutSettings ?? []" [translations]="translations"
+                        [label]="fieldLabel(node.definition)" [labelInvalid]="hasErrors(labelFindings)" [labelsDiffer]="differentLabels"
+                        [labelDescription]="'fc-feedback-label' + (differentLabels && settingsItem.settings?.caption !== 'component' ? ' fc-label-mismatch' : '')"
+                        (labelChange)="editLabel(node.definition, $event)" (syncLabels)="syncLabels(node.definition)"
+                        (changed)="settingsEdited()"></form-config-common-settings>
+                    }
+                    <ng-container *ngTemplateOutlet="inspectorFeedback; context: { id: 'fc-feedback-label', issues: labelFindings, error: '' }"></ng-container>
+                  </section>
+                  <details #fieldSettings class="fc-card" id="fc-inspector-field-settings" (toggle)="settingsDisclosureChanged($event)">
+                    <summary id="fc-inspector-field-settings-toggle">Field settings</summary>
+                    @defer (when fieldSettings.open) {
+                      @let answerNotice = answerWarning(node);
+                      <form-config-common-settings group="field" [node]="node" [item]="settingsItem"
+                        [active]="fieldSettings.open" [layouts]="catalog?.layoutSettings ?? []" [translations]="translations"
+                        [errors]="fieldSettingErrors.get(node.definition)" [answerKind]="answerKinds?.[node.pointer]"
+                        [warning]="answerNotice" [warningMessage]="answerNotice ? lintMessage(answerNotice) : ''" [checking]="checking || checkFailed" (repair)="fix($event)"
+                        [canUndoRepair]="repairUndoInInspector" (undoRepair)="undoStructure()"
+                        [sampleRetained]="hasRetainedDefault(node)" (resetSample)="resetSample()"
+                        (ready)="focusAnswerEditing()" (defaultChanged)="markDefaultChange(node)"
+                        (changed)="settingsEdited()" (validation)="settingValidation(node.definition, $event)"></form-config-common-settings>
+                    }
+                  @if (node.definition.component.class === 'SaveButtonComponent') {
+                    @let operationFindings = inspectorFindings(node, 'operation');
+                    @let config = node.definition.component.config;
+                    @let policy = saveOperation(node.definition);
+                    @let stageConflict = saveTargetConflictMessage(node.definition);
+                    @let roleConflict = saveRoleConflictMessage(node.definition);
+                    @let groupConflict = saveGroupConflictMessage(node.definition);
+                    @let browserMode = browserGroupMode(node.definition);
+                    @let browserGroups = browserSelectedGroups(node.definition);
+                    @let groupDescription = 'fc-save-groups-help fc-feedback-save-groups fc-save-browser-policy' +
+                      (groupConflict ? ' fc-save-group-conflict' : '');
+                    <label
+                      >{{ inspectorControls.operation.label }}
+                      <select
+                        id="fc-field-operation"
+                        [attr.aria-invalid]="hasErrors(operationFindings) ? true : null"
+                        [attr.aria-describedby]="'fc-feedback-operation' + (roleConflict ? ' fc-save-role-conflict' : '') + (stageConflict ? ' fc-save-stage-conflict' : '') +
+                          (groupConflict ? ' fc-save-group-conflict' : '')"
+                        [ngModel]="node.definition.component.config?.operation || ''"
+                        (ngModelChange)="editSaveButton(node.definition, 'operation', $event)"
+                      >
+                        <option value="">Default validation</option>
+                        @for (entry of operations; track entry[0]) {
+                          <option [value]="entry[0]">{{ operationDisplayName(entry[0], entry[1]) }}</option>
+                        }
+                      </select>
+                    </label>
+                    <ng-container
+                      *ngTemplateOutlet="inspectorFeedback; context: { id: 'fc-feedback-operation', issues: withoutFinding(operationFindings, 'operation-role-conflict'), error: '' }"
+                    ></ng-container>
+                    <p id="fc-save-role-conflict" class="fc-warning-status" role="status">{{ roleConflict }}</p>
+                    @if (policy && config?.operation; as operationName) {
+                      <a class="fc-settings-link" [href]="'#' + policyControlId('/validationOperations/' + pointerKey(operationName))"
+                        (click)="$event.preventDefault(); openOperation(operationName)">Edit this operation’s settings</a>
+                    }
+                    @let targetFindings = inspectorFindings(node, 'target');
+                    <label
+                      >{{ inspectorControls.target.label }}
+                      <select
+                        id="fc-field-target"
+                        [attr.aria-invalid]="hasErrors(targetFindings) ? true : null"
+                        [attr.aria-describedby]="'fc-feedback-target' + (stageConflict ? ' fc-save-stage-conflict' : '')"
+                        [ngModel]="config?.targetStep || ''"
+                        (ngModelChange)="editSaveButton(node.definition, 'targetStep', $event)"
+                      >
+                        <option value="">No stage change</option>
+                        @for (stage of targetChoices; track stage.name) {
+                          <option [value]="stage.name" [disabled]="!saveTargetAllowed(node.definition, stage.name)">{{ stage.label }}</option>
+                        }
+                        @if (config?.targetStep; as target) {
+                          @if (!targetAvailable(target)) {
+                            <option [value]="target" disabled>{{ targetStageLabel(target) }} (unavailable for this form)</option>
+                          }
+                        }
+                      </select>
+                    </label>
+                    <ng-container
+                      *ngTemplateOutlet="inspectorFeedback; context: { id: 'fc-feedback-target', issues: withoutFinding(targetFindings, 'operation-target-conflict'), error: '' }"
+                    ></ng-container>
+                    <p id="fc-save-stage-conflict" class="fc-warning-status" role="status">{{ stageConflict }}</p>
+                    @let saveGroupFindings = inspectorFindings(node, 'save-groups');
+                    <fieldset #saveGroupFieldset id="fc-field-save-groups" class="fc-inspector-groups fc-choice-group" tabindex="-1"
+                      [attr.aria-invalid]="hasErrors(saveGroupFindings) ? true : null"
+                      [attr.aria-describedby]="groupDescription">
+                      <legend>{{ inspectorControls['save-groups'].label }}</legend>
+                      <p id="fc-save-groups-help" class="fc-muted">These checks run in the browser when this button is used. The server runs the operation’s blocking policy.</p>
+                      <div class="fc-segmented">
+                        @for (choice of browserGroupModes; track choice.value) {
+                          <label>
+                            <input type="radio" name="fc-save-browser-policy" [checked]="browserMode === choice.value"
+                              (change)="setBrowserGroupMode(node.definition, choice.value)" />
+                            <span>{{ choice.label }}</span>
+                          </label>
+                        }
+                      </div>
+                      <p id="fc-save-browser-policy" class="fc-muted" aria-live="polite">
+                        @switch (browserMode) {
+                          @case ('form') { Starting form groups: {{ groupSelectionLabel(formStartingGroups) }}. Form rules can change the current groups. }
+                          @case ('all') { The browser runs every validator. }
+                          @case ('none') { The browser skips validation. The server still applies the save operation’s validation policy. }
+                          @case ('selected') {
+                            @if (browserGroupSelectionPending(node.definition)) {
+                              <span class="fc-choice-warning">Select a group or choose a different browser policy.</span>
+                            } @else {
+                              Browser groups: {{ groupSelectionLabel(browserGroups) }}.
+                            }
+                          }
+                        }
+                      </p>
+                      @if (browserMode === 'selected') {
+                        <div class="fc-inline">
+                          @let choices = membershipGroups;
+                          @for (group of includeExisting(choices, browserGroups); track group) {
+                            <label class="fc-inline">
+                              <input type="checkbox" [checked]="browserGroups.includes(group)"
+                                (change)="setBrowserGroup(node.definition, group, $any($event.target).checked); !choices.includes(group) && saveGroupFieldset.focus()" />
+                              {{ groupLabel(group) }}@if (!groups.includes(group)) { (unrecognised) }
+                            </label>
+                          }
+                        </div>
+                      }
+                    </fieldset>
+                    <ng-container
+                      *ngTemplateOutlet="inspectorFeedback; context: { id: 'fc-feedback-save-groups', issues: saveGroupFindings, error: '' }"
+                    ></ng-container>
+                    <p id="fc-save-group-conflict" class="fc-warning-status" role="status">{{ groupConflict }}</p>
+                    <div><button type="button" (click)="testSaveButton(node)">Test this button</button></div>
+                  }
+                  </details>
+                }
+                <section class="fc-card">
+                  <h3>Visibility and access</h3>
+                  @if (catalogItem(node.definition.component.class); as settingsItem) {
+                    @defer (when tab === 'structure') {
+                      <form-config-common-settings group="visibility" [node]="node" [item]="settingsItem"
+                        (changed)="settingsEdited()"></form-config-common-settings>
+                    }
+                  }
+                  @let counterparts = visibilityCounterparts(node);
+                  @let split = visibilitySplit(node);
+                  @let modesFindings = inspectorFindings(node, 'modes');
+                  @let selectedMode = visibilityMode(node.definition, split ? node : undefined);
+                  <fieldset id="fc-field-modes" class="fc-inspector-groups fc-choice-group" tabindex="-1"
+                    [attr.aria-invalid]="hasErrors(modesFindings) ? true : null"
+                    aria-describedby="fc-modes-help fc-feedback-modes">
+                    <legend>{{ split ? 'Allowed modes for this version' : inspectorControls.modes.label }}</legend>
+                    @if (split) {
+                      <p>{{ selectedMode === 'edit' ? 'Edit only' : selectedMode === 'view' ? 'View only' : selectedMode === 'all' ? 'All modes' : 'Hidden in every mode' }}</p>
+                    } @else {
+                    <div class="fc-segmented">
+                      @for (mode of visibilityModes; track mode.value) {
+                        <label>
+                          <input type="radio" name="fc-allowed-mode" [checked]="selectedMode === mode.value"
+                            (change)="editModes(node.definition, mode.value)"
+                            (click)="mode.value === 'all' && selectedMode === 'all' && !counterparts.length ? editModes(node.definition, 'all') : undefined" />
+                          <span>{{ mode.label }}</span>
+                        </label>
+                      }
+                    </div>
+                    }
+                    <p id="fc-modes-help" class="fc-muted">@if (split) {
+                      Linked versions have fixed modes. Use Unlink View in Edit and View where available to change which modes show this answer.
+                    } @else {
+                      Choose when this field is shown while editing or viewing a record.
+                    }</p>
+                  </fieldset>
+                  <ng-container
+                    *ngTemplateOutlet="inspectorFeedback; context: { id: 'fc-feedback-modes', issues: withoutFinding(modesFindings, 'paired-visibility-conflict', 'shared-visibility-conflict'), error: '' }"
+                  ></ng-container>
+                  @defer (when selectedPointer === node.pointer) {
+                    @let auth = node.definition.constraints?.authorization;
+                    @let roles = catalog?.roles ?? [];
+                    @let conflicts = roleConflicts(node.definition);
+                    @let conflictDescription = conflicts.length ? ' fc-role-conflict' : '';
+                    @let allowRolesFindings = inspectorFindings(node, 'allow-roles');
+                    <form-config-chip-picker controlId="fc-field-allow-roles" [label]="inspectorControls['allow-roles'].label"
+                      [options]="roles" [selected]="auth?.allowRoles ?? emptyList" [context]="node.definition"
+                      [emptyText]="auth?.allowRoles?.length ? '' : 'This field has no allowed-role restriction of its own.'"
+                      [invalid]="hasErrors(allowRolesFindings)" [describedBy]="'fc-feedback-allow-roles' + conflictDescription"
+                      [conflicts]="conflicts"
+                      (ready)="chipPickerReady($event)" (selectionChange)="editRoles(node.definition, 'allowRoles', $event)"
+                    ></form-config-chip-picker>
+                    <ng-container
+                      *ngTemplateOutlet="inspectorFeedback; context: { id: 'fc-feedback-allow-roles', issues: allowRolesFindings, error: '' }"
+                    ></ng-container>
+                    @let denyRolesFindings = inspectorFindings(node, 'deny-roles');
+                    <form-config-chip-picker controlId="fc-field-deny-roles" [label]="inspectorControls['deny-roles'].label"
+                      [options]="roles" [selected]="auth?.denyRoles ?? emptyList" [context]="node.definition"
+                      [emptyText]="auth?.denyRoles?.length ? '' : 'This field has no denied roles of its own.'"
+                      [invalid]="hasErrors(denyRolesFindings)" [describedBy]="'fc-feedback-deny-roles' + conflictDescription"
+                      [denied]="true" [conflicts]="conflicts"
+                      (ready)="chipPickerReady($event)" (selectionChange)="editRoles(node.definition, 'denyRoles', $event)"
+                    ></form-config-chip-picker>
+                    <ng-container
+                      *ngTemplateOutlet="inspectorFeedback; context: { id: 'fc-feedback-deny-roles', issues: denyRolesFindings, error: '' }"
+                    ></ng-container>
+                    <p id="fc-role-conflict" class="fc-warning-status" role="status">@if (conflicts.length) {
+                      These roles are both allowed and denied. Denied takes precedence for {{ conflicts.join(', ') }}.
+                    }</p>
+                  }
+                  @defer (when tab === 'structure') {
+                    <form-config-visibility-displays [node]="node" [editor]="this"></form-config-visibility-displays>
+                  }
+                </section>
+                <section class="fc-card" aria-label="Rules">
+                  <button id="fc-rules-trigger" type="button" [attr.aria-expanded]="rulesOpen"
+                    (click)="rulesOpen = !rulesOpen">Rules</button>
+                  @defer (when rulesOpen) {
+                    <form-config-rules-panel [hidden]="!rulesOpen" [node]="node" [editor]="this" [location]="ruleFocus"></form-config-rules-panel>
+                  }
+                </section>
+                @if (supportsChoices(node.definition)) {
+                  <ng-container *ngTemplateOutlet="choiceEditor; context: { $implicit: node.definition }"></ng-container>
+                }
+                @if (acceptsValidators(node) || validators(node.definition).length || removedValidators?.definition === node.definition) {
+                  <ng-container *ngTemplateOutlet="validatorEditor; context: { $implicit: node }"></ng-container>
+                }
+                <details class="fc-card" id="fc-inspector-advanced">
+                  <summary>Advanced</summary>
+                  <code>{{ node.pointer }}</code>
+                  @let nameFindings = inspectorFindings(node, 'name');
+                  <label
+                    >{{ inspectorControls.name.label }}
+                    <input
+                      id="fc-field-name"
+                      [attr.aria-invalid]="hasErrors(nameFindings) ? true : null"
+                      aria-describedby="fc-feedback-name"
+                      class="fc-code"
+                      [value]="node.definition.name ?? ''"
+                      (input)="!reviewName(node) && editName(node.definition, $any($event.target).value)"
+                      (change)="editName(node.definition, $any($event.target).value)"
+                  /></label>
+                  <ng-container
+                    *ngTemplateOutlet="inspectorFeedback; context: { id: 'fc-feedback-name', issues: nameFindings, error: '' }"
+                  ></ng-container>
+                  @let componentFindings = inspectorFindings(node, 'component');
+                  @let component = catalogItem(node.definition.component.class);
+                  @let pendingComponent = pendingChange?.component;
+                  @let pickedComponent = pendingComponent ? catalogItem(pendingComponent.class) : component;
+                  @let classes = componentCategories(componentSlot(node));
+                  <label
+                    >{{ inspectorControls.component.label }}
+                    <select
+                      id="fc-field-component"
+                      [attr.aria-invalid]="hasErrors(componentFindings) ? true : null"
+                      aria-describedby="fc-component-description fc-feedback-component"
+                      [ngModel]="pendingComponent?.class ?? node.definition.component.class"
+                      (ngModelChange)="editComponent(node.definition, $event)"
+                    >
+                      @if (!component?.allowedInSlots?.includes(componentSlot(node))) {
+                        <option [value]="node.definition.component.class" disabled>
+                          {{ component?.displayName || node.definition.component.class }} (current)
+                        </option>
+                      }
+                      @for (entry of classes; track entry[0]) {
+                        <optgroup [label]="entry[0]">
+                          @for (item of entry[1]; track item.componentClass) {
+                            <option [value]="item.componentClass">{{ item.displayName }}</option>
+                          }
+                        </optgroup>
+                      }
+                    </select>
+                  </label>
+                  <p id="fc-component-description" class="fc-muted">{{ pickedComponent?.description }}</p>
+                  <ng-container
+                    *ngTemplateOutlet="inspectorFeedback; context: { id: 'fc-feedback-component', issues: componentFindings, error: '' }"
+                  ></ng-container>
+                  @if (pendingComponent && pendingChange; as pending) {
+                    <ng-container *ngTemplateOutlet="confirmChangeControls; context: { pending: pending, title: pickedComponent?.displayName, action: 'Change component', id: 'component' }"></ng-container>
+                  }
+                  @let modelFindings = inspectorFindings(node, 'model');
+                  @let models = component?.allowedModels ?? [];
+                  @let currentModel = node.definition.model?.class;
+                  @let mismatch = currentModel !== undefined && !models.includes(currentModel);
+                  @if (models.length || mismatch) {
+                    <label>
+                      {{ inspectorControls.model.label }}
+                      @if (models.length > 1) {
+                        <select
+                          id="fc-field-model"
+                          [attr.aria-invalid]="hasErrors(modelFindings) ? true : null"
+                          aria-describedby="fc-feedback-model"
+                          [ngModel]="(!pendingComponent && pendingChange?.model?.class) || currentModel || component?.modelClass"
+                          (ngModelChange)="editModel(node.definition, $event)"
+                        >
+                          @if (mismatch) {
+                            <option [value]="currentModel" disabled>{{ currentModel }} (legacy)</option>
+                          }
+                          @for (model of models; track model) {
+                            <option [value]="model">{{ model }}{{ model === component?.modelClass ? ' (default)' : '' }}</option>
+                          }
+                        </select>
+                      } @else {
+                        <input
+                          id="fc-field-model"
+                          class="fc-code"
+                          readonly
+                          [attr.aria-invalid]="hasErrors(modelFindings) ? true : null"
+                          aria-describedby="fc-feedback-model"
+                          [value]="models.length && !mismatch ? models[0] + ' (default)' : (currentModel || '') + ' (legacy)'"
+                        />
+                      }
+                    </label>
+                    @if (mismatch) {
+                      <div class="fc-inline">
+                        @if (component?.modelClass; as defaultModel) {
+                          <small class="fc-muted">Default model {{ defaultModel }}</small>
+                          <button type="button" (click)="editModel(node.definition, defaultModel)">Reset model to default</button>
+                        } @else if (component && !models.length) {
+                          <button type="button" (click)="editModel(node.definition, '')">Clear model</button>
+                        }
+                      </div>
+                    }
+                    <ng-container
+                      *ngTemplateOutlet="inspectorFeedback; context: { id: 'fc-feedback-model', issues: modelFindings, error: '' }"
+                    ></ng-container>
+                  }
+                  @if (pendingChange && !pendingComponent) {
+                    @let pendingModel = pendingChange.model;
+                    <ng-container *ngTemplateOutlet="confirmChangeControls; context: { pending: pendingChange, title: pendingModel?.class, action: pendingModel ? 'Change model' : 'Confirm clear model', id: 'model' }"></ng-container>
+                  }
+                  @if (node.definition.component.class === 'QuestionTreeComponent') {
+                    @let questionsFindings = inspectorFindings(node, 'questions');
+                    <label
+                      >{{ inspectorControls.questions.label }}
+                      <textarea
+                        id="fc-field-questions"
+                        [attr.aria-invalid]="questionsError || hasErrors(questionsFindings) ? true : null"
+                        aria-describedby="fc-feedback-questions"
+                        class="fc-code"
+                        rows="4"
+                        spellcheck="false"
+                        [ngModel]="textValue(node.definition, 'questions', json(node.definition.component.config?.questions ?? []))"
+                        (ngModelChange)="inspectorJson(node.definition, 'questions', $event)"
+                      ></textarea>
+                    </label>
+                    <ng-container
+                      *ngTemplateOutlet="inspectorFeedback; context: { id: 'fc-feedback-questions', issues: questionsFindings, error: questionsError }"
+                    ></ng-container>
+                  }
+                </details>
+                @if (node.definition.component.class === 'SuggestedValidationSummaryComponent') {
+                  <ng-container *ngTemplateOutlet="advisoryPicker; context: {
+                    $implicit: node, id: 'fc-field-advisory', label: inspectorControls.advisory.label
+                  }"></ng-container>
+                }
+              } @else {
+                <p class="fc-muted">Select a field to inspect its configuration.</p>
+              }
+            </section>
+          </div>
+        </fieldset>
+      </section>
+
+      <section
+        id="fc-panel-validation"
+        role="tabpanel"
+        aria-labelledby="fc-tab-validation"
+        [hidden]="tab !== 'validation'"
+        class="fc-pane"
+      >
+        <ng-container *ngTemplateOutlet="pausedPanel"></ng-container>
+        <fieldset *ngIf="draft" class="fc-panel-content" [disabled]="workbenchDisabled" [attr.inert]="sourceError ? '' : null">
+          @defer (when tab === 'validation') {
+            @if (tab === 'validation') {
+              <form-config-form-validators [editor]="this" [validators]="draft.validators" [location]="formValidatorLocation" />
+              <form-config-validation-panel [blockingPicker]="blockingPicker"
+                [advisoryPicker]="advisoryPicker" [inspectorFeedback]="inspectorFeedback" />
+            }
+          } @placeholder {
+            <p class="fc-muted">Loading validation settings…</p>
+          }
+        </fieldset>
+      </section>
+
+      <section id="fc-panel-behaviours" role="tabpanel" aria-labelledby="fc-tab-behaviours"
+        [hidden]="tab !== 'behaviours'" class="fc-pane">
+        <ng-container *ngTemplateOutlet="pausedPanel"></ng-container>
+        <fieldset class="fc-panel-content" [hidden]="!draft" [disabled]="workbenchDisabled" [attr.inert]="sourceError ? '' : null">
+          @defer (when tab === 'behaviours') {
+            <form-config-behaviours [editor]="behaviourHost" [generation]="draftGeneration" [rules]="rules"
+              [settingsRequest]="behaviourSettingsRequest" [locationRequest]="behaviourLocation" />
+          } @placeholder {
+            <p class="fc-muted">Loading behaviours…</p>
+          }
+        </fieldset>
+      </section>
+
+      <section
+        id="fc-panel-preview"
+        role="tabpanel"
+        aria-labelledby="fc-tab-preview"
+        [hidden]="tab !== 'preview'"
+        class="fc-pane"
+      >
+        <ng-container *ngTemplateOutlet="pausedPanel"></ng-container>
+        <fieldset *ngIf="draft" class="fc-panel-content" [disabled]="workbenchDisabled" [attr.inert]="sourceError ? '' : null">
+
+          <section class="fc-card fc-record-preview" aria-labelledby="fc-record-preview-title">
+            @defer (when tab === 'preview') {
+              <div #previewToolbar class="fc-preview-toolbar" formConfigPreviewToolbar [editor]="this"></div>
+            }
+            @for (url of previewFrames; track url) {
+                <iframe #recordPreview [class.fc-record-preview-frame]="url === recordPreviewUrl" [title]="previewText('title')"
+                  sandbox="allow-scripts allow-same-origin" referrerpolicy="same-origin"
+                  aria-describedby="fc-preview-notice" [src]="url" [hidden]="url !== recordPreviewUrl"
+                  [attr.inert]="previewLoading || previewBlocked || previewError || sampleError ? '' : null">
+                </iframe>
+            }
+          </section>
+
+          <section class="fc-card fc-preview-sheet" aria-labelledby="fc-server-validation-heading">
+            <h2 id="fc-server-validation-heading" tabindex="-1">{{ validationTestHeading }}</h2>
+            <details class="fc-preview-options">
+              <summary>{{ previewText('validation-settings') }}</summary>
+              <div class="fc-simulator">
+              <label
+                >Record type
+                <select [ngModel]="recordType" (ngModelChange)="selectRecordType($event)">
+                  @for (type of detail.recordTypes; track type) {
+                    <option [value]="type">{{ type }}</option>
+                  }
+                </select></label
+              >
+              <label
+                >Stage
+                <select [(ngModel)]="stage" (ngModelChange)="clearTest()">
+                  @for (item of stages; track item.name) {
+                    <option [value]="item.name">{{ translate(item.label) }}</option>
+                  }
+                </select></label
+              >
+              <label
+                >Target stage
+                <select [(ngModel)]="targetStep" (ngModelChange)="clearTest()">
+                  <option value="">No stage change</option>
+                  @for (item of targets; track item.name) {
+                    <option [value]="item.name">{{ targetStageLabel(item.name) }}</option>
+                  }
+                  @if (targetStep && !targets.some(stageTargetMatches)) {
+                    <option [value]="targetStep" disabled>{{ targetStageLabel(targetStep) }} (unavailable for this record type)</option>
+                  }
+                </select></label
+              >
+              </div>
+            </details>
+            <p id="fc-button-test-context" class="fc-muted" tabindex="-1">This test runs the server’s validation and stage policy on the draft and sample record. It does not save a record or run browser validators.</p>
+            <div class="fc-inline fc-sample-actions">
+              <label class="fc-inline"
+                >Validation operation
+                <select id="fc-test-operation" [(ngModel)]="operation" (ngModelChange)="clearTest()">
+                  <option value="">Default validation</option>
+                  @for (entry of operations; track entry[0]) {
+                    <option [value]="entry[0]">{{ operationCaption(entry[0], entry[1]) }}</option>
+                  }
+                </select>
+              </label>
+              <button
+                id="fc-run-test"
+                type="button"
+                class="fc-primary"
+                (click)="runTest()"
+                [disabled]="!testRunning && testUnavailable && (!waitingForSample || !!sampleBlockedReason)"
+                [attr.aria-disabled]="testRunning || waitingForSample ? 'true' : null"
+                [attr.aria-describedby]="sampleBlockedReason || waitingForSample ? 'fc-test-reason fc-button-test-context' : 'fc-button-test-context'"
+              >
+                {{ testRunning ? 'Running…' : 'Run validation operation' }}
+              </button>
+              <button
+                id="fc-toggle-sample"
+                type="button"
+                (click)="toggleSample()"
+                [attr.aria-expanded]="sampleOpen"
+                aria-controls="fc-sample"
+              >
+                Sample JSON
+              </button>
+            </div>
+            <p id="fc-test-reason" [class.fc-inline-error]="!!sampleBlockedReason"
+              [class.fc-muted]="!sampleBlockedReason" role="status" tabindex="-1">{{ sampleBlockedReason || (waitingForSample ? 'Loading preview sample…' : '') }}</p>
+            <div id="fc-sample" [hidden]="!sampleOpen">
+              <div class="fc-drawer-head">
+                <label for="fc-sample-input">Sample record metadata</label>
+                <button type="button" (click)="closeDrawer('sample')">Close sample JSON</button>
+              </div>
+              <textarea
+                id="fc-sample-input"
+                class="fc-code"
+                rows="10"
+                spellcheck="false"
+                [attr.aria-invalid]="sampleError ? true : null"
+                aria-describedby="fc-sample-error"
+                [ngModel]="sampleSource"
+                (ngModelChange)="editSample($event)"
+              ></textarea>
+              <p id="fc-sample-error" class="fc-inline-error" role="alert">{{ sampleError }}</p>
+            </div>
+            <p class="fc-result fc-error" role="alert">{{ testError }}</p>
+            <ng-container #previewResultsHost></ng-container>
+          </section>
+        </fieldset>
+      </section>
+    </div>
+
+    <details class="fc-card" (toggle)="lintOpen = $any($event.target).open">
+      <summary id="fc-lint-title">Server enforcement lint</summary>
+      @defer (when lintOpen) {
+        <form-config-lint [groups]="lintGroups" [sourceError]="sourceError" [checking]="checking"
+          [disabled]="loading || saving || checking || checkFailed" [message]="lintMessage"
+          (jump)="jump($event)" (related)="jump({ severity: $event.severity, code: $event.code, pointer: $event.related || '', message: $event.message })" (fix)="fix($event)" (fixAll)="repairAnswers($event)"></form-config-lint>
+      }
+    </details>
+  }
+</section>
+
+<ng-template #inspectorFeedback let-id="id" let-issues="issues" let-error="error" let-linkInputs="linkInputs">
+  <div class="fc-field-feedback" [id]="id">
+    <p class="fc-inline-error" role="alert">{{ error }}</p>
+    @for (issue of issues; track $index) {
+      <p [class.fc-inline-error]="issue.severity === 'error'" [class.fc-muted]="issue.severity === 'warning'">
+        @if (linkInputs && hasFindingInput(issue)) {
+          <button type="button" class="fc-link" (click)="focusFindingInput(issue)">{{ lintMessage(issue) }}</button>
+        } @else { {{ lintMessage(issue) }} }
+      </p>
+    }
+  </div>
+</ng-template>
+
+<ng-template #inputFeedback let-id="id" let-issues="issues">
+  @if (issues.length) {
+    <div [id]="id + '-feedback'">
+      @for (issue of issues; track $index) {
+        <p [class.fc-inline-error]="issue.severity === 'error'" [class.fc-muted]="issue.severity === 'warning'">{{ issue.message }}</p>
+      }
+    </div>
+  }
+</ng-template>
+
+<ng-template #confirmChangeControls let-pending="pending" let-title="title" let-action="action" let-id="id">
+  <div class="fc-guidance">
+    <p [id]="'fc-' + id + '-change-warning'">
+      @if (pending.lost.length) {
+        {{ title ? 'Changing to ' + title : 'Clearing the model' }} will remove these settings:
+        {{ pending.lost.join(', ') }}.
+      } @else {
+        Apply the change to {{ title }}.
+      }
+    </p>
+    <div class="fc-inline">
+      <button type="button" (click)="cancelChange()">Cancel change</button>
+      <button type="button" [id]="'fc-confirm-' + id" [attr.aria-describedby]="'fc-' + id + '-change-warning'" (click)="confirmChange()">{{ action }}</button>
+    </div>
+  </div>
+</ng-template>
+
+<ng-template #advisoryPicker let-node let-id="id" let-label="label">
+  @let selected = node.definition.component.config?.enabledValidationGroups ?? emptyList;
+  @let choices = advisoryGroups;
+  @let feedbackId = id + '-feedback';
+  @let issues = inspectorFindings(node, 'advisory');
+  <fieldset #advisoryFieldset [id]="id" class="fc-inspector-groups fc-choice-group" tabindex="-1"
+    [attr.aria-invalid]="hasErrors(issues) ? true : null"
+    [attr.aria-describedby]="feedbackId + ' ' + id + '-help'">
+    <legend>{{ label }}</legend>
+    <div class="fc-inline">
+      @for (group of includeExisting(choices, selected); track group) {
+        <label class="fc-inline">
+          <input type="checkbox" [checked]="selected.includes(group)"
+            (change)="setComponentGroup(node.definition, group, $any($event.target).checked); !choices.includes(group) && advisoryFieldset.focus()" />
+          <span>{{ groupLabel(group) }}@if (!choices.includes(group)) { <small class="fc-choice-warning"> (unavailable for suggestions)</small> }</span>
+        </label>
+      } @empty {
+        <p class="fc-muted">Create a group that starts with no members to use it here.</p>
+      }
+    </div>
+    <p [id]="id + '-help'" class="fc-muted">Groups used here show suggestions and must start with no members. A save operation can also use them for blocking checks.</p>
+  </fieldset>
+  <ng-container *ngTemplateOutlet="inspectorFeedback; context: {
+    id: feedbackId, issues, error: ''
+  }"></ng-container>
+</ng-template>
+
+<ng-template #blockingPicker let-operation let-id="id" let-describedBy="describedBy" let-invalid="invalid">
+  @let mode = blockingMode(operation);
+  <fieldset #blockingFieldset [id]="id" class="fc-inspector-groups fc-choice-group" tabindex="-1"
+    [attr.aria-invalid]="invalid ? true : null"
+    [attr.aria-describedby]="id + '-help ' + id + '-pending ' + describedBy">
+    <legend>Blocking groups</legend>
+    <div class="fc-segmented">
+      @for (item of blockingModes; track item.value) {
+        <label>
+          <input type="radio" [name]="id" [checked]="mode === item.value"
+            (change)="setBlockingMode(operation, item.value)" />
+          <span>{{ item.label }}</span>
+        </label>
+      }
+    </div>
+    <p [id]="id + '-help'" class="fc-muted">Choose All blocking validators to run every blocking check.
+      Choose None to skip blocking validation.</p>
+    @if (mode === 'selected') {
+      @let selected = blockingSelection(operation);
+      @let advisoryNames = advisory;
+      @let choices = membershipGroups;
+      <div class="fc-inline">
+        @for (group of includeExisting(choices, selected); track group) {
+          <label class="fc-inline">
+            <input type="checkbox" [checked]="selected.includes(group)"
+              (change)="setBlockingGroup(operation, group, $any($event.target).checked); !choices.includes(group) && blockingFieldset.focus()" />
+            <span>{{ groupLabel(group) }}
+              @if (advisoryNames.includes(group)) { <small class="fc-choice-warning">(also used for suggestions)</small> }
+              @else if (!choices.includes(group)) { <small class="fc-choice-warning">({{ group === 'none' ? 'reserved' : 'unrecognised' }})</small> }
+            </span>
+          </label>
+        }
+      </div>
+      @if (selected.some(isSuggestionGroup)) {
+        <p class="fc-muted">The groups marked “also used for suggestions” run as blocking checks for this operation.</p>
+      }
+    }
+    <p [id]="id + '-pending'" class="fc-warning-status" role="status">@if (blockingSelectionPending(operation)) {
+      {{ operation === newOperation ? 'Select at least one blocking group to add this operation.' :
+        'Select a blocking group or choose a different blocking mode to save.' }}
+    }</p>
+  </fieldset>
+</ng-template>
+
+<ng-template #validatorEditor let-node>
+  @let definition = node.definition;
+  @let canAdd = acceptsValidators(node);
+  @let unavailable = requiredChoiceFinding(node);
+  @let yesNo = definition.component.class === 'CheckboxInputComponent' && definition.component.config?.booleanMode === true;
+  @let choices = canAdd ? availableValidators(definition) : [];
+  <section class="fc-card" id="fc-field-validation-groups" tabindex="-1" aria-labelledby="fc-validator-heading">
+    <h3 id="fc-validator-heading">Validators</h3>
+    @if (definition.component.class === 'RepeatableComponent') {
+      <p class="fc-muted">Required and item counts check the list at validation time. Select the item in the outline to check the answer in each row.</p>
+    } @else if (node.pointer.includes('/elementTemplate')) {
+      <p class="fc-muted">These validators check the answer in each row.</p>
+    }
+    @if (canAdd) {
+      <label class="fc-inline">
+        <input type="checkbox" id="fc-required" [checked]="isRequired(definition)"
+          [attr.aria-invalid]="unavailable ? 'true' : null"
+          [attr.aria-describedby]="(requiredWarningIds(node) + (unavailable ? ' fc-required-unavailable' : '') + (yesNo ? ' fc-required-boolean' : '')).trim() || null"
+          [disabled]="!catalog?.validators?.length"
+          (change)="setRequired(definition, $any($event.target).checked)" /> Required@if (requiredSuggestionOnly(definition)) { (suggestion) }
+      </label>
+      @if (unavailable) {
+        <p class="fc-inline-error" id="fc-required-unavailable">{{ unavailable.message }}
+          <button type="button" class="fc-link" (click)="focusFindingInput(unavailable)">Go to Choices</button>
+        </p>
+      }
+      @if (yesNo) {
+        <p class="fc-muted" id="fc-required-boolean">Required accepts both Yes and No.
+          @if (!hasMustBeChecked(definition)) {
+            <button type="button" class="fc-link" (click)="addValidator(definition, 'requiredTrue')">Add Must be checked</button>
+          }
+        </p>
+      }
+    } @else {
+      <p class="fc-muted">Review or remove the existing rules on this definition.</p>
+    }
+    @for (validator of validators(definition); track validator; let index = $index) {
+      @let id = 'fc-validator-' + index;
+      @let ruleName = validatorRuleName(validator, index);
+      @let incompatibility = validatorAvailability(definition, validator.class);
+      @let stateWarning = validatorStateWarning(node, validator);
+      <section class="fc-validator-rule" [id]="id" tabindex="-1" [attr.aria-labelledby]="id + '-heading'"
+        [attr.aria-describedby]="stateWarning ? id + '-state' : null">
+        <h4 [id]="id + '-heading'">{{ validatorRuleName(validator) }}@if (isSuggestionOnly(validator)) { · Suggestion only }</h4>
+        @if (incompatibility) {
+          <p class="fc-warning-status" [id]="id + '-applicability'">{{ incompatibility }}</p>
+        } @else if (validatorDescription(validator); as description) {
+          <p class="fc-muted">{{ description }}</p>
+        }
+        @if (canAdd && validator.class === 'minLength' && validatorLabel(validator, definition) === 'Minimum number of items' && !isRequired(definition)) {
+          <div><button type="button" (click)="enableRequired(definition)">Turn on Required</button></div>
+        }
+        <p class="fc-muted">{{ validatorScope(validator) }}</p>
+        @if (validator.class === 'required' && validatorSetting(validator, 'required') !== false && !node.pointer.includes('/elementTemplate')) {
+          @defer (when selectedPointer === node.pointer) {
+            <form-config-required-condition [editor]="this" [node]="node" [rule]="validator" [index]="index"
+              (closed)="requiredReview = undefined" [review]="requiredReview?.pointer === node.pointer + '/model/config/validators/' + index ? requiredReview?.requiredCondition : undefined">
+            </form-config-required-condition>
+          }
+        }
+        @if (stateWarning) {
+          <p class="fc-warning-status" [id]="id + '-state'">{{ stateWarning }}</p>
+        }
+        <fieldset class="fc-inspector-groups">
+          <legend>Validation groups</legend>
+          <div class="fc-inline">
+            @for (group of validatorGroups(validator); track group) {
+              @let label = group === 'all' ? 'Check when validating everything' : group === 'none' ? groupLabel(group) : validatorGroupCaption(group);
+              <label class="fc-inline">
+                <input type="checkbox" [checked]="validatorMembership(validator, group)"
+                  [attr.aria-label]="label + (group === 'none' ? ' (reserved)' : '') + ' for ' + ruleName"
+                  (change)="setValidatorMembership(validator, group, $any($event.target).checked);
+                    group === 'none' && focusElement(id)" />
+                <span>
+                  {{ label }}@if (group === 'none') { (reserved) }
+                  @if (!builtInGroup(group) && label !== group) { <small class="fc-muted" aria-hidden="true">({{ group }})</small> }
+                </span>
+              </label>
+            }
+          </div>
+        </fieldset>
+        @if (stateWarning || validatorSaveActions(validator)) {
+          <details class="fc-muted">
+            <summary>{{ stateWarning ? 'Why this matters' : 'Named save actions' }}</summary>
+            @if (validatorSaveActions(validator); as actions) {
+              <p>{{ actions }}</p>
+            }
+            @if (stateWarning) {
+              <p>Server checks apply regardless of field visibility. Making this a suggestion replaces its validation groups so it can never block a save.</p>
+              <div class="fc-inline">
+                <button type="button" (click)="makeSuggestionOnly(validator, id)">Make this a suggestion only</button>
+                @if (hasPreviewTrigger(node)) {
+                  <button type="button" (click)="tryPreviewTrigger(node)">Try in Preview</button>
+                }
+              </div>
+            }
+          </details>
+        }
+        @if (suggestionUndo?.rule === validator) {
+          <div><button type="button" (click)="undoSuggestionOnly(validator, id)">Undo suggestion-only change</button></div>
+        }
+
+        @if (!incompatibility || validator.class === 'different-values') {
+          <ng-container *ngTemplateOutlet="validatorSettings; context: { $implicit: validator, id }"></ng-container>
+        }
+        <div>
+          <button type="button" [attr.aria-label]="'Remove validator: ' + ruleName"
+            [attr.aria-describedby]="incompatibility ? id + '-applicability' : null"
+            (click)="removeValidator(definition, validator)">Remove validator</button>
+        </div>
+      </section>
+    } @empty {
+      <p class="fc-muted">No validators.</p>
+    }
+    @if (canAdd) {
+      <div class="fc-inline fc-align-end">
+        <label>Validator type
+          <select id="fc-validator-type" [(ngModel)]="validatorClass">
+            <option value="">Choose a validator</option>
+            @for (item of choices; track item.class) {
+              @if (item.class !== 'jsonata-expression') { <option [value]="item.class">{{ validatorLabel(item.class) }}</option> }
+            }
+            @if (choices.some(isAdvancedValidator)) {
+              <optgroup label="Advanced">
+                @for (item of choices; track item.class) {
+                  @if (isAdvancedValidator(item)) { <option [value]="item.class">{{ item.label }}</option> }
+                }
+              </optgroup>
+            }
+          </select>
+        </label>
+        <button type="button" [disabled]="!validatorClass || validatorAvailability(definition, validatorClass) !== undefined" (click)="addValidator(definition, validatorClass)">Add validator</button>
+      </div>
+      @if (validatorDescription(validatorClass); as description) { <p class="fc-muted">{{ description }}</p> }
+      @if (definition.component.class === 'CheckboxInputComponent' && definition.component.config?.booleanMode !== true) {
+        <p class="fc-muted">Turn on “Store a yes/no value” under Choices to use “Must be checked”.</p>
+      }
+    }
+    @if (removedValidators?.definition === definition) {
+      <div class="fc-inline">
+        <button type="button" (click)="undoValidatorRemoval()">Undo validator removal</button>
+      </div>
+    }
+    @if (selected; as node) {
+      <ng-container *ngTemplateOutlet="inspectorFeedback; context: {
+        id: 'fc-feedback-validators', issues: withoutFinding(inspectorFindings(node, 'validation-groups'), 'incompatible-validator', 'browser-state-validator'), linkInputs: true
+      }"></ng-container>
+    }
+  </section>
+</ng-template>
+
+<ng-template #validatorSettings let-validator let-id="id">
+  <ng-container *ngTemplateOutlet="validatorParametersEditor; context: { $implicit: validatorParameters(validator, false), validator, id }"></ng-container>
+  @if (validatorParameters(validator, true); as advanced) {
+    @if (advanced.length) {
+      <details class="fc-control-stack">
+        <summary>Advanced settings</summary>
+        <ng-container *ngTemplateOutlet="validatorParametersEditor; context: { $implicit: advanced, validator, id }"></ng-container>
+      </details>
+    }
+  }
+  @if (validator.class === 'pattern' || validator.class === 'email') {
+    <label>Test value <input [ngModel]="patternSample(validator)" (ngModelChange)="testPattern(validator, $event)" /></label>
+    <p class="fc-muted" role="status">{{ patternResult(validator) }}</p>
+  }
+  @let messageId = id + '-message';
+  @let messageIssues = withoutFinding(inputFindings(messageId), 'mismatched-validator-message');
+  @let mismatch = validatorMessageMismatch(validator);
+  <label>Validation message
+    <select [id]="messageId + '-mode'" [ngModel]="usesCustomValidatorMessage(validator) ? 'custom' : 'default'"
+      (ngModelChange)="setCustomValidatorMessage(validator, $event === 'custom')">
+      <option value="default">Use default message</option>
+      <option value="custom">Use a custom message</option>
+    </select>
+  </label>
+  @if (usesCustomValidatorMessage(validator)) {
+    <label>{{ validatorMessage(validator).startsWith('@') ? 'Existing translation key' : 'Custom message' }}
+      <input [id]="messageId"
+        [ngModel]="validatorMessage(validator)" (ngModelChange)="updateValidatorMessage(validator, $event)"
+        [attr.aria-invalid]="hasInputError(messageIssues) ? 'true' : null"
+        [attr.aria-describedby]="inputDescription(messageId, messageIssues, messageId + '-preview' + (mismatch ? ' ' + messageId + '-mismatch' : ''))" />
+    </label>
+  }
+  @if (mismatch) {
+    <div class="fc-control-stack">
+      <p [id]="messageId + '-mismatch'" class="fc-warning-status">{{ mismatch }}</p>
+      <div><button type="button" (click)="setCustomValidatorMessage(validator, false); focusElement(messageId + '-mode', { defer: true })">
+        Use the default message for {{ validatorLabel(validator) }}
+      </button></div>
+    </div>
+  }
+  <ng-container *ngTemplateOutlet="inputFeedback; context: { id: messageId, issues: messageIssues }"></ng-container>
+  <p [id]="messageId + '-preview'" class="fc-muted" aria-live="polite">
+    @if (validatorMessagePreview(validator); as preview) { Message preview: {{ preview }} }
+  </p>
+</ng-template>
+
+<ng-template #validatorParametersEditor let-entries let-validator="validator" let-id="id">
+  @for (entry of entries; track entry[0]) {
+    @let key = entry[0];
+    @let schema = entry[1];
+    @let label = validatorParameterLabel(validator, key, schema);
+    @let setting = validatorSetting(validator, key, schema.default);
+    @let paramId = id + '-' + key;
+    @let controlId = schema.type === 'validator[]' ? paramId + '-select' : paramId;
+    @let issues = inputFindings(controlId);
+    @let invalid = hasInputError(issues) || (key === 'controlNames' && incompleteComparison(validator));
+    @let help = schema.help || (key === 'pattern' ? 'Enter a regular expression. For example, [0-9]+ matches one or more digits.' : '');
+    @let describedBy = inputDescription(controlId, issues, help ? controlId + '-help' : undefined);
+    @if (schema.type === 'integer' || schema.type === 'number') {
+      <label>{{ label }}
+        <input type="number" [id]="controlId" [attr.step]="schema.type === 'integer' ? '1' : 'any'" [attr.min]="schema.minimum"
+          [attr.aria-invalid]="invalid ? 'true' : null" [attr.aria-describedby]="describedBy"
+          [required]="!!schema.required" [ngModel]="setting" (ngModelChange)="updateValidatorSetting(validator, key, $event)" />
+      </label>
+    } @else {
+      @switch (schema.type) {
+        @case ('boolean') {
+          <label class="fc-inline">
+            <input type="checkbox" [id]="controlId" [checked]="setting === true"
+              [attr.aria-invalid]="invalid ? 'true' : null" [attr.aria-describedby]="describedBy"
+              (change)="updateValidatorSetting(validator, key, $any($event.target).checked); (key === 'required' || key === 'requiredTrue') && focusElement(id)" />{{ label }}
+          </label>
+        }
+        @case ('string[]') {
+          @if (key === 'controlNames' || key === 'anyOfFields') {
+            @defer (when tab === 'structure' || tab === 'validation') {
+              <form-config-chip-picker [controlId]="controlId" [label]="label" [options]="validatorChildChoices(key)"
+                [invalid]="invalid" [describedBy]="describedBy" [context]="validator"
+                [selected]="validatorListSetting(validator, key, schema.default)"
+                (ready)="chipPickerReady($event)" (selectionChange)="updateValidatorSetting(validator, key, $event)"></form-config-chip-picker>
+            }
+          } @else if (key === 'schemes') {
+            @let schemes = validatorListSetting(validator, key, schema.default);
+            <fieldset class="fc-inspector-groups">
+              <legend>{{ label }}</legend>
+              <div class="fc-inline">
+                @for (scheme of ['http', 'https']; track scheme) {
+                  <label class="fc-inline">
+                    <input type="checkbox" [checked]="schemes.includes(scheme)"
+                      (change)="updateWebScheme(validator, scheme, $any($event.target).checked)" />{{ scheme.toUpperCase() }}
+                  </label>
+                }
+              </div>
+              <label>Other address prefixes (optional)
+                <input [id]="controlId" [attr.aria-invalid]="invalid ? 'true' : null"
+                  [attr.aria-describedby]="inputDescription(controlId, issues, controlId + '-schemes-help')"
+                  placeholder="ftp"
+                  [ngModel]="customWebSchemes(validator, schemes)"
+                  (ngModelChange)="setCustomWebSchemes(validator, $event)" />
+              </label>
+              <p [id]="controlId + '-schemes-help'" class="fc-muted">Separate multiple prefixes with spaces. When none are selected or entered, any prefix is allowed.</p>
+            </fieldset>
+          }
+        }
+        @case ('validator[]') {
+          @let choices = availableValidators(selected?.definition, true);
+          <fieldset class="fc-inspector-groups fc-control-stack">
+            <legend>Nested validators</legend>
+            @for (nested of nestedValidators(validator); track validNestedValidator(nested) ? nested : $index; let index = $index) {
+              @let nestedId = paramId + '-nested-' + index;
+              @let removeId = nestedId + '-remove';
+              @let nestedIssues = inputFindings(removeId);
+              @let name = validNestedValidator(nested) ? validatorRuleName(nested, index) : 'Incomplete rule ' + (index + 1);
+              <div class="fc-validator-rule" [id]="nestedId" tabindex="-1">
+                <strong>{{ name }}</strong>
+                @if (validNestedValidator(nested)) {
+                  @if (validatorAvailability(selected?.definition, nested.class); as reason) {
+                    <p class="fc-warning-status">{{ reason }}</p>
+                  } @else {
+                    <ng-container *ngTemplateOutlet="validatorSettings; context: { $implicit: nested, id: nestedId }"></ng-container>
+                  }
+                }
+                <ng-container *ngTemplateOutlet="inputFeedback; context: { id: removeId, issues: nestedIssues }"></ng-container>
+                <div><button type="button" [id]="removeId" [attr.aria-label]="'Remove nested validator: ' + name"
+                  [attr.aria-invalid]="hasInputError(nestedIssues) ? 'true' : null" [attr.aria-describedby]="inputDescription(removeId, nestedIssues)"
+                  (click)="removeNestedValidator(validator, index, paramId)">Remove nested validator</button></div>
+              </div>
+            }
+            <div class="fc-inline fc-align-end">
+              <label>Nested validator type
+                <select #nestedType [id]="controlId" (change)="0"
+                  [attr.aria-invalid]="invalid ? 'true' : null" [attr.aria-describedby]="inputDescription(controlId, issues, controlId + '-reason')">
+                  <option value="">Choose a validator</option>
+                  @for (item of choices; track item.class) {
+                    <option [value]="item.class">{{ validatorLabel(item.class) }}</option>
+                  }
+                </select>
+              </label>
+              <button type="button" [disabled]="!nestedType.value" [attr.aria-describedby]="controlId + '-reason'"
+                (click)="addNestedValidator(validator, nestedType.value, nestedType, paramId)">Add nested validator</button>
+            </div>
+            <p [id]="controlId + '-reason'" class="fc-muted">{{ choices.length
+              ? 'Choose a rule that can check this field. Use JSONata on its own.'
+              : 'There are no nested rules available for this field.' }}</p>
+          </fieldset>
+        }
+        @default {
+          @if (key === 'valuePath') {
+            @defer (when tab === 'structure' || tab === 'validation') {
+              <form-config-field-combobox [controlId]="controlId" [label]="label" [options]="validatorPathChoices(validator, key)"
+                [selected]="$any(setting) || ''" [invalid]="invalid" [describedBy]="describedBy"
+                emptyText="Leave empty to count the whole item." (ready)="chipPickerReady($event)"
+                (selectionChange)="updateValidatorSetting(validator, key, $event || null)" />
+            }
+          } @else {
+            <label>{{ label }}
+              <input [id]="controlId" [type]="schema.type === 'date' ? 'date' : 'text'" [required]="!!schema.required"
+                [attr.aria-invalid]="invalid ? 'true' : null" [attr.aria-describedby]="describedBy"
+                [ngModel]="setting ?? ''" (ngModelChange)="updateValidatorSetting(validator, key, $event === '' ? null : $event)" />
+            </label>
+            @if (validator.class === 'pattern' && key === 'pattern') {
+              <label>Use a common pattern
+                <select [ngModel]="setting ?? ''" (ngModelChange)="updateValidatorSetting(validator, key, $event)">
+                  <option value="" disabled>Choose a pattern</option>
+                  @for (preset of patternPresets; track preset.pattern) { <option [value]="preset.pattern">{{ preset.label }}</option> }
+                  @if (setting && !isPatternPreset(setting)) { <option [value]="setting" disabled>Custom pattern</option> }
+                </select>
+              </label>
+            }
+          }
+        }
+      }
+    }
+    @if (help) { <p [id]="controlId + '-help'" class="fc-muted">{{ help }}</p> }
+    <ng-container *ngTemplateOutlet="inputFeedback; context: { id: controlId, issues }"></ng-container>
+  }
+</ng-template>
+
+<ng-template #choiceEditor let-definition>
+  @let booleanMode = definition.component.config?.booleanMode === true;
+  @let source = choiceSource(definition);
+  @let legacyBoolean = booleanMode && !canUseBooleanMode(definition);
+  <section class="fc-card" id="fc-field-choices" tabindex="-1" aria-labelledby="fc-choices-heading">
+    <h3 id="fc-choices-heading">Choices</h3>
+    @if (selected && requiredChoiceFinding(selected); as unavailable) {
+      <p class="fc-inline-error">{{ unavailable.message }}
+        <button type="button" class="fc-link" (click)="focusRequired(definition)">Go to Required</button>
+      </p>
+    }
+    @if (definition.component.class === 'CheckboxInputComponent') {
+      @let issues = inputFindings('fc-checkbox-mode');
+      <label class="fc-inline">
+        <input type="checkbox" id="fc-checkbox-mode" [checked]="booleanMode"
+          [disabled]="!booleanMode && !canUseBooleanMode(definition)"
+          [attr.aria-invalid]="hasInputError(issues) ? 'true' : null"
+          [attr.aria-describedby]="inputDescription('fc-checkbox-mode', issues, 'fc-checkbox-mode-help')"
+          (change)="setCheckboxMode(definition, 'booleanMode', $any($event.target).checked)" /> Store a yes/no value
+      </label>
+      <p id="fc-checkbox-mode-help" class="fc-muted">
+        @if (!booleanMode && source === 'vocabulary') {
+          Choose Fixed options to enable yes/no mode.
+        } @else if (!booleanMode && !canUseBooleanMode(definition)) {
+          Keep at most one fixed option to enable yes/no mode.
+        } @else {
+          This mode stores a yes/no answer as true or false.
+        }
+      </p>
+      @if (legacyBoolean) {
+        <div class="fc-warning-status" id="fc-checkbox-mode-feedback">
+          <p>Yes/no mode uses a single checkbox. Turn it off to use the configured options or vocabulary. This changes how new answers are stored.</p>
+          <button type="button" (click)="repairBooleanMode(definition)">Turn off yes/no mode</button>
+        </div>
+      } @else {
+        <ng-container *ngTemplateOutlet="inputFeedback; context: { id: 'fc-checkbox-mode', issues }"></ng-container>
+      }
+      @if (!booleanMode) {
+        <label class="fc-inline">
+          <input type="checkbox" [checked]="definition.component.config?.multipleValues !== false"
+            (change)="setCheckboxMode(definition, 'multipleValues', $any($event.target).checked)" /> Allow multiple values
+        </label>
+      }
+    }
+    @if (!booleanMode) {
+      <fieldset class="fc-inspector-groups">
+        <legend>Choice source</legend>
+        <div class="fc-inline">
+          <label class="fc-inline">
+            <input type="radio" name="fc-choice-source" [checked]="source === 'fixed'"
+              (change)="setChoiceSource(definition, 'fixed')" /> Fixed options
+          </label>
+          <label class="fc-inline">
+            <input type="radio" name="fc-choice-source" [checked]="source === 'vocabulary'"
+              (change)="setChoiceSource(definition, 'vocabulary')" /> Vocabulary
+          </label>
+        </div>
+      </fieldset>
+    }
+    @if (booleanMode && !legacyBoolean) {
+      @let showYesNo = showsYesNoAnswers(definition);
+      @if (showYesNo) {
+        <p class="fc-muted">{{ previewText('yes-no-explanation') }}</p>
+      }
+      @if (source === 'fixed') {
+        @if (choiceOptions(definition)[0]; as option) {
+          @if (!showYesNo) {
+            @let labelId = 'fc-option-0-label';
+            @let issues = inputFindings(labelId);
+            <label>Checkbox label
+              <input [id]="labelId" [ngModel]="option.label"
+                [attr.aria-invalid]="hasInputError(issues) ? 'true' : null" [attr.aria-describedby]="inputDescription(labelId, issues)"
+                (ngModelChange)="editChoice(option, 'label', $event)" />
+            </label>
+            <ng-container *ngTemplateOutlet="inputFeedback; context: { id: labelId, issues }"></ng-container>
+            @if (isChoiceTranslation(option)) {
+              <small class="fc-muted">{{ translate(option.label, 'Translation unavailable.') }}</small>
+            }
+          }
+          <label class="fc-inline">
+            <input type="checkbox" [checked]="option.disabled === true"
+              (change)="editChoice(option, 'disabled', $any($event.target).checked)" /> Disabled
+          </label>
+        } @else if (!showYesNo) {
+          <div><button type="button" id="fc-option-add" (click)="addChoice(definition, [], 'fc-option')">Add checkbox label</button></div>
+        }
+      }
+    } @else if (source === 'vocabulary') {
+      @let current = definition.component.config?.vocabRef;
+      @let issues = inputFindings('fc-vocabulary');
+      <div class="fc-control-stack">
+        @if (!booleanMode) {
+          <label>Search vocabularies <input type="search" [(ngModel)]="vocabularySearch" /></label>
+        }
+        <label>Vocabulary
+          <select id="fc-vocabulary" [disabled]="booleanMode" [ngModel]="current ?? ''"
+            (ngModelChange)="pickVocabulary(definition, $event)"
+            [attr.aria-invalid]="hasInputError(issues) ? 'true' : null"
+            [attr.aria-describedby]="inputDescription('fc-vocabulary', issues, current ? undefined : 'fc-vocabulary-help')">
+            <option value="" disabled>Choose a vocabulary</option>
+            @if (current && !vocabularyExists(current)) { <option [value]="current" disabled>{{ current }} (unavailable)</option> }
+            @for (item of vocabularyChoices; track item.id) {
+              <option [value]="current === item.id ? item.id : item.slug" [disabled]="booleanMode">
+                {{ item.name }}@if (item.count !== undefined) { · {{ item.count }} {{ item.count === 1 ? 'term' : 'terms' }} }
+              </option>
+            }
+          </select>
+        </label>
+        @if (!current) {
+          <p id="fc-vocabulary-help" class="fc-muted">Choose a vocabulary to apply this source.</p>
+        }
+        <p class="fc-muted" role="status">@if (!booleanMode && !vocabularyMatches.length) {
+          {{ current ? 'No vocabularies match your search. The current selection is still shown.' : 'No matching vocabularies.' }}
+        }</p>
+        <ng-container *ngTemplateOutlet="inputFeedback; context: { id: 'fc-vocabulary', issues }"></ng-container>
+      </div>
+    }
+    @if ((!booleanMode || legacyBoolean) && (source === 'fixed' || (legacyBoolean && choiceOptions(definition).length))) {
+      <p class="fc-muted">Enter label text or an &#64;translation key. The stored value is the code saved on the record. Renaming a label keeps its code.
+        @if (choiceKey(definition) === 'treeData') { Existing records may still use a code after you change it. }
+      </p>
+      <ng-container *ngTemplateOutlet="optionRows; context: {
+        $implicit: choiceOptions(definition), definition, id: 'fc-option'
+      }"></ng-container>
+    }
+    @if (selected; as node) {
+      <ng-container *ngTemplateOutlet="inspectorFeedback; context: {
+        id: 'fc-feedback-choices', issues: choiceFeedback(node), linkInputs: true
+      }"></ng-container>
+    }
+  </section>
+</ng-template>
+
+<ng-template #optionRows let-rows let-definition="definition" let-id="id" let-parent="parent" let-parentName="parentName" let-prefix="prefix">
+  @if (rows.length) {
+    <table class="fc-options-table" role="table" [attr.aria-label]="parent ? 'Child options for ' + parentName : 'Fixed options'">
+      <thead role="rowgroup">
+        <tr role="row">
+          <th role="columnheader" scope="col">Label</th>
+          <th role="columnheader" scope="col">Stored value</th>
+          <th role="columnheader" scope="col">Disabled</th>
+          <th role="columnheader" scope="col">Actions</th>
+        </tr>
+      </thead>
+      <tbody role="rowgroup">
+        @for (option of rows; track option; let index = $index) {
+          @if (option) {
+            @let rowId = id + '-' + index;
+            @let position = (prefix ? prefix + '.' : '') + (index + 1);
+            @let optionName = 'Option ' + position;
+            @let displayLabel = choiceLabel(option, optionName);
+            @let labelId = rowId + '-label';
+            @let valueId = rowId + '-value';
+            @let labelIssues = inputFindings(labelId);
+            @let valueIssues = inputFindings(valueId);
+            @let codeWarning = choiceCodeWarning(option);
+            <tr role="row">
+              <td role="cell">
+                <label>
+                  <span class="fc-option-mobile-label" aria-hidden="true">Label</span>
+                  <input [id]="labelId" [attr.aria-label]="'Label for ' + optionName"
+                    [attr.aria-invalid]="hasInputError(labelIssues) ? 'true' : null" [attr.aria-describedby]="inputDescription(labelId, labelIssues)"
+                    [ngModel]="option.label" (ngModelChange)="editChoice(option, 'label', $event)" />
+                </label>
+                <ng-container *ngTemplateOutlet="inputFeedback; context: { id: labelId, issues: labelIssues }"></ng-container>
+                @if (isChoiceTranslation(option)) {
+                  <small class="fc-muted">{{ translate(option.label, 'Translation unavailable.') }}</small>
+                }
+              </td>
+              <td role="cell">
+                <label>
+                  <span class="fc-option-mobile-label" aria-hidden="true">Stored value</span>
+                  <input [id]="valueId" [attr.aria-label]="'Stored value for ' + optionName" [value]="choiceStoredCode(option, definition)"
+                    [attr.aria-invalid]="hasInputError(valueIssues) ? 'true' : null"
+                    [attr.aria-describedby]="inputDescription(valueId, valueIssues, codeWarning ? valueId + '-reuse' : undefined)"
+                    (change)="editChoiceCode(definition, option, $any($event.target))" />
+                </label>
+                <ng-container *ngTemplateOutlet="inputFeedback; context: { id: valueId, issues: valueIssues }"></ng-container>
+                @if (codeWarning) {
+                  <p [id]="valueId + '-reuse'" class="fc-warning-status">{{ codeWarning }}</p>
+                }
+              </td>
+              <td role="cell">
+                <label class="fc-inline">
+                  <input type="checkbox" [attr.aria-label]="'Disabled for ' + optionName" [checked]="option.disabled === true"
+                    (change)="editChoice(option, 'disabled', $any($event.target).checked)" />
+                  <span class="fc-option-mobile-label" aria-hidden="true">Disabled</span>
+                </label>
+              </td>
+              <td role="cell">
+                <div class="fc-inline fc-option-buttons">
+                  <button type="button" [id]="rowId + '-up'" [attr.aria-label]="'Up: ' + optionName"
+                    [disabled]="index === 0" (click)="moveChoice(rows, index, -1, id)">Up</button>
+                  <button type="button" [id]="rowId + '-down'" [attr.aria-label]="'Down: ' + optionName"
+                    [disabled]="index === rows.length - 1" (click)="moveChoice(rows, index, 1, id)">Down</button>
+                  <button type="button" [attr.aria-label]="'Remove option ' + (index + 1)"
+                    [disabled]="definition.component.config?.booleanMode === true && rows.length === 1"
+                    (click)="removeChoice(rows, index, id, definition)">Remove</button>
+                </div>
+              </td>
+            </tr>
+            @if (choiceKey(definition) === 'treeData') {
+              <tr role="row" class="fc-option-child-row">
+                <td role="cell" colspan="4">
+                  <details [open]="choiceBranchOpen(option)" (toggle)="choiceBranchToggled(option, $event)">
+                    <summary>Child options for {{ displayLabel }}</summary>
+                    <ng-container *ngTemplateOutlet="optionRows; context: {
+                      $implicit: option.children ?? [], definition, id: rowId + '-child', parent: option, parentName: displayLabel, prefix: position
+                    }"></ng-container>
+                  </details>
+                </td>
+              </tr>
+            }
+          }
+        }
+      </tbody>
+    </table>
+  } @else if (!parent) {
+    <p class="fc-muted">No fixed options.</p>
+  }
+  @if (definition.component.config?.booleanMode !== true || !rows.length) {
+    <div><button type="button" [id]="id + '-add'" (click)="addChoice(definition, rows, id, parent)">
+      {{ parent ? 'Add child option' : 'Add option' }}
+    </button></div>
+  }
+</ng-template>

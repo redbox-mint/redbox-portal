@@ -41,18 +41,12 @@ export type RecordSaveProblemKind = (typeof RECORD_SAVE_PROBLEM_KINDS)[number];
 export type RecordSaveProblemSource = 'schema';
 
 export type RecordSaveLifecyclePhase =
-  | 'pre-save'
-  | 'persistence'
-  | 'attachments'
-  | 'post-save'
-  | 'response'
-  | 'transport';
+  'pre-save' | 'persistence' | 'attachments' | 'post-save' | 'response' | 'transport';
 export type RecordSavePhase = 'schema' | RecordSaveLifecyclePhase;
 
 export type RecordSaveValidatorParameterPrimitive = string | number | boolean | null;
 export type RecordSaveValidatorParameterValue =
-  | RecordSaveValidatorParameterPrimitive
-  | RecordSaveValidatorParameterPrimitive[];
+  RecordSaveValidatorParameterPrimitive | RecordSaveValidatorParameterPrimitive[];
 export type RecordSaveValidatorParameters = Record<string, RecordSaveValidatorParameterValue>;
 
 export const RECORD_SAVE_VALIDATOR_PARAMETER_LIMITS = {
@@ -155,6 +149,7 @@ const PUBLIC_VALIDATOR_PARAMETER_RULES: Readonly<
   max: { requiredThreshold: 'number' },
   minLength: { actualLength: 'number', requiredLength: 'number' },
   maxLength: { actualLength: 'number', requiredLength: 'number' },
+  aggregateMaxLength: { actualLength: 'number', requiredLength: 'number' },
   required: { required: 'boolean' },
   requiredTrue: { required: 'boolean' },
   'different-values': { controlCount: 'number', valueCount: 'number' },
@@ -163,7 +158,7 @@ const PUBLIC_VALIDATOR_PARAMETER_RULES: Readonly<
 
 function safeValidatorParameterForRule(
   value: unknown,
-  rule: PublicValidatorParameterRule
+  rule: PublicValidatorParameterRule,
 ): RecordSaveValidatorParameterPrimitive | undefined {
   if (rule === 'number') return typeof value === 'number' && Number.isFinite(value) ? value : undefined;
   if (rule === 'boolean') return typeof value === 'boolean' ? value : undefined;
@@ -173,7 +168,7 @@ function safeValidatorParameterForRule(
 /** Remove non-allowlisted, executable, excessive, and otherwise unsafe validator parameters. */
 export function sanitizeRecordSaveValidatorParameters(
   value: unknown,
-  validatorClass?: unknown
+  validatorClass?: unknown,
 ): RecordSaveValidatorParameters | undefined {
   if (!isPlainRecord(value)) {
     return undefined;
@@ -380,8 +375,10 @@ export function isRecordSaveComplete(result: Pick<RecordSaveResult, 'outcome' | 
   }
   if (result.outcome === 'saved') return true;
   if (result.outcome !== 'saved-with-warnings') return false;
-  return result.problems.length > 0 &&
-    result.problems.every(problem => problem.source === 'schema' || problem.source === 'advisory');
+  return (
+    result.problems.length > 0 &&
+    result.problems.every((problem) => problem.source === 'schema' || problem.source === 'advisory')
+  );
 }
 
 export type StorageMutationApplicationState = 'applied' | 'not-applied' | 'unknown';
@@ -401,15 +398,15 @@ export function emptyRecordSaveCompletion(): RecordSaveCompletion {
  * certainty about the physical operation.
  */
 export function reduceAttachmentStatus(
-  items: readonly RecordAttachmentCompletionItem[]
+  items: readonly RecordAttachmentCompletionItem[],
 ): RecordAttachmentCompletionStatus {
   if (items.length === 0) {
     return 'not-required';
   }
-  if (items.some(item => item.status === 'unknown')) {
+  if (items.some((item) => item.status === 'unknown')) {
     return 'unknown';
   }
-  if (items.some(item => item.status === 'incomplete')) {
+  if (items.some((item) => item.status === 'incomplete')) {
     return 'incomplete';
   }
   return 'completed';

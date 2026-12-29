@@ -217,6 +217,10 @@ export class FormOverride {
     },
   };
 
+  canTransform(source: keyof KnownTransformsType, target: string): boolean {
+    return source === target || Object.hasOwn(this.knownTransforms[source] ?? {}, target);
+  }
+
   /**
    * Specifies the 'default' transforms that will be done without needing to be specified.
    * The defaults can be overridden by specifying the transform in overrides.formModeClasses.
@@ -817,8 +821,8 @@ export class FormOverride {
         value === null || value === undefined
           ? []
           : Array.isArray(value)
-            ? value.map(item => String(item))
-            : [String(value)];
+            ? value
+            : [value];
       this.commonContentOptionList(target, values, options);
     }
     return target;
@@ -2131,40 +2135,40 @@ export class FormOverride {
 
   private commonContentOptionList(
     target: ContentFormComponentDefinitionOutline,
-    values: string[],
-    options?: { label: string; value: string }[]
+    values: (string | number | boolean)[],
+    options?: { label: string; value: string | number | boolean }[],
   ): void {
     if (!target.component.config) {
       return;
     }
     const targetCompConf = target.component.config;
-    const normalizedValues = values.filter(value => value !== '');
+    const normalizedValues = values.filter((value) => value !== '');
+    const optionLabel = (value: string | number | boolean) =>
+      options?.find((option) => option.value === value)?.label ??
+      (typeof value === 'string' ? undefined : options?.find((option) => option.value === String(value))?.label) ??
+      String(value);
 
     if (normalizedValues.length === 0) {
       // Empty
       targetCompConf.content = undefined;
-      targetCompConf.template = this.resolveReusableViewTemplate(this.reusableViewTemplateKeys.leafOptionEmpty, `<span></span>`);
+      targetCompConf.template = this.resolveReusableViewTemplate(
+        this.reusableViewTemplateKeys.leafOptionEmpty,
+        `<span></span>`,
+      );
     } else if (normalizedValues.length === 1) {
       // One value
       const value = normalizedValues[0];
-      const label = options?.find(option => option.value === value)?.label ?? value;
-      targetCompConf.content = { value, label };
+      targetCompConf.content = { value, label: optionLabel(value) };
       targetCompConf.template = this.resolveReusableViewTemplate(
         this.reusableViewTemplateKeys.leafOptionSingle,
-        `<span data-value="{{content.value}}">{{#with @root}}{{t content.label}}{{/with}}</span>`
+        `<span data-value="{{content.value}}">{{#with @root}}{{t content.label}}{{/with}}</span>`,
       );
     } else {
       // More than one value
-      targetCompConf.content = normalizedValues.map(
-        value =>
-          options?.find(option => option.value === value) ?? {
-            label: value,
-            value: value,
-          }
-      );
+      targetCompConf.content = normalizedValues.map((value) => ({ value, label: optionLabel(value) }));
       targetCompConf.template = this.resolveReusableViewTemplate(
         this.reusableViewTemplateKeys.leafOptionMulti,
-        `<ul>{{#each content}}<li data-value="{{this.value}}">{{#with @root}}{{t ../label}}{{/with}}</li>{{/each}}</ul>`
+        `<ul>{{#each content}}<li data-value="{{this.value}}">{{#with @root}}{{t ../label}}{{/with}}</li>{{/each}}</ul>`,
       );
     }
   }

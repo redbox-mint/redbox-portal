@@ -1,7 +1,6 @@
-import {get as _get} from "lodash";
-import {FormValidatorCreateConfig, FormValidatorErrorParams, FormValidatorErrors} from "./form.model";
-import {guessType, toBoolean} from "../config/helpers";
-
+import { get as _get } from 'lodash';
+import { FormValidatorCreateConfig, FormValidatorErrorParams, FormValidatorErrors } from './form.model';
+import { guessType, toBoolean } from '../config/helpers';
 
 /**
  * Extract the length property in case it's an array or a string.
@@ -12,13 +11,22 @@ import {guessType, toBoolean} from "../config/helpers";
 export function formValidatorLengthOrSize(value: null | string | unknown[] | Set<unknown> | unknown): number | null {
   if (value === null || value === undefined) {
     return null;
-  } else if (Array.isArray(value) || typeof value === "string") {
+  } else if (Array.isArray(value) || typeof value === 'string') {
     return value.length;
   } else if (value instanceof Set) {
     return value.size;
   }
 
   return null;
+}
+
+export class ValidatorSettingError extends Error {
+  constructor(
+    readonly key: string,
+    message: string,
+  ) {
+    super(message);
+  }
 }
 
 export function formValidatorGetDefinitionItem(
@@ -28,7 +36,7 @@ export function formValidatorGetDefinitionItem(
 ): unknown {
   const value = _get(config ?? {}, key, defaultValue);
   if (value === undefined) {
-    throw new Error(`Must define '${key}' in validator config.`);
+    throw new ValidatorSettingError(key, `Must define '${key}' in validator config.`);
   }
   return value;
 }
@@ -39,7 +47,7 @@ export function formValidatorGetDefinitionString(
   defaultValue: string | undefined = undefined,
 ): string {
   const value = formValidatorGetDefinitionItem(config, key, defaultValue);
-  return value?.toString() ?? "";
+  return value?.toString() ?? '';
 }
 
 export function formValidatorGetDefinitionNumber(
@@ -48,10 +56,10 @@ export function formValidatorGetDefinitionNumber(
   defaultValue: string | undefined = undefined,
 ): number {
   const value = formValidatorGetDefinitionItem(config, key, defaultValue);
-  const valueString = value?.toString() ?? "";
+  const valueString = value?.toString() ?? '';
   const valueNumber = parseFloat(valueString);
   if (!Number.isFinite(valueNumber)) {
-    throw new Error(`Invalid numeric value '${value}' for key '${key}' in validator config.`);
+    throw new ValidatorSettingError(key, `Invalid numeric value '${value}' for key '${key}' in validator config.`);
   }
   return valueNumber;
 }
@@ -74,7 +82,11 @@ export function formValidatorGetDefinitionRegexp(
   if (value instanceof RegExp) {
     return value;
   }
-  return new RegExp(value?.toString() ?? "");
+  try {
+    return new RegExp(value?.toString() ?? '');
+  } catch (error) {
+    throw new ValidatorSettingError(key, error instanceof Error ? error.message : 'Invalid regular expression.');
+  }
 }
 
 export function formValidatorGetDefinitionArray(
@@ -86,7 +98,7 @@ export function formValidatorGetDefinitionArray(
   if (Array.isArray(value)) {
     return value;
   }
-  throw new Error(`Invalid array value '${value}' for key '${key}' in validator config.`);
+  throw new ValidatorSettingError(key, `Invalid array value '${value}' for key '${key}' in validator config.`);
 }
 
 export function formValidatorGetDefinitionObject(
@@ -95,39 +107,39 @@ export function formValidatorGetDefinitionObject(
   defaultValue: Record<string, unknown> | undefined = undefined,
 ): Record<string, unknown> {
   const value = formValidatorGetDefinitionItem(config, key, defaultValue);
-  if (guessType(value) === "object") {
+  if (guessType(value) === 'object') {
     return value as Record<string, unknown>;
   }
-  throw new Error(`Invalid object value '${value}' for key '${key}' in validator config.`);
+  throw new ValidatorSettingError(key, `Invalid object value '${value}' for key '${key}' in validator config.`);
 }
 
 export function formValidatorBuildError(
   config: FormValidatorCreateConfig | null | undefined,
-  params?: FormValidatorErrorParams
+  params?: FormValidatorErrorParams,
 ): FormValidatorErrors {
-  const optionNameKey = "class";
+  const optionNameKey = 'class';
   const optionNameValue = formValidatorGetDefinitionString(config, optionNameKey);
-  const optionMessageKey = "message";
+  const optionMessageKey = 'message';
   const optionMessageValue = formValidatorGetDefinitionString(config, optionMessageKey);
-  const optionTargetFieldKey = "targetField";
+  const optionTargetFieldKey = 'targetField';
   const optionTargetFieldValue = formValidatorGetDefinitionObject(config, optionTargetFieldKey, {});
   // The error key is the validator class, unless a unique error key was assigned because the
   // same class is used more than once on a control. Keying by a unique value lets Angular's
   // error merging keep every instance instead of overwriting earlier ones.
-  const optionErrorKeyKey = "errorKey";
+  const optionErrorKeyKey = 'errorKey';
   const optionErrorKeyValue = formValidatorGetDefinitionString(config, optionErrorKeyKey, optionNameValue);
   const result: FormValidatorErrors = {
     [optionErrorKeyValue]: {
       [optionMessageKey]: optionMessageValue,
-      params: {...params},
-    }
+      params: { ...params },
+    },
   };
   // Preserve the real class when the key differs, so the class can be recovered for display.
   if (optionErrorKeyValue !== optionNameValue) {
     result[optionErrorKeyValue][optionNameKey] = optionNameValue;
   }
   if (Object.keys(optionTargetFieldValue).length > 0) {
-    result[optionErrorKeyValue][optionTargetFieldKey] = optionTargetFieldValue
+    result[optionErrorKeyValue][optionTargetFieldKey] = optionTargetFieldValue;
   }
   return result;
 }

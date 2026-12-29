@@ -1,0 +1,304 @@
+<dialog #modal aria-labelledby="fc-arrange-title" aria-describedby="fc-arrange-location"
+  (cancel)="cancel($event)" (keydown)="wrapTab($event)">
+  @switch (step) {
+    @case ('palette') {
+      <div class="dialog-scroll">
+        <ng-container *ngTemplateOutlet="heading"></ng-container>
+        <div class="dialog-body">
+          @if (reusableLocation) {
+            <button id="fc-arrange-reuse" type="button" class="palette-entry" (click)="openReuse()">Add reusable fields</button>
+          }
+          <label for="fc-arrange-search">Search components</label>
+          <input id="fc-arrange-search" type="search" [value]="query" (input)="query = $any($event.target).value" placeholder="Try dropdown or text input">
+          <p class="hint" role="status">
+            {{ basicCount }} {{ basicCount === 1 ? 'component' : 'components' }}{{ advancedCount ? ' and ' + advancedCount + ' Advanced' : '' }} found.
+            @if (!basicCount && advancedCount && !advanced) { Open Advanced to see the matches. }
+          </p>
+          @if (!basicCount && !advancedCount) {
+            <p>Try a shorter search.</p>
+            <div><button type="button" (click)="clearSearch()">Clear search</button></div>
+          }
+          <ng-container *ngTemplateOutlet="paletteGroups; context: { groups: groups(false) }"></ng-container>
+          @if (advancedCount) {
+            <details [open]="advanced" (toggle)="advanced = disclosure.open" #disclosure>
+              <summary>Advanced ({{ advancedCount }})</summary>
+              <ng-container *ngTemplateOutlet="paletteGroups; context: { groups: groups(true) }"></ng-container>
+            </details>
+          }
+        </div>
+      </div>
+      <footer><button type="button" (click)="close()">Cancel</button></footer>
+    }
+    @case ('reuse') {
+      <ng-container *ngTemplateOutlet="heading"></ng-container>
+      @defer (when step === 'reuse') {
+        @if (reusableLocation; as location) {
+          <form-config-reusable-picker [context]="context" [location]="location"
+            (back)="closeReuse()" (cancelled)="close()" />
+        }
+      } @loading {
+        <div class="dialog-body"><p role="status">Loading reusable fields…</p></div>
+        <footer><button type="button" (click)="closeReuse()">Back</button></footer>
+      } @error {
+        <div class="dialog-body"><p role="alert">Reopen the picker to retry loading reusable fields.</p></div>
+        <footer><button type="button" (click)="close()">Cancel</button></footer>
+      }
+    }
+    @case ('name') {
+      <form novalidate (submit)="add($event)">
+        <div class="dialog-scroll">
+          <ng-container *ngTemplateOutlet="heading"></ng-container>
+          <div class="dialog-body">
+            <h3>{{ item?.palette?.name }}</h3>
+            @defer (when step === 'name') {
+              <form-config-translation-picker #namingPicker controlId="fc-arrange-label" label="Label" [value]="label"
+                [owner]="item" [disabled]="waiting" [invalid]="!!labelError" describedBy="fc-arrange-label-error"
+                [focusOnMount]="true" (committed)="changeLabel($event)" (suggestion)="suggestName($event)"></form-config-translation-picker>
+            } @placeholder { <p class="hint">Loading label settings…</p> }
+            <p class="error" id="fc-arrange-label-error">{{ labelError }}</p>
+            @if (item?.palette?.instructions) {
+              <label for="fc-arrange-instructions">Instruction text</label>
+              <textarea id="fc-arrange-instructions" [value]="instructions" (input)="instructions = $any($event.target).value" rows="3"></textarea>
+            }
+            @if (editingName) {
+              <label for="fc-arrange-name">Field name</label>
+              <input id="fc-arrange-name" name="name" [disabled]="waiting" spellcheck="false" [value]="name" (input)="changeName($any($event.target).value)"
+                aria-describedby="fc-arrange-name-hint fc-arrange-name-error" [attr.aria-invalid]="nameError ? 'true' : null">
+            } @else {
+              <p>Field name <code>{{ name }}</code></p>
+              <div><button type="button" [disabled]="waiting" (click)="editName()">Edit field name</button></div>
+            }
+            <p class="hint" id="fc-arrange-name-hint">Based on the label. ReDBox uses this name for the field.</p>
+            <p class="error" id="fc-arrange-name-error">{{ nameError }}</p>
+            @if (error) {
+              <div><button type="button" (click)="chooseAnotherLocation()">Choose another location</button></div>
+            }
+            @if (retargeting) {
+              <label for="fc-arrange-new-location">New location</label>
+              <select id="fc-arrange-new-location" #location (change)="0">
+                <option value="">Choose a location</option>
+                @for (entry of locations; track $index) {
+                    <option [value]="$index">{{ destinationLabel(entry) }}</option>
+                }
+              </select>
+              <button type="button" [disabled]="!location.value" (click)="retarget(location.value)">Use location</button>
+            }
+            <p role="status" [class.error]="error">{{ waiting ? 'Checking answer bindings…' : error }}</p>
+          </div>
+        </div>
+        <footer>
+          <button type="button" [disabled]="waiting" (click)="back()">Back</button>
+          <button type="button" (click)="close()">Cancel</button>
+          <!-- The picker collapses on blur. Commit it in submit so the button stays under the pointer. -->
+          <button class="fc-primary" type="submit" [disabled]="waiting" (pointerdown)="$event.preventDefault()">
+            {{ item?.palette?.container ? 'Add container' : 'Add field' }}
+          </button>
+        </footer>
+      </form>
+    }
+    @case ('move') {
+      <form (submit)="move($event)">
+        <div class="dialog-scroll">
+          <ng-container *ngTemplateOutlet="heading"></ng-container>
+          <div class="dialog-body">
+            @if (counterparts.length) {
+              <p>{{ counterparts.length === 1 ? 'Both versions share the same record answer.' : 'Several versions share the same record answer. Move each version individually.' }}</p>
+              <ul>
+                @for (pair of counterparts; track pair.node.definition) {
+                  <li>{{ pair.caption }}</li>
+                }
+              </ul>
+              @if (counterparts.length === 1) {
+                <label class="option">
+                  <input type="checkbox" name="move-this-version" [disabled]="waiting" [checked]="!moveTogether" (change)="pairChanged(!$any($event.target).checked)">
+                  <span>Move this version only</span>
+                </label>
+              }
+            }
+            <label for="fc-arrange-destination-search">Search destinations</label>
+            <input id="fc-arrange-destination-search" type="search" name="search-destination" [value]="query"
+              (input)="searchDestinations($any($event.target).value)" (keydown.enter)="$event.preventDefault()">
+            @let matches = matchingDestinations;
+            @let selectable = matches.filter(hasReason).length;
+            <p class="hint" role="status">
+              @if (matches.length > selectable) {
+                {{ matches.length - selectable }} {{ matches.length - selectable === 1 ? 'destination' : 'destinations' }} available.
+              } @else { No selectable destinations. }
+            </p>
+            <p id="fc-arrange-destination-cleared" class="hint move-notice" role="status">@if (destinationCleared) { The search hid {{ destinationCleared }} and cleared the selection. }</p>
+            <fieldset>
+              <legend>Destination</legend>
+              @if (movingLastGroupField) {
+                <p class="hint">Add another field to this group before moving its last field.</p>
+              }
+              @for (item of matches; track item) {
+                <label class="option">
+                  <input type="radio" name="destination" [checked]="destination === item" (change)="chooseDestination(item)"
+                    [disabled]="!!item.reason || waiting">
+                  <span>
+                    {{ destinationLabel(item) }}
+                    @if (destinationReason(item); as reason) { <small>{{ reason }}</small> }
+                  </span>
+                </label>
+              }
+              @if (!matches.length) {
+                <p>{{ query ? 'No destinations match this search.' : 'No other section accepts this component. Use Move up or Move down to reorder within the current section.' }}</p>
+              } @else if (matches.every(hasReason)) {
+                <p>No available destination matches. Review the reasons shown above.</p>
+              }
+            </fieldset>
+            <p class="move-selection" aria-live="polite">@if (destination) { To {{ destinationLabel(destination) }} }</p>
+            <p role="status" [class.error]="error">{{ waiting ? 'Checking answer bindings…' : error }}</p>
+          </div>
+        </div>
+        <footer>
+          <div class="position">
+            <label for="fc-arrange-position">Position</label>
+            <select id="fc-arrange-position" name="position" (change)="position = $any($event.target).value" [disabled]="!destination || waiting">
+              @if (!destination) { <option value="">Choose a destination first</option> }
+              @else {
+                <option value="end" [selected]="position === 'end'">At end</option>
+                @for (option of positions; track option.node.pointer) {
+                  <option [value]="option.node.pointer" [selected]="position === option.node.pointer">Before {{ option.label }}</option>
+                }
+              }
+            </select>
+          </div>
+          <button type="button" (click)="close()">Cancel</button>
+          <button class="fc-primary" type="submit" [disabled]="!destination || !position || waiting">Move field</button>
+        </footer>
+      </form>
+    }
+    @case ('review') {
+      <div class="dialog-scroll">
+        <ng-container *ngTemplateOutlet="heading"></ng-container>
+        <div class="dialog-body">
+          <h3>Review the move</h3>
+          @if (destination) { <p>Move to {{ destinationLabel(destination) }}.</p> }
+          <ul>
+            @for (note of notes; track $index) { <li>{{ note }}</li> }
+          </ul>
+          <ng-container *ngTemplateOutlet="formValidatorReview"></ng-container>
+        </div>
+      </div>
+      <footer>
+        <button id="fc-arrange-review-back" type="button" (click)="backToMove()">Back</button>
+        <button type="button" (click)="close()">Cancel</button>
+        <button class="fc-primary" type="submit" (click)="confirmMove()">Move field</button>
+      </footer>
+    }
+    @case ('remove') {
+      <div class="dialog-scroll">
+        <ng-container *ngTemplateOutlet="heading"></ng-container>
+        <div class="dialog-body">
+          @if (children.length) { <p>Also removes {{ descendantCount }}.</p> }
+          <p>This change applies to this draft. Editing the draft leaves existing records unchanged.</p>
+          @if (removeInstance) { <p>This removes this form’s instance of the reusable definition.</p> }
+          @if (children.length) {
+          <h3 id="fc-arrange-children">Immediate children</h3>
+          <ul aria-labelledby="fc-arrange-children">
+            @for (child of children; track child.node.definition) {
+              <li>{{ context.label(child.node) }} @if (child.count) { ({{ child.count }} nested) }</li>
+            }
+          </ul>
+          <details>
+            <summary>All {{ descendants.length }} descendants</summary>
+            <ul>
+              @for (child of descendants; track child.definition) {
+                <li>{{ context.label(child) }} <small>in {{ locationOf(child) }}</small></li>
+              }
+            </ul>
+          </details>
+          }
+          @if (ruleReferences.length) {
+            <h3>{{ hasBehaviourReferences ? 'Rules and behaviours that use this field' : 'Rules that use this field' }}</h3>
+            <p>{{ hasBehaviourReferences ? 'Removing the field leaves these references missing.' : 'Removing the field leaves these rules with a missing source.' }}</p>
+            <ul>@for (rule of ruleReferences; track $index) { <li>{{ rule.text }}</li> }</ul>
+          }
+          @if (notes.length) {
+            <ul>@for (note of notes; track $index) { <li>{{ note }}</li> }</ul>
+          }
+          <ng-container *ngTemplateOutlet="formValidatorReview"></ng-container>
+          <p role="status" class="error">{{ error }}</p>
+        </div>
+      </div>
+      <footer>
+        <button id="fc-arrange-remove-cancel" type="button" autofocus (click)="close()">Cancel</button>
+        <button class="fc-destructive" type="submit" [disabled]="removalBlocked" (click)="remove()">{{ children.length ? 'Remove container' : 'Remove field' }}</button>
+      </footer>
+    }
+    @case ('rename') {
+      <div class="dialog-scroll">
+        <ng-container *ngTemplateOutlet="heading"></ng-container>
+        <div class="dialog-body">
+          @if (renameTogether.length > 1) {
+            <p>The Edit and View versions will use the same new answer name.</p>
+          }
+          @if (pathNotes.length) {
+            <h3>Review answer paths</h3>
+            <p>Existing records keep their answers under the old name. Those answers will no longer appear in the renamed field.</p>
+            <ul>@for (path of pathNotes; track $index) { <li>{{ path }}</li> }</ul>
+          }
+          @if (ruleReferences.length) {
+            <h3>{{ hasBehaviourReferences ? 'Rules and behaviours that use this field' : 'Rules that use this field' }}</h3>
+            <ul>
+              @for (rule of ruleReferences; track $index) {
+                <li>{{ rule.text }} <small>{{ rule.update ? 'Updated automatically' : rule.behaviour ? 'Review this behaviour after renaming' : 'Review this Advanced rule after renaming' }}</small></li>
+              }
+            </ul>
+          }
+          <ng-container *ngTemplateOutlet="formValidatorReview"></ng-container>
+          <p role="status" class="error">{{ error }}</p>
+        </div>
+      </div>
+      <footer>
+        <button id="fc-arrange-remove-cancel" type="button" autofocus (click)="close()">Cancel</button>
+        <button class="fc-primary" type="submit" (click)="rename()">{{ renameTogether.length > 1 ? 'Rename both versions' : 'Rename field' }}</button>
+      </footer>
+    }
+  }
+</dialog>
+
+<ng-template #heading>
+  <header>
+    <h2 id="fc-arrange-title">{{ title }}</h2>
+    <p id="fc-arrange-location">{{ locationText }}</p>
+  </header>
+</ng-template>
+
+<ng-template #paletteGroups let-groups="groups">
+  @for (group of groups; track group[0]) {
+    <section class="palette-group">
+      <h3>{{ group[0] }}</h3>
+      @for (entry of group[1]; track entry.componentClass) {
+        <button type="button" class="palette-entry" [id]="'fc-arrange-entry-' + entry.componentClass"
+          [attr.aria-describedby]="'fc-arrange-description-' + entry.componentClass" (click)="choose(entry)">
+          <span>{{ entry.palette.name }}</span>
+          <small [id]="'fc-arrange-description-' + entry.componentClass" aria-hidden="true">{{ entry.palette.description }}</small>
+        </button>
+      }
+    </section>
+  }
+</ng-template>
+
+<ng-template #formValidatorReview>
+  @if (validatorReferences.length) {
+    <h3>Form validators affected</h3>
+    <ul>
+      @for (reference of validatorReferences; track reference.index) {
+        <li>
+          <strong>{{ reference.label }}</strong>
+          @if (reference.keep; as keep) {
+            <p>{{ keep.text }}</p>
+            <label class="fc-inline fc-validator-detach">
+              <input type="checkbox" [checked]="reference.detachSelected" (change)="reference.detachSelected = $any($event.target).checked">
+              {{ context.action !== 'remove' && !reference.detach.rule ? 'Remove this check instead.' : reference.detach.text }}
+            </label>
+          } @else {
+            <p>{{ reference.detach.text }}</p>
+          }
+        </li>
+      }
+    </ul>
+  }
+</ng-template>

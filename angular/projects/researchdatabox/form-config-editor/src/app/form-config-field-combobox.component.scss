@@ -1,0 +1,7 @@
+:host { display: block; }
+input { display: block; width: 100%; }
+[role='group'] + [role='group'] { border-block-start: 1px solid var(--dc-border); }
+.fc-field-group { padding: 5px 8px; font-weight: 650; }
+[role='option'] { min-block-size: 24px; }
+[aria-disabled='true'] { cursor: default; }
+.fc-field-reason { display: block; }

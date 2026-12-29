@@ -1,0 +1,107 @@
+<section class="qt-edit-stack" aria-label="Visibility rule">
+  <p class="qt-rule-sentence"><strong>Shown when:</strong> {{ question.rule === 'Always shown' ? 'Always show' :
+    question.rule === 'Never shown' ? 'No conditions match' : question.rule.slice(11) }}</p>
+  @if (canEdit) {
+    <label class="fc-inline"><input id="qt-rule-always" type="checkbox" [checked]="always"
+      (change)="toggleAlways($any($event.target).checked)" /> Always show</label>
+    @if (root; as group) {
+      <ng-container [ngTemplateOutlet]="groupEditor" [ngTemplateOutletContext]="{ $implicit: group, path: [], depth: 1 }" />
+      @if (!options.length) { <p class="fc-muted">Add another question before adding conditions.</p> }
+    }
+    <details><summary>Rule JSON</summary><pre aria-label="Rule JSON">{{ json }}</pre></details>
+  } @else {
+    <p class="fc-muted">This rule uses settings that are editable in Advanced.</p>
+  }
+  <details [open]="!canEdit">
+    <summary id="qt-rule-advanced">Advanced</summary>
+    <div class="qt-edit-stack">
+      <label for="qt-rule-source">Rule JSON source</label>
+      <textarea id="qt-rule-source" rows="7" [value]="raw || json" (input)="raw = $any($event.target).value"></textarea>
+      <div class="qt-edit-actions"><button type="button" (click)="applyRaw()">Use rule JSON</button></div>
+      @if (error) { <p class="fc-error" role="status">{{ error }}</p> }
+    </div>
+  </details>
+  @if (question.issues.length) {
+    <ul class="qt-control-errors" aria-label="Question validation issues">
+      @for (issue of question.issues; track $index) { <li>{{ issue }}</li> }
+    </ul>
+  }
+</section>
+
+<ng-template #groupEditor let-group let-path="path" let-depth="depth">
+  @let id = path.join('-') || 'root';
+  <fieldset class="qt-rule-group" [class.qt-rule-nested]="depth > 1">
+    <legend>{{ path.length ? 'Sub-group ' + path.map(pathNumber).join('.') : 'Root group' }}</legend>
+    <div class="qt-edit-actions qt-group-controls">
+      <label [for]="'qt-group-' + id">Match</label>
+      <select [id]="'qt-group-' + id" [value]="group.op" (change)="update(path, { op: $any($event.target).value, args: group.args })">
+        <option value="or">ANY</option><option value="and">ALL</option>
+      </select>
+      <span>{{ group.op === 'and' ? 'Every condition must match' : 'At least one condition must match' }}</span>
+      @if (path.length) {
+        <button type="button" class="fc-link qt-danger qt-remove" (click)="update(path, undefined)">
+          Remove<span class="fc-sr-only"> sub-group {{ path.map(pathNumber).join('.') }}</span>
+        </button>
+      }
+    </div>
+    @for (rule of group.args; track $index; let index = $index) {
+      @let child = childPath(path, index);
+      @if (displayCondition(rule); as condition) {
+        @let childId = child.join('-');
+        @let parent = source(condition);
+        <div class="qt-condition">
+          <div class="qt-condition-controls">
+            <div class="qt-field">
+              <label [for]="'qt-rule-question-' + childId">Question</label>
+              <select [id]="'qt-rule-question-' + childId" [value]="condition.q" (change)="pick(child, condition, $any($event.target).value)">
+                @if (!validSource(condition.q)) { <option [value]="condition.q" disabled selected>{{ parent ? questionLabel(parent) : condition.q ? 'Missing question ' + condition.q : 'Choose a question' }}</option> }
+                @for (item of options; track item.index) {
+                  <option [value]="item.definition.id" [selected]="condition.q === item.definition.id">{{ questionLabel(item) }}</option>
+                }
+              </select>
+            </div>
+            <div class="qt-field">
+              <label [for]="'qt-rule-operator-' + childId">Operator</label>
+              <select [id]="'qt-rule-operator-' + childId" [value]="condition.op" (change)="operator(child, condition, $any($event.target).value)">
+                <option value="in">Includes all of</option><option value="any">Includes any of</option>
+                <option value="notin">Includes none of</option><option value="only">Is exactly</option>
+              </select>
+            </div>
+          </div>
+          @if (!condition.q || !condition.a.length) {
+            <p class="qt-warning-note">{{ condition.q ? 'Choose at least one answer.' : 'Choose a question and at least one answer.' }}</p>
+          }
+          @if (parent) {
+            <div class="qt-edit-actions qt-answer-chips" role="group" [attr.aria-label]="'Answers from Q' + (parent.index + 1)">
+              @for (answer of parent.answers; track $index) {
+                <button type="button" class="qt-answer-chip" [attr.aria-pressed]="condition.a.includes(answer.value)"
+                  [title]="answer.label" (click)="chip(child, condition, answer.value)">
+                  @if (condition.a.includes(answer.value)) { <span aria-hidden="true">✓</span> } {{ answer.label }}
+                </button>
+              }
+            </div>
+          }
+          <button type="button" class="fc-link qt-danger qt-remove" (click)="update(child, undefined)">
+            Remove<span class="fc-sr-only"> condition {{ index + 1 }} in {{ path.length ? 'sub-group ' + path.map(pathNumber).join('.') : 'root group' }}</span>
+          </button>
+        </div>
+      } @else if ('args' in rule) {
+        <ng-container [ngTemplateOutlet]="groupEditor"
+          [ngTemplateOutletContext]="{ $implicit: rule, path: child, depth: depth + 1 }" />
+      } @else {
+        <div class="qt-edit-actions">
+          <span>Always show</span>
+          <button type="button" class="fc-link qt-danger" (click)="update(child, undefined)">Remove<span class="fc-sr-only">
+            condition {{ index + 1 }} in {{ path.length ? 'sub-group ' + path.map(pathNumber).join('.') : 'root group' }}
+          </span></button>
+        </div>
+      }
+    }
+    <div class="qt-edit-actions">
+      <button type="button" [id]="'qt-rule-add-' + id" [attr.aria-disabled]="!options.length || null" (click)="add(path, false)">+ Condition</button>
+      @if (depth < 3) {
+        <button type="button" [attr.aria-disabled]="!options.length || null" (click)="add(path, true)">+ Group</button>
+      }
+    </div>
+  </fieldset>
+</ng-template>

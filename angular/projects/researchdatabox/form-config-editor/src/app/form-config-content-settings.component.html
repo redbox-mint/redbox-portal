@@ -1,0 +1,76 @@
+@if (rich) {
+  <form-config-component-controls [controls]="controls" [values]="richConfig" [errors]="errors"
+    (changed)="setting($event.key, $event.value)" (validation)="validation.emit($event)"></form-config-component-controls>
+  @if (formatReview !== undefined) {
+    <p class="fc-guidance">Review stored answers and the starting answer before changing format. Their source stays as entered and will render in the selected format.</p>
+    <div class="fc-inline">
+      <button type="button" (click)="confirmFormat()">Change format</button>
+      <button type="button" (click)="formatReview = undefined">Keep current format</button>
+    </div>
+  }
+  <fieldset class="fc-choice-group">
+    <legend>Toolbar</legend>
+    @for (tool of tools; track tool[0]) {
+      <label class="fc-inline"><input type="checkbox" [checked]="toolbar.includes(tool[0])"
+        (change)="toggleTool(tool[0], $any($event.target).checked)">{{ tool[1] }}</label>
+    }
+    @if (extraToolbar.length) { <p class="fc-muted">Other toolbar items {{ extraToolbar.join(', ') }}</p> }
+    @if (config['toolbar'] !== undefined) {
+      <button type="button" (click)="component('toolbar', undefined)">Use form default</button>
+    }
+  </fieldset>
+  @if (defaultKey) {
+    <fieldset class="fc-choice-group" aria-describedby="fc-rich-default-help">
+      <legend class="fc-setting-legend">{{ defaultKey === 'newEntryValue' ? 'New item default' : 'Default answer' }}</legend>
+      <p id="fc-rich-default-help" class="fc-muted">{{ defaultKey === 'newEntryValue' ? 'Starting answer for newly added items.' : 'Starting answer for new records.' }}</p>
+      @if (answer === undefined) {
+        <p class="fc-muted">No default</p>
+        <button type="button" (click)="setAnswer('')">Set a default</button>
+      } @else {
+        <label for="fc-rich-default">{{ config['outputFormat'] === 'markdown' ? 'Markdown source' : 'HTML source' }}</label>
+        <textarea id="fc-rich-default" rows="4" [value]="defaultText"
+          (input)="setAnswer($any($event.target).value)"></textarea>
+        <button type="button" (click)="setAnswer(undefined)">Clear default</button>
+      }
+    </fieldset>
+  } @else {
+    <p class="fc-muted">Set a default in the repeatable item template. You can review existing defaults in JSON.</p>
+  }
+} @else if (templated) {
+  <p class="fc-guidance">This content uses a template. Its source and data can be reviewed in JSON.</p>
+} @else {
+  <label for="fc-content-format">Content format</label>
+  <select id="fc-content-format" #contentFormat (change)="changeMode(contentFormat.value)">
+    <option value="plain" [selected]="format === 'plain'">Plain text</option>
+    <option value="html" [selected]="format === 'html'">HTML</option>
+  </select>
+  @if (translated) {
+    @defer (when true) {
+      <form-config-translation-picker controlId="fc-content-key" label="Content translation" [owner]="definition"
+        [value]="content" [translations]="translations" describedBy="fc-content-errors"
+        [invalid]="!!errors?.get('content')" (committed)="changeContentKey($event)"></form-config-translation-picker>
+    }
+    @if (staticReview) {
+      <p class="fc-guidance">This will replace the translation reference with editable static content.</p>
+      <div class="fc-inline">
+        <button type="button" (click)="useStaticContent()">Switch to static content</button>
+        <button type="button" (click)="staticReview = false">Keep translation</button>
+      </div>
+    } @else {
+      <button type="button" (click)="staticReview = true">Use static content</button>
+    }
+  } @else {
+    <label for="fc-content-source">Content source</label>
+    <textarea #contentSource id="fc-content-source" rows="5" [value]="source" aria-describedby="fc-content-errors"
+      [attr.aria-invalid]="!!removals.length || null" (input)="editSource($any($event.target).value)"></textarea>
+    @if (removals.length) {
+      <p class="fc-guidance">Removed by the HTML policy</p>
+      <ul>@for (removal of removals; track removal) { <li>{{ removal }}</li> }</ul>
+      <button type="button" (click)="acceptHtml(contentSource)">Use cleaned HTML</button>
+    }
+    <p role="status" class="fc-muted">{{ htmlApplied ? 'Cleaned HTML applied.' : '' }}</p>
+  }
+  <p id="fc-content-errors" class="fc-error" role="status">{{ errors?.get('content') }}</p>
+  <h4>Rendered content</h4>
+  <div class="fc-rendered-content" [innerHTML]="preview"></div>
+}

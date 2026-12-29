@@ -1,0 +1,78 @@
+@if (controls.length) {
+  <form-config-component-controls [controls]="controls" [values]="config" [errors]="errors"
+    (changed)="setting($event.key, $event.value)" (validation)="validation.emit($event)"></form-config-component-controls>
+}
+@if (defaultKey) {
+  <fieldset class="fc-choice-group" aria-describedby="fc-default-help">
+    <legend class="fc-setting-legend">{{ defaultKey === 'newEntryValue' ? 'New item default' : 'Default answer' }}</legend>
+    <p id="fc-default-help" class="fc-muted">{{ defaultKey === 'newEntryValue' ? 'Starting answer for newly added items.' : 'Starting answer for new records.' }}</p>
+    @if (password) {
+      <p class="fc-guidance">Form administrators can see these settings. Avoid storing passwords here.</p>
+      @if (answer !== undefined) { <button type="button" (click)="setAnswer(undefined)">Clear existing default</button> }
+    } @else if (choice && !boolean && !multiple) {
+      @if (reference && !terms && !runtimeChoices) {
+        <button type="button" [disabled]="loading" (click)="loadTerms()">Load vocabulary choices</button>
+      }
+      <label for="fc-default-answer">Starting choice</label>
+      <select id="fc-default-answer" (change)="choose($any($event.target).value)">
+        <option value="" [selected]="answer === undefined">No default</option>
+        @if (answer !== undefined && (legacyAnswer || (reference && !terms) || runtimeChoices)) {
+          <option value="" [selected]="true" disabled>Current default {{ stored(answer) }}</option>
+        }
+        @for (row of rows; track $index) {
+          @if (!row.disabled) {
+            <option [value]="row.code" [selected]="answer === row.code">{{ row.label }} ({{ row.code }})</option>
+          }
+        }
+      </select>
+      @if (dropdown && answer === undefined) { <p class="fc-muted">Without a default, the form starts with no answer selected.</p> }
+      @if (legacyAnswer) { <p class="fc-guidance">Choose a current option or clear the historical default.</p> }
+      @if (runtimeChoices) { <p class="fc-muted">Choices are set when the form runs.</p> }
+    } @else {
+      @if (answer === undefined) {
+        <p class="fc-muted">No default</p>
+        <button type="button" [disabled]="!!runtimeChoices || (multiple && !!reference && !terms)"
+          (click)="setAnswer(boolean ? false : multiple ? [] : '')">Set a default</button>
+      } @else {
+        <button type="button" (click)="setAnswer(undefined)">Clear default</button>
+        @if (legacyAnswer) { <p class="fc-guidance">Current default {{ stored(answer) }}. Replace or clear this value.</p> }
+        @if (boolean) {
+          <label class="fc-inline"><input id="fc-default-answer" type="checkbox" [checked]="answer === true"
+            (change)="setAnswer($any($event.target).checked)">Starting answer is Yes</label>
+        } @else if (multiple) {
+          @for (row of rows; track $index) {
+            @if (!row.disabled) {
+              <label class="fc-inline">
+                <input type="checkbox" [checked]="hasSelection(row.code)" (change)="toggleChoice(row, $any($event.target).checked)">
+                {{ row.label }} ({{ row.code }})
+              </label>
+            }
+          }
+        } @else {
+          @let error = errors?.get('default-answer');
+          <label for="fc-default-answer">{{ inputType === 'number' ? 'Default number' : 'Default text' }}</label>
+          @if (item.settings?.defaultAnswer === 'multiline') {
+            <textarea #answerInput id="fc-default-answer" [value]="text" rows="3"
+              [attr.aria-describedby]="defaultIsTranslationKey ? 'fc-default-error fc-default-translation' : 'fc-default-error'"
+              [attr.aria-invalid]="!!error || null" (input)="editText(answerInput)"></textarea>
+          } @else {
+            <input #answerInput id="fc-default-answer" [type]="inputType" [value]="text" step="any"
+              [attr.aria-describedby]="defaultIsTranslationKey ? 'fc-default-error fc-default-translation' : 'fc-default-error'"
+              [attr.aria-invalid]="!!error || null" (input)="editText(answerInput)">
+          }
+          @if (defaultIsTranslationKey) {
+            <p id="fc-default-translation" class="fc-muted">Preview uses the translation for this key when available.</p>
+          }
+          <p id="fc-default-error" class="fc-error" role="status">{{ error }}</p>
+        }
+      }
+      @if (runtimeChoices) { <p class="fc-muted">Choices are set when the form runs.</p> }
+      @if (multiple && reference && !terms && !runtimeChoices) {
+        <button type="button" [disabled]="loading" (click)="loadTerms()">Load vocabulary choices</button>
+      }
+    }
+    <p class="fc-muted" role="status">{{ loading ? 'Loading vocabulary choices…' : failed ? 'Vocabulary choices are unavailable. Try loading them again.' : '' }}</p>
+  </fieldset>
+} @else if (item.settings?.defaultAnswer) {
+  <p class="fc-muted">Set a default in the repeatable item template. You can review existing defaults in JSON.</p>
+}

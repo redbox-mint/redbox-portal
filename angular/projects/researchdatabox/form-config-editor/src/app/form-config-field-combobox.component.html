@@ -1,0 +1,50 @@
+@let matches = results;
+<label [id]="controlId + '-label'" [for]="controlId">{{ label }}</label>
+<input #input [id]="controlId" type="text" role="combobox" aria-autocomplete="list"
+  [attr.aria-expanded]="open && matches.groups.length > 0"
+  [attr.aria-controls]="open && matches.groups.length ? controlId + '-list' : null"
+  [attr.aria-activedescendant]="active ? optionId(active) : null"
+  [attr.aria-invalid]="invalid ? 'true' : null"
+  [attr.aria-describedby]="(describedBy || '') + (emptyText ? ' ' + controlId + '-hint' : '') || null"
+  [value]="query ?? display" placeholder="Search fields" autocomplete="off"
+  (click)="show(input)" (input)="filter(input.value)" (blur)="close(input)" (keydown)="onKey($event, input)">
+@if (replacement) {
+  <button type="button" (click)="input.focus(); show(input)">Choose a replacement</button>
+}
+@if (matches.groups.length) {
+  <div [id]="controlId + '-list'" class="fc-chip-list" role="listbox" [attr.aria-labelledby]="controlId + '-label'">
+    @for (group of matches.groups; track group.label) {
+      @if (group.label) {
+        <div role="group" [attr.aria-label]="group.label">
+          <div class="fc-field-group" aria-hidden="true">{{ group.label }}</div>
+          <ng-container *ngTemplateOutlet="listOptions; context: { $implicit: group.entries }" />
+        </div>
+      } @else {
+        <ng-container *ngTemplateOutlet="listOptions; context: { $implicit: group.entries }" />
+      }
+    }
+  </div>
+} @else if (open) {
+  <p class="fc-muted" role="status">No matching fields.</p>
+}
+@if (matches.skipped) {
+  <p class="fc-muted">{{ matches.skipped }} {{ matches.skipped === 1 ? 'field has' : 'fields have' }} no usable answer path.</p>
+}
+@if (emptyText) {
+  <p class="fc-muted" [id]="controlId + '-hint'">{{ emptyText }}</p>
+  @if (selected) {
+    <button type="button" (click)="close(input); selectionChange.emit(''); input.focus()">Clear {{ label.toLowerCase() }}</button>
+  }
+}
+
+<ng-template #listOptions let-entries>
+  @for (option of entries; track option.name) {
+    <div role="option" [id]="optionId(option.name)"
+      [attr.aria-selected]="option.name === (active ?? selected)"
+      [attr.aria-disabled]="option.reason ? 'true' : null"
+      (mousedown)="$event.preventDefault()" (click)="choose(option)">
+      {{ option.label }}
+      @if (option.reason) { <span class="fc-field-reason">{{ option.reason }}</span> }
+    </div>
+  }
+</ng-template>
