@@ -120,7 +120,7 @@
   "license": "GPL2",
   "overrides": {
     "unzipper": "0.12.5",
-    "axios": "1.21.0",
+    "axios": "1.22.0",
     "@aws-sdk/xml-builder": "3.972.16",
     "@aws-sdk/s3-request-presigner": {
       "@aws-sdk/core": {
@@ -247,7 +247,11 @@
     "typedoc": {
       "minimatch": "6.2.3"
     },
-    "vite": "8.4.4"
+    "vite": "8.4.4",
+    "parse5@>=7 <9": "8.1.1",
+    "postcss-selector-parser@7": "7.1.8",
+    "semver@7": "7.8.6",
+    "cron-parser@5": "5.10.1"
   },
   "devDependencies": {
     "@playwright/test": "1.61.1",

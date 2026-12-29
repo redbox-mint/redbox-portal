@@ -86,7 +86,7 @@ for package_name in redbox-core redbox-core-types; do
   tar -xOf "$publish_test_dir/researchdatabox-$package_name-0.0.0.tgz" package/node_modules/agenda/dist/JobProcessor.js \
     | grep 'watchdog.abort()' >/dev/null
   tar -xOf "$publish_test_dir/researchdatabox-$package_name-0.0.0.tgz" \
-    package/node_modules/agenda/node_modules/cron-parser/package.json | grep '"5.5.0"' >/dev/null
+    package/node_modules/agenda/node_modules/cron-parser/package.json | grep '"5.10.1"' >/dev/null
   node - "$publish_test_dir/packages/$package_name/package.json" <<'NODE'
 const assert = require('assert/strict');
 const pkg = require(process.argv[2]);
