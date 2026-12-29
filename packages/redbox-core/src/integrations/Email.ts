@@ -1,3 +1,4 @@
+import { trimSlashes } from '../utilities/trimSlashes';
 import { settleLegacyHookResult } from '../action-execution/legacy-result';
 import _ from 'lodash';
 import type { EmailNotificationConfig } from '../config/emailnotification.config';
@@ -330,12 +331,12 @@ export namespace Services {
       const portalName = typeof this.input.templateContext.auth?.defaultPortal === 'string' ? this.input.templateContext.auth.defaultPortal : '';
       const rootContext = this.input.templateContext.http?.rootContext;
       // Same shape as BrandingService.getFullPath: appUrl[/rootContext]/brand/portal.
-      const brandPath = [typeof rootContext === 'string' ? rootContext.replace(/^\/+|\/+$/g, '') : '', brandName, portalName]
+      const brandPath = [typeof rootContext === 'string' ? trimSlashes(rootContext, 'both') : '', brandName, portalName]
         .filter(Boolean).join('/');
       const portal = {
         appUrl,
         brandName,
-        brandUrl: appUrl && brandName && portalName ? `${appUrl.replace(/\/+$/, '')}/${brandPath}` : '',
+        brandUrl: appUrl && brandName && portalName ? `${trimSlashes(appUrl, 'trailing')}/${brandPath}` : '',
         portalName,
       };
       const prepared: Record<string, unknown> = { ...data, sailsConfig, portal };

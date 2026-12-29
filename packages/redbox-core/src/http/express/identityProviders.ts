@@ -1,3 +1,4 @@
+import { trimSlashes } from '../../utilities/trimSlashes';
 import { AuthenticationRejected } from '../../authentication/Accounts';
 import { trackHttpRequestWork } from '../../middleware/requestLifetime';
 import type { createHttpAuthentication } from './authentication';
@@ -95,7 +96,7 @@ export async function installOidcAuthentication(input: IdentityProvidersInput): 
       try {
         if (typeof issuer === 'string')
           configuration = await client.discovery(
-            new URL(issuer.replace(/\/+$/, '')),
+            new URL(trimSlashes(issuer, 'trailing')),
             clientId,
             metadata,
             undefined,

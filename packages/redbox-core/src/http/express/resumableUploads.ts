@@ -1,3 +1,4 @@
+import { trimSlashes } from '../../utilities/trimSlashes';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import type { Request, Response, Router, RequestHandler } from 'express';
 import { Server as TusServer } from '@tus/server';
@@ -175,7 +176,7 @@ export class ResumableUploads {
       }
     }
     const prefix =
-      (this.input.rootContext ? '/' + this.input.rootContext.replace(/^\/+|\/+$/g, '') : '') +
+      (this.input.rootContext ? '/' + trimSlashes(this.input.rootContext, 'both') : '') +
       req.path.replace(/\/attach(?:\/[^/]+)?\/?$/, '');
     // An asynchronous ownership or space check may outlive the connection.
     if (req.aborted || res.destroyed) return;

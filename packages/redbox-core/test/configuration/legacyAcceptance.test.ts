@@ -274,8 +274,9 @@ describe('baseline configuration acceptance and production consumers', () => {
     const sanitize = (html: object) =>
       withSanitizer({ dompurify: { ...dompurify, profiles: { html } } }, service => service.sanitizeWithProfile(links, 'html'));
     const expected = await sanitize({});
-    assert(
-      expected.includes('https://example.invalid/') && expected.includes('mailto:') && !expected.includes('javascript:')
+    assert.equal(
+      expected,
+      '<a href="https://example.invalid/">safe</a><a href="mailto:test@example.invalid">mail</a><a>unsafe</a>'
     );
     const unexpectedRead = () => {
       throw new Error('URI data must not invoke accessors or coerce objects');

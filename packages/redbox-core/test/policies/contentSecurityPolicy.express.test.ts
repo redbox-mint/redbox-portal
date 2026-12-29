@@ -118,12 +118,13 @@ describe('explicit page Content Security Policy', () => {
       const value = csp(undefined, {
         analytics: { enabled: true, provider: 'googleTagManager', trackingId: 'GTM-XYZ' },
       })!.headerValue;
-      const script = value.match(/script-src[^;]*/)![0],
-        frame = value.match(/frame-src[^;]*/)![0];
-      assert(script.includes("'self'"));
-      assert(script.includes('https://www.googletagmanager.com'));
-      assert(!script.includes("'strict-dynamic'"));
-      assert(frame.includes('https://www.googletagmanager.com'));
+      const directives = value.split(';').map(part => part.trim().split(/\s+/));
+      const script = new Set(directives.find(([name]) => name === 'script-src')?.slice(1));
+      const frame = new Set(directives.find(([name]) => name === 'frame-src')?.slice(1));
+      assert(script.has("'self'"));
+      assert(script.has('https://www.googletagmanager.com'));
+      assert(!script.has("'strict-dynamic'"));
+      assert(frame.has('https://www.googletagmanager.com'));
     });
     for (const [reason, analytics] of [
       ['disabled', { enabled: false, provider: 'googleAnalytics', trackingId: 'G-ABC123' }],
@@ -133,8 +134,9 @@ describe('explicit page Content Security Policy', () => {
     ] as const)
       it(`does not allow-list analytics with ${reason}`, () => {
         const value = csp(undefined, { analytics })!.headerValue;
-        assert(!value.includes('google-analytics.com'));
-        assert(!value.includes('googletagmanager.com'));
+        const analyticsSource =
+          /^(?:[a-z][\w+.-]*:\/\/)?(?:[\w*-]+\.)*(?:google-analytics\.com|googletagmanager\.com|analytics\.google\.com)\.?(?:[:/].*)?$/i;
+        for (const token of value.split(/[;\s]+/)) assert.doesNotMatch(token, analyticsSource);
       });
     it('needs no branding service global', () => assert(csp()!.headerValue.includes("default-src 'self'")));
     it('retains the base policy with an absent selected analytics configuration', () => {

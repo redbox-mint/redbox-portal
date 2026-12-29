@@ -1008,12 +1008,12 @@ export namespace Services {
       return undefined;
     }
 
-    private registeredMappers?: Record<string, IntegrationOutcomeMapper>;
-    private get outcomeMappers(): Record<string, IntegrationOutcomeMapper> {
-      return this.registeredMappers ??= {
-        doi: (s, ctx) => this.mapDoiOutcome(s, ctx),
-        figshare: (s, ctx) => this.mapFigshareOutcome(s, ctx),
-      };
+    private registeredMappers?: Map<string, IntegrationOutcomeMapper>;
+    private get outcomeMappers(): Map<string, IntegrationOutcomeMapper> {
+      return this.registeredMappers ??= new Map<string, IntegrationOutcomeMapper>([
+        ['doi', (s, ctx) => this.mapDoiOutcome(s, ctx)],
+        ['figshare', (s, ctx) => this.mapFigshareOutcome(s, ctx)],
+      ]);
     }
 
     /**
@@ -1030,7 +1030,7 @@ export namespace Services {
         this.input.log.warn(`${this.logHeader} Ignoring invalid outcome mapper registration for '${integrationName}'.`);
         return;
       }
-      this.outcomeMappers[key] = mapper;
+      this.outcomeMappers.set(key, mapper);
       this.input.log.verbose(`${this.logHeader} Registered outcome mapper for '${key}'.`);
     }
 
@@ -1049,7 +1049,7 @@ export namespace Services {
         : [];
 
       summaries.forEach(s => {
-        const mapper = this.outcomeMappers[s.integrationName.toLowerCase()];
+        const mapper = this.outcomeMappers.get(s.integrationName.toLowerCase());
         if (mapper) {
           s.outcome = mapper(s, ctx);
         }
@@ -1067,7 +1067,9 @@ export namespace Services {
       if (!params.integrationAction && requestedNames.length > 0) {
         const existingNames = new Set(summaries.map(s => s.integrationName.toLowerCase()));
         for (const name of requestedNames) {
-          if (!existingNames.has(name) && this.outcomeMappers[name]) {
+          if (existingNames.has(name)) continue;
+          const mapper = this.outcomeMappers.get(name);
+          if (mapper) {
             const synthesized: IntegrationStatusSummary = {
               integrationName: name,
               status: 'none',
@@ -1078,7 +1080,7 @@ export namespace Services {
             if (name === 'doi' && ctx.citationDoi) {
               synthesized.keyResult = { doi: ctx.citationDoi };
             }
-            synthesized.outcome = this.outcomeMappers[name](synthesized, ctx);
+            synthesized.outcome = mapper(synthesized, ctx);
             summaries.push(synthesized);
           }
         }

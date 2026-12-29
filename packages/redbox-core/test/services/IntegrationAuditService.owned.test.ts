@@ -1175,6 +1175,26 @@ describe('IntegrationAuditService', function () {
     expect(result[0].outcome?.state).to.equal('none');
   });
 
+  it('only synthesizes constructor after explicit registration and uses the last mapper', async function () {
+    mockStorageService.countIntegrationAudit.resolves(0);
+    mockStorageService.getIntegrationAudit.resolves([]);
+    const params = { oid: 'oid-1', integrationName: 'constructor,unregistered' } as any;
+
+    expect(await service.getStatusSummaryWithOutcomes(params, {} as any)).to.have.length(0);
+
+    service.registerOutcomeMapper('constructor', () => undefined);
+    service.registerOutcomeMapper(' Constructor ', () => ({
+      state: 'none',
+      severity: 'none',
+      labelKey: '@integration-status-outcome-custom-none',
+    }));
+
+    const result = await service.getStatusSummaryWithOutcomes(params, {} as any);
+    expect(result).to.have.length(1);
+    expect(result[0].integrationName).to.equal('constructor');
+    expect(result[0].outcome?.labelKey).to.equal('@integration-status-outcome-custom-none');
+  });
+
   it('does not synthesize a tile for an unregistered integration name', async function () {
     mockStorageService.countIntegrationAudit.resolves(0);
     mockStorageService.getIntegrationAudit.resolves([]);

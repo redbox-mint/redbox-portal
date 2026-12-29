@@ -238441,23 +238441,23 @@
     "packages/redbox-core/src/http/express/resumableUploads.ts": [
       {
         "expression": "req.params.oid",
-        "line": 143
-      },
-      {
-        "expression": "req.params",
-        "line": 143
-      },
-      {
-        "expression": "req.params.attachId",
         "line": 144
       },
       {
+        "expression": "req.params",
+        "line": 144
+      },
+      {
+        "expression": "req.params.attachId",
+        "line": 145
+      },
+      {
         "expression": "req.headers['upload-length']",
-        "line": 168
+        "line": 169
       },
       {
         "expression": "req.headers",
-        "line": 168
+        "line": 169
       }
     ],
     "packages/redbox-core/src/http/express/progressOperations.ts": [
@@ -244916,7 +244916,7 @@
   "provenance": {
     "baseline": "68c076c07b7fd91408505f2b26882462c2e56d67",
     "baselineDigest": "7d44c19338fb2d10aca8f0a579ed6387cfabfa7a0fa99ea58b043847bf1868b6",
-    "candidateDigest": "5c032354e09a4efd494f1aecfd23d457c8e88c81d9a701fc6ec9f2283ad64b23",
+    "candidateDigest": "2012637d6d102ed75af06a5cae9d2df5c994d03a581a171c69b2e7e00f6e6661",
     "generator": "9736fae9c3de7453f7ce700f47fe4c330c2f6197d55bc69b5b5e8765db7d6050",
     "lock": "5d41e6f064d111eb1dac781dcddda5619aabc9b6de0333d32c6d05d043168078",
     "routes": "28825b20e2262f252cc3b197ab6029df86389af1766f8fd16b6c5658cb9335cd",

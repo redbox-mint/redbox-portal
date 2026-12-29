@@ -1,3 +1,4 @@
+import { trimSlashes } from '../utilities/trimSlashes';
 import type { BrandingImages } from '../model/BrandingImages';
 // Copyright (c) 2017 Queensland Cyber Infrastructure Foundation (http://www.qcif.edu.au/)
 //
@@ -708,7 +709,7 @@ export namespace Services {
     }
 
     private previewUrl(branding: string, portal: string, token: string): string {
-      return `${this.input.rootContext ? '/' + this.input.rootContext.replace(/^\/+|\/+$/g, '') : ''}/${encodeURIComponent(branding)}/${encodeURIComponent(portal)}/preview/${token}.css`;
+      return `${this.input.rootContext ? '/' + trimSlashes(this.input.rootContext, 'both') : ''}/${encodeURIComponent(branding)}/${encodeURIComponent(portal)}/preview/${token}.css`;
     }
 
     /** Generate preview CSS for an exact draft revision (non-mutating). */
