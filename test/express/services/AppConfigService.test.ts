@@ -149,7 +149,7 @@ describe('appConfigService', function () {
 
   it('round-trips AWS references through Mongo insert and update while backend values and admin masks stay consistent', async () => {
     const { createRequire } = require('node:module');
-    const coreRequire = createRequire(require.resolve('@researchdatabox/redbox-core'));
+    const coreRequire = createRequire(require.resolve('@researchdatabox/redbox-core/package.json'));
     const { SecretsManagerClient, CreateSecretCommand, GetSecretValueCommand } = coreRequire('@aws-sdk/client-secrets-manager');
     const sinon = require('sinon');
     const arn = 'arn:aws:secretsmanager:ap-southeast-2:123456789012:secret:integration';

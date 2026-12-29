@@ -933,8 +933,8 @@ describe('The FormsService', function () {
       // ensure the formConfig has not been modified
       expect(JSON.stringify(formConfig)).to.eql(original);
 
-      // confirm the client form config looks as expected, as serialised for the client
-      expect(result).to.eql(expected);
+      // Check removal before serialization, then compare the entire client payload.
+      expect(result.componentDefinitions.map(component => component.name)).to.eql(['text_1']);
       expect(JSON.parse(JSON.stringify(result))).to.eql(expected);
     });
     it('should remove the components nested in repeatable and group components when the constraints are not met', async function () {

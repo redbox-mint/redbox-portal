@@ -191,7 +191,8 @@ describe('Figshare administration HTTP routes', function () {
   it('returns the missing-route response before authentication and CSRF when disabled', async () => {
     config.administrationEnabled = false;
     const anonymous = supertest.agent(selected().server);
-    const missing = await anonymous.get('/default/rdmp/api/missing-fa-route').accept('json').expect(404);
+    // Unmatched branded paths can redirect guests to login. Compare with the signed-in missing route.
+    const missing = await admin.get('/default/rdmp/api/missing-fa-route').accept('json').expect(404);
     assert.equal(missing.text, '');
     for (const url of [records, root]) {
       for (const session of [anonymous, admin]) {

@@ -9,13 +9,18 @@ async function withMount(run) {
   });
   let ready, fail;
   const address = new Promise((resolve, reject) => { ready = resolve; fail = reject; });
-  const closed = new Promise(resolve => {
-    child.once('close', (code, signal) => {
+  // With ignored stdio, exit is the drain signal. After an explicit IPC
+  // disconnect Node 26 can exit cleanly without emitting close.
+  const exited = new Promise(resolve => {
+    child.once('error', () => {
+      fail(new Error('Mounted fixture process failed'));
+      if (!child.pid) resolve(false);
+    });
+    child.once('exit', (code, signal) => {
       fail(new Error('Mounted fixture exited before readiness'));
       resolve(code === 0 && !signal);
     });
   });
-  child.on('error', () => fail(new Error('Mounted fixture process failed')));
   child.once('message', port => {
     if (Number.isInteger(port) && port > 0 && port <= 65535) ready('http://127.0.0.1:' + port);
     else fail(new Error('Invalid mounted listener'));
@@ -30,7 +35,7 @@ async function withMount(run) {
     const deadline = setTimeout(() => child.kill('SIGKILL'), 120000);
     try {
       if (child.connected) child.disconnect();
-      if (!await closed) throw new Error('Mounted fixture did not drain cleanly');
+      if (!await exited) throw new Error('Mounted fixture did not drain cleanly');
     } finally { clearTimeout(deadline); }
   }
 }

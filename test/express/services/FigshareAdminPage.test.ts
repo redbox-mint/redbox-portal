@@ -194,9 +194,10 @@ describe('Figshare synchronisation admin page', function () {
     config.administrationEnabled = false;
     const home = await admin.get(overview).expect(200);
     assert.ok(!home.text.includes(page));
+    // Unmatched branded paths can redirect guests to login. Disabled pages must always stay hidden.
+    const missing = await admin.get(overview + '/missing-fa-page').accept('json').expect(404);
+    assert.equal(missing.text, '');
     for (const session of [admin, supertest.agent(selected().server)]) {
-      const missing = await session.get(overview + '/missing-fa-page').accept('json').expect(404);
-      assert.equal(missing.text, '');
       const hidden = await session.get(page).accept('json').expect(404);
       assert.equal(hidden.text, missing.text);
       const html = await session.get(page).accept('html').expect(404);

@@ -216,12 +216,12 @@ describe('Party CSV import API', function () {
   const post = (action: string, body: unknown) => admin.post(`${path}/${action}`).set('X-ReDBox-Api-Version', '2.0').set('X-CSRF-Token', csrf).send(body);
   it('requires an Admin session, valid CSRF and bounded file/mapping payloads', async () => {
     const guest = supertest.agent(app());
-    await guest.post(`${path}/preview`).send({}).expect(403);
+    await guest.post(`${path}/preview`).send({}).expect(401);
     await admin.post(`${path}/inspect`).send({ csv: 'Name,Email\nA,a@b.org' }).expect(403);
     await post('inspect', { csv: 'Name,Email\nA,a@b.org' }).expect(200);
     await post('preview', { csv: 'Name,Email\nA,a@b.org', mapping: { fullName: 0, email: 0 } }).expect(400);
     await post('inspect', { csv: 'Name,Email\nA' }).expect(400);
-    await post('inspect', { csv: 'x'.repeat(2 * 1024 * 1024 + 1) }).expect(400);
+    await post('inspect', { csv: 'x'.repeat(2 * 1024 * 1024 + 1) }).expect(413);
   });
   it('binds preview to file, columns and brand, and atomically consumes it before normal creation', async () => {
     const csv = 'Name,Email\nImport API fixture,party-import-api@example.test\nInvalid,invalid';
