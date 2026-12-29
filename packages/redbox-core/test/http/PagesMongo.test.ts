@@ -382,6 +382,8 @@ describe('owned EJS pages on Mongo Express', function () {
     const js = await get('/default/rdmp/js/index.bundle.js');
     assert.equal(js.status, 200);
     assert.match(js.headers.get('content-type')!, /javascript/);
+    const bundle = path.join(__dirname, '../fixtures/page-assets/default/default/js/index.bundle.js');
+    assert.deepEqual(Buffer.from(await js.arrayBuffer()), await readFile(bundle));
     const head = await fetch(f.url + '/default/rdmp/js/index.bundle.js', { method: 'HEAD' });
     assert.equal(head.status, 200);
     assert.equal(await head.text(), '');

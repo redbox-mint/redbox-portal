@@ -56,9 +56,13 @@ export async function pageFixture(
   } = {}
 ) {
   const root = path.resolve(__dirname, '../../../..');
+  // Core runs without webpack. Browser tests supply their installed artifacts explicitly.
   const artifacts =
     options.artifacts ??
-    new PageArtifacts([path.join(root, 'views')], [path.join(root, '.tmp/public'), path.join(root, 'assets')]);
+    new PageArtifacts(
+      [path.join(root, 'views')],
+      [path.join(__dirname, '../fixtures/page-assets'), path.join(root, 'assets')]
+    );
   let branding!: Branding.Branding, typeface!: Typeface.BrandingTypeface, logos!: Logos.BrandingLogo;
   let pages!: PagesHttpInput;
   const fixture = await recordWriteFixture(
