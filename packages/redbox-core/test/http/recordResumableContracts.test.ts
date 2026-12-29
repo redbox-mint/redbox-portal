@@ -1,3 +1,4 @@
+import { TusStorageManagerDataStore } from '../../src/storage/TusStorageManagerDataStore';
 import * as sinon from 'sinon';
 import assert from 'node:assert/strict';
 import { request as httpRequest } from 'node:http';
@@ -24,7 +25,10 @@ describe('Owned resumable attachment contracts', function () {
     datastream: Record<string, sinon.SinonStub>;
   let filesystem: boolean;
   const base = '/default/portal/record/oid-1/attach';
-  async function start(limits: { maxSize?: number; maxChunkBytes?: number; maxChunkSize?: number } = {}) {
+  async function start(
+    limits: { maxSize?: number; maxChunkBytes?: number; maxChunkSize?: number } = {},
+    audit: (event: string) => Promise<void> = async () => {}
+  ) {
     const { Disk } = await import('flydrive'),
       { FSDriver } = await import('flydrive/drivers/fs');
     const disk = new Disk(new FSDriver({ location: directory, visibility: 'private' }));
@@ -37,7 +41,7 @@ describe('Owned resumable attachment contracts', function () {
         origins: ['http://127.0.0.1'],
         log: input.log,
         authorizePending: async () => false,
-        audit: async () => {},
+        audit: (_actor, event) => audit(event),
         ...(filesystem ? { stagingFilesystem: { root: directory, reserveBytes: 100 } } : {}),
       });
       const available = { free: 10000, size: 20000, diskPath: directory };
@@ -166,6 +170,103 @@ describe('Owned resumable attachment contracts', function () {
       assert.equal(head.headers.get('upload-offset'), '0');
     });
   }
+
+  it('joins an interrupted PATCH and audits only the successful retry through drain', async function () {
+    this.timeout(12000);
+    const events: string[] = [];
+    let retrying = false;
+    const auditing = Promise.withResolvers<void>();
+    const releaseAudit = Promise.withResolvers<void>();
+    const disk = await start({}, async event => {
+      events.push(event);
+      if (retrying && event === 'attachment-upload-patch') {
+        auditing.resolve();
+        await releaseAudit.promise;
+      }
+    });
+    const created = await create();
+    assert.equal(created.status, 201);
+    const location = created.headers.get('location');
+    assert(location);
+    const id = location.slice(location.lastIndexOf('/') + 1);
+    await created.text();
+    await uploads.drain();
+    const headers = {
+      'Tus-Resumable': '1.0.0',
+      'Content-Type': 'application/offset+octet-stream',
+      'Upload-Offset': '0',
+    };
+    const entered = Promise.withResolvers<void>();
+    const providerDone = Promise.withResolvers<void>();
+    const releaseWrite = Promise.withResolvers<void>();
+    const original = TusStorageManagerDataStore.prototype.write;
+    const writing = sinon.stub(TusStorageManagerDataStore.prototype, 'write').callsFake(async function (
+      this: TusStorageManagerDataStore,
+      ...args
+    ) {
+      entered.resolve();
+      try {
+        return await original.apply(this, args);
+      } finally {
+        providerDone.resolve();
+        await releaseWrite.promise;
+      }
+    });
+    const client = httpRequest(f.url + location, {
+      method: 'PATCH',
+      headers: { ...headers, 'Content-Length': '1000' },
+    });
+    client.on('error', () => {});
+    try {
+      client.flushHeaders();
+      await entered.promise;
+      client.destroy();
+      await providerDone.promise;
+      let drained = false;
+      const draining = uploads.drain().then(() => { drained = true; });
+      await new Promise<void>(resolve => setImmediate(resolve));
+      assert.equal(drained, false, 'drain abandoned the provider');
+      releaseWrite.resolve();
+      await draining;
+      writing.restore();
+      assert.deepEqual(events, ['attachment-upload-post']);
+      const head = await fetch(f.url + location, { method: 'HEAD', headers: { 'Tus-Resumable': '1.0.0' } });
+      assert.equal(head.status, 200);
+      assert.equal(head.headers.get('upload-offset'), '0');
+      assert.equal(await disk.exists(id), false);
+      const staged = await readdir(directory, { recursive: true });
+      assert.deepEqual(staged.filter(name => name.includes('parts' + path.sep)), []);
+
+      const rejected = await fetch(f.url + location, {
+        method: 'PATCH',
+        headers: { ...headers, 'Upload-Offset': '1' },
+        body: Buffer.from('x'),
+      });
+      assert.equal(rejected.status, 409);
+      await rejected.text();
+      await uploads.drain();
+      assert.deepEqual(events, ['attachment-upload-post']);
+
+      retrying = true;
+      const body = Buffer.alloc(1000, 97);
+      const retry = await fetch(f.url + location, { method: 'PATCH', headers, body });
+      assert.equal(retry.status, 204);
+      assert.equal(retry.headers.get('upload-offset'), '1000');
+      await auditing.promise;
+      let audited = false;
+      const finished = uploads.drain().then(() => { audited = true; });
+      await new Promise<void>(resolve => setImmediate(resolve));
+      assert.equal(audited, false, 'drain abandoned the audit');
+      releaseAudit.resolve();
+      await finished;
+      assert.deepEqual(events, ['attachment-upload-post', 'attachment-upload-completed', 'attachment-upload-patch']);
+      assert.deepEqual(Buffer.from(await disk.getBytes(id)), body);
+    } finally {
+      client.destroy();
+      releaseWrite.resolve();
+      releaseAudit.resolve();
+    }
+  });
 
   it('settles raw tus work when authorization resumes after a client disconnect', async () => {
     await start();

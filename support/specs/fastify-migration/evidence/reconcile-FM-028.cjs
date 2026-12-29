@@ -23,7 +23,8 @@ const { recordQueryReadDeclarations } = source('http/readRoutes');
 const { identityAdministrationDeclarations } = source('http/identityRoutes');
 const { mutationDeclarations } = source('http/mutationRoutes');
 const { integrationDeclarations } = source('http/integrationRoutes');
-const { getMetaRoute } = source('api-routes/groups/records');
+const { uploadDeclarations } = source('http/uploadRoutes');
+const { getMetaRoute, listDatastreamsRoute, getDataStreamRoute } = source('api-routes/groups/records');
 const apiDeclarations = registerCoreApiRoutes();
 // Collections retain their executable definitions; metadata GET predates FM-024.
 const migratedDeclarations = Object.freeze([
@@ -33,6 +34,9 @@ const migratedDeclarations = Object.freeze([
   ...mutationDeclarations,
   ...integrationDeclarations,
   getMetaRoute,
+  ...uploadDeclarations,
+  listDatastreamsRoute,
+  getDataStreamRoute,
 ]);
 assert(migratedDeclarations.every(Boolean));
 const docsPath = value => value.replace(/:([A-Za-z0-9_]+)[*?]/g, '{$1}').replace(/:([A-Za-z0-9_]+)/g, '{$1}');
@@ -112,9 +116,10 @@ function checkSelection(installation) {
     assert(!installation.bindings.some(binding => binding.factory.name === name), name);
   }
   const selected = inventory.routes.filter(row => row.nativeBinding &&
-    !['FM-030', 'FM-031'].includes(row.nativeBinding.migratedBy));
+    !['FM-030', 'FM-031', 'FM-035'].includes(row.nativeBinding.migratedBy) &&
+    !(row.ownerTask === 'FM-033' && row.kind !== 'api'));
   const names = selected.map(row => row.name).sort();
-  assert.equal(names.length, 335);
+  assert.equal(names.length, 348);
   assert.equal(new Set(names).size, names.length);
   const key = row => coreRouteName(row.method, row.path);
   assert.deepEqual(migratedDeclarations.map(key).sort(), names, 'Declaration inventory drift');
@@ -132,7 +137,11 @@ function checkSelection(installation) {
       assert.equal(original[field], row.original[field], row.name);
     }
     assert.deepEqual(route.effectivePolicies, row.access.effectivePolicies, row.name);
-    assert.equal(route.effectiveCsrf, row.csrf.effective, row.name);
+    const tus = row.source.export === 'resumableUploadRoutes';
+    if (tus) assert.equal(row.csrf.effective, 'apiProtect on ALL methods, including HEAD/OPTIONS');
+    assert.equal(route.effectiveCsrf, tus ? 'apiProtect' : row.csrf.effective, row.name);
+    assert.equal(route.effectiveCsrf, row.nativeBinding.effectiveCsrf, row.name);
+    assert.deepEqual(route.effectivePolicies, row.nativeBinding.effectivePolicies, row.name);
     const native = row.nativeBinding;
     assert.equal(native.count, 1);
     assert.equal(native.factory, row.controller);
@@ -148,6 +157,11 @@ function checkSelection(installation) {
     assert.equal(installation.bindings.filter(binding => binding.factory === factory).length, 1, row.name);
     const actual = bindings.filter(binding => binding.route === route);
     assert(actual.some(binding => binding.kind === 'action'), row.name);
+    if (tus) {
+      // G3 does not select the competing browser download GET.
+      assert.deepEqual(actual.map(binding => binding.method).sort(), [...require('node:http').METHODS].sort(), row.name);
+      assert(actual.every(binding => binding.kind === 'action'), row.name);
+    }
     for (const target of row.replacementTargets) {
       assert.equal(target.name, coreRouteName(target.method, original.path));
       const kind = row.method === 'get' && target.method === 'head'
@@ -170,14 +184,7 @@ function reconcile(installation, document = buildCoreApiOpenApiDocument(), bluep
     230
   );
   assert.equal(new Set(apiRows.map(row => row.name)).size, 230);
-  assert.deepEqual(apiRows.filter(row => !row.nativeBinding).map(row => row.method + ' ' + row.path).sort(), [
-    'get /:branding/:portal/api/records/datastreams/:oid',
-    'get /:branding/:portal/api/records/datastreams/:oid/:datastreamId',
-    'post /:branding/:portal/api/records/datastreams/:oid',
-    'put /:branding/:portal/api/branding/draft/typeface/faces/:slot',
-    'post /:branding/:portal/api/branding/logo',
-    'post /:branding/:portal/api/branding/favicon',
-  ].sort(), 'Deferred API identities changed');
+  assert.deepEqual(apiRows.filter(row => !row.nativeBinding), [], 'Unbound documented APIs');
   const expectedBlueprint = buildCoreApiBlueprint();
   assert.equal(blueprint, expectedBlueprint, 'API Blueprint metadata drift');
   const lines = blueprint.split('\n');
@@ -215,20 +222,6 @@ function reconcile(installation, document = buildCoreApiOpenApiDocument(), bluep
         blueprint: true,
       },
     };
-    if (!row.nativeBinding) {
-      assert(['FM-033', 'FM-034'].includes(row.ownerTask), 'Unowned API: ' + row.name);
-      assert.equal(resolved.length, 0, 'Later task unexpectedly selected: ' + row.name);
-      return {
-        ...base,
-        classification: 'owned-by-later-task',
-        owner: row.ownerTask,
-        reason:
-          row.ownerTask === 'FM-033'
-            ? 'Complete datastream list/download authorization and streaming matrix (P5)'
-            : 'Complete multipart/staging/upload concurrency matrix (P5)',
-        runtime: null,
-      };
-    }
     assert.equal(resolved.length, 1, 'API must resolve exactly once: ' + row.name);
     const route = resolved[0];
     assert.strictEqual(route.declaration.api, declaration, 'Runtime must retain the executable API declaration');
@@ -266,8 +259,8 @@ function reconcile(installation, document = buildCoreApiOpenApiDocument(), bluep
     };
   });
   assert.deepEqual(document, buildCoreApiOpenApiDocument(), 'Complete OpenAPI metadata drift');
-  assert.equal(rows.filter(row => row.runtime).length, 224);
-  assert.equal(rows.filter(row => !row.runtime).length, 6);
+  assert.equal(rows.filter(row => row.runtime).length, 230);
+  assert.equal(rows.filter(row => !row.runtime).length, 0);
   checkSelection(installation);
   return {
     formatVersion: 1,
@@ -308,6 +301,8 @@ async function main() {
         'IdentityAdministrationControllers',
         'MutationControllers',
         'IntegrationControllers',
+        'UploadControllers',
+        'webservice/DatastreamController',
         'webservice/RecordController',
       ];
       const controllers = app.portal.installation.controllerPlan.controllers.map(({ declaration: factory }) => {

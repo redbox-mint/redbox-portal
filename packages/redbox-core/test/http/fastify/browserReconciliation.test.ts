@@ -23,14 +23,26 @@ describe('FM-030 complete browser declaration and production binding reconciliat
   after(async () => {
     await fixture?.close();
   });
-  it('accounts for every non-API FM-002 declaration and its later-task owner', () => {
+  it('accounts for every non-API FM-002 declaration and its production owner', () => {
     assert.deepEqual(audit.reconcile(fixture.portal.installation).counts, {
       browserAndIntegration: 220,
-      migrated: 202,
+      migrated: 220,
       intentionalOverrides: 0,
       expressOnly: 0,
-      later: 18,
+      later: 0,
     });
+  });
+  it('rejects a missing TUS HEAD or an extra attachment GET binding on ALL', () => {
+    const installation = fixture.portal.installation;
+    const { routePlan } = installation;
+    const head = routePlan.bindings.find(binding => binding.method === 'HEAD' &&
+      binding.route.declaration.method === 'all' && binding.route.declaration.path.endsWith('/attach/:attachId'));
+    assert(head);
+    for (const bindings of [
+      routePlan.bindings.filter(binding => binding !== head),
+      [...routePlan.bindings, { ...head, method: 'GET' as const }],
+    ]) assert.throws(() => audit.reconcile({ ...installation, routePlan: { ...routePlan, bindings } }),
+      /Browser method drift/);
   });
   it('requires one exact email factory for the page and all 17 editor operations', () => {
     const installation = fixture.portal.installation;

@@ -31,7 +31,7 @@ interface Audit {
 describe('FM-028 G3 production API composition', function () {
   this.timeout(180000);
   it('installs the complete migrated inventory together and serves every API through the production security boundary', async () => {
-    assert.equal(audit.migratedDeclarations.length, 335);
+    assert.equal(audit.migratedDeclarations.length, 348);
     const directory = await mkdtemp(path.join(tmpdir(), 'fm028-docs-'));
     try {
       const f = await referenceProductionFixture(true, undefined, undefined, {
@@ -45,8 +45,8 @@ describe('FM-028 G3 production API composition', function () {
         const document = JSON.parse(await readFile(path.join(directory, 'openapi.json'), 'utf8'));
         const blueprint = await readFile(path.join(directory, 'apidocs.apib'), 'utf8');
         const report = audit.reconcile(installation, document, blueprint);
-        assert.deepEqual(report.counts, { api: 230, migrated: 224, intentionalOverrides: 0, later: 6 });
-        assert.equal(installation.routePlan.routes.length, 335);
+        assert.deepEqual(report.counts, { api: 230, migrated: 230, intentionalOverrides: 0, later: 0 });
+        assert.equal(installation.routePlan.routes.length, 348);
         const registered = installation.registry.snapshot();
         for (const binding of installation.routePlan.bindings) {
           if (binding.kind === 'automatic-options') continue;
@@ -98,7 +98,7 @@ describe('FM-028 G3 production API composition', function () {
           }
           assert(!/invalid-fm028-token|MongoServerError|TypeError/.test(body));
         }
-        assert.equal(new Set(observations.map(item => item.name)).size, 224);
+        assert.equal(new Set(observations.map(item => item.name)).size, 230);
         if (process.env.FM028_RUNTIME_REPORT)
           await writeFile(
             process.env.FM028_RUNTIME_REPORT,

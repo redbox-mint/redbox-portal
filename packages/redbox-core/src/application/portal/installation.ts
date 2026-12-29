@@ -1,3 +1,5 @@
+import { brandingUploadRoutes, resumableUploadRoutes } from '../../http/uploadRoutes';
+import { datastreamReadRoutes } from '../../http/datastreamRoutes';
 import { bindMcpComposition } from '../../http/fastify/composition';
 import type { FastifyRequest } from 'fastify';
 import type { HttpRouteRegistry } from '../../http/fastify/registry';
@@ -40,7 +42,7 @@ import { nativePolicyNames } from '../../http/fastify/policies';
 import { PortalRawHttp } from './rawHttp';
 import { datastreamController } from '../../http/controllers/webservice/DatastreamController';
 import { progressController } from '../../http/controllers/ProgressController';
-import { progressSocketGrantRoute } from '../../http/express/progressOperations';
+import { progressSocketGrantRoute, progressOperationRoutes } from '../../http/progressRoutes';
 import { addDataStreamsRoute } from '../../api-routes/groups/records';
 import { updateMetaRoute } from '../../api-routes/groups/records';
 import type { ExtensionFactory } from '../../extensions';
@@ -58,7 +60,7 @@ import type {
 
 export interface PortalFastifySelection {
   readonly declarations: readonly ApiRouteSource[];
-  /** Select the owned Socket.IO progress channel and its grant endpoint. */
+  /** Select the progress operations, Socket.IO channel and grant endpoint. */
   readonly progress?: boolean;
   readonly pages?: PortalPageOptions;
   readonly actions?: Readonly<Record<string, import('../../http/actions/configuredActions').ConfiguredAction>>;
@@ -135,11 +137,42 @@ export async function resolvePortalInstallation(
 ) {
   if (!Array.isArray(input.declarations) || !input.declarations.length)
     throw new TypeError('Native portal assembly requires an explicit nonempty conversion scope.');
+  const progress = input.progress || input.declarations.some(route => route.controller === progressController.name);
   const plan = portalHttpPlan(context, input);
   const settings = portalHttpSettings(context.config, input);
   const upload = input.declarations.some(
     route => route.controller === addDataStreamsRoute.controller && route.action === addDataStreamsRoute.action
   );
+  const brandingUpload = input.declarations.some(route =>
+    brandingUploadRoutes.some(item => item.controller === route.controller && item.action === route.action)
+  );
+  const tusUpload = input.declarations.some(
+    route => route.method === 'all' && resumableUploadRoutes.some(item => item.path === route.path)
+  );
+  const resumableInput = {
+    rootContext: context.config.server.rootContext,
+    get resumable() {
+      return raw!.resumable;
+    },
+  };
+  const brandingUploadInput = {
+    log: context.log,
+    faceMaxBytes: context.config.branding.typefaceFaceMaxBytes,
+    get branding() {
+      return context.data.reference.branding.get();
+    },
+    get logos() {
+      return context.data.reference.logos.get();
+    },
+    get staging() {
+      return context.data.disks.get().stagingDisk();
+    },
+    get multipart() {
+      return raw!.multipart;
+    },
+    audit: (actor: { id: string; username: string }, action: string, details: { brandId: string }) =>
+      context.data.users.get().addUserAuditEvent({ ...actor }, action, details),
+  };
   // Bind the module offline, but select its resources only after route replacement.
   let raw: PortalRawHttp | undefined;
   let pages: PortalPages | undefined;
@@ -195,7 +228,7 @@ export async function resolvePortalInstallation(
     : undefined;
   const editors = browser && portalEditorHttpPlan(context, plan.policyConfiguration, browser);
   const rawDeclaration =
-    upload || input.progress || context.config.companion.enabled
+    upload || brandingUpload || tusUpload || progress || context.config.companion.enabled
       ? {
           name: 'portal-raw-http',
           requires: [
@@ -204,6 +237,10 @@ export async function resolvePortalInstallation(
             context.data.datastream.declaration.name,
             context.data.progress.declaration.name,
             context.data.users.declaration.name,
+            ...(tusUpload ? [context.data.reference.types.declaration.name, context.data.reference.workflows.declaration.name] : []),
+            ...(brandingUpload
+              ? [context.data.reference.logos.declaration.name, context.data.reference.branding.declaration.name]
+              : []),
           ],
           create: () => raw!,
         }
@@ -211,7 +248,9 @@ export async function resolvePortalInstallation(
   const readTargets = new Set(
     input.declarations
       .filter(route =>
-        recordQueryReadDeclarations.some(read => read.method === route.method && read.path === route.path)
+        [...recordQueryReadDeclarations, ...datastreamReadRoutes].some(
+          read => read.method === route.method && read.path === route.path
+        )
       )
       .map(route => route.controller)
   );
@@ -273,6 +312,10 @@ export async function resolvePortalInstallation(
       identityTargets.add(name);
     readTargets.add('RecordAuditController');
   }
+  if (tusUpload) mutationTargets.add('RecordController');
+  for (const route of input.declarations)
+    if (brandingUploadRoutes.some(item => item.controller === route.controller && item.action === route.action))
+      integrationTargets.add(route.controller);
   // Selection precedes application initialization. Borrow its owned launch service only at request time.
   type Launch = ReturnType<typeof import('./generationLaunch').portalGenerationLaunch>;
   let launch: Launch | undefined;
@@ -303,7 +346,8 @@ export async function resolvePortalInstallation(
     input.actions ?? {},
     jobs,
     uploadInputs,
-    browser
+    browser,
+    tusUpload ? resumableInput : undefined
   );
   type GenerationAdmin = Required<import('../../http/actions/generationModels').GenerationAdminInput>;
   type SessionActor = import('../../http/fastify/adminPolicies').NativeAdminInput['sessionActor'];
@@ -331,7 +375,8 @@ export async function resolvePortalInstallation(
       [path.resolve(appPath, '.tmp/public'), ...resolved.assets, path.resolve(appPath, 'assets')]
     );
     return defaultBrandingImage(artifacts, context.config.static_assets, context.data.reference.logos.get(), kind);
-  }, browser, browser ? { get delivery() { return pageOwner().delivery; } } : undefined);
+  }, browser, browser ? { get delivery() { return pageOwner().delivery; } } : undefined,
+    brandingUpload ? brandingUploadInput : undefined);
   const reads = portalReadControllers(
     formContext,
     new Set(
@@ -357,7 +402,14 @@ export async function resolvePortalInstallation(
     !mutationTargets.has(recordController.name);
   // API-only installations pass the original registration array to the resolver.
   let coreRoutes = apiRouteRegistrations({
-    declarations: [...input.declarations, ...(input.progress ? [{ ...progressSocketGrantRoute, responses: {} }] : [])],
+    declarations: [
+      ...input.declarations,
+      ...(progress
+        ? [...progressOperationRoutes, progressSocketGrantRoute]
+            .filter(route => !input.declarations.some(item => item.method === route.method && item.path === route.path))
+            .map(route => ({ ...route, responses: {} }))
+        : []),
+    ],
     configuration: plan.policyConfiguration,
     provider: '@researchdatabox/redbox-core',
   } satisfies ProductionApiRouteOptions);
@@ -485,12 +537,20 @@ export async function resolvePortalInstallation(
             : bindControllerFactory(recordController, plan.metadata),
         ]
       : []),
-    ...(input.progress
+    ...(progress
       ? [
           bindControllerFactory(progressController, {
             get sockets() {
               return raw!.sockets;
             },
+            get progress() {
+              return context.data.progress.get();
+            },
+            get records() {
+              return context.data.records.get();
+            },
+            audit: (actor, action, details) =>
+              context.data.users.get().addUserAuditEvent({ ...actor }, action, details),
             log: context.log,
           }),
         ]
@@ -565,7 +625,7 @@ export async function resolvePortalInstallation(
             ...identities.controllers,
             ...mutations.controllers,
             ...integrations.controllers,
-            ...(input.progress ? [progressController] : []),
+            ...(progress ? [progressController] : []),
           ],
         },
       },
@@ -596,8 +656,15 @@ export async function resolvePortalInstallation(
       )
     );
   const httpOwners = Object.freeze({
+    downloads: Object.freeze(
+      [...new Set(datastreamReadRoutes.flatMap(routesFor))].filter(route => route.declaration.method !== 'all')
+    ),
     uploads: routesFor(addDataStreamsRoute),
-    progress: routesFor(progressSocketGrantRoute),
+    brandingUploads: Object.freeze([...new Set(brandingUploadRoutes.flatMap(routesFor))]),
+    resumableUploads: Object.freeze(
+      [...new Set(resumableUploadRoutes.flatMap(routesFor))].filter(route => route.declaration.method === 'all')
+    ),
+    progress: Object.freeze([...new Set([progressSocketGrantRoute, ...progressOperationRoutes].flatMap(routesFor))]),
     metadataUpdates: routesFor(updateMetaRoute),
     guardedReads: Object.freeze(
       [deletedRecordSessionListRoute, ...queryExplorerRoutes, ...recordGraphqlRoutes].flatMap(routesFor)
@@ -620,7 +687,13 @@ export async function resolvePortalInstallation(
       formContext, appPath, resolved, input.pages, plan.policyConfiguration, assetCache, editors.close, native?.visible
     );
   }
-  if (rawDeclaration) raw = new PortalRawHttp(context, httpOwners.uploads.length > 0, httpOwners.progress.length > 0);
+  if (rawDeclaration)
+    raw = new PortalRawHttp(
+      context,
+      httpOwners.uploads.length > 0 || httpOwners.brandingUploads.length > 0,
+      httpOwners.progress.length > 0,
+      httpOwners.resumableUploads.length > 0
+    );
   // Seal declaration/plan data in place to retain exact factory identities.
   // Class instances (Zod schemas and the request registry) own their runtime state;
   // bindings close over borrowed inputs, which are never traversed or frozen.
@@ -640,7 +713,7 @@ export async function resolvePortalInstallation(
   }
   const ownership = {
     declarations: portalHttpOwnerDeclarations(context.config, [
-      ...progressSocketHttpOwners(new URL(context.config.server.publicUrl).origin),
+      ...progressSocketHttpOwners(new URL(context.config.server.publicUrl).origin, !!raw?.progress),
       ...(context.config.companion.enabled
         ? [
             {
@@ -648,6 +721,7 @@ export async function resolvePortalInstallation(
               csrf: 'none' as const,
               actorRequired: false,
               rawTarget: true,
+              selected: true,
             },
           ]
         : []),
@@ -672,6 +746,8 @@ export async function resolvePortalInstallation(
   seal(namespaceConfiguration);
   return Object.freeze({
     ...resolved,
+    downloadInput: reads.downloads,
+    brandingUploadInput,
     ownership,
     mcp: mcpSelection,
     raw,
@@ -712,7 +788,7 @@ export async function resolvePortalInstallation(
     hookLoadPriority: Object.freeze([...installed.hookLoadPriority]),
     scope: Object.freeze({
       included: Object.freeze([...selected]),
-      excluded: 'All other core families, including the unresolved FM-034 TUS GET/fallthrough splits',
+      excluded: 'All other unselected core families',
     }),
   });
 }

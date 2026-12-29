@@ -28,15 +28,19 @@ const registrations = apiRouteRegistrations();
 const api = new Map(registrations.map(route => [route.declaration.name, route]));
 assert.equal(api.size, registrations.length, 'Duplicate registered API identity');
 
-/** Actual executable validation objects; policies/CSRF are the retained FM-002
- * mount metadata, whose generator/source-hash drift check runs in routes.test.
- */
-export function inventoryRegistration(row: InventoryRoute): RouteRegistration {
+function compiledDeclaration(row: InventoryRoute) {
   const source = require(path.join(root, row.source.file.replace('/src/', '/dist/').replace(/\.ts$/, '.js')))[
     row.source.export
   ];
   assert.equal(Array.isArray(source), row.source.index !== undefined, row.name);
-  const declaration = Array.isArray(source) ? source[row.source.index!] : source;
+  return Array.isArray(source) ? source[row.source.index!] : source;
+}
+
+/** Actual executable validation objects; policies/CSRF are the retained FM-002
+ * mount metadata, whose generator/source-hash drift check runs in routes.test.
+ */
+export function inventoryRegistration(row: InventoryRoute): RouteRegistration {
+  const declaration = compiledDeclaration(row);
   assert(declaration, 'Missing compiled source for ' + row.name);
   assert.equal(declaration.path, row.original.path);
   assert.equal(declaration.controller ?? null, row.controller, row.name);
@@ -84,6 +88,42 @@ export function inventoryRegistration(row: InventoryRoute): RouteRegistration {
         : {}),
     },
   };
+}
+
+/**
+ * Individual source probes retain every replacement reservation. When the
+ * download and its TUS continuation coexist, use their executable metadata
+ * so only the ALL handler has a concrete HEAD binding.
+ */
+export function inventoryDispatchRegistrations(rows: readonly InventoryRoute[]): RouteRegistration[] {
+  const names = new Set(rows.map(row => row.name));
+  const paired = new Set<string>();
+  for (const row of rows) {
+    const target = row.head.explicitTarget;
+    if (row.source.export !== 'datastreamReadRoutes' || row.action !== 'doAttachment' || !target || !names.has(target))
+      continue;
+    paired.add(row.name);
+    paired.add(target);
+  }
+  return rows.map(row => {
+    const original = inventoryRegistration(row);
+    if (!paired.has(row.name)) return original;
+    const source = compiledDeclaration(row);
+    const [registration] = apiRouteRegistrations({ declarations: [source] });
+    assert(registration);
+    assert.equal(registration.declaration.name, row.name);
+    assert.deepEqual(registration.effectivePolicies, original.effectivePolicies, row.name);
+    assert.equal(registration.effectiveCsrf, original.effectiveCsrf, row.name);
+    if (row.method === 'get') {
+      assert.equal(row.source.export, 'datastreamReadRoutes');
+      assert.equal(row.head.explicitTarget, row.name.replace('-get-', '-all-'));
+      assert.equal(registration.declaration.head?.kind, 'none', row.name);
+    } else {
+      assert.equal(row.source.export, 'resumableUploadRoutes');
+      assert.equal(registration.effectiveCsrf, 'apiProtect', row.name);
+    }
+    return registration;
+  });
 }
 
 /** Mount order comes from the production composition and each owning adapter,

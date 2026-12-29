@@ -8,7 +8,7 @@ function reconcile(installation, runtime) {
   const assets = result.rows.filter(row => row.originalOwner === 'FM-031');
   assert.equal(assets.length, 15);
   assert(assets.every(row => row.classification === 'migrated' && row.owner === 'FM-031'));
-  assert.deepEqual(result.counts, { browserAndIntegration: 220, migrated: 202, intentionalOverrides: 0, expressOnly: 0, later: 18 });
+  assert.deepEqual(result.counts, { browserAndIntegration: 220, migrated: 220, intentionalOverrides: 0, expressOnly: 0, later: 0 });
   const inventory = require('./FM-002.inventory.json');
   const core = path.resolve(__dirname, '../../../../packages/redbox-core/src/http/fastify');
   const { StaticOwnershipTable } = require(path.join(core, 'staticOwnership'));
@@ -22,8 +22,22 @@ function reconcile(installation, runtime) {
     const entry = entries.get(row.name);
     assert(entry && entry.phase === 'before-static', 'Missing pre-static owner: ' + row.name);
     assert.equal(entry.selected, Boolean(row.nativeBinding), row.name);
-    if (row.source.export === 'datastreamReadRoutes' && row.action === 'doAttachment')
-      assert.equal(entry.headFallsThrough, true, row.name);
+    if (['FM-033', 'FM-034', 'FM-035'].includes(row.ownerTask)) {
+      assert(entry.selected, row.name);
+      assert.deepEqual(entry.policies, row.access.effectivePolicies, row.name);
+      assert.equal(entry.csrf, row.nativeBinding.effectiveCsrf, row.name);
+      const download = row.source.export === 'datastreamReadRoutes' && row.action === 'doAttachment';
+      assert.equal(entry.headFallsThrough, download, row.name);
+      if (download) {
+        const url = '/portal' + row.path.replace(/:\w+/g, 'sample');
+        const select = method => table.select({ method, raw: { url } }).map(item =>
+          [item.binding.route.declaration.name, item.selected, item.fallsThrough]);
+        assert.deepEqual(select('GET'), [[row.name, true, false]]);
+        assert.deepEqual(select('HEAD'), [[row.name, true, true], [row.head.explicitTarget, true, false]]);
+        for (const method of ['PATCH', 'OPTIONS'])
+          assert.deepEqual(select(method), [[row.head.explicitTarget, true, false]]);
+      }
+    }
   }
   const editors = result.rows.filter(row => ['emailTemplateRoutes', 'savedGridRoutes'].includes(row.source.export));
   assert.equal(editors.length, 24);

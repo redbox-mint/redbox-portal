@@ -1,3 +1,5 @@
+import { datastreamReadGuard } from '../../http/fastify/datastreamReads';
+import { datastreamReadRoutes } from '../../http/datastreamRoutes';
 import type { FastifyRequest } from 'fastify';
 import { verifiedBrowser } from '../../http/fastify/observedIdentity';
 import { editorDenied, editorFields, type Editor } from '../../http/fastify/editors';
@@ -59,6 +61,7 @@ import type {
 import { ExpressHost } from '../../http/express/ExpressHost';
 import { createPortalApplication, type PortalApplicationOptions } from './application';
 import { PortalHttp, type PortalHttpOptions } from './http';
+import { progressOperationRoutes, progressSocketGrantRoute } from '../../http/progressRoutes';
 import { prepareCompanionRoutes } from '../../http/integrations/companion/fastify';
 
 /** One production runtime, listener and signal boundary. Construction performs no acquisition. */
@@ -240,6 +243,8 @@ export async function createPortalFastifyHost(
     composition: resolved,
     ownership: resolved.ownership,
     rawUploadRoutes: resolved.httpOwners.uploads,
+    brandingUploadRoutes: resolved.httpOwners.brandingUploads,
+    brandingUploadInput: resolved.httpOwners.brandingUploads.length ? () => resolved.brandingUploadInput : undefined,
     rawUploadInput: resolved.httpOwners.uploads.length ? () => resolved.raw!.uploadInput() : undefined,
     prepareIntegrations: async server => {
       await resolved.raw?.prepare(server, () => application.status().ready);
@@ -326,6 +331,9 @@ export async function createPortalFastifyHost(
         }
       : undefined,
     guards: async (binding, request, reply) => {
+      if (resolved.httpOwners.downloads.includes(binding.route))
+        return datastreamReadGuard(request, reply, resolved.downloadInput,
+          binding.route.declaration.action, binding.route.declaration.controller === 'RecordController');
       if (resolved.httpOwners.integrations.includes(binding.route)) return integrationGuard(binding, request, reply);
       if (resolved.httpOwners.identities.includes(binding.route))
         return identityAdministrationGuard(binding, request, reply);
@@ -433,11 +441,12 @@ export async function createPortalFastifyHost(
         // API-only selections still need the HTTPS header on parser and policy denials.
         // Preserve the selected APIs' own session-dependent empty response handling.
         const sessionNames = new Set(
-          [...identityAdministrationDeclarations, ...mutationDeclarations, ...integrationDeclarations, ...recordQueryReadDeclarations]
+          [...identityAdministrationDeclarations, ...mutationDeclarations, ...integrationDeclarations, ...recordQueryReadDeclarations, ...datastreamReadRoutes]
             .map(route => coreRouteName(route.method, route.path))
         );
         const referenceNames = new Set([
           ...sessionNames,
+          ...[...progressOperationRoutes, progressSocketGrantRoute].map(route => coreRouteName(route.method, route.path)),
           ...referenceReadDeclarations.map(route => coreRouteName(route.method, route.path)),
         ]);
         const selectedBindings = new Set(

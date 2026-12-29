@@ -40,7 +40,7 @@ async function checkUnresolved(rootContext: string, legacyOrder: boolean, review
   assert.equal(expected.size, reviewed ? 2 : 250);
   await assert.rejects(composeRoutes(registrations, {
     policyNames: policies, rootContext, legacyOrder,
-    ...(reviewed ? { precedence: coreRoutePrecedence } : {}),
+    ...(reviewed ? { precedence: coreRoutePrecedence.filter(edge => !splits.has(pairKey(edge.winner, edge.over))) } : {}),
   }), (error: unknown) => {
     assert(error instanceof Error && error.name === 'ExtensionError');
     const prefix = 'Extension host: ';
@@ -79,7 +79,7 @@ describe('FM-010 complete inventory grammar and universal overlap audit', functi
       assert.equal(row.firstMethod, registrations[first].declaration.method, row.name);
       assert.equal(row.secondMethod, registrations[second].declaration.method, row.name);
     }
-    assert.equal(coreRoutePrecedence.length, 248);
+    assert.equal(coreRoutePrecedence.length, 250);
     assert.equal(report.filter((entry: { disposition: string }) => entry.disposition === 'FM-034').length, 2);
     assert.deepEqual(
       report
@@ -90,16 +90,23 @@ describe('FM-010 complete inventory grammar and universal overlap audit', functi
           winner,
           over,
         })),
-      coreRoutePrecedence
+      coreRoutePrecedence.filter(edge => !splits.has(pairKey(edge.winner, edge.over)))
     );
-    assert.equal(new Set(coreRoutePrecedence.map(entry => entry.name)).size, 248);
+    for (const row of report.filter(item => item.disposition === 'FM-034')) {
+      const edge = coreRoutePrecedence.find(item => item.name === row.name);
+      assert(edge);
+      assert.equal(edge.winner, row.winner);
+      assert.equal(edge.over, row.over);
+      assert.match(edge.reason, /GET.*TUS.*HEAD/);
+    }
+    assert.equal(new Set(coreRoutePrecedence.map(entry => entry.name)).size, 250);
   });
   for (const rootContext of ['', '/research/v6'])
     for (const legacyOrder of [false, true]) {
       it(`rejects every undeclared overlap in all 450 sources, legacy=${legacyOrder}, root=${rootContext || '/'}`, async () => {
         await checkUnresolved(rootContext, legacyOrder, false);
       });
-      it(`leaves precisely the two GET/TUS source splits unresolved for FM-034, legacy=${legacyOrder}, root=${rootContext || '/'}`, async () => {
+      it(`rejects exactly both attachment splits without their named precedence, legacy=${legacyOrder}, root=${rootContext || '/'}`, async () => {
         await checkUnresolved(rootContext, legacyOrder, true);
       });
       it(`audits the effective table with real metadata, legacy=${legacyOrder}, root=${rootContext || '/'}`, async () => {
@@ -116,24 +123,37 @@ describe('FM-010 complete inventory grammar and universal overlap audit', functi
           assert.equal(upload.source.export, 'resumableUploadRoutes');
           assert.equal(download.path, upload.path);
         }
-        const effective = registrations.filter(route => !fallthrough.has(route.declaration.name));
+        const effective = registrations.map(route => fallthrough.has(route.declaration.name)
+          ? { ...route, declaration: { ...route.declaration, head: { kind: 'none' as const } } }
+          : route);
         const names = new Set(effective.map(route => route.declaration.name));
         const precedence = coreRoutePrecedence.filter(entry => names.has(entry.winner) && names.has(entry.over));
-        assert.equal(effective.length, 448);
-        assert.equal(precedence.length, 244);
+        assert.equal(effective.length, 450);
+        assert.equal(precedence.length, 250);
         const run = composeRoutes(effective, { policyNames: policies, rootContext, legacyOrder, precedence });
         if (!legacyOrder) {
           await assert.rejects(run, /cannot retain winner/);
           return;
         }
         const composition = await run;
+        for (const id of splitIds) {
+          const download = 'core-http-get-' + id;
+          const tus = 'core-http-all-' + id;
+          const actions = composition.bindings.filter(binding =>
+            [download, tus].includes(binding.route.declaration.name));
+          for (const method of ['GET', 'HEAD', 'OPTIONS', 'PATCH']) {
+            const matches = actions.filter(binding => binding.method === method);
+            assert.deepEqual(matches.map(binding => [binding.route.declaration.name, binding.kind]),
+              [[method === 'GET' ? download : tus, 'action']]);
+          }
+        }
         const real = composition.overlaps.filter(
           overlap => ![overlap.first, overlap.second].includes('portal.automatic-options')
         );
-        assert.equal(real.length, 244);
+        assert.equal(real.length, 250);
         const automatic = composition.overlaps.filter(overlap =>
           [overlap.first, overlap.second].includes('portal.automatic-options'));
-        assert.equal(automatic.length, 448);
+        assert.equal(automatic.length, 450);
         assert.deepEqual(new Set(automatic.map(overlap => overlap.precedence?.winner)), names);
         for (const overlap of automatic) assert.equal(overlap.precedence?.over, 'portal.automatic-options');
         assert(real.every(overlap => overlap.precedence?.reason));

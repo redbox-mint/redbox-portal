@@ -20,12 +20,13 @@ import { initializeOwnedReferencePersistence, getReferenceRepositories } from '.
 import { HttpIdentity } from '../../../src/http/express/identity';
 import { BrandingModel } from '../../../src/model/storage/BrandingModel';
 import type { AuthBrandConfig } from '../../../src/authentication/Accounts';
-import type { ApiRouteDefinition } from '../../../src/api-routes/types';
+import type { ApiRouteSource } from '../../../src/http/fastify/routes';
 
 export interface RawPortalOptions {
+  readonly port?: number;
   readonly companion?: Partial<import('../../../src/config/companionDefaults').CompanionConfig>;
   readonly policyConfiguration?: import('../../../src/config/policies.config').PoliciesConfig;
-  readonly declarations?: readonly ApiRouteDefinition[];
+  readonly declarations?: readonly ApiRouteSource[];
   readonly progress?: boolean;
   beforeActivate?(host: Awaited<ReturnType<typeof createPortalFastifyHost>>['host']): Promise<void>;
   prepare(portal: Awaited<ReturnType<typeof createPortalFastifyApplication>>): Promise<void>;
@@ -38,7 +39,9 @@ export async function productionRawPortal(nativeHost: boolean, appPath: string, 
   const directory = await mkdtemp(path.join(tmpdir(), 'fm020-production-'));
   const database = `sr_p4_http_raw_${process.pid}_${counter++}`;
   const uri = new URL(process.env.HTTP_PILOT_TEST_MONGO_URL!);
-  assert.equal(uri.pathname, '/sr_p4_http');
+  assert(uri.protocol === 'mongodb:' && uri.hostname === '127.0.0.1' && Number(uri.port) >= 1000 && Number(uri.port) <= 65535 &&
+    uri.pathname === '/sr_p4_http' && !uri.search && !uri.username && !uri.password && !uri.hash,
+    'Expected the isolated HTTP Mongo provider');
   uri.pathname = '/' + database;
   const native = await new MongoClient(uri.href).connect();
   const version = (await native.db().admin().command({ buildInfo: 1 })).version;
@@ -62,7 +65,7 @@ export async function productionRawPortal(nativeHost: boolean, appPath: string, 
         server: {
           rootContext,
           hostname: '127.0.0.1',
-          port: 0,
+          port: options.port ?? 0,
           trustProxy: false,
           stopDeadlineMs: 30000,
           publicUrl: 'https://portal.example.invalid',

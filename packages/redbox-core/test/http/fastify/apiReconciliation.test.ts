@@ -33,12 +33,12 @@ describe('FM-028 complete declaration/runtime/documentation reconciliation', fun
   });
   it('resolves every migrated API once with the same executable contract and generated documentation', () => {
     const report = audit.reconcile(fixture.portal.installation);
-    assert.equal(report.composition.declarations, 335);
+    assert.equal(report.composition.declarations, 348);
     assert.deepEqual(report.counts, {
       api: 230,
-      migrated: 224,
+      migrated: 230,
       intentionalOverrides: 0,
-      later: 6,
+      later: 0,
     });
   });
   it('rejects a missing runtime API instead of silently reclassifying it', () => {

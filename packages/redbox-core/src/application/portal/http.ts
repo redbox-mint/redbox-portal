@@ -131,6 +131,7 @@ export class PortalHttp implements ApplicationModule {
           : {}),
         records: data.records.get(),
         maxSize: config.record.maxUploadSize,
+        maxChunkSize: config.record.attachments.maxChunkSize,
         origins: [this.origin],
         rootContext: config.server.rootContext,
         log: this.log,

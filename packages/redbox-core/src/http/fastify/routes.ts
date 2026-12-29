@@ -17,7 +17,8 @@ import type { PoliciesConfig, PolicyChain } from '../../config/policies.config';
 import { portalHttpPolicies } from '../../application/portal/httpPolicies';
 import { hostProbes } from '../express/hostProbes';
 import { pilotPolicyChain, resolveEffectivePolicies } from '../express/policies';
-import { progressSocketGrantRoute } from '../express/progressOperations';
+import { progressSocketGrantRoute, progressOperationRoutes } from '../progressRoutes';
+import { resumableUploadRoutes } from '../uploadRoutes';
 import { sendApiErrors } from './responses';
 import { httpReplySubmitted } from './errorBoundary';
 import { adminUsersApiRoutes } from '../../api-routes/groups/admin-users';
@@ -80,6 +81,8 @@ export type ApiRouteSource = ApiRouteDefinition | AllRouteSource;
 // supplies a copied declaration. Never obtain mandatory guards from a fixture.
 const apiKey = (api: Pick<ApiRouteSource, 'method' | 'path'>) => api.method + ' ' + api.path;
 const members = (routes: readonly ApiRouteDefinition[]) => new Set(routes.map(apiKey));
+const resumableKeys = new Set(resumableUploadRoutes.map(apiKey));
+const progressWrites = new Set(progressOperationRoutes.filter(route => route.method !== 'get').map(apiKey));
 const users = members(adminUsersApiRoutes);
 const translations = members(adminTranslationApiRoutes);
 const generation = members([...generationModelAdminRoutes, ...generationProfileAdminRoutes]);
@@ -114,6 +117,7 @@ function adapterMetadata(api: ApiRouteSource, configured: readonly (string | fal
 }
 
 function csrfAdapter(api: ApiRouteSource, key: string): string {
+  if (resumableKeys.has(key) || progressWrites.has(key)) return 'apiProtect';
   // The compatibility workspace redirect is mounted without a CSRF middleware.
   if (api.method === 'all') return api.csrf ? 'protect' : 'none';
   // The socket grant is mounted outside /api/ but uses the same bearer-aware guard.
@@ -157,7 +161,9 @@ function apiMetadata(api: ApiRouteSource, configuration: PoliciesConfig) {
   const head: HeadPolicy | undefined =
     api.method === 'get' && adminHeadDenials.has(coreRouteName(api.method, api.path))
       ? { kind: 'deny', allow: 'GET' }
-      : undefined;
+      : api.method === 'get' && 'headBehavior' in api && api.headBehavior === 'fallthrough'
+        ? { kind: 'none' }
+        : undefined;
   return { access, configured, effectivePolicies, effectiveCsrf, head };
 }
 
@@ -950,6 +956,28 @@ export async function composeRoutes(
     const effectiveUrl = path.url.endsWith('/') && path.url !== '/' ? path.url.slice(0, -1) : path.url;
     const duplicate = probe.hasRoute(method as NativeMethod, effectiveUrl);
     if (duplicate) {
+      // Exact method/path overlap can be wholly shadowed by an explicitly
+      // named earlier owner (attachment GET before TUS ALL). Other methods of
+      // the ALL declaration, including the GET's explicit HEAD continuation,
+      // keep their own bindings. Ambiguous structural identities still fail.
+      const earlier = bindings.find(
+        prior =>
+          prior.method === method &&
+          prior.route.declaration.method === 'get' &&
+          prior.route.declaration.head?.kind === 'none' &&
+          prior.route.declaration.path === route.declaration.path
+      );
+      if (
+        !skipExisting &&
+        method === 'GET' &&
+        route.declaration.method === 'all' &&
+        resumableKeys.has(apiKey({ method: 'all', path: route.declaration.path })) &&
+        earlier &&
+        (options.precedence ?? []).some(
+          edge => edge.winner === earlier.route.declaration.name && edge.over === route.declaration.name
+        )
+      )
+        return;
       if (!skipExisting) fail(route.provider, `route collision: ${route.declaration.name} at ${method} ${path.url}`);
       // A required OPTIONS wildcard misses bare '/'. Keep an unconstrained
       // native fallback beside it; the constrained explicit guard wins for

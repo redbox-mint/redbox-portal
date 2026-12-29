@@ -32,7 +32,7 @@ if (process.env.SCU_EMAIL_REPO) optional.delete('test/services/EmailTemplateComp
 exports.mochaHooks = {
   afterAll() {
     const expected = new Set(globSync('test/**/*.test.ts'));
-    assert.equal(expected.size, 739, 'Review changes to the Core discovery inventory');
+    assert.equal(expected.size, 747, 'Review changes to the Core discovery inventory');
     assert(expected.has('test/http/HttpCompatibility.test.ts'));
     const csrf = 'test/extensions/v2-csrf.test.ts';
     assert(expected.has(csrf), csrf);
@@ -42,6 +42,42 @@ exports.mochaHooks = {
     assert(process.env.HTTP_READ_SOLR_PORT, 'Missing pilot Solr provider');
     // Match passing provider cases, not a suite file containing only setup checks.
     const apiCases = {
+      datastreamBindings: [
+        '/:branding/:portal/record/:oid/attachments selects one real action ahead of static artifacts',
+      ],
+      DatastreamDifferentialMongo: [
+        ...['portal', 'root', 'reduced'].map(profile =>
+          profile + ' /:branding/:portal/record/:oid/attachments GET v2.0 authorized'),
+        ...['gridfs', 'fs'].map(driver =>
+          'FM-033 production storage faults and stream ownership ' + driver + ' closes the real storage producer and its cursor/file after a slow-reader disconnect'),
+      ],
+      uploadBindings: [
+        'all /:branding/:portal/record/:oid/attach selects a real action ahead of static',
+      ],
+      UploadDifferentialMongo: [
+        ...['portal', 'root', 'reduced'].map(profile =>
+          profile + ' all /:branding/:portal/record/:oid/attach v2.0 admin'),
+        ...['retained', 'express', 'fastify'].flatMap(mode => [false, true].map(companion =>
+          mode + ' protocol and staging TUS create/HEAD/PATCH/offset/finish/termination ownership companion=' + companion)),
+        'fastify graceful stop retains an in-flight TUS part and its finalization',
+      ],
+      ProgressDifferentialMongo: ['portal', 'root', 'reduced'].flatMap(profile =>
+        ['retained Express', 'Fastify'].map(host =>
+          'FM-035 ' + profile + ' ' + host + ' progress preserves raw Engine.IO upgrade ownership with hostile Host and absolute targets')),
+      companionMongo: ['retained Express', 'Fastify'].map(host =>
+        'FM-021 ' + host + ' production Companion retains disconnected provider work and borrowed pools through stop/deadline/retry'),
+      rawBoundaryReconciliation: [
+        'reconciles every typed site with evidence and resolves the canonical declaration symbols',
+        'makes --check fail when fixture discovery loses header calls',
+      ],
+      RawShutdownMongo: [
+        ...['websocket', 'polling'].map(transport =>
+          'closes an open Engine.IO ' + transport + ' transport and refuses new connections'),
+        ...['headers', 'body'].map(phase =>
+          'retains a slow client during ' + phase + ', then cleanly cancels it before stop succeeds'),
+        'stops the production host before activation and never reopens admission',
+      ],
+      RawObservationsMongo: ['observes each hijacked TUS response once, including protocol refusals'],
       PageDifferentialMongo: [
         'default', 'http-canonical', 'no-root', 'report-only', 'disabled-csp', 'hook-priority',
         'brand-specificity', 'explicit-roots', 'cookie-attributes', 'reduced-policies',
@@ -90,13 +126,16 @@ exports.mochaHooks = {
     };
     const outstanding = new Map(Object.entries(apiCases).map(([name, cases]) =>
       [`test/http/fastify/${name}.test.ts`, new Set(cases)]));
-    assert.equal(outstanding.size, 17);
+    assert.equal(outstanding.size, 26);
+    const nestedCases = new Set([
+      'AssetDifferentialMongo', 'DatastreamDifferentialMongo', 'UploadDifferentialMongo',
+      'ProgressDifferentialMongo', 'companionMongo',
+    ].map(name => `test/http/fastify/${name}.test.ts`));
     const providers = [
       ...Object.keys(apiCases),
       'G2Mongo',
       'MetadataDifferentialMongo',
       'PilotMongo',
-      'companionMongo',
       'rawRouteReplacementsMongo',
       'rawSocketMongo',
       'securityMongo',
@@ -154,7 +193,7 @@ exports.mochaHooks = {
       'sessionDifferential',
       'sessionLifecycleDifferential',
     ].map(name => `test/http/fastify/${name}.test.ts`);
-    assert.equal(fastify.length, 74);
+    assert.equal(fastify.length, 82);
     assert.deepEqual(
       new Set([...expected].filter(file => file.startsWith('test/http/fastify/'))),
       new Set(fastify),
@@ -185,7 +224,7 @@ exports.mochaHooks = {
       if (sessions.has(file) && test.title.startsWith(sessions.get(file))) sessions.delete(file);
       const cases = outstanding.get(file);
       if (cases) {
-        const title = file === 'test/http/fastify/AssetDifferentialMongo.test.ts'
+        const title = nestedCases.has(file)
           ? test.parent.title + ' ' + test.title : test.title;
         for (const check of cases)
           if (typeof check === 'string' ? title === check : check.test(title)) cases.delete(check);

@@ -4,8 +4,9 @@ import { productionCompositionInputCases } from './productionCompositionInputs';
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
 import type { Document } from 'mongodb';
-import { inventory, inventoryRegistration, productionInventoryOrder } from './inventory-fixture';
-import { composeRoutes, coreRoutePrecedence } from '../../../dist/http/fastify/routes';
+import { inventory, inventoryDispatchRegistrations, productionInventoryOrder } from './inventory-fixture';
+import { composeRoutes, coreRouteName, coreRoutePrecedence } from '../../../dist/http/fastify/routes';
+import { getMetaRoute, updateMetaRoute } from '../../../src/api-routes/groups/records';
 import { persistenceStatus } from '../../../src/persistence/runtime';
 import { initializeOwnedIdentityPersistence, getIdentityRepositories } from '../../../src/persistence/identity/runtime';
 import { ExpressHost } from '../../../src/http/express/ExpressHost';
@@ -118,7 +119,7 @@ describe('FM-019 production controller/session/domain installed pilot', function
       }
     }
   });
-  it('retains full inventory rejection for both deferred TUS splits', async () => {
+  it('requires a conversion scope and both promoted attachment precedences', async () => {
     const consumerRequire = createRequire(packed.directory + '/package.json');
     const { createPortalFastifyApplication } = consumerRequire('@researchdatabox/redbox-core/portal');
     for (const declarations of [undefined, []])
@@ -126,10 +127,14 @@ describe('FM-019 production controller/session/domain installed pilot', function
         Reflect.apply(createPortalFastifyApplication, undefined, [{ http: { declarations } }]),
         /explicit nonempty conversion scope/
       );
-    const rows = productionInventoryOrder().map(inventoryRegistration);
+    const rows = inventoryDispatchRegistrations(productionInventoryOrder());
+    const targets = new Set(['core-http-get-394ddcf5e5780223', 'core-http-get-2f0b097b7c4390c0']);
+    const legacy = coreRoutePrecedence.filter(edge => !targets.has(edge.winner) ||
+      edge.over !== edge.winner.replace('-get-', '-all-'));
+    assert.equal(legacy.length, 248);
     const policies = [...new Set(rows.flatMap(r => r.effectivePolicies ?? []).filter((x): x is string => x !== false))];
     await assert.rejects(
-      composeRoutes(rows, { policyNames: policies, precedence: coreRoutePrecedence, legacyOrder: true }),
+      composeRoutes(rows, { policyNames: policies, precedence: legacy, legacyOrder: true }),
       error => {
         assert.match(String(error), /route overlap/);
         assert.equal((String(error).match(/requires named precedence with a reason/g) ?? []).length, 2);
@@ -137,6 +142,15 @@ describe('FM-019 production controller/session/domain installed pilot', function
       }
     );
     assert.equal(inventory.routes.length, 450);
+    const plan = await composeRoutes(rows, { policyNames: policies, precedence: coreRoutePrecedence, legacyOrder: true });
+    assert.equal(plan.routes.length, 450);
+    for (const get of targets) {
+      const all = get.replace('-get-', '-all-');
+      const selected = plan.bindings.filter(item => [get, all].includes(item.route.declaration.name));
+      for (const method of ['GET', 'HEAD', 'PATCH', 'OPTIONS'])
+        assert.deepEqual(selected.filter(item => item.method === method).map(item => item.route.declaration.name),
+          [method === 'GET' ? get : all]);
+    }
   });
   it('preserves selected production policy denial through assembly, HEAD and replacement', async () => {
     const policyConfiguration = { 'webservice/RecordController': { getMeta: false, updateMeta: false } };
@@ -220,7 +234,11 @@ describe('FM-019 production controller/session/domain installed pilot', function
         );
         if (native) {
           assert.equal(f.nativePlan!.scope.included.length, 2);
-          assert.match(f.nativePlan!.scope.excluded, /FM-034 TUS/);
+          assert.deepEqual(
+            new Set(f.nativePlan!.scope.included),
+            new Set([getMetaRoute, updateMetaRoute].map(route => coreRouteName(route.method, route.path)))
+          );
+          assert.equal(f.nativePlan!.scope.excluded, 'All other unselected core families');
           assert.equal(
             f.nativePlan!.resolved.controllerPlan.controllers.find(
               x => x.declaration.name === 'webservice/RecordController'

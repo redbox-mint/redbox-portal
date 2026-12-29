@@ -436,6 +436,52 @@ function nativeInventory(inputs, configuration) {
     'http/fastify/staticOwnership', 'pages/browser', 'pages/rendering', 'pages/brandingDelivery',
     'pages/dynamicAssets', 'application/portal/pageHttpPlan']) inputs.add(prefix + file + '.ts');
 
+  // Resolve upload supersets by the same production binding calls as the earlier families.
+  const uploadFile = prefix + 'http/controllers/UploadControllers.ts';
+  const progressFile = prefix + 'http/controllers/ProgressController.ts';
+  const streamFile = prefix + 'http/controllers/webservice/DatastreamController.ts';
+  for (const file of [uploadFile, progressFile, streamFile, prefix + 'application/portal/rawHttp.ts',
+    prefix + 'http/integrations/upgrades.ts', prefix + 'http/actions/progressOperations.ts',
+    ...['datastreamReads', 'brandingUploads', 'resumableUploads'].flatMap(name =>
+      ['actions', 'fastify'].map(layer => prefix + 'http/' + layer + '/' + name + '.ts'))]) inputs.add(file);
+  const uploads = ['mutation', 'integration'].flatMap(stem =>
+    boundFactories(prefix + 'application/portal/' + stem + 'HttpPlan.ts', uploadFile));
+  const progress = boundFactories(installation, progressFile);
+  const datastream = boundFactories(installation, streamFile);
+  const reads = boundFactories(prefix + 'application/portal/readHttpPlan.ts', prefix + 'http/controllers/ReadControllers.ts');
+  const selectedUploads = uploads.filter(item => item.export !== 'recordUploadBrowserController');
+  assert.equal(new Set(selectedUploads.map(item => item.factory.name)).size, 4);
+  assert.equal(selectedUploads.length, 4);
+  for (const item of [...selectedUploads, ...progress]) combined.set(item.factory.name, item);
+  const browserUploads = uploads.filter(item => item.export === 'recordUploadBrowserController');
+  assert.equal(browserUploads.length, 1);
+  browser.set(browserUploads[0].factory.name, browserUploads[0]);
+
+  for (const [task, stem, symbols, group, factories] of [
+    ['FM-033', 'datastream', ['datastreamReadRoutes'], 'Datastream', reads],
+    ['FM-034', 'upload', ['uploadDeclarations'], 'Upload',
+      [...selectedUploads.filter(item => item.export !== 'mutationUploadController'), ...datastream]],
+    ['FM-035', 'progress', ['progressOperationRoutes', 'progressSocketGrantRoute'], 'Progress', progress],
+  ]) {
+    const file = prefix + 'http/' + stem + 'Routes.ts';
+    inputs.add(file);
+    const pending = new Map();
+    for (const symbol of symbols) {
+      const value = fromSource(file)[symbol];
+      const declarations = Array.isArray(value) ? value : [value];
+      const registrations = apiRouteRegistrations({ declarations, configuration });
+      for (const [index, row] of declarations.entries()) {
+        const name = identity(row.method, row.path);
+        const matches = factories.filter(item => item.factory.name === row.controller && item.factory.actions.includes(row.action));
+        assert.equal(matches.length, 1, 'Expected one family binding: ' + name);
+        assert(!pending.has(name), 'Duplicate declaration: ' + name);
+        pending.set(name, { row, binding: matches[0], registration: registrations[index],
+          index: Array.isArray(value) ? index : undefined, symbol });
+      }
+    }
+    families.set(task, { pending, file, group });
+  }
+
   const editorPlan = fromSource(editorPlanFile);
   for (const collection of editorCollections) {
     const expressFile = collection === 'savedGridRoutes' ? 'savedGrids' : 'emailTemplates';
@@ -486,7 +532,7 @@ function nativeInventory(inputs, configuration) {
       assert(sourceFile(differential), 'Missing differential fixture: ' + differential);
       return {
         count: 1, ...selected, migratedBy: inherited ? 'FM-019' : task, differential,
-        declaration: { file: family.file, export: family.symbol, index },
+        declaration: { file: family.file, export: match.symbol ?? family.symbol, ...(index === undefined ? {} : { index }) },
         family: original,
         combined: describe(combined.get(row.controller), row),
         ...(browser.has(row.controller) ? { browserCombined: describe(browser.get(row.controller), row) } : {}),
@@ -650,6 +696,10 @@ function collectInventory() {
         replacement: { replaces: route.replaces ?? false, target: null },
         ownerTask: owners[collection.export][0],
         testReferences: [
+          ...(['FM-033', 'FM-034', 'FM-035'].includes(owners[collection.export][0]) ? [
+            { file: nativeBinding.differential, scope: 'production transport differential' },
+            { file: test('http/fastify/AssetDifferentialMongo.test.ts'), scope: 'static collision ownership' },
+          ] : []),
           ...(browserCollections.has(collection.export) ? [
             { file: nativeBinding.differential, scope: 'production browser, editor or asset differential' },
             ...(owners[collection.export][0] === 'FM-031' ? [] : [
@@ -1218,6 +1268,23 @@ function validateInventory(inventory) {
     if (browserCollections.has(row.source?.export)) {
       assert.equal(row.nativeBinding?.migratedBy, row.ownerTask, row.name);
       assert.deepEqual(row.nativeBinding.declaration, row.source, row.name);
+    }
+    if (row.original && ['FM-033', 'FM-034', 'FM-035'].includes(row.ownerTask)) {
+      const binding = row.nativeBinding;
+      assert.equal(binding?.migratedBy, row.ownerTask, row.name);
+      const source = binding.declaration;
+      const stem = { 'FM-033': 'datastream', 'FM-034': 'upload', 'FM-035': 'progress' }[row.ownerTask];
+      assert.equal(source.file, prefix + 'http/' + stem + 'Routes.ts', row.name);
+      assert.equal(source.export, row.ownerTask === 'FM-034' ? 'uploadDeclarations' : row.source.export, row.name);
+      const value = fromSource(source.file)[source.export];
+      assert.equal(Array.isArray(value), source.index !== undefined, row.name);
+      const declaration = Array.isArray(value) ? value[source.index] : value;
+      for (const key of ['method', 'path', 'controller', 'action'])
+        assert.equal(declaration[key], row.original[key], row.name + ' ' + key);
+      assert.deepEqual(binding.effectivePolicies, row.access.effectivePolicies, row.name);
+      const tus = row.source.export === 'resumableUploadRoutes';
+      if (tus) assert.equal(row.csrf.effective, 'apiProtect on ALL methods, including HEAD/OPTIONS', row.name);
+      assert.equal(binding.effectiveCsrf, tus ? 'apiProtect' : row.csrf.effective, row.name);
     }
     if (row.nativeBinding) {
       const binding = row.nativeBinding;

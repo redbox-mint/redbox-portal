@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
+import { assertNoNewConnections } from './ownedCleanup';
 import { fork, type ChildProcess } from 'node:child_process';
 import { request } from 'node:http';
+import { randomUUID } from 'node:crypto';
 import { once } from 'node:events';
 import { setTimeout as delay } from 'node:timers/promises';
 import path from 'node:path';
@@ -60,11 +62,21 @@ async function stopChild(c: ReturnType<typeof child>) {
     if (c.process.exitCode === null) c.process.kill('SIGKILL');
   }
 }
-function wire(url: string, method = 'GET', headers: Record<string, string> = credentials, body?: string) {
+function wire(
+  url: string,
+  method = 'GET',
+  headers: Record<string, string> = credentials,
+  body?: string,
+  rawTarget?: string
+) {
   return new Promise<{ status: number; headers: Record<string, unknown>; body: string }>((resolve, reject) => {
     const req = request(
       url,
-      { method, headers: { ...headers, ...(body === undefined ? {} : { 'Content-Length': Buffer.byteLength(body) }) } },
+      {
+        method,
+        ...(rawTarget ? { path: rawTarget } : {}),
+        headers: { ...headers, ...(body === undefined ? {} : { 'Content-Length': Buffer.byteLength(body) }) },
+      },
       res => {
         const chunks: Buffer[] = [];
         res.on('data', chunk => chunks.push(chunk));
@@ -176,10 +188,11 @@ for (const native of [false, true])
         assert.equal(init.prepared, true);
         assert.equal(init.listenCalls, 1);
         assert.equal(init.bridgeIsServer, false);
+        assert.equal(init.upgrades, 1, 'One production upgrade dispatcher');
       } else {
-        assert.equal(init.reference.revision, '9e1fc2e02');
-        assert.equal(init.reference.sha256, '7f1818453493bfa377aa168c3c26692e4395557983211800597d692a2b938c7d');
-        assert.equal(init.bridgeIsServer, true);
+        assert.equal(init.reference.revision, 'a24fe7a99');
+        assert.equal(init.reference.sha256, '0b442c13b2fb9b30da55a7e32b2b64f7f915e914061180404117a655c92eb0ff');
+        assert.equal(init.bridgeIsServer, false);
       }
     });
     after(async () => {
@@ -455,7 +468,6 @@ for (const native of [false, true])
         assert.equal((await c.call('state')).closeCalls, 1);
         assert.equal(await c.call('restart'), true);
       } else {
-        // The retained baseline does not own a provider callback after disconnect.
         // Release the external provider before closing its historical application.
         const done = terminal(active);
         await c.call('releaseMeta');
@@ -485,3 +497,297 @@ for (const mode of ['disabled', 'denied'])
         }
       });
   });
+
+for (const mode of ['drive', 'onedrive', 'streaming']) {
+  const providerNames = mode === 'drive' ? ['drive'] : mode === 'onedrive' ? ['onedrive'] : ['drive', 'onedrive'];
+  const observations = new Map<string, unknown>();
+  for (const native of [false, true])
+    describe(`FM-035 ${mode} ${native ? 'Fastify' : 'retained Express'} Companion completion`, function () {
+      this.timeout(90000);
+      let c: ReturnType<typeof child>, url: string, upstream: string, portalEndpoint: string;
+      const sockets = new Set<WebSocket>();
+      before(async () => {
+        c = child(native, mode);
+        const init = await c.call('init');
+        ({ url, upstream, portalEndpoint } = init);
+        if (native) assert.equal(init.upgrades, 1);
+      });
+      after(async () => {
+        for (const client of sockets) client.terminate();
+        if (c) await stopChild(c);
+      });
+      for (const provider of providerNames) {
+        it(`${provider} authenticates via callback, lists and transfers provider bytes through portal TUS`, async () => {
+          const session = await login(url);
+          await c.call('seedProviderGrant', { provider, cookie: session.Cookie });
+          const callbackUrl = url + '/imports/' + provider + '/callback';
+          // Companion 7.3.0 restricts cookie-authenticated OAuth results to browser navigations.
+          // Neither rejected fetch may consume the rotated session's pending provider response.
+          assert.equal((await wire(callbackUrl, 'GET', session)).status, 403);
+          assert.equal((await wire(callbackUrl, 'GET', { ...session, 'Sec-Fetch-Mode': 'cors' })).status, 403);
+          const navigation = { ...session, 'Sec-Fetch-Mode': 'navigate' };
+          const callback = await wire(callbackUrl, 'GET', navigation);
+          assert.equal(callback.status, 302, callback.body);
+          const authToken = new URL(String(callback.headers.location)).searchParams.get('uppyAuthToken');
+          assert(authToken);
+          await c.call('checkCallbackGrant', { cookie: session.Cookie, authToken });
+          // The same OAuth response cannot mint a second token.
+          assert.equal((await wire(callbackUrl, 'GET', navigation)).status, 400);
+          const auth = { ...credentials, 'uppy-auth-token': authToken };
+          const listed = await wire(url + '/imports/' + provider + '/list', 'GET', auth);
+          assert.equal(listed.status, 200, listed.body);
+          const listing = JSON.parse(listed.body);
+          assert(listing.items.some((item: any) => item.id === 'provider-file'));
+          const value = snapshot(listed, upstream),
+            key = provider + '-authenticated-list';
+          if (!native) observations.set(key, value);
+          else assert.deepEqual(value, observations.get(key));
+          const response = await wire(
+            url + '/imports/' + provider + '/get/provider-file',
+            'POST',
+            { ...auth, 'Content-Type': 'application/json' },
+            JSON.stringify({
+              protocol: 'tus',
+              endpoint: portalEndpoint,
+              headers: credentials,
+              metadata: { name: provider + '.txt' },
+            })
+          );
+          assert.equal(response.status, 200, response.body);
+          const client = ws(url, JSON.parse(response.body).token);
+          sockets.add(client);
+          const done = terminal(client);
+          await once(client, 'open');
+          const completed = await done;
+          assert.equal(completed.action, 'success', JSON.stringify(completed));
+          assert.equal(
+            await c.call('staged', new URL(completed.payload.url).pathname.split('/').pop()),
+            'remote-companion-bytes'
+          );
+          assert((await c.call('state')).providerHits >= 3);
+          client.close();
+          await once(client, 'close');
+        });
+        for (const method of ['GET', 'HEAD', 'OPTIONS'])
+          for (const endpoint of ['list', 'list/folder', 'search?q=fixture', 'thumbnail/file', 'logout'])
+            it(`${provider} ${endpoint} ${method} HTTP parity`, async () => {
+              const response = await wire(url + '/imports/' + provider + '/' + endpoint, method);
+              const value = snapshot(response, upstream);
+              const key = provider + endpoint + method;
+              if (!native) observations.set(key, value);
+              else assert.deepEqual(value, observations.get(key));
+              assert.notEqual(response.status, 500, response.body);
+            });
+        for (const endpoint of [
+          'preauth',
+          'get/file',
+          'refresh-token',
+          'deauthorization/callback',
+          'simple-auth',
+          'mutate/delete',
+        ])
+          it(`${provider} ${endpoint} POST HTTP parity`, async () => {
+            const response = await wire(
+              url + '/imports/' + provider + '/' + endpoint,
+              'POST',
+              { ...credentials, 'Content-Type': 'application/json' },
+              '{}'
+            );
+            const value = snapshot(response, upstream);
+            const key = provider + endpoint;
+            if (!native) observations.set(key, value);
+            else if (endpoint === 'deauthorization/callback') {
+              const retained = observations.get(key) as typeof value;
+              assert.equal(value.status, retained.status);
+              assert.equal(value.body, retained.body);
+              // Thrown provider faults use the existing native opaque-error boundary:
+              // only its fixed cache/framing/COOP headers survive, never vendor headers.
+              assert.deepEqual(Object.keys(value.headers).sort(), [
+                'cache-control',
+                'content-length',
+                'content-type',
+                'cross-origin-opener-policy',
+                'expires',
+                'pragma',
+              ]);
+            } else assert.deepEqual(value, observations.get(key));
+            // The pinned provider's unsigned deauthorization callback returns 500.
+            // Preserve and characterize that existing provider failure on both hosts.
+            if (endpoint === 'deauthorization/callback') assert.equal(response.status, 500);
+            else assert.notEqual(response.status, 500, response.body);
+          });
+        for (const absolute of [false, true])
+          it(`${provider} canonical callback/connect/popup with hostile Host absolute=${absolute}`, async () => {
+            const session = await login(url);
+            const hostile = {
+              ...session,
+              Host: 'hostile.invalid',
+              'X-Forwarded-Host': 'hostile.invalid',
+              'X-Forwarded-Proto': 'http',
+            };
+            const target = (suffix: string) =>
+              (absolute ? 'http://hostile.invalid' : '') + '/portal/imports/' + provider + suffix;
+            const connect = await wire(
+              url + '/imports/' + provider + '/connect',
+              'GET',
+              hostile,
+              undefined,
+              target('/connect')
+            );
+            assert.equal(connect.status, absolute ? 404 : 302, connect.body);
+            if (!absolute) {
+              const location = String(connect.headers.location);
+              assert(location.startsWith('https://portal.example.invalid/portal/imports/connect/'));
+              assert(!location.includes('hostile.invalid'));
+            }
+            await c.call('seedProviderGrant', { provider, cookie: session.Cookie });
+            const callback = await wire(
+              url + '/imports/' + provider + '/callback',
+              'GET',
+              { ...hostile, 'Sec-Fetch-Mode': 'navigate' },
+              undefined,
+              target('/callback')
+            );
+            assert.equal(callback.status, absolute ? 404 : 302, callback.body);
+            if (!absolute) {
+              const callbackLocation = String(callback.headers.location);
+              assert(
+                callbackLocation.startsWith(
+                  'https://portal.example.invalid/portal/imports/' + provider + '/send-token?'
+                )
+              );
+              assert(!callbackLocation.includes('hostile.invalid'));
+            }
+            const popup = await wire(
+              url + '/imports/' + provider + '/send-token',
+              'GET',
+              hostile,
+              undefined,
+              target('/send-token?uppyAuthToken=synthetic')
+            );
+            assert.equal(popup.status, 200, popup.body);
+            assert(popup.body.includes('https://portal.example.invalid'));
+            assert(!popup.body.includes('hostile.invalid'));
+          });
+      }
+      it('transfers actual remote bytes through the production portal TUS callback', async () => {
+        const response = await wire(
+          url + '/imports/url/get',
+          'POST',
+          { ...credentials, 'Content-Type': 'application/json' },
+          JSON.stringify({
+            url: upstream + '/source/small',
+            protocol: 'tus',
+            endpoint: portalEndpoint,
+            headers: credentials,
+            metadata: { name: 'portal-remote.txt' },
+          })
+        );
+        assert.equal(response.status, 200, response.body);
+        const client = ws(url, JSON.parse(response.body).token);
+        sockets.add(client);
+        const done = terminal(client);
+        await once(client, 'open');
+        const completed = await done;
+        assert.equal(completed.action, 'success', JSON.stringify(completed));
+        await eventually(c, 'transfers', 0);
+        assert.equal(
+          await c.call('staged', new URL(completed.payload.url).pathname.split('/').pop()),
+          'remote-companion-bytes'
+        );
+        client.close();
+        await once(client, 'close');
+      });
+      async function verifyCallbackSocket(client: WebSocket) {
+        await once(client, 'open');
+        assert.equal(client.readyState, WebSocket.OPEN);
+        // A rejected token can still receive HTTP 101 before Companion closes with 1008.
+        const pong = once(client, 'pong', { signal: AbortSignal.timeout(3000) });
+        client.ping('callback');
+        const [payload] = await pong;
+        assert.equal(payload.toString(), 'callback');
+        const closed = once(client, 'close');
+        client.close(1000);
+        assert.equal((await closed)[0], 1000);
+      }
+      it('keeps callback upgrades independent and rejects unknown/hostile upgrade paths', async () => {
+        const callback = new WebSocket(
+          url.replace('http:', 'ws:') + '/imports/api2/auth-callback/token/' + randomUUID(),
+          { headers: { Origin: canonical, Host: 'hostile.invalid' } }
+        );
+        callback.on('error', () => {});
+        sockets.add(callback);
+        await verifyCallbackSocket(callback);
+        await refused(ws(url, 'unknown', canonical), 403);
+        await refused(ws(url, 'unknown', 'https://hostile.invalid'), 403);
+        const unknown = new WebSocket(new URL(url).origin.replace('http:', 'ws:') + '/unknown-upgrade', {
+          origin: canonical,
+        });
+        unknown.on('error', () => {});
+        sockets.add(unknown);
+        await assert.rejects(
+          new Promise<void>((resolve, reject) => {
+            unknown.once('open', resolve);
+            unknown.once('error', reject);
+          })
+        );
+      });
+      it('preserves absolute-form upgrade handling with hostile authority and canonical Origin', async () => {
+        const open = (suffix: string, origin: string) => {
+          const client = new WebSocket(url.replace('http:', 'ws:') + '/imports' + suffix, {
+            headers: { Origin: origin, Host: 'hostile.invalid', 'X-Forwarded-Host': 'hostile.invalid' },
+            finishRequest(req) {
+              req.path = 'http://hostile.invalid' + req.path;
+              req.end();
+            },
+          });
+          client.on('error', () => {});
+          sockets.add(client);
+          return client;
+        };
+        // The owner authorizes the parsed target and forwards the normalized path.
+        const callback = open('/api2/auth-callback/token/' + randomUUID(), canonical);
+        await verifyCallbackSocket(callback);
+        await refused(open('/api2/auth-callback/token/' + randomUUID(), 'https://hostile.invalid'), 403);
+        await refused(open('/api/unknown', canonical), 403);
+      });
+      it('drains a retained in-flight transfer with open sockets before graceful stop completes', async () => {
+        await c.call('holdSink');
+        const response = await wire(
+          url + '/imports/url/get',
+          'POST',
+          { ...credentials, 'Content-Type': 'application/json' },
+          JSON.stringify({
+            url: upstream + '/source/small',
+            protocol: 'tus',
+            endpoint: upstream + '/sink',
+            headers: { Authorization: 'Bearer destination-grant' },
+          })
+        );
+        assert.equal(response.status, 200, response.body);
+        const client = ws(url, JSON.parse(response.body).token);
+        sockets.add(client);
+        const completed = terminal(client);
+        await once(client, 'open');
+        await c.call('waitSink');
+        const stopping = c.call('stop', 5000);
+        await delay(80);
+        const state = await c.call('state');
+        assert(state.pools > 0);
+        assert.equal(state.transfers, 1);
+        assert.equal(client.readyState, WebSocket.OPEN);
+        await assertNoNewConnections(url);
+        await c.call('releaseSink');
+        assert.equal((await completed).action, 'success');
+        if (!native) {
+          client.close();
+          await once(client, 'close');
+        }
+        const result = await stopping;
+        const stopped = await c.call('state');
+        assert.equal(result.error, null, JSON.stringify(stopped));
+        assert.equal(stopped.pools, 0);
+        assert.equal(stopped.stopped, true);
+      });
+    });
+}

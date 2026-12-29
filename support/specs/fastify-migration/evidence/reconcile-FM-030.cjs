@@ -17,6 +17,13 @@ const { resolveEffectivePolicies } = source('http/policyConfiguration');
 const { savedGridRoutes, emailTemplateRoutes, ownsEditorValidation } = source('application/portal/editorHttpPlan');
 const { savedGridController } = source('http/controllers/EditorControllers');
 const { emailTemplatePageController } = source('http/controllers/BrowserControllers');
+const { datastreamReadRoutes } = source('http/datastreamRoutes');
+const { progressOperationRoutes, progressSocketGrantRoute } = source('http/progressRoutes');
+const migratedDeclarations = Object.freeze([
+  ...previous.migratedDeclarations,
+  ...datastreamReadRoutes.filter(route => !previous.migratedDeclarations.includes(route)),
+  ...[...progressOperationRoutes, progressSocketGrantRoute].map(route => ({ ...route, responses: {} })),
+]);
 const editorRoutes = [...savedGridRoutes, ...emailTemplateRoutes];
 const declarations = [...pageRoutes, ...authenticationRoutes, pageRootRoute, ...assetDeclarations, ...editorRoutes];
 
@@ -67,7 +74,9 @@ function expectedExclusions(installation) {
 function expectedUrls(row, root, exclusion = '') {
   if (row.path === '/') return root ? [root + '/', root + '//'] : ['/'];
   const paths = row.path.endsWith('{/:oid}')
-    ? [row.path.replace('{/:oid}', ''), row.path.replace('{/:oid}', '/:oid')] : [row.path];
+    ? [row.path.replace('{/:oid}', ''), row.path.replace('{/:oid}', '/:oid')] :
+    row.path.endsWith('/datastream{*tail}')
+      ? [row.path.replace('{*tail}', ''), row.path.replace('{*tail}', '*')] : [row.path];
   return paths.map(path => root + path.split('/').map((segment, index, segments) => {
     if (segment === '*key') return '*';
     if (!segment.startsWith(':')) return segment;
@@ -118,18 +127,18 @@ function checkEditorRoute(installation, row, route, original) {
     !route.effectivePolicies.includes(false), 'Editor validation ownership: ' + row.name);
 }
 
-const offlineApplication = () => previous.offlineApplication(previous.migratedDeclarations, true);
+const offlineApplication = () => previous.offlineApplication(migratedDeclarations, true);
 function reconcile(installation, runtime) {
   assert.equal(inventory.routes.length, 450);
   assert.equal(declarations.length, 90);
   assert.equal(new Set(declarations.map(row => coreRouteName(row.method, row.path))).size, 90);
   checkEditorFactories(installation);
   const registrations = new Map(apiRouteRegistrations({
-    declarations: previous.migratedDeclarations, configuration: installation.policyConfiguration,
+    declarations: migratedDeclarations, configuration: installation.policyConfiguration,
   }).map(entry => [entry.declaration.name, entry]));
-  assert.equal(registrations.size, 335);
+  assert.equal(registrations.size, 359);
   const selected = inventory.routes.filter(row => row.nativeBinding);
-  assert.equal(selected.length, 425);
+  assert.equal(selected.length, 449);
   const names = selected.map(row => row.name).sort();
   assert.deepEqual([...installation.scope.included].sort(), names, 'Page installation scope drift');
   // Superset controllers must actually preserve every selected action, including
@@ -182,18 +191,7 @@ function reconcile(installation, runtime) {
             runtime: { kind: 'native session/CSRF owner', csrf: row.csrf.effective },
           };
         }
-        assert(['FM-033', 'FM-034', 'FM-035'].includes(row.ownerTask), 'Missing browser binding: ' + row.name);
-        return {
-          ...base,
-          classification: 'owned-by-later-task',
-          owner: row.ownerTask,
-          reason: {
-            'FM-033': 'Datastream/attachment read and conditional streaming',
-            'FM-034': 'Multipart/staging/TUS upload and fallthrough',
-            'FM-035': 'Progress/socket/Companion protocol completion',
-          }[row.ownerTask],
-          runtime: null,
-        };
+        assert.fail('Missing browser binding: ' + row.name);
       }
       assert.equal(resolved.length, 1, 'Duplicate browser binding: ' + row.name);
       const route = resolved[0];
@@ -243,7 +241,7 @@ function reconcile(installation, runtime) {
           );
         } else assert.deepEqual(route.effectivePolicies, row.access.effectivePolicies);
       } else {
-        const declaration = previous.migratedDeclarations.find(
+        const declaration = migratedDeclarations.find(
           item => coreRouteName(item.method, item.path) === row.name
         );
         assert(declaration, 'Missing executable browser-operation declaration: ' + row.name);
@@ -254,7 +252,10 @@ function reconcile(installation, runtime) {
         assert.strictEqual(route.allSource ?? route.declaration.api, declaration, row.name);
         assert.deepEqual(route.effectivePolicies, registrations.get(row.name).effectivePolicies, row.name);
       }
+      const tus = row.source.export === 'resumableUploadRoutes';
+      if (tus) assert.equal(row.csrf.effective, 'apiProtect on ALL methods, including HEAD/OPTIONS');
       const expectedCsrf =
+        tus ? 'apiProtect' :
         row.source.export === 'savedGridRoutes' ? 'none' :
         row.source.export === 'authenticationRoutes'
           ? row.action === 'localLogin' || (row.action === 'logout' && row.method === 'post')
@@ -278,12 +279,20 @@ function reconcile(installation, runtime) {
       const rootContext = installation.routing.rootContext ?? '';
       const aliases = expectedUrls(row, rootContext);
       assert.deepEqual(route.paths.map(path => path.url).sort(), aliases, 'Browser source alias drift: ' + row.name);
-      const methods = row.method === 'all' ? METHODS :
+      const download = row.source.export === 'datastreamReadRoutes' && row.action === 'doAttachment';
+      const split = tus && row.path.endsWith('/:attachId');
+      if (download) {
+        assert.equal(route.declaration.head?.kind, 'none', row.name);
+        assert.equal(row.head.explicitTarget, coreRouteName('all', row.path), row.name);
+      }
+      const methods = download ? ['GET'] :
+        row.method === 'all' ? METHODS.filter(method => !split || method !== 'GET') :
         row.replacementTargets.map(target => target.method.toUpperCase());
       assert.deepEqual([...new Set(bindings.map(binding => binding.method))].sort(), [...methods].sort(),
         'Browser method drift: ' + row.name);
       for (const method of methods) {
         const concrete = bindings.filter(binding => binding.method === method);
+        if (tus || download) assert(concrete.every(binding => binding.kind === 'action'), row.name);
         const exclusion = ['GET', 'HEAD'].includes(method) ? exclusions.get(row.name) : undefined;
         const expected = exclusion ? expectedUrls(row, rootContext, exclusion) : aliases;
         assert.equal(concrete.length, aliases.length, 'Missing browser method: ' + row.name + ' ' + method);
@@ -318,8 +327,8 @@ function reconcile(installation, runtime) {
       };
     });
   assert.equal(rows.length, 220);
-  assert.equal(rows.filter(row => row.classification === 'migrated').length, 202);
-  assert.equal(rows.filter(row => row.classification === 'owned-by-later-task').length, 18);
+  assert.equal(rows.filter(row => row.classification === 'migrated').length, 220);
+  assert.equal(rows.filter(row => row.classification === 'owned-by-later-task').length, 0);
   for (const [collection, count] of [['savedGridRoutes', 7], ['emailTemplateRoutes', 17]])
     assert.equal(rows.filter(row => row.source.export === collection && row.classification === 'migrated' && row.owner === 'FM-030').length, count);
   assert.equal(rows.filter(row => row.originalOwner === 'FM-030').length, 75);
@@ -342,7 +351,10 @@ function reconcile(installation, runtime) {
             ? 'migrated: contained static assets after declared routes, before fallback'
             : row.name === 'core-page-not-found'
               ? 'migrated: shared branded page-not-found behind reserved namespaces'
-              : row.kind === 'mcp' ? 'extension-owned MCP operation' : 'owned-by-later-task',
+              : row.kind === 'mcp' ? 'extension-owned MCP operation'
+                : row.ownerTask === 'FM-034' ? 'migrated: multipart staging and cleanup'
+                  : row.ownerTask === 'FM-035' ? 'migrated: progress sockets and configured Companion transport'
+                    : 'owned-by-later-task',
       })),
     rows,
   };
@@ -361,7 +373,7 @@ async function main() {
     await f.close();
   }
 }
-module.exports = { offlineApplication, reconcile, declarations: previous.migratedDeclarations };
+module.exports = { offlineApplication, reconcile, declarations: migratedDeclarations };
 if (require.main === module)
   main().catch(error => {
     console.error(error);

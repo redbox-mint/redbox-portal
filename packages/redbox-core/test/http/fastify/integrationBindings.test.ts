@@ -54,7 +54,10 @@ describe('FM-027 production integration scope and bindings', () => {
     const deferred = inventory.routes.filter(
       (row: { kind: string; nativeBinding?: object }) => row.kind === 'api' && !row.nativeBinding
     );
-    assert.deepEqual(deferred.map((row: { ownerTask: string; method: string; path: string }) =>
+    assert.deepEqual(deferred, []);
+    const transferred = inventory.routes.filter((row: { kind: string; ownerTask: string }) =>
+      row.kind === 'api' && ['FM-033', 'FM-034'].includes(row.ownerTask));
+    assert.deepEqual(transferred.map((row: { ownerTask: string; method: string; path: string }) =>
       [row.ownerTask, row.method, row.path].join(' ')).sort(), [
       'FM-033 get /:branding/:portal/api/records/datastreams/:oid',
       'FM-033 get /:branding/:portal/api/records/datastreams/:oid/:datastreamId',

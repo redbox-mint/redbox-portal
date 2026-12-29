@@ -1,3 +1,6 @@
+import {
+  recordUploadController, recordUploadBrowserController, mutationUploadController, type ResumableControllerInput,
+} from '../../http/controllers/UploadControllers';
 import * as pages from '../../http/controllers/BrowserControllers';
 import { partyAdministrator } from '../../http/express/recordActions';
 import { getCacheEntryRepository } from '../../persistence/cache/runtime';
@@ -9,17 +12,13 @@ import { graphqlDiagnostic, GraphqlNamedQueryValidationError } from '../../servi
 import { SavedGridError } from '../../queries/savedGrid';
 import { Services as Reports } from '../../queries/Reports';
 import type { PortalApplicationContext } from './application';
-import { bindControllerFactory, defineController } from '../../http/controllers';
+import { bindControllerFactory } from '../../http/controllers';
 import * as c from '../../http/controllers/MutationControllers';
 import { portalReadHttpInputs, combineHttpInputs } from './readHttpPlan';
 import { portalReferenceHttpInputs } from './referenceHttpPlan';
 import { portalHttpPlan } from './httpPlan';
 import type { ConfiguredAction } from '../../http/actions/configuredActions';
-import type { FastifyRequest, FastifyReply } from 'fastify';
-import {
-  DatastreamController,
-  type DatastreamControllerInput,
-} from '../../http/controllers/webservice/DatastreamController';
+import type { DatastreamControllerInput } from '../../http/controllers/webservice/DatastreamController';
 
 /** Offline selections borrow initialized production owners at request time. */
 export function portalMutationHttpInputs(
@@ -110,23 +109,6 @@ export function portalMutationHttpInputs(
     actions: { actions, audit, log },
   };
 }
-type MutationUploadInput = c.ApiRecordMutationControllerInput & DatastreamControllerInput;
-class MutationUploadController extends c.ApiRecordMutationController {
-  private readonly uploads: DatastreamController;
-  constructor(input: MutationUploadInput) {
-    super(input);
-    this.uploads = new DatastreamController(input);
-  }
-  addDataStreams(request: FastifyRequest, reply: FastifyReply) {
-    return this.uploads.addDataStreams(request, reply);
-  }
-}
-const mutationUploadController = defineController({
-  name: c.apiRecordMutationController.name,
-  requires: ['portal-raw-http'],
-  actions: [...c.apiRecordMutationController.actions, 'addDataStreams'],
-  create: (input: MutationUploadInput) => new MutationUploadController(input),
-});
 export interface MutationJobOwners {
   readonly exports: c.ExportMutationControllerInput['exportJobs']['service'];
   readonly generation: c.GenerationControllerInput['generation'];
@@ -138,7 +120,8 @@ export function portalMutationControllers(
   actions: Readonly<Record<string, ConfiguredAction>>,
   jobs: MutationJobOwners,
   uploads?: DatastreamControllerInput,
-  surface?: pages.BrowserPageBinding
+  surface?: pages.BrowserPageBinding,
+  resumable?: ResumableControllerInput
 ) {
   const input = portalMutationHttpInputs(portal, actions),
     reads = portalReadHttpInputs(portal),
@@ -146,7 +129,7 @@ export function portalMutationControllers(
     metadata = portalHttpPlan(portal, {}).metadata;
   const combine = combineHttpInputs;
   const browserRecords = combine(
-    input.records,
+    combine(input.records, { downloads: reads.downloads }),
     combine(
       reads.records,
       combine(refs.form, {
@@ -165,7 +148,9 @@ export function portalMutationControllers(
       })
     )
   );
-  const apiRecords = combine(combine(combine(metadata, reads.records), input.records), input.harvest);
+  const apiRecords = combine(combine(combine(combine(metadata, reads.records), input.records), input.harvest), {
+    downloads: reads.downloads,
+  });
   // The write getters already expose the complete query and report services.
   // Select the remaining read ports explicitly so record audit never shadows user audit.
   const reportInputs = combine(input.queries, {
@@ -194,9 +179,13 @@ export function portalMutationControllers(
     uploads
       ? bindControllerFactory(mutationUploadController, combine(apiRecords, uploads))
       : bindControllerFactory(c.apiRecordMutationController, apiRecords),
-    surface
-      ? bindControllerFactory(pages.recordMutationBrowserController, combineHttpInputs(browserRecords, { browser: surface }))
-      : bindControllerFactory(c.recordMutationController, browserRecords),
+    resumable
+      ? surface
+        ? bindControllerFactory(recordUploadBrowserController, combine(combine(browserRecords, { browser: surface }), resumable))
+        : bindControllerFactory(recordUploadController, combine(browserRecords, resumable))
+      : surface
+        ? bindControllerFactory(pages.recordMutationBrowserController, combine(browserRecords, { browser: surface }))
+        : bindControllerFactory(c.recordMutationController, browserRecords),
     bindControllerFactory(c.partyImportController, input.party),
     surface
       ? bindControllerFactory(pages.exportReadBrowserController, combineHttpInputs(exportInput, { browser: surface }))

@@ -43,6 +43,7 @@ export class StaticOwnershipTable {
       implicitHead,
       rawTarget,
       canonicalOrigin,
+      selected: rawSelected,
     } of declarations) {
       const name = coreRouteName(source.method, source.path);
       const policies =
@@ -85,7 +86,7 @@ export class StaticOwnershipTable {
             : source.method === 'get' && implicitHead !== false
               ? ['GET', 'HEAD']
               : [source.method.toUpperCase()],
-        selected: selected.routes.includes(route),
+        selected: rawSelected || selected.routes.includes(route),
         phase: 'before-static',
         rawTarget,
         canonicalOrigin,
@@ -98,15 +99,16 @@ export class StaticOwnershipTable {
       });
     }
     for (const route of selected.routes) {
+      const previous = rows.get(route.declaration.name);
       const methods = selected.bindings
         .filter(binding => binding.route === route && binding.kind !== 'automatic-options')
         .map(binding => binding.method);
       rows.set(route.declaration.name, {
         route,
-        methods,
+        methods: previous?.fallsThrough ? [...new Set([...methods, 'HEAD'])] : methods,
         selected: true,
         phase: 'before-static',
-        fallsThrough: false,
+        fallsThrough: previous?.fallsThrough ?? false,
         matches: match(root + expressRuntimePath(route.declaration.path), { decode: false, sensitive: false }),
       });
     }
@@ -177,6 +179,14 @@ export class StaticOwnershipTable {
       effectiveCsrf: 'none',
       paths: [],
     };
+    for (const entry of this.entries)
+      if (
+        entry.route.declaration.action !== 'native' &&
+        entry.phase === 'before-static' &&
+        (entry.methods.includes('*') || entry.methods.includes(method)) &&
+        this.root + expressRuntimePath(entry.route.declaration.path).replace(/\/\*[\w]+$/, '/*') === path
+      )
+        entry.selected = true;
     // Native registrations have already passed the sealed core boundary. Their
     // own router still executes the handler; this records only static ownership.
     this.entries.unshift({

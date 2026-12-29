@@ -71,7 +71,57 @@ function target({ provider, declaration: { name, method, path, controller, actio
   return { provider, name, method, path, controller, action };
 }
 
-async function verifyInstallation(installation, migratedNames) {
+const byName = (a, b) => a.name.localeCompare(b.name);
+
+// Partition the independent FM-002 inventory before comparing it with the
+// compiled declarations. The two metadata pilots retain FM-019 attribution.
+function browserInventory(inventory) {
+  const native = inventory.routes.filter(row => row.nativeBinding);
+  const namesFor = tasks => native.filter(row => tasks.includes(row.nativeBinding.migratedBy))
+    .map(row => row.name).sort();
+  const migrated = namesFor(['FM-019', 'FM-023', 'FM-024', 'FM-025', 'FM-026', 'FM-027']);
+  const pageNames = namesFor(['FM-030', 'FM-031']);
+  const additions = namesFor(['FM-033', 'FM-034', 'FM-035']);
+  assert.equal(migrated.length, 335);
+  assert.equal(pageNames.length, 90);
+  assert.equal(additions.length, 24);
+  const all = [...migrated, ...pageNames, ...additions].sort();
+  assert.equal(new Set(all).size, 449, 'Duplicate or overlapping native targets');
+  assert.deepEqual(native.map(row => row.name).sort(), all, 'Unexpected native inventory group');
+
+  function family(source, task, count) {
+    const rows = inventory.routes.filter(row => row.source.export === source);
+    assert.equal(rows.length, count, source);
+    return rows.map(row => {
+      const { method, path, controller, action } = row.original;
+      const binding = row.nativeBinding;
+      assert.equal(row.provider, coreProvider, row.name);
+      assert.equal(row.name, coreRouteName(method, path), row.name);
+      assert.equal(row.ownerTask, task, row.name);
+      assert.equal(binding?.migratedBy, task, row.name);
+      assert.equal(binding.count, 1, row.name);
+      assert.equal(binding.factory, controller, row.name);
+      assert.equal(binding.action, action, row.name);
+      assert.equal(binding.declaration.export, task === 'FM-034' ? 'uploadDeclarations' : source, row.name);
+      return target({ provider: row.provider, declaration: { ...row.original, name: row.name } });
+    }).sort(byName);
+  }
+  const expectedOwners = {
+    downloads: family('datastreamReadRoutes', 'FM-033', 6),
+    uploads: family('datastreamWriteRoutes', 'FM-034', 1),
+    brandingUploads: family('brandingUploadRoutes', 'FM-034', 6),
+    resumableUploads: family('resumableUploadRoutes', 'FM-034', 4),
+    progress: [
+      ...family('progressOperationRoutes', 'FM-035', 6),
+      ...family('progressSocketGrantRoute', 'FM-035', 1),
+    ].sort(byName),
+  };
+  assert.deepEqual(Object.values(expectedOwners).flat().map(row => row.name).sort(), additions,
+    'F6 native names and source families disagree');
+  return { migrated, pageNames, expectedOwners };
+}
+
+async function verifyInstallation(installation, migratedNames, { pageNames, expectedOwners }, additions) {
   const providers = installation.providers.filter(provider => provider.name === mcpProvider);
   const declared = providers.flatMap(provider =>
     (provider.declaration.routes ?? []).map(declaration => target({ provider: provider.name, declaration })));
@@ -79,11 +129,22 @@ async function verifyInstallation(installation, migratedNames) {
     route.provider === mcpProvider || mcpTargets.some(([name]) => name === route.declaration.name)).map(target);
   const coreNames = installation.routePlan.routes.filter(route => route.provider === coreProvider)
     .map(route => route.declaration.name);
-  const uploads = installation.httpOwners.uploads.map(target);
-  const progress = installation.httpOwners.progress.map(target);
+  const owners = Object.fromEntries(Object.keys(expectedOwners).map(key =>
+    [key, installation.httpOwners[key].map(target)]));
+  const { uploads, progress } = owners;
+  const f6Declared = additions.map(route => target({
+    provider: coreProvider, declaration: { ...route, name: coreRouteName(route.method, route.path) },
+  })).sort(byName);
+  const f6Names = new Set(f6Declared.map(route => route.name));
+  const f6Selected = installation.routePlan.routes.filter(route => f6Names.has(route.declaration.name)).map(target);
+  const f6Bindings = installation.routePlan.bindings.filter(binding => f6Names.has(binding.route.declaration.name))
+    .map(binding => ({
+      ...target(binding.route), verb: binding.method, url: binding.path.url, kind: binding.kind,
+    }));
   const observed = {
     providers: providers.map(({ name, root, declaration }) => ({ name, root, apiVersion: declaration.apiVersion })),
-    declared, selected, uploads, progress, pages: !!installation.pages, coreNames,
+    declared, selected, ...owners, pages: !!installation.pages, coreNames,
+    migratedNames, pageNames, f6Declared, f6Selected, f6Bindings,
   };
   await fs.writeFile(path.join(root, '.tmp/playwright/logs/fastify-browser-scope.json'), JSON.stringify(observed, null, 2));
   assert.equal(providers.length, 1, 'Expected exactly one installed MCP provider');
@@ -94,6 +155,33 @@ async function verifyInstallation(installation, migratedNames) {
     for (const [name, method, path, action] of mcpTargets) {
       assert.deepEqual(routes.filter(route => route.name === name),
         [{ provider: mcpProvider, name, method, path, controller: 'McpController', action }], name);
+    }
+  }
+  assert.equal(pageNames.length, 90);
+  assert.equal(f6Declared.length, 24);
+  assert.deepEqual(f6Declared, Object.values(expectedOwners).flat().sort(byName), 'F6 inventory drift');
+  assert.deepEqual([...f6Selected].sort(byName), f6Declared, 'F6 selected targets');
+  for (const [key, rows] of Object.entries(owners))
+    assert.deepEqual([...rows].sort(byName), expectedOwners[key], 'Wrong native owners for ' + key);
+  const expectedCore = [...migratedNames, ...pageNames, ...f6Names].sort();
+  assert.equal(new Set(expectedCore).size, 449);
+  assert.deepEqual([...coreNames].sort(), expectedCore, 'Browser core scope drift');
+  for (const route of f6Declared)
+    assert(f6Bindings.some(row => row.name === route.name && row.kind === 'action' &&
+      (route.method === 'all' || row.verb === route.method.toUpperCase())), 'Missing action ' + route.name);
+  // Attachment GET and TUS share the controller and action. Verify the
+  // winning declaration for each verb, including HEAD on the resource.
+  for (const prefix of ['record', 'companion/record']) {
+    for (const suffix of ['', '/:attachId']) {
+      const path = '/:branding/:portal/' + prefix + '/:oid/attach' + suffix;
+      for (const verb of ['POST', 'PATCH', 'HEAD', 'GET']) {
+        const method = verb === 'GET' && suffix ? 'get' : 'all';
+        const matches = installation.routePlan.bindings.filter(binding =>
+          binding.method === verb && binding.route.declaration.path === path);
+        assert.equal(matches.length, 1, verb + ' ' + path);
+        assert.equal(matches[0].kind, 'action');
+        assert.equal(matches[0].route.declaration.name, coreRouteName(method, path), verb + ' ' + path);
+      }
     }
   }
   const names = new Set(coreNames);
@@ -108,6 +196,7 @@ async function verifyInstallation(installation, migratedNames) {
     assert(owners.some(route => route.provider === coreProvider && route.method === method &&
       route.path === path && route.name === coreRouteName(method, path)), 'Missing native owner ' + path);
   }
+  return f6Bindings.filter(row => row.kind === 'action');
 }
 
 async function main() {
@@ -133,14 +222,22 @@ async function main() {
     ...core('http/integrationRoutes').integrationDeclarations,
     core('api-routes/groups/records').getMetaRoute,
   ];
-  const inventory = require('../specs/fastify-migration/evidence/FM-002.inventory.json');
-  const expected = inventory.routes.filter(row => row.nativeBinding &&
-    !['FM-030', 'FM-031'].includes(row.nativeBinding.migratedBy)).map(row => row.name).sort();
+  const inventory = browserInventory(require('../specs/fastify-migration/evidence/FM-002.inventory.json'));
+  const expected = inventory.migrated;
   const migratedNames = migrated.map(route => coreRouteName(route.method, route.path)).sort();
   assert.equal(expected.length, 335);
   assert.equal(new Set(expected).size, expected.length);
   assert.deepEqual(migratedNames, expected, 'FM-028 declaration inventory drift');
-  const declarations = [...migrated, core('api-routes/groups/records').addDataStreamsRoute];
+  const { progressOperationRoutes, progressSocketGrantRoute } = core('http/progressRoutes');
+  const additions = [
+    ...core('http/datastreamRoutes').datastreamReadRoutes,
+    ...core('http/uploadRoutes').uploadDeclarations,
+    ...progressOperationRoutes,
+    progressSocketGrantRoute,
+  ];
+  const declarations = [...migrated, ...additions];
+  assert.equal(declarations.length, 359);
+  assert.equal(new Set(declarations.map(row => coreRouteName(row.method, row.path))).size, 359);
   let portal, host;
   try {
     portal = await createPortalFastifyApplication({
@@ -159,7 +256,7 @@ async function main() {
       http: { actions: undefined, declarations, pages: {}, progress: true, portals: ['rdmp'] },
     });
     const { data, providers, config, owner } = portal;
-    await verifyInstallation(portal.installation, migratedNames);
+    const actions = await verifyInstallation(portal.installation, migratedNames, inventory, additions);
     assert.equal(config.server.publicUrl, process.env.REDBOX_PUBLIC_URL);
     const ref = data.reference;
     const rootContext = config.server.rootContext;
@@ -263,10 +360,15 @@ async function main() {
     });
     await host.initialize();
     await host.activate();
+    const registrations = plan.resolved.registry.snapshot();
     await fs.writeFile(
       path.join(root, '.tmp/playwright/logs/fastify-registrations.json'),
-      JSON.stringify(plan.resolved.registry.snapshot(), null, 2)
+      JSON.stringify(registrations, null, 2)
     );
+    for (const { name, verb, url } of actions) {
+      assert.deepEqual(registrations.filter(row => row.method === verb && row.path === url),
+        [{ name, method: verb, path: url, kind: 'declarative' }], 'Activated route ' + verb + ' ' + url);
+    }
     log.info({ address: host.address(), publicUrl: config.server.publicUrl }, 'Fastify acceptance host ready.');
   } catch (error) {
     log.error(

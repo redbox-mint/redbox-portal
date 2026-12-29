@@ -1,5 +1,6 @@
 import type { GenerationUploadOwner } from './generationUploadOwner';
 import { bindAdminBodyView } from './adminBodies';
+import { bindResumableRequestView } from './resumableUploads';
 import { bindAssetRequestView } from './assetCookies';
 import { isOwnedReadStream } from './readStreams';
 import { bindGenerationUpload } from './generationUpload';
@@ -421,6 +422,7 @@ export function requestOwnership(owner: PersistenceOwner, generationUpload?: Gen
     bindMultipartRequestView(request, view);
     bindGenerationUpload(request, view, generationUpload);
     bindCompanionRequestView(request, reply, view);
+    bindResumableRequestView(request, reply, view);
     publicView(reply, 'reply');
     for (const transport of [request.raw, reply.raw, request.raw.socket]) publicView(transport, 'raw');
     contexts.set(request, bindAcceptedPersistenceContext(owner));

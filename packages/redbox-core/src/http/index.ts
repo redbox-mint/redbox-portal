@@ -32,6 +32,7 @@ export {
   type DatastreamControllerInput,
 } from './controllers/webservice/DatastreamController';
 export { ProgressController, progressController } from './controllers/ProgressController';
+export type { ProgressOperationInput } from './actions/progressOperations';
 export type { ProgressGrantInput } from './actions/progressGrant';
 
 export * from './controllers/ReferenceControllers';
@@ -73,3 +74,8 @@ export {
   type BrandingAssetControllerInput,
   type DynamicAssetControllerInput,
 } from './controllers/AssetControllers';
+
+export { datastreamReadRoutes } from './datastreamRoutes';
+export type { DatastreamReadInput } from './actions/datastreamReads';
+export * from './controllers/UploadControllers';
+export type { BrandingUploadInput } from './actions/brandingUploads';

@@ -2,12 +2,12 @@
   "formatVersion": 1,
   "counts": {
     "api": 230,
-    "migrated": 224,
+    "migrated": 230,
     "intentionalOverrides": 0,
-    "later": 6
+    "later": 0
   },
   "composition": {
-    "declarations": 335,
+    "declarations": 348,
     "controllers": 43
   },
   "rows": [
@@ -8105,10 +8105,29 @@
         "metadata": "complete operation equals the executable declaration-derived operation",
         "blueprint": true
       },
-      "classification": "owned-by-later-task",
+      "classification": "migrated",
       "owner": "FM-034",
-      "reason": "Complete multipart/staging/upload concurrency matrix (P5)",
-      "runtime": null
+      "runtime": {
+        "provider": "@researchdatabox/redbox-core",
+        "factory": "webservice/BrandingController",
+        "action": "uploadFace",
+        "bindings": [
+          {
+            "method": "PUT",
+            "path": "/portal/:branding([\\s\\S]+)/:portal([\\s\\S]+)/api/branding/draft/typeface/faces/:slot([\\s\\S]+)"
+          }
+        ],
+        "policies": [
+          "nocache",
+          "brandingandportal",
+          "iswebserviceauthenticated",
+          "brandactor",
+          "checkauth"
+        ],
+        "csrf": "apiProtect",
+        "validation": "same executable declaration object; response schemas remain documentation only",
+        "head": "not-applicable"
+      }
     },
     {
       "name": "core-http-post-e19554725619b5d9",
@@ -8126,10 +8145,29 @@
         "metadata": "complete operation equals the executable declaration-derived operation",
         "blueprint": true
       },
-      "classification": "owned-by-later-task",
+      "classification": "migrated",
       "owner": "FM-034",
-      "reason": "Complete multipart/staging/upload concurrency matrix (P5)",
-      "runtime": null
+      "runtime": {
+        "provider": "@researchdatabox/redbox-core",
+        "factory": "webservice/BrandingController",
+        "action": "logo",
+        "bindings": [
+          {
+            "method": "POST",
+            "path": "/portal/:branding([\\s\\S]+)/:portal([\\s\\S]+)/api/branding/logo"
+          }
+        ],
+        "policies": [
+          "nocache",
+          "brandingandportal",
+          "iswebserviceauthenticated",
+          "brandactor",
+          "checkauth"
+        ],
+        "csrf": "apiProtect",
+        "validation": "same executable declaration object; response schemas remain documentation only",
+        "head": "not-applicable"
+      }
     },
     {
       "name": "core-http-post-14f57981d058b2d8",
@@ -8147,10 +8185,29 @@
         "metadata": "complete operation equals the executable declaration-derived operation",
         "blueprint": true
       },
-      "classification": "owned-by-later-task",
+      "classification": "migrated",
       "owner": "FM-034",
-      "reason": "Complete multipart/staging/upload concurrency matrix (P5)",
-      "runtime": null
+      "runtime": {
+        "provider": "@researchdatabox/redbox-core",
+        "factory": "webservice/BrandingController",
+        "action": "favicon",
+        "bindings": [
+          {
+            "method": "POST",
+            "path": "/portal/:branding([\\s\\S]+)/:portal([\\s\\S]+)/api/branding/favicon"
+          }
+        ],
+        "policies": [
+          "nocache",
+          "brandingandportal",
+          "iswebserviceauthenticated",
+          "brandactor",
+          "checkauth"
+        ],
+        "csrf": "apiProtect",
+        "validation": "same executable declaration object; response schemas remain documentation only",
+        "head": "not-applicable"
+      }
     },
     {
       "name": "core-http-get-69c84656aeb2c939",
@@ -9128,10 +9185,29 @@
         "metadata": "complete operation equals the executable declaration-derived operation",
         "blueprint": true
       },
-      "classification": "owned-by-later-task",
+      "classification": "migrated",
       "owner": "FM-033",
-      "reason": "Complete datastream list/download authorization and streaming matrix (P5)",
-      "runtime": null
+      "runtime": {
+        "provider": "@researchdatabox/redbox-core",
+        "factory": "webservice/RecordController",
+        "action": "listDatastreams",
+        "bindings": [
+          {
+            "method": "GET",
+            "path": "/portal/:branding([\\s\\S]+)/:portal([\\s\\S]+)/api/records/datastreams/:oid([\\s\\S]+)"
+          }
+        ],
+        "policies": [
+          "nocache",
+          "brandingandportal",
+          "iswebserviceauthenticated",
+          "brandactor",
+          "checkauth"
+        ],
+        "csrf": "none",
+        "validation": "same executable declaration object; response schemas remain documentation only",
+        "head": "implicit"
+      }
     },
     {
       "name": "core-http-get-afb6928769c61a93",
@@ -9149,10 +9225,29 @@
         "metadata": "complete operation equals the executable declaration-derived operation",
         "blueprint": true
       },
-      "classification": "owned-by-later-task",
+      "classification": "migrated",
       "owner": "FM-033",
-      "reason": "Complete datastream list/download authorization and streaming matrix (P5)",
-      "runtime": null
+      "runtime": {
+        "provider": "@researchdatabox/redbox-core",
+        "factory": "webservice/RecordController",
+        "action": "getDataStream",
+        "bindings": [
+          {
+            "method": "GET",
+            "path": "/portal/:branding([\\s\\S]+)/:portal([\\s\\S]+)/api/records/datastreams/:oid([\\s\\S]+)/:datastreamId([\\s\\S]+)"
+          }
+        ],
+        "policies": [
+          "nocache",
+          "brandingandportal",
+          "iswebserviceauthenticated",
+          "brandactor",
+          "checkauth"
+        ],
+        "csrf": "none",
+        "validation": "same executable declaration object; response schemas remain documentation only",
+        "head": "implicit"
+      }
     },
     {
       "name": "core-http-post-82f94b3966e67137",
@@ -9170,10 +9265,29 @@
         "metadata": "complete operation equals the executable declaration-derived operation",
         "blueprint": true
       },
-      "classification": "owned-by-later-task",
+      "classification": "migrated",
       "owner": "FM-034",
-      "reason": "Complete multipart/staging/upload concurrency matrix (P5)",
-      "runtime": null
+      "runtime": {
+        "provider": "@researchdatabox/redbox-core",
+        "factory": "webservice/RecordController",
+        "action": "addDataStreams",
+        "bindings": [
+          {
+            "method": "POST",
+            "path": "/portal/:branding([\\s\\S]+)/:portal([\\s\\S]+)/api/records/datastreams/:oid([\\s\\S]+)"
+          }
+        ],
+        "policies": [
+          "nocache",
+          "brandingandportal",
+          "iswebserviceauthenticated",
+          "brandactor",
+          "checkauth"
+        ],
+        "csrf": "apiProtect",
+        "validation": "same executable declaration object; response schemas remain documentation only",
+        "head": "not-applicable"
+      }
     }
   ]
 }

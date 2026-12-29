@@ -1,18 +1,16 @@
-# Isolated Companion pilot (FM-021)
+# Companion and progress sockets (FM-035)
 
-This describes the optional Companion integration in the internal production
-Fastify composition. The executable still selects Express. FM-022/G2 and the
-remaining TUS/Companion conversion and provider gates are separate tasks.
+Express remains the public default. The Fastify composition supports progress
+and optional Companion on the same HTTP server. See [FM-035](evidence/FM-035.md)
+for the provider matrix and [FM-036](evidence/FM-036.md) for shutdown checks.
 
 ## Boundary and ownership
 
-`createPortalFastifyApplication` resolves the configured integration namespace and
-adds the non-replaceable `portal-raw-http` module when Companion is enabled. That
-module declares its domain dependencies, constructs the adapter during application
-initialization, and attaches it to the host's one HTTP server during preparation,
-before listening. Disabled mode constructs no Companion app, acquires no process
-singleton, adds no Companion route or upgrade handler, and keeps the configured
-namespace reserved against extension fallbacks.
+The production installation selects `portal-raw-http` for active raw owners.
+When enabled, Companion initializes before listening and borrows the host server.
+Disabled mode reserves its namespace without constructing a provider app,
+acquiring the process guard or registering a Companion upgrade owner. Progress
+and portal uploads can still operate independently.
 
 `http/integrations/companion` contains the provider loader, bounded logger,
 transfer/socket owner, canonical popup action and native-to-Express handoff.
@@ -25,7 +23,7 @@ never executes Express authentication, session or policy middleware.
 | HTTP server and listener                    | FastifyHost, one listen after preparation                                                                                                            | FastifyHost's single retained transport-close attempt                                                                                          |
 | Provider app and process guard              | CompanionUploads.initialize, at most once per process                                                                                                | portal-raw-http module; standalone callers register the same adapter directly as a persistence resource                                        |
 | Provider WS dispatcher                      | Companion.socket borrows an EventEmitter implementing its pinned server-event requirement                                                            | CompanionUploads detaches the bridge listeners; no second HTTP Server, parser or listener exists                                               |
-| Upgrade sockets                             | Same server's filtered upgrade listener; tracked transfer token (or existing bounded OAuth callback token shape) plus canonical Origin and readiness | CompanionUploads retains admitted sockets to drain deadline, then terminates; close removes only its own upgrade listener                      |
+| Upgrade sockets                             | Same server's filtered upgrade listener; tracked transfer token (or existing bounded OAuth callback token shape) plus canonical Origin and readiness | CompanionUploads retains admitted sockets to drain deadline, then terminates; close detaches its dispatcher registration                      |
 | HTTP/provider callbacks and transfer grants | Same host request lifetime, aliased onto the raw incoming request; public token/terminal/upload-start events                                         | Host and adapter join the same lease through response, disconnect, terminal event, connect timeout or documented deadline termination          |
 | Sessions and cookies                        | Native session plugin/store; provider borrows session data/save API                                                                                  | First raw write awaits the native session commit, including provider mutations; pending commit remains HTTP/application-owned after disconnect |
 | Domain, session and Mongo pools             | Existing production application modules                                                                                                              | Existing dependency-ordered application cleanup, retained across deadline/retry                                                                |
@@ -41,11 +39,11 @@ checks, canonical send-token generation and audit ordering for both transports.
 
 All HTTP entry points pass host admission, native parsing, session/authentication,
 trusted brand/portal selection, the retained configured policy chain and CSRF
-before provider dispatch. The committed Express adapter is retained in a separate
+before provider dispatch. The Express adapter runs in a separate
 process as the raw-HTTP oracle. Canonical popup/CORS/COOP, body, status, framing and
 representation headers are compared. Paths outside the selected integration only
 assert namespace exclusion. Unhandled provider paths reach the outer portal
-page fallback, whose body/header parity belongs to the later page conversion.
+page fallback.
 
 ## Why Express remains
 
@@ -54,7 +52,7 @@ page fallback, whose body/header parity belongs to the later page conversion.
 | express 5.3.0 and its Request/Response types                             | Companion 7.3.0 returns an Express app and requires real Express request/response prototypes, routing, query parsing and response helpers. One private boundary app establishes these prototypes; it has no portal routes or security middleware. |
 | Companion's express-interceptor, cookie-parser and Grant Express adapter | Provider OAuth callback responses, provider token cookies and OAuth session state. Replacing these internals is outside the public app/socket/emitter API.                                                                                        |
 | express-session / connect-redis in Companion's package graph             | Companion's published standalone/package dependencies; the Fastify adapter starts neither. The portal native Mongo session store remains the only selected store. Redis and periodic-ping options are explicitly refused.                         |
-| Existing first-party Express host and unrelated adapters                 | Retained development oracle/executable until cutover; they are outside FM-021. They are not mounted into Fastify by this integration.                                                                                                             |
+| Existing first-party Express host and unrelated adapters                 | Retained development oracle/executable until cutover; they are outside the provider boundary. They are not mounted into Fastify by this integration.                                                                                                             |
 
 Provider defaults remain those of the
 pinned release. Optional URL-import configuration is explicitly forwarded by both
@@ -84,18 +82,25 @@ Verify the retained unlistened server and the native EventEmitter independently.
 Keep metrics disabled and check that success and error use the same upload-start
 token. Recheck the logging module digest and transfer grant controls.
 
-Transfer grants, callback tokens, progress sockets and sessions retain the current
-process-affinity topology. No cross-replica transfer continuity or in-process
-restart is claimed. Tests use a real Companion URL transfer into a disposable
-external TUS endpoint and the real production portal; full institutional OAuth,
-portal TUS callback conversion and remaining FM-036 routes are not qualified here.
+## Routing and affinity
 
-The historical baseline returned 404 for the direct Grant entry under a nonempty
-implicit root: Grant matches originalUrl against server.path without implicitPath.
-The retained production test characterizes that existing status. Its outer
-Express page fallback returns an empty 404, while the native pilot fallback
-returns the generic portal JSON 404; that page response is not a provider route
-and remains part of the later page/fallback conversion. Recheck
-native persistence of real provider logout mutations. This excludes an external
-OAuth exchange or repairs to that pre-existing path behavior. Resolve it in the remaining
-Companion route/provider qualification before release.
+The shared dispatcher selects Engine.IO by raw prefix and Companion by parsed
+namespace. Unknown or ambiguous upgrades close. Check canonical Origin on
+polling, existing session IDs and upgrades. Keep grants, polling, upgrades,
+callbacks and reconnects on the issuing process. Mongo sessions do not move
+active transfers between replicas. Progress reconnects need fresh one-use
+30-second grants. Companion can reconnect to a retained transfer on that process.
+
+## Provider constraints
+
+Keep `testDynamicOauthCredentials` disabled. For callbacks with Origin, use
+`Sec-Fetch-Mode: navigate`. The provider rejects missing mode and CORS in
+that context. Test callback consumption against the rotated login session and
+reject replay. An HTTP 101 alone does not establish a usable callback socket.
+Check a valid UUID, matching pong and normal close.
+
+Direct Grant entry under a nonempty implicit root retains a 404 because Grant
+matches originalUrl against server.path without implicitPath. Absolute-form
+connect/callback HTTP requests also retain 404. Keep popup origins and redirects
+canonical. Test provider clients against disposable upstreams. Institutional
+OAuth and external provider availability remain outside this evidence.

@@ -90,11 +90,34 @@ describe('FM-002 source-derived routes and identities', () => {
     assert.equal(keys.filter(name => name.includes('/api/')).length, 178);
   });
 
-  it('keeps the 335 FM-028 selections separate from page-enabled factories', () => {
+  it('separates the 348 G3 selections from the complete browser installation', () => {
     const selected = inventory.routes.filter(row => row.nativeBinding);
-    assert.equal(selected.length, 425);
-    assert.equal(selected.filter(row => row.kind === 'api').length, 224);
-    assert.equal(selected.filter(row => !['FM-030', 'FM-031'].includes(row.nativeBinding.migratedBy)).length, 335);
+    assert.equal(inventory.routes.length, 450);
+    assert.equal(selected.length, 449);
+    assert.deepEqual(inventory.routes.filter(row => !row.nativeBinding).map(row => row.source.export), ['csrfTokenRoute']);
+    assert.equal(selected.filter(row => row.kind === 'api').length, 230);
+    const operations = selected.filter(row => !['FM-030', 'FM-031'].includes(row.nativeBinding.migratedBy));
+    assert.equal(operations.length, 359);
+    const g3 = operations.filter(row => row.ownerTask !== 'FM-035' &&
+      (row.ownerTask !== 'FM-033' || row.kind === 'api'));
+    assert.equal(g3.length, 348);
+    assert.equal(g3.filter(row => row.kind === 'api').length, 230);
+    assert.equal(g3.filter(row => !['FM-033', 'FM-034'].includes(row.ownerTask)).length, 335);
+    for (const [name, count, task] of [
+      ['datastreamReadRoutes', 6, 'FM-033'], ['datastreamWriteRoutes', 1, 'FM-034'],
+      ['brandingUploadRoutes', 6, 'FM-034'], ['resumableUploadRoutes', 4, 'FM-034'],
+      ['progressOperationRoutes', 6, 'FM-035'], ['progressSocketGrantRoute', 1, 'FM-035'],
+    ]) {
+      const rows = operations.filter(row => row.source.export === name);
+      assert.equal(rows.length, count, name);
+      for (const row of rows) {
+        assert.equal(row.ownerTask, task, row.name);
+        assert.equal(row.nativeBinding.migratedBy, task, row.name);
+        assert.equal(row.nativeBinding.count, 1, row.name);
+        assert.deepEqual(row.nativeBinding.effectivePolicies, row.access.effectivePolicies, row.name);
+        assert.equal(g3.includes(row), task === 'FM-034' || row.kind === 'api', row.name);
+      }
+    }
     for (const [name, count] of [['pageRoutes', 41], ['pageRootRoute', 1], ['authenticationRoutes', 9],
       ['brandingDeliveryRoutes', 8], ['fontDeliveryRoute', 1], ['dynamicAssetRoutes', 6],
       ['savedGridRoutes', 7], ['emailTemplateRoutes', 17]]) {
@@ -162,7 +185,7 @@ describe('FM-002 source-derived routes and identities', () => {
     }
   });
 
-  it('keeps all translation wildcard methods and the deferred datastream tail', () => {
+  it('keeps all translation wildcard methods and both native alternatives for the optional datastream tail', () => {
     const translations = inventory.routes.filter(row => row.original.path.endsWith('/:key*'));
     assert.deepEqual(translations.map(row => row.method + ' ' + row.action).sort(),
       ['delete deleteEntry', 'get getEntry', 'post setEntry', 'post setEntryApp']);
@@ -170,7 +193,29 @@ describe('FM-002 source-derived routes and identities', () => {
     const tails = inventory.routes.filter(row => row.original.path.endsWith('/datastream*'));
     assert.equal(tails.length, 1);
     assert.equal(tails[0].ownerTask, 'FM-033');
-    assert(!tails[0].nativeBinding);
+    const [tail] = tails;
+    assert.equal(tail.method, 'get');
+    assert.equal(tail.path, '/:branding/:portal/record/:oid/datastream{*tail}');
+    assert.equal(tail.controller, 'RecordController');
+    assert.equal(tail.action, 'getDataStream');
+    assert.equal(tail.head.behavior, 'implicit-get');
+    assert.equal(tail.nativeBinding.family.export, 'recordReadController');
+    assert.equal(tail.nativeBinding.combined.export, 'recordUploadController');
+    assert.equal(tail.nativeBinding.browserCombined.export, 'recordUploadBrowserController');
+    const { translateRoutePath } = require(path.join(core, 'http/fastify/routes.ts'));
+    const paths = translateRoutePath(tail.original.path);
+    assert.deepEqual(paths.map(item => item.template).sort(), [
+      '/:branding/:portal/record/:oid/datastream', '/:branding/:portal/record/:oid/datastream*',
+    ]);
+    assert.deepEqual(paths.filter(item => item.wildcard).map(item => item.wildcard),
+      [{ name: 'tail', required: false }]);
+    const api = inventory.routes.filter(row => row.source.export === 'datastreamReadRoutes' && row.kind === 'api');
+    assert.deepEqual(api.map(row => row.action).sort(), ['getDataStream', 'listDatastreams']);
+    for (const row of api) {
+      assert.equal(row.controller, 'webservice/RecordController');
+      assert.equal(row.nativeBinding.family.export, 'apiRecordReadController');
+      assert.equal(row.nativeBinding.combined.export, 'mutationUploadController');
+    }
   });
 
   it('keeps browser guards distinct from registered API metadata', () => {
@@ -614,6 +659,16 @@ describe('FM-002 source-derived routes and identities', () => {
     assert.equal(attachments.length, 2);
     for (const route of attachments) {
       const tus = inventory.routes.find(other => other.name === route.head.explicitTarget);
+      assert.equal(route.method, 'get');
+      assert.equal(route.original.headBehavior, 'fallthrough');
+      assert.match(route.head.behavior, /falls through to TUS ALL/);
+      assert.equal(route.nativeBinding.effectiveCsrf, 'none');
+      assert.equal(route.head.explicitTarget, identity('all', route.path));
+      assert.equal(tus.method, 'all');
+      assert.equal(tus.path, route.path);
+      assert.equal(tus.nativeBinding.effectiveCsrf, 'apiProtect');
+      assert.equal(tus.nativeBinding.family.export, 'recordUploadController');
+      assert.equal(tus.nativeBinding.browserCombined.export, 'recordUploadBrowserController');
       assert.equal(tus.source.export, 'resumableUploadRoutes');
       assert.match(tus.csrf.effective, /ALL methods/);
       assert.equal(tus.ownerTask, 'FM-034');
@@ -851,6 +906,12 @@ describe('FM-002 source-derived routes and identities', () => {
       'http/integrations/companion/actions.ts',
       'http/actions/recordMetadata.ts',
       'http/actions/datastreamUpload.ts',
+      'http/actions/datastreamReads.ts',
+      'http/datastreamRoutes.ts',
+      'http/uploadRoutes.ts',
+      'http/progressRoutes.ts',
+      'http/controllers/UploadControllers.ts',
+      'http/controllers/ProgressController.ts',
       'http/actions/progressGrant.ts',
       'authentication/Accounts.ts',
       'middleware/requestLifetime.ts',

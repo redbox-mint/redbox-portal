@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { Agent, createServer, request as httpRequest, type RequestListener } from 'node:http';
+import { Agent, METHODS, createServer, request as httpRequest, type RequestListener } from 'node:http';
 import { once } from 'node:events';
 import path from 'node:path';
 import express from 'express';
@@ -8,7 +8,12 @@ import { nothingLogger } from '@researchdatabox/sails-ng-common';
 import inject from 'light-my-request';
 import { parse, type Token } from 'path-to-regexp';
 import fastify, { type HTTPMethods } from 'fastify';
-import { inventory, inventoryRegistration, productionInventoryOrder } from './inventory-fixture';
+import { datastreamReadRoutes } from '../../../dist/http/express/datastreamReads';
+import { portalHttpPolicies } from '../../../dist/application/portal/httpPolicies';
+import { portalHttpOwnerDeclarations } from '../../../dist/http/express/ownedRoutes';
+import { StaticOwnershipTable } from '../../../dist/http/fastify/staticOwnership';
+import { isResumableUpload } from '../../../dist/http/fastify/resumableUploads';
+import { inventory, inventoryDispatchRegistrations, inventoryRegistration, productionInventoryOrder } from './inventory-fixture';
 import { getMergedApiRoutes, registerCoreApiRoutes } from '../../../dist/api-routes/route-registry';
 import { validateApiRouteRequest } from '../../../dist/api-routes/validation';
 import { updateMetaRoute } from '../../../dist/api-routes/groups/records';
@@ -245,14 +250,10 @@ function visibleParams(
   return result;
 }
 
-/** Two attachment resources intentionally have GET ownership plus an ALL/TUS
- * owner for the other methods. Fuse only those inventoried pairs into a single
- * native ALL resource, with a GET action probe; every source identity is kept.
- */
+// Keep both source declarations. The native composer decides which concrete
+// methods survive, independently of the Express router below.
 function inventoryTable() {
   const ordered = productionInventoryOrder();
-  const getOwners = new Map<string, RouteRegistration>();
-  const registrationFor = inventoryRegistration;
   const fallthrough = ordered.filter(
     row => row.head.behavior === 'policies then next(); falls through to TUS ALL handler'
   );
@@ -267,37 +268,23 @@ function inventoryTable() {
     assert.equal(get.action, 'doAttachment');
     assert.equal(all.source.export, 'resumableUploadRoutes');
     assert.equal(all.name, get.name.replace('core-http-get-', 'core-http-all-'));
-    getOwners.set(all.name, registrationFor(get));
   }
-  const registrations = ordered.filter(row => !fallthrough.includes(row)).map(registrationFor);
-  assert.equal(getOwners.size, 2);
-  assert.equal(registrations.length, 448);
-  assert.equal(new Set(registrations.map(route => route.declaration.name)).size, 448);
-  assert.deepEqual(
-    new Set([
-      ...registrations.map(route => route.declaration.name),
-      ...[...getOwners.values()].map(route => route.declaration.name),
-    ]),
-    new Set(inventory.routes.map(row => row.name))
-  );
-  // Keep GET-owned HEAD implicit, as the source does. Composition must preserve
-  // its position beside GET rather than inventing a separately declared policy.
-  return { registrations, getOwners };
+  const registrations = inventoryDispatchRegistrations(ordered);
+  assert.equal(registrations.length, 450);
+  assert.deepEqual(new Set(registrations.map(route => route.declaration.name)),
+    new Set(inventory.routes.map(row => row.name)));
+  return registrations;
 }
 
 async function fixture(
   input: string | readonly RouteRegistration[],
   prefix = '',
-  getOwners: ReadonlyMap<string, RouteRegistration> = new Map(),
   legacyOrder = false,
   intended: readonly RoutePrecedence[] = [],
   guardProbe: 'deny-protected' | 'observe-only' = 'deny-protected',
   includeIgnoredTail = false
 ) {
   const registrations = typeof input === 'string' ? [registration(input)] : input;
-  const describeAction = (route: RouteRegistration, method: string) =>
-    (method === 'GET' || route.declaration.method === 'head' ? getOwners.get(route.declaration.name) : undefined) ??
-    route;
   const result = (route: RouteRegistration, params: Record<string, unknown>, query: unknown, url: string) => ({
     ...(typeof input === 'string' ? {} : { route: route.declaration.name }),
     params: visibleParams(params, expressRuntimePath(route.declaration.path), includeIgnoredTail),
@@ -324,17 +311,36 @@ async function fixture(
       ),
     ],
   });
+  // Only paired attachment probes need the production pre-static guard chain.
+  const continuations = registrations.filter(route => route.declaration.head?.kind === 'none' &&
+    route.declaration.action === 'doAttachment');
+  for (const get of continuations) {
+    const actions = composition.bindings.filter(item => item.route.declaration.path === get.declaration.path);
+    assert.equal(actions.length, METHODS.length, get.declaration.name);
+    for (const method of METHODS) {
+      const expected = method === 'GET' ? get.declaration.name : get.declaration.name.replace('-get-', '-all-');
+      assert.deepEqual(actions.filter(item => item.method === method).map(item => [item.route.declaration.name, item.kind]),
+        [[expected, 'action']], method + ' ' + get.declaration.path);
+    }
+  }
+  const ownership = continuations.length ? new StaticOwnershipTable(
+    portalHttpOwnerDeclarations({ server: { rootContext: prefix }, companion: { enabled: false, route: '/companion' } })
+      .filter(owner => owner.headFallsThrough && continuations.some(item => item.declaration.path === owner.route.path)),
+    portalHttpPolicies(), prefix, composition, []
+  ) : undefined;
   const old = express();
   old.set('query parser', 'extended');
   let expressCalls = 0;
   let expressRoute: string | undefined;
   let expressGuard: string | undefined;
   let expressGuardCalls = 0;
+  let previousExpressGuard: string | undefined;
   const router = express.Router();
   for (const route of [...registrations].sort(
     (a, b) => Number(b.declaration.method === 'head') - Number(a.declaration.method === 'head')
   ))
-    router[route.declaration.method](expressRuntimePath(route.declaration.path), (request, reply) => {
+    router[route.declaration.method](expressRuntimePath(route.declaration.path), (request, reply, next) => {
+      previousExpressGuard = expressGuard;
       expressGuard = route.declaration.name;
       expressGuardCalls++;
       if (guardProbe === 'deny-protected' && route.declaration.access.kind !== 'public') {
@@ -346,10 +352,16 @@ async function fixture(
         reply.status(405).end();
         return;
       }
-      const owner = describeAction(route, request.method);
+      // Retained Express runs GET policies before the attachment handler
+      // calls next() on HEAD. The following ALL layer owns the response.
+      if (request.method === 'HEAD' && route.declaration.method === 'get' &&
+          datastreamReadRoutes.some(item => item.path === route.declaration.path &&
+            'headBehavior' in item && item.headBehavior === 'fallthrough') &&
+          registrations.some(item => item.declaration.method === 'all' && item.declaration.path === route.declaration.path))
+        return next();
       expressCalls++;
-      expressRoute = owner.declaration.name;
-      reply.json(result(owner, request.params, request.query, request.originalUrl));
+      expressRoute = route.declaration.name;
+      reply.json(result(route, request.params, request.query, request.originalUrl));
     });
   old.use(prefix || '/', router);
   old.use((_request, reply) => reply.status(404).json({ error: 'not-found' }));
@@ -360,23 +372,33 @@ async function fixture(
   let fastifyRoute: string | undefined;
   let fastifyGuard: string | undefined;
   let fastifyGuardCalls = 0;
+  let previousFastifyGuard: string | undefined;
+  const deny = (route: RouteRegistration) => {
+    previousFastifyGuard = fastifyGuard;
+    fastifyGuard = route.declaration.name;
+    fastifyGuardCalls++;
+    return guardProbe === 'deny-protected' && route.declaration.access.kind !== 'public';
+  };
   composition.install(
     current,
     {
       action: declaration => request => {
-        const owner = describeAction(
-          { provider: 'differential', declaration: declaration as RouteRegistration['declaration'] },
-          request.method
-        );
+        const owner = { provider: 'differential', declaration: declaration as RouteRegistration['declaration'] };
         fastifyCalls++;
         fastifyRoute = owner.declaration.name;
         return result(owner, request.params as Record<string, unknown>, request.query, request.url);
       },
     },
-    async (binding, _request, reply) => {
-      fastifyGuard = binding.route.declaration.name;
-      fastifyGuardCalls++;
-      if (guardProbe === 'deny-protected' && binding.route.declaration.access.kind !== 'public') reply.code(403).send();
+    async (binding, request, reply) => {
+      if (ownership && request.method === 'HEAD' && isResumableUpload(request))
+        for (const owner of ownership.select(request)) {
+          if (owner.binding.route === binding.route) break;
+          if (owner.fallsThrough && deny(owner.binding.route)) {
+            reply.code(403).send();
+            return;
+          }
+        }
+      if (deny(binding.route)) reply.code(403).send();
     }
   );
   await current.ready();
@@ -435,6 +457,8 @@ async function fixture(
       fastifyGuard,
       expressGuardCalls,
       fastifyGuardCalls,
+      previousExpressGuard,
+      previousFastifyGuard,
     }),
     async close() {
       agent.destroy();
@@ -454,6 +478,8 @@ function assertGuards(
     after.expressGuardCalls - before.expressGuardCalls,
     label + ': guard count'
   );
+  if (after.expressGuardCalls - before.expressGuardCalls > 1)
+    assert.equal(after.previousFastifyGuard, after.previousExpressGuard, label + ': preceding guard identity');
   if (after.expressGuardCalls !== before.expressGuardCalls)
     assert.equal(after.fastifyGuard, after.expressGuard, label + ': guard identity');
 }
@@ -532,7 +558,7 @@ describe('FM-010 isolated declaration dispatch and malformed capture controls', 
   for (const row of inventory.routes)
     it(`observes ${row.method} ${row.path} (${row.name})`, async () => {
       const registration = inventoryRegistration(row);
-      const f = await fixture([registration], '', new Map(), false, [], 'observe-only');
+      const f = await fixture([registration], '', false, [], 'observe-only');
       try {
         const method = row.method === 'all' ? 'GET' : row.method.toUpperCase() as HTTPMethods;
         const methods = new Set<HTTPMethods>([method]);
@@ -601,17 +627,17 @@ describe('FM-010 complete inventory route-set differential', function () {
   const crossings = crossingUrls();
   assert(crossings.length > 0, 'Expected concrete inventory crossings');
   for (const prefix of ['', '/research/v6'])
-    it(`rejects the unresolved complete table in native mode, root=${prefix || '/'}`, async () => {
+    it(`rejects native priority that contradicts the complete Express table, root=${prefix || '/'}`, async () => {
       await assert.rejects(
-        fixture(table.registrations, prefix, table.getOwners, false),
-        /route collision|route overlap|cannot retain winner/
+        fixture(table, prefix, false),
+        /cannot retain winner/
       );
     });
   for (const prefix of ['', '/research/v6'])
     describe(`all 450 source declarations together, root=${prefix || '/'}`, () => {
       let f: Awaited<ReturnType<typeof fixture>>;
       before(async () => {
-        f = await fixture(table.registrations, prefix, table.getOwners, true);
+        f = await fixture(table, prefix, true);
       });
       after(async () => {
         await f?.close();
@@ -751,7 +777,7 @@ describe('FM-010 generated crossing guard differential in every composition mode
               if (reverse) routes.reverse();
               let f: Awaited<ReturnType<typeof fixture>>;
               try {
-                f = await fixture(routes, prefix, new Map(), legacyOrder);
+                f = await fixture(routes, prefix, legacyOrder);
               } catch (error) {
                 assert.match(String(error), /route collision|route overlap/);
                 outcomes.rejected++;
@@ -835,7 +861,7 @@ describe('FM-010 all-method route overlap matrix', () => {
                 if (reverse) routes.reverse();
                 let f: Awaited<ReturnType<typeof fixture>>;
                 try {
-                  f = await fixture(routes, prefix, new Map(), legacyOrder);
+                  f = await fixture(routes, prefix, legacyOrder);
                 } catch (error) {
                   assert.match(String(error), /route overlap|route collision/);
                   outcomes.rejected++;
@@ -904,7 +930,7 @@ describe('FM-010 declared HEAD ownership with identical access metadata', () => 
               if (reverse) routes.reverse();
               let f: Awaited<ReturnType<typeof fixture>>;
               try {
-                f = await fixture(routes, prefix, new Map(), legacyOrder);
+                f = await fixture(routes, prefix, legacyOrder);
               } catch (error) {
                 assert.match(String(error), /route collision|route overlap|cannot retain winner/);
                 outcomes.rejected++;
@@ -939,7 +965,7 @@ describe('FM-010 review regressions', () => {
       it(`validates OPTIONS-only malformed captures on GET/HEAD misses, legacy=${legacyOrder}, root=${prefix || '/'}`, async () => {
         const source = registration('/submit/:id');
         const route = { ...source, declaration: { ...source.declaration, method: 'options' as const } };
-        const f = await fixture([route], prefix, new Map(), legacyOrder);
+        const f = await fixture([route], prefix, legacyOrder);
         try {
           for (const method of ['GET', 'HEAD'] as const)
             for (const target of ['%ZZ', '%', '%E0%A4', 'Value', 'A%2FB']) {
@@ -983,7 +1009,6 @@ describe('FM-010 review regressions', () => {
             },
           ],
           prefix,
-          new Map(),
           legacyOrder,
           [
             {
@@ -1011,7 +1036,7 @@ describe('FM-010 review regressions', () => {
         }
       });
       it(`matches required root wildcards only with actual captured data, legacy=${legacyOrder}, root=${prefix || '/'}`, async () => {
-        const f = await fixture([registration('/*tail')], prefix, new Map(), legacyOrder);
+        const f = await fixture([registration('/*tail')], prefix, legacyOrder);
         try {
           for (const target of new Set([
             '/',
@@ -1052,7 +1077,7 @@ describe('FM-010 review regressions', () => {
             if (reverse) routes.reverse();
             let f: Awaited<ReturnType<typeof fixture>>;
             try {
-              f = await fixture(routes, prefix, new Map(), legacyOrder);
+              f = await fixture(routes, prefix, legacyOrder);
             } catch (error) {
               assert.match(String(error), /route collision|route overlap/);
               return;
@@ -1094,7 +1119,7 @@ describe('FM-010 review regressions', () => {
         ...registration(routePath),
         declaration: { ...registration(routePath).declaration, name: index ? 'later' : 'earlier' },
       }));
-      const f = await fixture(routes, prefix, new Map(), true, [
+      const f = await fixture(routes, prefix, true, [
         {
           name: 'legacy-crossing',
           reason: 'Retain the earlier legacy edit resource at the crossed form resource.',
@@ -1225,7 +1250,7 @@ describe('FM-010 review regressions', () => {
           }));
           if (reverse) {
             await assert.rejects(
-              fixture(routes.reverse(), prefix, new Map(), false, [
+              fixture(routes.reverse(), prefix, false, [
                 {
                   name: 'translation-priority',
                   reason: 'The specific translation entry precedes the general translation key fallback.',
@@ -1237,7 +1262,7 @@ describe('FM-010 review regressions', () => {
             );
             return;
           }
-          const f = await fixture(routes, prefix, new Map(), false, [
+          const f = await fixture(routes, prefix, false, [
             {
               name: 'translation-priority',
               reason: 'The specific translation entry precedes the general translation key fallback.',
@@ -1252,14 +1277,14 @@ describe('FM-010 review regressions', () => {
             assert.equal(actual.statusCode, expected.statusCode);
             assert.equal(actual.headers.allow, expected.allow);
             assert.deepEqual(f.calls(), {
-              expressCalls: method === 'OPTIONS' ? 0 : 1,
-              fastifyCalls: method === 'OPTIONS' ? 0 : 1,
+              expressCalls: method === 'OPTIONS' ? 0 : 1, fastifyCalls: method === 'OPTIONS' ? 0 : 1,
               expressRoute: method === 'OPTIONS' ? undefined : 'wildcard',
               fastifyRoute: method === 'OPTIONS' ? undefined : 'wildcard',
               expressGuard: method === 'OPTIONS' ? undefined : 'wildcard',
               fastifyGuard: method === 'OPTIONS' ? undefined : 'wildcard',
-              expressGuardCalls: method === 'OPTIONS' ? 0 : 1,
-              fastifyGuardCalls: method === 'OPTIONS' ? 0 : 1,
+              previousExpressGuard: undefined,
+              previousFastifyGuard: undefined,
+              expressGuardCalls: method === 'OPTIONS' ? 0 : 1, fastifyGuardCalls: method === 'OPTIONS' ? 0 : 1,
             });
             if (method === 'GET') {
               assert.deepEqual(actual.json(), expected.json());
@@ -1459,21 +1484,32 @@ describe('FM-010 each declared inventory precedence against Express', function (
   const report = JSON.parse(
     readFileSync(path.join(root, 'support/specs/fastify-migration/evidence/FM-010.overlaps.json'), 'utf8')
   );
-  assert.equal(coreRoutePrecedence.length, 248);
-  assert.equal(new Set(coreRoutePrecedence.map(entry => entry.name)).size, 248);
+  const promoted = new Set([
+    'legacy.core-http-get-394ddcf5e5780223.over.core-http-all-394ddcf5e5780223',
+    'legacy.core-http-get-2f0b097b7c4390c0.over.core-http-all-2f0b097b7c4390c0',
+  ]);
+  const splitCounts = { accepted: 0, rejected: 0, dispatches: 0 };
+  assert.equal(coreRoutePrecedence.length, 250);
+  assert.equal(new Set(coreRoutePrecedence.map(entry => entry.name)).size, 250);
   assert.equal(report.length, 250);
   for (const override of coreRoutePrecedence)
     for (const reverse of [false, true])
       for (const legacyOrder of [false, true])
         for (const prefix of ['', '/research/v6'])
           it(`${override.name}, reverse=${reverse}, legacy=${legacyOrder}, root=${prefix || '/'}`, async () => {
-            const routes = [rows.get(override.winner)!, rows.get(override.over)!].map(inventoryRegistration);
+            const routes = inventoryDispatchRegistrations([rows.get(override.winner)!, rows.get(override.over)!]);
+            const split = promoted.has(override.name);
             if (reverse) routes.reverse();
             let f: Awaited<ReturnType<typeof fixture>>;
             try {
-              f = await fixture(routes, prefix, new Map(), legacyOrder);
+              f = await fixture(routes, prefix, legacyOrder);
             } catch (error) {
               assert.match(String(error), /cannot retain winner|route collision|requires explicit ownership/);
+              if (split) {
+                assert(reverse, 'Forward attachment precedence must compose');
+                assert.match(String(error), /cannot retain winner.*declaration order/);
+                splitCounts.rejected++;
+              }
               counts.rejected++;
               return;
             }
@@ -1481,6 +1517,42 @@ describe('FM-010 each declared inventory precedence against Express', function (
             accepted.add(override.name);
             try {
               const witness = report.find((entry: { name: string }) => entry.name === override.name).witness;
+              if (split) {
+                assert(!reverse, 'Reversed attachment precedence must fail');
+                splitCounts.accepted++;
+                // Keep the protected corpus below. Also let both real Express
+                // layers advance so a denial cannot hide incorrect dispatch.
+                const probe = await fixture(routes, prefix, legacyOrder, [], 'observe-only');
+                try {
+                  for (const method of ['GET', 'HEAD', 'OPTIONS', 'POST', 'PUT', 'PATCH', 'DELETE', 'PROPFIND'] as const) {
+                    const url = prefix + witness;
+                    const before = probe.calls();
+                    const [expected, actual] = await Promise.all([probe.original(url, method), probe.migrated(url, method)]);
+                    const after = probe.calls();
+                    const label = override.name + ' ' + method + ' ' + url;
+                    const owner = method === 'GET' ? override.winner : override.over;
+                    assert.equal(expected.statusCode, 200, label);
+                    assert.equal(actual.statusCode, expected.statusCode, label);
+                    assert.equal(actual.allow, expected.allow, label);
+                    assert.equal(actual.body, expected.body, label);
+                    assertGuards(before, after, label);
+                    assert.equal(after.expressGuardCalls - before.expressGuardCalls, method === 'HEAD' ? 2 : 1, label);
+                    if (method === 'HEAD') {
+                      assert.equal(expected.body, '', label);
+                      assert.equal(after.previousExpressGuard, override.winner, label);
+                    }
+                    assert.equal(after.expressGuard, owner, label);
+                    assert.equal(after.expressCalls - before.expressCalls, 1, label);
+                    assert.equal(after.fastifyCalls - before.fastifyCalls, 1, label);
+                    assert.equal(after.expressRoute, owner, label);
+                    assert.equal(after.fastifyRoute, owner, label);
+                    splitCounts.dispatches++;
+                    counts.comparisons++;
+                  }
+                } finally {
+                  await probe.close();
+                }
+              }
               const targets = new Set<string>([witness, witness.toUpperCase(), '/', '//']);
               for (const route of routes)
                 for (const tokens of alternatives(parse(expressRuntimePath(route.declaration.path)).tokens)) {
@@ -1544,7 +1616,8 @@ describe('FM-010 each declared inventory precedence against Express', function (
       new Set(coreRoutePrecedence.map(override => override.name)),
       'every declared override must have an accepted, HTTP-compared composition'
     );
-    assert.equal(counts.accepted + counts.rejected, coreRoutePrecedence.length * 8);
+    assert.equal(counts.accepted + counts.rejected, 2000);
+    assert.deepEqual(splitCounts, { accepted: 8, rejected: 8, dispatches: 64 });
     process.stdout.write(
       `FM-010 declared overrides: ${coreRoutePrecedence.length} individually covered, ${counts.accepted} accepted / ${counts.rejected} rejected compositions, ${counts.comparisons} HTTP comparisons.\n`
     );
@@ -1639,7 +1712,7 @@ describe('FM-010 round-6 narrowed composition regressions', () => {
     });
 });
 
-// Exercise every inventoried wildcard identity, including the deferred datastream
+// Exercise every inventoried wildcard identity, including the migrated datastream
 // owner. Unlike the older broad corpus, this gate includes its ignored tail.
 describe('FM-031 wildcard request-target differential', function () {
   this.timeout(30000);
@@ -1661,7 +1734,7 @@ describe('FM-031 wildcard request-target differential', function () {
       describe(`${route.declaration.name} root=${rootContext || '<empty>'}`, () => {
         let f: Awaited<ReturnType<typeof fixture>>;
         before(async () => {
-          f = await fixture([route], rootContext, new Map(), false, [], 'observe-only', true);
+          f = await fixture([route], rootContext, false, [], 'observe-only', true);
         });
         after(async () => f?.close());
         const runtime = expressRuntimePath(route.declaration.path);

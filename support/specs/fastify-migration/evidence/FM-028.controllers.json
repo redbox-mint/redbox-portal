@@ -645,16 +645,19 @@
     },
     {
       "factory": "webservice/RecordController",
-      "input": "ApiRecordMutationControllerInput",
+      "input": "MutationUploadInput",
       "inputFields": [
         "audit",
         "calendarTimeZone",
         "contextVariables",
+        "datastream",
+        "downloads",
         "forms",
         "harvest",
         "log",
         "maxRows",
         "maxSearchRows",
+        "multipart",
         "publicUrl",
         "recordTypes",
         "records",
@@ -674,6 +677,8 @@
       "exposedActions": [
         "getMeta",
         "updateMeta",
+        "listDatastreams",
+        "getDataStream",
         "listRecords",
         "listDeletedRecords",
         "getRecordAudit",
@@ -696,10 +701,21 @@
         "addRoleView",
         "removeRoleView",
         "harvest",
-        "legacyHarvest"
+        "legacyHarvest",
+        "addDataStreams"
       ],
-      "moduleRequirements": [],
+      "moduleRequirements": [
+        "portal-raw-http"
+      ],
       "classes": [
+        {
+          "name": "MutationUploadController",
+          "file": "packages/redbox-core/src/http/controllers/UploadControllers.ts",
+          "lines": 10,
+          "methods": [
+            "addDataStreams"
+          ]
+        },
         {
           "name": "ApiRecordMutationController",
           "file": "packages/redbox-core/src/http/controllers/MutationControllers.ts",
@@ -727,8 +743,10 @@
         {
           "name": "ApiRecordReadController",
           "file": "packages/redbox-core/src/http/controllers/ReadControllers.ts",
-          "lines": 59,
+          "lines": 65,
           "methods": [
+            "listDatastreams",
+            "getDataStream",
             "listRecords",
             "listDeletedRecords",
             "getRecordAudit",
@@ -751,7 +769,7 @@
     },
     {
       "factory": "RecordController",
-      "input": "RecordMutationControllerInput",
+      "input": "RecordUploadControllerInput",
       "inputFields": [
         "audit",
         "calendarTimeZone",
@@ -759,6 +777,7 @@
         "dashboardConfig",
         "dashboardTypes",
         "delivery",
+        "downloads",
         "formAccess",
         "forms",
         "log",
@@ -767,6 +786,7 @@
         "publicUrl",
         "recordTypes",
         "records",
+        "resumable",
         "returnFields",
         "returnMetadataOnSave",
         "reusableFormDefinitions",
@@ -792,6 +812,9 @@
         "getDashboardWorkflowSettings",
         "getDashboardViewSettings",
         "getForm",
+        "doAttachment",
+        "getAttachments",
+        "getDataStream",
         "getRecordList",
         "getDeletedRecordList",
         "getMeta",
@@ -810,8 +833,18 @@
         "destroyDeletedRecord",
         "stepTo"
       ],
-      "moduleRequirements": [],
+      "moduleRequirements": [
+        "portal-raw-http"
+      ],
       "classes": [
+        {
+          "name": "RecordUploadController",
+          "file": "packages/redbox-core/src/http/controllers/UploadControllers.ts",
+          "lines": 10,
+          "methods": [
+            "doAttachment"
+          ]
+        },
         {
           "name": "RecordMutationController",
           "file": "packages/redbox-core/src/http/controllers/MutationControllers.ts",
@@ -830,8 +863,12 @@
         {
           "name": "RecordReadController",
           "file": "packages/redbox-core/src/http/controllers/ReadControllers.ts",
-          "lines": 86,
+          "lines": 112,
           "methods": [
+            "attachmentNotFound",
+            "doAttachment",
+            "getAttachments",
+            "getDataStream",
             "getRecordList",
             "getDeletedRecordList",
             "getMeta",
@@ -1435,12 +1472,13 @@
     },
     {
       "factory": "webservice/BrandingController",
-      "input": "ApiBrandingControllerInput",
+      "input": "ApiBrandingUploadControllerInput",
       "inputFields": [
         "audit",
         "branding",
         "defaultImage",
-        "log"
+        "log",
+        "uploads"
       ],
       "exposedActions": [
         "config",
@@ -1454,10 +1492,25 @@
         "publish",
         "restore",
         "rollback",
-        "history"
+        "history",
+        "uploadFace",
+        "logo",
+        "favicon"
       ],
-      "moduleRequirements": [],
+      "moduleRequirements": [
+        "portal-raw-http"
+      ],
       "classes": [
+        {
+          "name": "ApiBrandingUploadController",
+          "file": "packages/redbox-core/src/http/controllers/UploadControllers.ts",
+          "lines": 14,
+          "methods": [
+            "uploadFace",
+            "logo",
+            "favicon"
+          ]
+        },
         {
           "name": "ApiBrandingController",
           "file": "packages/redbox-core/src/http/controllers/IntegrationControllers.ts",
@@ -1481,12 +1534,13 @@
     },
     {
       "factory": "BrandingAppController",
-      "input": "BrandingAppControllerInput",
+      "input": "BrandingAppUploadControllerInput",
       "inputFields": [
         "audit",
         "branding",
         "defaultImage",
-        "log"
+        "log",
+        "uploads"
       ],
       "exposedActions": [
         "resetDraft",
@@ -1501,10 +1555,25 @@
         "versionPreview",
         "publish",
         "restore",
-        "rollback"
+        "rollback",
+        "uploadFace",
+        "logo",
+        "favicon"
       ],
-      "moduleRequirements": [],
+      "moduleRequirements": [
+        "portal-raw-http"
+      ],
       "classes": [
+        {
+          "name": "BrandingAppUploadController",
+          "file": "packages/redbox-core/src/http/controllers/UploadControllers.ts",
+          "lines": 14,
+          "methods": [
+            "uploadFace",
+            "logo",
+            "favicon"
+          ]
+        },
         {
           "name": "BrandingAppController",
           "file": "packages/redbox-core/src/http/controllers/IntegrationControllers.ts",

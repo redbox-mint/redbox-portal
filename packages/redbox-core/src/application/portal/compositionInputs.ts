@@ -25,10 +25,11 @@ export type ProductionExtensionResolutionOptions = Required<ExtensionResolutionV
   readonly namespaceConfiguration: ProductionNamespaceConfiguration;
 };
 export type ProductionControllerHostOptions = Required<
-  Omit<ControllerHostOptions, 'mcp' | 'security' | 'routing' | 'rawUploadInput' | 'pageNotFound' | 'staticAsset'>
+  Omit<ControllerHostOptions, 'mcp' | 'security' | 'routing' | 'rawUploadInput' | 'brandingUploadInput' | 'pageNotFound' | 'staticAsset'>
 > & {
   readonly mcp: ControllerHostOptions['mcp'];
   readonly rawUploadInput: ControllerHostOptions['rawUploadInput'];
+  readonly brandingUploadInput: ControllerHostOptions['brandingUploadInput'];
   readonly pageNotFound: ControllerHostOptions['pageNotFound'];
   readonly staticAsset: ControllerHostOptions['staticAsset'];
   readonly routing: ProductionRoutingOptions;

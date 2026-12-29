@@ -262,12 +262,10 @@ and dependencies satisfy the criteria below. Express remains the public default.
 
 ## P4 — Browser, pages and assets
 
-The [refreshed F5 handoff](evidence/FM-032.md#refreshed-f5-acceptance)
-supersedes the historical P4 verdict. Express remains the public default.
-Local Chromium passed 178/178 on Express and 177/178 on Fastify. F25 still
-fails during attachment creation. The [local Core CI profile](evidence/FM-032.md#cumulative-core-verification) passed.
-Keep FM-029–032 and G0–G4 open for the joint
-F5/F6 landing pending FM-034, the complete rerun and earlier gates.
+The [F5 handoff](evidence/FM-032.md#refreshed-f5-acceptance) records the
+F25 attachment creation failure that led to FM-034. Keep FM-029–032 and
+G0–G4 open through the joint rerun. Require both F25 scenarios in the full
+Express and Fastify browser runs on the same F6 inputs.
 
 - [ ] **FM-029 — Implement page and response helpers.**
   - Dependencies: G2; relevant P3 response helpers.
@@ -298,6 +296,12 @@ F5/F6 landing pending FM-034, the complete rerun and earlier gates.
     and relevant failures/skips are resolved rather than hidden by retries.
 
 ## P5 — Complete streams and integrations
+
+F6 keeps Express as the public default. Review the [download](evidence/FM-033.md),
+[upload](evidence/FM-034.md) and [socket](evidence/FM-035.md) contracts against
+the [raw boundary inventory and rerun procedure](evidence/FM-036.md).
+FM-033–036 and G5 remain open pending final integrated results and earlier gates.
+Keep the full Core discovery and browser suites alongside focused provider runs.
 
 - [ ] **FM-033 — Complete datastream delivery.**
   - Dependencies: G2, FM-024.

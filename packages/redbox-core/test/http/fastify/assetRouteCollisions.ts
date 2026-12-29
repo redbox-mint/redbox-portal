@@ -5,6 +5,9 @@ import { mkdir, rm, writeFile, readFile, utimes } from 'node:fs/promises';
 import path from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { referenceProductionFixture, referenceOrigin } from './referenceProductionFixture';
+import { retainedDatastreamExpress } from './retainedDatastreamExpress';
+import { retainedUploadExpress } from './retainedUploadExpress';
+import { retainedProgressExpress } from './retainedProgressExpress';
 import { retainedAssetExpress } from './retainedAssetExpress';
 import { oidcFixture } from './oidcFixture';
 import { availablePort } from './authenticationFixture';
@@ -127,8 +130,12 @@ export function declareAssetRouteCollisions(wire: typeof assetWire, normalize: (
         const deviations: { name: string; express: Wire; native: Wire }[] = [];
         before(async () => {
           const retained = await retainedAssetExpress();
+          const owners: { install(): () => void; close(): Promise<void> }[] = [retained];
           let provider: Awaited<ReturnType<typeof oidcFixture>> | undefined;
           try {
+            owners.push(await retainedDatastreamExpress());
+            owners.push(await retainedUploadExpress());
+            owners.push(await retainedProgressExpress());
             provider = await oidcFixture();
             const port = await availablePort();
             const origin = 'http://127.0.0.1:' + port;
@@ -146,7 +153,21 @@ export function declareAssetRouteCollisions(wire: typeof assetWire, normalize: (
               const f = await referenceProductionFixture(
                 native,
                 profile.policy,
-                native ? undefined : () => retained.install(),
+                native ? undefined : () => {
+                  const restores: (() => void)[] = [];
+                  const restore = (): void => {
+                    const next = restores.pop();
+                    if (!next) return;
+                    try { next(); } finally { restore(); }
+                  };
+                  try {
+                    for (const owner of owners) restores.push(owner.install());
+                    return restore;
+                  } catch (error) {
+                    restore();
+                    throw error;
+                  }
+                },
                 {
                   declarations: audit.declarations,
                   pages,
@@ -275,7 +296,7 @@ export function declareAssetRouteCollisions(wire: typeof assetWire, normalize: (
           } finally {
             // close also restores request stubs when Express preparation failed.
             try {
-              await retained.close();
+              await Promise.all(owners.map(owner => owner.close()));
             } finally {
               await provider?.close();
             }
@@ -344,6 +365,8 @@ export function declareAssetRouteCollisions(wire: typeof assetWire, normalize: (
               if ([401, 403].includes(express!.status))
                 assert.equal(native!.status, express!.status, 'retained authentication/authorization denial');
             }
+            if (['FM-033', 'FM-034', 'FM-035'].includes(c.row.ownerTask))
+              assert.deepEqual(native, express, 'Selected transport matches retained Express');
             if (c.row.controller === 'webservice/RecordSchemaController') {
               assert.deepEqual(native, express, 'schema instances and framing match without normalization');
               if (c.method === 'GET' && String(native!.headers['content-type']).includes('problem+json')) {

@@ -21,7 +21,7 @@ describe('FM-031 complete production asset bindings', function () {
   it('closes all 15 asset entries and the contained static boundary', () => {
     const report = audit.reconcile(fixture.portal.installation);
     assert.deepEqual(report.counts, {
-      browserAndIntegration: 220, migrated: 202, intentionalOverrides: 0, expressOnly: 0, later: 18,
+      browserAndIntegration: 220, migrated: 220, intentionalOverrides: 0, expressOnly: 0, later: 0,
     });
     assert.deepEqual(report.assetCounts, {
       declarations: 15,

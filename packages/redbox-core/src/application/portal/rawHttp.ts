@@ -1,3 +1,6 @@
+import { firstValueFrom } from 'rxjs';
+import { BrandingModel } from '../../model/storage/BrandingModel';
+import { ResumableUploads } from '../../http/actions/resumableUploads';
 import type { Server } from 'node:http';
 import type { ApplicationModule } from '../Application';
 import type { PortalApplicationContext } from './application';
@@ -10,13 +13,15 @@ import { CompanionUploads, companionOptions } from '../../http/integrations/comp
 export class PortalRawHttp implements ApplicationModule {
   multipart!: StreamingMultipart;
   sockets!: ProgressSockets;
+  resumable!: ResumableUploads;
   companion?: CompanionUploads;
   private isReady = () => false;
   private authenticate?: (credential: ProgressCredential) => Promise<AuthenticatedActor | false>;
   constructor(
     private readonly portal: PortalApplicationContext,
     readonly upload: boolean,
-    readonly progress: boolean
+    readonly progress: boolean,
+    readonly tus = false
   ) {}
   async initialize(): Promise<void> {
     const { data, config, owner } = this.portal;
@@ -27,6 +32,47 @@ export class PortalRawHttp implements ApplicationModule {
         fields: 100,
         fieldSize: 1024 * 1024,
       });
+    if (this.tus) {
+      const stagingConfiguration = data.disks.get().getStagingDiskConfig();
+      this.resumable = new ResumableUploads({
+        disk: data.disks.get().stagingDisk(),
+        records: data.records.get(),
+        maxSize: config.record.maxUploadSize,
+        maxChunkSize: config.record.attachments.maxChunkSize,
+        origins: [new URL(config.server.publicUrl).origin],
+        rootContext: config.server.rootContext,
+        log: this.portal.log,
+        ...(stagingConfiguration.driver === 'fs'
+          ? {
+              stagingFilesystem: {
+                root: stagingConfiguration.config.root,
+                reserveBytes: config.record.diskSpaceThreshold,
+              },
+            }
+          : {}),
+        authorizePending: async context => {
+          if (!context.actor) return false;
+          const brand = Object.assign(new BrandingModel(), context.brand);
+          const types = await firstValueFrom(data.reference.types.get().getAll(brand));
+          for (const type of types) {
+            const step = await firstValueFrom(data.reference.workflows.get().getFirst(type));
+            if (
+              step &&
+              (await data.records.get().hasCreateAccess(
+                brand,
+                { ...context.actor },
+                context.actor.roles.map(role => ({ ...role })),
+                type.packageType,
+                step.name
+              ))
+            )
+              return true;
+          }
+          return false;
+        },
+        audit: (actor, action, context) => data.users.get().addUserAuditEvent({ ...actor }, action, context),
+      });
+    }
     if (this.progress)
       this.sockets = new ProgressSockets({
         owner,
@@ -68,14 +114,21 @@ export class PortalRawHttp implements ApplicationModule {
   }
   quiesce(): void {
     this.multipart?.quiesce();
+    this.resumable?.quiesce();
     this.sockets?.quiesce();
     this.companion?.quiesce();
   }
   async drain(options: { deadline?: number } = {}): Promise<void> {
-    await Promise.all([this.multipart?.drain(), this.sockets?.drain(), this.companion?.drain(options)]);
+    await Promise.all([
+      this.multipart?.drain(),
+      this.resumable?.drain(),
+      this.sockets?.drain(),
+      this.companion?.drain(options),
+    ]);
   }
   async close(): Promise<void> {
     await this.multipart?.close();
+    await this.resumable?.close();
     await this.sockets?.close();
     await this.companion?.close();
   }

@@ -23,7 +23,10 @@ import { coreRouteName, type ApiRouteSource } from '../../../src/http/fastify/ro
 import type { ResolvedPortalInstallation } from '../../../src/application/portal/installation';
 import { addDataStreamsRoute, updateMetaRoute } from '../../../src/api-routes/groups/records';
 import { deletedRecordSessionListRoute } from '../../../src/api-routes/groups/deleted-records';
-import { progressSocketGrantRoute } from '../../../src/http/express/progressOperations';
+import { progressOperationRoutes, progressSocketGrantRoute } from '../../../src/http/progressRoutes';
+import { brandingUploadRoutes, resumableUploadRoutes } from '../../../src/http/uploadRoutes';
+import { datastreamReadRoutes } from '../../../src/http/datastreamRoutes';
+import { assertOwnedHttpClosed } from './ownedCleanup';
 import { queryExplorerRoutes, recordGraphqlRoutes, recordSchemaReadRoutes } from '../../../src/http/readRoutes';
 import { mutationDeclarations } from '../../../src/http/mutationRoutes';
 import { integrationDeclarations } from '../../../src/http/integrationRoutes';
@@ -148,7 +151,10 @@ function checkSelection(plan: ResolvedPortalInstallation, declarations: readonly
   }
   const targets = {
     uploads: [addDataStreamsRoute],
-    progress: [progressSocketGrantRoute],
+    downloads: datastreamReadRoutes,
+    brandingUploads: brandingUploadRoutes,
+    resumableUploads: resumableUploadRoutes,
+    progress: [...progressOperationRoutes, progressSocketGrantRoute],
     metadataUpdates: [updateMetaRoute],
     guardedReads: [deletedRecordSessionListRoute, ...queryExplorerRoutes, ...recordGraphqlRoutes],
     schemaReads: recordSchemaReadRoutes,
@@ -160,6 +166,9 @@ function checkSelection(plan: ResolvedPortalInstallation, declarations: readonly
   assert.deepEqual(Object.keys(plan.httpOwners).sort(), Object.keys(targets).sort());
   for (const [key, rows] of Object.entries(targets)) {
     const expected = routes.filter(route => !route.effectivePolicies.includes(false) &&
+      // Attachment GET and TUS ALL share doAttachment.
+      (key !== 'downloads' || route.declaration.method !== 'all') &&
+      (key !== 'resumableUploads' || route.declaration.method === 'all') &&
       rows.some(row => row.controller === route.declaration.controller && row.action === route.declaration.action));
     const actual = Object.entries(plan.httpOwners).find(([name]) => name === key)?.[1];
     assert(actual);
@@ -548,6 +557,16 @@ export async function referenceProductionFixture(
         await host.stop();
       } finally {
         await portal.application.stop();
+      }
+      if ('installation' in portal) {
+        await assertOwnedHttpClosed(host, owner);
+        const multipart = portal.installation.raw?.multipart;
+        if (multipart) {
+          for (const key of ['pending', 'cleanup']) {
+            const entries: unknown = Reflect.get(multipart, key);
+            assert(entries instanceof Set && entries.size === 0, key);
+          }
+        }
       }
       assert.equal(persistenceStatus(owner).pools, 0);
     };

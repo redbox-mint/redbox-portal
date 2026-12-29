@@ -1,3 +1,5 @@
+import { apiBrandingUploadController, brandingAppUploadController } from '../../http/controllers/UploadControllers';
+import type { BrandingUploadInput } from '../../http/actions/brandingUploads';
 import { brandingAssetController } from '../../http/controllers/AssetControllers';
 import * as pages from '../../http/controllers/BrowserControllers';
 import { GraphqlNamedQueryExecutionError } from '../../services/named-query/owned-execution';
@@ -91,7 +93,8 @@ export function portalIntegrationControllers(
   cache: BrandingDeliveryCache,
   defaultImage: DefaultImage,
   surface?: pages.BrowserPageBinding,
-  delivery?: { readonly delivery: import('../../pages/brandingDelivery').BrandingDelivery }
+  delivery?: { readonly delivery: import('../../pages/brandingDelivery').BrandingDelivery },
+  uploads?: BrandingUploadInput
 ) {
   const input = portalIntegrationHttpInputs(portal, defaultImage),
     combine = combineHttpInputs;
@@ -103,8 +106,12 @@ export function portalIntegrationControllers(
     surface
       ? bindControllerFactory(pages.vocabularyBrowserController, combineHttpInputs(vocabulary, { browser: surface }))
       : bindControllerFactory(c.vocabularyController, vocabulary),
-    bindControllerFactory(c.apiBrandingController, input.branding),
-    bindControllerFactory(c.brandingAppController, input.branding),
+    uploads
+      ? bindControllerFactory(apiBrandingUploadController, combine(input.branding, { uploads }))
+      : bindControllerFactory(c.apiBrandingController, input.branding),
+    uploads
+      ? bindControllerFactory(brandingAppUploadController, combine(input.branding, { uploads }))
+      : bindControllerFactory(c.brandingAppController, input.branding),
     delivery
       ? bindControllerFactory(brandingAssetController, combine(input.branding, delivery))
       : bindControllerFactory(c.brandingController, input.branding),
