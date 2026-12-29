@@ -333,10 +333,17 @@ test('saves and submits in the same editor when optional contributor fields are 
 
     await title.fill('Contributor submit edit');
     const submit = page.waitForRequest(isUpdate);
+    const provenance = page.waitForResponse(response =>
+      new URL(response.url()).pathname === `${prefix}/record/${oid}/generation-provenance`
+    );
     const active = await save(page, 'Activate', 'PUT', oid, { waitForReload: true });
     expect(await (await submit).headerValue('if-match')).toBe(version);
     expect(active.workflow.stage).toBe('active');
     expect((await records.findOne({ redboxOid: oid }))?.metadata.contributor_ci).toEqual(contributor);
+    // The reloaded form still needs its record while fetching provenance.
+    const provenanceResponse = await provenance;
+    expect(provenanceResponse.ok()).toBeTruthy();
+    expect(await provenanceResponse.finished()).toBeNull();
   } finally {
     await forms.deleteOne({ name: formName });
     await records.deleteOne({ redboxOid: oid });

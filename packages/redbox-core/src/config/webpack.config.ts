@@ -95,7 +95,11 @@ export const webpack: WebpackConfig = {
                         // Compile scss files referenced in entry file to css files.
                         test: /\.(sa|sc|c)ss$/,
                         exclude: /\.\.\/angular/,
-                        use: [{ loader: MiniCssExtractPlugin.loader, options: { publicPath: 'auto' } }, "css-loader", "sass-loader"],
+                        use: [
+                            { loader: MiniCssExtractPlugin.loader, options: { publicPath: 'auto' } },
+                            "css-loader",
+                            { loader: "sass-loader", options: { implementation: require('redbox-sass') } },
+                        ],
                         include: [path.resolve(topDir, './assets/styles'), path.resolve(topDir, './assets/default/default/styles')]
                     },
                     {

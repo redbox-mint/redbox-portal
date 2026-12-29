@@ -1,4 +1,5 @@
 import { EventEmitter } from 'node:events';
+import { createRequire } from 'node:module';
 import * as lifetime from '../../src/middleware/requestLifetime';
 import { expect } from 'chai';
 import express from 'express';
@@ -15,6 +16,8 @@ import {
   persistenceReady,
 } from '../../src/persistence/runtime';
 import { createDomainFixture } from '../services/testHelper';
+
+const signature = createRequire(require.resolve('express-session'))('cookie-signature') as { sign(value: string, secret: string): string };
 
 const deferred = () => {
   let resolve!: () => void;
@@ -40,7 +43,6 @@ function storedSession() {
     authenticated: false,
     data: null,
   });
-  const signature = require('cookie-signature') as { sign(value: string, secret: string): string };
   return { store, cookie: `connect.sid=${encodeURIComponent('s:' + signature.sign(sid, 'request-lifetime-fixture'))}` };
 }
 
@@ -588,7 +590,6 @@ describe('HTTP controller lifetime during persistence shutdown', () => {
             defer(() => destroy(id, callback));
           };
         }
-        const signature = require('cookie-signature') as { sign(value: string, secret: string): string };
         const cookie = `connect.sid=${encodeURIComponent('s:' + signature.sign(sid, 'request-lifetime-fixture'))}`;
         const f = await fixture(
           app,
@@ -755,7 +756,6 @@ describe('HTTP controller lifetime during persistence shutdown', () => {
           );
         });
       };
-      const signature = require('cookie-signature') as { sign(value: string, secret: string): string };
       const cookie = `connect.sid=${encodeURIComponent('s:' + signature.sign('fixture-loading-session', 'request-lifetime-fixture'))}`;
       const f = await fixture(
         app,
@@ -792,7 +792,6 @@ describe('HTTP controller lifetime during persistence shutdown', () => {
     store.get = () => {
       throw marker;
     };
-    const signature = require('cookie-signature') as { sign(value: string, secret: string): string };
     const cookie = `connect.sid=${encodeURIComponent('s:' + signature.sign('fixture-session', 'request-lifetime-fixture'))}`;
     let written = false,
       dispatched = false;

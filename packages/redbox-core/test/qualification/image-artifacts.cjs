@@ -17,8 +17,8 @@ test('production image contains standalone exports, EJS views and every Angular 
   const { PageArtifacts } = require('@researchdatabox/redbox-core/http/express');
   const coreRequire = createRequire(require.resolve('@researchdatabox/redbox-core/http/express'));
   const storageRequire = createRequire(require.resolve('@researchdatabox/sails-hook-redbox-storage-mongo/extension'));
-  assert.equal(coreRequire('mongodb/package.json').version, '7.10.0');
-  assert.equal(storageRequire('mongodb/package.json').version, '7.10.0');
+  assert.equal(coreRequire('mongodb/package.json').version, '7.10.1');
+  assert.equal(storageRequire('mongodb/package.json').version, '7.10.1');
   // GridFS uses the pool owner's driver with IDs created in the storage hook.
   // A stale nested lock entry previously installed BSON 6 beside BSON 7.
   assert.doesNotThrow(() => coreRequire('mongodb').BSON.serialize({ id: new (storageRequire('mongodb').ObjectId)() }));
