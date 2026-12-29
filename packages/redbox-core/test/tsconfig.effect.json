@@ -8,7 +8,8 @@
     "./services/figshare-v2/**/*.ts",
     "./services/oni-v2/**/*.ts",
     "./services/OniService.test.ts",
+    "./services/OniService.owned.test.ts",
     "./services/raid-v2/**/*.ts",
-    "./services/RaidService.test.ts"
+    "./services/RaidService.owned.test.ts"
   ]
 }
