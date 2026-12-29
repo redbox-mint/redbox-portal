@@ -583,7 +583,7 @@ jobs:
           when: always
           command: |
             test -s coverage/mocha-express/lcov.info
-            python3 -I - <<'PYTHON'
+            python3 -I - \<<'PYTHON'
             import xml.etree.ElementTree as ET
             root = ET.parse('.tmp/junit/backend-mocha-express/backend-mocha.xml').getroot()
             matches = [case for case in root.findall('testcase')
