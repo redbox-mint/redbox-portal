@@ -186,7 +186,10 @@
     "minimatch@>=7 <11": "11.0.13",
     "unzipper": "0.12.5",
     "cross-spawn": "7.1.2",
-    "ws": "8.23.1"
+    "ws": "8.23.1",
+    "parse5@>=7 <9": "8.1.1",
+    "semver@7": "7.8.6",
+    "cron-parser@5": "5.10.1"
   },
   "devDependencies": {
     "@tsconfig/node24": "24.0.6",
