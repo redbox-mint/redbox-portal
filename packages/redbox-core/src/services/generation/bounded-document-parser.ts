@@ -24,6 +24,9 @@ export function startBoundedDocumentParser(script: string, addressSpaceMiB = 102
   ]) {
     if (Object.hasOwn(environment, name) && environment[name] !== undefined) env[name] = environment[name];
   }
+  // PDF.js extracts text without system fonts, but its canvas dependency loads
+  // them on import. Large host font collections can exhaust the address space.
+  env.DISABLE_SYSTEM_FONTS_LOAD = '1';
   // Native parser libraries otherwise reserve a thread/allocator arena per host CPU.
   Object.assign(env, { UV_THREADPOOL_SIZE: '1', RAYON_NUM_THREADS: '1', MALLOC_ARENA_MAX: '1' });
   // prlimit sets both hard and soft limits in bytes before executing Node directly.

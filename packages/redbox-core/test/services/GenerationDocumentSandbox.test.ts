@@ -25,7 +25,7 @@ linuxDescribe('Generation document process memory isolation', function () {
       const limits = fs.readFileSync('/proc/self/limits', 'utf8');
       process.send({ ready: true, vmKiB, limits, pools: [process.env.UV_THREADPOOL_SIZE, process.env.RAYON_NUM_THREADS, process.env.MALLOC_ARENA_MAX],
         credentialPresent: ['REDBOX_PARSER_PROBE_SECRET', 'AWS_SECRET_ACCESS_KEY', 'OPENAI_API_KEY'].some(name => process.env[name] !== undefined),
-        runtimeEnv: Object.fromEntries(['NODE_OPTIONS', 'NODE_PATH', 'TS_NODE_PROJECT', 'TS_NODE_COMPILER_OPTIONS', 'TS_NODE_TRANSPILE_ONLY', 'LANG', 'LC_ALL', 'TZ'].map(name => [name, process.env[name]]))
+        runtimeEnv: Object.fromEntries(['NODE_OPTIONS', 'NODE_PATH', 'TS_NODE_PROJECT', 'TS_NODE_COMPILER_OPTIONS', 'TS_NODE_TRANSPILE_ONLY', 'LANG', 'LC_ALL', 'TZ', 'DISABLE_SYSTEM_FONTS_LOAD'].map(name => [name, process.env[name]]))
       });
       process.once('message', input => {
         process.send({ inflating: true });
@@ -129,6 +129,7 @@ linuxDescribe('Generation document process memory isolation', function () {
     };
     const values = {
       ...runtime,
+      DISABLE_SYSTEM_FONTS_LOAD: '',
       REDBOX_PARSER_PROBE_SECRET: 'synthetic-private-provider-credential',
       AWS_SECRET_ACCESS_KEY: 'synthetic-aws-secret',
       OPENAI_API_KEY: 'synthetic-provider-key',
@@ -140,7 +141,9 @@ linuxDescribe('Generation document process memory isolation', function () {
       expect(result.ready?.credentialPresent).to.equal(false);
       // NYC legitimately appends its own --require preload when wrapping spawn.
       expect(result.ready?.runtimeEnv?.NODE_OPTIONS).to.include(runtime.NODE_OPTIONS);
-      expect({ ...result.ready?.runtimeEnv, NODE_OPTIONS: runtime.NODE_OPTIONS }).to.deep.equal(runtime);
+      expect({ ...result.ready?.runtimeEnv, NODE_OPTIONS: runtime.NODE_OPTIONS }).to.deep.equal({
+        ...runtime, DISABLE_SYSTEM_FONTS_LOAD: '1',
+      });
       expect(result.ready?.pools).to.deep.equal(['1', '1', '1']);
     } finally {
       for (const [name, value] of previous) {
