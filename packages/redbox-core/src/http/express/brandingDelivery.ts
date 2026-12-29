@@ -279,10 +279,14 @@ export class BrandingDelivery {
   public renderApiB(req: DeliveryRequest, res: Response) {
     const branding = parameter(req, 'branding');
     const portal = parameter(req, 'portal');
-    if ([branding, portal].some(value => value !== undefined && !/^[A-Za-z0-9_-]+$/.test(value))) {
+    const segment = /^[A-Za-z0-9_-]+$/;
+    if ((branding !== undefined && !segment.test(branding)) || (portal !== undefined && !segment.test(portal))) {
       return res.status(400).end();
     }
-    const blueprint = buildMergedApiBlueprint({ branding, portal }, this.input.apiConfiguration);
+    const blueprint = buildMergedApiBlueprint({
+      branding: branding === undefined ? undefined : encodeURIComponent(branding),
+      portal: portal === undefined ? undefined : encodeURIComponent(portal),
+    }, this.input.apiConfiguration);
     res.set('X-Content-Type-Options', 'nosniff');
     return res.type('text/plain').send(Buffer.from(blueprint, 'utf8'));
   }

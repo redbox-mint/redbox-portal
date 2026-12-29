@@ -132,7 +132,7 @@ describe('ExportController background CSV transport', function () {
       policies: createHttpPolicies(policy.input), policyConfiguration: portalHttpPolicies(), csrf,
       translate: (key: string) => key === 'rdmp-title' ? 'Plan' : key,
     };
-    mountExportJobs(router, { ...input, service: { createJob, listJobs, getJob, deleteJob, cancelJob, openDownload } });
+    mountExportJobs(router, { ...input, rootContext: '/portal-root', service: { createJob, listJobs, getJob, deleteJob, cancelJob, openDownload } });
     mountRecordReadRoutes(router, { ...input, maxRows: 100, log: nothingLogger,
       storage: { exportAllPlans: () => delayed() } } as unknown as RecordReadHttpInput);
     app.use('/portal-root', router);

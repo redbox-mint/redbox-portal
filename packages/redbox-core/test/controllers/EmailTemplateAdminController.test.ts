@@ -1,6 +1,6 @@
 import express from 'express';
 import { httpPolicyFixture } from '../helpers/httpPolicyFixture';
-import { createHttpPolicies } from '../../src/http/express/policies';
+import { bindHttpPolicies, createHttpPolicies } from '../../src/http/express/policies';
 import { portalHttpPolicies } from '../../src/application/portal/httpPolicies';
 import { createHttpCsrf } from '../../src/http/express/csrf';
 import assert from 'node:assert/strict';
@@ -161,8 +161,12 @@ describe('Email template Admin HTTP boundary', () => {
       },
     });
     if (action === 'page') {
-      app.get('/:branding/:portal/admin/email-templates', policies.brandingandportal, policies.browseractor,
-        emailAdminAccess(adminId), (_request, response) => response.end());
+      const page = pageRoutes.find(item => item.controller === 'EmailTemplateAdminController' && item.action === action);
+      assert.ok(page);
+      const chain = bindHttpPolicies(['brandingandportal', 'browseractor', 'emailtemplateadmin'], {
+        ...policies, emailtemplateadmin: emailAdminAccess(adminId),
+      });
+      app.get(page.path, ...chain, (_request, response) => response.end());
     }
     app.use(emailAdminErrors);
     const route = emailTemplateRoutes.find(item => item.action === action);

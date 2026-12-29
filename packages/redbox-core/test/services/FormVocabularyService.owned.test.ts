@@ -221,6 +221,14 @@ describe('FormVocabularyService', function () {
       expect(actual).to.equal('https://external.example.com/search?q=smith&dept=science&id=42');
     });
 
+    it('preserves empty and incomplete placeholders and encodes adjacent values once', function () {
+      const tail = '${'.repeat(10000);
+      const interpolate = (FormVocabularyService as any).getTemplateStringFunction(
+        '${}${query}${user.id}?' + tail, 'testProvider'
+      );
+      expect(interpolate({ query: 'a & b', user: { id: 42 } })).to.equal('${}a%20%26%20b42?' + tail);
+    });
+
     it('rejects unknown external providers', async function () {
       try {
         await FormVocabularyService.findInExternalService('missingProvider', { options: { query: 'smith' } });

@@ -28,7 +28,9 @@ function compile(rule: PathRule) {
   if (typeof rule?.path !== 'string' || !rule.path.trim() || !identifier(rule.role) || !identifier(rule.branding)) {
     throw new Error('Path rules require a path, role ID and branding ID.');
   }
-  return { pattern: new UrlPattern(normalizePath(rule.path)), rule };
+  // Only a configured rule defines the pattern. Requests supply the subject to its bound matcher.
+  const pattern = new UrlPattern(normalizePath(rule.path));
+  return { matchPath: pattern.match.bind(pattern), rule };
 }
 
 /** Bootstrap and explicit refresh own all reads. Requests see the last complete snapshot. */
@@ -60,7 +62,7 @@ export class PathRules {
     const normalized = normalizePath(path);
     const brandId = scalarId(brand?.id);
     const matched = this.patterns
-      .filter(item => identifier(item.rule.branding) === brandId && item.pattern.match(normalized) !== null)
+      .filter(item => identifier(item.rule.branding) === brandId && item.matchPath(normalized) !== null)
       .map(item => item.rule);
     return matched.length ? structuredClone(matched) : null;
   }

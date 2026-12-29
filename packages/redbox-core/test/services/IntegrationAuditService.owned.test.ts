@@ -1175,6 +1175,18 @@ describe('IntegrationAuditService', function () {
     expect(result[0].outcome?.state).to.equal('none');
   });
 
+  it('allows a custom mapper to override the built-in DOI mapper without binding this', async function () {
+    mockStorageService.countIntegrationAudit.resolves(0);
+    mockStorageService.getIntegrationAudit.resolves([]);
+    service.registerOutcomeMapper(' DOI ', function (this: unknown) {
+      expect(this).to.equal(undefined);
+      return { state: 'none', severity: 'none', labelKey: '@custom-doi' };
+    });
+
+    const result = await service.getStatusSummaryWithOutcomes({ oid: 'oid-1', integrationName: 'doi' } as any, {} as any);
+    expect(result[0].outcome?.labelKey).to.equal('@custom-doi');
+  });
+
   it('only synthesizes constructor after explicit registration and uses the last mapper', async function () {
     mockStorageService.countIntegrationAudit.resolves(0);
     mockStorageService.getIntegrationAudit.resolves([]);

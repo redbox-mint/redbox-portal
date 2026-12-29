@@ -1155,6 +1155,25 @@ describe('NamedQueryService', function() {
       expect(mongoQuery).to.deep.equal({ metadata: 'existing' });
     });
 
+    it('merges configured criteria without modifying the supplied parameter', function() {
+      const filter = { nested: { label: 'supplied', tags: ['one', 'two'] } };
+      const mongoQuery = { metadata: { nested: { label: 'configured', tags: ['first'] } } };
+      NamedQueryService.setParamsInQuery(mongoQuery, { filter: { path: 'metadata', type: 'object' } }, { filter });
+      expect(mongoQuery.metadata.nested).to.deep.equal({ label: 'configured', tags: ['first', 'two'] });
+      expect(filter.nested).to.deep.equal({ label: 'supplied', tags: ['one', 'two'] });
+    });
+
+    it('rejects reserved object keys in nested structured operands before merging', function() {
+      for (const key of ['__proto__', 'constructor', 'prototype']) {
+        const filter = JSON.stringify({ nested: [{ [key]: 'invalid' }] });
+        for (const queryType of [undefined, '$eq']) {
+          const params = { filter: { path: 'metadata', type: 'object', queryType } };
+          expect(() => NamedQueryService.setParamsInQuery({ metadata: {} }, params, { filter }))
+            .to.throw(NamedQueryParameterError, 'unsafe query parameter');
+        }
+      }
+    });
+
     it('rejects operator and dotted keys in structured parameters while allowing literal operands', function() {
       const queryParams = { filter: { path: 'metadata', type: 'object' } };
       expect(() => NamedQueryService.setParamsInQuery({}, queryParams, { filter: { $ne: null } }))

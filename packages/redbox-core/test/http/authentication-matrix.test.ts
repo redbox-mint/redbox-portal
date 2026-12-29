@@ -3,7 +3,7 @@ import { createHash, generateKeyPairSync, randomUUID } from 'node:crypto';
 import { once } from 'node:events';
 import type { Server } from 'node:http';
 import express from 'express';
-import session from 'express-session';
+import { composeHttpSession } from '../../src/http/express/session';
 import { sign } from 'jsonwebtoken';
 import { nothingLogger } from '@researchdatabox/sails-ng-common';
 import { AuthenticationAccounts, type AnyRecord, type AuthBrandConfig } from '../../src/authentication/Accounts';
@@ -231,16 +231,13 @@ async function fixture(
   app.set('query parser', 'extended');
   app.use(express.json());
   app.use(express.urlencoded({ extended: true }));
-  const store = new session.MemoryStore();
-  app.use(
-    session({
-      name: 'matrix.sid',
-      secret: 'synthetic-matrix-session-secret-32-characters',
-      resave: false,
-      saveUninitialized: false,
-      store,
-    })
-  );
+  const sessions = composeHttpSession({
+    name: 'matrix.sid',
+    secret: 'synthetic-matrix-session-secret-32-characters',
+    cookie: { secure: 'auto' },
+  });
+  await sessions.ready;
+  app.use(sessions.middleware);
   app.use(auth.initialize, auth.session);
   const server = app.listen(0, '127.0.0.1');
   await once(server, 'listening');
@@ -413,11 +410,11 @@ async function fixture(
     writes,
     audits,
     failures: () => failures,
-    store,
     login,
     logout,
     close: async () => {
       await close(server);
+      await sessions.drain();
       await idp.close();
     },
   };

@@ -1140,7 +1140,8 @@ export namespace Services {
         } else {
           const existingValue = this.getMongoQueryValue(mongoQuery, queryParam.path)
           if (_.isPlainObject(existingValue) && _.isPlainObject(value)) {
-            _.merge(value, existingValue);
+            // Merge into a fresh document. Configured criteria take precedence over request values.
+            value = _.merge({}, value, existingValue);
           }
           this.setMongoQueryValue(mongoQuery, queryParam.path, value);
         }

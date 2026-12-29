@@ -622,7 +622,7 @@ export class PortalHttp implements ApplicationModule {
       adminId,
     });
     mountExportJobs(router, {
-      ...shared,
+      ...shared, rootContext,
       service: this.portal.backgroundExports,
       translate: (key, brand, language) => ref.translation.get().t(key, undefined, language, brand),
     });

@@ -57,7 +57,7 @@ async function fixture() {
     if (req.get('x-test-token') === 'yes' && state.session) req.headers['x-csrf-token'] = csrf.generateToken(req);
     next();
   });
-  const input = { policies: createHttpPolicies(policy.input), policyConfiguration: portalHttpPolicies(), csrf, service, translate };
+  const input = { rootContext: '/nested/context', policies: createHttpPolicies(policy.input), policyConfiguration: portalHttpPolicies(), csrf, service, translate };
   mountExportJobs(router, input);
   app.use('/nested/context', router);
   app.use(httpErrorHandler(nothingLogger));

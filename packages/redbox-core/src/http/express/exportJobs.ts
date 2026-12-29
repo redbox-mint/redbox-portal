@@ -24,6 +24,7 @@ export const exportJobRoutes = [
 ] as const;
 
 interface Inputs {
+  rootContext: string;
   service: Pick<BackgroundExports, 'createJob' | 'listJobs' | 'getJob' | 'deleteJob' | 'cancelJob' | 'openDownload'>;
   policies: Readonly<Record<string, RequestHandler>>;
   policyConfiguration: PoliciesConfig;
@@ -174,7 +175,8 @@ export function mountExportJobs(router: Router, input: Inputs): void {
               const filename = translate(body.recType + '-title') + ' - Exported Records.csv';
               const job = await input.service.createJob(context, body, filename);
               if (closed(req, res)) return;
-              res.set('Location', req.originalUrl.split('?')[0].replace(/\/+$/, '') + '/' + encodeURIComponent(job.id));
+              const scope = encodeURIComponent(String(req.params.branding)) + '/' + encodeURIComponent(portal);
+              res.set('Location', input.rootContext + '/' + scope + '/export/jobs/' + encodeURIComponent(job.id));
               return send(job, 202);
             }
             case 'listJobs': return send(await input.service.listJobs(context));

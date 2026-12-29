@@ -113,6 +113,14 @@ export type IntegrationOutcomeMapper = (
   ctx: IntegrationStatusRecordContext
 ) => IntegrationOutcome | undefined;
 
+type OutcomeMapperRegistration = {
+  mapOutcome: IntegrationOutcomeMapper;
+};
+
+function createOutcomeMapperRegistration(mapper: IntegrationOutcomeMapper): OutcomeMapperRegistration {
+  return { mapOutcome: (summary, ctx) => mapper(summary, ctx) };
+}
+
 type IntegrationAuditOptions = {
   brandId?: string;
   integrationName?: IntegrationAuditName;
@@ -1008,11 +1016,11 @@ export namespace Services {
       return undefined;
     }
 
-    private registeredMappers?: Map<string, IntegrationOutcomeMapper>;
-    private get outcomeMappers(): Map<string, IntegrationOutcomeMapper> {
-      return this.registeredMappers ??= new Map<string, IntegrationOutcomeMapper>([
-        ['doi', (s, ctx) => this.mapDoiOutcome(s, ctx)],
-        ['figshare', (s, ctx) => this.mapFigshareOutcome(s, ctx)],
+    private registeredMappers?: Map<string, OutcomeMapperRegistration>;
+    private get outcomeMappers(): Map<string, OutcomeMapperRegistration> {
+      return this.registeredMappers ??= new Map<string, OutcomeMapperRegistration>([
+        ['doi', createOutcomeMapperRegistration((s, ctx) => this.mapDoiOutcome(s, ctx))],
+        ['figshare', createOutcomeMapperRegistration((s, ctx) => this.mapFigshareOutcome(s, ctx))],
       ]);
     }
 
@@ -1030,7 +1038,7 @@ export namespace Services {
         this.input.log.warn(`${this.logHeader} Ignoring invalid outcome mapper registration for '${integrationName}'.`);
         return;
       }
-      this.outcomeMappers.set(key, mapper);
+      this.outcomeMappers.set(key, createOutcomeMapperRegistration(mapper));
       this.input.log.verbose(`${this.logHeader} Registered outcome mapper for '${key}'.`);
     }
 
@@ -1049,9 +1057,9 @@ export namespace Services {
         : [];
 
       summaries.forEach(s => {
-        const mapper = this.outcomeMappers.get(s.integrationName.toLowerCase());
-        if (mapper) {
-          s.outcome = mapper(s, ctx);
+        const registration = this.outcomeMappers.get(s.integrationName.toLowerCase());
+        if (registration) {
+          s.outcome = registration.mapOutcome(s, ctx);
         }
         // Backfill doi from ctx.citationDoi for doi summaries in draft-assigned/registered/published states without a doi yet
         if (s.integrationName.toLowerCase() === 'doi' && !s.keyResult?.['doi'] && ctx.citationDoi) {
@@ -1068,8 +1076,8 @@ export namespace Services {
         const existingNames = new Set(summaries.map(s => s.integrationName.toLowerCase()));
         for (const name of requestedNames) {
           if (existingNames.has(name)) continue;
-          const mapper = this.outcomeMappers.get(name);
-          if (mapper) {
+          const registration = this.outcomeMappers.get(name);
+          if (registration) {
             const synthesized: IntegrationStatusSummary = {
               integrationName: name,
               status: 'none',
@@ -1080,7 +1088,7 @@ export namespace Services {
             if (name === 'doi' && ctx.citationDoi) {
               synthesized.keyResult = { doi: ctx.citationDoi };
             }
-            synthesized.outcome = mapper(synthesized, ctx);
+            synthesized.outcome = registration.mapOutcome(synthesized, ctx);
             summaries.push(synthesized);
           }
         }

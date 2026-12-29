@@ -385,7 +385,7 @@ export namespace Services {
     }
 
     private getTemplateStringFunction(template: string, providerName: string) {
-      return (map: Record<string, unknown>) => template.replace(/\$\{([^}]+)\}/g, (_match: string, rawPath: string) => {
+      const substitute = (map: Record<string, unknown>, rawPath: string) => {
         // Values are URL components, never raw URL syntax. The explicit solr
         // modifier escapes literal search punctuation before URL encoding.
         const [propertyPath, modifier, ...extra] = String(rawPath ?? '').split('|').map(part => part.trim());
@@ -406,7 +406,23 @@ export namespace Services {
           ? text.trim().replace(/[+\-&|!(){}[\]^"~*?:/\\]|\b(?:AND|OR|NOT)\b/g, '\\$&')
           : text;
         return encodeURIComponent(literal);
-      });
+      };
+
+      return (map: Record<string, unknown>) => {
+        const parts: string[] = [];
+        let cursor = 0;
+        // Consume each placeholder once. Empty or unterminated placeholders stay literal.
+        while (cursor < template.length) {
+          const start = template.indexOf('${', cursor);
+          if (start === -1) break;
+          const end = template.indexOf('}', start + 2);
+          if (end === -1) break;
+          parts.push(template.slice(cursor, start));
+          parts.push(end === start + 2 ? '${}' : substitute(map, template.slice(start + 2, end)));
+          cursor = end + 1;
+        }
+        return parts.join('') + template.slice(cursor);
+      };
     }
 
     private normalizeServiceLookupResponse(serviceId: string, response: unknown): VocabServiceLookupResponse {

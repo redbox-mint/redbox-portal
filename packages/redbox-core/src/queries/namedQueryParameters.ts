@@ -24,7 +24,7 @@ export function assertNamedQueryParameterSafe(
   value: unknown
 ): void {
   const structured = definition.type === 'object' || definition.type === 'array';
-  if (structured && literalOperandOperators.has(definition.queryType ?? '')) return;
+  const literal = structured && literalOperandOperators.has(definition.queryType ?? '');
   const pending = [value];
   const seen = new Set<object>();
   while (pending.length) {
@@ -33,7 +33,8 @@ export function assertNamedQueryParameterSafe(
     seen.add(input);
     if (!structured) throw new NamedQueryParameterError(`${name} contains an unsafe query parameter`);
     for (const [key, item] of Object.entries(input)) {
-      if (isNamedQueryOperator(key) || legacyWaterlineModifiers.has(key) || key.includes('.')) {
+      if (key === '__proto__' || key === 'constructor' || key === 'prototype' ||
+          (!literal && (isNamedQueryOperator(key) || legacyWaterlineModifiers.has(key) || key.includes('.')))) {
         throw new NamedQueryParameterError(`${name} contains an unsafe query parameter`);
       }
       pending.push(item);

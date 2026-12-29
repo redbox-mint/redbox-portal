@@ -237267,47 +237267,51 @@
     "packages/redbox-core/src/http/express/exportJobs.ts": [
       {
         "expression": "body.format",
-        "line": 47
+        "line": 48
       },
       {
         "expression": "body.recType",
-        "line": 48
+        "line": 49
       },
       {
         "expression": "body.recType.length",
-        "line": 48
+        "line": 49
       },
       {
         "expression": "body.before",
-        "line": 49
+        "line": 50
       },
       {
         "expression": "body.after",
-        "line": 49
+        "line": 50
       },
       {
         "expression": "req.params.id",
-        "line": 169
+        "line": 170
       },
       {
         "expression": "req.params",
-        "line": 169
+        "line": 170
       },
       {
         "expression": "req.body",
-        "line": 173
+        "line": 174
+      },
+      {
+        "expression": "req.params.branding",
+        "line": 178
       },
       {
         "expression": "req.headers['transfer-encoding']",
-        "line": 188
+        "line": 190
       },
       {
         "expression": "req.headers",
-        "line": 188
+        "line": 190
       },
       {
         "expression": "req.headers['content-length']",
-        "line": 188
+        "line": 190
       }
     ],
     "packages/redbox-core/src/http/express/generationLaunch.ts": [
@@ -244916,7 +244920,7 @@
   "provenance": {
     "baseline": "68c076c07b7fd91408505f2b26882462c2e56d67",
     "baselineDigest": "7d44c19338fb2d10aca8f0a579ed6387cfabfa7a0fa99ea58b043847bf1868b6",
-    "candidateDigest": "2012637d6d102ed75af06a5cae9d2df5c994d03a581a171c69b2e7e00f6e6661",
+    "candidateDigest": "34131afff246f03dcf1c47da49293b4446c93b4620857a4f29073d270f6a5db5",
     "generator": "9736fae9c3de7453f7ce700f47fe4c330c2f6197d55bc69b5b5e8765db7d6050",
     "lock": "5d41e6f064d111eb1dac781dcddda5619aabc9b6de0333d32c6d05d043168078",
     "routes": "28825b20e2262f252cc3b197ab6029df86389af1766f8fd16b6c5658cb9335cd",
