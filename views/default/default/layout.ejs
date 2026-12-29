@@ -64,6 +64,32 @@
   <% var __themeCssVer = (__themeBrand && __themeBrand.hash) ? ('?v=' + __themeBrand.hash) : ''; %>
   <link rel="stylesheet" href="<%= BrandingService.getBrandAndPortalPath(req) %>/styles/theme.css<%= __themeCssVer %>">
   <% } %>
+  <% if (req.isAuthenticated()) { %>
+  <style <% if (typeof contentSecurityPolicyNonce !== 'undefined' && contentSecurityPolicyNonce) { %>nonce="<%= contentSecurityPolicyNonce %>"<% } %>>
+    /* Match the header links in default-theme.scss while submitting logout by POST. */
+    .user-menu .redbox-logout { margin: 0; }
+    .user-menu .redbox-logout button {
+      display: block;
+      margin: 0 5px 0 0;
+      padding: 10px;
+      border: 0;
+      background: none;
+      color: var(--rb-header-branding-link-color, #222);
+      font: inherit;
+      font-size: 13px;
+      text-transform: none;
+      cursor: pointer;
+    }
+    .user-menu .redbox-logout button:hover {
+      color: var(--rb-anchor-color-hover, #23527c);
+      text-decoration: underline;
+    }
+    .user-menu .redbox-logout button:focus {
+      color: var(--rb-anchor-color-focus, #23527c);
+      text-decoration: underline;
+    }
+  </style>
+  <% } %>
   <!-- Hook extension point: renders nothing unless a hook overrides /layout/head-extra.ejs -->
   <%- superPartial("/layout/head-extra.ejs",
        typeof branding !== 'undefined' && branding != null ? branding : page.brand.name,
@@ -106,7 +132,12 @@
                 <li><svg class="rb-site-user-icon" viewBox="0 0 448 512" aria-hidden="true" focusable="false"><path d="M224 256A128 128 0 1 0 224 0a128 128 0 1 0 0 256zm-45.7 48C79.8 304 0 383.8 0 482.3C0 498.7 13.3 512 29.7 512l388.6 0c16.4 0 29.7-13.3 29.7-29.7C448 383.8 368.2 304 269.7 304l-91.4 0z"/></svg>&nbsp;<%= TranslationService.t('menu-welcome-text') %>
                   <%= req.user.name %>
                 </li>
-                <li><a href="<%= BrandingService.getBrandAndPortalPath(req) %>/user/logout"><%= TranslationService.t('menu-logout') %></a></li>
+                <li>
+                  <form class="redbox-logout" method="post" action="<%= BrandingService.getBrandAndPortalPath(req) %>/user/logout">
+                    <input type="hidden" name="_csrf" value="<%= _csrf %>">
+                    <button type="submit"><%= TranslationService.t('menu-logout') %></button>
+                  </form>
+                </li>
               <% } %>
 
             </ul>
