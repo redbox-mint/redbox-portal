@@ -133,6 +133,54 @@ describe('Owned record browser form delivery', function () {
     expect(view.body.meta).not.to.have.property('rowProofs');
   });
 
+  it('offers empty-action history only for eligible records under the same actor', async () => {
+    const resolveActions = sinon.stub().resolves([]);
+    const resolveTargetSession = sinon.stub();
+    const resolveCreateLaunches = sinon.stub();
+    f.generation.service = { resolveActions, resolveTargetSession, resolveCreateLaunches };
+    const url = base + '/record/form/auto/oid-1?apiVersion=2.0';
+    const ordinary = await f.request(url + '&edit=false');
+    expect(ordinary.status).to.equal(200);
+    expect(ordinary.body.meta.generationEnabled).to.equal(true);
+    expect(ordinary.body.meta.runtimeActions).to.deep.equal([]);
+    const restored = { ...f.record, lifecycleOperationId: 'restore-operation' };
+    f.loadRecord.resolves(restored);
+    const view = await f.request(url + '&edit=false');
+    expect(view.status).to.equal(200);
+    expect(view.body.meta.generationEnabled).to.equal(false);
+    expect(view.body.meta).not.to.have.property('runtimeActions');
+    const edit = await f.request(url + '&edit=true');
+    expect(edit.status).to.equal(200);
+    expect(edit.body.meta.generationEnabled).to.equal(false);
+    expect(edit.body.meta).not.to.have.property('runtimeActions');
+    const explicit = await f.request(url + '&edit=true&generationRunId=selected');
+    expect(explicit.status).to.equal(403);
+    expect(explicit.body.errors[0].code).to.equal('GENERATION_TARGET_FORBIDDEN');
+    expect(restored.lifecycleOperationId).to.equal('restore-operation');
+    sinon.assert.callCount(f.loadRecord, 4);
+    sinon.assert.calledOnce(resolveActions);
+    sinon.assert.notCalled(resolveTargetSession);
+    sinon.assert.notCalled(resolveCreateLaunches);
+  });
+
+  it('withholds optional generation for lifecycle and deletion markers', async () => {
+    const resolveActions = sinon.stub().resolves([]);
+    f.generation.service = { resolveActions, resolveTargetSession: sinon.stub(), resolveCreateLaunches: sinon.stub() };
+    const check = async (markers: Record<string, unknown>) => {
+      f.loadRecord.resolves({ ...f.record, ...markers });
+      const response = await f.request(base + '/record/form/auto/oid-1?apiVersion=2.0&edit=false');
+      expect(response.status).to.equal(200);
+      expect(response.body.meta.generationEnabled).to.equal(false);
+      expect(response.body.meta).not.to.have.property('runtimeActions');
+    };
+    await check({ lifecycleState: 'restore-pending' });
+    await check({ deletedRecordMetadata: {} });
+    await check({ deleted: true });
+    await check({ metaMetadata: { ...f.record.metaMetadata, deleted: true } });
+    await check({ metaMetadata: { ...f.record.metaMetadata, isDeleted: true } });
+    sinon.assert.notCalled(resolveActions);
+  });
+
   it('resolves generation actions, sessions and launches and propagates explicit run failure', async () => {
     const resolveActions = sinon.stub().resolves([]);
     const resolveTargetSession = sinon.stub().resolves({ active: true });

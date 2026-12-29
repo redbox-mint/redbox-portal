@@ -1,4 +1,5 @@
 import _ from 'lodash';
+import { excludesGenerationByLifecycle } from '../services/generation/recordLifecycle';
 import { projectViewMetadata } from '../ViewFormMetadata';
 import { firstValueFrom } from 'rxjs';
 import type { Forms } from './Forms';
@@ -195,7 +196,11 @@ export async function deliverForm(input: FormDeliveryInput, request: FormDeliver
   }
   const hasEditAccess = !!record && (edit || await input.canEdit(brand, user, record));
   const runtime: FormRuntimeMeta = { generationEnabled: false };
-  if (input.generation && (record || edit || request.generationRunId !== undefined)) {
+  // Explicit runs must still pass through target validation, including on a restored record.
+  if (
+    input.generation &&
+    (request.generationRunId !== undefined || (record ? !excludesGenerationByLifecycle(record) : edit))
+  ) {
     const run = request.generationRunId?.trim();
     try {
       if (request.generationRunId !== undefined && (!run || (!edit && !request.explicitGenerationView) || record ||

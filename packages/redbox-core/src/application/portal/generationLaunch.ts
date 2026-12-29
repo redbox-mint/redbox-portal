@@ -1,6 +1,7 @@
 import type { GenerationCommitRequest } from '@researchdatabox/sails-ng-common';
 import { getGenerationProvenanceRepository } from '../../persistence/generation-provenance/runtime';
 import { immutableReceipt, toFieldView } from '../../services/generation/provenance';
+import { excludesGenerationByLifecycle } from '../../services/generation/recordLifecycle';
 import { commitReceipt } from '../../services/generation/receipts';
 import { cancelRun, executeRun } from '../../services/generation/execution';
 import { projectAllowedPaths } from '../../services/generation/context';
@@ -186,8 +187,7 @@ export function portalGenerationLaunch(owner: Owner, data: Data, environment: Re
         const stage = String(record?.workflow?.stage ?? (meta && Reflect.get(meta, 'workflowStage')) ?? '');
         const mode = requested ?? (binding.sourceModes?.length && !binding.sourceModes.includes('view') ? 'edit' : 'view');
         if (!record || record.redboxOid !== oid || !meta || String(meta.brandId) !== brandId || meta.type !== slot.recordType ||
-            Reflect.get(record, 'deletedRecordMetadata') || Reflect.get(record, 'deleted') || Reflect.get(meta, 'deleted') ||
-            Reflect.get(meta, 'isDeleted') || record.lifecycleState || record.lifecycleOperationId ||
+            excludesGenerationByLifecycle(record) ||
             (binding.sourceModes?.length && !binding.sourceModes.includes(mode)) ||
             (binding.sourceWorkflowStages?.length && !binding.sourceWorkflowStages.includes(stage)) ||
             !records.hasViewAccess(brand, user, user.roles, record) ||
@@ -351,8 +351,7 @@ export function portalGenerationLaunch(owner: Owner, data: Data, environment: Re
       const { brand, user, actor } = await currentScope(scope);
       const meta = record?.metaMetadata;
       if (!oid || !record || record.redboxOid !== oid || !meta || String(meta.brandId) !== brandId ||
-          record.lifecycleState || record.lifecycleOperationId || Reflect.get(record, 'deletedRecordMetadata') ||
-          Reflect.get(record, 'deleted') || Reflect.get(meta, 'deleted') || Reflect.get(meta, 'isDeleted') ||
+          excludesGenerationByLifecycle(record) ||
           !records.hasViewAccess(brand, user, user.roles, record) ||
           (edit && !records.hasEditAccess(brand, user, user.roles, record)) ||
           (run && (meta.type !== run.targetDescriptor.recordType || meta.createdBy !== actor.username ||
