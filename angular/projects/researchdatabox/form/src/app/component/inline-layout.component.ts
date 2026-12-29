@@ -48,7 +48,7 @@ import { FormFieldBaseComponent, FormFieldCompMapEntry } from '@researchdatabox/
               class="form-label mb-0 d-inline-block flex-shrink-0 rb-form-inline-label"
               [attr.for]="labelableControlId"
             >
-              <span [innerHtml]="getStringProperty('label') | i18next" [title]="tooltip | i18next"></span>
+              <span [attr.id]="layoutLabelId" [innerHtml]="getStringProperty('label') | i18next" [title]="tooltip | i18next"></span>
               @if (isRequired) {
                 <span class="form-field-required-indicator" [innerHTML]="getStringProperty('labelRequiredStr')"></span>
               }
@@ -78,7 +78,7 @@ import { FormFieldBaseComponent, FormFieldCompMapEntry } from '@researchdatabox/
         @if (isVisible && formComponent.editMode()) {
           <redbox-field-error-summary
             [errors]="visibleValidationErrors ?? []"
-            [fieldName]="componentName"
+            [fieldName]="componentName" [errorId]="layoutErrorId"
           ></redbox-field-error-summary>
         }
       </ng-template>

@@ -39,7 +39,7 @@ import { FormService } from "../form.service";
       @if ((getStringProperty('label') || hasHelpText) && isVisible) {
         <label class="form-label rb-form-field-label" [attr.for]="labelableControlId">
           @if (getStringProperty('label')) {
-            <span [innerHtml]="getStringProperty('label') | i18next" [title]="tooltip | i18next" [ngClass]="labelCssClasses"></span>
+            <span [attr.id]="layoutLabelId" [innerHtml]="getStringProperty('label') | i18next" [title]="tooltip | i18next" [ngClass]="labelCssClasses"></span>
           }
           @if (formFieldCompMapEntry?.labelSuffix; as suffix) {
             <span> — {{ suffix | i18next }}</span>
@@ -79,7 +79,7 @@ import { FormService } from "../form.service";
     </ng-template>
     <ng-template #afterComponentTemplate>
       @if (isVisible && formComponent.editMode()) {
-        <redbox-field-error-summary [errors]="visibleValidationErrors ?? []" [fieldName]="componentName"></redbox-field-error-summary>
+        <redbox-field-error-summary [errors]="visibleValidationErrors ?? []" [fieldName]="componentName" [errorId]="layoutErrorId"></redbox-field-error-summary>
       }
     </ng-template>
   }

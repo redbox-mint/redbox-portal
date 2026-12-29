@@ -3,6 +3,7 @@ import { FormFieldBaseComponent, FormFieldModel, LoggerService } from '@research
 import {
   FormExpressionsTargetComponentPrefix,
   FormExpressionsTargetFieldDisabled,
+  FormExpressionsTargetFieldReadonly,
   FormExpressionsTargetFieldVisible,
   FormExpressionsTargetLayoutPrefix,
   FormExpressionsTargetModelDisabled,
@@ -61,6 +62,7 @@ export interface ApplyExpressionTargetContext {
  * - `model.disabled` → the model's disabled state
  * - `layout.[prop]` / `component.[prop]` → arbitrary layout/component property
  * - `field.visible` → convenience: `component.visible` + `layout.visible`
+ * - `field.readonly` → lock editing while preserving the control in the save payload
  * - `field.disabled` → convenience: `component.disabled` + `layout.disabled` + `model.disabled`
  * - `form.enabledValidationGroups` → publish a validation-groups change request
  *
@@ -118,6 +120,9 @@ export async function applyExpressionTarget(
     const visible = toBoolean(targetValue);
     host.component?.setProperty?.(name, visible);
     host.layout?.setProperty?.(name, visible);
+
+  } else if (target === FormExpressionsTargetFieldReadonly) {
+    host.component?.setRuntimeReadonly(toBoolean(targetValue));
 
   } else if (target === FormExpressionsTargetFieldDisabled) {
     const name = 'disabled';

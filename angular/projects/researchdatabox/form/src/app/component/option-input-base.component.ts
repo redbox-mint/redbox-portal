@@ -1,8 +1,9 @@
 import { FormFieldBaseComponent } from '@researchdatabox/portal-ng-common';
-import { FieldDefinitionFrame, isTypeFieldDefinitionName } from '@researchdatabox/sails-ng-common';
+import { FormControl } from '@angular/forms';
+import { FieldDefinitionFrame, hasOnlyDisabledChoices, isTypeFieldDefinitionName } from '@researchdatabox/sails-ng-common';
 import { get as _get } from 'lodash-es';
 
-type OptionInputConfig<TOption extends { value: string; disabled?: boolean }> = {
+type OptionInputConfig<TOption extends { value: string | number | boolean; disabled?: boolean }> = {
     options?: TOption[];
     tooltip?: string;
     placeholder?: string;
@@ -10,11 +11,21 @@ type OptionInputConfig<TOption extends { value: string; disabled?: boolean }> = 
     enabledOptionValues?: string[] | null;
 };
 
+export function trackRetiredChoices(
+  control: FormControl<unknown>, options: () => unknown, tree = false
+): void {
+  Object.defineProperty(control, 'isChoiceDisabled', {
+    configurable: true,
+    get: () => hasOnlyDisabledChoices(control.value, options(), tree),
+  });
+  control.updateValueAndValidity({ emitEvent: false });
+}
+
 export abstract class OptionInputBaseComponent<
-    TValue,
-    TOption extends { value: string; disabled?: boolean },
-    TConfig extends OptionInputConfig<TOption> | undefined,
-    TFieldComponent extends FieldDefinitionFrame & { config?: TConfig }
+  TValue,
+  TOption extends { value: string | number | boolean; disabled?: boolean },
+  TConfig extends OptionInputConfig<TOption> | undefined,
+  TFieldComponent extends FieldDefinitionFrame & { config?: TConfig },
 > extends FormFieldBaseComponent<TValue> {
     /**
      * The config is the single source of truth for these properties, so that changes
@@ -30,9 +41,18 @@ export abstract class OptionInputBaseComponent<
         this.setProperty('options', value);
     }
 
-    public get tooltip(): string {
-        return this.getStringProperty('tooltip');
-    }
+  protected trackDisabledChoices(options: () => unknown = () => this.options): void {
+    trackRetiredChoices(this.formControl, options);
+  }
+
+  public override setProperty(name: string, value: unknown): void {
+    super.setProperty(name, value);
+    if (name === 'options') this.formControl?.updateValueAndValidity();
+  }
+
+  public get tooltip(): string {
+    return this.getStringProperty('tooltip');
+  }
 
     public set tooltip(value: string) {
         this.setProperty('tooltip', value);

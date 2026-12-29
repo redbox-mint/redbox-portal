@@ -111,6 +111,31 @@ describe('CheckboxInputComponent', () => {
     expect(Array.from(siblingInputs).some(input => input.classList.contains('is-invalid'))).toBeFalse();
   });
 
+  it('keeps unanswered distinct from No and retains a checkbox for Must be checked', async () => {
+    const { fixture, formComponent } = await createFormAndWaitForReady({
+      name: 'boolean-required',
+      enabledValidationGroups: [],
+      componentDefinitions: ['required', 'requiredTrue'].map(rule => ({
+        name: rule,
+        component: { class: 'CheckboxInputComponent', config: { booleanMode: true } },
+        model: { class: 'CheckboxInputModel', config: { validators: [{ class: rule }] } },
+      })),
+    });
+    const host = fixture.nativeElement as HTMLElement;
+    const [yes, no] = host.querySelectorAll<HTMLInputElement>('input[type="radio"]');
+    expect(yes.checked).toBeFalse();
+    expect(no.checked).toBeFalse();
+    const required = formComponent.form?.get('required');
+    expect(required?.hasError('required')).toBeTrue();
+    no.click();
+    fixture.detectChanges();
+    expect(required?.value).toBeFalse();
+    expect(required?.errors).toBeNull();
+    const mustBeChecked = host.querySelector<HTMLInputElement>('input[type="checkbox"]');
+    expect(mustBeChecked?.getAttribute('aria-required')).toBe('true');
+    expect(formComponent.form?.get('requiredTrue')?.hasError('requiredTrue')).toBeTrue();
+  });
+
   it('should render Checkbox input component', async () => {
     const formConfig: FormConfigFrame = {
       name: 'testing',
@@ -242,6 +267,28 @@ describe('CheckboxInputComponent', () => {
 
     expect(component.formControl?.value).toBeTrue();
     expect(checkbox?.checked).toBeTrue();
+  });
+
+  it('renders one labelled checkbox for a legacy yes/no field with multiple options', async () => {
+    const formConfig: FormConfigFrame = {
+      name: 'test',
+      defaultComponentConfig: { defaultComponentCssClasses: 'row' },
+      componentDefinitions: [{
+        name: 'confirm',
+        model: { class: 'CheckboxInputModel', config: { value: false } },
+        component: { class: 'CheckboxInputComponent', config: {
+          booleanMode: true,
+          options: [{ label: 'First', value: 'first' }, { label: 'Second', value: 'second' }],
+        } },
+      }],
+    };
+    const { fixture } = await createFormAndWaitForReady(formConfig);
+    const inputs = (fixture.nativeElement as HTMLElement).querySelectorAll<HTMLInputElement>('input[type=checkbox]');
+    expect(inputs.length).toBe(1);
+    expect(inputs[0].labels?.[0].textContent?.trim()).toBe('First');
+    inputs[0].click();
+    const component = fixture.debugElement.query(By.directive(CheckboxInputComponent)).componentInstance as CheckboxInputComponent;
+    expect(component.formControl?.value).toBeTrue();
   });
 
   it('should render the legacy toggle when booleanMode changes after initialisation', async () => {

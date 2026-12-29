@@ -51,6 +51,7 @@ export class FieldErrorSummaryComponent implements OnChanges {
 
   @Input() errors: FormValidatorComponentErrors[] = [];
   @Input() fieldName: string = '';
+  @Input() errorId: string | null = null;
 
   private readonly instanceId = FieldErrorSummaryComponent.nextInstanceId++;
 
@@ -75,7 +76,7 @@ export class FieldErrorSummaryComponent implements OnChanges {
   }
 
   public get summaryId(): string {
-    return `${this.fieldName || 'field'}-${this.instanceId}-error-summary`;
+    return this.errorId ?? `${this.fieldName || 'field'}-${this.instanceId}-error-summary`;
   }
 
   public get detailPanelId(): string {

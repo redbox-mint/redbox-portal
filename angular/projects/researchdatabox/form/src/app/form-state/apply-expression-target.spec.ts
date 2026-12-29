@@ -15,7 +15,7 @@ describe('applyExpressionTarget', () => {
   let ctx: ApplyExpressionTargetContext;
   let host: ExpressionTargetHost & {
     model: { formControl: FormControl; setDisabled: jasmine.Spy };
-    component: { setProperty: jasmine.Spy };
+    component: { setProperty: jasmine.Spy; setRuntimeReadonly: jasmine.Spy };
     layout: { setProperty: jasmine.Spy };
   };
 
@@ -34,7 +34,7 @@ describe('applyExpressionTarget', () => {
         formControl: new FormControl<unknown>('initial'),
         setDisabled: jasmine.createSpy('setDisabled'),
       },
-      component: { setProperty: jasmine.createSpy('componentSetProperty') },
+      component: { setProperty: jasmine.createSpy('componentSetProperty'), setRuntimeReadonly: jasmine.createSpy('setRuntimeReadonly') },
       layout: { setProperty: jasmine.createSpy('layoutSetProperty') },
     } as any;
   });
@@ -169,6 +169,16 @@ describe('applyExpressionTarget', () => {
 
     expect(host.component.setProperty).toHaveBeenCalledWith('visible', false);
     expect(host.layout.setProperty).toHaveBeenCalledWith('visible', false);
+  });
+
+  it('field.readonly changes the editing lock without disabling the stored answer', async () => {
+    await applyExpressionTarget('field.readonly', true, host, ctx);
+    await applyExpressionTarget('field.readonly', 'false', host, ctx);
+
+    expect(host.component.setRuntimeReadonly.calls.allArgs()).toEqual([[true], [false]]);
+    expect(host.model.setDisabled).not.toHaveBeenCalled();
+    expect(host.model.formControl.enabled).toBeTrue();
+    expect(host.model.formControl.value).toBe('initial');
   });
 
   it('field.disabled sets component, layout, and model disabled and broadcasts status', async () => {

@@ -1211,7 +1211,7 @@ export interface RepeatableElementEntry {
       @if (isVisible && formComponent.editMode()) {
         <redbox-field-error-summary
           [errors]="visibleValidationErrors ?? []"
-          [fieldName]="componentName"
+          [fieldName]="componentName" [errorId]="layoutErrorId"
         ></redbox-field-error-summary>
       }
     </ng-template>

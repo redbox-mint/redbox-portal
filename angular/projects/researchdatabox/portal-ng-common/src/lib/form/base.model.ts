@@ -1,3 +1,4 @@
+import { signal } from '@angular/core';
 import {cloneDeep as _cloneDeep} from 'lodash-es';
 import {AbstractControl, FormControl} from '@angular/forms';
 import type { FieldModelDefinitionFrame, FormValidatorConfig } from "@researchdatabox/sails-ng-common";
@@ -63,6 +64,7 @@ export class FormFieldModel<ValueType> extends FormModel<ValueType, FieldModelDe
    * The angular form control this class wraps.
    */
   public formControl?: AbstractControl<ValueType>;
+  public readonly blockingValidators = signal<readonly FormValidatorConfig[] | undefined>(undefined);
 
   constructor(initConfig: FieldModelDefinitionFrame<ValueType>) {
     super(initConfig);

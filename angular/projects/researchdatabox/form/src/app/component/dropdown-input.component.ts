@@ -7,7 +7,6 @@ import {
   DropdownInputModelValueType,
   DropdownOption,
 } from '@researchdatabox/sails-ng-common';
-import { isUndefined as _isUndefined } from 'lodash-es';
 import { OptionInputBaseComponent } from './option-input-base.component';
 
 export class DropdownInputModel extends FormFieldModel<DropdownInputModelValueType> {
@@ -19,20 +18,39 @@ export class DropdownInputModel extends FormFieldModel<DropdownInputModelValueTy
   template: `
     @if (isVisible) {
       <ng-container *ngTemplateOutlet="getTemplateRef('before')" />
-      <select
-        [formControl]="formControl"
-        class="form-select"
-        [class.is-valid]="showValidState"
-        [class.is-invalid]="showInvalidState"
-        [title]="tooltip | i18next"
-      >
-        @if (placeholder) {
-          <option [value]="''" disabled>{{ placeholder | i18next }}</option>
-        }
-        @for (opt of options; track opt.value) {
-          <option [value]="opt.value" [disabled]="isOptionDisabled(opt)">{{ opt.label | i18next }}</option>
-        }
-      </select>
+      @if (hasReadonlyLock && !formControl?.disabled) {
+        <input type="text" class="form-control" readonly
+          [value]="selectedLabel | i18next"
+          [attr.aria-labelledby]="layoutLabelId"
+          [attr.aria-describedby]="layoutErrorDescription"
+          [attr.aria-label]="layoutLabelId ? null : (accessibleFieldLabel | i18next)"
+          [title]="tooltip | i18next">
+      } @else {
+        <select
+          [formControl]="formControl"
+          class="form-select"
+          [attr.aria-labelledby]="layoutLabelId"
+          [attr.aria-describedby]="layoutErrorDescription"
+          [attr.aria-label]="layoutLabelId ? null : (accessibleFieldLabel | i18next)"
+          [attr.required]=\"isRequired ? '' : null\"
+          [attr.aria-required]="isRequired ? 'true' : null"
+          [attr.aria-invalid]="showInvalidState ? 'true' : null"
+          [class.is-valid]="showValidState"
+          [class.is-invalid]="showInvalidState"
+          [title]="tooltip | i18next"
+        >
+          <option value="" [disabled]="isRequired">
+            {{ (placeholder || blankOption?.label || 'select-item') | i18next }}
+          </option>
+          @for (opt of options; track opt.value) {
+            @if (typeof opt.value !== 'string') {
+              <option [ngValue]="opt.value" [disabled]="isOptionDisabled(opt)">{{ opt.label | i18next }}</option>
+            } @else if (opt.value !== '') {
+              <option [value]="opt.value" [disabled]="isOptionDisabled(opt)">{{ opt.label | i18next }}</option>
+            }
+          }
+        </select>
+      }
       <ng-container *ngTemplateOutlet="getTemplateRef('after')" />
     }
   `,
@@ -50,23 +68,18 @@ export class DropdownInputComponent extends OptionInputBaseComponent<
   protected override async initData(): Promise<void> {
     // Validate the component definition; options, tooltip and placeholder are read from the config on demand.
     this.getOptionInputConfig(DropdownInputComponentName);
-    this.setDefaultSelection();
+    this.trackDisabledChoices();
+    if (this.formControl?.value == null) this.formControl?.setValue('', { emitEvent: false });
+    else this.formControl?.updateValueAndValidity({ emitEvent: false });
   }
 
-  private setDefaultSelection(): void {
-    const currentValue = this.formControl?.value;
-    if (!_isUndefined(currentValue) && currentValue !== null && currentValue !== '') {
-      return;
-    }
+  protected get selectedLabel(): string {
+    const value = this.formControl?.value;
+    return this.options.find(option => option.value === value)?.label ?? (Array.isArray(value) ? '' : String(value ?? ''));
+  }
 
-    if (this.options.some(option => option.value === '') || this.placeholder) {
-      this.formControl?.setValue('', { emitEvent: false });
-      return;
-    }
-
-    if (this.options.length > 0) {
-      this.formControl?.setValue(this.options[0].value, { emitEvent: false });
-    }
+  protected get blankOption(): DropdownOption | undefined {
+    return this.options.find(option => option.value === '');
   }
 
   /**

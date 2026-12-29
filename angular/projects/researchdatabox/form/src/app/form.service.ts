@@ -84,6 +84,8 @@ import {
   isMatchingLineagePaths,
   jsonataDecodeCompile,
   isStaticallyDisabledFormField,
+  isAdvisoryOnlyValidator,
+  SuggestedValidationSummaryComponentName,
 } from '@researchdatabox/sails-ng-common';
 import { HttpClient, HttpContext, HttpHeaders } from "@angular/common/http";
 import { APP_BASE_HREF } from "@angular/common";
@@ -132,6 +134,8 @@ interface DynamicImportCacheEntry {
   }
 )
 export class FormService extends HttpClientService {
+  private readonly advisoryGroupsByDefinition = new WeakMap<FormValidationGroups, string[]>();
+
   protected logName = "FormService";
   private static readonly MAX_DYNAMIC_IMPORT_CACHE_SIZE = 100;
   // Set to a positive number to enable time-based expiry.
@@ -306,9 +310,33 @@ export class FormService extends HttpClientService {
     // The lineage paths passed to this method are expected to reflect the real structure.
     const components = await this.resolveFormComponentClasses(componentDefinitions, parentLineagePaths);
 
+    // Nested synthetic forms reuse the root's validation group definition.
+    if (formConfig.validationGroups && parentLineagePaths.formConfig.length === 1) {
+      this.advisoryGroupsByDefinition.set(formConfig.validationGroups, this.advisoryGroups(componentDefinitions));
+    }
     // Instantiate the field classes, note these are optional, i.e. components may not have a form bound value
     this.createFormFieldModelInstances(components, formConfig?.enabledValidationGroups, formConfig?.validationGroups);
     return new FormComponentsMap(components, formConfig, meta, concurrency, compiledItems);
+  }
+
+  private advisoryGroups(definitions: readonly FormComponentDefinitionFrame[]): string[] {
+    const groups = new Set<string>();
+    const visit = (definition: FormComponentDefinitionFrame) => {
+      const config = definition.component?.config as {
+        componentDefinitions?: FormComponentDefinitionFrame[];
+        tabs?: FormComponentDefinitionFrame[];
+        panels?: FormComponentDefinitionFrame[];
+        elementTemplate?: FormComponentDefinitionFrame;
+        enabledValidationGroups?: string[];
+      } | undefined;
+      if (definition.component?.class === SuggestedValidationSummaryComponentName) {
+        for (const group of config?.enabledValidationGroups ?? []) groups.add(group);
+      }
+      (config?.componentDefinitions ?? config?.tabs ?? config?.panels)?.forEach(visit);
+      if (config?.elementTemplate) visit(config.elementTemplate);
+    };
+    definitions.forEach(visit);
+    return [...groups];
   }
 
   /**
@@ -839,7 +867,11 @@ export class FormService extends HttpClientService {
     const originalValidators = validators ?? [];
     const rootForm = updateValueAndValidityOpts?.rootForm;
     const prepared = this.prepareValidatorConfigs(originalValidators, mapEntry, rootForm ? rootForm.compiledItems ?? null : undefined);
-    const enabledValidators = this.validatorsSupport.enabledValidators(validationGroups ?? {}, enabledValidationGroups ?? [], prepared);
+    const available = validationGroups ?? {};
+    const advisory = this.advisoryGroupsByDefinition.get(available) ?? [];
+    const enabledValidators = this.validatorsSupport.enabledValidators(available, enabledValidationGroups ?? [], prepared)
+      .filter(rule => !isAdvisoryOnlyValidator(available, rule, advisory));
+    mapEntry?.model?.blockingValidators.set(enabledValidators);
 
     // Error keys can change when a same-class rule is enabled or disabled.
     // Keep the original validator config as the identity across group changes.

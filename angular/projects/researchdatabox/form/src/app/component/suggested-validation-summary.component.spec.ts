@@ -280,7 +280,7 @@ describe('SuggestedValidationSummaryFieldComponent', () => {
         message: '@validator-error-form-level',
         errors: [
           {
-            class: 'different-values', message: '@validator-error-different-values', params: {
+            class: 'different-values', message: '@validator-error-different-field-values', params: {
               controlNames: ['recommended_field', 'recommended_field'], controlCount: 2, valueCount: 1, values: [''],
             },
           }
@@ -300,7 +300,7 @@ describe('SuggestedValidationSummaryFieldComponent', () => {
         errors: [
           {class: 'required', message: '@validator-error-required', params: {required: true, actual: ''}},
           {
-            class: 'different-values', message: '@validator-error-different-values', params: {
+            class: 'different-values', message: '@validator-error-different-field-values', params: {
               controlNames: ['recommended_field', 'recommended_field'], controlCount: 2, valueCount: 1, values: [''],
             },
             targetField: {angularComponents: ['recommended_field']},

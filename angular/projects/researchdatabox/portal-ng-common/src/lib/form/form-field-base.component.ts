@@ -1,4 +1,5 @@
-import {FormFieldModel, ModifyOptions} from './base.model';
+import { isActiveRequiredRule } from '@researchdatabox/sails-ng-common';
+import { FormFieldModel, ModifyOptions } from './base.model';
 import { FormControl } from '@angular/forms';
 import {
   Directive, HostBinding, ViewChild, signal, inject, TemplateRef,
@@ -42,6 +43,8 @@ export class FormFieldBaseComponent<ValueType> implements AfterViewInit {
   public model?: FormFieldModel<ValueType>;
   public componentDefinition?: FormFieldComponentOrLayoutDefinition;
   public formFieldCompMapEntry?: FormFieldCompMapEntry;
+  private readonly runtimeReadonly = signal(false);
+  private readonly authoredReadonlyChanged = signal(0);
   private readonly hostBindingCssClassesValue = signal<string | undefined>(undefined);
 
   public get hostBindingCssClasses(): string | undefined {
@@ -154,6 +157,8 @@ export class FormFieldBaseComponent<ValueType> implements AfterViewInit {
     this.model = this.formFieldCompMapEntry?.model as FormFieldModel<ValueType>;
     this.componentDefinition = this.formFieldCompMapEntry.compConfigJson?.component;
     this.expressions = this.formFieldCompMapEntry.compConfigJson?.expressions;
+    this.runtimeReadonly.set(this.formFieldCompMapEntry.compConfigJson.expressions?.some(({ config }: FormExpressionsConfigOutline) =>
+      'target' in config && config.target === 'field.readonly' && 'initialReadonly' in config && config.initialReadonly === true) ?? false);
     if (this.formFieldCompMapEntry.compConfigJson?.name) {
       this.name = this.formFieldCompMapEntry.compConfigJson.name;
     }
@@ -195,9 +200,11 @@ export class FormFieldBaseComponent<ValueType> implements AfterViewInit {
       if (name === 'disabled') {
         this.setDisabled(toBoolean(value));
       } else {
+        if (name === 'readonly') value = toBoolean(value);
         const currentValue = _get(this.componentDefinition?.config, name);
         if (currentValue !== value) {
           _set(this.componentDefinition.config, name, value);
+          if (name === 'readonly') this.authoredReadonlyChanged.update(version => version + 1);
           this.requestRender();
         }
       }
@@ -208,8 +215,25 @@ export class FormFieldBaseComponent<ValueType> implements AfterViewInit {
     return this.componentDefinition?.config?.visible ?? true;
   }
 
+  public setRuntimeReadonly(value: boolean): void {
+    this.runtimeReadonly.set(value);
+    this.requestRender();
+  }
+
+  get hasReadonlyLock(): boolean {
+    this.authoredReadonlyChanged();
+    return this.formFieldCompMapEntry?.viewMode === true ||
+      this.runtimeReadonly() || toBoolean(this.componentDefinition?.config?.readonly) ||
+      (this.formFieldCompMapEntry?.parentReadonly?.() ?? false);
+  }
+
   get isReadonly(): boolean {
-    return this.model?.isDisabled || this.componentDefinition?.config?.readonly || false;
+    return this.hasReadonlyLock || (this.model?.isDisabled ?? false);
+  }
+
+  protected inheritReadonly(entries: FormFieldCompMapEntry[]): void {
+    const parentReadonly = () => this.hasReadonlyLock;
+    for (const entry of entries) entry.parentReadonly = parentReadonly;
   }
 
   /**
@@ -249,6 +273,32 @@ export class FormFieldBaseComponent<ValueType> implements AfterViewInit {
 
   get label(): string {
     return this.componentDefinition?.config?.label ?? '';
+  }
+
+  get layoutLabelId(): string | null {
+    const entry = this.formFieldCompMapEntry;
+    const path = entry?.lineagePaths?.angularComponentsJsonPointer;
+    const layout = entry?.compConfigJson.layout;
+    // Repeatable rows supply the input's accessible name directly because their layout has no label element.
+    return layout?.class !== 'RepeatableElementLayout' && layout?.config?.label && path
+      ? 'rb-field-label-' + encodeURIComponent(path) : null;
+  }
+
+  get layoutErrorId(): string | null {
+    const entry = this.formFieldCompMapEntry;
+    const path = entry?.lineagePaths?.angularComponentsJsonPointer;
+    const layout = entry?.compConfigJson.layout?.class;
+    return path && (layout === 'DefaultLayout' || layout === 'InlineLayout' || layout === 'RepeatableElementLayout')
+      ? 'rb-field-errors-' + encodeURIComponent(path) : null;
+  }
+
+  get layoutErrorDescription(): string | null {
+    return !this.formFieldCompMapEntry?.viewMode && this.visibleValidationErrors?.length ? this.layoutErrorId : null;
+  }
+
+  get accessibleFieldLabel(): string {
+    return this.formFieldCompMapEntry?.compConfigJson.layout?.config?.label || this.label ||
+      this.formFieldCompMapEntry?.repeatableItemLabel || this.name || '';
   }
 
   /**
@@ -329,11 +379,12 @@ export class FormFieldBaseComponent<ValueType> implements AfterViewInit {
   }
 
   get isRequired(): boolean {
-    return this.model?.validators?.some(v => v?.class === 'required') ?? false;
+    return !this.formFieldCompMapEntry?.viewMode &&
+      ((this.model?.blockingValidators() ?? this.model?.validators)?.some(isActiveRequiredRule) ?? false);
   }
 
   get isValid(): boolean {
-    return Object.keys(this.formControl?.errors ?? {}).length === 0;
+    return !!this.formFieldCompMapEntry?.viewMode || Object.keys(this.formControl?.errors ?? {}).length === 0;
   }
 
   protected get visibleValidationErrors(): FormValidatorComponentErrors[] | undefined {
@@ -357,7 +408,7 @@ export class FormFieldBaseComponent<ValueType> implements AfterViewInit {
   }
 
   get showValidState(): boolean {
-    return this.showValidIndicator && this.isValid && !this.showInvalidState;
+    return !this.formFieldCompMapEntry?.viewMode && this.showValidIndicator && this.isValid && !this.showInvalidState;
   }
 
   // Use @HostBinding to bind to the host element's class attribute
@@ -495,7 +546,10 @@ export interface FormFieldCompMapEntry {
   // optional control map to support 'container' like components that don't have a model themselves
   formControlMap?: { [key: string]: FormControl };
   lineagePaths?: LineagePaths;
+  repeatableItemLabel?: string;
   expressions?: FormExpressionsConfigOutline[];
+  parentReadonly?: () => boolean;
+  viewMode?: boolean;
 }
 
 
