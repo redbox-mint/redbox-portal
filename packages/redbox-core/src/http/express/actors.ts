@@ -1,8 +1,7 @@
 import type { Request, Response } from 'express';
 import type { AuthenticatedActor } from './identity';
-import { UserModel } from '../../model/storage/UserModel';
-import { BrandingModel } from '../../model/storage/BrandingModel';
 import { sendApiErrors } from './responses';
+import { administratorRefusal } from '../actors';
 
 export function requireAdministrator(
   req: Request,
@@ -10,32 +9,15 @@ export function requireAdministrator(
   actor: AuthenticatedActor | undefined,
   brandId: string
 ): actor is AuthenticatedActor {
-  if (!actor) {
-    sendApiErrors(req, res, 401, [{ detail: 'Authentication required' }]);
-    return false;
-  }
-  if (!actor.roles.some(role => role.brandId === brandId && role.name === 'Admin')) {
-    sendApiErrors(req, res, 403, [{ detail: 'Access Denied' }]);
+  const refusal = administratorRefusal(actor, brandId);
+  if (refusal) {
+    sendApiErrors(req, res, refusal.status, [{ detail: refusal.detail }]);
     return false;
   }
   return true;
 }
 
-export function userFromActor(actor: AuthenticatedActor): UserModel {
-  return Object.assign(new UserModel(), {
-    id: actor.id,
-    username: actor.username,
-    type: actor.type ?? '',
-    name: actor.name ?? '',
-    email: actor.email ?? '',
-    roles: actor.roles.map(role => ({
-      id: role.id,
-      name: role.name ?? '',
-      users: [],
-      branding: Object.assign(new BrandingModel(), { id: role.brandId }),
-    })),
-  });
-}
+export { userFromActor } from '../actors';
 
 export function browserSession(req: Request, actor: AuthenticatedActor): boolean {
   const passport = req.session && Reflect.get(req.session, 'passport');

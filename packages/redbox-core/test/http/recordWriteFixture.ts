@@ -10,6 +10,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { of } from 'rxjs';
 import { nothingLogger } from '@researchdatabox/sails-ng-common';
+import { pilotSolrPort } from './mongoFixture';
 import { pilotFixture } from './pilotFixture';
 import { prepareRecordReads } from './prepareRecordReads';
 import { Services as Harvests } from '../../src/records/HarvestRuns';
@@ -36,10 +37,15 @@ import { mountRecordMutationRoutes } from '../../src/http/express/recordMutation
 import { createHttpCsrf, mountCsrfTokenRoute } from '../../src/http/express/csrf';
 import { pilotPolicyChain } from '../../src/http/express/policies';
 import type { StorageService } from '../../src/StorageService';
-import type { PersistenceOwner } from '../../src/persistence/owner';
 import type { RecordTypes } from '../../src/recordTypes';
-import type { Forms } from '../../src/forms/Forms';
-import { createPrismaStorage, ensurePrismaStagedStorageIndexes } from './mongoStorage';
+
+// The packed harness relocates this fixture without sibling test helpers.
+// Use the same published storage entrypoints and types as mongoStorage.
+const { createPrismaStorage }: Pick<typeof import('./mongoStorage'), 'createPrismaStorage'> =
+  require('@researchdatabox/sails-hook-redbox-storage-mongo/dist/persistence/PrismaStorage');
+const { ensurePrismaStagedStorageIndexes }: Pick<typeof import('./mongoStorage'), 'ensurePrismaStagedStorageIndexes'> =
+  require('@researchdatabox/sails-hook-redbox-storage-mongo/dist/persistence/preflight');
+
 export async function recordWriteFixture(
   prepareAdditional?: (
     router: Router,
@@ -57,11 +63,23 @@ export async function recordWriteFixture(
       search: Solr.SolrSearchService;
       csrf: ReturnType<typeof createHttpCsrf>;
       policies: Readonly<Record<string, RequestHandler>>;
-      policyConfiguration: { '*': string[] };
+      policyConfiguration: import('../../src/config/policies.config').PoliciesConfig;
       realtime: Parameters<NonNullable<NonNullable<Parameters<typeof pilotFixture>[0]>['prepareRoutes']>>[4];
     }
   ) => Promise<void>,
   httpOptions: {
+    metadataRootContext?: string;
+    rootContext?: string;
+    origins?: readonly string[];
+    portals?: readonly string[];
+    transportConfiguration?: NonNullable<Parameters<typeof pilotFixture>[0]>['transportConfiguration'];
+    metadataAdapters?: {
+      read: typeof import('../../src/http/express/recordReads').mountRecordReadRoutes;
+      write: typeof mountRecordMutationRoutes;
+    };
+    identityIds?: NonNullable<Parameters<typeof pilotFixture>[0]>['identityIds'];
+    policyConfiguration?: import('../../src/config/policies.config').PoliciesConfig;
+    nativeHost?: NonNullable<Parameters<typeof pilotFixture>[0]>['nativeHost'];
     parserExclusions?: readonly string[];
     port?: number;
     trustProxy?: boolean;
@@ -90,7 +108,7 @@ export async function recordWriteFixture(
   try {
     const f = await pilotFixture({
       ...httpOptions,
-      rootContext: '/portal',
+      rootContext: httpOptions.rootContext ?? '/portal',
       prepareRoutes: async (router, f, policies, types, realtime) => {
         await ensureStoragePersistenceIndexes(f.owner);
         await initializeOwnedStoragePersistence(f.owner);
@@ -114,17 +132,17 @@ export async function recordWriteFixture(
         await disks.initialize();
         await ensurePrismaStagedStorageIndexes(f.owner);
         storage = await createPrismaStorage(f.owner, {
-            log: nothingLogger,
-            recordTypes: types,
-            forms: { getFormByName: (...args) => (domains ? domains.forms.getFormByName(...args) : of(null!)) },
-            disks,
-            translate: key => key,
-            exportMaxRecords: 1000,
-      });
+          log: nothingLogger,
+          recordTypes: types,
+          forms: { getFormByName: (...args) => (domains ? domains.forms.getFormByName(...args) : of(null!)) },
+          disks,
+          translate: key => key,
+          exportMaxRecords: 1000,
+        });
         const cfg = structuredClone(solr);
         cfg.cores.default.options = {
           host: '127.0.0.1',
-          port: Number(process.env.HTTP_READ_SOLR_PORT),
+          port: pilotSolrPort(),
           core: 'redbox',
         };
         cfg.clientSleepTimeMillis = 0;
@@ -135,7 +153,18 @@ export async function recordWriteFixture(
           log: nothingLogger,
           resolveUser: username => f.identities.one('user', { username }),
         });
-        domains = await prepareRecordReads(router, f, types, storage, audit, search, policies);
+        domains = await prepareRecordReads(
+          router,
+          f,
+          types,
+          storage,
+          audit,
+          search,
+          policies,
+          httpOptions.policyConfiguration,
+          httpOptions.metadataAdapters?.read,
+          httpOptions.metadataRootContext
+        );
         const brand = Object.assign(new BrandingModel(), f.brand);
         const queueConfig = {
           options: { processEvery: '0.05 seconds' },
@@ -172,8 +201,9 @@ export async function recordWriteFixture(
           },
           log: nothingLogger,
           consistency: new FormProjection(nothingLogger, record),
-        evaluateContextVariables: (request, record) => new ContextVariables({}, nothingLogger).evaluateContextVariables(request, record),
-        storageService: storage,
+          evaluateContextVariables: (request, record) =>
+            new ContextVariables({}, nothingLogger).evaluateContextVariables(request, record),
+          storageService: storage,
           datastreamService: datastream,
           searchService: search,
           queueService: queue,
@@ -214,14 +244,16 @@ export async function recordWriteFixture(
           close: async () => writer.close(),
         });
         const csrf = createHttpCsrf({
-          origins: [
+          origins: httpOptions.origins ?? [
             'http://127.0.0.1',
-            'http://127.0.0.1:' + (realtime.server.address() as import('node:net').AddressInfo).port,
+            ...(realtime
+              ? ['http://127.0.0.1:' + (realtime.server.address() as import('node:net').AddressInfo).port]
+              : []),
           ],
           authenticateBearer: token => f.identity.bearer(token),
         });
-        const policyConfiguration = { '*': [...pilotPolicyChain] };
-        mountCsrfTokenRoute(router, csrf);
+        const policyConfiguration = httpOptions.policyConfiguration ?? { '*': [...pilotPolicyChain] };
+        if (router) mountCsrfTokenRoute(router, csrf);
         await ensureHarvestPersistenceIndexes(f.owner);
         await initializeOwnedHarvestPersistence(f.owner);
         const harvest = new Harvests.HarvestRunService({
@@ -271,13 +303,13 @@ export async function recordWriteFixture(
           defaultBrand: () => brand,
           recordAccess: { storage: getStorageRepositories(f.owner), records: writer },
         });
-        mountIdentityLinkRoutes(router, { users, csrf, policies, policyConfiguration, log: nothingLogger });
+        if (router) mountIdentityLinkRoutes(router, { users, csrf, policies, policyConfiguration, log: nothingLogger });
         await prepareAdditional?.(router, f, {
           accounts,
           domains,
           types,
           writer,
-        recordPorts,
+          recordPorts,
           users,
           storage,
           disks,
@@ -288,31 +320,38 @@ export async function recordWriteFixture(
           policyConfiguration,
           realtime,
         });
-        mountHarvestMutationRoutes(router, {
-          harvest,
-          recordTypes: types,
-          csrf,
-          policies,
-          policyConfiguration,
-          log: nothingLogger,
-        });
-        mountRecordMutationRoutes(router, {
-          records: writer,
-          recordTypes: types,
-          workflows: domains.workflows,
-          forms: domains.forms,
-          contextVariables: new ContextVariables({}, nothingLogger),
-          schemaEnabled: true,
-          rootContext: '/portal',
-          csrf,
-          policies,
-          policyConfiguration,
-          log: nothingLogger,
-        });
-        httpOptions.afterRoutes?.(router);
+        if (router)
+          mountHarvestMutationRoutes(router, {
+            harvest,
+            recordTypes: types,
+            csrf,
+            policies,
+            policyConfiguration,
+            log: nothingLogger,
+          });
+        if (router)
+          (httpOptions.metadataAdapters?.write ?? mountRecordMutationRoutes)(router, {
+            records: writer,
+            recordTypes: types,
+            workflows: domains.workflows,
+            forms: domains.forms,
+            contextVariables: new ContextVariables({}, nothingLogger),
+            schemaEnabled: true,
+            rootContext: httpOptions.metadataRootContext ?? httpOptions.rootContext ?? '/portal',
+            csrf,
+            policies,
+            policyConfiguration,
+            log: nothingLogger,
+          });
+        if (router) httpOptions.afterRoutes?.(router);
       },
     });
-    await queue.activate();
+    try {
+      await queue.activate();
+    } catch (error) {
+      await f.close();
+      throw error;
+    }
     return {
       ...f,
       writer,

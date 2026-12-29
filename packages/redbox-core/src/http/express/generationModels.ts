@@ -4,8 +4,7 @@ import express, { type ErrorRequestHandler, type Request, type RequestHandler, t
 import { generationModelAdminRoutes as registered } from '../../api-routes/groups/ai-models';
 import type { portalGenerationModels } from '../../application/portal/generationModels';
 import type { PoliciesConfig } from '../../config/policies.config';
-import { GENERATION_ERROR_CODES, GenerationError } from '../../model/generation';
-import { parseAdminInput, publishModelSchema } from '../../services/generation/model-admin-validation';
+import { administerGeneration, modelFailure } from '../actions/generationModels';
 import { httpAction } from './action';
 import { browserSession } from './actors';
 import { bindHttpPolicies, requestContext, resolveEffectivePolicies } from './policies';
@@ -38,11 +37,8 @@ function failure(req: Request, res: Response, status: number) {
 function report(req: Request, res: Response, error: unknown) {
   if (res.destroyed || res.writableEnded) return;
   if (res.headersSent) return void res.destroy();
-  const code = error instanceof GenerationError && GENERATION_ERROR_CODES.includes(error.code) ? error.code :
-    error instanceof Error && 'code' in error && error.code === 'E_UNIQUE' ? 'GENERATION_TARGET_CONFLICT' : 'GENERATION_PROVIDER_UNAVAILABLE';
-  const safe = new GenerationError(code, 'Model operation failed', error instanceof GenerationError && error.retryable === true);
-  res.status(safe.status).json({ error: { code, retryable: safe.retryable,
-    messageKey: errorPrefix(req) + code.toLowerCase().replaceAll('_', '-') } });
+  const failure = modelFailure(error, errorPrefix(req) === 'ai-profiles-error-');
+  res.status(failure.status).json(failure.body);
 }
 
 export const modelErrors: ErrorRequestHandler = (error, req, res, next) => {
@@ -99,50 +95,10 @@ export function mountGenerationModels(router: Router, input: Inputs) {
         try {
           const context = requestContext(req);
           const brand = context.brand.id;
-          const actor = context.actor!.id;
-          const param = (key: string) => {
-            const value = req.params[key];
-            if (typeof value !== 'string' || !value || value.length > 200)
-              throw new GenerationError('GENERATION_REQUEST_INVALID', 'Invalid identifier');
-            return value;
-          };
-          const send = (value: unknown) => {
-            if (!controller.signal.aborted && !res.destroyed) res.status(200).json(value);
-          };
-          if (route.controller === 'GenerationProfileAdminController') {
-            const service = input.profiles!(brand, controller.signal, req);
-            switch (route.action) {
-              case 'overview': return send(await service.overview(brand));
-              case 'create': return send(await service.create(brand, req.body, actor));
-              case 'duplicate': return send(await service.duplicate(brand, param('key'), req.body, actor));
-              case 'remove': return send(await service.remove(brand, param('key')));
-              case 'save': return send(await service.save(brand, param('versionId'), req.body, actor));
-              case 'publish': return send(await service.publish(brand, param('versionId'), req.body, actor));
-              case 'newVersion': return send(await service.newVersion(brand, param('versionId'), actor));
-              case 'retire': return send(await service.retire(brand, param('versionId'), actor));
-              case 'discard': return send(await service.discard(brand, param('versionId')));
-              case 'runTests': return send(await service.runTests(brand, param('versionId'), actor));
-              default: throw new GenerationError('GENERATION_ACTION_NOT_AVAILABLE', 'Unknown profile action');
-            }
-          }
-          const service = input.models(brand, controller.signal, req);
-          switch (route.action) {
-            case 'overview': return send(await service.adminOverview(brand));
-            case 'createConnection': return send(await service.saveAdminConnection(brand, req.body, actor));
-            case 'updateConnection': return send(await service.saveAdminConnection(brand, req.body, actor, param('connectionId')));
-            case 'testConnection': return send(await service.testConnectionDraft(brand, actor, req.body));
-            case 'createModel': return send(await service.createModel(brand, req.body, actor));
-            case 'newVersion': return send(await service.newDeploymentVersion(brand, param('deploymentId'), actor));
-            case 'updateDraft': return send(await service.updateDeploymentDraft(brand, param('deploymentId'), req.body));
-            case 'publish': return send(await service.publishDeployment(brand, param('deploymentId'), actor,
-              parseAdminInput(publishModelSchema, req.body).expectedContentHash));
-            case 'retire': return send(await service.retireDeployment(brand, param('deploymentId')));
-            case 'deleteConnection': return send(await service.deleteConnection(brand, param('connectionId')));
-            case 'discardDraft': return send(await service.discardDeployment(brand, param('deploymentId')));
-            case 'deleteModel': return send(await service.deleteModel(brand, param('key')));
-            case 'tryPrompt': return send(await service.tryPrompt(brand, actor, req.body));
-            default: throw new GenerationError('GENERATION_ACTION_NOT_AVAILABLE', 'Unknown model action');
-          }
+          if (!context.actor) return failure(req, res, 403);
+          const result = await administerGeneration(input, route.controller, route.action, req, brand,
+            context.actor.id, controller.signal, req);
+          if (!controller.signal.aborted && !res.destroyed) res.status(200).json(result);
         } catch (error) {
           report(req, res, error);
         } finally {

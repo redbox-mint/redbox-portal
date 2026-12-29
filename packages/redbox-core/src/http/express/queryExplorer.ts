@@ -1,28 +1,17 @@
 import express, { type ErrorRequestHandler, type Request, type RequestHandler, type Router } from 'express';
-import { namedQueryEditorRoutes } from '../../api-routes/groups/named-query';
-import { validateApiRouteRequest } from '../../api-routes/validation';
-import type { PathRules } from '../../authorization/PathRules';
 import type { PoliciesConfig } from '../../config/policies.config';
-import { BrandingModel } from '../../model/storage/BrandingModel';
-import type { createQueryExplorer } from '../../queries/QueryExplorer';
-import type { SavedGridError, SavedGridListOptions } from '../../queries/savedGrid';
-import { boundedJsonBytes, NAMED_QUERY_PREVIEW_LIMITS as limits, NamedQueryAssistanceError } from '../../utilities/NamedQueryPreview';
+import { NAMED_QUERY_PREVIEW_LIMITS as limits } from '../../utilities/NamedQueryPreview';
 import { httpAction } from './action';
-import { browserSession, userFromActor } from './actors';
+import { browserSession } from './actors';
 import { bindHttpPolicies, requestContext, resolveEffectivePolicies } from './policies';
 import { assistanceHeaders, sendQueryRefusal } from './queryContext';
-import type { QueryWriteHttpInput } from './queryWrites';
-import { apiVersion, denialResponses } from './responses';
+import { denialResponses } from './responses';
+import { readAction } from './readActions';
+import { explore, type ExplorerReadInput } from '../actions/editorReads';
+import { queryExplorerRoutes } from '../readRoutes';
+export { queryExplorerRoutes };
 
-export const queryExplorerRoutes = namedQueryEditorRoutes.filter(route =>
-  ['savedExplorations', 'prepareSavedExploration', 'preparePromotion'].includes(route.action));
-
-interface Inputs {
-  explorer: ReturnType<typeof createQueryExplorer>;
-  savedGridError: typeof SavedGridError;
-  adminId(id: string, name: string): string | undefined;
-  canCreate: QueryWriteHttpInput['canCreate'];
-  pathRules: Pick<PathRules, 'getRulesFromPath' | 'canRead'>;
+interface Inputs extends ExplorerReadInput {
   policies: Readonly<Record<string, RequestHandler>>;
   policyConfiguration: PoliciesConfig;
   csrf: { protect: RequestHandler };
@@ -73,44 +62,10 @@ export function mountQueryExplorer(router: Router, input: Inputs) {
       { ...input.policies, exploreradmin });
     router[route.method](route.path, ...chain, ...(route.csrf ? [input.csrf.protect] : []),
       httpAction(async (req, res) => {
-        const { brand: snapshot, portal, actor } = requestContext(req);
-        const brand = Object.assign(new BrandingModel(), snapshot);
-        const rules = input.pathRules.getRulesFromPath(req.path, brand);
-        if (!actor || !rules?.length || !input.pathRules.canRead(rules, actor.roles, brand.name))
-          return sendQueryRefusal(req, res, 403, { code: 'auth-required' });
-        const user = userFromActor(actor);
-        const caller = { brand, portal, user: { ...user }, roles: user.roles };
-        // Strict parsing keeps the saved revision numeric and rejects extra keys before projection.
-        const validated = validateApiRouteRequest(req, route.method === 'post'
-          ? { ...route, request: { ...route.request, strictInput: true } } : route);
-        if (!validated.valid) return sendQueryRefusal(req, res, 400, { code: 'invalid-definition' });
-        if (route.method === 'post' && !input.canCreate(brand, portal, caller.user))
-          return sendQueryRefusal(req, res, 403, { code: 'NAMED_QUERY_CREATE_FORBIDDEN' });
-        try {
-          let data: unknown;
-          switch (route.action) {
-            case 'savedExplorations': {
-              const { q, mode, after } = validated.query as SavedGridListOptions & { after?: string };
-              data = await input.explorer.savedExplorations(caller, after, { q, mode });
-              break;
-            }
-            case 'prepareSavedExploration':
-              data = await input.explorer.prepareSavedExploration(validated.body, caller);
-              break;
-            case 'preparePromotion':
-              data = await input.explorer.preparePromotion((validated.body as { exploration: unknown }).exploration, caller);
-              break;
-            default: throw new Error('Unknown explorer operation');
-          }
-          const output = apiVersion(req) === '2.0' ? { data, meta: {} } : data;
-          if (boundedJsonBytes(output, limits.responseBytes) > limits.responseBytes)
-            return sendQueryRefusal(req, res, 413, { code: 'RESPONSE_LIMIT' });
-          res.set(assistanceHeaders).json(output);
-        } catch (error) {
-          if (error instanceof input.savedGridError || error instanceof NamedQueryAssistanceError)
-            return sendQueryRefusal(req, res, error.status, { code: error.code });
-          sendQueryRefusal(req, res, 500, { code: 'PROMOTION_UNAVAILABLE' });
-        }
+        const action = route.action;
+        if (action !== 'savedExplorations' && action !== 'prepareSavedExploration' && action !== 'preparePromotion')
+          throw new Error('Unknown explorer operation');
+        await readAction(req, res, {}, facts => explore(input, facts, route, action));
       }));
   }
 }

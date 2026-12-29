@@ -1,26 +1,16 @@
-import type { GenerationExecuteRequest as Execution } from '@researchdatabox/sails-ng-common';
+import { generationFailure, runGeneration, identifier } from '../actions/generationLaunch';
+import { generationLaunchRoutes } from '../mutationRoutes';
+export { generationLaunchRoutes };
 import { receiveDocument } from './generationUpload';
 import express, { type ErrorRequestHandler, type Request, type RequestHandler, type Response, type Router } from 'express';
 import type { portalGenerationLaunch } from '../../application/portal/generationLaunch';
 import type { PathRules } from '../../authorization/PathRules';
 import type { PoliciesConfig } from '../../config/policies.config';
-import { GENERATION_ERROR_CODES, GenerationError } from '../../model/generation';
+import { GenerationError } from '../../model/generation';
 import { httpAction } from './action';
 import { browserSession } from './actors';
 import { bindHttpPolicies, requestContext, resolveEffectivePolicies } from './policies';
 import { apiVersion, denialResponses, sendApiData } from './responses';
-
-export const generationLaunchRoutes = [
-  { method: 'post', path: '/:branding/:portal/generation/launch', controller: 'GenerationController', action: 'launch' },
-  { method: 'get', path: '/:branding/:portal/generation/runs/:id', controller: 'GenerationController', action: 'getRun' },
-  { method: 'post', path: '/:branding/:portal/generation/runs/:id/documents', controller: 'GenerationController', action: 'addDocument' },
-  { method: 'delete', path: '/:branding/:portal/generation/runs/:id/documents/:documentId', controller: 'GenerationController', action: 'removeDocument' },
-  { method: 'post', path: '/:branding/:portal/generation/runs/:id/execute', controller: 'GenerationController', action: 'execute' },
-  { method: 'post', path: '/:branding/:portal/generation/runs/:id/cancel', controller: 'GenerationController', action: 'cancel' },
-  { method: 'post', path: '/:branding/:portal/generation/runs/:id/commit', controller: 'GenerationController', action: 'commit' },
-  { method: 'get', path: '/:branding/:portal/record/:oid/generation-provenance', controller: 'GenerationController', action: 'getProvenance' },
-  { method: 'post', path: '/:branding/:portal/generation/provenance/:id/review', controller: 'GenerationController', action: 'reviewProvenance' },
-] as const;
 
 interface Services {
   generation: ReturnType<typeof portalGenerationLaunch>;
@@ -68,72 +58,8 @@ export function generationRequest(req: Request) {
 function report(req: Request, res: Response, error: unknown, status?: number) {
   if (res.destroyed || res.writableEnded) return;
   if (res.headersSent) return void res.destroy();
-  const code = error instanceof GenerationError && GENERATION_ERROR_CODES.includes(error.code)
-    ? error.code : 'GENERATION_PROVIDER_UNAVAILABLE';
-  const safe = new GenerationError(code, 'Generation failed', error instanceof GenerationError && error.retryable === true);
-  const value = safe.toSafeJSON();
-  res.status(status ?? safe.status).json(apiVersion(req) === '2.0'
-    ? { errors: [{ code, detail: value.messageKey }], meta: {} } : { error: value });
-}
-
-function invalid(): never {
-  throw new GenerationError('GENERATION_REQUEST_INVALID', 'Invalid generation parameters');
-}
-
-function identifier(value: unknown): string {
-  if (typeof value !== 'string' || !value || value.length > 200 || value.trim() !== value || /[/?#\\]/.test(value)) invalid();
-  return value;
-}
-
-function shape(value: unknown, keys?: string[]): asserts value is Record<string, unknown> {
-  if (!value || typeof value !== 'object' || Array.isArray(value) ||
-      (keys && Object.keys(value).some(key => !keys.includes(key)))) invalid();
-}
-
-// Profile identifiers are JSON values, not URL segments. Preserve exact pinned spelling.
-function profileId(value: unknown): string {
-  if (typeof value !== 'string' || !value.trim() || value.length > 200) invalid();
-  return value;
-}
-
-function execution(body: unknown): Execution {
-  shape(body, ['answers', 'sourceOid', 'targetForm', 'targetDraft', 'documentIds', 'documentsReviewed', 'documentNotes']);
-  shape(body.targetForm, ['recordType', 'formName', 'mode']);
-  shape(body.targetDraft);
-  const { targetForm, answers, sourceOid, documentIds, documentsReviewed, documentNotes } = body;
-  if (targetForm.mode !== 'create' || !Array.isArray(answers) ||
-      (documentsReviewed !== undefined && typeof documentsReviewed !== 'boolean') ||
-      (documentNotes !== undefined && (typeof documentNotes !== 'string' || documentNotes.length > 2000)) ||
-      (documentIds !== undefined && (!Array.isArray(documentIds) || new Set(documentIds).size !== documentIds.length))) invalid();
-  const reviewed = answers.map(answer => {
-    shape(answer, ['id', 'value']);
-    const { value } = answer;
-    if (value != null && typeof value !== 'string' && typeof value !== 'boolean' &&
-        !(Array.isArray(value) && value.every(item => typeof item === 'string'))) invalid();
-    return { id: profileId(answer.id), value: value === undefined ? null : value };
-  });
-  if (new Set(reviewed.map(answer => answer.id)).size !== reviewed.length) invalid();
-  return {
-    answers: reviewed, targetDraft: body.targetDraft,
-    targetForm: { recordType: profileId(targetForm.recordType), mode: 'create',
-      ...(targetForm.formName === undefined ? {} : { formName: profileId(targetForm.formName) }) },
-    sourceOid: sourceOid == null ? sourceOid : identifier(sourceOid),
-    documentIds: documentIds?.map(identifier), documentsReviewed, documentNotes,
-  };
-}
-
-function receipt(body: unknown) {
-  shape(body, ['targetOid', 'candidateDigest', 'appliedFieldIds', 'reviewedFieldIds']);
-  const { targetOid, candidateDigest, appliedFieldIds, reviewedFieldIds } = body;
-  if (typeof candidateDigest !== 'string' || !/^[a-f0-9]{64}$/.test(candidateDigest) ||
-      !Array.isArray(appliedFieldIds) || appliedFieldIds.length > 100 ||
-      !Array.isArray(reviewedFieldIds) || reviewedFieldIds.length > 100) invalid();
-  const applied = appliedFieldIds.map(profileId);
-  const reviewed = reviewedFieldIds.map(profileId);
-  const ids = new Set(applied);
-  if (ids.size !== applied.length || new Set(reviewed).size !== reviewed.length ||
-      reviewed.some(id => !ids.has(id))) invalid();
-  return { targetOid: identifier(targetOid), candidateDigest, appliedFieldIds: applied, reviewedFieldIds: reviewed };
+  const result = generationFailure(error, apiVersion(req) === '2.0', status);
+  res.status(result.status).json(result.body);
 }
 
 export const generationErrors: ErrorRequestHandler = (error, req, res, next) => {
@@ -238,34 +164,13 @@ export function mountGenerationLaunch(router: Router, input: Services & {
         req.once('aborted', abort);
         res.once('close', abort);
         try {
-          const send = (data: unknown, status = 200) => {
-            if (controller.signal.aborted) return report(req, res, new GenerationError('GENERATION_PROVIDER_UNAVAILABLE', 'Operation interrupted'));
-            if (!res.destroyed) sendApiData(req, res, data, status);
-          };
-          const id = route.action === 'launch' ? undefined : identifier(route.action === 'getProvenance' ? req.params.oid : req.params.id);
-          const documentId = route.action === 'removeDocument' ? identifier(req.params.documentId) : undefined;
-          if ((documentRequest(req) || submissionRequest(req)) && (!/^[a-z0-9_-]+$/i.test(id!) || (documentId && !/^[a-z0-9_-]+$/i.test(documentId)))) invalid();
-          const createService = authorizeService(req, input, controller.signal, id);
-          const body = req.body;
-          if (!id && (!body || Array.isArray(body) || Object.keys(body).some(key => !['bindingKey', 'sourceOid'].includes(key)))) invalid();
-          if (!id && (typeof body.bindingKey !== 'string' || !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(body.bindingKey))) invalid();
-          const key = !id ? identifier(body.bindingKey) : undefined;
-          const source = !id && body.sourceOid !== undefined ? identifier(body.sourceOid) : undefined;
-          const executeInput = route.action === 'execute' ? execution(body) : undefined;
-          const commitInput = route.action === 'commit' ? receipt(body) : undefined;
-          if (route.action === 'cancel' || route.action === 'reviewProvenance') shape(body, []);
-          const service = createService();
-          switch (route.action) {
-            case 'launch': return send(await service.launch(key!, source), 201);
-            case 'addDocument': return send(await service.addDocument(id!, limit => receiveDocument(req, limit, controller.signal)), 201);
-            case 'removeDocument': return send(await service.removeDocument(id!, documentId!));
-            case 'execute': return send(await service.execute(id!, executeInput!), 202);
-            case 'cancel': return send(await service.cancel(id!));
-            case 'commit': return send(await service.commit(id!, commitInput!));
-            case 'getProvenance': return send(await service.getProvenance(id!));
-            case 'reviewProvenance': return send(await service.reviewProvenance(id!));
-            case 'getRun': return send(await service.getRun(id!));
-          }
+          const context = requestContext(req);
+          const result = await runGeneration({
+            context, params: req.params, path: req.path, body: req.body,
+            browser: () => !!context.actor && browserSession(req, context.actor),
+            branding: () => req.session.branding, portal: () => req.session.portal,
+          }, input, route.action, controller.signal, limit => receiveDocument(req, limit, controller.signal));
+          if (!res.destroyed) sendApiData(req, res, result.data, result.status);
         } catch (error) {
           report(req, res, error);
         } finally {

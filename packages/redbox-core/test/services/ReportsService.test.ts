@@ -88,6 +88,21 @@ describe('ReportsService', function () {
     sinon.restore();
   });
 
+  for (const value of [undefined, '', null, '2026-01-02']) {
+    it(`preserves report adapter output for text and date filters: ${JSON.stringify(value)}`, function () {
+      const param = sinon.stub().returns(value);
+      const params = ReportsService.buildNamedQueryParamMap({ param }, {
+        filter: [
+          { type: 'text', paramName: 'term' },
+          { type: 'date-range', paramName: 'dates', database: { fromProperty: 'from', toProperty: 'to' } }
+        ]
+      });
+      expect(param.args).to.deep.equal([['term'], ['dates_fromDate'], ['dates_toDate']]);
+      expect(params).to.deep.equal({ term: value, from: value, to: value });
+      for (const key of ['term', 'from', 'to']) expect(Object.hasOwn(params, key)).to.equal(true);
+    });
+  }
+
   describe('bootstrapData', function () {
     const stubFileOps = (fileOps: any) => sinon.stub(ReportsService, 'getBootstrapFileOps').returns(fileOps);
 

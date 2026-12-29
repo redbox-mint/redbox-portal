@@ -30,7 +30,7 @@ describe('production Companion configuration binding', () => {
         config: {
           companion,
           branding: {},
-          record: { maxUploadSize: 1000 },
+          record: { maxUploadSize: 1000, attachments: { path: '/attach', maxChunkSize: 512 } },
           server: { rootContext: '', publicUrl: 'http://localhost:1500' },
         },
         data: {

@@ -72,10 +72,15 @@ function overlaps(path: string) {
   });
 }
 
-export function selectMcp(resolved: ResolvedExtensions, entries: ReadonlyMap<string, Record<string, unknown>>,
-  flag: unknown): McpPlan | undefined {
+export function parseMcpEnabled(flag: unknown): boolean {
   if (flag !== undefined && flag !== 'true' && flag !== 'false')
     throw new Error('RBPORTAL_MCP_ENABLED must be true or false.');
+  return flag === 'true';
+}
+
+export function selectMcp(resolved: ResolvedExtensions, entries: ReadonlyMap<string, Record<string, unknown>>,
+  flag: unknown): McpPlan | undefined {
+  const enabled = parseMcpEnabled(flag);
   const owners = resolved.providers.filter(p => p.name === mcpProvider);
   const reserved = (name: string) => handlers.some(h => h === name);
   for (const p of resolved.providers) {
@@ -113,7 +118,7 @@ export function selectMcp(resolved: ResolvedExtensions, entries: ReadonlyMap<str
     requireOwner(found && declaration.routes.includes(found) && isDeepStrictEqual(found, route));
   }
   return {
-    enabled: flag === 'true',
+    enabled,
     show: show as McpPlan['show'],
     create(host) {
       const result = {} as Record<Name, RequestHandler>;

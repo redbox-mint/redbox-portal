@@ -633,8 +633,9 @@ describe('MCP OAuth resource-server and HTTP boundary', () => {
     const auth = new McpAuthenticator(local, async () => principal, keys);
     const events: Record<string, unknown>[] = [];
     const handler = reportingMcpHttpHandler(local, reporting, auth, event => events.push(event));
+    const cleanup: Promise<void>[] = [];
     server.on('request', (req, res) => {
-      void handler(req, res);
+      void handler(req, res, { track: work => cleanup.push(work) });
     });
     const base = `http://127.0.0.1:${port}`;
     const localToken = await new SignJWT({ scope: config.scope })
@@ -704,6 +705,9 @@ describe('MCP OAuth resource-server and HTTP boundary', () => {
       });
       assert.equal(tooLarge.status, 413);
       assert.ok(!JSON.stringify(events).includes(localToken));
+      assert.ok(cleanup.length >= 4);
+      await Promise.all(cleanup);
+      assert.ok(!events.some(event => event.code === 'close_failed'));
     } finally {
       await client?.close();
       await new Promise<void>((resolve, reject) => server.close(error => (error ? reject(error) : resolve())));

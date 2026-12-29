@@ -10,7 +10,7 @@ import { pageRoutes } from '../../src/http/express/pages';
 describe('owned EJS pages on Mongo Express', function () {
   this.timeout(45000);
   let f: Awaited<ReturnType<typeof pageFixture>>;
-  let boundPages: import('../../src/http/express/pages').PagesHttpInput;
+  let fixtureCsp: import('../../src/pages/csp').CspConfig;
   let failErrorArtifact = false;
   let syncEnabled = false;
   let dashboardFilter: string | undefined;
@@ -18,7 +18,9 @@ describe('owned EJS pages on Mongo Express', function () {
   before(async () => {
     f = await pageFixture({
       pageBindings: pages => {
-        boundPages = pages;
+        // Keep the disabled-policy test local to this server, away from shared defaults.
+        fixtureCsp = { ...pages.csp };
+        Object.assign(pages, { csp: fixtureCsp } satisfies Pick<typeof pages, 'csp'>);
         const settings = pages.settings;
         pages.settings = async brand => ({
           ...await settings(brand),
@@ -183,9 +185,9 @@ describe('owned EJS pages on Mongo Express', function () {
     }
   });
   it('keeps reference-only framing when CSP is disabled', async () => {
-    const original = boundPages.csp;
+    const original = fixtureCsp.enabled;
     try {
-      boundPages.csp = { ...original, enabled: false };
+      fixtureCsp.enabled = false;
       for (const suffix of ['api-docs', 'api-docs/reference', 'api-docs/reference/', 'data-grids']) {
         const response = await get('/default/rdmp/admin/' + suffix, f.headers);
         assert.equal(response.status, 200);
@@ -194,7 +196,7 @@ describe('owned EJS pages on Mongo Express', function () {
         assert.equal(response.headers.get('x-frame-options') === 'SAMEORIGIN', suffix.startsWith('api-docs/reference'));
       }
     } finally {
-      boundPages.csp = original;
+      fixtureCsp.enabled = original;
     }
   });
   it('keeps the deployment prefix for the active overview, logo and language query', async () => {
@@ -277,7 +279,9 @@ describe('owned EJS pages on Mongo Express', function () {
     proxy.listen(0, '127.0.0.1');
     await once(proxy, 'listening');
     try {
-      const url = 'http://127.0.0.1:' + (proxy.address() as { port: number }).port;
+      const address = proxy.address();
+      assert(address && typeof address !== 'string');
+      const url = 'http://127.0.0.1:' + address.port;
       const invalid = await new Promise<number | undefined>((resolve, reject) => {
         request(url, { path: '//invalid.example/' }, response => {
           response.resume();

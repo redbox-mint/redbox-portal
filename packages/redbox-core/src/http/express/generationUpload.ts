@@ -1,5 +1,5 @@
-import type { Request } from 'express';
-import { GenerationError } from '../../model/generation';
+import type { IncomingMessage } from 'node:http';
+import { GenerationError } from '../../model/generation/errors';
 import type { Upload } from '../../services/generation/documentChanges';
 
 function invalid() {
@@ -11,7 +11,7 @@ function limit() {
 
 // Accept only the browser FormData single-file wire shape. Bound the whole frame,
 // including headers and epilogue, independently of Content-Length.
-export async function receiveDocument(req: Request, maxBytes: number, signal: AbortSignal): Promise<Upload> {
+export async function receiveDocument(req: IncomingMessage, maxBytes: number, signal: AbortSignal): Promise<Upload> {
   const type = req.headers['content-type'] ?? '';
   const match = /^multipart\/form-data\s*;\s*boundary=(?:"([a-z0-9'()+_,./:=?-]{1,70})"|([a-z0-9'()+_,./:=?-]{1,70}))$/i.exec(type);
   if (!match || req.aborted || req.destroyed || req.readableEnded || req.headers['content-encoding'] !== undefined) throw invalid();

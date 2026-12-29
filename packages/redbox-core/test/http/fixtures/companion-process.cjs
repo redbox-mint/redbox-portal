@@ -40,6 +40,8 @@ const { CompanionUploads } = require('../../../dist/http/express/companion');
   assert.equal(cleanup.size, 0, 'Construction starts no cleanup timer');
   assert.equal(server.listenerCount('upgrade'), 0);
   await Promise.all([uploads.initialize(server), uploads.initialize(server)]);
+  assert(uploads.bridge instanceof require('node:events').EventEmitter);
+  assert(!(uploads.bridge instanceof require('node:http').Server), 'Companion creates no second HTTP server');
   assert.equal(server.listenerCount('upgrade'), 1, 'Repeated initialize attaches once');
   assert.equal(cleanup.size, 1, 'Production cleanup starts once during initialize');
   assert.equal(cleanup.values().next().value.hasRef(), false, 'Cleanup must not keep Node alive');
@@ -58,16 +60,22 @@ const { CompanionUploads } = require('../../../dist/http/express/companion');
   await uploads.close();
   await uploads.close();
   assert.equal(server.listenerCount('upgrade'), 0);
+  assert.equal(uploads.bridge.eventNames().length, 0, 'Provider event bridge detaches');
   await new Promise(resolve => setImmediate(resolve));
   assert.equal(cleanup.size, 1, 'Provider cleanup remains scheduled after stop');
   assert.equal(cleanup.values().next().value.hasRef(), false);
   observer.disable();
+  assert.equal(server.listening, false);
+  assert.equal(server.address(), null);
+  assert.equal(uploads.requests.size, 0);
+  assert.equal(uploads.transfers.size, 0);
+  assert.equal(uploads.sockets.size, 0);
   const afterStop = new CompanionUploads({ ...input, owner: { config: {}, log: console } });
   await assert.rejects(afterStop.initialize(createServer()), /Only one Companion app\(\).*per process/);
   await afterStop.close();
   await rm(directory, { recursive: true, force: true });
   console.log(
-    'Companion process qualification: construction inert, initialize once, production cleanup timer in initialize, singleton enforced after stop, isolated server closed.'
+    'Companion process qualification: construction inert, initialize once, production cleanup timer in initialize, singleton enforced after stop, event bridge detached.'
   );
   // Natural exit also proves the provider timer does not hold the process open.
 })().catch(error => {

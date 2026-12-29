@@ -1,27 +1,14 @@
 import type { Request, RequestHandler, Response, Router } from 'express';
-import { firstValueFrom } from 'rxjs';
 import { browserSession } from '../../http/express/actors';
 import { httpAction } from '../../http/express/action';
 import { bindHttpPolicies, requestContext } from '../../http/express/policies';
 import { preparePage, type PagesHttpInput } from '../../http/express/pages';
-import { getIdentityRepositories } from '../../persistence/runtime';
-import type { RecordTypeConfig } from '../../config/recordtype.config';
+import { mcpData } from './mcpData';
+export { mcpAudit } from './mcpData';
 import type { createPortalApplication } from './application';
 import { setupAccess, type McpHost, type McpPlan } from './mcpOwner';
 
 type Portal = Awaited<ReturnType<typeof createPortalApplication>>;
-function snapshot(value: unknown): unknown {
-  const copy = structuredClone(value);
-  function freeze(item: unknown) {
-    if (item && typeof item === 'object' && !Object.isFrozen(item)) {
-      Object.freeze(item);
-      for (const child of Object.values(item)) freeze(child);
-    }
-  }
-  freeze(copy);
-  return copy;
-}
-
 const brandPattern = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
 function base(req: Request, root: string) {
   const { brand, portal } = requestContext(req);
@@ -29,48 +16,11 @@ function base(req: Request, root: string) {
     throw new Error('Invalid MCP browser scope.');
   return root + '/' + brand.name + '/' + portal;
 }
-export function mcpAudit(log: { info(message: string): unknown }, event: Record<string, unknown>) {
-  try {
-    const { event: name, success, durationMs } = event;
-    if (name !== 'reporting' && name !== 'mcp-request' && name !== 'mcp-auth') return;
-    log.info(JSON.stringify({ event: name, channel: 'mcp', success: success === true,
-      durationMs: typeof durationMs === 'number' && Number.isSafeInteger(durationMs) && durationMs >= 0 ? durationMs : undefined }));
-  } catch { /* Audit availability must not affect protocol responses. */ }
-}
-
 export function portalMcpHost(portal: Portal, plan: McpPlan, signal: AbortSignal,
   pages: () => PagesHttpInput): McpHost {
-  const { data, config, owner } = portal;
-  const ref = data.reference;
-  const root = config.server.rootContext;
-  const labels = Object.fromEntries(Object.entries(config.recordtype as RecordTypeConfig)
-    .filter(([, type]) => type.reporting?.enabled === true)
-    .map(([name, type]) => [name, type.labels?.namePlural || type.labels?.name || name]));
+  const root = portal.config.server.rootContext;
   return Object.freeze<McpHost>({
-    signal, enabled: plan.enabled, reportingEnabled: config.reporting.enabled,
-    labels: Object.freeze(labels), reporting: data.reporting.service,
-    resolvePrincipal: (name, id) => data.reporting.resolvePrincipal(name, id),
-    brand(name) {
-      if (!brandPattern.test(name)) return;
-      const brand = ref.branding.get().getBrand(name);
-      const cache = ref.appConfigs.get().brandingAppConfigMap;
-      if (brand?.name !== name || !brand.id || !Object.hasOwn(cache, name)) return;
-      const settings = cache[name]!;
-      return Object.freeze({ id: brand.id, name, mcp: snapshot(Reflect.get(settings, 'mcp')),
-        mcpSetup: snapshot(Reflect.get(settings, 'mcpSetup')) });
-    },
-    async oidcIds(username) {
-      const users = await getIdentityRepositories(owner).list('user', { username, type: 'oidc' }, { limit: 2 });
-      return users.map(user => {
-        if (user.username !== username || user.type !== 'oidc' || typeof user.id !== 'string' || !user.id)
-          throw new Error('Invalid persisted MCP identity.');
-        return user.id;
-      });
-    },
-    async linkedAccounts(id) {
-      const accounts = await firstValueFrom(data.users.get().getLinkedAccounts(id));
-      return accounts.linkedAccounts.map(({ type, username }) => ({ type, username }));
-    },
+    ...mcpData(portal, plan.enabled, signal),
     session(req) {
       const { actor, brand, portal } = requestContext(req);
       if (!actor || !browserSession(req, actor) || req.session.branding !== brand.name || req.session.portal !== portal) return;
@@ -91,7 +41,6 @@ export function portalMcpHost(portal: Portal, plan: McpPlan, signal: AbortSignal
       const body = render('admin/mcp-connect');
       res.type('html').send(render('layout', { body }));
     },
-    audit: event => mcpAudit(portal.log, event),
   });
 }
 

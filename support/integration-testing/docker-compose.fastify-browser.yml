@@ -1,0 +1,17 @@
+# Layer over docker-compose.playwright.yml in a dedicated prepared image project.
+# The runner shares the portal network namespace. Keep the canonical loopback
+# origin required by both sides of the disposable checkbox/PDF fixture.
+services:
+  redboxportal:
+    image: ${RBPORTAL_IMAGE:?Select the prepared test image}
+    entrypoint: ['bash', '/opt/redbox-portal/support/integration-testing/run-fastify-browser.sh']
+    environment:
+      RBPORTAL_PLAYWRIGHT_HOST: ${RBPORTAL_PLAYWRIGHT_HOST-fastify}
+      RBPORTAL_PLAYWRIGHT_MODE: image
+      RBPORTAL_PLAYWRIGHT_SCENARIOS: 'true'
+      REDBOX_PUBLIC_URL: http://localhost:${RBPORTAL_PLAYWRIGHT_PORT:-1500}
+      REDBOX_PORTAL_APP_URL: http://localhost:${RBPORTAL_PLAYWRIGHT_PORT:-1500}
+  playwright:
+    environment:
+      RBPORTAL_PLAYWRIGHT_PORT: ${RBPORTAL_PLAYWRIGHT_PORT:-1500}
+      PLAYWRIGHT_BASE_URL: http://localhost:${RBPORTAL_PLAYWRIGHT_PORT:-1500}

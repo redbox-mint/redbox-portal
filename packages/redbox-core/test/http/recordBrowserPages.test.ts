@@ -32,11 +32,12 @@ describe('Owned record browser pages', function () {
       const viewDirectory = path.join(directory, 'default/default/record');
       await mkdir(viewDirectory, { recursive: true });
       await writeFile(path.join(viewDirectory, 'view-orig.ejs'), '<p>Institution original view: <%= oid %></p>');
-      artifacts = new PageArtifacts([directory, ...f.page.input.artifacts.views], f.page.input.artifacts.assets);
-      await artifacts.initialize();
+      const override = new PageArtifacts([directory, ...f.page.input.artifacts.views], f.page.input.artifacts.assets);
+      artifacts = override;
+      await override.initialize();
       await f.close();
       f = await httpRecordPagesFixture(pages => {
-        pages.artifacts = artifacts!;
+        Object.assign(pages, { artifacts: override } satisfies Pick<typeof pages, 'artifacts'>);
       });
       const response = await request('/record/view-orig/oid-1');
       expect(response.status).to.equal(200);
@@ -132,7 +133,7 @@ describe('Owned record browser pages', function () {
   for (const selection of ['named', 'saved'])
     for (const type of ['rdmp', null])
       it(`uses saved type ${JSON.stringify(type)} with ${selection} form without configured type`, async function () {
-        f.record.metaMetadata.type = type as any;
+        f.loadRecord.resolves({ ...f.record, metaMetadata: { ...f.record.metaMetadata, type } });
         f.forms.getFormByName.returns(of({ configuration: {} }));
         const suffix = selection === 'named' ? '/record/finalise/rdmp/edit/oid-1' : '/record/edit/oid-1';
         const response = await request(suffix);
@@ -155,7 +156,7 @@ describe('Owned record browser pages', function () {
       });
   for (const formName of [undefined, null])
     it(`distinguishes unavailable form ${formName} from a missing record`, async function () {
-      f.record.metaMetadata.form = formName as any;
+      f.loadRecord.resolves({ ...f.record, metaMetadata: { ...f.record.metaMetadata, form: formName } });
       f.forms.getFormByName.returns(of(null));
       expect((await request('/record/edit/oid-1')).status).to.equal(404);
       expect(f.loadRecord.calledOnce).to.equal(true);

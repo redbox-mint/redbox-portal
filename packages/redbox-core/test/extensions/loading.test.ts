@@ -52,7 +52,11 @@ describe('installed async extensions', () => {
       path.join(root, 'package.json'),
       JSON.stringify({ dependencies: { 'cjs-hook': '1.0.0', 'esm-default': '1.0.0', 'esm-function': '1.0.0' } })
     );
-    for (const extension of (await discoverInstalledExtensions(root)).extensions)
+    const { extensions } = await discoverInstalledExtensions(root);
+    const expected = ['cjs-hook', 'esm-default', 'esm-function'];
+    assert.equal(extensions.length, expected.length, 'discovered fixture count');
+    assert.deepEqual(Array.from(extensions, extension => extension.name).sort(), expected, 'discovered fixture names');
+    for (const extension of extensions)
       assert.equal(extensionRegistration(await loadExtensionModule(extension), extension.name)(), 1);
   });
   it('loads Node conditional fallthrough and pattern exports through the actual host', async () => {
@@ -82,7 +86,11 @@ describe('installed async extensions', () => {
         dependencies: Object.fromEntries(cases.map(([name]) => [name, '1.0.0'])),
       })
     );
-    for (const extension of (await discoverInstalledExtensions(root)).extensions) {
+    const { extensions } = await discoverInstalledExtensions(root);
+    const expected = cases.map(([name]) => name).sort();
+    assert.equal(extensions.length, expected.length, 'discovered fixture count');
+    assert.deepEqual(Array.from(extensions, extension => extension.name).sort(), expected, 'discovered fixture names');
+    for (const extension of extensions) {
       if (cases.find(([name]) => name === extension.name)![3])
         assert.equal(extensionRegistration(await loadExtensionModule(extension), extension.name)(), extension.name);
       else await assert.rejects(loadExtensionModule(extension), /public entrypoint/);

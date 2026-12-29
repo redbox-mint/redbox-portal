@@ -5,7 +5,7 @@ import { resolve } from 'node:path';
 /** The process-owned timer and the strict singleton require a separate process. No internal timer cleanup. */
 describe('Companion 7.3.0 supported public API process ownership', function () {
   this.timeout(15000);
-  it('constructs during initialize, attaches once, refuses a second app and closes its isolated server', () => {
+  it('constructs during initialize, attaches once, refuses a second app and detaches its event bridge', () => {
     const result = spawnSync(process.execPath, ['test/http/fixtures/companion-process.cjs'], {
       cwd: resolve(__dirname, '../..'),
       env: { ...process.env, NODE_ENV: 'production' },
@@ -13,7 +13,7 @@ describe('Companion 7.3.0 supported public API process ownership', function () {
       timeout: 10000,
     });
     assert.equal(result.status, 0, result.error?.message ?? result.stderr);
-    assert.match(result.stdout, /Companion process qualification:/);
+    assert.match(result.stdout, /Companion process qualification: .*event bridge detached\./);
     assert.doesNotMatch(result.stdout + result.stderr, /private-provider-data/);
     assert.deepEqual(
       result.stdout.split(/\r?\n/).filter(line => line.startsWith('Companion provider ')).slice(-3),
