@@ -4,7 +4,11 @@ reporting_demo_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 if [[ -n "${1:-}" ]]; then
   reporting_demo_url="$1"
 else
-  reporting_demo_dns="$(tailscale status --json | python3 -c 'import json,sys; print(json.load(sys.stdin)["Self"]["DNSName"].rstrip("."))')"
+  reporting_demo_dns="$(tailscale status --json | node -e '
+    const { Self: { DNSName } } = JSON.parse(require("node:fs").readFileSync(0, "utf8"));
+    if (typeof DNSName !== "string" || !DNSName) throw new Error("Missing Tailscale DNS name");
+    console.log(DNSName.endsWith(".") ? DNSName.slice(0, -1) : DNSName);
+  ')"
   reporting_demo_url="https://${reporting_demo_dns}:8443"
 fi
 reporting_demo_port="$(node -e '

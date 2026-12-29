@@ -796,7 +796,7 @@ jobs:
             scratch=$(mktemp -d /tmp/redbox-controls.XXXXXXXX)
             trap 'rm -rf -- "$scratch"' EXIT
             mkdir "$scratch/bin"
-            for tool in node bash dirname python3 cut sed mkdir chmod; do
+            for tool in node bash dirname cut sed mkdir chmod; do
               ln -s "$(type -P "$tool")" "$scratch/bin/$tool"
             done
             cd "$scratch"
