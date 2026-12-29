@@ -114,7 +114,7 @@ if [[ -v SCU_EMAIL_REPO || -v SCU_EMAIL_FIXTURE ]]; then
   test -s "$SCU_EMAIL_FIXTURE"
   optional+=("SCU_EMAIL_REPO=$(realpath -e -- "$SCU_EMAIL_REPO")" "SCU_EMAIL_FIXTURE=$(realpath -e -- "$SCU_EMAIL_FIXTURE")")
 fi
-if ! env -i "${optional[@]}" PATH="$PATH" HOME="$scratch" CI=true FIGSHARE_SUITE=core \
+if env -i "${optional[@]}" PATH="$PATH" HOME="$scratch" CI=true FIGSHARE_SUITE=core \
   NO_PROXY=localhost,127.0.0.1,keycloak AWS_EC2_METADATA_DISABLED=true \
   P1_MONGO_URL='mongodb://p1_fixture:p1-only@127.0.0.1:27029/wr_p1_core?authSource=admin' \
   NAMED_QUERY_TEST_MONGO_URL=mongodb://127.0.0.1:27030 NAMED_QUERY_TEST_MONGO_FAILPOINTS=true \
@@ -136,10 +136,12 @@ if ! env -i "${optional[@]}" PATH="$PATH" HOME="$scratch" CI=true FIGSHARE_SUITE
   node_modules/.bin/mocha --config .mocharc.js --require ../../support/figshare/required-suites.cjs \
     --require ../../support/integration-testing/core-discovery.cjs --forbid-only --fail-zero --exit \
     >"$scratch/private.log" 2>&1; then
-  rm -f "$report"
-  echo 'Core provider suite failed. Reproduce privately with the same disposable providers.' >&2
-  exit 1
+  test -s "$report"
+  test -s coverage/redbox-core/lcov.info
+  passed=true
+else
+  status=$?
+  echo "Core provider suite exited with status $status. Reproduce privately with the same disposable providers." >&2
+  node ../../support/integration-testing/core-failures.cjs "$report" || true
+  exit "$status"
 fi
-test -s "$report"
-test -s coverage/redbox-core/lcov.info
-passed=true
