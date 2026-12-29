@@ -404,6 +404,8 @@ export const handlebarsHelperDefinitions = {
       let dt = dateValue instanceof Date ? DateTime.fromJSDate(dateValue) : DateTime.fromISO(dateValue);
       if (typeof zoneOrOptions === 'string') {
         dt = dt.setZone(zoneOrOptions);
+      } else if (hash?.['zone'] === 'utc') {
+        dt = dt.setZone('utc');
       }
       if (!dt.isValid) {
         return String(fallback ?? dateValue);

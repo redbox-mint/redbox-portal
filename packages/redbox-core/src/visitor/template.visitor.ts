@@ -1,4 +1,5 @@
 import {
+  currentFormValidatorExpression,
   CheckboxWithDetailsFormComponentDefinitionOutline,
   CheckboxWithDetailsFieldComponentDefinitionOutline,
   CheckboxWithDetailsFieldModelDefinitionOutline,
@@ -15,7 +16,10 @@ import {
   ContentFieldComponentDefinitionOutline,
   ContentFormComponentDefinitionOutline,
 } from '@researchdatabox/sails-ng-common';
-import { RelatedObjectDataFieldComponentDefinitionOutline, RelatedObjectDataFormComponentDefinitionOutline } from '@researchdatabox/sails-ng-common';
+import {
+  RelatedObjectDataFieldComponentDefinitionOutline,
+  RelatedObjectDataFormComponentDefinitionOutline,
+} from '@researchdatabox/sails-ng-common';
 import {
   RepeatableElementFieldLayoutDefinitionOutline,
   RepeatableFieldComponentDefinitionOutline,
@@ -170,6 +174,13 @@ import { ILogger } from '@researchdatabox/sails-ng-common';
 import { FormPathHelper } from '@researchdatabox/sails-ng-common';
 import { FormBehaviourConfigFrame } from '@researchdatabox/sails-ng-common';
 
+import { ExpressionsConditionKind } from '@researchdatabox/sails-ng-common';
+import type { RuleLocation } from '../forms/FormConfigRules';
+
+export interface RuleTemplateCompileInput extends TemplateCompileInput {
+  rule?: RuleLocation;
+}
+
 /**
  * Visit each form config class type and extract information about any
  * templates that need to be compiled.
@@ -182,7 +193,8 @@ export class TemplateFormConfigVisitor extends FormConfigVisitor {
 
   private formPathHelper: FormPathHelper;
 
-  private templates: TemplateCompileInput[];
+  private templates: RuleTemplateCompileInput[];
+  private captureRuleLocations = false;
 
   constructor(logger: ILogger) {
     super(logger);
@@ -195,7 +207,11 @@ export class TemplateFormConfigVisitor extends FormConfigVisitor {
    * @param options Configure the visitor.
    * @param options.form The constructed form.
    */
-  async start(options: { form: FormConfigOutline }): Promise<TemplateCompileInput[]> {
+  async start(options: {
+    form: FormConfigOutline;
+    captureRuleLocations?: boolean;
+  }): Promise<RuleTemplateCompileInput[]> {
+    this.captureRuleLocations = options.captureRuleLocations === true;
     this.formPathHelper.reset();
     this.templates = [];
 
@@ -211,27 +227,36 @@ export class TemplateFormConfigVisitor extends FormConfigVisitor {
       // Visit children
       await this.formPathHelper.acceptFormPath(
         componentDefinition,
-        this.formPathHelper.lineagePathsForFormConfigComponentDefinition(componentDefinition, index)
+        this.formPathHelper.lineagePathsForFormConfigComponentDefinition(componentDefinition, index),
       );
     }
   }
 
+  private templateText(value: string | undefined): string {
+    if (this.captureRuleLocations && typeof value !== 'string') return '';
+    return (value ?? '').trim();
+  }
+
   /* SimpleInput */
 
-  override async visitSimpleInputFieldComponentDefinition(_item: SimpleInputFieldComponentDefinitionOutline): Promise<void> {}
+  override async visitSimpleInputFieldComponentDefinition(
+    _item: SimpleInputFieldComponentDefinitionOutline,
+  ): Promise<void> {}
 
   override async visitSimpleInputFieldModelDefinition(item: SimpleInputFieldModelDefinitionOutline): Promise<void> {
     await this.extractValidators(item.config?.validators);
   }
 
-  override async visitSimpleInputFormComponentDefinition(item: SimpleInputFormComponentDefinitionOutline): Promise<void> {
+  override async visitSimpleInputFormComponentDefinition(
+    item: SimpleInputFormComponentDefinitionOutline,
+  ): Promise<void> {
     await this.acceptFormComponentDefinition(item);
   }
 
   /* Content */
 
   override async visitContentFieldComponentDefinition(item: ContentFieldComponentDefinitionOutline): Promise<void> {
-    const template = (item.config?.template ?? '').trim();
+    const template = this.templateText(item.config?.template);
     if (template) {
       this.templates?.push({
         key: [...(this.formPathHelper.formPath.formConfig ?? []), 'config', 'template'],
@@ -245,25 +270,35 @@ export class TemplateFormConfigVisitor extends FormConfigVisitor {
     await this.acceptFormComponentDefinition(item);
   }
 
-  override async visitRelatedObjectDataFieldComponentDefinition(item: RelatedObjectDataFieldComponentDefinitionOutline): Promise<void> {
-    const template = (item.config?.template ?? '').trim();
+  override async visitRelatedObjectDataFieldComponentDefinition(
+    item: RelatedObjectDataFieldComponentDefinitionOutline,
+  ): Promise<void> {
+    const template = this.templateText(item.config?.template);
     if (template) {
-      this.templates?.push({ key: [...(this.formPathHelper.formPath.formConfig ?? []), 'config', 'template'], value: template, kind: 'handlebars' });
+      this.templates?.push({
+        key: [...(this.formPathHelper.formPath.formConfig ?? []), 'config', 'template'],
+        value: template,
+        kind: 'handlebars',
+      });
     }
   }
 
-  override async visitRelatedObjectDataFormComponentDefinition(item: RelatedObjectDataFormComponentDefinitionOutline): Promise<void> {
+  override async visitRelatedObjectDataFormComponentDefinition(
+    item: RelatedObjectDataFormComponentDefinitionOutline,
+  ): Promise<void> {
     await this.acceptFormComponentDefinition(item);
   }
 
   /* Repeatable  */
 
-  override async visitRepeatableFieldComponentDefinition(item: RepeatableFieldComponentDefinitionOutline): Promise<void> {
+  override async visitRepeatableFieldComponentDefinition(
+    item: RepeatableFieldComponentDefinitionOutline,
+  ): Promise<void> {
     const componentDefinition = item.config?.elementTemplate;
     if (componentDefinition) {
       await this.formPathHelper.acceptFormPath(
         componentDefinition,
-        this.formPathHelper.lineagePathsForRepeatableFieldComponentDefinition(componentDefinition)
+        this.formPathHelper.lineagePathsForRepeatableFieldComponentDefinition(componentDefinition),
       );
     }
   }
@@ -273,7 +308,7 @@ export class TemplateFormConfigVisitor extends FormConfigVisitor {
   }
 
   override async visitRepeatableElementFieldLayoutDefinition(
-    _item: RepeatableElementFieldLayoutDefinitionOutline
+    _item: RepeatableElementFieldLayoutDefinitionOutline,
   ): Promise<void> {}
 
   override async visitRepeatableFormComponentDefinition(item: RepeatableFormComponentDefinitionOutline): Promise<void> {
@@ -283,26 +318,28 @@ export class TemplateFormConfigVisitor extends FormConfigVisitor {
   /* Validation Summary */
 
   override async visitValidationSummaryFieldComponentDefinition(
-    _item: ValidationSummaryFieldComponentDefinitionOutline
+    _item: ValidationSummaryFieldComponentDefinitionOutline,
   ): Promise<void> {}
 
   override async visitValidationSummaryFormComponentDefinition(
-    item: ValidationSummaryFormComponentDefinitionOutline
+    item: ValidationSummaryFormComponentDefinitionOutline,
   ): Promise<void> {
     await this.acceptFormComponentDefinition(item);
   }
 
   override async visitSuggestedValidationSummaryFieldComponentDefinition(
-    _item: SuggestedValidationSummaryFieldComponentDefinitionOutline
+    _item: SuggestedValidationSummaryFieldComponentDefinitionOutline,
   ): Promise<void> {}
 
   override async visitSuggestedValidationSummaryFormComponentDefinition(
-    item: SuggestedValidationSummaryFormComponentDefinitionOutline
+    item: SuggestedValidationSummaryFormComponentDefinitionOutline,
   ): Promise<void> {
     await this.acceptFormComponentDefinition(item);
   }
 
-  override async visitSaveStatusFieldComponentDefinition(_item: SaveStatusFieldComponentDefinitionOutline): Promise<void> {}
+  override async visitSaveStatusFieldComponentDefinition(
+    _item: SaveStatusFieldComponentDefinitionOutline,
+  ): Promise<void> {}
 
   override async visitSaveStatusFormComponentDefinition(item: SaveStatusFormComponentDefinitionOutline): Promise<void> {
     await this.acceptFormComponentDefinition(item);
@@ -311,16 +348,18 @@ export class TemplateFormConfigVisitor extends FormConfigVisitor {
   /* Integration Status */
 
   override async visitIntegrationStatusFieldComponentDefinition(
-    _item: IntegrationStatusFieldComponentDefinitionOutline
+    _item: IntegrationStatusFieldComponentDefinitionOutline,
   ): Promise<void> {}
 
   override async visitIntegrationStatusFormComponentDefinition(
-    item: IntegrationStatusFormComponentDefinitionOutline
+    item: IntegrationStatusFormComponentDefinitionOutline,
   ): Promise<void> {
     await this.acceptFormComponentDefinition(item);
   }
 
-  override async visitWorkspaceFieldComponentDefinition(_item: WorkspaceFieldComponentDefinitionOutline): Promise<void> {}
+  override async visitWorkspaceFieldComponentDefinition(
+    _item: WorkspaceFieldComponentDefinitionOutline,
+  ): Promise<void> {}
 
   override async visitWorkspaceFormComponentDefinition(item: WorkspaceFormComponentDefinitionOutline): Promise<void> {
     await this.acceptFormComponentDefinition(item);
@@ -333,7 +372,7 @@ export class TemplateFormConfigVisitor extends FormConfigVisitor {
       // Visit children
       await this.formPathHelper.acceptFormPath(
         componentDefinition,
-        this.formPathHelper.lineagePathsForGroupFieldComponentDefinition(componentDefinition, index)
+        this.formPathHelper.lineagePathsForGroupFieldComponentDefinition(componentDefinition, index),
       );
     }
   }
@@ -353,7 +392,7 @@ export class TemplateFormConfigVisitor extends FormConfigVisitor {
       // Visit children
       await this.formPathHelper.acceptFormPath(
         componentDefinition,
-        this.formPathHelper.lineagePathsForTabFieldComponentDefinition(componentDefinition, index)
+        this.formPathHelper.lineagePathsForTabFieldComponentDefinition(componentDefinition, index),
       );
     }
   }
@@ -370,7 +409,7 @@ export class TemplateFormConfigVisitor extends FormConfigVisitor {
     for (const [index, componentDefinition] of (item.config?.panels ?? []).entries()) {
       await this.formPathHelper.acceptFormPath(
         componentDefinition,
-        this.formPathHelper.lineagePathsForAccordionFieldComponentDefinition(componentDefinition, index)
+        this.formPathHelper.lineagePathsForAccordionFieldComponentDefinition(componentDefinition, index),
       );
     }
   }
@@ -382,30 +421,36 @@ export class TemplateFormConfigVisitor extends FormConfigVisitor {
   }
 
   override async visitAccordionPanelFieldComponentDefinition(
-    item: AccordionPanelFieldComponentDefinitionOutline
+    item: AccordionPanelFieldComponentDefinitionOutline,
   ): Promise<void> {
     for (const [index, componentDefinition] of (item.config?.componentDefinitions ?? []).entries()) {
       await this.formPathHelper.acceptFormPath(
         componentDefinition,
-        this.formPathHelper.lineagePathsForAccordionPanelFieldComponentDefinition(componentDefinition, index)
+        this.formPathHelper.lineagePathsForAccordionPanelFieldComponentDefinition(componentDefinition, index),
       );
     }
   }
 
-  override async visitAccordionPanelFieldLayoutDefinition(_item: AccordionPanelFieldLayoutDefinitionOutline): Promise<void> {}
+  override async visitAccordionPanelFieldLayoutDefinition(
+    _item: AccordionPanelFieldLayoutDefinitionOutline,
+  ): Promise<void> {}
 
-  override async visitAccordionPanelFormComponentDefinition(item: AccordionPanelFormComponentDefinitionOutline): Promise<void> {
+  override async visitAccordionPanelFormComponentDefinition(
+    item: AccordionPanelFormComponentDefinitionOutline,
+  ): Promise<void> {
     await this.acceptFormComponentDefinition(item);
   }
 
   /*  Tab Content */
 
-  override async visitTabContentFieldComponentDefinition(item: TabContentFieldComponentDefinitionOutline): Promise<void> {
+  override async visitTabContentFieldComponentDefinition(
+    item: TabContentFieldComponentDefinitionOutline,
+  ): Promise<void> {
     for (const [index, componentDefinition] of (item.config?.componentDefinitions ?? []).entries()) {
       // Visit children
       await this.formPathHelper.acceptFormPath(
         componentDefinition,
-        this.formPathHelper.lineagePathsForTabContentFieldComponentDefinition(componentDefinition, index)
+        this.formPathHelper.lineagePathsForTabContentFieldComponentDefinition(componentDefinition, index),
       );
     }
   }
@@ -418,8 +463,10 @@ export class TemplateFormConfigVisitor extends FormConfigVisitor {
 
   /* Save Button  */
 
-  override async visitSaveButtonFieldComponentDefinition(item: SaveButtonFieldComponentDefinitionOutline): Promise<void> {
-    const redirectLocation = (item.config?.redirectLocation ?? '').trim();
+  override async visitSaveButtonFieldComponentDefinition(
+    item: SaveButtonFieldComponentDefinitionOutline,
+  ): Promise<void> {
+    const redirectLocation = this.templateText(item.config?.redirectLocation);
     if (redirectLocation) {
       this.templates?.push({
         key: [...(this.formPathHelper.formPath.formConfig ?? []), 'config', 'redirectLocation'],
@@ -435,8 +482,10 @@ export class TemplateFormConfigVisitor extends FormConfigVisitor {
 
   /* Cancel Button  */
 
-  override async visitCancelButtonFieldComponentDefinition(item: CancelButtonFieldComponentDefinitionOutline): Promise<void> {
-    const redirectLocation = (item.config?.redirectLocation ?? '').trim();
+  override async visitCancelButtonFieldComponentDefinition(
+    item: CancelButtonFieldComponentDefinitionOutline,
+  ): Promise<void> {
+    const redirectLocation = this.templateText(item.config?.redirectLocation);
     if (redirectLocation) {
       this.templates?.push({
         key: [...(this.formPathHelper.formPath.formConfig ?? []), 'config', 'redirectLocation'],
@@ -446,14 +495,18 @@ export class TemplateFormConfigVisitor extends FormConfigVisitor {
     }
   }
 
-  override async visitCancelButtonFormComponentDefinition(item: CancelButtonFormComponentDefinitionOutline): Promise<void> {
+  override async visitCancelButtonFormComponentDefinition(
+    item: CancelButtonFormComponentDefinitionOutline,
+  ): Promise<void> {
     await this.acceptFormComponentDefinition(item);
   }
 
   /* Delete Button */
 
-  override async visitDeleteButtonFieldComponentDefinition(item: DeleteButtonFieldComponentDefinitionOutline): Promise<void> {
-    const redirectLocation = (item.config?.redirectLocation ?? '').trim();
+  override async visitDeleteButtonFieldComponentDefinition(
+    item: DeleteButtonFieldComponentDefinitionOutline,
+  ): Promise<void> {
+    const redirectLocation = this.templateText(item.config?.redirectLocation);
     if (redirectLocation) {
       this.templates?.push({
         key: [...(this.formPathHelper.formPath.formConfig ?? []), 'config', 'redirectLocation'],
@@ -463,15 +516,21 @@ export class TemplateFormConfigVisitor extends FormConfigVisitor {
     }
   }
 
-  override async visitDeleteButtonFormComponentDefinition(item: DeleteButtonFormComponentDefinitionOutline): Promise<void> {
+  override async visitDeleteButtonFormComponentDefinition(
+    item: DeleteButtonFormComponentDefinitionOutline,
+  ): Promise<void> {
     await this.acceptFormComponentDefinition(item);
   }
 
   /* Tab Nav Button  */
 
-  override async visitTabNavButtonFieldComponentDefinition(_item: TabNavButtonFieldComponentDefinitionOutline): Promise<void> {}
+  override async visitTabNavButtonFieldComponentDefinition(
+    _item: TabNavButtonFieldComponentDefinitionOutline,
+  ): Promise<void> {}
 
-  override async visitTabNavButtonFormComponentDefinition(item: TabNavButtonFormComponentDefinitionOutline): Promise<void> {
+  override async visitTabNavButtonFormComponentDefinition(
+    item: TabNavButtonFormComponentDefinitionOutline,
+  ): Promise<void> {
     await this.acceptFormComponentDefinition(item);
   }
 
@@ -494,40 +553,52 @@ export class TemplateFormConfigVisitor extends FormConfigVisitor {
   /* Checkbox Input */
 
   override async visitCheckboxInputFieldComponentDefinition(
-    _item: CheckboxInputFieldComponentDefinitionOutline
+    _item: CheckboxInputFieldComponentDefinitionOutline,
   ): Promise<void> {}
 
   override async visitCheckboxInputFieldModelDefinition(item: CheckboxInputFieldModelDefinitionOutline): Promise<void> {
     await this.extractValidators(item.config?.validators);
   }
 
-  override async visitCheckboxInputFormComponentDefinition(item: CheckboxInputFormComponentDefinitionOutline): Promise<void> {
+  override async visitCheckboxInputFormComponentDefinition(
+    item: CheckboxInputFormComponentDefinitionOutline,
+  ): Promise<void> {
     await this.acceptFormComponentDefinition(item);
   }
 
-  override async visitCheckboxWithDetailsFieldComponentDefinition(item: CheckboxWithDetailsFieldComponentDefinitionOutline): Promise<void> {
+  override async visitCheckboxWithDetailsFieldComponentDefinition(
+    item: CheckboxWithDetailsFieldComponentDefinitionOutline,
+  ): Promise<void> {
     for (const [index, child] of (item.config?.detailFields ?? []).entries()) {
       await this.formPathHelper.acceptFormPath(child, { formConfig: ['config', 'detailFields', index] });
     }
     for (const [value, fields] of Object.entries(item.config?.detailFieldsByValue ?? {})) {
       for (const [index, child] of fields.entries()) {
-        await this.formPathHelper.acceptFormPath(child, { formConfig: ['config', 'detailFieldsByValue', value, index] });
+        await this.formPathHelper.acceptFormPath(child, {
+          formConfig: ['config', 'detailFieldsByValue', value, index],
+        });
       }
     }
   }
 
-  override async visitCheckboxWithDetailsFieldModelDefinition(item: CheckboxWithDetailsFieldModelDefinitionOutline): Promise<void> {
+  override async visitCheckboxWithDetailsFieldModelDefinition(
+    item: CheckboxWithDetailsFieldModelDefinitionOutline,
+  ): Promise<void> {
     await this.extractValidators(item.config?.validators);
   }
 
-  override async visitCheckboxWithDetailsFormComponentDefinition(item: CheckboxWithDetailsFormComponentDefinitionOutline): Promise<void> {
+  override async visitCheckboxWithDetailsFormComponentDefinition(
+    item: CheckboxWithDetailsFormComponentDefinitionOutline,
+  ): Promise<void> {
     await this.acceptFormComponentDefinition(item);
   }
 
   /* Checkbox Tree */
 
-  override async visitCheckboxTreeFieldComponentDefinition(item: CheckboxTreeFieldComponentDefinitionOutline): Promise<void> {
-    const labelTemplate = (item.config?.labelTemplate ?? '').trim();
+  override async visitCheckboxTreeFieldComponentDefinition(
+    item: CheckboxTreeFieldComponentDefinitionOutline,
+  ): Promise<void> {
+    const labelTemplate = this.templateText(item.config?.labelTemplate);
     if (labelTemplate) {
       this.templates?.push({
         key: [...(this.formPathHelper.formPath.formConfig ?? []), 'config', 'labelTemplate'],
@@ -541,44 +612,52 @@ export class TemplateFormConfigVisitor extends FormConfigVisitor {
     await this.extractValidators(item.config?.validators);
   }
 
-  override async visitCheckboxTreeFormComponentDefinition(item: CheckboxTreeFormComponentDefinitionOutline): Promise<void> {
+  override async visitCheckboxTreeFormComponentDefinition(
+    item: CheckboxTreeFormComponentDefinitionOutline,
+  ): Promise<void> {
     await this.acceptFormComponentDefinition(item);
   }
 
   /* Record Selector */
 
   override async visitRecordSelectorFieldComponentDefinition(
-    _item: RecordSelectorFieldComponentDefinitionOutline
+    _item: RecordSelectorFieldComponentDefinitionOutline,
   ): Promise<void> {}
 
-  override async visitRecordSelectorFieldModelDefinition(item: RecordSelectorFieldModelDefinitionOutline): Promise<void> {
+  override async visitRecordSelectorFieldModelDefinition(
+    item: RecordSelectorFieldModelDefinitionOutline,
+  ): Promise<void> {
     await this.extractValidators(item.config?.validators);
   }
 
-  override async visitRecordSelectorFormComponentDefinition(item: RecordSelectorFormComponentDefinitionOutline): Promise<void> {
+  override async visitRecordSelectorFormComponentDefinition(
+    item: RecordSelectorFormComponentDefinitionOutline,
+  ): Promise<void> {
     await this.acceptFormComponentDefinition(item);
   }
 
   /* Dropdown Input */
 
   override async visitDropdownInputFieldComponentDefinition(
-    _item: DropdownInputFieldComponentDefinitionOutline
+    _item: DropdownInputFieldComponentDefinitionOutline,
   ): Promise<void> {}
 
   override async visitDropdownInputFieldModelDefinition(item: DropdownInputFieldModelDefinitionOutline): Promise<void> {
     await this.extractValidators(item.config?.validators);
   }
 
-  override async visitDropdownInputFormComponentDefinition(item: DropdownInputFormComponentDefinitionOutline): Promise<void> {
+  override async visitDropdownInputFormComponentDefinition(
+    item: DropdownInputFormComponentDefinitionOutline,
+  ): Promise<void> {
     await this.acceptFormComponentDefinition(item);
   }
 
   /* Typeahead Input */
 
   override async visitTypeaheadInputFieldComponentDefinition(
-    item: TypeaheadInputFieldComponentDefinitionOutline
+    item: TypeaheadInputFieldComponentDefinitionOutline,
   ): Promise<void> {
-    const labelTemplate = (item.config?.labelTemplate ?? '').trim();
+    const labelTemplate = this.templateText(item.config?.labelTemplate);
     if (labelTemplate) {
       this.templates?.push({
         key: [...(this.formPathHelper.formPath.formConfig ?? []), 'config', 'labelTemplate'],
@@ -588,25 +667,33 @@ export class TemplateFormConfigVisitor extends FormConfigVisitor {
     }
   }
 
-  override async visitTypeaheadInputFieldModelDefinition(item: TypeaheadInputFieldModelDefinitionOutline): Promise<void> {
+  override async visitTypeaheadInputFieldModelDefinition(
+    item: TypeaheadInputFieldModelDefinitionOutline,
+  ): Promise<void> {
     await this.extractValidators(item.config?.validators);
   }
 
-  override async visitTypeaheadInputFormComponentDefinition(item: TypeaheadInputFormComponentDefinitionOutline): Promise<void> {
+  override async visitTypeaheadInputFormComponentDefinition(
+    item: TypeaheadInputFormComponentDefinitionOutline,
+  ): Promise<void> {
     await this.acceptFormComponentDefinition(item);
   }
 
   /* Rich Text Editor */
 
   override async visitRichTextEditorFieldComponentDefinition(
-    _item: RichTextEditorFieldComponentDefinitionOutline
+    _item: RichTextEditorFieldComponentDefinitionOutline,
   ): Promise<void> {}
 
-  override async visitRichTextEditorFieldModelDefinition(item: RichTextEditorFieldModelDefinitionOutline): Promise<void> {
+  override async visitRichTextEditorFieldModelDefinition(
+    item: RichTextEditorFieldModelDefinitionOutline,
+  ): Promise<void> {
     await this.extractValidators(item.config?.validators);
   }
 
-  override async visitRichTextEditorFormComponentDefinition(item: RichTextEditorFormComponentDefinitionOutline): Promise<void> {
+  override async visitRichTextEditorFormComponentDefinition(
+    item: RichTextEditorFormComponentDefinitionOutline,
+  ): Promise<void> {
     await this.acceptFormComponentDefinition(item);
   }
 
@@ -624,7 +711,9 @@ export class TemplateFormConfigVisitor extends FormConfigVisitor {
 
   /* File Upload */
 
-  override async visitFileUploadFieldComponentDefinition(_item: FileUploadFieldComponentDefinitionOutline): Promise<void> {}
+  override async visitFileUploadFieldComponentDefinition(
+    _item: FileUploadFieldComponentDefinitionOutline,
+  ): Promise<void> {}
 
   override async visitFileUploadFieldModelDefinition(item: FileUploadFieldModelDefinitionOutline): Promise<void> {
     await this.extractValidators(item.config?.validators);
@@ -635,7 +724,7 @@ export class TemplateFormConfigVisitor extends FormConfigVisitor {
   }
 
   override async visitPDFListFieldComponentDefinition(item: PDFListFieldComponentDefinitionOutline): Promise<void> {
-    const fileNameTemplate = (item.config?.fileNameTemplate ?? '').trim();
+    const fileNameTemplate = this.templateText(item.config?.fileNameTemplate);
     if (fileNameTemplate) {
       this.templates?.push({
         key: [...(this.formPathHelper.formPath.formConfig ?? []), 'config', 'fileNameTemplate'],
@@ -654,40 +743,44 @@ export class TemplateFormConfigVisitor extends FormConfigVisitor {
   }
 
   override async visitRecordMetadataRetrieverFieldComponentDefinition(
-    _item: RecordMetadataRetrieverFieldComponentDefinitionOutline
+    _item: RecordMetadataRetrieverFieldComponentDefinitionOutline,
   ): Promise<void> {}
 
   override async visitRecordMetadataRetrieverFormComponentDefinition(
-    item: RecordMetadataRetrieverFormComponentDefinitionOutline
+    item: RecordMetadataRetrieverFormComponentDefinitionOutline,
   ): Promise<void> {
     await this.acceptFormComponentDefinition(item);
   }
 
   /* Data Location */
 
-  override async visitDataLocationFieldComponentDefinition(_item: DataLocationFieldComponentDefinitionOutline): Promise<void> {}
+  override async visitDataLocationFieldComponentDefinition(
+    _item: DataLocationFieldComponentDefinitionOutline,
+  ): Promise<void> {}
 
   override async visitDataLocationFieldModelDefinition(item: DataLocationFieldModelDefinitionOutline): Promise<void> {
     await this.extractValidators(item.config?.validators);
   }
 
-  override async visitDataLocationFormComponentDefinition(item: DataLocationFormComponentDefinitionOutline): Promise<void> {
+  override async visitDataLocationFormComponentDefinition(
+    item: DataLocationFormComponentDefinitionOutline,
+  ): Promise<void> {
     await this.acceptFormComponentDefinition(item);
   }
 
   // The refresh trigger has no template-bearing fields of its own.
   override async visitPublishDataLocationRefreshFieldComponentDefinition(
-    _item: PublishDataLocationRefreshFieldComponentDefinitionOutline
+    _item: PublishDataLocationRefreshFieldComponentDefinitionOutline,
   ): Promise<void> {}
 
   override async visitPublishDataLocationRefreshFormComponentDefinition(
-    item: PublishDataLocationRefreshFormComponentDefinitionOutline
+    item: PublishDataLocationRefreshFormComponentDefinitionOutline,
   ): Promise<void> {
     await this.acceptFormComponentDefinition(item);
   }
 
   override async visitPublishDataLocationSelectorFieldComponentDefinition(
-    item: PublishDataLocationSelectorFieldComponentDefinitionOutline
+    item: PublishDataLocationSelectorFieldComponentDefinitionOutline,
   ): Promise<void> {
     for (const [index, componentDefinition] of (item.config?.headerActions ?? []).entries()) {
       await this.formPathHelper.acceptFormPath(componentDefinition, {
@@ -697,20 +790,22 @@ export class TemplateFormConfigVisitor extends FormConfigVisitor {
   }
 
   override async visitPublishDataLocationSelectorFieldModelDefinition(
-    item: PublishDataLocationSelectorFieldModelDefinitionOutline
+    item: PublishDataLocationSelectorFieldModelDefinitionOutline,
   ): Promise<void> {
     await this.extractValidators(item.config?.validators);
   }
 
   override async visitPublishDataLocationSelectorFormComponentDefinition(
-    item: PublishDataLocationSelectorFormComponentDefinitionOutline
+    item: PublishDataLocationSelectorFormComponentDefinitionOutline,
   ): Promise<void> {
     await this.acceptFormComponentDefinition(item);
   }
 
   /* Radio Input */
 
-  override async visitRadioInputFieldComponentDefinition(_item: RadioInputFieldComponentDefinitionOutline): Promise<void> {}
+  override async visitRadioInputFieldComponentDefinition(
+    _item: RadioInputFieldComponentDefinitionOutline,
+  ): Promise<void> {}
 
   override async visitRadioInputFieldModelDefinition(item: RadioInputFieldModelDefinitionOutline): Promise<void> {
     await this.extractValidators(item.config?.validators);
@@ -722,7 +817,9 @@ export class TemplateFormConfigVisitor extends FormConfigVisitor {
 
   /* Date Input */
 
-  override async visitDateInputFieldComponentDefinition(_item: DateInputFieldComponentDefinitionOutline): Promise<void> {}
+  override async visitDateInputFieldComponentDefinition(
+    _item: DateInputFieldComponentDefinitionOutline,
+  ): Promise<void> {}
 
   override async visitDateInputFieldModelDefinition(item: DateInputFieldModelDefinitionOutline): Promise<void> {
     await this.extractValidators(item.config?.validators);
@@ -734,11 +831,13 @@ export class TemplateFormConfigVisitor extends FormConfigVisitor {
 
   /* Question Tree */
 
-  override async visitQuestionTreeFieldComponentDefinition(item: QuestionTreeFieldComponentDefinitionOutline): Promise<void> {
+  override async visitQuestionTreeFieldComponentDefinition(
+    item: QuestionTreeFieldComponentDefinitionOutline,
+  ): Promise<void> {
     for (const [index, componentDefinition] of (item.config?.componentDefinitions ?? []).entries()) {
       await this.formPathHelper.acceptFormPath(
         componentDefinition,
-        this.formPathHelper.lineagePathsForQuestionTreeFieldComponentDefinition(componentDefinition, index)
+        this.formPathHelper.lineagePathsForQuestionTreeFieldComponentDefinition(componentDefinition, index),
       );
     }
   }
@@ -747,38 +846,61 @@ export class TemplateFormConfigVisitor extends FormConfigVisitor {
     await this.extractValidators(item.config?.validators);
   }
 
-  override async visitQuestionTreeFormComponentDefinition(item: QuestionTreeFormComponentDefinitionOutline): Promise<void> {
+  override async visitQuestionTreeFormComponentDefinition(
+    item: QuestionTreeFormComponentDefinitionOutline,
+  ): Promise<void> {
     await this.acceptFormComponentDefinition(item);
   }
 
   /* Shared */
 
   protected async acceptFormComponentDefinition(item: FormComponentDefinitionOutline) {
-    await this.extractExpressions(item.expressions);
+    await this.extractExpressions(item.expressions, item);
     await this.formPathHelper.acceptFormComponentDefinition(item);
   }
 
-  protected async extractExpressions(expressions?: FormExpressionsConfigFrame[]): Promise<void> {
+  protected async extractExpressions(
+    expressions?: FormExpressionsConfigFrame[],
+    item?: FormComponentDefinitionOutline,
+  ): Promise<void> {
     (expressions ?? []).forEach((expression, index) => {
-      for (const prop of ['template', 'condition'] as const) {
+      for (const property of ['template', 'condition'] as const) {
         const config = expression.config as
-          | { template?: string; condition?: string; conditionKind?: string }
-          | undefined;
-        const value = config?.[prop];
-        const kind = config?.conditionKind;
-        if (kind == 'jsonpointer' && prop == 'condition') {
-          // Ignore JSONPointer conditions, no need to compile these
+          { template?: string; condition?: string; conditionKind?: string } | undefined;
+        const value = config?.[property];
+        if (
+          property === 'condition' &&
+          config?.conditionKind !== ExpressionsConditionKind.JSONata &&
+          config?.conditionKind !== ExpressionsConditionKind.JSONataQuery
+        )
           continue;
-        }
-        if (value) {
-          this.templates?.push({
-            key: [...(this.formPathHelper.formPath.formConfig ?? []), 'expressions', index.toString(), 'config', prop],
-            value: value,
-            kind: 'jsonata',
-          });
-        }
+        if (value == null || (!this.captureRuleLocations && !value)) continue;
+        const owner = item?.previewDefinition?.pointer ?? '';
+        const key = [...this.formPathHelper.formPath.formConfig, 'expressions', String(index), 'config', property];
+        this.templates.push({
+          key,
+          value,
+          kind: 'jsonata',
+          ...(this.captureRuleLocations
+            ? {
+                rule: {
+                  owner,
+                  pointer: owner + '/expressions/' + index + '/config/' + property,
+                  field: item?.name || 'Form',
+                  name: expression.name,
+                  property,
+                },
+              }
+            : {}),
+        });
       }
     });
+  }
+
+  async behaviourTemplates(behaviour: FormBehaviourConfigFrame, index: number): Promise<TemplateCompileInput[]> {
+    this.templates = [];
+    await this.extractBehaviours([behaviour], index);
+    return this.templates;
   }
 
   /**
@@ -796,8 +918,9 @@ export class TemplateFormConfigVisitor extends FormConfigVisitor {
    *   `runTemplate` action `template`, and nested `values`/`properties` entries
    * - custom processors/actions are out of scope
    */
-  protected async extractBehaviours(behaviours?: FormBehaviourConfigFrame[]): Promise<void> {
-    (behaviours ?? []).forEach((behaviour: FormBehaviourConfigFrame, behaviourIndex: number) => {
+  protected async extractBehaviours(behaviours?: FormBehaviourConfigFrame[], offset = 0): Promise<void> {
+    (behaviours ?? []).forEach((behaviour: FormBehaviourConfigFrame, index: number) => {
+      const behaviourIndex = offset + index;
       const conditionKind = behaviour.conditionKind ?? 'jsonpointer';
       if (behaviour.condition && conditionKind !== 'jsonpointer') {
         this.templates.push({
@@ -833,7 +956,7 @@ export class TemplateFormConfigVisitor extends FormConfigVisitor {
       ).forEach(([listName, actions]) => {
         (actions ?? []).forEach((action: any, actionIndex: number) => {
           const keyPrefix = ['behaviours', behaviourIndex.toString(), listName, actionIndex.toString(), 'config'];
-          const config = action.config as {
+          const config = (action.config ?? {}) as {
             template?: string;
             values?: unknown[];
             properties?: unknown[];
@@ -849,15 +972,11 @@ export class TemplateFormConfigVisitor extends FormConfigVisitor {
             });
           }
 
-          (['values', 'properties'] as const).forEach(entryListName => {
+          (['values', 'properties'] as const).forEach((entryListName) => {
             const entries = config[entryListName];
             if (Array.isArray(entries)) {
               entries.forEach((entry, entryIndex) => {
-                this.extractBehaviourActionEntryTemplates(entry, [
-                  ...keyPrefix,
-                  entryListName,
-                  entryIndex.toString(),
-                ]);
+                this.extractBehaviourActionEntryTemplates(entry, [...keyPrefix, entryListName, entryIndex.toString()]);
               });
             }
           });
@@ -909,7 +1028,7 @@ export class TemplateFormConfigVisitor extends FormConfigVisitor {
               : ['validators', index.toString(), 'config', 'expression'];
           this.templates?.push({
             key,
-            value: value,
+            value: currentFormValidatorExpression(value),
             kind: 'jsonata',
           });
         }

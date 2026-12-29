@@ -2431,6 +2431,86 @@ describe('RecordValidationService', function () {
     expect(result.blockingErrors[0].pointer).to.equal('/blockingTitle');
   });
 
+  it('enforces conditional Required for fixture answers independently of client visibility and groups', async function () {
+    configure('enforce');
+    environment.config.validators = { definitions: formValidatorsSharedDefinitions };
+    const required = { sourcePath: ['material.sources'], valueKind: 'code-list', operator: 'includes', value: 'other' };
+    const source = {
+      name: 'material.sources',
+      component: { class: 'CheckboxInputComponent', config: { options: [{ label: 'Other', value: 'other' }] } },
+      model: { class: 'CheckboxInputModel' },
+    };
+    const text = (name: string, group: string, double: boolean) => ({
+      name,
+      component: { class: 'SimpleInputComponent' },
+      model: {
+        class: 'SimpleInputModel',
+        config: {
+          validators: [
+            { class: 'required', groups: { include: [group] }, requiredWhen: required },
+            ...(double ? [{ class: 'required', groups: { include: [group] } }] : []),
+          ],
+        },
+      },
+    });
+    const run = async (metadata: Record<string, unknown>, options: { restricted?: boolean; double?: boolean } = {}) => {
+      const form = validationForm({
+        enabledValidationGroups: ['submit'],
+        validationGroups: {
+          none: { description: 'none', initialMembership: 'none' },
+          submit: { description: 'submit', initialMembership: 'none' },
+          advisory: { description: 'advisory', initialMembership: 'none' },
+        },
+        validationOperations: { submit: { enabledValidationGroups: ['submit'] } },
+        componentDefinitions: [
+          { ...source, ...(options.restricted ? { constraints: { authorization: { allowRoles: ['Admin'] } } } : {}) },
+          text('otherMaterial', 'submit', options.double === true),
+          text('otherDescription', 'advisory', false),
+          suggestedSummary(['advisory']),
+        ] as FormConfigFrame['componentDefinitions'],
+      });
+      const fixture = createRecordValidationFixture({ form, candidate: { metadata } });
+      const { constructForm: _construct, executeValidators: _execute, ...dependencies } = fixture.dependencies;
+      return requireResolved(
+        await createValidation(dependencies).resolve({ ...fixture.request, validationOperation: 'submit' }),
+      );
+    };
+    for (const visible of [false, true]) {
+      const missing = await run({ visible });
+      expect(missing.shouldBlock).to.equal(false);
+      expect(missing.requiredConditions?.map((item) => item.status)).to.deep.equal([
+        'skipped',
+        'group-excluded',
+        'group-excluded',
+        'skipped',
+      ]);
+
+      const blank = await run({ 'material.sources': ['other'], visible });
+      expect(blank.shouldBlock).to.equal(true);
+      expect(blank.blockingErrors.map((issue) => issue.field)).to.deep.equal(['otherMaterial']);
+      expect(blank.advisoryErrors.map((issue) => issue.field)).to.deep.equal(['otherDescription']);
+
+      const answered = await run({
+        'material.sources': ['other'],
+        otherMaterial: 'Sample',
+        otherDescription: 'Detail',
+        visible,
+      });
+      expect(answered.shouldBlock).to.equal(false);
+      expect(answered.blockingErrors).to.deep.equal([]);
+      expect(answered.advisoryErrors).to.deep.equal([]);
+    }
+    expect((await run({ 'material.sources': [] }, { double: true })).shouldBlock).to.equal(true);
+    for (const result of [
+      await run({ 'material.sources': [] }, { restricted: true }),
+      await run({ 'material.sources': ['archive', 5] }),
+    ]) {
+      expect(result.shouldBlock).to.equal(true);
+      expect(result.requiredConditions?.filter((item) => item.status === 'invalid')).to.have.length(2);
+      expect(codes(result)).to.include(RECORD_VALIDATION_DIAGNOSTIC_CODES.requiredConditionInvalid);
+    }
+  });
+
   it('returns an immutable sanitized candidate and treats htmlSanitized as nonblocking in every rollout mode', async function () {
     const dirtyHtml = '<p>Safe</p><script>alert(1)</script><img src="x" onerror="alert(2)">';
     const form = validationForm({

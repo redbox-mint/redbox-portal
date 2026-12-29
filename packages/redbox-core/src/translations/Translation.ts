@@ -195,7 +195,7 @@ export namespace Services {
     }
 
     private async _fetchResourcesFromDb(
-      brand: BrandingModel | null = null
+      brand: BrandingModel | null = null,
     ): Promise<Record<string, Record<string, Record<string, unknown>>>> {
       if (!brand) {
         brand = this.input.getBrand('default');
@@ -237,11 +237,28 @@ export namespace Services {
       return resources;
     }
 
+    public exists(key: string, locale: string, brandingName: string): boolean {
+      const brand = this.input.getBrand(brandingName);
+      return this.i18nextInstances[brand.id]?.exists(key, { lng: locale || 'en', nsSeparator: false }) ?? false;
+    }
+
+    /** Resolve a form default by its full key, with the legacy unprefixed key as a fallback. */
+    public formDefault(key: string, brandingName: string): string {
+      const brand = this.input.getBrand(brandingName);
+      const instance = this.i18nextInstances[brand?.id];
+      if (!instance) return key;
+      const options = { lng: 'en', nsSeparator: false, keySeparator: false } as const;
+      const lookup = [key, key.slice(1)].find((candidate) => instance.exists(candidate, options));
+      if (lookup === undefined) return key;
+      const value = instance.t(lookup, { ...options, saveMissing: false });
+      return typeof value === 'string' ? value : key;
+    }
+
     public t(
       key: string,
       context: Record<string, unknown> | undefined = undefined,
       langCode: string = 'en',
-      brandingName: string = 'default'
+      brandingName: string = 'default',
     ) {
       const brand = this.input.getBrand(brandingName);
 
@@ -249,7 +266,7 @@ export namespace Services {
 
       if (!i18nextInstance) {
         this.input.log.warn(
-          `No i18next instance found for brand name: ${brandingName}, branding id: ${brand.id}, falling back to key`
+          `No i18next instance found for brand name: ${brandingName}, branding id: ${brand.id}, falling back to key`,
         );
         return key;
       }

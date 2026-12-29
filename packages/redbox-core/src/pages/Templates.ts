@@ -38,7 +38,9 @@ export namespace Services {
      * Provide the key for the template, and the context to apply to the template.
      * @param inputs
      */
-    public buildClientMapping(inputs: TemplateCompileInput[]): TemplateCompileItem[] {
+    public buildClientMapping<T extends TemplateCompileInput>(
+      inputs: T[], onInvalid?: (input: T) => void
+    ): TemplateCompileItem[] {
       const keys = inputs.map(i => buildKeyString(i.key));
       const keysUnique = new Set(keys);
       if (keysUnique.size != keys.length) {
@@ -61,7 +63,7 @@ export namespace Services {
                 key: input.key,
                 value: `jsonata("${jsonataExprEncoded}").evaluate(context)`,
               });
-            }
+            } else onInvalid?.(input);
             break;
           case 'handlebars':
             result.push({

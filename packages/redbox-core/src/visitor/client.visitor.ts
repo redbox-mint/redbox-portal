@@ -5,9 +5,23 @@ import {
   CheckboxWithDetailsFieldModelDefinitionOutline,
 } from '@researchdatabox/sails-ng-common';
 import { hydratedName, selectionPropertyNames } from '../utilities/FormEditProjection';
-import { cloneDeep as _cloneDeep } from 'lodash';
+import { cloneDeep as _cloneDeep, get as _get } from 'lodash';
 import { projectViewMetadata } from '../ViewFormMetadata';
 import { FormConfigOutline } from '@researchdatabox/sails-ng-common';
+import {
+  allowsFormMode,
+  allowsFormRoles,
+  formArrangementPath,
+  formRoleAccess,
+  readGeneratedRulePair,
+  ruleValueKind,
+  transformedRuleSource,
+  type ProjectedViewRuleData,
+  type RuleValueKind,
+  type TransformedRuleSource,
+} from '@researchdatabox/sails-ng-common';
+import { walkFormConfig } from '../forms/FormConfigLint';
+import { generatedRulePairStart, isRuleDataCondition, ruleDataReferences } from '../forms/FormConfigRules';
 import {
   SimpleInputFieldComponentDefinitionOutline,
   SimpleInputFieldModelDefinitionOutline,
@@ -17,7 +31,10 @@ import {
   ContentFieldComponentDefinitionOutline,
   ContentFormComponentDefinitionOutline,
 } from '@researchdatabox/sails-ng-common';
-import { RelatedObjectDataFieldComponentDefinitionOutline, RelatedObjectDataFormComponentDefinitionOutline } from '@researchdatabox/sails-ng-common';
+import {
+  RelatedObjectDataFieldComponentDefinitionOutline,
+  RelatedObjectDataFormComponentDefinitionOutline,
+} from '@researchdatabox/sails-ng-common';
 import {
   RepeatableElementFieldLayoutDefinitionOutline,
   RepeatableFieldComponentDefinitionOutline,
@@ -234,7 +251,14 @@ export class ClientFormConfigVisitor extends FormConfigVisitor {
 
     this.constraintPath = [];
 
-    this.formPathHelper = new FormPathHelper(logger, this);
+    this.formPathHelper = new FormPathHelper(logger, this, path => {
+      for (let length = path.length; length > 0; length--) {
+        const definition = _get(this.clientFormConfig, path.slice(0, length));
+        const pointer = definition?.previewDefinition?.pointer;
+        if (typeof pointer === 'string') return pointer;
+      }
+      return path.length ? '/' + path.join('/') : '';
+    });
     this.formOverride = new FormOverride(logger);
   }
 
@@ -256,6 +280,8 @@ export class ClientFormConfigVisitor extends FormConfigVisitor {
     reusableFormDefs?: ReusableFormDefinitions;
     /** Keep only server-marked related models until authorized source hydration. */
     deferRelatedViewTransforms?: boolean;
+    beforeViewTransforms?: (form: FormConfigOutline) => void;
+    captureRuleBindings?: (bindings: Map<string, RuleValueKind[]>) => void;
   }) {
     this.clientFormConfig = options.form;
     this.formMode = options.formMode ?? 'view';
@@ -268,8 +294,9 @@ export class ClientFormConfigVisitor extends FormConfigVisitor {
     this.formPathHelper.reset();
 
     await this.clientFormConfig.accept(this);
+    options.beforeViewTransforms?.(this.clientFormConfig);
     this.applyPostPruningViewModeTransforms();
-
+    this.projectRules(options.captureRuleBindings);
     return this.clientFormConfig;
   }
 
@@ -278,6 +305,100 @@ export class ClientFormConfigVisitor extends FormConfigVisitor {
     this.relatedViewPhase = 'complete';
     this.applyPostPruningViewModeTransforms();
     this.relatedViewPhase = undefined;
+  }
+
+  private projectRules(captureBindings?: (bindings: Map<string, RuleValueKind[]>) => void): void {
+    const view = this.formModeProvided && this.formMode === 'view';
+    const paths = new Map<string, (string | null)[]>();
+    const bindings = new Map<
+      string,
+      Array<{ kind: RuleValueKind; display?: TransformedRuleSource[typeof transformedRuleSource] }>
+    >();
+    const owners: AvailableFormComponentDefinitionOutlines[] = [];
+    walkFormConfig(this.clientFormConfig as unknown as Record<string, unknown>, (item, at, slot) => {
+      if (!slot) return;
+      const node = item as unknown as AvailableFormComponentDefinitionOutlines & TransformedRuleSource;
+      const display = node[transformedRuleSource];
+      if (view || captureBindings) {
+        const parent = at.replace(
+          /\/component\/config\/(?:componentDefinitions\/\d+|tabs\/\d+|panels\/\d+|elementTemplate)$/,
+          ''
+        );
+        const path = formArrangementPath(
+          paths.get(parent) ?? [],
+          {
+            name: node.name,
+            component: node.component,
+            model: display || node.model,
+          },
+          slot === 'elementTemplate'
+        );
+        paths.set(at, path);
+        const kind = display?.kind ?? (node.model && ruleValueKind(node));
+        if (kind && path.length && !path.includes(null)) {
+          const key = JSON.stringify(path);
+          const matches = bindings.get(key) ?? [];
+          matches.push({ kind, display });
+          bindings.set(key, matches);
+        }
+      }
+      delete node[transformedRuleSource];
+      delete item.generatedRulePairs;
+      if (node.expressions?.length) owners.push(node);
+    });
+    captureBindings?.(new Map([...bindings].map(([key, matches]) => [key, matches.map(match => match.kind)])));
+
+    const viewData: Record<string, unknown> = Object.create(null);
+    const retainAnswer = (path: string[]) => {
+      const matches = bindings.get(JSON.stringify(path));
+      const display = matches?.length === 1 && matches[0].display;
+      if (!display || display.value === undefined) return;
+      let branch = viewData;
+      for (const segment of path.slice(0, -1)) {
+        branch[segment] ??= Object.create(null);
+        branch = branch[segment] as Record<string, unknown>;
+      }
+      branch[path[path.length - 1]] = display.value;
+    };
+    for (const node of owners) {
+      const rules = node.expressions!;
+      const pairs: number[] = [];
+      const retained: typeof rules = [];
+      for (let index = 0; index < rules.length; index++) {
+        const rule = rules[index] as (typeof rules)[number] & { [generatedRulePairStart]?: true };
+        const pair = rule[generatedRulePairStart] && readGeneratedRulePair(rules, index, undefined, true);
+        if (pair) {
+          const partner = rules[++index];
+          if (view && (pair.editOnly || pair.effect === 'read-only-when')) continue;
+          if (view) pair.conditions.forEach(condition => retainAnswer(condition.path));
+          pairs.push(retained.length);
+          retained.push(rule, partner);
+        } else if (!view || rule.config.runInView !== false) {
+          if (
+            view &&
+            'target' in rule.config &&
+            ['field.visible', 'layout.visible'].includes(rule.config.target ?? '')
+          ) {
+            for (const expression of [
+              isRuleDataCondition(rule.config.conditionKind) ? rule.config.condition : undefined,
+              rule.config.template,
+            ]) {
+              if (!expression) continue;
+              try {
+                ruleDataReferences(expression).paths.forEach(retainAnswer);
+              } catch {
+                /* Template compilation reports the invalid expression. */
+              }
+            }
+          }
+          retained.push(rule);
+        }
+      }
+      if (retained.length) node.expressions = retained;
+      else delete node.expressions;
+      if (pairs.length) Object.assign(node, { generatedRulePairs: pairs });
+    }
+    if (Object.keys(viewData).length) (this.clientFormConfig as ProjectedViewRuleData).viewRuleData = viewData;
   }
 
   protected applyPostPruningViewModeTransforms(): void {
@@ -294,18 +415,24 @@ export class ClientFormConfigVisitor extends FormConfigVisitor {
   }
 
   private pruneRetainedViewGroupValues(item: AvailableFormComponentDefinitionOutlines): void {
-    const config = item.component?.config as {
-      componentDefinitions?: AvailableFormComponentDefinitionOutlines[];
-      tabs?: AvailableFormComponentDefinitionOutlines[];
-      panels?: AvailableFormComponentDefinitionOutlines[];
-      elementTemplate?: AvailableFormComponentDefinitionOutlines;
-    } | undefined;
+    const config = item.component?.config as
+      | {
+          componentDefinitions?: AvailableFormComponentDefinitionOutlines[];
+          tabs?: AvailableFormComponentDefinitionOutlines[];
+          panels?: AvailableFormComponentDefinitionOutlines[];
+          elementTemplate?: AvailableFormComponentDefinitionOutlines;
+        }
+      | undefined;
     if (item.component?.class === GroupFieldComponentName) {
       const group = item as GroupFormComponentDefinitionOutline;
       const value = group.model?.config?.value;
       if (group.model?.config) {
-        if (!value || typeof value !== 'object' || Array.isArray(value) ||
-          ![Object.prototype, null].includes(Object.getPrototypeOf(value))) {
+        if (
+          !value ||
+          typeof value !== 'object' ||
+          Array.isArray(value) ||
+          ![Object.prototype, null].includes(Object.getPrototypeOf(value))
+        ) {
           delete group.model.config.value;
         } else {
           // Retained groups also deliver a model. Filter it through the final view
@@ -316,8 +443,9 @@ export class ClientFormConfigVisitor extends FormConfigVisitor {
         }
       }
     }
-    [...(config?.componentDefinitions ?? []), ...(config?.tabs ?? []), ...(config?.panels ?? [])]
-      .forEach(child => this.pruneRetainedViewGroupValues(child));
+    [...(config?.componentDefinitions ?? []), ...(config?.tabs ?? []), ...(config?.panels ?? [])].forEach(child =>
+      this.pruneRetainedViewGroupValues(child)
+    );
     if (config?.elementTemplate) this.pruneRetainedViewGroupValues(config.elementTemplate);
   }
 
@@ -337,7 +465,10 @@ export class ClientFormConfigVisitor extends FormConfigVisitor {
 
   protected isExplicitlyDisallowedByFormMode(item: AvailableFormComponentDefinitionOutlines): boolean {
     const allowModes = item?.constraints?.allowModes;
-    return Array.isArray(allowModes) && allowModes.length > 0 && !allowModes.includes(this.formMode);
+    return (
+      item?.constraints?.denyModes?.includes(this.formMode) === true ||
+      (Array.isArray(allowModes) && allowModes.length > 0 && !allowModes.includes(this.formMode))
+    );
   }
 
   protected applyPostPruningTransformToComponent(
@@ -353,9 +484,12 @@ export class ClientFormConfigVisitor extends FormConfigVisitor {
       const original = overrides?.__relatedViewOriginal;
       if (overrides) {
         delete overrides.__relatedViewOriginal;
-        const hidden = (item.component.config as { visible?: boolean; type?: string })?.visible === false &&
+        const hidden =
+          (item.component.config as { visible?: boolean; type?: string })?.visible === false &&
           (item.component.config as { type?: string })?.type === 'hidden';
-        const visibleInputIdentity = original?.component === item.component.class && !hidden &&
+        const visibleInputIdentity =
+          original?.component === item.component.class &&
+          !hidden &&
           !['GroupComponent', 'RepeatableComponent'].includes(item.component.class);
         if (original && !visibleInputIdentity) overrides.formModeClasses.view = original;
         else delete overrides.formModeClasses?.view;
@@ -374,7 +508,8 @@ export class ClientFormConfigVisitor extends FormConfigVisitor {
     const shouldTransform =
       !shouldSkipActionRowGroupTransform &&
       (hasDefaultViewTransform || hasExplicitViewTransform || shouldTransformInlineVocabOption);
-    const shouldSkipViewTransform = className !== CheckboxWithDetailsComponentName && this.hasExplicitAllowedMode(item, 'view');
+    const shouldSkipViewTransform =
+      className !== CheckboxWithDetailsComponentName && this.hasExplicitAllowedMode(item, 'view');
 
     if (shouldTransform) {
       if (shouldSkipViewTransform && !hasExplicitViewTransform) {
@@ -446,7 +581,9 @@ export class ClientFormConfigVisitor extends FormConfigVisitor {
     }
   }
 
-  protected applyPostPruningTransformsToNestedChildrenWithoutElementTemplate(item: AvailableFormComponentDefinitionOutlines): void {
+  protected applyPostPruningTransformsToNestedChildrenWithoutElementTemplate(
+    item: AvailableFormComponentDefinitionOutlines
+  ): void {
     const config = item?.component?.config as Record<string, unknown> | undefined;
     if (!config) {
       return;
@@ -464,13 +601,15 @@ export class ClientFormConfigVisitor extends FormConfigVisitor {
     }
     if (config.elementTemplate) {
       const et = config.elementTemplate as AvailableFormComponentDefinitionOutlines;
-      const etViewOverride = (et as { overrides?: { formModeClasses?: Record<string, { component?: string; template?: string }> } })?.overrides?.formModeClasses?.view;
+      const etViewOverride = (
+        et as { overrides?: { formModeClasses?: Record<string, { component?: string; template?: string }> } }
+      )?.overrides?.formModeClasses?.view;
       const etClassName = et?.component?.class;
       const etIsIdentity = etViewOverride?.component === etClassName;
-      const etHasExplicitTransform = !etIsIdentity && (
-        (typeof etViewOverride?.template === 'string' && etViewOverride.template.trim().length > 0) ||
-        etViewOverride?.component !== undefined
-      );
+      const etHasExplicitTransform =
+        !etIsIdentity &&
+        ((typeof etViewOverride?.template === 'string' && etViewOverride.template.trim().length > 0) ||
+          etViewOverride?.component !== undefined);
       const etShouldTransform = etHasExplicitTransform;
       if (etShouldTransform) {
         const transformed = this.formOverride.applyOverrideTransform(et, this.formMode, {
@@ -596,7 +735,9 @@ export class ClientFormConfigVisitor extends FormConfigVisitor {
 
   /* SimpleInput */
 
-  override async visitSimpleInputFieldComponentDefinition(item: SimpleInputFieldComponentDefinitionOutline): Promise<void> {
+  override async visitSimpleInputFieldComponentDefinition(
+    item: SimpleInputFieldComponentDefinitionOutline
+  ): Promise<void> {
     this.processFieldComponentDefinition(item);
   }
 
@@ -604,7 +745,9 @@ export class ClientFormConfigVisitor extends FormConfigVisitor {
     this.processFieldModelDefinition(item);
   }
 
-  override async visitSimpleInputFormComponentDefinition(item: SimpleInputFormComponentDefinitionOutline): Promise<void> {
+  override async visitSimpleInputFormComponentDefinition(
+    item: SimpleInputFormComponentDefinitionOutline
+  ): Promise<void> {
     await this.acceptCheckConstraintsCurrentPath(item);
     this.processFormComponentDefinition(item);
   }
@@ -620,18 +763,24 @@ export class ClientFormConfigVisitor extends FormConfigVisitor {
     this.processFormComponentDefinition(item);
   }
 
-  override async visitRelatedObjectDataFieldComponentDefinition(item: RelatedObjectDataFieldComponentDefinitionOutline): Promise<void> {
+  override async visitRelatedObjectDataFieldComponentDefinition(
+    item: RelatedObjectDataFieldComponentDefinitionOutline
+  ): Promise<void> {
     this.processFieldComponentDefinition(item);
   }
 
-  override async visitRelatedObjectDataFormComponentDefinition(item: RelatedObjectDataFormComponentDefinitionOutline): Promise<void> {
+  override async visitRelatedObjectDataFormComponentDefinition(
+    item: RelatedObjectDataFormComponentDefinitionOutline
+  ): Promise<void> {
     await this.acceptCheckConstraintsCurrentPath(item);
     this.processFormComponentDefinition(item);
   }
 
   /* Repeatable  */
 
-  override async visitRepeatableFieldComponentDefinition(item: RepeatableFieldComponentDefinitionOutline): Promise<void> {
+  override async visitRepeatableFieldComponentDefinition(
+    item: RepeatableFieldComponentDefinitionOutline
+  ): Promise<void> {
     this.processFieldComponentDefinition(item);
 
     const componentDefinition = item?.config?.elementTemplate;
@@ -698,7 +847,9 @@ export class ClientFormConfigVisitor extends FormConfigVisitor {
     this.processFormComponentDefinition(item);
   }
 
-  override async visitSaveStatusFieldComponentDefinition(item: SaveStatusFieldComponentDefinitionOutline): Promise<void> {
+  override async visitSaveStatusFieldComponentDefinition(
+    item: SaveStatusFieldComponentDefinitionOutline
+  ): Promise<void> {
     this.processFieldComponentDefinition(item);
   }
 
@@ -754,12 +905,12 @@ export class ClientFormConfigVisitor extends FormConfigVisitor {
   }
 
   override async visitGroupFormComponentDefinition(item: GroupFormComponentDefinitionOutline): Promise<void> {
+    const hadChildren = !!item.component?.config?.componentDefinitions?.length;
     await this.acceptCheckConstraintsCurrentPath(item);
     this.processFormComponentDefinition(item);
 
-    // if there are no components, this is an invalid component
-    // indicate this by deleting all properties on item
-    if ((item.component?.config?.componentDefinitions ?? [])?.length === 0) {
+    // A deliberately empty section remains available as a draft destination.
+    if (!item.component?.config?.componentDefinitions?.length && (hadChildren || !item.component?.config?.label)) {
       this.removePropsAll(item);
     }
   }
@@ -837,22 +988,30 @@ export class ClientFormConfigVisitor extends FormConfigVisitor {
     }
   }
 
-  override async visitAccordionPanelFieldLayoutDefinition(item: AccordionPanelFieldLayoutDefinitionOutline): Promise<void> {
+  override async visitAccordionPanelFieldLayoutDefinition(
+    item: AccordionPanelFieldLayoutDefinitionOutline
+  ): Promise<void> {
     this.processFieldLayoutDefinition(item);
   }
 
-  override async visitAccordionPanelFormComponentDefinition(item: AccordionPanelFormComponentDefinitionOutline): Promise<void> {
+  override async visitAccordionPanelFormComponentDefinition(
+    item: AccordionPanelFormComponentDefinitionOutline
+  ): Promise<void> {
+    const hadChildren = !!item.component?.config?.componentDefinitions?.length;
     await this.acceptCheckConstraintsCurrentPath(item);
     this.processFormComponentDefinition(item);
 
-    if ((item.component?.config?.componentDefinitions ?? []).length === 0) {
+    const labelled = item.layout?.config?.buttonLabel || item.component?.config?.label;
+    if (!item.component?.config?.componentDefinitions?.length && (hadChildren || !labelled)) {
       this.removePropsAll(item);
     }
   }
 
   /*  Tab Content */
 
-  override async visitTabContentFieldComponentDefinition(item: TabContentFieldComponentDefinitionOutline): Promise<void> {
+  override async visitTabContentFieldComponentDefinition(
+    item: TabContentFieldComponentDefinitionOutline
+  ): Promise<void> {
     this.processFieldComponentDefinition(item);
 
     const items: AvailableFormComponentDefinitionOutlines[] = [];
@@ -874,19 +1033,22 @@ export class ClientFormConfigVisitor extends FormConfigVisitor {
   }
 
   override async visitTabContentFormComponentDefinition(item: TabContentFormComponentDefinitionOutline): Promise<void> {
+    const hadChildren = !!item.component?.config?.componentDefinitions?.length;
     await this.acceptCheckConstraintsCurrentPath(item);
     this.processFormComponentDefinition(item);
 
-    // if there are no components, this is an invalid component
-    // indicate this by deleting all properties on item
-    if ((item.component?.config?.componentDefinitions ?? [])?.length === 0) {
+    // A deliberately empty section remains available as a draft destination.
+    const labelled = item.layout?.config?.buttonLabel || item.component?.config?.label;
+    if (!item.component?.config?.componentDefinitions?.length && (hadChildren || !labelled)) {
       this.removePropsAll(item);
     }
   }
 
   /* Save Button  */
 
-  override async visitSaveButtonFieldComponentDefinition(item: SaveButtonFieldComponentDefinitionOutline): Promise<void> {
+  override async visitSaveButtonFieldComponentDefinition(
+    item: SaveButtonFieldComponentDefinitionOutline
+  ): Promise<void> {
     this.processFieldComponentDefinition(item);
   }
 
@@ -897,31 +1059,43 @@ export class ClientFormConfigVisitor extends FormConfigVisitor {
 
   /* Cancel Button  */
 
-  override async visitCancelButtonFieldComponentDefinition(item: CancelButtonFieldComponentDefinitionOutline): Promise<void> {
+  override async visitCancelButtonFieldComponentDefinition(
+    item: CancelButtonFieldComponentDefinitionOutline
+  ): Promise<void> {
     this.processFieldComponentDefinition(item);
   }
 
-  override async visitCancelButtonFormComponentDefinition(item: CancelButtonFormComponentDefinitionOutline): Promise<void> {
+  override async visitCancelButtonFormComponentDefinition(
+    item: CancelButtonFormComponentDefinitionOutline
+  ): Promise<void> {
     await this.acceptCheckConstraintsCurrentPath(item);
     this.processFormComponentDefinition(item);
   }
 
-  override async visitDeleteButtonFieldComponentDefinition(item: DeleteButtonFieldComponentDefinitionOutline): Promise<void> {
+  override async visitDeleteButtonFieldComponentDefinition(
+    item: DeleteButtonFieldComponentDefinitionOutline
+  ): Promise<void> {
     this.processFieldComponentDefinition(item);
   }
 
-  override async visitDeleteButtonFormComponentDefinition(item: DeleteButtonFormComponentDefinitionOutline): Promise<void> {
+  override async visitDeleteButtonFormComponentDefinition(
+    item: DeleteButtonFormComponentDefinitionOutline
+  ): Promise<void> {
     await this.acceptCheckConstraintsCurrentPath(item);
     this.processFormComponentDefinition(item);
   }
 
   /* Tab Nav Button  */
 
-  override async visitTabNavButtonFieldComponentDefinition(item: TabNavButtonFieldComponentDefinitionOutline): Promise<void> {
+  override async visitTabNavButtonFieldComponentDefinition(
+    item: TabNavButtonFieldComponentDefinitionOutline
+  ): Promise<void> {
     this.processFieldComponentDefinition(item);
   }
 
-  override async visitTabNavButtonFormComponentDefinition(item: TabNavButtonFormComponentDefinitionOutline): Promise<void> {
+  override async visitTabNavButtonFormComponentDefinition(
+    item: TabNavButtonFormComponentDefinitionOutline
+  ): Promise<void> {
     await this.acceptCheckConstraintsCurrentPath(item);
     this.processFormComponentDefinition(item);
   }
@@ -949,7 +1123,9 @@ export class ClientFormConfigVisitor extends FormConfigVisitor {
 
   /* Checkbox Input */
 
-  override async visitCheckboxInputFieldComponentDefinition(item: CheckboxInputFieldComponentDefinitionOutline): Promise<void> {
+  override async visitCheckboxInputFieldComponentDefinition(
+    item: CheckboxInputFieldComponentDefinitionOutline
+  ): Promise<void> {
     this.processFieldComponentDefinition(item);
   }
 
@@ -957,35 +1133,47 @@ export class ClientFormConfigVisitor extends FormConfigVisitor {
     this.processFieldModelDefinition(item);
   }
 
-  override async visitCheckboxInputFormComponentDefinition(item: CheckboxInputFormComponentDefinitionOutline): Promise<void> {
+  override async visitCheckboxInputFormComponentDefinition(
+    item: CheckboxInputFormComponentDefinitionOutline
+  ): Promise<void> {
     await this.acceptCheckConstraintsCurrentPath(item);
     this.processFormComponentDefinition(item);
   }
 
-  override async visitCheckboxWithDetailsFieldComponentDefinition(item: CheckboxWithDetailsFieldComponentDefinitionOutline): Promise<void> {
+  override async visitCheckboxWithDetailsFieldComponentDefinition(
+    item: CheckboxWithDetailsFieldComponentDefinitionOutline
+  ): Promise<void> {
     this.processFieldComponentDefinition(item);
     for (const [index, child] of (item.config?.detailFields ?? []).entries()) {
       await this.formPathHelper.acceptFormPath(child, { formConfig: ['config', 'detailFields', index] });
     }
     for (const [value, fields] of Object.entries(item.config?.detailFieldsByValue ?? {})) {
       for (const [index, child] of fields.entries()) {
-        await this.formPathHelper.acceptFormPath(child, { formConfig: ['config', 'detailFieldsByValue', value, index] });
+        await this.formPathHelper.acceptFormPath(child, {
+          formConfig: ['config', 'detailFieldsByValue', value, index],
+        });
       }
     }
   }
 
-  override async visitCheckboxWithDetailsFieldModelDefinition(item: CheckboxWithDetailsFieldModelDefinitionOutline): Promise<void> {
+  override async visitCheckboxWithDetailsFieldModelDefinition(
+    item: CheckboxWithDetailsFieldModelDefinitionOutline
+  ): Promise<void> {
     this.processFieldModelDefinition(item);
   }
 
-  override async visitCheckboxWithDetailsFormComponentDefinition(item: CheckboxWithDetailsFormComponentDefinitionOutline): Promise<void> {
+  override async visitCheckboxWithDetailsFormComponentDefinition(
+    item: CheckboxWithDetailsFormComponentDefinitionOutline
+  ): Promise<void> {
     await this.acceptCheckConstraintsCurrentPath(item);
     this.processFormComponentDefinition(item);
   }
 
   /* Checkbox Tree */
 
-  override async visitCheckboxTreeFieldComponentDefinition(item: CheckboxTreeFieldComponentDefinitionOutline): Promise<void> {
+  override async visitCheckboxTreeFieldComponentDefinition(
+    item: CheckboxTreeFieldComponentDefinitionOutline
+  ): Promise<void> {
     this.processFieldComponentDefinition(item);
   }
 
@@ -993,7 +1181,9 @@ export class ClientFormConfigVisitor extends FormConfigVisitor {
     this.processFieldModelDefinition(item);
   }
 
-  override async visitCheckboxTreeFormComponentDefinition(item: CheckboxTreeFormComponentDefinitionOutline): Promise<void> {
+  override async visitCheckboxTreeFormComponentDefinition(
+    item: CheckboxTreeFormComponentDefinitionOutline
+  ): Promise<void> {
     await this.acceptCheckConstraintsCurrentPath(item);
     this.processFormComponentDefinition(item);
   }
@@ -1006,18 +1196,24 @@ export class ClientFormConfigVisitor extends FormConfigVisitor {
     this.processFieldComponentDefinition(item);
   }
 
-  override async visitRecordSelectorFieldModelDefinition(item: RecordSelectorFieldModelDefinitionOutline): Promise<void> {
+  override async visitRecordSelectorFieldModelDefinition(
+    item: RecordSelectorFieldModelDefinitionOutline
+  ): Promise<void> {
     this.processFieldModelDefinition(item);
   }
 
-  override async visitRecordSelectorFormComponentDefinition(item: RecordSelectorFormComponentDefinitionOutline): Promise<void> {
+  override async visitRecordSelectorFormComponentDefinition(
+    item: RecordSelectorFormComponentDefinitionOutline
+  ): Promise<void> {
     await this.acceptCheckConstraintsCurrentPath(item);
     this.processFormComponentDefinition(item);
   }
 
   /* Dropdown Input */
 
-  override async visitDropdownInputFieldComponentDefinition(item: DropdownInputFieldComponentDefinitionOutline): Promise<void> {
+  override async visitDropdownInputFieldComponentDefinition(
+    item: DropdownInputFieldComponentDefinitionOutline
+  ): Promise<void> {
     this.processFieldComponentDefinition(item);
   }
 
@@ -1025,7 +1221,9 @@ export class ClientFormConfigVisitor extends FormConfigVisitor {
     this.processFieldModelDefinition(item);
   }
 
-  override async visitDropdownInputFormComponentDefinition(item: DropdownInputFormComponentDefinitionOutline): Promise<void> {
+  override async visitDropdownInputFormComponentDefinition(
+    item: DropdownInputFormComponentDefinitionOutline
+  ): Promise<void> {
     await this.acceptCheckConstraintsCurrentPath(item);
     this.processFormComponentDefinition(item);
   }
@@ -1038,11 +1236,15 @@ export class ClientFormConfigVisitor extends FormConfigVisitor {
     this.processFieldComponentDefinition(item);
   }
 
-  override async visitTypeaheadInputFieldModelDefinition(item: TypeaheadInputFieldModelDefinitionOutline): Promise<void> {
+  override async visitTypeaheadInputFieldModelDefinition(
+    item: TypeaheadInputFieldModelDefinitionOutline
+  ): Promise<void> {
     this.processFieldModelDefinition(item);
   }
 
-  override async visitTypeaheadInputFormComponentDefinition(item: TypeaheadInputFormComponentDefinitionOutline): Promise<void> {
+  override async visitTypeaheadInputFormComponentDefinition(
+    item: TypeaheadInputFormComponentDefinitionOutline
+  ): Promise<void> {
     await this.acceptCheckConstraintsCurrentPath(item);
     this.processFormComponentDefinition(item);
   }
@@ -1055,11 +1257,15 @@ export class ClientFormConfigVisitor extends FormConfigVisitor {
     this.processFieldComponentDefinition(item);
   }
 
-  override async visitRichTextEditorFieldModelDefinition(item: RichTextEditorFieldModelDefinitionOutline): Promise<void> {
+  override async visitRichTextEditorFieldModelDefinition(
+    item: RichTextEditorFieldModelDefinitionOutline
+  ): Promise<void> {
     this.processFieldModelDefinition(item);
   }
 
-  override async visitRichTextEditorFormComponentDefinition(item: RichTextEditorFormComponentDefinitionOutline): Promise<void> {
+  override async visitRichTextEditorFormComponentDefinition(
+    item: RichTextEditorFormComponentDefinitionOutline
+  ): Promise<void> {
     await this.acceptCheckConstraintsCurrentPath(item);
     this.processFormComponentDefinition(item);
   }
@@ -1081,7 +1287,9 @@ export class ClientFormConfigVisitor extends FormConfigVisitor {
 
   /* File Upload */
 
-  override async visitFileUploadFieldComponentDefinition(item: FileUploadFieldComponentDefinitionOutline): Promise<void> {
+  override async visitFileUploadFieldComponentDefinition(
+    item: FileUploadFieldComponentDefinitionOutline
+  ): Promise<void> {
     this.processFieldComponentDefinition(item);
   }
 
@@ -1126,7 +1334,9 @@ export class ClientFormConfigVisitor extends FormConfigVisitor {
 
   /* Data Location */
 
-  override async visitDataLocationFieldComponentDefinition(item: DataLocationFieldComponentDefinitionOutline): Promise<void> {
+  override async visitDataLocationFieldComponentDefinition(
+    item: DataLocationFieldComponentDefinitionOutline
+  ): Promise<void> {
     this.processFieldComponentDefinition(item);
   }
 
@@ -1134,7 +1344,9 @@ export class ClientFormConfigVisitor extends FormConfigVisitor {
     this.processFieldModelDefinition(item);
   }
 
-  override async visitDataLocationFormComponentDefinition(item: DataLocationFormComponentDefinitionOutline): Promise<void> {
+  override async visitDataLocationFormComponentDefinition(
+    item: DataLocationFormComponentDefinitionOutline
+  ): Promise<void> {
     await this.acceptCheckConstraintsCurrentPath(item);
     this.processFormComponentDefinition(item);
   }
@@ -1186,7 +1398,9 @@ export class ClientFormConfigVisitor extends FormConfigVisitor {
 
   /* Radio Input */
 
-  override async visitRadioInputFieldComponentDefinition(item: RadioInputFieldComponentDefinitionOutline): Promise<void> {
+  override async visitRadioInputFieldComponentDefinition(
+    item: RadioInputFieldComponentDefinitionOutline
+  ): Promise<void> {
     this.processFieldComponentDefinition(item);
   }
 
@@ -1216,7 +1430,9 @@ export class ClientFormConfigVisitor extends FormConfigVisitor {
 
   /* Question Tree */
 
-  override async visitQuestionTreeFieldComponentDefinition(item: QuestionTreeFieldComponentDefinitionOutline): Promise<void> {
+  override async visitQuestionTreeFieldComponentDefinition(
+    item: QuestionTreeFieldComponentDefinitionOutline
+  ): Promise<void> {
     this.processFieldComponentDefinition(item);
 
     const items: AvailableFormComponentDefinitionOutlines[] = [];
@@ -1236,7 +1452,9 @@ export class ClientFormConfigVisitor extends FormConfigVisitor {
     this.processFieldModelDefinition(item);
   }
 
-  override async visitQuestionTreeFormComponentDefinition(item: QuestionTreeFormComponentDefinitionOutline): Promise<void> {
+  override async visitQuestionTreeFormComponentDefinition(
+    item: QuestionTreeFormComponentDefinitionOutline
+  ): Promise<void> {
     await this.acceptCheckConstraintsCurrentPath(item);
     this.processFormComponentDefinition(item);
 
@@ -1330,45 +1548,15 @@ export class ClientFormConfigVisitor extends FormConfigVisitor {
   }
 
   protected isAllowedByUserRoles(): boolean {
-    const currentUserRoles = Array.from(new Set(this.userRoles.filter(i => !!i)));
-    const constraints = this.constraintPath;
-    const requiredRoles = Array.from(
-      new Set(constraints?.map(b => b?.authorization?.allowRoles ?? [])?.filter(i => i.length > 0) ?? [])
+    const access = this.constraintPath.reduce(
+      (parent, constraints) => formRoleAccess(constraints, parent),
+      formRoleAccess(undefined)
     );
-    const deniedRoles = Array.from(
-      new Set(constraints?.map(b => b?.authorization?.denyRoles ?? [])?.filter(i => i.length > 0) ?? [])
-    );
-
-    const isDenied = deniedRoles?.some(roles => {
-      return Array.isArray(roles) && roles.length > 0 && currentUserRoles.some(c => roles.includes(c));
-    });
-    if (isDenied) {
-      return false;
-    }
-
-    // The current user must have at least one of the roles required by each component.
-    return requiredRoles?.every(i => {
-      const isArray = Array.isArray(i);
-      const hasElements = i.length > 0;
-      const hasAtLeastOneUserRole = hasElements && currentUserRoles.some(c => i.includes(c));
-      return (isArray && hasElements && hasAtLeastOneUserRole) || !isArray || !hasElements;
-    });
+    return allowsFormRoles(access, this.userRoles.filter(Boolean));
   }
 
   protected isAllowedByFormMode(): boolean {
-    const currentContextMode = this.formMode;
-    const constraints = this.constraintPath;
-    const requiredModes = Array.from(
-      new Set(constraints?.map(b => b?.allowModes ?? [])?.filter(i => i.length > 0) ?? [])
-    );
-
-    // The allowed modes must include the form mode.
-    return requiredModes?.every(i => {
-      const isArray = Array.isArray(i);
-      const hasElements = i.length > 0;
-      const hasMode = hasElements && currentContextMode && i.includes(currentContextMode);
-      return (isArray && hasElements && hasMode) || !isArray || !hasElements;
-    });
+    return this.constraintPath.every(constraints => allowsFormMode(constraints, this.formMode));
   }
 
   protected async acceptCheckConstraintsCurrentPath(item: AvailableFormComponentDefinitionOutlines) {
@@ -1422,7 +1610,10 @@ export class ClientFormConfigVisitor extends FormConfigVisitor {
     const schemaVisitor = new JsonTypeDefSchemaFormConfigVisitor(this.logger);
     const elementTemplateFormConfig = new FormConfig();
     elementTemplateFormConfig.componentDefinitions = _cloneDeep(elementTemplateCompConfig.componentDefinitions);
-    const elementTemplateSchema = await schemaVisitor.start({form: elementTemplateFormConfig, forEditProjection: this.formMode === 'edit'});
+    const elementTemplateSchema = await schemaVisitor.start({
+      form: elementTemplateFormConfig,
+      forEditProjection: this.formMode === 'edit',
+    });
     this.applyRepeatableComponentSchemaOverrides(elementTemplateSchema, elementTemplateCompConfig.componentDefinitions);
 
     // Remove any data model items that are not present in the schema.
@@ -1461,12 +1652,15 @@ export class ClientFormConfigVisitor extends FormConfigVisitor {
       }
 
       const componentConfig = componentDefinition.component?.config as Record<string, unknown> | undefined;
-      if (
-        componentDefinition.component?.class === CheckboxInputComponentName &&
-        componentConfig?.multipleValues === true
-      ) {
-        schemaProperties[componentName] = {elements: {type: 'string'}};
-        return;
+      if (componentDefinition.component?.class === CheckboxInputComponentName) {
+        if (componentConfig?.booleanMode === true) {
+          schemaProperties[componentName] = { type: 'boolean' };
+          return;
+        }
+        if (componentConfig?.multipleValues === true) {
+          schemaProperties[componentName] = { elements: { type: 'string' } };
+          return;
+        }
       }
 
       if (isTypeWithComponentDefinitions(componentConfig)) {
@@ -1526,8 +1720,8 @@ export class ClientFormConfigVisitor extends FormConfigVisitor {
       return currentValue;
     }
     let result: unknown = structuredClone(currentValue);
-    const schemaKeys = Object.keys(currentSchema).filter(key =>
-      key !== 'metadata' && (!typeaheadSelection || key !== 'selection')
+    const schemaKeys = Object.keys(currentSchema).filter(
+      key => key !== 'metadata' && (!typeaheadSelection || key !== 'selection')
     );
     const propKeys = ['properties', 'optionalProperties'];
 

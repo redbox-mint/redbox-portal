@@ -680,7 +680,7 @@ describe('Validator Visitor', async () => {
         errors: [
           {
             class: 'different-values',
-            message: '@validator-error-different-values',
+            message: '@validator-error-different-field-values',
             params: {
               controlCount: 2,
               controlNames: ['text_1_event', 'text_2'],

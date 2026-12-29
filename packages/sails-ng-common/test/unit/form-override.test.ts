@@ -12,6 +12,10 @@ import {
   TypeaheadInputComponentName,
   FileUploadComponentName,
   DateInputComponentName,
+  DateInputFieldComponentDefinition,
+  DateInputFieldModelDefinition,
+  DateInputFormComponentDefinition,
+  type DateInputFormComponentDefinitionOutline,
   RichTextEditorComponentName,
   isTypeFieldDefinitionName,
   handlebarsCompile,
@@ -77,7 +81,7 @@ describe('FormOverride reusable expansion', () => {
             expressions: reusableExpressions,
           } as never,
         ],
-      }
+      },
     );
 
     expect(result).to.have.length(1);
@@ -123,7 +127,7 @@ describe('FormOverride reusable expansion', () => {
             expressions: reusableExpressions,
           } as never,
         ],
-      }
+      },
     );
 
     expect(result).to.have.length(1);
@@ -143,12 +147,33 @@ describe('FormOverride reusable expansion', () => {
         },
       } as never,
       'project',
-      ['startDate']
+      ['startDate'],
     );
 
     expect(result).to.equal(
-      '<span data-value="{{default (get project "startDate" "") ""}}">{{formatDate (get project "startDate" "") "DD/MM/YYYY"}}</span>'
+      '<span data-value="{{default (get project "startDate" "") ""}}">{{formatDate (get project "startDate" "") "DD/MM/YYYY"}}</span>',
     );
+  });
+
+  it('shows the datetime in View in the configured zone, while date-only values keep their format', () => {
+    const formOverride = new FormOverride(testLogger);
+    const field = new DateInputFormComponentDefinition();
+    field.name = 'start';
+    field.component = Object.assign(new DateInputFieldComponentDefinition(), {
+      config: { enableTimePicker: true, bsFullConfig: { dateInputFormat: 'DD/MM/YYYY', useUtc: true } },
+    });
+    field.model = Object.assign(new DateInputFieldModelDefinition(), {
+      config: { value: '2026-02-25T09:30:00+10:30' },
+    });
+    const render = (input: DateInputFormComponentDefinitionOutline) => {
+      const { component } = formOverride.applyOverrideTransform(input, 'view', { phase: 'client' });
+      const config = component.config as { content: string; template: string };
+      return handlebarsCompile(config.template)({ content: config.content });
+    };
+
+    expect(render(field)).to.equal('<span data-value="2026-02-25T09:30:00+10:30">24/02/2026 23:00</span>');
+    field.model!.config = { dateOnly: true, value: '2026-02-25' };
+    expect(render(field)).to.equal('<span data-value="2026-02-25">2026/02/25</span>');
   });
 
   it('reports component classes with default view transforms', () => {
@@ -178,11 +203,11 @@ describe('FormOverride reusable expansion', () => {
         },
       } as never,
       'content',
-      ['datatype']
+      ['datatype'],
     );
 
     expect(result).to.equal(
-      '{{#if (eq (get content "datatype" "") "dataset")}}<span data-value="{{default (get content "datatype" "") ""}}">{{t "Dataset"}}</span>{{else}}{{#if (eq (get content "datatype" "") "software")}}<span data-value="{{default (get content "datatype" "") ""}}">{{t "Software"}}</span>{{else}}<span>{{default (get content "datatype" "") ""}}</span>{{/if}}{{/if}}'
+      '{{#if (eq (get content "datatype" "") "dataset")}}<span data-value="{{default (get content "datatype" "") ""}}">{{t "Dataset"}}</span>{{else}}{{#if (eq (get content "datatype" "") "software")}}<span data-value="{{default (get content "datatype" "") ""}}">{{t "Software"}}</span>{{else}}<span>{{default (get content "datatype" "") ""}}</span>{{/if}}{{/if}}',
     );
   });
 
@@ -207,7 +232,7 @@ describe('FormOverride reusable expansion', () => {
           },
         } as never,
         'view',
-        { phase: 'client' }
+        { phase: 'client' },
       );
 
     const getViewConfig = (value: unknown) =>
@@ -257,12 +282,55 @@ describe('FormOverride reusable expansion', () => {
         },
       } as never,
       'content',
-      ['research_themes']
+      ['research_themes'],
     );
 
     expect(result).to.equal(
-      '{{#if (get content "research_themes" "")}}{{#if (isArray (get content "research_themes" ""))}}<ul>{{#each (get content "research_themes" "")}}{{#if (eq this "tropicalEcoSystems")}}<li data-value="{{this}}">{{t "Tropical Eco Systems"}}</li>{{else}}{{#if (eq this "industriesEconomies")}}<li data-value="{{this}}">{{t "Industries and Economies"}}</li>{{else}}<li>{{this}}</li>{{/if}}{{/if}}{{/each}}</ul>{{else}}{{#if (eq (get content "research_themes" "") "tropicalEcoSystems")}}<span data-value="{{default (get content "research_themes" "") ""}}">{{t "Tropical Eco Systems"}}</span>{{else}}{{#if (eq (get content "research_themes" "") "industriesEconomies")}}<span data-value="{{default (get content "research_themes" "") ""}}">{{t "Industries and Economies"}}</span>{{else}}<span>{{default (get content "research_themes" "") ""}}</span>{{/if}}{{/if}}{{/if}}{{/if}}'
+      '{{#if (get content "research_themes" "")}}{{#if (isArray (get content "research_themes" ""))}}<ul>{{#each (get content "research_themes" "")}}{{#if (eq this "tropicalEcoSystems")}}<li data-value="{{this}}">{{t "Tropical Eco Systems"}}</li>{{else}}{{#if (eq this "industriesEconomies")}}<li data-value="{{this}}">{{t "Industries and Economies"}}</li>{{else}}<li>{{this}}</li>{{/if}}{{/if}}{{/each}}</ul>{{else}}{{#if (eq (get content "research_themes" "") "tropicalEcoSystems")}}<span data-value="{{default (get content "research_themes" "") ""}}">{{t "Tropical Eco Systems"}}</span>{{else}}{{#if (eq (get content "research_themes" "") "industriesEconomies")}}<span data-value="{{default (get content "research_themes" "") ""}}">{{t "Industries and Economies"}}</span>{{else}}<span>{{default (get content "research_themes" "") ""}}</span>{{/if}}{{/if}}{{/if}}{{/if}}',
     );
+  });
+
+  it('renders boolean checkbox answers in leaf and grouped View templates', () => {
+    const override = new FormOverride(testLogger);
+    const source = {
+      name: 'choice',
+      component: {
+        class: CheckboxInputComponentName,
+        config: { booleanMode: true, options: [{ label: 'I agree', value: 'true' }] },
+      },
+      model: { class: 'CheckboxInputModel', config: { value: false, validators: [{ class: 'required' }] } },
+    } as const;
+    const translationService = {
+      t: (key: string) => ({ '@form-confirm-dialog-yes': 'Yes', '@form-confirm-dialog-no': 'No' })[key] ?? key,
+    };
+    const leaf = override.applyOverrideTransform(source as never, 'view', { phase: 'client' });
+    const leafConfig = leaf.component.config as { content: unknown; template: string };
+    const render = handlebarsCompile(leafConfig.template);
+    expect(render({ content: false, translationService })).to.equal('No');
+    expect(render({ content: true, translationService })).to.equal('Yes');
+    expect(render({ content: null, translationService })).to.equal('');
+    const group = override.applyOverrideTransform(
+      {
+        name: 'group',
+        component: { class: GroupFieldComponentName, config: { componentDefinitions: [leaf] } },
+        model: { config: { value: { choice: false } } },
+      } as never,
+      'view',
+      { phase: 'client' },
+    );
+    const grouped = handlebarsCompile((group.component.config as { template: string }).template);
+    expect(grouped({ content: { choice: false }, translationService })).to.contain('>No<');
+
+    const statement = override.applyOverrideTransform(
+      {
+        ...source,
+        model: { config: { value: true, validators: [{ class: 'requiredTrue' }] } },
+      } as never,
+      'view',
+      { phase: 'client' },
+    );
+    const statementConfig = statement.component.config as { template: string };
+    expect(handlebarsCompile(statementConfig.template)({ content: true, translationService })).to.equal('I agree');
   });
 
   it('renders typeahead leaf values using the configured label field', () => {
@@ -279,7 +347,7 @@ describe('FormOverride reusable expansion', () => {
         },
       } as never,
       'content',
-      ['fundingSource']
+      ['fundingSource'],
     );
 
     expect(result).to.contain('(get (get content "fundingSource" "") "dc_description" "")');
@@ -310,12 +378,12 @@ describe('FormOverride reusable expansion', () => {
         },
       } as never,
       'view',
-      { phase: 'client' }
+      { phase: 'client' },
     );
 
     expect(transformed.component.class).to.equal(ContentComponentName);
     expect((transformed.component.config as { content?: unknown } | undefined)?.content).to.equal(
-      'Legacy funding source'
+      'Legacy funding source',
     );
   });
 
@@ -349,12 +417,12 @@ describe('FormOverride reusable expansion', () => {
         },
       } as never,
       'view',
-      { phase: 'client' }
+      { phase: 'client' },
     );
 
     expect(transformed.component.class).to.equal(ContentComponentName);
     expect((transformed.component.config as { content?: unknown } | undefined)?.content).to.equal(
-      'Improving the transition of agricultural students between vocational and higher education - RSH/4414'
+      'Improving the transition of agricultural students between vocational and higher education - RSH/4414',
     );
   });
 
@@ -387,12 +455,12 @@ describe('FormOverride reusable expansion', () => {
         },
       } as never,
       'view',
-      { phase: 'client' }
+      { phase: 'client' },
     );
 
     expect(transformed.component.class).to.equal(ContentComponentName);
     expect((transformed.component.config as { content?: unknown } | undefined)?.content).to.equal(
-      'Mapped project title'
+      'Mapped project title',
     );
   });
 
@@ -418,7 +486,7 @@ describe('FormOverride reusable expansion', () => {
           },
         },
       } as never,
-      'content'
+      'content',
     );
 
     expect(result).to.contain('(get this "dc_description" "")');
@@ -447,7 +515,7 @@ describe('FormOverride reusable expansion', () => {
           },
         },
       } as never,
-      'content'
+      'content',
     );
 
     expect(result).to.contain('(get this "dc_title" "")');
@@ -474,7 +542,7 @@ describe('FormOverride reusable expansion', () => {
         },
       } as never,
       'content',
-      ['contractualObligations_licences']
+      ['contractualObligations_licences'],
     );
 
     expect(result).to.contain('attachmentDownloadUrl this oid branding portal');
@@ -493,7 +561,7 @@ describe('FormOverride reusable expansion', () => {
         },
       } as never,
       'content',
-      ['dataLocations']
+      ['dataLocations'],
     );
 
     expect(result).to.contain('attachmentDownloadUrl this @root.oid @root.branding @root.portal');
@@ -584,7 +652,7 @@ describe('FormOverride reusable expansion', () => {
             layout: { class: 'DefaultLayout' },
           } as never,
         ],
-      }
+      },
     );
 
     expect(result).to.have.length(1);
@@ -754,7 +822,7 @@ describe('FormOverride reusable expansion', () => {
             },
           } as never,
         ],
-      }
+      },
     );
 
     const repeatableComponent = result[0].component as RepeatableFieldComponentDefinitionFrame;
@@ -806,7 +874,7 @@ describe('FormOverride reusable expansion', () => {
         },
       } as never,
       'view',
-      { phase: 'client' }
+      { phase: 'client' },
     );
 
     expect(transformed.component.class).to.equal(ContentComponentName);
@@ -873,7 +941,7 @@ describe('FormOverride reusable expansion', () => {
         },
       } as never,
       'view',
-      { phase: 'client' }
+      { phase: 'client' },
     );
 
     expect(transformed.component.class).to.equal(ContentComponentName);
@@ -950,16 +1018,16 @@ describe('FormOverride reusable expansion', () => {
         },
       } as never,
       'view',
-      { phase: 'client' }
+      { phase: 'client' },
     );
 
     expect(transformed.component.class).to.equal(ContentComponentName);
     const template = normalizeTemplate((transformed.component.config as { template?: string }).template ?? '');
     expect(template).to.contain(
-      '<span data-value="{{default (get this "startDate" "") ""}}">{{formatDate (get this "startDate" "") "DD/MM/YYYY"}}</span>'
+      '<span data-value="{{default (get this "startDate" "") ""}}">{{formatDate (get this "startDate" "") "DD/MM/YYYY"}}</span>',
     );
     expect(template).to.contain(
-      '<span data-value="{{default (get this "endDate" "") ""}}">{{formatDate (get this "endDate" "") "YYYY/MM/DD"}}</span>'
+      '<span data-value="{{default (get this "endDate" "") ""}}">{{formatDate (get this "endDate" "") "YYYY/MM/DD"}}</span>',
     );
     expect(template).to.contain('{{{markdownToHtml (get this "description" "") "markdown"}}}');
     expect(template).to.contain('(get (get this "person" "") "dc_title" "")');
@@ -985,18 +1053,18 @@ describe('FormOverride reusable expansion', () => {
         },
       } as never,
       'view',
-      { phase: 'client' }
+      { phase: 'client' },
     );
 
     expect(urlTransformed.component.class).to.equal(ContentComponentName);
     expect((urlTransformed.component.config as { content?: string }).content).to.equal('https://example.test/project');
     const urlTemplate = normalizeTemplate((urlTransformed.component.config as { template?: string }).template ?? '');
     expect(urlTemplate).to.contain(
-      '<a href="{{default content ""}}" target="_blank" rel="noopener noreferrer">{{default content ""}}</a>'
+      '<a href="{{default content ""}}" target="_blank" rel="noopener noreferrer">{{default content ""}}</a>',
     );
     const renderedUrlTemplate = handlebarsCompile(urlTemplate)({ content: 'https://example.test/project' });
     expect(renderedUrlTemplate).to.contain(
-      '<a href="https://example.test/project" target="_blank" rel="noopener noreferrer">https://example.test/project</a>'
+      '<a href="https://example.test/project" target="_blank" rel="noopener noreferrer">https://example.test/project</a>',
     );
 
     const plainTransformed = formOverride.applyOverrideTransform(
@@ -1014,13 +1082,13 @@ describe('FormOverride reusable expansion', () => {
         },
       } as never,
       'view',
-      { phase: 'client' }
+      { phase: 'client' },
     );
 
     expect(plainTransformed.component.class).to.equal(ContentComponentName);
     expect((plainTransformed.component.config as { content?: string }).content).to.equal('Project title');
     const plainTemplate = normalizeTemplate(
-      (plainTransformed.component.config as { template?: string }).template ?? ''
+      (plainTransformed.component.config as { template?: string }).template ?? '',
     );
     expect(plainTemplate).to.equal('<span>{{content}}</span>');
     expect(plainTemplate).to.not.contain('<a ');
@@ -1074,13 +1142,13 @@ describe('FormOverride reusable expansion', () => {
         },
       } as never,
       'view',
-      { phase: 'client' }
+      { phase: 'client' },
     );
 
     expect(transformed.component.class).to.equal(ContentComponentName);
     const template = normalizeTemplate((transformed.component.config as { template?: string }).template ?? '');
     expect(template).to.contain(
-      '<a href="{{default (get this "link" "") ""}}" target="_blank" rel="noopener noreferrer">{{default (get this "link" "") ""}}</a>'
+      '<a href="{{default (get this "link" "") ""}}" target="_blank" rel="noopener noreferrer">{{default (get this "link" "") ""}}</a>',
     );
     const renderedTemplate = handlebarsCompile(template)({
       content: [
@@ -1091,7 +1159,7 @@ describe('FormOverride reusable expansion', () => {
       ],
     });
     expect(renderedTemplate).to.contain(
-      '<a href="https://example.test/repository" target="_blank" rel="noopener noreferrer">https://example.test/repository</a>'
+      '<a href="https://example.test/repository" target="_blank" rel="noopener noreferrer">https://example.test/repository</a>',
     );
   });
 
@@ -1130,7 +1198,7 @@ describe('FormOverride reusable expansion', () => {
             } as never,
           ],
         },
-      }
+      },
     );
 
     const template = normalizeTemplate((transformed.component.config as { template?: string }).template ?? '');
@@ -1182,7 +1250,7 @@ describe('FormOverride reusable expansion', () => {
         },
       } as never,
       'view',
-      { phase: 'client' }
+      { phase: 'client' },
     );
 
     expect(transformed.component.class).to.equal(ContentComponentName);
@@ -1220,7 +1288,7 @@ describe('FormOverride reusable expansion', () => {
         },
       } as never,
       'view',
-      { phase: 'client' }
+      { phase: 'client' },
     );
 
     expect(transformed.component.class).to.equal(ContentComponentName);
@@ -1238,7 +1306,7 @@ describe('FormOverride reusable expansion', () => {
         overrides: { formModeClasses: { view: { template: customTemplate } } },
       } as never,
       'view',
-      { phase: 'client' }
+      { phase: 'client' },
     );
     expect((emptyTransformed.component.config as { visible?: boolean }).visible).to.equal(true);
     expect((emptyTransformed.layout?.config as { visible?: boolean }).visible).to.equal(false);
@@ -1263,7 +1331,7 @@ describe('FormOverride reusable expansion', () => {
         },
       } as never,
       'view',
-      { phase: 'client' }
+      { phase: 'client' },
     );
 
     expect(transformed.component.class).to.equal(SimpleInputComponentName);
@@ -1303,7 +1371,7 @@ describe('FormOverride reusable expansion', () => {
             } as never,
           ],
         },
-      }
+      },
     );
 
     expect(transformed.component.class).to.equal(ContentComponentName);
@@ -1313,30 +1381,48 @@ describe('FormOverride reusable expansion', () => {
   });
 });
 
-
 describe('view expression opt-in', () => {
   it('keeps only flagged visibility expressions on transformed fields', () => {
     const expressions = [
-      ...['layout.visible', 'component.visible', 'field.visible', 'model.value', 'validationGroup.visible'].map(target => ({ name: target, config: { target, template: 'true', runInViewMode: true } })),
+      ...['layout.visible', 'component.visible', 'field.visible', 'model.value', 'validationGroup.visible'].map(
+        (target) => ({ name: target, config: { target, template: 'true', runInViewMode: true } }),
+      ),
       { name: 'legacy', config: { target: 'component.visible', template: 'false' } },
       { name: 'explicit-off', config: { target: 'field.visible', template: 'false', runInViewMode: false } },
       { name: 'operation', config: { operation: 'save', runInViewMode: true } },
     ];
-    const transformed = new FormOverride(testLogger).applyOverrideTransform({
-      name: 'answer', component: { class: SimpleInputComponentName }, model: { class: 'SimpleInputModel', config: { value: 'saved' } }, expressions,
-    } as never, 'view', { phase: 'client' });
-    expect(transformed.expressions?.map(expression => expression.name)).to.deep.equal(['layout.visible', 'component.visible', 'field.visible']);
+    const transformed = new FormOverride(testLogger).applyOverrideTransform(
+      {
+        name: 'answer',
+        component: { class: SimpleInputComponentName },
+        model: { class: 'SimpleInputModel', config: { value: 'saved' } },
+        expressions,
+      } as never,
+      'view',
+      { phase: 'client' },
+    );
+    expect(transformed.expressions?.map((expression) => expression.name)).to.deep.equal([
+      'layout.visible',
+      'component.visible',
+      'field.visible',
+    ]);
   });
 });
-
 
 describe('View metadata provenance', () => {
   for (const className of ['TypeaheadInputComponent', 'GroupComponent', 'RepeatableComponent']) {
     it(`preserves server-only source identity for ${className} even with empty content`, () => {
       const override = new FormOverride(testLogger);
-      const source = { name: 'value', component: { class: className, config: {
-        ...(className === 'GroupComponent' ? { componentDefinitions: [] } : {}),
-      } }, model: { config: { value: className === 'RepeatableComponent' ? [] : {} } } };
+      const source = {
+        name: 'value',
+        component: {
+          class: className,
+          config: {
+            ...(className === 'GroupComponent' ? { componentDefinitions: [] } : {}),
+          },
+        },
+        model: { config: { value: className === 'RepeatableComponent' ? [] : {} } },
+      };
       const transformed = override.applyOverrideTransform(source as never, 'view', { phase: 'client' });
       const provenance = (transformed as any)[viewMetadataSource];
       expect(provenance.component.class).to.equal(className);
@@ -1350,17 +1436,39 @@ describe('View metadata provenance', () => {
   }
 });
 
-
 describe('round3 malformed group display values', () => {
-  for (const value of [[{ public: 'shown', restricted: 'malformed-secret' }], ['malformed-secret'], 'malformed-secret', 42, false, null]) {
+  for (const value of [
+    [{ public: 'shown', restricted: 'malformed-secret' }],
+    ['malformed-secret'],
+    'malformed-secret',
+    42,
+    false,
+    null,
+  ]) {
     for (const fallback of [false, true]) {
       it(`rejects nested ${JSON.stringify(value)} with descendant fallback=${fallback}`, () => {
         const override = new FormOverride(testLogger);
-        const nested = { name: 'nested', component: { class: GroupFieldComponentName, config: { componentDefinitions: [
-          { name: 'public', component: { class: SimpleInputComponentName }, model: { class: 'SimpleInputModel' } },
-        ] } }, model: { class: 'GroupModel', config: { value } } };
-        const source = { name: 'parent', component: { class: GroupFieldComponentName, config: { componentDefinitions: [nested] } },
-          model: { class: 'GroupModel', config: fallback ? {} : { value: { nested: value } } } };
+        const nested = {
+          name: 'nested',
+          component: {
+            class: GroupFieldComponentName,
+            config: {
+              componentDefinitions: [
+                {
+                  name: 'public',
+                  component: { class: SimpleInputComponentName },
+                  model: { class: 'SimpleInputModel' },
+                },
+              ],
+            },
+          },
+          model: { class: 'GroupModel', config: { value } },
+        };
+        const source = {
+          name: 'parent',
+          component: { class: GroupFieldComponentName, config: { componentDefinitions: [nested] } },
+          model: { class: 'GroupModel', config: fallback ? {} : { value: { nested: value } } },
+        };
         const transformed = override.applyOverrideTransform(source as never, 'view', { phase: 'client' });
         const content = (transformed.component.config as { content: unknown }).content;
         expect(content).not.to.have.property('nested');

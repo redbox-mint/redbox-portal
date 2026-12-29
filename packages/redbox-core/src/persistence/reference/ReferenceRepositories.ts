@@ -21,7 +21,11 @@ interface WorkflowFields extends Definition {
 export interface WorkflowDefinition extends WorkflowFields {
   form: string | null;
 }
+/** Marks a stored editor override on decoded rows without serializing it in FormConfig responses. */
+export const formEditorOverride = Symbol('formEditorOverride');
+export const formEditorOverrideKey = '_redboxFormEditorOverride';
 export interface FormDefinition extends BrandedDefinition {
+  readonly [formEditorOverride]?: true;
   configuration?: unknown;
 }
 export interface DashboardDefinition extends BrandedDefinition {
@@ -65,6 +69,11 @@ export interface FormRepository {
   findByName(name: string | null, branding?: string): Promise<FormDefinition | null>;
   findByIds(ids: readonly string[]): Promise<FormDefinition[]>;
   createDefinition(values: DefinitionValues): Promise<FormDefinition>;
+  replaceConfiguration(
+    form: Pick<FormDefinition, 'id' | 'branding' | 'updatedAt'>,
+    configuration: Record<string, import('../types').JsonValue>,
+    overridden: boolean,
+  ): Promise<FormDefinition | null>;
   removeByName(name: string, branding: string): Promise<void>;
 }
 export interface RecordTypeRepository {
@@ -102,14 +111,22 @@ export interface ReportRepository {
   listForBrand(branding: string): Promise<ReportDefinitionRow[]>;
   findByKey(key: string): Promise<ReportDefinitionRow | null>;
   createDefinition(values: DefinitionValues): Promise<ReportDefinitionRow>;
-  reviseDefinition(key: string, values: DefinitionValues, expected?: DefinitionValues): Promise<ReportDefinitionRow | null>;
+  reviseDefinition(
+    key: string,
+    values: DefinitionValues,
+    expected?: DefinitionValues,
+  ): Promise<ReportDefinitionRow | null>;
   removeByKey(key: string): Promise<void>;
 }
 export interface NamedQueryRepository {
   listForBrand(branding: string): Promise<NamedQueryDefinitionRow[]>;
   findByKey(key: string): Promise<NamedQueryDefinitionRow | null>;
   createDefinition(values: DefinitionValues): Promise<NamedQueryDefinitionRow>;
-  reviseDefinition(key: string, values: DefinitionValues, expected?: DefinitionValues): Promise<NamedQueryDefinitionRow | null>;
+  reviseDefinition(
+    key: string,
+    values: DefinitionValues,
+    expected?: DefinitionValues,
+  ): Promise<NamedQueryDefinitionRow | null>;
   removeByKey(key: string): Promise<NamedQueryDefinitionRow | null>;
 }
 export interface WorkspaceTypeRepository {

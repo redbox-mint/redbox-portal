@@ -59,7 +59,7 @@ class CompilerFailure extends Error {
   public constructor(
     public readonly failureKind: 'invalid-contract' | 'limit-exceeded' | 'contributor-failed',
     public readonly code: (typeof RECORD_SCHEMA_PROBLEM_CODES)[keyof typeof RECORD_SCHEMA_PROBLEM_CODES],
-    public readonly diagnostic: RecordContractDiagnostic
+    public readonly diagnostic: RecordContractDiagnostic,
   ) {
     super(diagnostic.message);
     this.name = 'RecordContractCompilerFailure';
@@ -123,7 +123,7 @@ function commitCompilerState(target: CompilerState, source: CompilerState): void
   target.diagnostics.splice(0, target.diagnostics.length, ...source.diagnostics);
   target.validatorSummaries.splice(0, target.validatorSummaries.length, ...source.validatorSummaries);
   target.activeDefinitions.clear();
-  source.activeDefinitions.forEach(definition => target.activeDefinitions.add(definition));
+  source.activeDefinitions.forEach((definition) => target.activeDefinitions.add(definition));
   target.propertyCount = source.propertyCount;
   target.partial = source.partial;
   target.hasViewProjections = source.hasViewProjections;
@@ -154,7 +154,7 @@ function diagnosticSortKey(diagnostic: RecordContractDiagnostic): string {
 
 function summarySortKey(summary: RecordContractValidationSummary): string {
   return [summary.code, summary.pointers.join(','), summary.groups.join(','), summary.operations.join(',')].join(
-    '\u0000'
+    '\u0000',
   );
 }
 
@@ -183,7 +183,7 @@ function cloneJsonSafe<T>(
   depth = 0,
   maxDepth = Number.MAX_SAFE_INTEGER,
   allowUndefined = false,
-  allowRuntimeFormObjects = false
+  allowRuntimeFormObjects = false,
 ): T {
   if (depth > maxDepth) {
     throw new CloneDepthLimitError();
@@ -212,7 +212,7 @@ function cloneJsonSafe<T>(
       const descriptors = Object.getOwnPropertyDescriptors(value);
       if (
         Object.getOwnPropertySymbols(value).length > 0 ||
-        Object.keys(descriptors).some(key => key !== 'lastIndex') ||
+        Object.keys(descriptors).some((key) => key !== 'lastIndex') ||
         !descriptors.lastIndex ||
         !('value' in descriptors.lastIndex) ||
         descriptors.lastIndex.enumerable
@@ -236,8 +236,8 @@ function cloneJsonSafe<T>(
           depth + 1,
           maxDepth,
           allowUndefined,
-          allowRuntimeFormObjects
-        )
+          allowRuntimeFormObjects,
+        ),
       ) as T;
     }
     if (!allowRuntimeFormObjects && !isPlainObject(value)) {
@@ -258,7 +258,7 @@ function cloneJsonSafe<T>(
         depth + 1,
         maxDepth,
         allowUndefined,
-        allowRuntimeFormObjects
+        allowRuntimeFormObjects,
       );
     }
     return clone as T;
@@ -269,7 +269,7 @@ function cloneJsonSafe<T>(
 
 function cloneCompilerInput<T>(value: T, path: string, allowRuntimeFormObjects = false): T {
   return freezeDeep(
-    cloneJsonSafe(value, path, new Set<object>(), 0, Number.MAX_SAFE_INTEGER, true, allowRuntimeFormObjects)
+    cloneJsonSafe(value, path, new Set<object>(), 0, Number.MAX_SAFE_INTEGER, true, allowRuntimeFormObjects),
   );
 }
 
@@ -285,7 +285,7 @@ function snapshotCompileRequest(request: RecordContractCompileRequest): RecordCo
       : {
           reusableFormDefinitions: cloneCompilerInput(
             request.reusableFormDefinitions,
-            '$request.reusableFormDefinitions'
+            '$request.reusableFormDefinitions',
           ),
         }),
   });
@@ -358,9 +358,14 @@ function validateContractNode(node: ContractNode, baseDepth: number, maxDepth: n
         ) {
           throw new Error('Object node properties must be a plain object.');
         }
-        if (currentNode.required !== undefined && (!Array.isArray(currentNode.required) ||
-            currentNode.required.some(key => typeof key !== 'string' || !Object.hasOwn(currentNode.properties, key)) ||
-            new Set(currentNode.required).size !== currentNode.required.length)) {
+        if (
+          currentNode.required !== undefined &&
+          (!Array.isArray(currentNode.required) ||
+            currentNode.required.some(
+              (key) => typeof key !== 'string' || !Object.hasOwn(currentNode.properties, key),
+            ) ||
+            new Set(currentNode.required).size !== currentNode.required.length)
+        ) {
           throw new Error('Object node required properties must be unique and declared.');
         }
         const children = Object.values(currentNode.properties);
@@ -413,7 +418,7 @@ function safeNames(values: unknown): string[] {
   }
   return [
     ...new Set(
-      values.filter((value): value is string => typeof value === 'string' && /^[A-Za-z0-9._:-]+$/.test(value))
+      values.filter((value): value is string => typeof value === 'string' && /^[A-Za-z0-9._:-]+$/.test(value)),
     ),
   ].sort();
 }
@@ -443,13 +448,13 @@ function safeValidatorCode(value: unknown): string {
 
 function validatorPointer(
   validator: Readonly<FormValidatorConfig | FormValidatorTargetFieldConfig>,
-  fallback: RecordContractPointer
+  fallback: RecordContractPointer,
 ): RecordContractPointer {
   const target = asRecord(validator).targetField;
   const dataModel = asRecord(target).dataModel;
   return Array.isArray(dataModel)
     ? recordContractPointerFromTokens(
-        dataModel.filter((value): value is string | number => typeof value === 'string' || typeof value === 'number')
+        dataModel.filter((value): value is string | number => typeof value === 'string' || typeof value === 'number'),
       )
     : fallback;
 }
@@ -457,7 +462,7 @@ function validatorPointer(
 export class RecordContractCompiler {
   public constructor(
     private readonly registry: RecordContractContributorRegistry,
-    private readonly limits: Readonly<RecordSchemaLimitsConfig>
+    private readonly limits: Readonly<RecordSchemaLimitsConfig>,
   ) {}
 
   public async compile(request: RecordContractCompileRequest): Promise<RecordContractCompileResult> {
@@ -481,11 +486,11 @@ export class RecordContractCompiler {
       // RR-08 returns immediately for legacy forms without reachable opt-ins.
       const displayContract = compileRelatedDisplayContract(
         snapshot.form as FormConfigFrame,
-        snapshot.reusableFormDefinitions as ReusableFormDefinitions | undefined
+        snapshot.reusableFormDefinitions as ReusableFormDefinitions | undefined,
       );
       if (displayContract) {
         state.displayTargets = new Map(
-          displayContract.displayTargets.map(target => [target.metadataPointer, target.relationId])
+          displayContract.displayTargets.map((target) => [target.metadataPointer, target.relationId]),
         );
       }
       this.assertDepth(0, recordContractPointer(''));
@@ -494,7 +499,7 @@ export class RecordContractCompiler {
         recordContractPointer(''),
         0,
         snapshot,
-        state
+        state,
       );
       if (snapshot.fieldMode === 'read' && state.hasViewProjections) {
         // Resolve ownership through the same bounded compiler, including reusable
@@ -506,7 +511,7 @@ export class RecordContractCompiler {
           recordContractPointer(''),
           0,
           snapshot,
-          state
+          state,
         );
       }
       if (snapshot.fieldMode === 'read')
@@ -514,7 +519,7 @@ export class RecordContractCompiler {
           root,
           snapshot.form.readMetadata,
           snapshot.context.recordType,
-          this.limits
+          this.limits,
         );
       this.collectValidators(snapshot.form.validators, recordContractPointer(''), snapshot.form, state);
       if (snapshot.fieldMode === 'read' && containsPermissiveNode(root)) state.partial = true;
@@ -523,16 +528,16 @@ export class RecordContractCompiler {
       const contract = freezeDeep<RecordContract>({
         root,
         definitions: Object.fromEntries(
-          Object.entries(state.definitions).sort(([left], [right]) => left.localeCompare(right))
+          Object.entries(state.definitions).sort(([left], [right]) => left.localeCompare(right)),
         ),
         fieldOwners: Object.fromEntries(
-          Object.entries(state.fieldOwners).sort(([left], [right]) => left.localeCompare(right))
+          Object.entries(state.fieldOwners).sort(([left], [right]) => left.localeCompare(right)),
         ),
         validatorSummaries: [...state.validatorSummaries].sort((left, right) =>
-          summarySortKey(left).localeCompare(summarySortKey(right))
+          summarySortKey(left).localeCompare(summarySortKey(right)),
         ),
         diagnostics: [...state.diagnostics].sort((left, right) =>
-          diagnosticSortKey(left).localeCompare(diagnosticSortKey(right))
+          diagnosticSortKey(left).localeCompare(diagnosticSortKey(right)),
         ),
         completeness: state.partial ? 'partial' : 'complete',
         context: snapshot.context,
@@ -541,7 +546,7 @@ export class RecordContractCompiler {
         throw this.limitFailure(
           RECORD_SCHEMA_PROBLEM_CODES.LIMIT_DOCUMENT_BYTES,
           'The estimated record-contract output exceeds the configured document-byte limit.',
-          recordContractPointer('')
+          recordContractPointer(''),
         );
       }
       return Object.freeze({ kind: 'compiled', contract });
@@ -555,7 +560,7 @@ export class RecordContractCompiler {
               message: error instanceof Error ? error.message : 'Record contract compilation failed.',
             });
       const diagnostics = [...state.diagnostics, failure.diagnostic].sort((left, right) =>
-        diagnosticSortKey(left).localeCompare(diagnosticSortKey(right))
+        diagnosticSortKey(left).localeCompare(diagnosticSortKey(right)),
       );
       return Object.freeze({
         kind: 'failed',
@@ -572,7 +577,7 @@ export class RecordContractCompiler {
     depth: number,
     request: RecordContractCompileRequest,
     state: CompilerState,
-    definitionKey?: string
+    definitionKey?: string,
   ): Promise<ContractObjectNode> {
     this.assertDepth(depth, parent);
     const properties: Record<string, ContractNode> = {};
@@ -591,7 +596,7 @@ export class RecordContractCompiler {
           throw this.invalidFailure(
             'record-contract.path-ownership-collision',
             `Multiple components attempted to own ${joinRecordContractPointer(parent, name)}.`,
-            joinRecordContractPointer(parent, name)
+            joinRecordContractPointer(parent, name),
           );
         }
         properties[name] = node;
@@ -611,7 +616,7 @@ export class RecordContractCompiler {
     parent: RecordContractPointer,
     depth: number,
     request: RecordContractCompileRequest,
-    state: CompilerState
+    state: CompilerState,
   ): Promise<Array<readonly [string, ContractNode]>> {
     this.assertDepth(depth, parent);
     if (request.fieldMode !== 'read' && !this.isAvailableInEditMode(component)) {
@@ -643,7 +648,7 @@ export class RecordContractCompiler {
       throw this.invalidFailure(
         RECORD_SCHEMA_PROBLEM_CODES.INVALID_CONTRACT,
         'A form component has no stable component class.',
-        parent
+        parent,
       );
     }
     const registration = this.registry.component(componentType);
@@ -655,7 +660,7 @@ export class RecordContractCompiler {
           'record-contract.uncovered-core-component',
           `Core component ${componentType} has no record-contract contributor.`,
           parent,
-          componentType
+          componentType,
         );
       }
       return this.unsupportedComponent(component, parent, componentType, state);
@@ -679,7 +684,7 @@ export class RecordContractCompiler {
         compileChildren: async (
           children: readonly FormComponentDefinitionFrame[],
           childParent: RecordContractPointer,
-          options?: { readonly definitionKey?: string }
+          options?: { readonly definitionKey?: string },
         ): Promise<ContractObjectNode> =>
           freezeDeep(
             await this.compileChildren(
@@ -688,8 +693,8 @@ export class RecordContractCompiler {
               depth + 1,
               request,
               contributionState,
-              options?.definitionKey
-            )
+              options?.definitionKey,
+            ),
           ),
       });
       contribution = await this.withTimeout(() => contributor.compile(compileContext), contributor.key, pointer);
@@ -700,14 +705,14 @@ export class RecordContractCompiler {
         new Set<object>(),
         0,
         this.limits.maxDepth + 8,
-        allowRuntimeChildren
+        allowRuntimeChildren,
       );
       if (estimatedBytes(contribution) > this.limits.maxDocumentBytes) {
         throw this.limitFailure(
           RECORD_SCHEMA_PROBLEM_CODES.LIMIT_DOCUMENT_BYTES,
           `Contributor ${contributor.key} output exceeds the configured output estimate.`,
           pointer,
-          componentType
+          componentType,
         );
       }
     } catch (error) {
@@ -719,7 +724,7 @@ export class RecordContractCompiler {
           RECORD_SCHEMA_PROBLEM_CODES.LIMIT_DEPTH,
           `Record-contract contributor ${contributor.key} output exceeds the configured nesting-depth limit.`,
           pointer,
-          componentType
+          componentType,
         );
       }
       throw new CompilerFailure('contributor-failed', RECORD_SCHEMA_PROBLEM_CODES.CONTRIBUTOR_FAILED, {
@@ -744,7 +749,7 @@ export class RecordContractCompiler {
         parent,
         depth + 1,
         request,
-        contributionState
+        contributionState,
       );
       commitCompilerState(state, contributionState);
       // Layout containers have no stored node of their own. Retain their
@@ -783,7 +788,7 @@ export class RecordContractCompiler {
         RECORD_SCHEMA_PROBLEM_CODES.INVALID_CONTRACT,
         `Persisting component ${componentType} has no metadata field name.`,
         parent,
-        componentType
+        componentType,
       );
     }
     // Reference activation is evaluated from the merged candidate by the save
@@ -825,7 +830,7 @@ export class RecordContractCompiler {
         ...contribution,
         node: retainReadPrivacy(
           compileMetadataReadShape(component.readShape, this.limits, nullable),
-          contribution.node
+          contribution.node,
         ),
       };
     }
@@ -871,7 +876,7 @@ export class RecordContractCompiler {
     // scalar/enum or hydrating remote vocabularies during contract compilation.
     const options = config.options ?? config.staticOptions;
     const choiceLabels = Array.isArray(options)
-      ? options.flatMap(option => {
+      ? options.flatMap((option) => {
           const item = asRecord(option);
           return typeof item.label === 'string' &&
             (typeof item.value === 'string' || typeof item.value === 'number' || typeof item.value === 'boolean')
@@ -906,21 +911,21 @@ export class RecordContractCompiler {
     parent: RecordContractPointer,
     depth: number,
     request: RecordContractCompileRequest,
-    state: CompilerState
+    state: CompilerState,
   ): Promise<Array<readonly [string, ContractNode]>> {
     const definition = request.reusableFormDefinitions?.[name];
     if (!definition) {
       throw this.invalidFailure(
         RECORD_SCHEMA_PROBLEM_CODES.INVALID_CONTRACT,
         `Reusable form definition ${name} does not exist.`,
-        parent
+        parent,
       );
     }
     if (state.activeDefinitions.has(name)) {
       throw this.invalidFailure(
         RECORD_SCHEMA_PROBLEM_CODES.INVALID_CONTRACT,
         `Reusable form definition cycle detected at ${name}.`,
-        parent
+        parent,
       );
     }
     state.activeDefinitions.add(name);
@@ -934,7 +939,7 @@ export class RecordContractCompiler {
       }
       const expanded = new FormOverride(FORM_OVERRIDE_LOGGER).applyOverridesReusable(
         [component as AvailableFormComponentDefinitionFrames],
-        reusableFormDefinitions
+        reusableFormDefinitions,
       );
       const effectiveComponents = effectiveReusableComponents(component, expanded);
       const compiled = await this.compileChildren(effectiveComponents, parent, depth + 1, request, state);
@@ -957,7 +962,7 @@ export class RecordContractCompiler {
           throw this.invalidFailure(
             RECORD_SCHEMA_PROBLEM_CODES.INVALID_CONTRACT,
             `Reusable form definition ${name} property ${propertyName} compiled inconsistently.`,
-            parent
+            parent,
           );
         }
         state.definitions[definitionKey] =
@@ -972,8 +977,8 @@ export class RecordContractCompiler {
   }
 
   private isAvailableInEditMode(component: FormComponentDefinitionFrame): boolean {
-    const allowModes = component.constraints?.allowModes;
-    return !Array.isArray(allowModes) || allowModes.length === 0 || allowModes.includes('edit');
+    const { allowModes, denyModes } = component.constraints ?? {};
+    return !denyModes?.includes('edit') && (!allowModes?.length || allowModes.includes('edit'));
   }
 
   /**
@@ -985,7 +990,7 @@ export class RecordContractCompiler {
    */
   private isRoleFilteredDuplicate(
     component: FormComponentDefinitionFrame,
-    roleFilteredComponents: Map<string, FormComponentDefinitionFrame[]>
+    roleFilteredComponents: Map<string, FormComponentDefinitionFrame[]>,
   ): boolean {
     if (!component.model || !this.isAvailableInEditMode(component)) {
       return false;
@@ -998,9 +1003,11 @@ export class RecordContractCompiler {
     }
 
     const priorComponents = roleFilteredComponents.get(fieldName) ?? [];
-    const isDuplicate = priorComponents.some(priorComponent => {
+    const isDuplicate = priorComponents.some((priorComponent) => {
       const priorRoles = priorComponent.constraints?.authorization?.allowRoles;
-      return Array.isArray(priorRoles) && priorRoles.length > 0 && allowRoles.every(role => !priorRoles.includes(role));
+      return (
+        Array.isArray(priorRoles) && priorRoles.length > 0 && allowRoles.every((role) => !priorRoles.includes(role))
+      );
     });
     priorComponents.push(component);
     roleFilteredComponents.set(fieldName, priorComponents);
@@ -1018,14 +1025,14 @@ export class RecordContractCompiler {
     component: FormComponentDefinitionFrame,
     parent: RecordContractPointer,
     componentType: string,
-    state: CompilerState
+    state: CompilerState,
   ): Array<readonly [string, ContractNode]> {
     if (!component.name) {
       throw this.invalidFailure(
         RECORD_SCHEMA_PROBLEM_CODES.INVALID_CONTRACT,
         `Unsupported component ${componentType} has no field name.`,
         parent,
-        componentType
+        componentType,
       );
     }
     const pointer = joinRecordContractPointer(parent, component.name);
@@ -1046,7 +1053,7 @@ export class RecordContractCompiler {
         pointer,
         componentType,
       },
-      state
+      state,
     );
     state.partial = true;
     return [[component.name, node]];
@@ -1056,17 +1063,17 @@ export class RecordContractCompiler {
     configured: readonly FormValidatorConfig[] | readonly FormValidatorTargetFieldConfig[] | undefined,
     fallbackPointer: RecordContractPointer,
     form: Readonly<Pick<FormConfigFrame, 'validationOperations'>>,
-    state: CompilerState
+    state: CompilerState,
   ): void {
     for (const validator of configured ?? []) {
       const groups = safeNames(validator.groups?.include);
       const operations = Object.entries(form.validationOperations ?? {})
         .filter(([, operation]) => {
           const operationGroups = safeNames(operation.enabledValidationGroups);
-          return groups.length === 0 || operationGroups.some(group => groups.includes(group));
+          return groups.length === 0 || operationGroups.some((group) => groups.includes(group));
         })
         .map(([name]) => name)
-        .filter(name => /^[A-Za-z0-9._:-]+$/.test(name))
+        .filter((name) => /^[A-Za-z0-9._:-]+$/.test(name))
         .sort();
       state.validatorSummaries.push({
         code: safeValidatorCode(validator.class),
@@ -1081,7 +1088,7 @@ export class RecordContractCompiler {
   private collectUnrepresentableExpressions(
     component: FormComponentDefinitionFrame,
     pointer: RecordContractPointer,
-    state: CompilerState
+    state: CompilerState,
   ): void {
     const expressions = component.expressions ?? [];
     if (expressions.length === 0) {
@@ -1095,7 +1102,7 @@ export class RecordContractCompiler {
         pointer,
         componentType: component.component.class,
       },
-      state
+      state,
     );
     state.partial = true;
   }
@@ -1105,13 +1112,13 @@ export class RecordContractCompiler {
     key: string,
     contributor: RecordContractContributorIdentity | undefined,
     state: CompilerState,
-    kind: ContractOwner['kind'] = 'component'
+    kind: ContractOwner['kind'] = 'component',
   ): void {
     if (!state.readMode && state.fieldOwners[pointer]) {
       throw this.invalidFailure(
         'record-contract.path-ownership-collision',
         `Metadata path ${pointer} already has an owner.`,
-        pointer
+        pointer,
       );
     }
     state.propertyCount += 1;
@@ -1119,7 +1126,7 @@ export class RecordContractCompiler {
       throw this.limitFailure(
         RECORD_SCHEMA_PROBLEM_CODES.LIMIT_PROPERTIES,
         'The record contract exceeds the configured property limit.',
-        pointer
+        pointer,
       );
     }
     if (!state.fieldOwners[pointer])
@@ -1130,14 +1137,14 @@ export class RecordContractCompiler {
     pointer: RecordContractPointer,
     key: string,
     contributor: RecordContractContributorIdentity,
-    state: CompilerState
+    state: CompilerState,
   ): void {
     const existing = state.fieldOwners[pointer];
     if (!state.readMode && existing && existing.contributor?.key !== contributor.key) {
       throw this.invalidFailure(
         'record-contract.path-ownership-collision',
         `Contributor ${contributor.key} attempted to overwrite ${pointer}.`,
-        pointer
+        pointer,
       );
     }
     if (!existing) {
@@ -1150,7 +1157,7 @@ export class RecordContractCompiler {
       throw this.limitFailure(
         RECORD_SCHEMA_PROBLEM_CODES.LIMIT_DIAGNOSTICS,
         'The record contract exceeds the configured diagnostic limit.',
-        diagnostic.pointer ?? recordContractPointer('')
+        diagnostic.pointer ?? recordContractPointer(''),
       );
     }
     state.diagnostics.push(diagnostic);
@@ -1168,7 +1175,7 @@ export class RecordContractCompiler {
       throw this.limitFailure(
         RECORD_SCHEMA_PROBLEM_CODES.LIMIT_DEPTH,
         'The record contract exceeds the configured nesting-depth limit.',
-        pointer
+        pointer,
       );
     }
   }
@@ -1177,13 +1184,13 @@ export class RecordContractCompiler {
     policy: RecordContractContributorRegistration['contributor']['nullability'],
     node: ContractNode,
     key: string,
-    pointer: RecordContractPointer
+    pointer: RecordContractPointer,
   ): void {
     if ((policy === 'non-null' && node.nullable) || (policy === 'nullable' && !node.nullable)) {
       throw this.invalidFailure(
         RECORD_SCHEMA_PROBLEM_CODES.CONTRIBUTOR_INVALID,
         `Contributor ${key} output contradicts its declared nullability policy.`,
-        pointer
+        pointer,
       );
     }
   }
@@ -1197,13 +1204,13 @@ export class RecordContractCompiler {
           throw this.limitFailure(
             RECORD_SCHEMA_PROBLEM_CODES.LIMIT_DEPTH,
             'Contributor output exceeds the configured nesting-depth limit.',
-            pointer
+            pointer,
           );
         }
         throw this.limitFailure(
           RECORD_SCHEMA_PROBLEM_CODES.LIMIT_PROPERTIES,
           'Contributor output exceeds the configured property limit.',
-          pointer
+          pointer,
         );
       }
       throw error;
@@ -1219,7 +1226,7 @@ export class RecordContractCompiler {
       this.limitFailure(
         RECORD_SCHEMA_PROBLEM_CODES.LIMIT_CONTRIBUTOR_TIMEOUT,
         `Record-contract contributor ${key} exceeded its configured timeout.`,
-        pointer
+        pointer,
       );
 
     const pending = invoke();
@@ -1249,7 +1256,7 @@ export class RecordContractCompiler {
     code: string,
     message: string,
     pointer: RecordContractPointer,
-    componentType?: string
+    componentType?: string,
   ): CompilerFailure {
     return new CompilerFailure('invalid-contract', RECORD_SCHEMA_PROBLEM_CODES.INVALID_CONTRACT, {
       code,
@@ -1264,7 +1271,7 @@ export class RecordContractCompiler {
     code: (typeof RECORD_SCHEMA_PROBLEM_CODES)[keyof typeof RECORD_SCHEMA_PROBLEM_CODES],
     message: string,
     pointer: RecordContractPointer,
-    componentType?: string
+    componentType?: string,
   ): CompilerFailure {
     return new CompilerFailure('limit-exceeded', code, {
       code,

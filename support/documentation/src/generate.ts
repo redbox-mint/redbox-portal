@@ -47,16 +47,7 @@ function generateSchema(): Record<string, unknown> {
   run(
     process.execPath,
     [
-      path.join(repositoryRoot, 'node_modules/ts-json-schema-generator/bin/ts-json-schema-generator.js'),
-      '--path',
-      'packages/sails-ng-common/src/**/*.ts',
-      '--type',
-      'FormConfig',
-      '--expose',
-      'none',
-      '--tsconfig',
-      'packages/sails-ng-common/tsconfig.json',
-      '--out',
+      path.join(repositoryRoot, 'support/documentation/form-config-schema.cjs'),
       schemaPath,
     ],
     'FormConfig JSON Schema generation'

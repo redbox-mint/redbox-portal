@@ -1,4 +1,5 @@
 export const RECORD_VALIDATION_DIAGNOSTIC_CODES = {
+  requiredConditionInvalid: 'record-validation-required-condition-invalid',
   formReferenceMissing: 'record-validation-form-reference-missing',
   formReferenceMalformed: 'record-validation-form-reference-malformed',
   formNotFound: 'record-validation-form-not-found',

@@ -45,9 +45,9 @@ export namespace Services {
 
   export type VocabularyEntryInput = Pick<VocabularyEntryAttributes, 'label' | 'value'> &
     Partial<Pick<VocabularyEntryAttributes, 'id' | 'identifier' | 'order' | 'historical'>> & {
-    parent?: string | null;
-    children?: VocabularyEntryInput[];
-  };
+      parent?: string | null;
+      children?: VocabularyEntryInput[];
+    };
 
   export type VocabularyInput = Partial<
     Pick<
@@ -187,12 +187,19 @@ export namespace Services {
       while (this.imports.size) await Promise.allSettled(this.imports);
     }
 
-    public close(): Promise<void> { return this.drain(); }
+    public close(): Promise<void> {
+      return this.drain();
+    }
 
     private ownImport<T>(operation: () => Promise<T>): Promise<T> {
-      const work = this.input.runAcceptedWork ? this.input.runAcceptedWork(operation) : Promise.resolve().then(operation);
+      const work = this.input.runAcceptedWork
+        ? this.input.runAcceptedWork(operation)
+        : Promise.resolve().then(operation);
       this.imports.add(work);
-      void work.then(() => this.imports.delete(work), () => this.imports.delete(work));
+      void work.then(
+        () => this.imports.delete(work),
+        () => this.imports.delete(work),
+      );
       return work;
     }
 
@@ -214,7 +221,7 @@ export namespace Services {
       const managedSource = await this.input.repository.getSource({ vocabulary: id });
       if (managedSource) {
         throw new ExternallyManagedVocabularyError(
-          `Vocabulary '${vocabulary.name}' mirrors a Figshare catalogue and can only be changed through the Figshare vocabulary administration screen`
+          `Vocabulary '${vocabulary.name}' mirrors a Figshare catalogue and can only be changed through the Figshare vocabulary administration screen`,
         );
       }
     }
@@ -248,7 +255,7 @@ export namespace Services {
     }
 
     public async list(
-      options: VocabularyListOptions
+      options: VocabularyListOptions,
     ): Promise<{ data: VocabularyAttributes[]; meta: { total: number; limit: number; offset: number } }> {
       const parsedLimit = Number.parseInt(String(options.limit ?? 25), 10);
       const parsedOffset = Number.parseInt(String(options.offset ?? 0), 10);
@@ -258,9 +265,13 @@ export namespace Services {
 
       // Omitted branding uses the same default as request brand resolution. Never
       // turn an empty brand into an unscoped query.
-      const branding = this.resolveBrandingId(options.branding === undefined
-        ? this.input.listDefaultBrand ? this.input.listDefaultBrand() : this.input.defaultBrand()
-        : options.branding);
+      const branding = this.resolveBrandingId(
+        options.branding === undefined
+          ? this.input.listDefaultBrand
+            ? this.input.listDefaultBrand()
+            : this.input.defaultBrand()
+          : options.branding,
+      );
       if (!branding) {
         return { data: [], meta: { total: 0, limit, offset } };
       }
@@ -310,10 +321,20 @@ export namespace Services {
       });
     }
 
+    public async isHistoricalChoice(branding: string, reference: string, value: string): Promise<boolean> {
+      const vocabulary = await this.getByIdOrSlug(branding, reference);
+      if (!vocabulary) return false;
+      const entry = await this.input.repository.getEntry({
+        vocabulary: vocabulary.id,
+        valueLower: value.toLowerCase(),
+      });
+      return entry?.value === value && entry.historical === true;
+    }
+
     public async getEntries(
       branding: string,
       vocabIdOrSlug: string,
-      options?: VocabularyEntriesOptions
+      options?: VocabularyEntriesOptions,
     ): Promise<VocabularyEntriesResponse | null> {
       const vocabulary = await this.getByIdOrSlug(branding, vocabIdOrSlug);
       if (!vocabulary) {
@@ -359,7 +380,7 @@ export namespace Services {
     public async getChildren(
       branding: string,
       vocabIdOrSlug: string,
-      parentId?: string | null
+      parentId?: string | null,
     ): Promise<VocabularyChildrenResponse | null> {
       const vocabulary = await this.getByIdOrSlug(branding, vocabIdOrSlug);
       if (!vocabulary) {
@@ -386,7 +407,7 @@ export namespace Services {
         sort: [{ order: 'ASC' }, { label: 'ASC' }],
       });
 
-      const childParentIds = entries.map(entry => String(entry.id));
+      const childParentIds = entries.map((entry) => String(entry.id));
       const hasChildrenById = new Map<string, boolean>();
 
       if (childParentIds.length > 0) {
@@ -403,8 +424,8 @@ export namespace Services {
         }
       }
 
-      const responseEntries: VocabularyChildrenNode[] = entries.map(entry =>
-        this.toVocabularyChildrenNode(entry, hasChildrenById.get(String(entry.id)) === true)
+      const responseEntries: VocabularyChildrenNode[] = entries.map((entry) =>
+        this.toVocabularyChildrenNode(entry, hasChildrenById.get(String(entry.id)) === true),
       );
 
       return {
@@ -420,7 +441,7 @@ export namespace Services {
     public async expandPaths(
       branding: string,
       vocabIdOrSlug: string,
-      notations: string[]
+      notations: string[],
     ): Promise<VocabularyExpandPathResponse | null> {
       const vocabulary = await this.getByIdOrSlug(branding, vocabIdOrSlug);
       if (!vocabulary) {
@@ -429,8 +450,8 @@ export namespace Services {
 
       const normalizedNotations = Array.from(
         new Set(
-          (notations ?? []).map(notation => String(notation ?? '').trim()).filter(notation => notation.length > 0)
-        )
+          (notations ?? []).map((notation) => String(notation ?? '').trim()).filter((notation) => notation.length > 0),
+        ),
       );
       if (normalizedNotations.length === 0) {
         return {
@@ -554,13 +575,13 @@ export namespace Services {
 
         const node: VocabularyChildrenNode = this.toVocabularyChildrenNode(
           entry,
-          hasChildrenById.get(entryId) === true
+          hasChildrenById.get(entryId) === true,
         );
         nodeCache.set(entryId, node);
 
         const directChildren = childrenByParentId.get(entryId) ?? [];
         if (directChildren.length > 0) {
-          node.children = directChildren.map(child => {
+          node.children = directChildren.map((child) => {
             const childNode = buildNode(child);
             if (chainEntries.has(String(child.id ?? '').trim())) {
               return childNode;
@@ -576,7 +597,7 @@ export namespace Services {
       };
 
       for (const { notation, chain } of orderedChains) {
-        paths[notation] = chain.map(entry => buildNode(entry));
+        paths[notation] = chain.map((entry) => buildNode(entry));
       }
 
       return {
@@ -591,7 +612,7 @@ export namespace Services {
     public async getEntryByNotation(
       branding: string,
       vocabIdOrSlug: string,
-      notation: string
+      notation: string,
     ): Promise<VocabularyEntryAttributes | null> {
       const vocabulary = await this.getByIdOrSlug(branding, vocabIdOrSlug);
       const normalizedNotation = String(notation ?? '').trim();
@@ -608,7 +629,7 @@ export namespace Services {
     public async getAncestorChain(
       branding: string,
       vocabIdOrSlug: string,
-      notation: string
+      notation: string,
     ): Promise<VocabularyEntryAttributes[]> {
       const entry = await this.getEntryByNotation(branding, vocabIdOrSlug, notation);
       if (!entry) {
@@ -716,8 +737,8 @@ export namespace Services {
       try {
         const fileEntries = await fileOps.readdir(bootstrapPath, { withFileTypes: true });
         fileNames = fileEntries
-          .filter(entry => entry.isFile() && entry.name.endsWith('.json'))
-          .map(entry => entry.name)
+          .filter((entry) => entry.isFile() && entry.name.endsWith('.json'))
+          .map((entry) => entry.name)
           .sort((a, b) => a.localeCompare(b));
       } catch (error) {
         const ioError = error as NodeJS.ErrnoException;
@@ -798,7 +819,7 @@ export namespace Services {
 
     public async reorderEntries(
       vocabularyId: string,
-      entryOrders: Array<{ id: string; order: number }>
+      entryOrders: Array<{ id: string; order: number }>,
     ): Promise<number> {
       if (!Array.isArray(entryOrders) || entryOrders.length === 0) {
         return 0;
@@ -811,7 +832,7 @@ export namespace Services {
         throw new Error('Vocabulary not found');
       }
 
-      const requestedIds = entryOrders.map(entry => String(entry.id));
+      const requestedIds = entryOrders.map((entry) => String(entry.id));
       const dedupedIds = new Set(requestedIds);
       if (requestedIds.length !== dedupedIds.size) {
         throw new Error('entryOrders contains duplicate ids');
@@ -890,7 +911,7 @@ export namespace Services {
     public async getTree(vocabularyId: string): Promise<VocabularyTreeNode[]> {
       const entries = await this.input.repository.listEntries(
         { vocabulary: vocabularyId },
-        { sort: [{ order: 'ASC' }, { label: 'ASC' }] }
+        { sort: [{ order: 'ASC' }, { label: 'ASC' }] },
       );
       const nodes: Record<string, VocabularyTreeNode> = {};
       const roots: VocabularyTreeNode[] = [];
@@ -917,7 +938,7 @@ export namespace Services {
 
     public async upsertEntries(
       vocabularyId: string,
-      entries: VocabularyEntryInput[]
+      entries: VocabularyEntryInput[],
     ): Promise<{ created: number; updated: number; skipped: number }> {
       await this.assertMutableVocabulary(vocabularyId);
       let created = 0;
@@ -1000,8 +1021,8 @@ export namespace Services {
     // Validate before any writes, including on datastores without transactions.
     private validateReplacementParents(entries: VocabularyEntryInput[]): void {
       const flat = this.flattenEntries(entries);
-      const ids = new Set(flat.map(entry => String(entry.id)));
-      if (flat.some(entry => entry.parent && !ids.has(String(entry.parent)))) {
+      const ids = new Set(flat.map((entry) => String(entry.id)));
+      if (flat.some((entry) => entry.parent && !ids.has(String(entry.parent)))) {
         throw new Error('VocabularyEntry.parent must belong to the replacement entries');
       }
     }
@@ -1014,10 +1035,10 @@ export namespace Services {
     private async replaceEntries(
       vocabularyId: string,
       isFlat: boolean,
-      entries: VocabularyEntryInput[]
+      entries: VocabularyEntryInput[],
     ): Promise<void> {
       const flatEntries = this.flattenEntries(entries);
-      if (isFlat && flatEntries.some(entry => entry.parent)) {
+      if (isFlat && flatEntries.some((entry) => entry.parent)) {
         throw new Error('Vocabulary.type = flat does not support parent entries');
       }
 
@@ -1025,12 +1046,12 @@ export namespace Services {
       await destroyQuery;
 
       const oldToNewIds: Record<string, string> = {};
-      const identifiers = flatEntries.map(entry => String(entry.identifier ?? '').trim());
+      const identifiers = flatEntries.map((entry) => String(entry.identifier ?? '').trim());
       // RVA concepts have distinct identifiers, so fetched rows can be matched
       // without depending on the adapter's return order. Keep serial creation
       // for other inputs, including duplicates that model callbacks must reject.
       if (identifiers.every(Boolean) && new Set(identifiers).size === flatEntries.length) {
-        const records = flatEntries.map(entry => {
+        const records = flatEntries.map((entry) => {
           if (!entry.label || entry.value === null || entry.value === undefined) {
             throw new Error('VocabularyEntry.label and VocabularyEntry.value are required');
           }
@@ -1081,9 +1102,9 @@ export namespace Services {
       }
 
       const entriesWithParents = flatEntries.filter((entry): entry is VocabularyEntryInput & { parent: string } =>
-        Boolean(entry.parent)
+        Boolean(entry.parent),
       );
-      const parentsById = new Map(flatEntries.map(entry => [String(entry.id), entry.parent]));
+      const parentsById = new Map(flatEntries.map((entry) => [String(entry.id), entry.parent]));
       let canLinkInParallel = parentsById.size === flatEntries.length;
       const checked = new Set<string>();
       for (const entry of entriesWithParents) {
@@ -1098,7 +1119,7 @@ export namespace Services {
           path.add(cursor);
           cursor = parentsById.get(cursor);
         }
-        path.forEach(id => checked.add(id));
+        path.forEach((id) => checked.add(id));
       }
 
       const linkParent = async (entry: VocabularyEntryInput & { parent: string }): Promise<void> => {
@@ -1143,7 +1164,7 @@ export namespace Services {
     private async processVocabularyBootstrapFile(
       basePath: string,
       fileName: string,
-      defaultBranding: string
+      defaultBranding: string,
     ): Promise<void> {
       const filePath = path.join(basePath, fileName);
       const parsed = await this.readJsonFile<BootstrapVocabularyFile>(filePath);
@@ -1247,7 +1268,7 @@ export namespace Services {
       rvaId: string,
       versionId: string | undefined,
       branding: string,
-      sourceKey: string
+      sourceKey: string,
     ): Promise<VocabularyAttributes> {
       let lastError: unknown;
 
@@ -1267,7 +1288,7 @@ export namespace Services {
 
           // A timeout does not cancel the import. Wait for the in-flight operation to
           // settle before retrying, so it cannot overlap a second import.
-          await new Promise<void>(resolve => setTimeout(resolve, RVA_IMPORT_RETRY_DELAY_MS));
+          await new Promise<void>((resolve) => setTimeout(resolve, RVA_IMPORT_RETRY_DELAY_MS));
 
           const imported = await this.input.repository.getVocabulary({ rvaSourceKey: sourceKey });
           if (imported) {
@@ -1281,15 +1302,15 @@ export namespace Services {
           const settled = await promiseWithTimeout(
             importPromise,
             RVA_IMPORT_SETTLEMENT_TIMEOUT_MS,
-            `RVA import ${sourceKey} settlement`
+            `RVA import ${sourceKey} settlement`,
           ).then(
-            value => ({ status: 'fulfilled' as const, value }),
-            reason => {
+            (value) => ({ status: 'fulfilled' as const, value }),
+            (reason) => {
               if (reason instanceof Error && reason.message.includes('settlement timed out')) {
                 throw reason;
               }
               return { status: 'rejected' as const, reason };
-            }
+            },
           );
           if (settled.status === 'fulfilled') {
             return settled.value;
@@ -1309,7 +1330,7 @@ export namespace Services {
           }
 
           this.input.log.verbose(
-            `Retrying RVA bootstrap import ${sourceKey} (attempt ${attempt + 1}/${RVA_IMPORT_MAX_ATTEMPTS})`
+            `Retrying RVA bootstrap import ${sourceKey} (attempt ${attempt + 1}/${RVA_IMPORT_MAX_ATTEMPTS})`,
           );
         }
       }
@@ -1360,7 +1381,7 @@ export namespace Services {
       }
       if (Array.isArray(entry.children)) {
         normalized.children = entry.children.map((child, childIndex) =>
-          this.toBootstrapEntry(child, childIndex, generatedId)
+          this.toBootstrapEntry(child, childIndex, generatedId),
         );
       }
       return normalized;
@@ -1369,7 +1390,7 @@ export namespace Services {
     private flattenEntries(
       entries: VocabularyEntryInput[],
       parentId: string | null = null,
-      branch: string = 'n'
+      branch: string = 'n',
     ): VocabularyEntryInput[] {
       const flat: VocabularyEntryInput[] = [];
       entries.forEach((entry, index) => {

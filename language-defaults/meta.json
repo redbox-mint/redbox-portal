@@ -1,4 +1,253 @@
 {
+  "@form-config-section-one": {
+    "category": "Form configuration",
+    "description": "Label for the starter tab or collapsible section"
+  },
+  "form-preview-preview-as": {
+    "category": "Form configuration",
+    "description": "Preview as"
+  },
+  "form-preview-enter": {
+    "category": "Form configuration",
+    "description": "Enter record preview"
+  },
+  "form-preview-show-field": {
+    "category": "Form configuration",
+    "description": "Show in preview"
+  },
+  "form-preview-go-to-question": {
+    "category": "Form configuration",
+    "description": "Go to the question"
+  },
+  "form-preview-dismiss-guidance": {
+    "category": "Form configuration",
+    "description": "Dismiss guidance"
+  },
+  "form-preview-invalid-sample": {
+    "category": "Form configuration",
+    "description": "Sample JSON is invalid."
+  },
+  "form-preview-last-valid-sample": {
+    "category": "Form configuration",
+    "description": "The preview shows the last valid sample."
+  },
+  "form-preview-fix-sample": {
+    "category": "Form configuration",
+    "description": "Fix sample data"
+  },
+  "form-preview-select-field": {
+    "category": "Form configuration",
+    "description": "Select a field in the preview to edit its settings."
+  },
+  "form-preview-selected": {
+    "category": "Form configuration",
+    "description": "Selected field: {{field}}"
+  },
+  "form-preview-edit-selection": {
+    "category": "Form configuration",
+    "description": "Edit field settings"
+  },
+  "form-preview-test-validation": {
+    "category": "Form configuration",
+    "description": "Test validation"
+  },
+  "form-preview-validation-test": {
+    "category": "Form configuration",
+    "description": "Server validation test"
+  },
+  "form-preview-validation-settings": {
+    "category": "Form configuration",
+    "description": "Record type and stages"
+  },
+  "form-preview-limitations": {
+    "category": "Form configuration",
+    "description": "Preview limitations"
+  },
+  "form-preview-unsupported-components": {
+    "category": "Form configuration",
+    "description": "These components appear as placeholders."
+  },
+  "form-preview-unsupported-operations": {
+    "category": "Form configuration",
+    "description": "External field operations are skipped"
+  },
+  "form-preview-unsupported-behaviours": {
+    "category": "Form configuration",
+    "description": "External behaviour processors are skipped"
+  },
+  "form-preview-component-unavailable": {
+    "category": "Form configuration",
+    "description": "isn’t shown in Preview."
+  },
+  "form-preview-validation-action-blocked": {
+    "category": "Form configuration",
+    "description": "Use Server validation test in the editor to check this action. Preview doesn’t save answers."
+  },
+  "form-preview-view-sample": {
+    "category": "Form configuration",
+    "description": "View uses the current sample answers, including answers hidden in Edit."
+  },
+  "form-date-previous-month": {
+    "category": "Form",
+    "description": "Previous month"
+  },
+  "form-date-next-month": {
+    "category": "Form",
+    "description": "Next month"
+  },
+  "form-date-previous-year": {
+    "category": "Form",
+    "description": "Previous year"
+  },
+  "form-date-next-year": {
+    "category": "Form",
+    "description": "Next year"
+  },
+  "form-date-previous-year-range": {
+    "category": "Form",
+    "description": "Previous range of years"
+  },
+  "form-date-next-year-range": {
+    "category": "Form",
+    "description": "Next range of years"
+  },
+  "form-preview-action-blocked": {
+    "category": "Form configuration",
+    "description": "Not available in Preview — nothing is saved."
+  },
+  "form-open-date-calendar": {
+    "category": "Form",
+    "description": "Open calendar for {{field}}"
+  },
+  "form-date-time-label": {
+    "category": "Form",
+    "description": "Time for {{field}}"
+  },
+  "form-preview-title": {
+    "category": "Form configuration",
+    "description": "Record form preview"
+  },
+  "form-preview-heading": {
+    "category": "Form configuration",
+    "description": "Sample record"
+  },
+  "form-preview-role": {
+    "category": "Form configuration",
+    "description": "Role"
+  },
+  "form-preview-additional-roles": {
+    "category": "Form configuration",
+    "description": "Additional roles"
+  },
+  "form-preview-mode": {
+    "category": "Form configuration",
+    "description": "Mode"
+  },
+  "form-preview-edit": {
+    "category": "Form configuration",
+    "description": "Edit"
+  },
+  "form-preview-view": {
+    "category": "Form configuration",
+    "description": "View"
+  },
+  "form-preview-no-roles": {
+    "category": "Form configuration",
+    "description": "No roles available"
+  },
+  "form-preview-focus": {
+    "category": "Form configuration",
+    "description": "Focus record form"
+  },
+  "form-preview-return": {
+    "category": "Form configuration",
+    "description": "Return to editor"
+  },
+  "form-preview-refresh": {
+    "category": "Form configuration",
+    "description": "Refresh preview"
+  },
+  "form-preview-retry": {
+    "category": "Form configuration",
+    "description": "Retry preview"
+  },
+  "form-preview-reset": {
+    "category": "Form configuration",
+    "description": "Reset sample answers"
+  },
+  "form-preview-sample-reset": {
+    "category": "Form configuration",
+    "description": "Sample answers reset."
+  },
+  "form-preview-notice": {
+    "category": "Form configuration",
+    "description": "Preview — nothing is saved."
+  },
+  "form-preview-updating": {
+    "category": "Form configuration",
+    "description": "Updating preview…"
+  },
+  "form-preview-ready": {
+    "category": "Form configuration",
+    "description": "Preview up to date."
+  },
+  "form-preview-load-error": {
+    "category": "Form configuration",
+    "description": "The record form could not load. Retry to create a new preview."
+  },
+  "form-preview-blocked": {
+    "category": "Form configuration",
+    "description": "Resolve the configuration errors to refresh the preview."
+  },
+  "form-preview-sample-results": {
+    "category": "Form configuration",
+    "description": "Sample results — lookups are not run in Preview."
+  },
+  "form-preview-option-1": {
+    "category": "Form configuration",
+    "description": "Sample result 1"
+  },
+  "form-preview-option-2": {
+    "category": "Form configuration",
+    "description": "Sample result 2"
+  },
+  "form-preview-field-unavailable": {
+    "category": "Form configuration",
+    "description": "This field is hidden or unavailable for the current mode and role."
+  },
+  "form-preview-visibility-trigger": {
+    "category": "Form configuration",
+    "description": "Change the answer to “{{control}}” to check when “{{question}}” appears."
+  },
+  "form-preview-yes-no-explanation": {
+    "category": "Form configuration",
+    "description": "With Required on, the form uses the field label as the question and displays Yes and No choices."
+  },
+  "@validator-error-min-items": {
+    "category": "validator",
+    "description": "Error message for a list below the minimum item count",
+    "contentFormat": "plain"
+  },
+  "@validator-error-max-items": {
+    "category": "validator",
+    "description": "Error message for a list above the maximum item count",
+    "contentFormat": "plain"
+  },
+  "@validator-error-required-retired-choice": {
+    "category": "validator",
+    "description": "Message when Required needs a retired dropdown answer to be replaced",
+    "contentFormat": "plain"
+  },
+  "@validator-error-different-field-values": {
+    "category": "validator",
+    "description": "Error message when comparison fields contain the same value",
+    "contentFormat": "plain"
+  },
+  "@form-typeahead-no-lookup-service": {
+    "category": "form",
+    "description": "Suggestions are unavailable because no lookup service is configured",
+    "contentFormat": "plain"
+  },
   "@record-pdf-heading": {
     "category": "form",
     "description": "Plan PDF",

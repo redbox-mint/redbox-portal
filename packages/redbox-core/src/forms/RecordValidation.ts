@@ -1,3 +1,4 @@
+import type { RequiredConditionResult } from '@researchdatabox/sails-ng-common';
 import type { ILogger } from '@researchdatabox/sails-ng-common';
 import { CheckboxWithDetailsComponentName } from '@researchdatabox/sails-ng-common';
 import { VocabInlineFormConfigVisitor } from './VocabInlineFormConfigVisitor';
@@ -20,6 +21,7 @@ import {
   jsonataCompile,
   JSONataEvaluate,
   jsonataEvaluate,
+  recogniseFormValidatorTemplate,
   RECORD_VALIDATION_REFERENCE_PATTERN,
   RecordSaveIssue,
   RecordValidationDiagnostic,
@@ -221,6 +223,7 @@ export interface ResolvedRecordValidationResult extends RecordValidationResultBa
   /** Advisory issues are observable only and never affect shouldBlock. */
   readonly advisoryErrors: readonly RecordSaveIssue[];
   readonly advisoryGroups: readonly string[];
+  readonly requiredConditions?: readonly RequiredConditionResult[];
   /** Cloned authoritative candidate after schema-owned value transformations. */
   readonly transformedCandidate: RecordValidationCandidate;
 }
@@ -289,7 +292,7 @@ export interface RecordValidationServiceDependencies {
   resolveRelatedMetadata?(
     candidate: RecordValidationCandidate,
     context: RelatedRecordReadContext,
-    request: RelatedMetadataRequest,
+    request: RelatedMetadataRequest
   ): Promise<RelatedMetadata>;
   loadRecord(oid: string): Promise<Readonly<Record<string, unknown>> | null>;
   loadRecordType(brand: string, recordType: string): Promise<RecordTypeLike | null>;
@@ -300,11 +303,11 @@ export interface RecordValidationServiceDependencies {
   constructForm(
     form: FormConfigFrame,
     metadata: Readonly<Record<string, unknown>>,
-    reusableFormDefinitions: ReusableFormDefinitions,
+    reusableFormDefinitions: ReusableFormDefinitions
   ): Promise<FormConfigOutline>;
   collectTransformations?(
     form: FormConfigOutline,
-    checkDeadline?: () => void,
+    checkDeadline?: () => void
   ): Promise<readonly FormValueTransformation[]>;
   executeValidators?(
     form: FormConfigOutline,
@@ -314,6 +317,8 @@ export interface RecordValidationServiceDependencies {
     excludedOnlyValidationGroups?: readonly string[],
     checkDeadline?: () => void,
     previousMetadata?: Readonly<Record<string, unknown>>,
+    isDisabledVocabularyChoice?: (reference: string, value: string) => Promise<boolean>,
+    requiredConditionContext?: { roles: ReadonlySet<string>; metadata: Readonly<Record<string, unknown>> }
   ): Promise<ValidatorFormConfigResult>;
 }
 
@@ -356,8 +361,7 @@ interface UnresolvedAuthoritativeValidationContext {
 }
 
 type AuthoritativeValidationContextResolution =
-  | ResolvedAuthoritativeValidationContext
-  | UnresolvedAuthoritativeValidationContext;
+  ResolvedAuthoritativeValidationContext | UnresolvedAuthoritativeValidationContext;
 
 type RecordContractPrivateResolutionBase = Omit<RecordContractCreateContext['resolution'], 'oid' | 'existingRecord'>;
 
@@ -375,24 +379,25 @@ interface ResolutionProgress {
 
 type BuildResultOptions =
   | {
-    readonly outcome: 'resolved';
-    readonly operation?: string;
-    readonly recordType?: string;
-    readonly effectiveGroups: readonly string[];
-    readonly resolved: RecordValidationResolvedState;
-    readonly blockingErrors: readonly RecordSaveIssue[];
-    readonly advisoryErrors: readonly RecordSaveIssue[];
-    readonly advisoryGroups: readonly string[];
-    readonly transformedCandidate: RecordValidationCandidate;
-  }
+      readonly outcome: 'resolved';
+      readonly operation?: string;
+      readonly recordType?: string;
+      readonly effectiveGroups: readonly string[];
+      readonly resolved: RecordValidationResolvedState;
+      readonly blockingErrors: readonly RecordSaveIssue[];
+      readonly advisoryErrors: readonly RecordSaveIssue[];
+      readonly advisoryGroups: readonly string[];
+      readonly requiredConditions?: readonly RequiredConditionResult[];
+      readonly transformedCandidate: RecordValidationCandidate;
+    }
   | {
-    readonly outcome: 'unresolved';
-    readonly operation?: string;
-    readonly recordType?: string;
-    readonly formName?: string;
-    readonly contractFailure?: boolean;
-    readonly transformedCandidate?: RecordValidationCandidate;
-  };
+      readonly outcome: 'unresolved';
+      readonly operation?: string;
+      readonly recordType?: string;
+      readonly formName?: string;
+      readonly contractFailure?: boolean;
+      readonly transformedCandidate?: RecordValidationCandidate;
+    };
 
 const SAFE_FIELD_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
 const SAFE_VALIDATOR_CLASS_PATTERN = /^[A-Za-z][A-Za-z0-9_.#-]{0,127}$/;
@@ -456,7 +461,7 @@ const recordValidationTimeouts = recordValidationMeter.createCounter('redbox.rec
 });
 const recordValidationConfigurationDiagnostics = recordValidationMeter.createCounter(
   'redbox.record_validation.configuration_diagnostics',
-  { description: 'Safe authoritative-validation configuration or execution diagnostics.', unit: '{diagnostic}' },
+  { description: 'Safe authoritative-validation configuration or execution diagnostics.', unit: '{diagnostic}' }
 );
 const recordValidationDiagnostics = recordValidationMeter.createCounter('redbox.record_validation.diagnostics', {
   description: 'Safe authoritative-validation diagnostics by stable code.',
@@ -628,8 +633,8 @@ function isFormValueTransformation(value: unknown): value is FormValueTransforma
     !Array.isArray(value.dataModelPath) ||
     value.dataModelPath.length === 0 ||
     value.dataModelPath.some(
-      (segment) =>
-        typeof segment !== 'string' && !(typeof segment === 'number' && Number.isSafeInteger(segment) && segment >= 0),
+      segment =>
+        typeof segment !== 'string' && !(typeof segment === 'number' && Number.isSafeInteger(segment) && segment >= 0)
     )
   ) {
     return false;
@@ -638,7 +643,7 @@ function isFormValueTransformation(value: unknown): value is FormValueTransforma
   return (
     isRecord(advisory) &&
     Array.isArray(advisory.errors) &&
-    advisory.errors.every((error) => isRecord(error) && typeof error.message === 'string')
+    advisory.errors.every(error => isRecord(error) && typeof error.message === 'string')
   );
 }
 
@@ -650,28 +655,28 @@ function stringProperty(value: unknown, property: string): string | undefined {
 
 function normalizeUniqueStrings(value: unknown): string[] | undefined {
   if (value === undefined) return undefined;
-  if (!Array.isArray(value) || value.some((item) => typeof item !== 'string')) return undefined;
-  return [...new Set(value.map((item) => item.trim()).filter(Boolean))];
+  if (!Array.isArray(value) || value.some(item => typeof item !== 'string')) return undefined;
+  return [...new Set(value.map(item => item.trim()).filter(Boolean))];
 }
 
 function intersectRestrictions(
   existing: readonly string[] | undefined,
-  next: readonly string[] | undefined,
+  next: readonly string[] | undefined
 ): string[] | undefined {
   if (next === undefined) return existing === undefined ? undefined : [...existing];
   if (existing === undefined) return [...next];
   const allowed = new Set(next);
-  return existing.filter((item) => allowed.has(item));
+  return existing.filter(item => allowed.has(item));
 }
 
 function normalizeRoles(roles: readonly string[] | undefined): string[] {
-  return [...new Set((roles ?? []).map((role) => role.trim()).filter(Boolean))].sort();
+  return [...new Set((roles ?? []).map(role => role.trim()).filter(Boolean))].sort();
 }
 
 function createDiagnostic(
   code: RecordValidationDiagnosticCode,
   message: string,
-  extras: Partial<RecordValidationDiagnostic> = {},
+  extras: Partial<RecordValidationDiagnostic> = {}
 ): RecordValidationDiagnostic {
   return { code, severity: 'error', message, ...extras };
 }
@@ -700,12 +705,13 @@ function lowCardinalityPointer(value: unknown): string | undefined {
 function applyPolicyLayer(
   policy: EffectiveValidationOperationPolicy,
   layer: ValidationOperationOverride | undefined,
-  diagnostics: RecordValidationDiagnostic[],
+  diagnostics: RecordValidationDiagnostic[]
 ): EffectiveValidationOperationPolicy {
   if (!layer) return policy;
-  const groups = layer.enabledValidationGroups === undefined
-    ? [...policy.enabledValidationGroups]
-    : normalizeUniqueStrings(layer.enabledValidationGroups);
+  const groups =
+    layer.enabledValidationGroups === undefined
+      ? [...policy.enabledValidationGroups]
+      : normalizeUniqueStrings(layer.enabledValidationGroups);
   const roles = normalizeUniqueStrings(layer.roles);
   const targetSteps = normalizeUniqueStrings(layer.allowedTargetSteps);
   if (
@@ -717,8 +723,8 @@ function applyPolicyLayer(
       createDiagnostic(
         RECORD_VALIDATION_DIAGNOSTIC_CODES.operationPolicyMalformed,
         'A validation operation policy layer is malformed.',
-        { operation: policy.name },
-      ),
+        { operation: policy.name }
+      )
     );
     return policy;
   }
@@ -736,8 +742,8 @@ function applyPolicyLayer(
 function parseGroupChange(value: unknown): ValidationGroupChange | undefined {
   if (!isRecord(value)) return undefined;
   const initial = value.initial;
-  const validInitial = initial === undefined || initial === 'all' || initial === 'none' || initial === 'current' ||
-    initial === 'empty';
+  const validInitial =
+    initial === undefined || initial === 'all' || initial === 'none' || initial === 'current' || initial === 'empty';
   if (!validInitial) return undefined;
   const rawGroups = value.groups;
   if (rawGroups === undefined) return { initial: initial as FormValidationGroupsChangeInitial | undefined };
@@ -843,7 +849,14 @@ export interface RecordValidationInput {
     | 'resolveRelatedMetadata'
   >;
   readonly html: import('./ValidatorFormConfigVisitor').HtmlValidationInput;
+  readonly isDisabledVocabularyChoice?: (brand: string, reference: string, value: string) => Promise<boolean>;
 }
+
+type CaptureEditorValidationText = (
+  issue: RecordSaveIssue,
+  text: string,
+  kind: 'pattern-description' | 'form-validator-message'
+) => void;
 
 /**
  * Resolves and executes authoritative record validation while exposing only
@@ -857,7 +870,7 @@ export class RecordValidation {
 
   public constructor(
     private readonly input: RecordValidationInput,
-    private readonly dependencyOverrides?: Partial<RecordValidationServiceDependencies>,
+    private readonly dependencyOverrides?: Partial<RecordValidationServiceDependencies>
   ) {}
   protected get logger(): ILogger {
     return this.input.log;
@@ -869,26 +882,43 @@ export class RecordValidation {
    * @param request Complete server-owned candidate and save intent.
    * @returns The authoritative decision plus safe diagnostics and resolved context.
    */
-  public async resolve(request: RecordValidationRequest): Promise<RecordValidationResult> {
+  public resolve(request: RecordValidationRequest): Promise<RecordValidationResult> {
+    return this.resolveWithForm(request);
+  }
+
+  /** Exercise the save validator on a detached editor draft without replacing live configuration. */
+  public testFormConfiguration(
+    request: RecordValidationRequest,
+    form: FormAttributes,
+    captureEditorText?: CaptureEditorValidationText
+  ): Promise<RecordValidationResult> {
+    return this.resolveWithForm(request, form, captureEditorText);
+  }
+
+  private async resolveWithForm(
+    request: RecordValidationRequest,
+    draft?: FormAttributes,
+    captureEditorText?: CaptureEditorValidationText
+  ): Promise<RecordValidationResult> {
     const startedAt = performance.now();
     const timing = this.startPerformanceDiagnostics();
     const diagnostics: RecordValidationDiagnostic[] = [];
     const progress: ResolutionProgress = { mode: 'shadow' };
     let result: RecordValidationResult;
     try {
-      result = await this.resolveRequest(request, diagnostics, progress, timing);
+      result = await this.resolveRequest(request, diagnostics, progress, timing, draft, captureEditorText);
     } catch (error: unknown) {
       this.logger.warn(
         `Record validation resolution could not be completed` +
           ` (recordType=${safeLogReference(request.candidate.metaMetadata.type)},` +
           ` form=${safeLogReference(request.candidate.metaMetadata.form)},` +
-          ` errorType=${safeLogReference(error instanceof Error ? error.name : typeof error)}).`,
+          ` errorType=${safeLogReference(error instanceof Error ? error.name : typeof error)}).`
       );
       diagnostics.push(
         createDiagnostic(
           RECORD_VALIDATION_DIAGNOSTIC_CODES.resolutionFailed,
-          'Record validation resolution could not be completed.',
-        ),
+          'Record validation resolution could not be completed.'
+        )
       );
       result = this.buildResult(progress.mode, diagnostics, {
         outcome: 'unresolved',
@@ -897,6 +927,7 @@ export class RecordValidation {
         formName: progress.formName,
       });
     }
+    if (draft) return result;
     try {
       const finishedAt = performance.now();
       timing?.finish(finishedAt);
@@ -994,7 +1025,7 @@ export class RecordValidation {
     }
     const unknownProperties = resolveRecordSchemaUnknownProperties(
       configuredUnknownProperties,
-      authoritative.recordType.recordSchema,
+      authoritative.recordType.recordSchema
     );
     const privateResolution = this.recordContractPrivateResolution(authoritative, actor);
     const publicFields = {
@@ -1038,7 +1069,7 @@ export class RecordValidation {
    * @returns Operations visible to the actor for the exact resolved form.
    */
   public async discoverOperations(
-    request: RecordValidationOperationDiscoveryRequest,
+    request: RecordValidationOperationDiscoveryRequest
   ): Promise<ValidationOperationDiscovery[]> {
     if (!request.canEdit || !request.actor.authenticated) return [];
     try {
@@ -1049,14 +1080,14 @@ export class RecordValidation {
       const form = safeLogReference(request.candidate.metaMetadata.form);
       this.logger.warn(
         `Record validation operation discovery could not be completed` +
-          ` (recordType=${recordType}, form=${form}, errorType=${type}).`,
+          ` (recordType=${recordType}, form=${form}, errorType=${type}).`
       );
       return [];
     }
   }
 
   private async discoverOperationsForContext(
-    request: RecordValidationOperationDiscoveryRequest,
+    request: RecordValidationOperationDiscoveryRequest
   ): Promise<ValidationOperationDiscovery[]> {
     const diagnostics: RecordValidationDiagnostic[] = [];
     const normalized = this.normalizeRequest(
@@ -1069,7 +1100,7 @@ export class RecordValidation {
         actor: request.actor,
       },
       diagnostics,
-      true,
+      true
     );
     if (!normalized) return [];
     if (request.writeKind === 'transition' && !normalized.targetStep) return [];
@@ -1082,9 +1113,9 @@ export class RecordValidation {
     const recordType = await dependencies.loadRecordType(brand, recordTypeName);
     if (!recordType) return [];
     const authorizedTargets = new Set(
-      normalizeUniqueStrings(request.authorizedTargetSteps)?.filter((step) =>
+      normalizeUniqueStrings(request.authorizedTargetSteps)?.filter(step =>
         RECORD_VALIDATION_REFERENCE_PATTERN.test(step)
-      ) ?? [],
+      ) ?? []
     );
     if (normalized.targetStep && !authorizedTargets.has(normalized.targetStep)) return [];
 
@@ -1126,20 +1157,22 @@ export class RecordValidation {
       loadWorkflowSteps: async () => workflowSteps,
       loadWorkflowStep: async (_recordType, step) => await loadWorkflowStep(step),
       loadStartingWorkflowStep: async () =>
-        workflowSteps.find((step) => step.starting === true) ?? dependencies.loadStartingWorkflowStep(recordType),
+        workflowSteps.find(step => step.starting === true) ?? dependencies.loadStartingWorkflowStep(recordType),
     };
-    const contexts: NormalizedRecordValidationRequest[] = normalized.targetStep ? [normalized] : [
-      normalized,
-      ...[...authorizedTargets].sort(compareRecordValidationIdentifiers).map((targetStep) => ({
-        ...normalized,
-        source: {
-          ...normalized.source,
-          writeKind: request.writeKind === 'create' ? ('create' as const) : ('transition' as const),
-          targetStep,
-        },
-        targetStep,
-      })),
-    ];
+    const contexts: NormalizedRecordValidationRequest[] = normalized.targetStep
+      ? [normalized]
+      : [
+          normalized,
+          ...[...authorizedTargets].sort(compareRecordValidationIdentifiers).map(targetStep => ({
+            ...normalized,
+            source: {
+              ...normalized.source,
+              writeKind: request.writeKind === 'create' ? ('create' as const) : ('transition' as const),
+              targetStep,
+            },
+            targetStep,
+          })),
+        ];
 
     const resolvedContexts: Array<{
       request: NormalizedRecordValidationRequest;
@@ -1151,7 +1184,7 @@ export class RecordValidation {
       // Discovery is an authorization-sensitive presentation surface. A
       // partially resolved workflow may still be validated in shadow mode,
       // but must not advertise operations from an unauthoritative stage.
-      if (selection && !contextDiagnostics.some((item) => item.severity === 'error')) {
+      if (selection && !contextDiagnostics.some(item => item.severity === 'error')) {
         resolvedContexts.push({ request: context, selection });
       }
     }
@@ -1170,7 +1203,7 @@ export class RecordValidation {
         this.logger.warn(
           `Validation operation discovery form construction was safely omitted` +
             ` (recordType=${safeLogReference(recordTypeName)},` +
-            ` form=${safeLogReference(formName)}, errorType=${errorType}).`,
+            ` form=${safeLogReference(formName)}, errorType=${errorType}).`
         );
         constructed = null;
       }
@@ -1197,9 +1230,9 @@ export class RecordValidation {
           formOperations,
           recordType.recordValidation?.operations,
           this.workflowOperationOverrides(context.selection.workflowConfig),
-          operationDiagnostics,
+          operationDiagnostics
         );
-        if (!policy || operationDiagnostics.some((item) => item.severity === 'error')) continue;
+        if (!policy || operationDiagnostics.some(item => item.severity === 'error')) continue;
         const operationRequest: NormalizedRecordValidationRequest = { ...context.request, operation: name };
         if (!this.authorizeOperation(policy, operationRequest, operationDiagnostics)) continue;
 
@@ -1208,9 +1241,10 @@ export class RecordValidation {
         // discoverable without implying that every actor-authorized target
         // defines it.
         const contextTargets = new Set(context.request.targetStep ? [context.request.targetStep] : []);
-        const policyTargets = policy.allowedTargetSteps === undefined
-          ? [...contextTargets]
-          : policy.allowedTargetSteps.filter((step) => contextTargets.has(step));
+        const policyTargets =
+          policy.allowedTargetSteps === undefined
+            ? [...contextTargets]
+            : policy.allowedTargetSteps.filter(step => contextTargets.has(step));
         const safeOperation = sanitizeValidationOperationDiscovery(
           {
             name,
@@ -1218,7 +1252,7 @@ export class RecordValidation {
             description: policy.description,
             allowedTargetSteps: policyTargets,
           },
-          authorizedTargets,
+          authorizedTargets
         );
         if (!safeOperation) continue;
         const existing = merged.get(name);
@@ -1228,9 +1262,8 @@ export class RecordValidation {
         const metadataPrecedence = context.request.targetStep
           ? `1:${context.request.targetStep}:${context.selection.formName}`
           : `0:${context.selection.formName}`;
-        const presentation = !existing || metadataPrecedence < existing.metadataPrecedence
-          ? safeOperation
-          : existing.operation;
+        const presentation =
+          !existing || metadataPrecedence < existing.metadataPrecedence ? safeOperation : existing.operation;
         const mergedTargets = [
           ...new Set([...(existing?.operation.allowedTargetSteps ?? []), ...(safeOperation.allowedTargetSteps ?? [])]),
         ].sort(compareRecordValidationIdentifiers);
@@ -1239,9 +1272,10 @@ export class RecordValidation {
             ...presentation,
             ...(mergedTargets.length > 0 ? { allowedTargetSteps: mergedTargets } : {}),
           },
-          metadataPrecedence: existing && existing.metadataPrecedence < metadataPrecedence
-            ? existing.metadataPrecedence
-            : metadataPrecedence,
+          metadataPrecedence:
+            existing && existing.metadataPrecedence < metadataPrecedence
+              ? existing.metadataPrecedence
+              : metadataPrecedence,
         });
       }
     }
@@ -1256,6 +1290,7 @@ export class RecordValidation {
     progress: ResolutionProgress,
     validateCandidateFormReference: boolean,
     timing?: ValidationPerformance,
+    draft?: FormAttributes
   ): Promise<AuthoritativeValidationContextResolution> {
     const globalConfig = this.input.config.recordValidation;
     const normalized = this.normalizeRequest(request, diagnostics);
@@ -1278,11 +1313,11 @@ export class RecordValidation {
     const configuredModeResolution = resolveValidationMode(
       globalConfig,
       configuredRecordType?.recordValidation,
-      operation,
+      operation
     );
     this.addMalformedModeDiagnostics(
       Math.max(0, configuredModeResolution.malformedModeCount - initialModeResolution.malformedModeCount),
-      diagnostics,
+      diagnostics
     );
     mode = configuredModeResolution.mode;
     progress.mode = mode;
@@ -1293,8 +1328,8 @@ export class RecordValidation {
       diagnostics.push(
         createDiagnostic(
           RECORD_VALIDATION_DIAGNOSTIC_CODES.recordTypeNotFound,
-          'The candidate record type could not be resolved.',
-        ),
+          'The candidate record type could not be resolved.'
+        )
       );
       return { status: 'unresolved', mode };
     }
@@ -1302,7 +1337,7 @@ export class RecordValidation {
     const effectiveModeResolution = resolveValidationMode(globalConfig, recordType.recordValidation, operation);
     this.addMalformedModeDiagnostics(
       Math.max(0, effectiveModeResolution.malformedModeCount - configuredModeResolution.malformedModeCount),
-      diagnostics,
+      diagnostics
     );
     mode = effectiveModeResolution.mode;
     progress.mode = mode;
@@ -1322,20 +1357,20 @@ export class RecordValidation {
           createDiagnostic(
             RECORD_VALIDATION_DIAGNOSTIC_CODES.formReferenceDivergence,
             'The final candidate form diverges from the authoritative workflow form.',
-            { formName: selection.formName },
-          ),
+            { formName: selection.formName }
+          )
         );
       }
     }
 
-    const form = await this.loadFormDefinition(selection.formName, brand, timing);
+    const form = await this.loadFormDefinition(selection.formName, brand, timing, draft);
     if (!form) {
       diagnostics.push(
         createDiagnostic(
           RECORD_VALIDATION_DIAGNOSTIC_CODES.formNotFound,
           'The exact configured form could not be resolved.',
-          { formName: selection.formName },
-        ),
+          { formName: selection.formName }
+        )
       );
       return { status: 'unresolved', mode };
     }
@@ -1344,8 +1379,8 @@ export class RecordValidation {
         createDiagnostic(
           RECORD_VALIDATION_DIAGNOSTIC_CODES.formConfigurationMissing,
           'The exact configured form has no configuration.',
-          { formName: selection.formName },
-        ),
+          { formName: selection.formName }
+        )
       );
       return { status: 'unresolved', mode };
     }
@@ -1360,8 +1395,8 @@ export class RecordValidation {
         createDiagnostic(
           RECORD_VALIDATION_DIAGNOSTIC_CODES.formConfigurationMalformed,
           'The exact configured form could not be constructed.',
-          { formName: selection.formName },
-        ),
+          { formName: selection.formName }
+        )
       );
       return { status: 'unresolved', mode };
     }
@@ -1372,7 +1407,7 @@ export class RecordValidation {
       constructedForm.validationOperations,
       recordType.recordValidation?.operations,
       this.workflowOperationOverrides(selection.workflowConfig),
-      diagnostics,
+      diagnostics
     );
     if (operation && !operationPolicy) return { status: 'unresolved', mode, contractFailure: true };
     if (operationPolicy && !this.authorizeOperation(operationPolicy, normalized, diagnostics)) {
@@ -1400,9 +1435,11 @@ export class RecordValidation {
     diagnostics: RecordValidationDiagnostic[],
     progress: ResolutionProgress,
     timing?: ValidationPerformance,
+    draft?: FormAttributes,
+    captureEditorText?: CaptureEditorValidationText
   ): Promise<RecordValidationResult> {
     timing?.begin('authoritative_context');
-    const authoritative = await this.resolveAuthoritativeContext(request, diagnostics, progress, true, timing);
+    const authoritative = await this.resolveAuthoritativeContext(request, diagnostics, progress, true, timing, draft);
     if (authoritative.status !== 'resolved') {
       return this.buildResult(authoritative.mode, diagnostics, {
         outcome: 'unresolved',
@@ -1459,12 +1496,12 @@ export class RecordValidation {
     let transformationContractFailed = true;
     const observeTimeout = timing
       ? (timerDriftMs: number | Promise<number> | null) => {
-        try {
-          timing.recordTimeout(timerDriftMs, !transformationContractFailed && persistenceCandidate !== undefined);
-        } catch {
-          this.warnObservabilityFailure('Record validation timeout diagnostics could not be captured.');
+          try {
+            timing.recordTimeout(timerDriftMs, !transformationContractFailed && persistenceCandidate !== undefined);
+          } catch {
+            this.warnObservabilityFailure('Record validation timeout diagnostics could not be captured.');
+          }
         }
-      }
       : undefined;
     const blockingRun = await this.withDeadline(
       async () => {
@@ -1478,7 +1515,7 @@ export class RecordValidation {
         const transformationApplication = this.applyCandidateTransformations(
           request.candidate,
           transformations,
-          diagnostics,
+          diagnostics
         );
         let transformedCandidate = transformationApplication.candidate;
         const appliedTransformations = [...transformationApplication.applied];
@@ -1512,7 +1549,7 @@ export class RecordValidation {
           selection.formName,
           brand,
           globalConfig?.allowedRequestParameters,
-          diagnostics,
+          diagnostics
         );
         if (!context) return undefined;
         const validatorContext = relatedMetadata === undefined ? context : { ...context, relatedMetadata };
@@ -1529,13 +1566,13 @@ export class RecordValidation {
           policy,
           validatorContext,
           diagnostics,
-          deadline,
+          deadline
         );
         if (!groupResolution) return undefined;
         const advisoryGroups = this.discoverAdvisoryGroups(
           validationForm,
           groupResolution.effectiveGroups,
-          diagnostics,
+          diagnostics
         );
         const validatorDefinitionsMap = this.validatorDefinitions(validationForm, diagnostics);
         timing?.complete();
@@ -1543,43 +1580,49 @@ export class RecordValidation {
         timing?.begin('blocking_validators');
         const checkboxVocabularies = new Set(
           schemaOwnedFormNodes(validationForm).flatMap(({ value }) =>
-            isRecord(value.component) && value.component.class === CheckboxWithDetailsComponentName &&
-              isRecord(value.component.config) && typeof value.component.config.vocabRef === 'string'
+            isRecord(value.component) &&
+            value.component.class === CheckboxWithDetailsComponentName &&
+            isRecord(value.component.config) &&
+            typeof value.component.config.vocabRef === 'string'
               ? [value.component.config.vocabRef]
               : []
-          ),
+          )
         );
         let advisoryCheckboxVocabularies = new Set<string>();
         if (checkboxVocabularies.size > 0) {
           const canPreserve = !!policy && !normalized.targetStep && request.writeKind !== 'transition';
           const required = canPreserve
             ? await new ValidatorFormConfigVisitor(this.logger, this.input.html).requiredCheckboxVocabularies({
-              form: validationForm,
-              enabledValidationGroups: [...groupResolution.effectiveGroups],
-              excludedOnlyValidationGroups: [...advisoryGroups],
-              checkDeadline: () => this.checkDeadline(deadline),
-              previousMetadata: request.previousMetadata,
-            })
+                form: validationForm,
+                enabledValidationGroups: [...groupResolution.effectiveGroups],
+                excludedOnlyValidationGroups: [...advisoryGroups],
+                checkDeadline: () => this.checkDeadline(deadline),
+                previousMetadata: request.previousMetadata,
+              })
             : checkboxVocabularies;
-          advisoryCheckboxVocabularies = new Set([...checkboxVocabularies].filter((ref) => !required.has(ref)));
+          advisoryCheckboxVocabularies = new Set([...checkboxVocabularies].filter(ref => !required.has(ref)));
           if (required.size > 0) {
             const canPreserveMissing = request.writeKind === 'update' && isRecord(request.previousMetadata);
             await this.vocabularyVisitor().resolveVocabs(validationForm, brand, {
               checkboxDetailsOnly: true,
               resolveDeferredCheckboxDetails: true,
-              checkboxVocabFilter: (ref) => required.has(ref),
+              checkboxVocabFilter: ref => required.has(ref),
               checkboxLookupFallback: canPreserve
                 ? {
-                  onMissingVocabulary: canPreserveMissing
-                    ? (field) => {
-                      diagnostics.push(this.checkboxVocabularyMissing(field));
-                    }
-                    : undefined,
-                }
+                    onMissingVocabulary: canPreserveMissing
+                      ? field => {
+                          diagnostics.push(this.checkboxVocabularyMissing(field));
+                        }
+                      : undefined,
+                  }
                 : undefined,
             });
           }
         }
+        const requiredConditionContext = {
+          roles: new Set(normalized.actorRoles),
+          metadata: transformedCandidate.metadata,
+        };
         const validation = await this.executeValidators(
           validationForm,
           groupResolution.effectiveGroups,
@@ -1588,13 +1631,15 @@ export class RecordValidation {
           deadline,
           relatedMetadata,
           request.previousMetadata,
+          brand,
+          requiredConditionContext
         );
         timing?.complete();
         timing?.begin('blocking_validator_transformations');
         const validatorTransformationApplication = this.applyCandidateTransformations(
           transformedCandidate,
           validation.transformations,
-          diagnostics,
+          diagnostics
         );
         transformedCandidate = validatorTransformationApplication.candidate;
         persistenceCandidate = transformedCandidate;
@@ -1606,7 +1651,7 @@ export class RecordValidation {
         }
         this.checkDeadline(deadline);
         timing?.begin('blocking_issue_mapping');
-        const mappedIssues = this.mapValidatorSummaries(validation.summaries);
+        const mappedIssues = this.mapValidatorSummaries(validation.summaries, captureEditorText);
         const transformationAdvisories = this.mapTransformationAdvisories(appliedTransformations);
         timing?.complete();
         this.checkDeadline(deadline);
@@ -1619,15 +1664,17 @@ export class RecordValidation {
           validatorDefinitionsMap,
           mappedIssues,
           transformationAdvisories,
+          requiredConditionContext,
+          requiredConditions: this.requiredConditionResults(validation, 'blocking', diagnostics),
           transformedCandidate,
         };
       },
       deadline,
-      observeTimeout,
+      observeTimeout
     );
     if (blockingRun.status === 'timed-out') {
       diagnostics.push(
-        createDiagnostic(RECORD_VALIDATION_DIAGNOSTIC_CODES.blockingTimeout, 'Blocking record validation timed out.'),
+        createDiagnostic(RECORD_VALIDATION_DIAGNOSTIC_CODES.blockingTimeout, 'Blocking record validation timed out.')
       );
       return this.buildResult(mode, diagnostics, {
         outcome: 'unresolved',
@@ -1642,8 +1689,8 @@ export class RecordValidation {
       diagnostics.push(
         createDiagnostic(
           RECORD_VALIDATION_DIAGNOSTIC_CODES.blockingExecutionFailed,
-          'Blocking record validation could not be completed.',
-        ),
+          'Blocking record validation could not be completed.'
+        )
       );
       return this.buildResult(mode, diagnostics, {
         outcome: 'unresolved',
@@ -1672,6 +1719,8 @@ export class RecordValidation {
       validatorDefinitionsMap,
       mappedIssues,
       transformationAdvisories,
+      requiredConditionContext,
+      requiredConditions,
       transformedCandidate: blockingTransformedCandidate,
     } = blockingRun.value;
     let validationForm = blockingRun.value.validationForm;
@@ -1685,10 +1734,10 @@ export class RecordValidation {
         await this.vocabularyVisitor().resolveVocabs(advisoryForm, brand, {
           checkboxDetailsOnly: true,
           resolveDeferredCheckboxDetails: true,
-          checkboxVocabFilter: (ref) => advisoryCheckboxVocabularies.has(ref),
+          checkboxVocabFilter: ref => advisoryCheckboxVocabularies.has(ref),
           checkboxLookupFallback: {
-            onMissingVocabulary: (field) => lookupDiagnostics.push(this.checkboxVocabularyMissing(field)),
-            onReadFailure: (field) => lookupDiagnostics.push(this.checkboxVocabularyUnavailable(field)),
+            onMissingVocabulary: field => lookupDiagnostics.push(this.checkboxVocabularyMissing(field)),
+            onReadFailure: field => lookupDiagnostics.push(this.checkboxVocabularyUnavailable(field)),
           },
         });
       }, deadline);
@@ -1700,10 +1749,12 @@ export class RecordValidation {
       } else {
         // Only missing references and backend read failures are advisory.
         // A vocabulary that resolves to malformed options is still a configuration error.
-        diagnostics.push(createDiagnostic(
-          RECORD_VALIDATION_DIAGNOSTIC_CODES.blockingExecutionFailed,
-          'Blocking record validation could not be completed.',
-        ));
+        diagnostics.push(
+          createDiagnostic(
+            RECORD_VALIDATION_DIAGNOSTIC_CODES.blockingExecutionFailed,
+            'Blocking record validation could not be completed.'
+          )
+        );
       }
     }
     let advisoryErrors: RecordSaveIssue[] = [...transformationAdvisories];
@@ -1720,13 +1771,16 @@ export class RecordValidation {
             deadline,
             relatedMetadata,
             request.previousMetadata,
+            brand,
+            requiredConditionContext
           );
           timing?.complete();
           timing?.begin('advisory_validator_transformations');
+          requiredConditions.push(...this.requiredConditionResults(validation, 'advisory', diagnostics));
           const advisoryTransformationApplication = this.applyCandidateTransformations(
             transformedCandidate,
             validation.transformations,
-            diagnostics,
+            diagnostics
           );
           transformedCandidate = advisoryTransformationApplication.candidate;
           persistenceCandidate = transformedCandidate;
@@ -1741,7 +1795,7 @@ export class RecordValidation {
             ...this.mapTransformationAdvisories(advisoryTransformationApplication.applied),
           ];
           this.checkDeadline(deadline);
-          const issues = this.mapValidatorSummaries(validation.summaries);
+          const issues = this.mapValidatorSummaries(validation.summaries, captureEditorText);
           timing?.complete();
           this.checkDeadline(deadline);
           return {
@@ -1749,23 +1803,23 @@ export class RecordValidation {
           };
         },
         deadline,
-        observeTimeout,
+        observeTimeout
       );
       if (advisoryRun.status === 'timed-out') {
         diagnostics.push(
           createDiagnostic(
             RECORD_VALIDATION_DIAGNOSTIC_CODES.advisoryTimeout,
             'Advisory record validation timed out.',
-            { severity: 'warning' },
-          ),
+            { severity: 'warning' }
+          )
         );
       } else if (advisoryRun.status === 'failed') {
         diagnostics.push(
           createDiagnostic(
             RECORD_VALIDATION_DIAGNOSTIC_CODES.advisoryExecutionFailed,
             'Advisory record validation could not be completed.',
-            { severity: 'warning' },
-          ),
+            { severity: 'warning' }
+          )
         );
       } else if (!advisoryRun.value) {
         return this.buildResult(mode, diagnostics, {
@@ -1799,6 +1853,7 @@ export class RecordValidation {
       blockingErrors,
       advisoryErrors,
       advisoryGroups,
+      requiredConditions,
       transformedCandidate,
     });
   }
@@ -1807,7 +1862,7 @@ export class RecordValidation {
     return createDiagnostic(
       RECORD_VALIDATION_DIAGNOSTIC_CODES.checkboxVocabularyMissing,
       'The checkbox vocabulary is missing. Retained answers must match the stored record.',
-      { severity: 'warning', field },
+      { severity: 'warning', field }
     );
   }
 
@@ -1815,7 +1870,7 @@ export class RecordValidation {
     return createDiagnostic(
       RECORD_VALIDATION_DIAGNOSTIC_CODES.checkboxVocabularyUnavailable,
       'The checkbox vocabulary could not be read. Retained answers must match the stored record.',
-      field === undefined ? { severity: 'warning' } : { severity: 'warning', field },
+      field === undefined ? { severity: 'warning' } : { severity: 'warning', field }
     );
   }
 
@@ -1828,9 +1883,9 @@ export class RecordValidation {
   }
 
   private contractContextFailureKind(
-    diagnostics: readonly RecordValidationDiagnostic[],
+    diagnostics: readonly RecordValidationDiagnostic[]
   ): RecordContractContextFailureKind {
-    const codes = new Set(diagnostics.map((diagnostic) => diagnostic.code));
+    const codes = new Set(diagnostics.map(diagnostic => diagnostic.code));
     if (
       codes.has(RECORD_VALIDATION_DIAGNOSTIC_CODES.operationRoleUnauthorized) ||
       codes.has(RECORD_VALIDATION_DIAGNOSTIC_CODES.operationTargetUnauthorized)
@@ -1855,17 +1910,17 @@ export class RecordValidation {
 
   private contractContextError(
     failureKind: RecordContractContextFailureKind,
-    diagnostics: readonly RecordValidationDiagnostic[] = [],
+    diagnostics: readonly RecordValidationDiagnostic[] = []
   ): RecordContractContextResolutionError {
     return new RecordContractContextResolutionError(
       failureKind,
-      diagnostics.map((diagnostic) => diagnostic.code),
+      diagnostics.map(diagnostic => diagnostic.code)
     );
   }
 
   private recordContractCandidate(
     oid: string,
-    existingRecord: Readonly<Record<string, unknown>>,
+    existingRecord: Readonly<Record<string, unknown>>
   ): RecordValidationCandidate {
     const storedOid = stringProperty(existingRecord, 'redboxOid');
     if (storedOid && storedOid !== oid) {
@@ -1900,7 +1955,7 @@ export class RecordValidation {
 
   private recordContractPrivateResolution(
     authoritative: ResolvedAuthoritativeValidationContext,
-    actor: RecordContractContextActor,
+    actor: RecordContractContextActor
   ): RecordContractPrivateResolutionBase {
     const configuration = authoritative.form.form.configuration;
     if (!configuration) throw this.contractContextError('not-resolvable');
@@ -1910,7 +1965,7 @@ export class RecordValidation {
       componentDefinitions: Object.freeze([...(sourceFormSnapshot.componentDefinitions ?? [])]),
     });
     const reusableFormDefinitions: RecordContractReusableFormDefinitions = Object.freeze(
-      _.cloneDeep(authoritative.form.reusableFormDefinitions),
+      _.cloneDeep(authoritative.form.reusableFormDefinitions)
     );
     const reusableFingerprint = formatRecordFormFingerprint(reusableFormDefinitions);
     if (!reusableFingerprint) throw new Error('The reusable record-contract form definitions are too large.');
@@ -1940,7 +1995,7 @@ export class RecordValidation {
         async getEntries() {
           throw new Error('Vocabulary reads are unavailable.');
         },
-      },
+      }
     );
   }
 
@@ -1971,6 +2026,8 @@ export class RecordValidation {
         excludedOnlyValidationGroups,
         checkDeadline,
         previousMetadata,
+        isDisabledVocabularyChoice,
+        requiredConditionContext
       ) =>
         await new ValidatorFormConfigVisitor(this.logger, this.input.html).startWithResult({
           form,
@@ -1980,6 +2037,8 @@ export class RecordValidation {
           excludedOnlyValidationGroups: [...(excludedOnlyValidationGroups ?? [])],
           checkDeadline,
           previousMetadata,
+          isDisabledVocabularyChoice,
+          requiredConditionContext,
         }),
     };
     this.resolvedDependencies = { ...defaults, ...this.dependencyOverrides };
@@ -1995,7 +2054,7 @@ export class RecordValidation {
   private normalizeRequest(
     request: RecordValidationRequest,
     diagnostics: RecordValidationDiagnostic[],
-    requireResolvedWorkflowStep = false,
+    requireResolvedWorkflowStep = false
   ): NormalizedRecordValidationRequest | undefined {
     const operation = this.normalizeOperation(request.validationOperation, diagnostics);
     const targetStep = this.optionalStepReference(request.targetStep, diagnostics);
@@ -2004,7 +2063,7 @@ export class RecordValidation {
     const currentStep = this.optionalStepReference(
       request.currentStep,
       diagnostics,
-      mustResolveWorkflowStep ? 'error' : 'warning',
+      mustResolveWorkflowStep ? 'error' : 'warning'
     );
     return {
       source: request,
@@ -2026,8 +2085,8 @@ export class RecordValidation {
       diagnostics.push(
         createDiagnostic(
           RECORD_VALIDATION_DIAGNOSTIC_CODES.operationMalformed,
-          'The validation operation has an invalid format.',
-        ),
+          'The validation operation has an invalid format.'
+        )
       );
       return { ok: false };
     }
@@ -2036,8 +2095,8 @@ export class RecordValidation {
       diagnostics.push(
         createDiagnostic(
           RECORD_VALIDATION_DIAGNOSTIC_CODES.operationMalformed,
-          'The validation operation has an invalid format.',
-        ),
+          'The validation operation has an invalid format.'
+        )
       );
       return { ok: false };
     }
@@ -2047,14 +2106,16 @@ export class RecordValidation {
   private requiredReference(
     value: unknown,
     kind: 'brand' | 'recordType',
-    diagnostics: RecordValidationDiagnostic[],
+    diagnostics: RecordValidationDiagnostic[]
   ): string | undefined {
-    const missingCode = kind === 'brand'
-      ? RECORD_VALIDATION_DIAGNOSTIC_CODES.brandReferenceMissing
-      : RECORD_VALIDATION_DIAGNOSTIC_CODES.recordTypeReferenceMissing;
-    const malformedCode = kind === 'brand'
-      ? RECORD_VALIDATION_DIAGNOSTIC_CODES.brandReferenceMalformed
-      : RECORD_VALIDATION_DIAGNOSTIC_CODES.recordTypeReferenceMalformed;
+    const missingCode =
+      kind === 'brand'
+        ? RECORD_VALIDATION_DIAGNOSTIC_CODES.brandReferenceMissing
+        : RECORD_VALIDATION_DIAGNOSTIC_CODES.recordTypeReferenceMissing;
+    const malformedCode =
+      kind === 'brand'
+        ? RECORD_VALIDATION_DIAGNOSTIC_CODES.brandReferenceMalformed
+        : RECORD_VALIDATION_DIAGNOSTIC_CODES.recordTypeReferenceMalformed;
     if (typeof value !== 'string' || !value.trim()) {
       diagnostics.push(createDiagnostic(missingCode, `The candidate ${kind} reference is missing.`));
       return undefined;
@@ -2070,7 +2131,7 @@ export class RecordValidation {
   private optionalStepReference(
     value: string | undefined,
     diagnostics: RecordValidationDiagnostic[],
-    severity: RecordValidationDiagnostic['severity'] = 'error',
+    severity: RecordValidationDiagnostic['severity'] = 'error'
   ): ParsedOptionalString {
     if (value === undefined || value === null) return { ok: true };
     if (typeof value !== 'string' || !RECORD_VALIDATION_REFERENCE_PATTERN.test(value.trim())) {
@@ -2078,8 +2139,8 @@ export class RecordValidation {
         createDiagnostic(
           RECORD_VALIDATION_DIAGNOSTIC_CODES.workflowStepReferenceMalformed,
           'The workflow step reference is malformed.',
-          { severity },
-        ),
+          { severity }
+        )
       );
       return { ok: false };
     }
@@ -2090,15 +2151,15 @@ export class RecordValidation {
     request: NormalizedRecordValidationRequest,
     recordType: RecordTypeLike,
     diagnostics: RecordValidationDiagnostic[],
-    dependencies: RecordValidationServiceDependencies,
+    dependencies: RecordValidationServiceDependencies
   ): Promise<ResolvedFormSelection | undefined> {
     const { targetStep } = request;
     if (request.source.writeKind === 'transition' && !targetStep) {
       diagnostics.push(
         createDiagnostic(
           RECORD_VALIDATION_DIAGNOSTIC_CODES.workflowStepReferenceMalformed,
-          'A transition requires a target workflow step.',
-        ),
+          'A transition requires a target workflow step.'
+        )
       );
       return undefined;
     }
@@ -2108,8 +2169,8 @@ export class RecordValidation {
         diagnostics.push(
           createDiagnostic(
             RECORD_VALIDATION_DIAGNOSTIC_CODES.workflowStepNotFound,
-            'The exact requested workflow step could not be resolved.',
-          ),
+            'The exact requested workflow step could not be resolved.'
+          )
         );
         return undefined;
       }
@@ -2121,8 +2182,8 @@ export class RecordValidation {
         diagnostics.push(
           createDiagnostic(
             RECORD_VALIDATION_DIAGNOSTIC_CODES.workflowStepNotFound,
-            'The starting workflow step could not be resolved.',
-          ),
+            'The starting workflow step could not be resolved.'
+          )
         );
         return undefined;
       }
@@ -2133,8 +2194,8 @@ export class RecordValidation {
       diagnostics.push(
         createDiagnostic(
           RECORD_VALIDATION_DIAGNOSTIC_CODES.formReferenceDivergence,
-          'The authorized source contract no longer matches the stored record.',
-        ),
+          'The authorized source contract no longer matches the stored record.'
+        )
       );
       return undefined;
     }
@@ -2143,8 +2204,8 @@ export class RecordValidation {
       diagnostics.push(
         createDiagnostic(
           RECORD_VALIDATION_DIAGNOSTIC_CODES.formReferenceMissing,
-          'The candidate form reference is missing.',
-        ),
+          'The candidate form reference is missing.'
+        )
       );
       return undefined;
     }
@@ -2153,8 +2214,8 @@ export class RecordValidation {
       diagnostics.push(
         createDiagnostic(
           RECORD_VALIDATION_DIAGNOSTIC_CODES.formReferenceMalformed,
-          'The candidate form reference is malformed.',
-        ),
+          'The candidate form reference is malformed.'
+        )
       );
       return undefined;
     }
@@ -2166,14 +2227,14 @@ export class RecordValidation {
       diagnostics.push(
         createDiagnostic(
           RECORD_VALIDATION_DIAGNOSTIC_CODES.workflowStepReferenceMissing,
-          'A named validation operation requires a resolved current workflow step.',
-        ),
+          'A named validation operation requires a resolved current workflow step.'
+        )
       );
     }
     const parsedWorkflowStep = this.optionalStepReference(
       rawWorkflowStep as string | undefined,
       diagnostics,
-      request.requireResolvedWorkflowStep ? 'error' : 'warning',
+      request.requireResolvedWorkflowStep ? 'error' : 'warning'
     );
     // A malformed stored stage is configuration state, not a malformed
     // operation request. Continue with the exact form and non-stage policy
@@ -2192,7 +2253,7 @@ export class RecordValidation {
           step = resolvePersistedWorkflowStep(
             [...steps, fallback],
             workflowStep,
-            request.source.candidate.metaMetadata.form,
+            request.source.candidate.metaMetadata.form
           );
         }
       }
@@ -2201,8 +2262,8 @@ export class RecordValidation {
           createDiagnostic(
             RECORD_VALIDATION_DIAGNOSTIC_CODES.workflowStepNotFound,
             'The candidate workflow step could not be resolved.',
-            { severity: request.requireResolvedWorkflowStep ? 'error' : 'warning' },
-          ),
+            { severity: request.requireResolvedWorkflowStep ? 'error' : 'warning' }
+          )
         );
       } else {
         workflowStep = step.name;
@@ -2214,15 +2275,15 @@ export class RecordValidation {
 
   private selectionFromWorkflowStep(
     step: WorkflowStepLike,
-    diagnostics: RecordValidationDiagnostic[],
+    diagnostics: RecordValidationDiagnostic[]
   ): ResolvedFormSelection | undefined {
     const formName = stringProperty(step.config, 'form');
     if (!formName) {
       diagnostics.push(
         createDiagnostic(
           RECORD_VALIDATION_DIAGNOSTIC_CODES.workflowStepFormMissing,
-          'The resolved workflow step has no form reference.',
-        ),
+          'The resolved workflow step has no form reference.'
+        )
       );
       return undefined;
     }
@@ -2230,8 +2291,8 @@ export class RecordValidation {
       diagnostics.push(
         createDiagnostic(
           RECORD_VALIDATION_DIAGNOSTIC_CODES.formReferenceMalformed,
-          'The resolved workflow step form reference is malformed.',
-        ),
+          'The resolved workflow step form reference is malformed.'
+        )
       );
       return undefined;
     }
@@ -2239,7 +2300,7 @@ export class RecordValidation {
   }
 
   private workflowOperationOverrides(
-    config: Readonly<Partial<WorkflowStageConfig> & Record<string, unknown>> | undefined,
+    config: Readonly<Partial<WorkflowStageConfig> & Record<string, unknown>> | undefined
   ): Readonly<Record<string, ValidationOperationPolicyOverride>> | undefined {
     return config?.recordValidation?.operations;
   }
@@ -2249,19 +2310,18 @@ export class RecordValidation {
     formOperations: Readonly<Record<string, ValidationOperationDefinition>> | undefined,
     recordTypeOperations: Readonly<Record<string, ValidationOperationOverride>> | undefined,
     workflowOperations: Readonly<Record<string, ValidationOperationPolicyOverride>> | undefined,
-    diagnostics: RecordValidationDiagnostic[],
+    diagnostics: RecordValidationDiagnostic[]
   ): EffectiveValidationOperationPolicy | undefined {
     if (!operation) return undefined;
-    const formPolicy = formOperations && Object.hasOwn(formOperations, operation)
-      ? formOperations[operation]
-      : undefined;
+    const formPolicy =
+      formOperations && Object.hasOwn(formOperations, operation) ? formOperations[operation] : undefined;
     if (!formPolicy) {
       diagnostics.push(
         createDiagnostic(
           RECORD_VALIDATION_DIAGNOSTIC_CODES.operationUnknown,
           'The validation operation is not defined by the exact resolved form.',
-          { operation },
-        ),
+          { operation }
+        )
       );
       return undefined;
     }
@@ -2277,8 +2337,8 @@ export class RecordValidation {
         createDiagnostic(
           RECORD_VALIDATION_DIAGNOSTIC_CODES.operationPolicyMalformed,
           'The form validation operation policy is malformed.',
-          { operation },
-        ),
+          { operation }
+        )
       );
       return undefined;
     }
@@ -2296,12 +2356,12 @@ export class RecordValidation {
       recordTypeOperations && Object.hasOwn(recordTypeOperations, operation)
         ? recordTypeOperations[operation]
         : undefined,
-      diagnostics,
+      diagnostics
     );
     policy = applyPolicyLayer(
       policy,
       workflowOperations && Object.hasOwn(workflowOperations, operation) ? workflowOperations[operation] : undefined,
-      diagnostics,
+      diagnostics
     );
     return policy;
   }
@@ -2309,16 +2369,16 @@ export class RecordValidation {
   private authorizeOperation(
     policy: EffectiveValidationOperationPolicy,
     request: NormalizedRecordValidationRequest,
-    diagnostics: RecordValidationDiagnostic[],
+    diagnostics: RecordValidationDiagnostic[]
   ): boolean {
     const actorRoles = new Set(request.actorRoles);
-    if (policy.roles !== undefined && !policy.roles.some((role) => actorRoles.has(role))) {
+    if (policy.roles !== undefined && !policy.roles.some(role => actorRoles.has(role))) {
       diagnostics.push(
         createDiagnostic(
           RECORD_VALIDATION_DIAGNOSTIC_CODES.operationRoleUnauthorized,
           'The actor is not authorized for this validation operation.',
-          { operation: policy.name },
-        ),
+          { operation: policy.name }
+        )
       );
       return false;
     }
@@ -2331,8 +2391,8 @@ export class RecordValidation {
         createDiagnostic(
           RECORD_VALIDATION_DIAGNOSTIC_CODES.operationTargetUnauthorized,
           'The target workflow step is not authorized for this validation operation.',
-          { operation: policy.name },
-        ),
+          { operation: policy.name }
+        )
       );
       return false;
     }
@@ -2345,14 +2405,13 @@ export class RecordValidation {
     formName: string,
     brand: string,
     configuredAllowedRequestParameters: readonly string[] | undefined,
-    diagnostics: RecordValidationDiagnostic[],
+    diagnostics: RecordValidationDiagnostic[]
   ): RecordValidationExpressionContext | undefined {
     const requestParams: Record<string, RecordValidationJSONValue> = {};
     const serverAllowed = new Set(normalizeUniqueStrings(configuredAllowedRequestParameters) ?? []);
     const callerNames = normalizeUniqueStrings(request.source.allowedRequestParameterNames);
-    const callerNarrowing = request.source.allowedRequestParameterNames === undefined
-      ? serverAllowed
-      : new Set(callerNames ?? []);
+    const callerNarrowing =
+      request.source.allowedRequestParameterNames === undefined ? serverAllowed : new Set(callerNames ?? []);
     let droppedRequestParameter = false;
     for (const [name, value] of Object.entries(request.source.requestParameters ?? {})) {
       if (
@@ -2372,24 +2431,25 @@ export class RecordValidation {
         createDiagnostic(
           RECORD_VALIDATION_DIAGNOSTIC_CODES.requestParameterDropped,
           'One or more request parameters are unavailable to validation expressions.',
-          { severity: 'warning' },
-        ),
+          { severity: 'warning' }
+        )
       );
     }
-    const rawCurrentStep = request.currentStep ??
+    const rawCurrentStep =
+      request.currentStep ??
       request.source.candidate.previousWorkflow?.stage ??
       request.source.candidate.workflow?.stage;
     const currentStep = this.optionalStepReference(
       rawCurrentStep,
       diagnostics,
-      request.requireResolvedWorkflowStep ? 'error' : 'warning',
+      request.requireResolvedWorkflowStep ? 'error' : 'warning'
     );
     const formData = this.projectExpressionContextObject(request.source.candidate.metadata, 'formData', diagnostics);
     const projectedRequestParams = this.projectExpressionContextObject(requestParams, 'requestParams', diagnostics);
     const runtimeContext = this.projectExpressionContextObject(
       request.source.runtimeContext ?? {},
       'runtimeContext',
-      diagnostics,
+      diagnostics
     );
     if (!formData || !projectedRequestParams || !runtimeContext) return undefined;
     return {
@@ -2411,7 +2471,7 @@ export class RecordValidation {
   private projectExpressionContextObject(
     value: unknown,
     label: 'formData' | 'requestParams' | 'runtimeContext',
-    diagnostics: RecordValidationDiagnostic[],
+    diagnostics: RecordValidationDiagnostic[]
   ): Record<string, RecordValidationJSONValue> | undefined {
     try {
       const serialized = JSON.stringify(value);
@@ -2425,8 +2485,8 @@ export class RecordValidation {
     diagnostics.push(
       createDiagnostic(
         RECORD_VALIDATION_DIAGNOSTIC_CODES.expressionContextUnsupported,
-        `The ${label} validation-expression context could not be projected safely.`,
-      ),
+        `The ${label} validation-expression context could not be projected safely.`
+      )
     );
     return undefined;
   }
@@ -2436,7 +2496,7 @@ export class RecordValidation {
     policy: EffectiveValidationOperationPolicy | undefined,
     context: RecordValidationExpressionContext,
     diagnostics: RecordValidationDiagnostic[],
-    deadline: ValidationDeadline,
+    deadline: ValidationDeadline
   ): Promise<{ conditionalGroups: string[]; effectiveGroups: string[] } | undefined> {
     // ConstructFormConfigVisitor always materializes this default and validates
     // the built-in `all`/`none` group definitions before resolution reaches here.
@@ -2452,8 +2512,8 @@ export class RecordValidation {
           createDiagnostic(
             RECORD_VALIDATION_DIAGNOSTIC_CODES.validationGroupUnknown,
             'An effective blocking validation group is not declared by the form.',
-            { group },
-          ),
+            { group }
+          )
         );
       }
       return unknown;
@@ -2479,7 +2539,7 @@ export class RecordValidation {
     if (policy && diagnoseUnknownGroups(policy.enabledValidationGroups)) return undefined;
     const effectiveGroups = policy
       ? calculateValidationGroups(groups, availableGroups, 'current', undefined, policy.enabledValidationGroups)
-        .enabledValidationGroups
+          .enabledValidationGroups
       : [];
     return { conditionalGroups, effectiveGroups };
   }
@@ -2488,7 +2548,7 @@ export class RecordValidation {
     discovered: DiscoveredValidationGroupExpression,
     context: RecordValidationExpressionContext,
     diagnostics: RecordValidationDiagnostic[],
-    deadline: ValidationDeadline,
+    deadline: ValidationDeadline
   ): Promise<ValidationGroupChange | undefined> {
     const config = discovered.expression.config;
     const identity = {
@@ -2501,8 +2561,8 @@ export class RecordValidation {
         createDiagnostic(
           RECORD_VALIDATION_DIAGNOSTIC_CODES.expressionUnsupported,
           'A validation-group expression disabled on form ready is client-interaction-only.',
-          identity,
-        ),
+          identity
+        )
       );
       return undefined;
     }
@@ -2515,7 +2575,7 @@ export class RecordValidation {
             ? 'A blocking validation-group expression depends on browser event history.'
             : 'A JSONPointer condition routes browser events and has no authoritative server meaning.';
           diagnostics.push(
-            createDiagnostic(RECORD_VALIDATION_DIAGNOSTIC_CODES.expressionUnsupported, message, identity),
+            createDiagnostic(RECORD_VALIDATION_DIAGNOSTIC_CODES.expressionUnsupported, message, identity)
           );
           return undefined;
         }
@@ -2524,8 +2584,8 @@ export class RecordValidation {
             createDiagnostic(
               RECORD_VALIDATION_DIAGNOSTIC_CODES.expressionUnsupported,
               'A JSONataQuery condition requires a browser query source.',
-              identity,
-            ),
+              identity
+            )
           );
           return undefined;
         }
@@ -2534,8 +2594,8 @@ export class RecordValidation {
             createDiagnostic(
               RECORD_VALIDATION_DIAGNOSTIC_CODES.expressionUnsupported,
               'A blocking validation-group expression uses an unsupported condition kind.',
-              identity,
-            ),
+              identity
+            )
           );
           return undefined;
         }
@@ -2547,8 +2607,8 @@ export class RecordValidation {
           createDiagnostic(
             RECORD_VALIDATION_DIAGNOSTIC_CODES.expressionUnsupported,
             'An operation-only validation-group expression has no registered server implementation.',
-            identity,
-          ),
+            identity
+          )
         );
         return undefined;
       }
@@ -2559,8 +2619,8 @@ export class RecordValidation {
           createDiagnostic(
             RECORD_VALIDATION_DIAGNOSTIC_CODES.expressionResultMalformed,
             'A blocking validation-group expression returned a malformed group change.',
-            identity,
-          ),
+            identity
+          )
         );
       }
       return change;
@@ -2570,8 +2630,8 @@ export class RecordValidation {
         createDiagnostic(
           RECORD_VALIDATION_DIAGNOSTIC_CODES.expressionEvaluationFailed,
           'A blocking validation-group expression could not be evaluated.',
-          identity,
-        ),
+          identity
+        )
       );
       return undefined;
     }
@@ -2581,15 +2641,17 @@ export class RecordValidation {
     formName: string,
     brand: string,
     timing?: ValidationPerformance,
+    draft?: FormAttributes
   ): Promise<LoadedFormDefinition | null> {
-    const form = await this.dependencies().loadForm(formName, brand);
+    const form =
+      draft?.name === formName && draft.branding === brand
+        ? draft
+        : await this.dependencies().loadForm(formName, brand);
     if (!form) return null;
     timing?.begin('form_definition_clone');
     const definition = {
       form: _.cloneDeep(form),
-      reusableFormDefinitions: _.cloneDeep(
-        this.input.config.reusableFormDefinitions ?? {},
-      ) as ReusableFormDefinitions,
+      reusableFormDefinitions: _.cloneDeep(this.input.config.reusableFormDefinitions ?? {}) as ReusableFormDefinitions,
     };
     timing?.complete();
     timing?.begin('authoritative_context');
@@ -2598,20 +2660,20 @@ export class RecordValidation {
 
   private async constructForm(
     entry: LoadedFormDefinition,
-    metadata: Readonly<Record<string, unknown>>,
+    metadata: Readonly<Record<string, unknown>>
   ): Promise<FormConfigOutline> {
     if (!entry.form.configuration) throw new Error('Form configuration is unavailable.');
     return await this.dependencies().constructForm(
       _.cloneDeep(entry.form.configuration as FormConfigFrame),
       metadata,
-      _.cloneDeep(entry.reusableFormDefinitions),
+      _.cloneDeep(entry.reusableFormDefinitions)
     );
   }
 
   private discoverAdvisoryGroups(
     form: FormConfigOutline,
     blockingGroups: readonly string[],
-    diagnostics: RecordValidationDiagnostic[],
+    diagnostics: RecordValidationDiagnostic[]
   ): string[] {
     const advisoryGroups: string[] = [];
     for (const node of schemaOwnedFormNodes(form)) {
@@ -2623,8 +2685,8 @@ export class RecordValidation {
           diagnostics.push(
             createDiagnostic(
               RECORD_VALIDATION_DIAGNOSTIC_CODES.advisoryConfigurationMalformed,
-              'An advisory validation summary has malformed validation groups.',
-            ),
+              'An advisory validation summary has malformed validation groups.'
+            )
           );
         } else {
           for (const group of groups) if (!advisoryGroups.includes(group)) advisoryGroups.push(group);
@@ -2640,8 +2702,8 @@ export class RecordValidation {
           createDiagnostic(
             RECORD_VALIDATION_DIAGNOSTIC_CODES.advisoryGroupUnknown,
             'An advisory validation group is not declared by the form.',
-            { group },
-          ),
+            { group }
+          )
         );
       } else if (form.validationGroups?.[group]?.initialMembership === 'all') {
         malformedInitialAllGroups.add(group);
@@ -2649,23 +2711,23 @@ export class RecordValidation {
           createDiagnostic(
             RECORD_VALIDATION_DIAGNOSTIC_CODES.advisoryConfigurationMalformed,
             'An advisory validation group cannot use all initial membership.',
-            { group },
-          ),
+            { group }
+          )
         );
       }
     }
-    const validGroups = advisoryGroups.filter((group) => available.has(group) && !malformedInitialAllGroups.has(group));
+    const validGroups = advisoryGroups.filter(group => available.has(group) && !malformedInitialAllGroups.has(group));
     // Empty blocking groups is the established strict-all sentinel. It is
     // not a named group intersection and advisory-only validators are
     // removed from that pass by ValidatorFormConfigVisitor.
-    const overlap = validGroups.filter((group) => blockingGroups.includes(group));
+    const overlap = validGroups.filter(group => blockingGroups.includes(group));
     for (const group of overlap) {
       diagnostics.push(
         createDiagnostic(
           RECORD_VALIDATION_DIAGNOSTIC_CODES.validationGroupOverlap,
           'A validation group is configured as both blocking and advisory.',
-          { group },
-        ),
+          { group }
+        )
       );
     }
     return validGroups;
@@ -2673,7 +2735,7 @@ export class RecordValidation {
 
   private validatorDefinitions(
     _form: FormConfigOutline,
-    diagnostics: RecordValidationDiagnostic[],
+    diagnostics: RecordValidationDiagnostic[]
   ): ReadonlyMap<string, FormValidatorDefinition> | undefined {
     const definitions = this.input.config.validators?.definitions;
     try {
@@ -2682,8 +2744,8 @@ export class RecordValidation {
       diagnostics.push(
         createDiagnostic(
           RECORD_VALIDATION_DIAGNOSTIC_CODES.blockingExecutionFailed,
-          'Validator definitions could not be prepared.',
-        ),
+          'Validator definitions could not be prepared.'
+        )
       );
       return undefined;
     }
@@ -2695,27 +2757,66 @@ export class RecordValidation {
     mapping: ReadonlyMap<string, FormValidatorDefinition>,
     excludedOnlyGroups: readonly string[],
     deadline: ValidationDeadline,
-    relatedMetadata?: ReadonlyRelatedMetadata,
-    previousMetadata?: Readonly<Record<string, unknown>>,
+    relatedMetadata: ReadonlyRelatedMetadata | undefined,
+    previousMetadata: Readonly<Record<string, unknown>> | undefined,
+    brand: string,
+    requiredConditionContext: Parameters<NonNullable<RecordValidationServiceDependencies['executeValidators']>>[8]
   ): Promise<ValidatorFormConfigResult> {
     const execute = this.dependencies().executeValidators;
     if (!execute) throw new Error('Record validation executor is unavailable.');
     this.checkDeadline(deadline);
+    const isDisabledVocabularyChoice = this.input.isDisabledVocabularyChoice;
     const result = await execute(
       form,
       groups,
       mapping,
-      (expression) => this.jsonataEvaluator(expression, deadline, relatedMetadata),
+      expression => this.jsonataEvaluator(expression, deadline, relatedMetadata),
       excludedOnlyGroups,
       () => this.checkDeadline(deadline),
       previousMetadata,
+      isDisabledVocabularyChoice
+        ? (reference, value) => isDisabledVocabularyChoice(brand, reference, value)
+        : undefined,
+      requiredConditionContext
     );
     return result;
   }
 
+  private requiredConditionResults(
+    validation: ValidatorFormConfigResult,
+    pass: RequiredConditionResult['pass'],
+    diagnostics: RecordValidationDiagnostic[]
+  ): RequiredConditionResult[] {
+    return (validation.requiredConditions ?? []).map(result => {
+      if (result.status === 'invalid') {
+        const pointer = getJSONPointerByArrayPaths([
+          ...result.lineagePaths.formConfig,
+          'model',
+          'config',
+          'validators',
+          String(result.index),
+        ]);
+        if (
+          !diagnostics.some(
+            issue =>
+              issue.code === RECORD_VALIDATION_DIAGNOSTIC_CODES.requiredConditionInvalid && issue.pointer === pointer
+          )
+        )
+          diagnostics.push(
+            createDiagnostic(
+              RECORD_VALIDATION_DIAGNOSTIC_CODES.requiredConditionInvalid,
+              'A Required condition could not be evaluated. Required still applies.',
+              { severity: 'warning', pointer }
+            )
+          );
+      }
+      return { ...result, pass };
+    });
+  }
+
   private async collectCandidateTransformations(
     form: FormConfigOutline,
-    deadline: ValidationDeadline,
+    deadline: ValidationDeadline
   ): Promise<readonly FormValueTransformation[]> {
     const collect = this.dependencies().collectTransformations;
     if (!collect) throw new Error('Record validation transformation collector is unavailable.');
@@ -2727,7 +2828,7 @@ export class RecordValidation {
   private applyCandidateTransformations(
     candidate: RecordValidationCandidate,
     transformations: readonly unknown[],
-    diagnostics: RecordValidationDiagnostic[],
+    diagnostics: RecordValidationDiagnostic[]
   ): CandidateTransformationApplication {
     // Always detach the returned candidate, including the empty
     // transformation path, so callers never receive their own object back.
@@ -2748,8 +2849,8 @@ export class RecordValidation {
         diagnostics.push(
           createDiagnostic(
             RECORD_VALIDATION_DIAGNOSTIC_CODES.transformationInapplicable,
-            'A malformed schema-owned candidate transformation could not be safely applied.',
-          ),
+            'A malformed schema-owned candidate transformation could not be safely applied.'
+          )
         );
         continue;
       }
@@ -2758,8 +2859,8 @@ export class RecordValidation {
         diagnostics.push(
           createDiagnostic(
             RECORD_VALIDATION_DIAGNOSTIC_CODES.transformationInapplicable,
-            'A schema-owned candidate transformation did not contain the canonical sanitized value.',
-          ),
+            'A schema-owned candidate transformation did not contain the canonical sanitized value.'
+          )
         );
         continue;
       }
@@ -2768,7 +2869,7 @@ export class RecordValidation {
           metadata,
           candidateTransformation.dataModelPath,
           candidateTransformation.sourceValue,
-          candidateTransformation.value,
+          candidateTransformation.value
         )
       ) {
         applied.push(candidateTransformation);
@@ -2777,8 +2878,8 @@ export class RecordValidation {
         diagnostics.push(
           createDiagnostic(
             RECORD_VALIDATION_DIAGNOSTIC_CODES.transformationInapplicable,
-            'A schema-owned candidate transformation no longer matched the submitted form data.',
-          ),
+            'A schema-owned candidate transformation no longer matched the submitted form data.'
+          )
         );
       }
     }
@@ -2797,7 +2898,7 @@ export class RecordValidation {
     metadata: Record<string, unknown>,
     path: readonly (string | number)[],
     sourceValue: string,
-    value: string,
+    value: string
   ): boolean {
     if (path.length === 0 || !_.has(metadata, path) || _.get(metadata, path) !== sourceValue) return false;
     _.set(metadata, path, value);
@@ -2807,7 +2908,7 @@ export class RecordValidation {
   private jsonataEvaluator(
     expression: string,
     deadline: ValidationDeadline,
-    relatedMetadata?: ReadonlyRelatedMetadata,
+    relatedMetadata?: ReadonlyRelatedMetadata
   ): JSONataEvaluate {
     this.checkDeadline(deadline);
     const compiled = this.compiledExpression(expression);
@@ -2820,7 +2921,7 @@ export class RecordValidation {
       const result = await jsonataEvaluate(
         compiled,
         value,
-        relatedMetadata === undefined ? undefined : { relatedMetadata },
+        relatedMetadata === undefined ? undefined : { relatedMetadata }
       );
       this.checkDeadline(deadline);
       return result;
@@ -2840,7 +2941,10 @@ export class RecordValidation {
     return result;
   }
 
-  private mapValidatorSummaries(summaries: readonly FormValidatorSummaryErrors[]): {
+  private mapValidatorSummaries(
+    summaries: readonly FormValidatorSummaryErrors[],
+    captureEditorText?: CaptureEditorValidationText
+  ): {
     blocking: RecordSaveIssue[];
   } {
     const blocking: RecordSaveIssue[] = [];
@@ -2858,8 +2962,8 @@ export class RecordValidation {
           ...(typeof pointer === 'string'
             ? { pointer }
             : typeof dataPointer === 'string'
-            ? { pointer: dataPointer }
-            : {}),
+              ? { pointer: dataPointer }
+              : {}),
           ...(typeof error.class === 'string' && SAFE_VALIDATOR_CLASS_PATTERN.test(error.class)
             ? { class: error.class }
             : {}),
@@ -2867,6 +2971,21 @@ export class RecordValidation {
           targetField: error.targetField,
           lineagePaths: summary.lineagePaths,
         });
+        // The pattern validator resolves description || pattern on the actual
+        // rule that failed. Only the admin simulator can opt in to that text.
+        if (captureEditorText && safe.message === '@validator-error-pattern' && error.class === 'pattern') {
+          const description = error.params?.['description'];
+          if (typeof description === 'string') captureEditorText(safe, description, 'pattern-description');
+        }
+        if (
+          captureEditorText &&
+          safe.message === '@validator-error-record-validation' &&
+          error.class === 'jsonata-expression' &&
+          recogniseFormValidatorTemplate(error.params?.['expression'])
+        ) {
+          const message = sanitizeRecordSaveIssue({ message: error.message }).message;
+          if (message) captureEditorText(safe, message, 'form-validator-message');
+        }
         blocking.push(safe);
       }
     }
@@ -2900,7 +3019,7 @@ export class RecordValidation {
   private async withDeadline<T>(
     work: () => Promise<T>,
     deadline: ValidationDeadline,
-    observeTimeout?: (timerDriftMs: number | Promise<number> | null) => void,
+    observeTimeout?: (timerDriftMs: number | Promise<number> | null) => void
   ): Promise<TimeoutResult<T>> {
     const remainingBudgetMs = this.remainingBudgetMs(deadline);
     if (remainingBudgetMs <= 0) {
@@ -2925,9 +3044,11 @@ export class RecordValidation {
           if (observeTimeout) {
             // The elapsed check can win while the event loop is still blocked.
             // Let the scheduled timer measure its drift for the log.
-            const drift = timerDriftMs ?? new Promise<number>((resolve) => {
-              resolveTimerDrift = resolve;
-            });
+            const drift =
+              timerDriftMs ??
+              new Promise<number>(resolve => {
+                resolveTimerDrift = resolve;
+              });
             observeTimeout(drift);
           }
           return { status: 'timed-out' };
@@ -2935,7 +3056,7 @@ export class RecordValidation {
         return { status: 'failed' };
       }
     })();
-    const timeout = new Promise<TimedOut>((resolve) => {
+    const timeout = new Promise<TimedOut>(resolve => {
       timer = setTimeout(() => {
         if (observeTimeout) {
           timerDriftMs = Math.max(0, performance.now() - deadline.expiresAt);
@@ -2957,8 +3078,8 @@ export class RecordValidation {
       diagnostics.push(
         createDiagnostic(
           RECORD_VALIDATION_DIAGNOSTIC_CODES.rolloutModeMalformed,
-          'A record-validation rollout mode is malformed.',
-        ),
+          'A record-validation rollout mode is malformed.'
+        )
       );
     }
   }
@@ -2966,11 +3087,12 @@ export class RecordValidation {
   private buildResult(
     mode: ValidationMode,
     diagnostics: readonly RecordValidationDiagnostic[],
-    options: BuildResultOptions,
+    options: BuildResultOptions
   ): RecordValidationResult {
-    const hasConfigurationError = diagnostics.some((item) => item.severity === 'error');
+    const hasConfigurationError = diagnostics.some(item => item.severity === 'error');
     const hasBlockingErrors = options.outcome === 'resolved' && options.blockingErrors.length > 0;
-    const shouldBlock = (options.outcome === 'unresolved' && options.contractFailure === true) ||
+    const shouldBlock =
+      (options.outcome === 'unresolved' && options.contractFailure === true) ||
       (mode === 'enforce' && (hasConfigurationError || hasBlockingErrors));
     const formName = options.outcome === 'resolved' ? options.resolved.formName : options.formName;
     const common = {
@@ -2980,47 +3102,47 @@ export class RecordValidation {
       ...(options.operation ? { effectiveOperation: options.operation } : {}),
       diagnostics: [...diagnostics],
     };
-    const result: RecordValidationResult = options.outcome === 'resolved'
-      ? {
-        ...common,
-        status: 'resolved',
-        formName: options.resolved.formName,
-        effectiveGroups: [...options.effectiveGroups],
-        resolved: options.resolved,
-        blockingErrors: [...options.blockingErrors],
-        advisoryErrors: [...options.advisoryErrors],
-        advisoryGroups: [...options.advisoryGroups],
-        transformedCandidate: cloneRecordValidationCandidate(options.transformedCandidate),
-      }
-      : {
-        ...common,
-        status: 'unresolved',
-        ...(options.transformedCandidate
-          ? { transformedCandidate: cloneRecordValidationCandidate(options.transformedCandidate) }
-          : {}),
-      };
+    const result: RecordValidationResult =
+      options.outcome === 'resolved'
+        ? {
+            ...common,
+            status: 'resolved',
+            formName: options.resolved.formName,
+            effectiveGroups: [...options.effectiveGroups],
+            resolved: options.resolved,
+            blockingErrors: [...options.blockingErrors],
+            advisoryErrors: [...options.advisoryErrors],
+            advisoryGroups: [...options.advisoryGroups],
+            ...(options.requiredConditions?.length ? { requiredConditions: options.requiredConditions } : {}),
+            transformedCandidate: cloneRecordValidationCandidate(options.transformedCandidate),
+          }
+        : {
+            ...common,
+            status: 'unresolved',
+            ...(options.transformedCandidate
+              ? { transformedCandidate: cloneRecordValidationCandidate(options.transformedCandidate) }
+              : {}),
+          };
     return result;
   }
 
   private validatorFailureIdentities(
     issues: readonly RecordSaveIssue[],
-    scope: 'blocking-validator' | 'advisory-validator',
+    scope: 'blocking-validator' | 'advisory-validator'
   ): RecordValidationDiagnosticIdentity[] {
-    return issues.slice(0, 128).map((issue) => {
-      const validatorClass = typeof issue.class === 'string' && SAFE_VALIDATOR_CLASS_PATTERN.test(issue.class)
-        ? issue.class
-        : undefined;
-      const explicitCode = typeof issue.code === 'string' && SAFE_DIAGNOSTIC_CODE_PATTERN.test(issue.code)
-        ? issue.code
-        : undefined;
-      const translatedCode = typeof issue.message === 'string' && issue.message.startsWith('@')
-        ? issue.message.slice(1)
-        : undefined;
-      const validatorCode = explicitCode ??
+    return issues.slice(0, 128).map(issue => {
+      const validatorClass =
+        typeof issue.class === 'string' && SAFE_VALIDATOR_CLASS_PATTERN.test(issue.class) ? issue.class : undefined;
+      const explicitCode =
+        typeof issue.code === 'string' && SAFE_DIAGNOSTIC_CODE_PATTERN.test(issue.code) ? issue.code : undefined;
+      const translatedCode =
+        typeof issue.message === 'string' && issue.message.startsWith('@') ? issue.message.slice(1) : undefined;
+      const validatorCode =
+        explicitCode ??
         (translatedCode && SAFE_DIAGNOSTIC_CODE_PATTERN.test(translatedCode) ? translatedCode : undefined);
       const field = typeof issue.field === 'string' && SAFE_FIELD_PATTERN.test(issue.field) ? issue.field : undefined;
       const pointer = lowCardinalityPointer(issue.pointer);
-      const lineageParts = (['formConfig', 'dataModel', 'angularComponents', 'layout'] as const).flatMap((key) => {
+      const lineageParts = (['formConfig', 'dataModel', 'angularComponents', 'layout'] as const).flatMap(key => {
         const path = issue.lineagePaths?.[key];
         if (!Array.isArray(path)) return [];
         const lineagePointer = lowCardinalityPointer(getJSONPointerByArrayPaths(path));
@@ -3045,22 +3167,23 @@ export class RecordValidation {
     result: RecordValidationResult,
     progress: ResolutionProgress,
     rawDurationMs: number,
-    timing?: ValidationPerformance,
+    timing?: ValidationPerformance
   ): void {
     const requestId = safeRequestId(request.requestId);
     const diagnosticCodes = result.diagnostics
-      .map((item) => item.code)
-      .filter((code) => SAFE_DIAGNOSTIC_CODE_PATTERN.test(code))
+      .map(item => item.code)
+      .filter(code => SAFE_DIAGNOSTIC_CODE_PATTERN.test(code))
       .slice(0, 128);
-    const configurationIdentities = result.diagnostics.slice(0, 128).flatMap((diagnostic) => {
+    const configurationIdentities = result.diagnostics.slice(0, 128).flatMap(diagnostic => {
       if (!SAFE_DIAGNOSTIC_CODE_PATTERN.test(diagnostic.code)) return [];
       const expressionName =
         typeof diagnostic.expressionName === 'string' && SAFE_FIELD_PATTERN.test(diagnostic.expressionName)
           ? diagnostic.expressionName
           : undefined;
-      const field = typeof diagnostic.field === 'string' && SAFE_FIELD_PATTERN.test(diagnostic.field)
-        ? diagnostic.field
-        : undefined;
+      const field =
+        typeof diagnostic.field === 'string' && SAFE_FIELD_PATTERN.test(diagnostic.field)
+          ? diagnostic.field
+          : undefined;
       const pointer = lowCardinalityPointer(diagnostic.pointer);
       return [
         {
@@ -3075,40 +3198,43 @@ export class RecordValidation {
     const diagnosticCodeSet = new Set(diagnosticCodes);
     const blockingErrorCount = result.status === 'resolved' ? result.blockingErrors.length : 0;
     const advisoryErrorCount = result.status === 'resolved' ? result.advisoryErrors.length : 0;
-    const diagnosticIdentities = result.status === 'resolved'
-      ? [
-        ...configurationIdentities,
-        ...this.validatorFailureIdentities(result.blockingErrors, 'blocking-validator'),
-        ...this.validatorFailureIdentities(result.advisoryErrors, 'advisory-validator'),
-      ].slice(0, 128)
-      : configurationIdentities;
+    const diagnosticIdentities =
+      result.status === 'resolved'
+        ? [
+            ...configurationIdentities,
+            ...this.validatorFailureIdentities(result.blockingErrors, 'blocking-validator'),
+            ...this.validatorFailureIdentities(result.advisoryErrors, 'advisory-validator'),
+          ].slice(0, 128)
+        : configurationIdentities;
     const timeoutKind: RecordValidationTimeoutKind = diagnosticCodeSet.has(
-        RECORD_VALIDATION_DIAGNOSTIC_CODES.blockingTimeout,
-      )
+      RECORD_VALIDATION_DIAGNOSTIC_CODES.blockingTimeout
+    )
       ? 'blocking'
       : diagnosticCodeSet.has(RECORD_VALIDATION_DIAGNOSTIC_CODES.advisoryTimeout)
-      ? 'advisory'
-      : 'none';
-    const requestRejected = [...diagnosticCodeSet].some((code) => requestRejectionCodes.has(code));
+        ? 'advisory'
+        : 'none';
+    const requestRejected = [...diagnosticCodeSet].some(code => requestRejectionCodes.has(code));
     const configurationDiagnosticCount = result.diagnostics.filter(
-      (diagnostic) =>
+      diagnostic =>
         SAFE_DIAGNOSTIC_CODE_PATTERN.test(diagnostic.code) &&
         !requestRejectionCodes.has(diagnostic.code) &&
         diagnostic.code !== RECORD_VALIDATION_DIAGNOSTIC_CODES.blockingTimeout &&
         diagnostic.code !== RECORD_VALIDATION_DIAGNOSTIC_CODES.advisoryTimeout &&
-        diagnostic.code !== RECORD_VALIDATION_DIAGNOSTIC_CODES.requestParameterDropped,
+        diagnostic.code !== RECORD_VALIDATION_DIAGNOSTIC_CODES.requestParameterDropped
     ).length;
-    const outcome: RecordValidationOutcome = timeoutKind === 'blocking'
-      ? 'timed-out'
-      : requestRejected
-      ? 'request-rejected'
-      : configurationDiagnosticCount > 0 && result.diagnostics.some((item) => item.severity === 'error')
-      ? 'configuration-error'
-      : blockingErrorCount > 0
-      ? 'invalid'
-      : 'valid';
+    const outcome: RecordValidationOutcome =
+      timeoutKind === 'blocking'
+        ? 'timed-out'
+        : requestRejected
+          ? 'request-rejected'
+          : configurationDiagnosticCount > 0 && result.diagnostics.some(item => item.severity === 'error')
+            ? 'configuration-error'
+            : blockingErrorCount > 0
+              ? 'invalid'
+              : 'valid';
     const durationMs = Number.isFinite(rawDurationMs) && rawDurationMs >= 0 ? rawDurationMs : 0;
-    const wouldBlock = outcome === 'invalid' ||
+    const wouldBlock =
+      outcome === 'invalid' ||
       outcome === 'request-rejected' ||
       outcome === 'configuration-error' ||
       outcome === 'timed-out';
@@ -3116,8 +3242,8 @@ export class RecordValidation {
     const operation = diagnosticCodeSet.has(RECORD_VALIDATION_DIAGNOSTIC_CODES.operationUnknown)
       ? UNKNOWN_OPERATION_DIMENSION
       : diagnosticCodeSet.has(RECORD_VALIDATION_DIAGNOSTIC_CODES.operationMalformed)
-      ? MALFORMED_OPERATION_DIMENSION
-      : (result.effectiveOperation ?? progress.operation);
+        ? MALFORMED_OPERATION_DIMENSION
+        : (result.effectiveOperation ?? progress.operation);
     const metric: RecordValidationResolutionMetric = Object.freeze({
       ...(requestId ? { requestId } : {}),
       ...(progress.recordType ? { recordType: progress.recordType } : {}),
@@ -3136,7 +3262,7 @@ export class RecordValidation {
       timeoutKind,
       configurationDiagnosticCount,
       diagnosticCodes: Object.freeze([...diagnosticCodes]),
-      diagnosticIdentities: Object.freeze(diagnosticIdentities.map((identity) => Object.freeze(identity))),
+      diagnosticIdentities: Object.freeze(diagnosticIdentities.map(identity => Object.freeze(identity))),
     });
     this.emitOpenTelemetry(metric);
     if (timing) this.emitPerformanceDiagnostics(metric, timing);
@@ -3167,9 +3293,10 @@ export class RecordValidation {
     try {
       const logger = this.logger;
       const level = logger.level ?? this.input.config.log?.level;
-      const verboseEnabled = isPinoLogger(logger) && typeof logger.isLevelEnabled === 'function'
-        ? logger.isLevelEnabled('verbose')
-        : level === 'verbose' || level === 'trace' || level === 'silly';
+      const verboseEnabled =
+        isPinoLogger(logger) && typeof logger.isLevelEnabled === 'function'
+          ? logger.isLevelEnabled('verbose')
+          : level === 'verbose' || level === 'trace' || level === 'silly';
       if (verboseEnabled) return new ValidationPerformance(this.input.sanitizerState?.() ?? 'cold');
     } catch {
       // Diagnostic setup must never affect validation.
@@ -3197,12 +3324,12 @@ export class RecordValidation {
           deadline_overrun_ms: timing.deadlineOverrunMs,
           ...(timeout
             ? {
-              last_completed_step: timeout.lastCompletedStep ?? 'none',
-              safe_persistence_candidate: timeout.safePersistenceCandidate,
-              // The shared DOM window can be ready before a module creates its local purifier.
-              sanitizer_state_at_start: timing.sanitizerStateAtStart,
-              event_loop_delay_estimate_ms: timerDriftMs,
-            }
+                last_completed_step: timeout.lastCompletedStep ?? 'none',
+                safe_persistence_candidate: timeout.safePersistenceCandidate,
+                // The shared DOM window can be ready before a module creates its local purifier.
+                sanitizer_state_at_start: timing.sanitizerStateAtStart,
+                event_loop_delay_estimate_ms: timerDriftMs,
+              }
             : {}),
         });
       } catch {

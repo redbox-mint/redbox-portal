@@ -6,16 +6,14 @@ import { normalizePersistenceField } from '../scalars';
 import { ObjectId } from 'mongodb';
 import { assertJsonValue } from '../cache/validation';
 import { PersistenceError } from '../errors';
-import type { DefinitionValues, Definition } from './ReferenceRepositories';
+import {
+  formEditorOverride,
+  formEditorOverrideKey,
+  type DefinitionValues,
+  type Definition,
+} from './ReferenceRepositories';
 export type ReferenceCollection =
-  | 'themeconfig'
-  | 'form'
-  | 'recordtype'
-  | 'workflowstep'
-  | 'dashboardtype'
-  | 'report'
-  | 'namedquery'
-  | 'workspacetype';
+  'themeconfig' | 'form' | 'recordtype' | 'workflowstep' | 'dashboardtype' | 'report' | 'namedquery' | 'workspacetype';
 interface Field {
   type: 'string' | 'boolean' | 'json' | 'id';
   required?: boolean;
@@ -220,7 +218,8 @@ export const referenceFields: Record<ReferenceCollection, Record<string, Field>>
       default: false,
     },
     relatedRecordFilters: {
-      type: 'string', nullable: true,
+      type: 'string',
+      nullable: true,
     },
   },
   workspacetype: {
@@ -255,14 +254,14 @@ export function referenceId(value: unknown): ObjectId {
   } catch {
     throw new PersistenceError(
       'invalid-reference',
-      'Reference identities must be the existing 24-character lowercase hexadecimal strings.'
+      'Reference identities must be the existing 24-character lowercase hexadecimal strings.',
     );
   }
 }
 export function encodeReference(
   collection: ReferenceCollection,
   input: DefinitionValues,
-  update = false
+  update = false,
 ): DefinitionValues {
   const values = suppliedDataProperties(input, 'invalid-reference');
   assertPlainReferenceData(values);
@@ -270,14 +269,15 @@ export function encodeReference(
   const invalid = (field: string): never => {
     throw new PersistenceError(
       update ? 'E_INVALID_VALUES_TO_SET' : 'E_INVALID_NEW_RECORD',
-      `Invalid reference field: ${field}.`
+      `Invalid reference field: ${field}.`,
     );
   };
   if (collection === 'namedquery') {
     if (values.source != null && !['graphql', 'database'].includes(String(values.source))) invalid('source');
     if (!update && values.source !== 'graphql') {
       for (const field of ['mongoQuery', 'queryParams', 'collectionName', 'resultObjectMapping'])
-        if (typeof values[field] !== 'string' || !values[field]) throw new PersistenceError('E_INVALID_NEW_RECORD', field + ' is required for a database named query');
+        if (typeof values[field] !== 'string' || !values[field])
+          throw new PersistenceError('E_INVALID_NEW_RECORD', field + ' is required for a database named query');
     }
   }
   for (const [field, spec] of Object.entries(referenceFields[collection])) {
@@ -307,11 +307,11 @@ export function encodeReference(
     )
       throw new PersistenceError(
         'invalid-reference',
-        'Use explicit reference relationship operations and string IDs; raw identity or association writes are unsupported.'
+        'Use explicit reference relationship operations and string IDs; raw identity or association writes are unsupported.',
       );
     throw new PersistenceError(
       'invalid-reference',
-      `Undeclared reference field: ${field}. Add it to the Prisma contract before writing it.`
+      `Undeclared reference field: ${field}. Add it to the Prisma contract before writing it.`,
     );
   }
   if (!update) {
@@ -332,14 +332,14 @@ function assertPlainReferenceData(value: unknown): void {
   } catch {
     throw new PersistenceError(
       'invalid-reference',
-      'Reference data contains unsupported BSON or non-JSON values. Review the stored data and migrate institution extensions before startup;, inventory the raw fields and migrate them explicitly before selecting prisma. Reads never rewrite data. See p3-r-operations.md.'
+      'Reference data contains unsupported BSON or non-JSON values. Review the stored data and migrate institution extensions before startup;, inventory the raw fields and migrate them explicitly before selecting prisma. Reads never rewrite data. See p3-r-operations.md.',
     );
   }
 }
 export function decodeReference<T extends Definition>(
   collection: ReferenceCollection,
   row: DefinitionValues | null,
-  fromModel = false
+  fromModel = false,
 ): T | null {
   if (!row) return null;
   const result: DefinitionValues = {};
@@ -348,7 +348,7 @@ export function decodeReference<T extends Definition>(
   else
     throw new PersistenceError(
       'invalid-reference',
-      'Reference data has an unsupported physical identity; inspect the collection without rewriting it.'
+      'Reference data has an unsupported physical identity; inspect the collection without rewriting it.',
     );
   for (const [field, value] of Object.entries(row)) {
     // Only the physical _id may identify a row for subsequent writes or removal.
@@ -356,7 +356,7 @@ export function decodeReference<T extends Definition>(
     if (['__proto__', 'prototype', 'constructor'].includes(field))
       throw new PersistenceError(
         'invalid-reference',
-        'Unsupported stored reference field; inspect and migrate it explicitly.'
+        'Unsupported stored reference field; inspect and migrate it explicitly.',
       );
     if (field === 'createdAt' || field === 'updatedAt') result[field] = value;
     else if (Object.hasOwn(referenceFields[collection], field)) {
@@ -368,13 +368,26 @@ export function decodeReference<T extends Definition>(
         if (value !== null && !(value instanceof ObjectId))
           throw new PersistenceError(
             'invalid-reference',
-            'Reference data has an unsupported physical relationship; inspect the collection without rewriting it.'
+            'Reference data has an unsupported physical relationship; inspect the collection without rewriting it.',
           );
         result[field] = value === null ? null : value.toHexString();
       } else result[field] = value;
     } else result[field] = value;
   }
   assertPlainReferenceData(result);
+  if (collection === 'form') {
+    const configuration = result.configuration;
+    if (
+      configuration &&
+      typeof configuration === 'object' &&
+      !Array.isArray(configuration) &&
+      Object.hasOwn(configuration, formEditorOverrideKey)
+    ) {
+      const { [formEditorOverrideKey]: overridden, ...form } = configuration as Record<string, unknown>;
+      result.configuration = form;
+      if (overridden === true) Object.defineProperty(result, formEditorOverride, { value: true });
+    }
+  }
   return result as T;
 }
 export const referenceOperation = <T>(operation: () => Promise<T>): Promise<T> =>
@@ -382,5 +395,5 @@ export const referenceOperation = <T>(operation: () => Promise<T>): Promise<T> =
     operation,
     'reference-operation',
     'Reference operation failed. Check datastore availability and permissions.',
-    'A reference definition with this key already exists.'
+    'A reference definition with this key already exists.',
   );

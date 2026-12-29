@@ -1,3 +1,4 @@
+import { FormConfigEditor, type FormConfigEditorInput } from '../../forms/FormConfigEditor';
 import { gridError } from '../../record-graphql/catalogue';
 import { savedGridRepository } from '../../queries/savedGrid';
 import { Services as Fields } from '../../queries/FieldDescriptions';
@@ -254,6 +255,8 @@ export function portalReferencePlan(
       (value): value is RecordValidation => value instanceof RecordValidation,
       () => ({
         config: { ...config, validators },
+        isDisabledVocabularyChoice: (brand, reference, value) =>
+          vocabulary.get().isHistoricalChoice(brand, reference, value),
         log,
         vocabulary: {
           getEntries: (...args) => vocabulary.get().getEntries(...args),
@@ -277,7 +280,7 @@ export function portalReferencePlan(
     );
   const forms: PortalDomainPlan<ConstructorParameters<typeof Forms>[0], Forms> = portalDomain(
     'forms',
-    ['recordTypes', 'workflowSteps', 'recordValidation', 'vocabulary'],
+    ['recordTypes', 'workflowSteps', 'recordValidation', 'vocabulary', 'translation'],
     (input: ConstructorParameters<typeof Forms>[0]) => new Forms(input),
     noDomainResources,
     (value): value is Forms => value instanceof Forms,
@@ -320,7 +323,7 @@ export function portalReferencePlan(
       },
       formRegistry: () => ({ ...ports.formRegistry }),
       defaultBrand: () => branding.get().getDefault(),
-      translate: (key, brand) => translation.get().t(key, undefined, 'en', brand),
+      translate: (key, brand) => translation.get().formDefault(key, brand),
     })
   );
   const registry = new RecordContractContributorRegistry([
@@ -489,6 +492,37 @@ export function portalReferencePlan(
       };
     },
   });
+  const formConfig = portalDomain(
+    'formConfigEditor',
+    ['forms', 'recordValidation', 'translation', 'vocabulary'],
+    (input: FormConfigEditorInput) => new FormConfigEditor(input),
+    noDomainResources,
+    (value): value is FormConfigEditor => value instanceof FormConfigEditor,
+    () => ({
+      repository: refs(),
+      forms: forms.get(),
+      validation: validation.get(),
+      reusableFormDefinitions: config.reusableFormDefinitions,
+      lookupConfig: config.vocab,
+      validators: validators.definitions,
+      vocabulary: {
+        getEntries: (...args) => vocabulary.get().getEntries(...args),
+        defaultBrand: () => branding.get().getDefault().name,
+        list: async (brandId, includeCounts) => {
+          const repository = getVocabularyRepositories(owner);
+          const rows = await repository.listVocabularies({ branding: brandId }, { sort: 'name ASC' });
+          return Promise.all(rows.map(async ({ id, name, slug }) => ({
+            id, name, slug,
+            ...(includeCounts ? { count: await repository.countEntries({ vocabulary: id, historical: false }) } : {}),
+          })));
+        },
+      },
+      translationExists: (key, locale, brand) => translation.get().exists(key, locale, brand),
+      translate: (key, locale, brand, parameters) =>
+        translation.get().t(key, { ...parameters, nsSeparator: false }, locale, brand),
+      log,
+    })
+  );
   const queries: PortalDomainPlan<import('../../queries/NamedQueries').NamedQueriesInput, Queries.NamedQueryService> = portalDomain(
     'namedQueries',
     ['appConfigs'],
@@ -575,6 +609,7 @@ export function portalReferencePlan(
     vocabulary,
     validation,
     forms,
+    formConfig,
     schema,
     dashboardConfig,
     dashboards,
@@ -747,6 +782,7 @@ export function portalReferencePlan(
     types,
     workflows,
     forms,
+    formConfig,
     validation,
     sanitizer,
     logos,

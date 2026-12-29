@@ -1,4 +1,13 @@
 import {
+  evaluateRequiredWhen,
+  isActiveRequiredRule,
+  type RequiredConditionResult,
+} from '@researchdatabox/sails-ng-common';
+import { requiredConditionSources } from './RequiredConditionSources';
+import {
+  choiceSelectionCodes,
+  disabledChoiceCodes,
+  checkboxTreeSelectionKeys,
   CheckboxDetailFieldOutline,
   checkboxDetailFields,
   checkboxDetailsOptionPath,
@@ -120,6 +129,8 @@ import {
   ValidatorsSupport,
   WorkspaceFieldComponentDefinitionOutline,
   WorkspaceFormComponentDefinitionOutline,
+  currentFormValidatorExpression,
+  isAdvisoryOnlyValidator,
 } from '@researchdatabox/sails-ng-common';
 import { DataValueFormConfigVisitor } from '../visitor/data-value.visitor';
 import { cloneDeep as _cloneDeep, get as _get, isEqual as _isEqual } from 'lodash';
@@ -140,6 +151,7 @@ export type FormValueTransformation = RichHtmlSanitizedTransformation;
 export interface ValidatorFormConfigResult {
   readonly summaries: readonly FormValidatorSummaryErrors[];
   readonly transformations: readonly FormValueTransformation[];
+  readonly requiredConditions?: readonly Omit<RequiredConditionResult, 'pass'>[];
 }
 
 type ValidatorFormConfigOptions = {
@@ -155,6 +167,8 @@ type ValidatorFormConfigOptions = {
   /** Traverse schema-owned values for transformations without executing validators. */
   transformationOnly?: boolean;
   previousMetadata?: Readonly<Record<string, unknown>>;
+  requiredConditionContext?: { roles: ReadonlySet<string>; metadata: Readonly<Record<string, unknown>> };
+  isDisabledVocabularyChoice?: (reference: string, value: string) => Promise<boolean>;
 };
 
 export interface HtmlValidationInput {
@@ -166,14 +180,9 @@ type CheckboxVocabularyInspectionOptions = Pick<
   'form' | 'enabledValidationGroups' | 'excludedOnlyValidationGroups' | 'previousMetadata' | 'checkDeadline'
 >;
 
-type CheckboxArchiveField =
-  & {
-    readonly path: string[];
-  }
-  & (
-    | { readonly selectable: ReadonlySet<string> }
-    | { readonly nested: readonly CheckboxArchiveField[] }
-  );
+type CheckboxArchiveField = {
+  readonly path: string[];
+} & ({ readonly selectable: ReadonlySet<string> } | { readonly nested: readonly CheckboxArchiveField[] });
 
 function isSelectableCheckboxOption(option: CheckboxWithDetailsOption, enabled?: string[] | null): boolean {
   return !option.disabled && !option.historical && (!Array.isArray(enabled) || enabled.includes(option.value));
@@ -181,8 +190,9 @@ function isSelectableCheckboxOption(option: CheckboxWithDetailsOption, enabled?:
 
 function editableCheckboxDetail(field: CheckboxDetailFieldOutline): boolean {
   const model = field.model?.config;
-  return !!field.name && !!model && !model.disabled && !field.component.config?.disabled &&
-    !field.layout?.config?.disabled;
+  return (
+    !!field.name && !!model && !model.disabled && !field.component.config?.disabled && !field.layout?.config?.disabled
+  );
 }
 
 function rowFingerprint(value: unknown): string | undefined {
@@ -196,9 +206,9 @@ function rowFingerprint(value: unknown): string | undefined {
 function archiveFingerprint(
   value: unknown,
   fields: readonly CheckboxArchiveField[],
-  checkDeadline: () => void,
+  checkDeadline: () => void
 ): string | undefined {
-  const archived = fields.flatMap((field) => {
+  const archived = fields.flatMap(field => {
     checkDeadline();
     const { path } = field;
     const rows: unknown = path.length ? _get(value, path) : value;
@@ -206,13 +216,15 @@ function archiveFingerprint(
     if ('nested' in field) {
       // Keep each nested row's evidence together, independently of its index.
       // The inner validator still claims and validates those rows individually.
-      const nested = rows.map((row) => archiveFingerprint(row, field.nested, checkDeadline))
-        .filter((fingerprint) => fingerprint !== undefined)
+      const nested = rows
+        .map(row => archiveFingerprint(row, field.nested, checkDeadline))
+        .filter(fingerprint => fingerprint !== undefined)
         .sort();
       return nested.length > 0 ? [{ path, evidence: nested }] : [];
     }
-    const selections = rows.filter((row) => typeof row?.value === 'string' && !field.selectable.has(row.value))
-      .sort((a, b) => a.value < b.value ? -1 : a.value > b.value ? 1 : 0);
+    const selections = rows
+      .filter(row => typeof row?.value === 'string' && !field.selectable.has(row.value))
+      .sort((a, b) => (a.value < b.value ? -1 : a.value > b.value ? 1 : 0));
     return selections.length > 0 ? [{ path, evidence: selections }] : [];
   });
   return archived.length > 0 ? rowFingerprint(archived) : undefined;
@@ -223,7 +235,7 @@ function priorRepeatableRows(
   values: unknown[],
   previous: unknown,
   getArchiveFields: () => CheckboxArchiveField[],
-  checkDeadline: () => void,
+  checkDeadline: () => void
 ): Map<number, unknown> {
   const matched = new Map<number, unknown>();
   if (!Array.isArray(previous)) return matched;
@@ -235,7 +247,7 @@ function priorRepeatableRows(
   const indexUnclaimed = (
     rows: unknown[],
     isClaimed: (index: number) => boolean,
-    fingerprint: (row: unknown) => string | undefined,
+    fingerprint: (row: unknown) => string | undefined
   ): Map<string, number[]> => {
     const indexed = new Map<string, number[]>();
     for (const [index, value] of rows.entries()) {
@@ -256,7 +268,7 @@ function priorRepeatableRows(
   }
   if (matched.size === values.length) return matched;
 
-  const unclaimedByValue = indexUnclaimed(previous, (index) => claimed.has(index), rowFingerprint);
+  const unclaimedByValue = indexUnclaimed(previous, index => claimed.has(index), rowFingerprint);
   for (const [index, value] of values.entries()) {
     checkDeadline();
     if (matched.has(index)) continue;
@@ -270,8 +282,8 @@ function priorRepeatableRows(
   const fields = getArchiveFields();
   if (fields.length > 0) {
     const fingerprint = (row: unknown) => archiveFingerprint(row, fields, checkDeadline);
-    const previousArchives = indexUnclaimed(previous, (index) => claimed.has(index), fingerprint);
-    const submittedArchives = indexUnclaimed(values, (index) => matched.has(index), fingerprint);
+    const previousArchives = indexUnclaimed(previous, index => claimed.has(index), fingerprint);
+    const submittedArchives = indexUnclaimed(values, index => matched.has(index), fingerprint);
     for (const [key, indices] of submittedArchives) {
       checkDeadline();
       const priors = previousArchives.get(key);
@@ -317,6 +329,7 @@ interface PriorRepeatableRow {
  * Specify which validators are run by providing enabledValidationGroups.
  */
 export class ValidatorFormConfigVisitor extends FormConfigVisitor {
+  private isDisabledVocabularyChoice?: ValidatorFormConfigOptions['isDisabledVocabularyChoice'];
   private validatorSupport: ValidatorsSupport;
 
   private form: FormConfigOutline;
@@ -334,10 +347,13 @@ export class ValidatorFormConfigVisitor extends FormConfigVisitor {
   private transformations: FormValueTransformation[];
 
   private formPathHelper: FormPathHelper;
+  private requiredConditions: Omit<RequiredConditionResult, 'pass'>[] = [];
+  private conditionSources?: ReturnType<typeof requiredConditionSources>;
+  private conditionContext?: ValidatorFormConfigOptions['requiredConditionContext'];
 
   constructor(
     logger: ILogger,
-    private readonly html: HtmlValidationInput,
+    private readonly html: HtmlValidationInput
   ) {
     super(logger);
 
@@ -368,7 +384,7 @@ export class ValidatorFormConfigVisitor extends FormConfigVisitor {
     const result = await this.startWithResult(options);
     return [
       ...result.summaries,
-      ...result.transformations.map((transformation) => _cloneDeep(transformation.advisorySummary)),
+      ...result.transformations.map(transformation => _cloneDeep(transformation.advisorySummary)),
     ];
   }
 
@@ -392,6 +408,9 @@ export class ValidatorFormConfigVisitor extends FormConfigVisitor {
     this.formPathHelper.reset();
 
     this.form = options.form;
+    this.requiredConditions = [];
+    this.conditionSources = undefined;
+    this.conditionContext = options.requiredConditionContext;
 
     // use the first non-null, non-undefined value - empty array is a valid value
     this.enabledValidationGroups = options.enabledValidationGroups ?? this.form.enabledValidationGroups ?? ['all'];
@@ -404,6 +423,7 @@ export class ValidatorFormConfigVisitor extends FormConfigVisitor {
     this.transformationOnly = options.transformationOnly === true;
     this.previousMetadata = options.previousMetadata;
     this.priorRow = undefined;
+    this.isDisabledVocabularyChoice = options.isDisabledVocabularyChoice;
 
     this.validationErrors = [];
     this.transformations = [];
@@ -412,7 +432,8 @@ export class ValidatorFormConfigVisitor extends FormConfigVisitor {
 
     return {
       summaries: [...this.validationErrors],
-      transformations: this.transformations.map((transformation) => ({
+      ...(this.requiredConditions.length ? { requiredConditions: this.requiredConditions } : {}),
+      transformations: this.transformations.map(transformation => ({
         ...transformation,
         dataModelPath: [...transformation.dataModelPath],
         advisorySummary: _cloneDeep(transformation.advisorySummary),
@@ -427,7 +448,7 @@ export class ValidatorFormConfigVisitor extends FormConfigVisitor {
       // Visit children
       await this.formPathHelper.acceptFormPath(
         componentDefinition,
-        this.formPathHelper.lineagePathsForFormConfigComponentDefinition(componentDefinition, index),
+        this.formPathHelper.lineagePathsForFormConfigComponentDefinition(componentDefinition, index)
       );
     }
 
@@ -444,13 +465,13 @@ export class ValidatorFormConfigVisitor extends FormConfigVisitor {
   /* SimpleInput */
 
   override async visitSimpleInputFieldComponentDefinition(
-    _item: SimpleInputFieldComponentDefinitionOutline,
+    _item: SimpleInputFieldComponentDefinitionOutline
   ): Promise<void> {}
 
   override async visitSimpleInputFieldModelDefinition(_item: SimpleInputFieldModelDefinitionOutline): Promise<void> {}
 
   override async visitSimpleInputFormComponentDefinition(
-    item: SimpleInputFormComponentDefinitionOutline,
+    item: SimpleInputFormComponentDefinitionOutline
   ): Promise<void> {
     await this.acceptFormComponentDefinition(item);
   }
@@ -466,11 +487,11 @@ export class ValidatorFormConfigVisitor extends FormConfigVisitor {
   /* Related object data */
 
   override async visitRelatedObjectDataFieldComponentDefinition(
-    _item: RelatedObjectDataFieldComponentDefinitionOutline,
+    _item: RelatedObjectDataFieldComponentDefinitionOutline
   ): Promise<void> {}
 
   override async visitRelatedObjectDataFormComponentDefinition(
-    item: RelatedObjectDataFormComponentDefinitionOutline,
+    item: RelatedObjectDataFormComponentDefinitionOutline
   ): Promise<void> {
     await this.acceptFormComponentDefinition(item);
   }
@@ -478,13 +499,13 @@ export class ValidatorFormConfigVisitor extends FormConfigVisitor {
   /* Repeatable  */
 
   override async visitRepeatableFieldComponentDefinition(
-    _item: RepeatableFieldComponentDefinitionOutline,
+    _item: RepeatableFieldComponentDefinitionOutline
   ): Promise<void> {}
 
   override async visitRepeatableFieldModelDefinition(_item: RepeatableFieldModelDefinitionOutline): Promise<void> {}
 
   override async visitRepeatableElementFieldLayoutDefinition(
-    _item: RepeatableElementFieldLayoutDefinitionOutline,
+    _item: RepeatableElementFieldLayoutDefinitionOutline
   ): Promise<void> {}
 
   override async visitRepeatableFormComponentDefinition(item: RepeatableFormComponentDefinitionOutline): Promise<void> {
@@ -529,7 +550,7 @@ export class ValidatorFormConfigVisitor extends FormConfigVisitor {
       scope.values,
       scope.parent ? this.previousValue(scope.path, scope.parent) : _get(this.previousMetadata, scope.path),
       () => this.repeatableCheckboxArchiveFields(scope.template),
-      this.checkDeadline,
+      this.checkDeadline
     );
     const value = scope.matched.get(index);
     const relativePath = dataPath.slice(scope.path.length + 1);
@@ -538,7 +559,7 @@ export class ValidatorFormConfigVisitor extends FormConfigVisitor {
 
   private repeatableCheckboxArchiveFields(
     definition: FormComponentDefinitionOutline,
-    parent: string[] = [],
+    parent: string[] = []
   ): CheckboxArchiveField[] {
     const path = [...parent, ...FormPathHelper.metadataTokensForComponent(definition)];
     const component = definition.component;
@@ -546,23 +567,28 @@ export class ValidatorFormConfigVisitor extends FormConfigVisitor {
       const config = component.config as CheckboxWithDetailsFieldComponentConfigOutline | undefined;
       // A failed lookup cannot supply evidence that a particular code is archival.
       if (
-        definition.model?.config?.disabled || definition.layout?.config?.disabled ||
-        config?.disabled || (config?.vocabRef && config.options === undefined)
-      ) return [];
+        definition.model?.config?.disabled ||
+        definition.layout?.config?.disabled ||
+        config?.disabled ||
+        (config?.vocabRef && config.options === undefined)
+      )
+        return [];
       const selectable = new Set(
         (config?.options ?? [])
-          .filter((option) => isSelectableCheckboxOption(option, config?.enabledOptionValues))
-          .map((option) => option.value),
+          .filter(option => isSelectableCheckboxOption(option, config?.enabledOptionValues))
+          .map(option => option.value)
       );
       return [{ path, selectable }];
     }
     // Recurse only through schema-owned fields. Other metadata is opaque.
-    const config = component.config as {
-      componentDefinitions?: FormComponentDefinitionOutline[];
-      tabs?: FormComponentDefinitionOutline[];
-      panels?: FormComponentDefinitionOutline[];
-      elementTemplate?: FormComponentDefinitionOutline;
-    } | undefined;
+    const config = component.config as
+      | {
+          componentDefinitions?: FormComponentDefinitionOutline[];
+          tabs?: FormComponentDefinitionOutline[];
+          panels?: FormComponentDefinitionOutline[];
+          elementTemplate?: FormComponentDefinitionOutline;
+        }
+      | undefined;
     switch (component.class) {
       case 'RepeatableComponent': {
         const nested = config?.elementTemplate ? this.repeatableCheckboxArchiveFields(config.elementTemplate) : [];
@@ -572,13 +598,11 @@ export class ValidatorFormConfigVisitor extends FormConfigVisitor {
       case 'QuestionTreeComponent':
       case 'TabContentComponent':
       case 'AccordionPanelComponent':
-        return (config?.componentDefinitions ?? []).flatMap((child) =>
-          this.repeatableCheckboxArchiveFields(child, path)
-        );
+        return (config?.componentDefinitions ?? []).flatMap(child => this.repeatableCheckboxArchiveFields(child, path));
       case 'TabComponent':
-        return (config?.tabs ?? []).flatMap((child) => this.repeatableCheckboxArchiveFields(child, path));
+        return (config?.tabs ?? []).flatMap(child => this.repeatableCheckboxArchiveFields(child, path));
       case 'AccordionComponent':
-        return (config?.panels ?? []).flatMap((child) => this.repeatableCheckboxArchiveFields(child, path));
+        return (config?.panels ?? []).flatMap(child => this.repeatableCheckboxArchiveFields(child, path));
       default:
         return [];
     }
@@ -596,9 +620,10 @@ export class ValidatorFormConfigVisitor extends FormConfigVisitor {
         ? (parentValue as Record<string, unknown>)[name]
         : parentValue;
     if (model) {
-      const config = model.config && typeof model.config === 'object' && !Array.isArray(model.config)
-        ? (model.config as Record<string, unknown>)
-        : {};
+      const config =
+        model.config && typeof model.config === 'object' && !Array.isArray(model.config)
+          ? (model.config as Record<string, unknown>)
+          : {};
       model.config = config;
       config.value = value;
     }
@@ -620,27 +645,27 @@ export class ValidatorFormConfigVisitor extends FormConfigVisitor {
   /* Validation Summary */
 
   override async visitValidationSummaryFieldComponentDefinition(
-    _item: ValidationSummaryFieldComponentDefinitionOutline,
+    _item: ValidationSummaryFieldComponentDefinitionOutline
   ): Promise<void> {}
 
   override async visitValidationSummaryFormComponentDefinition(
-    item: ValidationSummaryFormComponentDefinitionOutline,
+    item: ValidationSummaryFormComponentDefinitionOutline
   ): Promise<void> {
     await this.acceptFormComponentDefinition(item);
   }
 
   override async visitSuggestedValidationSummaryFieldComponentDefinition(
-    _item: SuggestedValidationSummaryFieldComponentDefinitionOutline,
+    _item: SuggestedValidationSummaryFieldComponentDefinitionOutline
   ): Promise<void> {}
 
   override async visitSuggestedValidationSummaryFormComponentDefinition(
-    item: SuggestedValidationSummaryFormComponentDefinitionOutline,
+    item: SuggestedValidationSummaryFormComponentDefinitionOutline
   ): Promise<void> {
     await this.acceptFormComponentDefinition(item);
   }
 
   override async visitSaveStatusFieldComponentDefinition(
-    _item: SaveStatusFieldComponentDefinitionOutline,
+    _item: SaveStatusFieldComponentDefinitionOutline
   ): Promise<void> {}
 
   override async visitSaveStatusFormComponentDefinition(item: SaveStatusFormComponentDefinitionOutline): Promise<void> {
@@ -650,17 +675,17 @@ export class ValidatorFormConfigVisitor extends FormConfigVisitor {
   /* Integration Status */
 
   override async visitIntegrationStatusFieldComponentDefinition(
-    _item: IntegrationStatusFieldComponentDefinitionOutline,
+    _item: IntegrationStatusFieldComponentDefinitionOutline
   ): Promise<void> {}
 
   override async visitIntegrationStatusFormComponentDefinition(
-    item: IntegrationStatusFormComponentDefinitionOutline,
+    item: IntegrationStatusFormComponentDefinitionOutline
   ): Promise<void> {
     await this.acceptFormComponentDefinition(item);
   }
 
   override async visitWorkspaceFieldComponentDefinition(
-    _item: WorkspaceFieldComponentDefinitionOutline,
+    _item: WorkspaceFieldComponentDefinitionOutline
   ): Promise<void> {}
 
   override async visitWorkspaceFormComponentDefinition(item: WorkspaceFormComponentDefinitionOutline): Promise<void> {
@@ -674,7 +699,7 @@ export class ValidatorFormConfigVisitor extends FormConfigVisitor {
       // Visit children
       await this.formPathHelper.acceptFormPath(
         componentDefinition,
-        this.formPathHelper.lineagePathsForGroupFieldComponentDefinition(componentDefinition, index),
+        this.formPathHelper.lineagePathsForGroupFieldComponentDefinition(componentDefinition, index)
       );
     }
   }
@@ -692,7 +717,7 @@ export class ValidatorFormConfigVisitor extends FormConfigVisitor {
       // Visit children
       await this.formPathHelper.acceptFormPath(
         componentDefinition,
-        this.formPathHelper.lineagePathsForTabFieldComponentDefinition(componentDefinition, index),
+        this.formPathHelper.lineagePathsForTabFieldComponentDefinition(componentDefinition, index)
       );
     }
   }
@@ -709,7 +734,7 @@ export class ValidatorFormConfigVisitor extends FormConfigVisitor {
     for (const [index, componentDefinition] of (item.config?.panels ?? []).entries()) {
       await this.formPathHelper.acceptFormPath(
         componentDefinition,
-        this.formPathHelper.lineagePathsForAccordionFieldComponentDefinition(componentDefinition, index),
+        this.formPathHelper.lineagePathsForAccordionFieldComponentDefinition(componentDefinition, index)
       );
     }
   }
@@ -721,22 +746,22 @@ export class ValidatorFormConfigVisitor extends FormConfigVisitor {
   }
 
   override async visitAccordionPanelFieldComponentDefinition(
-    item: AccordionPanelFieldComponentDefinitionOutline,
+    item: AccordionPanelFieldComponentDefinitionOutline
   ): Promise<void> {
     for (const [index, componentDefinition] of (item.config?.componentDefinitions ?? []).entries()) {
       await this.formPathHelper.acceptFormPath(
         componentDefinition,
-        this.formPathHelper.lineagePathsForAccordionPanelFieldComponentDefinition(componentDefinition, index),
+        this.formPathHelper.lineagePathsForAccordionPanelFieldComponentDefinition(componentDefinition, index)
       );
     }
   }
 
   override async visitAccordionPanelFieldLayoutDefinition(
-    _item: AccordionPanelFieldLayoutDefinitionOutline,
+    _item: AccordionPanelFieldLayoutDefinitionOutline
   ): Promise<void> {}
 
   override async visitAccordionPanelFormComponentDefinition(
-    item: AccordionPanelFormComponentDefinitionOutline,
+    item: AccordionPanelFormComponentDefinitionOutline
   ): Promise<void> {
     await this.acceptFormComponentDefinition(item);
   }
@@ -744,13 +769,13 @@ export class ValidatorFormConfigVisitor extends FormConfigVisitor {
   /*  Tab Content */
 
   override async visitTabContentFieldComponentDefinition(
-    item: TabContentFieldComponentDefinitionOutline,
+    item: TabContentFieldComponentDefinitionOutline
   ): Promise<void> {
     for (const [index, componentDefinition] of (item.config?.componentDefinitions ?? []).entries()) {
       // Visit children
       await this.formPathHelper.acceptFormPath(
         componentDefinition,
-        this.formPathHelper.lineagePathsForTabContentFieldComponentDefinition(componentDefinition, index),
+        this.formPathHelper.lineagePathsForTabContentFieldComponentDefinition(componentDefinition, index)
       );
     }
   }
@@ -764,7 +789,7 @@ export class ValidatorFormConfigVisitor extends FormConfigVisitor {
   /* Save Button  */
 
   override async visitSaveButtonFieldComponentDefinition(
-    _item: SaveButtonFieldComponentDefinitionOutline,
+    _item: SaveButtonFieldComponentDefinitionOutline
   ): Promise<void> {}
 
   override async visitSaveButtonFormComponentDefinition(item: SaveButtonFormComponentDefinitionOutline): Promise<void> {
@@ -774,21 +799,21 @@ export class ValidatorFormConfigVisitor extends FormConfigVisitor {
   /* Cancel Button  */
 
   override async visitCancelButtonFieldComponentDefinition(
-    _item: CancelButtonFieldComponentDefinitionOutline,
+    _item: CancelButtonFieldComponentDefinitionOutline
   ): Promise<void> {}
 
   override async visitCancelButtonFormComponentDefinition(
-    item: CancelButtonFormComponentDefinitionOutline,
+    item: CancelButtonFormComponentDefinitionOutline
   ): Promise<void> {
     await this.acceptFormComponentDefinition(item);
   }
 
   override async visitDeleteButtonFieldComponentDefinition(
-    _item: DeleteButtonFieldComponentDefinitionOutline,
+    _item: DeleteButtonFieldComponentDefinitionOutline
   ): Promise<void> {}
 
   override async visitDeleteButtonFormComponentDefinition(
-    item: DeleteButtonFormComponentDefinitionOutline,
+    item: DeleteButtonFormComponentDefinitionOutline
   ): Promise<void> {
     await this.acceptFormComponentDefinition(item);
   }
@@ -796,11 +821,11 @@ export class ValidatorFormConfigVisitor extends FormConfigVisitor {
   /* Tab Nav Button  */
 
   override async visitTabNavButtonFieldComponentDefinition(
-    _item: TabNavButtonFieldComponentDefinitionOutline,
+    _item: TabNavButtonFieldComponentDefinitionOutline
   ): Promise<void> {}
 
   override async visitTabNavButtonFormComponentDefinition(
-    item: TabNavButtonFormComponentDefinitionOutline,
+    item: TabNavButtonFormComponentDefinitionOutline
   ): Promise<void> {
     await this.acceptFormComponentDefinition(item);
   }
@@ -822,21 +847,25 @@ export class ValidatorFormConfigVisitor extends FormConfigVisitor {
   /* Checkbox Input */
 
   override async visitCheckboxInputFieldComponentDefinition(
-    _item: CheckboxInputFieldComponentDefinitionOutline,
+    _item: CheckboxInputFieldComponentDefinitionOutline
   ): Promise<void> {}
 
   override async visitCheckboxInputFieldModelDefinition(
-    _item: CheckboxInputFieldModelDefinitionOutline,
+    _item: CheckboxInputFieldModelDefinitionOutline
   ): Promise<void> {}
 
   override async visitCheckboxInputFormComponentDefinition(
-    item: CheckboxInputFormComponentDefinitionOutline,
+    item: CheckboxInputFormComponentDefinitionOutline
   ): Promise<void> {
-    await this.acceptFormComponentDefinition(item);
+    const config = item.component?.config;
+    await this.acceptFormComponentDefinition(
+      item,
+      config?.booleanMode !== true && (await this.onlyRetiredChoices(item, config, config?.options))
+    );
   }
 
   override async visitCheckboxWithDetailsFormComponentDefinition(
-    item: CheckboxWithDetailsFormComponentDefinitionOutline,
+    item: CheckboxWithDetailsFormComponentDefinitionOutline
   ): Promise<void> {
     const config = item.component.config;
     const model = item.model?.config;
@@ -851,8 +880,11 @@ export class ValidatorFormConfigVisitor extends FormConfigVisitor {
     if (Array.isArray(previousRows)) {
       for (const row of previousRows) {
         if (
-          typeof row?.value === 'string' && row.details && typeof row.details === 'object' &&
-          !Array.isArray(row.details) && !stored.has(row.value)
+          typeof row?.value === 'string' &&
+          row.details &&
+          typeof row.details === 'object' &&
+          !Array.isArray(row.details) &&
+          !stored.has(row.value)
         ) {
           stored.set(row.value, row.details);
         }
@@ -860,9 +892,10 @@ export class ValidatorFormConfigVisitor extends FormConfigVisitor {
     }
     if (this.requiredCheckboxVocabs) {
       if (
-        config?.vocabRef && Array.isArray(value) &&
+        config?.vocabRef &&
+        Array.isArray(value) &&
         (this.checkboxLookupHasValidators(item, value) ||
-          value.some((row) => typeof row?.value === 'string' && (!_isEqual(row.details, stored.get(row.value)))))
+          value.some(row => typeof row?.value === 'string' && !_isEqual(row.details, stored.get(row.value))))
       ) {
         this.requiredCheckboxVocabs.add(config.vocabRef);
       }
@@ -882,7 +915,9 @@ export class ValidatorFormConfigVisitor extends FormConfigVisitor {
       });
     };
 
-    this.validationErrors.push(...await this.validateFormComponent(item.name, value, model?.validators, layout?.label));
+    this.validationErrors.push(
+      ...(await this.validateFormComponent(item.name, value, model?.validators, layout?.label))
+    );
     if (!Array.isArray(value)) {
       issue('@validator-error-checkbox-details-shape');
       return;
@@ -898,14 +933,18 @@ export class ValidatorFormConfigVisitor extends FormConfigVisitor {
       // removals or exact preservation of previously persisted details pass.
     }
 
-    const options = new Map((config?.options ?? []).map((option) => [option.value, option]));
+    const options = new Map((config?.options ?? []).map(option => [option.value, option]));
     const selected = new Set<string>();
     for (const [index, row] of value.entries()) {
       this.checkDeadline();
       if (
-        !row || typeof row.value !== 'string' || !row.value.trim() ||
-        !row.details || typeof row.details !== 'object' || Array.isArray(row.details) ||
-        Object.keys(row).some((key) => key !== 'value' && key !== 'details')
+        !row ||
+        typeof row.value !== 'string' ||
+        !row.value.trim() ||
+        !row.details ||
+        typeof row.details !== 'object' ||
+        Array.isArray(row.details) ||
+        Object.keys(row).some(key => key !== 'value' && key !== 'details')
       ) {
         issue('@validator-error-checkbox-details-shape', index);
         continue;
@@ -920,8 +959,8 @@ export class ValidatorFormConfigVisitor extends FormConfigVisitor {
       selected.add(row.value);
 
       const fields = checkboxDetailFields(config, row.value);
-      const configured = new Set(fields.map((field) => field.name));
-      const editable = new Set(fields.filter(editableCheckboxDetail).map((field) => field.name));
+      const configured = new Set(fields.map(field => field.name));
+      const editable = new Set(fields.filter(editableCheckboxDetail).map(field => field.name));
       for (const [name, answer] of Object.entries(row.details)) {
         if (
           (answer !== null && typeof answer !== 'string') ||
@@ -954,13 +993,13 @@ export class ValidatorFormConfigVisitor extends FormConfigVisitor {
         const label = field.layout?.config?.label || field.component.config?.label || name;
         const answer = Object.hasOwn(row.details, name) ? row.details[name] : null;
         this.validationErrors.push(
-          ...await this.validateFormComponent(
+          ...(await this.validateFormComponent(
             name,
             answer,
             field.model?.config?.validators,
             `${label} — ${option.label}`,
-            lineage,
-          ),
+            lineage
+          ))
         );
       }
     }
@@ -968,30 +1007,32 @@ export class ValidatorFormConfigVisitor extends FormConfigVisitor {
 
   private checkboxLookupHasValidators(
     item: CheckboxWithDetailsFormComponentDefinitionOutline,
-    rows: readonly { value?: unknown }[],
+    rows: readonly { value?: unknown }[]
   ): boolean {
-    return this.validatorSupport.isValidatorEnabled(
-      this.form.validationGroups ?? {},
-      this.enabledValidationGroups,
-      { class: 'checkboxWithDetails' },
-    ) || this.enabledValidators(item.model?.config?.validators).length > 0 ||
-      rows.some((row) =>
-        typeof row?.value === 'string' &&
-        checkboxDetailFields(item.component.config, row.value).some((field) =>
-          editableCheckboxDetail(field) && this.enabledValidators(field.model?.config?.validators).length > 0
-        )
-      );
+    return (
+      this.validatorSupport.isValidatorEnabled(this.form.validationGroups ?? {}, this.enabledValidationGroups, {
+        class: 'checkboxWithDetails',
+      }) ||
+      this.enabledValidators(item.model?.config?.validators).length > 0 ||
+      rows.some(
+        row =>
+          typeof row?.value === 'string' &&
+          checkboxDetailFields(item.component.config, row.value).some(
+            field => editableCheckboxDetail(field) && this.enabledValidators(field.model?.config?.validators).length > 0
+          )
+      )
+    );
   }
 
   /* Question Tree */
 
   override async visitQuestionTreeFieldComponentDefinition(
-    item: QuestionTreeFieldComponentDefinitionOutline,
+    item: QuestionTreeFieldComponentDefinitionOutline
   ): Promise<void> {
     for (const [index, componentDefinition] of (item.config?.componentDefinitions ?? []).entries()) {
       await this.formPathHelper.acceptFormPath(
         componentDefinition,
-        this.formPathHelper.lineagePathsForQuestionTreeFieldComponentDefinition(componentDefinition, index),
+        this.formPathHelper.lineagePathsForQuestionTreeFieldComponentDefinition(componentDefinition, index)
       );
     }
   }
@@ -999,7 +1040,7 @@ export class ValidatorFormConfigVisitor extends FormConfigVisitor {
   override async visitQuestionTreeFieldModelDefinition(_item: QuestionTreeFieldModelDefinitionOutline): Promise<void> {}
 
   override async visitQuestionTreeFormComponentDefinition(
-    item: QuestionTreeFormComponentDefinitionOutline,
+    item: QuestionTreeFormComponentDefinitionOutline
   ): Promise<void> {
     await this.acceptFormComponentDefinition(item);
   }
@@ -1007,27 +1048,28 @@ export class ValidatorFormConfigVisitor extends FormConfigVisitor {
   /* Checkbox Tree */
 
   override async visitCheckboxTreeFieldComponentDefinition(
-    _item: CheckboxTreeFieldComponentDefinitionOutline,
+    _item: CheckboxTreeFieldComponentDefinitionOutline
   ): Promise<void> {}
 
   override async visitCheckboxTreeFieldModelDefinition(_item: CheckboxTreeFieldModelDefinitionOutline): Promise<void> {}
 
   override async visitCheckboxTreeFormComponentDefinition(
-    item: CheckboxTreeFormComponentDefinitionOutline,
+    item: CheckboxTreeFormComponentDefinitionOutline
   ): Promise<void> {
-    await this.acceptFormComponentDefinition(item);
+    const config = item.component?.config;
+    await this.acceptFormComponentDefinition(item, await this.onlyRetiredChoices(item, config, config?.treeData, true));
   }
 
   override async visitRecordSelectorFieldComponentDefinition(
-    _item: RecordSelectorFieldComponentDefinitionOutline,
+    _item: RecordSelectorFieldComponentDefinitionOutline
   ): Promise<void> {}
 
   override async visitRecordSelectorFieldModelDefinition(
-    _item: RecordSelectorFieldModelDefinitionOutline,
+    _item: RecordSelectorFieldModelDefinitionOutline
   ): Promise<void> {}
 
   override async visitRecordSelectorFormComponentDefinition(
-    item: RecordSelectorFormComponentDefinitionOutline,
+    item: RecordSelectorFormComponentDefinitionOutline
   ): Promise<void> {
     await this.acceptFormComponentDefinition(item);
   }
@@ -1035,23 +1077,24 @@ export class ValidatorFormConfigVisitor extends FormConfigVisitor {
   /* Dropdown Input */
 
   override async visitDropdownInputFieldComponentDefinition(
-    _item: DropdownInputFieldComponentDefinitionOutline,
+    _item: DropdownInputFieldComponentDefinitionOutline
   ): Promise<void> {}
 
   override async visitDropdownInputFieldModelDefinition(
-    _item: DropdownInputFieldModelDefinitionOutline,
+    _item: DropdownInputFieldModelDefinitionOutline
   ): Promise<void> {}
 
   override async visitDropdownInputFormComponentDefinition(
-    item: DropdownInputFormComponentDefinitionOutline,
+    item: DropdownInputFormComponentDefinitionOutline
   ): Promise<void> {
-    await this.acceptFormComponentDefinition(item);
+    const config = item.component?.config;
+    await this.acceptFormComponentDefinition(item, await this.onlyRetiredChoices(item, config, config?.options));
   }
 
   /* Typeahead Input */
 
   override async visitTypeaheadInputFieldComponentDefinition(
-    item: TypeaheadInputFieldComponentDefinitionOutline,
+    item: TypeaheadInputFieldComponentDefinitionOutline
   ): Promise<void> {
     if (this.requiredCheckboxVocabs) return;
     const configErrors: FormValidatorSummaryErrors['errors'] = [];
@@ -1114,7 +1157,7 @@ export class ValidatorFormConfigVisitor extends FormConfigVisitor {
       this.validationErrors.push({
         id: String(
           this.formPathHelper.formPath.angularComponents?.[this.formPathHelper.formPath.angularComponents.length - 1] ??
-            '',
+            ''
         ),
         message: item?.config?.label ?? 'TypeaheadInput configuration',
         errors: configErrors,
@@ -1124,11 +1167,11 @@ export class ValidatorFormConfigVisitor extends FormConfigVisitor {
   }
 
   override async visitTypeaheadInputFieldModelDefinition(
-    _item: TypeaheadInputFieldModelDefinitionOutline,
+    _item: TypeaheadInputFieldModelDefinitionOutline
   ): Promise<void> {}
 
   override async visitTypeaheadInputFormComponentDefinition(
-    item: TypeaheadInputFormComponentDefinitionOutline,
+    item: TypeaheadInputFormComponentDefinitionOutline
   ): Promise<void> {
     await this.acceptFormComponentDefinition(item);
   }
@@ -1136,11 +1179,11 @@ export class ValidatorFormConfigVisitor extends FormConfigVisitor {
   /* Rich Text Editor */
 
   override async visitRichTextEditorFieldComponentDefinition(
-    _item: RichTextEditorFieldComponentDefinitionOutline,
+    _item: RichTextEditorFieldComponentDefinitionOutline
   ): Promise<void> {}
 
   override async visitRichTextEditorFieldModelDefinition(
-    _item: RichTextEditorFieldModelDefinitionOutline,
+    _item: RichTextEditorFieldModelDefinitionOutline
   ): Promise<void> {}
 
   private sanitizeRichTextValue(item: RichTextEditorFormComponentDefinitionOutline): void {
@@ -1163,7 +1206,7 @@ export class ValidatorFormConfigVisitor extends FormConfigVisitor {
 
     const componentName = String(
       this.formPathHelper.formPath.angularComponents?.[this.formPathHelper.formPath.angularComponents.length - 1] ??
-        'Rich text content',
+        'Rich text content'
     );
 
     if (mode === 'reject') {
@@ -1211,7 +1254,7 @@ export class ValidatorFormConfigVisitor extends FormConfigVisitor {
   }
 
   override async visitRichTextEditorFormComponentDefinition(
-    item: RichTextEditorFormComponentDefinitionOutline,
+    item: RichTextEditorFormComponentDefinitionOutline
   ): Promise<void> {
     this.sanitizeRichTextValue(item);
     await this.acceptFormComponentDefinition(item);
@@ -1223,7 +1266,7 @@ export class ValidatorFormConfigVisitor extends FormConfigVisitor {
     const configErrors: FormValidatorSummaryErrors['errors'] = [];
     const enabledModes = Array.isArray(item.config?.enabledModes) ? item.config?.enabledModes : [];
     const validModes: MapDrawingMode[] = ['point', 'polygon', 'linestring', 'rectangle', 'circle', 'select'];
-    const invalidModes = enabledModes.filter((mode) => !validModes.includes(mode));
+    const invalidModes = enabledModes.filter(mode => !validModes.includes(mode));
     if (invalidModes.length > 0) {
       configErrors.push({
         class: 'mapEnabledModes',
@@ -1235,7 +1278,7 @@ export class ValidatorFormConfigVisitor extends FormConfigVisitor {
       this.validationErrors.push({
         id: String(
           this.formPathHelper.formPath.angularComponents?.[this.formPathHelper.formPath.angularComponents.length - 1] ??
-            '',
+            ''
         ),
         message: item?.config?.label ?? 'MapComponent configuration',
         errors: configErrors,
@@ -1253,7 +1296,7 @@ export class ValidatorFormConfigVisitor extends FormConfigVisitor {
   /* File Upload */
 
   override async visitFileUploadFieldComponentDefinition(
-    _item: FileUploadFieldComponentDefinitionOutline,
+    _item: FileUploadFieldComponentDefinitionOutline
   ): Promise<void> {}
 
   override async visitFileUploadFieldModelDefinition(_item: FileUploadFieldModelDefinitionOutline): Promise<void> {}
@@ -1271,11 +1314,11 @@ export class ValidatorFormConfigVisitor extends FormConfigVisitor {
   }
 
   override async visitRecordMetadataRetrieverFieldComponentDefinition(
-    _item: RecordMetadataRetrieverFieldComponentDefinitionOutline,
+    _item: RecordMetadataRetrieverFieldComponentDefinitionOutline
   ): Promise<void> {}
 
   override async visitRecordMetadataRetrieverFormComponentDefinition(
-    item: RecordMetadataRetrieverFormComponentDefinitionOutline,
+    item: RecordMetadataRetrieverFormComponentDefinitionOutline
   ): Promise<void> {
     await this.acceptFormComponentDefinition(item);
   }
@@ -1283,13 +1326,13 @@ export class ValidatorFormConfigVisitor extends FormConfigVisitor {
   /* Data Location */
 
   override async visitDataLocationFieldComponentDefinition(
-    _item: DataLocationFieldComponentDefinitionOutline,
+    _item: DataLocationFieldComponentDefinitionOutline
   ): Promise<void> {}
 
   override async visitDataLocationFieldModelDefinition(_item: DataLocationFieldModelDefinitionOutline): Promise<void> {}
 
   override async visitDataLocationFormComponentDefinition(
-    item: DataLocationFormComponentDefinitionOutline,
+    item: DataLocationFormComponentDefinitionOutline
   ): Promise<void> {
     await this.acceptFormComponentDefinition(item);
   }
@@ -1297,25 +1340,25 @@ export class ValidatorFormConfigVisitor extends FormConfigVisitor {
   // Validation is intentionally empty because there is no persisted refresh
   // value to validate.
   override async visitPublishDataLocationRefreshFieldComponentDefinition(
-    _item: PublishDataLocationRefreshFieldComponentDefinitionOutline,
+    _item: PublishDataLocationRefreshFieldComponentDefinitionOutline
   ): Promise<void> {}
 
   override async visitPublishDataLocationRefreshFormComponentDefinition(
-    item: PublishDataLocationRefreshFormComponentDefinitionOutline,
+    item: PublishDataLocationRefreshFormComponentDefinitionOutline
   ): Promise<void> {
     await this.acceptFormComponentDefinition(item);
   }
 
   override async visitPublishDataLocationSelectorFieldComponentDefinition(
-    _item: PublishDataLocationSelectorFieldComponentDefinitionOutline,
+    _item: PublishDataLocationSelectorFieldComponentDefinitionOutline
   ): Promise<void> {}
 
   override async visitPublishDataLocationSelectorFieldModelDefinition(
-    _item: PublishDataLocationSelectorFieldModelDefinitionOutline,
+    _item: PublishDataLocationSelectorFieldModelDefinitionOutline
   ): Promise<void> {}
 
   override async visitPublishDataLocationSelectorFormComponentDefinition(
-    item: PublishDataLocationSelectorFormComponentDefinitionOutline,
+    item: PublishDataLocationSelectorFormComponentDefinitionOutline
   ): Promise<void> {
     await this.acceptFormComponentDefinition(item);
   }
@@ -1323,19 +1366,48 @@ export class ValidatorFormConfigVisitor extends FormConfigVisitor {
   /* Radio Input */
 
   override async visitRadioInputFieldComponentDefinition(
-    _item: RadioInputFieldComponentDefinitionOutline,
+    _item: RadioInputFieldComponentDefinitionOutline
   ): Promise<void> {}
 
   override async visitRadioInputFieldModelDefinition(_item: RadioInputFieldModelDefinitionOutline): Promise<void> {}
 
   override async visitRadioInputFormComponentDefinition(item: RadioInputFormComponentDefinitionOutline): Promise<void> {
-    await this.acceptFormComponentDefinition(item);
+    const config = item.component?.config;
+    await this.acceptFormComponentDefinition(item, await this.onlyRetiredChoices(item, config, config?.options));
+  }
+
+  private async onlyRetiredChoices(
+    item: FormComponentDefinitionOutline,
+    config: { inlineVocab?: boolean; vocabRef?: string; historicalVocabMode?: string } | undefined,
+    options: unknown,
+    tree = false
+  ): Promise<boolean> {
+    if (this.transformationOnly || !item.model?.config?.validators?.length) return false;
+    const selected = choiceSelectionCodes(item.model.config.value, tree);
+    if (!selected.length) return false;
+    const retired = disabledChoiceCodes(options, tree);
+    const vocab =
+      config?.historicalVocabMode === 'disable' && (config.inlineVocab || tree) ? config.vocabRef : undefined;
+    for (const code of new Set(selected)) {
+      const keys = tree ? checkboxTreeSelectionKeys(code) : [code];
+      if (keys.some(key => retired.includes(key))) continue;
+      if (!vocab || !this.isDisabledVocabularyChoice) return false;
+      let historical = false;
+      for (const key of keys) {
+        if (typeof key === 'string' && (await this.isDisabledVocabularyChoice(vocab, key))) {
+          historical = true;
+          break;
+        }
+      }
+      if (!historical) return false;
+    }
+    return true;
   }
 
   /* Date Input */
 
   override async visitDateInputFieldComponentDefinition(
-    _item: DateInputFieldComponentDefinitionOutline,
+    _item: DateInputFieldComponentDefinitionOutline
   ): Promise<void> {}
 
   override async visitDateInputFieldModelDefinition(_item: DateInputFieldModelDefinitionOutline): Promise<void> {}
@@ -1347,34 +1419,20 @@ export class ValidatorFormConfigVisitor extends FormConfigVisitor {
   /* Shared */
 
   protected createFormControlFromRecordValue(recordValue: unknown): FormValidatorControl {
-    const guessedType = guessType(recordValue);
-    let result;
-    if (guessedType === 'object') {
-      result = new SimpleServerFormValidatorControl(
-        Object.fromEntries(
-          Object.entries(recordValue as Record<string, unknown>).map(([key, value]) => [
-            key,
-            this.createFormControlFromRecordValue(value),
-          ]),
-        ),
-      );
-    } else if (guessedType === 'array') {
-      result = new SimpleServerFormValidatorControl(
-        (recordValue as Array<unknown>).map((i) => this.createFormControlFromRecordValue(i)),
-      );
-    } else {
-      result = new SimpleServerFormValidatorControl(recordValue);
-    }
-    return result;
+    // Validators see the same raw object or array shape as Angular's AbstractControl.value.
+    return new SimpleServerFormValidatorControl(recordValue);
   }
 
-  protected async acceptFormComponentDefinition(item: FormComponentDefinitionOutline) {
+  protected async acceptFormComponentDefinition(item: FormComponentDefinitionOutline, isChoiceDisabled = false) {
     if (!this.transformationOnly) {
       const validationErrors = await this.validateFormComponent(
-        item?.name,
+        item?.name ?? '',
         item?.model?.config?.value,
         item?.model?.config?.validators,
         item?.layout?.config?.label,
+        this.formPathHelper.formPath,
+        isChoiceDisabled,
+        item
       );
       this.validationErrors.push(...validationErrors);
     }
@@ -1387,6 +1445,8 @@ export class ValidatorFormConfigVisitor extends FormConfigVisitor {
     validators?: FormValidatorConfig[],
     message?: string,
     lineage = this.formPathHelper.formPath,
+    isChoiceDisabled = false,
+    item?: FormComponentDefinitionOutline
   ): Promise<FormValidatorSummaryErrors[]> {
     const createFormValidatorFns = this.validatorSupport.createFormValidatorInstancesFromMapping;
 
@@ -1395,16 +1455,45 @@ export class ValidatorFormConfigVisitor extends FormConfigVisitor {
       // Select the validators for this pass before preparing executable
       // configuration. In particular, an advisory-only JSONata expression
       // must not compile or execute during the blocking pass.
-      const filteredValidators = this.enabledValidators(validators);
+      let filteredValidators = this.enabledValidators(validators);
+
+      if (item && validators.some(rule => Object.hasOwn(rule, 'requiredWhen') && rule.class === 'required')) {
+        const active = new Set(filteredValidators);
+        const skipped = new Set<FormValidatorConfig>();
+        const lineagePaths = buildLineagePaths(this.formPathHelper.formPath);
+        const target = JSON.stringify(lineagePaths.dataModel);
+        const supportedTarget =
+          lineagePaths.dataModel.length > 0 && !lineagePaths.formConfig.includes('elementTemplate');
+        validators.forEach((rule, index) => {
+          if (rule.class !== 'required' || !isActiveRequiredRule(rule) || !Object.hasOwn(rule, 'requiredWhen')) return;
+          const status = !active.has(rule)
+            ? 'group-excluded'
+            : evaluateRequiredWhen(rule.requiredWhen, path => {
+                if (!supportedTarget) return undefined;
+                this.conditionSources ??= requiredConditionSources(
+                  this.form,
+                  this.conditionContext?.roles ?? new Set(),
+                  this.conditionContext?.metadata
+                );
+                const key = JSON.stringify(path);
+                return key === target ? undefined : this.conditionSources.get(key);
+              });
+          this.requiredConditions.push({ lineagePaths, index, status });
+          if (status === 'skipped') skipped.add(rule);
+        });
+        filteredValidators = filteredValidators.filter(rule => !skipped.has(rule));
+      }
 
       // ensure jsonata-expression validators can be evaluated
       this.validatorSupport.assignJsonataEvaluators(filteredValidators, (validator: FormValidatorConfig): unknown => {
         const expr = validator?.config?.['expression']?.toString() ?? '';
-        return this.jsonataEvaluatorFactory(expr);
+        return this.jsonataEvaluatorFactory(currentFormValidatorExpression(expr));
       });
 
       const formValidatorFns = createFormValidatorFns(this.validatorDefinitionsMap, filteredValidators);
-      const recordFormControl = this.createFormControlFromRecordValue(value);
+      const recordFormControl = isChoiceDisabled
+        ? new SimpleServerFormValidatorControl(value, true)
+        : this.createFormControlFromRecordValue(value);
       const summaryErrors: FormValidatorSummaryErrors = {
         id: typeof itemName === 'string' && itemName.length > 0 ? itemName : null,
         message: typeof message === 'string' && message.length > 0 ? message : null,
@@ -1441,31 +1530,19 @@ export class ValidatorFormConfigVisitor extends FormConfigVisitor {
 
   private enabledValidators(validators: FormValidatorConfig[] = []): FormValidatorConfig[] {
     const groups = this.form.validationGroups ?? {};
-    return this.validatorSupport.enabledValidators(groups, this.enabledValidationGroups, validators)
-      .filter((validator) => !this.isValidatorExclusiveToGroups(groups, validator));
+    return this.validatorSupport
+      .enabledValidators(groups, this.enabledValidationGroups, validators)
+      .filter(validator => !this.isValidatorExclusiveToGroups(groups, validator));
   }
 
   private isValidatorExclusiveToGroups(
     availableGroups: NonNullable<FormConfigOutline['validationGroups']>,
-    validator: FormValidatorConfig,
+    validator: FormValidatorConfig
   ): boolean {
     if (this.excludedOnlyValidationGroups.length === 0) return false;
-    // An initial-all group includes ordinary validators by default and can
-    // therefore never prove that a validator is advisory-only.
-    const excluded = new Set(
-      this.excludedOnlyValidationGroups.filter((groupName) => availableGroups[groupName]?.initialMembership !== 'all'),
-    );
-    if (excluded.size === 0) return false;
-    const includes = validator?.groups?.include ?? [];
-    const excludes = validator?.groups?.exclude ?? [];
-    this.validatorSupport.checkValidationGroups(availableGroups, includes);
-    this.validatorSupport.checkValidationGroups(availableGroups, excludes);
-    const memberships = Object.entries(availableGroups).flatMap(([groupName, groupConfig]) => {
-      const membership = groupConfig?.initialMembership ?? 'none';
-      const belongs = membership === 'all' ? !excludes.includes(groupName) : includes.includes(groupName);
-      return belongs ? [groupName] : [];
-    });
-    return memberships.length > 0 && memberships.every((groupName) => excluded.has(groupName));
+    this.validatorSupport.checkValidationGroups(availableGroups, validator.groups?.include ?? []);
+    this.validatorSupport.checkValidationGroups(availableGroups, validator.groups?.exclude ?? []);
+    return isAdvisoryOnlyValidator(availableGroups, validator, this.excludedOnlyValidationGroups);
   }
 
   private normalizeHtmlForComparison(value: string): string {
