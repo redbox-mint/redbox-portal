@@ -23,7 +23,16 @@ function inspect(directory) {
     for(const name of Object.keys(pkg[group] || {})) assert.equal(forbidden(name),false,pkg.name+' -> '+name);
   if(pkg.name.startsWith('@researchdatabox/') || pkg.name.startsWith('redbox-hook-') || pkg.name === 'redbox-portal')
     for(const group of ['dependencies','devDependencies','optionalDependencies','peerDependencies'])
-      for(const [name,version] of Object.entries(pkg[group] || {})) assert.match(version,/^(?:file:|\.\.?\/|workspace:|\d+\.\d+\.\d+(?:-[\w.-]+)?$)/,pkg.name+' -> '+name);
+      for (const [name, version] of Object.entries(pkg[group] || {})) {
+        if (name === 'redbox-sass') {
+          assert.ok(
+            (pkg.name === 'redbox-portal' && group === 'devDependencies') ||
+            (pkg.name === '@researchdatabox/redbox-core' && group === 'dependencies'),
+            pkg.name + ' -> ' + name
+          );
+          assert.equal(version, 'npm:sass@2.2.0');
+        } else assert.match(version,/^(?:file:|\.\.?\/|workspace:|\d+\.\d+\.\d+(?:-[\w.-]+)?$)/,pkg.name+' -> '+name);
+      }
   const modules = path.join(directory,'node_modules');
   if(fs.existsSync(modules)) walkModules(modules);
 }

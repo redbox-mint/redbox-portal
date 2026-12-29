@@ -179,6 +179,12 @@ if (!tree) {
   files = [...selected].sort();
   read = file => fs.readFileSync(checked(path.join(tree, file)), 'utf8');
 }
+const sassPin = 'npm:sass@2.2.0';
+function sassSection(file, name) {
+  if (file === 'package.json' && name === 'redbox-portal') return 'devDependencies';
+  if (file === 'packages/redbox-core/package.json' && name === '@researchdatabox/redbox-core') return 'dependencies';
+  return null;
+}
 const fixtureFiles = new Set(['record-hook-names.cjs', 'persisted-record-hooks.cjs', 'portal-reference.cjs']);
 const wsuConversionNames = {
   'sails.services.planattachmentservice.preserveIds': 'wsu.plan.preserveIds',
@@ -230,17 +236,33 @@ for (const input of files) {
   }
   if (/package\.json$/.test(file)) {
     const pkg = JSON.parse(source);
+    const ownerSection = sassSection(file, pkg.name);
+    if (ownerSection && !Object.hasOwn(pkg[ownerSection] ?? {}, 'redbox-sass'))
+      violations.push({ file, reason: 'Missing owned Sass alias' });
     // Only owned manifests must pin declared dependencies. Third-party manifests are not rewritten.
     for (const group of ['dependencies', 'devDependencies', 'peerDependencies', 'optionalDependencies'])
       for (const [name, version] of Object.entries(pkg[group] || {})) {
         if (forbidden(name)) dependencies.push({ file, group, name, version });
-        if (!/^(?:file:|\.\.?\/|workspace:|\d+\.\d+\.\d+(?:-[\w.-]+)?$)/.test(version))
+        if (name === 'redbox-sass'
+          ? group !== ownerSection || version !== sassPin
+          : !/^(?:file:|\.\.?\/|workspace:|\d+\.\d+\.\d+(?:-[\w.-]+)?$)/.test(version))
           violations.push({ file, reason: 'Owned dependency is not exactly pinned', name, version });
       }
     continue;
   }
   if (/package-lock\.json$/.test(file)) {
-    for (const [entry, item] of Object.entries(JSON.parse(source).packages || {})) {
+    const { packages = {} } = JSON.parse(source);
+    const section = sassSection(file.replace('package-lock.json', 'package.json'), packages['']?.name);
+    if (section) {
+      const compiler = packages['node_modules/redbox-sass'];
+      if (
+        packages[''][section]?.['redbox-sass'] !== sassPin ||
+        compiler?.name !== 'sass' || compiler.version !== '2.2.0' || compiler.link ||
+        compiler.resolved !== 'https://registry.npmjs.org/sass/-/sass-2.2.0.tgz' ||
+        compiler.integrity !== 'sha512-+siJGE7GCLFbsU2n1E0QsqE0qwCqDRFTkCV12yfjTvHGT5i/n5GRYQia+IdbSQgKmAi6kxiZbd9ePPKqPA2RkA=='
+      ) violations.push({ file, reason: 'Invalid Sass alias lock or registry artifact' });
+    }
+    for (const [entry, item] of Object.entries(packages)) {
       const name = item.name || entry.split('node_modules/').at(-1);
       if (forbidden(name)) dependencies.push({ file, entry, name, version: item.version });
       for (const name of Object.keys(item.dependencies || {}))

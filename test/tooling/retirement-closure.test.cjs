@@ -535,3 +535,44 @@ test('closure pins promotion scripts and only the historical HTTP input excerpts
   put('copy.json', original(fixture));
   inspect(['copy.json']);
 });
+
+test('retirement audit limits the Sass alias to the two owned pins and authentic lock records', () => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'redbox-alias-'));
+  try {
+    const write = (file, value) => {
+      const target = path.join(directory, file);
+      fs.mkdirSync(path.dirname(target), { recursive: true });
+      fs.writeFileSync(target, JSON.stringify(value));
+    };
+    const audit = expected => {
+      const result = spawnSync(process.execPath, [auditor, '--tree', directory], { encoding: 'utf8' });
+      assert.equal(result.status, expected.length ? 1 : 0, result.stdout + result.stderr);
+      const report = JSON.parse(result.stdout);
+      assert.deepEqual(report.violations.map(item => item.file).sort(), expected.sort());
+      assert.equal(report.forbiddenDependencyEntries, 0);
+    };
+    const pin = 'npm:sass@2.2.0';
+    const portal = { name: 'redbox-portal', devDependencies: { 'redbox-sass': pin } };
+    const core = { name: '@researchdatabox/redbox-core', dependencies: { 'redbox-sass': pin } };
+    const compiler = require('../../package-lock.json').packages['node_modules/redbox-sass'];
+    const lock = (owner, changes = {}) => ({
+      packages: { '': owner, 'node_modules/redbox-sass': { ...compiler, ...changes } },
+    });
+    const corePath = 'packages/redbox-core/';
+    write('package.json', portal);
+    write(corePath + 'package.json', core);
+    write('package-lock.json', lock(portal));
+    write(corePath + 'package-lock.json', lock(core));
+    audit([]);
+
+    write('package.json', { ...portal, devDependencies: { 'redbox-sass': 'npm:sass@^2.2.0', other: pin } });
+    write(corePath + 'package.json', { ...core, dependencies: { 'redbox-sass': 'npm:other@2.2.0' } });
+    write('other/package.json', core);
+    write('package-lock.json', lock(portal, { integrity: 'sha512-invalid' }));
+    write(corePath + 'package-lock.json', lock(core, { version: '2.2.1' }));
+    audit(['package.json', 'package.json', corePath + 'package.json', 'other/package.json',
+      'package-lock.json', corePath + 'package-lock.json']);
+  } finally {
+    fs.rmSync(directory, { recursive: true, force: true });
+  }
+});

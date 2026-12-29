@@ -5,6 +5,32 @@ const path = require('node:path');
 const { test } = require('node:test');
 
 const root = path.resolve(__dirname, '../..');
+const sassPin = 'npm:sass@2.2.0';
+const sassOwners = new Map([
+  [root, 'devDependencies'],
+  [path.join(root, 'packages/redbox-core'), 'dependencies'],
+]);
+
+test('portal and Core lock the same exact Sass alias and registry artifact', () => {
+  for (const [directory, section] of sassOwners) {
+    const manifest = require(path.join(directory, 'package.json'));
+    const { packages } = require(path.join(directory, 'package-lock.json'));
+    assert.equal(manifest[section]['redbox-sass'], sassPin);
+    assert.equal(packages[''][section]['redbox-sass'], sassPin);
+    if (directory === root) {
+      assert.equal(packages['packages/redbox-core'].dependencies['redbox-sass'], sassPin);
+      assert.equal(packages['packages/redbox-core/node_modules/redbox-sass'], undefined);
+    }
+    const compiler = packages['node_modules/redbox-sass'];
+    assert.equal(compiler.name, 'sass');
+    assert.equal(compiler.version, '2.2.0');
+    assert.equal(compiler.resolved, 'https://registry.npmjs.org/sass/-/sass-2.2.0.tgz');
+    assert.equal(compiler.integrity, 'sha512-+siJGE7GCLFbsU2n1E0QsqE0qwCqDRFTkCV12yfjTvHGT5i/n5GRYQia+IdbSQgKmAi6kxiZbd9ePPKqPA2RkA==');
+    assert(!compiler.link);
+    assert.equal(packages['node_modules/sass'], undefined);
+  }
+});
+
 test('root lock resolves the exact Express version required by core', () => {
   const lock = JSON.parse(fs.readFileSync(path.join(root, 'package-lock.json'), 'utf8'));
   const manifest = JSON.parse(fs.readFileSync(path.join(root, 'packages/redbox-core/package.json'), 'utf8'));
@@ -41,6 +67,11 @@ for (const filename of [
       );
       for (const section of ['dependencies', 'devDependencies']) {
         for (const [name, version] of Object.entries(manifest[section] ?? {})) {
+          if (name === 'redbox-sass') {
+            assert.equal(sassOwners.get(path.resolve(root, path.dirname(filename), target)), section);
+            assert.equal(version, sassPin);
+            continue;
+          }
           assert.match(version, /^(?:\d+\.\d+\.\d+(?:[-+][\w.+-]+)?$|file:|\.\.?\/)/, name);
         }
       }
@@ -75,7 +106,10 @@ test('backend tools use pinned Node 26 images and the current browser runner', (
 
 test('core retains the Prisma build lifecycle and patched runtime dependencies', () => {
   const core = require('../../packages/redbox-core/package.json');
-  assert.match(core.scripts.build, /npm run generate:prisma && tsc && node scripts\/prisma-contract.cjs copy/);
+  assert.equal(
+    core.scripts.build,
+    'rm -rf dist && npm run generate:prisma && npm run check:portal-config && tsc && node scripts/prisma-contract.cjs copy'
+  );
   assert.equal(core.scripts.prepack, 'npm run check:prisma && npm run build');
   assert.equal(core.dependencies['@fastify/busboy'], '3.2.6');
   assert.equal(core.devDependencies.ws, require('../../package.json').overrides.ws);

@@ -8,6 +8,12 @@ const {test} = require('node:test');
 const verifier = path.resolve(__dirname, '../../packages/redbox-core/test/qualification/installed-dependency-graph.cjs');
 
 for (const [label, packages, accepted] of [
+  ['exact portal Sass alias', {'': {name:'redbox-portal', devDependencies:{'redbox-sass':'npm:sass@2.2.0'}}}, true],
+  ['exact Core Sass alias', {'node_modules/@researchdatabox/redbox-core': {
+    name:'@researchdatabox/redbox-core', dependencies:{'redbox-sass':'npm:sass@2.2.0'}
+  }}, true],
+  ['ranged Sass alias', {'': {name:'redbox-portal', devDependencies:{'redbox-sass':'npm:sass@^2.2.0'}}}, false],
+  ['unrelated alias', {'': {name:'redbox-portal', devDependencies:{other:'npm:sass@2.2.0'}}}, false],
   ['ordinary transitive dependency ranges', {'node_modules/example': {name:'example', version:'1.0.0', dependencies:{other:'^1.0.0'}}}, true],
   ['historical neutral package name', {'node_modules/@researchdatabox/sails-ng-common': {name:'@researchdatabox/sails-ng-common', version:'1.0.0'}}, true],
   ['nested retired runtime', {'node_modules/example/node_modules/waterline': {name:'waterline', version:'1.0.0'}}, false],
