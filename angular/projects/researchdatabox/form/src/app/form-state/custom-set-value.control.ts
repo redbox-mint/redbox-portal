@@ -3,7 +3,7 @@ import { FormValidationGroupsChangeRequestEvent } from './events';
 import { ModifyOptions } from '@researchdatabox/portal-ng-common';
 import { guessType } from '@researchdatabox/sails-ng-common';
 
-export type ControlSetValueOptions = ModifyOptions;
+export type ControlSetValueOptions = ModifyOptions & { isCurrent?: () => boolean };
 
 /**
  * A control whose value is replaced by custom logic. An asynchronous setter must
@@ -26,7 +26,7 @@ export function setControlValue<ValueType = unknown>(
   value: ValueType,
   options?: ControlSetValueOptions
 ): Promise<void> | void {
-  if (!control) {
+  if (!control || options?.isCurrent?.() === false) {
     return;
   }
   if (isCustomSetValueControl<ValueType>(control)) {

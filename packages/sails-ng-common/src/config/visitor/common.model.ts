@@ -76,6 +76,10 @@ export class PropertiesHelper {
     // Set the simple properties
     item.name = currentData.name;
     item.module = currentData.module;
+    if (currentData.readShape !== undefined) item.readShape = currentData.readShape;
+    if (currentData.relatedDisplay !== undefined) {
+      item.relatedDisplay = { ...currentData.relatedDisplay };
+    }
 
     // Set the constraints
     item.constraints = new FormConstraintConfig();
@@ -147,6 +151,7 @@ export class PropertiesHelper {
    */
   public sharedPopulateFieldComponentConfig(item: FieldComponentConfigFrame, config?: FieldComponentConfigFrame) {
     this.setPropOverride('readonly', item, config);
+    this.setPropOverride('relatedViewPreserved', item, config);
     this.setPropOverride('visible', item, config);
     this.setPropOverride('editMode', item, config);
     this.setPropOverride('label', item, config);
@@ -310,7 +315,11 @@ export class PropertiesHelper {
 }
 
 export class FormConstructionError extends Error {
-  constructor(readonly pointer: string, cause: unknown, readonly explanation?: string) {
+  constructor(
+    readonly pointer: string,
+    cause: unknown,
+    readonly explanation?: string
+  ) {
     super(cause instanceof Error ? cause.message : 'Could not construct the form.', { cause });
   }
 }
@@ -326,7 +335,7 @@ export class FormPathHelper {
   constructor(
     logger: ILogger,
     visitor: FormConfigVisitorOutline,
-    private readonly locateError?: (path: LineagePath) => string,
+    private readonly locateError?: (path: LineagePath) => string
   ) {
     this.logger = logger;
     this.visitor = visitor;
@@ -408,7 +417,7 @@ export class FormPathHelper {
   ): LineagePathsPartial {
     return {
       formConfig: ['componentDefinitions', index.toString()],
-      dataModel: this.getFormPathDataModel(item),
+      dataModel: FormPathHelper.metadataTokensForComponent(item),
       angularComponents: this.getFormPathAngularComponents(item),
       layout: this.getFormPathLayout(item),
     };
@@ -420,7 +429,7 @@ export class FormPathHelper {
   ): LineagePathsPartial {
     return {
       formConfig: ['config', 'componentDefinitions', index.toString()],
-      dataModel: this.getFormPathDataModel(item),
+      dataModel: FormPathHelper.metadataTokensForComponent(item),
       angularComponents: this.getFormPathAngularComponents(item),
       layout: this.getFormPathLayout(item),
     };
@@ -432,7 +441,7 @@ export class FormPathHelper {
   ): LineagePathsPartial {
     return {
       formConfig: ['config', 'tabs', index.toString()],
-      dataModel: this.getFormPathDataModel(item),
+      dataModel: FormPathHelper.metadataTokensForComponent(item),
       angularComponents: this.getFormPathAngularComponents(item),
       layout: this.getFormPathLayout(item),
     };
@@ -444,7 +453,7 @@ export class FormPathHelper {
   ): LineagePathsPartial {
     return {
       formConfig: ['config', 'componentDefinitions', index.toString()],
-      dataModel: this.getFormPathDataModel(item),
+      dataModel: FormPathHelper.metadataTokensForComponent(item),
       angularComponents: this.getFormPathAngularComponents(item),
       layout: this.getFormPathLayout(item),
     };
@@ -456,7 +465,7 @@ export class FormPathHelper {
   ): LineagePathsPartial {
     return {
       formConfig: ['config', 'panels', index.toString()],
-      dataModel: this.getFormPathDataModel(item),
+      dataModel: FormPathHelper.metadataTokensForComponent(item),
       angularComponents: this.getFormPathAngularComponents(item),
       layout: this.getFormPathLayout(item),
     };
@@ -468,7 +477,7 @@ export class FormPathHelper {
   ): LineagePathsPartial {
     return {
       formConfig: ['config', 'componentDefinitions', index.toString()],
-      dataModel: this.getFormPathDataModel(item),
+      dataModel: FormPathHelper.metadataTokensForComponent(item),
       angularComponents: this.getFormPathAngularComponents(item),
       layout: this.getFormPathLayout(item),
     };
@@ -477,7 +486,7 @@ export class FormPathHelper {
   public lineagePathsForRepeatableFieldComponentDefinition(item: FormComponentDefinitionOutline): LineagePathsPartial {
     return {
       formConfig: ['config', 'elementTemplate'],
-      dataModel: this.getFormPathDataModel(item),
+      dataModel: FormPathHelper.metadataTokensForComponent(item),
       angularComponents: this.getFormPathAngularComponents(item),
       layout: this.getFormPathLayout(item),
     };
@@ -489,7 +498,7 @@ export class FormPathHelper {
   ): LineagePathsPartial {
     return {
       formConfig: ['config', 'componentDefinitions', index.toString()],
-      dataModel: this.getFormPathDataModel(item),
+      dataModel: FormPathHelper.metadataTokensForComponent(item),
       angularComponents: this.getFormPathAngularComponents(item),
       layout: this.getFormPathLayout(item),
     };
@@ -501,13 +510,14 @@ export class FormPathHelper {
   ): LineagePathsPartial {
     return {
       formConfig: ['config', 'componentDefinitions', index.toString()],
-      dataModel: this.getFormPathDataModel(item),
+      dataModel: FormPathHelper.metadataTokensForComponent(item),
       angularComponents: this.getFormPathAngularComponents(item),
       layout: this.getFormPathLayout(item),
     };
   }
 
-  private getFormPathDataModel(item: FormComponentDefinitionOutline): string[] {
+  /** Metadata lineage shared by canonical descriptor compilation and visitors. */
+  public static metadataTokensForComponent(item: FormComponentDefinitionOutline): string[] {
     return formAnswerSegment(item);
   }
 

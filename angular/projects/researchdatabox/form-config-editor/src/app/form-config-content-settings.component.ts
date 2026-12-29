@@ -27,7 +27,7 @@ function inspectHtml(raw: string) {
   const removed = DOMPurify.removed.map(item =>
     'attribute' in item ? item.attribute?.name + ' on <' + item.from.nodeName.toLowerCase() + '>' :
       '<' + item.element.nodeName.toLowerCase() + '>');
-  fragment.content.replaceChildren(clean);
+  fragment.content.replaceChildren(clean ?? '');
   return { html: fragment.innerHTML, removed: [...new Set(removed)] };
 }
 

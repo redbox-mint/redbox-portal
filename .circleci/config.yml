@@ -819,7 +819,7 @@ jobs:
                 timeout 2700s node --enable-source-maps ../../node_modules/mocha/bin/mocha.js \
                   --no-config --fail-zero --require chai --require dist-test/redbox-core/test/setup.js \
                   --reporter ../../support/tooling/fastify-retirement/authorization-reporter.cjs \
-                  --reporter-option "mochaFile=support/junit/authorization-$name.xml" --exit --timeout 120000 \
+                  --reporter-option "output=support/junit/authorization-$name.xml" --exit --timeout 120000 \
                   "dist-test/redbox-core/test/http/fastify/$name.test.js"
             done
       - persist_to_workspace:

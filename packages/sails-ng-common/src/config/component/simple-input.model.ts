@@ -1,3 +1,5 @@
+import type { MetadataValueTypes } from '../form-config.outline.js';
+
 import { FieldModelConfig, FieldModelDefinition } from '../field-model.model.js';
 import { FormComponentDefinition } from '../form-component.model.js';
 import { FormConfigVisitorOutline } from '../visitor/base.outline.js';
@@ -29,7 +31,9 @@ export class SimpleInputFieldComponentConfig
   implements SimpleInputFieldComponentConfigOutline
 {
   type?: SimpleInputFieldComponentConfigType = 'text';
+  hiddenValueTypes?: MetadataValueTypes;
   placeholder?: string = '';
+  maxLength?: number;
 
   constructor() {
     super();

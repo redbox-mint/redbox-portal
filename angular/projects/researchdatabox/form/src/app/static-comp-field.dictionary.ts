@@ -23,6 +23,7 @@ import { DeleteButtonComponent } from './component/delete-button.component';
 import { TabNavButtonComponent } from './component/tab-nav-button.component';
 import { TextAreaComponent, TextAreaModel } from './component/text-area.component';
 import { DropdownInputComponent, DropdownInputModel } from './component/dropdown-input.component';
+import { CheckboxWithDetailsComponent, CheckboxWithDetailsModel } from './component/checkbox-with-details.component';
 import { CheckboxInputComponent, CheckboxInputModel } from './component/checkbox-input.component';
 import { RadioInputComponent, RadioInputModel } from './component/radio-input.component';
 import { DateInputComponent, DateInputModel } from './component/date-input.component';
@@ -49,6 +50,7 @@ import {
   RepeatableModelName,
   TextAreaModelName,
   SimpleInputModelName,
+  CheckboxWithDetailsModelName,
   CheckboxInputModelName,
   DropdownInputModelName,
   RadioInputModelName,
@@ -79,6 +81,7 @@ import {
   SuggestedValidationSummaryComponentName,
   TabContentComponentName,
   TabComponentName,
+  CheckboxWithDetailsComponentName,
   CheckboxInputComponentName,
   DropdownInputComponentName,
   RadioInputComponentName,
@@ -133,6 +136,7 @@ export const getStaticComponentClassMap = (): StaticComponentClassMapType => ({
   [TabComponentName]: TabComponent,
   [AccordionComponentName]: AccordionComponent,
   [AccordionPanelComponentName]: AccordionPanelComponent,
+  [CheckboxWithDetailsComponentName]: CheckboxWithDetailsComponent,
   [CheckboxInputComponentName]: CheckboxInputComponent,
   [DropdownInputComponentName]: DropdownInputComponent,
   [RadioInputComponentName]: RadioInputComponent,
@@ -167,6 +171,7 @@ export const getStaticModelClassMap = (): StaticModelClassMapType => ({
   [GroupFieldModelName]: GroupFieldModel,
   [TextAreaModelName]: TextAreaModel,
   [SimpleInputModelName]: SimpleInputModel,
+  [CheckboxWithDetailsModelName]: CheckboxWithDetailsModel,
   [CheckboxInputModelName]: CheckboxInputModel,
   [DropdownInputModelName]: DropdownInputModel,
   [RadioInputModelName]: RadioInputModel,

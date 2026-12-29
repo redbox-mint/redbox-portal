@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { createSecureContext } from 'node:tls';
 import { definePersistenceGroup } from '../../src/persistence/groupRuntime.js';
 import * as sinon from 'sinon';
-import { resolveDatastore } from '../../src/persistence/mongodb/configuration.js';
+import { resolveDatastore, resolveSessionDatastore } from '../../src/persistence/mongodb/configuration.js';
 import { assertPersistenceConfiguration } from '../../src/persistence/selection.js';
 import {
   initializePersistence,
@@ -91,6 +91,18 @@ describe('driver persistence foundation', function () {
       error => !String(error).includes('private')
     );
     assert.throws(() => resolveDatastore({ url: 'mongodb://host/app?ignoreUndefined=true' }));
+  });
+  it('uses the same pool policy for sessions without accepting user-defined serializers', function () {
+    const url = 'mongodb://host/app';
+    const session = resolveSessionDatastore({ mongoUrl: url });
+    assert.equal(session.poolKey, resolveDatastore({ url }).poolKey);
+    assert.notEqual(
+      session.poolKey,
+      resolveSessionDatastore({ mongoUrl: url, mongoOptions: { maxPoolSize: 2 } }).poolKey
+    );
+    const options = { toJSON: () => ({}) };
+    assert.throws(() => resolveDatastore({ url, ...options }));
+    assert.throws(() => resolveSessionDatastore({ mongoUrl: url, mongoOptions: options }));
   });
   it('shares only equivalent effective connection policies, including authSource and options', function () {
     const key = (url: string, options = {}) => resolveDatastore({ url, ...options }).poolKey;

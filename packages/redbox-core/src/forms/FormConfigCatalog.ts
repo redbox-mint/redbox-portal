@@ -39,6 +39,7 @@ const metadata: Record<string, [category: string, displayName: string, descripti
   RichTextEditorComponent: ['Text and dates', 'Rich text editor', 'Enter formatted text.'],
   DateInputComponent: ['Text and dates', 'Date input', 'Enter a date or date and time.'],
   CheckboxInputComponent: ['Choices', 'Checkboxes', 'Select multiple options or toggle a single value.'],
+  CheckboxWithDetailsComponent: ['Choices', 'Checkboxes with details', 'Collect additional answers for selected options.'],
   CheckboxTreeComponent: ['Choices', 'Checkbox tree', 'Select from a hierarchy of options.'],
   DropdownInputComponent: ['Choices', 'Dropdown', 'Select from a menu of options.'],
   RadioInputComponent: ['Choices', 'Radio buttons', 'Select one visible option.'],

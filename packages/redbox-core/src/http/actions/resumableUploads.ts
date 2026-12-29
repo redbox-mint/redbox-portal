@@ -1,4 +1,4 @@
-import diskSpace = require('check-disk-space');
+import { checkDiskSpace } from 'check-disk-space';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { ActionRequest, JsonOutput } from './jsonOutput.js';
@@ -163,7 +163,7 @@ export class ResumableUploads {
     const length = req.headers['upload-length'];
     if (this.input.stagingFilesystem && length !== undefined && typeof length === 'string' && /^\d+$/.test(length)) {
       const { root, reserveBytes } = this.input.stagingFilesystem;
-      const { free } = await diskSpace.default(root);
+      const { free } = await checkDiskSpace(root);
       if (free <= Number(length) + reserveBytes) {
         actionApiErrors(req, res, 500, [{ detail: 'not-enough-disk-space' }]);
         return;

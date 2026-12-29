@@ -21,6 +21,7 @@ export class SaveStatusFieldComponentConfig
   implements SaveStatusFieldComponentConfigOutline
 {
   successDisplayDurationMs = 3000;
+  showClientValidationFailure?: boolean;
   warningMessageCreate?: string;
   warningMessageUpdate?: string;
   unknownMessageCreate?: string;

@@ -17,6 +17,7 @@
 // with this program; if not, write to the Free Software Foundation, Inc.,
 // 51 Franklin Street, Fifth Floor, Boston, MA 02110-1301 USA.
 
+import { CheckboxWithDetailsComponent, CheckboxWithDetailsModel } from './component/checkbox-with-details.component';
 import { Inject, Injectable, WritableSignal } from '@angular/core';
 import { AbstractControl, FormControl } from '@angular/forms';
 import {
@@ -652,7 +653,12 @@ export class FormService extends HttpClientService {
     if (formControl && lineagePaths) {
       const errors = this.getFormValidatorComponentErrors(formControl);
       if (errors.length > 0) {
-        result.push({ id, message: labelMessage, errors, lineagePaths });
+        result.push({
+          id: mapEntry.labelSuffix ? (lineagePaths.angularComponentsJsonPointer ?? id) : id,
+          message: this.validationLabel(labelMessage, mapEntry.labelSuffix),
+          errors,
+          lineagePaths,
+        });
       }
     }
 
@@ -708,7 +714,12 @@ export class FormService extends HttpClientService {
       );
       if (errors.length > 0) {
         const { id, labelMessage } = this.componentIdLabel(mapEntry.compConfigJson);
-        result.push({ id, message: labelMessage, errors, lineagePaths });
+        result.push({
+          id: mapEntry.labelSuffix ? (lineagePaths.angularComponentsJsonPointer ?? id) : id,
+          message: this.validationLabel(labelMessage, mapEntry.labelSuffix),
+          errors,
+          lineagePaths,
+        });
       }
     }
 
@@ -869,6 +880,19 @@ export class FormService extends HttpClientService {
     );
   }
 
+  private validationLabel(label: string | null, suffix?: string): string | null {
+    if (!suffix) return label;
+    return label
+      ? `${this.translationService.t(label)} — ${this.translationService.t(suffix)}`
+      : this.translationService.t(suffix);
+  }
+
+
+  public isValidatorEnabled(validator: FormValidatorConfig, groups: string[], availableGroups: FormValidationGroups): boolean {
+    return this.currentFormMode !== 'view' && this.validatorsSupport.isValidatorEnabled(availableGroups, groups, validator) &&
+      !isAdvisoryOnlyValidator(availableGroups, validator, this.advisoryGroupsByDefinition.get(availableGroups) ?? []);
+  }
+
   /**
    * Apply the validators to the form control.
    * @param formControl Apply the enabled validators to this form control.
@@ -933,6 +957,11 @@ export class FormService extends HttpClientService {
     ).filter(rule => !isAdvisoryOnlyValidator(availableGroups, rule, advisoryGroups) && this.requiredApplies(formControl, rule));
     mapEntry?.model?.blockingValidators.set(enabledValidators);
     const validatorFns = this.getValidatorInstances(enabledValidators);
+    if (this.currentFormMode !== 'view' && mapEntry?.component instanceof CheckboxWithDetailsComponent) {
+      validatorFns.syncDefs.push(
+        mapEntry.component.deferredOptionsValidator(enabledValidationGroups, availableGroups, enabledValidators.length > 0)
+      );
+    }
 
     // For debugging:
     // this.loggerService.debug(`${this.logName}: setting validators to formControl`,
@@ -972,6 +1001,7 @@ export class FormService extends HttpClientService {
 
     // Set the validators for the form control.
     if (mapEntry?.model?.formControl) {
+      if (mapEntry.model instanceof CheckboxWithDetailsModel) mapEntry.model.formControl?.refreshRowStatuses();
       const formControl = mapEntry?.model?.formControl;
       const validators = mapEntry?.model?.validators;
       const updateValueAndValidityOpts = { doUpdate: true, onlySelf: true, emitEvent: false };

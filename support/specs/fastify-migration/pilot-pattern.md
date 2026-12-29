@@ -68,9 +68,8 @@ Each conversion must retain these rules:
 
 ## Exact dependency baseline
 
-Direct values are exact core pins. Round 1 reconciles root Engine.IO 6.6.9 to
-the selected 6.6.11 core resolution and enforces it with root/core overrides.
-No other locked package changes. `pilotPins.test.ts` checks both actual importer
+The integration branch pins the core dependencies below and applies the Engine.IO override at the workspace root.
+`pilotPins.test.ts` checks both actual importer
 graphs and all Socket.IO/Engine.IO lock entries; every packed consumer runs the
 same resolved-version assertions against this entire table. The evidence records
 the root/core lock SHA-256 identities.
@@ -82,15 +81,15 @@ the root/core lock SHA-256 identities.
 | @fastify/cookie               | 11.1.5 | Native cookie parser/signing                         |
 | @fastify/session              | 11.1.6 | Qualified native Session and borrowed store          |
 | @fastify/proxy-addr           | 5.1.2  | Express-compatible explicit proxy trust              |
-| qs                            | 6.16.1 | Qualified bounded nested query/form parsing          |
+| qs                            | 6.17.1 | Qualified bounded nested query/form parsing          |
 | @fastify/busboy               | 3.2.4  | Owned multipart parser                               |
 | socket.io                     | 4.8.4  | Owned progress grants/polling/upgrades               |
-| engine.io (locked transitive) | 6.6.11 | Every-request origin gate                            |
-| @uppy/companion               | 7.1.1  | Isolated provider app/socket/emitter integration     |
+| engine.io (locked transitive) | 6.6.13 | Every-request origin gate                            |
+| @uppy/companion               | 7.3.0  | Isolated provider app/socket/emitter integration     |
 | express                       | 5.3.0  | Companion prototypes/app and preceding host baseline |
-| openid-client                 | 6.8.8  | Direct OIDC provider binding                         |
+| openid-client                 | 6.9.1  | Direct OIDC provider binding                         |
 | jsonwebtoken                  | 9.0.3  | Direct AAF verification                              |
-| mongodb                       | 7.7.0  | Runtime-owned pool and native session collection     |
+| mongodb                       | 7.10.1  | Runtime-owned pool and native session collection     |
 | pino                          | 10.4.0 | Core diagnostic destination boundary                 |
 
 Installed native plugin candidates `@fastify/formbody 9.0.1`, `@fastify/view 12.0.1`,

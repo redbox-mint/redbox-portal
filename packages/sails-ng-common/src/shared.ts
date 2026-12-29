@@ -4,6 +4,7 @@ export * from './record-concurrency.model.js';
 export * from './record-diff.js';
 export * from './record-save.model.js';
 export * from './report.model.js';
+export * from './export.model.js';
 export * from './status.model.js';
 export * from './template.outline.js';
 export * from './date-format-helpers.js';
@@ -138,6 +139,27 @@ export * from './translation-html.js';
 
 export * from './siem.model.js';
 
+export * from './email-template-admin.model.js';
+export * from './email-context-json.js';
+export * from './schema-assist.model.js';
+export * from './schema-utils.js';
+export * from './template-path.js';
+export * from './schema-fields.js';
+export * from './query-report-context.js';
+export * from './named-query-assist.model.js';
+
+export * from './related-records.model.js';
+export * from './related-display-projection.js';
+export * from './related-reference-values.js';
+export * from './generation/index.js';
+export * from './named-query.model.js';
+export * from './record-grid-query.js';
+export * from './record-grid-filter.js';
+export * from './report-display.js';
+
+export * from './config/component/checkbox-with-details.outline.js';
+export * from './config/component/checkbox-with-details.model.js';
+export * from './config/component/checkbox-with-details.helper.js';
 export * from './config/form-visibility.js';
 export * from './config/form-lookup-inspection.js';
 export * from './config/typeahead-answer-entry.js';
@@ -148,7 +170,7 @@ export * from './config/form-view-transforms.js';
 export * from './config/form-inspection-shapes.js';
 export * from './config/form-arrangement.js';
 export * from './config/generated-form-rules.js';
-export type * from "./config/form-editor-settings.js";
+export type * from './config/form-editor-settings.js';
 
 export * from './validation/form-validator-applicability.js';
 export * from './config/dropdown-selection.js';

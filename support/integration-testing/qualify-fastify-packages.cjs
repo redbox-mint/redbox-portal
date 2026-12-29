@@ -133,7 +133,7 @@ function writeManifest(directory, dependencies) {
         private: true,
         dependencies: {
           ...dependencies,
-          mongodb: '7.7.0',
+          mongodb: '7.10.1',
           typescript: '5.9.3',
           '@types/node': '24.12.4',
           'import-meta-resolve': '4.2.0',

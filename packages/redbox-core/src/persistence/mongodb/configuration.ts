@@ -33,6 +33,17 @@ function stable(value: unknown, plainOnly = false): string {
   return JSON.stringify(value);
 }
 
+// Exclude only driver-generated properties after checking the supplied options.
+// From MongoDB 7.10 the effective options include an enumerable toJSON function.
+function connectionPoolKey(client: MongoClient): string {
+  const policy = Object.fromEntries(
+    Object.entries(client.options).filter(
+      ([key]) => !['dbName', 'pkFactory', 'mongoLoggerOptions', 'metadata', 'runtime', 'toJSON'].includes(key)
+    )
+  );
+  return createHash('sha256').update(stable(policy)).digest('hex');
+}
+
 /** Resolve explicit datastore configuration, without requiring ORM loading, normalization or a manager. */
 export function resolveDatastore(config: Record<string, unknown>): ResolvedDatastore {
   if (
@@ -109,20 +120,11 @@ export function resolveDatastore(config: Record<string, unknown>): ResolvedDatas
     }
     // Parse offline to validate URI/options and obtain effective driver policy.
     const candidate = new MongoClient(connection.toString(), options);
-    const effective = candidate.options;
     const db = candidate.db().databaseName;
     // Compare normalized options, including effective authSource/TLS/pool/read/write
     // policy. Default authSource may depend on DB, so equal server text is insufficient.
-    // These fields contain driver-generated functions/process metadata, not
-    // connection policy. User-provided rich options are refused below instead
-    // of accidentally pooling unequal callback/certificate policies.
     stable(options, true);
-    const policy = Object.fromEntries(
-      Object.entries(effective).filter(
-        ([key]) => !['dbName', 'pkFactory', 'mongoLoggerOptions', 'metadata', 'runtime'].includes(key)
-      )
-    );
-    const poolKey = createHash('sha256').update(stable(policy)).digest('hex');
+    const poolKey = connectionPoolKey(candidate);
     return { url: connection.toString(), options, database: db, poolKey };
   } catch {
     // Neither parse error messages nor causes are safe: they may contain secrets.
@@ -151,13 +153,8 @@ export function resolveSessionDatastore(config: Record<string, unknown>): Resolv
     const options = (config.mongoOptions ?? {}) as MongoClientOptions;
     stable(options, true);
     const candidate = new MongoClient(url, options);
-    const policy = Object.fromEntries(
-      Object.entries(candidate.options).filter(
-        ([key]) => !['dbName', 'pkFactory', 'mongoLoggerOptions', 'metadata', 'runtime'].includes(key)
-      )
-    );
     const database = typeof config.dbName === 'string' ? config.dbName : candidate.db().databaseName;
-    return { url, options, database, poolKey: createHash('sha256').update(stable(policy)).digest('hex') };
+    return { url, options, database, poolKey: connectionPoolKey(candidate) };
   } catch {
     throw new PersistenceError(
       'configuration',

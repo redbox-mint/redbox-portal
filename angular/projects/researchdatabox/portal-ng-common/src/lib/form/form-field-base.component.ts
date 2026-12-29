@@ -526,6 +526,8 @@ export class FormFieldBaseComponent<ValueType> implements AfterViewInit {
  * @interface FormFieldCompMapEntry
  */
 export interface FormFieldCompMapEntry {
+  /** Option label for a detail field repeated across checkbox choices. */
+  labelSuffix?: string;
   name?: string;
   modelClass?: typeof FormFieldModel<unknown>;
   layoutClass?: typeof FormFieldBaseComponent<unknown>;

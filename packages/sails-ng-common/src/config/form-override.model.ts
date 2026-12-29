@@ -1,3 +1,10 @@
+import { defaultFormModeTransforms, formModeTransformDefaults } from './form-view-transforms.js';
+import { checkboxDetailsDisplayFields, readCheckboxWithDetailsRows } from './component/checkbox-with-details.helper.js';
+import {
+  CheckboxWithDetailsComponentName,
+  CheckboxWithDetailsFieldComponentConfigOutline,
+  CheckboxWithDetailsFormComponentDefinitionOutline,
+} from './component/checkbox-with-details.outline.js';
 import { ruleValueKind, transformedRuleSource } from './generated-form-rules.js';
 import {
   SimpleInputComponentName,
@@ -26,7 +33,6 @@ import {
 } from './component/radio-input.outline.js';
 import { DateInputComponentName, DateInputFormComponentDefinitionOutline } from './component/date-input.outline.js';
 import { DefaultTransformsType, KnownTransformsType } from './form-override.outline.js';
-import { defaultFormModeTransforms, formModeTransformDefaults } from './form-view-transforms.js';
 import lodash from 'lodash';
 
 import {
@@ -98,6 +104,13 @@ import { SimpleInputFormComponentDefinitionFrame } from './component/simple-inpu
 import { LineagePaths } from './names/naming-helpers.js';
 import { QuestionTreeHelper } from './component/question-tree.helper.js';
 
+/** Server-only provenance for projecting saved values after a view transform.
+ * Symbol properties survive the internal deep clones but are never serialized.
+ */
+export const viewMetadataSource = Symbol('viewMetadataSource');
+/** An authored component change can affect which children a view presents. */
+export const explicitViewComponentTransform = Symbol('explicitViewComponentTransform');
+
 export class FormOverride {
   private logName = 'FormOverride';
   private propertiesHelper: PropertiesHelper;
@@ -166,6 +179,9 @@ export class FormOverride {
     },
     [DropdownInputComponentName]: {
       [ContentComponentName]: this.sourceDropdownInputComponentTargetContentComponent,
+    },
+    [CheckboxWithDetailsComponentName]: {
+      [ContentComponentName]: this.sourceCheckboxWithDetailsTargetContent,
     },
     [CheckboxInputComponentName]: {
       [ContentComponentName]: this.sourceCheckboxInputComponentTargetContentComponent,
@@ -260,8 +276,11 @@ export class FormOverride {
       } catch (error) {
         const pointer = (item as Partial<FormComponentDefinitionOutline>).previewDefinition?.pointer;
         if (pointer && !(error instanceof FormConstructionError)) {
-          throw new FormConstructionError(pointer + '/overrides/reusableFormName', error,
-            'check the shared definition and the changes applied to it on this form.');
+          throw new FormConstructionError(
+            pointer + '/overrides/reusableFormName',
+            error,
+            'check the shared definition and the changes applied to it on this form.'
+          );
         }
         throw error;
       }
@@ -285,6 +304,11 @@ export class FormOverride {
     reusableFormDefs: ReusableFormDefinitions,
     visitedReusableFormNames: Set<string> = new Set<string>()
   ): AvailableFormComponentDefinitionFrames[] {
+    if (item.relatedDisplay !== undefined) {
+      throw new Error(
+        'Declare relatedDisplay on the effective reusable field or group, not on a ReusableComponent usage.'
+      );
+    }
     const reusableFormName = item?.overrides?.reusableFormName ?? '';
 
     if (visitedReusableFormNames.has(reusableFormName)) {
@@ -420,7 +444,11 @@ export class FormOverride {
     const fail = (setting: string, error: unknown, explanation?: string): never => {
       const pointer = source.previewDefinition?.pointer;
       if (pointer !== undefined)
-        throw new FormConstructionError(pointer + '/overrides/formModeClasses/' + formMode + '/' + setting, error, explanation);
+        throw new FormConstructionError(
+          pointer + '/overrides/formModeClasses/' + formMode + '/' + setting,
+          error,
+          explanation
+        );
       throw error;
     };
 
@@ -432,17 +460,24 @@ export class FormOverride {
     const shouldForceViewTransform =
       (original?.overrides as Record<string, unknown> | undefined)?.[this.forcedViewTransformOverrideKey] === true;
     if (!deferViewModeContentFlatteningAtConstruct) {
-      const defaults = formModeTransformDefaults(originalComponentClassName, formMode, transforms.template,
-        original.constraints?.allowModes, shouldForceViewTransform);
+      const defaults = formModeTransformDefaults(
+        originalComponentClassName,
+        formMode,
+        transforms.template,
+        original.constraints?.allowModes,
+        shouldForceViewTransform
+      );
       if (defaults) transforms = lodash.merge({}, defaults, transforms);
     }
     const transformComponentClassName = transforms?.component;
 
     // Check that the transform is valid.
     if (!transformComponentClassName && (transforms.model || transforms.layout)) {
-      fail(transforms.model ? 'model' : 'layout', new Error(
-        'A transform must specify the component class when specifying other classes.'
-      ), 'choose a component class for this transform, or remove the model and layout overrides.');
+      fail(
+        transforms.model ? 'model' : 'layout',
+        new Error('A transform must specify the component class when specifying other classes.'),
+        'choose a component class for this transform, or remove the model and layout overrides.'
+      );
     }
 
     // Get the known transformations for the source form component definition.
@@ -456,12 +491,18 @@ export class FormOverride {
       Object.keys(transforms).length > 0;
 
     // If a transform was provided, check that it is a known transform.
-    const transformFunc = isTransformExpected && Object.hasOwn(sourceKnownTransforms, transformComponentClassName)
-      ? sourceKnownTransforms[transformComponentClassName] : undefined;
+    const transformFunc =
+      isTransformExpected && Object.hasOwn(sourceKnownTransforms, transformComponentClassName)
+        ? sourceKnownTransforms[transformComponentClassName]
+        : undefined;
     if (isTransformExpected && typeof transformFunc !== 'function') {
-      fail('component', new Error(
-        `The source component class '${originalComponentClassName}' does not define a transform to target component class '${transformComponentClassName}'.`
-      ), `choose a compatible component for the ${formMode === 'view' ? 'View' : 'Edit'} transform.`);
+      fail(
+        'component',
+        new Error(
+          `The source component class '${originalComponentClassName}' does not define a transform to target component class '${transformComponentClassName}'.`
+        ),
+        `choose a compatible component for the ${formMode === 'view' ? 'View' : 'Edit'} transform.`
+      );
     }
 
     const hasTransform = typeof transformFunc === 'function';
@@ -472,6 +513,16 @@ export class FormOverride {
       fail('component', error, `check the ${formMode === 'view' ? 'View' : 'Edit'} transform and its field settings.`);
     }
     if (original.previewDefinition) result.previewDefinition = original.previewDefinition;
+    if (original.readShape !== undefined) result.readShape = original.readShape;
+    if (original.relatedDisplay !== undefined) {
+      result.relatedDisplay = { ...original.relatedDisplay };
+    }
+    if (formMode === 'view' && hasTransform && result.component?.class === ContentComponentName) {
+      Object.assign(result, { [viewMetadataSource]: original });
+    }
+    if (formMode === 'view' && hasTransform && original.overrides?.formModeClasses?.view?.component) {
+      Object.assign(result, { [explicitViewComponentTransform]: true });
+    }
     if (
       formMode === 'view' &&
       hasTransform &&
@@ -550,7 +601,6 @@ export class FormOverride {
           questionAnswerValuesMap
         )
       );
-
     });
 
     if (errors.length > 0) {
@@ -706,12 +756,7 @@ export class FormOverride {
     if (target.component.config !== undefined && source.model?.config?.value !== undefined) {
       const value = source.model.config.value;
       const options = source.component.config?.options ?? [];
-      const values =
-        value === null || value === undefined
-          ? []
-          : Array.isArray(value)
-            ? value
-            : [value];
+      const values = value === null || value === undefined ? [] : Array.isArray(value) ? value : [value];
       this.commonContentOptionList(target, values, options);
     }
     return target;
@@ -733,6 +778,86 @@ export class FormOverride {
     }
 
     return target;
+  }
+
+  private sourceCheckboxWithDetailsTargetContent(
+    source: CheckboxWithDetailsFormComponentDefinitionOutline,
+    formMode: FormModesConfig
+  ): ContentFormComponentDefinitionOutline {
+    const target = this.commonContentComponent(source, formMode);
+    if (target.component.config) {
+      const saved = readCheckboxWithDetailsRows(source.model?.config?.value);
+      const project = this.checkboxDetailsViewProjection(source);
+      target.component.config.content = project ? project(saved) : saved;
+      target.component.config.template = this.renderCheckboxDetailsView('content');
+    }
+    return target;
+  }
+
+  /**
+   * Keep the saved row shape available in the template context and attach
+   * presentation only to selected rows. Build the lookup once per field,
+   * including fields rendered many times through a repeatable template.
+   */
+  private checkboxDetailsViewProjection(
+    component: AllFormComponentDefinitionOutlines
+  ): ((value: unknown) => unknown) | undefined {
+    const className = component.component.class;
+    const override = component.overrides?.formModeClasses?.view;
+    if (
+      override?.component !== className &&
+      override?.template?.trim() &&
+      this.effectiveViewTargetsContentComponent(className, override)
+    )
+      return undefined;
+
+    if (className === CheckboxWithDetailsComponentName) {
+      const config = component.component.config as CheckboxWithDetailsFieldComponentConfigOutline | undefined;
+      const options = new Map((config?.options ?? []).map(option => [option.value, option]));
+      return value =>
+        readCheckboxWithDetailsRows(value).map(row => {
+          const option = options.get(row.value);
+          return {
+            ...row,
+            label: option?.label ?? row.value,
+            displayDetails: checkboxDetailsDisplayFields(config, row),
+          };
+        });
+    }
+    if (className === RepeatableComponentName) {
+      const template = (component as RepeatableFormComponentDefinitionOutline).component.config?.elementTemplate;
+      const project = template && this.checkboxDetailsViewProjection(template);
+      return project && (value => (Array.isArray(value) ? value.map(project) : value));
+    }
+    if (className === GroupFieldComponentName) {
+      const fields = new Map<string, (value: unknown) => unknown>();
+      for (const child of this.getRenderableGroupChildren(component) ?? []) {
+        const project = this.checkboxDetailsViewProjection(child);
+        if (child.name && project) fields.set(child.name, project);
+      }
+      if (fields.size > 0) {
+        return value =>
+          lodash.isPlainObject(value)
+            ? Object.fromEntries(
+                Object.entries(value as Record<string, unknown>).map(([name, entry]) => {
+                  const project = fields.get(name);
+                  return [name, project ? project(entry) : entry];
+                })
+              )
+            : value;
+      }
+    }
+    return undefined;
+  }
+
+  private renderCheckboxDetailsView(expression: string): string {
+    return [
+      `{{#if ${expression}}}<ul class="rb-view-checkbox-details">`,
+      `{{#each ${expression} as |row|}}<li><strong>{{#with @root}}{{t row.label}}{{/with}}</strong>`,
+      '{{#if row.displayDetails}}<dl>{{#each row.displayDetails as |detail|}}',
+      '<dt>{{#with @root}}{{t detail.label}}{{/with}}</dt><dd>{{{plaintextToHtml detail.answer}}}</dd>',
+      '{{/each}}</dl>{{/if}}</li>{{/each}}</ul>{{/if}}',
+    ].join('');
   }
 
   private sourceRadioInputComponentTargetContentComponent(
@@ -785,12 +910,20 @@ export class FormOverride {
     const displayValue = this.resolveTypeaheadContentValue(value, source);
     const configured = source.component.config;
     const valueField = configured?.valueField || 'value';
-    const storedCode = value && typeof value === 'object'
-      ? value[valueField] ?? this.getConfiguredTypeaheadStoredValue(
-        value, valueField, source, this.isConfiguredTypeaheadValueField.bind(this))
-      : value;
-    target.component.config.content = source.previewDefinition?.sampleLookup &&
-      (storedCode === 'preview-option-1' || storedCode === 'preview-option-2') ? storedCode : displayValue;
+    const storedCode =
+      value && typeof value === 'object'
+        ? (value[valueField] ??
+          this.getConfiguredTypeaheadStoredValue(
+            value,
+            valueField,
+            source,
+            this.isConfiguredTypeaheadValueField.bind(this)
+          ))
+        : value;
+    target.component.config.content =
+      source.previewDefinition?.sampleLookup && (storedCode === 'preview-option-1' || storedCode === 'preview-option-2')
+        ? storedCode
+        : displayValue;
     target.component.config.template = this.resolveReusableViewTemplate(
       this.reusableViewTemplateKeys.leafPlain,
       `<span>{{content}}</span>`
@@ -1209,7 +1342,9 @@ export class FormOverride {
     const target = this.commonContentComponent(source, formMode);
     if (target.component.config) {
       const rawArray = Array.isArray(source.model?.config?.value) ? source.model?.config?.value : [];
-      target.component.config.content = rawArray.filter(item => !this.isDeepEmpty(item));
+      const rows = rawArray.filter(item => !this.isDeepEmpty(item));
+      const project = this.checkboxDetailsViewProjection(source);
+      target.component.config.content = project ? project(rows) : rows;
       target.component.config.template = this.generateTemplateForComponent(source, 'content');
     }
     return target;
@@ -1264,13 +1399,19 @@ export class FormOverride {
 
   private pruneGroupValue(
     value: unknown,
-    componentDefinitions: AllFormComponentDefinitionOutlines[]
+    componentDefinitions: AllFormComponentDefinitionOutlines[],
+    keepEmptyFields = false
   ): Record<string, unknown> | undefined {
-    if (!value || typeof value !== 'object' || this.isDeepEmpty(value as Record<string, unknown>)) {
+    if (!lodash.isPlainObject(value) || (!keepEmptyFields && this.isDeepEmpty(value as Record<string, unknown>))) {
       return undefined;
     }
     const result: Record<string, unknown> = {};
-    const renderableDefs = componentDefinitions.filter(c => this.isViewRenderableComponent(c));
+    const renderableDefs = componentDefinitions.filter(
+      c =>
+        this.isViewRenderableComponent(c) &&
+        (c.component?.class !== ContentComponentName ||
+          !!(c as { [viewMetadataSource]?: { model?: unknown } })[viewMetadataSource]?.model)
+    );
     const childNames = new Set(renderableDefs.map(c => c.name).filter((n): n is string => typeof n === 'string'));
     for (const [key, val] of Object.entries(value as Record<string, unknown>)) {
       if (!childNames.has(key)) {
@@ -1279,7 +1420,7 @@ export class FormOverride {
       const childDef = renderableDefs.find(c => c.name === key);
       const childIsGroup = childDef?.component?.class === GroupFieldComponentName;
       const childIsRepeatable = childDef?.component?.class === RepeatableComponentName;
-      if (childIsGroup && val && typeof val === 'object' && !Array.isArray(val)) {
+      if (childIsGroup) {
         const childChildren =
           (childDef?.component?.config as { componentDefinitions?: AllFormComponentDefinitionOutlines[] } | undefined)
             ?.componentDefinitions ?? [];
@@ -1324,8 +1465,13 @@ export class FormOverride {
       const contentValue = source.model?.config?.value;
       const children = source?.component?.config?.componentDefinitions ?? [];
       const prunedValue = this.pruneGroupValue(contentValue, children);
-      target.component.config.content =
-        prunedValue && !this.isDeepEmpty(prunedValue) ? prunedValue : this.extractDescendantValues(source);
+      const displayValue =
+        prunedValue && !this.isDeepEmpty(prunedValue)
+          ? prunedValue
+          : // Empty permitted fields still describe the shape used by repeatable templates.
+            (this.pruneGroupValue(this.extractDescendantValues(source), children, true) ?? {});
+      const project = this.checkboxDetailsViewProjection(source);
+      target.component.config.content = project ? project(displayValue) : displayValue;
       target.component.config.template = this.generateTemplateForComponent(source, 'content');
     }
     return target;
@@ -1386,8 +1532,12 @@ export class FormOverride {
 
   private renderRepeatableTable(children: AllFormComponentDefinitionOutlines[], rootExpr: string): string {
     const headers = children.map(child => `<th>${this.resolveTranslatedLabel(child)}</th>`).join('');
-    const cells = children.map(child =>
-      `<td${this.previewDefinitionClass(child)}>${this.renderLeafValue(child, 'this', child.name === null ? [] : [child.name])}</td>`).join('');
+    const cells = children
+      .map(
+        child =>
+          `<td${this.previewDefinitionClass(child)}>${this.renderLeafValue(child, 'this', child.name === null ? [] : [child.name])}</td>`
+      )
+      .join('');
     const template = this.resolveReusableViewTemplate(
       this.reusableViewTemplateKeys.repeatableTable,
       `{{#if [[rootExpr]]}}<div class="rb-view-repeatable rb-view-repeatable-table-wrapper"><table class="table table-striped table-sm rb-view-repeatable-table"><thead><tr>[[headersHtml]]</tr></thead><tbody>{{#each [[rootExpr]]}}<tr>[[cellsHtml]]</tr>{{/each}}</tbody></table></div>{{/if}}`
@@ -1459,13 +1609,19 @@ export class FormOverride {
         this.reusableViewTemplateKeys.groupRowNoLabel,
         `<div class="rb-view-row"><div class="rb-view-value">[[valueHtml]]</div></div>`
       );
-      return this.wrapPreviewDefinition(component, this.substituteReusableTemplateSlots(template, { valueHtml: valueExpr }));
+      return this.wrapPreviewDefinition(
+        component,
+        this.substituteReusableTemplateSlots(template, { valueHtml: valueExpr })
+      );
     }
     const template = this.resolveReusableViewTemplate(
       this.reusableViewTemplateKeys.groupRowWithLabel,
       `<div class="rb-view-row"><div class="rb-view-label">[[labelHtml]]</div><div class="rb-view-value">[[valueHtml]]</div></div>`
     );
-    return this.wrapPreviewDefinition(component, this.substituteReusableTemplateSlots(template, { labelHtml: label, valueHtml: valueExpr }));
+    return this.wrapPreviewDefinition(
+      component,
+      this.substituteReusableTemplateSlots(template, { labelHtml: label, valueHtml: valueExpr })
+    );
   }
 
   private previewDefinitionClass(component: AllFormComponentDefinitionOutlines): string {
@@ -1483,8 +1639,10 @@ export class FormOverride {
     const rules = (component.model?.config?.validators ?? []).filter(isActiveRequiredRule);
     const yesNo = rules.some(rule => rule.class === 'required') && !rules.some(rule => rule.class === 'requiredTrue');
     const yes = (!yesNo && config?.options?.[0]?.label) || '@form-confirm-dialog-yes';
-    return `{{#if (eq ${expression} true)}}{{#with @root}}{{t "${this.escapeForHandlebarsLiteral(yes)}"}}{{/with}}` +
-      `{{else}}{{#if (eq ${expression} false)}}{{#with @root}}{{t "@form-confirm-dialog-no"}}{{/with}}{{/if}}{{/if}}`;
+    return (
+      `{{#if (eq ${expression} true)}}{{#with @root}}{{t "${this.escapeForHandlebarsLiteral(yes)}"}}{{/with}}` +
+      `{{else}}{{#if (eq ${expression} false)}}{{#with @root}}{{t "@form-confirm-dialog-no"}}{{/with}}{{/if}}{{/if}}`
+    );
   }
 
   private renderPreviewLookup(expression: string, fallback: string): string {
@@ -1495,8 +1653,9 @@ export class FormOverride {
       const code = `"preview-option-${number}"`;
       return `(or (eq ${expression} ${code}) (eq (get ${expression} "value" "") ${code}))`;
     };
-    return `{{#if ${matches(1)}}}${sample(1)}{{else}}` +
-      `{{#if ${matches(2)}}}${sample(2)}{{else}}${fallback}{{/if}}{{/if}}`;
+    return (
+      `{{#if ${matches(1)}}}${sample(1)}{{else}}` + `{{#if ${matches(2)}}}${sample(2)}{{else}}${fallback}{{/if}}{{/if}}`
+    );
   }
 
   private renderLeafValue(
@@ -1507,8 +1666,10 @@ export class FormOverride {
     const className = component?.component?.class ?? '';
     const expression = this.safeValueExpression(rootExpr, pathParts);
     if (component.previewDefinition?.unavailable) {
-      return `<p class="text-muted">{{default "${this.escapeForHandlebarsLiteral(component.previewDefinition.unavailable)}" ""}} ` +
-        '{{#with @root}}{{t "form-preview-component-unavailable"}}{{/with}}</p>';
+      return (
+        `<p class="text-muted">{{default "${this.escapeForHandlebarsLiteral(component.previewDefinition.unavailable)}" ""}} ` +
+        '{{#with @root}}{{t "form-preview-component-unavailable"}}{{/with}}</p>'
+      );
     }
 
     const viewOverride = (
@@ -1560,8 +1721,10 @@ export class FormOverride {
           : undefined;
       const trimmedTemplate = (template ?? '').trim();
 
-      if (trimmedTemplate.startsWith('{{#if (eq content true)}}') &&
-          trimmedTemplate.includes('{{#if (eq content false)}}')) {
+      if (
+        trimmedTemplate.startsWith('{{#if (eq content true)}}') &&
+        trimmedTemplate.includes('{{#if (eq content false)}}')
+      ) {
         // The generic #with wrapper suppresses false, which is a valid answer.
         return trimmedTemplate.replaceAll('(eq content ', `(eq ${expression} `);
       }
@@ -1579,7 +1742,9 @@ export class FormOverride {
         trimmedTemplate === 'view-template-leaf-date' ||
         trimmedTemplate.includes('{{formatDate content')
       ) {
-        const formatMatch = trimmedTemplate.match(/\{\{\s*formatDate\s+content\s+("(?:\\.|[^"\\])+"(?: zone="utc")?)\s*\}\}/);
+        const formatMatch = trimmedTemplate.match(
+          /\{\{\s*formatDate\s+content\s+("(?:\\.|[^"\\])+"(?: zone="utc")?)\s*\}\}/
+        );
         const templateFormat = formatMatch?.[1];
         const dateValueTemplate = `{{default ${expression} ""}}`;
         if (templateFormat) {
@@ -1596,6 +1761,9 @@ export class FormOverride {
         return this.renderDisplayValue(expression);
       }
       return `{{#with ${expression} includeZero=true as |content|}}{{#with @root as |__root__|}}${trimmedTemplate}{{/with}}{{/with}}`;
+    }
+    if (className === CheckboxWithDetailsComponentName) {
+      return this.renderCheckboxDetailsView(expression);
     }
     if (className === CheckboxTreeComponentName) {
       const template = this.resolveReusableViewTemplate(
@@ -1646,7 +1814,8 @@ export class FormOverride {
 
   private renderDateInputValue(expression: string, component: DateInputFormComponentDefinitionOutline): string {
     const config = component.component.config;
-    const includeTime = !component.model?.config?.dateOnly && (config?.enableTimePicker || config?.bsFullConfig?.withTimepicker);
+    const includeTime =
+      !component.model?.config?.dateOnly && (config?.enableTimePicker || config?.bsFullConfig?.withTimepicker);
     let format = config?.dateFormat?.trim() || 'YYYY/MM/DD';
     const zone = includeTime && config?.bsFullConfig?.useUtc ? ' zone="utc"' : '';
     if (includeTime) {
@@ -1880,6 +2049,10 @@ export class FormOverride {
       );
     }
 
+    if (source.expressions?.length) {
+      target.expressions = source.expressions;
+    }
+
     target.component.config = new AccordionFieldComponentConfig();
     if (!target.layout) {
       throw new Error(`Could not create layout class for '${AccordionComponentName}'.`);
@@ -1952,6 +2125,9 @@ export class FormOverride {
         []) as typeof panel.component.config.componentDefinitions;
       this.propertiesHelper.sharedPopulateFieldLayoutConfig(panel.layout.config, panelFrame.layout?.config);
       this.propertiesHelper.setPropOverride('buttonLabel', panel.layout.config, panelFrame.layout?.config);
+      if (tab.expressions?.length) {
+        panel.expressions = tab.expressions;
+      }
 
       target.component.config?.panels.push(panel);
     });
@@ -2020,13 +2196,22 @@ export class FormOverride {
       );
     }
 
+    // Preserve explicit visibility settings and project the editor's rules against saved data.
+    target.expressions = (source.expressions ?? []).filter(
+      ({ config }) =>
+        config.runInViewMode !== false &&
+        config.runInView !== false &&
+        'target' in config &&
+        (config.target === 'field.visible' ||
+          config.target === 'layout.visible' ||
+          (config.runInViewMode === true && config.target === 'component.visible'))
+    );
     if (formMode === 'view') {
-      target.expressions = source.expressions?.filter(({ config }) => config.runInView !== false &&
-        'target' in config && (config.target === 'field.visible' || config.target === 'layout.visible'));
       const kind = source.model && ruleValueKind(source);
-      if (kind) Object.assign(target, {
-        [transformedRuleSource]: { kind, value: source.model?.config?.value },
-      });
+      if (kind)
+        Object.assign(target, {
+          [transformedRuleSource]: { kind, value: source.model?.config?.value },
+        });
     }
 
     target.component.config = new ContentFieldComponentConfig();
@@ -2051,8 +2236,10 @@ export class FormOverride {
     }
     const targetCompConf = target.component.config;
     const normalizedValues = values.filter(value => value !== '');
-    const optionLabel = (value: string | number | boolean) => options?.find(option => option.value === value)?.label ??
-      (typeof value === 'string' ? undefined : options?.find(option => option.value === String(value))?.label) ?? String(value);
+    const optionLabel = (value: string | number | boolean) =>
+      options?.find(option => option.value === value)?.label ??
+      (typeof value === 'string' ? undefined : options?.find(option => option.value === String(value))?.label) ??
+      String(value);
 
     if (normalizedValues.length === 0) {
       // Empty
@@ -2071,7 +2258,9 @@ export class FormOverride {
       );
     } else {
       // More than one value
-      targetCompConf.content = normalizedValues.map(value => ({ value, label: optionLabel(value) }));
+      targetCompConf.content = normalizedValues.map(
+        value => options?.find(option => option.value === value) ?? { value, label: optionLabel(value) }
+      );
       targetCompConf.template = this.resolveReusableViewTemplate(
         this.reusableViewTemplateKeys.leafOptionMulti,
         `<ul>{{#each content}}<li data-value="{{this.value}}">{{#with @root}}{{t ../label}}{{/with}}</li>{{/each}}</ul>`
@@ -2091,4 +2280,18 @@ export class FormOverride {
       );
     }
   }
+}
+
+/** Reusable values without a name inherit their usage wrapper's metadata identity.
+ * Shared by canonical metadata contract compilers; explicit expanded names win.
+ */
+export function effectiveReusableComponents<
+  T extends import('./form-component.outline.js').FormComponentDefinitionFrame,
+>(wrapper: import('./form-component.outline.js').FormComponentDefinitionFrame, expanded: readonly T[]): T[] {
+  return expanded.map(component => {
+    if (component.name || !wrapper.name || component.overrides?.replaceName === '') return component;
+    const overrides = { ...component.overrides };
+    delete overrides.replaceName;
+    return { ...component, name: wrapper.name, overrides: Object.keys(overrides).length ? overrides : undefined };
+  });
 }

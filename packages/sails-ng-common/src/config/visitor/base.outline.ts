@@ -86,6 +86,11 @@ import {
   CheckboxInputFormComponentDefinitionOutline,
 } from '../component/checkbox-input.outline.js';
 import {
+  CheckboxWithDetailsFieldComponentDefinitionOutline,
+  CheckboxWithDetailsFieldModelDefinitionOutline,
+  CheckboxWithDetailsFormComponentDefinitionOutline,
+} from '../component/checkbox-with-details.outline.js';
+import {
   DropdownInputFieldComponentDefinitionOutline,
   DropdownInputFieldModelDefinitionOutline,
   DropdownInputFormComponentDefinitionOutline,
@@ -332,6 +337,16 @@ export interface FormConfigVisitorOutline {
   visitCheckboxInputFieldModelDefinition(item: CheckboxInputFieldModelDefinitionOutline): Promise<void>;
 
   visitCheckboxInputFormComponentDefinition(item: CheckboxInputFormComponentDefinitionOutline): Promise<void>;
+
+  visitCheckboxWithDetailsFieldComponentDefinition(
+    item: CheckboxWithDetailsFieldComponentDefinitionOutline
+  ): Promise<void>;
+
+  visitCheckboxWithDetailsFieldModelDefinition(item: CheckboxWithDetailsFieldModelDefinitionOutline): Promise<void>;
+
+  visitCheckboxWithDetailsFormComponentDefinition(
+    item: CheckboxWithDetailsFormComponentDefinitionOutline
+  ): Promise<void>;
 
   /* Dropdown Input */
 

@@ -21,6 +21,7 @@ export class ValidationSummaryFieldComponentConfig
   implements ValidationSummaryFieldComponentConfigOutline
 {
   showWhenValid = false;
+  deferErrorsOnNewRecord = false;
 
   constructor() {
     super();

@@ -134,17 +134,18 @@ try {
     const api = await import(pathToFileURL(join(directory, 'stdin.mjs')));
     await new Promise(resolve => setTimeout(resolve, 0));
     assert.equal(globalThis.markdownEvaluations, 0, 'import must not start Markdown loading');
-    assert.equal(api.handlebarsHelperDefinitions.markdownToHtml('html', 'html'), 'html');
-    assert.equal(api.handlebarsHelperDefinitions.markdownToHtml('', 'markdown'), '');
+    const helperOptions = { lookupProperty: (object, key) => object[key] };
+    assert.equal(api.handlebarsHelperDefinitions.markdownToHtml('html', 'html', helperOptions), 'html');
+    assert.equal(api.handlebarsHelperDefinitions.markdownToHtml('', 'markdown', helperOptions), '');
     assert.equal(globalThis.markdownEvaluations, 0);
-    assert.equal(api.handlebarsHelperDefinitions.markdownToHtml('text', 'markdown'), 'text');
+    assert.equal(api.handlebarsHelperDefinitions.markdownToHtml('text', 'markdown', helperOptions), 'text');
     const loading = api.loadMarkdownParser();
     assert.equal(api.loadMarkdownParser(), loading, 'concurrent requests must share one import');
     if (fail) await assert.rejects(loading, /unavailable chunk/);
     else await loading;
     assert.equal(globalThis.markdownEvaluations, 1);
     assert.equal(
-      api.handlebarsHelperDefinitions.markdownToHtml('text', 'markdown'),
+      api.handlebarsHelperDefinitions.markdownToHtml('text', 'markdown', helperOptions),
       fail ? 'text' : '<parsed>text</parsed>'
     );
     if (fail) {

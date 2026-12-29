@@ -86,13 +86,13 @@
   "license": "GPL-3.0",
   "devDependencies": {
     "@types/mocha": "10.0.10",
-    "@types/node": "24.12.4",
+    "@types/node": "26.6.12",
     "mocha": "11.7.6",
     "nyc": "18.0.0",
     "typescript": "5.9.3"
   },
   "dependencies": {
-    "axios": "1.20.0"
+    "axios": "1.22.0"
   },
   "types": "dist/index.d.ts"
 }

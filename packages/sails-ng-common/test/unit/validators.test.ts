@@ -48,9 +48,12 @@ describe('Validator', async () => {
           definition: formValidatorsSharedDefinitions,
           block: { class: 'maxLength', message, config: { maxLength: 2 } },
         },
-        expected: { maxLength: {
-          message: '@validator-error-max-length', params: { requiredLength: 2, actualLength: 3 },
-        } },
+        expected: {
+          maxLength: {
+            message: '@validator-error-max-length',
+            params: { requiredLength: 2, actualLength: 3 },
+          },
+        },
       });
     }
   });
@@ -175,9 +178,12 @@ describe('Validator', async () => {
           definition: formValidatorsSharedDefinitions,
           block: { class: 'maxLength', config: { maxLength: 1 } },
         },
-        expected: { maxLength: {
-          message: '@validator-error-max-items', params: { actualLength: 2, requiredLength: 1 },
-        } },
+        expected: {
+          maxLength: {
+            message: '@validator-error-max-items',
+            params: { actualLength: 2, requiredLength: 1 },
+          },
+        },
       },
       {
         title: 'minLength counts items in a list',
@@ -186,9 +192,12 @@ describe('Validator', async () => {
           definition: formValidatorsSharedDefinitions,
           block: { class: 'minLength', config: { minLength: 2 } },
         },
-        expected: { minLength: {
-          message: '@validator-error-min-items', params: { actualLength: 1, requiredLength: 2 },
-        } },
+        expected: {
+          minLength: {
+            message: '@validator-error-min-items',
+            params: { actualLength: 1, requiredLength: 2 },
+          },
+        },
       },
       {
         title: 'required - expect failure',
@@ -1149,21 +1158,26 @@ describe('Validator', async () => {
     });
 
     it(`gives two sync validators of the same class distinct error keys that both survive merging`, async function () {
+      const validators: FormValidatorConfig[] = [
+        {
+          class: 'pattern',
+          message: '@must-start-with-prefix',
+          config: { pattern: '^prefix.*$', description: 'must start with prefix' },
+        },
+        {
+          class: 'pattern',
+          message: '@must-end-with-suffix',
+          config: { pattern: '.*suffix$', description: 'must end with suffix' },
+        },
+      ];
+      const configsByKey = new Map<string, FormValidatorConfig>();
       const fns = vs.createFormValidatorInstancesFromMapping(
         vs.createValidatorDefinitionMapping(formValidatorsSharedDefinitions),
-        [
-          {
-            class: 'pattern',
-            message: '@must-start-with-prefix',
-            config: { pattern: '^prefix.*$', description: 'must start with prefix' },
-          },
-          {
-            class: 'pattern',
-            message: '@must-end-with-suffix',
-            config: { pattern: '.*suffix$', description: 'must end with suffix' },
-          },
-        ]
+        validators,
+        (key, validator) => configsByKey.set(key, validator)
       );
+      expect(configsByKey.get('pattern#0')).to.equal(validators[0]);
+      expect(configsByKey.get('pattern#1')).to.equal(validators[1]);
       const control = new SimpleServerFormValidatorControl('nope');
       const merged = mergeAngularStyle(fns.syncDefs.map(fn => fn(control)));
 

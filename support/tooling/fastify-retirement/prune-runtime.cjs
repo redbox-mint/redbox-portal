@@ -9,7 +9,7 @@ const artifacts = new Map([
   [
     '@uppy/companion',
     {
-      version: '7.1.1',
+      version: '7.3.0',
       // These declarations refer to Express types that core installs for compilation.
       paths: [
         'dist/server/controllers/googlePicker.d.ts',
@@ -20,7 +20,7 @@ const artifacts = new Map([
   ],
   ['express-interceptor', { version: '1.2.0', paths: ['examples', 'test'] }],
   ['light-my-request', { version: '6.8.0', paths: ['test'] }],
-  ['openid-client', { version: '6.8.8', paths: ['build/passport.js', 'build/passport.js.map', 'build/passport.d.ts'] }],
+  ['openid-client', { version: '6.9.1', paths: ['build/passport.js', 'build/passport.js.map', 'build/passport.d.ts'] }],
   ['@prisma/orm-toolchain', { version: '8.0.0-rc.19', dependencies: ['prettier'], optionalPeers: ['vite'] }],
   ['c12', { version: '3.3.4', optionalPeers: ['magicast'] }],
   [

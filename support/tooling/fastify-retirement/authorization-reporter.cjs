@@ -5,11 +5,11 @@ const { channel } = require('node:diagnostics_channel');
 const sourceFile = file =>
   file.replace(/([/\\]redbox-core[/\\])dist-test[/\\]redbox-core[/\\](test[/\\].+)\.js$/, '$1$2.ts');
 const { install } = require('./authorization-requests.cjs');
-const JunitReporter = require('mocha-junit-reporter');
+const { XUnit } = require('mocha').reporters;
 
 // Keep CircleCI's JUnit report. Record exact file/full-title pairs alongside it
 // for the decision inventory; pending tests never satisfy a mapping.
-module.exports = class AuthorizationReporter extends JunitReporter {
+module.exports = class AuthorizationReporter extends XUnit {
   constructor(runner, options) {
     super(runner, options);
     const file = process.env.FM043_AUTHORIZATION_REPORT;

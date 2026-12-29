@@ -23,7 +23,7 @@ const companionDependencies = new Map(
   Object.entries({
     express: ['5.3.0'],
     '@types/express': ['5.0.6'],
-    '@types/express-serve-static-core': ['5.1.1', '5.1.3'],
+    '@types/express-serve-static-core': ['5.1.1', '5.1.3', '5.1.5'],
     '@types/body-parser': ['1.19.6'],
     'body-parser': ['2.4.0'],
     'cookie-parser': ['1.4.7'],
@@ -724,10 +724,10 @@ function auditRuntimeFilesystem(root, applicationRoot = process.cwd()) {
     pending = [];
   for (const core of packages.filter(pkg => pkg.core)) {
     const provider = resolvePackage(core.directory, '@uppy/companion');
-    if (provider?.version !== '7.1.1') continue;
+    if (provider?.version !== '7.3.0') continue;
     for (const name of ['@uppy/companion', 'express', '@types/express']) {
       const dependency = resolvePackage(core.directory, name);
-      if (dependency && (name !== '@uppy/companion' || dependency.version === '7.1.1')) pending.push(dependency);
+      if (dependency && (name !== '@uppy/companion' || dependency.version === '7.3.0')) pending.push(dependency);
     }
   }
   while (pending.length) {

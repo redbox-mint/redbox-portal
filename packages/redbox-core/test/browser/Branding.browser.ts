@@ -8,7 +8,7 @@ import path from 'node:path';
 
 // Explicit browser suite: run separately from datastore/service tests.
 const { chromium } = require('@playwright/test');
-const sass = require('sass');
+const sass = require('redbox-sass');
 const root = path.resolve(import.meta.dirname, '../../../..');
 
 describe('Branding browser print and native upload controls', function () {

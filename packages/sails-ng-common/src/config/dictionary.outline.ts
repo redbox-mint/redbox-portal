@@ -32,6 +32,7 @@ import {
   FormComponentDefinitionKindType,
 } from './shared.outline.js';
 import { CheckboxInputTypes } from './component/checkbox-input.outline.js';
+import { CheckboxWithDetailsTypes } from './component/checkbox-with-details.outline.js';
 import { DropdownInputTypes } from './component/dropdown-input.outline.js';
 import { RadioInputTypes } from './component/radio-input.outline.js';
 import { DateInputTypes } from './component/date-input.outline.js';
@@ -81,6 +82,7 @@ export type AllTypes =
   | TabTypes
   | AccordionTypes
   | CheckboxInputTypes
+  | CheckboxWithDetailsTypes
   | DropdownInputTypes
   | RadioInputTypes
   | DateInputTypes

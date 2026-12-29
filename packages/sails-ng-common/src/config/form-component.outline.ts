@@ -4,6 +4,10 @@ import { FieldComponentDefinitionFrame, FieldComponentDefinitionOutline } from '
 import { FormModesConfig } from './shared.outline.js';
 import { FieldLayoutDefinitionFrame, FieldLayoutDefinitionOutline } from './field-layout.outline.js';
 import { ComponentClassNamesType, LayoutClassNamesType, ModelClassNamesType } from './dictionary.model.js';
+import {
+  RepeatableComponentName,
+  type RepeatableFieldComponentDefinitionFrame,
+} from './component/repeatable.outline.js';
 
 /**
  * The kinds of conditions available for expressions.
@@ -49,6 +53,8 @@ interface FormExpressionsBaseConfigFrame {
    * Optional flag to indicate whether the expression will run when the form is ready. Defaults to true.
    */
   runOnFormReady?: boolean;
+  /** Keep this visibility expression when the field is transformed for view mode. */
+  runInViewMode?: boolean;
   /** When false, the expression is omitted from the View projection. */
   runInView?: boolean;
 }
@@ -390,7 +396,28 @@ export interface FormOverrideConfigOutline extends FormOverrideConfigFrame {}
 /**
  * The form component interface that provides typing for the object literal and schema.
  */
+/** Explicit persisted read shape. Objects expose only named properties; no raw JSON escape hatch. */
+export type MetadataReadShape = {
+  label?: string;
+} & (
+  | { type: 'string' | 'number' | 'integer' | 'boolean' }
+  | { type: 'object'; properties: Record<string, MetadataReadShape> }
+  | { type: 'array'; items: MetadataReadShape }
+);
+
+export interface MetadataReadConfiguration {
+  properties: Record<string, MetadataReadShape>;
+  /** Top-level metadata property used as the record's display identity. */
+  identity?: string;
+  /** Ordered top-level metadata properties offered as default columns. */
+  defaultColumns?: string[];
+}
+
 export interface FormComponentDefinitionFrame {
+  /** Explicit persisted read shape; write validation remains unchanged. */
+  readShape?: MetadataReadShape;
+  /** Transient display output while this relation has a selected reference. */
+  relatedDisplay?: { relationId: string };
   /**
    * Stored field name. Anonymous components, including repeatable group templates, can use null.
    */
@@ -423,6 +450,25 @@ export interface FormComponentDefinitionFrame {
    * Optional ways to extend or replace parts of the form config.
    */
   overrides?: FormOverrideConfigFrame;
+}
+
+/** A disabled layer stays excluded unless the form defines an expression that can enable it. */
+export function isStaticallyDisabledFormField(item: FormComponentDefinitionFrame): boolean {
+  const targets = (item.expressions ?? []).map(({ config }) => ('target' in config ? config.target : undefined));
+  // Angular's component setter updates the component and its model.
+  const componentCanEnable = targets.includes('component.disabled');
+  if (
+    !targets.includes('field.disabled') &&
+    ((item.model?.config?.disabled === true && !componentCanEnable && !targets.includes('model.disabled')) ||
+      (item.component?.config?.disabled === true && !componentCanEnable) ||
+      (item.layout?.config?.disabled === true && !targets.includes('layout.disabled')))
+  ) {
+    return true;
+  }
+  if (item.component?.class !== RepeatableComponentName) return false;
+  const template = (item.component as RepeatableFieldComponentDefinitionFrame).config?.elementTemplate;
+  // An enabled row layout still allows removal and reordering of read-only values.
+  return !!template && template.layout?.config?.disabled === true && isStaticallyDisabledFormField(template);
 }
 
 /** Runtime metadata for an unsaved draft preview. */

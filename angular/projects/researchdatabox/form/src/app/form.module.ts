@@ -53,6 +53,7 @@ import { TabComponent, TabComponentLayout, TabContentComponent } from './compone
 import { AccordionComponent, AccordionPanelComponent } from './component/accordion.component';
 import { TextAreaComponent } from './component/text-area.component';
 import { DropdownInputComponent } from './component/dropdown-input.component';
+import { CheckboxDetailFieldDirective, CheckboxWithDetailsComponent } from './component/checkbox-with-details.component';
 import { CheckboxInputComponent } from './component/checkbox-input.component';
 import { RadioInputComponent } from './component/radio-input.component';
 import { QuestionTreeComponent } from './component/question-tree.component';
@@ -124,6 +125,8 @@ declare const ngDevMode: boolean;
     AccordionPanelComponent,
     DropdownInputComponent,
     CheckboxInputComponent,
+    CheckboxWithDetailsComponent,
+    CheckboxDetailFieldDirective,
     RadioInputComponent,
     DateInputComponent,
     QuestionTreeComponent,

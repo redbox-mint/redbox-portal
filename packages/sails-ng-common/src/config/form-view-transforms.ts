@@ -1,3 +1,4 @@
+import { CheckboxWithDetailsComponentName } from './component/checkbox-with-details.outline.js';
 import { SimpleInputComponentName } from './component/simple-input.outline.js';
 import { TextAreaComponentName } from './component/text-area.outline.js';
 import { DropdownInputComponentName } from './component/dropdown-input.outline.js';
@@ -28,6 +29,7 @@ export const defaultFormModeTransforms: DefaultTransformsType = {
   [TextAreaComponentName]: toContent,
   [DropdownInputComponentName]: toContent,
   [CheckboxInputComponentName]: toContent,
+  [CheckboxWithDetailsComponentName]: toContent,
   [RadioInputComponentName]: toContent,
   [DateInputComponentName]: toContent,
   [TypeaheadInputComponentName]: toContent,
@@ -44,9 +46,21 @@ export const defaultFormModeTransforms: DefaultTransformsType = {
 };
 
 export function formModeTransformDefaults(
-  component: string, mode: FormModesConfig, template: unknown, allowModes: readonly string[] | undefined, forced = false,
+  component: string,
+  mode: FormModesConfig,
+  template: unknown,
+  allowModes: readonly string[] | undefined,
+  forced = false
 ) {
   const customTemplate = typeof template === 'string' && !!template.trim();
-  if (mode === 'view' && Array.isArray(allowModes) && allowModes.includes(mode) && !forced && !customTemplate) return;
+  if (
+    mode === 'view' &&
+    component !== CheckboxWithDetailsComponentName &&
+    Array.isArray(allowModes) &&
+    allowModes.includes(mode) &&
+    !forced &&
+    !customTemplate
+  )
+    return;
   return defaultFormModeTransforms[component as keyof DefaultTransformsType]?.[mode];
 }

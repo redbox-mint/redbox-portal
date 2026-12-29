@@ -17,7 +17,7 @@ const isDevelopmentAssetMode =
   process.env.REDBOX_ASSET_MODE === 'development' || process.env.NODE_ENV === 'development';
 const enableCssMinimizerPlugin = process.env.WEBPACK_ENABLE_CSS_MINI_PLUGIN === 'true';
 
-// Redoc 3.0.1 hard-codes both attribution images. Keep the badge and link while serving its images locally.
+// Redoc hard-codes both attribution images. Keep the badge and link while serving its images locally.
 function localizeRedocAttribution(bundle: Buffer): string {
   let source = bundle.toString('utf8');
   for (const logo of ['logo-mini.svg', 'logo-mini-full.svg']) {
@@ -103,7 +103,7 @@ export const webpack: WebpackConfig = {
             use: [
               { loader: MiniCssExtractPlugin.loader, options: { publicPath: '../../../' } },
               'css-loader',
-              'sass-loader',
+              { loader: 'sass-loader', options: { implementation: require('redbox-sass') } },
             ],
             include: [path.resolve(topDir, './assets/styles'), path.resolve(topDir, './assets/default/default/styles')],
           },

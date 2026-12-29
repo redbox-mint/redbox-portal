@@ -19,10 +19,13 @@ export function isAdvisoryOnlyValidator(
 ): boolean {
   if (!advisoryGroups.length) return false;
   const { include = [], exclude = [] } = validator.groups ?? {};
-  const memberships = Object.entries(availableGroups).filter(([group, config]) =>
-    !exclude.includes(group) && (config?.initialMembership === 'all' || include.includes(group)));
-  return memberships.length > 0 && memberships.every(([group, config]) =>
-    config?.initialMembership !== 'all' && advisoryGroups.includes(group));
+  const memberships = Object.entries(availableGroups).filter(
+    ([group, config]) => !exclude.includes(group) && (config?.initialMembership === 'all' || include.includes(group))
+  );
+  return (
+    memberships.length > 0 &&
+    memberships.every(([group, config]) => config?.initialMembership !== 'all' && advisoryGroups.includes(group))
+  );
 }
 
 export function isActiveRequiredRule(rule: Pick<FormValidatorConfig, 'class' | 'config'>): boolean {
@@ -31,7 +34,11 @@ export function isActiveRequiredRule(rule: Pick<FormValidatorConfig, 'class' | '
 
 /** The index is relative to the configuration passed to the shared validator factory. */
 export class ValidatorConstructionError extends Error {
-  constructor(readonly index: number, readonly setting: string, cause: unknown) {
+  constructor(
+    readonly index: number,
+    readonly setting: string,
+    cause: unknown
+  ) {
     super(cause instanceof Error ? cause.message : 'Could not construct validator.', { cause });
   }
 }
@@ -69,10 +76,12 @@ export class ValidatorsSupport {
    * Create form validator instances from the validator definition mapping.
    * @param defMap The validator definition mapping.
    * @param config The form validator config blocks.
+   * @param onErrorKey Associates each allocated error key with its validator config.
    */
   public createFormValidatorInstancesFromMapping(
     defMap: Map<string, FormValidatorDefinition>,
-    config: (FormValidatorConfig | FormValidatorTargetFieldConfig)[] | null | undefined
+    config: (FormValidatorConfig | FormValidatorTargetFieldConfig)[] | null | undefined,
+    onErrorKey?: (key: string, validator: FormValidatorConfig) => void
   ): FormValidatorFns {
     const result: FormValidatorFns = { syncDefs: [], asyncDefs: [] };
 
@@ -90,10 +99,14 @@ export class ValidatorsSupport {
       const validatorClass = validatorConfigItem?.class;
       const def = defMap.get(validatorClass);
       if (!def) {
-        throw new ValidatorConstructionError(index, 'class', new Error(
-          `No validator definition with class '${validatorClass}', ` +
-            `the available validators are: '${Array.from(defMap.keys()).sort().join(', ')}'.`
-        ));
+        throw new ValidatorConstructionError(
+          index,
+          'class',
+          new Error(
+            `No validator definition with class '${validatorClass}', ` +
+              `the available validators are: '${Array.from(defMap.keys()).sort().join(', ')}'.`
+          )
+        );
       }
 
       let message: string | undefined;
@@ -116,6 +129,8 @@ export class ValidatorsSupport {
         createConfig.errorKey = `${validatorClass}#${occurrence}`;
       }
 
+      onErrorKey?.(createConfig.errorKey ?? validatorClass, validatorConfigItem);
+
       if ('targetField' in validatorConfigItem && validatorConfigItem.targetField !== undefined) {
         createConfig.targetField = validatorConfigItem.targetField;
       }
@@ -132,10 +147,19 @@ export class ValidatorsSupport {
           throw new Error("Invalid validator definition: must specify 'create' or 'createAsync' function.");
         }
       } catch (error) {
-        const key = error instanceof ValidatorSettingError ? error.key :
-          error instanceof Error && error.message.match(/(?:Must define|for key) '([^']+)'/i)?.[1];
-        throw new ValidatorConstructionError(index, key === 'targetField' && 'targetField' in validatorConfigItem
-          ? 'targetField' : key ? 'config/' + key : 'config', error);
+        const key =
+          error instanceof ValidatorSettingError
+            ? error.key
+            : error instanceof Error && error.message.match(/(?:Must define|for key) '([^']+)'/i)?.[1];
+        throw new ValidatorConstructionError(
+          index,
+          key === 'targetField' && 'targetField' in validatorConfigItem
+            ? 'targetField'
+            : key
+              ? 'config/' + key
+              : 'config',
+          error
+        );
       }
     }
     return result;

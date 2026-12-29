@@ -43,7 +43,7 @@ import { FormService } from '../form.service';
   selector: 'redbox-form-default-component-layout',
   template: `
     @if (componentDefinition) {
-      <div class="rb-form-field-layout">
+      <div class="rb-form-field-layout" [class.rb-checkbox-detail-layout]="formFieldCompMapEntry?.labelSuffix">
         @if ((getStringProperty('label') || hasHelpText) && isVisible) {
           <div class="form-label rb-form-field-label">
             @if (getStringProperty('label')) {
@@ -53,6 +53,9 @@ import { FormService } from '../form.service';
                 [title]="tooltip | i18next"
                 [ngClass]="labelCssClasses"
               ></span>
+            }
+            @if (formFieldCompMapEntry?.labelSuffix; as suffix) {
+              <span> — {{ suffix | i18next }}</span>
             }
             @if (isRequired) {
               <span class="form-field-required-indicator" [innerHTML]="getStringProperty('labelRequiredStr')"></span>
