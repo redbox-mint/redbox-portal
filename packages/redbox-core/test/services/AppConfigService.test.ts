@@ -1,3 +1,4 @@
+import { rejects } from 'node:assert/strict';
 import { repositoryFixtures } from '../helpers/repositoryFixtures.js';
 let expect: Chai.ExpectStatic;
 import('chai').then(mod => (expect = mod.expect));
@@ -76,6 +77,15 @@ describe('AppConfigService', function () {
   afterEach(function () {
     delete repositoryFixtures.AppConfig;
     sinon.restore(); // Restores models stubs
+  });
+
+  it('rejects malformed integration settings before creating or replacing a record', async () => {
+    const invalid = { sites: 'invalid' };
+    const error = { status: 400, message: 'Invalid integration configuration' };
+    await rejects(service.createConfig('default', 'oniPublishing', invalid), error);
+    await rejects(service.createOrUpdateConfig(branding.getBrand('default'), 'oniPublishing', invalid), error);
+    sinon.assert.notCalled(repositoryFixtures.AppConfig.create as unknown as sinon.SinonStub);
+    sinon.assert.notCalled(repositoryFixtures.AppConfig.updateOne as unknown as sinon.SinonStub);
   });
 
   describe('AWS secret storage', function () {

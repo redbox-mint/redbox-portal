@@ -27,6 +27,7 @@ import type { AppConfiguration as AppConfigAttributes } from '../persistence/con
 import type { ConfigModelRegistry, ConfigModelInfo } from './ConfigModelRegistry.js';
 import type { BrandingConfigurationDefaultsConfig } from '../config/brandingConfigurationDefaults.config.js';
 import { RESERVED_DASHBOARD_APP_CONFIG_KEYS } from './dashboardKeys.js';
+import { validateIntegrationConfig } from '../configmodels/IntegrationConfigValidation.js';
 import type { AuthorizedDomainsEmails } from '../configmodels/AuthorizedDomainsEmails.js';
 import { AppConfigSecrets, isAppConfigSecretReference, type AppConfigBundleLease } from './AppConfigSecrets.js';
 import { appConfigSecrets } from '../config/appConfigSecrets.config.js';
@@ -606,6 +607,7 @@ export class AppConfigs {
     configData: AppConfigData
   ): Promise<unknown> {
     this.assertWritableConfigKey(configKey);
+    validateIntegrationConfig(configKey, configData);
     return this.withConfigWriteLock(String(branding.id), configKey, async (dbConfig, lease) => {
       const preparedConfigData = this.prepareConfigModelForSave(configKey, configData);
       const mergedConfigData = await this.storeSecretFields(
@@ -646,6 +648,7 @@ export class AppConfigs {
 
   public async createConfig(brandName: string, configKey: string, configData: AppConfigData): Promise<unknown> {
     this.assertWritableConfigKey(configKey);
+    validateIntegrationConfig(configKey, configData);
     const branding: BrandingModel = this.input.getBrand(brandName);
     return this.withConfigWriteLock(String(branding.id), configKey, async (dbConfig, lease) => {
       const preparedConfigData = this.prepareConfigModelForSave(configKey, configData);
