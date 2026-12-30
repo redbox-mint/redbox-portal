@@ -316,6 +316,22 @@ const url = process.env.PERSISTENCE_TEST_MONGO_URL;
   it('keeps vocabulary normalization and branding drafts on model CRUD', async () => {
     const vocab = persistence.getVocabularyRepositories(app);
     const row = await vocab.createVocabulary({ name: 'Test', slug: 'test', branding: brand });
+    const other = await vocab.createVocabulary({
+      name: 'Test' + '-foreign',
+      slug: 'Test' + '-foreign',
+      branding: new ObjectId().toHexString(),
+    });
+    try {
+      const filter = { branding: brand, search: 'Test' };
+      assert.equal(await vocab.countVocabularies(filter), 1);
+      assert.deepEqual(
+        (await vocab.listVocabularies(filter, { limit: 10, offset: 0 })).map(item => item.id),
+        [row.id]
+      );
+      assert.deepEqual(await vocab.listVocabularies(filter, { limit: 10, offset: 1 }), []);
+    } finally {
+      await vocab.removeVocabulary(other.id);
+    }
     const entry = await vocab.createEntry({ vocabulary: row.id, label: 'Value', value: 'Code' });
     assert.equal(entry.labelLower, 'value');
     assert.equal(entry.valueLower, 'code');

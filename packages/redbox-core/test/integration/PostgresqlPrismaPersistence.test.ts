@@ -471,6 +471,22 @@ describe('Prisma PostgreSQL persistence', function () {
     const oid = randomUUID();
     const storageKey = 'test/' + oid;
     const row = await vocabulary.createVocabulary({ name: oid, slug: oid, branding: brand, extension: { count: 1 } });
+    const other = await vocabulary.createVocabulary({
+      name: oid + '-foreign',
+      slug: oid + '-foreign',
+      branding: new ObjectId().toHexString(),
+    });
+    try {
+      const filter = { branding: brand, search: oid };
+      assert.equal(await vocabulary.countVocabularies(filter), 1);
+      assert.deepEqual(
+        (await vocabulary.listVocabularies(filter, { limit: 10, offset: 0 })).map(item => item.id),
+        [row.id]
+      );
+      assert.deepEqual(await vocabulary.listVocabularies(filter, { limit: 10, offset: 1 }), []);
+    } finally {
+      await vocabulary.removeVocabulary(other.id);
+    }
     try {
       const updated = await vocabulary.reviseVocabulary(row.id, { anotherExtension: true });
       assert.deepEqual(Reflect.get(updated!, 'extension'), { count: 1 });

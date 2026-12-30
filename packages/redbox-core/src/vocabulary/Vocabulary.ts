@@ -79,7 +79,7 @@ export namespace Services {
     limit?: number;
     offset?: number;
     sort?: string;
-    branding?: string;
+    branding?: string | number | { id?: string | number; _id?: string | number; name?: string };
   }
 
   export interface VocabularyTreeNode extends VocabularyEntryAttributes {
@@ -238,7 +238,7 @@ export namespace Services {
           return String(brandingObject._id);
         }
         if (typeof brandingObject.name === 'string' && brandingObject.name.trim()) {
-          return brandingObject.name.trim();
+          return this.resolveBrandingId(brandingObject.name);
         }
         return '';
       }
@@ -265,15 +265,17 @@ export namespace Services {
       const offset = Number.isInteger(parsedOffset) && parsedOffset >= 0 ? parsedOffset : 0;
       const sort = options.sort || 'name ASC';
 
-      const where: VocabularyListWhere = {};
+      const branding = this.resolveBrandingId(
+        options.branding === undefined ? this.input.defaultBrand() : options.branding
+      );
+      if (!branding) return { data: [], meta: { total: 0, limit, offset } };
+      const where: VocabularyListWhere = { branding };
       if (options.type && VALID_TYPES.has(options.type as VocabType)) {
         where.type = options.type as VocabularyAttributes['type'];
       }
       if (options.source && VALID_SOURCES.has(options.source as VocabSource)) {
         where.source = options.source as VocabularyAttributes['source'];
       }
-      // Branding is single-tenant for this admin feature; avoid ObjectId/string mismatch
-      // filtering at query time which can hide records in Mongo-backed environments.
       if (options.q) {
         where.search = options.q;
       }
@@ -316,7 +318,10 @@ export namespace Services {
     public async isHistoricalChoice(branding: string, reference: string, value: string): Promise<boolean> {
       const vocabulary = await this.getByIdOrSlug(branding, reference);
       if (!vocabulary) return false;
-      const entry = await this.input.repository.getEntry({ vocabulary: vocabulary.id, valueLower: value.toLowerCase() });
+      const entry = await this.input.repository.getEntry({
+        vocabulary: vocabulary.id,
+        valueLower: value.toLowerCase(),
+      });
       return entry?.value === value && entry.historical === true;
     }
 
