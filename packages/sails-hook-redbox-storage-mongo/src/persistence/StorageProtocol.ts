@@ -2388,9 +2388,18 @@ export class PrismaStorage implements StorageService, DatastreamService {
     return string.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
   }
 
+  // The replay signature is only for findHarvestRecords. Preserve the original
+  // document so returning a public projection cannot invalidate the next replay.
+  private publicRecord(record: Document): Document {
+    if (!Object.hasOwn(record, 'harvestSource')) return record;
+    const { harvestSource: _source, ...visible } = record;
+    return visible;
+  }
+
   protected async runRecordQuery(colName, query, options) {
+    const items = await this.recordCol.list(query, { ...options });
     return {
-      items: await this.recordCol.list(query, { ...options }),
+      items: items.map(record => this.publicRecord(record)),
       totalItems: await this.recordCol.count(query),
     };
   }
@@ -2409,7 +2418,8 @@ export class PrismaStorage implements StorageService, DatastreamService {
     let result = await this.recordCol.list(query, { ...options });
 
     while (result.length > 0) {
-      for (const record of result) {
+      for (const stored of result) {
+        const record = this.publicRecord(stored);
         if (stringifyJSON) {
           yield JSON.stringify(record);
         } else {

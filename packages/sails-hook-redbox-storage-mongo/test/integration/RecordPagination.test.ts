@@ -72,12 +72,26 @@ describeMongo('Record pagination with MongoDB', function () {
       redboxOid: randomUUID(),
       harvestId,
       harvestSource,
-      metaMetadata: { brandId: brand.id, type: 'rdmp' },
+      authorization: { view: [username] },
+      metaMetadata: { brandId: brand.id, type: 'harvest-test' },
     });
     try {
-      const records = await service.findHarvestRecords([harvestId], 'rdmp', brand.id);
+      const records = await service.findHarvestRecords([harvestId], 'harvest-test', brand.id);
       expect(records).to.have.length(1);
       expect(records[0].harvestSource).to.deep.equal(harvestSource);
+      const page = await service.getRecords('', 'harvest-test', 0, 10, username, [], brand);
+      expect(page.items).to.have.length(1);
+      expect(page.items[0]).not.to.have.property('harvestSource');
+      for (const format of ['json', 'csv']) {
+        const chunks: Buffer[] = [];
+        for await (const chunk of service.exportAllPlans(username, [], brand, format, null, null, 'harvest-test')) {
+          chunks.push(Buffer.from(chunk));
+        }
+        const output = Buffer.concat(chunks).toString('utf8');
+        expect(output).to.include(harvestId);
+        expect(output).not.to.include('harvestSource');
+        expect(output).not.to.include('actorHash');
+      }
     } finally {
       await collection.deleteOne({ _id: insertedId });
     }
