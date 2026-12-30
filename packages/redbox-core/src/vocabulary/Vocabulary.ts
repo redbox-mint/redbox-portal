@@ -293,6 +293,11 @@ export namespace Services {
       return await this.input.repository.getVocabulary({ id });
     }
 
+    public async getByIdForBrand(id: string, branding: string): Promise<VocabularyAttributes | null> {
+      if (!id || !branding) return null;
+      return this.input.repository.getVocabulary({ id, branding });
+    }
+
     public async getByIdOrSlug(branding: string, idOrSlug: string): Promise<VocabularyAttributes | null> {
       const normalizedBranding = this.resolveBrandingId(branding);
       const normalizedIdOrSlug = String(idOrSlug ?? '').trim();
@@ -676,7 +681,7 @@ export namespace Services {
         source: input.source ?? 'local',
       };
 
-      const entries = payload.entries ?? [];
+      const entries = this.prepareReplacementEntries(payload.entries ?? []);
       delete payload.entries;
 
       const createPayload: Partial<VocabularyAttributes> = {
@@ -769,7 +774,7 @@ export namespace Services {
       await this.assertMutableVocabulary(id);
 
       const updatePayload: Partial<VocabularyInput> = { ...input };
-      const entries = updatePayload.entries;
+      const entries = updatePayload.entries && this.prepareReplacementEntries(updatePayload.entries);
       delete updatePayload.entries;
 
       const modelUpdate: Partial<VocabularyAttributes> = {
@@ -1009,6 +1014,17 @@ export namespace Services {
       return { created, updated, skipped };
     }
 
+    // Replacements recreate all entries. Resolve parents only within the payload
+    // before writing vocabulary metadata or deleting the existing tree.
+    private prepareReplacementEntries(entries: VocabularyEntryInput[]): VocabularyEntryInput[] {
+      const flat = this.flattenEntries(entries);
+      const ids = new Set(flat.map(entry => String(entry.id)));
+      if (flat.some(entry => entry.parent && !ids.has(String(entry.parent)))) {
+        throw new Error('VocabularyEntry.parent must belong to the replacement entries');
+      }
+      return flat;
+    }
+
     /**
      * Replace vocabulary entries while preserving model validation and remapping parent IDs.
      * Bulk creation requires distinct identifiers. Parent links stay serial for graphs
@@ -1017,9 +1033,8 @@ export namespace Services {
     private async replaceEntries(
       vocabularyId: string,
       isFlat: boolean,
-      entries: VocabularyEntryInput[]
+      flatEntries: VocabularyEntryInput[]
     ): Promise<void> {
-      const flatEntries = this.flattenEntries(entries);
       if (isFlat && flatEntries.some(entry => entry.parent)) {
         throw new Error('Vocabulary.type = flat does not support parent entries');
       }
@@ -1027,7 +1042,7 @@ export namespace Services {
       const destroyQuery = this.input.repository.removeVocabularyEntries(vocabularyId);
       await destroyQuery;
 
-      const oldToNewIds: Record<string, string> = {};
+      const oldToNewIds = new Map<string, string>();
       const identifiers = flatEntries.map(entry => String(entry.identifier ?? '').trim());
       // RVA concepts have distinct identifiers, so fetched rows can be matched
       // without depending on the adapter's return order. Keep serial creation
@@ -1060,7 +1075,7 @@ export namespace Services {
           if (!id) {
             throw new Error('Vocabulary entry batch did not return every requested identifier');
           }
-          oldToNewIds[String(entry.id)] = id;
+          oldToNewIds.set(String(entry.id), id);
         }
       } else {
         for (const entry of flatEntries) {
@@ -1079,7 +1094,7 @@ export namespace Services {
           });
           const created = await createQuery;
 
-          oldToNewIds[String(normalized.id)] = String(created.id);
+          oldToNewIds.set(String(normalized.id), String(created.id));
         }
       }
 
@@ -1105,10 +1120,10 @@ export namespace Services {
       }
 
       const linkParent = async (entry: VocabularyEntryInput & { parent: string }): Promise<void> => {
-        const entryId = oldToNewIds[String(entry.id)];
-        const mappedParentId = oldToNewIds[entry.parent] ?? entry.parent;
-        if (!entryId) {
-          return;
+        const entryId = oldToNewIds.get(String(entry.id));
+        const mappedParentId = oldToNewIds.get(String(entry.parent));
+        if (!entryId || !mappedParentId) {
+          throw new Error('Vocabulary entry replacement did not return every requested ID');
         }
         await this.validateParent(vocabularyId, entryId, mappedParentId);
         const updateQuery = this.input.repository.reviseEntry(entryId, {

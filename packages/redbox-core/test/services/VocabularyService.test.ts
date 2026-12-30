@@ -283,6 +283,14 @@ describe('VocabularyService', () => {
     expect(tree[0].children).to.have.length(1);
   });
 
+  it('restricts administrative ID lookups to the active brand without slug fallback', async () => {
+    const findOne = sinon.stub().resolves(null);
+    repositoryFixtures.Vocabulary.findOne = findOne;
+    assert.equal(await service.getByIdForBrand('v1', ''), null);
+    assert.equal(await service.getByIdForBrand('v1', 'brand-a'), null);
+    sinon.assert.calledOnceWithExactly(findOne, { id: 'v1', branding: 'brand-a' });
+  });
+
   it('gets vocabulary by a valid id first then falls back to the tenant-scoped slug', async () => {
     const findOne = sinon.stub();
     findOne.onFirstCall().resolves(null);
@@ -833,29 +841,21 @@ describe('VocabularyService', () => {
       expect(updateOne.calledOnce).to.equal(true);
     });
 
-    it('rejects a parent from another vocabulary after batch creation', async () => {
-      repositoryFixtures.Vocabulary.create = sinon
-        .stub()
-        .returns({ fetch: sinon.stub().resolves({ id: 'v1', type: 'tree' }) });
-      repositoryFixtures.VocabularyEntry.createEach = sinon
-        .stub()
-        .returns({ fetch: sinon.stub().resolves([{ id: 'db-child', identifier: 'child' }]) });
-      repositoryFixtures.VocabularyEntry.findOne = sinon
-        .stub()
-        .resolves({ id: 'foreign-parent', vocabulary: 'other', parent: null });
-      let rejected: unknown;
-      try {
-        await service.create({
-          name: 'Invalid tree',
-          branding: 'default',
-          type: 'tree',
-          entries: [{ identifier: 'child', label: 'Child', value: 'child', parent: 'foreign-parent' }],
-        });
-      } catch (error) {
-        rejected = error;
-      }
-      expect((rejected as Error).message).to.equal('VocabularyEntry.parent must belong to the same vocabulary');
-      expect((repositoryFixtures.VocabularyEntry.updateOne as sinon.SinonStub).called).to.equal(false);
+    it('rejects external parents before creating or updating a vocabulary or replacing its entries', async () => {
+      const payload = {
+        name: 'Invalid tree',
+        branding: 'default',
+        type: 'tree' as const,
+        entries: [{ identifier: 'child', label: 'Child', value: 'child', parent: 'foreign-parent' }],
+      };
+      const error = /VocabularyEntry.parent must belong to the replacement entries/;
+      await assert.rejects(service.create(payload), error);
+      await assert.rejects(service.update('v1', payload), error);
+      sinon.assert.notCalled(repositoryFixtures.Vocabulary.create as sinon.SinonStub);
+      sinon.assert.notCalled(repositoryFixtures.Vocabulary.updateOne as sinon.SinonStub);
+      sinon.assert.notCalled(repositoryFixtures.VocabularyEntry.destroy as sinon.SinonStub);
+      sinon.assert.notCalled(repositoryFixtures.VocabularyEntry.create as sinon.SinonStub);
+      sinon.assert.notCalled(repositoryFixtures.VocabularyEntry.updateOne as sinon.SinonStub);
     });
 
     it('cleans up the vocabulary and its entries if a batch fails without a transaction', async () => {

@@ -78,3 +78,94 @@ describe('Optional RVA vocabulary version', function () {
         });
 });
 goldenControls('rvaVersion');
+
+describe('Vocabulary administration brand boundaries', function () {
+  this.timeout(120000);
+  for (const prefix of ['api', 'admin']) {
+    it(`${prefix} scopes administration and sync to the path brand and keeps replacement IDs local`, async () => {
+      const provider = await integrationProviderFixture();
+      try {
+        const f = await referenceProductionFixture(true, undefined, undefined, {
+          declarations: integrationDeclarations,
+          configuration: provider.configuration,
+        });
+        try {
+          const auth = await session(f);
+          const vocabulary = f.data.reference.vocabulary.get();
+          const seed = (name: string, branding: string) =>
+            vocabulary.create({
+              name,
+              slug: name,
+              branding,
+              type: 'tree',
+              entries: [{ label: name, value: name }],
+            });
+          const owned = await seed('owned', f.brand.id);
+          const foreign = await seed('foreign', f.otherBrand.id);
+          const ownedEntries = await vocabulary.getTree(owned.id);
+          const foreignEntries = await vocabulary.getTree(foreign.id);
+          const foreignEntry = foreignEntries[0].id;
+          const call = async (method: string, path: string, status: number, body?: object, brand = 'default') => {
+            const response = await wire(
+              `${f.url}/${brand}/rdmp/${prefix}/vocabulary${path}?apiVersion=1.0&branding=other`,
+              method,
+              {
+                ...auth,
+                Origin: referenceOrigin,
+                ...(body ? { 'Content-Type': 'application/json' } : {}),
+                ...(prefix === 'api' ? { Authorization: 'Bearer pilot-api-token' } : {}),
+              },
+              body ? JSON.stringify(body) : ''
+            );
+            assert.equal(response.status, status, `${method} ${path}: ${response.text}`);
+          };
+          provider.reset();
+          await call('GET', '/' + owned.id, 200);
+          await call('GET', '/' + foreign.id, 404);
+          await call('GET', '/' + foreign.id, 403, undefined, 'other');
+          await call('PUT', '/' + foreign.id, 404, { name: 'changed', branding: f.brand.id });
+          await call('DELETE', '/' + foreign.id, 404);
+          await call('POST', '/' + foreign.id + '/sync', 404, {});
+          await call('POST', '/000000000000000000000000/sync', 404, {});
+          assert.deepEqual(provider.calls, []);
+          if (prefix === 'api') {
+            const orders = {
+              entryOrders: [
+                { id: ownedEntries[0].id, order: 42 },
+                { id: foreignEntry, order: 43 },
+              ],
+            };
+            await call('PUT', '/' + foreign.id + '/reorder', 404, orders);
+            await call('PUT', '/' + owned.id + '/reorder', 400, orders);
+          }
+          await call('PUT', '/' + owned.id, prefix === 'api' ? 400 : 500, {
+            name: 'changed',
+            entries: [{ label: 'Child', value: 'child', parent: foreignEntry }],
+          });
+          assert.deepEqual(await vocabulary.getById(owned.id), owned);
+          assert.deepEqual(await vocabulary.getTree(owned.id), ownedEntries);
+          await call('PUT', '/' + owned.id, 200, {
+            name: 'updated',
+            branding: f.otherBrand.id,
+            entries: [
+              { id: foreignEntry, label: 'Parent', value: 'parent' },
+              { parent: foreignEntry, label: 'Child', value: 'child' },
+            ],
+          });
+          const updated = await vocabulary.getById(owned.id);
+          assert.equal(updated?.branding, f.brand.id);
+          assert.equal(updated?.name, 'updated');
+          const [root] = await vocabulary.getTree(owned.id);
+          assert.notEqual(root.id, foreignEntry);
+          assert.equal(root.children[0].parent, root.id);
+          assert.deepEqual(await vocabulary.getById(foreign.id), foreign);
+          assert.deepEqual(await vocabulary.getTree(foreign.id), foreignEntries);
+        } finally {
+          await f.close();
+        }
+      } finally {
+        await provider.close();
+      }
+    });
+  }
+});

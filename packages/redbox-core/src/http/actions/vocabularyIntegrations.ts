@@ -18,7 +18,7 @@ export const optionalSyncBodyPreparation: RequestPreparation<unknown> = {
 };
 export interface VocabularyIntegrationInput {
   readonly rva: Pick<Rva.RvaImport, 'importRvaVocabulary' | 'syncRvaVocabulary'>;
-  readonly vocabulary: Pick<Vocabulary.VocabularyService, 'getById'>;
+  readonly vocabulary: Pick<Vocabulary.VocabularyService, 'getByIdForBrand'>;
   audit(
     actor: { id: string; username: string },
     action: string,
@@ -56,8 +56,8 @@ async function administer(
     return referenceErrors(req, 400, [{ detail: 'Invalid RVA vocabulary or version id' }]);
   const { actor, brand } = req.context;
   const id = valid.params.id as string | undefined;
-  if (id) {
-    const vocabulary = await input.vocabulary.getById(id);
+  if (sync) {
+    const vocabulary = id && (await input.vocabulary.getByIdForBrand(id, brand.id));
     if (!vocabulary || vocabulary.branding !== brand.id)
       return referenceErrors(req, 404, [{ detail: 'Vocabulary not found' }]);
   }

@@ -16,7 +16,7 @@ import { apiNoCacheHeaders } from '../apiResponses.js';
 export interface VocabularyAdministrationInput {
   readonly vocabulary: Pick<
     Vocabulary.VocabularyService,
-    'list' | 'getById' | 'getTree' | 'create' | 'update' | 'reorderEntries' | 'delete'
+    'list' | 'getByIdForBrand' | 'getTree' | 'create' | 'update' | 'reorderEntries' | 'delete'
   >;
   audit(
     actor: { id: string; username: string },
@@ -87,6 +87,7 @@ type Ready = {
   input: VocabularyAdministrationInput;
   req: ReferenceRequest;
   id: string;
+  vocabulary: Awaited<ReturnType<VocabularyAdministrationInput['vocabulary']['getByIdForBrand']>>;
   body: Record<string, unknown>;
   query: Record<string, unknown>;
   brand: ReferenceRequest['context']['brand'];
@@ -108,13 +109,13 @@ async function administer(
   if (!validated.valid) return referenceValidationErrors(req, validated.issues);
   const { actor, brand } = req.context;
   const id = String(validated.params.id ?? '');
-  if (id) {
-    const vocabulary = await input.vocabulary.getById(id);
-    if (!vocabulary || vocabulary.branding !== brand.id) throw new VocabularyRequestError(404, 'Vocabulary not found');
+  const vocabulary = id ? await input.vocabulary.getByIdForBrand(id, brand.id) : null;
+  if (action !== 'list' && action !== 'create' && (!vocabulary || vocabulary.branding !== brand.id)) {
+    throw new VocabularyRequestError(404, 'Vocabulary not found');
   }
   const body = { ...((validated.body as Record<string, unknown>) ?? {}) };
   if (body.entries !== undefined) body.entries = sanitizeEntries(body.entries);
-  const result = await run({ input, req, id, body, query: validated.query, brand, actor: actor! });
+  const result = await run({ input, req, id, vocabulary, body, query: validated.query, brand, actor: actor! });
   if (req.method !== 'GET' && req.method !== 'HEAD')
     await input.audit(actor!, action + '-vocabulary', {
       brandId: brand.id,
@@ -152,8 +153,8 @@ export function get(
   req: ReferenceRequest,
   contract: Contract
 ): Promise<ReferenceResult> {
-  return administer(input, req, contract, 'get', async ({ input, id }) => {
-    const data = { vocabulary: await input.vocabulary.getById(id), entries: await input.vocabulary.getTree(id) };
+  return administer(input, req, contract, 'get', async ({ input, id, vocabulary }) => {
+    const data = { vocabulary, entries: await input.vocabulary.getTree(id) };
     return { data };
   });
 }
