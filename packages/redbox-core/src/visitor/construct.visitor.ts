@@ -2328,7 +2328,8 @@ export class ConstructFormConfigVisitor extends FormConfigVisitor {
         `Invalid ${QuestionTreeComponentName} at '${this.formPathHelper.formPath.formConfig}': ${JSON.stringify(currentData)}`
       );
     }
-    const configFrame = currentData?.config ?? { availableOutcomes: [], questions: [], componentDefinitions: [] };
+    // Keep generated children reachable through form paths on the visitor-owned clone.
+    const configFrame = (currentData.config ??= { availableOutcomes: [], questions: [], componentDefinitions: [] });
 
     item.config = new QuestionTreeFieldComponentConfig();
     this.sharedProps.sharedPopulateFieldComponentConfig(item.config, configFrame);
