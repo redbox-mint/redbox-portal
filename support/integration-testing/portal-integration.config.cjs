@@ -11,8 +11,10 @@ const playwrightScenarios =
   process.env.NODE_ENV === 'integrationtest' &&
   ['mount', 'image'].includes(process.env.RBPORTAL_PLAYWRIGHT_MODE) &&
   process.env.RBPORTAL_PLAYWRIGHT_SCENARIOS === 'true';
-const lookups = bruno ? require('../../test/resources/config/named-query-lookups.json') : {};
+const lookups = bruno || playwrightScenarios ? require('../../test/resources/config/named-query-lookups.json') : {};
 module.exports = {
+  // The visual query editor loads the record schema through GraphQL.
+  ...(bruno || playwrightScenarios ? { recordGraphql: lookups.recordGraphql } : {}),
   // Exercise the AI editors without seeding credentials or using real providers.
   ...(playwrightScenarios && !bruno
     ? {
@@ -26,7 +28,6 @@ module.exports = {
     : {}),
   ...(bruno
     ? {
-        recordGraphql: lookups.recordGraphql,
         generation: {
           enabled: true,
           adapters: ['fake'],

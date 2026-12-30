@@ -61,13 +61,13 @@ console.log(JSON.stringify({scenarios:Object.keys(registration.recordtype).filte
   }
 });
 
-test('only opted-in browser scenarios enable the fake AI provider without bootstrapping deployments', () => {
+test('only opted-in browser scenarios enable GraphQL and the fake AI provider without bootstrapping deployments', () => {
   const config = path.resolve('support/integration-testing/portal-integration.config.cjs');
-  const read = overrides =>
+  const read = (overrides, key = 'generation') =>
     JSON.parse(
       execFileSync(
         process.execPath,
-        ['-e', `console.log(JSON.stringify(require(${JSON.stringify(config)}).generation ?? null))`],
+        ['-e', `console.log(JSON.stringify(require(${JSON.stringify(config)})[${JSON.stringify(key)}] ?? null))`],
         {
           env: {
             NODE_ENV: 'integrationtest',
@@ -81,6 +81,7 @@ test('only opted-in browser scenarios enable the fake AI provider without bootst
       )
     );
   for (const mode of ['mount', 'image']) {
+    assert.equal(read({ RBPORTAL_PLAYWRIGHT_MODE: mode }, 'recordGraphql')?.enabled, true);
     assert.deepEqual(read({ RBPORTAL_PLAYWRIGHT_MODE: mode }), {
       enabled: true,
       adapters: ['fake'],
@@ -93,8 +94,10 @@ test('only opted-in browser scenarios enable the fake AI provider without bootst
     { RBPORTAL_PLAYWRIGHT_MODE: '' },
     { RBPORTAL_TEST_PROFILE: 'mocha' },
     { NODE_ENV: 'production' },
-  ])
+  ]) {
     assert.equal(read(overrides), null);
+    assert.equal(read(overrides, 'recordGraphql'), null);
+  }
   assert.deepEqual(read({ RBPORTAL_BRUNO_GENERAL: 'true' }), {
     enabled: true,
     adapters: ['fake'],

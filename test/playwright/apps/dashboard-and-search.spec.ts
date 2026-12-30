@@ -62,11 +62,16 @@ test('A19 searches owned indexed records, paginates, opens a result and resets t
   for (let index = 0; index < 12; index++) {
     const record = await records.create(type, { title: `${prefix} ${String(index).padStart(2, '0')}` });
     owned.push(record);
-    const indexed = await adminPage.request.post('/default/rdmp/api/search/index', {
-      params: { oid: record.oid },
-      headers: { 'X-CSRF-Token': adminCsrfToken },
-    });
-    expect(indexed.ok()).toBeTruthy();
+    // Creation queues indexing for each searchable record. Exercise manual reindexing
+    // once, so the queue can publish all twelve records before the UI journey.
+    if (index === 0) {
+      const indexed = await adminPage.request.post('/default/rdmp/api/search/index', {
+        params: { oid: record.oid },
+        headers: { 'X-CSRF-Token': adminCsrfToken },
+      });
+      expect(indexed.ok()).toBeTruthy();
+      expect(await indexed.json()).toMatchObject({ oid: record.oid });
+    }
   }
   // Indexing is asynchronous. Wait on the real search result count before the UI journey.
   await expect
@@ -91,7 +96,9 @@ test('A19 searches owned indexed records, paginates, opens a result and resets t
   await app.locator('pagination').getByRole('link', { name: '2', exact: true }).click();
   await expect(links).toHaveCount(2);
   const secondPageTitles = await links.allTextContents();
-  expect(new Set([...firstPageTitles, ...secondPageTitles].map(title => title.trim())).size).toBe(12);
+  expect([...firstPageTitles, ...secondPageTitles].map(title => title.trim()).toSorted()).toEqual(
+    owned.map(record => record.metadata.title)
+  );
   const href = await links.first().getAttribute('href');
   const pending = adminPage.waitForEvent('popup');
   await links.first().click();

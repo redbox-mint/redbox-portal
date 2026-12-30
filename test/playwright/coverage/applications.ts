@@ -224,7 +224,7 @@ export const applicationManifest: readonly ApplicationManifestEntry[] = [
     'A27',
     '@researchdatabox/form-config-editor',
     '/default/rdmp/admin/form-config',
-    ['form-config-editor #fc-form:enabled', 'form-config-editor button:has-text("Open JSON"):enabled'],
+    ['form-config-editor #fc-form:enabled', 'form-config-editor #fc-toggle-source:enabled'],
     'form-config-editor.spec.ts'
   ),
 ];
