@@ -1,6 +1,6 @@
 import { expect, test } from '../fixtures/test';
 import { openScenario } from './_scenario';
-import { field, saveForm } from '../helpers/forms';
+import { field, saveAndReload, saveForm } from '../helpers/forms';
 import { trackRecord } from '../helpers/records';
 import { ResponseGate } from '../helpers/response-gate';
 
@@ -12,32 +12,27 @@ test('F26 lifecycle-save-transition creates, updates and submits the same browse
 }) => {
   await openScenario(adminPage, 'lifecycle-save-transition');
   await field(adminPage, 'Title').fill('Browser lifecycle');
-  const created = adminPage.waitForResponse(
-    response =>
-      response.request().method() === 'POST' &&
-      new URL(response.url()).pathname === '/default/rdmp/recordmeta/e2e-lifecycle-save-transition'
+  const { meta } = await saveAndReload(
+    adminPage,
+    adminPage.getByRole('button', { name: 'Save', exact: true }),
+    'POST',
+    /\/recordmeta\/e2e-lifecycle-save-transition(?:\?|$)/,
+    field(adminPage, 'Title'),
+    oid => trackRecord(adminPage.context().request, adminCsrfToken, resources, oid)
   );
-  await adminPage.getByRole('button', { name: 'Save', exact: true }).click();
-  const response = await created;
-  const { meta } = await response.json();
-  if (meta.oid) trackRecord(adminPage.context().request, adminCsrfToken, resources, meta.oid);
-  expect(response.ok()).toBeTruthy();
   expect(meta.oid).toEqual(expect.any(String));
-  await expect(adminPage.locator('redbox-form-save-status .alert-success')).toBeVisible();
   await expect(adminPage).toHaveURL(new RegExp(`/record/edit/${meta.oid}$`));
   await field(adminPage, 'Notes').fill('Updated before submission');
   await saveForm(adminPage);
   await field(adminPage, 'Notes').fill('Submitted notes');
-  const submitted = adminPage.waitForResponse(
-    result => result.request().method() === 'PUT' && result.url().endsWith(`${meta.oid}?targetStep=submitted`)
+  const { data } = await saveAndReload(
+    adminPage,
+    adminPage.getByRole('button', { name: 'Submit record', exact: true }),
+    'PUT',
+    new RegExp(`/recordmeta/${meta.oid}\\?targetStep=submitted(?:&|$)`),
+    adminPage.locator('redbox-form').getByText('Submitted record', { exact: true })
   );
-  await adminPage.getByRole('button', { name: 'Submit record', exact: true }).click();
-  const submittedResponse = await submitted;
-  expect(submittedResponse.ok()).toBeTruthy();
-  expect((await submittedResponse.json()).data.workflow.stage).toBe('submitted');
-  await expect(adminPage.locator('redbox-form-save-status .alert-success')).toBeVisible();
-  await adminPage.reload();
-  await expect(adminPage.locator('redbox-form')).toContainText('Submitted record');
+  expect(data.workflow.stage).toBe('submitted');
   await expect(adminPage.getByRole('button', { name: 'Submit record', exact: true })).toHaveCount(0);
   await expect(field(adminPage, 'Notes')).toHaveValue('Submitted notes');
   expect((await records.read(meta.oid)).body).toMatchObject({ title: 'Browser lifecycle', notes: 'Submitted notes' });
@@ -119,9 +114,14 @@ for (const mode of ['always', 'never', 'preserveLocalEdits'] as const) {
     });
     await adminPage.goto(`/default/rdmp/record/edit/${record.oid}`);
     await field(adminPage, 'Notes').fill(`Select ${mode}`);
-    await adminPage.getByRole('button', { name: `Use ${mode}`, exact: true }).click();
-    await expect(adminPage.locator('redbox-form-save-status .alert-success')).toBeVisible();
-    await adminPage.reload();
+    const { data } = await saveAndReload(
+      adminPage,
+      adminPage.getByRole('button', { name: `Use ${mode}`, exact: true }),
+      'PUT',
+      new RegExp(`/recordmeta/${record.oid}\\?targetStep=${mode}(?:&|$)`),
+      field(adminPage, 'Server value')
+    );
+    expect(data.workflow.stage).toBe(mode);
     await field(adminPage, 'Title').fill(`Mode ${mode}`);
     await field(adminPage, 'Server value').fill('Local submitted value');
     await saveForm(adminPage);

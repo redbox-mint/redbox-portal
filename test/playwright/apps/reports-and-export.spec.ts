@@ -128,12 +128,9 @@ test('A04 filters a real report to owned records, changes its result set and dow
   const second = await records.create('rdmp', { title: `${prefix} Beta` });
   await adminPage.goto('/default/rdmp/admin/report/rdmpRecords');
   const app = adminPage.locator('report');
-  const titleFilter = app.getByLabel('Filter by title', { exact: true });
+  const titleFilter = app.getByRole('textbox', { name: 'Title contains', exact: true });
   await titleFilter.fill(prefix);
-  await app
-    .locator('a.btn')
-    .filter({ hasText: /^\s*Filter\s*$/ })
-    .click();
+  await titleFilter.press('Enter');
   const table = app.locator('record-table');
   await expect(table.getByRole('link', { name: first.metadata.title as string, exact: true })).toHaveAttribute(
     'href',
@@ -141,10 +138,7 @@ test('A04 filters a real report to owned records, changes its result set and dow
   );
   await expect(table.getByRole('link', { name: second.metadata.title as string, exact: true })).toBeVisible();
   await titleFilter.fill(`${prefix} Alpha`);
-  await app
-    .locator('a.btn')
-    .filter({ hasText: /^\s*Filter\s*$/ })
-    .click();
+  await titleFilter.press('Enter');
   await expect(table.getByRole('link', { name: second.metadata.title as string, exact: true })).toHaveCount(0);
   await expect(table.getByRole('link', { name: first.metadata.title as string, exact: true })).toBeVisible();
   const pending = adminPage.waitForEvent('download');
@@ -162,10 +156,7 @@ test('A04 filters a real report to owned records, changes its result set and dow
   expect(csv).toContain(`${prefix} Alpha`);
   expect(csv).not.toContain(`${prefix} Beta`);
   await titleFilter.fill(`${prefix} no match`);
-  await app
-    .locator('a.btn')
-    .filter({ hasText: /^\s*Filter\s*$/ })
-    .click();
+  await titleFilter.press('Enter');
   await expect(table.locator('tbody tr')).toHaveCount(0);
 });
 
@@ -182,26 +173,25 @@ test('A05 creates a report with filters and columns, previews real data, reopens
   await adminPage.goto('/default/rdmp/admin/reports');
   const app = adminPage.locator('report-config');
   await app.getByRole('button', { name: /Create report/i }).click();
-  const modal = app.getByRole('dialog');
+  const modal = app;
   await modal.locator('#report-name').fill(name);
   await modal.locator('#report-title').fill(name);
   await modal.locator('#report-named-query').selectOption('listRDMPRecords');
   await modal.getByRole('button', { name: /Add filter/i }).click();
-  const filters = modal.locator('fieldset').filter({ has: adminPage.locator('legend', { hasText: /^Filters$/ }) });
-  const filterInputs = filters.locator('tbody input');
-  await filterInputs.nth(0).fill('title');
-  await filterInputs.nth(1).fill('title');
-  await filterInputs.nth(2).fill('Owned title');
-  await modal.getByRole('button', { name: /Add column/i }).click();
-  const columns = modal.locator('fieldset').filter({ has: adminPage.locator('legend', { hasText: /^Columns$/ }) });
-  await columns.locator('tbody input').nth(0).fill('Title');
-  await columns.locator('tbody input').nth(1).fill('title');
-  const previewFilters = modal
-    .locator('fieldset')
-    .filter({ has: adminPage.locator('legend', { hasText: /Preview filters/i }) });
-  await previewFilters.getByRole('textbox').fill(title);
-  await modal.getByRole('button', { name: /Preview$/ }).click();
-  await expect(modal.locator('.alert-info')).toContainText(/1/);
+  await modal.locator('#filter-param--1').fill('title');
+  await modal.locator('#filter-label--1').fill('Owned title');
+  await modal.locator('rb-admin-side-panel').getByRole('button', { name: 'Done', exact: true }).click();
+  await modal.locator('#report-columns-open').click();
+  await modal
+    .locator('rb-explorer-columns .grid-field')
+    .filter({ has: adminPage.locator('code').filter({ hasText: /^title$/ }) })
+    .getByRole('checkbox')
+    .check();
+  await modal.locator('rb-explorer-columns').getByRole('button', { name: 'Apply', exact: true }).click();
+  await modal.locator('#column-label-0').fill('Title');
+  await modal.locator('#preview-text-0').fill(title);
+  await modal.locator('#report-preview-refresh').click();
+  await expect(modal.locator('.report-display-preview tbody tr')).toHaveCount(1);
   const pending = adminPage.waitForResponse(
     response => response.request().method() === 'POST' && response.url().endsWith('/admin/report-config')
   );
@@ -211,20 +201,21 @@ test('A05 creates a report with filters and columns, previews real data, reopens
   if (body.name) trackReport(api, resources, body.name);
   expect(created.ok()).toBeTruthy();
   expect(body.name).toBe(name);
-  await expect(modal).toHaveCount(0);
+  await expect(modal.locator('#report-name')).toHaveCount(0);
   await adminPage.reload();
   await app.getByRole('searchbox').fill(name);
   const row = app.getByRole('row').filter({ hasText: name });
   await row.getByRole('button', { name: /Edit/i }).click();
-  await expect(modal.locator('#report-name')).toBeDisabled();
-  await expect(filterInputs.nth(2)).toHaveValue('Owned title');
-  await expect(columns.locator('tbody input').nth(1)).toHaveValue('title');
+  await expect(modal.locator('#report-name')).toHaveAttribute('readonly', '');
+  await expect(modal.locator('#report-section-filters')).toContainText('Owned title');
+  await expect(modal.locator('[data-column="0"] code')).toHaveText('title');
   await modal.locator('#report-title').fill(`${name} edited`);
   await modal.getByRole('button', { name: /Save/i }).click();
-  await expect(modal).toHaveCount(0);
+  await expect(modal.locator('#report-name')).toHaveCount(0);
   await adminPage.reload();
   await app.getByRole('searchbox').fill(name);
   await expect(row).toContainText(`${name} edited`);
+  await row.locator('summary').click();
   adminPage.once('dialog', dialog => dialog.accept());
   await row.getByRole('button', { name: /Delete/i }).click();
   await expect(row).toHaveCount(0);

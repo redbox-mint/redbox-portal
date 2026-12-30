@@ -12,7 +12,7 @@ const adminRoutes = smokeRoutes
     const adminPath = /^\/default\/rdmp\/admin(?:\/|$)/.test(route.path);
     const canonical = { ...route, adminPath };
     if (route.path !== '/default/rdmp/admin/users') return [canonical];
-    const requiredAssetIncludes = [...route.requiredAssetIncludes, '/styles/admin-fonts/fonts.css'];
+    const requiredAssetIncludes = [...route.requiredAssetIncludes, '/styles/default-fonts.css'];
     return [
       canonical,
       { ...canonical, path: '/def%61ult/rdmp/admin/users', requiredAssetIncludes },

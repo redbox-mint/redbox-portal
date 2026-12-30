@@ -1,3 +1,4 @@
+import { ResponseGate } from './response-gate';
 import { expect, type Locator, type Page } from '@playwright/test';
 
 export function field(page: Page | Locator, label: string): Locator {
@@ -24,9 +25,9 @@ export async function fillField(page: Page, label: string, value: string): Promi
 export async function saveForm(page: Page): Promise<void> {
   const save = page.getByRole('button', { name: /save/i }).first();
   await expect(save).toBeEnabled();
-  const saved = page.waitForResponse(response =>
-    ['POST', 'PUT'].includes(response.request().method()) &&
-    new URL(response.url()).pathname.includes('/recordmeta/')
+  const saved = page.waitForResponse(
+    response =>
+      ['POST', 'PUT'].includes(response.request().method()) && new URL(response.url()).pathname.includes('/recordmeta/')
   );
   await save.click();
   const response = await saved;
@@ -94,4 +95,30 @@ export async function waitForFormReload(page: Page, ready: Locator): Promise<voi
   await page.waitForLoadState('load');
   await expect(ready).toBeVisible();
   await page.evaluate(() => document.fonts.ready.then(() => undefined));
+}
+
+export async function saveAndReload(
+  page: Page,
+  button: Locator,
+  method: 'POST' | 'PUT',
+  url: RegExp,
+  ready: Locator,
+  trackCreated?: (oid: string) => void
+) {
+  await preloadSaveFeedback(page, method);
+  const gate = new ResponseGate(page, { method, url });
+  await gate.install();
+  try {
+    await button.click();
+    const response = await gate.waitForCapture();
+    expect(response.ok()).toBeTruthy();
+    // Capture the body before the browser processes the response and reloads.
+    const body = await response.json();
+    // Register cleanup even if the new document fails to load.
+    if (method === 'POST' && body.meta?.oid) trackCreated?.(body.meta.oid);
+    await Promise.all([waitForFormReload(page, ready), gate.release()]);
+    return body;
+  } finally {
+    await gate.dispose();
+  }
 }
