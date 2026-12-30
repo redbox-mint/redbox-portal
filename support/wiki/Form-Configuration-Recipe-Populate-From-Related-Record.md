@@ -2,6 +2,151 @@
 
 > Part of the [Form Configuration Recipes](Form-Configuration-Recipes.md) index.
 
+Choose the form behaviour according to what should happen after the source changes.
+
+* To show the latest permitted values, store the reference and [display current values](#display-current-values-without-copying-them).
+* To create a local copy that the user can edit and save, follow the [copy and populate recipe](#problem).
+
+## Display current values without copying them
+
+[Configure a resolvable relation](Configuring-Related-Records.md#resolve-current-metadata-from-a-related-record)
+on the record type. Store its OID in an editable reference field. Add a source
+component that reads the permitted projection and a display target that reacts
+to its events. An expression alone does not protect a displayed value from
+being saved.
+
+The development hook's [related plan](../../packages/redbox-hook-dev/src/form-config/related-plan-1.0-draft.ts)
+stores local `title` and `notes`, one `primaryActivity` OID and an ordered
+`activities: [{ oid }]` list. Each [activity](../../packages/redbox-hook-dev/src/form-config/related-activity-1.0-draft.ts)
+has a title and two calendar dates. The [relations](../../packages/redbox-hook-dev/src/config/recordtype.ts)
+project `/title`, `/startDate` and `/endDate`.
+
+### Connect a source and target
+
+Place both entries in `componentDefinitions`. The source has no model. Its
+layout hides it without excluding it from the form. Put `relatedDisplay` on
+the target definition alongside `model` and `component`.
+
+```ts
+const componentDefinitions = [
+  {
+    name: 'primarySource',
+    layout: { class: 'DefaultLayout', config: { visible: false } },
+    component: {
+      class: 'RelatedObjectDataComponent',
+      config: { relationId: 'primaryActivity', required: false },
+    },
+  },
+  {
+    name: 'activityTitle',
+    relatedDisplay: { relationId: 'primaryActivity' },
+    model: { class: 'SimpleInputModel' },
+    component: { class: 'SimpleInputComponent' },
+    expressions: [
+      {
+        name: 'populate',
+        config: {
+          conditionKind: 'jsonpointer',
+          condition: '/primarySource::field.value.changed',
+          runOnFormReady: false,
+          template: 'event.value.loading ? "" : ($exists(event.value.records[0].metadata.title) ? event.value.records[0].metadata.title : "")',
+          target: 'model.value',
+        },
+      },
+      {
+        name: 'protect',
+        config: {
+          conditionKind: 'jsonpointer',
+          condition: '/primarySource::field.value.changed',
+          runOnFormReady: false,
+          template: 'event.value.status != "empty" or event.value.loading = true',
+          target: 'field.disabled',
+        },
+      },
+    ],
+  },
+];
+```
+
+Keep the source available to every role and mode that can see a target. The
+example gives Admin and Librarians different edit and view controls for
+`activityTitle`. Both use the same metadata path and display rule. Admin takes
+precedence when a person has both roles.
+
+The same pattern fills the whole `activityDates` group and the
+`activitySummaries` repeatable. Use a scalar, a group leaf, a whole group or
+a complete repeatable as a target. Wildcards for individual rows are unsupported.
+A visible source can render the list directly.
+
+```handlebars
+<h3>Current activities</h3>
+{{#each relatedObjects}}
+  <p>{{fields.title}}: {{fields.startDate}} – {{fields.endDate}}</p>
+{{else}}
+  <p>No accessible activities selected.</p>
+{{/each}}
+```
+
+Each `relatedObjects` entry has an `oid`, projected `fields` and an optional
+title. `relatedMetadata` contains the current result. The legacy
+`accessDeniedOids` and `failedOids` lists are empty in relation mode.
+Configurations using `dataPath`, `oidProperty` and `relatedFields` without
+`relationId` keep their existing behaviour.
+
+### Refresh and printing
+
+The source publishes `field.value.changed` at its component pointer.
+`event.value` contains `status`, `records` and `issues`. During a browser
+fetch it also has `loading: true`. Clear old titles, groups and lists while
+loading, on unlink and when the source becomes unavailable. Otherwise the
+user may continue to see a value from the previous reference.
+
+The component observes unsaved reference changes and ignores late responses
+from earlier selections. A matching initial result avoids a second fetch.
+To force a refresh for the same OID, send `field.dependency.trigger` to the
+source or call its `refreshRelatedData(true)` method.
+
+The `redbox-form` element exposes `data-rb-related-state`. It stays `pending`
+during the fetch, rendering and registered asynchronous expressions and
+setters. When these settle, an empty or unresolved required source produces
+`error`. Optional sources can fail while the form reaches `ready`, so supply
+an empty or unavailable presentation. Set `waitForRelatedData: true` on the
+individual PDF operation. See the [service examples](Services-Architecture.md#related-record-consumers)
+and the [development hook](../../packages/redbox-hook-dev/src/config/related-record-examples.ts).
+
+### Saving, unlinking and view mode
+
+While the reference is active, expressions can read the displayed value but
+the browser excludes it from writes and conflict comparisons. On merge or
+replacement, the server preserves the previous stored value or its absence.
+An unchanged echo is ignored. A changed display value is rejected. Reading
+the source never updates an old stored copy.
+
+On unlink, submit any local answer the user wants to keep. Omitting a target
+clears it, including a previously retained value. Malformed references do
+not make a protected target writable. Local notes and reference changes
+remain ordinary edits. Saving an unrelated local field does not itself
+require a fresh source read.
+
+The server checks canonical declarations before role filtering. Do not send
+the generated `relatedRecords` descriptors as write input. A rejected save
+can report `related-display-field-not-writable` or `related-reference-invalid`.
+A conflicting declaration produces `related-display-contract-invalid`.
+Batch writes with active transient targets are rejected with
+`related-display-batch-not-supported`. The JSON Schema annotation
+`x-redbox-related-display` describes the conditional write rule.
+
+The view keeps the controls and containers needed for population. The server
+derives `relatedViewPreserved`, marks preserved controls read-only and disabled,
+and retains their `model.value` expressions. Do not set this marker in a form
+definition. Users cannot add, remove or reorder read-only repeatable rows,
+but an expression can still replace the displayed list.
+
+For a custom control, the shared library exports `relatedDisplayActive`,
+`projectRelatedDisplayMetadata`, `relatedDisplayReferencesEqual` and
+`retainRelatedDisplayValues`. Use the last helper only to keep controls in
+sync. Never persist its display view or use it for conflict comparisons.
+
 ## Problem
 
 A form lets the user pick a *related* record — for example a **Data Record**
@@ -432,25 +577,3 @@ server-side state — including changes saved from another browser tab.
 - [Form Event Bus Architecture](Form-Event-Bus-Architecture.md)
 - [Configuring Record Forms](Configuring-Record-Forms.md)
 - [Configuring Related Records](Configuring-Related-Records.md)
-
-## Display current values without copying them
-
-For a live value, [configure a resolvable relation](Configuring-Related-Records.md#resolve-current-metadata-from-a-related-record) and keep its OID in an ordinary editable field. Add a source component and a display target to the form.
-
-```ts
-{
-  name: 'primarySource',
-  layout: { class: 'DefaultLayout', config: { visible: false } },
-  component: { class: 'RelatedObjectDataComponent', config: { relationId: 'primaryActivity', required: false } }
-}
-```
-
-Set `relatedDisplay: { relationId: 'primaryActivity' }` on the target field. Use a value expression listening to the source's refresh event. The development hook's `related-plan-1.0-draft.ts` shows how to wire the event and use this JSONata expression for a title.
-
-```text
-event.value.loading ? "" : ($exists(event.value.records[0].metadata.title) ? event.value.records[0].metadata.title : "")
-```
-
-Keep the source available to all roles and modes that show a target. Layout visibility can hide the source without removing it. Declare the same display rule on every variant of the target. Clear groups and repeatable lists as well as scalar fields while refreshing. Check what happens when the user removes a link, loses source access or switches records before the previous request returns.
-
-The server protects display targets on save. Older stored copies can remain in storage during migration. Do not rely on them to represent current information. For a PDF of this form, pass `waitForRelatedData: true` on the individual render operation so it waits for the form's completion marker.

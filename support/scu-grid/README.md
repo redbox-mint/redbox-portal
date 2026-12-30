@@ -90,3 +90,10 @@ declarations preserve write restrictions and leave save validation unchanged.
 The [catalogue test](../../packages/redbox-core/test/unit/record-graphql/scu-catalogue.test.ts)
 and [read authoring tests](../../packages/redbox-core/test/unit/record-graphql/read-authoring.test.ts)
 cover discovery, schema size and private descendants.
+
+## Troubleshooting a grid
+
+* [Read shapes and lookup defaults](../scu-grid-read-contracts.md) cover the six contributor fields and generated lookup forms.
+* [Filter and sort capabilities](../scu-grid-index-capabilities.md) explain scalar lists and incompatible workflow stages.
+* [Partial results](../scu-grid-partial-results.md) show how to trace a failed cell by its response path.
+* [Catalogue and schema limits](catalogue-schema.md) describe the reduced SCU fixture and how to narrow editor assistance.
