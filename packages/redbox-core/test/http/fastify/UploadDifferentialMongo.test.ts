@@ -1107,9 +1107,13 @@ describe('FM-034 live upload inputs and raw session publication', function () {
   let f: Fixture;
   const warnings: unknown[] = [];
   async function fixture(run: string, stage = 'beforeAction') {
+    warnings.length = 0;
     return referenceProductionFixture(true, undefined, undefined, {
       declarations,
       pages: {},
+      // These session tests run on disposable staging volumes, which can be
+      // smaller than the production disk reserve. Capacity is tested separately.
+      configuration: { record: { maxUploadSize: 1024 * 1024, diskSpaceThreshold: 0 } },
       log: {
         ...nothingLogger,
         warn: (message: unknown) => {
@@ -1131,7 +1135,7 @@ describe('FM-034 live upload inputs and raw session publication', function () {
   afterEach(async () => {
     sinon.restore();
     await f?.close();
-    assert(!warnings.splice(0).some(message => String(message).includes('HTTP_DUPLICATE_SEND')));
+    assert(!warnings.some(message => String(message).includes('HTTP_DUPLICATE_SEND')));
   });
   it('preserves the beforeAction status on a successful multipart datastream upload', async () => {
     f = await fixture('reply.code(202)');

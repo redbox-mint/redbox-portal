@@ -5,7 +5,7 @@ import { nativeJsonOutput } from './jsonOutput.js';
 import { requestPathname } from './router.js';
 import { commitNativeSessionForRawReply } from './session.js';
 import { linkHttpRequestLifetime, trackHttpRequestWork } from '../../middleware/requestLifetime.js';
-import { writeHttpError } from './errorBoundary.js';
+import { httpReplySubmitted, writeHttpError } from './errorBoundary.js';
 import type { RouteBinding } from './routes.js';
 import type { ServerResponse } from 'node:http';
 
@@ -99,4 +99,7 @@ export async function resumableUploadAction(
   } catch (error) {
     writeHttpError(error, { request: native.request, reply: native.reply });
   }
+  // TUS can refuse a request with JSON before hijacking the socket. Let the
+  // pending Fastify send finish without touching an already hijacked stream.
+  if (!native.reply.sent && httpReplySubmitted(native.reply)) await native.reply;
 }
