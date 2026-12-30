@@ -1,3 +1,4 @@
+import { projectViewMetadata } from '../ViewFormMetadata.js';
 import _ from 'lodash';
 import {
   issueRouteFormContract,
@@ -171,13 +172,17 @@ export async function deliverForm(input: FormDeliveryInput, request: FormDeliver
       throw new FormDeliveryError(500, 'Error getting form definition');
     }
   }
+  const viewMetadata = !edit && record?.metadata ? projectViewMetadata(record.metadata, data) : undefined;
   const representation = record ? recordRepresentationConcurrency(record) : undefined;
   return {
     data,
     meta: {
       formName: String(form.name ?? record?.metaMetadata?.form ?? formName ?? ''),
       recordType: name,
-      runtimeContext: { user: { roles: userRoles }, record: { type: name, hasEditAccess } },
+      runtimeContext: {
+        user: { roles: userRoles },
+        record: { type: name, hasEditAccess, ...(viewMetadata ? { metadata: viewMetadata } : {}) },
+      },
       oid,
       workflow: record?.workflow,
       contextVariables,

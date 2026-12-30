@@ -1,3 +1,4 @@
+import { projectViewMetadata } from '../ViewFormMetadata.js';
 import _ from 'lodash';
 import {
   guessType,
@@ -50,12 +51,17 @@ export class FormProjection {
       metadata: this.mergeRecordMetadataPermitted(originalMetadata, changedMetadata, permittedChanges, changes),
     };
   }
+  public metadataForViewForm(metadata: Record<string, unknown>, viewForm: FormConfigFrame): Record<string, unknown> {
+    return projectViewMetadata(metadata, viewForm);
+  }
+
   public async projectMetadataClientFormConfig(
     metadata: Record<string, unknown>,
     clientFormConfig: FormConfigFrame,
     formMode: FormModesConfig,
     reusableFormDefs?: ReusableFormDefinitions
   ): Promise<Record<string, unknown>> {
+    if (formMode === 'view') return this.metadataForViewForm(metadata, clientFormConfig);
     const projected = await this.mergeRecordClientFormConfig(
       {
         redboxOid: '',

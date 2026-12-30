@@ -444,7 +444,16 @@ function assertReferenceResponse(route: Route, scenario: Scenario, actual: Wire)
       body.meta = {
         formName,
         recordType,
-        runtimeContext: { user: { roles: ['Admin'] }, record: { type: recordType, hasEditAccess: !!metadata.oid } },
+        runtimeContext: {
+          user: { roles: ['Admin'] },
+          record: {
+            type: recordType,
+            hasEditAccess: !!metadata.oid,
+            ...(metadata.oid && new URLSearchParams(scenario.query).get('edit') !== 'true'
+              ? { metadata: { title: 'Reference' } }
+              : {}),
+          },
+        },
         ...metadata,
       };
       const text = JSON.stringify(body);
