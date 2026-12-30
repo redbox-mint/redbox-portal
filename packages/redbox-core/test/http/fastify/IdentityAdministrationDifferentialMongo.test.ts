@@ -700,17 +700,46 @@ describe(identitySuiteTitle, function () {
                   await call('/api/users/' + ids.primary + '/audit', 'GET', apiHeaders, undefined, 200);
                   await call('/api/users/' + ids.secondary + '/disable', 'POST', apiHeaders, {}, 400);
                   await call('/api/users/' + ids.primary + '/disable', 'POST', apiHeaders, {}, 200);
-                  const listed = await call(
-                    '/api/users?includeDisabled=true&pageSize=100',
+                  // Keep the full active-only wire and state contract, then check the opt-in listing.
+                  const active = await call(
+                    '/api/users?includeDisabled=false&pageSize=100',
                     'GET',
                     apiHeaders,
                     undefined,
                     200
                   );
+                  type ListedUser = { id: string; effectiveLoginDisabled: boolean; disabledByPrimaryUserId?: string };
+                  const listing = async (query: string) => {
+                    const response = await wire(f.url + '/default/rdmp/api/users?' + query, 'GET', apiHeaders);
+                    assert.equal(response.status, 200);
+                    const { data } = JSON.parse(response.text);
+                    return data as { summary: { numFound: number }; records: ListedUser[] };
+                  };
+                  const ordinary = await listing('pageSize=100');
+                  assert.deepEqual(ordinary, active.data);
+                  assert(!ordinary.records.some(user => user.effectiveLoginDisabled));
+                  const all = await listing('includeDisabled=true&pageSize=100');
+                  const disabled = [ids.primary, ids.secondary, ids.alias, ids.disabled, ids.disabledAdmin];
+                  const eligible = [...ordinary.records.map(user => user.id), ...disabled];
+                  assert.equal(all.summary.numFound, eligible.length);
+                  assert.deepEqual(all.records.map(user => user.id).sort(), eligible.sort());
                   assert(
-                    !listed.data.records.some((user: { id: string }) => user.id === ids.secondary),
-                    'Retain the existing validated includeDisabled boolean/string mismatch'
+                    !all.records.some(user => [ids.foreign, ids.otherTarget, ids.otherSecondary].includes(user.id))
                   );
+                  for (const user of all.records) {
+                    assert.equal(user.effectiveLoginDisabled, disabled.includes(user.id));
+                    assert(!('password' in user || 'token' in user));
+                  }
+                  const alias = await listing('includeDisabled=true&searchBy=username&query=secondary');
+                  assert.equal(alias.summary.numFound, 1);
+                  assert.equal(alias.records[0].id, ids.secondary);
+                  assert.equal(alias.records[0].disabledByPrimaryUserId, ids.primary);
+                  const page = await listing('includeDisabled=true&pageSize=2&page=2');
+                  assert.equal(page.summary.numFound, eligible.length);
+                  assert.deepEqual(page.records, all.records.slice(2, 4));
+                  const foreign = await listing('includeDisabled=true&searchBy=username&query=other-target');
+                  assert.equal(foreign.summary.numFound, 0);
+                  assert.deepEqual(foreign.records, []);
                   const found = await call(
                     '/api/users/get?searchBy=username&query=secondary',
                     'GET',
@@ -727,6 +756,26 @@ describe(identitySuiteTitle, function () {
                       .findOne({ _id: new ObjectId(ids.secondary) }))!.token,
                     ''
                   );
+                  for (const value of ['yes', '1', '']) {
+                    const invalid = await wire(
+                      f.url + '/default/rdmp/api/users?includeDisabled=' + value,
+                      'GET',
+                      apiHeaders
+                    );
+                    assert.equal(invalid.status, 400);
+                    assert.match(invalid.text, /query\.includeDisabled/);
+                  }
+                  for (const [brand, credential] of [
+                    ['default', 'reader-token'],
+                    ['other', 'pilot-api-token'],
+                  ]) {
+                    const denied = await wire(f.url + '/' + brand + '/rdmp/api/users?includeDisabled=true', 'GET', {
+                      ...apiHeaders,
+                      Authorization: 'Bearer ' + credential,
+                    });
+                    assert.equal(denied.status, 403);
+                    await settleEvents(f);
+                  }
                 }
               }
             }

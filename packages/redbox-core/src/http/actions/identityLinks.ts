@@ -174,11 +174,13 @@ async function readUsers(
     const enriched = await input.users.enrichUsersWithEffectiveDisabledState(
       await input.users.enrichUsersWithLinkMetadata(all, brand.id)
     );
+    // The REST contract converts query booleans. Browser actions retain raw query strings.
+    const includeDisabled = mode === 'list' ? query.includeDisabled === true : query.includeDisabled === 'true';
     const users = enriched
       .filter(
         u =>
           (mode !== 'browser' || !(input.hiddenUsers ?? []).includes(String(u.name))) &&
-          (find || query.includeDisabled === 'true' || u.effectiveLoginDisabled !== true) &&
+          (find || includeDisabled || u.effectiveLoginDisabled !== true) &&
           (!field || String(Reflect.get(u, field) ?? '') === search)
       )
       .map(u => sanitize(u, brand.id));
