@@ -49,7 +49,7 @@ configuration and existing-volume index preparation.
 ### Running Tests
 
 - **Backend Mocha Tests**: `npm run test:mocha`
-- **Bruno API Tests**: `npm run test:bruno`
+- **Bruno API Tests** — Run `npm run test:bruno:general`, `npm run test:bruno:oidc` and `npm run test:bruno:s3` separately so each suite gets its own portal configuration.
 - **Angular Tests**: `npm run test:angular`
 
 For detailed testing instructions, see [support/wiki/ReDBox-Automated-Tests.md](support/wiki/ReDBox-Automated-Tests.md).

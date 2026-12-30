@@ -9,17 +9,17 @@ Docker Compose supplies disposable services for Mocha, Bruno and Playwright.
 | Command | Type | Description |
 |---|---|---|
 | `npm run test:mocha` | Backend Unit/Integration | Runs Mocha tests for the backend in a Docker container. |
-| `npm run test:bruno` | API / Integration | Runs the core Bruno API collection against the `rbportal` container. |
-| `npm run test:bruno:general` | API / Integration | Runs the general Bruno API collection against the `rbportal` container. |
-| `npm run test:bruno:oidc` | API / Auth | Specialized Bruno tests for OIDC flows. |
+| `npm run test:bruno:general` | API / Integration | Runs the REST, AJAX, OpenID Connect and general folders (1–4). |
+| `npm run test:bruno:oidc` | API / Auth | Checks denied and allowed sign-ins with the OIDC profile (5–6). |
+| `npm run test:bruno:s3` | API / Storage | Exercises S3 attachment storage against S3Mock (7). |
 | `npm run test:angular` | Frontend Unit | Runs Angular unit tests using `testDevAngular.sh`. |
 | `npm run test:sails-ng-common` | Package Unit | Runs tests for the `sails-ng-common` package. |
 | `cd packages/redbox-core && npm test` | Package Unit | Runs core domain, native Fastify HTTP, contract and tooling tests. |
-| `cd packages/redbox-core && npm run test:http-notifications:mongo` | Mongo Integration | Verifies released-v5 notification conversion and delivery against a disposable Mongo fixture; requires `HTTP_PILOT_TEST_MONGO_URL` ending in `/sr_p4_http`. |
+| `npm --workspace packages/redbox-core run test:http-integrations:fastify` | HTTP Integration | Includes email templates and saved grids. Set `HTTP_PILOT_TEST_MONGO_URL` ending in `/sr_p4_http` and `HTTP_READ_SOLR_PORT` for disposable MongoDB and Solr services. |
 
 ## Running Tests
 
-Note on `:mount` variants: Commands with a `:mount` suffix (for example, `test:mocha:mount`) bind your local source into the container for fast development iterations. The non-mount commands are what CircleCI runs and use a locally built Docker image.
+The Mocha and Bruno commands above use the `:mount` variants, which bind your local source into the portal container. CircleCI runs the corresponding `:ci` scripts with the built test image.
 
 ### 1. Preparation: Compile All Packages
 
@@ -54,33 +54,35 @@ Relevant current coverage includes `test/integration/services/AdminUserManagemen
 
 ### 3. API Integration Tests (`test:bruno`)
 
-The general runner passes optional request and folder paths to Bruno. Inside the
-general test container, use `bash /opt/bruno-tests/run-bruno-general.sh "2 - AJAX calls"`
-to select the AJAX folder. Run the full collection before merging.
+Run the three Bruno commands above separately. The unsplit `npm run test:bruno`
+mounts all seven folders against the general portal. The OIDC and S3 folders
+need their dedicated profiles. Use a dedicated `COMPOSE_PROJECT_NAME` for these
+disposable services and keep it set for cleanup.
 
-The native email template lifecycle and session checks live in
-[`EmailTemplateAdminMongo.test.ts`](../../packages/redbox-core/test/http/fastify/EmailTemplateAdminMongo.test.ts).
-They use the disposable MongoDB and Solr services from the core HTTP test job.
+| Suite | Image run with `RBPORTAL_IMAGE` set to the test image | Cleanup |
+|---|---|---|
+| General | `npm run test:bruno:general:ci` | `npm run test:bruno:general:clean` |
+| OIDC | `npm run test:bruno:oidc:ci` | `npm run test:bruno:oidc:clean` |
+| S3 | `npm run test:bruno:s3:ci` | `npm run test:bruno:s3:clean` |
 
-These tests use **Bruno** to make actual HTTP requests against a running instance of the portal.
+The general runner accepts request or folder paths. Inside the general test
+container, run `bash /opt/bruno-tests/run-bruno-general.sh "2 - AJAX calls/5 - Email Template Admin"`
+to focus on email templates. Omit the path for the entire general collection.
+The [native email template lifecycle and session checks](../../packages/redbox-core/test/http/fastify/EmailTemplateAdminMongo.test.ts)
+also run in the Fastify HTTP suite above. The core workspace script
+`test:http-notifications:mongo` is an alias for that same suite.
 
-- **Commands**: `npm run test:bruno`, `npm run test:bruno:general`, `npm run test:bruno:oidc`
-- **Details**:
-    - Starts the full application stack (Portal + MongoDB + dependencies).
-    - `test:bruno` runs the core Bruno collection.
-    - `test:bruno:general` runs the general Bruno collection.
-    - `test:bruno:oidc` runs the OIDC authentication flows.
-    - Dev mount variants: `test:bruno:general:mount`, `test:bruno:oidc:mount`.
-    - Cleanup commands: `test:bruno:clean`, `test:bruno:general:clean`, `test:bruno:oidc:clean`.
-    - The core Bruno collection includes user-management requests under `test/bruno/1 - REST API/2 - User Management/`, including create-secondary-user, search-link-candidates, get-user-links, and link-accounts flows for the legacy webservice `/api/users/*` routes.
-    - The general/AJAX Bruno collection includes browser-admin user-management coverage under `test/bruno/2 - AJAX calls/1 - Admin User Tests/`, including:
-      - create-secondary-user for account linking
-      - search-link-candidates
-      - link-accounts
-      - get-linked-accounts
-      - disable-user
-      - enable-user
-      - get-user-audit
+The general suite covers user management through both APIs.
+
+- The REST folder includes user-management requests under `test/bruno/1 - REST API/2 - User Management/`, including create-secondary-user, search-link-candidates, get-user-links, and link-accounts flows for the legacy webservice `/api/users/*` routes.
+- The AJAX folder includes browser-admin user-management coverage under `test/bruno/2 - AJAX calls/1 - Admin User Tests/`, including:
+  - create-secondary-user for account linking
+  - search-link-candidates
+  - link-accounts
+  - get-linked-accounts
+  - disable-user
+  - enable-user
+  - get-user-audit
 
 ### 4. Frontend Unit Tests (`test:angular`)
 
