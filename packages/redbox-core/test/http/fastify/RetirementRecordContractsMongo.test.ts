@@ -4,8 +4,15 @@ import { formatRecordEntityTag } from '../../../src/RecordEntityTag.js';
 import { mutationDeclarations } from '../../../src/http/mutationRoutes.js';
 import { recordQueryReadDeclarations } from '../../../src/http/readRoutes.js';
 import { referenceProductionFixture, referenceOrigin } from './referenceProductionFixture.js';
-import { normalizeMutation, session, settleMutationWork, wire } from './mutationDifferentialSupport.js';
-import { assertGolden, goldenControls } from './goldenContracts.js';
+import {
+  mutationAuditExpectation,
+  normalizeMutation,
+  session,
+  settleMutationWork,
+  wire,
+  type Wire,
+} from './mutationDifferentialSupport.js';
+import { assertGolden, golden, goldenControls } from './goldenContracts.js';
 
 const bearer = { Authorization: 'Bearer pilot-api-token', 'Content-Type': 'application/json' };
 describe('Restored R14 browser and API record contracts', function () {
@@ -69,10 +76,10 @@ describe('Restored R14 browser and API record contracts', function () {
       const db = f.client.db();
       assert.equal(await db.collection('record').countDocuments({ redboxOid: 'reference-record' }), 0);
       assert.equal(await db.collection('deletedrecord').countDocuments({ redboxOid: 'reference-record' }), 1);
-      assertGolden('retirementRecords', 'recoverable-browser-delete', {
-        ...(await normalizeMutation(f, response)),
-        calls: { permanent, operation: context?.operation },
-      });
+      assert.deepEqual(
+        { ...(await normalizeMutation(f, response)), calls: { permanent, operation: context?.operation } },
+        mutationAuditExpectation(golden('retirementRecords', 'recoverable-browser-delete'))
+      );
     } finally {
       sandbox.restore();
       await f.close();
@@ -114,7 +121,10 @@ describe('Restored R14 browser and API record contracts', function () {
           response.headers.location,
           referenceOrigin + rootContext + '/default/rdmp/api/records/metadata/' + encodeURIComponent(saved.redboxOid)
         );
-        assertGolden('retirementRecords', 'canonical-location' + rootContext, await normalizeMutation(f, response));
+        assert.deepEqual(
+          await normalizeMutation(f, response),
+          mutationAuditExpectation(golden('retirementRecords', 'canonical-location' + rootContext))
+        );
       } finally {
         await f.close();
       }
@@ -157,10 +167,13 @@ describe('Restored R14 browser and API record contracts', function () {
           const expected = { owner: 'body-owner', date: '2026-01-02' };
           assert.deepEqual(JSON.parse(response.text), expected);
           assert.deepEqual(calls, [{ brand: f.brand.id, ...expected }]);
-          assertGolden('retirementRecords', `preview/${alias}/${conflict}`, {
-            ...(await normalizeMutation(f, response)),
-            calls,
-          });
+          // Both report editor aliases now prevent caching preview data.
+          const baseline = structuredClone(golden('retirementRecords', `preview/${alias}/${conflict}`)) as {
+            wire: Wire;
+          };
+          assert.equal(baseline.wire.headers['cache-control'], 'no-cache, private');
+          baseline.wire.headers['cache-control'] = 'no-store';
+          assert.deepEqual({ ...(await normalizeMutation(f, response)), calls }, baseline);
         } finally {
           sandbox.restore();
           await f.close();

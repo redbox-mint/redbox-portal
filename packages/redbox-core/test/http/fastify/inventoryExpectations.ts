@@ -169,6 +169,10 @@ export function pageSignature(
       assert(text.includes('is-admin="' + String(admin) + '"'));
     if (route === '/admin/api-docs') assert(text.includes('src="' + base + '/api-docs/reference"'));
   } else assert.deepEqual(links, []);
+  return documentSignature(text);
+}
+
+export function documentSignature(text: string) {
   // Check the real footer year before comparing against the 2026 captures.
   const copyright = '&copy; ' + new Date().getFullYear() + ' Queensland Cyber Infrastructure Foundation';
   assert(text.includes(copyright));

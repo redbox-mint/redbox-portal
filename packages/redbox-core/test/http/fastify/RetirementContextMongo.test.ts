@@ -8,6 +8,7 @@ import { referenceReadDeclarations } from '../../../src/http/referenceRoutes.js'
 import { referenceOrigin, referenceProductionFixture } from './referenceProductionFixture.js';
 import { normalizeMutation, session, wire, type Wire } from './mutationDifferentialSupport.js';
 import { assertGolden, golden, goldenControls } from './goldenContracts.js';
+import { documentSignature } from './inventoryExpectations.js';
 import { withoutSideEffects } from './noSideEffects.js';
 
 describe('Named configured actions through production HTTP', function () {
@@ -176,6 +177,13 @@ function pageEnvelope(value: Wire): Wire {
   };
 }
 
+// The home page now includes CSRF metadata, local fonts and accessible navigation.
+// Pin the complete normalized markup for each language without copying the HTML.
+const homePage = {
+  fr: '6815 da7f5dcbd1db5e4e616c3fd8548c0e280293a3a97617e7a98b1d59cdb51c25dd',
+  en: '6815 170c48b075dd17bc4a3660b25da1c97d20047fe320701e2958713d536aacee63',
+};
+
 describe('Browser language through production rendering and sessions', function () {
   this.timeout(120000);
   for (const [key, locale, query, reuse] of [
@@ -216,10 +224,18 @@ describe('Browser language through production rendering and sessions', function 
           sessions.filter(s => s.langCode !== undefined),
           [{ branding: 'default', portal: 'rdmp', langCode: locale }]
         );
-        assertGolden('retirementContext', 'language/' + locale + '/' + reuse, {
-          wire: wires.map(pageEnvelope),
-          sessions,
-        });
+        const baseline = golden('retirementContext', 'language/' + locale + '/' + reuse) as {
+          wire: Wire[];
+          sessions: unknown[];
+        };
+        assert.deepEqual(sessions, baseline.sessions);
+        assert.equal(wires.length, baseline.wire.length);
+        for (const [index, response] of wires.entries()) {
+          const { text, ...envelope } = pageEnvelope(response);
+          const { status, headers } = baseline.wire[index];
+          assert.deepEqual(envelope, { status, headers: { ...headers, 'content-length': '6982' } });
+          assert.equal(documentSignature(text), homePage[locale]);
+        }
       } finally {
         await f.close();
       }
