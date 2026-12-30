@@ -6,7 +6,6 @@ import { TranslationStub } from './email-templates.testing';
 
 describe('PreviewFrameComponent', () => {
   let fixture: ComponentFixture<PreviewFrameComponent>;
-  let component: PreviewFrameComponent;
 
   beforeEach(async () => {
     await TestBed.configureTestingModule({
@@ -17,7 +16,6 @@ describe('PreviewFrameComponent', () => {
       ],
     }).compileComponents();
     fixture = TestBed.createComponent(PreviewFrameComponent);
-    component = fixture.componentInstance;
   });
 
   function render(preview: PreviewFrameComponent['preview'], mode: 'rendered' | 'text' = 'rendered'): void {

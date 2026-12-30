@@ -1,27 +1,21 @@
-import { APP_BASE_HREF, CommonModule } from '@angular/common';
+import { APP_BASE_HREF } from '@angular/common';
 import { HTTP_INTERCEPTORS, HttpClient, HttpErrorResponse } from '@angular/common/http';
 import { HttpClientTestingModule, HttpTestingController } from '@angular/common/http/testing';
-import { FormsModule } from '@angular/forms';
 import { ComponentFixture, TestBed, fakeAsync, flushMicrotasks, tick } from '@angular/core/testing';
 import { By } from '@angular/platform-browser';
 import { of } from 'rxjs';
-import { AgGridAngular } from 'ag-grid-angular';
 import {
-  AdminTabsDirective,
   ConfigService,
   CsrfInterceptor,
-  I18NextPipe,
   LoggerService,
   TranslationService,
   UtilityService,
 } from '@researchdatabox/portal-ng-common';
 import type { GraphqlNamedQueryDescription, NamedQueryPromotionDraft } from '@researchdatabox/sails-ng-common';
-import { GraphqlDraftEditorComponent } from '../../../named-query-editor/src/app/graphql-draft-editor.component';
 import { NamedQueryApiService } from '../../../named-query-editor/src/app/named-query-api.service';
 import { DATA_GRID_SOURCE, DataGridSource } from './data-grid-source';
 import { DataGridsComponent } from './data-grids.component';
 import { ExplorerNamedQueryComponent } from './explorer-named-query.component';
-import { editorSchema } from './graphql-query';
 import { scope, testSdl, validGrid } from './data-grid.testing';
 
 function prepared(): NamedQueryPromotionDraft {

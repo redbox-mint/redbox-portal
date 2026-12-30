@@ -212,11 +212,10 @@ describe('AppConfigComponent', () => {
     [
       'raidPublishing',
       RAID_PUBLISHING_SCHEMA,
-      {
-        ...new RaidPublishing(),
+      Object.assign({}, new RaidPublishing(), {
         types: { title: { Primary: { id: 'primary', schemaUri: 'https://example.test/' } } },
         mapping: { dmp: { title: { dest: 'title[0].text', engine: 'jsonata', expression: 'record.metadata.title' } } },
-      },
+      }),
     ],
     [
       'integrationNotification',
@@ -412,7 +411,9 @@ describe('AppConfigComponent', () => {
   it('retains masked credentials across dictionary rename and duplicate, including subsequent saves', async () => {
     spyOn(appConfigService, 'getAppConfigForm').and.returnValue({
       schema: ONI_PUBLISHING_SCHEMA,
-      model: { ...new OniPublishing(), sites: { 'old.site[0]': { ingestion: { adminToken: '__REDACTED__' } } } },
+      model: Object.assign({}, new OniPublishing(), {
+        sites: { 'old.site[0]': { ingestion: { adminToken: '__REDACTED__' } } },
+      }),
       secretFields: ['sites.*.ingestion.adminToken'],
     });
     const fixture = TestBed.createComponent(AppConfigComponent),

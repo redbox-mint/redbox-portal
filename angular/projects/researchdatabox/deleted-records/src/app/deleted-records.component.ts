@@ -367,7 +367,7 @@ export class DeletedRecordsComponent extends BaseComponent implements RecordSour
   }
 
   get hasFilters(): boolean {
-    return Object.values(this.filterParams).some(value => String(value ?? '').trim().length > 0);
+    return Object.values<string | null>(this.filterParams).some(value => String(value ?? '').trim().length > 0);
   }
 
   public async clearFilters(): Promise<void> {

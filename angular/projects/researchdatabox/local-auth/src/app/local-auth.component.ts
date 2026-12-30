@@ -55,7 +55,7 @@ export class LocalAuthComponent extends BaseComponent {
     @Inject(UtilityService) protected utilService: UtilityService,
     @Inject(FormBuilder) private fb: FormBuilder,
     @Inject(DOCUMENT) private document: Document,
-    @Inject(TranslationService) private translationService: TranslationService
+    @Inject(TranslationService) translationService: TranslationService
   ) {
     super();
     this.loggerService.debug(`LocalAuth waiting for deps to init...`);

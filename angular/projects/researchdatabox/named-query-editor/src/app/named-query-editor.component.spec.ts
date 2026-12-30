@@ -16,18 +16,13 @@ import { AdminTabsDirective } from '@researchdatabox/portal-ng-common';
 import { Subject } from 'rxjs';
 import { AdminDiscardDialogComponent, AdminModalDirective, AdminCountPipe } from '@researchdatabox/portal-ng-common';
 import { QueryAssistanceModule } from './query-assistance.module';
-import {
-  TranslationService as AssistanceTranslationService,
-  FieldTreeComponent,
-  SchemaTargetSelectorComponent,
-} from '@researchdatabox/portal-ng-common';
-import { of } from 'rxjs';
+import { FieldTreeComponent, SchemaTargetSelectorComponent } from '@researchdatabox/portal-ng-common';
 import { fakeAsync, flushMicrotasks, TestBed, tick } from '@angular/core/testing';
 import { FormsModule } from '@angular/forms';
 import { APP_BASE_HREF } from '@angular/common';
 import { Pipe, PipeTransform } from '@angular/core';
 import { By } from '@angular/platform-browser';
-import { CdkTrapFocus, A11yModule } from '@angular/cdk/a11y';
+import { A11yModule } from '@angular/cdk/a11y';
 import { NamedQueryEditorComponent } from './named-query-editor.component';
 import { NamedQueryApiService, NamedQueryDefinition } from './named-query-api.service';
 import { LoggerService, TranslationService } from '@researchdatabox/portal-ng-common';

@@ -683,7 +683,7 @@ export class NamedQueryEditorComponent extends BaseComponent implements OnDestro
     ];
   }
   cell(row: unknown, key: string): string {
-    const value = (row as Record<string, unknown>)?.[key];
+    const value = (row as Record<string, NamedQueryJson>)?.[key];
     return value !== null && typeof value === 'object' ? JSON.stringify(value, null, 1) : String(value ?? '');
   }
   isStructured(row: unknown, key: string): boolean {

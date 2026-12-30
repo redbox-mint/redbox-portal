@@ -84,7 +84,7 @@ export function sectionSummaryParts(
       add(
         field,
         `${keys.slice(0, 3).join(', ')}${keys.length > 3 ? '…' : ''}`,
-        `${keys.length} ${field.props?.label || field.key}`
+        `${keys.length} ${field.props?.label || String(field.key)}`
       );
     } else if (field.fieldGroup?.length && field.type !== 'array' && field.type !== 'app-config-chips') {
       field.fieldGroup.forEach(child => walk(child, value));

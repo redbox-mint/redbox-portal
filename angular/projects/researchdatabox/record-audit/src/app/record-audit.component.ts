@@ -119,7 +119,7 @@ export class RecordAuditComponent extends BaseComponent {
   };
 
   constructor(
-    private readonly elementRef: ElementRef,
+    elementRef: ElementRef,
     @Inject(LoggerService) private readonly loggerService: LoggerService,
     @Inject(TranslationService) public readonly translationService: TranslationService,
     @Inject(RecordService) private readonly recordService: RecordService

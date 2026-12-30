@@ -168,7 +168,7 @@ export class EmailTemplateAdminService extends HttpClientService {
     try {
       const response = await this.post<EmailAdminValidationResponse>(this.template(templateId, '/validate'), {
         content,
-        ...(selection ?? {}),
+        ...selection,
       });
       return response.diagnostics;
     } catch (error) {

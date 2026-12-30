@@ -150,7 +150,7 @@ describe('Named query diagnostic explanations', () => {
     };
     const translate = jasmine
       .createSpy('translate')
-      .and.callFake((key: string, fallback?: string | Record<string, unknown>) => {
+      .and.callFake((key: string, fallback?: string | { line: number; column: number }) => {
         if (key === 'named-query-diagnostic-location' && fallback && typeof fallback === 'object')
           return `Line ${fallback['line']}, column ${fallback['column']}`;
         return messages[key] ?? (typeof fallback === 'string' ? fallback : key);

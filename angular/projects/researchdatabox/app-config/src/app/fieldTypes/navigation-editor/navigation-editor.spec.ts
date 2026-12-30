@@ -16,7 +16,7 @@ import { NavigationLinkDialogComponent } from './navigation-link-dialog.componen
 class TestTranslations {
   private readonly translator = createInstance();
   constructor() {
-    this.translator.init({
+    void this.translator.init({
       initAsync: false,
       lng: 'en',
       resources: {

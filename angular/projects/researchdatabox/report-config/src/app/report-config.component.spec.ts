@@ -12,7 +12,6 @@ import {
   AdminOverflowDirective,
   AutocompleteComponent,
   CodeEditorComponent,
-  FieldTreeComponent,
   LoggerService,
   TranslationService,
 } from '@researchdatabox/portal-ng-common';
@@ -181,7 +180,7 @@ describe('Report configuration workspace', () => {
   };
   const change = (selector: string, value: string) => {
     let filterEdit = false;
-    if (/^#filter-/.test(selector)) {
+    if (selector.startsWith('#filter-')) {
       component.openFilter(Number(selector.split('-').pop()));
       render();
       filterEdit = true;

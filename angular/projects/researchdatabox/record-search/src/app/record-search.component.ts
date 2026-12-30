@@ -49,7 +49,7 @@ export class RecordSearchComponent extends BaseComponent implements OnDestroy {
   private locationSubscription: SubscriptionLike | null = null;
 
   constructor(
-    private elm: ElementRef,
+    elm: ElementRef,
     @Inject(Location) private locationService: Location,
     @Inject(SearchService) public searchService: SearchService,
     @Inject(TranslationService) public translationService: TranslationService,

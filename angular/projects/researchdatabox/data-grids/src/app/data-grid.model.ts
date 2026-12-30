@@ -293,6 +293,6 @@ export function defaultColumns(fields: GridField[]): string[] {
   return ids.length ? [...new Set(ids)] : available.slice(0, 4).map(field => field.id);
 }
 export function editableQuery(query: SavedQuery): SavedQuery {
-  const { publishedAs, updatedAt, updatedBy, ...definition } = query;
+  const { publishedAs: _publishedAs, updatedAt: _updatedAt, updatedBy: _updatedBy, ...definition } = query;
   return definition;
 }

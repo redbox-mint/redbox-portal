@@ -1,6 +1,5 @@
 import {
   accepts,
-  clone,
   connectionDraft,
   modelDraft,
   slug,

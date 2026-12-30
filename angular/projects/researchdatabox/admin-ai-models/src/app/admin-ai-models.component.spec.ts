@@ -16,7 +16,7 @@ describe('AI models overview and editors', () => {
   let api: jasmine.SpyObj<ModelApiService>;
   let originalUrl: string;
   const changes = new Subject<void>();
-  const t = (key: string, options?: Record<string, unknown> | string): string => {
+  const t = (key: string, options?: Record<string, string | number | boolean> | string): string => {
     const value = typeof options === 'string' ? options : (english as Record<string, string>)[key] || key;
     return value.replace(/{{(\w+)}}/g, (_, name) => String(typeof options === 'object' ? (options?.[name] ?? '') : ''));
   };

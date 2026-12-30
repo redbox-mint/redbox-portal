@@ -260,7 +260,7 @@ export class AdminAiProfilesComponent extends BaseComponent implements OnDestroy
   async retry(): Promise<void> {
     this.loading = true;
     this.error = '';
-    await this.ngOnInit();
+    this.ngOnInit();
   }
   private handle(e: unknown): void {
     this.error = e instanceof ProfileApiError ? e.messageKey : 'ai-profiles-error-generation-provider-unavailable';
@@ -843,12 +843,11 @@ export class AdminAiProfilesComponent extends BaseComponent implements OnDestroy
     }
   }
   display(value: unknown): string {
-    return value === true
-      ? this.i18n.t('ai-profiles-yes')
-      : value === false
-        ? this.i18n.t('ai-profiles-no')
-        : Array.isArray(value)
-          ? value.join(', ')
-          : String(value ?? '');
+    if (value === true) return this.i18n.t('ai-profiles-yes');
+    if (value === false) return this.i18n.t('ai-profiles-no');
+    if (Array.isArray(value)) return value.join(', ');
+    if (value == null) return '';
+    if (typeof value === 'string' || typeof value === 'number') return String(value);
+    return Object.prototype.toString.call(value);
   }
 }

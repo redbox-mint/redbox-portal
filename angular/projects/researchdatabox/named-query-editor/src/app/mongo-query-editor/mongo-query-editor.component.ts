@@ -80,7 +80,7 @@ export class MongoQueryEditorComponent implements OnChanges {
       this.validityChange.emit(true);
       this.emit(parsed as Record<string, unknown>);
       this.useRawJson = false;
-    } catch (e: unknown) {
+    } catch {
       this.jsonError = 'named-query-invalid-json';
       this.validityChange.emit(false);
     }

@@ -16,7 +16,7 @@ import {
   GridSourceUnavailable,
 } from './data-grid-source';
 import { GridDefinition, GridPage, GridScope, Operator } from './data-grid.model';
-import { editorSchema, rawDefinition } from './graphql-query';
+import { rawDefinition } from './graphql-query';
 import { testSdl } from './data-grid.testing';
 import { DiscoveredField, parsePage, parseSavedQuery, partialFieldErrors } from './record-grid.protocol';
 import { scope, validGrid } from './data-grid.testing';

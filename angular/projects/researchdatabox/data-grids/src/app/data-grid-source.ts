@@ -4,7 +4,6 @@ import type {
   GridCatalogue,
   GridFieldError,
   GridListPage,
-  GridDefinition,
   GridPage,
   GridQuery,
   GridScope,

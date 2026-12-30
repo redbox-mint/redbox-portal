@@ -272,7 +272,7 @@ export class BrandingAdminComponent extends BaseComponent {
     @Inject(LoggerService) private logger: LoggerService,
     @Inject(TranslationService) private i18n: TranslationService,
     private brandingService: BrandingAdminService,
-    private sanitizer: DomSanitizer
+    _sanitizer: DomSanitizer
   ) {
     super();
     this.initDependencies = [this.i18n, this.brandingService];

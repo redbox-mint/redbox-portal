@@ -73,7 +73,11 @@ export class AppConfigComponent extends BaseComponent {
 
   addressEmail = new FormControl('', {
     nonNullable: true,
-    validators: [Validators.required, Validators.email, Validators.maxLength(254)],
+    validators: [
+      control => Validators.required(control),
+      control => Validators.email(control),
+      Validators.maxLength(254),
+    ],
   });
   addressProvider = new FormControl<'aaf' | 'oidc'>('aaf', { nonNullable: true });
   addressChecking = false;
@@ -173,7 +177,7 @@ export class AppConfigComponent extends BaseComponent {
   constructor(
     @Inject(LoggerService) private loggerService: LoggerService,
     @Inject(UtilityService) protected utilService: UtilityService,
-    @Inject(FormBuilder) private fb: FormBuilder,
+    @Inject(FormBuilder) _fb: FormBuilder,
     @Inject(DOCUMENT) private document: Document,
     @Inject(TranslationService) private translationService: TranslationService,
     @Inject(AppConfigService) private appConfigService: AppConfigService,
@@ -384,7 +388,9 @@ export class AppConfigComponent extends BaseComponent {
             current = current.parent;
           }
           const prefix = [...dictionaryPath, oldKey];
-          for (const [target, source] of [...this.retainedSecrets]) {
+          // Snapshot the entries before changing keys in the same map.
+          const retained = [...this.retainedSecrets];
+          for (const [target, source] of retained) {
             const parts = JSON.parse(target) as string[];
             if (!prefix.every((part, index) => parts[index] === part)) continue;
             if (!duplicate) this.retainedSecrets.delete(target);

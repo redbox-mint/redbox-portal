@@ -44,7 +44,8 @@ export class NavigationFieldsComponent {
   }
   toggleRole(role: string): void {
     const roles = new Set<string>(this.item.requiredRoles || []);
-    roles.has(role) ? roles.delete(role) : roles.add(role);
+    if (roles.has(role)) roles.delete(role);
+    else roles.add(role);
     this.change('requiredRoles', [...roles]);
   }
   addRole(): void {

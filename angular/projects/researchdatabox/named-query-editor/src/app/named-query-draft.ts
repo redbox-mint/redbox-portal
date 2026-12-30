@@ -9,7 +9,7 @@ export function sanitizeQuery(q: NamedQueryDefinition): NamedQueryDefinition {
       ...(q.description !== undefined ? { description: q.description } : {}),
       graphql: q.graphql,
     };
-  const { graphql: inactiveGraphql, usedBy, ...databaseFields } = q;
+  const { graphql: _inactiveGraphql, usedBy: _usedBy, ...databaseFields } = q;
   return {
     ...databaseFields,
     ...(q.source === 'database' ? { source: 'database' as const } : {}),

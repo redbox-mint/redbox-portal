@@ -628,10 +628,9 @@ describe('ExportComponent', () => {
 
   it('keeps the initial load retry path when record types cannot be read', fakeAsync(() => {
     records.getAllTypes.and.rejectWith({ status: 403 });
-    const waiting = expectAsync(component.waitForInit()).toBeRejected();
+    void expectAsync(component.waitForInit()).toBeRejected();
     fixture.detectChanges();
     flushMicrotasks();
-    void waiting;
     expect(component.loadPending).toBeFalse();
     expect(component.loadError).toContain('Sign in again');
     records.getAllTypes.and.resolveTo([{ name: 'rdmp' }]);

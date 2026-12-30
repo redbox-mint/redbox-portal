@@ -60,7 +60,7 @@ describe('RecordPickerComponent', () => {
       page,
       hasMore: page === 1,
     }));
-    component.runSearch(1);
+    void component.runSearch(1);
     tick();
     fixture.detectChanges();
     (fixture.nativeElement.querySelector('.btn-link') as HTMLButtonElement).click();
@@ -105,14 +105,14 @@ describe('RecordPickerComponent', () => {
   }));
   it('UR-B02 disables obsolete options immediately and rejects late responses during debounce', fakeAsync(() => {
     component.query = 'Beta';
-    component.runSearch(1);
+    void component.runSearch(1);
     tick();
     fixture.detectChanges();
     const beta = component.results[0];
     const choose = spyOn(component.choose, 'emit');
     let resolve!: (value: any) => void;
     api['searchRecords'].and.returnValue(new Promise(done => (resolve = done)));
-    component.runSearch(1); // An outstanding request for the old query.
+    void component.runSearch(1); // An outstanding request for the old query.
     const input = fixture.nativeElement.querySelector('#et-record-search') as HTMLInputElement;
     input.value = 'Alpha';
     input.dispatchEvent(new Event('input'));
@@ -138,7 +138,7 @@ describe('RecordPickerComponent', () => {
   it('UR-B02 ignores late errors and teardown responses from obsolete requests', fakeAsync(() => {
     let reject!: (error: unknown) => void;
     api['searchRecords'].and.returnValue(new Promise((_resolve, fail) => (reject = fail)));
-    component.runSearch(1);
+    void component.runSearch(1);
     component.query = 'next';
     component.onQueryChange();
     reject(new Error('Old search'));
@@ -151,7 +151,7 @@ describe('RecordPickerComponent', () => {
 
   it('UR-B02 can resume a cancelled search whose query changed during debounce', fakeAsync(() => {
     component.query = 'Beta';
-    component.runSearch(1);
+    void component.runSearch(1);
     tick();
     component.query = 'Alpha';
     component.onQueryChange();

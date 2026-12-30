@@ -39,7 +39,7 @@ import type {
   NamedQueryUpdateReview,
 } from '@researchdatabox/sails-ng-common';
 import { NamedQueryApiService } from '../../../named-query-editor/src/app/named-query-api.service';
-import { SavedQuery, GridField, JsonValue } from './data-grid.model';
+import { SavedQuery, GridField } from './data-grid.model';
 import { fieldValue } from './field-presentation';
 import { initializePublish, publishPreviewVariables, type PublishVariable } from './publish-query';
 import { cursorBinding } from './cursor-binding';
@@ -225,17 +225,10 @@ export class ExplorerNamedQueryComponent implements OnInit, OnChanges, OnDestroy
   }
   private parameterValue(variable: PublishVariable): string | undefined {
     if (variable.name === 'stages') {
-      const stages = Array.isArray(variable.value) ? variable.value : [];
-      return stages.length
-        ? stages
-            .map(value =>
-              fieldValue(
-                this.fields.find(f => f.id === 'record:workflowStep'),
-                value as JsonValue
-              )
-            )
-            .join(', ')
-        : this.text('data-grids-all-stages');
+      const stages = Array.isArray(variable.value) ? (variable.value as string[]) : [];
+      if (!stages.length) return this.text('data-grids-all-stages');
+      const field = this.fields.find(f => f.id === 'record:workflowStep');
+      return stages.map(value => fieldValue(field, value)).join(', ');
     }
     if (variable.name === 'sort' && Array.isArray(variable.value))
       return (
@@ -247,9 +240,7 @@ export class ExplorerNamedQueryComponent implements OnInit, OnChanges, OnDestroy
       match && this.exploration?.mode !== 'graphql' ? this.exploration?.filters[Number(match[1]) - 1] : undefined;
     if (filter) {
       const field = this.fields.find(f => f.id === filter.fieldId);
-      return filter.values
-        .map(value => String(fieldValue(field, value)))
-        .join(filter.operator === 'between' ? ' – ' : ', ');
+      return filter.values.map(value => fieldValue(field, value)).join(filter.operator === 'between' ? ' – ' : ', ');
     }
     return undefined;
   }

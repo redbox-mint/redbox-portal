@@ -461,7 +461,7 @@ export class ReportComponent extends BaseComponent implements RecordSource {
   get hasFilters(): boolean {
     return (
       this.activeFilters.length > 0 ||
-      Object.values(this.filterParams).some(value => value != null && String(value).trim() !== '')
+      Object.values<string | Date | null>(this.filterParams).some(value => value != null && String(value).trim() !== '')
     );
   }
 

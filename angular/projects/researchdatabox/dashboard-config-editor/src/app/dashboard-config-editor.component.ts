@@ -264,7 +264,7 @@ export class DashboardConfigEditorComponent extends BaseComponent implements OnD
     }
   }
 
-  private confirmDiscard(action: string): boolean {
+  private confirmDiscard(): boolean {
     return !this.isDirty || window.confirm(this.translationService.t('admin-dashboard-discard-confirm'));
   }
 
@@ -314,7 +314,7 @@ export class DashboardConfigEditorComponent extends BaseComponent implements OnD
 
   async selectTarget(info: DashboardTargetInfo, force = false, userInitiated = false): Promise<void> {
     if (this.saving && !force) return;
-    if (!force && (this.isSelected(info) || !this.confirmDiscard('open another dashboard'))) {
+    if (!force && (this.isSelected(info) || !this.confirmDiscard())) {
       if (this.selected) window.history.replaceState(null, '', this.targetHash(this.selected));
       return;
     }
@@ -379,7 +379,7 @@ export class DashboardConfigEditorComponent extends BaseComponent implements OnD
   }
 
   async reloadDiscardingDraft(): Promise<void> {
-    if (this.confirmDiscard('reload the saved settings')) {
+    if (this.confirmDiscard()) {
       await this.loadSelected();
     }
   }

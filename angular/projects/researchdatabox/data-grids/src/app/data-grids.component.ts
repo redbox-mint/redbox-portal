@@ -1434,7 +1434,7 @@ export class DataGridsComponent extends BaseComponent implements OnDestroy {
     );
   }
   workflowLabel(stage: string): string {
-    return String(fieldValue(this.field('record:workflowStep'), stage));
+    return fieldValue(this.field('record:workflowStep'), stage);
   }
   async discoverRawFields(): Promise<void> {
     const original = this.rawDraft;

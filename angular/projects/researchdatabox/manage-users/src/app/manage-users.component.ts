@@ -203,7 +203,7 @@ export class ManageUsersComponent extends BaseComponent {
     if (user.token) this.requestUserAction('revoke', user);
     else {
       this.editUser(user.username);
-      this.genKey(user.id);
+      void this.genKey(user.id);
     }
   }
 
@@ -522,8 +522,8 @@ export class ManageUsersComponent extends BaseComponent {
     const destination = this.detailsDestination;
     this.detailsDestination = null;
     if (!this.currentUser) return;
-    if (destination === 'links') this.manageLinks(this.currentUser.username);
-    if (destination === 'audit') this.viewAudit(this.currentUser);
+    if (destination === 'links') void this.manageLinks(this.currentUser.username);
+    if (destination === 'audit') void this.viewAudit(this.currentUser);
   }
 
   showNewUserModal(): void {

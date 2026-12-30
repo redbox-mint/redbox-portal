@@ -227,7 +227,7 @@ export class GraphqlDraftEditorComponent implements OnChanges {
       };
     else {
       delete this.operation.lookup;
-      for (const key of [...this.invalid]) if (key.startsWith('lookup:')) this.invalid.delete(key);
+      for (const key of this.invalid) if (key.startsWith('lookup:')) this.invalid.delete(key);
       this.validityChange.emit(!this.invalid.size);
     }
     this.draftChange.emit();

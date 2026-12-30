@@ -122,7 +122,7 @@ export class DashboardComponent extends BaseComponent {
 
   constructor(
     @Inject(LoggerService) private loggerService: LoggerService,
-    @Inject(UtilityService) private utilService: UtilityService,
+    @Inject(UtilityService) _utilService: UtilityService,
     @Inject(TranslationService) private translationService: TranslationService,
     @Inject(RecordService) private recordService: RecordService,
     @Inject(UserService) private userService: UserService,

@@ -79,7 +79,7 @@ export class GraphqlSchemaComponent implements OnChanges {
         description: field.description ?? '',
         signature:
           'args' in field && field.args.length
-            ? '(' + field.args.map((arg: GraphQLArgument) => `${arg.name}: ${arg.type}`).join(', ') + ')'
+            ? '(' + field.args.map((arg: GraphQLArgument) => `${arg.name}: ${String(arg.type)}`).join(', ') + ')'
             : '',
       }));
   }

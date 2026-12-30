@@ -16,7 +16,7 @@ describe('Drafting profile editor', () => {
     api: jasmine.SpyObj<ProfileApiService>,
     original: string;
   const changes = new Subject<void>();
-  const t = (key: string, options?: Record<string, unknown>) =>
+  const t = (key: string, options?: Record<string, string | number | boolean>) =>
     ((english as Record<string, string>)[key] || key || '').replace(/{{(\w+)}}/g, (_, k) => String(options?.[k] ?? ''));
   beforeEach(async () => {
     original = location.pathname + location.search + location.hash;

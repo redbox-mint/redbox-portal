@@ -20,7 +20,7 @@ export function configSchemaToField(
         field.className = [field.className, 'rb-admin-mono'].filter(Boolean).join(' ');
       }
       // JSON Schema property names are literal; Formly string keys otherwise parse dots/brackets as paths.
-      if (typeof field.key === 'string' && /[.\[\]]/.test(field.key)) field.key = [field.key];
+      if (typeof field.key === 'string' && /[.[\]]/.test(field.key)) field.key = [field.key];
       if (preserve && field.type === 'string') field.parsers = [];
       const patterns = Object.entries(node.patternProperties || {});
       if (node.type === 'object' && (patterns.length || typeof node.additionalProperties === 'object')) {

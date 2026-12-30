@@ -41,6 +41,8 @@ describe('Figshare synchronisation queue', () => {
   let fixture: ComponentFixture<QueueTabComponent>;
   let host: HTMLElement;
   let originalUrl: string;
+  let pushStateSpy: jasmine.Spy;
+  let backSpy: jasmine.Spy;
   let api: jasmine.SpyObj<FigshareAdminApiService>;
   let context: BehaviorSubject<string | null>;
   let request: Subject<FigshareQueuePage>;
@@ -50,8 +52,10 @@ describe('Figshare synchronisation queue', () => {
     originalUrl = location.href;
     // Keep Karma on its own history entry. Exercise the same popstate handler
     // for the panel button and for simulated browser traversal.
-    spyOn(history, 'pushState').and.callFake((state, title, url) => history.replaceState(state, title, url));
-    spyOn(history, 'back').and.callFake(() => traverse(''));
+    pushStateSpy = spyOn(history, 'pushState').and.callFake((state, title, url) =>
+      history.replaceState(state, title, url)
+    );
+    backSpy = spyOn(history, 'back').and.callFake(() => traverse(''));
     context = new BehaviorSubject<string | null>(portal);
     api = jasmine.createSpyObj(
       'FigshareAdminApiService',
@@ -404,7 +408,7 @@ describe('Figshare synchronisation queue', () => {
     expect(find('table')).toBeNull();
     expect(document.activeElement).toBe(find('rb-figshare-admin-panel h2'));
     click(back);
-    expect(history.back).toHaveBeenCalledTimes(1);
+    expect(backSpy).toHaveBeenCalledTimes(1);
     expect(inspection.observed).toBeFalse();
     expect(location.search).toBe('');
     expect(api.queue.calls.mostRecent().args).toEqual([{ status: 'needs_repair' }, 25, 'cursor-one']);
@@ -543,7 +547,7 @@ describe('Figshare synchronisation queue', () => {
     respond(last);
     click(open);
     const record = location.search;
-    expect(history.pushState).toHaveBeenCalledOnceWith(null, '', location.pathname + record);
+    expect(pushStateSpy).toHaveBeenCalledOnceWith(null, '', location.pathname + record);
     traverse('');
     render();
     const interrupted = request;
@@ -554,7 +558,7 @@ describe('Figshare synchronisation queue', () => {
     expect(api.inspect).toHaveBeenCalledTimes(2);
     expect(document.activeElement).toBe(find('rb-figshare-admin-panel h2'));
     click(back);
-    expect(history.pushState).toHaveBeenCalledTimes(1);
+    expect(pushStateSpy).toHaveBeenCalledTimes(1);
     expect(api.queue.calls.mostRecent().args).toEqual([{ operation: 'publication' }, 25, 'cursor-one']);
     respond(last);
     expect(document.activeElement).toBe(find(open));
@@ -564,7 +568,7 @@ describe('Figshare synchronisation queue', () => {
   it('returns from a direct link without navigating away from the dashboard', fakeAsync(() => {
     mount('?oid=legacy');
     click(back);
-    expect(history.back).not.toHaveBeenCalled();
+    expect(backSpy).not.toHaveBeenCalled();
     expect(location.search).toBe('');
     expect(api.queue).toHaveBeenCalledOnceWith({}, 25, undefined);
     respond(empty);
@@ -648,7 +652,7 @@ describe('Figshare synchronisation queue', () => {
     render();
     click('[role=alertdialog] .rb-admin-danger-confirm');
     tick();
-    expect(history.back).toHaveBeenCalledTimes(1);
+    expect(backSpy).toHaveBeenCalledTimes(1);
     expect(location.search).toBe('');
     expect(api.queue).toHaveBeenCalledTimes(2);
     respond(last);
@@ -658,7 +662,7 @@ describe('Figshare synchronisation queue', () => {
     render();
     expect(api.inspect).toHaveBeenCalledTimes(2);
     expect(find('textarea')).toBeNull();
-    expect(history.pushState).toHaveBeenCalledOnceWith(null, '', location.pathname + record);
+    expect(pushStateSpy).toHaveBeenCalledOnceWith(null, '', location.pathname + record);
     expect(history.state).toBeNull();
   }));
 

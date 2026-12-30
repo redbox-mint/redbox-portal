@@ -678,7 +678,10 @@ export class ReportConfigComponent extends BaseComponent {
       const stage = saved && saved.mode !== 'graphql' ? saved.workflowStage : '';
       const sortBinding = choice.graphql.variables['sort'];
       const sort = sortBinding?.ownership === 'fixed' && Array.isArray(sortBinding.value) ? sortBinding.value[0] : null;
-      const sortField = sort && typeof sort === 'object' && !Array.isArray(sort) ? String(sort['field'] || '') : '';
+      const sortField =
+        sort && typeof sort === 'object' && !Array.isArray(sort)
+          ? String((sort as { field?: string }).field || '')
+          : '';
       const sortLabel =
         catalogue.fields.find(field => field.id === sortField || field.id === 'metadata:/' + sortField)?.label ||
         presentation.humanLabel(sortField);

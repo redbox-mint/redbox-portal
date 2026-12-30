@@ -51,7 +51,10 @@ export class AdminVocabularyComponent extends BaseComponent implements OnDestroy
   private draftSnapshot(): string {
     return JSON.stringify({
       ...this.draft,
-      entries: this.draft.entries?.map(({ id, ...entry }) => ({ ...entry, historical: entry.historical === true })),
+      entries: this.draft.entries?.map(({ id: _id, ...entry }) => ({
+        ...entry,
+        historical: entry.historical === true,
+      })),
     });
   }
   get editDirty(): boolean {

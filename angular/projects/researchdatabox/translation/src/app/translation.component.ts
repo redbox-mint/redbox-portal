@@ -1095,22 +1095,4 @@ export class AppComponent implements OnInit, OnDestroy {
   private escapeHtml(value: string) {
     return value.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
   }
-
-  private unflatten(flatObj: any): any {
-    const result: any = {};
-    for (const flatKey of Object.keys(flatObj || {})) {
-      const parts = flatKey.split('.');
-      let cursor = result;
-      for (let i = 0; i < parts.length; i++) {
-        const p = parts[i];
-        if (i === parts.length - 1) {
-          cursor[p] = flatObj[flatKey];
-        } else {
-          if (cursor[p] == null || typeof cursor[p] !== 'object') cursor[p] = {};
-          cursor = cursor[p];
-        }
-      }
-    }
-    return result;
-  }
 }

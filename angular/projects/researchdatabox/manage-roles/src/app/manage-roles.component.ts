@@ -89,7 +89,7 @@ export class ManageRolesComponent extends BaseComponent {
     const role = this.pendingRole;
     this.pendingRole = null;
     this.editingDescription = false;
-    if (role) this.selectRole(role);
+    if (role) void this.selectRole(role);
   }
   blockedRemoval = '';
 

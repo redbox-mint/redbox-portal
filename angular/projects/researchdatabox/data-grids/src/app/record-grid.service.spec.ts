@@ -4,7 +4,7 @@ import { HTTP_INTERCEPTORS } from '@angular/common/http';
 import { APP_BASE_HREF } from '@angular/common';
 import { ConfigService, CsrfInterceptor, TranslationService, UtilityService } from '@researchdatabox/portal-ng-common';
 import { RecordGridService } from './record-grid.service';
-import { GridRequestError, GridSourceUnavailable } from './data-grid-source';
+import { GridRequestError } from './data-grid-source';
 import { emptyGrid, GridCatalogue, GridPage, GridQuery, GridScope, queryFor } from './data-grid.model';
 import {
   collectionRequest,
@@ -94,7 +94,7 @@ describe('RecordGridService HTTP contract', () => {
   it('prepares a detached named query using a scoped CSRF POST body and no values in the URL', fakeAsync(() => {
     const input = { ...request().definition, name: 'Current unsaved explorer' };
     let result: unknown;
-    service.prepareNamedQuery(input).then(value => (result = value));
+    void service.prepareNamedQuery(input).then(value => (result = value));
     flushMicrotasks();
     const req = http.expectOne('/context/brand/portal/api/named-query/editor/from-explorer');
     expect(req.request.method).toBe('POST');
@@ -120,7 +120,7 @@ describe('RecordGridService HTTP contract', () => {
   for (const wrapped of [true, false]) {
     it(`discovers record types from the ${wrapped ? 'wrapped' : 'direct'} REST response with persistence and without eager field calls`, fakeAsync(() => {
       let result: GridCatalogue | undefined;
-      service.catalogue().then(value => (result = value));
+      void service.catalogue().then(value => (result = value));
       flushMicrotasks();
       const req = http.expectOne('/context/brand/portal/api/recordtypes');
       expect(req.request.headers.get('X-CSRF-Token')).toBe('current-token');
@@ -133,7 +133,7 @@ describe('RecordGridService HTTP contract', () => {
   }
   it('batches publication selections into one scoped discovery request', fakeAsync(() => {
     let fields: unknown;
-    service.selections(scope, [title.id, oid.id]).then(value => (fields = value));
+    void service.selections(scope, [title.id, oid.id]).then(value => (fields = value));
     flushMicrotasks();
     const req = http.expectOne(url);
     expect(req.request.body.variables.ids).toEqual([title.id, oid.id]);
@@ -179,7 +179,7 @@ describe('RecordGridService HTTP contract', () => {
   it('loads stage choices independently before an all-stage CATALOGUE_LIMIT failure', fakeAsync(() => {
     let stages: GridScope[] = [],
       error: GridRequestError | undefined;
-    service.stages(scope).then(value => (stages = value));
+    void service.stages(scope).then(value => (stages = value));
     flushMicrotasks();
     http.expectOne('/context/brand/portal/app/data-grids/scopes/plan').flush({ data: { stages: ['draft', 'review'] } });
     flushMicrotasks();
@@ -189,7 +189,7 @@ describe('RecordGridService HTTP contract', () => {
     http.expectOne(url).flush({ errors: [{ extensions: { code: 'CATALOGUE_LIMIT' } }] });
     flushMicrotasks();
     expect(error?.key).toBe('catalogue-limit');
-    service.fields(stages[0]).then(() => undefined);
+    void service.fields(stages[0]).then(() => undefined);
     flushMicrotasks();
     const narrowed = http.expectOne(url);
     expect(narrowed.request.body.variables.stages).toEqual(['draft']);
@@ -199,7 +199,7 @@ describe('RecordGridService HTTP contract', () => {
   it('generates executable GraphQL from fresh discovery without changing visual semantics', fakeAsync(() => {
     const input = request();
     let generated: { query: string; variables: object } | undefined;
-    service.generate(input).then(value => (generated = value));
+    void service.generate(input).then(value => (generated = value));
     flushMicrotasks();
     const lookup = http.expectOne(url);
     expect(lookup.request.body.variables.ids).toEqual([title.id, oid.id]);
@@ -263,7 +263,7 @@ describe('RecordGridService HTTP contract', () => {
   }));
   it('returns explicit safe raw diagnostics without modifying GraphQL data', fakeAsync(() => {
     let response: unknown;
-    service.rawResponse('{ record { oid } }', {}).then(value => (response = value));
+    void service.rawResponse('{ record { oid } }', {}).then(value => (response = value));
     flushMicrotasks();
     const data = { record: { oid: 'one', metadata: null } };
     http.expectOne(url).flush({
@@ -341,12 +341,14 @@ describe('RecordGridService HTTP contract', () => {
   }));
   it('loads actual scoped SDL and executes raw documents/variables with session CSRF', fakeAsync(() => {
     let sdl: string | undefined, data: unknown;
-    service.schema().then(value => (sdl = value));
+    void service.schema().then(value => (sdl = value));
     flushMicrotasks();
     http.expectOne('/context/brand/portal/app/data-grids/schema').flush({ data: { sdl: 'type Query { oid: ID }' } });
     flushMicrotasks();
     expect(sdl).toContain('type Query');
-    service.raw('query Read($oid: ID!) { record(oid:$oid) { oid } }', { oid: 'abc' }).then(value => (data = value));
+    void service
+      .raw('query Read($oid: ID!) { record(oid:$oid) { oid } }', { oid: 'abc' })
+      .then(value => (data = value));
     flushMicrotasks();
     const execution = http.expectOne(url);
     expect(execution.request.headers.get('X-CSRF-Token')).toBe('current-token');
@@ -357,7 +359,7 @@ describe('RecordGridService HTTP contract', () => {
   }));
   it('requests only the selected record type and workflow editor SDL', fakeAsync(() => {
     let sdl: string | undefined;
-    service.schema({ ...scope, workflowStage: 'review' }).then(value => (sdl = value));
+    void service.schema({ ...scope, workflowStage: 'review' }).then(value => (sdl = value));
     flushMicrotasks();
     http
       .expectOne('/context/brand/portal/app/data-grids/schema?recordType=plan&workflowStage=review')
@@ -379,7 +381,7 @@ describe('RecordGridService HTTP contract', () => {
       resultPath: [],
     };
     let result: unknown;
-    service.list().then(value => (result = value));
+    void service.list().then(value => (result = value));
     flushMicrotasks();
     http.expectOne('/context/brand/portal/app/data-grids').flush({ data: { grids: [saved], next: null } });
     flushMicrotasks();
@@ -409,7 +411,7 @@ describe('RecordGridService HTTP contract', () => {
   it('requests bounded later catalogue pages', fakeAsync(() => {
     const after = '123456789012345678901234';
     let page: unknown;
-    service.list(after).then(value => (page = value));
+    void service.list(after).then(value => (page = value));
     flushMicrotasks();
     http.expectOne('/context/brand/portal/app/data-grids?after=' + after).flush({ data: { grids: [], next: null } });
     flushMicrotasks();
@@ -417,7 +419,7 @@ describe('RecordGridService HTTP contract', () => {
   }));
   it('loads a lightweight field catalogue and discovers stage scopes with authenticated, scoped HTTP', fakeAsync(() => {
     let result: GridScope[] = [];
-    service.fields(scope).then(value => (result = value));
+    void service.fields(scope).then(value => (result = value));
     flushMicrotasks();
     const req = http.expectOne(url);
     expect(req.request.method).toBe('POST');
@@ -435,7 +437,7 @@ describe('RecordGridService HTTP contract', () => {
   it('refreshes selected IDs then maps server fragments and direct page metadata without interpolating values', fakeAsync(() => {
     let result!: GridPage;
     const input = request();
-    service.query(input).then(value => (result = value));
+    void service.query(input).then(value => (result = value));
     flushMicrotasks();
     const fields = http.expectOne(url);
     expect(fields.request.body.variables.ids).toEqual([title.id, oid.id]);
@@ -536,7 +538,7 @@ describe('RecordGridService HTTP contract', () => {
     const input = request();
     input.definition.columns.push(summary.id);
     let result: GridPage | undefined;
-    service.query(input).then(value => (result = value));
+    void service.query(input).then(value => (result = value));
     flushMicrotasks();
     http.expectOne(url).flush({ data: { recordFields: discovery([title, oid, summary]) } });
     flushMicrotasks();
@@ -709,12 +711,12 @@ describe('RecordGridService HTTP contract', () => {
     const saved = { ...request().definition, id: '123456789012345678901234', revision: 1 };
     const base = '/context/brand/portal/app/data-grids';
     let result: unknown;
-    service.list().then(value => (result = value));
+    void service.list().then(value => (result = value));
     flushMicrotasks();
     http.expectOne(base).flush({ data: { grids: [saved], next: null } });
     flushMicrotasks();
     expect(result).toEqual({ grids: [saved], next: null });
-    service.save(request().definition).then(value => (result = value));
+    void service.save(request().definition).then(value => (result = value));
     flushMicrotasks();
     const create = http.expectOne(base);
     expect(create.request.method).toBe('POST');
@@ -723,18 +725,18 @@ describe('RecordGridService HTTP contract', () => {
     create.flush({ data: saved });
     flushMicrotasks();
     expect(result).toEqual(saved);
-    service.read(saved.id).then(value => (result = value));
+    void service.read(saved.id).then(value => (result = value));
     flushMicrotasks();
     http.expectOne(`${base}/${saved.id}`).flush({ data: saved });
     flushMicrotasks();
-    service.save(saved).then(value => (result = value));
+    void service.save(saved).then(value => (result = value));
     flushMicrotasks();
     const update = http.expectOne(`${base}/${saved.id}`);
     expect(update.request.method).toBe('PUT');
     expect(update.request.body).toEqual({ definition: request().definition, revision: 1 });
     update.flush({ data: { ...saved, revision: 2 } });
     flushMicrotasks();
-    service.remove({ ...saved, revision: 2 });
+    void service.remove({ ...saved, revision: 2 });
     flushMicrotasks();
     const remove = http.expectOne(`${base}/${saved.id}`);
     expect(remove.request.method).toBe('DELETE');

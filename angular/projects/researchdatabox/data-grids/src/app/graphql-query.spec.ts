@@ -131,11 +131,7 @@ describe('GraphQL editor contract', () => {
     expect(cursorBinding(raw.document.replace('after: $after', ''), raw.variables, raw.resultPath)).toBeNull();
     expect(cursorBinding(raw.document, raw.variables, ['elsewhere'])).toBeNull();
     expect(
-      cursorBinding(
-        raw.document.replace('$after: String', '$after: String = \"cursor\"'),
-        raw.variables,
-        raw.resultPath
-      )
+      cursorBinding(raw.document.replace('$after: String', '$after: String = "cursor"'), raw.variables, raw.resultPath)
     ).toBeNull();
     expect(
       cursorBinding(raw.document.replace('recordType: $type', 'recordType: $after'), raw.variables, raw.resultPath)

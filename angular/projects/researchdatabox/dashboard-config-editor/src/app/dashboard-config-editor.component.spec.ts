@@ -17,7 +17,7 @@ import { APP_BASE_HREF } from '@angular/common';
 
 @Pipe({ name: 'i18next', standalone: false })
 class MockI18NextPipe implements PipeTransform {
-  transform(key: string, options?: any) {
+  transform(key: string, _options?: any) {
     return key;
   }
 }
