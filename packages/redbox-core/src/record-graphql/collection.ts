@@ -228,7 +228,14 @@ export async function readCollection(
     JSON.stringify({
       actor: context.caller.user.id ?? context.caller.user.username,
       username: context.caller.user.username,
-      roles: context.caller.roles.map(role => (isObject(role) ? [role.id, role.name] : [])).sort(),
+      // Keep the original UTF-16 ordering of comma-joined role pairs for existing cursors.
+      roles: context.caller.roles
+        .map(role => (isObject(role) ? [role.id, role.name] : []))
+        .sort((a, b) => {
+          const left = a.join(',');
+          const right = b.join(',');
+          return left < right ? -1 : left > right ? 1 : 0;
+        }),
       brandRoles: context.caller.brand.roles.map(role => [role.id, role.name]),
       brand: context.caller.brand.id,
       portal: context.caller.portal,

@@ -103,7 +103,7 @@ export async function prepareExplorerNamedQuery(
     ...values
   } = input as Record<string, unknown>;
   if (
-    (id !== undefined && !savedGridId.safeParse(id).success) ||
+    (id !== undefined && (typeof id !== 'string' || !savedGridId.safeParse(id).success)) ||
     (revision !== undefined && !savedGridRevision.safeParse(revision).success)
   )
     throw new SavedGridError(400, 'invalid-definition');
@@ -226,7 +226,7 @@ export async function prepareExplorerNamedQuery(
         ...(id !== undefined
           ? {
               provenance: {
-                explorerId: String(id),
+                explorerId: id,
                 ...(typeof revision === 'number' ? { explorerPortal: caller.portal } : {}),
                 ...(typeof revision === 'number' ? { explorerRevision: revision } : {}),
               },

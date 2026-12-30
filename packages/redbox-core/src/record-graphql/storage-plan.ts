@@ -18,7 +18,10 @@ export function collectionGrants(caller: Pick<GridStorageRequest['caller'], 'bra
     !Array.isArray(caller.brand.roles)
   )
     gridError('UNAUTHENTICATED', 'Authenticated record collection context is required.');
-  const roles = caller.roles.flatMap(role => (isObject(role) && role.id != null ? [{ id: String(role.id) }] : []));
+  const roles = caller.roles
+    .filter(isObject)
+    .filter(role => role.id != null)
+    .map(role => ({ id: String(role.id) }));
   const names = recordRoleNames(caller.brand, roles);
   // recordHasAccess resolves role names with String(value). Invert that mapping
   // for JSON scalars so Mongo numeric formatting cannot change JS name semantics.

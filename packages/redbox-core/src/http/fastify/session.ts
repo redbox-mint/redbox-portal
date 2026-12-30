@@ -644,7 +644,7 @@ export async function prepareNativeSessions(
   let store: NativeSessionStore;
   if (config.adapter === 'postgresql') {
     const { postgresqlSessionRecords } = await import('../../persistence/sessions/postgresql.js');
-    store = new NativeSessionStore(owner, await postgresqlSessionRecords(owner, config.postgresUrl), ttl, touchAfter);
+    store = new NativeSessionStore(owner, postgresqlSessionRecords(owner, config.postgresUrl), ttl, touchAfter);
   } else {
     const database = await mongoSessionDatabase(owner, { ...config });
     store = new NativeMongoSessionStore(owner, database, config.collection ?? 'sessions', ttl, touchAfter);

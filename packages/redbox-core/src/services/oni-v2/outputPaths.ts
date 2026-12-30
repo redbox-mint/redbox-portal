@@ -5,7 +5,8 @@ import type { OniAttachment } from './types.js';
 export const CANONICAL_JSONLD_FILENAME = 'ro-crate-metadata.json';
 export const LEGACY_JSONLD_FILENAME = 'ro-crate-metadata.jsonld';
 
-function invalidPath(path: string, conflict?: string): never {
+function invalidPath(input: unknown, conflict?: string): never {
+  const path = String(input);
   const message =
     conflict === undefined
       ? "Invalid Oni output path '" + path + "'"
@@ -25,7 +26,7 @@ function invalidPath(path: string, conflict?: string): never {
 
 function optionalPath(value: unknown): string | undefined {
   if (value == null) return undefined;
-  if (typeof value !== 'string') invalidPath(String(value));
+  if (typeof value !== 'string') invalidPath(value);
   return value.trim() || undefined;
 }
 

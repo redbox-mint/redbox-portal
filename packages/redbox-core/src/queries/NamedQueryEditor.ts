@@ -690,7 +690,8 @@ export class NamedQueryEditor {
     this.caller(brand, caller);
     const definition = await this.queries.getNamedQueryConfig(brand, name);
     if (!definition) throw new NamedQueryAssistanceError('QUERY_NOT_FOUND', 404);
-    return this.describeDraft(brand, portal, caller, { definition: { ...definition }, guidance });
+    const { ...draft } = definition;
+    return this.describeDraft(brand, portal, caller, { definition: draft, guidance });
   }
 
   public async previewDraft(

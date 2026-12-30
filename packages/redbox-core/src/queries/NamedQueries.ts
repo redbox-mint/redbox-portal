@@ -957,7 +957,7 @@ export namespace Services {
           lastSaveDate: recordItem.lastSaveDate ?? null,
           dateCreated: recordItem.dateCreated ?? null,
         });
-        if (budget && !budget.output({ ...responseRecord, metadata: undefined })) break;
+        if (budget && !budget.output(Object.assign({}, responseRecord, { metadata: undefined }))) break;
         responseRecords.push(responseRecord);
       }
       const response = new ListAPIResponse<NamedQueryResponseRecord>();

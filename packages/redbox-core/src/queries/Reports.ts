@@ -410,7 +410,8 @@ export namespace Services {
       const paramMap = this.buildNamedQueryParamMap(req, normalized);
       checkDraftBudget({ config, parameters: paramMap });
       let budget = new NamedQueryExecutionBudget();
-      const deadlineEnforced = namedQuery.source === 'graphql' || !previewDeadlineIssue({ ...namedQuery });
+      const { ...definition } = namedQuery;
+      const deadlineEnforced = namedQuery.source === 'graphql' || !previewDeadlineIssue(definition);
       const templateDiagnostics = budget.run(() =>
         normalized.columns.flatMap((column, i) =>
           (['template', 'exportTemplate'] as const).flatMap(key =>
@@ -457,7 +458,7 @@ export namespace Services {
                 context.portal,
                 context.caller,
                 {
-                  definition: { ...namedQuery },
+                  definition,
                   parameters: paramMap,
                 },
                 budget
@@ -492,7 +493,7 @@ export namespace Services {
         response.truncated = true;
       };
       for (const result of sample.records.slice(0, response.limits.rows)) {
-        const row = { ...result };
+        const { ...row } = result;
         try {
           const rendered = budget.run(() => {
             // Bound raw rows before serialization, including legacy executor results.
@@ -1161,7 +1162,10 @@ export namespace Services {
 
     private withReportSort(query: NamedQueryConfig, report: ReportConfig, req: ReportParameters): NamedQueryConfig {
       const sort = requestedReportSort(req, reportSortFields(report, query));
-      return sort ? { ...query, sort: [{ [sort.field]: sort.direction === 'asc' ? 'ASC' : 'DESC' }] } : query;
+      if (!sort) return query;
+      const { ...sorted } = query;
+      sorted.sort = [{ [sort.field]: sort.direction === 'asc' ? 'ASC' : 'DESC' }];
+      return sorted;
     }
 
     public async getReportDto(reportModel: ReportModel, brand: BrandingModel): Promise<ReportDto> {
@@ -1189,7 +1193,9 @@ export namespace Services {
           source === ReportSource.database && report.databaseQuery
             ? { queryName: report.databaseQuery.queryName }
             : null,
-        columns: report.columns.map(column => ({ ...column, sortable: !graphql && fields.has(column.property) })),
+        columns: report.columns.map(column =>
+          Object.assign({}, column, { sortable: !graphql && fields.has(column.property) })
+        ),
       });
     }
 

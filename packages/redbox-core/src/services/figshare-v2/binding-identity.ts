@@ -4,12 +4,18 @@ export const articleIdPattern = /^[1-9][0-9]{0,15}$/;
 export const invalidArticleReason =
   'Figshare article ID must be a positive safe integer without leading zeros. Reconcile the stored reference before processing.';
 
+function isNumericBson(value: object): value is { _bsontype: 'Int32' | 'Long' | 'Double'; toString(): string } {
+  return (
+    '_bsontype' in value &&
+    (value._bsontype === 'Int32' || value._bsontype === 'Long' || value._bsontype === 'Double') &&
+    typeof value.toString === 'function' &&
+    value.toString !== Object.prototype.toString
+  );
+}
+
 /** BSON values may come from the portal's separate driver. Never coerce Decimal128 or arbitrary objects. */
 export function canonicalArticleId(value: unknown): string | null {
-  if (value && typeof value === 'object' && '_bsontype' in value) {
-    if (!['Int32', 'Long', 'Double'].includes(String(value._bsontype))) return null;
-    value = String(value);
-  }
+  if (value && typeof value === 'object' && isNumericBson(value)) value = String(value);
   if (typeof value === 'string' && !articleIdPattern.test(value)) return null;
   if (typeof value !== 'string' && typeof value !== 'number') return null;
   return Number.isSafeInteger(Number(value)) && Number(value) > 0 ? String(value) : null;

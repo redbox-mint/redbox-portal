@@ -34,7 +34,7 @@ export async function bulkDeletedRecords(
         !records.hasEditAccess(
           brand,
           user,
-          user.roles.map(role => ({ ...role })),
+          user.roles.map(({ ...role }) => role),
           deleted
         )
       ) {
@@ -52,10 +52,11 @@ export async function bulkDeletedRecords(
         portal,
         concurrency: tag.context,
       });
+      const { ...recordUser } = user;
       const result =
         action === 'restore'
-          ? await records.restoreRecord(oid, { ...user }, brand, context)
-          : await records.destroyDeletedRecord(oid, { ...user }, brand, context);
+          ? await records.restoreRecord(oid, recordUser, brand, context)
+          : await records.destroyDeletedRecord(oid, recordUser, brand, context);
       if (result.outcome === 'unknown') results.push({ oid, status: 'unknown', reason: 'outcome-unknown' });
       else if (result.wasPersisted()) results.push({ oid, status: 'succeeded', reason: 'completed' });
       else

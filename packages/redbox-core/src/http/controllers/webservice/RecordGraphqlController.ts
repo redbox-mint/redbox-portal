@@ -32,10 +32,10 @@ export class RecordGraphqlController {
     );
     if (!valid.valid || (envelope && !envelope.safeParse(request.body).success))
       return sendRecordGraphql(reply, graphqlFailure(400, 'INVALID_REQUEST', 'A JSON GraphQL query is required.'));
-    const user = userFromActor(actor);
+    const { ...user } = userFromActor(actor);
     try {
       const result = await this.service.execute(
-        { brand: Object.assign(new BrandingModel(), brand), portal, user: { ...user }, roles: user.roles },
+        { brand: Object.assign(new BrandingModel(), brand), portal, user, roles: user.roles },
         valid.body
       );
       return sendRecordGraphql(reply, result);

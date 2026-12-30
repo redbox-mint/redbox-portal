@@ -111,9 +111,9 @@ export const savedGridListOptions = z.strictObject({
 export type SavedGridListOptions = z.infer<typeof savedGridListOptions>;
 function author(caller: SavedGridCaller): ExplorerQueryAuthor | undefined {
   const user = caller?.user;
-  return typeof user?.username === 'string'
-    ? { username: user.username, displayName: String(user.displayName || user.name || user.username) }
-    : undefined;
+  if (typeof user?.username !== 'string') return undefined;
+  const [displayName = user.username] = [user.displayName, user.name].filter(Boolean);
+  return { username: user.username, displayName: String(displayName) };
 }
 export type SavedGridCaller = ReadCaller;
 const discovery = z.object({

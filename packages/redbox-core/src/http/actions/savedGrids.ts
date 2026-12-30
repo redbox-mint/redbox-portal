@@ -36,11 +36,11 @@ export function savedGridContext(request: ReferenceRequest) {
     browser.data.passport.user !== actor.id
   )
     throw new SavedGridError(403, 'auth-required');
-  const user = userFromActor(actor);
+  const { ...user } = userFromActor(actor);
   const caller: SavedGridCaller = {
     brand: Object.assign(new BrandingModel(), brand),
     portal,
-    user: { ...user },
+    user,
     roles: user.roles,
   };
   return { scope: { brandId: brand.id, portal }, caller };

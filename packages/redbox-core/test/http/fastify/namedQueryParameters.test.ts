@@ -148,7 +148,7 @@ describe('FM-024 narrow named-query injection guard', () => {
       body
         .replace(
           'paramMap: Record<string, unknown>',
-          '$&, budget?: NamedQueryExecutionBudget, literalParameters = false'
+          '$&,\n      budget?: NamedQueryExecutionBudget,\n      literalParameters = false'
         )
         .replace(
           '      for (const queryParamKey in queryParams)',
@@ -170,22 +170,33 @@ $&`
 
         // Validate the evaluated template result, including values selected from
         // undeclared request parameters, before coercion can hide its shape.
-        const primitive = (item: unknown): boolean => item == null ||
-          ['string', 'number', 'boolean', 'undefined'].includes(typeof item);
-        if (literalParameters && !(primitive(value) ||
-          (queryParam.type === DataType.Array && Array.isArray(value) && value.every(primitive)))) {
+        const primitive = (item: unknown): boolean =>
+          item == null || ['string', 'number', 'boolean', 'undefined'].includes(typeof item);
+        if (
+          literalParameters &&
+          !(primitive(value) || (queryParam.type === DataType.Array && Array.isArray(value) && value.every(primitive)))
+        ) {
           throw new Error('Relation parameters must be literal values of the declared type');`
         )
         .replace(
           '        if (queryParam.type != DataType.Date',
           `        if (literalParameters && value != null) {
           const type = queryParam.type || DataType.String;
-          const valid = type === DataType.String ? typeof value === 'string' :
-            type === DataType.Number ? typeof value === 'number' && Number.isFinite(value) :
-            type === DataType.Boolean ? typeof value === 'boolean' :
-            type === DataType.Array ? Array.isArray(value) && value.every(primitive) :
-            type === DataType.Date ? typeof value === 'string' ||
-              (queryParam.format === NamedQueryFormatOptions.days && typeof value === 'number' && Number.isFinite(value)) : false;
+          const valid =
+            type === DataType.String
+              ? typeof value === 'string'
+              : type === DataType.Number
+                ? typeof value === 'number' && Number.isFinite(value)
+                : type === DataType.Boolean
+                  ? typeof value === 'boolean'
+                  : type === DataType.Array
+                    ? Array.isArray(value) && value.every(primitive)
+                    : type === DataType.Date
+                      ? typeof value === 'string' ||
+                        (queryParam.format === NamedQueryFormatOptions.days &&
+                          typeof value === 'number' &&
+                          Number.isFinite(value))
+                      : false;
           if (!valid) throw new Error('Relation parameters must be literal values of the declared type');
         }
 
@@ -199,10 +210,14 @@ $&`
     );
     compare('    runTemplate(', 'a573568e2bf79be462193b89992e0dcda4dd0f56f9100acb3ec5467f3638df64', body =>
       body
-        .replace('variables: Record<string, unknown>', '$&, budget?: NamedQueryExecutionBudget')
+        .replace(
+          'runTemplate(templateOrPath: string, variables: Record<string, unknown>)',
+          'runTemplate(\n      templateOrPath: string,\n      variables: Record<string, unknown>,\n      budget?: NamedQueryExecutionBudget\n    )'
+        )
         .replace(
           '          const compiledTemplate',
-          `          if (budget) return renderNamedQueryPreviewTemplate(templateOrPath, templateVars, budget.remainingOutputBytes());
+          `          if (budget)
+            return renderNamedQueryPreviewTemplate(templateOrPath, templateVars, budget.remainingOutputBytes());
 $&`
         )
         .replace(

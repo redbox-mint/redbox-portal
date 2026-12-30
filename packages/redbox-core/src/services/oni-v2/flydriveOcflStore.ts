@@ -126,6 +126,12 @@ const FLYDRIVE_WRAPPER_CODES = new Set([
   'E_CANNOT_CHECK_FILE_EXISTENCE',
 ]);
 
+function driverErrorCode(value: unknown): string {
+  // A non-string code (e.g. a numeric provider error) must still block a missing-file fallback.
+  const code = String(value);
+  return value == null ? '' : code.toUpperCase();
+}
+
 // A 404 alone can also mean that the bucket or endpoint is missing. Only
 // driver-specific object errors authorize creation, even under a FlyDrive wrapper.
 export function isMissingObjectError(error: unknown): boolean {
@@ -144,8 +150,8 @@ export function isMissingObjectError(error: unknown): boolean {
       response?: { status?: unknown };
       $metadata?: { httpStatusCode?: unknown };
     };
-    const code = String(err.Code ?? err.code ?? '').toUpperCase();
-    const name = String(err.name ?? '').toUpperCase();
+    const code = driverErrorCode(err.Code ?? err.code);
+    const name = driverErrorCode(err.name);
     const wrapper = FLYDRIVE_WRAPPER_CODES.has(code);
     // FlyDrive's Exception sets status=500 even for an underlying ENOENT.
     const status = Number(err.$metadata?.httpStatusCode ?? err.response?.status ?? err.statusCode ?? err.status);

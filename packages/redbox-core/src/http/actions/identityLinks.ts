@@ -96,7 +96,7 @@ async function requireTarget(input: IdentityLinksInput, request: ReferenceReques
   return user;
 }
 function sanitize(user: UserAttributes, brandId: string) {
-  const copy: Record<string, unknown> = { ...user };
+  const copy: UserAttributes & Record<string, unknown> = { ...user };
   delete copy.password;
   delete copy.token;
   if (Array.isArray(copy.roles))
@@ -211,7 +211,10 @@ export function getUserOptions(input: IdentityLinksInput, request: ReferenceRequ
   );
 }
 
-type AdminUser = Record<string, unknown> & { roles: { name: string }[] };
+type AdminUser = Record<string, unknown> &
+  Pick<UserAttributes, 'id' | 'name' | 'username' | 'email' | 'type' | 'lastLogin'> & {
+    roles: { name: string }[];
+  };
 
 export function getUsers(input: IdentityLinksInput, request: ReferenceRequest, contract: Contract) {
   return links(input, request, contract, async () => {

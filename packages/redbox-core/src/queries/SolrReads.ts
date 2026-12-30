@@ -245,7 +245,7 @@ export class SolrReads {
         : new URLSearchParams(allParams.map(param => [param.key, param.value]));
     // Parameter references must resolve only to server-supplied identities,
     // including when the URL already contains duplicate/reserved parameters.
-    for (const name of [...params.keys()]) {
+    for (const name of new Set(params.keys())) {
       if (name.startsWith('rbAcl')) params.delete(name);
     }
     const clauses: string[] = [];
