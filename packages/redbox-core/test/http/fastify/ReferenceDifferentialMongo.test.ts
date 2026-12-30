@@ -1,3 +1,8 @@
+import { createHash } from 'node:crypto';
+import { getReferenceRepositories } from '../../../src/persistence/reference/runtime.js';
+import { readFileSync } from 'node:fs';
+import { sourcePath } from '../../support/source-paths.js';
+import { golden } from './goldenContracts.js';
 import { authorizationWitness } from './authorizationRequests.js';
 import { goldenControls } from './goldenContracts.js';
 import { assertProductionContract } from './productionContracts.js';
@@ -398,6 +403,59 @@ const referenceSuiteTitle = 'FM-023 production reference reads, retained Express
 const referenceCaseTitle = (route: Route, scenario: Scenario) =>
   `${route.controller}.${route.action} ${route.path} ${scenario.name}`;
 
+// The editor routes were added after the original transport snapshots. The API
+// and browser contracts share the same responses, as do the three expired preview URLs.
+const editor = JSON.parse(
+  readFileSync(sourcePath(import.meta.dirname, 'fixtures/form-editor-reference.json'), 'utf8')
+) as {
+  cases: Record<string, Record<string, string>>;
+  responses: Record<string, Wire>;
+};
+async function prepareEditorResponses(f: Fixture) {
+  // Form timestamps belong to this database. Check the exact revision for
+  // the persisted definition independently of the HTTP response.
+  const form = await getReferenceRepositories(f.owner).forms.findByName('dataRecord', f.brand.id);
+  assert(form);
+  const revision = createHash('sha256')
+    .update(JSON.stringify([form.id, form.updatedAt]))
+    .digest('hex');
+  editor.responses.form.text = JSON.stringify({ ...JSON.parse(editor.responses.form.text), revision });
+  for (const name of ['list', 'form']) {
+    editor.responses[name + 'V2'].text = JSON.stringify({ data: JSON.parse(editor.responses[name].text), meta: {} });
+  }
+}
+
+function assertReferenceResponse(route: Route, scenario: Scenario, actual: Wire) {
+  if (route.controller === 'FormConfigController' || route.controller === 'webservice/FormConfigController') {
+    const group = route.action.startsWith('draftPreview') ? 'preview' : route.action;
+    const expected = editor.responses[editor.cases[group]?.[scenario.name]];
+    assert(expected, 'Missing editor response for ' + referenceCaseTitle(route, scenario));
+    assert.deepEqual(actual, expected, referenceCaseTitle(route, scenario));
+    return;
+  }
+  if (route.controller === 'RecordController' && route.action === 'getForm') {
+    // Preserve every recorded field and header. API 2 adds server-provided
+    // expression context for the pilot admin. HEAD reports the GET byte length.
+    const original = golden('reference', key(route, scenario)) as Wire;
+    const headV2 = scenario.method === 'HEAD' && scenario.headers?.['X-ReDBox-API-Version'] === '2.0';
+    if (original.status === 200 && (headV2 || original.text.startsWith('{"data":'))) {
+      const body = JSON.parse(original.text || (golden('reference', key(route, { name: 'v2' })) as Wire).text);
+      const { formName, recordType, ...metadata } = body.meta;
+      body.meta = {
+        formName,
+        recordType,
+        runtimeContext: { user: { roles: ['Admin'] }, record: { type: recordType, hasEditAccess: !!metadata.oid } },
+        ...metadata,
+      };
+      const text = JSON.stringify(body);
+      const headers = { ...original.headers, 'content-length': String(Buffer.byteLength(text)) };
+      assert.deepEqual(actual, { status: original.status, headers, text: original.text ? text : '' });
+      return;
+    }
+  }
+  assertProductionContract('reference', key(route, scenario), actual);
+}
+
 describe(referenceSuiteTitle, function () {
   this.timeout(900000);
   before(async () => {
@@ -405,6 +463,7 @@ describe(referenceSuiteTitle, function () {
       for (const mode of modes) {
         const f = await referenceProductionFixture(mode === 'fastify', undefined, undefined);
         try {
+          await prepareEditorResponses(f);
           const cookie = await session(f);
           {
             const installation = (
@@ -522,15 +581,19 @@ describe(referenceSuiteTitle, function () {
       it(referenceCaseTitle(route, scenario), () => {
         const values = snapshots.get(key(route, scenario));
         assert(values?.[0], JSON.stringify(modes.map(mode => [mode, failures.get(mode + ':' + key(route, scenario))])));
-        assertProductionContract('reference', key(route, scenario), values[0]);
+        assertReferenceResponse(route, scenario, values[0]);
         if (scenario.safeControl && scenario.query?.includes('[toString]')) {
           const control = snapshots.get(key(route, { name: scenario.safeControl }));
           assert(control?.[0]);
           assert.deepEqual(values[0], control[0], 'Structured version input keeps the safe default');
         }
         if (scenario.name.startsWith('conditional-GET-') || scenario.name.startsWith('conditional-HEAD-')) {
-          const success = route.action !== 'retiredOperation';
-          assert.equal(values[0].status, success && scenario.name.endsWith('etag-match') ? 304 : success ? 200 : 410);
+          const expiredPreview = route.controller === 'FormConfigController' && route.action.startsWith('draftPreview');
+          const success = route.action !== 'retiredOperation' && !expiredPreview;
+          assert.equal(
+            values[0].status,
+            success && scenario.name.endsWith('etag-match') ? 304 : success ? 200 : expiredPreview ? 404 : 410
+          );
           if (values[0].status === 304) {
             assert.equal(values[0].text, '');
             for (const header of ['content-type', 'content-length', 'transfer-encoding'])
@@ -540,7 +603,11 @@ describe(referenceSuiteTitle, function () {
         }
         if (scenario.safeControl) assert(!/Cannot convert|TypeError|secret|stack/.test(values[0].text));
         if (scenario.name === 'v1')
-          assert.equal(values[0].status, route.action === 'retiredOperation' ? 410 : 200, values[0].text);
+          assert.equal(
+            values[0].status,
+            route.action === 'retiredOperation' ? 410 : route.action.startsWith('draftPreview') ? 404 : 200,
+            values[0].text
+          );
         if (scenario.name.startsWith('domain-failure')) assert(!values[0].text.includes('secret datastore diagnostic'));
         if (scenario.variant?.startsWith('serialize-'))
           assert.deepEqual(serializationCalls.get(key(route, scenario)), [1]);
