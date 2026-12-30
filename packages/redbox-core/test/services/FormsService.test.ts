@@ -1,3 +1,4 @@
+import { issueRouteFormContract } from '../../src/RecordRouteForm.js';
 import { createRequire } from 'node:module';
 import { referenceFixtures } from '../helpers/serviceRepositories.js';
 const require = createRequire(import.meta.url);
@@ -383,6 +384,52 @@ describe('FormsService', function () {
       expect(JSON.stringify(operations)).not.to.include('secret-group');
       expect(JSON.stringify(operations)).not.to.include('database password');
       expect(JSON.stringify(operations)).not.to.include('private');
+    });
+
+    it('discovers operations on an authorised route form while retaining stored stage and form identity', async function () {
+      const discoverOperations = sinon.stub().resolves([{ name: 'submit' }]);
+      fixture.collaborators = {
+        recordsservice: {
+          hasEditAccess: sinon.stub().returns(true),
+          hasTransitionRoleAuthorization: sinon.stub().returns(true),
+        },
+        recordvalidationservice: { discoverOperations },
+      };
+      collaborators.RecordTypesService = { get: sinon.stub().returns(of({ id: 'type-1', name: 'dataset' })) };
+      collaborators.WorkflowStepsService = { getAllForRecordType: sinon.stub().returns(of([])) };
+      const record = {
+        redboxOid: 'record-1',
+        metadata: {},
+        metaMetadata: { brandId: 'brand-1', type: 'dataset', form: 'dataset-draft' },
+        workflow: { stage: 'draft' },
+      };
+      const options = {
+        brand: { id: 'brand-1' },
+        form: { name: 'dataset-finalise', branding: 'brand-1', configuration: { type: 'dataset' } },
+        user: { username: 'alice', roles: [] },
+        record,
+        editable: true,
+      };
+      const grant = {
+        oid: record.redboxOid,
+        brandId: record.metaMetadata.brandId,
+        recordType: record.metaMetadata.type,
+        username: options.user.username,
+        storedForm: record.metaMetadata.form,
+        stage: record.workflow.stage,
+        formName: options.form.name,
+      };
+      const routeFormContract = issueRouteFormContract(grant);
+      expect(await FormsService.discoverValidationOperations({ ...options, routeFormContract: grant })).to.deep.equal(
+        []
+      );
+      expect(discoverOperations.notCalled).to.equal(true);
+      const operations = await FormsService.discoverValidationOperations({ ...options, routeFormContract });
+      expect(operations).to.deep.equal([{ name: 'submit' }]);
+      const source = discoverOperations.firstCall.firstArg;
+      expect(source.routeFormContract).to.equal(routeFormContract);
+      expect(source.candidate.metaMetadata.form).to.equal('dataset-draft');
+      expect(source.candidate.workflow.stage).to.equal('draft');
     });
 
     it('fails closed when a record form is attached to a different requested form payload', async function () {

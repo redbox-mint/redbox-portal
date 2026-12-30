@@ -1,3 +1,4 @@
+import { bindSessionRequestView } from './session.js';
 import { bindResumableRequestView } from './resumableUploads.js';
 import { bindAssetRequestView } from './assetCookies.js';
 import { isOwnedReadStream } from './readStreams.js';
@@ -403,6 +404,7 @@ export function requestOwnership(owner: PersistenceOwner) {
   const capture = (request: FastifyRequest, reply: FastifyReply, done: () => void) => {
     replies.set(request, reply);
     bindMultipartRequestView(request, publicView(request, 'request'));
+    bindSessionRequestView(request, publicView(request, 'request'));
     bindCompanionRequestView(request, reply, publicView(request, 'request'));
     bindResumableRequestView(request, reply, publicView(request, 'request'));
     publicView(reply, 'reply');

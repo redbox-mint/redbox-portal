@@ -5,7 +5,7 @@ import type { Document } from 'mongodb';
 import assert from 'node:assert/strict';
 import { createServer, request } from 'node:http';
 import { once } from 'node:events';
-import { writeFile } from 'node:fs/promises';
+import { mkdir, writeFile } from 'node:fs/promises';
 import { setTimeout as pause } from 'node:timers/promises';
 
 import {
@@ -105,6 +105,105 @@ describe('FM-026 production concurrency, revision, retry and accepted side effec
     if (process.env.FM026_LIFECYCLE_REPORT)
       await writeFile(process.env.FM026_LIFECYCLE_REPORT, JSON.stringify(retainedObservations, null, 2));
   });
+  it('requires the same signed-in session from finalise page through form delivery and save', async () => {
+    const oid = 'reference-record';
+    const name = 'default-1.0-draft';
+    const f = await referenceProductionFixture(true, undefined, undefined, {
+      declarations: scope,
+      pages: {},
+      configuration: {
+        i18n: { next: { init: { debug: false } } },
+        auth: {
+          roles: [{ name: 'Admin' }, { name: 'Researcher' }, { name: 'Guest' }],
+          rules: [{ path: '/:branding/:portal(/*)', role: 'Admin', can_update: true }],
+        },
+      },
+      artifacts: async directory => {
+        await mkdir(directory + '/views/default/rdmp/record', { recursive: true });
+        await writeFile(directory + '/views/default/rdmp/record/edit.ejs', '<pre><%= formName %></pre>');
+      },
+    });
+    try {
+      const login = await session(f);
+      await seedMutationState(f, login);
+      const refs = getReferenceRepositories(f.owner);
+      await refs.workflows.createDefinition({
+        name: 'finalise',
+        recordType: '000000000000000000000021',
+        starting: false,
+        hidden: true,
+        config: { form: name, authorization: { transitionRoles: ['Admin'] } },
+      });
+      await refs.forms.createDefinition({
+        name,
+        branding: f.brand.id,
+        configuration: {
+          name,
+          type: 'dataRecord',
+          componentDefinitions: [
+            { name: 'title', component: { class: 'SimpleInputComponent' }, model: { class: 'SimpleInputModel' } },
+          ],
+        },
+      });
+      const base = f.url + '/default/rdmp/record';
+      const client = { ...login, Origin: referenceOrigin, 'X-ReDBox-Api-Version': '2.0' };
+      const deliver = () => wire(base + '/form/dataRecord/' + oid + '?edit=true&formName=' + name, 'GET', client);
+      assert.equal((await deliver()).status, 409);
+      const page = await wire(base + '/finalise/dataRecord/edit/' + oid, 'GET', client);
+      assert.equal(page.status, 200, page.text.slice(0, 500));
+      assert.match(page.text, /default-1\.0-draft/);
+      const delivered = await deliver();
+      assert.equal(delivered.status, 200, delivered.text);
+      const fingerprint = JSON.parse(delivered.text).meta.formFingerprint;
+      assert.match(fingerprint, /^route:/);
+      const save = (actor: typeof login, form = name) =>
+        wire(
+          base + 'meta/' + oid + '?formName=' + form,
+          'PUT',
+          {
+            ...client,
+            ...actor,
+            'Content-Type': 'application/json',
+            'If-Match': String(delivered.headers.etag),
+            'X-ReDBox-Form-Fingerprint': fingerprint,
+          },
+          JSON.stringify({ title: 'Saved via finalise' })
+        );
+      const before = await f.data.storage().getMeta(oid);
+      assert.equal((await save(await session(f))).status, 409);
+      assert.equal((await save(login, 'dataRecord')).status, 409);
+      assert.equal((await f.data.storage().getMeta(oid)).revision, before.revision);
+      const saved = await save(login);
+      assert.equal(saved.status, 200, saved.text);
+      const after = await f.data.storage().getMeta(oid);
+      assert.equal(after.metadata.title, 'Saved via finalise');
+      assert.equal(after.metaMetadata.form, 'dataRecord');
+      assert.equal(after.workflow.stage, 'draft');
+      assert.equal(after.revision, before.revision! + 1);
+      const refreshed = await deliver();
+      assert.equal(refreshed.status, 200);
+      const transition = await wire(
+        base + '/workflow/step/published/' + oid,
+        'POST',
+        {
+          ...client,
+          'Content-Type': 'application/json',
+          'If-Match': String(refreshed.headers.etag),
+          'X-ReDBox-Form-Fingerprint': JSON.parse(refreshed.text).meta.formFingerprint,
+        },
+        JSON.stringify({ title: 'Finalised' })
+      );
+      assert.equal(transition.status, 200, transition.text);
+      const published = await f.data.storage().getMeta(oid);
+      assert.equal(published.workflow.stage, 'published');
+      assert.equal(published.revision, after.revision! + 1);
+      assert.equal((await deliver()).status, 409);
+      await settleMutationWork(f);
+    } finally {
+      await f.close();
+    }
+  });
+
   it('combines native raw upload, inherited metadata, reads and mutation actions in one resolved controller', async () => {
     const upload = recordApiRoutes.find(route => route.action === 'addDataStreams');
     assert(upload);

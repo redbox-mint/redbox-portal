@@ -44,6 +44,16 @@ export function postgresqlSessionRecords(owner: PersistenceOwner, url: unknown):
         owner.log.warn('Could not remove expired PostgreSQL sessions.');
       }
     },
+    async putRouteForm({ _id, version, generation, expires, session }) {
+      const result = await pool.query(
+        `INSERT INTO redbox.session (_id, version, generation, expires, session)
+         VALUES ($1, $2, $3, $4, $5)
+         ON CONFLICT (_id) DO UPDATE SET expires = EXCLUDED.expires, session = EXCLUDED.session
+         WHERE redbox.session.version = EXCLUDED.version AND redbox.session.generation = EXCLUDED.generation`,
+        [_id, version, generation, expires, session]
+      );
+      if (result.rowCount !== 1) throw new Error('Could not persist route form.');
+    },
     async patch(id, version, generation, values) {
       const result = await pool.query(
         `UPDATE redbox.session SET generation = COALESCE($4, generation), expires = COALESCE($5, expires),

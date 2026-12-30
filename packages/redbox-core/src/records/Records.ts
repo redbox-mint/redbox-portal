@@ -1,3 +1,10 @@
+import {
+  issueRouteFormContract,
+  routeFormAllowed,
+  routeFormMatches,
+  routeFormFingerprintRecord,
+  routeFormFingerprint,
+} from '../RecordRouteForm.js';
 import _ from 'lodash';
 import * as Effect from 'effect/Effect';
 import * as Fiber from 'effect/Fiber';
@@ -49,7 +56,8 @@ export interface RecordPipelineInput {
     getBrand(name: string): BrandingModel | undefined;
   };
   readonly recordTypes: Pick<RecordTypes, 'get'>;
-  readonly workflows: Pick<Workflow.WorkflowSteps, 'getFirst' | 'get' | 'getAllForRecordType'>;
+  readonly workflows: Pick<Workflow.WorkflowSteps, 'getFirst' | 'get' | 'getAllForRecordType'> &
+    Partial<Pick<Workflow.WorkflowSteps, 'getAllForRecordTypeIncludingHidden'>>;
   readonly forms: Pick<Forms, 'getFormByName' | 'getForm'>;
   readonly users: Pick<Users.Users, 'getUserWithUsername'>;
   readonly roles: Pick<Roles.Roles, 'getRole'>;
@@ -506,6 +514,7 @@ export namespace Services {
     readonly recordType?: RecordTypeLike | null;
     readonly targetStep?: WorkflowStepLike;
     readonly authoritativeStep?: WorkflowStepLike;
+    readonly routeFormContract?: unknown;
     readonly requiresTransitionAuthorization?: boolean;
     readonly evaluateFormValidators?: boolean;
     readonly phase?: Extract<RecordSavePhase, 'pre-save' | 'post-save'>;
@@ -1282,6 +1291,7 @@ export namespace Services {
         user: AnyRecord;
         context: RecordSaveContext;
         internalAuthorizationCapability?: unknown;
+        routeFormContract?: unknown;
       }>
     ): Promise<UpdateStructuralPhaseResult> {
       const fallbackMode = this.fallbackValidationMode(
@@ -1307,6 +1317,7 @@ export namespace Services {
           branding,
           portal,
           oid: options.oid,
+          routeFormContract: options.routeFormContract,
           operation: options.context.schemaOperation,
           ifMatch: options.context.ifMatch,
           caller: {
@@ -1969,7 +1980,11 @@ export namespace Services {
       return resolveRecordFormFingerprint(
         {
           loadForm: (name, brand) => firstValueFrom(this.input.forms.getFormByName(name, true, brand)),
-          loadWorkflowSteps: type => firstValueFrom(this.input.workflows.getAllForRecordType(type)),
+          loadWorkflowSteps: type =>
+            firstValueFrom(
+              this.input.workflows.getAllForRecordTypeIncludingHidden?.(type) ??
+                this.input.workflows.getAllForRecordType(type)
+            ),
           reusableFormDefinitions: this.input.config.reusableFormDefinitions,
           validatorDefinitions: this.input.config.validators?.definitions,
         },
@@ -2069,7 +2084,9 @@ export namespace Services {
       if (!normalizeReference('type', originalMeta.type ?? recordType?.name)) return false;
 
       const authoritativeStepName = this.workflowStepName(authoritativeStep);
-      const expectedWorkflowStep = authoritativeStepName ?? this.candidateWorkflowStep(original ?? {});
+      const expectedWorkflowStep = authoritativeStep
+        ? String(_.get(authoritativeStep, 'config.workflow.stage') ?? authoritativeStepName ?? '').trim()
+        : this.candidateWorkflowStep(original ?? {});
       if (expectedWorkflowStep) {
         const suppliedWorkflowStep = this.candidateWorkflowStep(candidate);
         if (suppliedWorkflowStep && suppliedWorkflowStep !== expectedWorkflowStep) return false;
@@ -2574,6 +2591,7 @@ export namespace Services {
           throw new Error('RecordValidationService is unavailable.');
         }
         const request: RecordValidationRequest = {
+          routeFormContract: options.routeFormContract,
           candidate: {
             ..._.cloneDeep(candidateToValidate),
             ...(typeof candidateToValidate.redboxOid === 'string' ? { redboxOid: candidateToValidate.redboxOid } : {}),
@@ -5278,13 +5296,34 @@ export namespace Services {
         this.logSaveOutcome(tracker, 'pre-save');
         return tracker.toResponse();
       }
+      const routeForm = tracker.context.routeForm;
+      const routeFormValid =
+        !routeForm ||
+        (tracker.context.routeFamily === 'browser' &&
+          routeForm.username === userObj.username &&
+          routeFormMatches(originalRecord as unknown as RecordModel, routeForm) &&
+          (await routeFormAllowed(
+            this.input,
+            originalRecord as unknown as RecordModel,
+            routeForm.formName,
+            step => this.hasTransitionRoleAuthorization(step, userObj),
+            requestedTargetName
+          )));
       let currentFormFingerprint: string | undefined;
       if (tracker.context.concurrency?.formFingerprint) {
         try {
           currentFormFingerprint = await this.getRecordFormFingerprint(
-            originalRecord as AnyRecord,
+            routeForm && routeFormValid
+              ? (routeFormFingerprintRecord(
+                  originalRecord as unknown as RecordModel,
+                  routeForm.formName
+                ) as unknown as AnyRecord)
+              : (originalRecord as AnyRecord),
             recordType as RecordTypeLike
           );
+          if (currentFormFingerprint && routeForm && routeFormValid) {
+            currentFormFingerprint = routeFormFingerprint(currentFormFingerprint);
+          }
         } catch (error) {
           tracker.recordPrimaryNotApplied(
             this.concurrencyProblem('pre-save', 'record-concurrency-capability-unavailable')
@@ -5310,7 +5349,11 @@ export namespace Services {
         this.logSaveOutcome(tracker, 'pre-save');
         return tracker.toResponse();
       }
-      if (currentFormFingerprint && tracker.context.concurrency?.formFingerprint !== currentFormFingerprint) {
+      if (
+        !routeFormValid ||
+        (routeForm && !tracker.context.concurrency?.formFingerprint) ||
+        (currentFormFingerprint && tracker.context.concurrency?.formFingerprint !== currentFormFingerprint)
+      ) {
         tracker.recordPrimaryNotApplied(this.concurrencyProblem('pre-save', 'form-definition-changed'));
         this.logSaveOutcome(tracker, 'pre-save');
         return tracker.toResponse();
@@ -5323,6 +5366,7 @@ export namespace Services {
         this.logSaveOutcome(tracker, 'pre-save');
         return tracker.toResponse();
       }
+      const routeFormContract = routeForm ? issueRouteFormContract(routeForm) : undefined;
       if (transitionRequested && !requestedTargetName) {
         tracker.recordPrimaryNotApplied(
           this.workflowTargetProblem(
@@ -5418,6 +5462,7 @@ export namespace Services {
             user: userObj,
             context: tracker.context,
             internalAuthorizationCapability,
+            routeFormContract,
           });
           if (!structuralValidation.allowed) {
             tracker.recordPrimaryNotApplied(structuralValidation.problem);
@@ -5516,6 +5561,7 @@ export namespace Services {
           recordType,
           targetStep: transitionRequested ? nextStepObj : undefined,
           authoritativeStep,
+          routeFormContract: transitionRequested ? undefined : routeFormContract,
           requiresTransitionAuthorization: Boolean(authoritativeStep),
           evaluateFormValidators: requiresFormValidation,
           brand: brandObj,
@@ -5644,10 +5690,29 @@ export namespace Services {
             if (latestRevision !== undefined) currentRevision = latestRevision;
             if (tracker.context.concurrency?.formFingerprint) {
               try {
-                currentFormFingerprint = await this.getRecordFormFingerprint(
-                  latestRecord,
-                  recordType as RecordTypeLike
-                );
+                const latestRouteFormAllowed =
+                  !routeForm ||
+                  (routeFormMatches(latestRecord as unknown as RecordModel, routeForm) &&
+                    (await routeFormAllowed(
+                      this.input,
+                      latestRecord as unknown as RecordModel,
+                      routeForm.formName,
+                      step => this.hasTransitionRoleAuthorization(step, userObj)
+                    )));
+                currentFormFingerprint = latestRouteFormAllowed
+                  ? await this.getRecordFormFingerprint(
+                      routeForm
+                        ? (routeFormFingerprintRecord(
+                            latestRecord as unknown as RecordModel,
+                            routeForm.formName
+                          ) as unknown as AnyRecord)
+                        : latestRecord,
+                      recordType as RecordTypeLike
+                    )
+                  : undefined;
+                if (currentFormFingerprint && routeForm) {
+                  currentFormFingerprint = routeFormFingerprint(currentFormFingerprint);
+                }
               } catch {
                 // The mutation is already certified not-applied. Omitting an
                 // unprovable fingerprint safely disables browser rebase.

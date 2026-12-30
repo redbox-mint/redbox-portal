@@ -2,6 +2,7 @@ import {
   deliverForm,
   FormDeliveryError,
   type FormDeliveryInput as DomainFormDeliveryInput,
+  type RouteFormSession,
 } from '../../forms/FormDelivery.js';
 import type { ContextVariables } from '../../forms/ContextVariables.js';
 import { BrandingModel } from '../../model/storage/BrandingModel.js';
@@ -13,7 +14,11 @@ export interface FormDeliveryInput {
   readonly delivery: DomainFormDeliveryInput;
   readonly contextVariables: Pick<ContextVariables, 'evaluateContextVariables'>;
 }
-export async function getForm(input: FormDeliveryInput, req: ReferenceRequest): Promise<ReferenceResult> {
+export async function getForm(
+  input: FormDeliveryInput,
+  req: ReferenceRequest,
+  routeSession?: RouteFormSession
+): Promise<ReferenceResult> {
   const { actor, brand } = req.context;
   for (const value of [req.query.edit, req.query.formName, req.query.targetStep, req.query.oid]) {
     if (value !== undefined && typeof value !== 'string') {
@@ -27,6 +32,7 @@ export async function getForm(input: FormDeliveryInput, req: ReferenceRequest): 
     const result = await deliverForm(input.delivery, {
       brand: Object.assign(new BrandingModel(), brand),
       user,
+      routeSession,
       recordType: requestString(req.params.name) ?? '',
       oid: requestString(req.params.oid ?? req.query.oid)?.trim() ?? null,
       edit: req.query.edit === 'true',

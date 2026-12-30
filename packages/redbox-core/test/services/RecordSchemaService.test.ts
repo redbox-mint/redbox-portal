@@ -1,3 +1,4 @@
+import { issueRouteFormContract } from '../../src/RecordRouteForm.js';
 import { hasEditAccess as recordHasEditAccess } from '../../src/records/access.js';
 import { expect } from 'chai';
 import * as sinon from 'sinon';
@@ -1503,6 +1504,27 @@ describe('RecordSchemaService update resolution', function () {
     oid: 'oid-1',
     caller,
   } as const;
+
+  it('forwards the source form capability without bypassing update authorisation', async function () {
+    const fixture = updateResolutionFixture();
+    fixture.authorizeUpdate.resolves(false);
+    const routeFormContract = issueRouteFormContract({
+      oid: request.oid,
+      brandId: request.brand,
+      recordType: 'dataset',
+      username: 'alice',
+      storedForm: 'dataset-draft',
+      stage: 'draft',
+      formName: 'dataset-finalise',
+    });
+    const result = await fixture.service.resolveUpdate({ ...request, routeFormContract });
+    expect(fixture.resolveContractContext.firstCall.firstArg.routeFormContract).to.equal(routeFormContract);
+    expect(fixture.authorizeUpdate.calledOnceWithExactly(fixture.context, caller)).to.equal(true);
+    expect(result.kind).to.equal('denied');
+    expect(fixture.buildContractFormConfig.notCalled).to.equal(true);
+    expect(fixture.putRecordSchemaArtifact.notCalled).to.equal(true);
+    expect(fixture.putRecordSchemaReference.notCalled).to.equal(true);
+  });
 
   it('authorizes, resolves, and persists a caller-effective partial-delta schema and private update grant', async function () {
     const fixture = updateResolutionFixture();

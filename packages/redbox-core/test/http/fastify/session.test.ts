@@ -1,3 +1,4 @@
+import { readRouteForm, storeRouteForm } from '../../../dist/RecordRouteForm.js';
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
 import { request, type IncomingHttpHeaders } from 'node:http';
@@ -13,6 +14,7 @@ import { FastifyHost } from '../../../dist/http/fastify/FastifyHost.js';
 import type { FastifyPreparation } from '../../../dist/http/fastify/preparation.js';
 import type { PersistenceOwner } from '../../../dist/persistence/owner.js';
 import {
+  routeFormStore,
   prepareNativeSessions,
   nativeSessionNamespace,
   type NativeSessionConfiguration,
@@ -198,6 +200,56 @@ describe('native session configuration', () => {
     await host.activate();
     return value;
   }
+
+  it('isolates concurrent alternate forms, expires grants and invalidates them on session rotation', async () => {
+    const grant = {
+      oid: 'test-oid',
+      username: 'owner',
+      brandId: 'brand',
+      recordType: 'rdmp',
+      storedForm: 'draft',
+      stage: 'draft',
+      formName: 'finalise',
+    };
+    const f = await fixture({}, false, app => {
+      app.get('/grant', async req => {
+        const store = routeFormStore(req)!;
+        await Promise.all(
+          [grant, { ...grant, fingerprint: 'route:one' }, { ...grant, oid: 'tab-two' }].map(value =>
+            storeRouteForm(req.session.sessionId, value, store)
+          )
+        );
+        return { ok: true };
+      });
+      app.get('/lookup', async req => {
+        const store = routeFormStore(req)!;
+        const read = (username: string, oid: string, selector: { formName: string } | { fingerprint: string }) =>
+          readRouteForm(req.session.sessionId, username, oid, selector, store);
+        const name = { formName: grant.formName };
+        return Promise.all([
+          read('owner', grant.oid, name),
+          read('owner', grant.oid, { fingerprint: 'route:one' }),
+          read('owner', 'tab-two', name),
+          read('other', grant.oid, name),
+          read('owner', 'tab-two', { fingerprint: 'route:one' }),
+        ]).then(values => values.map(Boolean));
+      });
+    });
+    const cookie = cookieOf(await exchange(f.port, '/change'));
+    const lookup = async (id: string) => JSON.parse((await exchange(f.port, '/lookup', id)).text);
+    const none = [false, false, false, false, false];
+    for (let n = 0; n < 2; n++) assert.equal((await exchange(f.port, '/grant', cookie)).status, 200);
+    assert.deepEqual(await lookup(cookie), [true, true, true, false, false]);
+    assert.deepEqual(await lookup(cookieOf(await exchange(f.port, '/change'))), none);
+    const entries = f.database.collection<StoredSession>('sessions');
+    const selector = { _id: /^redbox-route-form:/ };
+    assert.equal(await entries.countDocuments(selector), 3);
+    assert.equal(await entries.countDocuments({ ...selector, expires: { $gt: new Date(Date.now() + 60_000) } }), 0);
+    await entries.updateMany(selector, { $set: { expires: new Date(0) } });
+    assert.deepEqual(await lookup(cookie), none);
+    assert.equal((await exchange(f.port, '/grant', cookie)).status, 200);
+    assert.deepEqual(await lookup(cookieOf(await exchange(f.port, '/rotate', cookie))), none);
+  });
 
   it('borrows exactly one connected client/pool, creates no indexes, and leaves TTL DDL to maintenance', async () => {
     const { MongoClient } = await import('mongodb');

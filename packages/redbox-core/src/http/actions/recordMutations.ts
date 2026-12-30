@@ -1,3 +1,5 @@
+import type { RouteFormSession } from '../../forms/FormDelivery.js';
+import { isRouteFormFingerprint, readRouteForm } from '../../RecordRouteForm.js';
 import { recordMetadataActorPrelude } from './recordMetadata.js';
 import _ from 'lodash';
 import type { ILogger, ReusableFormDefinitions } from '@researchdatabox/sails-ng-common';
@@ -125,7 +127,8 @@ async function mutate(
   req: ReferenceRequest,
   contract: Pick<ApiRouteDefinition, 'request'>,
   action: string,
-  browser: boolean
+  browser: boolean,
+  session?: RouteFormSession
 ): Promise<ReferenceResult> {
   const projection = new FormProjection(input.log);
   const { brand: snapshot, actor, portal } = req.context;
@@ -183,7 +186,14 @@ async function mutate(
   const schemaIfMatch = req.headers?.[RECORD_SCHEMA_WRITE_PRECONDITION_HEADER.toLowerCase()];
   if (schemaIfMatch !== undefined && typeof schemaIfMatch !== 'string')
     throw new RecordMutationError(400, 'record-schema.invalid-request');
+  const browserUpdate = browser && (action === 'updateMeta' || action === 'transitionWorkflow');
+  const fingerprint = concurrency.context?.formFingerprint;
+  const routeForm =
+    browserUpdate && session?.store && isRouteFormFingerprint(fingerprint)
+      ? await readRouteForm(session.sessionId, user.username, oid, { fingerprint }, session.store)
+      : undefined;
   const context = createRecordSaveContext({
+    routeForm,
     requestId: readSaveRequestId(req.headers),
     routeFamily: browser ? 'browser' : 'api',
     operation: saveOperation,
@@ -275,6 +285,15 @@ async function mutate(
       )
     )
       throw new RecordMutationError(403, 'Access Denied');
+    const requestedForm = browserUpdate ? scalar(req.query.formName) : '';
+    if (requestedForm && requestedForm !== (routeForm?.formName ?? current.metaMetadata.form))
+      return jsonResult(
+        apiVersion(req) === '1.0'
+          ? { message: 'Form definition changed.' }
+          : { errors: [{ code: 'form-definition-changed' }], meta: {} },
+        409,
+        { ...apiNoCacheHeaders }
+      );
     const type = await singleHttpResult(input.recordTypes.get(brand, current.metaMetadata.type));
     if (!type) throw new RecordMutationError(400, 'Record Type provided is not valid');
     if (action === 'deleteRecord')
@@ -325,6 +344,9 @@ async function mutate(
     result.outcome === 'not-saved' &&
     result.problems.some(p => p.kind === 'conflict' || p.kind === 'authorization')
   ) {
+    // The stored-form projection cannot rebase controls from an alternate form.
+    if (isRouteFormFingerprint(result.concurrency?.formFingerprint))
+      result.setConcurrencyMetadata({ ...result.concurrency, formFingerprint: undefined });
     result.setProjectedMetadata(null);
     const latest = (await load(oid)) ?? (await load(oid, true));
     if (
@@ -501,9 +523,10 @@ export function transitionWorkflow(
   input: RecordMutationInput,
   req: ReferenceRequest,
   contract: Pick<ApiRouteDefinition, 'request'>,
-  browser = false
+  browser = false,
+  session?: RouteFormSession
 ) {
-  return mutate(input, req, contract, 'transitionWorkflow', browser);
+  return mutate(input, req, contract, 'transitionWorkflow', browser, session);
 }
 export function addUserEdit(
   input: RecordMutationInput,
@@ -572,7 +595,8 @@ export function removeRoleView(
 export function update(
   input: RecordMutationInput,
   req: ReferenceRequest,
-  contract: Pick<ApiRouteDefinition, 'request'>
+  contract: Pick<ApiRouteDefinition, 'request'>,
+  session?: RouteFormSession
 ) {
-  return mutate(input, req, contract, 'updateMeta', true);
+  return mutate(input, req, contract, 'updateMeta', true, session);
 }

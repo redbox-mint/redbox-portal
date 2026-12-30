@@ -1,8 +1,13 @@
+import { portalRouteFormInputs } from './routeForms.js';
 import type { PortalApplicationContext } from './application.js';
 import { recordTypeRoutePlugin } from '../../api-routes/groups/recordtypes.js';
 import { bindControllerFactory } from '../../http/controllers.js';
 import * as controllers from '../../http/controllers/ReferenceControllers.js';
-import { browserFormConfigController, formConfigController, type FormConfigControllerInput } from '../../http/controllers/FormConfigController.js';
+import {
+  browserFormConfigController,
+  formConfigController,
+  type FormConfigControllerInput,
+} from '../../http/controllers/FormConfigController.js';
 import type { ConfigurationReadInput } from '../../http/actions/configurationReads.js';
 import type { MetadataReadInput } from '../../http/actions/metadataReads.js';
 import type { RecordTypeReadInput } from '../../http/actions/recordTypeReads.js';
@@ -60,6 +65,9 @@ export function portalReferenceHttpInputs(
   const form: FormDeliveryInput = {
     contextVariables: new ContextVariables(config.record.contextVariables, log),
     delivery: {
+      get routeForms() {
+        return portalRouteFormInputs(portal);
+      },
       get forms() {
         return ref.forms.get();
       },

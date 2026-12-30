@@ -9,13 +9,16 @@ import type { Services as Dashboards } from '../dashboards/DashboardTypes.js';
 import type { Services as Reports } from '../queries/Reports.js';
 import type { RecordModel } from '../model/storage/RecordModel.js';
 import { BrandingModel } from '../model/storage/BrandingModel.js';
-import { hasViewAccess, hasEditAccess } from '../records/access.js';
+import { routeFormAllowed, storeRouteForm, type RouteFormInputs } from '../RecordRouteForm.js';
+import type { RouteFormSession } from '../forms/FormDelivery.js';
+import { hasViewAccess, hasEditAccess, hasTransitionRoleAuthorization } from '../records/access.js';
 import { referenceValue as singleHttpResult } from '../http/actions/reference.js';
 import { recordServiceChronicle } from '../utilities/serviceChronicle.js';
 import { HttpFailure } from '../http/fastify/errorBoundary.js';
 import type { pageRoutes } from '../http/pageRoutes.js';
 
 export interface BrowserPageInput extends PageRenderingInput {
+  readonly routeForms?: RouteFormInputs;
   forms: Pick<Forms, 'getFormByStartingWorkflowStep' | 'getFormByName'>;
   dashboards: Pick<Dashboards.DashboardTypes, 'getDashboardView' | 'getRecordTypeDashboardConfig'>;
   reports: Pick<Reports.Reports, 'findAllReportsForBrand'>;
@@ -25,8 +28,12 @@ export interface BrowserPageInput extends PageRenderingInput {
 }
 type Page = Awaited<ReturnType<typeof preparePageRendering>>;
 type Route = (typeof pageRoutes)[number];
+type BrowserPageFacts = PageRenderingFacts & {
+  readonly routeSession?: RouteFormSession;
+  readonly apiVersion?: '1.0' | '2.0';
+};
 type State = {
-  request: PageRenderingFacts;
+  request: BrowserPageFacts;
   input: BrowserPageInput;
   page: Page;
   route: Route;
@@ -40,13 +47,46 @@ export const editPage: BrowserPageOperation = async (state): ReturnType<BrowserP
   const { input, request, page, route, oid, record } = state;
   const { brand } = request.context;
   if (oid) {
-    page.locals.formName = route.path.includes('/finalise/') ? 'default-1.0-draft' : '';
-    if (
-      !(await singleHttpResult(
-        input.forms.getFormByName(page.locals.formName || record!.metaMetadata.form, true, brand.id)
-      ))
-    )
+    if (!record) return page.error(404);
+    // The bound route declaration, never a formName query parameter, selects this form.
+    const formName =
+      route.path === '/:branding/:portal/record/finalise/:recordType/edit/:oid' ? 'default-1.0-draft' : '';
+    page.locals.formName = formName;
+    if (formName && formName !== record.metaMetadata.form) {
+      const session = request.routeSession;
+      const actor = request.context.actor;
+      const policy = input.routeForms;
+      if (
+        !session ||
+        !actor?.username ||
+        !policy ||
+        !(await routeFormAllowed(policy, record, formName, step => hasTransitionRoleAuthorization(step, { ...actor })))
+      ) {
+        const code = 'form-definition-changed';
+        return {
+          status: 409,
+          headers: { ...page.headers, 'Content-Type': 'application/json; charset=utf-8' },
+          body: JSON.stringify(
+            request.apiVersion === '2.0' ? { errors: [{ code }], meta: {} } : { message: page.t(code) }
+          ),
+        };
+      }
+      await storeRouteForm(
+        session.sessionId,
+        {
+          oid,
+          brandId: String(brand.id),
+          username: actor.username,
+          recordType: String(record.metaMetadata.type),
+          storedForm: String(record.metaMetadata.form),
+          stage: String(record.workflow.stage),
+          formName,
+        },
+        session.store
+      );
+    } else if (!(await singleHttpResult(input.forms.getFormByName(record.metaMetadata.form, true, brand.id)))) {
       return page.error(404);
+    }
   } else {
     if (!(await input.canCreate(request.context, page.locals.recordType))) return page.error(403);
     if (
@@ -122,7 +162,7 @@ export const reportsPage: BrowserPageOperation = async ({ input, request, page }
 /** The guarded browser action uses rendering facts. Request facts are supplied
  * after hooks; domain guards precede the legacy rendering failure mapping. */
 export async function browserPage(
-  request: PageRenderingFacts,
+  request: BrowserPageFacts,
   input: BrowserPageInput,
   route: Route,
   operation: BrowserPageOperation,

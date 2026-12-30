@@ -409,6 +409,20 @@ describe(browserSuiteTitle, function () {
               }
             );
             const fixture = f;
+            // The finalise edit route needs a persisted stage and an authorised
+            // owner for the alternate form. Keep it out of ordinary dashboards.
+            await fixture.client
+              .db()
+              .collection('record')
+              .updateOne({ redboxOid: 'reference-record' }, { $set: { workflow: { stage: 'draft' } } });
+            await getReferenceRepositories(fixture.owner).workflows.createDefinition({
+              id: '000000000000000000000025',
+              name: 'finalise',
+              recordType: '000000000000000000000021',
+              starting: false,
+              hidden: true,
+              config: { form: 'default-1.0-draft', authorization: { transitionRoles: ['Admin'] } },
+            });
             await getReferenceRepositories(fixture.owner).forms.createDefinition({
               id: '000000000000000000000024',
               name: 'default-1.0-draft',

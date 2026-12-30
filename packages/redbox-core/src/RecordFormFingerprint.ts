@@ -155,7 +155,13 @@ export async function resolveRecordFormFingerprint(
       id: form.id,
       name: form.name,
       branding: form.branding,
-      configuration: form.configuration,
+      configuration: form.configuration
+        ? {
+            ...form.configuration,
+            type:
+              String(form.configuration.type ?? '').trim() || String(metaMetadata.type ?? recordType.name ?? '').trim(),
+          }
+        : form.configuration,
     },
     reusableFormDefinitions: input.reusableFormDefinitions ?? {},
     validatorDefinitions: input.validatorDefinitions ?? [],

@@ -1,4 +1,17 @@
 import _ from 'lodash';
+import {
+  issueRouteFormContract,
+  readRouteForm,
+  routeFormAllowed,
+  routeFormFingerprint,
+  routeFormFingerprintRecord,
+  routeFormMatches,
+  storeRouteForm,
+  type RecordRouteForm,
+  type RouteFormInputs,
+  type RouteFormStore,
+} from '../RecordRouteForm.js';
+import { hasTransitionRoleAuthorization } from '../records/access.js';
 import { firstValueFrom } from 'rxjs';
 import type { Forms } from './Forms.js';
 import type { Services as Prehydrate } from './FormPayloadPrehydrate.js';
@@ -12,7 +25,12 @@ import type { ReusableFormDefinitions } from '@researchdatabox/sails-ng-common';
 import { recordRepresentationConcurrency } from '../RecordHttpConcurrency.js';
 
 type FingerprintRecord = Record<string, unknown>;
+export interface RouteFormSession {
+  readonly sessionId: string;
+  readonly store: RouteFormStore;
+}
 export interface FormDeliveryInput {
+  readonly routeForms?: RouteFormInputs;
   readonly forms: Pick<
     Forms,
     'getFormByStartingWorkflowStep' | 'getForm' | 'buildClientFormConfig' | 'discoverValidationOperations'
@@ -27,6 +45,7 @@ export interface FormDeliveryInput {
   fingerprint(record: FingerprintRecord, type: FingerprintRecord, form: FormAttributes): Promise<string | undefined>;
 }
 export interface FormDeliveryRequest {
+  readonly routeSession?: RouteFormSession;
   readonly brand: BrandingModel;
   readonly user?: UserModel;
   readonly recordType?: string;
@@ -50,6 +69,8 @@ export class FormDeliveryError extends Error {
 export async function deliverForm(input: FormDeliveryInput, request: FormDeliveryRequest) {
   const { brand, user, recordType, edit, formName, targetStep } = request;
   const oid = request.oid || null;
+  const session = request.routeSession;
+  let grant: RecordRouteForm | undefined;
   let form: FormAttributes | null;
   let record: RecordModel | null = null;
   let hasEditAccess = false;
@@ -67,9 +88,25 @@ export async function deliverForm(input: FormDeliveryInput, request: FormDeliver
     hasEditAccess = edit || (await input.canEdit(brand, user, record));
     const authoritative = String(record.metaMetadata?.form ?? '').trim();
     if (!authoritative) throw new FormDeliveryError(500, `The authoritative form is unavailable for OID: ${oid}`);
-    if (formName?.trim() && formName.trim() !== authoritative)
-      throw new FormDeliveryError(409, 'form-definition-changed', 'form-definition-changed');
-    form = await input.forms.getForm(brand, authoritative, edit, '', record);
+    const requested = formName?.trim();
+    if (requested && requested !== authoritative) {
+      if (edit && session && user?.username) {
+        try {
+          grant = await readRouteForm(session.sessionId, user.username, oid, { formName: requested }, session.store);
+        } catch {
+          throw new FormDeliveryError(500, 'Error getting form definition');
+        }
+      }
+      if (!grant || grant.brandId !== String(brand.id) || !routeFormMatches(record, grant))
+        throw new FormDeliveryError(409, 'form-definition-changed', 'form-definition-changed');
+      const policy = input.routeForms;
+      if (
+        !policy ||
+        !(await routeFormAllowed(policy, record, requested, step => hasTransitionRoleAuthorization(step, { ...user })))
+      )
+        throw new FormDeliveryError(409, 'form-definition-changed', 'form-definition-changed');
+    }
+    form = await input.forms.getForm(brand, grant?.formName ?? authoritative, edit, '', record);
     if (_.isEmpty(form)) throw new FormDeliveryError(500, `Error, getting form ${formName} for OID: ${oid}`);
   }
   const configuration = form?.configuration;
@@ -96,6 +133,7 @@ export async function deliverForm(input: FormDeliveryInput, request: FormDeliver
     form,
     recordType: name,
     record,
+    ...(grant ? { routeFormContract: issueRouteFormContract(grant) } : {}),
     user,
     editable: edit,
     targetStep,
@@ -103,7 +141,10 @@ export async function deliverForm(input: FormDeliveryInput, request: FormDeliver
   const prehydrate = await input.prehydrate.build({ branding: brand, formConfig: data });
   const type = await firstValueFrom(input.recordTypes.get(brand, name));
   let fingerprintRecord: FingerprintRecord;
-  if (record) fingerprintRecord = record as unknown as FingerprintRecord;
+  if (record)
+    fingerprintRecord = (grant
+      ? routeFormFingerprintRecord(record, grant.formName)
+      : record) as unknown as FingerprintRecord;
   else {
     const step = await firstValueFrom(input.workflowSteps.getFirst(type));
     fingerprintRecord = {
@@ -115,13 +156,21 @@ export async function deliverForm(input: FormDeliveryInput, request: FormDeliver
       workflow: { stage: String(step?.name ?? '') },
     };
   }
-  const formFingerprint = await input.fingerprint(fingerprintRecord, type as unknown as FingerprintRecord, form);
-  if (!formFingerprint) throw new Error('The current form concurrency fingerprint could not be generated.');
+  const fingerprint = await input.fingerprint(fingerprintRecord, type as unknown as FingerprintRecord, form);
+  if (!fingerprint) throw new Error('The current form concurrency fingerprint could not be generated.');
   if (_.isEmpty(data))
     throw new FormDeliveryError(
       500,
       `Failed to get form with name ${formName} and record type ${recordType} and oid ${oid}`
     );
+  const formFingerprint = grant ? routeFormFingerprint(fingerprint) : fingerprint;
+  if (grant && session) {
+    try {
+      await storeRouteForm(session.sessionId, { ...grant, fingerprint: formFingerprint }, session.store);
+    } catch {
+      throw new FormDeliveryError(500, 'Error getting form definition');
+    }
+  }
   const representation = record ? recordRepresentationConcurrency(record) : undefined;
   return {
     data,
@@ -134,7 +183,7 @@ export async function deliverForm(input: FormDeliveryInput, request: FormDeliver
       contextVariables,
       validationOperations,
       formFingerprint,
-      ...(representation?.metadata ?? {}),
+      ...representation?.metadata,
     },
     prehydrate,
     headers: representation?.headers,

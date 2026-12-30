@@ -1,3 +1,4 @@
+import { routeFormContractName } from '../RecordRouteForm.js';
 import { formEditorOverride, type ReferenceRepositories } from '../persistence/reference/ReferenceRepositories.js';
 import type { ILogger } from '@researchdatabox/sails-ng-common';
 import _ from 'lodash';
@@ -205,6 +206,7 @@ export interface ValidationOperationDiscoveryOptions {
   readonly user?: UserModel | Record<string, unknown> | null;
   readonly editable: boolean;
   readonly targetStep?: string;
+  readonly routeFormContract?: unknown;
 }
 
 /** Detached configured-form input for candidate-independent record-contract startup compilation. */
@@ -512,7 +514,9 @@ export class Forms {
         record?.metaMetadata?.type ?? options.recordType ?? options.form.configuration?.type ?? ''
       ).trim();
       const brandId = String(record?.metaMetadata?.brandId ?? options.brand?.id ?? '').trim();
-      const formName = String(record?.metaMetadata?.form ?? options.form.name ?? '').trim();
+      const routeFormName = record ? routeFormContractName(options.routeFormContract, record) : undefined;
+      if (options.routeFormContract !== undefined && !routeFormName) return [];
+      const formName = String(routeFormName ?? record?.metaMetadata?.form ?? options.form.name ?? '').trim();
       if (!recordTypeName || !brandId || !formName) return [];
       if (record && String(options.form.name ?? '').trim() !== formName) return [];
       if (!record) {
@@ -549,12 +553,13 @@ export class Forms {
           ...(record?.metaMetadata ?? {}),
           brandId,
           type: recordTypeName,
-          form: formName,
+          form: record?.metaMetadata?.form ?? formName,
         },
         ...(record?.workflow ? { workflow: record.workflow } : {}),
       };
       const operations = await validationService.discoverOperations({
         candidate,
+        routeFormContract: options.routeFormContract,
         writeKind: targetStep ? (record ? 'transition' : 'create') : record ? 'update' : 'create',
         ...(targetStep ? { targetStep } : {}),
         actor: { authenticated: true, roles: normalizedActorRoles },

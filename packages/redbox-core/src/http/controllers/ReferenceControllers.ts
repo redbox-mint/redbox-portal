@@ -1,3 +1,4 @@
+import { routeFormSession } from '../fastify/routeFormSession.js';
 import type { FastifyRequest, FastifyReply } from 'fastify';
 import { defineController } from '../controllers.js';
 import { referenceRead } from '../fastify/referenceReads.js';
@@ -222,7 +223,7 @@ export class RecordReferenceController {
     );
   }
   async getForm(request: FastifyRequest, reply: FastifyReply): Promise<unknown> {
-    return referenceRead(request, reply, facts => f.getForm(this.input, facts));
+    return referenceRead(request, reply, facts => f.getForm(this.input, facts, routeFormSession(request)));
   }
 }
 export const recordReferenceController = defineController({

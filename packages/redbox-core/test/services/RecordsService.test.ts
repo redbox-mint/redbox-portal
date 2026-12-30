@@ -1,3 +1,4 @@
+import { routeFormFingerprint, type RecordRouteForm } from '../../src/RecordRouteForm.js';
 import { stubModule } from '../support/native-module-stubs.js';
 import { createRequire } from 'node:module';
 import { getStorageRepositories } from '../../src/persistence/storage/runtime.js';
@@ -3335,6 +3336,428 @@ describe('RecordsService', function () {
         true,
         'brand-1',
       ]);
+    });
+
+    describe('route-authorised finalise saves', () => {
+      type Stored = ReturnType<typeof record>;
+      let stored: Stored;
+      let sourceForm: {
+        id: string;
+        name: string;
+        branding: string;
+        configuration: { type?: string; name?: string; validationOperations?: object; componentDefinitions: object[] };
+      };
+      const recordType = {
+        id: 'rt-1',
+        name: 'rdmp',
+        hooks: {},
+        searchable: false,
+        concurrentModification: { mode: 'strict' },
+      };
+      let steps: {
+        name: string;
+        hidden?: boolean;
+        config: {
+          form: string;
+          workflow: { stage: string; next?: string[]; stageLabel: string };
+          authorization?: { viewRoles: string[]; editRoles: string[] };
+        };
+      }[];
+      let grant: { -readonly [K in keyof RecordRouteForm]: RecordRouteForm[K] };
+      let issued: string;
+      let writes: Stored[];
+
+      beforeEach(async () => {
+        installMode('strict');
+        stored = record();
+        sourceForm = {
+          id: 'transition-id',
+          name: 'rdmp-transition',
+          branding: 'brand-1',
+          configuration: { type: 'rdmp', componentDefinitions: [] },
+        };
+        steps = [
+          { name: 'draft', config: { form: 'default-form', workflow: { stage: 'draft', stageLabel: 'Draft' } } },
+          {
+            name: 'transition-finalised',
+            hidden: true,
+            config: { form: sourceForm.name, workflow: { stage: 'transition-finalised', stageLabel: 'Finalise' } },
+          },
+          {
+            name: 'finalised',
+            config: {
+              form: 'rdmp-finalised',
+              workflow: { stage: 'finalised', stageLabel: 'Finalised' },
+              authorization: { viewRoles: [], editRoles: [] },
+            },
+          },
+        ];
+        collaborators.RecordTypesService.get.returns(of(recordType));
+        collaborators.WorkflowStepsService.get.callsFake((_type: unknown, name: string) =>
+          of(steps.find(step => step.name === name))
+        );
+        collaborators.WorkflowStepsService.getAllForRecordType.returns(of(steps.filter(step => !step.hidden)));
+        collaborators.WorkflowStepsService.getAllForRecordTypeIncludingHidden = sinon.stub().callsFake(() => of(steps));
+        collaborators.FormsService.getFormByName.callsFake((name: string) =>
+          of(
+            name === sourceForm.name
+              ? sourceForm
+              : {
+                  name,
+                  branding: 'brand-1',
+                  configuration: { type: 'rdmp', componentDefinitions: [] },
+                }
+          )
+        );
+        mockStorageService.getMeta.callsFake(async () => _.cloneDeep(stored));
+        writes = [];
+        mockStorageService.updateMeta.callsFake(
+          async (
+            _brand: unknown,
+            oid: string,
+            candidate: Stored,
+            _user: unknown,
+            options: { precondition: unknown }
+          ) => {
+            expect(options.precondition).to.deep.equal({ requireRevision: true, expectedRevision: stored.revision });
+            stored = { ..._.cloneDeep(candidate), redboxOid: oid, revision: stored.revision + 1 };
+            writes.push(_.cloneDeep(stored));
+            return {
+              success: true,
+              oid,
+              applicationState: 'applied',
+              committedRevision: stored.revision,
+              committedRecord: _.cloneDeep(stored),
+            };
+          }
+        );
+        issued = routeFormFingerprint(
+          (await RecordsService.getRecordFormFingerprint(
+            { ...stored, metaMetadata: { ...stored.metaMetadata, form: sourceForm.name } },
+            recordType,
+            sourceForm
+          ))!
+        );
+        grant = {
+          oid: stored.redboxOid,
+          brandId: 'brand-1',
+          username: 'user-1',
+          recordType: 'rdmp',
+          storedForm: 'default-form',
+          stage: 'draft',
+          formName: sourceForm.name,
+          fingerprint: issued,
+        };
+      });
+
+      const save = (
+        revision = 4,
+        fingerprint = issued,
+        routeForm: RecordRouteForm | null = grant,
+        routeFamily: 'browser' | 'api' = 'browser',
+        targetStep = 'finalised'
+      ) =>
+        RecordsService.updateMeta(
+          { id: 'brand-1' },
+          'record-123',
+          _.cloneDeep(stored),
+          { username: 'user-1', roles: [] },
+          true,
+          false,
+          steps.find(step => step.name === targetStep),
+          { metadata: { title: 'Finalised title' }, mode: 'replace' },
+          createRecordSaveContext({
+            routeFamily,
+            operation: 'transition',
+            targetStep,
+            routeForm: routeForm ?? undefined,
+            concurrency: { entityTagSupplied: true, expectedRevision: revision, formFingerprint: fingerprint },
+          })
+        );
+
+      it('saves the allowed transition form directly to finalised and permits a later strict normal edit', async () => {
+        const result = await save();
+        expect(result.outcome, JSON.stringify(result)).to.equal('saved');
+        expect(stored.workflow.stage).to.equal('finalised');
+        expect(stored.metaMetadata.form).to.equal('rdmp-finalised');
+        expect(stored.metadata.title).to.equal('Finalised title');
+        expect(stored.revision).to.equal(5);
+        const fingerprint = await RecordsService.getRecordFormFingerprint(stored, recordType);
+        const normal = await RecordsService.updateMeta(
+          { id: 'brand-1' },
+          'record-123',
+          _.cloneDeep(stored),
+          { username: 'user-1' },
+          false,
+          false,
+          {},
+          { metadata: { title: 'Later edit' }, mode: 'merge' },
+          createRecordSaveContext({
+            routeFamily: 'browser',
+            operation: 'update',
+            concurrency: { expectedRevision: 5, formFingerprint: fingerprint },
+          })
+        );
+        expect(normal.outcome, JSON.stringify(normal)).to.equal('saved');
+        expect(stored.metaMetadata.form).to.equal('rdmp-finalised');
+      });
+
+      it('preserves stale revision rejection through the finalise route', async () => {
+        const result = await save(3);
+        expect(recordSaveFailureStatus(result)).to.equal(412);
+        expect(result.problems[0].issues[0].code).to.equal('record-revision-stale');
+        expect(writes).to.have.length(0);
+      });
+
+      it('persists the configured destination stage while authorizing its canonical step name', async () => {
+        steps[2].config.workflow.stage = 'completed';
+        issued = grant.fingerprint = routeFormFingerprint(
+          (await RecordsService.getRecordFormFingerprint(
+            { ...stored, metaMetadata: { ...stored.metaMetadata, form: sourceForm.name } },
+            recordType,
+            sourceForm
+          ))!
+        );
+        const result = await save();
+        expect(result.outcome, JSON.stringify(result)).to.equal('saved');
+        expect(stored.workflow.stage).to.equal('completed');
+        expect(stored.metaMetadata.form).to.equal('rdmp-finalised');
+      });
+
+      it('validates a no-target named save through its authorized source form without changing stored identity', async () => {
+        fixture.config.recordValidation = { mode: 'enforce', timeoutMs: 5_000 };
+        fixture.config.validators = { definitions: formValidatorsSharedDefinitions };
+        sourceForm.configuration.name = sourceForm.name;
+        sourceForm.configuration.validationOperations = { submit: { enabledValidationGroups: [] } };
+        fixture.collaborators.recordvalidationservice = createValidation({
+          loadRecordType: async () => recordType,
+          loadWorkflowSteps: async () => steps,
+          loadForm: async name => firstValueFrom(mockFormsService.getFormByName(name, true, 'brand-1')),
+        });
+        issued = grant.fingerprint = routeFormFingerprint(
+          (await RecordsService.getRecordFormFingerprint(
+            { ...stored, metaMetadata: { ...stored.metaMetadata, form: sourceForm.name } },
+            recordType,
+            sourceForm
+          ))!
+        );
+        const result = await RecordsService.updateMeta(
+          { id: 'brand-1' },
+          stored.redboxOid,
+          _.cloneDeep(stored),
+          { username: 'user-1', roles: [] },
+          false,
+          false,
+          {},
+          { metadata: { title: 'Saved without a transition' }, mode: 'merge' },
+          createRecordSaveContext({
+            routeFamily: 'browser',
+            operation: 'update',
+            validationOperation: 'submit',
+            routeForm: grant,
+            concurrency: { expectedRevision: 4, formFingerprint: issued },
+          })
+        );
+        expect(result.outcome, JSON.stringify(result)).to.equal('saved');
+        expect(stored.workflow.stage).to.equal('draft');
+        expect(stored.metaMetadata.form).to.equal('default-form');
+        expect(stored.metadata.title).to.equal('Saved without a transition');
+      });
+
+      for (const next of [['finalised'], ['private']]) {
+        it(`${next[0] === 'finalised' ? 'saves' : 'rejects'} a transition from a stage differing from its step name`, async () => {
+          stored.workflow.stage = steps[0].config.workflow.stage = grant.stage = 'under-review';
+          steps[0].name = 'review-step';
+          steps[0].config.workflow.next = next;
+          sourceForm.configuration.componentDefinitions = [
+            { name: 'finalise', component: { class: 'SaveButtonComponent', config: { targetStep: 'finalised' } } },
+          ];
+          issued = grant.fingerprint = routeFormFingerprint(
+            (await RecordsService.getRecordFormFingerprint(
+              { ...stored, metaMetadata: { ...stored.metaMetadata, form: sourceForm.name } },
+              recordType,
+              sourceForm
+            ))!
+          );
+
+          const result = await save();
+
+          if (next[0] === 'finalised') {
+            expect(result.outcome, JSON.stringify(result)).to.equal('saved');
+            expect(stored.workflow.stage).to.equal('finalised');
+            expect(stored.metaMetadata.form).to.equal('rdmp-finalised');
+          } else {
+            expect(recordSaveFailureStatus(result)).to.equal(409);
+            expect(result.problems[0].issues[0].code).to.equal('form-definition-changed');
+            expect(writes).to.have.length(0);
+          }
+        });
+      }
+
+      it('permits another reachable destination for a reachable owner form regardless of its UI buttons', async () => {
+        steps[0].config.workflow.next = ['transition-finalised', 'finalised'];
+        sourceForm.configuration.componentDefinitions = [
+          {
+            name: 'review',
+            component: { class: 'SaveButtonComponent', config: { targetStep: 'transition-finalised' } },
+          },
+        ];
+        issued = grant.fingerprint = routeFormFingerprint(
+          (await RecordsService.getRecordFormFingerprint(
+            { ...stored, metaMetadata: { ...stored.metaMetadata, form: sourceForm.name } },
+            recordType,
+            sourceForm
+          ))!
+        );
+
+        const result = await save();
+
+        expect(result.outcome, JSON.stringify(result)).to.equal('saved');
+        expect(stored.workflow.stage).to.equal('finalised');
+        expect(stored.metaMetadata.form).to.equal('rdmp-finalised');
+      });
+
+      it('rejects removing the route marker to avoid grant lookup', async () => {
+        const result = await save(4, issued.replace(/^route:/, ''), null);
+        expect(recordSaveFailureStatus(result)).to.equal(409);
+        expect(result.problems[0].issues[0].code).to.equal('form-definition-changed');
+        expect(writes).to.have.length(0);
+      });
+
+      it('rejects a route marker on a stored-form fingerprint without a grant', async () => {
+        const fingerprint = await RecordsService.getRecordFormFingerprint(stored, recordType);
+        const result = await save(4, routeFormFingerprint(fingerprint!), null);
+        expect(recordSaveFailureStatus(result)).to.equal(409);
+        expect(result.problems[0].issues[0].code).to.equal('form-definition-changed');
+        expect(writes).to.have.length(0);
+      });
+
+      it('saves directly to an explicit next stage using a distinct hidden transition form', async () => {
+        steps[0].config.workflow.next = ['finalised'];
+        sourceForm.configuration.componentDefinitions = [
+          {
+            name: 'finalise',
+            component: { class: 'SaveButtonComponent', config: { targetStep: 'finalised' } },
+          },
+        ];
+        issued = grant.fingerprint = routeFormFingerprint(
+          (await RecordsService.getRecordFormFingerprint(
+            { ...stored, metaMetadata: { ...stored.metaMetadata, form: sourceForm.name } },
+            recordType,
+            sourceForm
+          ))!
+        );
+        const result = await save();
+        expect(result.outcome, JSON.stringify(result)).to.equal('saved');
+        expect(stored.workflow.stage).to.equal('finalised');
+        expect(stored.metaMetadata.form).to.equal('rdmp-finalised');
+      });
+
+      it('rejects a tampered target even when the hidden form has an authorised direct destination', async () => {
+        steps[0].config.workflow.next = ['finalised'];
+        sourceForm.configuration.componentDefinitions = [
+          {
+            name: 'finalise',
+            component: { class: 'SaveButtonComponent', config: { targetStep: 'finalised' } },
+          },
+        ];
+        issued = grant.fingerprint = routeFormFingerprint(
+          (await RecordsService.getRecordFormFingerprint(
+            { ...stored, metaMetadata: { ...stored.metaMetadata, form: sourceForm.name } },
+            recordType,
+            sourceForm
+          ))!
+        );
+        const result = await save(4, issued, grant, 'browser', 'transition-finalised');
+        expect(recordSaveFailureStatus(result), JSON.stringify(result)).to.equal(409);
+        expect(result.problems[0].issues[0].code).to.equal('form-definition-changed');
+        expect(writes).to.have.length(0);
+      });
+
+      it('rejects route grants when the workflow collaborator cannot check hidden steps', async () => {
+        delete collaborators.WorkflowStepsService.getAllForRecordTypeIncludingHidden;
+        const result = await save();
+        expect(result.problems[0].issues[0].code).to.equal('form-definition-changed');
+        expect(writes).to.be.empty;
+      });
+
+      it('rejects hidden workflow configuration changes since form delivery', async () => {
+        steps[1].config.workflow.stageLabel = 'Changed finalisation policy';
+        const result = await save();
+        expect(recordSaveFailureStatus(result), JSON.stringify(result)).to.equal(409);
+        expect(result.problems[0].issues[0].code).to.equal('form-definition-changed');
+        expect(writes).to.have.length(0);
+      });
+
+      it('fingerprints type-enriched delivery and raw legacy configuration consistently', async () => {
+        delete sourceForm.configuration.type;
+        issued = grant.fingerprint = routeFormFingerprint(
+          (await RecordsService.getRecordFormFingerprint(
+            { ...stored, metaMetadata: { ...stored.metaMetadata, form: sourceForm.name } },
+            recordType,
+            { ...sourceForm, configuration: { ...sourceForm.configuration, type: 'rdmp' } }
+          ))!
+        );
+        const result = await save();
+        expect(result.outcome, JSON.stringify(result)).to.equal('saved');
+        expect(stored.workflow.stage).to.equal('finalised');
+        expect(stored.metaMetadata.form).to.equal('rdmp-finalised');
+        expect(sourceForm.configuration.type).to.equal(undefined);
+      });
+
+      it('retains the transition form fingerprint when a final compare-and-swap loses a race', async () => {
+        mockStorageService.updateMeta.callsFake(async () => {
+          stored.revision = 5;
+          stored.metadata.title = 'Concurrent winner';
+          return {
+            success: false,
+            oid: stored.redboxOid,
+            applicationState: 'not-applied',
+            nonApplicationReason: 'stale-revision',
+          };
+        });
+        const result = await save();
+        expect(recordSaveFailureStatus(result)).to.equal(412);
+        expect(result.problems[0].issues[0].code).to.equal('record-revision-stale');
+        expect(result.concurrency).to.include({ currentRevision: 5, formFingerprint: issued });
+        expect(stored.metadata.title).to.equal('Concurrent winner');
+        expect(stored.metaMetadata.form).to.equal('default-form');
+      });
+
+      it('rechecks record edit access even with a valid route grant', async () => {
+        sinon.stub(RecordsService, 'hasEditAccess').returns(false);
+        const result = await save();
+        expect(recordSaveFailureStatus(result)).to.equal(403);
+        expect(writes).to.have.length(0);
+      });
+
+      for (const scenario of [
+        'tampered-fingerprint',
+        'no-grant',
+        'changed-form',
+        'changed-workflow',
+        'wrong-type',
+        'changed-stage',
+        'changed-user',
+        'api-grant',
+      ]) {
+        it(`rejects ${scenario} on a finalise save`, async () => {
+          if (scenario === 'changed-form') sourceForm.configuration.componentDefinitions.push({ name: 'new-field' });
+          if (scenario === 'changed-workflow') steps[1].config.form = 'different-transition';
+          if (scenario === 'wrong-type') sourceForm.configuration.type = 'dataPublication';
+          if (scenario === 'changed-stage') stored.workflow.stage = 'finalised';
+          if (scenario === 'changed-user') grant.username = 'someone-else';
+          const result = await save(
+            4,
+            scenario === 'tampered-fingerprint' ? `sha256:${'0'.repeat(64)}` : issued,
+            scenario === 'no-grant' ? null : grant,
+            scenario === 'api-grant' ? 'api' : 'browser'
+          );
+          expect(recordSaveFailureStatus(result), JSON.stringify(result)).to.equal(409);
+          expect(result.problems[0].issues[0].code).to.equal('form-definition-changed');
+          expect(writes).to.have.length(0);
+        });
+      }
     });
 
     it('refuses to fingerprint a delivered form outside the authoritative stored form identity', async function () {

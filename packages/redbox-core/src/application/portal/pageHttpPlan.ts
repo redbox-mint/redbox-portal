@@ -1,3 +1,4 @@
+import { portalRouteFormInputs } from './routeForms.js';
 import { sendAssetFile } from '../../http/fastify/assets.js';
 import { BrandingDelivery } from '../../pages/brandingDelivery.js';
 import { Services as Logos } from '../../branding/BrandingLogo.js';
@@ -23,6 +24,9 @@ export function portalPageRenderingInput(portal: PortalApplicationContext, artif
   const ref = data.reference;
   const origin = new URL(config.server.publicUrl).origin;
   return {
+    get routeForms() {
+      return portalRouteFormInputs(portal);
+    },
     get forms() {
       return ref.forms.get();
     },

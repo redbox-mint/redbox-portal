@@ -215,7 +215,7 @@ export function portalReferencePlan(
           loadRecordType: (brand, name) => refs().recordTypes.findByName(brand, name),
           loadStartingWorkflowStep: type => firstValueFrom(workflows.get().getFirst(type)),
           loadWorkflowStep: (type, step) => firstValueFrom(workflows.get().get(type, step)),
-          loadWorkflowSteps: type => refs().workflows.listForRecordType(type.id ?? '', false),
+          loadWorkflowSteps: type => refs().workflows.listForRecordType(type.id ?? '', true),
           loadForm: (name, brand) => firstValueFrom(forms.get().getFormByName(name, true, brand)),
         },
         html: {

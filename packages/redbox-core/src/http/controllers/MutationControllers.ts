@@ -1,3 +1,4 @@
+import { routeFormSession } from '../fastify/routeFormSession.js';
 import type { FastifyRequest, FastifyReply } from 'fastify';
 import { defineController } from '../controllers.js';
 import { readAction } from '../fastify/readActions.js';
@@ -222,7 +223,7 @@ export class RecordMutationController extends reads.RecordReadController {
     return readAction(
       request,
       reply,
-      facts => r.update(this.input, facts, contract),
+      facts => r.update(this.input, facts, contract, routeFormSession(request)),
       (facts, error) => r.recordMutationFailure(this.input, facts, error),
       true
     );
@@ -262,7 +263,7 @@ export class RecordMutationController extends reads.RecordReadController {
     return readAction(
       request,
       reply,
-      facts => r.transitionWorkflow(this.input, facts, contract, true),
+      facts => r.transitionWorkflow(this.input, facts, contract, true, routeFormSession(request)),
       (facts, error) => r.recordMutationFailure(this.input, facts, error),
       true
     );

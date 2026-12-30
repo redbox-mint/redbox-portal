@@ -1,3 +1,5 @@
+import { routeFormSession } from '../fastify/routeFormSession.js';
+import { safeApiVersion } from '../apiResponses.js';
 import type { FastifyRequest, FastifyReply } from 'fastify';
 import { defineController } from '../controllers.js';
 import { browserPage, shellPage, type BrowserPageInput, type BrowserPageOperation } from '../../pages/browser.js';
@@ -32,7 +34,10 @@ export async function runNativePage(
   let result;
   try {
     result = await browserPage(
-      nativePageRenderingFacts(request, input.rendering, () => input.csrfToken(request)),
+      {
+        ...nativePageRenderingFacts(request, input.rendering, () => input.csrfToken(request)),
+        ...(mode === 'edit' ? { routeSession: routeFormSession(request), apiVersion: safeApiVersion(request) } : {}),
+      },
       input.rendering,
       route,
       operation,

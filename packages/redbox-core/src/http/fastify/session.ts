@@ -1,3 +1,4 @@
+import type { RecordRouteForm, RouteFormStore } from '../../RecordRouteForm.js';
 import { isImmutableAsset } from './assetCookies.js';
 import { createHmac } from 'node:crypto';
 import { AsyncLocalStorage } from 'node:async_hooks';
@@ -105,6 +106,7 @@ export interface SessionDocument {
 export interface SessionRecords {
   read(id: string, version: number, now: Date): Promise<SessionDocument | null>;
   insert(document: SessionDocument): Promise<void>;
+  putRouteForm(document: SessionDocument): Promise<void>;
   patch(
     id: string,
     version: number,
@@ -184,6 +186,37 @@ export class NativeSessionStore implements SessionStore {
     const date = expiry ? new Date(expiry) : new Date(Date.now() + this.ttl * 1000);
     if (!Number.isFinite(date.getTime())) throw new TypeError('Invalid session expiry.');
     return date;
+  }
+
+  /** Distinct, expiring entries keep concurrent editor tabs independent of session CAS. */
+  public routeForms(session: Session): RouteFormStore {
+    const run = <T>(key: string, operation: () => Promise<T>) =>
+      new Promise<T>((resolve, reject) => {
+        this.dispatch(
+          async () => {
+            if (!/^redbox-route-form:[0-9a-f]{64}$/.test(key) || this.isRevoked(session)) throw absent();
+            return operation();
+          },
+          (error, value) => (error ? reject(error) : resolve(value as T))
+        );
+      });
+    return {
+      put: (key, grant) =>
+        run(key, () =>
+          this.records.putRouteForm({
+            _id: key,
+            version,
+            generation: 'route-form-v1',
+            expires: new Date(Math.min(this.expiry(session).getTime(), Date.now() + 86_400_000)),
+            session: JSON.stringify(grant),
+          })
+        ),
+      get: key =>
+        run(key, async () => {
+          const entry = await this.records.read(key, version, new Date());
+          return entry ? (JSON.parse(entry.session) as RecordRouteForm) : undefined;
+        }),
+    };
   }
 
   private serialize(session: Session): string {
@@ -291,6 +324,9 @@ export class NativeMongoSessionStore extends NativeSessionStore {
         async insert(document) {
           await collection.insertOne(document);
         },
+        async putRouteForm(document) {
+          await collection.replaceOne({ _id: document._id, version: document.version }, document, { upsert: true });
+        },
         async patch(id, version, generation, values) {
           return (await collection.updateOne({ _id: id, version, generation }, { $set: values })).matchedCount !== 0;
         },
@@ -312,6 +348,7 @@ export interface NativeSessionOptions extends FastifySessionOptions {
 
 type PeerTrust = (address: string, hop: number) => boolean;
 interface RequestSessionState {
+  store: NativeSessionStore;
   id: string;
   hash: string;
   persisted: boolean;
@@ -320,6 +357,19 @@ interface RequestSessionState {
   automaticFailed?: boolean;
 }
 const requests = new WeakMap<FastifyRequest, RequestSessionState>();
+const requestViews = new WeakMap<object, FastifyRequest>();
+/** Bind the controller's restricted request view without exposing the native store. */
+export function bindSessionRequestView(request: FastifyRequest, view: object): void {
+  requestViews.set(view, request);
+}
+
+export function routeFormStore(view: FastifyRequest): RouteFormStore | undefined {
+  const request = requestViews.get(view) ?? view;
+  const store = requests.get(request)?.store;
+  const session = request.session;
+  return session?.sessionId && store && !store.isRevoked(session) ? store.routeForms(session) : undefined;
+}
+
 function dataHash(session: Session): string {
   return JSON.stringify(session, function (key, value) {
     return this === session && (key === 'cookie' || key === metadata) ? undefined : value;
@@ -458,6 +508,7 @@ export function nativeSessionRequest(
           if (session?.sessionId) {
             bind(session, session.isPersisted() ? loaded.cookie : undefined);
             requests.set(request, {
+              store: options.store,
               id: session.sessionId,
               hash: dataHash(session),
               persisted: session.isPersisted(),

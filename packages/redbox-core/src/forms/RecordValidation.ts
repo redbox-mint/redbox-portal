@@ -1,3 +1,4 @@
+import { resolvePersistedWorkflowStep, routeFormContractName } from '../RecordRouteForm.js';
 import type { RequiredConditionResult } from '@researchdatabox/sails-ng-common';
 import type { ILogger } from '@researchdatabox/sails-ng-common';
 import { performance } from 'node:perf_hooks';
@@ -136,6 +137,8 @@ export interface RecordValidationActor {
 
 export interface RecordValidationRequest {
   readonly candidate: RecordValidationCandidate;
+  /** Process-local source-contract capability; never populated from request parameters. */
+  readonly routeFormContract?: unknown;
   readonly writeKind: RecordValidationWriteKind;
   /** Server-owned validation intent; separate from the CRUD write kind. */
   readonly validationOperation?: string;
@@ -169,6 +172,7 @@ export interface RecordValidationRequest {
  */
 export interface RecordValidationOperationDiscoveryRequest {
   readonly candidate: RecordValidationCandidate;
+  readonly routeFormContract?: unknown;
   readonly writeKind: RecordValidationWriteKind;
   /** Optional narrowing to one actor-authorized transition target. */
   readonly targetStep?: string;
@@ -954,6 +958,7 @@ export class RecordValidation {
       writeKind: request.kind,
       validationOperation: request.operation,
       evaluateFormValidators: false,
+      ...(request.kind === 'update' ? { routeFormContract: request.routeFormContract } : {}),
       ...(request.kind === 'create' && request.targetStep !== undefined ? { targetStep: request.targetStep } : {}),
       actor,
     };
@@ -1050,6 +1055,7 @@ export class RecordValidation {
     const normalized = this.normalizeRequest(
       {
         candidate: request.candidate,
+        routeFormContract: request.routeFormContract,
         writeKind: request.writeKind,
         targetStep: request.targetStep,
         currentStep: request.currentStep,
@@ -1110,6 +1116,7 @@ export class RecordValidation {
     };
     const discoveryDependencies: RecordValidationServiceDependencies = {
       ...dependencies,
+      loadWorkflowSteps: async () => workflowSteps,
       loadWorkflowStep: async (_recordType, step) => await loadWorkflowStep(step),
       loadStartingWorkflowStep: async () =>
         workflowSteps.find(step => step.starting === true) ?? dependencies.loadStartingWorkflowStep(recordType),
@@ -1962,7 +1969,17 @@ export class RecordValidation {
       }
       return this.selectionFromWorkflowStep(step, diagnostics);
     }
-    const formName = request.source.candidate.metaMetadata.form;
+    const routeFormName = routeFormContractName(request.source.routeFormContract, request.source.candidate);
+    if (request.source.routeFormContract !== undefined && !routeFormName) {
+      diagnostics.push(
+        createDiagnostic(
+          RECORD_VALIDATION_DIAGNOSTIC_CODES.formReferenceDivergence,
+          'The authorized source contract no longer matches the stored record.'
+        )
+      );
+      return undefined;
+    }
+    const formName = routeFormName ?? request.source.candidate.metaMetadata.form;
     if (typeof formName !== 'string' || !formName.trim()) {
       diagnostics.push(
         createDiagnostic(
@@ -2002,10 +2019,24 @@ export class RecordValidation {
     // A malformed stored stage is configuration state, not a malformed
     // operation request. Continue with the exact form and non-stage policy
     // so form and record-type operation restrictions remain authoritative.
-    const workflowStep = parsedWorkflowStep.ok ? parsedWorkflowStep.value : undefined;
+    let workflowStep = parsedWorkflowStep.ok ? parsedWorkflowStep.value : undefined;
     let workflowConfig: Readonly<Partial<WorkflowStageConfig> & Record<string, unknown>> | undefined;
     if (workflowStep) {
-      const step = await dependencies.loadWorkflowStep(recordType, workflowStep);
+      const steps = await dependencies.loadWorkflowSteps(recordType);
+      let step = resolvePersistedWorkflowStep(steps, workflowStep, request.source.candidate.metaMetadata.form);
+      if (!step) {
+        // Older service overrides may omit hidden steps from the list. A
+        // name lookup is only a candidate: configured stage/form identity
+        // must still resolve uniquely, including every listed definition.
+        const fallback = await dependencies.loadWorkflowStep(recordType, workflowStep);
+        if (fallback) {
+          step = resolvePersistedWorkflowStep(
+            [...steps, fallback],
+            workflowStep,
+            request.source.candidate.metaMetadata.form
+          );
+        }
+      }
       if (!step) {
         diagnostics.push(
           createDiagnostic(
@@ -2015,6 +2046,7 @@ export class RecordValidation {
           )
         );
       } else {
+        workflowStep = step.name;
         workflowConfig = step.config;
       }
     }
