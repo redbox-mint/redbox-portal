@@ -204,6 +204,13 @@ flatten: {
 }
 ```
 
+## GraphQL collections
+
+[Record GraphQL grids](Record-GraphQL-Grids.md#enable-storage-collections)
+derive capabilities from readable forms and query MongoDB or PostgreSQL
+directly. Remove old grid-only mappings when no search consumer needs them.
+Keep Solr indexing for full-text search and Solr reports.
+
 ## See Also
 
 - [Configuration Guide](Configuration-Guide.md)

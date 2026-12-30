@@ -94,8 +94,8 @@ The templates section of the `emailnotification` section contains configuration 
 | Field            | Description                                                                                                                                                                              | Required | Example        |
 |------------------|------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|----------|----------------|
 | < email-code >    | The email code used by the application to find the configuration to trigger an email | Yes      | transferOwnerTo           |
-| < email-code >/subject    | The email's subject | Yes      | Ownership of DMP record/s has been transferred to you |
-| < email-code >/template    | The template file (located in the directory specified in the settings/templateDir property) to use to render the contents | Yes      | transferOwnerTo |
+| < email-code >/subject    | The email's subject, falling back to the configured default | No      | Ownership of DMP record/s has been transferred to you |
+| < email-code >/template    | The template file (located in the directory specified in the settings/templateDir property) to use to render the contents, defaulting to the template ID | No      | transferOwnerTo |
 
 ### Example
 ```
@@ -104,18 +104,124 @@ templates: {
 }
 ```
 
-### Email Templates
+### Managing templates for a brand
 
-Email templates are located in the directory defined in the `settings/templateDir` property of the `emailnotification` section. They are written in the [EJS templating language](http://www.embeddedjs.com/) which allows for rich and complex formatting.
+See [Email template administration](Email-Template-Administration.md) for
+the editor workflow, request bodies and revision conflict handling.
 
-#### Example
+Sign in with the selected brand's Admin role and open **Admin → Email templates**.
+The catalogue reads the supplied `.hbs` files in `settings.templateDir`. It creates
+no database rows until an administrator saves a draft or publishes an override.
+Use an absolute directory if the service starts outside the portal directory.
+
+A draft belongs to one brand and template. Saving a draft leaves outgoing email
+unchanged. Preview a record you can view or edit the sample data. The field
+selector uses your record creation permissions for the selected workflow stage.
+An integration alert has its own sample payload and field list.
+
+Publishing replaces the live subject, body and format together. A changed
+draft or live version produces a conflict. Reload and review the latest changes.
+If another editor saves during publication, the newer draft remains available.
+**Reset** returns to the supplied file and keeps the draft. **Restore** copies an
+applied history version into a draft for review. Publish that draft to use it.
+A changed default is flagged for review. The override continues to be used.
+
+HTML is sanitised before preview and delivery. Use absolute HTTP or HTTPS links
+and images. Links can also use `mailto:`. Plain text is delivered as text. The
+preview frame is restricted to the current session, user and brand. A frame expires
+after 60 seconds or four reads. Route preview and frame requests to the same
+worker in a multi-worker deployment.
+
+### Template context
+
+Templates use Handlebars. For a record notification the display context includes
+`oid`, record metadata, selected dates and workflow details, and the alias
+`imports.record`. The template receives a `portal` object containing `appUrl`,
+`brandUrl`, `brandName` and `portalName`. Use this example in a record template.
+
+```hbs
+<p>{{record.metadata.title}}</p>
+{{#if record.viewUrl}}<a href="{{record.viewUrl}}">Open record</a>{{/if}}
 ```
-<h1>Hello!</h1>
-<p>This is a test email from ReDBox Portal</p>
-<p>Data: <%= data %></p>
+
+The compatibility root `sailsConfig` contains `appUrl` and only the paths in
+`emailnotification.settings.exposedConfigPaths`. Select public display values
+individually. A selected object includes all its descendants. Keep credentials,
+transport settings and authentication configuration out of the allowlist.
+
+A hook that provides a display object such as `scuEmail` should include its
+root name in `additionalContextRoots`. The hook must still supply the value.
+Retain the response object when calling `super.buildFromTemplateAsync(name, data, response)`
+so that the trusted brand and preview context reach the renderer.
+
+```json
+{
+  "emailnotification": {
+    "settings": {
+      "exposedConfigPaths": ["appUrl"],
+      "additionalContextRoots": ["scuEmail"],
+      "maxSubjectBytes": 998,
+      "maxBodyBytes": 1048576,
+      "maxTemplateNesting": 64,
+      "maxTemplateExpressions": 1024,
+      "maxPreviewContextBytes": 262144,
+      "historyMaxVersions": 50
+    }
+  }
+}
 ```
+
+All six numeric settings must be positive safe integers. Source and rendered
+text use UTF-8 byte limits. A trusted notification configuration can opt into
+related metadata with `relatedMetadata.relations`, using relation IDs defined
+by the record type. Only readable records and their configured metadata fields
+are eligible. An explicit `null` in notification options disables the template
+default for that notification.
+
+### Persistence and interrupted publication
+
+The repository group is `emailTemplates`. MongoDB uses the application datastore.
+For PostgreSQL apply migration `021-email-templates.sql` before selecting the
+group. Include all six stores when moving providers. Keep the original IDs,
+draft revision counters, history, lifecycle heads and reconciliation decisions
+alongside the live and draft content. Apply the normal persistence index
+preflight before starting writers.
+
+For a maintenance operation, use the running application's
+`portal.providers.emailTemplates`. Run `reportInvalidOverrides(brandId)` before
+a policy change and `reportInconsistencies(brandId)` after an interrupted
+publication. These checks return diagnostics without the template body.
+
+If a reservation remains pending, stop and drain competing writers. Inspect
+`reconcileTransition(brandId, templateId)` and check the live token, pending
+version and history. For a missing history event, roll back the unused reservation.
+Complete an already applied event. When the prior live state still matches and
+history exists, choose whether to complete the recorded change or roll it back.
+Pass the inspected version and the operator's identity to the maintenance call.
+
+```ts
+await portal.providers.emailTemplates.reconcileTransition(brandId, templateId, {
+  action: 'complete',
+  expectedVersion: inspected.version,
+  writersQuiesced: true,
+  actor: { id: operator.id, name: operator.name }
+});
+```
+
+Use `action: 'rollback'` for a rollback. The selected outcome is audited and
+the version remains consumed. Repeat the inspection before resuming writers.
 
 ## Sending a template from a hook or service
+
+Use the injected email service with a trusted brand for per-brand overrides.
+
+```ts
+await email.sendTemplate(recipient, undefined, 'test', data, { brandId: brand.id });
+```
+
+Passing an explicit subject or format takes precedence over a saved override.
+Calls without a trusted brand use the supplied files. The renderer ignores brand
+selection in template data.
 
 `EmailService.sendTemplate(to, subject, template, data)` returns a
 `Promise<{ success: boolean, msg: string }>` that resolves after template building

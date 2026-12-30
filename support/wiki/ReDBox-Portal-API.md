@@ -8,6 +8,18 @@ The ReDBox Portal API facilitates comprehensive data and metadata management, su
 2. **User Creation**: Add a new local user, specifying the role required for API access.
 3. **Token Generation**: After the user is created. Generate a token for the user by clicking edit and then the Generate API Key button on the dialog that opens. This token serves as the bearer token for authenticating API requests.
 
+### Record queries and browser administration
+
+Use [Record GraphQL](Record-GraphQL-Grids.md) for authenticated read operations
+and [named queries](Configuring-Named-Queries.md#first-page-lookup) for saved
+lookups. The [report viewer](Configuring-Reports.md#graphql-reports) has
+separate session routes for paging and CSV.
+
+[Saved grids](../../angular/projects/researchdatabox/data-grids/README.md#saved-queries),
+[email templates](Email-Template-Administration.md#browser-requests) and the
+[Figshare administration API](Figshare-Administration-API.md) require a brand
+Admin browser session and CSRF on mutations. A bearer token alone is insufficient.
+
 ### User Management API Additions
 
 The Manage Users feature now exposes a small set of brand-admin endpoints for account administration:

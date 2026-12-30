@@ -79,3 +79,37 @@ Through these configurations, ReDBox can automatically maintain these associatio
 ---
 
 By properly configuring the `relatedTo` attribute, you enhance the ReDBox platform's ability to manage complex data relationships, supporting comprehensive research data lifecycle management. If there are specific scenarios or additional details relevant to your project's use of related records, those details can be added to further tailor the documentation.
+
+## Resolve current metadata from a related record
+
+Use a reference when a plan should show the latest activity title and dates. Enable resolution on the plan's `relatedTo` entry and select only the source fields that consumers need. Existing relationships without `resolution` continue to work as links.
+
+```ts
+{
+  id: 'primaryActivity',
+  recordType: 'related-activity',
+  localField: 'metadata.primaryActivity',
+  foreignField: 'redboxOid',
+  cardinality: 'one',
+  direction: 'outbound',
+  resolution: { metadataFields: ['/title', '/startDate', '/endDate'] }
+}
+```
+
+Each field is a JSON pointer relative to source metadata. The example stores one OID in `metadata.primaryActivity`. For several references such as `[{ oid: 'a' }, { oid: 'b' }]`, declare a separate relation with `cardinality: 'many'`, `oidProperty: 'oid'` and its own local field. Keep relation IDs stable across forms, validators and consumers.
+
+Resolution is opt-in and one level deep. The server checks the brand, record type and access to each source. Browser reads also apply the source form's field visibility rules. Choosing a field in configuration does not grant read permission.
+
+### Read and refresh
+
+* Request `GET /:branding/:portal/api/records/resolved/:oid?relations=primaryActivity,activities` with the usual API credentials. Read `data.relatedMetadata.primaryActivity.records[0].metadata.title` after checking the outcome. Ordinary record reads remain unchanged.
+* A form can refresh unsaved references through `POST /:branding/:portal/record/relatedMetadata/resolve` with its authenticated session and CSRF token. For an existing record, send `{"oid":"plan-oid","relations":["primaryActivity"],"references":{"primaryActivity":"activity-oid"}}`. For a new record replace `oid` with `recordType`. The server checks create access and derives the starting workflow. Reference keys must match requested relations. The server chooses the corresponding fields.
+* Handle `resolved`, `empty`, `partial`, `unavailable`, `invalid` and `failed`. A missing or inaccessible source may produce the same result. Clear any previous display while loading and on an empty or unsuccessful result. Decide explicitly whether partial results are acceptable for an export or publication.
+
+A request can select up to eight relations and 50 records per relation, with 200 source records per operation. Keep the projection small. The resolver also limits the size of the references, individual records and combined response, and applies a ten-second deadline.
+
+### Try the development example
+
+Enable the development hook, create a related activity with a title and dates, then use its OID on a related plan. Save the plan, change the activity title and reopen the plan. The display should show the new title. Check that the plan stores the reference and its own notes. The development hook declares the forms in `packages/redbox-hook-dev/src/form-config`. Its `src/config/related-record-examples.ts` contains the named query `relatedPlansByActivityDate`, an operation-specific PDF wait and examples for outbound email and DOI. The outbound examples are disabled.
+
+See [populating a form](Form-Configuration-Recipe-Populate-From-Related-Record.md) and [using related records in services](Services-Architecture.md#related-record-consumers).

@@ -13,6 +13,13 @@ If you're new to RedBox Portal, here's where you can get started:
 
 ## Developer Reference
 
+- [Record explorer and GraphQL grids](Record-GraphQL-Grids.md) covers field discovery, permissions and pagination.
+- [Named queries](Configuring-Named-Queries.md) covers reusable database and GraphQL sources.
+- [Configuring reports](Configuring-Reports.md) covers parameter bindings, display and CSV output.
+- [Email template administration](Email-Template-Administration.md) covers drafts, previews, publication and recovery.
+- [Figshare administration API](Figshare-Administration-API.md) covers queue inspection and corrections.
+- [AI reporting and MCP](AI-Reporting-and-MCP.md) covers typed queries, record permissions, institution OAuth and assistant setup.
+
 - **[Architecture Overview](Architecture-Overview.md)**: High-level system structure and key components.
 - **[Coding Standards and Conventions](Coding-Standards-and-Conventions.md)**: Shared language and style expectations.
 - **[Configuration Guide](Configuration-Guide.md)**: Portal configuration and environment settings.

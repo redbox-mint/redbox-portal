@@ -204,6 +204,16 @@ partial contract and an `x-redbox-unsupported-component` diagnostic. It is not
 an override and should be resolved before enforcement. An unregistered
 persisted core component is a fatal coverage defect.
 
+## Read-only GraphQL exposure
+
+Set `annotations: { writeOnly: true }` on private contract nodes. This excludes
+them from [GraphQL metadata and discovery](Record-GraphQL-Grids.md).
+A restriction in any conditional or UI variant takes precedence recursively.
+If incompatible shapes contain private descendants, the whole conflicting
+region is closed. A hidden editor control alone does not restrict reads.
+See the [SCU examples](../scu-grid/README.md) for field-level `readShape`
+and form-level `readMetadata` declarations.
+
 ## Related documentation
 
 - [Operating Record Schema Contracts](Record-Schema-Contract-Operations.md)

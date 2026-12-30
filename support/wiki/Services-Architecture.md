@@ -145,3 +145,22 @@ the original payload. Disabling new audits still allows outstanding deliveries.
 4. If neither store holds the event, recover it from an authoritative change
    log or backup. Document any remaining gap. A current snapshot or synthetic
    history entry cannot establish what happened in an earlier revision.
+
+### Related-record consumers
+
+A service that needs [declared related metadata](Configuring-Related-Records.md#resolve-current-metadata-from-a-related-record) can use its injected records service. Build the read context from the operation's authenticated principal and branding.
+
+```ts
+const request = { relations: [{ relationId: 'primaryActivity' }] };
+const context = { brand, user, audience: 'service' as const, serviceId: 'plan-export' };
+const plan = await records.getMetaWithRelatedMetadata(oid, context, request);
+const activity = plan.relatedMetadata?.primaryActivity;
+if (activity?.status === 'resolved') {
+  const title = activity.records[0]?.metadata.title;
+  // Render the permitted value in this operation.
+}
+```
+
+For an in-flight save, use `records.resolveRelatedMetadata(candidate, context, request)` with the current candidate. Set `rootOperation: 'create'` for a new record even if it already has an OID. Maintain the same user and brand throughout the operation. Keep resolved data out of persistence, caches and diagnostic logs.
+
+Validation can consume the bounded, read-only related metadata after transformation. Record email and DOI options can select `relatedMetadata: request` and refer to `record.relatedMetadata` in their mappings. Configure required-field handling for unavailable or partial data. Updating a source does not automatically send an email or republish a DOI.

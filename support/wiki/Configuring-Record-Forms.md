@@ -413,6 +413,30 @@ fields: [
   },
 ```
 
+## Validation feedback and field help
+
+Use `component.config` to control feedback while editing. The server checks the
+[configured operation](#authoritative-server-validation-operations) independently.
+
+| Component | Options |
+| --- | --- |
+| `ValidationSummaryComponent` | Set `includeTabLabel` to show tabs alongside group labels. Set `showWhenValid` to display the valid-form message and `deferErrorsOnNewRecord` to wait for a touch before showing it on a new record. All three default to false. |
+| `SaveButtonComponent` | Choose `enabledValidationGroups` per action. Set `disableWhenInvalid: false` to allow a click to reveal errors. `disableWhenPristine` defaults to true for ordinary saves and false with `targetStep`. Set `forceSave: true` to submit an unchanged ordinary form. |
+| `SaveStatusComponent` | Set `showClientValidationFailure: false` to suppress the status message on failed or timed-out client validation. Inline errors and the summary remain available. |
+| `SimpleInputComponent` | Set `type` (default `text`), `placeholder` and a positive integer `maxLength` to limit typing and pasting in supported inputs. Add the model validator to catch overlong loaded values. |
+
+For example, a draft button can check a minimal group while a submit button
+checks all mandatory fields. A failed action reveals errors for its groups.
+Interactive validation resumes when the check completes.
+
+Set `layout.config.helpText` to a translation key or literal text on
+`DefaultLayout` or a labelled `InlineLayout`. Help starts collapsed unless
+`helpTextVisibleOnInit` is true. Users can toggle it with the help button.
+View mode omits these options.
+
+For metadata populated by expressions or displayed through a shared view,
+see the [read shape examples](../scu-grid/README.md).
+
 ## Aggregate maximum-length validation
 
 Use `maxLength` for a single text input. For a repeatable field whose values will

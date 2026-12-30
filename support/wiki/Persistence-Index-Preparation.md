@@ -28,6 +28,11 @@ It creates no shim files. An app in another directory can be selected with `--ap
 
 The report contains only group/backend/collection (and index name for multi-index J2 scopes), index readiness and duplicate
 counts. It does not print document names, payloads, connection URLs or credentials.
+
+Earlier deployments can have a partial `lookup_claim_name_unique` index on
+`cacheentry` for Figshare syncs and party imports. Maintenance preserves this
+index and checks for duplicates across all cache names. Run the normal
+`--ensure` step to add the full unique name index with writers stopped.
 Current selected scopes are:
 
 | Group | Persistence owner | Required index |
@@ -37,7 +42,7 @@ Current selected scopes are:
 | R | `prisma` | `recordtype`, `dashboardtype`, `report`, `namedquery`, unique full `{key: 1}`, simple collation |
 | Q | `prisma` | `dashboardconfiguration`, unique full `{branding: 1}`; `i18nbundle` and `i18ntranslation`, unique full `{uid: 1}`; simple collation |
 | J3 | `prisma` | Eight indexes on `securityevent` and `siemdeliveryattempt`: global unique eventId, brand polling/recovery/retention and delivery history; simple collation, no TTL. See [J3 operations](../specs/waterline-retirement/p5c-j3-operations.md). |
-| J4 | `prisma` | Three indexes on `figsharesync`: full unique OID, partial unique scalar namespace/article binding, numeric dispatch polling. See [J4 operations](../specs/waterline-retirement/p5d-j4-operations.md). |
+| J4 | `prisma` | Five indexes on `figsharesync` cover OID, original and canonical namespace/article pairs, brand/OID and due work. MongoDB adds three scoped TTL indexes on `figshareadminpreview`. Apply PostgreSQL migration 029 where applicable. With writers stopped, explicit index preparation also [reserves legacy bindings](Figshare-Queued-Synchronisation.md#upgrading-the-exclusive-binding-index). Inspect blocked rows before enabling workers. See [J4 operations](../specs/waterline-retirement/p5d-j4-operations.md). |
 | J2 | `prisma` | 14 indexes: four on `harvestrun`, four on `harvestrunchunk`, six on `harvestrecordevent`; unique full run brand/type/source/source-run dimensions and chunk run/hash/attempt; simple collation |
 | V | `prisma` | 21 nonunique simple-collation lookup indexes across the seven vocabulary/Figshare vocabulary collections. Retain compatible existing unique constraints; never infer uniqueness from `Entity.indexes`. See [V operations](../specs/waterline-retirement/p8-v-operations.md). |
 | B | `prisma` | Two nonunique simple-collation lookup indexes: brandingconfig `{name: 1}` in `mongodb`, brandingconfighistory `{branding: 1, version: 1}` in `redboxStorage`. Both existing datastores, including separate servers, are inspected. See [branding persistence](Branding-Persistence.md). |

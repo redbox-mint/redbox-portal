@@ -51,6 +51,44 @@ module.exports.workflow = {
 - Set access controls according to your institution's security policies.
 - Select forms that match the data collection requirements for each stage.
 
+## Record-type workflow guards
+
+Use `recordtype.<type>.workflowGuards` to restrict the allowed initial stages, stage changes and ordinary edits. For example, a dataset can start as a draft and move to review only when a researcher has supplied a title.
+
+```javascript
+workflowGuards: {
+  initialStages: ['draft'],
+  transitions: {
+    draft: {
+      review: {
+        roles: ['Researcher'],
+        condition: "<%= metadata.title ? 'true' : '@title-required' %>"
+      }
+    }
+  },
+  saves: { review: { roles: ['Reviewer'] } },
+  managedRoles: ['Researcher', 'Reviewer']
+}
+```
+
+Once you supply a `transitions` map, declare every allowed source and destination pair. Use `true` to allow a pair without extra conditions. Creation in a different stage also needs a permitted transition from the starting stage. Stage `transitionRoles` still apply. Role checks use the active brand. Set `deleteRoles` on the record type to restrict deletion.
+
+The service checks stage and role permissions before pre-save hooks. It evaluates conditions against the prepared candidate after hooks, validation and cleanup. Conditions receive `record`, `metadata`, `user` and `today`. Configure `record.calendarTimeZone` for calendar dates. Keep pre-save hooks free of external effects that require a successful save. A same-stage `postSync` write continues the authorised operation without repeating the save rule. A stage change requested by a hook must pass the transition checks.
+
+With `managedRoles`, creation starts with the starting stage's complete view and edit grants. Moving to another stage replaces only the managed roles with that stage's grants. Other roles and individual permissions persist. Create access discovery uses the same calculation.
+
+### Integration status
+
+Use `integrationStatus.roles` on the record type to restrict who can read integration status in the brand. The form's `technicalDetailRoles` controls panel visibility. Anyone authorised for the endpoint can read its response. Set `integrationStatus.action` to limit results to a specific action.
+
+### Refreshing stored definitions
+
+When both `appmode.bootstrapAlways` and `appmode.refreshConfiguredDefinitions` are disabled, startup reuses existing definitions. To apply changes to a populated deployment, back up the database and reconcile any local edits first. On PostgreSQL apply the reference migrations through 031 before starting the new version.
+
+Set `appmode.refreshConfiguredDefinitions` to `true` and leave `appmode.bootstrapAlways` disabled. Startup refreshes the brand's configured record types, stages and forms in place, including standalone forms. Each configured stage must reference a registered form with a component definitions array. Historical definitions remain available to existing records. Duplicate rows are consolidated and workflow links are repaired. Stored form editor overrides take precedence over registered defaults, so review those overrides separately.
+
+After startup, check the stored definitions and test both allowed and denied actions in the affected brand. Leave refresh enabled to reconcile configuration on each startup, or disable it to reuse the stored definitions.
+
 ## Example: Data Publication Workflow
 
 Here is an example workflow configuration for 'dataPublication', encompassing stages like 'Draft', 'Queued for Review', and 'Published':

@@ -432,3 +432,25 @@ server-side state — including changes saved from another browser tab.
 - [Form Event Bus Architecture](Form-Event-Bus-Architecture.md)
 - [Configuring Record Forms](Configuring-Record-Forms.md)
 - [Configuring Related Records](Configuring-Related-Records.md)
+
+## Display current values without copying them
+
+For a live value, [configure a resolvable relation](Configuring-Related-Records.md#resolve-current-metadata-from-a-related-record) and keep its OID in an ordinary editable field. Add a source component and a display target to the form.
+
+```ts
+{
+  name: 'primarySource',
+  layout: { class: 'DefaultLayout', config: { visible: false } },
+  component: { class: 'RelatedObjectDataComponent', config: { relationId: 'primaryActivity', required: false } }
+}
+```
+
+Set `relatedDisplay: { relationId: 'primaryActivity' }` on the target field. Use a value expression listening to the source's refresh event. The development hook's `related-plan-1.0-draft.ts` shows how to wire the event and use this JSONata expression for a title.
+
+```text
+event.value.loading ? "" : ($exists(event.value.records[0].metadata.title) ? event.value.records[0].metadata.title : "")
+```
+
+Keep the source available to all roles and modes that show a target. Layout visibility can hide the source without removing it. Declare the same display rule on every variant of the target. Clear groups and repeatable lists as well as scalar fields while refreshing. Check what happens when the user removes a link, loses source access or switches records before the previous request returns.
+
+The server protects display targets on save. Older stored copies can remain in storage during migration. Do not rely on them to represent current information. For a PDF of this form, pass `waitForRelatedData: true` on the individual render operation so it waits for the form's completion marker.

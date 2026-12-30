@@ -212,12 +212,25 @@ const config = {
       groups: [
         'cache', 'migration', 'record', 'reference', 'configuration', 'counter',
         'progress', 'recordMetadata', 'branding', 'identity', 'attachment',
-        'vocabulary', 'harvest', 'exports', 'siem', 'figshare',
+        'vocabulary', 'harvest', 'emailTemplates', 'exports', 'siem', 'figshare', 'generation',
       ],
     },
   },
 };
 ```
+
+The `generation` group stores provider settings, profiles, knowledge, runs,
+encrypted artifacts and field provenance together. PostgreSQL requires
+migration 028. Without this group, enabled generation uses MongoDB.
+See the [Bedrock development example](../config-examples/bedrock-development.md)
+for the adapter, artifact key reference and outbound host settings.
+
+Prepare MongoDB indexes before enabling generation. The application migration
+derives native TTL dates from legacy artifact expiry strings and discards
+encrypted payloads with missing or invalid deadlines. Index maintenance keeps
+legacy indexes in place. Only the BSON date index on `expiresAtDate` expires
+artifacts written by v6. PostgreSQL removes expired payloads during the scheduled
+generation cleanup job. Both providers hide expired payloads immediately.
 
 Apply the Prisma schema migrations in order to a fresh PostgreSQL 15 or later
 database.
@@ -303,9 +316,11 @@ The configuration file keys are `agendaQueue.options.backend` and
 set `backend` to `postgresql` on each of the following entries under `agendaQueue.jobs`.
 
 - `Figshare-Dispatch`
+- `Figshare-Vocabulary-Schedules`
 - `BrandingTypefaceService-ReconcileAssets`
 - `HarvestRunService-PruneHistory`
 - `ExportService-Maintenance`
+- `RecordsService-DispatchSavedRevisionHooks`
 
 These jobs have explicit MongoDB defaults for deployments
 that use SQS as their default queue. Review any institution-specific job

@@ -105,6 +105,16 @@ The TypeDoc reflection model is an internal intermediate under `.tmp/documentati
 
 Branch and pull-request builds generate the documentation-health JSON and Markdown as CircleCI artifacts. Health findings are advisory. Public-contract, example-compilation and generated-link checks fail the build when they disagree. On `master`, CircleCI generates both documentation products, composes the complete site, records the source commit and generation timestamp, and publishes `.tmp/generated-docs-site` to `gh-pages` using the repository-pinned publishing dependency.
 
+## Query and related-record contracts
+
+After changing [named-query sources](Configuring-Named-Queries.md),
+[report bindings](Configuring-Reports.md) or
+[related-record resolution](Configuring-Related-Records.md), run the REST
+generation step before composing the reference. Check editor, preview and
+review routes against the Fastify declarations. For form display and service
+examples see the [related-record recipe](Form-Configuration-Recipe-Populate-From-Related-Record.md)
+and [service consumers](Services-Architecture.md#related-record-consumers).
+
 ## API2 reference validation
 
 Run both `npm run doc:api` and `npm run docs:generate` after changing public
