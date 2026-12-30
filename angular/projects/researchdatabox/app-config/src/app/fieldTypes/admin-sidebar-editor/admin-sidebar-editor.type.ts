@@ -4,19 +4,12 @@
  * A custom Formly field type that provides a user-friendly visual editor
  * for managing admin sidebar configuration with support for:
  * - Header configuration
- * - Collapsible sections with items
+ * - Selectable sections with items
  * - Footer links
  * - Live preview
  */
-import {
-  Component,
-  OnInit,
-  ChangeDetectorRef,
-  ViewChild,
-  ElementRef,
-  HostListener,
-  ChangeDetectionStrategy,
-} from '@angular/core';
+import { Component, OnInit, ChangeDetectorRef, ViewChild, ElementRef, HostListener, ChangeDetectionStrategy } from '@angular/core';
+
 import { FormGroup } from '@angular/forms';
 import { FieldType, FieldTypeConfig } from '@ngx-formly/core';
 import { TranslationService } from '@researchdatabox/portal-ng-common';
@@ -27,11 +20,10 @@ import { AdminSidebarItem, AdminSidebarSection, AdminSidebarHeader } from './adm
   templateUrl: './admin-sidebar-editor.type.html',
   styleUrls: ['./admin-sidebar-editor.type.scss'],
   changeDetection: ChangeDetectionStrategy.OnPush,
-  standalone: false,
+  standalone: false
 })
 export class AdminSidebarEditorTypeComponent extends FieldType<FieldTypeConfig> implements OnInit {
-  @ViewChild('modalDialog') modalDialog?: ElementRef;
-  private previousActiveElement: HTMLElement | null = null;
+  readonly previewInitiallyOpen = typeof window !== 'undefined' && window.matchMedia('(min-width: 1200px)').matches;
 
   /** Currently expanded section indices */
   expandedSections: Set<number> = new Set([0]);
@@ -59,13 +51,10 @@ export class AdminSidebarEditorTypeComponent extends FieldType<FieldTypeConfig> 
     context: 'section',
     sectionIndex: -1,
     itemIndex: -1,
-    item: {},
+    item: {}
   };
 
-  constructor(
-    private cdr: ChangeDetectorRef,
-    private translationService: TranslationService
-  ) {
+  constructor(private cdr: ChangeDetectorRef, private translationService: TranslationService) {
     super();
   }
 
@@ -73,40 +62,6 @@ export class AdminSidebarEditorTypeComponent extends FieldType<FieldTypeConfig> 
     // Initialize model defaults if needed
     if (!this.header) {
       this.updateHeader({ titleKey: 'menu-admin', iconClass: 'fa fa-cog' });
-    }
-  }
-
-  @HostListener('document:keydown', ['$event'])
-  handleKeydown(event: KeyboardEvent) {
-    if (!this.itemEditorState.visible || !this.modalDialog) return;
-
-    if (event.key === 'Escape') {
-      this.closeItemEditor();
-      return;
-    }
-
-    if (event.key === 'Tab') {
-      const dialogElement = this.modalDialog.nativeElement;
-      const focusableElements = dialogElement.querySelectorAll(
-        'button, [href], input, select, textarea, [tabindex]:not([tabindex="-1"])'
-      );
-
-      if (focusableElements.length === 0) return;
-
-      const firstElement = focusableElements[0] as HTMLElement;
-      const lastElement = focusableElements[focusableElements.length - 1] as HTMLElement;
-
-      if (event.shiftKey) {
-        if (document.activeElement === firstElement) {
-          lastElement.focus();
-          event.preventDefault();
-        }
-      } else {
-        if (document.activeElement === lastElement) {
-          firstElement.focus();
-          event.preventDefault();
-        }
-      }
     }
   }
 
@@ -180,13 +135,7 @@ export class AdminSidebarEditorTypeComponent extends FieldType<FieldTypeConfig> 
 
   // ============ Section Management ============
 
-  toggleSection(index: number): void {
-    if (this.expandedSections.has(index)) {
-      this.expandedSections.delete(index);
-    } else {
-      this.expandedSections.add(index);
-    }
-  }
+  toggleSection(index: number): void { this.selectParent(index); }
 
   isSectionExpanded(index: number): boolean {
     return this.expandedSections.has(index);
@@ -197,11 +146,11 @@ export class AdminSidebarEditorTypeComponent extends FieldType<FieldTypeConfig> 
       id: `new-section-${Date.now()}`,
       titleKey: 'new-section-title',
       defaultExpanded: true,
-      items: [],
+      items: []
     };
     const sections = [...this.sections, newSection];
     this.updateSections(sections);
-    this.expandedSections.add(sections.length - 1);
+    this.expandedSections = new Set([sections.length - 1]);
   }
 
   removeSection(index: number): void {
@@ -214,7 +163,7 @@ export class AdminSidebarEditorTypeComponent extends FieldType<FieldTypeConfig> 
       if (i < index) newExpanded.add(i);
       else if (i > index) newExpanded.add(i - 1);
     });
-    this.expandedSections = newExpanded;
+    this.expandedSections = newExpanded.size ? newExpanded : new Set(sections.length ? [Math.min(index, sections.length - 1)] : []);
   }
 
   duplicateSection(index: number): void {
@@ -222,12 +171,12 @@ export class AdminSidebarEditorTypeComponent extends FieldType<FieldTypeConfig> 
     section.id = `${section.id}-copy-${Date.now()}`;
     section.items = section.items.map((item: AdminSidebarItem) => ({
       ...item,
-      id: item.id ? `${item.id}-copy` : undefined,
+      id: item.id ? `${item.id}-copy` : undefined
     }));
     const sections = [...this.sections];
     sections.splice(index + 1, 0, section);
     this.updateSections(sections);
-    this.expandedSections.add(index + 1);
+    this.expandedSections = new Set([index + 1]);
   }
 
   moveSection(index: number, direction: 'up' | 'down'): void {
@@ -276,7 +225,6 @@ export class AdminSidebarEditorTypeComponent extends FieldType<FieldTypeConfig> 
   // ============ Section Item Management ============
 
   openItemEditor(sectionIndex: number, itemIndex: number = -1): void {
-    this.previousActiveElement = document.activeElement as HTMLElement;
     const section = this.sections[sectionIndex];
 
     // Validate edit request
@@ -292,43 +240,21 @@ export class AdminSidebarEditorTypeComponent extends FieldType<FieldTypeConfig> 
       context: 'section',
       sectionIndex,
       itemIndex: isEdit ? itemIndex : -1,
-      item:
-        isEdit && section.items
-          ? { ...section.items[itemIndex] }
-          : {
-              id: `${section?.id || 'section'}-item-${Date.now()}`,
-              labelKey: '',
-              href: '',
-              requiresAuth: true,
-            },
+      item: isEdit && section.items
+        ? { ...section.items[itemIndex] }
+        : {
+            id: `${section?.id || 'section'}-item-${Date.now()}`,
+            labelKey: '',
+            href: '',
+            requiresAuth: true
+          }
     };
     this.cdr.detectChanges();
-    this.focusFirstModalElement();
   }
 
   closeItemEditor(): void {
     this.itemEditorState.visible = false;
     this.cdr.detectChanges();
-
-    if (this.previousActiveElement) {
-      this.previousActiveElement.focus();
-      this.previousActiveElement = null;
-    }
-  }
-
-  private focusFirstModalElement(): void {
-    setTimeout(() => {
-      if (this.modalDialog) {
-        const focusable = this.modalDialog.nativeElement.querySelector(
-          'input, button, [href], [tabindex]:not([tabindex="-1"])'
-        );
-        if (focusable) {
-          focusable.focus();
-        } else {
-          this.modalDialog.nativeElement.focus();
-        }
-      }
-    });
   }
 
   saveItem(): void {
@@ -408,7 +334,7 @@ export class AdminSidebarEditorTypeComponent extends FieldType<FieldTypeConfig> 
       id: `footer-link-${Date.now()}`,
       labelKey: 'new-footer-link',
       href: '/',
-      requiresAuth: true,
+      requiresAuth: true
     };
     const links = [...this.footerLinks, newLink];
     this.updateFooterLinks(links);
@@ -452,7 +378,6 @@ export class AdminSidebarEditorTypeComponent extends FieldType<FieldTypeConfig> 
   }
 
   openFooterLinkEditor(itemIndex: number = -1): void {
-    this.previousActiveElement = document.activeElement as HTMLElement;
 
     // Validate edit request
     const isEditRequest = itemIndex >= 0;
@@ -471,27 +396,33 @@ export class AdminSidebarEditorTypeComponent extends FieldType<FieldTypeConfig> 
             id: `footer-link-${Date.now()}`,
             labelKey: '',
             href: '',
-            requiresAuth: true,
-          },
+            requiresAuth: true
+          }
     };
     this.cdr.detectChanges();
-    this.focusFirstModalElement();
   }
 
   // ============ Preview Helpers ============
 
   getResolvedLabel(labelKey: string): string {
     if (!this.resolveTranslations || !labelKey) return labelKey;
-    return String(this.translationService.t(labelKey));
+    const translated = String(this.translationService.t(labelKey));
+    if (translated !== labelKey) return translated;
+    const label = labelKey.replace(/^(admin-nav-|menu-)/, '').replace(/[-_]+/g, ' ');
+    return label.charAt(0).toUpperCase() + label.slice(1);
   }
 
   getVisibleSections(): AdminSidebarSection[] {
     // Filter sections based on visibility criteria for preview
-    return this.sections.filter(section => section.requiresAuth !== false && !section.hideWhenAuth);
+    return this.sections.filter(section =>
+      !section.hideWhenAuth
+    );
   }
 
   getVisibleItems(section: AdminSidebarSection): AdminSidebarItem[] {
-    return (section.items || []).filter(item => item.requiresAuth !== false && !item.hideWhenAuth);
+    return (section.items || []).filter(item =>
+      !item.hideWhenAuth
+    );
   }
 
   trackByIndex(index: number): number {
@@ -500,5 +431,48 @@ export class AdminSidebarEditorTypeComponent extends FieldType<FieldTypeConfig> 
 
   trackById(index: number, item: AdminSidebarSection | AdminSidebarItem): string {
     return (item as any).id || index.toString();
+  }
+
+  selectParent(index: number): void { this.expandedSections = new Set([index]); }
+
+  jumpTo(index: number): void {
+    this.selectParent(index);
+    this.cdr.detectChanges();
+    document.getElementById('navigation-detail')?.focus();
+  }
+
+  parentAction(index: number, action: string): void {
+    if (action === 'up' || action === 'down') this.moveSection(index, action);
+    else if (action === 'duplicate') this.duplicateSection(index);
+    else if (action === 'remove') this.removeSection(index);
+    else if (action === 'add') { this.selectParent(index); this.openItemEditor(index); }
+  }
+
+  childAction(parentIndex: number, childIndex: number, action: string): void {
+    if (action === 'up' || action === 'down') this.moveItem(parentIndex, childIndex, action);
+    else if (action === 'remove') this.removeItem(parentIndex, childIndex);
+    else if (action === 'duplicate') {
+      const parents = [...this.sections];
+      const parent = { ...parents[parentIndex] };
+      const children = [...(parent.items || [])];
+      const child = JSON.parse(JSON.stringify(children[childIndex]));
+      if (child.id) child.id += `-copy-${Date.now()}`;
+      children.splice(childIndex + 1, 0, child);
+      parent.items = children;
+      parents[parentIndex] = parent;
+      this.updateSections(parents);
+    }
+  }
+
+  footerAction(index: number, action: string): void {
+    if (action === 'up' || action === 'down') this.moveFooterLink(index, action);
+    else if (action === 'remove') this.removeFooterLink(index);
+    else if (action === 'duplicate') {
+      const links = [...this.footerLinks];
+      const link = JSON.parse(JSON.stringify(links[index]));
+      if (link.id) link.id += `-copy-${Date.now()}`;
+      links.splice(index + 1, 0, link);
+      this.updateFooterLinks(links);
+    }
   }
 }

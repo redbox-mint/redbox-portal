@@ -1,6 +1,15 @@
-import { Component, DestroyRef, inject, Input, signal, ChangeDetectionStrategy, ViewChild } from '@angular/core';
+import {
+  Component,
+  DoCheck,
+  ViewChild,
+  DestroyRef,
+  inject,
+  Input,
+  signal,
+  ChangeDetectionStrategy,
+} from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
-import { FormControl } from '@angular/forms';
+import { FormControl, FormResetEvent } from '@angular/forms';
 import {
   FormFieldBaseComponent,
   FormFieldCompMapEntry,
@@ -17,11 +26,11 @@ import {
   normalizeStaticTypeaheadOption,
   typeaheadSelectedObject,
   typeaheadStoredField,
-  typeaheadStoredLabel,
   typeaheadValueMapping,
   DynamicScriptResponse,
   handlebarsTemplate,
   HistoricalVocabMode,
+  NamedQueryLookupResult,
   TypeaheadInputComponentName,
   TypeaheadInputDefaultNoResultsMessageKey,
   TypeaheadInputFieldComponentConfig,
@@ -36,8 +45,8 @@ import { TypeaheadDirective, TypeaheadMatch } from 'ngx-bootstrap/typeahead';
 import { defer, from, Observable } from 'rxjs';
 import { set, toPath } from 'lodash-es';
 import { FormComponent } from '../form.component';
+import { TypeaheadDataService, TypeaheadLookupError } from '../service/typeahead-data.service';
 import { FormService } from '../form.service';
-import { TypeaheadDataService } from '../service/typeahead-data.service';
 
 type TypeaheadStatus = 'idle' | 'loading' | 'no-results' | 'error' | 'misconfigured';
 
@@ -59,20 +68,21 @@ export class TypeaheadInputModel extends FormFieldModel<TypeaheadInputModelValue
         [attr.aria-invalid]="!isValid ? 'true' : null"
         [formControl]="displayControl"
         [class.is-valid]="showValidState"
-        [class.is-invalid]="!isValid"
+        [class.is-invalid]="showInvalidState"
         [placeholder]="placeholder | i18next"
         [title]="tooltip | i18next"
         [readonly]="isReadonly || readOnlyAfterSelectLocked"
         [attr.role]="'combobox'"
-        [attr.aria-expanded]="isOpen"
         [attr.aria-autocomplete]="'list'"
         [attr.aria-busy]="searchState === 'loading'"
-        [attr.aria-describedby]="layoutErrorDescription ? statusElementId + ' ' + layoutErrorDescription : statusElementId"
+        [attr.aria-describedby]="
+          layoutErrorDescription ? statusElementId + ' ' + layoutErrorDescription : statusElementId
+        "
         [typeahead]="suggestions$"
         [typeaheadAsync]="true"
         [typeaheadMinLength]="minChars"
         [typeaheadWaitMs]="debounceMs"
-        [typeaheadOptionsLimit]="maxResults"
+        [typeaheadOptionsLimit]="displayLimit"
         [typeaheadOptionField]="'label'"
         [typeaheadSingleWords]="false"
         [dropup]="false"
@@ -97,9 +107,15 @@ export class TypeaheadInputModel extends FormFieldModel<TypeaheadInputModelValue
         @if (searchState === 'error') {
           {{ statusMessage || '@form-typeahead-lookup-failed' | i18next }}
         }
+        @if (searchState === 'idle' && hasNextPage) {
+          {{ '@form-typeahead-refine-search' | i18next }}
+        }
         @if (searchState === 'misconfigured') {
           @if (statusMessage === '@form-typeahead-no-lookup-service') {
-            {{ statusMessage | i18next: { defaultValue: 'Suggestions are unavailable because this field has no lookup service.' } }}
+            {{
+              statusMessage
+                | i18next: { defaultValue: 'Suggestions are unavailable because this field has no lookup service.' }
+            }}
           } @else {
             {{ statusMessage || '@form-typeahead-misconfigured' | i18next }}
           }
@@ -119,7 +135,7 @@ export class TypeaheadInputModel extends FormFieldModel<TypeaheadInputModelValue
   changeDetection: ChangeDetectionStrategy.OnPush,
   standalone: false,
 })
-export class TypeaheadInputComponent extends FormFieldBaseComponent<TypeaheadInputModelValueType> {
+export class TypeaheadInputComponent extends FormFieldBaseComponent<TypeaheadInputModelValueType> implements DoCheck {
   protected override logName = TypeaheadInputComponentName;
 
   public tooltip = '';
@@ -137,6 +153,7 @@ export class TypeaheadInputComponent extends FormFieldBaseComponent<TypeaheadInp
   public set searchState(value: TypeaheadStatus) {
     this.searchStateValue.set(value);
   }
+  public hasNextPage = false;
   public statusMessage = '';
   public statusElementId = 'typeahead-status';
   public noResultsMessageKey: string = TypeaheadInputDefaultNoResultsMessageKey;
@@ -152,7 +169,9 @@ export class TypeaheadInputComponent extends FormFieldBaseComponent<TypeaheadInp
   private labelField = 'label';
   private valueField = 'value';
   private valueMode: TypeaheadValueMode = 'value';
+  private storeFreeTextAsString = false;
   private optionObjectFields: Record<string, string> = {};
+  private storedOptionObjectFields = new Set<string>();
   private cacheResults = true;
   private historicalVocabMode: HistoricalVocabMode = 'hide';
   private hasHistoricalOrUnknownModelValue = false;
@@ -165,6 +184,8 @@ export class TypeaheadInputComponent extends FormFieldBaseComponent<TypeaheadInp
   private lastConfirmedDisplayValue = '';
   private modelSubscriptionInitialised = false;
   private modelDisabledSubscriptionInitialised = false;
+  private modelWriteInProgress = false;
+  private lastSyncedModelValue: TypeaheadInputModelValueType | undefined;
   private labelTemplate = '';
   private labelTemplatePath: (string | number)[] = [];
   private compiledItems?: DynamicScriptResponse;
@@ -174,7 +195,9 @@ export class TypeaheadInputComponent extends FormFieldBaseComponent<TypeaheadInp
   private readonly typeaheadDataService = inject(TypeaheadDataService);
 
   public readonly displayControl = new FormControl<string>('');
-  public readonly selectedItem = signal<TypeaheadOption | null>(null);
+  // undefined means hydration, not an interaction. null is an explicit clear,
+  // including a clear before the producer's first render or after manual autofill.
+  public readonly selectedItem = signal<TypeaheadOption | null | undefined>(undefined, { equal: () => false });
   public readonly suggestions$: Observable<TypeaheadOption[]> = defer(() =>
     from(this.lookup(String(this.displayControl.value ?? '')))
   );
@@ -216,11 +239,20 @@ export class TypeaheadInputComponent extends FormFieldBaseComponent<TypeaheadInp
     // optionObjectFields is meaningful only for valueMode: 'optionObject'; it
     // maps persisted field names to paths on the selected option/raw lookup row.
     this.optionObjectFields = typeaheadObjectFields(cfg.optionObjectFields);
+    this.storedOptionObjectFields = new Set([
+      ...Object.keys(this.optionObjectFields),
+      ...Object.keys(cfg.optionObjectPropertyTypes ?? {}),
+    ]);
     this.minChars = typeaheadMinChars(cfg.minChars);
     this.debounceMs = Number.isInteger(cfg.debounceMs) && (cfg.debounceMs ?? 0) >= 0 ? Number(cfg.debounceMs) : 250;
     this.maxResults = typeaheadMaxResults(cfg.maxResults);
+    this.graphqlLookup = false;
     this.valueMode = cfg.valueMode === 'optionObject' ? 'optionObject' : 'value';
-    this.allowFreeText = cfg.requireSelection !== true && typeaheadCanStoreFreeText(this.valueMode, this.labelField, this.optionObjectFields);
+    this.storeFreeTextAsString = cfg.freeTextValueMode === 'string';
+    this.allowFreeText =
+      cfg.requireSelection !== true &&
+      (this.storeFreeTextAsString ||
+        typeaheadCanStoreFreeText(this.valueMode, this.labelField, this.optionObjectFields));
     this.cacheResults = cfg.cacheResults ?? (this.sourceType !== 'namedQuery' && this.sourceType !== 'service');
     this.historicalVocabMode = cfg.historicalVocabMode === 'disable' ? 'disable' : 'hide';
     this.hasHistoricalOrUnknownModelValue = false;
@@ -231,13 +263,17 @@ export class TypeaheadInputComponent extends FormFieldBaseComponent<TypeaheadInp
     this.bindModelValueSync();
     this.bindModelDisabledSync();
     this.displayControl.valueChanges.pipe(takeUntilDestroyed(this.destroyRef)).subscribe(value => {
-      if (this.programmaticDisplayUpdate) {
+      if (this.programmaticDisplayUpdate || this.isDisabled || this.isReadonly || this.readOnlyAfterSelectLocked) {
         return;
       }
-      if (this.selectedItem() !== null) {
+      const text = String(value ?? '');
+      // Selection-only typing is provisional until a match is chosen or the
+      // input is cleared. Preserve the confirmed item's sibling values when an
+      // unmatched edit is discarded on blur.
+      if (!text.trim() || (this.allowFreeText && this.selectedItem() != null)) {
         this.selectedItem.set(null);
       }
-      this.onInputTextChanged(String(value ?? ''));
+      this.onInputTextChanged(text);
     });
   }
 
@@ -248,52 +284,71 @@ export class TypeaheadInputComponent extends FormFieldBaseComponent<TypeaheadInp
     await this.prepareLabelTemplate();
   }
 
+  public ngDoCheck(): void {
+    // Silent record writes do not emit valueChanges. Reconcile before rendering,
+    // including non-empty displays left over from a previous selection.
+    if (this.model && !Object.is(this.model.getValue(), this.lastSyncedModelValue)) {
+      this.syncDisplayFromModel();
+    }
+    if (this.model) {
+      this.syncDisplayControlDisabled();
+    }
+  }
+
   public onSelect(event: TypeaheadMatch): void {
+    if (this.isDisabled || this.isReadonly) {
+      return;
+    }
     const selected = (event?.item ?? null) as TypeaheadOption | null;
     if (!selected || selected.disabled === true) {
       return;
     }
     this.lookupRequestId += 1;
+    this.hasNextPage = false;
     this.isOpen = false;
     this.searchState = 'idle';
     this.statusMessage = '';
-    this.setDisplayValue(selected.label);
+    const config = this.componentDefinition?.config as TypeaheadInputFieldComponentConfig;
+    this.setDisplayValue(this.valueMode === 'value' && config?.displayValueOnSelect ? selected.value : selected.label);
     this.selectedItem.set(selected);
     this.setModelFromOption(selected);
-    if (
-      this.readOnlyAfterSelectLocked ||
-      (this.componentDefinition?.config as TypeaheadInputFieldComponentConfig)?.readOnlyAfterSelect
-    ) {
+    if (this.formControl.value == null || this.formControl.value === '') {
+      this.selectedItem.set(null);
+      this.setDisplayValue('');
+      return;
+    }
+    if (this.readOnlyAfterSelectLocked || config?.readOnlyAfterSelect) {
       this.readOnlyAfterSelectLocked = true;
     }
   }
 
   public onBlur(): void {
+    if (this.isDisabled || this.isReadonly) {
+      return;
+    }
     // Lookup feedback belongs to the active interaction. Clear it as focus leaves,
     // while retaining configuration errors that the form author needs to see.
     this.lookupRequestId += 1;
+    this.hasNextPage = false;
     this.isOpen = false;
     if (this.searchState !== 'misconfigured') {
       this.searchState = 'idle';
       this.statusMessage = '';
     }
     const text = String(this.displayControl.value ?? '').trim();
-    if (!text) {
-      this.setModelValue(null);
-      this.lastConfirmedDisplayValue = '';
+    // Input changes already handle explicit clears. A stored value can display
+    // as empty even when the user has made no edit.
+    if (!text || text === this.lastConfirmedDisplayValue.trim()) {
+      this.formControl.markAsTouched();
       return;
     }
     if (!this.allowFreeText) {
-      // requireSelection: free text is not permitted. Discard whatever was typed
-      // and restore the last confirmed lookup selection, clearing the model when
-      // no selection has ever been made.
       this.setDisplayValue(this.lastConfirmedDisplayValue);
-      if (!this.lastConfirmedDisplayValue) {
-        this.setModelValue(null);
-      }
+      this.formControl.markAsTouched();
       return;
     }
     this.setModelFromFreeText(text);
+    this.lastConfirmedDisplayValue = text;
   }
 
   public override get isDisabled(): boolean {
@@ -324,18 +379,22 @@ export class TypeaheadInputComponent extends FormFieldBaseComponent<TypeaheadInp
       return;
     }
     this.lookupRequestId += 1;
-    if (!text) {
-      this.searchState = 'idle';
-      this.statusMessage = '';
-      this.isOpen = false;
-      if (this.allowFreeText) {
-        this.setModelValue(null);
+    this.hasNextPage = false;
+    this.isOpen = text.length >= this.minChars;
+    if (!text.trim()) {
+      if (this.searchState !== 'misconfigured') {
+        this.searchState = 'idle';
+        this.statusMessage = '';
       }
+      this.isOpen = false;
+      this.setModelValue(null);
       return;
     }
     if (text.length < this.minChars) {
-      this.searchState = 'idle';
-      this.statusMessage = '';
+      if (this.searchState !== 'misconfigured') {
+        this.searchState = 'idle';
+        this.statusMessage = '';
+      }
       this.isOpen = false;
     }
   }
@@ -354,7 +413,22 @@ export class TypeaheadInputComponent extends FormFieldBaseComponent<TypeaheadInp
     this.isOpen = false;
   }
 
+  private graphqlLookup = false;
+
+  public get displayLimit(): number {
+    return this.graphqlLookup ? Math.min(this.maxResults, 25) : this.maxResults;
+  }
+
   private validateConfiguration(): boolean {
+    this.hasNextPage = false;
+    if (
+      this.sourceType === 'namedQuery' &&
+      (this.componentDefinition?.config as TypeaheadInputFieldComponentConfig)?.lookupDiagnostics?.length
+    ) {
+      this.searchState = 'misconfigured';
+      this.statusMessage = '@form-typeahead-incompatible-query';
+      return false;
+    }
     if (this.sourceType === 'vocabulary' && !this.vocabRef) {
       this.searchState = 'misconfigured';
       this.statusMessage = '@form-typeahead-missing-vocab-ref';
@@ -398,15 +472,13 @@ export class TypeaheadInputComponent extends FormFieldBaseComponent<TypeaheadInp
       return [];
     }
     const trimmedTerm = term.trim();
-    if (trimmedTerm.length < this.minChars) {
+    if ((this.sourceType === 'namedQuery' && !trimmedTerm) || trimmedTerm.length < this.minChars) {
       return [];
     }
     const cacheKey = `${this.sourceType}:${includeHistoricalValues ? 'historical' : 'current'}:${trimmedTerm}`;
     if (this.cacheResults && this.cache.has(cacheKey)) {
       const cached = this.cache.get(cacheKey) ?? [];
-      if (requestId === this.lookupRequestId) {
-        this.searchState = cached.length > 0 ? 'idle' : 'no-results';
-      }
+      this.searchState = cached.length > 0 ? 'idle' : 'no-results';
       return cached;
     }
 
@@ -414,6 +486,7 @@ export class TypeaheadInputComponent extends FormFieldBaseComponent<TypeaheadInp
     this.statusMessage = '';
     try {
       let options: TypeaheadOption[] = [];
+      let result: NamedQueryLookupResult<TypeaheadOption> | undefined;
       if (this.sourceType === 'static') {
         options = await this.typeaheadDataService.searchStatic(trimmedTerm, this.staticOptions, this.maxResults);
       } else if (this.sourceType === 'vocabulary') {
@@ -435,7 +508,7 @@ export class TypeaheadInputComponent extends FormFieldBaseComponent<TypeaheadInp
       } else if (this.sourceType === 'service') {
         options = await this.typeaheadDataService.searchService(this.serviceId, trimmedTerm, 0, this.maxResults);
       } else {
-        options = await this.typeaheadDataService.searchNamedQuery(
+        result = await this.typeaheadDataService.searchNamedQueryLookup(
           this.queryId,
           trimmedTerm,
           0,
@@ -444,23 +517,24 @@ export class TypeaheadInputComponent extends FormFieldBaseComponent<TypeaheadInp
           this.valueField
         );
       }
+      if (requestId !== this.lookupRequestId) return [];
+      this.graphqlLookup = result?.source === 'graphql';
+      options = result?.options ?? options;
       options = this.filterHistoricalOptions(options);
       options = this.applyTemplateLabels(options);
 
-      // A newer input value, blur, selection, or request invalidates this UI status,
-      // although its options may still be safely cached below for a future lookup.
-      if (requestId === this.lookupRequestId) {
-        this.searchState = options.length > 0 ? 'idle' : 'no-results';
-      }
-      if (this.cacheResults) {
-        this.cache.set(cacheKey, options);
-      }
+      // Options, status and continuation all belong to this current interaction.
+      this.searchState = options.length > 0 ? 'idle' : 'no-results';
+      this.hasNextPage = result?.pagination?.hasNextPage === true;
+      // GraphQL results are reauthorized on every search, including configs with caching enabled.
+      if (this.cacheResults && result?.source !== 'graphql') this.cache.set(cacheKey, options);
       return options;
     } catch (error) {
       this.loggerService.warn(`${this.logName}: typeahead lookup failed`, error);
       if (requestId === this.lookupRequestId) {
-        this.searchState = 'error';
-        this.statusMessage = '@form-typeahead-unable-to-fetch';
+        const misconfigured = error instanceof TypeaheadLookupError && error.misconfigured;
+        this.searchState = misconfigured ? 'misconfigured' : 'error';
+        this.statusMessage = misconfigured ? '@form-typeahead-incompatible-query' : '@form-typeahead-unable-to-fetch';
       }
       return [];
     }
@@ -475,29 +549,52 @@ export class TypeaheadInputComponent extends FormFieldBaseComponent<TypeaheadInp
       const label = this.formService.translate('form-preview-option-' + number);
       const sampleField = (field: string): string | number | undefined => {
         switch (toPath(field).at(-1)) {
-          case 'publisher': return 'Example Publisher';
-          case 'publicationYear': return 2025;
-          case 'doi': return '10.1234/example-' + number;
-          case 'email': return 'sample' + number + '@example.org';
-          case 'orcid': return '0000-0002-1825-0097';
-          case 'url': return 'https://example.org/item/' + number;
-          case 'resourceType': return 'Dataset';
-          case 'oid': return 'sample-record-' + number;
-          default: return undefined;
+          case 'publisher':
+            return 'Example Publisher';
+          case 'publicationYear':
+            return 2025;
+          case 'doi':
+            return '10.1234/example-' + number;
+          case 'email':
+            return 'sample' + number + '@example.org';
+          case 'orcid':
+            return '0000-0002-1825-0097';
+          case 'url':
+            return 'https://example.org/item/' + number;
+          case 'resourceType':
+            return 'Dataset';
+          case 'oid':
+            return 'sample-record-' + number;
+          default:
+            return undefined;
         }
       };
-      const value = this.sourceType === 'vocabulary' ? 'SAMPLE-' + number
-        : this.sourceType === 'service' && this.serviceId === 'dataciteDois' ? '10.1234/example-' + number
-        : (this.sourceType === 'external' || this.sourceType === 'namedQuery') && this.valueField === this.labelField ? label
-        : String(sampleField(this.valueField) ?? 'preview-option-' + number);
+      const value =
+        this.sourceType === 'vocabulary'
+          ? 'SAMPLE-' + number
+          : this.sourceType === 'service' && this.serviceId === 'dataciteDois'
+            ? '10.1234/example-' + number
+            : (this.sourceType === 'external' || this.sourceType === 'namedQuery') &&
+                this.valueField === this.labelField
+              ? label
+              : String(sampleField(this.valueField) ?? 'preview-option-' + number);
       const raw: Record<string, unknown> = {};
       for (const field of Object.values(this.optionObjectFields)) {
         if (['label', 'value', 'sourceType'].includes(field)) continue;
         const path = toPath(field);
-        if (!path.length || path.length > 12 || path.some(part =>
-          !part || ['__proto__', 'constructor', 'prototype'].includes(part) || /^\d+$/.test(part) && Number(part) > 10)) continue;
-        const sample = field === this.labelField ? label : field === this.valueField ? value
-          : sampleField(field) ?? label;
+        if (
+          !path.length ||
+          path.length > 12 ||
+          path.some(
+            part =>
+              !part ||
+              ['__proto__', 'constructor', 'prototype'].includes(part) ||
+              (/^\d+$/.test(part) && Number(part) > 10)
+          )
+        )
+          continue;
+        const sample =
+          field === this.labelField ? label : field === this.valueField ? value : (sampleField(field) ?? label);
         set(raw, path, sample);
       }
       return { label, value, sourceType: this.sourceType, raw };
@@ -506,14 +603,16 @@ export class TypeaheadInputComponent extends FormFieldBaseComponent<TypeaheadInp
 
   private applyInitialDisplayFromModel(): void {
     const value = this.model?.getValue();
+    this.lastSyncedModelValue = value;
     if (this.valueMode === 'optionObject' && this.isOptionObjectValue(value)) {
       this.setHistoricalLookupState(this.isStoredHistoricalVocabularyValue(value));
       this.setDisplayValue(this.getOptionObjectLabel(value));
       return;
     }
-    if (this.valueMode === 'value' && typeof value === 'string') {
+    if (typeof value === 'string') {
       this.setHistoricalLookupState(this.sourceType === 'vocabulary' && value.trim().length > 0);
-      const previewOption = this.usesPreviewLookup && this.previewLookupOptions().find(option => option.value === value);
+      const previewOption =
+        this.usesPreviewLookup && this.previewLookupOptions().find(option => option.value === value);
       const label = this.sourceType === 'static' && value.trim() && this.fixedChoiceLabel(value);
       this.setDisplayValue(previewOption ? previewOption.label : label || value);
       return;
@@ -534,8 +633,19 @@ export class TypeaheadInputComponent extends FormFieldBaseComponent<TypeaheadInp
       return;
     }
     this.modelSubscriptionInitialised = true;
-    this.formControl.valueChanges.pipe(takeUntilDestroyed(this.destroyRef)).subscribe(() => {
-      void this.syncDisplayFromModel();
+    // Silent record replacements still invoke model-to-view callbacks.
+    this.formControl.registerOnChange(() => {
+      if (!this.destroyRef.destroyed && !this.modelWriteInProgress) void this.syncDisplayFromModel();
+    });
+    this.formControl.valueChanges.pipe(takeUntilDestroyed(this.destroyRef)).subscribe(value => {
+      if (!this.modelWriteInProgress && !Object.is(value, this.lastSyncedModelValue)) {
+        this.syncDisplayFromModel();
+      }
+    });
+    this.formControl.events.pipe(takeUntilDestroyed(this.destroyRef)).subscribe(event => {
+      if (event instanceof FormResetEvent) {
+        this.syncDisplayFromModel();
+      }
     });
   }
 
@@ -572,16 +682,24 @@ export class TypeaheadInputComponent extends FormFieldBaseComponent<TypeaheadInp
   }
 
   public async syncDisplayFromModel(): Promise<void> {
+    // Invalidate pending autofill without publishing a clear for loaded data.
+    this.selectedItem.set(undefined);
+    this.lookupRequestId += 1;
+    this.hasNextPage = false;
     this.applyInitialDisplayFromModel();
     const value = this.model?.getValue();
     this.setHistoricalLookupState(this.isHistoricalOrUnknownModelValue(value));
+    this.readOnlyAfterSelectLocked =
+      Boolean((this.componentDefinition?.config as TypeaheadInputFieldComponentConfig)?.readOnlyAfterSelect) &&
+      Boolean(value);
     this.requestRender();
   }
 
   private setModelFromOption(option: TypeaheadOption): void {
     this.setHistoricalLookupState(this.isHistoricalOption(option));
     if (this.valueMode === 'optionObject') {
-      this.setModelValue(this.buildOptionObjectValue(option));
+      const value = this.buildOptionObjectValue(option);
+      this.setModelValue(Object.keys(value).length ? value : null);
       return;
     }
     this.setModelValue(option.value);
@@ -589,7 +707,7 @@ export class TypeaheadInputComponent extends FormFieldBaseComponent<TypeaheadInp
 
   private setModelFromFreeText(text: string): void {
     this.setHistoricalLookupState(this.sourceType === 'vocabulary');
-    if (this.valueMode === 'optionObject') {
+    if (this.valueMode === 'optionObject' && !this.storeFreeTextAsString) {
       const freeTextValue: TypeaheadInputModelOptionValue = {
         label: text,
         value: text,
@@ -611,8 +729,15 @@ export class TypeaheadInputComponent extends FormFieldBaseComponent<TypeaheadInp
   private setModelValue(value: TypeaheadInputModelValueType): void {
     if (value === null || value === undefined || value === '') {
       this.setHistoricalLookupState(false);
+      this.lastConfirmedDisplayValue = '';
     }
-    this.model?.setValue(value);
+    this.modelWriteInProgress = true;
+    try {
+      this.model?.setValue(value);
+      this.lastSyncedModelValue = this.model?.getValue();
+    } finally {
+      this.modelWriteInProgress = false;
+    }
     this.formControl.markAsDirty();
     this.formControl.markAsTouched();
   }
@@ -724,7 +849,7 @@ export class TypeaheadInputComponent extends FormFieldBaseComponent<TypeaheadInp
     if (typeof value['label'] === 'string' && typeof value['value'] === 'string') {
       return true;
     }
-    return this.hasOptionObjectFields() && Object.keys(this.optionObjectFields).some(fieldName => fieldName in value);
+    return Object.keys(value).some(fieldName => this.storedOptionObjectFields.has(fieldName));
   }
 
   private hasOptionObjectFields(): boolean {
@@ -738,7 +863,6 @@ export class TypeaheadInputComponent extends FormFieldBaseComponent<TypeaheadInp
    */
   private buildOptionObjectValue(option: TypeaheadOption): TypeaheadInputModelOptionValue {
     const storedValue = typeaheadSelectedObject(option, this.optionObjectFields);
-    if (!this.hasOptionObjectFields()) return storedValue;
     this.preserveVocabularyState(option, storedValue);
     return storedValue;
   }
@@ -783,7 +907,15 @@ export class TypeaheadInputComponent extends FormFieldBaseComponent<TypeaheadInp
 
   // Display helpers accept both legacy label/value objects and configured objects.
   private getOptionObjectLabel(value: Record<string, unknown>): string {
-    return typeaheadStoredLabel(value, this.optionObjectFields, this.labelField, this.valueField);
+    const candidates = [
+      value['label'],
+      typeaheadStoredField(value, this.optionObjectFields, this.labelField, typeaheadLabelMapping),
+      value[this.labelField],
+      typeaheadStoredField(value, this.optionObjectFields, this.valueField, typeaheadValueMapping),
+      value[this.valueField],
+      value['value'],
+    ];
+    return candidates.map(candidate => String(candidate ?? '')).find(Boolean) ?? '';
   }
 
   private getOptionObjectValue(value: Record<string, unknown>): string {

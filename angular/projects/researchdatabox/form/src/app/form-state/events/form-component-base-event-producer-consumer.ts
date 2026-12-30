@@ -4,9 +4,9 @@ import {
   FormFieldBaseComponent,
   FormFieldCompMapEntry,
   FormFieldModel,
-  LoggerService,
+  LoggerService
 } from '@researchdatabox/portal-ng-common';
-import { ScopedEventBus, FormComponentEventBus } from './form-component-event-bus.service';
+import { FormComponentEventBus } from './form-component-event-bus.service';
 import { FormComponentEventBase, FormComponentEventType } from './form-component-event.types';
 import { JSONataQuerySource, FormExpressionsConfigFrame } from '@researchdatabox/sails-ng-common';
 import { FormComponent } from '../../form.component';
@@ -59,8 +59,6 @@ export function getEventJSONPointerCondition(condition: string): FormComponentEv
  */
 export abstract class FormComponentEventBaseProducerConsumer {
   protected readonly eventBus: FormComponentEventBus;
-  protected scopedBus?: ScopedEventBus;
-  protected fieldId?: string;
   protected loggerService: LoggerService = inject(LoggerService);
   protected subscriptions: Map<string, Subscription> = new Map();
   protected componentDefQuerySource?: JSONataQuerySource;
@@ -92,13 +90,16 @@ export abstract class FormComponentEventBaseProducerConsumer {
   destroy(): void {
     this.subscriptions.forEach(sub => sub.unsubscribe());
     this.subscriptions.clear();
-    this.scopedBus = undefined;
-    this.fieldId = undefined;
+    this.options = undefined;
   }
+  protected get fieldId(): string | undefined {
+    return this.options && this.resolveFieldId(this.options);
+  }
+
   /**
-   * Resolve the most specific field identifier available for the bound
-   * component. Layout definitions use a different lineage path, so callers do
-   * not need to duplicate that distinction.
+    * Resolve the most specific field identifier available for the bound
+    * component. Layout definitions use a different lineage path, so callers do
+    * not need to duplicate that distinction.
    *
    * @param options
    * @returns
@@ -136,12 +137,12 @@ export abstract class FormComponentEventBaseProducerConsumer {
     };
   }
   /**
-   * Keep the component query source fresh across the form lifecycle.
-   *
-   * Hidden tabs and lazily created components can bind after the initial form
-   * ready event. Seeding the current query source immediately, then refreshing
-   * it on definition-ready and definition-changed events, gives late-bound
-   * consumers the same matching inputs as eagerly created ones.
+    * Keep the component query source fresh across the form lifecycle.
+    *
+    * Hidden tabs and lazily created components can bind after the initial form
+    * ready event. Seeding the current query source immediately, then refreshing
+    * it on definition-ready and definition-changed events, gives late-bound
+    * consumers the same matching inputs as eagerly created ones.
    */
   protected setupQuerySourceUpdateListener(): void {
     if (this.formComp) {

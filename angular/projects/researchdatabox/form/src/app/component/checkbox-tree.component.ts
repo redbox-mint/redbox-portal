@@ -38,8 +38,8 @@ export class CheckboxTreeModel extends FormFieldModel<CheckboxTreeModelValueType
         role="tree"
         aria-multiselectable="true"
         [attr.aria-labelledby]="layoutLabelId"
-          [attr.aria-describedby]="layoutErrorDescription"
-          [attr.aria-label]="layoutLabelId ? null : (accessibleFieldLabel | i18next)"
+        [attr.aria-describedby]="layoutErrorDescription"
+        [attr.aria-label]="layoutLabelId ? null : (accessibleFieldLabel | i18next | plainTextLabel)"
         (keydown)="onTreeKeydown($event)"
       >
         @if (rootLoading) {
@@ -221,7 +221,7 @@ export class CheckboxTreeModel extends FormFieldModel<CheckboxTreeModelValueType
       }
 
       .rb-tree-checkbox:disabled,
-      .rb-tree-node[aria-disabled="true"] .rb-tree-label {
+      .rb-tree-node[aria-disabled='true'] .rb-tree-label {
         cursor: default;
       }
 
@@ -382,7 +382,7 @@ export class CheckboxTreeComponent extends FormFieldBaseComponent<CheckboxTreeMo
 
   public getCheckboxId(node: CheckboxTreeRenderNode): string {
     const path = this.formFieldCompMapEntry?.lineagePaths?.angularComponentsJsonPointer;
-    return `${path ? 'rb-tree-' + encodeURIComponent(path) : this.name ?? 'checkbox-tree'}-${encodeURIComponent(node.id)}`;
+    return `${path ? 'rb-tree-' + encodeURIComponent(path) : (this.name ?? 'checkbox-tree')}-${encodeURIComponent(node.id)}`;
   }
 
   public getTabIndex(node: CheckboxTreeRenderNode): number {
@@ -431,7 +431,8 @@ export class CheckboxTreeComponent extends FormFieldBaseComponent<CheckboxTreeMo
     } else {
       const keys = this.getNodeSelectionKeys(node);
       for (const selected of this.selectedByNotation.keys()) {
-        if (checkboxTreeSelectionKeys(selected).some(key => keys.includes(key))) this.selectedByNotation.delete(selected);
+        if (checkboxTreeSelectionKeys(selected).some(key => keys.includes(key)))
+          this.selectedByNotation.delete(selected);
       }
       this.rebuildSelectedNotationIndex();
       this.selectedItem.set(null);
@@ -504,7 +505,8 @@ export class CheckboxTreeComponent extends FormFieldBaseComponent<CheckboxTreeMo
         return;
     }
     const focused = this.focusedNodeId && this.nodeById.get(this.focusedNodeId);
-    if (focused) this.treeHost.nativeElement.ownerDocument.getElementById(this.getCheckboxId(focused) + '-item')?.focus();
+    if (focused)
+      this.treeHost.nativeElement.ownerDocument.getElementById(this.getCheckboxId(focused) + '-item')?.focus();
   }
 
   private async loadRootNodes(): Promise<void> {

@@ -1,8 +1,16 @@
 module.exports = function (config) {
   const isCI = process.env.CI === 'true';
+  const spinner = require('path').resolve(__dirname, '../../../../assets/images/loading.svg');
 
   config.set({
     basePath: './',
+    files: [
+      { pattern: spinner, included: false, served: true, watched: false },
+    ],
+    proxies: {
+      '/images/loading.svg': '/absolute' + spinner,
+      '/redbox/images/loading.svg': '/absolute' + spinner,
+    },
     frameworks: ['jasmine', '@angular-devkit/build-angular'],
     plugins: [
       require('karma-jasmine'),
@@ -10,7 +18,7 @@ module.exports = function (config) {
       require('karma-jasmine-html-reporter'),
       require('karma-junit-reporter'),
       require('karma-coverage'),
-      require('@angular-devkit/build-angular/plugins/karma'),
+      require('@angular-devkit/build-angular/plugins/karma')
     ],
     client: {
       // Set CI mode for reduced logging verbosity
@@ -24,23 +32,32 @@ module.exports = function (config) {
         // intermittently stall after all specs have reported success.
         random: !isCI,
       },
-      clearContext: false, // leave Jasmine Spec Runner output visible in browser
+      clearContext: false // leave Jasmine Spec Runner output visible in browser
     },
     jasmineHtmlReporter: {
-      suppressAll: true, // removes the duplicated traces
+      suppressAll: true // removes the duplicated traces
     },
     coverageReporter: {
       dir: require('path').join(__dirname, './coverage/'),
       subdir: '.',
-      reporters: [{ type: 'html' }, { type: 'text-summary' }, { type: 'json' }],
+      reporters: [
+        { type: 'html' },
+        { type: 'text-summary' },
+        { type: 'json' }
+      ]
     },
     junitReporter: {
-      outputDir: require('path').join(__dirname, '../../../../.tmp/junit/frontend-form'),
+      outputDir: require('path').join(__dirname, '../../../../.tmp/junit/frontend-form')
     },
-    reporters: ['progress', 'kjhtml', 'junit'],
+    // The interactive HTML reporter runs before Karma sends completion and coverage.
+    // Headless CI only needs terminal and JUnit results alongside code coverage.
+    reporters: isCI ? ['progress', 'junit'] : ['progress', 'kjhtml', 'junit'],
     port: 9876,
     colors: true,
     logLevel: config.LOG_INFO,
+    // CI can queue the multi-megabyte coverage packet behind console/results.
+    // Keep its heartbeat alive within the existing browser activity deadline.
+    pingTimeout: isCI ? 120000 : 5000,
     browserNoActivityTimeout: 120000,
     browserDisconnectTimeout: 10000,
     browserDisconnectTolerance: 2,
@@ -51,19 +68,11 @@ module.exports = function (config) {
         base: 'ChromeHeadless',
         // URL-driven form tests repeatedly call history.replaceState. Chromium
         // otherwise silently ignores updates after 200 rapid navigations.
-        flags: [
-          '--no-sandbox',
-          '--disable-gpu',
-          '--disable-dev-shm-usage',
-          '--disable-background-timer-throttling',
-          '--disable-backgrounding-occluded-windows',
-          '--disable-renderer-backgrounding',
-          '--disable-ipc-flooding-protection',
-        ],
-      },
+        flags: ['--no-sandbox', '--disable-gpu', '--disable-dev-shm-usage', '--disable-background-timer-throttling', '--disable-backgrounding-occluded-windows', '--disable-renderer-backgrounding', '--disable-ipc-flooding-protection']
+      }
     },
     browsers: isCI ? ['ChromeHeadlessNoSandbox'] : ['Chrome'],
     singleRun: isCI,
-    restartOnFileChange: !isCI,
+    restartOnFileChange: !isCI
   });
 };

@@ -2,9 +2,16 @@ import { APP_BASE_HREF } from '@angular/common';
 import { HttpClient, HttpParams } from '@angular/common/http';
 import { Inject, Injectable } from '@angular/core';
 import { ConfigService, HttpClientService, UtilityService } from '@researchdatabox/portal-ng-common';
-import { ReportConfigDto, ReportConfigPreviewDto } from '@researchdatabox/sails-ng-common';
+import {
+  ReportConfigDto,
+  ReportConfigPreviewDto,
+  ReportConfigValidation,
+  ReportNamedQueryDescription,
+} from '@researchdatabox/sails-ng-common';
 import { merge as _merge } from 'lodash-es';
 import { firstValueFrom, Observable } from 'rxjs';
+
+export interface ReportQueryChoice { name: string; source?: string; sourceSavedQuery?: { id: string; name: string | null }; graphql?: import('@researchdatabox/sails-ng-common').GraphqlNamedQueryOperation; }
 
 type DataEnvelope<T> = { data?: T };
 
@@ -65,15 +72,30 @@ export class ReportConfigService extends HttpClientService {
       params = params.set(key, value);
     });
     return this.unwrapResponse<ReportConfigPreviewDto>(
-      this.http.post(`${this.brandingAndPortalUrl}/admin/report-config/preview`, report, {
+      this.http.post(`${this.brandingAndPortalUrl}/api/report-config/preview`, report, {
         ...this.reqOptsJsonBodyOnly,
         params,
       })
     );
   }
 
-  public async listNamedQueries(): Promise<{ name: string }[]> {
-    const queries = await this.unwrapResponse<{ name: string }[]>(
+  public describeQuery(name: string): Promise<ReportNamedQueryDescription> {
+    return this.unwrapResponse<ReportNamedQueryDescription>(
+      this.http.get(
+        `${this.brandingAndPortalUrl}/api/report-config/named-query/${encodeURIComponent(name)}/description`,
+        this.reqOptsJsonBodyOnly
+      )
+    );
+  }
+
+  public validate(report: ReportConfigDto): Promise<ReportConfigValidation> {
+    return this.unwrapResponse<ReportConfigValidation>(
+      this.http.post(`${this.brandingAndPortalUrl}/api/report-config/validate`, report, this.reqOptsJsonBodyOnly)
+    );
+  }
+
+  public async listNamedQueries(): Promise<ReportQueryChoice[]> {
+    const queries = await this.unwrapResponse<ReportQueryChoice[]>(
       this.http.get(`${this.brandingAndPortalUrl}/api/named-query`, this.reqOptsJsonBodyOnly)
     );
     return Array.isArray(queries) ? queries : [];

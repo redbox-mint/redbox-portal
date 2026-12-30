@@ -1,11 +1,19 @@
 import { setControlValue } from '../form-state/custom-set-value.control';
 import { FormConfigFrame } from '@researchdatabox/sails-ng-common';
 import { DateInputComponent, parseFreeTextDate } from './date-input.component';
+import { GroupFieldComponent } from './group.component';
+import { SaveButtonComponent } from './save-button.component';
+import { SimpleInputComponent } from './simple-input.component';
+import { TabComponent, TabContentComponent } from './tab.component';
 import { createFormAndWaitForReady, createTestbedModule } from '../helpers.spec';
 import { BsDatepickerModule } from 'ngx-bootstrap/datepicker';
+import { NoopAnimationsModule } from '@angular/platform-browser/animations';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { FormComponent } from '../form.component';
+import { ValidationErrors } from '@angular/forms';
 import { By } from '@angular/platform-browser';
+import { Settings } from 'luxon';
+import { Subject } from 'rxjs';
 import { FormComponentEventBus, FormComponentEventType } from '../form-state';
 import { firstValueFrom } from 'rxjs';
 import { ApplicationRef } from '@angular/core';
@@ -64,10 +72,72 @@ describe('parseFreeTextDate', () => {
 describe('DateInputComponent', () => {
   beforeEach(async () => {
     await createTestbedModule({
-      declarations: [DateInputComponent],
-      imports: [BsDatepickerModule],
+      declarations: [
+        DateInputComponent,
+        GroupFieldComponent,
+        SaveButtonComponent,
+        SimpleInputComponent,
+        TabComponent,
+        TabContentComponent,
+      ],
+      imports: [BsDatepickerModule, NoopAnimationsModule],
     });
   });
+
+  function timeDateField() {
+    return {
+      name: 'date',
+      component: { class: 'DateInputComponent' as const, config: { enableTimePicker: true } },
+      model: { class: 'DateInputModel' as const, config: { value: new Date(2026, 9, 4, 12) } },
+    };
+  }
+
+  function setTime(root: HTMLElement, value = '18:45'): void {
+    const input = root.querySelector<HTMLInputElement>('input[type="time"]')!;
+    input.value = value;
+    input.dispatchEvent(new Event('change'));
+  }
+
+  function createTabbedTimeForm(displayName: 'date' | 'relatedTitle') {
+    return createFormAndWaitForReady(
+      {
+        name: 'tabbed-date',
+        relatedRecords: {
+          displayTargets: [{ metadataPointer: `/${displayName}`, relationId: 'activity' }],
+          relations: [{ relationId: 'activity', referenceTokens: ['reference'] }],
+          sources: [],
+        },
+        componentDefinitions: [
+          {
+            name: 'reference',
+            component: { class: 'SimpleInputComponent' },
+            model: { class: 'SimpleInputModel', config: { value: 'activity-oid' } },
+          },
+          {
+            name: 'relatedTitle',
+            component: { class: 'SimpleInputComponent' },
+            model: { class: 'SimpleInputModel', config: { value: 'Related title' } },
+          },
+          {
+            name: 'main_tab',
+            component: {
+              class: 'TabComponent',
+              config: {
+                tabs: [
+                  {
+                    name: 'tab2',
+                    component: { class: 'TabContentComponent', config: { componentDefinitions: [timeDateField()] } },
+                  },
+                ],
+              },
+            },
+          },
+          { name: 'save', component: { class: 'SaveButtonComponent' } },
+        ],
+      },
+      { editMode: true, oid: 'oid-123' }
+    );
+  }
 
   it('should create component', () => {
     const fixture = TestBed.createComponent(DateInputComponent);
@@ -78,17 +148,21 @@ describe('DateInputComponent', () => {
   it('names the required date, describes its error and offers a focusable calendar button', async () => {
     const { fixture } = await createFormAndWaitForReady({
       name: 'required-date',
-      componentDefinitions: [{
-        name: 'date',
-        model: { class: 'DateInputModel', config: { validators: [{ class: 'required' }] } },
-        component: { class: 'DateInputComponent' },
-        layout: { class: 'DefaultLayout', config: { label: 'Start date' } },
-      }],
+      componentDefinitions: [
+        {
+          name: 'date',
+          model: { class: 'DateInputModel', config: { validators: [{ class: 'required' }] } },
+          component: { class: 'DateInputComponent' },
+          layout: { class: 'DefaultLayout', config: { label: 'Start date' } },
+        },
+      ],
     });
     const root: HTMLElement = fixture.nativeElement;
     const input = root.querySelector('input[type="text"]')!;
     expect(document.getElementById(input.getAttribute('aria-labelledby')!)?.textContent).toBe('Start date');
     expect(input.getAttribute('aria-required')).toBe('true');
+    input.dispatchEvent(new FocusEvent('blur'));
+    await fixture.whenStable();
     expect(input.getAttribute('aria-invalid')).toBe('true');
     expect(document.getElementById(input.getAttribute('aria-describedby')!)?.textContent?.trim()).toBeTruthy();
     const toggle = root.querySelector<HTMLButtonElement>('button.date-input-addon')!;
@@ -99,23 +173,33 @@ describe('DateInputComponent', () => {
   });
 
   const mode = (editMode: boolean) => ({
-    editMode, oid: 'date-input-spec', recordType: 'rdmp', formName: 'default-1.0-draft', downloadAndCreateOnInit: false,
+    editMode,
+    oid: 'date-input-spec',
+    recordType: 'rdmp',
+    formName: 'default-1.0-draft',
+    downloadAndCreateOnInit: false,
   });
 
   for (const dateOnly of [true, false]) {
     it('keeps a read-only date accessible and in the save data, dateOnly=' + dateOnly, async () => {
       const value = dateOnly ? '2026-02-25' : '2026-02-25T09:30:00+10:30';
-      const { fixture, formComponent } = await createFormAndWaitForReady({
-        name: 'readonly-date',
-        componentDefinitions: [{
-          name: 'date',
-          model: { class: 'DateInputModel', config: { dateOnly, value } },
-          component: { class: 'DateInputComponent', config: { readonly: true, enableTimePicker: !dateOnly } },
-          layout: { class: 'DefaultLayout', config: { label: 'Start date' } },
-        }],
-      }, mode(true));
+      const { fixture, formComponent } = await createFormAndWaitForReady(
+        {
+          name: 'readonly-date',
+          componentDefinitions: [
+            {
+              name: 'date',
+              model: { class: 'DateInputModel', config: { dateOnly, value } },
+              component: { class: 'DateInputComponent', config: { readonly: true, enableTimePicker: !dateOnly } },
+              layout: { class: 'DefaultLayout', config: { label: 'Start date' } },
+            },
+          ],
+        },
+        mode(true)
+      );
       const root = fixture.nativeElement as HTMLElement;
-      const field = fixture.debugElement.query(By.directive(DateInputComponent)).componentInstance as DateInputComponent;
+      const field = fixture.debugElement.query(By.directive(DateInputComponent))
+        .componentInstance as DateInputComponent;
       const input = root.querySelector<HTMLInputElement>('redbox-date-input input[type=text]')!;
       const toggle = root.querySelector<HTMLButtonElement>('button.date-input-addon')!;
       const expected = dateOnly ? value : DateTime.fromISO(value).toJSDate().toISOString();
@@ -150,16 +234,22 @@ describe('DateInputComponent', () => {
   for (const editMode of [true, false]) {
     it('displays and refreshes offset date-time answers, editMode=' + editMode, async () => {
       const authored = '2026-02-25T09:30:00+10:30';
-      const { fixture } = await createFormAndWaitForReady({
-        name: 'time-default',
-        componentDefinitions: [{
-          name: 'date',
-          model: { class: 'DateInputModel', config: { value: authored } },
-          component: { class: 'DateInputComponent', config: { enableTimePicker: true } },
-        }],
-      }, mode(editMode));
+      const { fixture } = await createFormAndWaitForReady(
+        {
+          name: 'time-default',
+          componentDefinitions: [
+            {
+              name: 'date',
+              model: { class: 'DateInputModel', config: { value: authored } },
+              component: { class: 'DateInputComponent', config: { enableTimePicker: true } },
+            },
+          ],
+        },
+        mode(editMode)
+      );
       const root = fixture.nativeElement as HTMLElement;
-      const field = fixture.debugElement.query(By.directive(DateInputComponent)).componentInstance as DateInputComponent;
+      const field = fixture.debugElement.query(By.directive(DateInputComponent))
+        .componentInstance as DateInputComponent;
       const input = root.querySelector<HTMLInputElement>('redbox-date-input input[type=text]')!;
       const time = root.querySelector<HTMLInputElement>('redbox-date-input input[type=time]')!;
       expect(input.value).toBe(DateTime.fromISO(authored).toFormat('yyyy/MM/dd'));
@@ -181,16 +271,25 @@ describe('DateInputComponent', () => {
 
   it('uses the configured UTC clock for display and keeps the timestamp when selecting a date or changing time', async () => {
     const authored = '2026-02-25T09:30:00+10:30';
-    const { fixture, formComponent } = await createFormAndWaitForReady({
-      name: 'time-default-utc',
-      componentDefinitions: [{
-        name: 'date',
-        model: { class: 'DateInputModel', config: { value: authored } },
-        component: { class: 'DateInputComponent', config: {
-          enableTimePicker: true, bsFullConfig: { useUtc: true, dateInputFormat: 'YYYY/MM/DD' },
-        } },
-      }],
-    }, mode(true));
+    const { fixture, formComponent } = await createFormAndWaitForReady(
+      {
+        name: 'time-default-utc',
+        componentDefinitions: [
+          {
+            name: 'date',
+            model: { class: 'DateInputModel', config: { value: authored } },
+            component: {
+              class: 'DateInputComponent',
+              config: {
+                enableTimePicker: true,
+                bsFullConfig: { useUtc: true, dateInputFormat: 'YYYY/MM/DD' },
+              },
+            },
+          },
+        ],
+      },
+      mode(true)
+    );
     const root = fixture.nativeElement as HTMLElement;
     const field = fixture.debugElement.query(By.directive(DateInputComponent)).componentInstance as DateInputComponent;
     const date = root.querySelector<HTMLInputElement>('redbox-date-input input[type=text]')!;
@@ -210,18 +309,22 @@ describe('DateInputComponent', () => {
   it('opens the focused date, supports keyboard selection and consumes Escape before the frame', async () => {
     const { fixture } = await createFormAndWaitForReady({
       name: 'calendar-keyboard',
-      componentDefinitions: [{
-        name: 'date',
-        model: { class: 'DateInputModel', config: { value: '2026-10-03T00:00:00.000Z' } },
-        component: { class: 'DateInputComponent' },
-        layout: { class: 'DefaultLayout', config: { label: 'Start date' } },
-      }],
+      componentDefinitions: [
+        {
+          name: 'date',
+          model: { class: 'DateInputModel', config: { value: '2026-10-03T00:00:00.000Z' } },
+          component: { class: 'DateInputComponent' },
+          layout: { class: 'DefaultLayout', config: { label: 'Start date' } },
+        },
+      ],
     });
     const root: HTMLElement = fixture.nativeElement;
-    const component = fixture.debugElement.query(By.directive(DateInputComponent)).componentInstance as DateInputComponent;
+    const component = fixture.debugElement.query(By.directive(DateInputComponent))
+      .componentInstance as DateInputComponent;
     const toggle = root.querySelector<HTMLButtonElement>('.date-input-addon')!;
     const calendar = document.getElementById(toggle.getAttribute('aria-controls')!)!;
-    const press = (key: string) => document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true }));
+    const press = (key: string) =>
+      document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true }));
     const open = async () => {
       toggle.focus();
       toggle.click();
@@ -252,16 +355,21 @@ describe('DateInputComponent', () => {
     expect(document.activeElement).toBe(toggle);
   });
 
-  for (const [direction, key] of [['previous', 'PageUp'], ['next', 'PageDown']]) {
+  for (const [direction, key] of [
+    ['previous', 'PageUp'],
+    ['next', 'PageDown'],
+  ]) {
     it(`keeps focus in the calendar after ${direction} month and ${key}, then restores the toggle on Escape`, async () => {
       const { fixture } = await createFormAndWaitForReady({
         name: 'calendar-month-navigation',
-        componentDefinitions: [{
-          name: 'date',
-          model: { class: 'DateInputModel', config: { value: '2026-10-31T00:00:00.000Z' } },
-          component: { class: 'DateInputComponent' },
-          layout: { class: 'DefaultLayout', config: { label: 'Start date' } },
-        }],
+        componentDefinitions: [
+          {
+            name: 'date',
+            model: { class: 'DateInputModel', config: { value: '2026-10-31T00:00:00.000Z' } },
+            component: { class: 'DateInputComponent' },
+            layout: { class: 'DefaultLayout', config: { label: 'Start date' } },
+          },
+        ],
       });
       const toggle = fixture.nativeElement.querySelector('.date-input-addon') as HTMLButtonElement;
       const calendar = document.getElementById(toggle.getAttribute('aria-controls')!)!;
@@ -339,12 +447,14 @@ describe('DateInputComponent', () => {
     beforeEach(async () => {
       ({ fixture } = await createFormAndWaitForReady({
         name: 'calendar-choosers',
-        componentDefinitions: [{
-          name: 'date',
-          model: { class: 'DateInputModel', config: { value: '2026-10-31T00:00:00.000Z' } },
-          component: { class: 'DateInputComponent' },
-          layout: { class: 'DefaultLayout', config: { label: 'Start date' } },
-        }],
+        componentDefinitions: [
+          {
+            name: 'date',
+            model: { class: 'DateInputModel', config: { value: '2026-10-31T00:00:00.000Z' } },
+            component: { class: 'DateInputComponent' },
+            layout: { class: 'DefaultLayout', config: { label: 'Start date' } },
+          },
+        ],
       }));
       toggle = fixture.nativeElement.querySelector('.date-input-addon');
       calendar = document.getElementById(toggle.getAttribute('aria-controls')!)!;
@@ -383,8 +493,9 @@ describe('DateInputComponent', () => {
 
     it('focuses the nearest valid day when the chosen month is shorter', async () => {
       await openChooser(0, 'bs-month-calendar-view', 'October');
-      const november = [...calendar.querySelectorAll<HTMLElement>('bs-month-calendar-view td[role="gridcell"]')]
-        .find(cell => cell.textContent?.trim() === 'November')!;
+      const november = [...calendar.querySelectorAll<HTMLElement>('bs-month-calendar-view td[role="gridcell"]')].find(
+        cell => cell.textContent?.trim() === 'November'
+      )!;
       november.click();
       await renderCalendar();
       expect(calendar.querySelector('button.current')?.textContent?.trim()).toBe('November');
@@ -553,6 +664,197 @@ describe('DateInputComponent', () => {
       expect(selectedDay?.textContent?.trim()).toBe(String(serverDay));
     });
   }
+
+  it('marks a populated date dirty after time-only edits and keeps the displayed day', async () => {
+    const initialDate = new Date(2026, 9, 3, 12);
+    const { fixture, formComponent } = await createFormAndWaitForReady(
+      {
+        name: 'date-time-edit',
+        componentDefinitions: [
+          {
+            name: 'date',
+            model: { class: 'DateInputModel', config: { value: initialDate } },
+            component: { class: 'DateInputComponent', config: { enableTimePicker: true } },
+          },
+        ],
+      },
+      { editMode: true }
+    );
+    const date = formComponent.form!.get('date')!;
+    const root = fixture.nativeElement as HTMLElement;
+    const dateInput = root.querySelector<HTMLInputElement>('input[type="text"]')!;
+    await setControlValue(date, new Date(2026, 9, 4, 12), { emitEvent: false });
+    expect(date.pristine).toBeTrue();
+    expect(formComponent.hasChangesToSave()).toBeFalse();
+    expect(dateInput.value).toBe('2026/10/04');
+
+    setTime(root);
+
+    expect(date.value).toEqual(new Date(2026, 9, 4, 18, 45));
+    expect(dateInput.value).toBe('2026/10/04');
+    expect(date.dirty).toBeTrue();
+    expect(formComponent.hasChangesToSave()).toBeTrue();
+    const unload = new Event('beforeunload', { cancelable: true }) as BeforeUnloadEvent;
+    formComponent.protectUnresolvedConflictNavigation(unload);
+    expect(unload.defaultPrevented).toBeTrue();
+
+    setTime(root, '19:00');
+
+    expect(date.value).toEqual(new Date(2026, 9, 4, 19));
+    expect(dateInput.value).toBe('2026/10/04');
+  });
+
+  for (const datePath of ['date', 'schedule.date']) {
+    it(`enables Save after a time-only edit to ${datePath} when a related display control is already dirty`, async () => {
+      const displayName = datePath === 'date' ? 'relatedTitle' : 'date';
+      const dateField = timeDateField();
+      const { fixture, formComponent } = await createFormAndWaitForReady(
+        {
+          name: 'date-time-with-related-display',
+          relatedRecords: {
+            displayTargets: [{ metadataPointer: `/${displayName}`, relationId: 'activity' }],
+            relations: [{ relationId: 'activity', referenceTokens: ['reference'] }],
+            sources: [],
+          },
+          componentDefinitions: [
+            {
+              name: 'reference',
+              component: { class: 'SimpleInputComponent' },
+              model: { class: 'SimpleInputModel', config: { value: 'activity-oid' } },
+            },
+            {
+              name: displayName,
+              component: { class: 'SimpleInputComponent' },
+              model: { class: 'SimpleInputModel', config: { value: 'Related title' } },
+            },
+            datePath === 'date'
+              ? dateField
+              : {
+                  name: 'schedule',
+                  model: { class: 'GroupModel' },
+                  component: { class: 'GroupComponent', config: { componentDefinitions: [dateField] } },
+                },
+            { name: 'save', component: { class: 'SaveButtonComponent', config: { disableWhenPristine: true } } },
+          ],
+        },
+        { editMode: true, oid: 'oid-123' }
+      );
+      const form = formComponent.form!;
+      const date = form.get(datePath)!;
+      const root = fixture.nativeElement as HTMLElement;
+      const saveButton = root.querySelector<HTMLButtonElement>('redbox-form-save-button button')!;
+      form.get(displayName)!.markAsDirty();
+      fixture.detectChanges();
+
+      expect(form.dirty).toBeTrue();
+      expect(date.pristine).toBeTrue();
+      expect(saveButton.disabled).toBeTrue();
+
+      setTime(root);
+      fixture.detectChanges();
+
+      expect(date.dirty).toBeTrue();
+      expect(saveButton.disabled).toBeFalse();
+    });
+  }
+
+  it('keeps the default Save button disabled after a time-only edit to an active related display date in a tab', async () => {
+    const { fixture, formComponent } = await createTabbedTimeForm('date');
+    const root = fixture.nativeElement as HTMLElement;
+    const date = formComponent.form!.get('date')!;
+    const originalValue = date.value;
+    const saveButton = root.querySelector<HTMLButtonElement>('redbox-form-save-button button')!;
+    expect(saveButton.disabled).toBeTrue();
+
+    setTime(root);
+    fixture.detectChanges();
+
+    expect(date.value).not.toEqual(originalValue);
+    expect(formComponent.hasChangesToSave()).toBeFalse();
+    expect(saveButton.disabled).toBeTrue();
+    const unload = new Event('beforeunload', { cancelable: true }) as BeforeUnloadEvent;
+    formComponent.protectUnresolvedConflictNavigation(unload);
+    expect(unload.defaultPrevented).toBeFalse();
+  });
+
+  it('enables Save for a time-only persisted date edit in a tab while a related display control is dirty', async () => {
+    const { fixture, formComponent } = await createTabbedTimeForm('relatedTitle');
+    const form = formComponent.form!;
+    const date = form.get('date')!;
+    const originalValue = date.value;
+    const root = fixture.nativeElement as HTMLElement;
+    const saveButton = root.querySelector<HTMLButtonElement>('redbox-form-save-button button')!;
+    form.get('relatedTitle')!.markAsDirty();
+    fixture.detectChanges();
+    expect(form.dirty).toBeTrue();
+    expect(date.pristine).toBeTrue();
+    expect(saveButton.disabled).toBeTrue();
+
+    setTime(root);
+    fixture.detectChanges();
+
+    expect(date.dirty).toBeTrue();
+    expect(saveButton.disabled).toBeFalse();
+
+    date.markAsPristine();
+    date.setValue(originalValue);
+    fixture.detectChanges();
+
+    expect(form.dirty).toBeTrue();
+    expect(saveButton.disabled).toBeTrue();
+  });
+
+  it('keeps repeated time edits on the same local day in Adelaide', async () => {
+    const { fixture, formComponent } = await createFormAndWaitForReady(
+      {
+        name: 'adelaide-time-edit',
+        componentDefinitions: [timeDateField()],
+      },
+      { editMode: true }
+    );
+    const root = fixture.nativeElement as HTMLElement;
+    const date = formComponent.form!.get('date')!;
+    await setControlValue(date, new Date('2026-10-04T12:00:00+10:30'), { emitEvent: false });
+    const previousZone = Settings.defaultZone;
+    Settings.defaultZone = 'Australia/Adelaide';
+    try {
+      setTime(root);
+      expect(date.value).toEqual(new Date('2026-10-04T18:45:00+10:30'));
+
+      setTime(root, '19:00');
+      expect(date.value).toEqual(new Date('2026-10-04T19:00:00+10:30'));
+    } finally {
+      Settings.defaultZone = previousZone;
+    }
+  });
+
+  it('enables Save when async validation succeeds after a time-only edit', async () => {
+    const { fixture, formComponent } = await createFormAndWaitForReady(
+      {
+        name: 'async-time-form',
+        componentDefinitions: [timeDateField(), { name: 'save', component: { class: 'SaveButtonComponent' } }],
+      },
+      { editMode: true, oid: 'async-oid' }
+    );
+    const form = formComponent.form!;
+    const validation = new Subject<ValidationErrors | null>();
+    form.get('date')!.setAsyncValidators(() => validation);
+    const root = fixture.nativeElement as HTMLElement;
+    const saveButton = root.querySelector<HTMLButtonElement>('redbox-form-save-button button')!;
+
+    setTime(root);
+    fixture.detectChanges();
+    expect(form.pending).toBeTrue();
+    expect(saveButton.disabled).toBeTrue();
+
+    validation.next(null);
+    validation.complete();
+    fixture.detectChanges();
+
+    expect(form.valid).toBeTrue();
+    expect(formComponent.hasChangesToSave()).toBeTrue();
+    expect(saveButton.disabled).toBeFalse();
+  });
 
   it('should render Date input component from default value', async () => {
     const formConfig: FormConfigFrame = {

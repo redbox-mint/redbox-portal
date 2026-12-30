@@ -3,7 +3,7 @@ import { ValueBindingEditorTypeComponent } from './value-binding-editor.type';
 import {
   FigshareCrosswalkApiService,
   FigshareCrosswalkOption,
-  FigshareLocalVocabularyOption,
+  FigshareLocalVocabularyOption
 } from '../../services/figshare-crosswalk-api.service';
 
 /**
@@ -16,7 +16,7 @@ import {
 describe('ValueBindingEditorTypeComponent', () => {
   const VOCABULARIES: FigshareLocalVocabularyOption[] = [
     { id: 'vocab-1', name: 'figgy', slug: 'figgy', source: 'local' },
-    { id: 'vocab-2', name: 'other', slug: 'other', source: 'local' },
+    { id: 'vocab-2', name: 'other', slug: 'other', source: 'local' }
   ];
 
   function crosswalkOption(overrides: Partial<FigshareCrosswalkOption> = {}): FigshareCrosswalkOption {
@@ -35,7 +35,7 @@ describe('ValueBindingEditorTypeComponent', () => {
       approvedMappingCount: 50,
       workingMappingCount: 50,
       historicalTargetCount: 0,
-      ...overrides,
+      ...overrides
     };
   }
 
@@ -55,8 +55,8 @@ describe('ValueBindingEditorTypeComponent', () => {
         path: new FormControl(''),
         template: new FormControl(''),
         expression: new FormControl(''),
-        defaultValue: new FormControl(''),
-      }),
+        defaultValue: new FormControl('')
+      })
     });
   }
 
@@ -67,7 +67,7 @@ describe('ValueBindingEditorTypeComponent', () => {
       path: new FormControl(''),
       template: new FormControl(''),
       expression: new FormControl(''),
-      defaultValue: new FormControl(''),
+      defaultValue: new FormControl('')
     });
   }
 
@@ -76,7 +76,7 @@ describe('ValueBindingEditorTypeComponent', () => {
       waitForInit: () => Promise.resolve(),
       getCrosswalkAdminUrl: () => '/admin/figshareVocabularies',
       listAllLocalVocabularies: () => Promise.resolve(VOCABULARIES),
-      listAllApprovedCrosswalks: () => Promise.resolve(crosswalks),
+      listAllApprovedCrosswalks: () => Promise.resolve(crosswalks)
     } as unknown as FigshareCrosswalkApiService;
   }
 
@@ -101,7 +101,7 @@ describe('ValueBindingEditorTypeComponent', () => {
     Object.defineProperty(component, 'model', { value: model });
     Object.defineProperty(component, 'formControl', { value: formControl });
     Object.defineProperty(component, 'field', {
-      value: { key: 'categories', props: allowCrosswalk ? { allowCrosswalk: true } : {} },
+      value: { key: 'categories', props: allowCrosswalk ? { allowCrosswalk: true } : {} }
     });
     Object.defineProperty(component, 'props', { value: allowCrosswalk ? { allowCrosswalk: true } : {} });
 
@@ -113,7 +113,7 @@ describe('ValueBindingEditorTypeComponent', () => {
     source: { kind: 'path', path: 'metadata.forCodes' },
     sourceVocabularyId: 'vocab-1',
     crosswalkId: 'crosswalk-1',
-    outputs: 'categoryId',
+    outputs: 'categoryId'
   });
 
   describe('kind gating', () => {
@@ -167,7 +167,7 @@ describe('ValueBindingEditorTypeComponent', () => {
 
       await component.ngOnInit();
 
-      expect(component.crosswalksLoadError).toContain('unavailable');
+      expect(component.crosswalksLoadError).toContain('admin-config-binding-crosswalks-unavailable');
     });
   });
 
@@ -183,7 +183,7 @@ describe('ValueBindingEditorTypeComponent', () => {
         source: { kind: 'path', path: 'metadata.forCodes' },
         sourceVocabularyId: 'vocab-1',
         crosswalkId: 'crosswalk-1',
-        outputs: 'categoryId',
+        outputs: 'categoryId'
       });
     });
 
@@ -201,7 +201,7 @@ describe('ValueBindingEditorTypeComponent', () => {
         sourceVocabularyId: 'vocab-1',
         crosswalkId: 'crosswalk-1',
         outputs: 'label',
-        defaultValue: 'x',
+        defaultValue: 'x'
       });
     });
 
@@ -219,7 +219,7 @@ describe('ValueBindingEditorTypeComponent', () => {
 
     it('emits blank crosswalk ids so a half-configured binding still round-trips', async () => {
       const { component, model } = setup({
-        model: { kind: 'crosswalk', source: { kind: 'path', path: 'metadata.forCodes' } },
+        model: { kind: 'crosswalk', source: { kind: 'path', path: 'metadata.forCodes' } }
       });
 
       await component.ngOnInit();
@@ -229,7 +229,7 @@ describe('ValueBindingEditorTypeComponent', () => {
         source: { kind: 'path', path: 'metadata.forCodes' },
         sourceVocabularyId: '',
         crosswalkId: '',
-        outputs: 'categoryId',
+        outputs: 'categoryId'
       });
     });
 
@@ -250,7 +250,8 @@ describe('ValueBindingEditorTypeComponent', () => {
       await component.ngOnInit();
       component.updateField('path', 'metadata.title');
 
-      expect(Object.keys(formControl.value).sort()).toEqual(['defaultValue', 'expression', 'kind', 'path', 'template']);
+      expect(Object.keys(formControl.value).sort())
+        .toEqual(['defaultValue', 'expression', 'kind', 'path', 'template']);
       expect(formControl.get('path')?.value).toBe('metadata.title');
     });
 
@@ -267,9 +268,16 @@ describe('ValueBindingEditorTypeComponent', () => {
         path: 'metadata.forCodes',
         template: '',
         expression: '',
-        defaultValue: '',
+        defaultValue: ''
       });
     });
+  });
+
+  it('leaves the crosswalk-only output control unset for a simple binding', async () => {
+    const { component, model, formControl } = setup({ model: { kind: 'path', path: 'metadata.title' } });
+    await component.ngOnInit();
+    expect(formControl.get('outputs')?.value).toBeUndefined();
+    expect((model as any).outputs).toBeUndefined();
   });
 
   describe('switching kind', () => {
@@ -329,7 +337,7 @@ describe('ValueBindingEditorTypeComponent', () => {
     it('filters offered crosswalks by the selected vocabulary', async () => {
       const { component } = setup({
         model: crosswalkModel(),
-        crosswalks: [crosswalkOption(), crosswalkOption({ id: 'crosswalk-2', localVocabularyId: 'vocab-2' })],
+        crosswalks: [crosswalkOption(), crosswalkOption({ id: 'crosswalk-2', localVocabularyId: 'vocab-2' })]
       });
       await component.ngOnInit();
 
@@ -339,7 +347,7 @@ describe('ValueBindingEditorTypeComponent', () => {
     it('offers every crosswalk when no vocabulary is selected', async () => {
       const { component } = setup({
         model: { kind: 'crosswalk', source: { kind: 'path', path: 'a' } },
-        crosswalks: [crosswalkOption(), crosswalkOption({ id: 'crosswalk-2', localVocabularyId: 'vocab-2' })],
+        crosswalks: [crosswalkOption(), crosswalkOption({ id: 'crosswalk-2', localVocabularyId: 'vocab-2' })]
       });
       await component.ngOnInit();
 
@@ -387,37 +395,37 @@ describe('ValueBindingEditorTypeComponent', () => {
       const { component } = setup({ model: { ...crosswalkModel(), source: { kind: 'path', path: '' } } });
       await component.ngOnInit();
 
-      expect(component.crosswalkValidationMessage).toContain('source binding');
+      expect(component.crosswalkValidationMessage).toContain('admin-config-binding-source-required');
       expect(component.isConfigured).toBeFalse();
     });
 
     it('asks for a vocabulary, then a crosswalk', async () => {
       const { component } = setup({
-        model: { kind: 'crosswalk', source: { kind: 'path', path: 'metadata.forCodes' } },
+        model: { kind: 'crosswalk', source: { kind: 'path', path: 'metadata.forCodes' } }
       });
       await component.ngOnInit();
 
-      expect(component.crosswalkValidationMessage).toBe('Select a source vocabulary.');
+      expect(component.crosswalkValidationMessage).toBe('admin-config-binding-vocabulary-required');
 
       component.updateField('sourceVocabularyId', 'vocab-1');
-      expect(component.crosswalkValidationMessage).toBe('Select an approved crosswalk.');
+      expect(component.crosswalkValidationMessage).toBe('admin-config-binding-crosswalk-required');
     });
 
     it('flags a crosswalk that is not available for the brand', async () => {
       const { component } = setup({ model: crosswalkModel(), crosswalks: [] });
       await component.ngOnInit();
 
-      expect(component.crosswalkValidationMessage).toContain('not available for this brand');
+      expect(component.crosswalkValidationMessage).toContain('admin-config-binding-crosswalk-unavailable');
     });
 
     it('flags a crosswalk with no approved revision', async () => {
       const { component } = setup({
         model: crosswalkModel(),
-        crosswalks: [crosswalkOption({ approvedRevision: null })],
+        crosswalks: [crosswalkOption({ approvedRevision: null })]
       });
       await component.ngOnInit();
 
-      expect(component.crosswalkValidationMessage).toContain('Approve a mapping revision');
+      expect(component.crosswalkValidationMessage).toContain('admin-config-binding-approval-required');
     });
 
     it('summarises a crosswalk as its inner source and output mode', async () => {

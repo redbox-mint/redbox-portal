@@ -1,4 +1,4 @@
-import { NgModule, inject, provideAppInitializer } from '@angular/core';
+import { NgModule } from '@angular/core';
 import { HttpClientModule, HTTP_INTERCEPTORS } from '@angular/common/http';
 import { APP_BASE_HREF, PlatformLocation } from '@angular/common';
 import { isEmpty as _isEmpty } from 'lodash-es';
@@ -11,9 +11,10 @@ import { UserService } from './user.service';
 import { LoggerService } from './logger.service';
 import { TranslationService } from './translation.service';
 import { I18NextPipe } from './i18next.pipe';
+import { PlainTextLabelPipe } from './plain-text-label.pipe';
 
 export function trimLastSlashFromUrl(baseUrl: string) {
-  if (!_isEmpty(baseUrl) && baseUrl[baseUrl.length - 1] == '/') {
+  if (!_isEmpty(baseUrl) && (baseUrl[baseUrl.length - 1] == '/')) {
     var trimmedUrl = baseUrl.substring(0, baseUrl.length - 1);
     return trimmedUrl;
   }
@@ -26,7 +27,7 @@ export function trimLastSlashFromUrl(baseUrl: string) {
     {
       provide: APP_BASE_HREF,
       useFactory: (s: PlatformLocation) => trimLastSlashFromUrl(s.getBaseHrefFromDOM()),
-      deps: [PlatformLocation],
+      deps: [PlatformLocation]
     },
     ConfigService,
     TranslationService,
@@ -36,12 +37,19 @@ export function trimLastSlashFromUrl(baseUrl: string) {
     {
       provide: HTTP_INTERCEPTORS,
       useClass: CsrfInterceptor,
-      multi: true,
+      multi: true
     },
-    UserService,
-    provideAppInitializer(() => inject(TranslationService).waitForInit()),
+    // Roots await translation themselves so failed bootstrap can render Retry.
+    UserService
   ],
-  imports: [HttpClientModule, I18NextPipe],
-  exports: [I18NextPipe],
+  imports: [
+    HttpClientModule,
+    I18NextPipe,
+    PlainTextLabelPipe
+  ],
+  exports: [
+    I18NextPipe,
+    PlainTextLabelPipe,
+  ]
 })
-export class RedboxPortalCoreServicesModule {}
+export class RedboxPortalCoreServicesModule { }

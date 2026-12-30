@@ -47,7 +47,7 @@ class TranslationServiceStub {
   standalone: true,
   imports: [I18NextPipe],
   changeDetection: ChangeDetectionStrategy.OnPush,
-  template: `<div class="translated">{{ key | i18next: options }}</div>`,
+  template: `<div class="translated">{{ key | i18next: options }}</div>`
 })
 class PipeHostComponent {
   key: string | null | undefined = 'greeting';
@@ -69,9 +69,9 @@ describe('I18NextPipe', () => {
       providers: [
         {
           provide: TranslationService,
-          useValue: translationService,
-        },
-      ],
+          useValue: translationService
+        }
+      ]
     }).compileComponents();
   });
 
@@ -88,6 +88,16 @@ describe('I18NextPipe', () => {
     fixture.detectChanges();
 
     expect(fixture.nativeElement.querySelector('.translated')?.textContent.trim()).toBe('greeting');
+  });
+
+  it('should render a recovery default while translations are initializing', () => {
+    translationService.setInitializing(true);
+    const fixture = TestBed.createComponent(PipeHostComponent);
+    fixture.componentInstance.key = 'admin-retry';
+    fixture.componentInstance.options = { defaultValue: 'Retry' };
+    fixture.detectChanges();
+
+    expect(fixture.nativeElement.querySelector('.translated')?.textContent.trim()).toBe('Retry');
   });
 
   it('should return an empty string for null or undefined keys', () => {
@@ -116,7 +126,7 @@ describe('I18NextPipe', () => {
     expect(fixture.nativeElement.querySelector('.translated')?.textContent.trim()).toBe('Hello');
 
     translationService.setTranslations({
-      greeting: 'Bonjour',
+      greeting: 'Bonjour'
     });
     translationService.emitChange();
     fixture.detectChanges();

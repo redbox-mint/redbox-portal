@@ -30,8 +30,7 @@ export class PublishDataLocationRefreshComponent extends FormFieldBaseComponent<
 
   protected override setPropertiesFromComponentMapEntry(formFieldCompMapEntry: FormFieldCompMapEntry): void {
     super.setPropertiesFromComponentMapEntry(formFieldCompMapEntry);
-    const config = this.componentDefinition?.config as
-      PublishDataLocationRefreshFieldComponentConfigOutline | undefined;
+    const config = this.componentDefinition?.config as PublishDataLocationRefreshFieldComponentConfigOutline | undefined;
     this.buttonText = String(config?.label ?? 'Refresh Attachments');
   }
 
@@ -50,6 +49,7 @@ export class PublishDataLocationRefreshComponent extends FormFieldBaseComponent<
     this.eventBus.publish(
       createFieldValueChangedEvent({
         fieldId,
+        formScopeId: this.formComponent.eventScopeId,
         sourceId: '*',
         value: Date.now(),
       })

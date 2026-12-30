@@ -1,3 +1,4 @@
+import { CheckboxWithDetailsComponent, CheckboxWithDetailsModel } from './component/checkbox-with-details.component';
 // Copyright (c) 2023 Queensland Cyber Infrastructure Foundation (http://www.qcif.edu.au/)
 //
 // GNU GENERAL PUBLIC LICENSE
@@ -17,9 +18,16 @@
 // with this program; if not, write to the Free Software Foundation, Inc.,
 // 51 Franklin Street, Fifth Floor, Boston, MA 02110-1301 USA.
 
-import { CheckboxWithDetailsComponent, CheckboxWithDetailsModel } from './component/checkbox-with-details.component';
 import { Inject, Injectable, WritableSignal } from '@angular/core';
-import { AbstractControl, FormControl } from '@angular/forms';
+import {
+  AbstractControl,
+  AsyncValidatorFn,
+  FormArray,
+  FormControl,
+  FormGroup,
+  ValidatorFn,
+  Validators,
+} from '@angular/forms';
 import {
   isEmpty as _isEmpty,
   isFinite as _isFinite,
@@ -69,6 +77,8 @@ import {
   FormValidatorFns,
   FormValidatorSummaryErrors,
   FormPrehydratePayload,
+  FormRuntimeMeta,
+  FormRuntimeRequestContext,
   getObjectWithJsonPointer,
   jsonataEvaluateFunc,
   JSONataQueryRuntimeContext,
@@ -86,10 +96,11 @@ import {
   isPrefixLineagePaths,
   isMatchingLineagePaths,
   jsonataDecodeCompile,
+  isStaticallyDisabledFormField,
 } from '@researchdatabox/sails-ng-common';
 import { HttpClient, HttpContext, HttpHeaders } from '@angular/common/http';
 import { APP_BASE_HREF } from '@angular/common';
-import { firstValueFrom, type Subscription } from 'rxjs';
+import { firstValueFrom, from, map, Subscription } from 'rxjs';
 import { VocabTreeService } from './service/vocab-tree.service';
 import { FormLoadConcurrencyState, parseFormLoadConcurrency } from './form-concurrency-state';
 
@@ -102,6 +113,11 @@ declare var redboxClientScript: {
   formValidatorDefinitions?: FormValidatorDefinition[];
   getFormValidatorDefinitions?: () => Promise<FormValidatorDefinition[]>;
 };
+
+export interface ControlValidationError {
+  error: FormValidatorComponentErrors;
+  validator?: FormValidatorConfig;
+}
 
 interface SuggestedValidatorSummaryCacheEntry {
   validatorKey: string;
@@ -143,6 +159,14 @@ export class FormService extends HttpClientService {
   private formCompiledItems?: Promise<DynamicScriptResponse>;
   private draftPreviewToken?: string;
   private currentFormMode: FormModesConfig = 'edit';
+  private readonly validatorConfigsByErrorKey = new WeakMap<AbstractControl, Map<string, FormValidatorConfig>>();
+  private readonly rootAsyncValidations = new WeakMap<
+    AbstractControl,
+    {
+      validation: FormControl<unknown>;
+      subscription: Subscription;
+    }
+  >();
   private readonly requiredApplicability = new WeakMap<AbstractControl, (rule: FormValidatorConfig) => boolean>();
   private readonly advisoryGroupsByDefinition = new WeakMap<FormValidationGroups, string[]>();
   // Suggested validation is read from template getters, so cache by control to avoid rebuilding validators on every change detection pass.
@@ -239,11 +263,12 @@ export class FormService extends HttpClientService {
     recordType: string,
     editMode: boolean,
     formName: string,
-    modulePaths: string[]
+    modulePaths: string[],
+    runtimeContext?: FormRuntimeRequestContext
   ): Promise<FormComponentsMap> {
     // Get the form config from the server.
     // Includes the integrated model data (in componentDefinition.model.config.value) for rendering the form.
-    const formConfigResp = await this.getFormConfig(oid, recordType, editMode, formName);
+    const formConfigResp = await this.getFormConfig(oid, recordType, editMode, formName, runtimeContext);
     const formConfig = formConfigResp?.data;
     const formConfigMeta = formConfigResp?.meta ?? {};
     const concurrency = parseFormLoadConcurrency(formConfigMeta, formConfigResp?.responseEntityTag);
@@ -294,13 +319,10 @@ export class FormService extends HttpClientService {
     // can differ structurally (e.g. extra tabs), which shifts expression keys and otherwise
     // produces "Unknown key" errors when evaluating expressions on non-draft records.
     const metaOid = typeof meta?.['oid'] === 'string' && meta['oid'] ? (meta['oid'] as string) : undefined;
-    this.formCompiledItems = formConfig?.type
+    const compiledItems = formConfig?.type
       ? this.getDynamicImportFormCompiledItems(formConfig.type, metaOid, this.currentFormMode)
       : undefined;
-
-    if ((this.formCompiledItems === null || this.formCompiledItems === undefined) && formConfig?.type) {
-      this.formCompiledItems = this.getDynamicImportFormCompiledItems(formConfig.type, metaOid, this.currentFormMode);
-    }
+    this.formCompiledItems = compiledItems;
 
     const componentDefinitions = Array.isArray(formConfig?.componentDefinitions)
       ? formConfig?.componentDefinitions
@@ -317,19 +339,21 @@ export class FormService extends HttpClientService {
     }
     // Instantiate the field classes, note these are optional, i.e. components may not have a form bound value
     this.createFormFieldModelInstances(components, formConfig?.enabledValidationGroups, formConfig?.validationGroups);
-    return new FormComponentsMap(components, formConfig, meta, concurrency);
+    return new FormComponentsMap(components, formConfig, meta, concurrency, compiledItems);
   }
 
   private advisoryGroups(definitions: readonly FormComponentDefinitionFrame[]): string[] {
     const groups = new Set<string>();
     const visit = (definition: FormComponentDefinitionFrame) => {
-      const config = definition.component?.config as {
-        componentDefinitions?: FormComponentDefinitionFrame[];
-        tabs?: FormComponentDefinitionFrame[];
-        panels?: FormComponentDefinitionFrame[];
-        elementTemplate?: FormComponentDefinitionFrame;
-        enabledValidationGroups?: string[];
-      } | undefined;
+      const config = definition.component?.config as
+        | {
+            componentDefinitions?: FormComponentDefinitionFrame[];
+            tabs?: FormComponentDefinitionFrame[];
+            panels?: FormComponentDefinitionFrame[];
+            elementTemplate?: FormComponentDefinitionFrame;
+            enabledValidationGroups?: string[];
+          }
+        | undefined;
       if (definition.component?.class === SuggestedValidationSummaryComponentName) {
         for (const group of config?.enabledValidationGroups ?? []) groups.add(group);
       }
@@ -620,14 +644,25 @@ export class FormService extends HttpClientService {
     return formValue;
   }
 
-  public shouldIncludeInFormControlMap(compEntry: FormFieldCompMapEntry | null | undefined): boolean {
-    if (!compEntry) {
+  public shouldIncludeInFormControlMap(
+    compEntry: FormFieldCompMapEntry | null | undefined,
+    ignoreAggregateDisabled = false
+  ): boolean {
+    if (!compEntry || (compEntry.compConfigJson && isStaticallyDisabledFormField(compEntry.compConfigJson))) {
       return false;
     }
 
-    const modelDisabled = compEntry.compConfigJson?.model?.config?.disabled === true;
-    const componentDisabled = compEntry.compConfigJson?.component?.config?.disabled === true;
-    const layoutDisabled = compEntry.compConfigJson?.layout?.config?.disabled === true;
+    const configuredDisabled =
+      compEntry.model?.fieldConfig?.config?.disabled ?? compEntry.compConfigJson?.model?.config?.disabled === true;
+    const modelDisabled = ignoreAggregateDisabled
+      ? configuredDisabled
+      : (compEntry.model?.formControl?.disabled ?? configuredDisabled);
+    const componentDisabled =
+      compEntry.component?.isDisabled ?? compEntry.compConfigJson?.component?.config?.disabled === true;
+    const layoutDisabled =
+      (compEntry.layout?.componentDefinition
+        ? compEntry.layout.componentDefinition.config?.disabled
+        : compEntry.compConfigJson?.layout?.config?.disabled) === true;
     return !(modelDisabled || componentDisabled || layoutDisabled);
   }
 
@@ -636,7 +671,10 @@ export class FormService extends HttpClientService {
    * @param mapEntry Gather the validation errors for this component.
    * @return An array of validation errors.
    */
-  public getFormValidatorSummaryErrors(mapEntry: FormFieldCompMapEntry | null): FormValidatorSummaryErrors[] {
+  public getFormValidatorSummaryErrors(
+    mapEntry: FormFieldCompMapEntry | null,
+    getErrors = (control: AbstractControl) => this.getFormValidatorComponentErrors(control)
+  ): FormValidatorSummaryErrors[] {
     const result: FormValidatorSummaryErrors[] = [];
 
     if (!mapEntry) {
@@ -651,7 +689,7 @@ export class FormService extends HttpClientService {
     const formControl = mapEntry.model?.formControl;
     const lineagePaths = mapEntry.lineagePaths;
     if (formControl && lineagePaths) {
-      const errors = this.getFormValidatorComponentErrors(formControl);
+      const errors = getErrors(formControl);
       if (errors.length > 0) {
         result.push({
           id: mapEntry.labelSuffix ? (lineagePaths.angularComponentsJsonPointer ?? id) : id,
@@ -664,7 +702,7 @@ export class FormService extends HttpClientService {
 
     // Get the validation errors from any child controls.
     for (const childMapEntry of mapEntry.component?.formFieldCompMapEntries ?? []) {
-      result.push(...this.getFormValidatorSummaryErrors(childMapEntry));
+      result.push(...this.getFormValidatorSummaryErrors(childMapEntry, getErrors));
     }
 
     return result;
@@ -685,7 +723,7 @@ export class FormService extends HttpClientService {
       return result;
     }
 
-    if (this.currentFormMode === 'view' || enabledValidationGroups.length === 0) {
+    if (this.isViewOnlyField(mapEntry) || enabledValidationGroups.length === 0) {
       return result;
     }
 
@@ -805,12 +843,44 @@ export class FormService extends HttpClientService {
     });
   }
 
+  // A field explicitly rendered in View stays read-only and has no interactive
+  // validators. Keep validation state on untransformed controls in an embedded
+  // edit form so switching its presentation back to Edit restores prompts.
+  private isViewOnlyField(entry?: FormFieldCompMapEntry | null): boolean {
+    return (
+      this.currentFormMode === 'view' &&
+      (!entry || this.isDraftPreview || !!entry.compConfigJson.constraints?.allowModes?.includes('view'))
+    );
+  }
+
   /**
    * Get the form validator errors for a component's control.
    * @param control
    */
   public getFormValidatorComponentErrors(control: AbstractControl | null | undefined): FormValidatorComponentErrors[] {
-    return this.currentFormMode === 'view' ? [] : this.validatorsSupport.getFormValidatorComponentErrors(control?.errors ?? {});
+    return this.currentFormMode === 'view'
+      ? []
+      : this.validatorsSupport.getFormValidatorComponentErrors(control?.errors ?? {});
+  }
+
+  public getControlValidationErrors(control: AbstractControl): ControlValidationError[] {
+    const configs = this.validatorConfigsByErrorKey.get(control);
+    return Object.entries(control.errors ?? {}).map(([key, value]) => ({
+      error: this.validatorsSupport.getFormValidatorComponentErrors({ [key]: value })[0],
+      validator: configs?.get(key),
+    }));
+  }
+
+  public isValidatorEnabled(
+    validator: FormValidatorConfig,
+    groups: string[],
+    availableGroups: FormValidationGroups
+  ): boolean {
+    return (
+      this.currentFormMode !== 'view' &&
+      this.validatorsSupport.isValidatorEnabled(availableGroups, groups, validator) &&
+      !isAdvisoryOnlyValidator(availableGroups, validator, this.advisoryGroupsByDefinition.get(availableGroups) ?? [])
+    );
   }
 
   /**
@@ -835,6 +905,13 @@ export class FormService extends HttpClientService {
 
     // build the result
     return { id: id, labelMessage: labelMessage };
+  }
+
+  private validationLabel(label: string | null, suffix?: string): string | null {
+    if (!suffix) return label;
+    return label
+      ? `${this.translationService.t(label)} — ${this.translationService.t(suffix)}`
+      : this.translationService.t(suffix);
   }
 
   /**
@@ -880,19 +957,6 @@ export class FormService extends HttpClientService {
     );
   }
 
-  private validationLabel(label: string | null, suffix?: string): string | null {
-    if (!suffix) return label;
-    return label
-      ? `${this.translationService.t(label)} — ${this.translationService.t(suffix)}`
-      : this.translationService.t(suffix);
-  }
-
-
-  public isValidatorEnabled(validator: FormValidatorConfig, groups: string[], availableGroups: FormValidationGroups): boolean {
-    return this.currentFormMode !== 'view' && this.validatorsSupport.isValidatorEnabled(availableGroups, groups, validator) &&
-      !isAdvisoryOnlyValidator(availableGroups, validator, this.advisoryGroupsByDefinition.get(availableGroups) ?? []);
-  }
-
   /**
    * Apply the validators to the form control.
    * @param formControl Apply the enabled validators to this form control.
@@ -901,11 +965,15 @@ export class FormService extends HttpClientService {
    * @param validationGroups The available validation groups.
    * @param updateValueAndValidityOpts Recalculates the value and validation status of the control.
    *    By default, it also updates the value and validity of its ancestors.
+   *    Root form validators check cross-field rules even while child controls are invalid.
    * @param mapEntry The component map entry related to the form control.
    */
   public async bindRequiredConditions(
-    form: AbstractControl, entries: FormFieldCompMapEntry[], groups: () => string[],
-    availableGroups: FormValidationGroups, changed: () => void
+    form: AbstractControl,
+    entries: FormFieldCompMapEntry[],
+    groups: () => string[],
+    availableGroups: FormValidationGroups,
+    changed: () => void
   ): Promise<Subscription | undefined> {
     const usesCondition = (entry: FormFieldCompMapEntry): boolean =>
       !!entry.model?.validators.some(rule => rule.class === 'required' && Object.hasOwn(rule, 'requiredWhen')) ||
@@ -913,9 +981,22 @@ export class FormService extends HttpClientService {
         !!entry.component?.formFieldCompMapEntries.some(usesCondition));
     if (this.currentFormMode === 'view' || !entries.some(usesCondition)) return;
     const { bindRequiredConditions } = await import('./required-condition-binding');
-    return bindRequiredConditions(form, entries, this.requiredApplicability, target => {
-      this.setValidators(target.model?.formControl, target.model?.validators, groups(), availableGroups, { emitEvent: false }, target);
-    }, changed);
+    return bindRequiredConditions(
+      form,
+      entries,
+      this.requiredApplicability,
+      target => {
+        this.setValidators(
+          target.model?.formControl,
+          target.model?.validators,
+          groups(),
+          availableGroups,
+          { emitEvent: false },
+          target
+        );
+      },
+      changed
+    );
   }
 
   private requiredApplies(control: AbstractControl, rule: FormValidatorConfig): boolean {
@@ -927,7 +1008,7 @@ export class FormService extends HttpClientService {
     validators?: FormValidatorConfig[] | null,
     enabledValidationGroups?: string[] | null,
     validationGroups?: FormValidationGroups | null,
-    updateValueAndValidityOpts?: { doUpdate?: boolean } & ModifyOptions,
+    updateValueAndValidityOpts?: { doUpdate?: boolean; rootForm?: FormComponentsMap } & ModifyOptions,
     mapEntry?: FormFieldCompMapEntry
   ): void {
     if (!formControl) {
@@ -935,33 +1016,41 @@ export class FormService extends HttpClientService {
       return;
     }
 
-    if (!validators) {
-      validators = [];
-    }
-
-    // Get the form-level configs.
+    const originalValidators = validators ?? [];
+    const rootForm = updateValueAndValidityOpts?.rootForm;
+    const prepared = this.prepareValidatorConfigs(
+      originalValidators,
+      mapEntry,
+      rootForm ? (rootForm.compiledItems ?? null) : undefined
+    );
     const availableGroups = validationGroups ?? {};
-
-    if (!enabledValidationGroups) {
-      enabledValidationGroups = [];
-    }
-
-    validators = this.prepareValidatorConfigs(validators, mapEntry);
-
-    // Filter the validator configs to the enabled ones.
     const advisoryGroups = this.advisoryGroupsByDefinition.get(availableGroups) ?? [];
-    const enabledValidators = this.currentFormMode === 'view' ? [] : this.validatorsSupport.enabledValidators(
-      availableGroups,
-      enabledValidationGroups,
-      validators
-    ).filter(rule => !isAdvisoryOnlyValidator(availableGroups, rule, advisoryGroups) && this.requiredApplies(formControl, rule));
+    const enabledValidators = this.isViewOnlyField(mapEntry)
+      ? []
+      : this.validatorsSupport
+          .enabledValidators(availableGroups, enabledValidationGroups ?? [], prepared)
+          .filter(
+            rule =>
+              !isAdvisoryOnlyValidator(availableGroups, rule, advisoryGroups) && this.requiredApplies(formControl, rule)
+          );
     mapEntry?.model?.blockingValidators.set(enabledValidators);
-    const validatorFns = this.getValidatorInstances(enabledValidators);
+    // Error keys can change when a same-class rule is enabled or disabled.
+    // Keep the original validator config as the identity across group changes.
+    const originalByPrepared = new Map(prepared.map((validator, index) => [validator, originalValidators[index]]));
+    const configsByKey = new Map<string, FormValidatorConfig>();
+    const validatorFns = this.getValidatorInstances(enabledValidators, (key, validator) => {
+      configsByKey.set(key, originalByPrepared.get(validator)!);
+    });
     if (this.currentFormMode !== 'view' && mapEntry?.component instanceof CheckboxWithDetailsComponent) {
       validatorFns.syncDefs.push(
-        mapEntry.component.deferredOptionsValidator(enabledValidationGroups, availableGroups, enabledValidators.length > 0)
+        mapEntry.component.deferredOptionsValidator(
+          enabledValidationGroups ?? [],
+          validationGroups ?? {},
+          enabledValidators.length > 0
+        )
       );
     }
+    this.validatorConfigsByErrorKey.set(formControl, configsByKey);
 
     // For debugging:
     // this.loggerService.debug(`${this.logName}: setting validators to formControl`,
@@ -970,8 +1059,23 @@ export class FormService extends HttpClientService {
     // Set validators to the form control.
     // This may setValidators with an empty array - that is ok, and is necessary to remove existing validators.
 
-    formControl.setValidators(validatorFns.syncDefs);
-    formControl.setAsyncValidators(validatorFns.asyncDefs);
+    const validateAsync = Validators.composeAsync(validatorFns.asyncDefs);
+    if (rootForm) {
+      this.setRootValidators(formControl, Validators.compose(validatorFns.syncDefs), validateAsync);
+    } else {
+      formControl.setValidators(validatorFns.syncDefs);
+      formControl.setAsyncValidators(
+        validateAsync &&
+          (control =>
+            from(validateAsync(control)).pipe(
+              map(errors => {
+                // A save response can attach server issues while interactive validators settle.
+                const serverErrors = Object.entries(control.errors ?? {}).filter(([key]) => key.startsWith('server#'));
+                return serverErrors.length > 0 ? { ...errors, ...Object.fromEntries(serverErrors) } : errors;
+              })
+            ))
+      );
+    }
     if (updateValueAndValidityOpts?.doUpdate !== false) {
       // TODO: Store the first created validator functions per formControl, and use that in .hasValidator.
       //       This should reduce the amount of churn and events.
@@ -980,6 +1084,58 @@ export class FormService extends HttpClientService {
         emitEvent: updateValueAndValidityOpts?.emitEvent,
       });
     }
+  }
+
+  private setRootValidators(
+    root: AbstractControl,
+    validateSync: ValidatorFn | null,
+    validateAsync: AsyncValidatorFn | null
+  ): void {
+    this.clearRootAsyncValidation(root);
+    root.setAsyncValidators(null);
+    if (!validateAsync) {
+      root.setValidators(validateSync);
+      return;
+    }
+
+    // Angular skips a group's async validators when a child is already invalid.
+    // Run the root rules on a detached control so they still see the whole form.
+    // The detached control stays out of the metadata and cancels stale checks.
+    const validation = new FormControl<unknown>(null);
+    validation.setAsyncValidators(() => validateAsync(root));
+    const subscription = validation.statusChanges.subscribe(status => {
+      if (status === 'PENDING' || root.disabled) return;
+      root.setErrors(validation.errors ? { ...root.errors, ...validation.errors } : root.errors);
+    });
+    this.rootAsyncValidations.set(root, { validation, subscription });
+
+    root.setValidators(control => {
+      const syncErrors = validateSync?.(control) ?? null;
+      // Explicit revalidation can refresh dependencies without changing the value.
+      validation.updateValueAndValidity();
+      return validation.errors ? { ...syncErrors, ...validation.errors } : syncErrors;
+    });
+  }
+
+  public clearRootAsyncValidation(root: AbstractControl | undefined): void {
+    if (!root) return;
+    const active = this.rootAsyncValidations.get(root);
+    if (!active) return;
+    this.rootAsyncValidations.delete(root);
+    active.subscription.unsubscribe();
+    active.validation.setAsyncValidators(null);
+    active.validation.updateValueAndValidity({ emitEvent: false });
+  }
+
+  public hasPendingValidation(control: AbstractControl | undefined): boolean {
+    if (!control || control.disabled) return false;
+    if (control.pending || this.rootAsyncValidations.get(control)?.validation.pending) return true;
+    // An error on a parent can mask pending descendants in Angular's aggregate status.
+    return (
+      control.invalid &&
+      (control instanceof FormGroup || control instanceof FormArray) &&
+      Object.values(control.controls).some(child => this.hasPendingValidation(child))
+    );
   }
 
   /**
@@ -1028,7 +1184,8 @@ export class FormService extends HttpClientService {
     oid: string | null,
     recordType: string,
     editable: boolean,
-    formName: string | null = null
+    formName: string | null = null,
+    runtimeContext?: FormRuntimeRequestContext
   ) {
     const ts = new Date().getTime().toString();
 
@@ -1040,6 +1197,14 @@ export class FormService extends HttpClientService {
       url.searchParams.set('ts', ts);
       url.searchParams.set('edit', editable?.toString() ?? 'false');
       if (formName) url.searchParams.set('formName', formName.toString());
+    }
+    const generationRunId = runtimeContext?.generationRunId;
+    if (typeof generationRunId === 'string' && /^[A-Za-z0-9_-]{8,128}$/.test(generationRunId)) {
+      url.searchParams.set('generationRunId', generationRunId);
+    }
+    if (editable) {
+      url.searchParams.set('formSave', 'true');
+      url.searchParams.set('rowEdits', 'true');
     }
 
     type rawRespType = { data: FormConfigFrame; meta: Record<string, unknown>; prehydrate?: FormPrehydratePayload };
@@ -1072,10 +1237,12 @@ export class FormService extends HttpClientService {
    */
   public async getModelData(oid?: string, recordType?: string): Promise<Record<string, unknown>> {
     if (this.draftPreviewToken) {
-      const result = await firstValueFrom(this.http.get<{ data: Record<string, unknown> }>(
-        `${this.brandingAndPortalUrl}/admin/form-config/draft-preview/${this.draftPreviewToken}/sample`,
-        { headers: { 'X-ReDBox-Api-Version': '2.0' } }
-      ));
+      const result = await firstValueFrom(
+        this.http.get<{ data: Record<string, unknown> }>(
+          `${this.brandingAndPortalUrl}/admin/form-config/draft-preview/${this.draftPreviewToken}/sample`,
+          { headers: { 'X-ReDBox-Api-Version': '2.0' } }
+        )
+      );
       return result.data;
     }
     if (!oid && !recordType) {
@@ -1109,7 +1276,11 @@ export class FormService extends HttpClientService {
   ): Promise<DynamicScriptResponse> {
     if (this.draftPreviewToken) {
       return this.utilityService.getDynamicImport(this.brandingAndPortalUrl, [
-        'admin', 'form-config', 'draft-preview', this.draftPreviewToken, 'compiled',
+        'admin',
+        'form-config',
+        'draft-preview',
+        this.draftPreviewToken,
+        'compiled',
       ]);
     }
     const normalizedRecordType = String(recordType ?? '').trim() || (oid ? 'auto' : '');
@@ -1191,6 +1362,25 @@ export class FormService extends HttpClientService {
   public buildLineagePaths(base?: LineagePaths, more?: LineagePaths): LineagePaths {
     // Delegate to shared helper to keep existing FormService API intact.
     return buildLineagePathsHelper(base, more);
+  }
+
+  public rebaseFieldPaths(entries: FormFieldCompMapEntry[], previous: LineagePaths, current: LineagePaths): void {
+    for (const child of entries) {
+      const paths = child.lineagePaths;
+      if (paths) {
+        // Compiled expressions still use the same template path after a row moves.
+        child.lineagePaths = this.buildLineagePaths({
+          ...paths,
+          angularComponents: [
+            ...current.angularComponents,
+            ...paths.angularComponents.slice(previous.angularComponents.length),
+          ],
+          dataModel: [...current.dataModel, ...paths.dataModel.slice(previous.dataModel.length)],
+          layout: [...current.layout, ...paths.layout.slice(previous.layout.length)],
+        });
+      }
+      this.rebaseFieldPaths(child.component?.formFieldCompMapEntries ?? [], previous, current);
+    }
   }
 
   /**
@@ -1453,18 +1643,22 @@ export class FormService extends HttpClientService {
     return undefined;
   }
 
-  private getValidatorInstances(enabledValidators: FormValidatorConfig[]) {
+  private getValidatorInstances(
+    enabledValidators: FormValidatorConfig[],
+    onErrorKey?: (key: string, validator: FormValidatorConfig) => void
+  ): FormValidatorFns {
     if (this.loadedValidatorDefinitions === null || this.loadedValidatorDefinitions === undefined) {
       const validatorDefinitions = redboxClientScript.formValidatorDefinitions;
       this.loadedValidatorDefinitions = this.validatorsSupport.createValidatorDefinitionMapping(validatorDefinitions);
     }
     const defMap = this.loadedValidatorDefinitions;
-    return this.validatorsSupport.createFormValidatorInstancesFromMapping(defMap, enabledValidators) ?? [];
+    return this.validatorsSupport.createFormValidatorInstancesFromMapping(defMap, enabledValidators, onErrorKey);
   }
 
   public prepareValidatorConfigs(
     validators: FormValidatorConfig[],
-    mapEntry?: FormFieldCompMapEntry
+    mapEntry?: FormFieldCompMapEntry,
+    rootCompiledItems?: Promise<DynamicScriptResponse> | null
   ): FormValidatorConfig[] {
     const prepared = validators.map(validator => ({
       ...validator,
@@ -1476,9 +1670,10 @@ export class FormService extends HttpClientService {
         const expression = validator?.config?.['expression']?.toString() ?? '';
         const keys = this.getValidatorCompiledItemKeys(mapEntry, index);
         return async (value: unknown) => {
-          if (this.formCompiledItems && keys.length > 0) {
+          const compiled = rootCompiledItems === undefined ? this.formCompiledItems : rootCompiledItems;
+          if (compiled && keys.length > 0) {
             try {
-              const compiledItems = await this.formCompiledItems;
+              const compiledItems = await compiled;
               for (const key of keys) {
                 const result = await compiledItems.evaluate(key, value, {
                   libraries: { jsonata: jsonataDecodeCompile },
@@ -1489,7 +1684,7 @@ export class FormService extends HttpClientService {
               }
             } catch (error) {
               this.loggerService.warn(`${this.logName}: Could not evaluate compiled jsonata validator.`, error);
-              return null;
+              if (!rootCompiledItems || !expression) return null;
             }
           }
           return jsonataEvaluateFunc(expression)(value);
@@ -1546,7 +1741,7 @@ export class FormComponentsMap {
   /**
    * Metadata returned with the form config API call.
    */
-  formConfigMeta?: Record<string, unknown>;
+  formConfigMeta?: FormRuntimeMeta;
   recordEntityTag?: string;
   recordRevision?: number;
   formFingerprint?: string;
@@ -1554,8 +1749,10 @@ export class FormComponentsMap {
   constructor(
     components: FormFieldCompMapEntry[],
     formConfig: FormConfigFrame,
-    meta?: Record<string, unknown>,
-    concurrency: FormLoadConcurrencyState = {}
+    meta?: FormRuntimeMeta,
+    concurrency: FormLoadConcurrencyState = {},
+    // Nested component maps must not replace the root form's compiled validator context.
+    public readonly compiledItems?: Promise<DynamicScriptResponse>
   ) {
     this.components = components;
     this.formConfig = formConfig;

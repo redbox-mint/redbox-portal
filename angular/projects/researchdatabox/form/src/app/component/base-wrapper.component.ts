@@ -10,6 +10,7 @@ import {
   Signal,
   HostBinding,
   ChangeDetectionStrategy,
+  DestroyRef,
 } from '@angular/core';
 import { FormBaseWrapperDirective } from './base-wrapper.directive';
 
@@ -56,6 +57,10 @@ const VALUE_CHANGE_CONSUMER_EXCLUDED_COMPONENTS = new Set<string>([
   selector: 'redbox-form-base-wrapper',
   template: `
     <ng-template redboxFormBaseWrapper></ng-template>
+    @if (renderProvenanceBadge && metadataPointer) {
+      <redbox-generation-provenance-badge [metadataPointer]="metadataPointer" />
+    }
+
     @if (usesSampleVocabulary) {
       <p class="small text-muted">{{ 'form-preview-sample-results' | i18next }}</p>
     }
@@ -67,6 +72,7 @@ export class FormBaseWrapperComponent<ValueType> extends FormFieldBaseComponent<
   protected override logName = 'FormBaseWrapperComponent';
   @Input() componentClass?: typeof FormFieldBaseComponent<ValueType>;
   @Input() defaultComponentConfig?: KeyValueStringNested = null;
+  public renderProvenanceBadge = false;
 
   @ViewChild(FormBaseWrapperDirective, { static: true }) formFieldDirective!: FormBaseWrapperDirective;
 
@@ -74,13 +80,21 @@ export class FormBaseWrapperComponent<ValueType> extends FormFieldBaseComponent<
   protected get usesSampleVocabulary(): boolean {
     const component = this.formFieldCompMapEntry?.compConfigJson.component;
     const config = component?.config;
-    return this.formService.isDraftPreview && !!config && 'vocabRef' in config && !!config.vocabRef &&
-      ['DropdownInputComponent', 'CheckboxInputComponent', 'RadioInputComponent', 'CheckboxTreeComponent']
-        .includes(component?.class ?? '') && !this.formFieldCompMapEntry?.layoutRef;
+    return (
+      this.formService.isDraftPreview &&
+      !!config &&
+      'vocabRef' in config &&
+      !!config.vocabRef &&
+      ['DropdownInputComponent', 'CheckboxInputComponent', 'RadioInputComponent', 'CheckboxTreeComponent'].includes(
+        component?.class ?? ''
+      ) &&
+      !this.formFieldCompMapEntry?.layoutRef
+    );
   }
 
   private readonly eventBus = inject(FormComponentEventBus);
   private readonly injector = inject(Injector);
+  private readonly destroyRef = inject(DestroyRef);
   private readonly valueChangeEventProducer = new FormComponentValueChangeEventProducer(this.eventBus);
   private readonly valueChangeEventConsumer = new FormComponentValueChangeEventConsumer(this.eventBus);
   private readonly syncSourceEventConsumer = new FormComponentSyncSourceEventConsumer(this.eventBus);
@@ -91,6 +105,18 @@ export class FormBaseWrapperComponent<ValueType> extends FormFieldBaseComponent<
 
   public get componentRef() {
     return this.formFieldCompMapEntry?.layoutRef || this.formFieldCompMapEntry?.componentRef || null;
+  }
+
+  public get metadataPointer(): string {
+    const path = this.formFieldCompMapEntry?.lineagePaths?.dataModel ?? [];
+    return path.length > 0
+      ? `/${path.map(part => String(part).replaceAll('~', '~0').replaceAll('/', '~1')).join('/')}`
+      : '';
+  }
+
+  @HostBinding('attr.data-metadata-pointer')
+  public get hostMetadataPointer(): string | null {
+    return this.metadataPointer || null;
   }
 
   @HostBinding('attr.data-form-field')
@@ -107,7 +133,7 @@ export class FormBaseWrapperComponent<ValueType> extends FormFieldBaseComponent<
   @HostBinding('attr.data-form-definition-pointer')
   get hostDefinitionPointer(): string | null {
     const config = this.formFieldCompMapEntry?.compConfigJson as FormComponentDefinitionOutline | undefined;
-    return this.formService.isDraftPreview ? config?.previewDefinition?.pointer ?? null : null;
+    return this.formService.isDraftPreview ? (config?.previewDefinition?.pointer ?? null) : null;
   }
 
   @HostBinding('attr.data-form-data-path')
@@ -127,6 +153,7 @@ export class FormBaseWrapperComponent<ValueType> extends FormFieldBaseComponent<
     formFieldCompMapEntry?: FormFieldCompMapEntry,
     omitLayout: boolean = false
   ): Promise<FormFieldBaseComponent<ValueType> | null> {
+    if (this.destroyRef.destroyed) return null;
     this.loggerService.debug(
       `${this.logName}: Starting initWrapperComponent for '${this.formFieldConfigName()}'.`,
       this.formFieldCompMapEntry
@@ -139,6 +166,9 @@ export class FormBaseWrapperComponent<ValueType> extends FormFieldBaseComponent<
 
     // Store the form field details.
     this.formFieldCompMapEntry = formFieldCompMapEntry;
+    // Layouts create a second wrapper around the same field. Render provenance only
+    // on the inner wrapper that owns the actual control.
+    this.renderProvenanceBadge = omitLayout;
     const componentName = this.formFieldConfigName();
     this.loggerService.debug(
       `${this.logName}: Starting initWrapperComponent for '${componentName}'.`,
@@ -160,6 +190,7 @@ export class FormBaseWrapperComponent<ValueType> extends FormFieldBaseComponent<
 
     // Wait until after the view has been initialized and formFieldDirective is available.
     await this.untilViewIsInitialised();
+    if (this.destroyRef.destroyed) return null;
 
     // Obtain the reference to the view container.
     const viewContainerRef = this.formFieldDirective.viewContainerRef;
@@ -174,9 +205,12 @@ export class FormBaseWrapperComponent<ValueType> extends FormFieldBaseComponent<
     //       Casting to unknown then to the angular Type is bit odd?
     const comClassTyped = compClass as unknown as Type<FormFieldBaseComponent<ValueType>>;
 
-    const pointer = (formFieldCompMapEntry.compConfigJson as FormComponentDefinitionOutline)?.previewDefinition?.pointer;
-    const located = (error: unknown) => typeof pointer === 'string' && !(error instanceof FormConstructionError)
-      ? new FormConstructionError(pointer, error) : error;
+    const pointer = (formFieldCompMapEntry.compConfigJson as FormComponentDefinitionOutline)?.previewDefinition
+      ?.pointer;
+    const located = (error: unknown) =>
+      typeof pointer === 'string' && !(error instanceof FormConstructionError)
+        ? new FormConstructionError(pointer, error)
+        : error;
     const compRef = (() => {
       try {
         return viewContainerRef.createComponent(comClassTyped);
@@ -203,6 +237,7 @@ export class FormBaseWrapperComponent<ValueType> extends FormFieldBaseComponent<
     // Initialise the component.
     try {
       await compRef.instance.initComponent(this.formFieldCompMapEntry);
+      if (this.destroyRef.destroyed) return null;
       if (compRef.instance.status() === FormFieldComponentStatus.ERROR && pointer !== undefined) {
         this.getFormComponent.reportPreviewFailure(pointer);
       }

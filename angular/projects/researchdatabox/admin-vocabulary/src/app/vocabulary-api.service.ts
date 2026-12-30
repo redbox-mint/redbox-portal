@@ -17,6 +17,7 @@ export interface VocabularySummary {
   type: 'flat' | 'tree';
   source: VocabularySource;
   sourceId?: string;
+  lastSyncedAt?: string | null;
 }
 
 export interface VocabularyEntry {
@@ -97,18 +98,13 @@ export class VocabularyApiService extends HttpClientService {
   private getJsonRequestOptions(): JsonRequestOptions {
     return {
       ...(this.reqOptsJsonBodyOnly as { responseType: 'json'; observe: 'body' }),
-      context: this.httpContext,
+      context: this.httpContext
     };
   }
 
   private unwrap<T>(response: ApiResponse<T> | T): T {
     const maybeWrapped = response as ApiResponse<T>;
-    if (
-      maybeWrapped &&
-      typeof maybeWrapped === 'object' &&
-      'data' in maybeWrapped &&
-      typeof maybeWrapped.data !== 'undefined'
-    ) {
+    if (maybeWrapped && typeof maybeWrapped === 'object' && 'data' in maybeWrapped && typeof maybeWrapped.data !== 'undefined') {
       return maybeWrapped.data;
     }
     return response as T;
@@ -146,15 +142,15 @@ export class VocabularyApiService extends HttpClientService {
 
     const response = await firstValueFrom(
       this.http.get<
-        | ApiResponse<ListAPIResponse<VocabularySummary>>
-        | ListAPIResponse<VocabularySummary>
-        | ApiResponse<VocabularyListResult>
-        | VocabularyListResult
-        | ApiResponse<{ data?: VocabularySummary[]; meta?: VocabularyListMeta }>
-        | { data?: VocabularySummary[]; meta?: VocabularyListMeta }
+        ApiResponse<ListAPIResponse<VocabularySummary>> |
+        ListAPIResponse<VocabularySummary> |
+        ApiResponse<VocabularyListResult> |
+        VocabularyListResult |
+        ApiResponse<{ data?: VocabularySummary[]; meta?: VocabularyListMeta }> |
+        { data?: VocabularySummary[]; meta?: VocabularyListMeta }
       >(url, {
         ...this.getJsonRequestOptions(),
-        params,
+        params
       })
     );
 
@@ -187,8 +183,8 @@ export class VocabularyApiService extends HttpClientService {
         meta: {
           total: Number(summary.numFound ?? records.length),
           limit,
-          offset,
-        },
+          offset
+        }
       };
     }
 
@@ -203,8 +199,8 @@ export class VocabularyApiService extends HttpClientService {
         meta: {
           total: Number(summary.numFound ?? records.length),
           limit,
-          offset,
-        },
+          offset
+        }
       };
     }
 
@@ -223,11 +219,7 @@ export class VocabularyApiService extends HttpClientService {
     ) {
       return {
         data: legacyWrapped.data.data,
-        meta: legacyWrapped.data.meta ?? {
-          total: legacyWrapped.data.data.length,
-          limit: legacyWrapped.data.data.length,
-          offset: 0,
-        },
+        meta: legacyWrapped.data.meta ?? { total: legacyWrapped.data.data.length, limit: legacyWrapped.data.data.length, offset: 0 }
       };
     }
 
@@ -235,7 +227,7 @@ export class VocabularyApiService extends HttpClientService {
     if (legacyDirect && typeof legacyDirect === 'object' && Array.isArray(legacyDirect.data)) {
       return {
         data: legacyDirect.data,
-        meta: legacyDirect.meta ?? { total: legacyDirect.data.length, limit: legacyDirect.data.length, offset: 0 },
+        meta: legacyDirect.meta ?? { total: legacyDirect.data.length, limit: legacyDirect.data.length, offset: 0 }
       };
     }
 
@@ -245,27 +237,23 @@ export class VocabularyApiService extends HttpClientService {
   public async get(id: string): Promise<{ vocabulary: VocabularyDetail; entries: VocabularyEntry[] }> {
     const url = `${this.brandingAndPortalUrl}/api/vocabulary/${id}`;
     const response = await firstValueFrom(
-      this.http.get<
-        | ApiResponse<{ vocabulary: VocabularyDetail; entries: VocabularyEntry[] }>
-        | { vocabulary: VocabularyDetail; entries: VocabularyEntry[] }
-      >(url, this.getJsonRequestOptions())
+      this.http.get<ApiResponse<{ vocabulary: VocabularyDetail; entries: VocabularyEntry[] }> | { vocabulary: VocabularyDetail; entries: VocabularyEntry[] }>(
+        url,
+        this.getJsonRequestOptions()
+      )
     );
     return this.unwrap<{ vocabulary: VocabularyDetail; entries: VocabularyEntry[] }>(response);
   }
 
   public async create(payload: VocabularyDetail): Promise<VocabularyDetail> {
     const url = `${this.brandingAndPortalUrl}/api/vocabulary`;
-    const response = await firstValueFrom(
-      this.http.post<ApiResponse<VocabularyDetail> | VocabularyDetail>(url, payload, this.getJsonRequestOptions())
-    );
+    const response = await firstValueFrom(this.http.post<ApiResponse<VocabularyDetail> | VocabularyDetail>(url, payload, this.getJsonRequestOptions()));
     return this.unwrap<VocabularyDetail>(response);
   }
 
   public async update(id: string, payload: Partial<VocabularyDetail>): Promise<VocabularyDetail> {
     const url = `${this.brandingAndPortalUrl}/api/vocabulary/${id}`;
-    const response = await firstValueFrom(
-      this.http.put<ApiResponse<VocabularyDetail> | VocabularyDetail>(url, payload, this.getJsonRequestOptions())
-    );
+    const response = await firstValueFrom(this.http.put<ApiResponse<VocabularyDetail> | VocabularyDetail>(url, payload, this.getJsonRequestOptions()));
     return this.unwrap<VocabularyDetail>(response);
   }
 
@@ -277,25 +265,21 @@ export class VocabularyApiService extends HttpClientService {
   public async importRva(rvaId: string, versionId?: string): Promise<VocabularyDetail> {
     const url = `${this.brandingAndPortalUrl}/api/vocabulary/import`;
     const response = await firstValueFrom(
-      this.http.post<ApiResponse<VocabularyDetail> | VocabularyDetail>(
-        url,
-        { rvaId, versionId },
-        this.getJsonRequestOptions()
-      )
+      this.http.post<ApiResponse<VocabularyDetail> | VocabularyDetail>(url, { rvaId, versionId }, this.getJsonRequestOptions())
     );
     return this.unwrap<VocabularyDetail>(response);
   }
 
-  public async sync(
-    id: string,
-    versionId?: string
-  ): Promise<{ created: number; updated: number; skipped: number; lastSyncedAt: string }> {
+  public async sync(id: string, versionId?: string): Promise<{ created: number; updated: number; skipped: number; lastSyncedAt: string }> {
     const url = `${this.brandingAndPortalUrl}/api/vocabulary/${id}/sync`;
     const response = await firstValueFrom(
       this.http.post<
-        | ApiResponse<{ created: number; updated: number; skipped: number; lastSyncedAt: string }>
-        | { created: number; updated: number; skipped: number; lastSyncedAt: string }
-      >(url, { versionId }, this.getJsonRequestOptions())
+        ApiResponse<{ created: number; updated: number; skipped: number; lastSyncedAt: string }> | { created: number; updated: number; skipped: number; lastSyncedAt: string }
+      >(
+        url,
+        { versionId },
+        this.getJsonRequestOptions()
+      )
     );
     return this.unwrap<{ created: number; updated: number; skipped: number; lastSyncedAt: string }>(response);
   }

@@ -44,7 +44,8 @@ import { ConfirmationDialogService } from './confirmation-dialog.service';
 import { RecordAuditModule } from '@researchdatabox/portal-ng-common';
 import { RecordAuditLauncherComponent } from './record-audit/record-audit-launcher.component';
 import { FormConflictPresenterComponent } from './component/form-conflict-presenter.component';
-import { ApplicationRef, ComponentRef } from '@angular/core';
+import { ApplicationRef, ComponentRef, CUSTOM_ELEMENTS_SCHEMA } from '@angular/core';
+import { GenerationProvenanceStoreService } from './generation/generation-provenance-store.service';
 import isSpy = jasmine.isSpy;
 
 // provide to test the same way as provided to browser
@@ -130,17 +131,14 @@ export async function createFormAndWaitForReady(
 
   // set the attributes on the nativeElement
   // this is necessary to properly initialise the form component
-  const props: FormComponentProps = Object.assign(
-    {},
-    {
-      oid: `oid-generated-${Date.now()}`,
-      recordType: 'rdmp',
-      editMode: true,
-      formName: 'default-1.0-draft',
-      downloadAndCreateOnInit: false,
-    },
-    formComponentProps
-  );
+  const props: FormComponentProps = {
+    oid: `oid-generated-${Date.now()}`,
+    recordType: 'rdmp',
+    editMode: true,
+    formName: 'default-1.0-draft',
+    downloadAndCreateOnInit: false,
+    ...formComponentProps,
+  };
 
   // Set the form component to not download the form config on init.
   // Each test will provide a form config.
@@ -189,10 +187,8 @@ export async function createFormAndWaitForReady(
     if (formComponent.debugState.isDebugEnabled() !== expectedDebugEnabled) {
       formComponent.debugState.isDebugEnabled.set(expectedDebugEnabled);
     }
-    // Rendering can start the lazy debug-panel import, which registers an Angular pending task.
     fixture.detectChanges();
     await fixture.whenStable();
-    fixture.detectChanges();
   }
 
   logFormTestHelper('createFormAndWaitForReady - finished', {
@@ -234,7 +230,7 @@ async function createTestBedModuleConfig(defaults: Record<string, any>, custom: 
 }
 
 export async function createTestbedModule(testConfig: CreateTestbedModuleArgs) {
-  const configService = getStubConfigService();
+  const configService = { ...getStubConfigService(), rootContext: '' };
   const translationService = getStubTranslationService();
   await TestBed.configureTestingModule({
     declarations: await createTestBedModuleConfig(
@@ -283,9 +279,23 @@ export async function createTestbedModule(testConfig: CreateTestbedModuleArgs) {
         FormComponentEventBus: FormComponentEventBus, // Provide the event bus service
         FormComponentFocusRequestCoordinator: FormComponentFocusRequestCoordinator,
         ConfirmationDialogService: ConfirmationDialogService,
+        GenerationProvenanceStoreService: {
+          provide: GenerationProvenanceStoreService,
+          useValue: {
+            byPointer: () => ({}),
+            clear: () => undefined,
+            load: async () => undefined,
+            markEdited: () => undefined,
+            markReviewed: async () => undefined,
+            setPending: () => undefined,
+          },
+        },
       },
       testConfig.providers ?? {}
     ),
+    // Feature children are declared by FormModule in production. Most focused
+    // form-field tests intentionally declare only the root/wrapper under test.
+    schemas: [CUSTOM_ELEMENTS_SCHEMA],
   }).compileComponents();
   return {
     configService: configService,

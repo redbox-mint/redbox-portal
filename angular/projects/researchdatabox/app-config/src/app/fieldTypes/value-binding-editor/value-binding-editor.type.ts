@@ -3,7 +3,7 @@ import { FieldType, FieldTypeConfig } from '@ngx-formly/core';
 import {
   FigshareCrosswalkApiService,
   FigshareCrosswalkOption,
-  FigshareLocalVocabularyOption,
+  FigshareLocalVocabularyOption
 } from '../../services/figshare-crosswalk-api.service';
 
 type BindingKind = 'path' | 'handlebars' | 'jsonata' | 'crosswalk';
@@ -24,119 +24,111 @@ interface ValueBindingValue {
 }
 
 const HUMAN_LABELS: Record<string, string> = {
-  doi: 'DOI',
-  url: 'URL',
-  contentUrl: 'Content URL',
-  publicationYear: 'Publication Year',
-  publisher: 'Publisher',
-  prefix: 'Prefix',
-  language: 'Language',
-  version: 'Version',
-  formats: 'Formats',
-  sizes: 'Sizes',
-  name: 'Name',
-  nameType: 'Name Type',
-  givenName: 'Given Name',
-  familyName: 'Family Name',
-  nameIdentifier: 'Name Identifier',
-  nameIdentifierScheme: 'Name ID Scheme',
-  schemeUri: 'Scheme URI',
-  affiliationIdentifier: 'Affiliation ID',
-  affiliationIdentifierScheme: 'Affiliation ID Scheme',
-  title: 'Title',
-  titleType: 'Title Type',
-  lang: 'Language',
-  subject: 'Subject',
-  subjectScheme: 'Subject Scheme',
-  valueUri: 'Value URI',
-  classificationCode: 'Classification Code',
-  date: 'Date',
-  dateType: 'Date Type',
-  dateInformation: 'Date Information',
-  identifier: 'Identifier',
-  identifierType: 'Identifier Type',
-  relatedIdentifier: 'Related Identifier',
-  relatedIdentifierType: 'Related ID Type',
-  relationType: 'Relation Type',
-  relatedMetadataScheme: 'Related Metadata Scheme',
-  schemeType: 'Scheme Type',
-  resourceTypeGeneral: 'Resource Type (General)',
-  resourceType: 'Resource Type',
-  rights: 'Rights',
-  rightsUri: 'Rights URI',
-  rightsIdentifier: 'Rights Identifier',
-  rightsIdentifierScheme: 'Rights ID Scheme',
-  description: 'Description',
-  descriptionType: 'Description Type',
-  ris: 'RIS',
-  bibtex: 'BibTeX',
-  citeproc: 'Citeproc',
-  schemaOrg: 'Schema.org',
-  contributorType: 'Contributor Type',
-  pointLongitude: 'Longitude',
-  pointLatitude: 'Latitude',
-  westBoundLongitude: 'West Longitude',
-  eastBoundLongitude: 'East Longitude',
-  southBoundLatitude: 'South Latitude',
-  northBoundLatitude: 'North Latitude',
-  geoLocationPlace: 'Place Name',
-  funderName: 'Funder Name',
-  funderIdentifier: 'Funder ID',
-  funderIdentifierType: 'Funder ID Type',
-  awardNumber: 'Award Number',
-  awardUri: 'Award URI',
-  awardTitle: 'Award Title',
-  relatedItemType: 'Related Item Type',
-  volume: 'Volume',
-  issue: 'Issue',
-  number: 'Number',
-  firstPage: 'First Page',
-  lastPage: 'Last Page',
-  edition: 'Edition',
+  doi: 'admin-config-binding-field-doi',
+  url: 'admin-config-binding-field-url',
+  contentUrl: 'admin-config-binding-field-contentUrl',
+  publicationYear: 'admin-config-binding-field-publicationYear',
+  publisher: 'admin-config-binding-field-publisher',
+  prefix: 'admin-config-binding-field-prefix',
+  language: 'admin-config-binding-field-language',
+  version: 'admin-config-binding-field-version',
+  formats: 'admin-config-binding-field-formats',
+  sizes: 'admin-config-binding-field-sizes',
+  name: 'admin-config-binding-field-name',
+  nameType: 'admin-config-binding-field-nameType',
+  givenName: 'admin-config-binding-field-givenName',
+  familyName: 'admin-config-binding-field-familyName',
+  nameIdentifier: 'admin-config-binding-field-nameIdentifier',
+  nameIdentifierScheme: 'admin-config-binding-field-nameIdentifierScheme',
+  schemeUri: 'admin-config-binding-field-schemeUri',
+  affiliationIdentifier: 'admin-config-binding-field-affiliationIdentifier',
+  affiliationIdentifierScheme: 'admin-config-binding-field-affiliationIdentifierScheme',
+  title: 'admin-config-binding-field-title',
+  titleType: 'admin-config-binding-field-titleType',
+  lang: 'admin-config-binding-field-lang',
+  subject: 'admin-config-binding-field-subject',
+  subjectScheme: 'admin-config-binding-field-subjectScheme',
+  valueUri: 'admin-config-binding-field-valueUri',
+  classificationCode: 'admin-config-binding-field-classificationCode',
+  date: 'admin-config-binding-field-date',
+  dateType: 'admin-config-binding-field-dateType',
+  dateInformation: 'admin-config-binding-field-dateInformation',
+  identifier: 'admin-config-binding-field-identifier',
+  identifierType: 'admin-config-binding-field-identifierType',
+  relatedIdentifier: 'admin-config-binding-field-relatedIdentifier',
+  relatedIdentifierType: 'admin-config-binding-field-relatedIdentifierType',
+  relationType: 'admin-config-binding-field-relationType',
+  relatedMetadataScheme: 'admin-config-binding-field-relatedMetadataScheme',
+  schemeType: 'admin-config-binding-field-schemeType',
+  resourceTypeGeneral: 'admin-config-binding-field-resourceTypeGeneral',
+  resourceType: 'admin-config-binding-field-resourceType',
+  rights: 'admin-config-binding-field-rights',
+  rightsUri: 'admin-config-binding-field-rightsUri',
+  rightsIdentifier: 'admin-config-binding-field-rightsIdentifier',
+  rightsIdentifierScheme: 'admin-config-binding-field-rightsIdentifierScheme',
+  description: 'admin-config-binding-field-description',
+  descriptionType: 'admin-config-binding-field-descriptionType',
+  ris: 'admin-config-binding-field-ris',
+  bibtex: 'admin-config-binding-field-bibtex',
+  citeproc: 'admin-config-binding-field-citeproc',
+  schemaOrg: 'admin-config-binding-field-schemaOrg',
+  contributorType: 'admin-config-binding-field-contributorType',
+  pointLongitude: 'admin-config-binding-field-pointLongitude',
+  pointLatitude: 'admin-config-binding-field-pointLatitude',
+  westBoundLongitude: 'admin-config-binding-field-westBoundLongitude',
+  eastBoundLongitude: 'admin-config-binding-field-eastBoundLongitude',
+  southBoundLatitude: 'admin-config-binding-field-southBoundLatitude',
+  northBoundLatitude: 'admin-config-binding-field-northBoundLatitude',
+  geoLocationPlace: 'admin-config-binding-field-geoLocationPlace',
+  funderName: 'admin-config-binding-field-funderName',
+  funderIdentifier: 'admin-config-binding-field-funderIdentifier',
+  funderIdentifierType: 'admin-config-binding-field-funderIdentifierType',
+  awardNumber: 'admin-config-binding-field-awardNumber',
+  awardUri: 'admin-config-binding-field-awardUri',
+  awardTitle: 'admin-config-binding-field-awardTitle',
+  relatedItemType: 'admin-config-binding-field-relatedItemType',
+  volume: 'admin-config-binding-field-volume',
+  issue: 'admin-config-binding-field-issue',
+  number: 'admin-config-binding-field-number',
+  firstPage: 'admin-config-binding-field-firstPage',
+  lastPage: 'admin-config-binding-field-lastPage',
+  edition: 'admin-config-binding-field-edition',
 };
 
 @Component({
   selector: 'formly-value-binding-editor-type',
   templateUrl: './value-binding-editor.type.html',
-  styles: [
-    `
-      .binding-card {
-        border-left: 3px solid #dee2e6;
-        transition:
-          border-color 0.2s,
-          box-shadow 0.2s;
-        border-radius: 4px;
-      }
-      .binding-card.configured {
-        border-left-color: #198754;
-      }
-      .binding-card.has-default-only {
-        border-left-color: #0d6efd;
-      }
-      .binding-header {
-        cursor: pointer;
-        user-select: none;
-        transition: background-color 0.15s;
-        border-radius: 4px;
-      }
-      .binding-header:hover {
-        background-color: rgba(0, 0, 0, 0.03);
-      }
-      .binding-source {
-        font-family: 'SFMono-Regular', Consolas, 'Liberation Mono', Menlo, monospace;
-        font-size: 0.8rem;
-      }
-      .binding-summary {
-        max-width: 400px;
-      }
-      .binding-badge {
-        font-size: 0.7rem;
-        font-weight: 500;
-      }
-    `,
-  ],
+  styles: [`
+    .binding-card {
+      border-left: 3px solid #dee2e6;
+      transition: border-color 0.2s, box-shadow 0.2s;
+      border-radius: 4px;
+    }
+    .binding-card.configured { border-left-color: #198754; }
+    .binding-card.has-default-only { border-left-color: #0d6efd; }
+    .binding-header {
+      width: 100%;
+      border: 0;
+      background: transparent;
+      color: inherit;
+      font: inherit;
+      text-align: left;
+      cursor: pointer;
+      user-select: none;
+      transition: background-color 0.15s;
+      border-radius: 4px;
+    }
+    .binding-header:hover { background-color: rgba(0,0,0,0.03); }
+    .binding-source {
+      font-size: inherit;
+    }
+    .binding-summary {
+      max-width: 400px;
+    }
+    .binding-badge { font-size: 0.7rem; font-weight: 500; }
+  `],
   changeDetection: ChangeDetectionStrategy.OnPush,
-  standalone: false,
+  standalone: false
 })
 export class ValueBindingEditorTypeComponent extends FieldType<FieldTypeConfig> implements OnInit {
   readonly simpleKinds: SimpleBindingKind[] = ['path', 'handlebars', 'jsonata'];
@@ -147,12 +139,8 @@ export class ValueBindingEditorTypeComponent extends FieldType<FieldTypeConfig> 
   vocabularies: FigshareLocalVocabularyOption[] = [];
   crosswalks: FigshareCrosswalkOption[] = [];
   private readonly crosswalksLoadingState = signal(false);
-  get crosswalksLoading(): boolean {
-    return this.crosswalksLoadingState();
-  }
-  set crosswalksLoading(value: boolean) {
-    this.crosswalksLoadingState.set(value);
-  }
+  get crosswalksLoading(): boolean { return this.crosswalksLoadingState(); }
+  set crosswalksLoading(value: boolean) { this.crosswalksLoadingState.set(value); }
   crosswalksLoadError = '';
   adminUrl = '';
 
@@ -171,7 +159,7 @@ export class ValueBindingEditorTypeComponent extends FieldType<FieldTypeConfig> 
 
   private async loadCrosswalkOptions(): Promise<void> {
     if (!this.crosswalkApi) {
-      this.crosswalksLoadError = 'Figshare crosswalk options are unavailable.';
+      this.crosswalksLoadError = 'admin-config-binding-crosswalks-unavailable';
       return;
     }
     this.crosswalksLoading = true;
@@ -182,7 +170,7 @@ export class ValueBindingEditorTypeComponent extends FieldType<FieldTypeConfig> 
       this.vocabularies = await this.crosswalkApi.listAllLocalVocabularies();
       this.crosswalks = await this.crosswalkApi.listAllApprovedCrosswalks();
     } catch (_err) {
-      this.crosswalksLoadError = 'Unable to load approved Figshare crosswalks.';
+      this.crosswalksLoadError = 'admin-config-binding-crosswalks-error';
     } finally {
       this.crosswalksLoading = false;
     }
@@ -202,7 +190,8 @@ export class ValueBindingEditorTypeComponent extends FieldType<FieldTypeConfig> 
    */
   get allowCrosswalk(): boolean {
     const props = (this.props ?? (this.field as { templateOptions?: Record<string, unknown> })?.templateOptions) as
-      Record<string, unknown> | undefined;
+      | Record<string, unknown>
+      | undefined;
     return props?.['allowCrosswalk'] === true;
   }
 
@@ -223,9 +212,9 @@ export class ValueBindingEditorTypeComponent extends FieldType<FieldTypeConfig> 
   private isSimpleConfigured(binding: ValueBindingValue | undefined): boolean {
     if (!binding) return false;
     const kind = binding.kind && binding.kind !== 'crosswalk' ? binding.kind : 'path';
-    if (kind === 'path') return !!binding.path?.trim();
-    if (kind === 'handlebars') return !!binding.template?.trim();
-    return !!binding.expression?.trim();
+    if (kind === 'path') return !!(binding.path?.trim());
+    if (kind === 'handlebars') return !!(binding.template?.trim());
+    return !!(binding.expression?.trim());
   }
 
   get crosswalkOptions(): FigshareCrosswalkOption[] {
@@ -233,38 +222,33 @@ export class ValueBindingEditorTypeComponent extends FieldType<FieldTypeConfig> 
     if (!vocabularyId) {
       return this.crosswalks;
     }
-    return this.crosswalks.filter(crosswalk => crosswalk.localVocabularyId === vocabularyId);
+    return this.crosswalks.filter((crosswalk) => crosswalk.localVocabularyId === vocabularyId);
   }
 
   get selectedCrosswalk(): FigshareCrosswalkOption | undefined {
-    return this.crosswalks.find(crosswalk => crosswalk.id === this.value.crosswalkId);
+    return this.crosswalks.find((crosswalk) => crosswalk.id === this.value.crosswalkId);
   }
 
   /** Mirrors the server-side gates so misconfiguration surfaces before a publish attempt. */
   get crosswalkValidationMessage(): string {
     if (this.kind !== 'crosswalk') return '';
-    if (!this.isSimpleConfigured(this.value.source)) return 'Configure the source binding that supplies the codes.';
-    if (!this.value.sourceVocabularyId) return 'Select a source vocabulary.';
-    if (!this.value.crosswalkId) return 'Select an approved crosswalk.';
+    if (!this.isSimpleConfigured(this.value.source)) return 'admin-config-binding-source-required';
+    if (!this.value.sourceVocabularyId) return 'admin-config-binding-vocabulary-required';
+    if (!this.value.crosswalkId) return 'admin-config-binding-crosswalk-required';
     if (this.crosswalksLoading || this.crosswalksLoadError) return '';
     const selected = this.selectedCrosswalk;
-    if (!selected) return 'The selected crosswalk is not available for this brand.';
-    if (selected.localVocabularyId !== this.value.sourceVocabularyId)
-      return 'The crosswalk maps a different local vocabulary.';
-    if (selected.approvedRevision == null) return 'Approve a mapping revision before selecting this crosswalk.';
+    if (!selected) return 'admin-config-binding-crosswalk-unavailable';
+    if (selected.localVocabularyId !== this.value.sourceVocabularyId) return 'admin-config-binding-vocabulary-mismatch';
+    if (selected.approvedRevision == null) return 'admin-config-binding-approval-required';
     return '';
   }
 
   get isConfigured(): boolean {
-    if (this.kind === 'path') return !!this.value.path?.trim();
-    if (this.kind === 'handlebars') return !!this.value.template?.trim();
-    if (this.kind === 'jsonata') return !!this.value.expression?.trim();
+    if (this.kind === 'path') return !!(this.value.path?.trim());
+    if (this.kind === 'handlebars') return !!(this.value.template?.trim());
+    if (this.kind === 'jsonata') return !!(this.value.expression?.trim());
     if (this.kind === 'crosswalk') {
-      return !!(
-        this.value.crosswalkId?.trim() &&
-        this.value.sourceVocabularyId?.trim() &&
-        this.isSimpleConfigured(this.value.source)
-      );
+      return !!(this.value.crosswalkId?.trim() && this.value.sourceVocabularyId?.trim() && this.isSimpleConfigured(this.value.source));
     }
     return false;
   }
@@ -283,10 +267,9 @@ export class ValueBindingEditorTypeComponent extends FieldType<FieldTypeConfig> 
   }
 
   get summarySource(): string {
-    const source =
-      this.kind === 'crosswalk'
-        ? `${this.simpleSummary(this.value.source)} \u21e2 ${this.value.outputs || 'categoryId'}`
-        : this.simpleSummary(this.value);
+    const source = this.kind === 'crosswalk'
+      ? `${this.simpleSummary(this.value.source)} \u21e2 ${this.value.outputs || 'categoryId'}`
+      : this.simpleSummary(this.value);
     return source.length > 60 ? source.substring(0, 57) + '\u2026' : source;
   }
 
@@ -318,7 +301,7 @@ export class ValueBindingEditorTypeComponent extends FieldType<FieldTypeConfig> 
               kind: previous.kind === 'crosswalk' ? 'path' : (previous.kind ?? 'path'),
               path: previous.path,
               template: previous.template,
-              expression: previous.expression,
+              expression: previous.expression
             };
         nextValue.outputs = nextValue.outputs || 'categoryId';
       } else {
@@ -333,7 +316,7 @@ export class ValueBindingEditorTypeComponent extends FieldType<FieldTypeConfig> 
     }
     // A crosswalk is only valid against its own local vocabulary.
     if (key === 'sourceVocabularyId') {
-      const selected = this.crosswalks.find(crosswalk => crosswalk.id === nextValue.crosswalkId);
+      const selected = this.crosswalks.find((crosswalk) => crosswalk.id === nextValue.crosswalkId);
       if (!value || (selected && selected.localVocabularyId !== value)) {
         nextValue.crosswalkId = '';
       }
@@ -382,7 +365,7 @@ export class ValueBindingEditorTypeComponent extends FieldType<FieldTypeConfig> 
     const kind = value?.kind || 'path';
     const nextValue: ValueBindingValue = {
       ...value,
-      kind,
+      kind
     };
 
     if (kind === 'path') {
@@ -452,7 +435,7 @@ export class ValueBindingEditorTypeComponent extends FieldType<FieldTypeConfig> 
       source: this.toSimpleModelValue(value.source ?? { kind: 'path' }),
       sourceVocabularyId: value.sourceVocabularyId ?? '',
       crosswalkId: value.crosswalkId ?? '',
-      outputs: value.outputs || 'categoryId',
+      outputs: value.outputs || 'categoryId'
     };
     if (hasText(value.defaultValue)) {
       next['defaultValue'] = value.defaultValue;
@@ -498,7 +481,8 @@ export class ValueBindingEditorTypeComponent extends FieldType<FieldTypeConfig> 
         defaultValue: next['defaultValue'] ?? '',
         sourceVocabularyId: next['sourceVocabularyId'] ?? '',
         crosswalkId: next['crosswalkId'] ?? '',
-        outputs: next['outputs'] ?? '',
+        // Output is absent for simple bindings; an empty string fails the enum validator.
+        outputs: next['outputs'],
         // Always a full shape so a partial patch cannot leave stale siblings behind.
         source: {
           kind: 'path',
@@ -506,14 +490,13 @@ export class ValueBindingEditorTypeComponent extends FieldType<FieldTypeConfig> 
           template: '',
           expression: '',
           defaultValue: '',
-          ...((next['source'] as Record<string, unknown> | undefined) ?? {}),
-        },
+          ...((next['source'] as Record<string, unknown> | undefined) ?? {})
+        }
       };
       const group = this.formControl as unknown as { contains?: (key: string) => boolean };
-      const patch: Record<string, unknown> =
-        typeof group.contains === 'function'
-          ? Object.fromEntries(Object.entries(desired).filter(([key]) => group.contains?.(key)))
-          : desired;
+      const patch: Record<string, unknown> = typeof group.contains === 'function'
+        ? Object.fromEntries(Object.entries(desired).filter(([key]) => group.contains?.(key)))
+        : desired;
       const control = this.formControl as {
         patchValue?: (val: unknown, options?: { emitEvent?: boolean; onlySelf?: boolean }) => void;
         setValue?: (val: unknown, options?: { emitEvent?: boolean; onlySelf?: boolean }) => void;

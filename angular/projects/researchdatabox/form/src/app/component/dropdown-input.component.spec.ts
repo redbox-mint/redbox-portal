@@ -72,14 +72,20 @@ describe('DropdownInputComponent', () => {
   it('renders the selected label read-only and includes its unchanged answer in the save payload', async () => {
     const config: FormConfigFrame = {
       name: 'readonly-dropdown',
-      componentDefinitions: [{
-        name: 'sector',
-        layout: { class: 'DefaultLayout', config: { label: 'Partner sector' } },
-        component: { class: 'DropdownInputComponent', config: {
-          label: 'Partner sector', options: [{ label: 'Industry', value: 'industry' }],
-        } },
-        model: { class: 'DropdownInputModel', config: { value: 'industry' } },
-      }],
+      componentDefinitions: [
+        {
+          name: 'sector',
+          layout: { class: 'DefaultLayout', config: { label: 'Partner sector' } },
+          component: {
+            class: 'DropdownInputComponent',
+            config: {
+              label: 'Partner sector',
+              options: [{ label: 'Industry', value: 'industry' }],
+            },
+          },
+          model: { class: 'DropdownInputModel', config: { value: 'industry' } },
+        },
+      ],
     };
     const { fixture, formComponent } = await createFormAndWaitForReady(config);
     const root = fixture.nativeElement as HTMLElement;
@@ -180,13 +186,21 @@ describe('DropdownInputComponent', () => {
   it('starts blank and emits the first real choice, changes, and clearing', async () => {
     const { fixture, formComponent } = await createFormAndWaitForReady({
       name: 'funding-dropdown',
-      componentDefinitions: [{
-        name: 'funding_body',
-        model: { class: 'DropdownInputModel', config: {} },
-        component: { class: 'DropdownInputComponent', config: {
-          options: [{ label: 'ARC', value: 'arc' }, { label: 'NHMRC', value: 'nhmrc' }],
-        } },
-      }],
+      componentDefinitions: [
+        {
+          name: 'funding_body',
+          model: { class: 'DropdownInputModel', config: {} },
+          component: {
+            class: 'DropdownInputComponent',
+            config: {
+              options: [
+                { label: 'ARC', value: 'arc' },
+                { label: 'NHMRC', value: 'nhmrc' },
+              ],
+            },
+          },
+        },
+      ],
     });
     const select = fixture.nativeElement.querySelector('select') as HTMLSelectElement;
     const control = formComponent.form!.get('funding_body')!;
@@ -209,14 +223,22 @@ describe('DropdownInputComponent', () => {
   it('renders the default answer projected by the server', async () => {
     const { fixture, formComponent } = await createFormAndWaitForReady({
       name: 'dropdown-with-default',
-      componentDefinitions: [{
-        name: 'funding_body',
-        // The server delivers a new record's default as the model value.
-        model: { class: 'DropdownInputModel', config: { value: 'nhmrc' } },
-        component: { class: 'DropdownInputComponent', config: {
-          options: [{ label: 'ARC', value: 'arc' }, { label: 'NHMRC', value: 'nhmrc' }],
-        } },
-      }],
+      componentDefinitions: [
+        {
+          name: 'funding_body',
+          // The server delivers a new record's default as the model value.
+          model: { class: 'DropdownInputModel', config: { value: 'nhmrc' } },
+          component: {
+            class: 'DropdownInputComponent',
+            config: {
+              options: [
+                { label: 'ARC', value: 'arc' },
+                { label: 'NHMRC', value: 'nhmrc' },
+              ],
+            },
+          },
+        },
+      ],
     });
     expect(fixture.nativeElement.querySelector('select').value).toBe('nhmrc');
     expect(formComponent.form!.get('funding_body')!.value).toBe('nhmrc');
@@ -310,22 +332,31 @@ describe('DropdownInputComponent', () => {
       model: { class: 'DropdownInputModel' as const, config: { value, validators: [{ class: 'required' }] } },
       layout: { class: 'DefaultLayout' as const, config: { label: 'Funding source' } },
     });
-    const { fixture, formComponent } = await createFormAndWaitForReady({
-      name: 'testing_dropdown_disabled_defaults',
-      componentDefinitions: [
-        selection('fresh', [disabled, enabled]),
-        selection('empty', [disabled]),
-        selection('historical', [disabled, enabled], 'retired'),
-        {
-          ...selection('optional', [disabled]),
-          model: { class: 'DropdownInputModel', config: { validators: [{ class: 'required', config: { required: false } }] } },
-        },
-      ],
-      enabledValidationGroups: ['all'],
-    }, {
-      oid: 'dropdown-defaults', recordType: 'rdmp', formName: 'testing_dropdown_disabled_defaults',
-      editMode: true, downloadAndCreateOnInit: false,
-    });
+    const { fixture, formComponent } = await createFormAndWaitForReady(
+      {
+        name: 'testing_dropdown_disabled_defaults',
+        componentDefinitions: [
+          selection('fresh', [disabled, enabled]),
+          selection('empty', [disabled]),
+          selection('historical', [disabled, enabled], 'retired'),
+          {
+            ...selection('optional', [disabled]),
+            model: {
+              class: 'DropdownInputModel',
+              config: { validators: [{ class: 'required', config: { required: false } }] },
+            },
+          },
+        ],
+        enabledValidationGroups: ['all'],
+      },
+      {
+        oid: 'dropdown-defaults',
+        recordType: 'rdmp',
+        formName: 'testing_dropdown_disabled_defaults',
+        editMode: true,
+        downloadAndCreateOnInit: false,
+      }
+    );
     const [fresh, empty, historical] = fixture.nativeElement.querySelectorAll('select') as HTMLSelectElement[];
     const labelId = fresh.getAttribute('aria-labelledby');
     expect(labelId).toBeTruthy();
@@ -360,18 +391,31 @@ describe('DropdownInputComponent', () => {
         all: { description: '', initialMembership: 'all' },
         suggestions: { description: '', initialMembership: 'none' },
       },
-      componentDefinitions: [{
-        name: 'source',
-        component: { class: 'DropdownInputComponent', config: {
-          placeholder: 'Choose a source', options: [{ value: 'source', label: 'Source' }],
-        } },
-        model: { class: 'DropdownInputModel', config: {
-          validators: [{ class: 'required', groups: { include: ['suggestions'], exclude: ['all'] } }],
-        } },
-      }, {
-        name: 'validationSuggestions',
-        component: { class: 'SuggestedValidationSummaryComponent', config: { enabledValidationGroups: ['suggestions'] } },
-      }],
+      componentDefinitions: [
+        {
+          name: 'source',
+          component: {
+            class: 'DropdownInputComponent',
+            config: {
+              placeholder: 'Choose a source',
+              options: [{ value: 'source', label: 'Source' }],
+            },
+          },
+          model: {
+            class: 'DropdownInputModel',
+            config: {
+              validators: [{ class: 'required', groups: { include: ['suggestions'], exclude: ['all'] } }],
+            },
+          },
+        },
+        {
+          name: 'validationSuggestions',
+          component: {
+            class: 'SuggestedValidationSummaryComponent',
+            config: { enabledValidationGroups: ['suggestions'] },
+          },
+        },
+      ],
     });
     expect(formComponent.form?.get('source')?.errors).toBeNull();
     const component = fixture.debugElement.query(By.directive(DropdownInputComponent)).componentInstance;

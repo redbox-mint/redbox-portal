@@ -18,36 +18,39 @@ export class RadioInputModel extends FormFieldModel<RadioInputModelValueType> {
   template: `
     @if (isVisible) {
       <ng-container *ngTemplateOutlet="getTemplateRef('before')" />
-      <fieldset [attr.aria-labelledby]="layoutLabelId"
-          [attr.aria-describedby]="layoutErrorDescription"
-          [attr.aria-label]="layoutLabelId ? null : (accessibleFieldLabel | i18next)">
-      @for (opt of options; track $index) {
-        <div class="form-check">
-          <input
-            type="radio"
-            class="form-check-input"
-            [attr.name]="this.getOptionName($index)"
-            [name]="this.getOptionName($index)"
-            [attr.value]="opt.value"
-            [value]="opt.value"
-            [checked]="isOptionSelected(opt.value)"
-            [attr.required]=\"isRequired ? '' : null\"
-            [attr.aria-required]="isRequired ? 'true' : null"
-            [attr.disabled]="isOptionDisabled(opt) ? true : null"
-            [id]="this.getOptionId(opt)"
-            [attr.id]="this.getOptionId(opt)"
-            (change)="onOptionChange(opt)"
-            [class.is-valid]="showValidState"
-            [attr.aria-invalid]="!isValid ? 'true' : null"
-                [attr.aria-describedby]="layoutErrorDescription"
-                [class.is-invalid]="!isValid"
-            [title]="tooltip | i18next"
-          />
-          <label class="form-check-label" [attr.for]="getOptionId(opt)">
-            {{ opt.label | i18next }}
-          </label>
-        </div>
-      }
+      <fieldset
+        [attr.aria-labelledby]="layoutLabelId"
+        [attr.aria-describedby]="layoutErrorDescription"
+        [attr.aria-label]="layoutLabelId ? null : (accessibleFieldLabel | i18next)"
+      >
+        @for (opt of options; track $index) {
+          <div class="form-check">
+            <input
+              type="radio"
+              class="form-check-input"
+              [attr.name]="this.getOptionName($index)"
+              [name]="this.getOptionName($index)"
+              [attr.value]="opt.value"
+              [value]="opt.value"
+              [checked]="isOptionSelected(opt.value)"
+              [attr.required]="isRequired ? '' : null"
+              [attr.aria-required]="isRequired ? 'true' : null"
+              [attr.disabled]="isOptionDisabled(opt) ? true : null"
+              [id]="this.getOptionId(opt)"
+              [attr.id]="this.getOptionId(opt)"
+              (change)="onOptionChange(opt)"
+              [class.is-valid]="showValidState"
+              [attr.aria-invalid]="!isValid ? 'true' : null"
+              [attr.aria-describedby]="layoutErrorDescription"
+              (blur)="formControl.markAsTouched()"
+              [class.is-invalid]="showInvalidState"
+              [title]="tooltip | i18next"
+            />
+            <label class="form-check-label" [attr.for]="getOptionId(opt)">
+              {{ opt.label | i18next }}
+            </label>
+          </div>
+        }
       </fieldset>
       <ng-container *ngTemplateOutlet="getTemplateRef('after')" />
     }

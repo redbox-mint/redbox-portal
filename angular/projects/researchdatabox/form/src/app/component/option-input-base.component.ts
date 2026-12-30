@@ -1,17 +1,21 @@
 import { FormFieldBaseComponent } from '@researchdatabox/portal-ng-common';
 import { FormControl } from '@angular/forms';
-import { FieldDefinitionFrame, hasOnlyDisabledChoices, isTypeFieldDefinitionName } from '@researchdatabox/sails-ng-common';
+import {
+  FieldDefinitionFrame,
+  hasOnlyDisabledChoices,
+  isTypeFieldDefinitionName,
+} from '@researchdatabox/sails-ng-common';
 import { get as _get } from 'lodash-es';
 
 type OptionInputConfig<TOption extends { value: string | number | boolean; disabled?: boolean }> = {
   options?: TOption[];
   tooltip?: string;
   placeholder?: string;
+  /** When set, options whose value is not listed are disabled. */
+  enabledOptionValues?: string[] | null;
 };
 
-export function trackRetiredChoices(
-  control: FormControl<unknown>, options: () => unknown, tree = false
-): void {
+export function trackRetiredChoices(control: FormControl<unknown>, options: () => unknown, tree = false): void {
   Object.defineProperty(control, 'isChoiceDisabled', {
     configurable: true,
     get: () => hasOnlyDisabledChoices(control.value, options(), tree),
@@ -84,7 +88,9 @@ export abstract class OptionInputBaseComponent<
   }
 
   public isOptionDisabled(option: TOption): boolean {
-    return this.isDisabled || this.isReadonly || option.disabled === true;
+    const enabled: unknown = _get(this.componentDefinition?.config, 'enabledOptionValues');
+    const notEnabled = Array.isArray(enabled) && !enabled.includes(option.value);
+    return this.isDisabled || this.isReadonly || option.disabled === true || notEnabled;
   }
 
   public getOptionId(opt: TOption): string {

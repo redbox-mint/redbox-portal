@@ -1,6 +1,11 @@
 module.exports = function (config) {
   const isCI = process.env.CI === 'true';
 
+  // The schema tests import the server's TypeScript sources. Its ESM imports use
+  // the emitted .js names even when the server has not been built yet.
+  const resolve = config.buildWebpack.compiler.options.resolve;
+  resolve.extensionAlias = { ...resolve.extensionAlias, '.js': ['.js', '.ts'] };
+
   config.set({
     basePath: './',
     frameworks: ['jasmine', '@angular-devkit/build-angular'],

@@ -57,12 +57,13 @@ export class FormEffects {
   private eventBus = inject(FormComponentEventBus);
   private logger = inject(LoggerService);
   /**
-   * Logs diagnostic information
-   * Per R11.4
-   */
+    * Logs diagnostic information
+    * Per R11.4
+    */
   private logDiagnostics(context: string, data: any): void {
     this.logger.debug(`[FormEffects] ${context}`, data);
   }
+
 
   /**
    * Load Initial Data Effect
@@ -208,6 +209,7 @@ export class FormEffects {
               operation: action.operation,
               targetStep: action.targetStep,
               closeOnSave: action.closeOnSave,
+              ...(action.focusTabOnCreate ? { focusTabOnCreate: action.focusTabOnCreate } : {}),
               redirectLocation: action.redirectLocation,
               redirectDelaySeconds: action.redirectDelaySeconds,
             })

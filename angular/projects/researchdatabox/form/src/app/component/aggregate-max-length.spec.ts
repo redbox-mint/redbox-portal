@@ -25,12 +25,10 @@ describe('Aggregate maximum-length form validation', () => {
     const row = (name: string) => new FormGroup({ person: new FormGroup({ name: new FormControl(name) }) });
     const control = new FormArray([row(' ab ')]);
     const service = TestBed.inject(FormService);
-    service.setValidators(control, [
-      {
-        class: 'aggregateMaxLength',
-        config: { maxLength: 6, valuePath: 'person.name', distinct: true },
-      },
-    ]);
+    service.setValidators(control, [{
+      class: 'aggregateMaxLength',
+      config: { maxLength: 6, valuePath: 'person.name', distinct: true },
+    }]);
     expect(control.valid).toBeTrue();
     control.push(row('cd'));
     expect(control.valid).toBeTrue(); // 'ab, cd': exactly six characters
@@ -72,18 +70,17 @@ describe('Aggregate maximum-length form validation', () => {
         { name: 'validation', component: { class: 'ValidationSummaryComponent' } },
       ],
     };
-    const { fixture, formComponent } = await createFormAndWaitForReady(config);
+    const { fixture, formComponent } = await createFormAndWaitForReady(config, { editMode: true });
     const element: HTMLElement = fixture.nativeElement;
     const repeatable = formComponent.componentDefArr[0].component as RepeatableComponent;
     const control = repeatable.model!.formControl!;
-    const fieldError = () =>
-      element.querySelector('redbox-field-error-summary [data-validation-error-class="aggregateMaxLength"]');
-    const summaryError = () =>
-      element.querySelector('.validation-summary-errors [data-validation-error-class="aggregateMaxLength"]');
+    const fieldError = () => element.querySelector('redbox-field-error-summary [data-validation-error-class="aggregateMaxLength"]');
+    const summaryError = () => element.querySelector('.validation-summary-errors [data-validation-error-class="aggregateMaxLength"]');
     const edit = async (index: number, value: string) => {
       const input = element.querySelectorAll<HTMLInputElement>('input[type="text"]')[index];
       input.value = value;
       input.dispatchEvent(new Event('input', { bubbles: true }));
+      input.dispatchEvent(new Event('blur'));
       await fixture.whenStable();
     };
 

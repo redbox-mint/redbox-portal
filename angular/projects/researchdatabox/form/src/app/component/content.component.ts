@@ -1,6 +1,18 @@
-import { afterRenderEffect, Component, ElementRef, inject, DestroyRef, Input, ChangeDetectionStrategy, signal, viewChild } from '@angular/core';
+import {
+  afterRenderEffect,
+  Component,
+  ElementRef,
+  inject,
+  DestroyRef,
+  Input,
+  ChangeDetectionStrategy,
+  signal,
+  viewChild,
+} from '@angular/core';
 import { DOCUMENT } from '@angular/common';
-import { Subscription } from 'rxjs';
+import { Subscription, merge, switchMap, timer, takeUntil, filter } from 'rxjs';
+import { FormComponentEventBus } from '../form-state/events/form-component-event-bus.service';
+import { FormComponentEventType } from '../form-state/events/form-component-event.types';
 import {
   FormFieldBaseComponent,
   HandlebarsTemplateService,
@@ -44,7 +56,8 @@ import {
   template: `
     @if (isVisible) {
       <ng-container *ngTemplateOutlet="getTemplateRef('before')" />
-      <span #renderedContent
+      <span
+        #renderedContent
         class="rb-form-content"
         [class.rb-form-rich-text-content]="isRichTextContent"
         [attr.aria-busy]="isContentLoading()"
@@ -73,9 +86,13 @@ export class ContentComponent extends FormFieldBaseComponent<string> {
     html.innerHTML = value;
     let removed = false;
     for (const heading of html.content.querySelectorAll('h1, h2, h3, h4, h5, h6')) {
-      if (heading.textContent?.trim() || heading.getAttribute('aria-label')?.trim() ||
-          heading.getAttribute('aria-labelledby')?.trim() ||
-          [...heading.querySelectorAll('img[alt]')].some(image => image.getAttribute('alt')?.trim())) continue;
+      if (
+        heading.textContent?.trim() ||
+        heading.getAttribute('aria-label')?.trim() ||
+        heading.getAttribute('aria-labelledby')?.trim() ||
+        [...heading.querySelectorAll('img[alt]')].some(image => image.getAttribute('alt')?.trim())
+      )
+        continue;
       heading.remove();
       removed = true;
     }
@@ -85,6 +102,16 @@ export class ContentComponent extends FormFieldBaseComponent<string> {
   public readonly isContentLoading = signal(false);
   private renderVersion = 0;
   private readonly contentDestroyRef = inject(DestroyRef);
+  private contentInitialization?: Promise<void>;
+  private renderContent?: () => void;
+  private contentDestroyed = false;
+  private readonly contentEventBus = inject(FormComponentEventBus);
+
+  protected async refreshContent(): Promise<void> {
+    await this.contentInitialization;
+    if (!this.contentDestroyed) this.renderContent?.();
+  }
+
   protected formValueChangesSub?: Subscription;
   protected formBindTimeoutId?: ReturnType<typeof setTimeout>;
 
@@ -106,14 +133,26 @@ export class ContentComponent extends FormFieldBaseComponent<string> {
       const content = this.renderedContent()?.nativeElement;
       const definition = this.formFieldCompMapEntry?.compConfigJson as FormComponentDefinitionOutline | undefined;
       const original = definition?.previewDefinition?.componentClass;
-      if (!content || !definition || !original || !this.getFormComponent.previewMode || this.getFormComponent.editMode()) return;
+      if (
+        !content ||
+        !definition ||
+        !original ||
+        !this.getFormComponent.previewMode ||
+        this.getFormComponent.editMode()
+      )
+        return;
       // The compiled form has already been filtered to View and can omit its mode constraints.
-      if (original === ContentComponentName &&
-          !formVisibilityBinding({ ...definition, constraints: { allowModes: ['view'] } }, [])) return;
+      if (
+        original === ContentComponentName &&
+        !formVisibilityBinding({ ...definition, constraints: { allowModes: ['view'] } }, [])
+      )
+        return;
 
       this.contentValue(); // Recheck focusability whenever the rendered answer changes.
       const selector = '[class*="rb-preview-definition-"]';
-      const values = [...content.querySelectorAll<HTMLElement>(selector)].filter(value => !value.querySelector(selector));
+      const values = [...content.querySelectorAll<HTMLElement>(selector)].filter(
+        value => !value.querySelector(selector)
+      );
       const heading = content.querySelector<HTMLElement>(':scope > :is(h1, h2, h3, h4, h5, h6):only-child');
       if ((values.length || heading) && content.hasAttribute('data-preview-read-only-value')) {
         content.removeAttribute('data-preview-read-only-value');
@@ -133,10 +172,16 @@ export class ContentComponent extends FormFieldBaseComponent<string> {
   }
 
   protected override async initData(): Promise<void> {
+    this.contentInitialization = this.initializeContent();
+    await this.contentInitialization;
+  }
+
+  private async initializeContent(): Promise<void> {
     const version = ++this.renderVersion;
     this.formValueChangesSub?.unsubscribe();
     if (this.formBindTimeoutId) clearTimeout(this.formBindTimeoutId);
     this.isContentLoading.set(false);
+
     const config = this.componentDefinition?.config as ContentFieldComponentConfig;
 
     const template = config?.template ?? '';
@@ -158,7 +203,8 @@ export class ContentComponent extends FormFieldBaseComponent<string> {
         'config',
         'template',
       ];
-      const source = (this.formFieldCompMapEntry?.compConfigJson as FormComponentDefinitionOutline | undefined)?.previewDefinition;
+      const source = (this.formFieldCompMapEntry?.compConfigJson as FormComponentDefinitionOutline | undefined)
+        ?.previewDefinition;
       const reportFailure = () => {
         if (source) this.getFormComponent.reportPreviewFailure(source.templatePointer ?? source.pointer, true);
       };
@@ -174,6 +220,7 @@ export class ContentComponent extends FormFieldBaseComponent<string> {
           const extra = { libraries: { handlebars: handlebarsTemplate } };
           this.content = compiledItems.evaluate(templateLineagePath, context, extra)?.toString() ?? '';
         };
+        this.renderContent = () => renderTemplate(this.getFormComponent.form?.getRawValue?.() ?? {});
         const initialForm = this.getFormComponent.form;
         renderTemplate(initialForm?.getRawValue?.() ?? initialForm?.value ?? {});
 
@@ -200,7 +247,21 @@ export class ContentComponent extends FormFieldBaseComponent<string> {
           };
           update();
           this.formValueChangesSub?.unsubscribe();
-          this.formValueChangesSub = form.valueChanges.subscribe(update);
+          // Expression/behaviour writes can notify only the leaf control. Their
+          // field events still reach us even when root valueChanges stays silent.
+          // Batch silent field writes, cancelling their queued refresh when the
+          // root emits and renders synchronously instead.
+          this.formValueChangesSub = merge(
+            form.valueChanges,
+            this.contentEventBus.select$(FormComponentEventType.FIELD_VALUE_CHANGED).pipe(
+              filter(
+                event => event.formScopeId === this.getFormComponent.eventScopeId && event.isCurrent?.() !== false
+              ),
+              switchMap(() => timer(0).pipe(takeUntil(form.valueChanges)))
+            )
+          ).subscribe(() => {
+            if (!this.contentDestroyed) update();
+          });
         };
 
         bindRenderToForm();
@@ -244,13 +305,15 @@ export class ContentComponent extends FormFieldBaseComponent<string> {
   ): Record<string, unknown> {
     const runtimeContext = this.getRuntimeTemplateContext();
     return {
-      content: config?.content ?? '',
-      formData,
+      content: structuredClone(config?.content ?? ''),
+      formData: structuredClone(formData),
       translationService: this.translationService,
       branding: runtimeContext.branding,
       portal: runtimeContext.portal,
       oid: runtimeContext.oid,
-      workflow: this.formComponent.formConfigMeta['workflow'] ?? {},
+      runtimeContext: this.getFormComponent.getExpressionRuntimeContext(),
+      requestParams: structuredClone(this.getFormComponent.requestParams()),
+      workflow: structuredClone(this.formComponent.formConfigMeta['workflow'] ?? {}),
       outputFormat: config?.outputFormat,
     };
   }
@@ -278,6 +341,8 @@ export class ContentComponent extends FormFieldBaseComponent<string> {
 
   ngOnDestroy(): void {
     this.renderVersion++;
+    this.contentDestroyed = true;
+    this.renderContent = undefined;
     if (this.formBindTimeoutId) {
       clearTimeout(this.formBindTimeoutId);
     }

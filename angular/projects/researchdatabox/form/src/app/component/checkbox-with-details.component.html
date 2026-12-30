@@ -21,7 +21,7 @@
             [name]="groupId"
             [checked]="!!row"
             [disabled]="optionDisabled(option)"
-            [attr.aria-invalid]="!isValid ? 'true' : null"
+            [attr.aria-invalid]="showInvalidState ? 'true' : null"
             (change)="toggle(option, $any($event.target).checked)"
             (blur)="model.formControl?.markAsTouched()"
           />

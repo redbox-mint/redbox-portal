@@ -5,18 +5,15 @@ import {
   ViewChild,
   TemplateRef,
   ComponentRef,
-  inject,
   ChangeDetectionStrategy,
 } from '@angular/core';
 import { FormBaseWrapperComponent } from './base-wrapper.component';
 import {
   FieldLayoutDefinitionFrame,
-  FormValidatorComponentErrors,
   FormFieldComponentStatus,
   InlineLayoutName,
 } from '@researchdatabox/sails-ng-common';
 import { FormFieldBaseComponent, FormFieldCompMapEntry } from '@researchdatabox/portal-ng-common';
-import { FormService } from '../form.service';
 
 /**
  * Inline Form Component Layout
@@ -46,30 +43,44 @@ import { FormService } from '../form.service';
       <div class="rb-form-inline-layout">
         @if (getStringProperty('label') && isVisible) {
           <div class="rb-form-inline-layout__row">
-            <div class="form-label mb-0 d-inline-block flex-shrink-0 rb-form-inline-label">
-              <span [attr.id]="layoutLabelId"
-                [innerHtml]="getStringProperty('label') | i18next" [title]="tooltip | i18next"></span>
-              @if (isRequired) {
-                <span class="form-field-required-indicator" [innerHTML]="getStringProperty('labelRequiredStr')"></span>
-              }
+            <div class="form-label mb-0 d-inline-block flex-shrink-0">
+              <label class="rb-form-inline-label" [attr.for]="labelableControlId">
+                <span
+                  [attr.id]="layoutLabelId"
+                  [innerHtml]="getStringProperty('label') | i18next"
+                  [title]="tooltip | i18next"
+                ></span>
+                @if (isRequired) {
+                  <span
+                    class="form-field-required-indicator"
+                    [innerHTML]="getStringProperty('labelRequiredStr')"
+                  ></span>
+                }
+              </label>
               @if (getStringProperty('helpText')) {
                 <button
                   type="button"
                   class="btn btn-default"
                   (click)="toggleHelpTextVisibility()"
                   [attr.aria-label]="'help' | i18next"
-                [attr.aria-labelledby]="layoutLabelId && helpId ? helpId + '-caption ' + layoutLabelId : null"
-                [attr.aria-expanded]="helpTextVisible"
-                [attr.aria-controls]="helpId"
+                  [attr.aria-labelledby]="layoutLabelId && helpId ? helpId + '-caption ' + layoutLabelId : null"
+                  [attr.aria-expanded]="helpTextVisible"
+                  [attr.aria-controls]="helpId"
                 >
                   <span class="glyphicon glyphicon-question-sign" aria-hidden="true"></span>
-                <span class="visually-hidden" [attr.id]="helpId ? helpId + '-caption' : null">{{ 'help' | i18next }}</span>
+                  <span class="visually-hidden" [attr.id]="helpId ? helpId + '-caption' : null">{{
+                    'help' | i18next
+                  }}</span>
                 </button>
               }
             </div>
             @if (getStringProperty('helpText')) {
-              <span class="help-block" [attr.id]="helpId" [hidden]="!helpTextVisible"
-              [innerHtml]="getStringProperty('helpText') | i18next"></span>
+              <span
+                class="help-block"
+                [attr.id]="helpId"
+                [hidden]="!helpTextVisible"
+                [innerHtml]="getStringProperty('helpText') | i18next"
+              ></span>
             }
           </div>
         }
@@ -80,10 +91,9 @@ import { FormService } from '../form.service';
       <!-- instead of rendering the 'before' and 'after' templates around the componentContainer, we supply named templates so the component can render these as it sees fit -->
       <ng-template #beforeComponentTemplate> </ng-template>
       <ng-template #afterComponentTemplate>
-        @if (isVisible) {
-          @let componentValidationList = getFormValidatorComponentErrors;
+        @if (isVisible && formComponent.editMode()) {
           <redbox-field-error-summary
-            [errors]="componentValidationList"
+            [errors]="visibleValidationErrors ?? []"
             [fieldName]="componentName"
             [errorId]="layoutErrorId"
           ></redbox-field-error-summary>
@@ -108,8 +118,6 @@ export class InlineLayoutComponent<ValueType> extends FormFieldBaseComponent<Val
   beforeComponentTemplate!: TemplateRef<any>;
   @ViewChild('afterComponentTemplate', { read: TemplateRef, static: false })
   afterComponentTemplate!: TemplateRef<any>;
-
-  private formService = inject(FormService);
 
   // wrapperComponentRef!: ComponentRef<FormFieldBaseComponent<unknown>>;
   wrapperComponentRef!: ComponentRef<FormBaseWrapperComponent<ValueType>>;
@@ -139,6 +147,7 @@ export class InlineLayoutComponent<ValueType> extends FormFieldBaseComponent<Val
       this.name = this.formFieldCompMapEntry?.compConfigJson?.layout?.name;
     }
 
+    this.helpTextVisibleOnInit = this.getBooleanProperty('helpTextVisibleOnInit', false);
     if (this.helpTextVisibleOnInit) {
       this.setHelpTextVisibleOnInit();
     }
@@ -192,10 +201,6 @@ export class InlineLayoutComponent<ValueType> extends FormFieldBaseComponent<Val
 
   private setHelpTextVisibleOnInit() {
     this.helpTextVisible = true;
-  }
-
-  protected get getFormValidatorComponentErrors(): FormValidatorComponentErrors[] {
-    return this.formService.getFormValidatorComponentErrors(this.model?.formControl);
   }
 
   protected get componentName() {

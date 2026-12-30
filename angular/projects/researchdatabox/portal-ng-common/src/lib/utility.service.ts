@@ -39,7 +39,7 @@ import {
 import { DateTime } from 'luxon';
 import { Initable } from './initable.interface';
 import { LoggerService } from './logger.service';
-import { guessType } from '@researchdatabox/sails-ng-common';
+import { guessType } from '@researchdatabox/sails-ng-common/runtime';
 /**
  * Utility service...
  *

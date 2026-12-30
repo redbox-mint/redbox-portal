@@ -12,7 +12,9 @@ import { createFormRedirectRequestedEvent } from '../form-state';
     @if (isVisible) {
       <ng-container *ngTemplateOutlet="getTemplateRef('before')" />
       <div class="rb-form-cancel-button">
-        <button #actionButton data-preview-action
+        <button
+          #actionButton
+          data-preview-action
           type="button"
           [class]="buttonCssClasses"
           (click)="cancel(actionButton)"

@@ -1,0 +1,16 @@
+.panel.panel-default {
+  border: 0;
+  border-radius: 0.5rem;
+  overflow: hidden;
+  margin-bottom: 1rem;
+}
+
+.panel-heading .btn {
+  font-weight: 600;
+  padding: 1rem 1.25rem !important;
+  transition: background-color 0.2s ease;
+}
+
+.panel-toggle-icon {
+  margin-right: 0.5rem;
+}

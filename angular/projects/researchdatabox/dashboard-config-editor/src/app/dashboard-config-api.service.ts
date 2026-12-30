@@ -53,6 +53,8 @@ export interface DashboardTableConfig {
 
 /** Complete, independent settings for one workflow stage or view step. */
 export interface DashboardSettings {
+  /** Optional page size; omission preserves the legacy 10 rows per page. */
+  rowsPerPage?: 10 | 25 | 50 | 100;
   searchable: boolean;
   showStageTitle: boolean;
   tableConfig: {
@@ -67,7 +69,8 @@ export interface DashboardSettings {
 }
 
 export type DashboardTarget =
-  { kind: 'workflow'; recordType: string; stage: string } | { kind: 'view'; view: string; step: string };
+  | { kind: 'workflow'; recordType: string; stage: string }
+  | { kind: 'view'; view: string; step: string };
 
 export interface DashboardTargetInfo {
   target: DashboardTarget;
@@ -160,23 +163,18 @@ export function isKnownFieldPath(catalogue: DashboardFieldCatalogue | null | und
   if (!catalogue || catalogue.status === 'unavailable' || !trimmed) {
     return true;
   }
-  if (SYSTEM_ROOTS.some(root => trimmed === root || trimmed.startsWith(`${root}.`))) {
+  if (SYSTEM_ROOTS.some((root) => trimmed === root || trimmed.startsWith(`${root}.`))) {
     return true;
   }
-  if (catalogue.fields.some(f => f.path === trimmed || f.path.startsWith(`${trimmed}.`))) {
+  if (catalogue.fields.some((f) => f.path === trimmed || f.path.startsWith(`${trimmed}.`))) {
     return true;
   }
-  return catalogue.openPrefixes.some(prefix => trimmed === prefix || trimmed.startsWith(`${prefix}.`));
+  return catalogue.openPrefixes.some((prefix) => trimmed === prefix || trimmed.startsWith(`${prefix}.`));
 }
 
 /** Error carrying the server's typed code and structured details (findings, revision). */
 export class DashboardConfigApiError extends Error {
-  constructor(
-    message: string,
-    public readonly status: number,
-    public readonly code: string,
-    public readonly details: Record<string, any>
-  ) {
+  constructor(message: string, public readonly status: number, public readonly code: string, public readonly details: Record<string, any>) {
     super(message);
   }
 }
@@ -205,7 +203,7 @@ export class DashboardConfigApiService extends HttpClientService {
       responseType: 'json',
       observe: 'body',
       context: this.httpContext,
-      headers: new HttpHeaders({ 'X-ReDBox-Api-Version': '2.0' }),
+      headers: new HttpHeaders({ 'X-ReDBox-Api-Version': '2.0' })
     };
   }
 
@@ -227,115 +225,47 @@ export class DashboardConfigApiService extends HttpClientService {
     } catch (error) {
       if (error instanceof HttpErrorResponse) {
         const body = error.error ?? {};
-        const first = Array.isArray(body.errors) ? (body.errors[0] ?? {}) : {};
+        const first = Array.isArray(body.errors) ? body.errors[0] ?? {} : {};
         const message = first.detail || first.title || error.message || 'Request failed.';
-        throw new DashboardConfigApiError(message, error.status, first.code || String(error.status), {
-          ...(body.meta ?? {}),
-          ...(first.meta ?? {}),
-        });
+        throw new DashboardConfigApiError(message, error.status, first.code || String(error.status), { ...(body.meta ?? {}), ...(first.meta ?? {}) });
       }
       throw error;
     }
   }
 
   async getTargets(): Promise<{ targets: DashboardTargetInfo[]; catalogueFingerprint: string }> {
-    return this.request(
-      firstValueFrom(
-        this.http.get<ApiResponse<{ targets: DashboardTargetInfo[]; catalogueFingerprint: string }>>(
-          this.url('/targets'),
-          this.options()
-        )
-      )
-    );
+    return this.request(firstValueFrom(this.http.get<ApiResponse<{ targets: DashboardTargetInfo[]; catalogueFingerprint: string }>>(this.url('/targets'), this.options())));
   }
 
   async getSettings(target: DashboardTarget): Promise<DashboardTargetSettings> {
-    return this.request(
-      firstValueFrom(
-        this.http.get<ApiResponse<DashboardTargetSettings>>(this.url(this.targetPath(target)), this.options())
-      )
-    );
+    return this.request(firstValueFrom(this.http.get<ApiResponse<DashboardTargetSettings>>(this.url(this.targetPath(target)), this.options())));
   }
 
   async getFields(target: DashboardTarget): Promise<DashboardFieldCatalogue> {
-    return this.request(
-      firstValueFrom(
-        this.http.get<ApiResponse<DashboardFieldCatalogue>>(
-          this.url(`${this.targetPath(target)}/fields`),
-          this.options()
-        )
-      )
-    );
+    return this.request(firstValueFrom(this.http.get<ApiResponse<DashboardFieldCatalogue>>(this.url(`${this.targetPath(target)}/fields`), this.options())));
   }
 
-  async validate(
-    target: DashboardTarget,
-    expectedRevision: number,
-    settings: DashboardSettings
-  ): Promise<DashboardValidationResult> {
-    return this.request(
-      firstValueFrom(
-        this.http.post<ApiResponse<DashboardValidationResult>>(
-          this.url('/validate'),
-          { target, expectedRevision, settings },
-          this.options()
-        )
-      )
-    );
+  async validate(target: DashboardTarget, expectedRevision: number, settings: DashboardSettings): Promise<DashboardValidationResult> {
+    return this.request(firstValueFrom(this.http.post<ApiResponse<DashboardValidationResult>>(this.url('/validate'), { target, expectedRevision, settings }, this.options())));
   }
 
-  async save(
-    target: DashboardTarget,
-    body: {
-      expectedRevision: number;
-      settings: DashboardSettings;
-      validationFingerprint?: string;
-      acknowledgedWarningIds?: string[];
-    }
-  ): Promise<DashboardTargetSettings> {
-    return this.request(
-      firstValueFrom(
-        this.http.put<ApiResponse<DashboardTargetSettings>>(this.url(this.targetPath(target)), body, this.options())
-      )
-    );
+  async save(target: DashboardTarget, body: { expectedRevision: number; settings: DashboardSettings; validationFingerprint?: string; acknowledgedWarningIds?: string[] }): Promise<DashboardTargetSettings> {
+    return this.request(firstValueFrom(this.http.put<ApiResponse<DashboardTargetSettings>>(this.url(this.targetPath(target)), body, this.options())));
   }
 
-  async previewCopy(
-    source: DashboardTarget,
-    destinations: DashboardTarget[],
-    groups: DashboardCopySelection[]
-  ): Promise<DashboardCopyPreview> {
-    return this.request(
-      firstValueFrom(
-        this.http.post<ApiResponse<DashboardCopyPreview>>(
-          this.url('/copy/preview'),
-          { source, destinations, groups },
-          this.options()
-        )
-      )
-    );
+  async previewCopy(source: DashboardTarget, destinations: DashboardTarget[], groups: DashboardCopySelection[]): Promise<DashboardCopyPreview> {
+    return this.request(firstValueFrom(this.http.post<ApiResponse<DashboardCopyPreview>>(this.url('/copy/preview'), { source, destinations, groups }, this.options())));
   }
 
-  async applyCopy(
-    preview: DashboardCopyPreview,
-    acknowledgedWarningIds: string[]
-  ): Promise<{ updated: number; revision: number }> {
+  async applyCopy(preview: DashboardCopyPreview, acknowledgedWarningIds: string[]): Promise<{ updated: number; revision: number }> {
     const body = {
       source: preview.source,
       destinations: preview.destinations,
       groups: preview.groups,
       expectedRevision: preview.expectedRevision,
       previewFingerprint: preview.previewFingerprint,
-      acknowledgedWarningIds,
+      acknowledgedWarningIds
     };
-    return this.request(
-      firstValueFrom(
-        this.http.post<ApiResponse<{ updated: number; revision: number }>>(
-          this.url('/copy/apply'),
-          body,
-          this.options()
-        )
-      )
-    );
+    return this.request(firstValueFrom(this.http.post<ApiResponse<{ updated: number; revision: number }>>(this.url('/copy/apply'), body, this.options())));
   }
 }

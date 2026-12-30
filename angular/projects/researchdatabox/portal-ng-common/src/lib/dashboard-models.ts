@@ -56,7 +56,7 @@ export declare class FormatRules {
 export declare class DashboardConfig {
   [key: string]: {
     formatRules: FormatRules;
-  };
+  }
 }
 /**
  * Independent dashboard settings for one workflow stage or dashboard-view step.
@@ -92,13 +92,7 @@ export interface DashboardSettingsRuleSet {
 }
 
 export interface DashboardSettingsFormatRules {
-  filterBy?: {
-    filterBase?: 'user' | 'record';
-    filterBaseFieldOrValue?: string;
-    filterField?: string;
-    filterMode?: string;
-    [extra: string]: unknown;
-  };
+  filterBy?: { filterBase?: 'user' | 'record'; filterBaseFieldOrValue?: string; filterField?: string; filterMode?: string; [extra: string]: unknown };
   queryFilters?: { [recordType: string]: QueryFilter[] };
   sortBy?: string;
   groupBy?: string;
@@ -107,6 +101,8 @@ export interface DashboardSettingsFormatRules {
 }
 
 export interface DashboardSettings {
+  /** Optional page size; omission preserves the legacy 10 rows per page. */
+  rowsPerPage?: 10 | 25 | 50 | 100;
   searchable: boolean;
   showStageTitle: boolean;
   tableConfig: {

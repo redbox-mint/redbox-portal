@@ -1,3 +1,11 @@
+import { QueryAssistanceModule } from '../query-assistance.module';
+import {
+  TranslationService as AssistanceTranslationService,
+  FieldTreeComponent,
+  SchemaTargetSelectorComponent,
+} from '@researchdatabox/portal-ng-common';
+import { of } from 'rxjs';
+import type { RelatedRecordFilterDefinition } from '@researchdatabox/sails-ng-common';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { Pipe, PipeTransform } from '@angular/core';
 import { FormsModule } from '@angular/forms';
@@ -17,7 +25,13 @@ describe('RelatedFilterEditorComponent', () => {
   beforeEach(async () => {
     await TestBed.configureTestingModule({
       declarations: [RelatedFilterEditorComponent, I18NextPipeStub],
-      imports: [FormsModule],
+      providers: [
+        {
+          provide: AssistanceTranslationService,
+          useValue: { t: (v: string) => v, isInitializing: () => false, translationChanges$: of(undefined) },
+        },
+      ],
+      imports: [QueryAssistanceModule, FieldTreeComponent, SchemaTargetSelectorComponent, FormsModule],
     }).compileComponents();
 
     fixture = TestBed.createComponent(RelatedFilterEditorComponent);
@@ -38,6 +52,27 @@ describe('RelatedFilterEditorComponent', () => {
     });
     expect(component.filters.length).toBe(1);
     expect(component.filters[0].collectionName).toBe('c1');
+  });
+
+  it('preserves relation-based filters without legacy collection or join fields when editing their query', () => {
+    const relationFilter: RelatedRecordFilterDefinition = {
+      rootRecordType: 'rdmp', relationId: 'projects', mongoQuery: { status: 'active' },
+    };
+    component.relatedRecordFilters = [relationFilter];
+    component.ngOnChanges({ relatedRecordFilters: {
+      currentValue: component.relatedRecordFilters, previousValue: undefined,
+      firstChange: true, isFirstChange: () => true,
+    } });
+    let emitted: RelatedRecordFilterDefinition[] | undefined;
+    component.relatedRecordFiltersChange.subscribe(value => { emitted = value; });
+    fixture.detectChanges();
+    component.onMongoQueryJsonChange(component.filters[0], '{"status":"complete"}');
+    expect(emitted).toEqual([{ ...relationFilter, mongoQuery: { status: 'complete' } }]);
+    expect(Object.hasOwn(emitted![0], 'collectionName')).toBeFalse();
+    expect(Object.hasOwn(emitted![0], 'localField')).toBeFalse();
+    expect(Object.hasOwn(emitted![0], 'foreignField')).toBeFalse();
+    component.addFilter();
+    expect(emitted?.[0]).toEqual({ ...relationFilter, mongoQuery: { status: 'complete' } });
   });
 
   it('ignores change if same reference as last emitted', () => {
@@ -215,4 +250,23 @@ describe('RelatedFilterEditorComponent', () => {
       })
     ).toBe(7);
   });
+  it('provides button disclosures with separate removal and uniquely labelled fields', () => {
+    component.relatedRecordFilters = [{ collectionName: 'one', localField: 'a', foreignField: 'b', mongoQuery: {} }, { collectionName: 'two', localField: 'c', foreignField: 'd', mongoQuery: {} }];
+    component.ngOnChanges({ relatedRecordFilters: { currentValue: component.relatedRecordFilters, previousValue: undefined, firstChange: true, isFirstChange: () => true } });
+    fixture.detectChanges();
+    const buttons = fixture.nativeElement.querySelectorAll('button[aria-expanded]') as NodeListOf<HTMLButtonElement>;
+    expect(buttons.length).toBe(2);
+    expect(buttons[0].getAttribute('aria-expanded')).toBe('false');
+    buttons[0].click();
+    fixture.detectChanges();
+    expect(buttons[0].getAttribute('aria-expanded')).toBe('true');
+    expect(fixture.nativeElement.querySelector('#' + buttons[0].getAttribute('aria-controls'))).not.toBeNull();
+    const controls = Array.from(fixture.nativeElement.querySelectorAll('input,select,textarea')) as HTMLInputElement[];
+    expect(new Set(controls.map(control => control.id)).size).toBe(controls.length);
+    for (const control of controls) {
+      expect(control.id).toBeTruthy();
+      expect(control.labels?.length).toBeGreaterThan(0);
+    }
+  });
+
 });

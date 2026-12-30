@@ -30,10 +30,8 @@ describe('CsrfInterceptor', () => {
   let httpClient: any;
   beforeEach(function () {
     configService = {
-      isInitializing: function () {
-        return false;
-      },
-      csrfToken: 'very-secure-token',
+      isInitializing: function() { return false; },
+      csrfToken: 'very-secure-token'
     };
 
     TestBed.configureTestingModule({
@@ -42,14 +40,14 @@ describe('CsrfInterceptor', () => {
         CsrfInterceptor,
         {
           provide: ConfigService,
-          useValue: configService,
+          useValue: configService
         },
         {
           provide: HTTP_INTERCEPTORS,
           useClass: CsrfInterceptor,
-          multi: true,
-        },
-      ],
+          multi: true
+        }
+      ]
     });
     httpTestingController = TestBed.inject(HttpTestingController);
     interceptor = TestBed.inject(CsrfInterceptor);
@@ -63,10 +61,8 @@ describe('CsrfInterceptor', () => {
   it('when CSRF Token is set, should insert the csrf header, etc.', () => {
     const httpContext = new HttpContext();
     httpContext.set(RB_HTTP_INTERCEPTOR_AUTH_CSRF, configService.csrfToken);
-    httpClient.get('/any-url', { context: httpContext }).subscribe(
-      () => {},
-      () => {}
-    );
+    httpClient.get('/any-url', {context: httpContext}).subscribe(() => {
+    }, () => {});
 
     const req = httpTestingController.expectOne('/any-url');
     expect(req.request.headers.get('X-CSRF-Token')).toBe(configService.csrfToken);
@@ -74,12 +70,19 @@ describe('CsrfInterceptor', () => {
     expect(req.request.headers.get('Content-Type')).toBe('application/json;charset=utf-8');
   });
 
+  it('uses a refreshed token for existing opted-in contexts after rotation', () => {
+    const context = new HttpContext().set(RB_HTTP_INTERCEPTOR_AUTH_CSRF, 'old');
+    configService.csrfToken = 'rotated';
+    httpClient.get('/rotated', { context }).subscribe();
+    const request = httpTestingController.expectOne('/rotated');
+    expect(request.request.headers.get('X-CSRF-Token')).toBe('rotated');
+    request.flush({});
+  });
+
   it('when CSRF Token is not set, should not insert the csrf header, but insert the rest', () => {
     const httpContext = new HttpContext();
-    httpClient.get('/any-url', { context: httpContext }).subscribe(
-      () => {},
-      () => {}
-    );
+    httpClient.get('/any-url', {context: httpContext}).subscribe(() => {
+    }, () => {});
 
     const req = httpTestingController.expectOne('/any-url');
     expect(req.request.headers.get('X-CSRF-Token')).toBeNull();
@@ -91,4 +94,5 @@ describe('CsrfInterceptor', () => {
     // After every test, assert that there are no more pending requests.
     httpTestingController.verify();
   });
+
 });

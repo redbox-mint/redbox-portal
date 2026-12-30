@@ -1,4 +1,5 @@
 import { get as _get } from 'lodash-es';
+import { FormResetEvent } from '@angular/forms';
 import { FormComponentEventBus } from './form-component-event-bus.service';
 import {
   FormComponentEventType,
@@ -11,7 +12,7 @@ import { FormComponentEventBaseConsumer } from './form-component-base-event-cons
 import { FormComponentEventBindingOptions } from './form-component-base-event-producer-consumer';
 import { FormExpressionsConfigFrame } from '@researchdatabox/sails-ng-common';
 import { setControlValue } from '../custom-set-value.control';
-import { FormFieldModel } from '@researchdatabox/portal-ng-common';
+import {FormFieldModel} from "@researchdatabox/portal-ng-common";
 
 /**
  * Consumes `field.item.selected` events from the `FormComponentEventBus`.
@@ -30,7 +31,10 @@ export class FormComponentItemSelectEventConsumer extends FormComponentEventBase
     FormComponentEventType.FIELD_ITEM_SELECTED;
 
   private onItemSelect?: { rawPath: string; clearValue?: unknown };
-  private ownPointer?: string;
+  private get ownPointer(): string | undefined {
+    return this.options?.definition?.lineagePaths?.angularComponentsJsonPointer;
+  }
+  private selectionRevision = 0;
 
   constructor(eventBus: FormComponentEventBus) {
     super(eventBus);
@@ -43,7 +47,9 @@ export class FormComponentItemSelectEventConsumer extends FormComponentEventBase
   override bind(options: FormComponentEventBindingOptions): void {
     this.destroy();
     this.options = options;
-    this.formComp = options.formComponent;
+    // Wrappers supply the form through the inherited setter before binding.
+    // Retain it when the binding only supplies the field definition.
+    this.formComp = options.formComponent ?? this.formComp;
 
     const config = options.definition?.compConfigJson?.component?.config;
     this.onItemSelect = config?.onItemSelect;
@@ -51,7 +57,6 @@ export class FormComponentItemSelectEventConsumer extends FormComponentEventBase
       return;
     }
 
-    this.ownPointer = options.definition?.lineagePaths?.angularComponentsJsonPointer;
     if (!this.ownPointer) {
       this.logDebug(
         'FormComponentItemSelectEventConsumer: No JSON pointer available. Item select events will not be consumed.'
@@ -60,14 +65,18 @@ export class FormComponentItemSelectEventConsumer extends FormComponentEventBase
     }
 
     // Model is optional for some components
-    const model: FormFieldModel<unknown> | undefined = options.definition?.model ?? options.component?.model;
+    const model:  FormFieldModel<unknown> | undefined = options.definition?.model ?? options.component?.model;
     if (!model || !model?.formControl) {
-      this.logDebug(
-        `FormComponentItemSelectEventConsumer: No model or no form control found for component '${options.component?.formFieldConfigName()}'. Item select may or may not be properly consumed.`,
-        options.definition
-      );
+      this.logDebug(`FormComponentItemSelectEventConsumer: No model or no form control found for component '${options.component?.formFieldConfigName()}'. Item select may or may not be properly consumed.`, options.definition);
     } else {
       this.model = model;
+      // A reset can occur after the silent write but before its awaited setter
+      // completes. Loaded values must retain their pristine/untouched state.
+      this.subscriptions.set('model.reset', model.formControl.events.subscribe(event => {
+        if (event instanceof FormResetEvent) {
+          this.selectionRevision += 1;
+        }
+      }));
     }
 
     const sub = this.eventBus
@@ -78,6 +87,11 @@ export class FormComponentItemSelectEventConsumer extends FormComponentEventBase
         }
       });
     this.subscriptions.set('field.item.selected', sub);
+  }
+
+  override destroy(): void {
+    this.selectionRevision += 1;
+    super.destroy();
   }
 
   /**
@@ -102,6 +116,7 @@ export class FormComponentItemSelectEventConsumer extends FormComponentEventBase
     if (!control || !this.onItemSelect) {
       return;
     }
+    const revision = ++this.selectionRevision;
     const parentControl = control.parent;
     const previousParentValue = parentControl ? this.cloneEventValue(parentControl.value) : undefined;
 
@@ -109,6 +124,9 @@ export class FormComponentItemSelectEventConsumer extends FormComponentEventBase
 
     if (event.selectedItem === null || event.selectedItem === undefined) {
       await setControlValue(control, clearValue, { emitEvent: false });
+      if (revision !== this.selectionRevision) {
+        return;
+      }
       control.markAsDirty();
       control.markAsTouched();
       this.publishParentValueChanged(previousParentValue);
@@ -131,6 +149,9 @@ export class FormComponentItemSelectEventConsumer extends FormComponentEventBase
     }
 
     await setControlValue(control, resolved, { emitEvent: false });
+    if (revision !== this.selectionRevision) {
+      return;
+    }
     control.markAsDirty();
     control.markAsTouched();
     this.publishParentValueChanged(previousParentValue);
@@ -157,6 +178,7 @@ export class FormComponentItemSelectEventConsumer extends FormComponentEventBase
     const nextValue = this.cloneEventValue(parentControl.value);
     const scopedEvent = createFieldValueChangedEvent({
       fieldId: parentPointer,
+      formScopeId: this.formComponent?.eventScopeId,
       value: nextValue,
       previousValue: previousValue === undefined ? undefined : this.cloneEventValue(previousValue),
       sourceId: parentPointer,
@@ -180,15 +202,16 @@ export class FormComponentItemSelectEventConsumer extends FormComponentEventBase
    * form configs that rely on item selection only affecting adjacent fields.
    */
   private isSiblingEvent(event: FieldItemSelectedEvent): boolean {
-    if (!this.ownPointer || !event.fieldId) {
+    const ownPointer = this.ownPointer;
+    if (!ownPointer || !event.fieldId) {
       return false;
     }
     // Don't consume events from self
-    if (event.fieldId === this.ownPointer) {
+    if (event.fieldId === ownPointer) {
       return false;
     }
     const eventParent = this.getParentPointer(event.fieldId);
-    const ownParent = this.getParentPointer(this.ownPointer);
+    const ownParent = this.getParentPointer(ownPointer);
     if (eventParent === null || ownParent === null) {
       return false;
     }

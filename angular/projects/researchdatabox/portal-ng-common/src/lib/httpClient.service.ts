@@ -27,6 +27,7 @@ import { ConfigService } from './config.service';
 import { UtilityService } from './utility.service';
 import { RB_HTTP_INTERCEPTOR_AUTH_CSRF } from './csrf.interceptor';
 
+
 /**
  * Convenience base class for services that use HTTP client.
  *
@@ -58,11 +59,11 @@ export class HttpClientService implements Service {
   ) {
     this.initSubject = new Subject();
     if (_isEmpty(this.rootContext)) {
-      this.rootContext = '';
+      this.rootContext = ""
     }
-    this.baseUrl = '';
-    this.brandingAndPortalUrl = '';
-    this.baseUrlWithContext = '';
+    this.baseUrl = "";
+    this.brandingAndPortalUrl = "";
+    this.baseUrlWithContext = "";
   }
 
   /**
@@ -84,15 +85,15 @@ export class HttpClientService implements Service {
    * @returns itself
    */
   public async waitForInit(): Promise<any> {
-    if (!this.isInitializing()) {
-      return this;
-    }
+    // Re-read config after explicit recovery instead of retaining a stale session.
     await this.utilService.waitForDependencies([this.configService]);
     this.config = await this.configService.getConfig();
     this.baseUrl = this.config.baseUrl;
     this.brandingAndPortalUrl = `${this.baseUrl}${this.rootContext}/${this.config.branding}/${this.config.portal}`;
     this.baseUrlWithContext = `${this.baseUrl}${this.rootContext}`;
-    this.httpContext = new HttpContext();
+    // Retain CSRF opt-in and other request context across configuration reloads.
+    // The interceptor resolves opted-in requests against the current token.
+    this.httpContext ??= new HttpContext();
     return this;
   }
   /**

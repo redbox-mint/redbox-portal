@@ -15,7 +15,15 @@ export interface ListApiResponse<T> {
   records: T[];
 }
 
+export interface HarvestRunStatistics {
+  runsLast7Days: number;
+  failedLast7Days: number;
+  runningNow: number;
+  lastSuccessfulRun: { completedAt: string; sourceName: string } | null;
+}
+
 export interface HarvestRunSummary {
+  historyRetention?: { prunedAt: string; successfulDays: number; failedDays: number; complete: boolean };
   id?: string;
   sourceRunId: string;
   brandId?: string;
@@ -94,7 +102,9 @@ export interface HarvestRunAggregateCounts {
 export interface HarvestRunDetail {
   run: HarvestRunSummary;
   chunks: HarvestRunChunkSummary[];
+  chunksTotal: number;
   events: HarvestRunEvent[];
+  eventsTotal: number;
   aggregateCounts: HarvestRunAggregateCounts;
 }
 
@@ -109,6 +119,7 @@ export interface HarvestRunListQuery {
 }
 
 export interface HarvestRunEventsQuery {
+  chunkId?: string;
   outcome?: string;
   operation?: string;
   harvestId?: string;
@@ -140,36 +151,53 @@ export class HarvestRunApiService extends HttpClientService {
     return this.brandingAndPortalUrl;
   }
 
+  public async getStatistics(): Promise<HarvestRunStatistics> {
+    await this.waitForInit();
+    const response = await firstValueFrom(this.http.get<MaybeWrapped<HarvestRunStatistics>>(
+      this.apiUrl('/summary'), this.getJsonRequestOptions()
+    ));
+    return this.unwrap(response);
+  }
+
   public async listRuns(query: HarvestRunListQuery = {}): Promise<ListApiResponse<HarvestRunSummary>> {
     await this.waitForInit();
-    const response = await firstValueFrom(
-      this.http.get<MaybeWrapped<ListApiResponse<HarvestRunSummary>>>(this.apiUrl(), {
+    const response = await firstValueFrom(this.http.get<MaybeWrapped<ListApiResponse<HarvestRunSummary>>>(
+      this.apiUrl(),
+      {
         ...this.getJsonRequestOptions(),
-        params: this.toHttpParams(query),
-      })
-    );
+        params: this.toHttpParams(query)
+      }
+    ));
     return this.normalizeList(this.unwrap(response));
   }
 
   public async getRun(id: string): Promise<HarvestRunDetail> {
     await this.waitForInit();
-    const response = await firstValueFrom(
-      this.http.get<MaybeWrapped<HarvestRunDetail>>(
-        this.apiUrl(`/${encodeURIComponent(id)}`),
-        this.getJsonRequestOptions()
-      )
-    );
+    const response = await firstValueFrom(this.http.get<MaybeWrapped<HarvestRunDetail>>(
+      this.apiUrl(`/${encodeURIComponent(id)}`),
+      this.getJsonRequestOptions()
+    ));
     return this.unwrap(response);
+  }
+
+  public async listRunChunks(id: string, page: number, pageSize: number): Promise<ListApiResponse<HarvestRunChunkSummary>> {
+    await this.waitForInit();
+    const response = await firstValueFrom(this.http.get<MaybeWrapped<ListApiResponse<HarvestRunChunkSummary>>>(
+      this.apiUrl(`/${encodeURIComponent(id)}/chunks`),
+      { ...this.getJsonRequestOptions(), params: this.toHttpParams({ page, pageSize }) }
+    ));
+    return this.normalizeList(this.unwrap(response));
   }
 
   public async listRunEvents(id: string, query: HarvestRunEventsQuery = {}): Promise<ListApiResponse<HarvestRunEvent>> {
     await this.waitForInit();
-    const response = await firstValueFrom(
-      this.http.get<MaybeWrapped<ListApiResponse<HarvestRunEvent>>>(this.apiUrl(`/${encodeURIComponent(id)}/events`), {
+    const response = await firstValueFrom(this.http.get<MaybeWrapped<ListApiResponse<HarvestRunEvent>>>(
+      this.apiUrl(`/${encodeURIComponent(id)}/events`),
+      {
         ...this.getJsonRequestOptions(),
-        params: this.toHttpParams(query),
-      })
-    );
+        params: this.toHttpParams(query)
+      }
+    ));
     return this.normalizeList(this.unwrap(response));
   }
 
@@ -180,7 +208,7 @@ export class HarvestRunApiService extends HttpClientService {
   private getJsonRequestOptions(): { responseType: 'json'; observe: 'body'; context: HttpContext } {
     return {
       ...(this.reqOptsJsonBodyOnly as { responseType: 'json'; observe: 'body' }),
-      context: this.httpContext,
+      context: this.httpContext
     };
   }
 
@@ -198,9 +226,9 @@ export class HarvestRunApiService extends HttpClientService {
       summary: {
         numFound: Number(response?.summary?.numFound ?? records.length),
         page: Number(response?.summary?.page ?? 1),
-        start: Number(response?.summary?.start ?? 0),
+        start: Number(response?.summary?.start ?? 0)
       },
-      records,
+      records
     };
   }
 

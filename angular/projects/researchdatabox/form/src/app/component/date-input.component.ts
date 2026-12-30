@@ -1,6 +1,16 @@
 import { FormControl, ValidatorFn } from '@angular/forms';
 import type { CustomSetValueControl } from '../form-state/custom-set-value.control';
-import { Component, DestroyRef, ElementRef, HostListener, Input, ViewChild, ViewEncapsulation, inject, ChangeDetectionStrategy } from '@angular/core';
+import {
+  Component,
+  DestroyRef,
+  ElementRef,
+  HostListener,
+  Input,
+  ViewChild,
+  ViewEncapsulation,
+  inject,
+  ChangeDetectionStrategy,
+} from '@angular/core';
 import {
   FormFieldBaseComponent,
   FormFieldCompMapEntry,
@@ -204,11 +214,12 @@ class DateInputFormControl extends FormControl<DateInputModelValueType> implemen
     if (this.utcPickerControl) return;
     // ngx-bootstrap shows UTC clock fields using local Date objects. Keep
     // those display values out of the control that supplies the save payload.
-    const picker = this.utcPickerControl = new FormControl(this.value);
+    const picker = (this.utcPickerControl = new FormControl(this.value));
     picker.valueChanges.subscribe(value => {
       const date = value instanceof Date ? DateTime.fromJSDate(value) : undefined;
-      this.setValue(date?.isValid ? date.setZone('utc', { keepLocalTime: true }).toJSDate() : value ?? null,
-        { emitModelToViewChange: false });
+      this.setValue(date?.isValid ? date.setZone('utc', { keepLocalTime: true }).toJSDate() : (value ?? null), {
+        emitModelToViewChange: false,
+      });
       if (picker.dirty) this.markAsDirty();
       if (picker.touched) this.markAsTouched();
     });
@@ -249,10 +260,36 @@ function normalizeCalendarDate(value: unknown): string | null | undefined {
 class CalendarDateFormControl extends FormControl<DateInputModelValueType> implements CustomSetValueControl {
   readonly pickerControl: FormControl<Date | null>;
   private readonly pickerValidator: ValidatorFn = () => this.pickerControl.errors;
+  private minimumDay: string | null = null;
+  private maximumDay: string | null = null;
+  private readonly boundsValidator: ValidatorFn = control => {
+    const day = normalizeCalendarDate(control.value);
+    if (!day) return null;
+    if (this.minimumDay && day < this.minimumDay) {
+      return {
+        dateMin: {
+          class: 'min',
+          message: '@validator-error-min',
+          params: { requiredThreshold: this.minimumDay, actual: day },
+        },
+      };
+    }
+    if (this.maximumDay && day > this.maximumDay) {
+      return {
+        dateMax: {
+          class: 'max',
+          message: '@validator-error-max',
+          params: { requiredThreshold: this.maximumDay, actual: day },
+        },
+      };
+    }
+    return null;
+  };
 
   constructor(value: string | null) {
     super(value);
     this.pickerControl = new FormControl(this.toPickerDate(value));
+    this.setValidators(null);
     this.pickerControl.valueChanges.subscribe(picked => {
       // Invalid typed text is handled by the component's blur parser.
       if (normalizeCalendarDate(picked) === undefined) return;
@@ -285,10 +322,23 @@ class CalendarDateFormControl extends FormControl<DateInputModelValueType> imple
     this.setValue(value, options);
   }
 
+  setDateBounds(minimum?: Date, maximum?: Date): void {
+    const minimumDay = normalizeCalendarDate(minimum) ?? null;
+    const maximumDay = normalizeCalendarDate(maximum) ?? null;
+    if (minimumDay === this.minimumDay && maximumDay === this.maximumDay) return;
+    this.minimumDay = minimumDay;
+    this.maximumDay = maximumDay;
+    // Notify control and ancestor subscribers, including async validation completion.
+    // The value-event producer suppresses unchanged answers; equivalent bounds above
+    // must also avoid restarting validation when picker options are refreshed.
+    this.updateValueAndValidity();
+  }
+
   override setValidators(validators: ValidatorFn | ValidatorFn[] | null): void {
     super.setValidators([
       ...(Array.isArray(validators) ? validators : validators ? [validators] : []),
       this.pickerValidator,
+      this.boundsValidator,
     ]);
   }
 }
@@ -323,6 +373,19 @@ export class DateInputModel extends FormFieldModel<DateInputModelValueType> {
     super.patchValue((normalizedValue ?? value) as DateInputModelValueType, opts);
   }
 
+  public setTimeValue(timeValue: string): void {
+    const control = this.formControl;
+    if (!this.enableTimePicker || !(control instanceof DateInputFormControl) || !(control.value instanceof Date))
+      return;
+
+    const day = DateTime.fromJSDate(control.value).toISODate();
+    const date = DateTime.fromISO(`${day}T${timeValue}:00.000`);
+    if (!date.isValid || date.toISODate() !== day || date.toMillis() === control.value.getTime()) return;
+
+    control.markAsDirty();
+    // The datepicker already displays this local day. Emit the change for validation and Save.
+    control.setValue(date.toJSDate(), { emitModelToViewChange: false });
+  }
 }
 
 let nextCalendarId = 0;
@@ -334,25 +397,52 @@ let nextCalendarId = 0;
       <ng-container *ngTemplateOutlet="getTemplateRef('before')" />
       <div [class.date-time-inputs]="enableTimePicker">
         <div class="input-group flex-nowrap">
-          @if (hasReadonlyLock) {
-            <input type="text" class="form-control date-input-width" readonly
-              [disabled]="formControl.disabled || isDisabled"
-              [value]="dateText"
+          @if (model?.dateOnly || hasReadonlyLock) {
+            <input
+              type="text"
+              class="form-control date-input-width"
+              bsDatepicker
+              triggers="manual"
+              [readonly]="isReadonly"
+              [isDisabled]="isReadonly || isDisabled"
+              (click)="toggleDatepicker()"
+              #dateInputEl
+              [bsConfig]="bsConfig"
+              [minDate]="bsConfig.minDate"
+              [maxDate]="bsConfig.maxDate"
+              [container]="'#' + calendarId"
+              [outsideEsc]="false"
+              (onShown)="onCalendarShown()"
+              (onHidden)="onCalendarHidden()"
+              [bsValue]="calendarPickerValue"
+              [disabled]="formControl.disabled"
               [attr.aria-labelledby]="layoutLabelId"
               [attr.aria-label]="layoutLabelId ? null : (accessibleFieldLabel | i18next)"
-              [attr.required]=\"isRequired ? '' : null\"
+              [attr.required]="isRequired ? '' : null"
               [attr.aria-required]="isRequired ? 'true' : null"
-              [attr.aria-invalid]="!isValid ? 'true' : null"
+              [attr.aria-invalid]="showInvalidState ? 'true' : null"
               [attr.aria-describedby]="layoutErrorDescription"
-              [class.is-valid]="showValidState" [class.is-invalid]="!isValid"
-              [title]="tooltip | i18next" [placeholder]="placeholder | i18next" />
+              [class.is-valid]="showValidState"
+              [class.is-invalid]="showInvalidState"
+              [title]="tooltip | i18next"
+              [placeholder]="placeholder | i18next"
+              (input)="model?.dateOnly && !isReadonly && formControl.markAsDirty()"
+              (blur)="onInputBlur($event)"
+              (bsValueChange)="onDatepickerValueChange($event)"
+            />
           } @else {
             <input
               type="text"
               class="form-control date-input-width"
               bsDatepicker
+              triggers="manual"
+              [readonly]="isReadonly"
+              [isDisabled]="isReadonly || isDisabled"
+              (click)="toggleDatepicker()"
               #dateInputEl
               [bsConfig]="bsConfig"
+              [minDate]="bsConfig.minDate"
+              [maxDate]="bsConfig.maxDate"
               [container]="'#' + calendarId"
               [outsideEsc]="false"
               (onShown)="onCalendarShown()"
@@ -360,38 +450,54 @@ let nextCalendarId = 0;
               [formControl]="inputControl"
               [attr.aria-labelledby]="layoutLabelId"
               [attr.aria-label]="layoutLabelId ? null : (accessibleFieldLabel | i18next)"
-              [attr.required]=\"isRequired ? '' : null\"
+              [attr.required]="isRequired ? '' : null"
               [attr.aria-required]="isRequired ? 'true' : null"
-              [attr.aria-invalid]="!isValid ? 'true' : null"
+              [attr.aria-invalid]="showInvalidState ? 'true' : null"
               [attr.aria-describedby]="layoutErrorDescription"
               [class.is-valid]="showValidState"
-              [class.is-invalid]="!isValid"
+              [class.is-invalid]="showInvalidState"
               [title]="tooltip | i18next"
               [placeholder]="placeholder | i18next"
-              (input)="model?.dateOnly && formControl.markAsDirty()"
+              (input)="model?.dateOnly && !isReadonly && formControl.markAsDirty()"
               (blur)="onInputBlur($event)"
               (bsValueChange)="onDatepickerValueChange($event)"
             />
           }
           <div class="input-group-append">
-            <button #calendarToggle type="button" class="btn btn-outline-secondary date-input-addon"
+            <button
+              #calendarToggle
+              type="button"
+              class="btn btn-outline-secondary date-input-addon"
               [disabled]="isReadonly || isDisabled"
               [attr.aria-label]="'form-open-date-calendar' | i18next: { field: (accessibleFieldLabel | i18next) }"
               [attr.aria-controls]="calendarId"
-              [attr.aria-expanded]="datepicker?.isOpen ?? false" (click)="toggleDatepicker()">
+              [attr.aria-expanded]="datepicker?.isOpen ?? false"
+              (click)="toggleDatepicker()"
+            >
               <i class="fa fa-calendar" aria-hidden="true"></i>
             </button>
           </div>
         </div>
         @if (enableTimePicker) {
-          <input type="time" class="form-control" [value]="timeText"
-            [readonly]="isReadonly" [disabled]="formControl.disabled || isDisabled"
+          <input
+            type="time"
+            class="form-control"
+            [value]="timeText"
+            [readonly]="isReadonly"
+            [disabled]="formControl.disabled || isDisabled"
             [attr.aria-label]="'form-date-time-label' | i18next: { field: (accessibleFieldLabel | i18next) }"
-            [attr.aria-describedby]="layoutErrorDescription" (change)="onTimeChange($event)" />
+            [attr.aria-describedby]="layoutErrorDescription"
+            (change)="onTimeChange($event)"
+          />
         }
       </div>
-      <div #calendar [id]="calendarId" class="rb-date-calendar"
-        (keydown)="onCalendarKeydown($event)" (mousedown)="onCalendarMouseDown()"></div>
+      <div
+        #calendar
+        [id]="calendarId"
+        class="rb-date-calendar"
+        (keydown)="onCalendarKeydown($event)"
+        (mousedown)="onCalendarMouseDown()"
+      ></div>
       <ng-container *ngTemplateOutlet="getTemplateRef('after')" />
     }
   `,
@@ -439,7 +545,15 @@ export class DateInputComponent extends FormFieldBaseComponent<DateInputModelVal
     return (control instanceof DateInputFormControl && control.utcPickerControl) || control;
   }
 
+  get calendarPickerValue(): Date | undefined {
+    const value = this.inputControl.value;
+    return value instanceof Date ? value : undefined;
+  }
+
   override ngAfterViewInit() {
+    // Model-to-view callbacks also run for silent writes and disabled changes.
+    this.formControl.registerOnChange(() => this.requestRender());
+    this.formControl.registerOnDisabledChange(() => this.requestRender());
     this.syncDateValue(this.formControl?.value);
     this.formControl.valueChanges.subscribe((value: DateInputModelValueType | string) => {
       this.syncDateValue(value);
@@ -462,6 +576,35 @@ export class DateInputComponent extends FormFieldBaseComponent<DateInputModelVal
       this.model.enableTimePicker =
         cfg.enableTimePicker ?? defaultConfig.enableTimePicker ?? this.enableTimePickerDefault;
     }
+    this.updatePickerConfig();
+  }
+
+  public override setProperty(name: string, value: unknown): void {
+    super.setProperty(name, value);
+    if (name === 'bsFullConfig' || name.startsWith('bsFullConfig.')) this.updatePickerConfig();
+  }
+
+  private updatePickerConfig(): void {
+    const config = (this.componentDefinition?.config as DateInputFieldComponentConfigFrame | undefined)?.bsFullConfig;
+    const bsFullConfig: any = { ...(config ?? {}) };
+    for (const name of ['minDate', 'maxDate']) {
+      const raw = bsFullConfig[name];
+      if (raw == null || raw === '') {
+        delete bsFullConfig[name];
+        continue;
+      }
+      // Do not let the JS Date fallback roll an invalid ISO bound into another month.
+      if (typeof raw === 'string' && /^\d{4}-\d{2}-\d{2}/.test(raw.trim()) && !DateTime.fromISO(raw.trim()).isValid) {
+        delete bsFullConfig[name];
+        continue;
+      }
+      const day = this.model?.dateOnly ? normalizeCalendarDate(raw) : null;
+      bsFullConfig[name] = this.model?.dateOnly
+        ? day
+          ? DateTime.fromISO(day).toJSDate()
+          : undefined
+        : (normalizeDateInputValue(raw, true) ?? undefined);
+    }
     // A fresh config on every render makes the datepicker rewrite the input
     // while the user is typing, before our blur handler can parse that text.
     const defaultPickerConfig = {
@@ -470,14 +613,17 @@ export class DateInputComponent extends FormFieldBaseComponent<DateInputModelVal
       containerClass: this.containerClass,
     };
     this.bsConfig = this.model?.dateOnly
-      ? { ...defaultPickerConfig, ...cfg.bsFullConfig, useUtc: false }
-      : !_isEmpty(cfg.bsFullConfig)
-        ? cfg.bsFullConfig!
+      ? { ...defaultPickerConfig, ...bsFullConfig, useUtc: false }
+      : !_isEmpty(bsFullConfig)
+        ? bsFullConfig!
         : defaultPickerConfig;
-    const placeholder = cfg.placeholder;
+    const placeholder = (this.componentDefinition?.config as DateInputFieldComponentConfigFrame | undefined)
+      ?.placeholder;
     const format = this.bsConfig.dateInputFormat ?? this.dateFormat;
-    this.placeholder = placeholder == null || /^(?:yyyy|mm|dd)(?:[./-](?:yyyy|mm|dd)){2}$/i.test(placeholder)
-      ? format.toLowerCase() : placeholder;
+    this.placeholder =
+      placeholder == null || /^(?:yyyy|mm|dd)(?:[./-](?:yyyy|mm|dd)){2}$/i.test(placeholder)
+        ? format.toLowerCase()
+        : placeholder;
     this.bsConfig = {
       ...this.bsConfig,
       customTodayClass: ['rb-date-today', this.bsConfig.customTodayClass].filter(Boolean).join(' '),
@@ -489,9 +635,12 @@ export class DateInputComponent extends FormFieldBaseComponent<DateInputModelVal
       !this.model?.dateOnly &&
       this.robustParsing &&
       !this.enableTimePicker &&
-      !cfg.bsFullConfig?.withTimepicker &&
-      !cfg.bsFullConfig?.initCurrentTime &&
-      cfg.bsFullConfig?.useUtc === undefined;
+      !bsFullConfig?.withTimepicker &&
+      !bsFullConfig?.initCurrentTime &&
+      bsFullConfig?.useUtc === undefined;
+    if (this.formControl instanceof CalendarDateFormControl) {
+      this.formControl.setDateBounds(bsFullConfig.minDate, bsFullConfig.maxDate);
+    }
   }
 
   onDateChange(dateValue: DateInputModelValueType) {
@@ -504,7 +653,12 @@ export class DateInputComponent extends FormFieldBaseComponent<DateInputModelVal
   }
 
   onDatepickerValueChange(dateValue: DateInputModelValueType): void {
+    if (this.isReadonly) return;
     if (this.model?.dateOnly) {
+      const day = normalizeCalendarDate(dateValue);
+      if (day !== undefined && day !== this.formControl.value) {
+        this.inputControl.setValue(dateValue);
+      }
       if (this.datepickerSelectionInProgress) this.requestFormDirty('datepicker.selection');
       this.datepickerSelectionInProgress = false;
       return;
@@ -555,10 +709,13 @@ export class DateInputComponent extends FormFieldBaseComponent<DateInputModelVal
   }
 
   private requestFormDirty(reason: string): void {
+    const control = this.formControl;
+    if (!control) return;
     this.eventBus.publish(
       createFormStatusDirtyRequestEvent({
         fieldId: this.formFieldConfigName() || undefined,
         sourceId: this.formFieldConfigName() || undefined,
+        control,
         reason,
       })
     );
@@ -599,7 +756,12 @@ export class DateInputComponent extends FormFieldBaseComponent<DateInputModelVal
     const value = control instanceof CalendarDateFormControl ? control.pickerControl.value : control.value;
     if (typeof value === 'string') return value;
     return value instanceof Date && !Number.isNaN(value.getTime())
-      ? formatDate(value, this.bsConfig.dateInputFormat ?? this.dateFormat, this.calendarLocale.currentLocale, this.bsConfig.useUtc)
+      ? formatDate(
+          value,
+          this.bsConfig.dateInputFormat ?? this.dateFormat,
+          this.calendarLocale.currentLocale,
+          this.bsConfig.useUtc
+        )
       : '';
   }
 
@@ -730,8 +892,13 @@ export class DateInputComponent extends FormFieldBaseComponent<DateInputModelVal
 
   @HostListener('focusout', ['$event'])
   closeCalendarWhenFocusLeaves(event: Event): void {
-    if (event instanceof FocusEvent && this.datepicker?.isOpen && event.relatedTarget instanceof Node &&
-        event.currentTarget instanceof HTMLElement && !event.currentTarget.contains(event.relatedTarget)) {
+    if (
+      event instanceof FocusEvent &&
+      this.datepicker?.isOpen &&
+      event.relatedTarget instanceof Node &&
+      event.currentTarget instanceof HTMLElement &&
+      !event.currentTarget.contains(event.relatedTarget)
+    ) {
       this.datepicker.hide();
     }
   }
@@ -765,14 +932,17 @@ export class DateInputComponent extends FormFieldBaseComponent<DateInputModelVal
     const firstCurrent = choices.find(choice => !choice.classList.contains('is-other-month'));
     const pendingFocus = this.calendarFocusOnRender;
     const nearest = pendingFocus === 'day' && days && !selected ? this.nearestCalendarDay(days, choices) : undefined;
-    const focus = choices.find(choice => choice === active) ?? selected ?? nearest ?? today ?? firstCurrent ?? choices[0];
+    const focus =
+      choices.find(choice => choice === active) ?? selected ?? nearest ?? today ?? firstCurrent ?? choices[0];
     for (const choice of choices) {
       choice.tabIndex = choice === focus ? 0 : -1;
     }
     if (pendingFocus) {
       const navigation = pendingFocus === 'previous' || pendingFocus === 'next';
-      const control = (navigation ? calendar.querySelector<HTMLElement>('button.' + pendingFocus + ':enabled') : focus)
-        ?? focus ?? calendar.querySelector<HTMLElement>('button.current:enabled');
+      const control =
+        (navigation ? calendar.querySelector<HTMLElement>('button.' + pendingFocus + ':enabled') : focus) ??
+        focus ??
+        calendar.querySelector<HTMLElement>('button.current:enabled');
       if (control) {
         this.calendarFocusOnRender = undefined;
         control.focus({ preventScroll: pendingFocus === 'opening' });
@@ -815,9 +985,11 @@ export class DateInputComponent extends FormFieldBaseComponent<DateInputModelVal
   private calendarChoices(): HTMLElement[] {
     const calendar = this.calendar!.nativeElement;
     const cell = 'td[role="gridcell"]:not(.disabled) > span:not(.disabled)';
-    return [...calendar.querySelectorAll<HTMLElement>(
-      cell + (this.bsConfig.selectFromOtherMonth ? '' : ':not(.is-other-month)')
-    )];
+    return [
+      ...calendar.querySelectorAll<HTMLElement>(
+        cell + (this.bsConfig.selectFromOtherMonth ? '' : ':not(.is-other-month)')
+      ),
+    ];
   }
 
   onCalendarKeydown(event: KeyboardEvent): void {
@@ -885,7 +1057,9 @@ export class DateInputComponent extends FormFieldBaseComponent<DateInputModelVal
   }
 
   public toggleDatepicker(): void {
-    if (this.isReadonly || this.isDisabled || !this.datepicker) return;
+    if (!this.datepicker) return;
+    this.datepicker.isDisabled = this.isReadonly || this.isDisabled;
+    if (this.datepicker.isDisabled) return;
     if (this.datepicker.isOpen) {
       this.datepicker.hide();
     } else {

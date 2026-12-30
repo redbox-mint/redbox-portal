@@ -3,10 +3,23 @@
   "compileOnSave": false,
   "compilerOptions": {
     "paths": {
-      "luxon": ["./node_modules/@types/luxon", "./node_modules/luxon/build/es6/luxon.mjs"],
-      "lodash-es": ["./node_modules/@types/lodash-es", "./node_modules/lodash-es/lodash.js"],
-      "@researchdatabox/portal-ng-common": ["./dist/researchdatabox/portal-ng-common"],
-      "@researchdatabox/portal-ng-form-custom": ["./dist/researchdatabox/portal-ng-form-custom"]
+      "@researchdatabox/portal-ng-common/figshare-admin": [
+        "./dist/researchdatabox/portal-ng-common/figshare-admin"
+      ],
+      "luxon": [
+        "./node_modules/@types/luxon",
+        "./node_modules/luxon/build/es6/luxon.mjs"
+      ],
+      "lodash-es": [
+        "./node_modules/@types/lodash-es",
+        "./node_modules/lodash-es/lodash.js"
+      ],
+      "@researchdatabox/portal-ng-common": [
+        "./dist/researchdatabox/portal-ng-common"
+      ],
+      "@researchdatabox/portal-ng-form-custom": [
+        "./dist/researchdatabox/portal-ng-form-custom"
+      ]
     },
     "rootDir": "./projects/researchdatabox",
     "outDir": "./dist/out-tsc",
@@ -27,7 +40,10 @@
     "module": "ES2022",
     "useDefineForClassFields": false,
     "skipLibCheck": true,
-    "lib": ["ES2022", "dom"]
+    "lib": [
+      "ES2022",
+      "dom"
+    ]
   },
   "angularCompilerOptions": {
     "enableI18nLegacyMessageIdFormat": false,

@@ -1,84 +1,399 @@
-@if (isReady) {
-  <div>
+@if (adminImportComponent === 'party-csv-import') {
+  <party-csv-import></party-csv-import>
+} @else {
+  @if (adminDashboard) {
+    @if (loadError) {
+      <div class="alert alert-danger" role="alert">
+        {{ loadError }}
+        <button
+          type="button"
+          class="btn btn-outline-secondary"
+          [disabled]="loadPending || isProcessingPageChange"
+          (click)="retryLoad()"
+        >
+          {{ 'admin-dashboard-retry' | i18next }}
+        </button>
+      </div>
+    }
     @if (settingsUnavailable) {
       <div class="alert alert-warning" role="alert">{{ 'dashboard-settings-unavailable' | i18next }}</div>
     }
-    <ng-container>
+    @if (isReady) {
       @for (workflowStep of workflowSteps; track getStepKey(workflowStep)) {
-        <div>
-          <div class="d-flex flex-row">
-            @if (workflowSteps.length > 1 && isStageTitleShown(getStepKey(workflowStep))) {
-              <div class="col-md-4">
-                <h2>{{ 'dashboard-heading' | i18next: {stage: getStepStageLabel(workflowStep), recordTypeName: typeLabel} }}</h2>
-              </div>
+        <div class="card rb-dashboard-panel" [attr.aria-busy]="getIsSearching(getStepKey(workflowStep))">
+          <div class="card-header">
+            @if (isStageTitleShown(getStepKey(workflowStep))) {
+              <h2>
+                @if (workflowSteps.length > 1) {
+                  {{
+                    'admin-dashboard-stage-records'
+                      | i18next: { stage: getStepStageLabel(workflowStep), recordType: typeLabel }
+                  }}
+                } @else {
+                  {{ adminPresentation.recordsKey || 'admin-dashboard-records' | i18next: { recordType: typeLabel } }}
+                }
+              </h2>
             }
-            @if (workflowSteps.length == 1 && isStageTitleShown(getStepKey(workflowStep))) {
-              <div class="col-md-4">
-                <h2>{{ 'dashboard-heading-one-step' | i18next: {recordTypeName: typeLabel} }}</h2>
-              </div>
-            }
-            @if (isSearchEnabled(getStepKey(workflowStep)) && ((records[getStepKey(workflowStep)]?.totalItems > 0) || (records[getStepKey(workflowStep)]?.totalItems <= 0 && getFilterSearchDisplayed(getStepKey(workflowStep))))) {
-              <div class="col-md-8">
-                <div class="d-flex flex-row mt-4">
-                  <button class="btn btn-primary dropdown-toggle" type='button' data-bs-toggle="dropdown" aria-expanded="false" >{{ 'dashboard-filter-by' | i18next: {field: getFilterFieldName(getStepKey(workflowStep))} }}</button>
-                  <ul class="dropdown-menu">
-                    @for (filter of getTextFilters(getStepKey(workflowStep)); track filter) {
-                      <li><a class="dropdown-item" href="#" (click)="setFilterField(getStepKey(workflowStep), filter, $event)">{{ 'dashboard-filter-by' | i18next: {field: filter.name} }}</a></li>
-                    }
-                    <li><hr class="dropdown-divider"></li>
-                    <li><a class="dropdown-item" href="#" (click)="resetFilterAndSearch(getStepKey(workflowStep), $event)">{{ 'record-search-reset' | i18next }}</a></li>
-                  </ul>
-                  <input type="text" class="form-control" [(ngModel)]="filterSearchString[getStepKey(workflowStep)]" placeholder="{{ 'record-search-basic-search-placeholder' | i18next}}" (keyup.enter)="filterChanged(getStepKey(workflowStep))" aria-describedby="basic-search-addon" autofocus>
-                  <button class="btn btn-primary" type='button' aria-expanded="false" [disabled]="getIsSearching(getStepKey(workflowStep)) || getFilterSearchString(getStepKey(workflowStep)) == ''" (click)="filterChanged(getStepKey(workflowStep))">{{ 'record-search-basic-search' | i18next }}</button>
-                </div>
-              </div>
-              <div class="col-md-4"></div>
-            }
+            <span role="status" aria-live="polite">{{
+              records[getStepKey(workflowStep)]?.totalItems || 0 | adminCount: adminPresentation.countItem || 'record'
+            }}</span>
           </div>
-          @if (records[getStepKey(workflowStep)] != null) {
-            <div>
-              @if (records[getStepKey(workflowStep)].totalItems <= 0) {
-                <div class="padding-bottom-10" >
-                  {{ 'no-records' | i18next: {stage: getStepStageLabel(workflowStep).toLowerCase(), recordTypeName: typeLabel.toLowerCase()} }}
+          @if (isSearchEnabled(getStepKey(workflowStep))) {
+            <form
+              class="rb-admin-filter-bar"
+              rbAdminAutoFilter
+              (rbAdminFilter)="filterChanged(getStepKey(workflowStep))"
+              (ngSubmit)="filterChanged(getStepKey(workflowStep))"
+            >
+              <div class="rb-admin-field rb-admin-field-grow">
+                <label [for]="'dashboard-search-' + getStepKey(workflowStep)">{{
+                  'admin-vocabulary-search' | i18next
+                }}</label
+                ><input
+                  [id]="'dashboard-search-' + getStepKey(workflowStep)"
+                  type="search"
+                  class="form-control"
+                  [name]="'search-' + getStepKey(workflowStep)"
+                  [(ngModel)]="filterSearchString[getStepKey(workflowStep)]"
+                  [placeholder]="
+                    adminPresentation.searchPlaceholderKey || 'record-search-basic-search-placeholder' | i18next
+                  "
+                />
+              </div>
+              @if (getTextFilters(getStepKey(workflowStep)).length > 0) {
+                <div class="rb-admin-field">
+                  <label [for]="'dashboard-search-in-' + getStepKey(workflowStep)">{{
+                    'admin-dashboard-search-in' | i18next
+                  }}</label
+                  ><select
+                    [id]="'dashboard-search-in-' + getStepKey(workflowStep)"
+                    class="form-select"
+                    [name]="'field-' + getStepKey(workflowStep)"
+                    [ngModel]="getFilterFieldPath(getStepKey(workflowStep))"
+                    (ngModelChange)="selectAdminFilter(getStepKey(workflowStep), $event)"
+                  >
+                    @for (filter of getTextFilters(getStepKey(workflowStep)); track filter.path) {
+                      <option [value]="filter.path">{{ filter.name | i18next }}</option>
+                    }
+                  </select>
                 </div>
               }
-              @if (records[getStepKey(workflowStep)].totalItems > 0) {
-                <div>
-                  @if (tableConfig[getStepKey(workflowStep)].length === 0) {
-                    <div class="padding-bottom-10">{{ 'dashboard-no-columns' | i18next }}</div>
-                  } @else {
-                    <table class="table">
-                      <thead>
+              @if (
+                getFilterSearchDisplayed(getStepKey(workflowStep)) ||
+                filterSearchString[getStepKey(workflowStep)] ||
+                (getTextFilters(getStepKey(workflowStep)).length > 0 &&
+                  getFilterFieldPath(getStepKey(workflowStep)) !== getTextFilters(getStepKey(workflowStep))[0]?.path)
+              ) {
+                <button
+                  class="btn rb-admin-ghost"
+                  type="button"
+                  (click)="resetFilterAndSearch(getStepKey(workflowStep), $event)"
+                >
+                  {{ 'admin-report-clear' | i18next }}
+                </button>
+              }
+            </form>
+          }
+          @if (records[getStepKey(workflowStep)]; as page) {
+            @if (page.totalItems > 0) {
+              @if (tableConfig[getStepKey(workflowStep)].length > 0) {
+                <div class="table-responsive">
+                  <table class="table table-hover">
+                    <thead>
+                      <tr>
+                        @for (rowConfig of tableConfig[getStepKey(workflowStep)]; track $index) {
+                          <th scope="col" [attr.aria-sort]="enableSort ? sortAria(workflowStep, rowConfig) : null">
+                            @if (enableSort) {
+                              <sort
+                                [adminPresentation]="adminDashboard"
+                                [title]="rowConfig.title | i18next"
+                                [variable]="rowConfig.variable"
+                                [step]="getStepKey(workflowStep)"
+                                [sort]="getSortStateFromSortMap(sortMap, workflowStep, rowConfig)"
+                                [secondarySort]="getSecondarySortStateFromSortMap(sortMap, workflowStep, rowConfig)"
+                                (sortChanged)="sortChanged($event)"
+                              ></sort>
+                            } @else {
+                              {{ rowConfig.title | i18next }}
+                            }
+                          </th>
+                        }
+                        <th class="rb-admin-actions-col text-end">
+                          {{ 'record-table-results-table-header-actions' | i18next }}
+                        </th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      @for (plan of page.items; track $index) {
                         <tr>
                           @for (rowConfig of tableConfig[getStepKey(workflowStep)]; track $index) {
-                            <th>
-                              @if (enableSort) {
-                                <sort [title]="rowConfig.title | i18next" [variable]="rowConfig.variable" [step]="getStepKey(workflowStep)" [sort]="getSortStateFromSortMap(sortMap,workflowStep,rowConfig)" [secondarySort]="getSecondarySortStateFromSortMap(sortMap,workflowStep,rowConfig)" (sortChanged)="sortChanged($event)"> </sort>
+                            <td>
+                              @if (rowConfig.variable === adminPresentation.recordLinkColumn && plan.adminRecordUrl) {
+                                <a [href]="plan.adminRecordUrl" [innerHtml]="plan[rowConfig.variable]"></a>
+                              } @else {
+                                <span [innerHtml]="plan[rowConfig.variable]"></span>
                               }
-                              @if (!enableSort) {
-                                <span class="dashboard-heading-no-sort">{{rowConfig.title | i18next}}</span>
-                              }
-                            </th>
+                            </td>
                           }
+                          <td class="rb-admin-actions-col text-end">
+                            <a
+                              *ngIf="plan.adminRecordUrl"
+                              class="btn btn-sm btn-outline-secondary"
+                              [href]="plan.adminRecordUrl"
+                              >{{ 'admin-dashboard-view' | i18next }}</a
+                            >
+                          </td>
                         </tr>
-                      </thead>
-                      @for (plan of records[getStepKey(workflowStep)].items; track $index) {
-                        <tbody>
-                          <tr>@for (rowConfig of tableConfig[getStepKey(workflowStep)]; track $index) {
-                            <td [innerHtml]="plan[rowConfig.variable]"></td>
-                          }</tr>
-                        </tbody>
                       }
-                    </table>
-                  }
-                  <pagination [directionLinks]="false" [boundaryLinks]="true" [totalItems]="records[getStepKey(workflowStep)].totalItems"
-                  [(ngModel)]="records[getStepKey(workflowStep)].currentPage" (pageChanged)="pageChanged($event,getStepKey(workflowStep))" class="pagination-sm" [maxSize]="10"></pagination>
+                    </tbody>
+                  </table>
+                </div>
+              } @else {
+                <div class="rb-admin-empty">
+                  <p>{{ 'dashboard-no-columns' | i18next }}</p>
                 </div>
               }
+            } @else {
+              <div class="rb-admin-empty">
+                <i class="fa fa-3x" [ngClass]="adminPresentation.emptyIcon || 'fa-list'" aria-hidden="true"></i>
+                <h3>{{ adminPresentation.emptyTitleKey || 'admin-dashboard-empty-title' | i18next }}</h3>
+                <p>
+                  {{
+                    (isSearchEnabled(getStepKey(workflowStep))
+                      ? adminPresentation.emptyHelpKey || 'admin-dashboard-empty-help'
+                      : 'admin-dashboard-empty-help-no-search'
+                    ) | i18next
+                  }}
+                </p>
+              </div>
+            }
+            <div class="card-footer">
+              <span>{{
+                'admin-vocabulary-pagination-range'
+                  | i18next
+                    : {
+                        start: pageStart(getStepKey(workflowStep)),
+                        end: pageEnd(getStepKey(workflowStep)),
+                        total: page.totalItems,
+                      }
+              }}</span>
+              <pagination
+                [itemsPerPage]="getRowsPerPage(getStepKey(workflowStep))"
+                #paginator
+                #pageModel="ngModel"
+                [disabled]="loadPending || isProcessingPageChange"
+                [directionLinks]="true"
+                [boundaryLinks]="false"
+                [previousText]="'admin-vocabulary-pagination-previous' | i18next"
+                [nextText]="'admin-vocabulary-pagination-next' | i18next"
+                [totalItems]="page.totalItems"
+                [ngModel]="page.currentPage"
+                (ngModelChange)="
+                  pageChanged(
+                    { page: $event, itemsPerPage: paginator.itemsPerPage },
+                    getStepKey(workflowStep),
+                    pageModel
+                  )
+                "
+                [maxSize]="5"
+              ></pagination>
             </div>
           }
         </div>
       }
-    </ng-container>
-  </div>
+    }
+  } @else {
+    @if (loadError) {
+      <div class="alert alert-danger" role="alert">
+        {{ loadError }}
+        <button
+          type="button"
+          class="btn btn-default"
+          [disabled]="loadPending || isProcessingPageChange"
+          (click)="retryLoad()"
+        >
+          Retry
+        </button>
+      </div>
+    }
+    @if (isReady) {
+      <div>
+        @if (settingsUnavailable) {
+          <div class="alert alert-warning" role="alert">{{ 'dashboard-settings-unavailable' | i18next }}</div>
+        }
+        <ng-container>
+          @for (workflowStep of workflowSteps; track getStepKey(workflowStep)) {
+            <div>
+              <div class="d-flex flex-row">
+                @if (workflowSteps.length > 1 && isStageTitleShown(getStepKey(workflowStep))) {
+                  <div class="col-md-4">
+                    <h2>
+                      {{
+                        'dashboard-heading'
+                          | i18next: { stage: getStepStageLabel(workflowStep), recordTypeName: typeLabel }
+                      }}
+                    </h2>
+                  </div>
+                }
+                @if (workflowSteps.length == 1 && isStageTitleShown(getStepKey(workflowStep))) {
+                  <div class="col-md-4">
+                    <h2>{{ 'dashboard-heading-one-step' | i18next: { recordTypeName: typeLabel } }}</h2>
+                  </div>
+                }
+                @if (
+                  isSearchEnabled(getStepKey(workflowStep)) &&
+                  (records[getStepKey(workflowStep)]?.totalItems > 0 ||
+                    (records[getStepKey(workflowStep)]?.totalItems <= 0 &&
+                      getFilterSearchDisplayed(getStepKey(workflowStep))))
+                ) {
+                  <div class="col-md-8">
+                    <div class="d-flex flex-row mt-4">
+                      <button
+                        class="btn btn-primary dropdown-toggle"
+                        type="button"
+                        data-bs-toggle="dropdown"
+                        aria-expanded="false"
+                      >
+                        {{ 'dashboard-filter-by' | i18next: { field: getFilterFieldName(getStepKey(workflowStep)) } }}
+                      </button>
+                      <ul class="dropdown-menu">
+                        @for (filter of getTextFilters(getStepKey(workflowStep)); track filter) {
+                          <li>
+                            <a
+                              class="dropdown-item"
+                              href="#"
+                              (click)="setFilterField(getStepKey(workflowStep), filter, $event)"
+                              >{{ 'dashboard-filter-by' | i18next: { field: filter.name } }}</a
+                            >
+                          </li>
+                        }
+                        <li><hr class="dropdown-divider" /></li>
+                        <li>
+                          <a
+                            class="dropdown-item"
+                            href="#"
+                            (click)="resetFilterAndSearch(getStepKey(workflowStep), $event)"
+                            >{{ 'record-search-reset' | i18next }}</a
+                          >
+                        </li>
+                      </ul>
+                      <input
+                        type="text"
+                        class="form-control"
+                        [(ngModel)]="filterSearchString[getStepKey(workflowStep)]"
+                        placeholder="{{ 'record-search-basic-search-placeholder' | i18next }}"
+                        (keyup.enter)="filterChanged(getStepKey(workflowStep))"
+                        aria-describedby="basic-search-addon"
+                        autofocus
+                      />
+                      <button
+                        class="btn btn-primary"
+                        type="button"
+                        aria-expanded="false"
+                        [disabled]="
+                          getIsSearching(getStepKey(workflowStep)) ||
+                          getFilterSearchString(getStepKey(workflowStep)) == ''
+                        "
+                        (click)="filterChanged(getStepKey(workflowStep))"
+                      >
+                        {{ 'record-search-basic-search' | i18next }}
+                      </button>
+                    </div>
+                  </div>
+                  <div class="col-md-4"></div>
+                }
+              </div>
+              @if (records[getStepKey(workflowStep)] != null) {
+                <div>
+                  @if (records[getStepKey(workflowStep)].totalItems <= 0) {
+                    <div class="padding-bottom-10">
+                      {{
+                        'no-records'
+                          | i18next
+                            : {
+                                stage: getStepStageLabel(workflowStep).toLowerCase(),
+                                recordTypeName: typeLabel.toLowerCase(),
+                              }
+                      }}
+                    </div>
+                  }
+                  @if (records[getStepKey(workflowStep)].totalItems > 0) {
+                    <div>
+                      @if (tableConfig[getStepKey(workflowStep)].length === 0) {
+                        <div class="padding-bottom-10">{{ 'dashboard-no-columns' | i18next }}</div>
+                      } @else {
+                        <table class="table">
+                          <thead>
+                            <tr>
+                              @for (rowConfig of tableConfig[getStepKey(workflowStep)]; track $index) {
+                                <th
+                                  scope="col"
+                                  [attr.aria-sort]="enableSort ? sortAria(workflowStep, rowConfig) : null"
+                                >
+                                  @if (enableSort) {
+                                    <sort
+                                      [adminPresentation]="adminDashboard"
+                                      [title]="rowConfig.title | i18next"
+                                      [variable]="rowConfig.variable"
+                                      [step]="getStepKey(workflowStep)"
+                                      [sort]="getSortStateFromSortMap(sortMap, workflowStep, rowConfig)"
+                                      [secondarySort]="
+                                        getSecondarySortStateFromSortMap(sortMap, workflowStep, rowConfig)
+                                      "
+                                      (sortChanged)="sortChanged($event)"
+                                    >
+                                    </sort>
+                                  }
+                                  @if (!enableSort) {
+                                    <span class="dashboard-heading-no-sort">{{ rowConfig.title | i18next }}</span>
+                                  }
+                                </th>
+                              }
+                            </tr>
+                          </thead>
+                          @for (plan of records[getStepKey(workflowStep)].items; track $index) {
+                            <tbody>
+                              <tr>
+                                @for (rowConfig of tableConfig[getStepKey(workflowStep)]; track $index) {
+                                  <td [innerHtml]="plan[rowConfig.variable]"></td>
+                                }
+                              </tr>
+                            </tbody>
+                          }
+                        </table>
+                      }
+                      @if (stepState[getStepKey(workflowStep)]?.settings?.rowsPerPage) {
+                        <p class="text-muted small">
+                          {{ 'dashboard-rows-per-page' | i18next: { count: getRowsPerPage(getStepKey(workflowStep)) } }}
+                        </p>
+                      }
+                      <pagination
+                        [itemsPerPage]="getRowsPerPage(getStepKey(workflowStep))"
+                        #paginator
+                        #pageModel="ngModel"
+                        [disabled]="loadPending || isProcessingPageChange"
+                        [directionLinks]="false"
+                        [boundaryLinks]="true"
+                        [totalItems]="records[getStepKey(workflowStep)].totalItems"
+                        [ngModel]="records[getStepKey(workflowStep)].currentPage"
+                        (ngModelChange)="
+                          pageChanged(
+                            { page: $event, itemsPerPage: paginator.itemsPerPage },
+                            getStepKey(workflowStep),
+                            pageModel
+                          )
+                        "
+                        class="pagination-sm"
+                        [maxSize]="10"
+                      ></pagination>
+                    </div>
+                  }
+                </div>
+              }
+            </div>
+          }
+        </ng-container>
+      </div>
+    }
+  }
 }

@@ -1,22 +1,20 @@
+import { RedboxPortalAdminModule } from '@researchdatabox/portal-ng-common';
 import { NgModule } from '@angular/core';
 import { BrowserModule } from '@angular/platform-browser';
-import { FormsModule } from '@angular/forms';
+import { FormsModule } from "@angular/forms";
 import { APP_BASE_HREF, PlatformLocation } from '@angular/common';
 import { BrowserAnimationsModule } from '@angular/platform-browser/animations';
 import { BsDatepickerModule } from 'ngx-bootstrap/datepicker';
 import { PaginationModule } from 'ngx-bootstrap/pagination';
-import {
-  RedboxPortalCoreServicesModule,
-  RedboxPortalRecordsModule,
-  RedboxPortalRecordTableModule,
-  trimLastSlashFromUrl,
-} from '@researchdatabox/portal-ng-common';
+import { RedboxPortalCoreServicesModule, RedboxPortalRecordsModule, RedboxPortalRecordTableModule, trimLastSlashFromUrl } from '@researchdatabox/portal-ng-common';
 import { DeletedRecordsComponent } from './deleted-records.component';
-import { ModalModule } from 'ngx-bootstrap/modal';
+import { A11yModule } from '@angular/cdk/a11y';
 
 @NgModule({
-  declarations: [DeletedRecordsComponent],
-  imports: [
+  declarations: [
+    DeletedRecordsComponent
+  ],
+  imports: [RedboxPortalAdminModule,
     BrowserModule,
     FormsModule,
     BrowserAnimationsModule,
@@ -25,15 +23,15 @@ import { ModalModule } from 'ngx-bootstrap/modal';
     RedboxPortalRecordTableModule,
     BsDatepickerModule,
     PaginationModule,
-    ModalModule,
+    A11yModule,
   ],
   providers: [
     {
       provide: APP_BASE_HREF,
       useFactory: (s: PlatformLocation) => trimLastSlashFromUrl(s.getBaseHrefFromDOM()),
-      deps: [PlatformLocation],
-    },
+      deps: [PlatformLocation]
+    }
   ],
-  bootstrap: [DeletedRecordsComponent],
+  bootstrap: [DeletedRecordsComponent]
 })
-export class DeletedRecordsModule {}
+export class DeletedRecordsModule { }

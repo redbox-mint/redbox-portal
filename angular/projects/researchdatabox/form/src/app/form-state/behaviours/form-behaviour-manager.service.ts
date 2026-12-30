@@ -33,7 +33,10 @@ export class FormBehaviourManager implements OnDestroy {
    * This method must remain cheap and synchronous because the caller invokes it
    * immediately before publishing `FORM_DEFINITION_READY`.
    */
-  bind(formComponent: FormComponent, options: Pick<BehaviourHandlerContext, 'preserveAnswers' | 'actionsFinished'> = {}): void {
+  bind(
+    formComponent: FormComponent,
+    options: Pick<BehaviourHandlerContext, 'preserveAnswers' | 'actionsFinished'> = {}
+  ): void {
     this.destroy();
     const behaviours =
       (formComponent.formDefMap?.formConfig as { behaviours?: unknown[] } | undefined)?.behaviours ?? [];
@@ -52,6 +55,22 @@ export class FormBehaviourManager implements OnDestroy {
       handler.activate();
       this.handlers.push(handler);
     }
+  }
+
+  get isLoadingMetadata(): boolean {
+    return this.handlers.some(handler => handler.isLoadingMetadata);
+  }
+
+  get hasFailedInitialImport(): boolean {
+    return this.handlers.some(handler => handler.hasFailedInitialImport);
+  }
+
+  async retryInitialImports(): Promise<void> {
+    await Promise.all(this.handlers.map(handler => handler.retryInitialImport()));
+  }
+
+  get hasPendingRecordImport(): boolean {
+    return this.handlers.some(handler => handler.hasPendingRecordImport);
   }
 
   /**

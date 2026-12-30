@@ -1,3 +1,10 @@
+import { QueryAssistanceModule } from '../query-assistance.module';
+import {
+  TranslationService as AssistanceTranslationService,
+  FieldTreeComponent,
+  SchemaTargetSelectorComponent,
+} from '@researchdatabox/portal-ng-common';
+import { of } from 'rxjs';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { Pipe, PipeTransform } from '@angular/core';
 import { FormsModule } from '@angular/forms';
@@ -17,7 +24,13 @@ describe('MongoQueryEditorComponent', () => {
   beforeEach(async () => {
     await TestBed.configureTestingModule({
       declarations: [MongoQueryEditorComponent, I18NextPipeStub],
-      imports: [FormsModule],
+      providers: [
+        {
+          provide: AssistanceTranslationService,
+          useValue: { t: (v: string) => v, isInitializing: () => false, translationChanges$: of(undefined) },
+        },
+      ],
+      imports: [QueryAssistanceModule, FieldTreeComponent, SchemaTargetSelectorComponent, FormsModule],
     }).compileComponents();
 
     fixture = TestBed.createComponent(MongoQueryEditorComponent);
@@ -81,7 +94,7 @@ describe('MongoQueryEditorComponent', () => {
     component.applyRawJson();
 
     expect(emitted).toBeFalse();
-    expect(component.jsonError).toContain('Invalid JSON');
+    expect(component.jsonError).toBe('named-query-invalid-json');
   });
 
   it('shows error for non-object raw JSON', () => {
@@ -92,7 +105,7 @@ describe('MongoQueryEditorComponent', () => {
     component.applyRawJson();
 
     expect(emitted).toBeFalse();
-    expect(component.jsonError).toBe('Must be a valid JSON object');
+    expect(component.jsonError).toBe('named-query-invalid-json');
   });
 
   it('adds an entry', () => {
@@ -276,9 +289,9 @@ describe('MongoQueryEditorComponent', () => {
     expect(component['parseValue']('string', 'text')).toBe('text');
   });
 
-  it('falls back for invalid JSON in parseValue', () => {
-    expect(component['parseValue']('array', 'bad')).toEqual([]);
-    expect(component['parseValue']('object', 'bad')).toEqual({});
+  it('refuses invalid JSON instead of replacing complex expressions', () => {
+    expect(() => component['parseValue']('array', 'bad')).toThrow();
+    expect(() => component['parseValue']('object', 'bad')).toThrow();
   });
 
   it('filters out empty paths when emitting', () => {

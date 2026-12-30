@@ -1,4 +1,5 @@
-import { Component, HostListener, Inject, OnDestroy, ChangeDetectionStrategy } from '@angular/core';
+import { Component, HostListener, Inject, Attribute, OnDestroy, ElementRef, ViewChild, ChangeDetectionStrategy } from '@angular/core';
+
 import { BaseComponent, LoggerService, TranslationService } from '@researchdatabox/portal-ng-common';
 import {
   DashboardConfigApiError,
@@ -10,22 +11,9 @@ import {
   DashboardGroupChange,
   DashboardSettings,
   DashboardTableConfig,
-  DashboardTargetInfo,
+  DashboardTargetInfo
 } from './dashboard-config-api.service';
-import {
-  COPY_GROUPS,
-  applyCopyGroups,
-  cloneSettings,
-  describeGroupChanges,
-  selectionToGroups,
-} from './dashboard-settings.util';
-
-interface NavGroup {
-  kind: 'workflow' | 'view';
-  owner: string;
-  label: string;
-  targets: DashboardTargetInfo[];
-}
+import { COPY_GROUPS, applyCopyGroups, cloneSettings, describeGroupChanges, selectionToGroups } from './dashboard-settings.util';
 
 type SelectionState = Record<DashboardCopySelection, boolean>;
 
@@ -41,9 +29,26 @@ function emptySelection(): SelectionState {
   standalone: false,
 })
 export class DashboardConfigEditorComponent extends BaseComponent implements OnDestroy {
+  saveBar?: ElementRef<HTMLElement>;
+  @ViewChild('saveBar') set saveBarElement(bar: ElementRef<HTMLElement> | undefined) {
+    // Dynamic editors create their bar after the header's initial binding check.
+    queueMicrotask(() => { this.saveBar = bar; this.requestRender(); });
+  }
   readonly copyGroups = COPY_GROUPS;
+  private focusEditor = false;
+  @ViewChild('editorHeading') set editorHeading(heading: ElementRef<HTMLElement> | undefined) {
+    if (heading && this.focusEditor) {
+      this.focusEditor = false;
+      heading.nativeElement.scrollIntoView({ block: 'start' });
+      heading.nativeElement.focus({ preventScroll: true });
+    }
+  }
 
+  // The frame needs translated labels and its target list together. Rendering
+  // empty navigation first moves the editor when those rows arrive on mobile.
+  layoutReady = false;
   targets: DashboardTargetInfo[] = [];
+  recordTypes: string[] = [];
   selected: DashboardTargetInfo | null = null;
   draft: DashboardSettings | null = null;
   baseRevision = 0;
@@ -58,7 +63,15 @@ export class DashboardConfigEditorComponent extends BaseComponent implements OnD
   message = '';
   error = '';
   navFilter = '';
-  private collapsedGroups = new Set<string>();
+  override brandingAndPortalUrl = '';
+  targetsLoading = false;
+  targetsError = '';
+  loadFailed = false;
+  columnCounts = new Map<string, number>();
+  pendingLeave = '';
+  private allowLeave = false;
+  private dialogTrigger: HTMLElement | null = null;
+  copyConfirmation: 'from' | 'to' | null = null;
 
   /** Findings from the last validation of the draft. */
   errors: DashboardFinding[] = [];
@@ -76,7 +89,7 @@ export class DashboardConfigEditorComponent extends BaseComponent implements OnD
     changes: [] as DashboardGroupChange[],
     errors: [] as DashboardFinding[],
     warnings: [] as DashboardFinding[],
-    error: '',
+    error: ''
   };
 
   copyTo = {
@@ -87,10 +100,11 @@ export class DashboardConfigEditorComponent extends BaseComponent implements OnD
     loading: false,
     preview: null as DashboardCopyPreview | null,
     acknowledged: new Set<string>(),
-    error: '',
+    error: ''
   };
 
   constructor(
+    @Attribute('loadingLabel') public loadingLabel: string,
     @Inject(LoggerService) private logger: LoggerService,
     @Inject(TranslationService) private translationService: TranslationService,
     @Inject(DashboardConfigApiService) private api: DashboardConfigApiService
@@ -100,11 +114,10 @@ export class DashboardConfigEditorComponent extends BaseComponent implements OnD
   }
 
   protected override async initComponent(): Promise<void> {
+    this.brandingAndPortalUrl = this.api.brandingAndPortalUrl;
     await this.reloadTargets();
-    const first = this.targets.find(t => !t.hidden) ?? this.targets[0];
-    if (first) {
-      await this.selectTarget(first, true);
-    }
+    this.layoutReady = true;
+    await this.selectFromHash();
   }
 
   // ---------------------------------------------------------------------
@@ -112,79 +125,88 @@ export class DashboardConfigEditorComponent extends BaseComponent implements OnD
   // ---------------------------------------------------------------------
 
   private async reloadTargets(): Promise<void> {
+    this.targetsLoading = true;
+    this.targetsError = '';
     try {
       this.targets = (await this.api.getTargets()).targets;
+      this.recordTypes = Array.from(new Set(this.targets.filter((t) => t.target.kind === 'workflow').map((t) => t.recordType))).sort();
     } catch (e) {
-      this.error = this.describeError(e, 'Failed to load dashboard targets.');
+      this.targetsError = this.describeError(e, this.translationService.t('admin-dashboard-targets-error'));
       this.logger.error('Failed to load dashboard targets', e);
+    } finally {
+      this.targetsLoading = false;
     }
   }
 
-  get navGroups(): NavGroup[] {
-    const groups = new Map<string, NavGroup>();
-    const term = this.navFilter.trim().toLowerCase();
-    for (const info of this.targets) {
-      const owner = info.target.kind === 'workflow' ? info.target.recordType : info.target.view;
-      const key = `${info.target.kind}:${owner}`;
-      const matches =
-        !term ||
-        [
-          owner,
-          info.ownerLabel,
-          info.stepLabel,
-          info.target.kind === 'workflow' ? info.target.stage : info.target.step,
-        ].some(v => v.toLowerCase().includes(term));
-      if (!matches) {
-        continue;
-      }
-      if (!groups.has(key)) {
-        groups.set(key, { kind: info.target.kind, owner, label: info.ownerLabel, targets: [] });
-      }
-      groups.get(key)!.targets.push(info);
-    }
-    return Array.from(groups.values());
-  }
-
-  /** Record types available as grouping levels. */
-  get recordTypes(): string[] {
-    return Array.from(new Set(this.targets.filter(t => t.target.kind === 'workflow').map(t => t.recordType))).sort();
-  }
-
-  get workflowGroups(): NavGroup[] {
-    return this.navGroups.filter(g => g.kind === 'workflow');
-  }
-
-  get viewGroups(): NavGroup[] {
-    return this.navGroups.filter(g => g.kind === 'view');
-  }
-
-  toggleGroup(group: NavGroup): void {
-    const key = `${group.kind}:${group.owner}`;
-    if (this.collapsedGroups.has(key)) {
-      this.collapsedGroups.delete(key);
+  async retry(): Promise<void> {
+    if (this.targetsError) {
+      await this.reloadTargets();
+      await this.selectFromHash();
     } else {
-      this.collapsedGroups.add(key);
+      await this.loadSelected();
     }
   }
 
-  isGroupCollapsed(group: NavGroup): boolean {
-    return this.collapsedGroups.has(`${group.kind}:${group.owner}`) && !this.navFilter.trim();
+  targetHash(info: DashboardTargetInfo): string {
+    // A fragment-only URL resolves against the portal's <base href="/">.
+    // Keep the editor path for history updates and links opened in a new tab.
+    return window.location.pathname + window.location.search + '#target=' + encodeURIComponent(info.key);
   }
+
+  @HostListener('window:hashchange')
+  async selectFromHash(): Promise<void> {
+    const key = new URLSearchParams(window.location.hash.slice(1)).get('target');
+    const target = key ? this.targets.find((info) => info.key === key) : this.targets[0];
+    if (target) await this.selectTarget(target);
+  }
+
+  private filteredTargets(kind: 'workflow' | 'view'): DashboardTargetInfo[] {
+    const term = this.navFilter.trim().toLowerCase();
+    return this.targets.filter((info) => {
+      if (info.target.kind !== kind) return false;
+      const owner = info.target.kind === 'workflow' ? info.target.recordType : info.target.view;
+      return !term || [owner, info.ownerLabel, info.stepLabel, this.targetLabel(info), this.stepName(info)].some((v) => v.toLowerCase().includes(term));
+    });
+  }
+
+  get workflowTargets(): DashboardTargetInfo[] { return this.filteredTargets('workflow'); }
+  get viewTargets(): DashboardTargetInfo[] { return this.filteredTargets('view'); }
+  trackTarget(index: number, info: DashboardTargetInfo): string { return info.key; }
 
   stepName(info: DashboardTargetInfo): string {
     return info.target.kind === 'workflow' ? info.target.stage : info.target.step;
+  }
+
+  targetId(info: DashboardTargetInfo): string {
+    return info.target.kind === 'workflow' ? info.target.recordType : info.target.view;
+  }
+
+  private humanizeTarget(value: string): string {
+    const words = value.replace(/([a-z0-9])([A-Z])/g, '$1 $2').replace(/[-_]+/g, ' ').trim().toLowerCase();
+    return words.charAt(0).toUpperCase() + words.slice(1);
   }
 
   targetLabel(info: DashboardTargetInfo | null | undefined): string {
     if (!info) {
       return '';
     }
-    const owner = info.target.kind === 'workflow' ? info.target.recordType : `View ${info.target.view}`;
-    const step =
-      info.stepLabel && info.stepLabel !== this.stepName(info)
-        ? `${info.stepLabel} (${this.stepName(info)})`
-        : this.stepName(info);
-    return `${owner} / ${step}${info.hidden ? ' — hidden stage' : ''}`;
+    const nameKey = `${info.ownerLabel}-name`;
+    const name = this.translationService.t(nameKey);
+    const ownerTranslation = this.translationService.t(info.ownerLabel);
+    const owner = info.target.kind === 'workflow' && name !== nameKey ? name
+      : ownerTranslation !== info.ownerLabel ? ownerTranslation : this.humanizeTarget(this.targetId(info));
+    const stepKey = info.stepLabel || this.stepName(info);
+    const translatedStep = this.translationService.t(stepKey);
+    const step = translatedStep !== stepKey ? translatedStep : this.humanizeTarget(this.stepName(info));
+    return owner === step ? owner : `${owner} · ${step}`;
+  }
+
+  get selectedLocation(): string {
+    if (!this.selected) return '';
+    const target = this.selected.target;
+    return target.kind === 'workflow'
+      ? '/dashboard/' + encodeURIComponent(target.recordType) + '?stage=' + encodeURIComponent(target.stage)
+      : '/dashboard-view/' + encodeURIComponent(target.view);
   }
 
   isSelected(info: DashboardTargetInfo): boolean {
@@ -197,25 +219,48 @@ export class DashboardConfigEditorComponent extends BaseComponent implements OnD
 
   @HostListener('window:beforeunload', ['$event'])
   onBeforeUnload(event: BeforeUnloadEvent): void {
-    if (this.isDirty) {
+    if (this.isDirty && !this.allowLeave) {
       event.preventDefault();
       event.returnValue = '';
     }
   }
 
   private confirmDiscard(action: string): boolean {
-    return (
-      !this.isDirty ||
-      window.confirm(`You have unsaved changes to ${this.targetLabel(this.selected)}. Discard them and ${action}?`)
-    );
+    return !this.isDirty || window.confirm(this.translationService.t('admin-dashboard-discard-confirm'));
   }
 
-  async selectTarget(info: DashboardTargetInfo, force = false): Promise<void> {
+  @HostListener('document:click', ['$event'])
+  confirmNavigation(event: MouseEvent): void {
+    if (!this.isDirty || this.allowLeave || event.defaultPrevented || event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+    const anchor = (event.target as Element)?.closest?.('a[href]') as HTMLAnchorElement | null;
+    if (!anchor || anchor.target === '_blank' || anchor.hasAttribute('download') || anchor.getAttribute('href')?.startsWith('#')) return;
+    event.preventDefault();
+    this.dialogTrigger = document.activeElement as HTMLElement;
+    this.pendingLeave = anchor.href;
+  }
+
+  cancelLeave(): void { this.pendingLeave = ''; this.dialogTrigger?.focus(); }
+  leavePage(): void { this.allowLeave = true; window.location.assign(this.pendingLeave); }
+
+  discard(): void {
+    if (!this.saving && this.draft && this.savedJson) {
+      this.draft = JSON.parse(this.savedJson);
+      this.clearFindings();
+      this.error = '';
+      this.message = '';
+    }
+  }
+
+  async selectTarget(info: DashboardTargetInfo, force = false, userInitiated = false): Promise<void> {
+    if (this.saving && !force) return;
     if (!force && (this.isSelected(info) || !this.confirmDiscard('open another dashboard'))) {
+      if (this.selected) window.history.replaceState(null, '', this.targetHash(this.selected));
       return;
     }
     this.closeDialogs();
     this.selected = info;
+    window.history.replaceState(null, '', this.targetHash(info));
+    this.focusEditor = userInitiated && window.matchMedia('(max-width: 991.98px)').matches;
     await this.loadSelected();
   }
 
@@ -226,6 +271,7 @@ export class DashboardConfigEditorComponent extends BaseComponent implements OnD
     const info = this.selected;
     const generation = ++this.loadGeneration;
     this.loading = true;
+    this.loadFailed = false;
     this.draft = null;
     this.savedJson = '';
     this.baseRevision = 0;
@@ -242,11 +288,13 @@ export class DashboardConfigEditorComponent extends BaseComponent implements OnD
       this.draft = cloneSettings(result.settings);
       this.savedJson = JSON.stringify(this.draft);
       this.baseRevision = result.revision;
+      this.columnCounts.set(info.key, this.draft.tableConfig.rowConfig.length);
     } catch (e) {
       if (this.selected?.key !== info.key || this.loadGeneration !== generation) {
         return;
       }
       this.draft = null;
+      this.loadFailed = true;
       this.error = this.describeError(e, 'Failed to load dashboard settings.');
       this.logger.error('Failed to load dashboard settings', e);
     } finally {
@@ -306,11 +354,11 @@ export class DashboardConfigEditorComponent extends BaseComponent implements OnD
   }
 
   get allWarningsAcknowledged(): boolean {
-    return this.warnings.every(w => this.acknowledgedWarnings.has(w.id));
+    return this.warnings.every((w) => this.acknowledgedWarnings.has(w.id));
   }
 
   async save(): Promise<void> {
-    if (this.loading || !this.selected || !this.draft) {
+    if (this.loading || this.saving || !this.selected || !this.draft) {
       return;
     }
     const info = this.selected;
@@ -348,7 +396,7 @@ export class DashboardConfigEditorComponent extends BaseComponent implements OnD
         expectedRevision,
         settings: candidate,
         validationFingerprint: validation.validationFingerprint,
-        acknowledgedWarningIds: validation.warnings.map(w => w.id),
+        acknowledgedWarningIds: validation.warnings.map((w) => w.id)
       });
       if (this.selected?.key !== info.key || this.loadGeneration !== generation) {
         return;
@@ -358,6 +406,7 @@ export class DashboardConfigEditorComponent extends BaseComponent implements OnD
         this.draft = cloneSettings(saved.settings);
       }
       this.baseRevision = saved.revision;
+      this.columnCounts.set(info.key, saved.settings.tableConfig.rowConfig.length);
       this.clearFindings();
       this.message = `Saved ${this.targetLabel(info)}.`;
     } catch (e) {
@@ -395,11 +444,11 @@ export class DashboardConfigEditorComponent extends BaseComponent implements OnD
   // ---------------------------------------------------------------------
 
   get copySources(): DashboardTargetInfo[] {
-    return this.targets.filter(t => t.key !== this.selected?.key);
+    return this.targets.filter((t) => t.key !== this.selected?.key);
   }
 
   private selectedCopyGroups(selection: SelectionState): DashboardCopySelection[] {
-    return (Object.keys(selection) as DashboardCopySelection[]).filter(k => selection[k]);
+    return (Object.keys(selection) as DashboardCopySelection[]).filter((k) => selection[k]);
   }
 
   onSelectAll(selection: SelectionState): void {
@@ -409,22 +458,15 @@ export class DashboardConfigEditorComponent extends BaseComponent implements OnD
   }
 
   onSelectGroup(selection: SelectionState): void {
-    selection.all = COPY_GROUPS.every(g => selection[g.id]);
+    selection.all = COPY_GROUPS.every((g) => selection[g.id]);
   }
 
   openCopyFrom(): void {
+    if (this.copyTo.loading) return;
+    const trigger = this.copyFrom.open || this.copyTo.open ? this.dialogTrigger : document.activeElement as HTMLElement;
     this.closeDialogs();
-    this.copyFrom = {
-      ...this.copyFrom,
-      open: true,
-      sourceKey: '',
-      selection: emptySelection(),
-      candidate: null,
-      changes: [],
-      errors: [],
-      warnings: [],
-      error: '',
-    };
+    this.dialogTrigger = trigger;
+    this.copyFrom = { ...this.copyFrom, open: true, sourceKey: '', selection: emptySelection(), candidate: null, changes: [], errors: [], warnings: [], error: '' };
     this.resetCopyFromPreview();
   }
 
@@ -440,7 +482,7 @@ export class DashboardConfigEditorComponent extends BaseComponent implements OnD
 
   /** Load the saved source and show what the selected groups would replace in the draft. */
   async previewCopyFrom(): Promise<void> {
-    const source = this.targets.find(t => t.key === this.copyFrom.sourceKey);
+    const source = this.targets.find((t) => t.key === this.copyFrom.sourceKey);
     const selection = this.selectedCopyGroups(this.copyFrom.selection);
     if (!source || !this.draft || !this.selected || selection.length === 0) {
       this.copyFrom.error = 'Choose a saved source and at least one group of settings.';
@@ -454,24 +496,14 @@ export class DashboardConfigEditorComponent extends BaseComponent implements OnD
     this.copyFrom.loading = true;
     try {
       const saved = await this.api.getSettings(source.target);
-      if (
-        this.copyFromGeneration !== generation ||
-        !this.copyFrom.open ||
-        this.selected !== destination ||
-        this.draft !== draft
-      ) {
+      if (this.copyFromGeneration !== generation || !this.copyFrom.open || this.selected !== destination || this.draft !== draft) {
         return;
       }
       const groups = selectionToGroups(selection);
       const candidate = applyCopyGroups(saved.settings, draft, groups);
       // Validate against the destination's base revision; the source revision never advances it.
       const validation = await this.api.validate(destination.target, revision, candidate);
-      if (
-        this.copyFromGeneration !== generation ||
-        !this.copyFrom.open ||
-        this.selected !== destination ||
-        this.draft !== draft
-      ) {
+      if (this.copyFromGeneration !== generation || !this.copyFrom.open || this.selected !== destination || this.draft !== draft) {
         return;
       }
       this.copyFrom.candidate = candidate;
@@ -495,8 +527,8 @@ export class DashboardConfigEditorComponent extends BaseComponent implements OnD
     }
     this.draft = this.copyFrom.candidate;
     this.clearFindings();
-    const source = this.targets.find(t => t.key === this.copyFrom.sourceKey);
-    this.message = `Loaded ${this.copyFrom.changes.map(c => c.label.toLowerCase()).join(', ')} from ${this.targetLabel(source)} into the draft. Review and save to keep the changes.`;
+    const source = this.targets.find((t) => t.key === this.copyFrom.sourceKey);
+    this.message = `Loaded ${this.copyFrom.changes.map((c) => c.label.toLowerCase()).join(', ')} from ${this.targetLabel(source)} into the draft. Review and save to keep the changes.`;
     this.copyFrom.open = false;
   }
 
@@ -506,25 +538,19 @@ export class DashboardConfigEditorComponent extends BaseComponent implements OnD
 
   get copyDestinations(): DashboardTargetInfo[] {
     const term = this.copyTo.filter.trim().toLowerCase();
-    return this.copySources.filter(t => !term || this.targetLabel(t).toLowerCase().includes(term));
+    return this.copySources.filter((t) => !term || this.targetLabel(t).toLowerCase().includes(term));
   }
 
   openCopyTo(): void {
+    if (this.copyTo.loading) return;
     if (this.isDirty) {
       this.error = 'Save or discard your changes first. Copy to only copies saved settings.';
       return;
     }
+    const trigger = this.copyFrom.open || this.copyTo.open ? this.dialogTrigger : document.activeElement as HTMLElement;
     this.closeDialogs();
-    this.copyTo = {
-      ...this.copyTo,
-      open: true,
-      destinations: new Set(),
-      selection: emptySelection(),
-      filter: '',
-      preview: null,
-      acknowledged: new Set(),
-      error: '',
-    };
+    this.dialogTrigger = trigger;
+    this.copyTo = { ...this.copyTo, open: true, destinations: new Set(), selection: emptySelection(), filter: '', preview: null, acknowledged: new Set(), error: '' };
   }
 
   toggleDestination(info: DashboardTargetInfo): void {
@@ -538,7 +564,7 @@ export class DashboardConfigEditorComponent extends BaseComponent implements OnD
 
   async previewCopyTo(): Promise<void> {
     const selection = this.selectedCopyGroups(this.copyTo.selection);
-    const destinations = this.targets.filter(t => this.copyTo.destinations.has(t.key)).map(t => t.target);
+    const destinations = this.targets.filter((t) => this.copyTo.destinations.has(t.key)).map((t) => t.target);
     if (!this.selected || destinations.length === 0 || selection.length === 0) {
       this.copyTo.error = 'Choose at least one destination and one group of settings.';
       return;
@@ -548,11 +574,7 @@ export class DashboardConfigEditorComponent extends BaseComponent implements OnD
     this.copyTo.preview = null;
     this.copyTo.acknowledged = new Set();
     try {
-      this.copyTo.preview = await this.api.previewCopy(
-        this.selected.target,
-        destinations,
-        selection.includes('all') ? ['all'] : selection
-      );
+      this.copyTo.preview = await this.api.previewCopy(this.selected.target, destinations, selection.includes('all') ? ['all'] : selection);
     } catch (e) {
       this.copyTo.error = this.describeError(e, 'Could not preview the copy.');
     } finally {
@@ -562,12 +584,7 @@ export class DashboardConfigEditorComponent extends BaseComponent implements OnD
 
   get canApplyCopyTo(): boolean {
     const preview = this.copyTo.preview;
-    return (
-      !!preview &&
-      preview.errors.length === 0 &&
-      preview.warnings.every(w => this.copyTo.acknowledged.has(w.id)) &&
-      !this.copyTo.loading
-    );
+    return !!preview && preview.errors.length === 0 && preview.warnings.every((w) => this.copyTo.acknowledged.has(w.id)) && !this.copyTo.loading;
   }
 
   async applyCopyTo(): Promise<void> {
@@ -604,14 +621,25 @@ export class DashboardConfigEditorComponent extends BaseComponent implements OnD
   }
 
   findingTargetLabel(finding: DashboardFinding): string {
-    const info = this.targets.find(t => JSON.stringify(t.target) === JSON.stringify(finding.target));
+    const info = this.targets.find((t) => JSON.stringify(t.target) === JSON.stringify(finding.target));
     return info ? this.targetLabel(info) : '';
   }
 
   closeDialogs(): void {
+    if (this.copyTo.loading) return;
     this.copyFromGeneration++;
     this.copyFrom.open = false;
     this.copyTo.open = false;
+    this.copyConfirmation = null;
+    this.dialogTrigger?.focus();
+  }
+
+  async confirmCopy(): Promise<void> {
+    const mode = this.copyConfirmation;
+    this.copyConfirmation = null;
+    if (mode === 'from') this.applyCopyFrom();
+    if (mode === 'to') await this.applyCopyTo();
+    if (!this.copyFrom.open && !this.copyTo.open) this.dialogTrigger?.focus();
   }
 
   override ngOnDestroy(): void {

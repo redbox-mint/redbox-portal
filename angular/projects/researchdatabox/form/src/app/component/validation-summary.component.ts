@@ -1,6 +1,7 @@
 import { ChangeDetectorRef, Component, DestroyRef, inject, Input, ChangeDetectionStrategy } from '@angular/core';
 import { DOCUMENT } from '@angular/common';
-import { FormFieldBaseComponent, FormFieldCompMapEntry } from '@researchdatabox/portal-ng-common';
+import { AbstractControl, TouchedChangeEvent } from '@angular/forms';
+import { FormFieldBaseComponent, FormFieldCompMapEntry, labelToPlainText } from '@researchdatabox/portal-ng-common';
 import type { FormComponent } from '../form.component';
 import {
   FormValidatorComponentErrors,
@@ -12,9 +13,10 @@ import {
   TabContentComponentName,
   TabContentLayoutName,
   ValidationSummaryComponentName,
+  ValidationSummaryFieldComponentDefinitionFrame,
 } from '@researchdatabox/sails-ng-common';
 import { FormComponentEventBus, createLineageFieldFocusRequestEvent, FormComponentEventType } from '../form-state';
-import { BehaviorSubject, merge } from 'rxjs';
+import { BehaviorSubject, filter, merge, Subscription } from 'rxjs';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { FormService } from '../form.service';
 
@@ -22,12 +24,18 @@ import { FormService } from '../form.service';
   selector: 'redbox-validation-summary-field',
   template: `
     @let validationList = (validationErrorsDisplay$ | async) ?? [];
-    @if (validationList.length === 0 && showWhenValid) {
+    @if (
+      formComponent.editMode() &&
+      !errorDisplayDeferred &&
+      validationList.length === 0 &&
+      !hasValidationErrors &&
+      showWhenValid
+    ) {
       <div class="alert alert-info" role="alert">
         {{ '@dmpt-form-validation-summary-valid' | i18next }}
       </div>
     }
-    @if (validationList.length > 0) {
+    @if (formComponent.editMode() && validationList.length > 0) {
       <div class="alert alert-danger validation-summary mt-3" role="alert">
         <i class="fa-solid fa-circle-exclamation validation-summary__icon" aria-hidden="true"></i>
         <div class="validation-summary__content">
@@ -142,14 +150,55 @@ export class ValidationSummaryFieldComponent extends FormFieldBaseComponent<stri
   protected readonly changeDetectorRef = inject(ChangeDetectorRef);
   private readonly destroyRef = inject(DestroyRef);
   public readonly validationErrorsDisplay$ = new BehaviorSubject<FormValidatorSummaryErrors[]>([]);
+  /** True while a new record's valid-form message is held back. */
+  public errorDisplayDeferred = false;
+  public hasValidationErrors = false;
   private validationRefreshQueued = false;
   private validationRefreshDeferred = false;
   private validationRefreshDeferredHandle: ReturnType<typeof setTimeout> | undefined;
   private formChangesBound = false;
+  private readonly validationControlSubscriptions = new Map<AbstractControl, Subscription>();
+  private readonly focusableSelector = [
+    'input:not([type="hidden"]):not([disabled])',
+    'select:not([disabled])',
+    'textarea:not([disabled])',
+    'button:not([disabled])',
+    'a[href]:not([disabled])',
+    '[tabindex]:not([tabindex="-1"])',
+  ].join(',');
 
   constructor() {
     super();
-    this.destroyRef.onDestroy(() => this.clearDeferredValidationErrorsRefresh());
+    this.destroyRef.onDestroy(() => {
+      this.clearDeferredValidationErrorsRefresh();
+      this.validationControlSubscriptions.forEach(subscription => subscription.unsubscribe());
+    });
+  }
+
+  public get deferErrorsOnNewRecord(): boolean {
+    const component = this.formFieldCompMapEntry?.compConfigJson?.component;
+    return (
+      isTypeFieldDefinitionName<ValidationSummaryFieldComponentDefinitionFrame>(
+        component,
+        ValidationSummaryComponentName
+      ) && component.config?.deferErrorsOnNewRecord === true
+    );
+  }
+
+  private shouldDeferErrorDisplay(hasTouchedControl = false): boolean {
+    if (!this.deferErrorsOnNewRecord) {
+      return false;
+    }
+    const formComponent = this.getFormComponent;
+    const isNewRecord = (formComponent.trimmedParams.oid() ?? '') === '';
+    const form = formComponent.form;
+    return isNewRecord && !form?.touched && !hasTouchedControl;
+  }
+
+  protected override setPropertiesFromComponentMapEntry(formFieldCompMapEntry: FormFieldCompMapEntry): void {
+    super.setPropertiesFromComponentMapEntry(formFieldCompMapEntry);
+    // Decide as soon as the config is known, so the template cannot render before the first refresh.
+    this.errorDisplayDeferred = this.shouldDeferErrorDisplay();
   }
 
   public allValidationErrorsDisplay(): Promise<FormValidatorSummaryErrors[]> {
@@ -215,12 +264,54 @@ export class ValidationSummaryFieldComponent extends FormFieldBaseComponent<stri
       return;
     }
 
-    this.validationErrorsDisplay$.next(await this.collectValidationErrors());
+    const form = this.getFormComponent;
+    const controls = this.getValidationControls();
+    this.bindValidationControlTouchStreams(controls);
+    this.errorDisplayDeferred = this.shouldDeferErrorDisplay([...controls].some(control => control.touched));
+    const visibleErrors = form.getValidationErrors(true);
+    this.hasValidationErrors =
+      visibleErrors.length > 0 ||
+      !form.dataStatus.valid ||
+      (this.showWhenValid && form.getValidationErrors().length > 0);
+    this.validationErrorsDisplay$.next(visibleErrors);
     this.changeDetectorRef.markForCheck();
   }
 
-  protected async collectValidationErrors(): Promise<FormValidatorSummaryErrors[]> {
-    return this.getFormComponent.getValidationErrors() ?? [];
+  private getValidationControls(): Set<AbstractControl> {
+    const form = this.getFormComponent;
+    const controls = new Set<AbstractControl>();
+    if (form.form) controls.add(form.form);
+    const entries = [...form.componentDefArr];
+    for (const entry of entries) {
+      const control = entry.model?.formControl;
+      if (control) controls.add(control);
+      entries.push(...(entry.component?.formFieldCompMapEntries ?? []));
+    }
+    return controls;
+  }
+
+  private bindValidationControlTouchStreams(controls: ReadonlySet<AbstractControl>): void {
+    // Root touched events stop when the root is already touched. Observe each
+    // control so onlySelf touches also update errors and the valid-form message.
+    for (const [control, subscription] of this.validationControlSubscriptions) {
+      if (!controls.has(control)) {
+        subscription.unsubscribe();
+        this.validationControlSubscriptions.delete(control);
+      }
+    }
+    for (const control of controls) {
+      if (!this.validationControlSubscriptions.has(control)) {
+        this.validationControlSubscriptions.set(
+          control,
+          control.events
+            .pipe(
+              filter(event => event instanceof TouchedChangeEvent),
+              takeUntilDestroyed(this.destroyRef)
+            )
+            .subscribe(() => this.queueValidationErrorsRefresh())
+        );
+      }
+    }
   }
 
   private isValidationSnapshotReady(): boolean {
@@ -287,7 +378,10 @@ export class ValidationSummaryFieldComponent extends FormFieldBaseComponent<stri
     await new Promise(resolve => setTimeout(resolve, 0));
     const linkedElement = elementId ? this.doc.getElementById(elementId) : null;
     if (linkedElement instanceof HTMLElement) {
-      linkedElement.scrollIntoView({ behavior: this.formService.isDraftPreview ? 'instant' : 'smooth', block: 'center' });
+      linkedElement.scrollIntoView({
+        behavior: this.formService.isDraftPreview ? 'instant' : 'smooth',
+        block: 'center',
+      });
       linkedElement.focus({ preventScroll: true });
     }
   }
@@ -322,7 +416,7 @@ export class ValidationSummaryFieldComponent extends FormFieldBaseComponent<stri
           this.isRepeatableEntry(entry) ||
           (this.includeTabLabel && this.isTabEntry(entry));
         if (includeLabel) {
-          labels.push(this.formService.translate(labelKey));
+          labels.push(labelToPlainText(this.formService.translate(labelKey)));
         }
       }
 
@@ -360,7 +454,7 @@ export class ValidationSummaryFieldComponent extends FormFieldBaseComponent<stri
         this.isRepeatableDefinition(current) ||
         (this.includeTabLabel && this.isTabDefinition(current));
       if (includeLabel) {
-        labels.push(this.formService.translate(labelKey));
+        labels.push(labelToPlainText(this.formService.translate(labelKey)));
       }
     }
 
@@ -453,12 +547,12 @@ export class ValidationSummaryFieldComponent extends FormFieldBaseComponent<stri
 
   private getLeafValidationLabel(summary: FormValidatorSummaryErrors): string {
     if (summary.message) {
-      return this.formService.translate(summary.message);
+      return labelToPlainText(this.formService.translate(summary.message));
     }
     if (summary.id) {
-      return this.formService.translate(summary.id);
+      return labelToPlainText(this.formService.translate(summary.id));
     }
-    return this.formService.translate('@validator-label-default');
+    return labelToPlainText(this.formService.translate('@validator-label-default'));
   }
 
   private get getFormComponent(): FormComponent {

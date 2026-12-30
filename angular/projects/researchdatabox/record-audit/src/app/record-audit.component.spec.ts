@@ -1,3 +1,4 @@
+import { ChangeDetectorRef } from '@angular/core';
 import { APP_BASE_HREF } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
@@ -42,17 +43,15 @@ describe('RecordAuditComponent', () => {
           changeSummary: {
             available: true,
             count: 1,
-            changes: [
-              {
-                kind: 'change',
-                path: ['metadata', 'contributors', 0, 'name'],
-                pathText: 'metadata.contributors[0].name',
-                displayPath: 'contributors[0].name',
-                displayName: 'Contributor Name',
-                original: 'Old',
-                changed: 'New',
-              },
-            ],
+            changes: [{
+              kind: 'change',
+              path: ['metadata', 'contributors', 0, 'name'],
+              pathText: 'metadata.contributors[0].name',
+              displayPath: 'contributors[0].name',
+              displayName: 'Contributor Name',
+              original: 'Old',
+              changed: 'New',
+            }],
           },
           rawRecord: { metadata: { title: 'Example' } },
         },
@@ -78,51 +77,49 @@ describe('RecordAuditComponent', () => {
     });
     recordService.getRecordIntegrationAuditTab.and.resolveTo({
       summary: { numFound: 2, page: 1, pageSize: 20, totalPages: 2 },
-      records: [
-        {
-          id: 'trace-1',
-          traceId: 'trace-1',
-          startedAt: '2026-03-01T10:00:00Z',
-          completedAt: '2026-03-01T10:01:00Z',
-          durationMs: 60000,
-          status: 'success',
-          triggeredBy: 'admin',
-          integrationName: 'figshare',
-          actions: ['syncRecordWithFigshare', 'publishAfterUploadFilesJob'],
-          eventCount: 2,
-          rootSpanId: 'span-1',
-          events: [
-            {
-              id: 'event-1',
-              redboxOid: 'oid-1',
-              startedAt: '2026-03-01T10:00:00Z',
-              completedAt: '2026-03-01T10:00:30Z',
-              durationMs: 30000,
-              status: 'success',
-              integrationAction: 'syncRecordWithFigshare',
-              traceId: 'trace-1',
-              spanId: 'span-1',
-              depth: 0,
-              hasChildren: true,
-            },
-            {
-              id: 'event-2',
-              redboxOid: 'oid-1',
-              startedAt: '2026-03-01T10:00:31Z',
-              completedAt: '2026-03-01T10:01:00Z',
-              durationMs: 29000,
-              status: 'success',
-              integrationAction: 'publishAfterUploadFilesJob',
-              traceId: 'trace-1',
-              spanId: 'span-2',
-              parentSpanId: 'span-1',
-              message: 'Publish completed',
-              depth: 1,
-              hasChildren: false,
-            },
-          ],
-        },
-      ],
+      records: [{
+        id: 'trace-1',
+        traceId: 'trace-1',
+        startedAt: '2026-03-01T10:00:00Z',
+        completedAt: '2026-03-01T10:01:00Z',
+        durationMs: 60000,
+        status: 'success',
+        triggeredBy: 'admin',
+        integrationName: 'figshare',
+        actions: ['syncRecordWithFigshare', 'publishAfterUploadFilesJob'],
+        eventCount: 2,
+        rootSpanId: 'span-1',
+        events: [
+          {
+            id: 'event-1',
+            redboxOid: 'oid-1',
+            startedAt: '2026-03-01T10:00:00Z',
+            completedAt: '2026-03-01T10:00:30Z',
+            durationMs: 30000,
+            status: 'success',
+            integrationAction: 'syncRecordWithFigshare',
+            traceId: 'trace-1',
+            spanId: 'span-1',
+            depth: 0,
+            hasChildren: true,
+          },
+          {
+            id: 'event-2',
+            redboxOid: 'oid-1',
+            startedAt: '2026-03-01T10:00:31Z',
+            completedAt: '2026-03-01T10:01:00Z',
+            durationMs: 29000,
+            status: 'success',
+            integrationAction: 'publishAfterUploadFilesJob',
+            traceId: 'trace-1',
+            spanId: 'span-2',
+            parentSpanId: 'span-1',
+            message: 'Publish completed',
+            depth: 1,
+            hasChildren: false,
+          },
+        ],
+      }],
     } as any);
 
     await TestBed.configureTestingModule({
@@ -217,6 +214,34 @@ describe('RecordAuditComponent', () => {
     await fixture.whenStable();
     fixture.detectChanges();
   }
+
+  it('hides translated content until initialization succeeds and offers retry after failure', async () => {
+    const translation = TestBed.inject(TranslationService);
+    let rejectInit!: (error: unknown) => void;
+    const init = spyOn(translation, 'waitForInit').and.returnValue(new Promise((_, reject) => { rejectInit = reject; }));
+    const config = TestBed.inject(ConfigService);
+    (config as any).refreshConfig = jasmine.createSpy('refreshConfig').and.resolveTo({});
+    fixture = TestBed.createComponent(RecordAuditComponent);
+    component = fixture.componentInstance;
+    component.oid = 'oid-1';
+    const waiting = expectAsync(component.waitForInit()).toBeRejected();
+    fixture.detectChanges();
+    expect(fixture.nativeElement.querySelector('.record-audit-app')).toBeNull();
+    rejectInit({ status: 403 });
+    await waiting;
+    fixture.detectChanges();
+    expect(fixture.nativeElement.querySelector('[role="alert"]').textContent).toContain('Sign in again');
+    expect(fixture.nativeElement.querySelector('.record-audit-app')).toBeNull();
+    expect(recordService.getRecordAuditTab).not.toHaveBeenCalled();
+
+    init.and.resolveTo(translation);
+    await component.retryLoad();
+    await component.waitForInit();
+    fixture.detectChanges();
+    expect(fixture.nativeElement.querySelector('[role="alert"]')).toBeNull();
+    expect(fixture.nativeElement.querySelector('.record-audit-app')).toBeTruthy();
+    expect(recordService.getRecordAuditTab).toHaveBeenCalled();
+  });
 
   it('boots from host attributes and loads the audit tab', async () => {
     await createComponent({ oid: 'oid-1', branding: 'default', portal: 'rdmp', 'is-admin': 'false' });
@@ -353,6 +378,32 @@ describe('RecordAuditComponent', () => {
 
     expect(fixture.nativeElement.textContent).toContain('Trace Events');
     expect(fixture.nativeElement.textContent).toContain('publishAfterUploadFilesJob');
+  });
+
+  it('shows failure explanations without opening Technical Data and renders historical events', async () => {
+    await createComponent({ oid: 'oid-1', 'is-admin': 'true' });
+    await component.activateTab('integration');
+    const events = component.integrationTab.data.records[0].events;
+    events[0].message = 'Figshare sync failed.';
+    events[0].errorDetail = 'Entity not found: Not allowed to set category Other engineering in article.';
+    component.toggleIntegrationTrace('trace-1');
+    fixture.detectChanges();
+
+    const cells = fixture.nativeElement.querySelectorAll('.rb-trace-event-row .rb-message-cell');
+    expect(cells[0].textContent).toContain('Figshare sync failed.');
+    expect(cells[0].textContent).toContain('Not allowed to set category Other engineering');
+    expect(cells[1].textContent).toContain('Publish completed');
+    expect(component.integrationTab.expandedEvents['event-1']).toBeFalsy();
+
+    events[0].message = undefined;
+    events[0].errorDetail = 'Historical failure explanation';
+    fixture.debugElement.injector.get(ChangeDetectorRef).markForCheck();
+    fixture.detectChanges();
+    expect(fixture.nativeElement.querySelector('.rb-trace-event-row .rb-message-cell').textContent).toContain('Historical failure explanation');
+    events[0].errorDetail = undefined;
+    fixture.debugElement.injector.get(ChangeDetectorRef).markForCheck();
+    fixture.detectChanges();
+    expect(fixture.nativeElement.querySelector('.rb-trace-event-row .rb-message-cell').textContent.trim()).toBe('-');
   });
 
   it('shows technical details for an expanded integration event', async () => {

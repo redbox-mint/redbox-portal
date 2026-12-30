@@ -1534,6 +1534,13 @@ workflows:
                 - manage-users
                 - record-audit
                 - admin-vocabulary
+                - admin-ai-models
+                - admin-ai-profiles
+                - admin-figshare-sync
+                - admin-figshare-vocabulary
+                - data-grids
+                - email-templates
+                - mcp-connect
                 - dashboard-config-editor
                 - form-config-editor
                 - named-query-editor
@@ -1717,6 +1724,13 @@ workflows:
                 - manage-users
                 - record-audit
                 - admin-vocabulary
+                - admin-ai-models
+                - admin-ai-profiles
+                - admin-figshare-sync
+                - admin-figshare-vocabulary
+                - data-grids
+                - email-templates
+                - mcp-connect
                 - dashboard-config-editor
                 - form-config-editor
                 - named-query-editor
@@ -1866,6 +1880,13 @@ workflows:
                 - manage-users
                 - record-audit
                 - admin-vocabulary
+                - admin-ai-models
+                - admin-ai-profiles
+                - admin-figshare-sync
+                - admin-figshare-vocabulary
+                - data-grids
+                - email-templates
+                - mcp-connect
                 - dashboard-config-editor
                 - form-config-editor
                 - named-query-editor

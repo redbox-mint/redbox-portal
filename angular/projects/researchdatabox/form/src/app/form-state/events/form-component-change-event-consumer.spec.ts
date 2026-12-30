@@ -7,9 +7,14 @@ import {
   createFieldValueChangedEvent,
   FormComponentEventType,
   FieldValueChangedEvent,
+  recordImportApplications,
 } from './form-component-event.types';
 import { FormComponentValueChangeEventProducer } from './form-component-change-event-producer';
-import { ExpressionsConditionKind, FormExpressionsConfigFrame, generatedRulePair } from '@researchdatabox/sails-ng-common';
+import {
+  ExpressionsConditionKind,
+  FormExpressionsConfigFrame,
+  generatedRulePair,
+} from '@researchdatabox/sails-ng-common';
 import { Subject } from 'rxjs';
 import { CustomSetValueControl } from '../custom-set-value.control';
 import { createSetup } from './spec-helper';
@@ -42,7 +47,7 @@ describe('FormComponentValueChangeEventConsumer', () => {
     target: FormComponentValueChangeEventConsumer,
     form: FormGroup,
     condition: (data: { source: string[] }) => boolean | Promise<boolean>,
-    write: jasmine.Spy,
+    write: jasmine.Spy
   ) {
     const rules = generatedRulePair('show-when', 'show-when-source', [
       { path: ['source'], kind: 'code-list', comparison: 'includes', answer: 'other' },
@@ -52,13 +57,15 @@ describe('FormComponentValueChangeEventConsumer', () => {
     Object.assign(binding.definition, { compConfigJson: { generatedRulePairs: [0] } });
     spyOn(binding.component, 'setProperty').and.callFake(write);
     spyOn(binding.layout!, 'setProperty');
-    const evaluate = jasmine.createSpy('compiled evaluation').and.callFake(
-      async (key: (string | number)[], data: { formData: { source: string[] } }) =>
+    const evaluate = jasmine
+      .createSpy('compiled evaluation')
+      .and.callFake(async (key: (string | number)[], data: { formData: { source: string[] } }) =>
         key.at(-1) === 'condition' ? condition(data.formData) : key.at(-3) === 0
-    );
+      );
     spyOn<any>(target, 'getCompiledItems').and.resolveTo({ evaluate });
-    target.formComponent = { form, config: {}, getQuerySource: () => undefined } as unknown as
-      NonNullable<typeof target.formComponent>;
+    target.formComponent = { form, config: {}, getQuerySource: () => undefined } as unknown as NonNullable<
+      typeof target.formComponent
+    >;
     target.bind(binding);
     return { ...binding, evaluate };
   }
@@ -71,9 +78,15 @@ describe('FormComponentValueChangeEventConsumer', () => {
     const source = new FormControl<string[]>([]);
     const form = new FormGroup({ source });
     const write = jasmine.createSpy('write');
-    const binding = bindGenerated(consumer, form, data => new Promise(resolve =>
-      setTimeout(() => resolve(data.source.includes('other')), data.source.includes('other') ? 40 : 5)
-    ), write);
+    const binding = bindGenerated(
+      consumer,
+      form,
+      data =>
+        new Promise(resolve =>
+          setTimeout(() => resolve(data.source.includes('other')), data.source.includes('other') ? 40 : 5)
+        ),
+      write
+    );
     source.setValue(['other']);
     notify();
     tick(1);
@@ -89,7 +102,9 @@ describe('FormComponentValueChangeEventConsumer', () => {
     const source = new FormControl<string[]>([]);
     const form = new FormGroup({ source });
     const write = jasmine.createSpy('write');
-    const condition = jasmine.createSpy('condition').and.callFake((data: { source: string[] }) => data.source.includes('other'));
+    const condition = jasmine
+      .createSpy('condition')
+      .and.callFake((data: { source: string[] }) => data.source.includes('other'));
     bindGenerated(consumer, form, condition, write);
     notify(FormComponentEventType.FORM_DEFINITION_READY);
     source.setValue(['other']);
@@ -101,12 +116,17 @@ describe('FormComponentValueChangeEventConsumer', () => {
   }));
 
   it('refreshes a generated pair from a chained value write without another user event', fakeAsync(() => {
-    const first = createSetup([{
-      name: 'copy-source', config: {
-        conditionKind: 'jsonpointer', condition: '/trigger::field.value.changed',
-        target: 'model.value', template: '',
+    const first = createSetup([
+      {
+        name: 'copy-source',
+        config: {
+          conditionKind: 'jsonpointer',
+          condition: '/trigger::field.value.changed',
+          target: 'model.value',
+          template: '',
+        },
       },
-    }]);
+    ]);
     first.definition.lineagePaths!.angularComponentsJsonPointer = '/source';
     const form = new FormGroup({ source: first.control });
     const bus = TestBed.inject(FormComponentEventBus);
@@ -891,6 +911,33 @@ describe('FormComponentValueChangeEventConsumer', () => {
     expect(context.runtimeContext).toEqual({ requestParams: { focusTabId: 'tab2' } });
   });
 
+  for (const conditionKind of [ExpressionsConditionKind.JSONata, ExpressionsConditionKind.JSONataQuery]) {
+    it(`keeps the event-value fallback for ordinary ${conditionKind} condition failures`, fakeAsync(() => {
+      const { control, definition, component } = createSetup([
+        {
+          name: 'copy-value',
+          config: { conditionKind, condition: 'true', target: 'model.value', template: '' },
+        },
+      ]);
+      const evaluate = jasmine.createSpy('evaluate').and.rejectWith(new Error('Expression evaluation failed'));
+      spyOn<any>(consumer, 'getCompiledItems').and.resolveTo({ evaluate });
+      consumer.bind({ component, definition });
+      const value = { label: 'Ordinary event' };
+
+      eventStream$.next({
+        type: FormComponentEventType.FIELD_VALUE_CHANGED,
+        fieldId: '/source',
+        sourceId: '*',
+        value,
+        timestamp: Date.now(),
+      });
+      tick();
+
+      expect(evaluate).toHaveBeenCalled();
+      expect(control.value).toBe(value);
+    }));
+  }
+
   it('should expose JSONataQuery runtime context under named properties', async () => {
     const expr: FormExpressionsConfigFrame = {
       name: 'jsonata-query-request-params',
@@ -1041,6 +1088,141 @@ describe('FormComponentValueChangeEventConsumer', () => {
     eventStream$.next(event);
 
     expect(consumer['consumeEvent']).not.toHaveBeenCalled();
+  });
+
+  function bindContributorImport(
+    group: FormGroup,
+    evaluate = (_key: string, context: { event: FieldValueChangedEvent }) => context.event.value.person
+  ) {
+    const expr: FormExpressionsConfigFrame = {
+      name: 'rdmp-contributor',
+      config: { target: 'model.value', hasTemplate: true, template: 'event.value.person' },
+    };
+    const { model, definition, component } = createSetup([expr]);
+    Object.assign(model, { formControl: group, fieldConfig: { class: 'GroupModel' } });
+    spyOn<any>(consumer, 'getCompiledItems').and.resolveTo({ evaluate });
+    consumer.bind({ component, definition });
+
+    return async (
+      person?: unknown,
+      mode: FieldValueChangedEvent['recordImport'] | 'templated' = 'changed-selection'
+    ) => {
+      const pending: Promise<void>[] = [];
+      eventStream$.next({
+        type: 'field.value.changed',
+        fieldId: 'rdmpGetter',
+        sourceId: '*',
+        timestamp: Date.now(),
+        value: { person },
+        ...(mode === 'templated' ? {} : { recordImport: mode }),
+        [recordImportApplications]: { changedSelection: mode === 'changed-selection' || mode === 'templated', pending },
+      });
+      await Promise.all(pending);
+    };
+  }
+
+  it('replaces sparse linked contributors without retaining optional values or importing legacy keys', async () => {
+    const group = new FormGroup({
+      text_full_name: new FormControl('', Validators.required),
+      email: new FormControl('', Validators.required),
+      honorific: new FormControl('Dr'),
+      orcid: new FormControl('previous identifier'),
+      given_name: new FormControl({ value: 'Previous', disabled: true }),
+    });
+    const select = bindContributorImport(group);
+    const changed = jasmine.createSpy('changed');
+    group.valueChanges.subscribe(changed);
+    const person = { text_full_name: 'Sam Lee', email: 'sam@example.org' };
+    await select({ ...person, username: 'sam', role: 'admin' });
+    expect(group.getRawValue()).toEqual({ ...person, honorific: null, orcid: null, given_name: null });
+    expect(group.valid).toBeTrue();
+    await select({ text_full_name: 'Jo Kim', orcid: 'supplied identifier' });
+    expect(group.controls.orcid.value).toBe('supplied identifier');
+    expect(group.controls.email.hasError('required')).toBeTrue();
+    await select();
+    expect(Object.values(group.getRawValue())).toEqual([null, null, null, null, null]);
+    expect(changed).toHaveBeenCalledTimes(3);
+  });
+
+  for (const mode of ['same-selection', 'metadata-refresh'] as const) {
+    it(`preserves a missing contributor but replaces a supplied sparse object on ${mode}`, async () => {
+      const group = new FormGroup({ email: new FormControl('old@example.org'), orcid: new FormControl('local') });
+      const select = bindContributorImport(group);
+      const original = group.getRawValue();
+      await select(null, mode);
+      await select(undefined, mode);
+      expect(group.getRawValue()).toEqual(original);
+
+      await select({ email: 'new@example.org' }, mode);
+      expect(group.getRawValue()).toEqual({ email: 'new@example.org', orcid: null });
+    });
+  }
+
+  it('clears an explicitly null contributor when switching links', async () => {
+    const group = new FormGroup({ email: new FormControl('old@example.org') });
+    await bindContributorImport(group)(null);
+    expect(group.controls.email.value).toBeNull();
+  });
+
+  it('preserves a group when a templated metadata emission omits the contributor', async () => {
+    const group = new FormGroup({ email: new FormControl('local@example.org') });
+    await bindContributorImport(group)(undefined, 'templated');
+    expect(group.controls.email.value).toBe('local@example.org');
+  });
+
+  it('preserves falsy values and clears every control for an empty imported object', async () => {
+    const group = new FormGroup({
+      active: new FormControl(true),
+      count: new FormControl(1),
+      email: new FormControl('old@example.org'),
+    });
+    const select = bindContributorImport(group);
+    const person = { active: false, count: 0, email: '' };
+    await select(person);
+    expect(group.getRawValue()).toEqual(person);
+    await select({});
+    expect(group.getRawValue()).toEqual({ active: null, count: null, email: null });
+  });
+
+  it('passes ordinary sparse expressions to the group setter unchanged', fakeAsync(() => {
+    const group: FormGroup = new FormGroup({ email: new FormControl(''), orcid: new FormControl('local') });
+    const setter = spyOn(group, 'setValue');
+    bindContributorImport(group);
+    const person = { email: 'sam@example.org' };
+    eventStream$.next({
+      type: 'field.value.changed',
+      fieldId: 'otherField',
+      sourceId: '*',
+      timestamp: Date.now(),
+      value: { person },
+    });
+    tick();
+    expect(setter).toHaveBeenCalledWith(person, { emitEvent: true, onlySelf: true });
+  }));
+
+  it('rejects a failed import expression without clearing the contributor', async () => {
+    const group = new FormGroup({ email: new FormControl('local@example.org') });
+    const select = bindContributorImport(group, () => {
+      throw new Error('Invalid template');
+    });
+    await expectAsync(select()).toBeRejectedWithError('Could not evaluate the linked record import.');
+    expect(group.controls.email.value).toBe('local@example.org');
+  });
+
+  it('passes the original contributor to a custom group setter', async () => {
+    const setCustomValue = jasmine.createSpy('setCustomValue');
+    const group = Object.assign(new FormGroup({ orcid: new FormControl('') }), { setCustomValue });
+    const person = { username: 'sam' };
+    await bindContributorImport(group)(person);
+    expect(setCustomValue).toHaveBeenCalledWith(person, { emitEvent: true, onlySelf: true });
+  });
+
+  it('leaves nested group assignments to the existing setter', async () => {
+    const group = new FormGroup({ name: new FormGroup({ given: new FormControl('') }) });
+    const setter = spyOn(group, 'setValue');
+    const person = { name: { given: 'Sam' }, username: 'sam' };
+    await bindContributorImport(group)(person);
+    expect(setter).toHaveBeenCalledWith(person, { emitEvent: true, onlySelf: true });
   });
 
   it('should use a custom control value setter when one is registered', fakeAsync(() => {

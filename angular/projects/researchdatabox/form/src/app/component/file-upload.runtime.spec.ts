@@ -25,7 +25,11 @@ describe('Upload runtime sources', () => {
     const { UppyCtor } = await loadUppyDependencies([]);
     const restrictions = { allowedFileTypes: ['application/pdf', '.csv'], maxFileSize: 10, maxNumberOfFiles: 2 };
     const uppy = new UppyCtor<Record<string, unknown>, Record<string, unknown>>({ autoProceed: false, restrictions });
-    const file = (name: string, type: string, content = 'test') => ({ name, type, data: new Blob([content], { type }) });
+    const file = (name: string, type: string, content = 'test') => ({
+      name,
+      type,
+      data: new Blob([content], { type }),
+    });
     try {
       expect(() => uppy.addFile(file('readme.txt', 'text/plain'))).toThrow();
       expect(() => uppy.addFile(file('large.pdf', 'application/pdf', '12345678901'))).toThrow();

@@ -1,3 +1,4 @@
+import { serverErrorMessage } from '@researchdatabox/portal-ng-common';
 // Copyright (c) 2017 Queensland Cyber Infrastructure Foundation (http://www.qcif.edu.au/)
 //
 // GNU GENERAL PUBLIC LICENSE
@@ -95,9 +96,7 @@ export class LocalAuthComponent extends BaseComponent {
         this.isLoginDisabled = false;
       }
     } catch (error: unknown) {
-      const body = (error as { error?: { message?: unknown; errors?: { detail?: unknown }[] } } | null)?.error;
-      const detail = body?.message ?? body?.errors?.[0]?.detail;
-      const message = typeof detail === 'string' && detail.trim() ? detail : 'The login request failed.';
+      const message = serverErrorMessage(error, '');
       // A failed login can destroy its session, so the page must obtain a fresh CSRF token.
       this.loginMessage = `${message} Refresh this page before trying again.`;
       this.isLoginDisabled = false;

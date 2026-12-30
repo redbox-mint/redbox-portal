@@ -1,3 +1,4 @@
+import { RedboxPortalAdminModule } from '@researchdatabox/portal-ng-common';
 import { NgModule } from '@angular/core';
 import { BrowserModule } from '@angular/platform-browser';
 import { FormsModule, ReactiveFormsModule } from '@angular/forms';
@@ -22,17 +23,24 @@ import { FigshareMappingPickerComponent } from './crosswalks/figshare-mapping-pi
     FigshareSyncPreviewComponent,
     FigshareCrosswalkListComponent,
     FigshareCrosswalkEditorComponent,
-    FigshareMappingPickerComponent,
+    FigshareMappingPickerComponent
   ],
-  imports: [BrowserModule, A11yModule, FormsModule, ReactiveFormsModule, RedboxPortalCoreServicesModule, CommonModule],
+  imports: [RedboxPortalAdminModule,
+    BrowserModule,
+    A11yModule,
+    FormsModule,
+    ReactiveFormsModule,
+    RedboxPortalCoreServicesModule,
+    CommonModule
+  ],
   providers: [
     FigshareVocabularyApiService,
     {
       provide: APP_BASE_HREF,
       useFactory: (s: PlatformLocation) => trimLastSlashFromUrl(s.getBaseHrefFromDOM()),
-      deps: [PlatformLocation],
-    },
+      deps: [PlatformLocation]
+    }
   ],
-  bootstrap: [AdminFigshareVocabularyComponent],
+  bootstrap: [AdminFigshareVocabularyComponent]
 })
 export class AdminFigshareVocabularyModule {}

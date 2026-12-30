@@ -1,6 +1,13 @@
+import { inject } from '@angular/core';
+import { RelatedDataStateService, RelatedDataWorkScope } from '../related-records/related-data-state.service';
 import type { ProjectedViewRuleData } from '@researchdatabox/sails-ng-common';
 import { FormComponentEventBus } from './form-component-event-bus.service';
-import { FormComponentEvent, FormComponentEventType, FormComponentEventTypeValue } from './form-component-event.types';
+import {
+  FormComponentEvent,
+  FormComponentEventType,
+  FormComponentEventTypeValue,
+  recordImportApplications,
+} from './form-component-event.types';
 import {
   FormComponentEventBaseProducerConsumer,
   FormComponentEventBindingOptions,
@@ -16,7 +23,7 @@ import {
   type ProjectedRulePairs,
 } from '@researchdatabox/sails-ng-common';
 import { isEmpty as _isEmpty, merge } from 'lodash-es';
-import { isTypeFormValidationGroupsChangeRequestInfo } from '../custom-set-value.control';
+import { ControlSetValueOptions, isTypeFormValidationGroupsChangeRequestInfo } from '../custom-set-value.control';
 import { applyExpressionTarget } from '../apply-expression-target';
 import { FormFieldModel } from '@researchdatabox/portal-ng-common';
 /**
@@ -51,13 +58,17 @@ export interface FormComponentEventJSONataQueryMatchOptions extends FormComponen
  * evaluation context, and target mutation.
  */
 export abstract class FormComponentEventBaseConsumer extends FormComponentEventBaseProducerConsumer {
+  private readonly relatedDataState = inject(RelatedDataStateService, { optional: true });
+  private readonly work = new RelatedDataWorkScope();
+  private bindingGeneration = 0;
+  private destroyed = false;
+  private readonly eventGenerations = new WeakMap<FormComponentEvent, number>();
   private static nextConsumerId = 0;
   /** Distinguishes this binding's expressions in event expression chains. */
   private readonly consumerId = FormComponentEventBaseConsumer.nextConsumerId++;
 
   /** Cache for the compiled items module */
   protected compiledItemsCache?: DynamicScriptResponse;
-  private bindingGeneration = 0;
 
   /** The event type this consumer listens to - must be set by subclasses */
   protected abstract readonly consumedEventType: FormComponentEventTypeValue;
@@ -71,6 +82,7 @@ export abstract class FormComponentEventBaseConsumer extends FormComponentEventB
    */
   bind(options: FormComponentEventBindingOptions): void {
     this.destroy();
+    this.destroyed = false;
     try {
       this.setupEventConsumption(options, this.consumedEventType);
     } catch (error) {
@@ -86,8 +98,10 @@ export abstract class FormComponentEventBaseConsumer extends FormComponentEventB
    * Tear down active subscriptions.
    */
   override destroy(): void {
+    this.destroyed = true;
+    ++this.bindingGeneration;
+    this.work.cancel();
     super.destroy();
-    this.bindingGeneration++;
     this.model = undefined;
     this.compiledItemsCache = undefined;
   }
@@ -141,13 +155,13 @@ export abstract class FormComponentEventBaseConsumer extends FormComponentEventB
   /**
    * Evaluate the JSONata expression template with the provided context.
    *
-   * Design note: when compiled templates are unavailable, fall back to the raw
-   * event value. That preserves historical behaviour for partially constructed
-   * forms instead of failing closed and clearing dependent fields.
+   * Ordinary expressions use the fallback value when evaluation is unavailable.
+   * A tracked import condition must succeed before its update can be applied.
    *
    * @param expression - The expression config frame containing the template.
    * @param event - The event that triggered the evaluation.
    * @param propertyName - The property name in the expression config to evaluate (e.g., 'template', 'condition').
+   * @param fallbackValue - Value returned when evaluation is unavailable or fails; defaults to the event value.
    * @returns The result of the evaluated expression.
    */
   protected async evaluateExpressionJSONata(
@@ -155,17 +169,18 @@ export abstract class FormComponentEventBaseConsumer extends FormComponentEventB
     event: FormComponentEvent,
     propertyName: string,
     additionalData: object = {},
+    fallbackValue: unknown = (event as { value?: unknown }).value,
     snapshot?: { formData: unknown }
   ): Promise<unknown> {
-    const fallback = snapshot ? undefined : (event as { value?: unknown }).value;
+    const trackedCondition =
+      propertyName === 'condition' &&
+      event.type === FormComponentEventType.FIELD_VALUE_CHANGED &&
+      !!event[recordImportApplications];
     const compiledItems = await this.getCompiledItems();
-    if (!compiledItems) {
-      return fallback;
-    }
-
-    const templateKey = this.buildExpressionPropertyKey(expression, propertyName);
-    if (!templateKey) {
-      return fallback;
+    const templateKey = compiledItems && this.buildExpressionPropertyKey(expression, propertyName);
+    if (!compiledItems || !templateKey) {
+      if (trackedCondition) throw new Error('Could not load the linked record import condition.');
+      return snapshot ? undefined : fallbackValue;
     }
 
     try {
@@ -181,11 +196,11 @@ export abstract class FormComponentEventBaseConsumer extends FormComponentEventB
       const eventClone = this.cloneExpressionContextValue(event, 'event');
       const formData = this.cloneExpressionContextValue(rawFormValue, 'formData');
       const requestParams = this.cloneExpressionContextValue(
-        (additionalData as { requestParams?: unknown }).requestParams ?? this.formComp?.requestParams?.() ?? {},
+        this.formComp?.requestParams?.() ?? (additionalData as { requestParams?: unknown }).requestParams ?? {},
         'requestParams'
       );
       const runtimeContext = this.cloneExpressionContextValue(
-        (additionalData as { runtimeContext?: unknown }).runtimeContext ?? { requestParams },
+        { ...this.formComp?.getExpressionRuntimeContext?.(), requestParams },
         'runtimeContext'
       );
 
@@ -204,7 +219,8 @@ export abstract class FormComponentEventBaseConsumer extends FormComponentEventB
       return await compiledItems.evaluate(templateKey, context, { libraries: { jsonata: jsonataDecodeCompile } });
     } catch (error) {
       this.loggerService.error(`${this.constructor.name}: Error evaluating expression template.`, error);
-      return fallback;
+      if (trackedCondition) throw error;
+      return snapshot ? undefined : fallbackValue;
     }
   }
 
@@ -353,54 +369,92 @@ export abstract class FormComponentEventBaseConsumer extends FormComponentEventB
 
     const generation = this.bindingGeneration;
     const projected = options.definition?.compConfigJson as ProjectedRulePairs | undefined;
-    const pairs = eventType === FormComponentEventType.FIELD_VALUE_CHANGED ? projected?.generatedRulePairs ?? [] : [];
-    const pairStarts = new Set(pairs.filter(index => Number.isInteger(index) && expressions[index] && expressions[index + 1]));
+    const pairs = eventType === FormComponentEventType.FIELD_VALUE_CHANGED ? (projected?.generatedRulePairs ?? []) : [];
+    const pairStarts = new Set(
+      pairs.filter(index => Number.isInteger(index) && expressions[index] && expressions[index + 1])
+    );
     const pairEnds = new Set([...pairStarts].map(index => index + 1));
     const legacy = expressions.filter((_rule, index) => !pairStarts.has(index) && !pairEnds.has(index));
     let latest = 0;
 
+    const applyExpressions = async (event: FormComponentEvent) => {
+      this.eventGenerations.set(event, generation);
+      const release = this.work.begin(this.relatedDataState ?? this.formComp?.relatedDataState);
+      try {
+        const eligible =
+          pairStarts.size > 0 &&
+          (event.sourceId === '*' || event.sourceId === FormComponentEventType.FORM_DEFINITION_READY);
+        const refresh = eligible ? ++latest : 0;
+        const current = () => !this.destroyed && generation === this.bindingGeneration && event.isCurrent?.() !== false;
+        const fresh = () => refresh === latest && current();
+        // Ready publishes one initial value per control. Defer through that burst
+        // and capture one raw snapshot for the most recent eligible event.
+        const pairResults = eligible
+          ? Promise.resolve().then(async () => {
+              const matches = new Map<number, { expression: FormExpressionsConfigFrame; value: boolean }>();
+              if (!fresh()) return matches;
+              const snapshot = { formData: this.cloneExpressionContextValue(this.rawFormData(), 'formData') };
+              for (const index of pairStarts) {
+                if (!fresh()) break;
+                const first = expressions[index];
+                const second = expressions[index + 1];
+                if ([first, second].some(rule => event.expressionChain?.includes(this.getExpressionChainId(rule))))
+                  continue;
+                const condition = await this.evaluateExpressionJSONata(
+                  first,
+                  event,
+                  'condition',
+                  {},
+                  undefined,
+                  snapshot
+                );
+                if (!fresh() || typeof condition !== 'boolean') continue;
+                const expression = condition ? first : second;
+                const value = await this.evaluateExpressionJSONata(
+                  expression,
+                  event,
+                  'template',
+                  {},
+                  undefined,
+                  snapshot
+                );
+                if (typeof value === 'boolean') matches.set(index, { expression, value });
+              }
+              return matches;
+            })
+          : undefined;
+        // Keep the legacy condition pass and preserve authored write order.
+        const matches = await this.getMatchedExpressions(
+          event,
+          legacy.filter(expr => !event.expressionChain?.includes(this.getExpressionChainId(expr)))
+        );
+        if (!pairStarts.size) {
+          for (const expression of matches ?? []) {
+            if (!current()) return;
+            await this.consumeEvent(event, expression);
+          }
+          return;
+        }
+        for (const [index, expression] of expressions.entries()) {
+          if (!current()) return;
+          if (pairStarts.has(index) && pairResults) {
+            const result = (await pairResults).get(index);
+            if (result && fresh() && 'target' in result.expression.config && result.expression.config.target)
+              await this.setTarget(result.value, result.expression.config.target, event, result.expression);
+          } else if (matches?.includes(expression)) {
+            await this.consumeEvent(event, expression);
+          }
+        }
+      } finally {
+        release?.();
+      }
+    };
     const sub = this.eventBus.select$(eventType).subscribe(async (event: FormComponentEvent) => {
-      const eligible = pairStarts.size > 0 &&
-        (event.sourceId === '*' || event.sourceId === FormComponentEventType.FORM_DEFINITION_READY);
-      const refresh = eligible ? ++latest : 0;
-      const fresh = () => refresh === latest && generation === this.bindingGeneration;
-      // Ready publishes one initial value per control. Defer through that burst
-      // and capture one raw snapshot for the most recent eligible event.
-      const pairResults = eligible ? Promise.resolve().then(async () => {
-        const matches = new Map<number, { expression: FormExpressionsConfigFrame; value: boolean }>();
-        if (!fresh()) return matches;
-        const snapshot = { formData: this.cloneExpressionContextValue(this.rawFormData(), 'formData') };
-        for (const index of pairStarts) {
-          if (!fresh()) break;
-          const first = expressions[index];
-          const second = expressions[index + 1];
-          if ([first, second].some(rule => event.expressionChain?.includes(this.getExpressionChainId(rule)))) continue;
-          const condition = await this.evaluateExpressionJSONata(first, event, 'condition', {}, snapshot);
-          if (!fresh() || typeof condition !== 'boolean') continue;
-          const expression = condition ? first : second;
-          const value = await this.evaluateExpressionJSONata(expression, event, 'template', {}, snapshot);
-          if (typeof value === 'boolean') matches.set(index, { expression, value });
-        }
-        return matches;
-      }) : undefined;
-      // Keep the legacy condition pass and preserve authored write order.
-      const matches = await this.getMatchedExpressions(event, legacy.filter(
-        expr => !event.expressionChain?.includes(this.getExpressionChainId(expr))
-      ));
-      if (!pairStarts.size) {
-        for (const expression of matches ?? []) await this.consumeEvent(event, expression);
-        return;
-      }
-      for (const [index, expression] of expressions.entries()) {
-        if (generation !== this.bindingGeneration) return;
-        if (pairStarts.has(index) && pairResults) {
-          const result = (await pairResults).get(index);
-          if (result && fresh() && 'target' in result.expression.config && result.expression.config.target)
-            await this.setTarget(result.value, result.expression.config.target, event, result.expression);
-        } else if (matches?.includes(expression)) {
-          await this.consumeEvent(event, expression);
-        }
-      }
+      const application = applyExpressions(event);
+      const imports =
+        event.type === FormComponentEventType.FIELD_VALUE_CHANGED ? event[recordImportApplications] : undefined;
+      if (imports) imports.pending.push(application);
+      else await application;
     });
     this.subscriptions.set(eventType, sub);
   }
@@ -531,8 +585,17 @@ export abstract class FormComponentEventBaseConsumer extends FormComponentEventB
     targetValue: unknown,
     exprTarget: string,
     event: FormComponentEvent,
-    expression: FormExpressionsConfigFrame
+    expression: FormExpressionsConfigFrame,
+    options: ControlSetValueOptions = { emitEvent: false }
   ) {
+    const generation = this.eventGenerations.get(event) ?? this.bindingGeneration;
+    const isActive = () =>
+      !this.destroyed &&
+      generation === this.bindingGeneration &&
+      event.isCurrent?.() !== false &&
+      (event.type !== FormComponentEventType.FIELD_VALUE_CHANGED ||
+        event[recordImportApplications]?.isCurrent?.() !== false);
+    if (!isActive()) return;
     // Only publish validation-groups change events in response to scoped change
     // events, don't need to respond to the broadcast events. Only want to
     // respond to events targeted to a specific component.
@@ -554,11 +617,15 @@ export abstract class FormComponentEventBaseConsumer extends FormComponentEventB
         displayComponent: this.options?.component,
       },
       {
+        isActive,
+        replaceImportedRows: options.replaceImportedRows,
+        onlyImportedRows: options.onlyImportedRows,
         eventBus: this.eventBus,
         logger: this.loggerService,
         broadcastFormStatus: () => this.formComp?.broadcastFormStatus(),
         eventFieldId: event.fieldId,
         cause: {
+          ...(event.isCurrent ? { isCurrent: isActive } : {}),
           ...(event.behaviourChain ? { behaviourChain: event.behaviourChain } : {}),
           expressionChain: [...(event.expressionChain ?? []), this.getExpressionChainId(expression)],
         },

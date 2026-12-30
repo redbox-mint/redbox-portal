@@ -1,4 +1,4 @@
-import { LoggerService, TranslationService } from '@researchdatabox/portal-ng-common';
+import { AdminDateService, formatAdminDate, LoggerService, TranslationService } from '@researchdatabox/portal-ng-common';
 import { ApplicationRef, ChangeDetectorRef, Injector, NgZone, runInInjectionContext } from '@angular/core';
 import { AdminFigshareVocabularyComponent } from './admin-figshare-vocabulary.component';
 import { FigshareVocabularyApiService } from './services/figshare-vocabulary-api.service';
@@ -10,13 +10,11 @@ describe('AdminFigshareVocabularyComponent', () => {
   beforeEach(() => {
     const injector = Injector.create({
       providers: [
-        {
-          provide: ChangeDetectorRef,
-          useValue: jasmine.createSpyObj<ChangeDetectorRef>('ChangeDetectorRef', ['detectChanges']),
-        },
+        { provide: AdminDateService, useValue: { format: formatAdminDate } },
+        { provide: ChangeDetectorRef, useValue: jasmine.createSpyObj<ChangeDetectorRef>('ChangeDetectorRef', ['detectChanges']) },
         { provide: NgZone, useValue: jasmine.createSpyObj<NgZone>('NgZone', ['run']) },
-        { provide: ApplicationRef, useValue: jasmine.createSpyObj<ApplicationRef>('ApplicationRef', ['tick']) },
-      ],
+        { provide: ApplicationRef, useValue: jasmine.createSpyObj<ApplicationRef>('ApplicationRef', ['tick']) }
+      ]
     });
     const logger = jasmine.createSpyObj<LoggerService>('LoggerService', ['error']);
     const translations = jasmine.createSpyObj<TranslationService>('TranslationService', ['waitForInit', 't']);
@@ -34,8 +32,82 @@ describe('AdminFigshareVocabularyComponent', () => {
       'listSyncRuns',
       'listLocalVocabularies',
       'discoverTaxonomies',
+      'updateSource'
     ]);
-    component = runInInjectionContext(injector, () => new AdminFigshareVocabularyComponent(logger, translations, api));
+    component = runInInjectionContext(
+      injector,
+      () => new AdminFigshareVocabularyComponent(logger, translations, api)
+    );
+  });
+
+  it('focuses the subview heading when Angular creates it and tolerates its removal', () => {
+    const heading = document.createElement('h2');
+    heading.tabIndex = -1;
+    document.body.append(heading);
+    component.subviewHeading = { nativeElement: heading };
+    expect(document.activeElement).toBe(heading);
+    component.subviewHeading = undefined;
+    heading.remove();
+  });
+
+  it('edits a detached draft and submits revision-checked metadata and schedule', async () => {
+    const source: any = { id: 's1', displayName: 'Old', scope: 'public', archived: false, settingsRevision: 3, syncSchedule: 'manual' };
+    component.editSource(source);
+    component.sourceDraft.displayName = 'New'; component.sourceDraft.syncSchedule = 'weekly';
+    expect(source.displayName).toBe('Old');
+    api.updateSource.and.resolveTo({ ...source, displayName: 'New', settingsRevision: 4, syncSchedule: 'weekly' });
+    api.listSources.and.resolveTo({ records: [], total: 0 });
+    await component.saveSource();
+    expect(api.updateSource).toHaveBeenCalledWith('s1', { expectedRevision: 3, displayName: 'New', scope: 'public', archived: false, syncSchedule: 'weekly' });
+    expect(component.editingSource).toBeNull(); expect(component.sourceSaving).toBeFalse();
+  });
+
+  it('protects source edits on replacement, Cancel, tabs and links, and allows explicit discard', async () => {
+    const first = { id: 's1', displayName: 'First', scope: 'public', archived: false } as any;
+    const second = { ...first, id: 's2', displayName: 'Second' };
+    component.editSource(first);
+    expect(component.sourceDirty).toBeFalse();
+    component.sourceDraft.displayName = 'Draft';
+    component.editSource(second);
+    expect(component.editingSource).toBe(first);
+    expect(component.pendingSourceAction).toBeDefined();
+    component.pendingSourceAction = undefined; // Keep editing.
+    component.cancelSource();
+    expect(component.sourceDraft.displayName).toBe('Draft');
+    component.discardSourceChanges();
+    expect(component.editingSource).toBeNull(); expect(component.sourceDirty).toBeFalse();
+    component.editSource(first); component.sourceDraft.syncSchedule = 'weekly';
+    await component.startImport();
+    expect(component.view).toBe('sources'); expect(api.listLocalVocabularies).not.toHaveBeenCalled();
+    component.pendingSourceAction = undefined;
+    api.listSyncRuns.and.resolveTo({ records: [], total: 0 });
+    await component.showTab('history');
+    expect(component.view).toBe('sources');
+    component.discardSourceChanges();
+    expect(component.view).toBe('history'); expect(component.sourceDirty).toBeFalse();
+    component.editSource(first); component.sourceDraft.archived = true;
+    const event = new Event('beforeunload', { cancelable: true });
+    component.beforeUnload(event as BeforeUnloadEvent); expect(event.defaultPrevented).toBeTrue();
+    const anchor = document.createElement('a'); anchor.href = '/admin';
+    const click = { target: anchor, button: 0, preventDefault: jasmine.createSpy() } as any;
+    component.confirmNavigation(click); expect(click.preventDefault).toHaveBeenCalled();
+    expect(component.pendingSourceAction).toBeDefined();
+    component.pendingSourceAction = undefined;
+    component.editSource(second); component.discardSourceChanges();
+    expect(component.editingSource).toBe(second); expect(component.sourceDirty).toBeFalse();
+    component.sourceDraft.displayName = 'Changed'; component.sourceDraft.displayName = 'Second';
+    expect(component.sourceDirty).toBeFalse();
+  });
+
+  it('keeps a failed source save dirty and prevents replacing a draft during save', async () => {
+    const source = { id: 's1', displayName: 'First', scope: 'public', archived: false } as any;
+    component.editSource(source); component.sourceDraft.displayName = 'Draft';
+    api.updateSource.and.rejectWith({ status: 409 });
+    await component.saveSource();
+    expect(component.sourceDirty).toBeTrue(); expect(component.sourceEditError).not.toBe('');
+    component.sourceSaving = true; component.editSource({ ...source, id: 's2' });
+    component.cancelSource();
+    expect(component.editingSource).toBe(source); expect(component.pendingSourceAction).toBeUndefined();
   });
 
   it('summarises sources, approved crosswalks, and historical warnings', () => {
@@ -52,8 +124,8 @@ describe('AdminFigshareVocabularyComponent', () => {
         archived: false,
         mirroredCount: 10,
         historicalCount: 2,
-        crosswalkCount: 1,
-      },
+        crosswalkCount: 1
+      }
     ];
     component.crosswalks = [
       {
@@ -70,7 +142,7 @@ describe('AdminFigshareVocabularyComponent', () => {
         taxonomyId: '1',
         approvedMappingCount: 5,
         workingMappingCount: 5,
-        historicalTargetCount: 0,
+        historicalTargetCount: 0
       },
       {
         id: 'crosswalk-2',
@@ -86,8 +158,8 @@ describe('AdminFigshareVocabularyComponent', () => {
         taxonomyId: '1',
         approvedMappingCount: 0,
         workingMappingCount: 2,
-        historicalTargetCount: 0,
-      },
+        historicalTargetCount: 0
+      }
     ];
 
     expect(component.totalSources).toBe(3);
@@ -95,9 +167,24 @@ describe('AdminFigshareVocabularyComponent', () => {
     expect(component.syncWarningCount).toBe(2);
   });
 
+  it('reads every source page so filtering does not change catalogue statistics', async () => {
+    const first = { id: 's1', scope: 'public', historicalCount: 2 } as any;
+    const second = { id: 's2', scope: 'account', historicalCount: 1 } as any;
+    api.listSources.and.returnValues(
+      Promise.resolve({ records: [first], total: 2 }),
+      Promise.resolve({ records: [second], total: 2 })
+    );
+    await component.showTab('sources');
+    expect(api.listSources).toHaveBeenCalledWith(undefined, { limit: 100, offset: 1 });
+    expect(component.sources).toEqual([first, second]);
+    await component.onScopeFilterChanged('public');
+    expect(component.totalSources).toBe(2);
+    expect(component.syncWarningCount).toBe(3);
+  });
+
   it('starts an import after loading editable local vocabularies', async () => {
     api.listLocalVocabularies.and.resolveTo([
-      { id: 'local-1', name: 'Local taxonomy', slug: 'local-taxonomy', source: 'local' },
+      { id: 'local-1', name: 'Local taxonomy', slug: 'local-taxonomy', source: 'local' }
     ]);
 
     await component.startImport();
@@ -120,7 +207,7 @@ describe('AdminFigshareVocabularyComponent', () => {
   it('explains when ReDBox cannot be reached without exposing transport details', async () => {
     api.listLocalVocabularies.and.rejectWith({
       status: 0,
-      message: 'Http failure response for http://internal-host/api/vocabulary: 0 Unknown Error',
+      message: 'Http failure response for http://internal-host/api/vocabulary: 0 Unknown Error'
     });
 
     await component.startImport();
@@ -135,7 +222,7 @@ describe('AdminFigshareVocabularyComponent', () => {
   it('directs administrators to Figshare settings when catalogue access is unavailable', async () => {
     api.discoverTaxonomies.and.rejectWith({
       status: 502,
-      error: { errors: [{ title: 'Figshare unavailable', detail: 'Figshare is not configured for this brand' }] },
+      error: { errors: [{ title: 'Figshare unavailable', detail: 'Figshare is not configured for this brand' }] }
     });
 
     await component.discoverTaxonomies('public');
@@ -159,8 +246,7 @@ describe('AdminFigshareVocabularyComponent', () => {
 
   it('saves an added target against the working revision and reloads the page', async () => {
     component.activeCrosswalk = { id: 'crosswalk-1', workingRevision: 2 } as any;
-    (api as any).saveMappings = jasmine
-      .createSpy('saveMappings')
+    (api as any).saveMappings = jasmine.createSpy('saveMappings')
       .and.resolveTo({ id: 'crosswalk-1', workingRevision: 3 } as any);
     (api as any).listMappings = jasmine.createSpy('listMappings').and.resolveTo({ records: [], total: 0 });
     component.crosswalkError = 'a previous failure';
@@ -169,7 +255,7 @@ describe('AdminFigshareVocabularyComponent', () => {
 
     expect((api as any).saveMappings).toHaveBeenCalledWith('crosswalk-1', {
       revision: 2,
-      changes: [{ op: 'add', localEntryId: 'entry-1', figshareCategoryId: 'cat-9' }],
+      changes: [{ op: 'add', localEntryId: 'entry-1', figshareCategoryId: 'cat-9' }]
     });
     // The first edit of an approved crosswalk forks a revision server-side.
     expect(component.activeCrosswalk?.workingRevision).toBe(3);
@@ -197,7 +283,7 @@ describe('AdminFigshareVocabularyComponent', () => {
       busyDuringCall = component.busySourceId;
       return { localVocabularyId: 'local-1', crosswalkId: 'crosswalk-1', entries: 12 };
     });
-    api.listCrosswalks.and.resolveTo({ data: [], total: 0 } as any);
+    api.listCrosswalks.and.resolveTo({ records: [], total: 0 });
     component.error = 'a previous failure';
 
     await component.cloneSource(source);
@@ -207,4 +293,11 @@ describe('AdminFigshareVocabularyComponent', () => {
     expect(component.error).toBe('');
     expect(component.message).toContain('Editable clone created');
   });
+  it('hides empty all-zero statistics and retains them when any list has records', () => {
+    expect(component.showStatistics).toBeFalse();
+    component.sourceTotal = 1; expect(component.showStatistics).toBeTrue();
+    component.sourceTotal = 0; component.syncRuns = [{ id: 'run' }] as any;
+    expect(component.showStatistics).toBeTrue();
+  });
+
 });

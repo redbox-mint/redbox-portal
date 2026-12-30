@@ -1,12 +1,6 @@
-import {
-  Component,
-  Input,
-  Output,
-  EventEmitter,
-  OnChanges,
-  SimpleChanges,
-  ChangeDetectionStrategy,
-} from '@angular/core';
+import { Component, Input, Output, EventEmitter, OnChanges, SimpleChanges, ChangeDetectionStrategy } from '@angular/core';
+import type { ContextSchemaField, EditorDiagnostic } from '@researchdatabox/sails-ng-common';
+
 
 interface SortEntry {
   id: number;
@@ -15,15 +9,20 @@ interface SortEntry {
 }
 
 @Component({
+  changeDetection: ChangeDetectionStrategy.OnPush,
   selector: 'sort-editor',
   templateUrl: './sort-editor.component.html',
-  changeDetection: ChangeDetectionStrategy.OnPush,
   standalone: false,
 })
 export class SortEditorComponent implements OnChanges {
+  @Input() fields: ContextSchemaField[] = [];
+  @Input() diagnostics: EditorDiagnostic[] = [];
+
   @Input() sort: Array<Record<string, 'ASC' | 'DESC'>> | undefined = [];
   @Output() sortChange = new EventEmitter<Array<Record<string, 'ASC' | 'DESC'>> | undefined>();
 
+  private static nextId = 0;
+  readonly idPrefix = `nq-sort-${SortEditorComponent.nextId++}`;
   newField = '';
   newDirection: 'ASC' | 'DESC' = 'ASC';
 
@@ -87,13 +86,12 @@ export class SortEditorComponent implements OnChanges {
 
   private rebuildEntries(): void {
     const list = this.sort || [];
-    this.entries = list.map(item => {
-      const key = Object.keys(item)[0] || '';
-      return {
+    this.entries = list.flatMap(item =>
+      Object.entries(item).map(([field, direction]) => ({
         id: this.nextEntryId++,
-        field: key,
-        direction: item[key],
-      };
-    });
+        field,
+        direction,
+      }))
+    );
   }
 }

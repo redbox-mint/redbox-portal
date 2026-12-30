@@ -51,7 +51,7 @@ import { DefaultLayoutComponent } from './default-layout.component';
           [attr.aria-orientation]="resolvedLayoutConfig.buttonSectionAriaOrientation"
         >
           @if (initialSelectionDone) {
-            @for (tab of tabConfig.tabs; track $index) {
+            @for (tab of tabInstance?.tabs ?? []; track $index) {
               <button
                 class="nav-link"
                 [class.active]="tabInstance && tab.name == tabInstance.selectedTabId"
@@ -248,7 +248,9 @@ export class TabComponent extends FormFieldBaseComponent<undefined> {
   }
 
   protected override async initData() {
-    this.tabs = this.tabConfig?.tabs || [];
+    // Authorization pruning preserves config indexes with empty placeholders.
+    // They have no component/pane and must not become unnamed navigation tabs.
+    this.tabs = (this.tabConfig.tabs ?? []).filter(tab => !!tab?.component);
   }
 
   /**
@@ -263,11 +265,14 @@ export class TabComponent extends FormFieldBaseComponent<undefined> {
     await this.untilViewIsInitialised();
     this.loggerService.debug(`${this.logName}: Initializing TabComponent with ${this.tabs.length} tabs.`);
     this.tabsContainer.clear();
+    const configuredTabs = this.tabConfig.tabs ?? [];
     let selectedTabName = null;
     for (let index = 0; index < this.tabs.length; index++) {
       const tab = this.tabs[index];
+      const configIndex = configuredTabs.indexOf(tab);
       const tabWrapperRef = this.tabsContainer.createComponent(FormBaseWrapperComponent<null>);
-      tab.name = `${tab.name || index}`;
+      // Keep positional names stable when an earlier tab has been pruned.
+      tab.name = `${tab.name || configIndex}`;
       // Ensure tab is hidden immediately upon creation to prevent flash of content
       tabWrapperRef.instance.hostBindingCssClasses = 'd-none';
       tabWrapperRef.changeDetectorRef.detectChanges();
@@ -279,7 +284,8 @@ export class TabComponent extends FormFieldBaseComponent<undefined> {
           angularComponents: [tab?.name],
           layout: [`${tab?.name}-layout`],
           dataModel: [],
-          formConfig: ['component', 'config', 'tabs', index],
+          // Compiled templates retain the original server-config index.
+          formConfig: ['component', 'config', 'tabs', configIndex],
         }),
       };
 
@@ -320,7 +326,7 @@ export class TabComponent extends FormFieldBaseComponent<undefined> {
 
     // Note: selection is deferred to the layout component to avoid flashes and incorrect display of content. For now, we just set the selectedTabId here for the layout to pick up.
     // This will select the first tab if none are marked as selected.
-    this.selectedTabId = requestedTabName ?? selectedTabName ?? this.tabs[0]?.name ?? '0';
+    this.selectedTabId = requestedTabName ?? selectedTabName ?? this.tabs[0]?.name ?? null;
     await super.setComponentReady();
   }
 
@@ -371,7 +377,7 @@ export class TabComponent extends FormFieldBaseComponent<undefined> {
 
   public panelKey(index: number): string | undefined {
     const instance = this.wrapperRefs[index]?.instance.formFieldCompMapEntry?.componentRef?.instance;
-    return instance instanceof TabContentComponent ? instance.panelKey : this.tabs[index]?.name ?? undefined;
+    return instance instanceof TabContentComponent ? instance.panelKey : (this.tabs[index]?.name ?? undefined);
   }
 
   private applyTabPaneClasses(selectedWrapperRef: ComponentRef<FormBaseWrapperComponent<unknown>>): void {
@@ -465,10 +471,14 @@ export class TabContentComponent extends FormFieldBaseComponent<undefined> {
       const controls = this.panel.querySelectorAll<HTMLElement>(
         'a[href], area[href], button, input:not([type="hidden"]), select, textarea, summary, iframe, [tabindex], [contenteditable]'
       );
-      const hasTabStop = Array.from(controls).some(control =>
-        (control.tabIndex >= 0 || control.tabIndex === -1 && !control.hasAttribute('tabindex') && control.isContentEditable) &&
-        !control.matches(':disabled') && !control.closest('[inert], [hidden]') &&
-        control.getClientRects().length && getComputedStyle(control).visibility === 'visible'
+      const hasTabStop = Array.from(controls).some(
+        control =>
+          (control.tabIndex >= 0 ||
+            (control.tabIndex === -1 && !control.hasAttribute('tabindex') && control.isContentEditable)) &&
+          !control.matches(':disabled') &&
+          !control.closest('[inert], [hidden]') &&
+          control.getClientRects().length &&
+          getComputedStyle(control).visibility === 'visible'
       );
       if (hasTabStop) this.panel.removeAttribute('tabindex');
       else if (this.panel.tabIndex !== 0) this.panel.tabIndex = 0;
@@ -477,8 +487,21 @@ export class TabContentComponent extends FormFieldBaseComponent<undefined> {
     const observer = new MutationObserver(refresh);
     this.panelObserver = observer;
     observer.observe(this.panel, {
-      subtree: true, childList: true, attributes: true,
-      attributeFilter: ['class', 'style', 'hidden', 'inert', 'disabled', 'tabindex', 'href', 'type', 'open', 'contenteditable'],
+      subtree: true,
+      childList: true,
+      attributes: true,
+      attributeFilter: [
+        'class',
+        'style',
+        'hidden',
+        'inert',
+        'disabled',
+        'tabindex',
+        'href',
+        'type',
+        'open',
+        'contenteditable',
+      ],
     });
     for (let parent = this.panel.parentElement; parent; parent = parent.parentElement) {
       observer.observe(parent, { attributes: true, attributeFilter: ['class', 'style', 'hidden', 'inert'] });

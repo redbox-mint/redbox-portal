@@ -63,7 +63,7 @@ describe('formReducer', () => {
       const action = FormActions.loadInitialData({
         oid: 'test-123',
         recordType: 'rdmp',
-        formName: 'default',
+        formName: 'default'
       });
 
       const result = formReducer(formInitialState, action);
@@ -75,7 +75,7 @@ describe('formReducer', () => {
     it('should transition INIT → READY on loadInitialDataSuccess (AC2, R4.4)', () => {
       const loadingState: FormFeatureState = {
         ...formInitialState,
-        pendingActions: ['loadInitialData'],
+        pendingActions: ['loadInitialData']
       };
       const mockData = { title: 'Test Record' };
       const action = FormActions.loadInitialDataSuccess({ data: mockData });
@@ -92,10 +92,10 @@ describe('formReducer', () => {
     it('should transition INIT → LOAD_ERROR on loadInitialDataFailure (AC3, R4.4)', () => {
       const loadingState: FormFeatureState = {
         ...formInitialState,
-        pendingActions: ['loadInitialData'],
+        pendingActions: ['loadInitialData']
       };
       const action = FormActions.loadInitialDataFailure({
-        error: 'Network error',
+        error: 'Network error'
       });
 
       const result = formReducer(loadingState, action);
@@ -112,12 +112,12 @@ describe('formReducer', () => {
         ...formInitialState,
         status: FormStatus.READY,
         initialDataLoaded: true,
-        isDirty: true,
+        isDirty: true
       };
       const action = FormActions.submitForm({
         force: false,
         targetStep: 'metadata',
-        enabledValidationGroups: ['all'],
+        enabledValidationGroups: ["all"],
       });
 
       const result = formReducer(readyState, action);
@@ -131,36 +131,27 @@ describe('formReducer', () => {
       let state: FormFeatureState = {
         ...formInitialState,
         status: FormStatus.READY,
-        initialDataLoaded: true,
+        initialDataLoaded: true
       };
 
       // First submission
-      state = formReducer(
-        state,
-        FormActions.submitForm({
-          force: false,
-          enabledValidationGroups: ['all'],
-        })
-      );
+      state = formReducer(state, FormActions.submitForm({
+        force: false,
+        enabledValidationGroups: ["all"],
+      }));
       expect(state.submissionAttempt).toBe(1);
 
       // Return to READY
-      state = formReducer(
-        state,
-        FormActions.submitFormSuccess({
-          savedData: {},
-          lastSavedAt: new Date().toISOString(),
-        })
-      );
+      state = formReducer(state, FormActions.submitFormSuccess({
+        savedData: {},
+        lastSavedAt: new Date().toISOString()
+      }));
 
       // Second submission
-      state = formReducer(
-        state,
-        FormActions.submitForm({
-          force: false,
-          enabledValidationGroups: ['all'],
-        })
-      );
+      state = formReducer(state, FormActions.submitForm({
+        force: false,
+        enabledValidationGroups: ["all"],
+      }));
       expect(state.submissionAttempt).toBe(2);
     });
 
@@ -173,13 +164,10 @@ describe('formReducer', () => {
         submissionAttempt: 2,
       };
 
-      const result = formReducer(
-        deletingState,
-        FormActions.submitForm({
-          force: false,
-          enabledValidationGroups: ['all'],
-        })
-      );
+      const result = formReducer(deletingState, FormActions.submitForm({
+        force: false,
+        enabledValidationGroups: ["all"],
+      }));
 
       expect(result).toEqual(deletingState);
     });
@@ -191,10 +179,11 @@ describe('formReducer', () => {
         initialDataLoaded: true,
         isDirty: true,
         submissionAttempt: 1,
-        pendingActions: ['submitForm'],
+        pendingActions: ['submitForm']
       };
       const savedData = { id: '123', title: 'Saved' };
-      const action = FormActions.submitFormSuccess({ savedData, lastSavedAt: new Date().toISOString() });
+      const action = FormActions.submitFormSuccess({ savedData,
+        lastSavedAt: new Date().toISOString() });
 
       const result = formReducer(savingState, action);
 
@@ -212,10 +201,10 @@ describe('formReducer', () => {
         status: FormStatus.SAVING,
         initialDataLoaded: true,
         submissionAttempt: 1,
-        pendingActions: ['submitForm'],
+        pendingActions: ['submitForm']
       };
       const action = FormActions.submitFormFailure({
-        error: 'Validation failed',
+        error: 'Validation failed'
       });
 
       const result = formReducer(savingState, action);
@@ -225,25 +214,46 @@ describe('formReducer', () => {
       expect(result.pendingActions).toEqual([]);
     });
 
+    it('keeps the save error through interactive validation and clears it on a save transition', () => {
+      const error = 'RDMP contributor validation failed';
+      const failed = formReducer(formInitialState, FormActions.submitFormFailure({ error }));
+      const invalid = formReducer(failed, FormActions.formValidationFailure({ error: 'Interactive validation failed' }));
+      expect(invalid.status).toBe(FormStatus.VALIDATION_ERROR);
+      expect(invalid.error).toBe(error);
+
+      const valid = formReducer(invalid, FormActions.formValidationSuccess());
+      expect(valid.status).toBe(FormStatus.READY);
+      expect(valid.error).toBe(error);
+
+      const retry = formReducer(valid, FormActions.submitForm({ force: true }));
+      expect(retry.error).toBeNull();
+
+      const saved = formReducer(valid, FormActions.submitFormSuccess({ savedData: {}, lastSavedAt: '2026-01-01T00:00:00Z' }));
+      expect(saved.error).toBeNull();
+      const invalidAfterSave = formReducer(saved, FormActions.formValidationFailure({ error: 'Invalid field values' }));
+      expect(invalidAfterSave.error).toBe('Invalid field values');
+      expect(formReducer(invalidAfterSave, FormActions.formValidationSuccess()).error).toBeNull();
+    });
+
     it('should preserve lastSavedAt timestamp on submitFormSuccess', () => {
       const savingState: FormFeatureState = {
         ...formInitialState,
         status: FormStatus.SAVING,
         initialDataLoaded: true,
-        pendingActions: ['submitForm'],
+        pendingActions: ['submitForm']
       };
       const action = FormActions.submitFormSuccess({
         savedData: {},
-        lastSavedAt: new Date().toISOString(),
+        lastSavedAt: new Date().toISOString()
       });
 
       const result = formReducer(savingState, action);
 
-      expect(result.lastSavedAt).not.toBeNull();
-      // lastSavedAt should be an ISO string
-      expect(typeof result.lastSavedAt).toBe('string');
-      // Parse back to Date only at UI boundary; here we verify it is a valid ISO string
-      expect(() => new Date(result.lastSavedAt as string).toISOString()).not.toThrow();
+  expect(result.lastSavedAt).not.toBeNull();
+  // lastSavedAt should be an ISO string
+  expect(typeof result.lastSavedAt).toBe('string');
+  // Parse back to Date only at UI boundary; here we verify it is a valid ISO string
+  expect(() => new Date(result.lastSavedAt as string).toISOString()).not.toThrow();
     });
   });
 
@@ -311,7 +321,7 @@ describe('formReducer', () => {
         status: FormStatus.READY,
         initialDataLoaded: true,
         isDirty: true,
-        resetToken: 5,
+        resetToken: 5
       };
       const action = FormActions.resetAllFields();
 
@@ -328,7 +338,7 @@ describe('formReducer', () => {
         status: FormStatus.SAVING,
         initialDataLoaded: true,
         resetToken: 3,
-        pendingActions: ['submitForm'],
+        pendingActions: ['submitForm']
       };
       const action = FormActions.resetAllFields();
 
@@ -346,7 +356,7 @@ describe('formReducer', () => {
         initialDataLoaded: true,
         isDirty: true,
         resetToken: 8,
-        pendingActions: ['resetAllFields'],
+        pendingActions: ['resetAllFields']
       };
       const action = FormActions.resetAllFieldsComplete();
 
@@ -364,7 +374,7 @@ describe('formReducer', () => {
         initialDataLoaded: true,
         error: 'Previous error',
         resetToken: 2,
-        pendingActions: ['resetAllFields'],
+        pendingActions: ['resetAllFields']
       };
       const action = FormActions.resetAllFieldsComplete();
 
@@ -380,7 +390,7 @@ describe('formReducer', () => {
       const pristineState: FormFeatureState = {
         ...formInitialState,
         status: FormStatus.READY,
-        isDirty: false,
+        isDirty: false
       };
       const action = FormActions.markDirty();
 
@@ -393,7 +403,7 @@ describe('formReducer', () => {
       const dirtyState: FormFeatureState = {
         ...formInitialState,
         status: FormStatus.READY,
-        isDirty: true,
+        isDirty: true
       };
       const action = FormActions.markPristine();
 
@@ -408,7 +418,7 @@ describe('formReducer', () => {
       const readyState: FormFeatureState = {
         ...formInitialState,
         status: FormStatus.READY,
-        initialDataLoaded: true,
+        initialDataLoaded: true
       };
       const action = FormActions.formValidationPending();
 
@@ -423,7 +433,7 @@ describe('formReducer', () => {
         ...formInitialState,
         status: FormStatus.VALIDATION_PENDING,
         initialDataLoaded: true,
-        pendingActions: ['formValidationPending'],
+        pendingActions: ['formValidationPending']
       };
       const action = FormActions.formValidationSuccess();
 
@@ -439,10 +449,10 @@ describe('formReducer', () => {
         ...formInitialState,
         status: FormStatus.VALIDATION_PENDING,
         initialDataLoaded: true,
-        pendingActions: ['formValidationPending'],
+        pendingActions: ['formValidationPending']
       };
       const action = FormActions.formValidationFailure({
-        error: 'Invalid field values',
+        error: 'Invalid field values'
       });
 
       const result = formReducer(validatingState, action);
@@ -457,7 +467,7 @@ describe('formReducer', () => {
         ...formInitialState,
         status: FormStatus.SAVING,
         initialDataLoaded: true,
-        pendingActions: ['submitForm'],
+        pendingActions: ['submitForm']
       };
       const action = FormActions.formValidationPending();
 
@@ -473,10 +483,10 @@ describe('formReducer', () => {
         ...formInitialState,
         status: FormStatus.SAVING,
         initialDataLoaded: true,
-        pendingActions: ['submitForm'],
+        pendingActions: ['submitForm']
       };
       const action = FormActions.formValidationFailure({
-        error: 'Should be ignored',
+        error: 'Should be ignored'
       });
 
       const result = formReducer(savingState, action);
@@ -491,7 +501,7 @@ describe('formReducer', () => {
       const errorState: FormFeatureState = {
         ...formInitialState,
         status: FormStatus.VALIDATION_ERROR,
-        error: 'Previous error message',
+        error: 'Previous error message'
       };
       const action = FormActions.ackError();
 
@@ -505,7 +515,7 @@ describe('formReducer', () => {
       const currentState: FormFeatureState = {
         ...formInitialState,
         status: FormStatus.READY,
-        modelSnapshot: null,
+        modelSnapshot: null
       };
       const newSnapshot = { field1: 'value1', field2: 'value2' };
       const action = FormActions.syncModelSnapshot({ snapshot: newSnapshot });
@@ -519,7 +529,7 @@ describe('formReducer', () => {
       const currentState: FormFeatureState = {
         ...formInitialState,
         status: FormStatus.READY,
-        modelSnapshot: { old: 'data' },
+        modelSnapshot: { old: 'data' }
       };
       const action = FormActions.syncModelSnapshot({ snapshot: null });
 
@@ -534,23 +544,17 @@ describe('formReducer', () => {
       let state = formInitialState;
 
       // Start load
-      state = formReducer(
-        state,
-        FormActions.loadInitialData({
-          oid: 'test',
-          recordType: 'rdmp',
-          formName: 'default',
-        })
-      );
+      state = formReducer(state, FormActions.loadInitialData({
+        oid: 'test',
+        recordType: 'rdmp',
+        formName: 'default'
+      }));
       expect(state.pendingActions).toEqual(['loadInitialData']);
 
       // Complete load
-      state = formReducer(
-        state,
-        FormActions.loadInitialDataSuccess({
-          data: {},
-        })
-      );
+      state = formReducer(state, FormActions.loadInitialDataSuccess({
+        data: {}
+      }));
       expect(state.pendingActions).toEqual([]);
 
       // Start validation
@@ -567,7 +571,7 @@ describe('formReducer', () => {
     it('should preserve meta across state transitions', () => {
       const stateWithMeta: FormFeatureState = {
         ...formInitialState,
-        meta: { customKey: 'customValue' },
+        meta: { customKey: 'customValue' }
       };
       const action = FormActions.markDirty();
 
@@ -583,20 +587,14 @@ describe('formReducer', () => {
       expect(state.status).toBe(FormStatus.INIT);
 
       // Load data
-      state = formReducer(
-        state,
-        FormActions.loadInitialData({
-          oid: 'test',
-          recordType: 'rdmp',
-          formName: 'default',
-        })
-      );
-      state = formReducer(
-        state,
-        FormActions.loadInitialDataSuccess({
-          data: { title: 'Test' },
-        })
-      );
+      state = formReducer(state, FormActions.loadInitialData({
+        oid: 'test',
+        recordType: 'rdmp',
+        formName: 'default'
+      }));
+      state = formReducer(state, FormActions.loadInitialDataSuccess({
+        data: { title: 'Test' }
+      }));
       expect(state.status).toBe(FormStatus.READY);
       expect(state.initialDataLoaded).toBe(true);
 
@@ -605,24 +603,18 @@ describe('formReducer', () => {
       expect(state.isDirty).toBe(true);
 
       // Submit
-      state = formReducer(
-        state,
-        FormActions.submitForm({
-          force: false,
-          enabledValidationGroups: ['all'],
-        })
-      );
+      state = formReducer(state, FormActions.submitForm({
+        force: false,
+        enabledValidationGroups: ["all"],
+      }));
       expect(state.status).toBe(FormStatus.SAVING);
       expect(state.submissionAttempt).toBe(1);
 
       // Submit success
-      state = formReducer(
-        state,
-        FormActions.submitFormSuccess({
-          savedData: { title: 'Test' },
-          lastSavedAt: new Date().toISOString(),
-        })
-      );
+      state = formReducer(state, FormActions.submitFormSuccess({
+        savedData: { title: 'Test' },
+        lastSavedAt: new Date().toISOString()
+      }));
       expect(state.status).toBe(FormStatus.READY);
       expect(state.isDirty).toBe(false);
       expect(state.lastSavedAt).not.toBeNull();
@@ -632,17 +624,14 @@ describe('formReducer', () => {
       let state: FormFeatureState = {
         ...formInitialState,
         status: FormStatus.READY,
-        initialDataLoaded: true,
+        initialDataLoaded: true
       };
 
       // Validation fails
       state = formReducer(state, FormActions.formValidationPending());
-      state = formReducer(
-        state,
-        FormActions.formValidationFailure({
-          error: 'Validation error',
-        })
-      );
+      state = formReducer(state, FormActions.formValidationFailure({
+        error: 'Validation error'
+      }));
       expect(state.status).toBe(FormStatus.VALIDATION_ERROR);
       expect(state.error).toBe('Validation error');
 

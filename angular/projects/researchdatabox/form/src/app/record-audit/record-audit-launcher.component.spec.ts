@@ -1,15 +1,6 @@
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { By } from '@angular/platform-browser';
-import {
-  UserService,
-  I18NextPipe,
-  ConfigService,
-  getStubConfigService,
-  TranslationService,
-  getStubTranslationService,
-  RecordAuditModule,
-  RedboxPortalCoreModule,
-} from '@researchdatabox/portal-ng-common';
+import { UserService, I18NextPipe, ConfigService, getStubConfigService, TranslationService, getStubTranslationService, RecordAuditModule, RedboxPortalCoreModule } from '@researchdatabox/portal-ng-common';
 import { RecordAuditLauncherComponent } from './record-audit-launcher.component';
 import { Component } from '@angular/core';
 import { A11yModule } from '@angular/cdk/a11y';
@@ -20,7 +11,11 @@ describe('RecordAuditLauncherComponent', () => {
   let userService: jasmine.SpyObj<UserService>;
 
   beforeEach(async () => {
-    userService = jasmine.createSpyObj<UserService>('UserService', ['waitForInit', 'getInfo', 'isInitializing']);
+    userService = jasmine.createSpyObj<UserService>('UserService', [
+      'waitForInit',
+      'getInfo',
+      'isInitializing',
+    ]);
     userService.waitForInit.and.resolveTo(userService);
     userService.isInitializing.and.returnValue(false);
 
@@ -57,6 +52,18 @@ describe('RecordAuditLauncherComponent', () => {
     expect(button).toBeTruthy();
     expect(component.canView()).toBeTrue();
     expect(component.isAdmin()).toBeTrue();
+  });
+
+  it('hides the launcher while a modal makes its host inert and restores it on close', async () => {
+    createComponent({ roles: [{ name: 'Admin' }] });
+    await fixture.whenStable();
+    fixture.detectChanges();
+    const host: HTMLElement = fixture.nativeElement;
+    const button = host.querySelector('.rb-form-audit-launch')!;
+    host.inert = true;
+    expect(getComputedStyle(button).visibility).toBe('hidden');
+    host.inert = false;
+    expect(getComputedStyle(button).visibility).toBe('visible');
   });
 
   it('shows the button for Librarian users when oid is present', async () => {

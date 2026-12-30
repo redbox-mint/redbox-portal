@@ -98,6 +98,28 @@ describe('The FormService', () => {
     expect(service).toBeTruthy();
   });
 
+  it('forwards only a valid generation run identifier to the form request', async () => {
+    const promise = (service as any).getFormConfig('', 'rdmp', true, null, {
+      generationRunId: 'run_12345678',
+    });
+    const request = httpTesting.expectOne(req => req.url.includes('/record/form/rdmp'));
+    expect(request.request.url).toContain('generationRunId=run_12345678');
+    expect(request.request.url).not.toContain('unrelated');
+    request.flush({ data: { type: 'rdmp', componentDefinitions: [] }, meta: {} });
+    await expectAsync(promise).toBeResolved();
+  });
+
+  it('omits invalid generation context without changing the ordinary form URL shape', async () => {
+    const promise = (service as any).getFormConfig('', 'rdmp', false, null, {
+      generationRunId: '../unsafe?secret=true',
+    });
+    const request = httpTesting.expectOne(req => req.url.includes('/record/form/rdmp'));
+    expect(request.request.url).not.toContain('generationRunId');
+    expect(request.request.url).toContain('edit=false');
+    request.flush({ data: { type: 'rdmp', componentDefinitions: [] }, meta: {} });
+    await expectAsync(promise).toBeResolved();
+  });
+
   it('should resolve accordion component classes from static map', async () => {
     const componentDefinitions = [
       {
@@ -129,14 +151,30 @@ describe('The FormService', () => {
   it('rebinds conditional Required to stored source controls across changes, groups and rebuilds', async () => {
     const componentDefinitions = [
       {
-        name: 'material.code', component: { class: 'CheckboxInputComponent' }, model: { class: 'CheckboxInputModel' },
+        name: 'material.code',
+        component: { class: 'CheckboxInputComponent' },
+        model: { class: 'CheckboxInputModel' },
       },
       {
-        name: 'details', component: { class: 'SimpleInputComponent' }, model: { class: 'SimpleInputModel', config: {
-          validators: [{ class: 'required', groups: { include: ['submit'] }, requiredWhen: {
-            sourcePath: ['material.code'], operator: 'includes', valueKind: 'code-list', value: 'other',
-          } }],
-        } },
+        name: 'details',
+        component: { class: 'SimpleInputComponent' },
+        model: {
+          class: 'SimpleInputModel',
+          config: {
+            validators: [
+              {
+                class: 'required',
+                groups: { include: ['submit'] },
+                requiredWhen: {
+                  sourcePath: ['material.code'],
+                  operator: 'includes',
+                  valueKind: 'code-list',
+                  value: 'other',
+                },
+              },
+            ],
+          },
+        },
       },
     ] as FormConfigFrame['componentDefinitions'];
     const availableGroups: FormValidationGroups = {
@@ -145,9 +183,18 @@ describe('The FormService', () => {
     };
     let groups = ['submit'];
     const build = async (initial: string[]) => {
-      const lineage = service.buildLineagePaths({ formConfig: ['componentDefinitions'], dataModel: [], angularComponents: [], layout: [] });
-      const form: FormConfigFrame = { name: 'conditions', componentDefinitions, validationGroups: availableGroups,
-        enabledValidationGroups: groups };
+      const lineage = service.buildLineagePaths({
+        formConfig: ['componentDefinitions'],
+        dataModel: [],
+        angularComponents: [],
+        layout: [],
+      });
+      const form: FormConfigFrame = {
+        name: 'conditions',
+        componentDefinitions,
+        validationGroups: availableGroups,
+        enabledValidationGroups: groups,
+      };
       const { components } = await service.createFormComponentsMap(form, lineage);
       const [source, target] = components;
       const sourceControl = source.model!.formControl!;
@@ -155,7 +202,13 @@ describe('The FormService', () => {
       sourceControl.setValue(initial);
       const formGroup = new FormGroup({ 'material.code': sourceControl, details: targetControl });
       const changed = jasmine.createSpy('conditional change');
-      const binding = (await service.bindRequiredConditions(formGroup, components, () => groups, availableGroups, changed))!;
+      const binding = (await service.bindRequiredConditions(
+        formGroup,
+        components,
+        () => groups,
+        availableGroups,
+        changed
+      ))!;
       return { sourceControl, target, targetControl, binding, changed };
     };
     const first = await build([]);
@@ -416,9 +469,12 @@ describe('The FormService', () => {
       service.setDraftPreviewToken('snapshot');
       await service.getDynamicImportFormCompiledItems('rdmp', undefined, 'edit');
       await service.getDynamicImportFormCompiledItems('rdmp', undefined, 'view');
-      expect(load.calls.allArgs()).toEqual(Array(2).fill([
-        'http://localhost/default/rdmp', ['admin', 'form-config', 'draft-preview', 'snapshot', 'compiled'],
-      ]));
+      expect(load.calls.allArgs()).toEqual(
+        Array(2).fill([
+          'http://localhost/default/rdmp',
+          ['admin', 'form-config', 'draft-preview', 'snapshot', 'compiled'],
+        ])
+      );
     });
 
     it('should use the provided recordType when building the dynamic asset path', async () => {

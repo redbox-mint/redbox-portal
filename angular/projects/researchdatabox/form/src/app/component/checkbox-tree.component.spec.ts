@@ -7,9 +7,18 @@ import { CheckboxTreeComponent } from './checkbox-tree.component';
 import { VocabTreeService } from '../service/vocab-tree.service';
 
 function renderTree(config: FormConfigFrame, editMode = true, assets?: DynamicAssetOptions) {
-  return createFormAndWaitForReady(config, {
-    oid: `oid-generated-${Date.now()}`, recordType: 'rdmp', editMode, formName: 'default-1.0-draft', downloadAndCreateOnInit: false,
-  }, undefined, assets);
+  return createFormAndWaitForReady(
+    config,
+    {
+      oid: `oid-generated-${Date.now()}`,
+      recordType: 'rdmp',
+      editMode,
+      formName: 'default-1.0-draft',
+      downloadAndCreateOnInit: false,
+    },
+    undefined,
+    assets
+  );
 }
 
 describe('CheckboxTreeComponent', () => {
@@ -48,6 +57,7 @@ describe('CheckboxTreeComponent', () => {
           component: {
             class: 'CheckboxTreeComponent',
             config: {
+              label: '<a href="/help">Research &amp; partners</a>',
               inlineVocab: true,
               leafOnly: true,
               treeData: [
@@ -74,6 +84,7 @@ describe('CheckboxTreeComponent', () => {
 
     const { fixture } = await renderTree(formConfig);
     const compiled = fixture.nativeElement as HTMLElement;
+    expect(compiled.querySelector('[role="tree"]')?.getAttribute('aria-label')).toBe('Research & partners');
     compiled.querySelector<HTMLElement>('.rb-expander')!.click();
     await fixture.whenStable();
 
@@ -87,14 +98,25 @@ describe('CheckboxTreeComponent', () => {
     const getChildren = spyOn(TestBed.inject(VocabTreeService), 'getChildren');
     const { fixture } = await renderTree({
       name: 'testing',
-      componentDefinitions: [{
-        name: 'subjects',
-        component: { class: 'CheckboxTreeComponent', config: {
-          treeData: [{ id: 'root', label: 'Root', value: 'root',
-            children: [{ id: 'leaf', label: '@fixed-tree-leaf', value: 'leaf' }] }],
-        } },
-        model: { class: 'CheckboxTreeModel', config: { value: [] } },
-      }],
+      componentDefinitions: [
+        {
+          name: 'subjects',
+          component: {
+            class: 'CheckboxTreeComponent',
+            config: {
+              treeData: [
+                {
+                  id: 'root',
+                  label: 'Root',
+                  value: 'root',
+                  children: [{ id: 'leaf', label: '@fixed-tree-leaf', value: 'leaf' }],
+                },
+              ],
+            },
+          },
+          model: { class: 'CheckboxTreeModel', config: { value: [] } },
+        },
+      ],
     });
     const root: HTMLElement = fixture.nativeElement;
     root.querySelector<HTMLElement>('.rb-expander')!.click();
@@ -158,8 +180,7 @@ describe('CheckboxTreeComponent', () => {
     fixture.detectChanges();
 
     expect(compiled.querySelectorAll('[role="treeitem"]').length).toBe(2);
-    expect(compiled.querySelector('[role="tree"] > [role="treeitem"][aria-level="2"]')?.textContent)
-      .toContain('Leaf');
+    expect(compiled.querySelector('[role="tree"] > [role="treeitem"][aria-level="2"]')?.textContent).toContain('Leaf');
     expect((compiled.textContent ?? '').includes('Leaf')).toBeTrue();
     expect(parentCheckbox.checked).toBeFalse();
   });
@@ -413,21 +434,37 @@ describe('CheckboxTreeComponent', () => {
 
   it('lets View browse the tree while retaining its read-only selection', async () => {
     const selected = [{ notation: 'alpha', label: 'Alpha', name: 'Alpha' }];
-    const { fixture, formComponent } = await renderTree({
-      name: 'view-tree',
-      componentDefinitions: [{
-        name: 'subjects',
-        component: { class: 'CheckboxTreeComponent', config: {
-          leafOnly: false,
-          treeData: [{ id: 'root', label: 'Root', value: 'root', hasChildren: true,
-            children: [{ id: 'alpha', label: 'Alpha', value: 'alpha' }] }],
-        } },
-        model: { class: 'CheckboxTreeModel', config: { value: selected } },
-      }],
-    }, false);
+    const { fixture, formComponent } = await renderTree(
+      {
+        name: 'view-tree',
+        componentDefinitions: [
+          {
+            name: 'subjects',
+            component: {
+              class: 'CheckboxTreeComponent',
+              config: {
+                leafOnly: false,
+                treeData: [
+                  {
+                    id: 'root',
+                    label: 'Root',
+                    value: 'root',
+                    hasChildren: true,
+                    children: [{ id: 'alpha', label: 'Alpha', value: 'alpha' }],
+                  },
+                ],
+              },
+            },
+            model: { class: 'CheckboxTreeModel', config: { value: selected } },
+          },
+        ],
+      },
+      false
+    );
     const root = fixture.nativeElement as HTMLElement;
     const branch = root.querySelector<HTMLElement>('[role="treeitem"]')!;
-    const press = (item: HTMLElement, key: string) => item.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true }));
+    const press = (item: HTMLElement, key: string) =>
+      item.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true }));
     press(branch, 'ArrowLeft');
     await fixture.whenStable();
     expect(branch.getAttribute('aria-expanded')).toBe('false');

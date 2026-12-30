@@ -27,10 +27,7 @@ import {
 } from '@researchdatabox/sails-ng-common';
 import { FormComponent } from '../form.component';
 import { FormService } from '../form.service';
-import {
-  escapeRegExp as _escapeRegExp,
-  isEmpty as _isEmpty,
-} from 'lodash-es';
+import { escapeRegExp as _escapeRegExp, isEmpty as _isEmpty } from 'lodash-es';
 import { DateTime } from 'luxon';
 
 interface PDFListAttachmentView extends RecordAttachment {
@@ -53,6 +50,28 @@ export class PDFListComponent extends FormFieldBaseComponent<PDFListModelValueTy
   protected override logName = PDFListComponentName;
 
   @Input() public override model?: PDFListModel;
+
+  private readonly attachmentsLoadWarningValue = signal(false);
+  public get attachmentsLoadWarning(): boolean {
+    return this.attachmentsLoadWarningValue();
+  }
+  public set attachmentsLoadWarning(value: boolean) {
+    this.attachmentsLoadWarningValue.set(value);
+  }
+  private readonly attachmentsLoadingValue = signal(false);
+  public get attachmentsLoading(): boolean {
+    return this.attachmentsLoadingValue();
+  }
+  public set attachmentsLoading(value: boolean) {
+    this.attachmentsLoadingValue.set(value);
+  }
+  private attachmentsRequest = 0;
+  private attachmentsContext = '';
+
+  public ngOnDestroy(): void {
+    ++this.attachmentsRequest;
+    this.attachmentsLoading = false;
+  }
 
   public startsWith = 'rdmp-pdf';
   public recentPdfLimit = 5;
@@ -138,13 +157,29 @@ export class PDFListComponent extends FormFieldBaseComponent<PDFListModelValueTy
   }
 
   public async loadAttachments(): Promise<void> {
+    const request = ++this.attachmentsRequest;
     const oid = String(this.getFormComponent.trimmedParams.oid() ?? '').trim();
+    const prefix = this.startsWith;
+    const context = JSON.stringify([oid, prefix]);
+    if (context !== this.attachmentsContext) {
+      this.attachmentsContext = context;
+      this.pdfAttachments = [];
+      this.latestPdf = null;
+      this.attachmentsLoadWarning = false;
+    }
+    const isCurrent = () =>
+      request === this.attachmentsRequest &&
+      oid === String(this.getFormComponent.trimmedParams.oid() ?? '').trim() &&
+      prefix === this.startsWith;
+    this.attachmentsLoading = false;
     if (!oid) {
+      this.attachmentsLoadWarning = false;
       this.applyAttachments([]);
       return;
     }
 
     const matchingExpression = this.getGeneratedPdfLabelExpression();
+    this.attachmentsLoading = true;
     try {
       const allAttachments = await this.getFormComponent.recordService.getAttachments(oid);
       const pdfAttachments = (allAttachments ?? [])
@@ -152,10 +187,14 @@ export class PDFListComponent extends FormFieldBaseComponent<PDFListModelValueTy
         .map((attachment: RecordAttachment) => this.toAttachmentView(attachment, matchingExpression))
         .sort((a: PDFListAttachmentView, b: PDFListAttachmentView) => b.timestampMs - a.timestampMs);
 
+      if (!isCurrent()) return;
       this.applyAttachments(pdfAttachments);
+      this.attachmentsLoadWarning = false;
     } catch (error) {
       this.loggerService.error(`${this.logName}: failed to load PDF attachments for oid '${oid}'.`, error);
-      this.applyAttachments([]);
+      if (isCurrent()) this.attachmentsLoadWarning = true;
+    } finally {
+      if (request === this.attachmentsRequest) this.attachmentsLoading = false;
     }
   }
 
@@ -250,7 +289,7 @@ export class PDFListComponent extends FormFieldBaseComponent<PDFListModelValueTy
   }
 
   private getGeneratedPdfLabelExpression(): RegExp {
-    return new RegExp(`^${_escapeRegExp(this.startsWith)}-[0-9a-fA-F]{32}-([0-9]+)\\.pdf$`);
+    return new RegExp(`^${_escapeRegExp(this.startsWith)}-[0-9a-fA-F]{32}-([0-9]+)(?:-[a-f0-9-]{36})?\\.pdf$`);
   }
 
   private toAttachmentView(

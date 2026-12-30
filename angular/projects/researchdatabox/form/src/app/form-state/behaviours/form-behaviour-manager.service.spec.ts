@@ -183,7 +183,9 @@ describe('FormBehaviourManager', () => {
     const writes = Object.entries(form.controls).map(([name, formControl]) => ({
       config: { fieldPath: '/' + name },
       queryEntry: {
-        metadata: { formFieldEntry: { model: { formControl }, lineagePaths: { angularComponentsJsonPointer: '/' + name } } },
+        metadata: {
+          formFieldEntry: { model: { formControl }, lineagePaths: { angularComponentsJsonPointer: '/' + name } },
+        },
       },
       name,
     }));
@@ -192,19 +194,34 @@ describe('FormBehaviourManager', () => {
     const publish = jasmine.createSpy('publish').and.callFake(() => sample.read(form, () => true));
     const valueChanged = jasmine.createSpy('valueChanged');
     form.valueChanges.subscribe(valueChanged);
-    manager.bind({
-      form,
-      formDefMap: { formConfig: { behaviours: [{
-        condition: '/source::field.value.changed',
-        actions: [{ type: 'setValues', config: { values: writes.map(write => write.config) } }],
-      }] } },
-      getRecordCompiledItems: async () => ({}),
-      getQuerySource: () => ({ jsonPointerSource: Object.fromEntries(writes.map(write => [write.name, write.queryEntry])) }),
-      broadcastFormStatus: () => {},
-    } as any, { actionsFinished: publish });
+    manager.bind(
+      {
+        form,
+        formDefMap: {
+          formConfig: {
+            behaviours: [
+              {
+                condition: '/source::field.value.changed',
+                actions: [{ type: 'setValues', config: { values: writes.map(write => write.config) } }],
+              },
+            ],
+          },
+        },
+        getRecordCompiledItems: async () => ({}),
+        getQuerySource: () => ({
+          jsonPointerSource: Object.fromEntries(writes.map(write => [write.name, write.queryEntry])),
+        }),
+        broadcastFormStatus: () => {},
+      } as any,
+      { actionsFinished: publish }
+    );
     for (const value of ['selected', '']) {
       fieldEvents$.next({
-        type: FormComponentEventType.FIELD_VALUE_CHANGED, fieldId: '/source', sourceId: '*', value, timestamp: 0,
+        type: FormComponentEventType.FIELD_VALUE_CHANGED,
+        fieldId: '/source',
+        sourceId: '*',
+        value,
+        timestamp: 0,
       } as FormComponentEvent);
       tick();
     }
@@ -326,26 +343,50 @@ describe('FormBehaviourManager', () => {
   it('runs the canonical opening trigger once with no controls and with duplicate ready events during compilation', fakeAsync(() => {
     const formComponent = {
       form: new FormGroup({}),
-      formDefMap: { formConfig: { behaviours: [{
-        name: 'ready-only', condition: '::form.definition.ready', conditionKind: 'jsonpointer',
-        runOnFormReady: true, debounceMs: 500, actions: [{ type: 'emitEvent', config: {
-          eventType: 'field.value.changed', fieldId: '/result', sourceId: '*',
-        } }],
-      }] } },
-      getRecordCompiledItems: jasmine.createSpy().and.callFake(() => new Promise(resolve =>
-        setTimeout(() => resolve({ evaluate: jasmine.createSpy() }), 20))),
+      formDefMap: {
+        formConfig: {
+          behaviours: [
+            {
+              name: 'ready-only',
+              condition: '::form.definition.ready',
+              conditionKind: 'jsonpointer',
+              runOnFormReady: true,
+              debounceMs: 500,
+              actions: [
+                {
+                  type: 'emitEvent',
+                  config: {
+                    eventType: 'field.value.changed',
+                    fieldId: '/result',
+                    sourceId: '*',
+                  },
+                },
+              ],
+            },
+          ],
+        },
+      },
+      getRecordCompiledItems: jasmine
+        .createSpy()
+        .and.callFake(() => new Promise(resolve => setTimeout(() => resolve({ evaluate: jasmine.createSpy() }), 20))),
       getQuerySource: () => undefined,
       requestParams: () => ({}),
     } as any;
     const ready = { type: FormComponentEventType.FORM_DEFINITION_READY, timestamp: 0 } as FormComponentEvent;
-    const initial = { type: FormComponentEventType.FIELD_VALUE_CHANGED, sourceId: 'form.definition.ready',
-      fieldId: '/first', value: 'initial', timestamp: 0 } as FormComponentEvent;
+    const initial = {
+      type: FormComponentEventType.FIELD_VALUE_CHANGED,
+      sourceId: 'form.definition.ready',
+      fieldId: '/first',
+      value: 'initial',
+      timestamp: 0,
+    } as FormComponentEvent;
     manager.bind(formComponent);
     allEvents$.next(initial);
     allEvents$.next({ ...initial, fieldId: '/second' } as FormComponentEvent);
     tick();
     expect(eventBus.publish).not.toHaveBeenCalled();
     allEvents$.next(ready);
+    tick(500); // The configured debounce expires before compilation starts.
     allEvents$.next(ready);
     tick(20);
     expect(eventBus.publish).toHaveBeenCalledTimes(1);
@@ -366,30 +407,63 @@ describe('FormBehaviourManager', () => {
     });
     const formComponent = {
       form: new FormGroup({ result }),
-      formDefMap: { formConfig: { behaviours: [{
-        name: 'Lookup', condition: '/lookup::field.value.changed', conditionKind: 'jsonpointer',
-        runOnFormReady: false, debounceMs: 500,
-        processors: [{ type: 'jsonataTransform', config: { hasTemplate: true } }, { type: 'fetchMetadata' }],
-        actions: [
-          { type: 'runTemplate', config: { hasTemplate: true, resultKey: 'recordTitle' } },
-          { type: 'setValue', config: { fieldPath: '/result', hasValueTemplate: true } },
-          { type: 'emitEvent', config: { fieldId: '/result', sourceId: '*', eventType: 'field.value.changed', hasValueTemplate: true } },
-        ],
-        onError: [
-          { type: 'setValue', config: { fieldPath: '/result', hasValueTemplate: true } },
-          { type: 'emitEvent', config: { fieldId: '/result', sourceId: '*', eventType: 'field.value.changed', hasValueTemplate: true } },
-        ],
-      }] } },
+      formDefMap: {
+        formConfig: {
+          behaviours: [
+            {
+              name: 'Lookup',
+              condition: '/lookup::field.value.changed',
+              conditionKind: 'jsonpointer',
+              runOnFormReady: false,
+              debounceMs: 500,
+              processors: [{ type: 'jsonataTransform', config: { hasTemplate: true } }, { type: 'fetchMetadata' }],
+              actions: [
+                { type: 'runTemplate', config: { hasTemplate: true, resultKey: 'recordTitle' } },
+                { type: 'setValue', config: { fieldPath: '/result', hasValueTemplate: true } },
+                {
+                  type: 'emitEvent',
+                  config: {
+                    fieldId: '/result',
+                    sourceId: '*',
+                    eventType: 'field.value.changed',
+                    hasValueTemplate: true,
+                  },
+                },
+              ],
+              onError: [
+                { type: 'setValue', config: { fieldPath: '/result', hasValueTemplate: true } },
+                {
+                  type: 'emitEvent',
+                  config: {
+                    fieldId: '/result',
+                    sourceId: '*',
+                    eventType: 'field.value.changed',
+                    hasValueTemplate: true,
+                  },
+                },
+              ],
+            },
+          ],
+        },
+      },
       getRecordCompiledItems: jasmine.createSpy().and.resolveTo({ evaluate }),
       requestParams: () => ({}),
-      getQuerySource: () => ({ querySource: [], jsonPointerSource: {
-        result: { metadata: { formFieldEntry: { model: { formControl: result } } } },
-      } }),
+      getQuerySource: () => ({
+        querySource: [],
+        jsonPointerSource: {
+          result: { metadata: { formFieldEntry: { model: { formControl: result } } } },
+        },
+      }),
       broadcastFormStatus: () => undefined,
     } as any;
-    const notify = (value: string) => fieldEvents$.next({
-      type: FormComponentEventType.FIELD_VALUE_CHANGED, sourceId: '*', fieldId: '/lookup', timestamp: 0, value,
-    } as FormComponentEvent);
+    const notify = (value: string) =>
+      fieldEvents$.next({
+        type: FormComponentEventType.FIELD_VALUE_CHANGED,
+        sourceId: '*',
+        fieldId: '/lookup',
+        timestamp: 0,
+        value,
+      } as FormComponentEvent);
     eventBus.publish.and.callFake(event => fieldEvents$.next({ ...event, timestamp: 0 } as FormComponentEvent));
     recordService.getRecordMeta.and.resolveTo({ title: 'Linked title' });
     manager.bind(formComponent);
@@ -401,7 +475,9 @@ describe('FormBehaviourManager', () => {
     tick(1);
     expect(recordService.getRecordMeta).toHaveBeenCalledOnceWith('record-7');
     expect(result.value).toBe('Linked title');
-    expect(eventBus.publish).toHaveBeenCalledWith(jasmine.objectContaining({ fieldId: '/result', value: 'Linked title' }));
+    expect(eventBus.publish).toHaveBeenCalledWith(
+      jasmine.objectContaining({ fieldId: '/result', value: 'Linked title' })
+    );
     tick(500);
     expect(recordService.getRecordMeta).toHaveBeenCalledTimes(1);
     recordService.getRecordMeta.and.rejectWith(new Error('Lookup rejected'));
@@ -409,7 +485,9 @@ describe('FormBehaviourManager', () => {
     tick(500);
     expect(recordService.getRecordMeta).toHaveBeenCalledWith('missing');
     expect(result.value).toBe('Lookup failed');
-    expect(eventBus.publish).toHaveBeenCalledWith(jasmine.objectContaining({ fieldId: '/result', value: 'Lookup failed' }));
+    expect(eventBus.publish).toHaveBeenCalledWith(
+      jasmine.objectContaining({ fieldId: '/result', value: 'Lookup failed' })
+    );
     tick(500);
     expect(recordService.getRecordMeta).toHaveBeenCalledTimes(2);
   }));
@@ -582,13 +660,24 @@ describe('FormBehaviourManager', () => {
       const title = createFieldEntry('/main/title', 'Existing title');
       const description = createFieldEntry('/main/description', 'Existing description');
       const status = createFieldEntry('/main/status');
-      const formComponent = createFormComponent([{
-        name: 'fill-funding', condition: '/main/source::field.value.changed', conditionKind: 'jsonpointer', runOnFormReady: false,
-        actions: [{ type: 'setValues', config: { values: [
-          { fieldPath: '/main/title' }, { fieldPath: '/main/description' },
-        ] } }],
-        onError: [{ type: 'setValue', config: { fieldPath: '/main/status' } }],
-      }], { title, description, status });
+      const formComponent = createFormComponent(
+        [
+          {
+            name: 'fill-funding',
+            condition: '/main/source::field.value.changed',
+            conditionKind: 'jsonpointer',
+            runOnFormReady: false,
+            actions: [
+              {
+                type: 'setValues',
+                config: { values: [{ fieldPath: '/main/title' }, { fieldPath: '/main/description' }] },
+              },
+            ],
+            onError: [{ type: 'setValue', config: { fieldPath: '/main/status' } }],
+          },
+        ],
+        { title, description, status }
+      );
       manager.bind(formComponent);
       fieldEvents$.next(sourceChangedEvent(''));
       tick();

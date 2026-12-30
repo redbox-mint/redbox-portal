@@ -259,10 +259,12 @@ describe('TabComponent', () => {
     input.dispatchEvent(new Event('input', { bubbles: true }));
     await fixture.whenStable();
 
-    expect(formComponent['readPreviewSample']()).toEqual(jasmine.objectContaining({
-      untouched: 'Hidden for this role',
-      textfield_2: 'Answer from the tab',
-    }));
+    expect(formComponent['readPreviewSample']()).toEqual(
+      jasmine.objectContaining({
+        untouched: 'Hidden for this role',
+        textfield_2: 'Answer from the tab',
+      })
+    );
   });
 
   it('retains an answer when a conditional tab field is enabled and then disabled again', async () => {
@@ -292,6 +294,41 @@ describe('TabComponent', () => {
     let fixture = TestBed.createComponent(TabComponent);
     let component = fixture.componentInstance;
     expect(component).toBeDefined();
+  });
+
+  it('initializes without a selected tab when tabs are omitted', async () => {
+    const config: FormConfigFrame = {
+      name: 'empty',
+      componentDefinitions: [{ name: 'main_tab', component: { class: 'TabComponent', config: {} } }],
+    };
+    const { formComponent } = await createFormAndWaitForReady(config);
+    const tab = formComponent.componentDefArr[0].component;
+    if (!(tab instanceof TabComponent)) throw new Error('Expected a tab component');
+    expect(tab.tabs).toEqual([]);
+    expect(tab.selectedTabId).toBeNull();
+    expect(tab.formFieldCompMapEntries).toEqual([]);
+  });
+
+  it('retains the original index of an unnamed tab after authorization pruning', async () => {
+    const component = formConfig.componentDefinitions?.[0].component;
+    if (component?.class !== 'TabComponent' || !component.config?.tabs) throw new Error('Expected configured tabs');
+    const [pruned, retained] = component.config.tabs;
+    // Authorization leaves an empty placeholder at the original position.
+    Reflect.deleteProperty(pruned, 'component');
+    retained.name = '';
+    const { formComponent } = await createFormAndWaitForReady(formConfig);
+    const tab = formComponent.componentDefArr[0].component;
+    if (!(tab instanceof TabComponent)) throw new Error('Expected a tab component');
+    expect(tab.tabs.length).toBe(1);
+    expect(tab.selectedTabId).toBe('1');
+    expect(tab.formFieldCompMapEntries[0].lineagePaths?.formConfig).toEqual([
+      'componentDefinitions',
+      0,
+      'component',
+      'config',
+      'tabs',
+      1,
+    ]);
   });
 
   it('should render the tab with a text field component', async () => {
@@ -592,9 +629,8 @@ describe('TabComponent', () => {
       const root: HTMLElement = fixture.nativeElement;
       const list = root.querySelector('[role="tablist"]')!;
       const [first, second] = list.querySelectorAll<HTMLButtonElement>('[role="tab"]');
-      const press = (key: string) => document.activeElement!.dispatchEvent(
-        new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true })
-      );
+      const press = (key: string) =>
+        document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }));
 
       expect(list.getAttribute('aria-orientation')).toBe(orientation);
       expect([first.tabIndex, second.tabIndex]).toEqual([-1, 0]);
@@ -620,8 +656,7 @@ describe('TabComponent', () => {
       fixture.detectChanges();
       expect([first.tabIndex, second.tabIndex]).toEqual([0, -1]);
       expect(first.getAttribute('aria-selected')).toBe('true');
-      expect(root.querySelector('#tab1-tab-content[role="tabpanel"]')?.getAttribute('aria-labelledby'))
-        .toBe(first.id);
+      expect(root.querySelector('#tab1-tab-content[role="tabpanel"]')?.getAttribute('aria-labelledby')).toBe(first.id);
     });
   }
 
@@ -630,20 +665,32 @@ describe('TabComponent', () => {
       const config = structuredClone(formConfig);
       const tabs = (config.componentDefinitions![0].component.config as TabFieldComponentConfigFrame).tabs!;
       const contentOnly = tabs[previousAvailable ? 1 : 0];
-      tabs.forEach(tab => { tab.component.config!.selected = tab === contentOnly; });
-      contentOnly.component.config!.componentDefinitions = [{
-        name: 'instructions',
-        component: { class: 'ContentComponent', config: { content: 'Instructions for researchers' } },
-      }];
+      tabs.forEach(tab => {
+        tab.component.config!.selected = tab === contentOnly;
+      });
+      contentOnly.component.config!.componentDefinitions = [
+        {
+          name: 'instructions',
+          component: { class: 'ContentComponent', config: { content: 'Instructions for researchers' } },
+        },
+      ];
       config.componentDefinitions!.push({
         name: 'stepper',
-        component: { class: 'TabNavButtonComponent', config: {
-          targetTabContainerId: 'main_tab', endDisplayMode: 'hidden', prevLabel: 'Previous',
-        } },
+        component: {
+          class: 'TabNavButtonComponent',
+          config: {
+            targetTabContainerId: 'main_tab',
+            endDisplayMode: 'hidden',
+            prevLabel: 'Previous',
+          },
+        },
       });
       const { fixture } = await createFormAndWaitForReady(config, {
-        oid: 'tab-focus-test', recordType: 'rdmp', editMode: true,
-        formName: config.name, downloadAndCreateOnInit: false,
+        oid: 'tab-focus-test',
+        recordType: 'rdmp',
+        editMode: true,
+        formName: config.name,
+        downloadAndCreateOnInit: false,
       });
       const root: HTMLElement = fixture.nativeElement;
       const panel = root.querySelector(`#${contentOnly.name}-tab-content`)!;
@@ -672,7 +719,9 @@ describe('TabComponent', () => {
     const another = structuredClone(config.componentDefinitions![0]);
     another.name = 'another_tab';
     const tabs = (another.component.config as TabFieldComponentConfigFrame).tabs!;
-    tabs.forEach(tab => { tab.component.config!.componentDefinitions![0].name += '_other'; });
+    tabs.forEach(tab => {
+      tab.component.config!.componentDefinitions![0].name += '_other';
+    });
     config.componentDefinitions!.push(another);
     const { fixture } = await createFormAndWaitForReady(config);
     const root: HTMLElement = fixture.nativeElement;

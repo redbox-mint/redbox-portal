@@ -1,3 +1,10 @@
+import { QueryAssistanceModule } from '../query-assistance.module';
+import {
+  TranslationService as AssistanceTranslationService,
+  FieldTreeComponent,
+  SchemaTargetSelectorComponent,
+} from '@researchdatabox/portal-ng-common';
+import { of } from 'rxjs';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { Pipe, PipeTransform } from '@angular/core';
 import { FormsModule } from '@angular/forms';
@@ -17,7 +24,13 @@ describe('QueryParamEditorComponent', () => {
   beforeEach(async () => {
     await TestBed.configureTestingModule({
       declarations: [QueryParamEditorComponent, I18NextPipeStub],
-      imports: [FormsModule],
+      providers: [
+        {
+          provide: AssistanceTranslationService,
+          useValue: { t: (v: string) => v, isInitializing: () => false, translationChanges$: of(undefined) },
+        },
+      ],
+      imports: [QueryAssistanceModule, FieldTreeComponent, SchemaTargetSelectorComponent, FormsModule],
     }).compileComponents();
 
     fixture = TestBed.createComponent(QueryParamEditorComponent);
@@ -41,7 +54,7 @@ describe('QueryParamEditorComponent', () => {
   });
 
   it('ignores change if same reference as last emitted', () => {
-    const params = { p1: { type: 'string', path: 'a', whenUndefined: 'ignore' } };
+    const params: QueryParamEditorComponent['queryParams'] = { p1: { type: 'string', path: 'a', whenUndefined: 'ignore' } };
     component.queryParams = params;
     component.ngOnChanges({
       queryParams: { currentValue: params, previousValue: undefined, firstChange: true, isFirstChange: () => true },
@@ -168,4 +181,23 @@ describe('QueryParamEditorComponent', () => {
     component.removeParam(component.entries[0]);
     expect(component.expandedParam).toBe('p2');
   });
+  it('provides button disclosures with separate removal and uniquely labelled fields', () => {
+    component.queryParams = { one: { type: 'string', path: 'a', whenUndefined: 'ignore' }, two: { type: 'date', path: 'b', whenUndefined: 'defaultValue' } };
+    component.ngOnChanges({ queryParams: { currentValue: component.queryParams, previousValue: undefined, firstChange: true, isFirstChange: () => true } });
+    fixture.detectChanges();
+    const buttons = fixture.nativeElement.querySelectorAll('button[aria-expanded]') as NodeListOf<HTMLButtonElement>;
+    expect(buttons.length).toBe(2);
+    expect(buttons[0].getAttribute('aria-expanded')).toBe('false');
+    buttons[0].click();
+    fixture.detectChanges();
+    expect(buttons[0].getAttribute('aria-expanded')).toBe('true');
+    expect(fixture.nativeElement.querySelector('#' + buttons[0].getAttribute('aria-controls'))).not.toBeNull();
+    const controls = Array.from(fixture.nativeElement.querySelectorAll('input,select,textarea')) as HTMLInputElement[];
+    expect(new Set(controls.map(control => control.id)).size).toBe(controls.length);
+    for (const control of controls) {
+      expect(control.id).toBeTruthy();
+      expect(control.labels?.length).toBeGreaterThan(0);
+    }
+  });
+
 });
