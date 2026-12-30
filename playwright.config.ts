@@ -4,6 +4,8 @@ const junitOutputFile = '.tmp/junit/backend-playwright/backend-playwright.xml';
 
 export default defineConfig({
   testDir: './test/playwright',
+  // Both PDF helpers load the compiled ESM service. Let Node preserve its import.meta.url.
+  build: { external: ['**/packages/sails-hook-redbox-pdfgen/dist/**'] },
   globalSetup: './test/playwright/global-setup.ts',
   timeout: 60_000,
   expect: {

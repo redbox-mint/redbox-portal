@@ -14,23 +14,23 @@ test('F21 components-vocabulary searches terms, handles empty results and persis
   await term.fill('Coastal');
   await adminPage.getByRole('option', { name: 'Coastal ecology', exact: true }).click();
   await expect(term).toHaveValue('Coastal ecology');
-  const tree = adminPage.locator('redbox-checkbox-tree');
+  const tree = adminPage.getByRole('tree', { name: 'subjects' });
+  const item = (name: string) => tree.getByRole('treeitem', { name, exact: true });
   const expandPath = async () => {
     for (const label of ['Science', 'Ecology']) {
-      const row = tree.locator('.rb-tree-row').filter({ has: adminPage.getByText(label, { exact: true }) });
-      const node = row.locator('..');
-      await expect(row).toBeVisible();
-      if ((await node.getAttribute('aria-expanded')) === 'false') {
-        await row.getByRole('button', { name: 'Expand', exact: true }).click();
-      }
-      // Wait for the render before targeting the next ancestor. Otherwise two
-      // rapid "first Expand" clicks can toggle the same node open and closed.
+      const node = item(label);
+      await expect(node).toBeVisible();
+      if ((await node.getAttribute('aria-expanded')) === 'false') await node.press('ArrowRight');
       await expect(node).toHaveAttribute('aria-expanded', 'true');
     }
   };
   await expandPath();
-  await tree.getByRole('checkbox', { name: /Coastal systems/ }).check();
-  await expect(tree.getByRole('checkbox', { name: /Forest systems/ })).not.toBeChecked();
+  const coast = item('Coastal systems');
+  const forest = item('Forest systems');
+  await expect(coast).toHaveAttribute('aria-checked', 'false');
+  await coast.press('Space');
+  await expect(coast).toHaveAttribute('aria-checked', 'true');
+  await expect(forest).toHaveAttribute('aria-checked', 'false');
   await saveForm(adminPage);
   expect((await records.read(record.oid)).body).toMatchObject({
     term: { label: 'Coastal ecology', value: 'term-coast', sourceType: 'static' },
@@ -40,7 +40,8 @@ test('F21 components-vocabulary searches terms, handles empty results and persis
   await expect(term).toHaveValue('Coastal ecology');
   // Saved selections may already have expanded their own path.
   await expandPath();
-  await expect(tree.getByRole('checkbox', { name: /Coastal systems/ })).toBeChecked();
+  await expect(coast).toHaveAttribute('aria-checked', 'true');
+  await expect(forest).toHaveAttribute('aria-checked', 'false');
 });
 
 test('F22 components-record-relations replace references and remove related objects without cross-record leakage', async ({

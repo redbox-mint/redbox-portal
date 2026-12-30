@@ -364,14 +364,17 @@ test.describe('Related record resolution (RR-20)', () => {
     const response = await saved;
     expect(response.ok(), await response.text()).toBeTruthy();
     const payload = response.request().postDataJSON();
-    expect(payload.notes).toBe('Real local edit');
-    for (const key of ['activityTitle', 'activityDates', 'activitySummaries', 'relatedMetadata']) {
+    // The v6 form-save envelope keeps repeatable-row proofs alongside the submitted metadata.
+    expect(payload.metadata.notes).toBe('Real local edit');
+    const transientKeys = ['activityTitle', 'activityDates', 'activitySummaries', 'relatedMetadata'];
+    for (const key of transientKeys) {
       expect(payload).not.toHaveProperty(key);
+      expect(payload.metadata).not.toHaveProperty(key);
     }
     await expect(save).toBeDisabled();
     const stored = await mongo.db('redbox-storage').collection('record').findOne({ redboxOid: p });
     expect(stored!.metadata.notes).toBe('Real local edit');
-    expect(stored!.metadata).not.toHaveProperty('activityTitle');
+    for (const key of transientKeys) expect(stored!.metadata).not.toHaveProperty(key);
 
     const other = await context.newPage();
     try {
