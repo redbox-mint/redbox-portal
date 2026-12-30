@@ -48,6 +48,7 @@ export function responseEncoding(
     reply.header('Vary', [...vary, 'Accept-Encoding'].join(', '));
   const encoding = accepts(request.raw).encoding('br', 'gzip', 'deflate', 'identity');
   if (encoding === 'br' || encoding === 'gzip' || encoding === 'deflate') return encoding;
+  return undefined;
 }
 
 function encodedHeaders(reply: FastifyReply, encoding: Encoding) {
