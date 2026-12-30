@@ -197,6 +197,7 @@ type FormComponentNodeLike = {
   };
 };
 export interface FormRecordAccessContext {
+  readonly portal?: string;
   /** Trusted root identity/workflow; current candidate metadata is supplied separately. */
   readonly record?: Readonly<import('../model/index.js').RecordModel>;
   readonly user: FormRecordAccessUser;
@@ -249,6 +250,7 @@ export interface FormsInput {
   readonly repository: Pick<ReferenceRepositories, 'forms' | 'workflows' | 'recordTypes'>;
   readonly log: ILogger;
   readonly config: {
+    readonly auth?: { readonly defaultPortal?: string };
     readonly appmode: { readonly bootstrapAlways?: boolean; readonly refreshConfiguredDefinitions?: boolean };
     readonly workflow?: import('../config/workflow.config.js').WorkflowConfig;
     readonly recordtype?: import('../config/recordtype.config.js').RecordTypeConfig;
@@ -1065,6 +1067,12 @@ export class Forms {
         (formMode === 'edit' || formMode === 'view');
       const vocabVisitor = new VocabInlineFormConfigVisitor(this.logger, this.input.vocabulary);
       await vocabVisitor.resolveVocabs(constructed, branding, {
+        lookupCaller: recordAccessContext ? {
+          brand: recordAccessContext.brand,
+          portal: recordAccessContext.portal ?? this.input.config.auth?.defaultPortal ?? '',
+          user: recordAccessContext.user,
+          roles: recordAccessContext.user.roles,
+        } : undefined,
         resolveReferences: preview ? 'flat' : undefined,
         includeHistoricalValues: recordMetadata !== null && recordMetadata !== undefined,
         resolveDeferredCheckboxDetails: formMode === 'view' || options.suppressRelatedResolution,

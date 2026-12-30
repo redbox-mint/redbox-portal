@@ -278,6 +278,7 @@ export function portalReferencePlan(
       vocabulary: {
         getEntries: (...args) => vocabulary.get().getEntries(...args),
         defaultBrand: () => branding.get().getDefault().name,
+        inspectNamedQueryLookup: (...args) => ports.queryPortal().data.lookups.get().inspectNamedQueryLookup(...args),
       },
       formRegistry: () => ({ ...ports.formRegistry }),
       defaultBrand: () => branding.get().getDefault(),

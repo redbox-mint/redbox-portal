@@ -1,6 +1,16 @@
 import assert from 'node:assert/strict';
 import sinon from 'sinon';
-import { nothingLogger, type GraphqlNamedQueryDefinition } from '@researchdatabox/sails-ng-common';
+import { of } from 'rxjs';
+import { Forms, type FormsInput } from '../../src/forms/Forms.js';
+import { deliverForm, type FormDeliveryInput } from '../../src/forms/FormDelivery.js';
+import { UserModel } from '../../src/model/storage/UserModel.js';
+import { migrateFormConfigVerify } from '../../src/visitor/visitor-helpers.js';
+import { ValidatorFormConfigVisitor } from '../../src/forms/ValidatorFormConfigVisitor.js';
+import {
+  nothingLogger,
+  type FormConfigFrame,
+  type GraphqlNamedQueryDefinition,
+} from '@researchdatabox/sails-ng-common';
 import { Services as Vocabulary } from '../../src/vocabulary/FormVocabulary.js';
 import { GraphqlNamedQueryConfig } from '../../src/queries/NamedQueries.js';
 import type { VocabQuery } from '../../src/config/vocab.config.js';
@@ -87,7 +97,8 @@ describe('GraphQL named query execution boundary', () => {
       query: { apiVersion: '2.0', search: 'a', rows: '2', username: 'ignored', portal: 'ignored' },
     });
     const fixture = (overrides: Partial<VocabQuery> = {}) => {
-      const queries = namedQueryFixture({ recordGraphql: { ...engine, getBootstrapReadSchema: sinon.stub() } });
+      const recordGraphql = { ...engine, getBootstrapReadSchema: sinon.stub().resolves(h.schema) };
+      const queries = namedQueryFixture({ recordGraphql });
       const getConfig = sinon.stub(queries, 'getNamedQueryConfig').resolves(new GraphqlNamedQueryConfig(definition()));
       const plans: VocabQuery = {
         querySource: 'database',
@@ -99,6 +110,7 @@ describe('GraphQL named query execution boundary', () => {
         config: { queries: { plans }, services: {}, external: {} },
         log: nothingLogger,
         queries,
+        recordGraphql,
         search: { searchAdvanced: sinon.stub().throws() },
         resolveLookup: () => undefined,
       });
@@ -115,8 +127,143 @@ describe('GraphQL named query execution boundary', () => {
       };
       const lookup = (req: ReferenceRequest = request()) =>
         getRecords(input, req).catch(error => formVocabularyFailure(input, req, error, 'getRecords'));
-      return { lookup, getConfig, lookups };
+      const vocabulary = {
+        defaultBrand: () => gridCaller.brand.name,
+        getEntries: sinon.stub().throws(),
+        inspectNamedQueryLookup: lookups.inspectNamedQueryLookup.bind(lookups),
+      };
+      return { lookup, getConfig, lookups, plans, recordGraphql, vocabulary };
     };
+
+    const frame = (): FormConfigFrame => ({
+      name: 'lookup-form',
+      componentDefinitions: [
+        {
+          name: 'lookup',
+          component: {
+            class: 'TypeaheadInputComponent',
+            config: { sourceType: 'namedQuery', queryId: ' plans ', lookupDiagnostics: [] },
+          },
+          model: { class: 'TypeaheadInputModel', config: {} },
+        },
+      ],
+    });
+
+    it('checks the alias, search binding, result fields and templates without executing a query', async () => {
+      const { lookups, plans, getConfig } = fixture();
+      const inspect = (fields = {}, alias = 'plans') =>
+        lookups.inspectNamedQueryLookup(alias, gridCaller.brand, gridCaller.portal, fields);
+      assert.equal((await inspect({}, 'missing'))[0].code, 'LOOKUP_ALIAS_UNKNOWN');
+      plans.querySource = 'solr';
+      assert.deepEqual(await inspect(), []);
+      assert.equal(getConfig.callCount, 0);
+      plans.querySource = 'database';
+      assert.deepEqual(await inspect({ labelField: 'title', valueField: 'oid' }), []);
+      plans.queryField.property = 'wrong';
+      assert.equal((await inspect())[0].code, 'LOOKUP_SEARCH_BINDING');
+      plans.queryField.property = 'search';
+      assert.equal((await inspect({ valueField: 'title' }))[0].code, 'LOOKUP_RESULT_FIELDS');
+      assert.equal((await inspect({ labelField: 'metadata.title' }))[0].code, 'LOOKUP_RESULT_FIELDS');
+      plans.resultObjectMapping = { label: '{{title}}' };
+      assert.equal((await inspect())[0].code, 'GRAPHQL_VOCAB_MAPPING_UNSUPPORTED');
+      getConfig.resolves(null);
+      assert.equal((await inspect())[0].code, 'LOOKUP_QUERY_UNKNOWN');
+      getConfig.rejects(new Error('Invalid saved query'));
+      assert.equal((await inspect())[0].code, 'LOOKUP_QUERY_INVALID');
+      assert.equal(engine.execute.callCount, 0);
+    });
+
+    it('delivers recomputed diagnostics to the client under the authenticated portal without changing record validity', async () => {
+      const { getConfig, recordGraphql, vocabulary, lookup } = fixture();
+      const forms = new Forms({ config: {}, log: nothingLogger, vocabulary } as unknown as FormsInput);
+      const form = { name: 'lookup-form', configuration: frame() };
+      const input = {
+        forms: {
+          getFormByStartingWorkflowStep: () => of(form),
+          buildClientFormConfig: forms.buildClientFormConfig.bind(forms),
+          discoverValidationOperations: async () => [],
+        },
+        recordTypes: { get: () => of({ name: 'dataset' }) },
+        workflowSteps: { getFirst: () => of({ name: 'draft' }) },
+        prehydrate: { build: async () => undefined },
+        fingerprint: async () => 'fingerprint',
+      } as unknown as FormDeliveryInput;
+      const user = Object.assign(new UserModel(), actor);
+      const saved = definition();
+      for (const compatible of [false, true]) {
+        if (!compatible) {
+          delete saved.graphql.lookup;
+          saved.graphql.variables.first = { ownership: 'omitted' };
+          saved.graphql.variables.after = { ownership: 'omitted' };
+          getConfig.resolves(new GraphqlNamedQueryConfig(saved));
+          assert.equal((await lookup()).status, 422);
+        } else {
+          getConfig.resolves(new GraphqlNamedQueryConfig(definition()));
+        }
+        const { data } = await deliverForm(input, {
+          brand: gridCaller.brand,
+          portal: 'alternate',
+          user,
+          edit: true,
+          recordType: 'dataset',
+          contextVariables: () => ({}),
+        });
+        const config = data.componentDefinitions[0].component.config;
+        assert.ok(config && 'lookupDiagnostics' in config && Array.isArray(config.lookupDiagnostics));
+        assert.equal(config.lookupDiagnostics.length > 0, !compatible);
+        assert.ok(config.lookupDiagnostics.every(item => item.capability === 'lookup'));
+        const validator = new ValidatorFormConfigVisitor(nothingLogger, {
+          sanitizeWithProfile: value => value,
+          htmlSanitizationMode: () => 'sanitize',
+        });
+        assert.deepEqual(await validator.start({ form: data }), []);
+      }
+      assert.ok(
+        engine.getReadSchema.calledWithExactly({
+          brand: gridCaller.brand,
+          portal: 'alternate',
+          user,
+          roles: user.roles,
+        })
+      );
+      assert.equal(recordGraphql.getBootstrapReadSchema.callCount, 0);
+      assert.equal(engine.execute.callCount, 0);
+    });
+
+    it('checks migrated JSON in the supplied scope without reading inline choices or borrowing a caller', async () => {
+      const { plans, recordGraphql, vocabulary } = fixture();
+      const scope = { brand: gridCaller.brand, portal: 'alternate', vocabulary };
+      const json = frame();
+      json.componentDefinitions.push({
+        name: 'inline-options',
+        component: { class: 'DropdownInputComponent', config: { inlineVocab: true, vocabRef: 'never-read' } },
+        model: { class: 'DropdownInputModel', config: {} },
+      });
+      const verify = () => migrateFormConfigVerify(structuredClone(json), nothingLogger, scope);
+      await verify();
+      plans.queryField.property = 'wrong';
+      await assert.rejects(verify(), /Invalid named query lookup configuration: LOOKUP_SEARCH_BINDING/);
+      assert.ok(recordGraphql.getBootstrapReadSchema.calledWithExactly(scope.brand, scope.portal));
+      assert.equal(vocabulary.getEntries.callCount, 0);
+      assert.equal(engine.getReadSchema.callCount, 0);
+      assert.equal(engine.execute.callCount, 0);
+    });
+
+    it('warns when offline or the bootstrap schema is unavailable', async () => {
+      const { recordGraphql, vocabulary } = fixture();
+      const logger = { ...nothingLogger, warn: sinon.stub() };
+      await migrateFormConfigVerify(frame(), logger);
+      assert.ok(logger.warn.calledWithMatch(/offline config tooling/));
+      assert.equal(recordGraphql.getBootstrapReadSchema.callCount, 0);
+      recordGraphql.getBootstrapReadSchema.rejects(new Error('Unavailable'));
+      await migrateFormConfigVerify(frame(), logger, {
+        brand: gridCaller.brand,
+        portal: gridCaller.portal,
+        vocabulary,
+      });
+      assert.ok(logger.warn.calledWithMatch(/unverified: LOOKUP_CONFIG_UNAVAILABLE/));
+      assert.equal(engine.execute.callCount, 0);
+    });
     it('uses the authenticated actor and portal, respecting record visibility on every request', async () => {
       const { lookup, getConfig } = fixture({ resultObjectMapping: {} });
       const response = await lookup();

@@ -32,8 +32,12 @@ import {
   type TabContentFormComponentDefinitionOutline,
   type TabFieldComponentDefinitionOutline,
   type TabFormComponentDefinitionOutline,
+  type TypeaheadInputFormComponentDefinitionOutline,
   type ILogger,
 } from '@researchdatabox/sails-ng-common';
+import type { Services as Lookups } from '../vocabulary/FormVocabulary.js';
+import type { ReadCaller } from '../record-graphql/read-record.js';
+import { graphqlDiagnostic } from '../services/named-query/graphql-validation.js';
 import type { EntryRow as VocabularyEntryAttributes } from '../persistence/vocabulary/VocabularyRepositories.js';
 
 export interface InlineVocabularyInput {
@@ -46,6 +50,7 @@ export interface InlineVocabularyInput {
     meta: { total: number };
   } | null>;
   defaultBrand(): string;
+  inspectNamedQueryLookup?: Lookups.FormVocabulary['inspectNamedQueryLookup'];
 }
 
 type InlineCheckboxTreeNode = CheckboxTreeNode & { disabled?: boolean };
@@ -59,6 +64,9 @@ type ComponentConfigWithInlineVocab = {
 };
 
 type ResolveVocabsOptions = {
+  lookupCaller?: ReadCaller;
+  /** Trusted configuration verification only. Skip all inline vocabulary reads. */
+  validateLookupsOnly?: Pick<ReadCaller, 'brand' | 'portal'>;
   includeHistoricalValues?: boolean;
   resolveReferences?: 'flat' | 'all';
   /** View, contract compilation and validated writes also resolve editor-loaded choices. */
@@ -86,6 +94,8 @@ export function checkboxPresentationLookupFallback(logger: ILogger): ResolveVoca
 export class VocabInlineFormConfigVisitor extends FormConfigVisitor {
   protected override logName = 'VocabInlineFormConfigVisitor';
   private branding = '';
+  private lookupCaller?: ReadCaller;
+  private validateLookupsOnly?: ResolveVocabsOptions['validateLookupsOnly'];
   private includeHistoricalValues = false;
   private resolveReferences?: ResolveVocabsOptions['resolveReferences'];
   private resolveDeferredCheckboxDetails = false;
@@ -106,8 +116,10 @@ export class VocabInlineFormConfigVisitor extends FormConfigVisitor {
     brandingOverride?: string,
     options?: ResolveVocabsOptions
   ): Promise<void> {
-    const branding = this.resolveBranding(brandingOverride);
-    if (!branding) {
+    this.lookupCaller = options?.lookupCaller;
+    this.validateLookupsOnly = options?.validateLookupsOnly;
+    const branding = this.validateLookupsOnly?.brand.name ?? this.resolveBranding(brandingOverride);
+    if (!branding && !this.validateLookupsOnly) {
       return;
     }
 
@@ -133,6 +145,45 @@ export class VocabInlineFormConfigVisitor extends FormConfigVisitor {
     }
   }
 
+  override async visitTypeaheadInputFormComponentDefinition(
+    item: TypeaheadInputFormComponentDefinitionOutline
+  ): Promise<void> {
+    const config = item.component.config;
+    if (this.checkboxDetailsOnly || config?.sourceType !== 'namedQuery') return;
+    // Never trust diagnostics in authored JSON or reuse a previous caller's result.
+    delete config.lookupDiagnostics;
+    const scope = this.lookupCaller ?? this.validateLookupsOnly;
+    if (!scope) return;
+    try {
+      if (!this.input.inspectNamedQueryLookup) throw new Error('Lookup inspection unavailable');
+      config.lookupDiagnostics = await this.input.inspectNamedQueryLookup(
+        String(config.queryId ?? '').trim(),
+        scope.brand,
+        scope.portal,
+        config,
+        this.lookupCaller
+      );
+    } catch {
+      config.lookupDiagnostics = [
+        graphqlDiagnostic(
+          'LOOKUP_CONFIG_UNAVAILABLE',
+          'queryId',
+          'The named query lookup configuration could not be inspected.',
+          true
+        ),
+      ];
+    }
+    if (this.validateLookupsOnly) {
+      const incompatible = config.lookupDiagnostics.filter(item => item.code !== 'LOOKUP_CONFIG_UNAVAILABLE');
+      if (incompatible.length) {
+        throw new Error(`Invalid named query lookup configuration: ${incompatible.map(item => item.code).join(', ')}`);
+      }
+      if (config.lookupDiagnostics.length) {
+        this.logger.warn('Named-query lookup compatibility is unverified: LOOKUP_CONFIG_UNAVAILABLE.');
+      }
+    }
+  }
+
   override async visitDropdownInputFormComponentDefinition(
     item: DropdownInputFormComponentDefinitionOutline
   ): Promise<void> {
@@ -154,6 +205,7 @@ export class VocabInlineFormConfigVisitor extends FormConfigVisitor {
   ): Promise<void> {
     const config = item.component.config;
     if (
+      this.validateLookupsOnly ||
       !config?.vocabRef ||
       (!config.inlineVocab && !this.resolveDeferredCheckboxDetails) ||
       this.checkboxVocabFilter?.(config.vocabRef) === false
@@ -288,7 +340,12 @@ export class VocabInlineFormConfigVisitor extends FormConfigVisitor {
     treeMode: boolean
   ): Promise<void> {
     const resolveReference = this.resolveReferences === 'all' || (this.resolveReferences === 'flat' && !treeMode);
-    if (this.checkboxDetailsOnly || !componentConfig?.vocabRef || (!componentConfig.inlineVocab && !resolveReference)) {
+    if (
+      this.validateLookupsOnly ||
+      this.checkboxDetailsOnly ||
+      !componentConfig?.vocabRef ||
+      (!componentConfig.inlineVocab && !resolveReference)
+    ) {
       return;
     }
 

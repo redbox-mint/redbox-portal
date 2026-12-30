@@ -137,7 +137,9 @@ export async function deliverForm(input: FormDeliveryInput, request: FormDeliver
     input.reusableFormDefinitions,
     String(brand.name ?? ''),
     contextVariables,
-    user ? { user, brand, record: record ?? undefined } : undefined, false, {existingRecordPresentation:!!record}
+    user ? { user, brand, portal: request.portal, record: record ?? undefined } : undefined,
+    false,
+    { existingRecordPresentation: !!record }
   );
   const name = String(record?.metaMetadata?.type ?? configuration.type ?? recordType ?? '').trim();
   const validationOperations = await input.forms.discoverValidationOperations({

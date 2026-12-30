@@ -27,6 +27,7 @@ import { Services as WorkflowTriggers, type WorkflowTriggersInput } from '../../
 import { Services as Rva } from '../../vocabulary/RvaImport.js';
 import { Services as Progress } from '../../progress/Asynchs.js';
 import { Services as Harvest } from '../../records/HarvestRuns.js';
+import { portalRecordGraphql } from './recordGraphql.js';
 import { Services as Lookups } from '../../vocabulary/FormVocabulary.js';
 import { FigshareSourceIntents } from '../../records/FigshareSourceIntents.js';
 import { AgendaQueue, type AgendaJobHandler } from '../../queues/AgendaQueue.js';
@@ -371,6 +372,7 @@ export function portalDataPlan(
       config: config.vocab,
       log,
       queries: reference.queries.get(),
+      recordGraphql: portalRecordGraphql(input.queryPortal()),
       search: search.get(),
       resolveLookup: input.resolveVocabularyLookup,
     })

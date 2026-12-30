@@ -17,7 +17,8 @@ import { TemplateFormConfigVisitor } from './template.visitor.js';
 import { ConstructFormConfigVisitor } from './construct.visitor.js';
 import { ValidatorFormConfigVisitor } from './validator.visitor.js';
 import { ClientFormConfigVisitor } from './client.visitor.js';
-// import {VocabInlineFormConfigVisitor} from './vocab-inline.visitor';
+import { VocabInlineFormConfigVisitor, type InlineVocabularyInput } from './vocab-inline.visitor.js';
+import type { BrandingModel } from '../model/storage/BrandingModel.js';
 import { AttachmentFieldsVisitor } from './attachment-fields.visitor.js';
 import { reusableFormDefinitions } from '../config/index.js';
 import lodash from 'lodash';
@@ -25,7 +26,11 @@ import { QuestionTreeHelper } from '@researchdatabox/sails-ng-common';
 
 const loadLegacyConfig = createRequire(new URL('visitor/visitor-helpers.js', coreModuleUrl));
 
-export async function migrateFormConfigVerify(formConfig: FormConfigFrame, logger: ILogger) {
+export async function migrateFormConfigVerify(
+  formConfig: FormConfigFrame,
+  logger: ILogger,
+  lookupScope?: { brand: BrandingModel; portal: string; vocabulary: InlineVocabularyInput }
+) {
   console.log(`ℹ️ Run form visitors to confirm migrated config is valid.`);
 
   // Also run other visitors to check for issues in the migration.
@@ -35,6 +40,14 @@ export async function migrateFormConfigVerify(formConfig: FormConfigFrame, logge
     formMode: 'edit',
     reusableFormDefs: reusableFormDefinitions,
   });
+
+  if (lookupScope) {
+    await new VocabInlineFormConfigVisitor(logger, lookupScope.vocabulary).resolveVocabs(constructResult, undefined, {
+      validateLookupsOnly: lookupScope,
+    });
+  } else {
+    logger.warn('Named-query lookup compatibility is unverified in offline config tooling.');
+  }
 
   const templateVisitor = new TemplateFormConfigVisitor(logger);
   await templateVisitor.start({
@@ -54,9 +67,6 @@ export async function migrateFormConfigVerify(formConfig: FormConfigFrame, logge
   } finally {
     await sanitizer.close();
   }
-
-  // const vocabInlineVisitor = new VocabInlineFormConfigVisitor(logger);
-  // await vocabInlineVisitor.resolveVocabs(constructResult);
 
   const attachmentFieldsVisitor = new AttachmentFieldsVisitor(logger);
   await attachmentFieldsVisitor.start(constructResult);

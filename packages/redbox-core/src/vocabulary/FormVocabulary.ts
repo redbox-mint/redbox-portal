@@ -28,9 +28,19 @@ import type {
 import type { VocabQueryConfig } from '../model/config/VocabQueryConfig.js';
 import type { BrandingModel } from '../model/storage/BrandingModel.js';
 import _ from 'lodash';
-import type { ILogger } from '@researchdatabox/sails-ng-common';
+import type {
+  EditorDiagnostic,
+  ILogger,
+  TypeaheadInputFieldComponentConfigCommonFrame,
+} from '@researchdatabox/sails-ng-common';
 import type { VocabConfig } from '../config/vocab.config.js';
-import type { Services as Queries } from '../queries/NamedQueries.js';
+import {
+  graphqlDiagnostic,
+  inspectGraphqlNamedQuery,
+  validateGraphqlNamedQuery,
+} from '../services/named-query/graphql-validation.js';
+import type { Services as Graphql } from '../record-graphql/RecordGraphql.js';
+import type { ResolvedNamedQueryConfig, Services as Queries } from '../queries/NamedQueries.js';
 import type { ReadCaller } from '../record-graphql/read-record.js';
 import { completeGraphqlCaller, GraphqlNamedQueryExecutionError } from '../services/named-query/graphql-execution.js';
 import axios = require('axios');
@@ -61,6 +71,7 @@ export namespace Services {
         config: Pick<VocabConfig, 'queries' | 'external' | 'services'>;
         log: ILogger;
         queries: Pick<Queries.NamedQueryService, 'getNamedQueryConfig' | 'performNamedQueryFromConfig'>;
+        recordGraphql?: Pick<Graphql.RecordGraphql, 'getReadSchema' | 'getBootstrapReadSchema'>;
         search: Pick<SearchService, 'searchAdvanced'>;
         resolveLookup(
           service: string,
@@ -68,6 +79,77 @@ export namespace Services {
         ): ((request: VocabServiceLookupRequest) => Promise<unknown>) | undefined;
       }
     ) {}
+
+    /** Static consumer selection/configuration inspection. Never executes a query.
+     * Without a caller, only trusted server config tooling may supply brand/portal.
+     * Execution always revalidates with the actual authenticated caller.
+     */
+    public async inspectNamedQueryLookup(
+      queryId: string,
+      brand: BrandingModel,
+      portal: string,
+      fields: Pick<TypeaheadInputFieldComponentConfigCommonFrame, 'labelField' | 'valueField'> = {},
+      caller?: ReadCaller
+    ): Promise<EditorDiagnostic[]> {
+      const issue = (code: string, field: string, message: string) => [graphqlDiagnostic(code, field, message, true)];
+      const config = Object.hasOwn(this.input.config.queries, queryId) ? this.input.config.queries[queryId] : undefined;
+      if (!config) return issue('LOOKUP_ALIAS_UNKNOWN', 'queryId', 'Select a configured query vocabulary alias.');
+      if (config.querySource === 'solr') return [];
+      if (config.querySource !== 'database')
+        return issue('LOOKUP_SOURCE_INVALID', 'queryId', 'Select a supported query vocabulary source.');
+      const name = String(config.databaseQuery?.queryName ?? '').trim();
+      if (!name) return issue('LOOKUP_QUERY_UNKNOWN', 'queryId', 'The vocabulary alias requires a saved named query.');
+      let definition: ResolvedNamedQueryConfig | null;
+      try {
+        definition = await this.input.queries.getNamedQueryConfig(brand, name);
+      } catch {
+        return issue('LOOKUP_QUERY_INVALID', 'queryId', 'Repair the named query referenced by this vocabulary alias.');
+      }
+      if (!definition)
+        return issue('LOOKUP_QUERY_UNKNOWN', 'queryId', 'The vocabulary alias references a missing named query.');
+      if (definition.source !== 'graphql') return [];
+      const { recordGraphql } = this.input;
+      if (!recordGraphql)
+        return issue(
+          'LOOKUP_CONFIG_UNAVAILABLE',
+          'queryId',
+          'The named query lookup configuration could not be inspected.'
+        );
+      const inspected = caller
+        ? await inspectGraphqlNamedQuery(definition, caller, String(brand.id), recordGraphql)
+        : validateGraphqlNamedQuery(definition, await recordGraphql.getBootstrapReadSchema(brand, portal));
+      if (!inspected.validation.valid) return inspected.validation.diagnostics;
+      if (!inspected.validation.capabilities?.lookup)
+        return (
+          inspected.validation.capabilities?.diagnostics ??
+          issue('GRAPHQL_LOOKUP_UNSUPPORTED', 'queryId', 'Select a lookup-compatible named query.')
+        );
+      if (Object.keys(config.resultObjectMapping ?? {}).length)
+        return issue(
+          'GRAPHQL_VOCAB_MAPPING_UNSUPPORTED',
+          'queryId',
+          'Use the GraphQL named query mappings instead of vocabulary templates.'
+        );
+      if (
+        config.queryField?.type !== 'text' ||
+        config.queryField.property !== definition.graphql.lookup?.searchParameter
+      )
+        return issue(
+          'LOOKUP_SEARCH_BINDING',
+          'queryId',
+          'Map the vocabulary text search to the declared lookup search parameter.'
+        );
+      if (
+        !['label', 'title'].includes(fields.labelField || 'label') ||
+        !['value', 'oid'].includes(fields.valueField || 'value')
+      )
+        return issue(
+          'LOOKUP_RESULT_FIELDS',
+          'queryId',
+          'Use title/oid (or label/value defaults) from the validated GraphQL lookup wrapper.'
+        );
+      return [];
+    }
 
     public async findRecords(
       sourceType: string,
