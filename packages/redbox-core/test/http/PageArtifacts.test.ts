@@ -100,7 +100,13 @@ describe('Installed page artifacts', () => {
         lang: 'en',
         _csrf: 'token',
         menu: { items: [] },
-        req: { isAuthenticated: () => false, query: {}, originalUrl: '/institution/default/rdmp/home', session: {} },
+        req: {
+          isAuthenticated: () => false,
+          query: {},
+          path: '/institution/default/rdmp/home',
+          originalUrl: '/institution/default/rdmp/home',
+          session: {},
+        },
       };
       Object.assign(
         locals,
