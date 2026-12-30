@@ -63,7 +63,7 @@ export namespace Services {
     }
 
     public async bootstrap(): Promise<void> {
-      void this.input.repository;
+      if (!this.input.repository) throw new Error('SIEM persistence is not initialized.');
     }
     private getConfig(brandId: string): SiemConfiguration {
       return Object.assign(
@@ -278,7 +278,7 @@ export namespace Services {
       return this.accept(() => this.forwardAccepted(job));
     }
     private async forwardAccepted(job: AgendaJobLike): Promise<void> {
-      void this.input.repository;
+      if (!this.input.repository) throw new Error('SIEM persistence is not initialized.');
       const data = job.attrs?.data;
       const brandId = isRecord(data) && typeof data.brandId === 'string' ? data.brandId : undefined;
       if (brandId) {

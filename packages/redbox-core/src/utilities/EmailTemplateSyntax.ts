@@ -40,9 +40,8 @@ export function emailSyntaxDiagnostic(source: string): EmailSyntaxDiagnostic {
   let diagnostic: EmailSyntaxDiagnostic | null = null;
   const safe = (block: Block | undefined) =>
     block && helpers.has(block.name) ? { helper: block.name as EmailSyntaxHelper } : {};
-  const lex = parser.lexer.lex;
   parser.lexer.lex = function () {
-    const token = lex.call(this);
+    const token = shared.lexer.lex.call(this);
     const kind = parser.terminals_[token];
     if (['OPEN_BLOCK', 'OPEN_INVERSE', 'OPEN_ENDBLOCK', 'OPEN_RAW_BLOCK'].includes(kind)) {
       pending = { kind, ...at(this.yylloc) };

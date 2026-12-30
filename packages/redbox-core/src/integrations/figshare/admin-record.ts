@@ -95,13 +95,13 @@ export function createFigshareRecord(dependencies: FigshareAdminInput) {
     if (!record || record.redboxOid !== oid || !brandId || (expectedBrand !== null && expectedBrand !== brandId))
       throw new FigshareAdminError('record_not_found');
     const brand = dependencies.brandById(brandId);
-    const roles = user.roles.map(role => ({ ...role }));
+    const roles = user.roles.map(role => Object.assign({} as Record<string, unknown>, role));
     if (
       !brand ||
       brand.id !== brandId ||
       !hasFigshareBrandAdmin(user, brand) ||
-      !(await dependencies.records.hasViewAccess(brand, user, roles, record)) ||
-      !(await dependencies.records.hasEditAccess(brand, user, roles, record))
+      !(await Promise.resolve(dependencies.records.hasViewAccess(brand, user, roles, record))) ||
+      !(await Promise.resolve(dependencies.records.hasEditAccess(brand, user, roles, record)))
     )
       throw new FigshareAdminError('record_not_found');
     return record;

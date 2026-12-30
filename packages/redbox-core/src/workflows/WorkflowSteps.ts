@@ -62,7 +62,7 @@ export namespace Services {
       let rows = (await Promise.all([...ids].map(id => store.listForRecordType(id)))).flat();
       const key = (row: Pick<WorkflowDefinition, 'name' | 'recordType'>) => JSON.stringify([row.recordType, row.name]);
       if (refresh) {
-        rows = await collapseDuplicateDefinitions(rows, key, store.consolidate);
+        rows = await collapseDuplicateDefinitions(rows, key, store.consolidate.bind(store));
       } else if (appmode.bootstrapAlways) {
         await store.removeAllForBootstrap();
         rows = [];
@@ -82,7 +82,7 @@ export namespace Services {
           const identity = key({ recordType, name });
           const row = existing.get(identity);
           if (row) {
-            result.push(await reviseIfChanged(row, { config, starting, hidden }, store.reviseDefinition));
+            result.push(await reviseIfChanged(row, { config, starting, hidden }, store.reviseDefinition.bind(store)));
             existing.delete(identity);
           } else if (refresh) {
             result.push(
@@ -91,7 +91,7 @@ export namespace Services {
                 recordType,
                 name,
                 { recordType, config, starting, hidden },
-                store.createDefinition,
+                store.createDefinition.bind(store),
                 () => store.findByName(recordType, name)
               )
             );
@@ -103,7 +103,7 @@ export namespace Services {
       for (const step of existing.values()) {
         result.push(
           step.starting && step.recordType && startingTypes.has(step.recordType)
-            ? await reviseIfChanged(step, { starting: false }, store.reviseDefinition)
+            ? await reviseIfChanged(step, { starting: false }, store.reviseDefinition.bind(store))
             : step
         );
       }

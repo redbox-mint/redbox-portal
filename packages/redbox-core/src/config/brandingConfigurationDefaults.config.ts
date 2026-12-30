@@ -361,5 +361,5 @@ export const brandingConfigurationDefaults: Partial<BrandingConfigurationDefault
   mcpSetup: { clients: {} },
   doiPublishing: defaultDoiPublishingConfig,
   raidPublishing: defaultRaidPublishingConfig,
-  oniPublishing: { ...new OniPublishing() },
+  oniPublishing: Object.assign({}, new OniPublishing()),
 };

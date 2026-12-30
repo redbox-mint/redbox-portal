@@ -16,6 +16,8 @@ export const translationDisplayNameBody = z
       .trim()
       .min(1)
       .max(100)
+      // The API explicitly excludes these ASCII control characters.
+      // oxlint-disable-next-line no-control-regex
       .regex(/^[^<>\u0000-\u001f\u007f]+$/),
   })
   .strict();
@@ -51,6 +53,8 @@ export const translationKey = z
   .string()
   .min(1)
   .max(512)
+  // The API explicitly excludes these ASCII control characters.
+  // oxlint-disable-next-line no-control-regex
   .regex(/^[^\u0000-\u001f\u007f<>]+$/)
   .refine(key => key.trim() === key && !!key.trim(), 'Invalid key whitespace')
   .refine(

@@ -119,7 +119,7 @@ export namespace Services {
     }
 
     public adminRoleSummary(brand: BrandingModel, roles: RoleModel[]) {
-      const defaultRole = this.getDefUnathenticatedRole({ ...brand, roles });
+      const defaultRole = this.getDefUnathenticatedRole(Object.assign({}, brand, { roles }));
       return roles.map(({ id, name, description }) => ({
         id,
         name,

@@ -537,7 +537,9 @@ export class Exports {
       const disk = await this.disk(row.diskName);
       assertActive();
       await checkActive();
-      const roles = effective.user.roles.map(role => ({ ...role, branding: roleBrandId(role) }));
+      const roles = effective.user.roles.map(role =>
+        Object.assign({} as Record<string, unknown>, role, { branding: roleBrandId(role) })
+      );
       source = this.input.storage.exportAllPlans(
         effective.user.username,
         roles,

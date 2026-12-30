@@ -46,10 +46,10 @@ export function createFigshareQueue(
   const { configurationUnavailable, queueSummary } = inspection;
   const { hasFigshareBrandAdmin, requireFigshareAdmin } = record;
   async function queueRecordAllowed({ brand, user }: QueueRead, record: RecordModel) {
-    const roles = user.roles.map(role => ({ ...role }));
+    const roles = user.roles.map(role => Object.assign({} as Record<string, unknown>, role));
     return (
-      (await dependencies.records.hasViewAccess(brand, user, roles, record)) &&
-      (await dependencies.records.hasEditAccess(brand, user, roles, record))
+      (await Promise.resolve(dependencies.records.hasViewAccess(brand, user, roles, record))) &&
+      (await Promise.resolve(dependencies.records.hasEditAccess(brand, user, roles, record)))
     );
   }
 

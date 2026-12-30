@@ -374,7 +374,7 @@ export namespace Services {
       curateRecord = true
     ): Record<string, unknown> {
       const sailsConfig = projectEmailConfig(this.input.templateContext, this.input.config, () => {});
-      const appUrl = String(sailsConfig.appUrl ?? '');
+      const appUrl = typeof sailsConfig.appUrl === 'string' ? sailsConfig.appUrl : '';
       const brandName = context.brandId ? (this.input.brandName?.(context.brandId) ?? '') : '';
       const portalName = this.input.defaultPortal ?? '';
       const rootContext = this.input.rootContext;
@@ -733,7 +733,7 @@ export namespace Services {
         if (buildResult['status'] !== 200) {
           throw (
             buildResult['ex'] ??
-            new Error(`Unable to build email template '${template}' (status ${buildResult['status']}).`)
+            new Error(`Unable to build email template '${template}' (status ${String(buildResult['status'])}).`)
           );
         }
 

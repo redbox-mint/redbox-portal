@@ -124,7 +124,7 @@ export class PartyImport {
       0,
       5001,
       user.username,
-      (user.roles ?? []).map(role => ({ ...role })),
+      (user.roles ?? []).map(role => Object.assign({} as Record<string, unknown>, role)),
       brand,
       undefined,
       undefined,

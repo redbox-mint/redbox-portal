@@ -15,6 +15,8 @@ export const roleDescriptionBody = z
     description: z
       .string()
       .max(500)
+      // The API explicitly excludes these ASCII control characters.
+      // oxlint-disable-next-line no-control-regex
       .regex(/^[^\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]*$/),
   })
   .strict();

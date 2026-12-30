@@ -196,7 +196,7 @@ export function portalProviderPlan(
         log,
         translate: key => ref.translation.get().t(key),
         configuration: {
-          brandById: configuration.brandById,
+          brandById: id => configuration.brandById(id),
           record: record => doiConfiguration.resolveDoiPublishingConfig(configuration, record),
           brand: brand => doiConfiguration.resolveDoiPublishingConfigForBrand(configuration, brand),
         },

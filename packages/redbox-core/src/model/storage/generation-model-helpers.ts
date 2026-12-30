@@ -1,5 +1,5 @@
 export function normalizedSlug(value: unknown): string {
-  return String(value ?? '')
+  return (typeof value === 'string' || typeof value === 'number' ? String(value) : '')
     .trim()
     .toLowerCase()
     .replace(/[^a-z0-9]+/g, '-')
@@ -20,7 +20,7 @@ export function generationDeploymentContent(record: Record<string, unknown>): Re
 export function containsEmbeddedSecret(value: unknown, parentKey = ''): boolean {
   const secretKeys = /(^|[-_])(api[-_]?key|token|password|authorization|secret[-_]?value)($|[-_])/i;
   if (secretKeys.test(parentKey)) {
-    return value !== undefined && value !== null && String(value).trim() !== '';
+    return value != null && (typeof value !== 'string' || value.trim() !== '');
   }
   if (Array.isArray(value)) {
     return value.some(child => containsEmbeddedSecret(child));

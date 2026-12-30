@@ -44,7 +44,7 @@ export function portalGeneration({
           records.hasEditAccess(
             brand,
             user,
-            roles.map(role => ({ ...role })),
+            roles.map(role => Object.assign({} as Record<string, unknown>, role)),
             record
           ),
       },

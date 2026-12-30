@@ -183,7 +183,7 @@ export async function routeFormAllowed(
     form?.name !== formName ||
     !form.configuration ||
     (configuredType && configuredType !== meta.type) ||
-    (form.branding && String(form.branding) !== String(meta.brandId))
+    (form.branding && form.branding !== String(meta.brandId))
   )
     return false;
 

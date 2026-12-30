@@ -25,10 +25,12 @@ export function recordRenditionJobKey(
   record: { revision?: unknown; metaMetadata?: { brandId?: unknown } }
 ): RecordRenditionJobKey {
   const { revision } = record;
-  const brandId = String(record.metaMetadata?.brandId ?? '');
+  const brandId = record.metaMetadata?.brandId;
+
   if (
     !rendition ||
     !oid ||
+    typeof brandId !== 'string' ||
     !brandId ||
     typeof revision !== 'number' ||
     !Number.isSafeInteger(revision) ||
