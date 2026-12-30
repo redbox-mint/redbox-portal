@@ -133,6 +133,9 @@ jobs:
           command: npm run test:config-types
       - run:
           name: Validate API route contracts
+          # Route validation compiles the entire redbox-core test project.
+          environment:
+            NODE_OPTIONS: --max-old-space-size=4096
           command: npm run validate:api-routes
       - run:
           name: Generate API docs artifacts
