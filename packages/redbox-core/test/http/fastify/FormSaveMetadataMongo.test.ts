@@ -1,3 +1,4 @@
+import { withoutSideEffects } from './noSideEffects.js';
 import assert from 'node:assert/strict';
 import { mutationDeclarations } from '../../../src/http/mutationRoutes.js';
 import { referenceReadDeclarations } from '../../../src/http/referenceRoutes.js';
@@ -118,9 +119,10 @@ describe('Browser partial form saves', function () {
         { source: 1, proof: proofs[1] },
         { source: 0, proof: proofs[0] },
       ];
-      const other = await save(await session(f), reversed);
+      const otherSession = await session(f);
+      const other = await withoutSideEffects(f, () => save(otherSession, reversed));
       assert.equal(other.status, 400, other.text);
-      const duplicate = await save(login, [reversed[0], reversed[0]]);
+      const duplicate = await withoutSideEffects(f, () => save(login, [reversed[0], reversed[0]]));
       assert.equal(duplicate.status, 400, duplicate.text);
       const saved = await save(login, reversed);
       assert.equal(saved.status, 200, saved.text);

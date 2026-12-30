@@ -33009,7 +33009,7 @@
       {
         "credential": "reader-token",
         "wire": {
-          "$ref": "wire-047"
+          "$ref": "wire-122"
         }
       },
       {

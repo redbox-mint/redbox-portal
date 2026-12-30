@@ -1,84 +1,90 @@
 {
   "sources": {
-    "packages/redbox-core/src/http/actions/administration.ts": "b1ab09b229e7f5bdfc40998bbbc2ac50723b7e80147666109e7f1aef73ba7bcc",
-    "packages/redbox-core/src/http/actions/brandingOperations.ts": "48811be5c3c2e9af9ca699e3508c70cd2f4e34781315fe9d6abc685e52a79cad",
-    "packages/redbox-core/src/http/actions/brandingUploads.ts": "7ede8547b13d4ca2dad31cc14c569e0244955815b5d101253e1432601e009d73",
-    "packages/redbox-core/src/http/actions/configurationReads.ts": "e912478dee3385cc12cde7a3f323844b670f0a6473471062cdbaef6769cc503e",
-    "packages/redbox-core/src/http/actions/configurationWrites.ts": "f1234146a5e30d8a60d68b82307cb19bd5a60e9f786ad7dca3f2c48ba37897e3",
-    "packages/redbox-core/src/http/actions/configuredActions.ts": "deaa30f9836248cf811aa298cf4ac34814a40ad0978fc89c22248d0999e4d736",
-    "packages/redbox-core/src/http/actions/datastreamReads.ts": "4ebb5ff634985a80a6c19438a565eb00eb44c0d1a5780f610874a6a1ffde29f3",
-    "packages/redbox-core/src/http/actions/datastreamUpload.ts": "e1129c5302e1e961ace2a64071cc654c40fc9daec1ce3a2d8d6e43774da37e94",
-    "packages/redbox-core/src/http/actions/figshareAdministration.ts": "141e5a5acb393608a2b8b245536d9969f437317b35a6cd92eb24a3e260be75d6",
-    "packages/redbox-core/src/http/actions/formDelivery.ts": "d2c519e37c958ff06bc552624c7cdbf3fb933ade1c98298caad83dfefe9c8195",
-    "packages/redbox-core/src/http/actions/formVocabulary.ts": "7d386d41af24ba9d19d6cfdcfde5ee8030175f242c04a52bf016a548f7d04519",
-    "packages/redbox-core/src/http/actions/harvestMutations.ts": "b42b3835e02664c11c8b12e9dfa8979447812c356d918e8c069e286363f5be8b",
-    "packages/redbox-core/src/http/actions/identityAdministration.ts": "4f928ff9de23837c191ef3b00080aab0b65466f607534ecaff60810ce49bc9e2",
-    "packages/redbox-core/src/http/actions/identityLinks.ts": "809dd037a11da40f96ebe1ee23e8855ec999956b18b5bcce77b55660086fbed3",
-    "packages/redbox-core/src/http/actions/integrationGuard.ts": "68ebba1c3ecf92039e05ae141d08911284a1d7f8deef5879dceabd7e026d5b48",
-    "packages/redbox-core/src/http/actions/integrationOperations.ts": "a6669ff2684de97bb2f01d7a4373b202b6d5c25338ee834ce179b2b6988913de",
-    "packages/redbox-core/src/http/actions/jsonOutput.ts": "926e172cdde45397bbda67c95c18a636fe9acdfffdc5a37103321b238df5f287",
-    "packages/redbox-core/src/http/actions/metadataReads.ts": "39c3773ef05964fcb242124d09249045286f5eeac22801d628650cbd7fd1cca3",
-    "packages/redbox-core/src/http/actions/progressGrant.ts": "59e9fd05e73bedd8b6c594c42aa2f7c7f5f3da9272491306fd80a884856d4191",
-    "packages/redbox-core/src/http/actions/progressOperations.ts": "a9db69bbe6d92c2002426d194d5f53380a7379b9d2ffbd4ec3a5d87fef4a64df",
-    "packages/redbox-core/src/http/actions/queryReads.ts": "e65ce45848e007ae161725633f5f52e4be48f9797b30137fd7666b0bd808ac79",
-    "packages/redbox-core/src/http/actions/queryWrites.ts": "9d202bdddbdc527f98ed1fb05e44ea4a86e5595eaeb4dee65898ecba5898df95",
-    "packages/redbox-core/src/http/actions/recordMetadata.ts": "8a8fb1e1de1779b7491631311a27d930b525fac02c7362b6f7b438ea2138579e",
-    "packages/redbox-core/src/http/actions/recordMutations.ts": "4391b502a6e1bbb41de0ed98443531fedd2036b996d9017f710fb6ef202b4fb3",
-    "packages/redbox-core/src/http/actions/recordReads.ts": "2072c0c59c1276dcf396e0d329028f62a84bc54a37203e6b660f67588e2217b9",
-    "packages/redbox-core/src/http/actions/recordSchemaReads.ts": "a693d554ad1edfcbc9bd2a7546e18b41cc2a9893460e481aad3c7335a4117cf8",
-    "packages/redbox-core/src/http/actions/recordTypeReads.ts": "060b26c59e3017aa5e6882b5449dd5e07b43f95acc635d3abc13171d42271583",
-    "packages/redbox-core/src/http/actions/reference.ts": "57409b1b78294eb611a3958e601fad29ddbc1de47493940337176641a6bd812b",
-    "packages/redbox-core/src/http/actions/requestPreparation.ts": "ade3150dd26b540222b4be13710f1cb022f9e747e8cc53f2da00277de3ffead4",
-    "packages/redbox-core/src/http/actions/resumableUploads.ts": "2fd22917ef4b932a5afaa437f5547b939f49a93c334460fe35565fa62a3b5cbf",
-    "packages/redbox-core/src/http/actions/vocabularyAdministration.ts": "fa1c659ebe7f20a4d98c8dd01186afbff153d3f5aabb131f7a24964844fa4b21",
-    "packages/redbox-core/src/http/actions/vocabularyIntegrations.ts": "62ee6100cdf59ec9468f0acfa3d30430c714f44fac8f0225d58062adb6d4c308",
+    "packages/redbox-core/src/http/actions/administration.ts": "64497aa345d69aa7644f5943b8932ce7899d4118c23907b08a06e43984b5c956",
+    "packages/redbox-core/src/http/actions/brandingOperations.ts": "1677a14eef0987ffc5e5015a41537e710cb05d0c7f996815f070bc197178b7e9",
+    "packages/redbox-core/src/http/actions/brandingUploads.ts": "065f9840e775c098da20f46ca33f7a068531046925af0e574f32ca965e067ec5",
+    "packages/redbox-core/src/http/actions/configurationReads.ts": "a68a69ba44f86a353461cb0fbc2cf4333b6b561bb1f273ed6970c5267459febb",
+    "packages/redbox-core/src/http/actions/configurationWrites.ts": "0ad87b726838edffae544466e6131f2df6a4ad6540500ffa328b14b30d1e0e74",
+    "packages/redbox-core/src/http/actions/configuredActions.ts": "aca0ceadeeb3fec7abb251ec4550a9a80cb6dc2ebff2bc2047bfbce9224c54a9",
+    "packages/redbox-core/src/http/actions/datastreamReads.ts": "5ad5a7bea56f4fbcacef90caf7b8d8f88eded866cc1aef5a0d5cbe02b68c9920",
+    "packages/redbox-core/src/http/actions/datastreamUpload.ts": "694381c8e105230c8d749c58fc7b6ec187c27f5952f64d98ad520b8c64620b7d",
+    "packages/redbox-core/src/http/actions/deletedRecords.ts": "40355c94b87aa6863f606ba738eebdc3d78b7f57ff8ea680dacf40565c67b233",
+    "packages/redbox-core/src/http/actions/exportJobs.ts": "a02999ca577fe013a380cb025ac7ed2b878cc24db9829514c2abf5ebf3de08ef",
+    "packages/redbox-core/src/http/actions/figshareAdministration.ts": "8081aa95349f903127fdea7c8381a6f5a3e40347e2066042dc5e39a8f6fe3cfa",
+    "packages/redbox-core/src/http/actions/formDelivery.ts": "07f517af3efb021c47ce980656008e242ebdc0f9dede615b6da2d6c622b23b68",
+    "packages/redbox-core/src/http/actions/formVocabulary.ts": "2bfa9edf8ce1e193e57175b28ae9151b3732b87eb10e5a3d438fe0a9bcd8ae8d",
+    "packages/redbox-core/src/http/actions/harvestMutations.ts": "714f483bd8e1a3146ec7b3cd73b81ea7050fc3bacc21007a552981afe865ea7b",
+    "packages/redbox-core/src/http/actions/identityAdministration.ts": "118d3e6483d917706661f4496b8f29c6fcdcdcf639e518efcfdcebbb25be473d",
+    "packages/redbox-core/src/http/actions/identityLinks.ts": "0bcaeaee5b5795620bee39bbb6d4deac9cdb76921e6b48d870c4657fb747fa6d",
+    "packages/redbox-core/src/http/actions/integrationGuard.ts": "e2962213885a3ce619ce429c1fe825fd486d55648312ac92469d3872b36fd5aa",
+    "packages/redbox-core/src/http/actions/integrationOperations.ts": "8448643cf2c317f88de519f2718f59a00e9cc43dd25b55b0fda309942c3f872e",
+    "packages/redbox-core/src/http/actions/jsonOutput.ts": "ae7ee3cd078381f505389725b6f435404ed87594d04095301741a1cd2f1683d9",
+    "packages/redbox-core/src/http/actions/metadataReads.ts": "b5304ee6d78cfbb4e817ca0ed062078440cd766ba97dbfc7e9539770fa22db76",
+    "packages/redbox-core/src/http/actions/progressGrant.ts": "3347d5f62dc959b00b9c49ce00f1d34e46adf7c5c1919c8eaa6953e16acd0fe3",
+    "packages/redbox-core/src/http/actions/progressOperations.ts": "8fee5c07fb68b290fc27e50bb5f9d11fd161b9af0c1c03d9b6e6da6dea6b4bfa",
+    "packages/redbox-core/src/http/actions/queryReads.ts": "bc3204f298bb93cc29f6ab602b4a2cdc6d6db8771cd9b6cc246d6b40b40610ba",
+    "packages/redbox-core/src/http/actions/queryWrites.ts": "d0bdf1054e02de12fe45a6ba9dbb3fac0c8f87ed7c5c0761edb95ae981e6dbf5",
+    "packages/redbox-core/src/http/actions/recordMetadata.ts": "b24a90ddf8196babd8dcc4be0a0af64a4378aa51f6807d1705d8cea1a3e86997",
+    "packages/redbox-core/src/http/actions/recordMutations.ts": "a313a78f6a2914da5675afa4ae247d0850bc20bcdfef89e4ab07c824af499778",
+    "packages/redbox-core/src/http/actions/recordReads.ts": "2d432d470da24f9093e1f60949e12e38d5cc42809978c8e5e7321702c2613b9e",
+    "packages/redbox-core/src/http/actions/recordSchemaReads.ts": "179bcae780920afa85f5a814b98b7109592df566e8ea7b868e1a4b45e468943a",
+    "packages/redbox-core/src/http/actions/recordTypeReads.ts": "2787a085246ea3333546918b1a6f626115902f78399d49a16b0d625d9072a1dc",
+    "packages/redbox-core/src/http/actions/reference.ts": "4ab5f25e7a924f0b87017b134a0d9193557617589a8dc681f92e88de5fbb429c",
+    "packages/redbox-core/src/http/actions/requestPreparation.ts": "624c13f07926b6bb994819d9c18f88f21d23b783fa53ceccddeb698937f65dcc",
+    "packages/redbox-core/src/http/actions/resumableUploads.ts": "2ef1ab535a472c7ea178439f225818938ce14f470a5a264bec5c4d306a4ea990",
+    "packages/redbox-core/src/http/actions/savedGrids.ts": "5a714c2f0d6975c20b21a199ef6a15bbeb50427647d0bcaaa5493e67260ad005",
+    "packages/redbox-core/src/http/actions/vocabularyAdministration.ts": "451ddad72618b609956a0b53901bbced114da304c5f58f7dd4edb9d9bd53b527",
+    "packages/redbox-core/src/http/actions/vocabularyIntegrations.ts": "b4b708af704a2541f8493f1fc470c8bc9dadfb001f13ca72eebc94d60b7f00b0",
     "packages/redbox-core/src/http/fastify/assetCookies.ts": "0d5f692761a54910e34b5b27bfc4f80a509d774f5fd104280b88ed977e8f1e4b",
-    "packages/redbox-core/src/http/fastify/assets.ts": "93142824867cc6cd20c913d514ef482b55a2c912d910950f937b55d2acfcd4b1",
-    "packages/redbox-core/src/http/fastify/authentication.ts": "05dedc4925ef8053bdc65e50f97ee333989c14ca17c605e89525ec86e0af8211",
-    "packages/redbox-core/src/http/fastify/brandingUploads.ts": "849362e1fb698f59e6a4144094aa45022735f1a2c7ad18b3b8bea0a51d95fb67",
-    "packages/redbox-core/src/http/fastify/composition.ts": "496b3edab3a142e6e3912a5d01561ec01d32d8d9b8fed3ce58ea58050617c4f5",
-    "packages/redbox-core/src/http/fastify/coreNamespaces.ts": "aa898f182d6f04bbf41f37767632e6c721f35db6b5e75da3ebb1c0651df7ca65",
-    "packages/redbox-core/src/http/fastify/csrf.ts": "e190bb256c553c9accff701279bcadab4e833e810531cb13eed996f5f405525b",
-    "packages/redbox-core/src/http/fastify/datastreamReads.ts": "5f36845a00f5ecfec5ff92c03c812ed84b31a65324e71023444c9691a6a454ce",
-    "packages/redbox-core/src/http/fastify/datastreamUploads.ts": "c2af5b1a0dd6d3f33c1cabc4127ad076c74adbb2cd8babd6192267ef8c6873bd",
-    "packages/redbox-core/src/http/fastify/errorBoundary.ts": "77fcb3bbb8ace36c1787f52f82e060d3bfd971f63d42ad70015614558c609125",
-    "packages/redbox-core/src/http/fastify/fallbacks.ts": "8220c4b6862d880e6cb8a782212d28b85abcf24500906934d26e471c3652662a",
-    "packages/redbox-core/src/http/fastify/FastifyHost.ts": "65ecabd48c0ce7d89f7796c56aa963f5d39587ff1a2e8c1cf5d2c622cc13ccca",
-    "packages/redbox-core/src/http/fastify/hooks.ts": "bea4a4d7c4ca29f3ef78172cf729bde2f718197ee67f6ac254f5230f18d072e8",
-    "packages/redbox-core/src/http/fastify/identityAdministration.ts": "609032a8fa596d7f388a299d78b13e48e7ac019984480c506ad502c4a3b4c999",
-    "packages/redbox-core/src/http/fastify/identityProviders.ts": "f615c88335590697a5191ba3e8113695c820ba50061567d465ca089da1619772",
-    "packages/redbox-core/src/http/fastify/integrations.ts": "55c2f326687b3a04f48a3cb3b83042bb169d41f480d74de8f931efd63240be8b",
-    "packages/redbox-core/src/http/fastify/jsonOutput.ts": "7cbbe98f992c017d520be97a2bedaef66d1533a8a3be94c697bd8d8ebe3fc9e3",
-    "packages/redbox-core/src/http/fastify/logging.ts": "d42d74a6389061a89b32e999441e92aabf1c4802b00e468450910ed5984c8ba9",
-    "packages/redbox-core/src/http/fastify/mutations.ts": "568cf80c87d4db26b97a0f6bd175f3953cc6ef47df9ef4152889afb89f54b350",
-    "packages/redbox-core/src/http/fastify/pages.ts": "749b423f2c9651b39e4eebaeb6a7ef28d54ec14794b2a46aeb2e445660990c1f",
-    "packages/redbox-core/src/http/fastify/parsers.ts": "2220870f08f2b639f05e3a049749ad1cf22876be8906c3245f30d7837f61d697",
-    "packages/redbox-core/src/http/fastify/policies.ts": "a6ec337ebe1862fcb976d3c0aa8ec05e7703172df471d55e82f6fac45f5b175c",
-    "packages/redbox-core/src/http/fastify/precedence.ts": "b1a68cfe62b19f57aa59faf631b468349fb87b954814029a90f1a92a3c668239",
-    "packages/redbox-core/src/http/fastify/preparation.ts": "457c503ccb7f1cdbf1cb687198ed19ecdd09136094d44ddd475da2cdfab1f560",
-    "packages/redbox-core/src/http/fastify/rawMultipart.ts": "c6a21b64b63b66c8510563a20042bd2809e183ba761c5e911223504d2678fab4",
-    "packages/redbox-core/src/http/fastify/readActions.ts": "b9ffa2e357529d2287e935c3933580cf081c6bc5fde7b3eb14ef4a2ba06784f7",
-    "packages/redbox-core/src/http/fastify/readStreams.ts": "3b879908718648f383ebd1c580165367cc0f38d766bf2e8f5ee3c374dca16785",
-    "packages/redbox-core/src/http/fastify/referenceReads.ts": "5ed1c640d728d10471b2564609208865ad3f648d6662bffcdd93c89ee5d6842b",
-    "packages/redbox-core/src/http/fastify/registration.ts": "0f1c7a4f7430d99730ddea74a3a3751e7bd679d7af38b28ee8541e8656811189",
-    "packages/redbox-core/src/http/fastify/registry.ts": "7ec34b62c1748c29dad37cd348967ba375ea876e4cadeb75917abbbb36926959",
-    "packages/redbox-core/src/http/fastify/requestOwnership.ts": "cf17a658c8a550b2ca146942acd9e042f41c781261f52d34d387facc3ca87809",
-    "packages/redbox-core/src/http/fastify/responses.ts": "262d2578c49b64c2347562c070df175f1c5b82116337c515174dd6a25d86613e",
-    "packages/redbox-core/src/http/fastify/resumableUploads.ts": "8dd597b2300a55c34fee8ae9b3878acd9fae18e4cc364aa0b2cc36cbe08514e2",
-    "packages/redbox-core/src/http/fastify/router.ts": "b716b5eac0b18f79fda8954b8631ce59f942e024074d425c4dc007cf09bc50f2",
-    "packages/redbox-core/src/http/fastify/routes.ts": "fba70cbfb3deb13a4f5957c6a62b4e9e514966b000b49858eda874c8e2f69509",
-    "packages/redbox-core/src/http/fastify/session.ts": "54962f1cb2b77c63a57246d5d7c6bd61e3eaab16178cf0f9889a95c028e20e62",
-    "packages/redbox-core/src/http/fastify/staticOwnership.ts": "bb8e10a706a2e66cfb41420b4a09983296140bec5390632e9e0af6b86201171a",
-    "packages/redbox-core/src/http/fastify/targetNames.ts": "17b7eb243aab350a84fd1fa0ac4d38a9a5bd6425fbb3a0f5f37c2c45a60625d5",
-    "packages/redbox-core/src/http/fastify/validation.ts": "83e03cbd92be82209f9fcac8c5adfd9220815ff93ede845e838e9ee2d5d42ed0",
-    "packages/redbox-core/src/http/integrations/companion/actions.ts": "15a4a42cf5bda27935bedf99046da6ab5a78adf1aaffbabcc7a221ce0f54c77e",
-    "packages/redbox-core/src/http/integrations/companion/companionLogging.ts": "7fa7f64f7217c75b56c047f760c91c86921bbfbcc37b6dccd6d2e2130ba05c8b",
+    "packages/redbox-core/src/http/fastify/assets.ts": "c48cfaa8b586efc8bccb341d4d1dd586136ae0d44d48a61673eb7009fc3ea259",
+    "packages/redbox-core/src/http/fastify/authentication.ts": "14a5d59736dedc4366c0bb59fc3d7c8d8c1a0dd3d2bc50439186e882abe4153a",
+    "packages/redbox-core/src/http/fastify/brandingUploads.ts": "c05ba28508d35147d89dcbdeb75e287390d456a16e51b4f0984aa452869f5af7",
+    "packages/redbox-core/src/http/fastify/composition.ts": "65de91b9dfb3ad66ebf315898920fdc8a3f18ab9be446253e0f2beeaf48fd394",
+    "packages/redbox-core/src/http/fastify/coreNamespaces.ts": "ea343d2ecc857d022a5b85697b3aeb5dffc73e85540fcf2583867c57f3b7d3b4",
+    "packages/redbox-core/src/http/fastify/csrf.ts": "c243b77b627432d7ec36a088200ca22df1b735176e9d668ae35b2f2e8f7845c7",
+    "packages/redbox-core/src/http/fastify/datastreamReads.ts": "ea0a978a437353f1ac0555db381c4c6de9b732426c805bd5af771705555a0706",
+    "packages/redbox-core/src/http/fastify/datastreamUploads.ts": "f8b4a548a944098efad04ec17570898aa7cb5f7158ab997dda13817741681a5f",
+    "packages/redbox-core/src/http/fastify/errorBoundary.ts": "d08e0498a5ad018361a87537d378959f0b7172ccd8ce923aeb4c964a124f7edf",
+    "packages/redbox-core/src/http/fastify/fallbacks.ts": "41e6a96262a7332e598c812df5885750e0f69c96cdbc97d38414fa1a0db5d46b",
+    "packages/redbox-core/src/http/fastify/FastifyHost.ts": "88e5a299b562d8475f8f5ef73e927c4d81061f8ef41baf13910bea92b90ae9ca",
+    "packages/redbox-core/src/http/fastify/hooks.ts": "0ef09b7a85d99fa5907022aa449544194e841326f95d40249906a76b103771d4",
+    "packages/redbox-core/src/http/fastify/identityAdministration.ts": "5f200f65b1ed55e8a48d74c01c2fde1e989ee051cb35390282cfa6d68d0c639f",
+    "packages/redbox-core/src/http/fastify/identityProviders.ts": "09ccc5383879dd0e8d73a9a1f3cd608cf9e7f26545293edcd78923a1d8263f85",
+    "packages/redbox-core/src/http/fastify/integrations.ts": "35aa653f2536982b5ace89c93d5d88d38b7dc78723d463d48248142e63032b3f",
+    "packages/redbox-core/src/http/fastify/jsonOutput.ts": "55fdba2d0f83fc6aff21b556f298895b691f56d74248fa7505b80d524d9390a6",
+    "packages/redbox-core/src/http/fastify/logging.ts": "cec6c302ca2b33a0b31f2e46af1c1791c0edca34971002890a702405172b70f5",
+    "packages/redbox-core/src/http/fastify/mutations.ts": "ef4635846f157087a8f95838e75b1331f75524ba0a8e48868c86ab5930df3658",
+    "packages/redbox-core/src/http/fastify/pages.ts": "fee2448a005c714fdc6e83a33a261b64b10f5df9f6639cd63ac4602b82e57018",
+    "packages/redbox-core/src/http/fastify/parsers.ts": "b51a7d6a0e679e67c9a6541a541444dd361b411f7a7895dedc20354c3703c46f",
+    "packages/redbox-core/src/http/fastify/policies.ts": "15776abaa96650082a42ad2e5725f7252e53cd8933337c78ed00b8c9e777f298",
+    "packages/redbox-core/src/http/fastify/precedence.ts": "ccc6b53e10f7e9eb3af53fe522b356c93f35fadd48b92ed85c0c363cbcb6656f",
+    "packages/redbox-core/src/http/fastify/preparation.ts": "0da5f6d2b7a69c5d08cda9ae2e90f341a8df2c39e68a1d79e70c822583d22570",
+    "packages/redbox-core/src/http/fastify/rawMultipart.ts": "cc3dc9595dd2c2d56f608f56e68e0d1aaa6a39c4377a6ce73c7b261170ce8ff3",
+    "packages/redbox-core/src/http/fastify/readActions.ts": "5783eff68802071cabc7532faa81ba76a41e03a3e70a22efe6626b45bd7e78f0",
+    "packages/redbox-core/src/http/fastify/readStreams.ts": "c289ad1890264452ade697f0e9aae297eb71b5f52a507e8683d2f135e5e21dd6",
+    "packages/redbox-core/src/http/fastify/recordGraphqlResponse.ts": "15c2e4c8aaad9e1fcf272e7df5c8a8b4bbed955540851a76aaef1a7cb5dfffb8",
+    "packages/redbox-core/src/http/fastify/referenceReads.ts": "1aa3b7459fdc79ebcf5b13f40c7a210204651ee40e5a74a9599fd3a1b89b6db5",
+    "packages/redbox-core/src/http/fastify/registration.ts": "6e3898a931f11942f1c53918636bd6592001ced2e96848033e23709bd4ee1cc6",
+    "packages/redbox-core/src/http/fastify/registry.ts": "7db67a2b0504ea921abb75a5c73ee062b2d5c0e2033aa042b7677f887f77bb60",
+    "packages/redbox-core/src/http/fastify/requestOwnership.ts": "69aee3e251cda2247af4da8dfca4294f3bd9b98bc8e1a502ea16d1985d6d3f3d",
+    "packages/redbox-core/src/http/fastify/responses.ts": "24bbe85f9c00434e50870ef0e865dfba8677a2e0b4d1dcde8e96be7671c80672",
+    "packages/redbox-core/src/http/fastify/resumableUploads.ts": "306c0b564a06a539a0745a306063f04a5261f67a23492cc1d3146b4bfce78a19",
+    "packages/redbox-core/src/http/fastify/routeFormSession.ts": "df2d4df33af400e901c4de0eb8d676ef69a9f9298647a541e540c1fc360a35c8",
+    "packages/redbox-core/src/http/fastify/routePlugins.ts": "09fee7e84f4942e1e28d15c6ddaed254e427c44779045aa9e6af86b3ed737144",
+    "packages/redbox-core/src/http/fastify/router.ts": "9d775a9fdc6acd5683a14438e5b6e1081ba2feeb19fcb302e02edc02b66076c0",
+    "packages/redbox-core/src/http/fastify/routes.ts": "f4b07e3eecb58bb2249e0d2cad461c7ba161e02f5ca16cdf6cdea94bbb67a735",
+    "packages/redbox-core/src/http/fastify/session.ts": "9362379b52dcfd3e41c0553514fc23cee7a4f405f2a058122c8a2b4ed0a31174",
+    "packages/redbox-core/src/http/fastify/staticOwnership.ts": "a43ea2d123e0ce968ed068927b145b88c1b964c97a9af11acfe6343fde39d5b0",
+    "packages/redbox-core/src/http/fastify/targetNames.ts": "ee8bebee4ae25cfc433dd1bd53d7fea0dc0212f63cf96599061374e3b2b615ad",
+    "packages/redbox-core/src/http/fastify/validation.ts": "a9e2f8176bae4f806a33c499a10f1d75378854b23f213006f0f3f1213541132d",
+    "packages/redbox-core/src/http/integrations/companion/actions.ts": "f5c79553b539ecfced03f74fc32350fe7d85a6bb8a00d89db9c54aff9d336064",
+    "packages/redbox-core/src/http/integrations/companion/companionLogging.ts": "e2a7925ecdc6f701c8072ea386207eb16d8abadb480db99e7d2f478a1f2a925d",
     "packages/redbox-core/src/http/integrations/companion/companionSendToken.ts": "b5c45e3ccae28a18b62fec00cd951543f84c36540c8456252afcd6dfd73bc9bb",
-    "packages/redbox-core/src/http/integrations/companion/fastify.ts": "5badf9d2efb18ae61ef325a175b3814cc2f0a16db602d01938c62f7376f1e4e2",
-    "packages/redbox-core/src/http/integrations/companion/uploads.ts": "f1ff226d8a5c18e1d531052756795c9331a1b93f859df50d380dbd7163bd7650",
-    "packages/redbox-core/src/http/integrations/multipart.ts": "78afe9a4d39e919923bbcde10527c65b666b94dcb78963bb996af64b803c5d39",
-    "packages/redbox-core/src/http/integrations/progressSockets.ts": "02e54e8cedcc4ab6f053b349f315efd0d7f39421789bd1d08e3ef0dbf630bb0f",
-    "packages/redbox-core/src/http/integrations/upgrades.ts": "0fe0621ef6c0926398dc1f8bdc8074956547e1e983ce231942d9cdaf22c65efe"
+    "packages/redbox-core/src/http/integrations/companion/fastify.ts": "b01a5e80b5d97b2e0ba542a619e15c65fde6a19ce68437172e874da6a06ad86f",
+    "packages/redbox-core/src/http/integrations/companion/uploads.ts": "d5c0643a3be7edb5f94794268e80dc01a10166bf61e53516a87e374782171ca4",
+    "packages/redbox-core/src/http/integrations/multipart.ts": "03a79f80417eb43a07d3fe691252a8c70eaa11666755d887e792906e0880140e",
+    "packages/redbox-core/src/http/integrations/progressSockets.ts": "7e7edcf31c5f4118640b067dbb4ebb0226be88c356e9afa4b8be98f1e06a8a6f",
+    "packages/redbox-core/src/http/integrations/upgrades.ts": "93d2aecaae7c7f34d225e7317353a217884aa31bf3494289fbeb00871e19fa07"
   },
   "decisions": {
     "881ce2c24c0423a0": {
@@ -205,6 +211,20 @@
         }
       ]
     },
+    "fbabb9ee1f45a56b": {
+      "tests": [
+        {
+          "file": "packages/redbox-core/test/http/fastify/AdminPolicyCoverageMongo.test.ts",
+          "title": "Production admin policies in API 1.0 requires the admitted actor to read a branding draft image",
+          "asserts": "Clearing the admitted Admin actor yields 401 without reading draft bytes. The intact session retrieves the default brand logo from the image provider."
+        },
+        {
+          "file": "packages/redbox-core/test/http/fastify/AdminPolicyCoverageMongo.test.ts",
+          "title": "Production admin policies in API 2.0 requires the admitted actor to read a branding draft image",
+          "asserts": "Clearing the admitted Admin actor yields 401 without reading draft bytes. The intact session retrieves the default brand logo from the image provider."
+        }
+      ]
+    },
     "764cc0cfc4ff9802": {
       "tests": [
         {
@@ -288,8 +308,25 @@
     "39bdfa7a3b1ac3a4": {
       "outOfScope": "Builds an optional caller context or propagates request-schema validation results; no direct access or ownership decision here."
     },
+    "66b170b515f5ae4f": {
+      "tests": [
+        {
+          "file": "packages/redbox-core/test/http/fastify/AdminPolicyCoverageMongo.test.ts",
+          "title": "Production admin policies in API 1.0 requires the admitted actor to test an app configuration connection",
+          "asserts": "Clearing the admitted Admin actor yields 401 without a connection attempt. The intact session receives the stub result for the expected brand, actor, integration and draft."
+        },
+        {
+          "file": "packages/redbox-core/test/http/fastify/AdminPolicyCoverageMongo.test.ts",
+          "title": "Production admin policies in API 2.0 requires the admitted actor to test an app configuration connection",
+          "asserts": "Clearing the admitted Admin actor yields 401 without a connection attempt. The intact session receives the stub result for the expected brand, actor, integration and draft."
+        }
+      ]
+    },
     "96dbc959c1c0853d": {
       "outOfScope": "Builds an optional caller context or propagates request-schema validation results; no direct access or ownership decision here."
+    },
+    "6cb9a6172a4580e4": {
+      "outOfScope": "The delete-entry adapter returns the result of request schema validation. The configuration prelude runs before prepare returns these facts."
     },
     "8c6b65736354d9bf": {
       "outOfScope": "Propagation of recordMetadataActorPrelude, not a new authorization condition. On its production native route mutationGuard calls that same prelude before dispatch and publishes a refusal first. The prelude itself has its own decision rows."
@@ -818,6 +855,141 @@
         }
       ]
     },
+    "f4598228ebca2b04": {
+      "tests": [
+        {
+          "file": "packages/redbox-core/test/http/fastify/RecordPolicyCoverageMongo.test.ts",
+          "title": "Record policies on the production host requires a browser Admin session for a deleted record batch in API 1.0",
+          "asserts": "With valid CSRF, a local Researcher gets Access Denied and an Admin sending Authorization gets Administrator session required. Neither 403 changes state. The browser Admin reaches the per-item stale tag result."
+        },
+        {
+          "file": "packages/redbox-core/test/http/fastify/RecordPolicyCoverageMongo.test.ts",
+          "title": "Record policies on the production host requires a browser Admin session for a deleted record batch in API 2.0",
+          "asserts": "With valid CSRF, a local Researcher gets Access Denied and an Admin sending Authorization gets Administrator session required. Neither 403 changes state. The browser Admin reaches the per-item stale tag result."
+        }
+      ]
+    },
+    "b0a88963654719d3": {
+      "tests": [
+        {
+          "file": "packages/redbox-core/test/http/fastify/RecordPolicyCoverageMongo.test.ts",
+          "title": "Record policies on the production host requires a browser Admin session for a deleted record batch in API 1.0",
+          "asserts": "With valid CSRF, a local Researcher gets Access Denied and an Admin sending Authorization gets Administrator session required. Neither 403 changes state. The browser Admin reaches the per-item stale tag result."
+        },
+        {
+          "file": "packages/redbox-core/test/http/fastify/RecordPolicyCoverageMongo.test.ts",
+          "title": "Record policies on the production host requires a browser Admin session for a deleted record batch in API 2.0",
+          "asserts": "With valid CSRF, a local Researcher gets Access Denied and an Admin sending Authorization gets Administrator session required. Neither 403 changes state. The browser Admin reaches the per-item stale tag result."
+        }
+      ]
+    },
+    "335aabd232fe33f3": {
+      "tests": [
+        {
+          "file": "packages/redbox-core/test/http/fastify/RecordPolicyCoverageMongo.test.ts",
+          "title": "Record policies on the production host requires a browser Admin session for a deleted record batch in API 1.0",
+          "asserts": "With valid CSRF, a local Researcher gets Access Denied and an Admin sending Authorization gets Administrator session required. Neither 403 changes state. The browser Admin reaches the per-item stale tag result."
+        },
+        {
+          "file": "packages/redbox-core/test/http/fastify/RecordPolicyCoverageMongo.test.ts",
+          "title": "Record policies on the production host requires a browser Admin session for a deleted record batch in API 2.0",
+          "asserts": "With valid CSRF, a local Researcher gets Access Denied and an Admin sending Authorization gets Administrator session required. Neither 403 changes state. The browser Admin reaches the per-item stale tag result."
+        }
+      ]
+    },
+    "3c426bd989e4c842": {
+      "tests": [
+        {
+          "file": "packages/redbox-core/test/http/fastify/AdminDeletedRecordsAjax.test.ts",
+          "title": "Admin deleted-record AJAX routes authorizes and validates the whole batch, then restores and purges independently with selected tags",
+          "asserts": "The batch reports the same unavailable result for absent, foreign-brand and view-only records. It restores the editable item and verifies the persisted state."
+        }
+      ]
+    },
+    "ded8c34890042cc7": {
+      "tests": [
+        {
+          "file": "packages/redbox-core/test/http/fastify/AdminPolicyCoverageMongo.test.ts",
+          "title": "Production admin policies in API 1.0 requires an actor, portal and Admin role to cancel an export",
+          "asserts": "An admitted session with its actor cleared returns the export 401. A missing portal returns the export 404 and a Researcher receives the cancellation-specific 403. Only the Admin control calls cancellation with the selected brand, portal, user and job."
+        },
+        {
+          "file": "packages/redbox-core/test/http/fastify/AdminPolicyCoverageMongo.test.ts",
+          "title": "Production admin policies in API 2.0 requires an actor, portal and Admin role to cancel an export",
+          "asserts": "An admitted session with its actor cleared returns the export 401. A missing portal returns the export 404 and a Researcher receives the cancellation-specific 403. Only the Admin control calls cancellation with the selected brand, portal, user and job."
+        }
+      ]
+    },
+    "b24d1e91dbca09a5": {
+      "tests": [
+        {
+          "file": "packages/redbox-core/test/http/fastify/AdminPolicyCoverageMongo.test.ts",
+          "title": "Production admin policies in API 1.0 requires an actor, portal and Admin role to cancel an export",
+          "asserts": "An admitted session with its actor cleared returns the export 401. A missing portal returns the export 404 and a Researcher receives the cancellation-specific 403. Only the Admin control calls cancellation with the selected brand, portal, user and job."
+        },
+        {
+          "file": "packages/redbox-core/test/http/fastify/AdminPolicyCoverageMongo.test.ts",
+          "title": "Production admin policies in API 2.0 requires an actor, portal and Admin role to cancel an export",
+          "asserts": "An admitted session with its actor cleared returns the export 401. A missing portal returns the export 404 and a Researcher receives the cancellation-specific 403. Only the Admin control calls cancellation with the selected brand, portal, user and job."
+        }
+      ]
+    },
+    "7edd3953fb96d028": {
+      "tests": [
+        {
+          "file": "packages/redbox-core/test/http/fastify/AdminPolicyCoverageMongo.test.ts",
+          "title": "Production admin policies in API 1.0 requires an actor, portal and Admin role to cancel an export",
+          "asserts": "An admitted session with its actor cleared returns the export 401. A missing portal returns the export 404 and a Researcher receives the cancellation-specific 403. Only the Admin control calls cancellation with the selected brand, portal, user and job."
+        },
+        {
+          "file": "packages/redbox-core/test/http/fastify/AdminPolicyCoverageMongo.test.ts",
+          "title": "Production admin policies in API 2.0 requires an actor, portal and Admin role to cancel an export",
+          "asserts": "An admitted session with its actor cleared returns the export 401. A missing portal returns the export 404 and a Researcher receives the cancellation-specific 403. Only the Admin control calls cancellation with the selected brand, portal, user and job."
+        }
+      ]
+    },
+    "d4184e26ec698ed0": {
+      "tests": [
+        {
+          "file": "packages/redbox-core/test/http/fastify/AdminPolicyCoverageMongo.test.ts",
+          "title": "Production admin policies in API 1.0 requires an actor, portal and Admin role to cancel an export",
+          "asserts": "An admitted session with its actor cleared returns the export 401. A missing portal returns the export 404 and a Researcher receives the cancellation-specific 403. Only the Admin control calls cancellation with the selected brand, portal, user and job."
+        },
+        {
+          "file": "packages/redbox-core/test/http/fastify/AdminPolicyCoverageMongo.test.ts",
+          "title": "Production admin policies in API 2.0 requires an actor, portal and Admin role to cancel an export",
+          "asserts": "An admitted session with its actor cleared returns the export 401. A missing portal returns the export 404 and a Researcher receives the cancellation-specific 403. Only the Admin control calls cancellation with the selected brand, portal, user and job."
+        }
+      ]
+    },
+    "353f36f66cd5b260": {
+      "tests": [
+        {
+          "file": "packages/redbox-core/test/http/fastify/AdminPolicyCoverageMongo.test.ts",
+          "title": "Production admin policies in API 1.0 requires an actor, portal and Admin role to cancel an export",
+          "asserts": "An admitted session with its actor cleared returns the export 401. A missing portal returns the export 404 and a Researcher receives the cancellation-specific 403. Only the Admin control calls cancellation with the selected brand, portal, user and job."
+        },
+        {
+          "file": "packages/redbox-core/test/http/fastify/AdminPolicyCoverageMongo.test.ts",
+          "title": "Production admin policies in API 2.0 requires an actor, portal and Admin role to cancel an export",
+          "asserts": "An admitted session with its actor cleared returns the export 401. A missing portal returns the export 404 and a Researcher receives the cancellation-specific 403. Only the Admin control calls cancellation with the selected brand, portal, user and job."
+        }
+      ]
+    },
+    "f4fab347391eb32b": {
+      "tests": [
+        {
+          "file": "packages/redbox-core/test/http/fastify/AdminPolicyCoverageMongo.test.ts",
+          "title": "Production admin policies in API 1.0 requires an actor, portal and Admin role to cancel an export",
+          "asserts": "An admitted session with its actor cleared returns the export 401. A missing portal returns the export 404 and a Researcher receives the cancellation-specific 403. Only the Admin control calls cancellation with the selected brand, portal, user and job."
+        },
+        {
+          "file": "packages/redbox-core/test/http/fastify/AdminPolicyCoverageMongo.test.ts",
+          "title": "Production admin policies in API 2.0 requires an actor, portal and Admin role to cancel an export",
+          "asserts": "An admitted session with its actor cleared returns the export 401. A missing portal returns the export 404 and a Researcher receives the cancellation-specific 403. Only the Admin control calls cancellation with the selected brand, portal, user and job."
+        }
+      ]
+    },
     "3a9ad28273b53aae": {
       "tests": [
         {
@@ -832,6 +1004,38 @@
     },
     "08ee7e3ffcf864d4": {
       "outOfScope": "Selects caller facts for form rendering, without an allow/deny branch."
+    },
+    "f4253fff99f76967": {
+      "tests": [
+        {
+          "file": "packages/redbox-core/test/http/fastify/RecordPolicyCoverageMongo.test.ts",
+          "title": "Record policies on the production host only displays Figshare administration for a matching brand Admin session",
+          "asserts": "With equal record edit access, only the local Admin session sees figshareAdministration. A Researcher with Admin in another brand and a bearer Admin with or without a session do not."
+        }
+      ]
+    },
+    "706329ea2b4c2b9b": {
+      "tests": [
+        {
+          "file": "packages/redbox-core/test/http/fastify/RecordPolicyCoverageMongo.test.ts",
+          "title": "Record policies on the production host only displays Figshare administration for a matching brand Admin session",
+          "asserts": "With equal record edit access, only the local Admin session sees figshareAdministration. A Researcher with Admin in another brand and a bearer Admin with or without a session do not."
+        }
+      ]
+    },
+    "8113cd2800c50a6b": {
+      "tests": [
+        {
+          "file": "packages/redbox-core/test/http/fastify/ReferenceDifferentialMongo.test.ts",
+          "title": "FM-023 production reference reads, retained Express / shared Express / Fastify raw HTTP RecordController.getForm /:branding/:portal/record/form/:name foreign-record-context",
+          "asserts": "A foreign record context produces the legacy API 1 form denial. The archived wire requires status 500 and the view-error-no-permissions message."
+        },
+        {
+          "file": "packages/redbox-core/test/http/fastify/ReferenceDifferentialMongo.test.ts",
+          "title": "FM-023 production reference reads, retained Express / shared Express / Fastify raw HTTP RecordController.getForm /:branding/:portal/record/form/:name/:oid foreign-record-context",
+          "asserts": "A foreign record context produces the legacy API 1 form denial. The archived wire requires status 500 and the view-error-no-permissions message."
+        }
+      ]
     },
     "4b894bb7de2fd5b6": {
       "outOfScope": "Vocabulary query shape validation after or apart from the explicit authentication and brand checks."
@@ -1391,6 +1595,103 @@
     "e207239d6e299d6c": {
       "outOfScope": "Optional roles field handling after profile role restriction; mere presence of a field is not a rejection."
     },
+    "cd973cb8a0fab944": {
+      "tests": [
+        {
+          "file": "packages/redbox-core/test/http/fastify/AdminUsersRolesMongo.test.ts",
+          "title": "Admin users and roles on the native host persists and clears plain text descriptions, rejects invalid input and requires a brand admin session with CSRF",
+          "asserts": "An authenticated administrator submits a valid description for a foreign role and receives 400. The local role accepts and clears the description, with persisted values checked."
+        }
+      ]
+    },
+    "477873937df692df": {
+      "tests": [
+        {
+          "file": "packages/redbox-core/test/http/fastify/AdminUsersRolesMongo.test.ts",
+          "title": "Admin users and roles on the native host persists and clears plain text descriptions, rejects invalid input and requires a brand admin session with CSRF",
+          "asserts": "An authenticated administrator submits a valid description for a foreign role and receives 400. The local role accepts and clears the description, with persisted values checked."
+        }
+      ]
+    },
+    "854b7b0e224b8db7": {
+      "tests": [
+        {
+          "file": "packages/redbox-core/test/http/fastify/AdminUsersRolesMongo.test.ts",
+          "title": "Admin users and roles on the native host persists and clears plain text descriptions, rejects invalid input and requires a brand admin session with CSRF",
+          "asserts": "An authenticated administrator submits a valid description for a foreign role and receives 400. The local role accepts and clears the description, with persisted values checked."
+        }
+      ]
+    },
+    "94476250691c5af2": {
+      "tests": [
+        {
+          "file": "packages/redbox-core/test/http/fastify/AdminUsersRolesMongo.test.ts",
+          "title": "Admin users and roles on the native host updates the sole membership in place, protects the default and retains foreign memberships",
+          "asserts": "Removing a foreign role from a real local user returns 400. Local membership changes succeed and the foreign membership survives."
+        }
+      ]
+    },
+    "d7a574c08d47d148": {
+      "tests": [
+        {
+          "file": "packages/redbox-core/test/http/fastify/AdminUsersRolesMongo.test.ts",
+          "title": "Admin users and roles on the native host updates the sole membership in place, protects the default and retains foreign memberships",
+          "asserts": "Removing a foreign role from a real local user returns 400. Local membership changes succeed and the foreign membership survives."
+        }
+      ]
+    },
+    "63f91eba9af1275f": {
+      "tests": [
+        {
+          "file": "packages/redbox-core/test/http/fastify/AdminUsersRolesMongo.test.ts",
+          "title": "Admin users and roles on the native host updates the sole membership in place, protects the default and retains foreign memberships",
+          "asserts": "Removing a foreign role from a real local user returns 400. Local membership changes succeed and the foreign membership survives."
+        }
+      ]
+    },
+    "dfa334abe530d057": {
+      "outOfScope": "Checks the original body against the strict userRolesBody schema after contract validation. The linked account, brand membership and role catalogue checks follow separately."
+    },
+    "2c851ab6be59d825": {
+      "outOfScope": "Checks the original body against the strict userRolesBody schema after contract validation. The linked account, brand membership and role catalogue checks follow separately."
+    },
+    "b6354506bf28ead1": {
+      "tests": [
+        {
+          "file": "packages/redbox-core/test/http/fastify/AdminUsersRolesMongo.test.ts",
+          "title": "Admin users and roles on the native host AdminUserManagementAjax keeps legacy arrays, pages literal searches, links accounts and audits enable/disable",
+          "asserts": "After linking two accounts, a role update for the secondary account returns status false and leaves membership and audit state unchanged."
+        }
+      ]
+    },
+    "1bc9e0feb7884f89": {
+      "tests": [
+        {
+          "file": "packages/redbox-core/test/http/fastify/AdminPolicyCoverageMongo.test.ts",
+          "title": "Production admin policies in API 1.0 requires a matching local role for a primary account membership update",
+          "asserts": "The linked primary with only a foreign role reaches the membership check and returns status false without a write. Updating a local member succeeds."
+        },
+        {
+          "file": "packages/redbox-core/test/http/fastify/AdminPolicyCoverageMongo.test.ts",
+          "title": "Production admin policies in API 2.0 requires a matching local role for a primary account membership update",
+          "asserts": "The linked primary with only a foreign role reaches the membership check and returns status false without a write. Updating a local member succeeds."
+        }
+      ]
+    },
+    "3aae55cdaef574ec": {
+      "tests": [
+        {
+          "file": "packages/redbox-core/test/http/fastify/AdminPolicyCoverageMongo.test.ts",
+          "title": "Production admin policies in API 1.0 requires a matching local role for a primary account membership update",
+          "asserts": "The linked primary with only a foreign role reaches the membership check and returns status false without a write. Updating a local member succeeds."
+        },
+        {
+          "file": "packages/redbox-core/test/http/fastify/AdminPolicyCoverageMongo.test.ts",
+          "title": "Production admin policies in API 2.0 requires a matching local role for a primary account membership update",
+          "asserts": "The linked primary with only a foreign role reaches the membership check and returns status false without a write. Updating a local member succeeds."
+        }
+      ]
+    },
     "7fe4eed44e09175d": {
       "tests": [
         {
@@ -1558,15 +1859,6 @@
         }
       ]
     },
-    "f69a63d618d8f331": {
-      "tests": [
-        {
-          "file": "packages/redbox-core/test/http/fastify/IdentityAdministrationDifferentialMongo.test.ts",
-          "title": "FM-025 retained production identity/administration raw-HTTP differential default get /:branding/:portal/admin/users/get unfiltered-users",
-          "asserts": "Production browser list opts into disabled users without applying another filter, still excludes configured hidden user, and asserts entire archived result."
-        }
-      ]
-    },
     "97b2abd1d9a1d0e4": {
       "tests": [
         {
@@ -1591,6 +1883,110 @@
           "file": "packages/redbox-core/test/http/fastify/RetirementAuthorizationMongo.test.ts",
           "title": "Tenant-filtered identity and monitoring results on the production host checks membership before returning a filtered account, on get and find aliases",
           "asserts": "Control skips a foreign first hit and returns the local member. An exact-match foreign-only lookup runs scope resolution and returns the archived 404 without the foreign user, independently for both route aliases."
+        }
+      ]
+    },
+    "4711a995804b3f04": {
+      "outOfScope": "The browser list revalidates raw query types and pagination against adminUserListQuery. Sign-in methods and search fields have separate allowlist checks."
+    },
+    "31637ec06d47eb9e": {
+      "tests": [
+        {
+          "file": "packages/redbox-core/test/http/fastify/AdminUsersRolesMongo.test.ts",
+          "title": "Admin users and roles on the native host AdminUsersRolesDeferred exposes only enabled methods, default role and sanitized summaries",
+          "asserts": "The browser list accepts the configured local method and returns only local accounts. Unknown and disabled methods both return 400."
+        }
+      ]
+    },
+    "195eb203b758173e": {
+      "tests": [
+        {
+          "file": "packages/redbox-core/test/http/fastify/IdentityAdministrationDifferentialMongo.test.ts",
+          "title": "FM-025 retained production identity/administration raw-HTTP differential default get /:branding/:portal/admin/users/get unfiltered-users",
+          "asserts": "Production browser list opts into disabled users without applying another filter, still excludes configured hidden user, and asserts entire archived result."
+        }
+      ]
+    },
+    "af2ac9dbe7f36458": {
+      "tests": [
+        {
+          "file": "packages/redbox-core/test/http/fastify/IdentityAdministrationDifferentialMongo.test.ts",
+          "title": "FM-025 retained production identity/administration raw-HTTP differential default get /:branding/:portal/admin/users/get unfiltered-users",
+          "asserts": "The complete archived browser user array checks the projected roles and suppressed credential fields for an administrator including disabled accounts."
+        }
+      ]
+    },
+    "11380d73c43f83d3": {
+      "tests": [
+        {
+          "file": "packages/redbox-core/test/http/fastify/AdminUsersRolesMongo.test.ts",
+          "title": "Admin users and roles on the native host AdminUserManagementAjax keeps legacy arrays, pages literal searches, links accounts and audits enable/disable",
+          "asserts": "An unpaged username search returns the matching account in a legacy array. Explicit pages return separate records with exact totals and offsets."
+        }
+      ]
+    },
+    "912fe8530bd79ad1": {
+      "tests": [
+        {
+          "file": "packages/redbox-core/test/http/fastify/AdminPolicyCoverageMongo.test.ts",
+          "title": "Production admin policies in API 1.0 rejects an unsupported browser user search field",
+          "asserts": "The unpaginated admin user list rejects the department search field with 400 and Invalid user search field."
+        },
+        {
+          "file": "packages/redbox-core/test/http/fastify/AdminPolicyCoverageMongo.test.ts",
+          "title": "Production admin policies in API 2.0 rejects an unsupported browser user search field",
+          "asserts": "The unpaginated admin user list rejects the department search field with 400 and Invalid user search field."
+        },
+        {
+          "file": "packages/redbox-core/test/http/fastify/AdminPolicyCoverageMongo.test.ts",
+          "title": "Production admin policies in API 1.0 accepts an exact username search on the browser user list",
+          "asserts": "The unpaginated admin user list returns only the matching reader ID for a username search."
+        },
+        {
+          "file": "packages/redbox-core/test/http/fastify/AdminPolicyCoverageMongo.test.ts",
+          "title": "Production admin policies in API 2.0 accepts an exact username search on the browser user list",
+          "asserts": "The unpaginated admin user list returns only the matching reader ID for a username search."
+        }
+      ]
+    },
+    "b8152267ab586a2c": {
+      "tests": [
+        {
+          "file": "packages/redbox-core/test/http/fastify/AdminPolicyCoverageMongo.test.ts",
+          "title": "Production admin policies in API 1.0 rejects an unsupported browser user search field",
+          "asserts": "The unpaginated admin user list rejects the department search field with 400 and Invalid user search field."
+        },
+        {
+          "file": "packages/redbox-core/test/http/fastify/AdminPolicyCoverageMongo.test.ts",
+          "title": "Production admin policies in API 2.0 rejects an unsupported browser user search field",
+          "asserts": "The unpaginated admin user list rejects the department search field with 400 and Invalid user search field."
+        }
+      ]
+    },
+    "4048235c7963f9e0": {
+      "tests": [
+        {
+          "file": "packages/redbox-core/test/http/fastify/AdminUsersRolesMongo.test.ts",
+          "title": "Admin users and roles on the native host AdminUserManagementAjax keeps legacy arrays, pages literal searches, links accounts and audits enable/disable",
+          "asserts": "The Researcher filter and literal query yield two distinct accounts across pages. The candidate list excludes disabled and linked accounts after linking and disabling the primary."
+        }
+      ]
+    },
+    "550047f49285e3e9": {
+      "tests": [
+        {
+          "file": "packages/redbox-core/test/http/fastify/AdminUsersRolesMongo.test.ts",
+          "title": "Admin users and roles on the native host AdminUserManagementAjax keeps legacy arrays, pages literal searches, links accounts and audits enable/disable",
+          "asserts": "The Researcher filter and literal query yield two distinct accounts across pages. The candidate list excludes disabled and linked accounts after linking and disabling the primary."
+        }
+      ]
+    },
+    "18d0dc9b9c637064": {
+      "tests": [
+        {
+          "file": "packages/redbox-core/test/http/fastify/AdminUsersRolesMongo.test.ts",
+          "title": "Admin users and roles on the native host protects the last active admin through both membership endpoints",
+          "asserts": "The paged excludeRole=Admin query omits the still-active administrator after both membership operations are refused."
         }
       ]
     },
@@ -1634,6 +2030,81 @@
         ]
       }
     },
+    "495869477c3458dd": {
+      "tests": [
+        {
+          "file": "packages/redbox-core/test/http/fastify/AdminUsersRolesMongo.test.ts",
+          "title": "Admin users and roles on the native host AdminUsersRolesDeferred exposes only enabled methods, default role and sanitized summaries",
+          "asserts": "The browser list accepts the configured local method and returns only local accounts. Unknown and disabled methods both return 400."
+        }
+      ],
+      "operatorTests": {
+        "accept-all": [
+          {
+            "file": "packages/redbox-core/test/http/fastify/AdminUsersRolesMongo.test.ts",
+            "title": "Admin users and roles on the native host AdminUsersRolesDeferred exposes only enabled methods, default role and sanitized summaries",
+            "asserts": "An unknown method and the disabled OIDC method each return 400."
+          }
+        ],
+        "reject-all": [
+          {
+            "file": "packages/redbox-core/test/http/fastify/AdminUsersRolesMongo.test.ts",
+            "title": "Admin users and roles on the native host AdminUsersRolesDeferred exposes only enabled methods, default role and sanitized summaries",
+            "asserts": "The enabled local method returns 200 and includes the local administrator."
+          }
+        ]
+      }
+    },
+    "9fd81eb463aebf1c": {
+      "tests": [
+        {
+          "file": "packages/redbox-core/test/http/fastify/AdminPolicyCoverageMongo.test.ts",
+          "title": "Production admin policies in API 1.0 rejects an unsupported browser user search field",
+          "asserts": "The unpaginated admin user list rejects the department search field with 400 and Invalid user search field."
+        },
+        {
+          "file": "packages/redbox-core/test/http/fastify/AdminPolicyCoverageMongo.test.ts",
+          "title": "Production admin policies in API 2.0 rejects an unsupported browser user search field",
+          "asserts": "The unpaginated admin user list rejects the department search field with 400 and Invalid user search field."
+        },
+        {
+          "file": "packages/redbox-core/test/http/fastify/AdminPolicyCoverageMongo.test.ts",
+          "title": "Production admin policies in API 1.0 accepts an exact username search on the browser user list",
+          "asserts": "The unpaginated admin user list returns only the matching reader ID for a username search."
+        },
+        {
+          "file": "packages/redbox-core/test/http/fastify/AdminPolicyCoverageMongo.test.ts",
+          "title": "Production admin policies in API 2.0 accepts an exact username search on the browser user list",
+          "asserts": "The unpaginated admin user list returns only the matching reader ID for a username search."
+        }
+      ],
+      "operatorTests": {
+        "accept-all": [
+          {
+            "file": "packages/redbox-core/test/http/fastify/AdminPolicyCoverageMongo.test.ts",
+            "title": "Production admin policies in API 1.0 rejects an unsupported browser user search field",
+            "asserts": "The unpaginated admin user list rejects the department search field with 400 and Invalid user search field."
+          },
+          {
+            "file": "packages/redbox-core/test/http/fastify/AdminPolicyCoverageMongo.test.ts",
+            "title": "Production admin policies in API 2.0 rejects an unsupported browser user search field",
+            "asserts": "The unpaginated admin user list rejects the department search field with 400 and Invalid user search field."
+          }
+        ],
+        "reject-all": [
+          {
+            "file": "packages/redbox-core/test/http/fastify/AdminPolicyCoverageMongo.test.ts",
+            "title": "Production admin policies in API 1.0 accepts an exact username search on the browser user list",
+            "asserts": "The unpaginated admin user list returns only the matching reader ID for a username search."
+          },
+          {
+            "file": "packages/redbox-core/test/http/fastify/AdminPolicyCoverageMongo.test.ts",
+            "title": "Production admin policies in API 2.0 accepts an exact username search on the browser user list",
+            "asserts": "The unpaginated admin user list returns only the matching reader ID for a username search."
+          }
+        ]
+      }
+    },
     "d69ad247ada17765": {
       "tests": [
         {
@@ -1645,6 +2116,29 @@
           "file": "packages/redbox-core/test/http/fastify/RetirementRequestPolicyMongo.test.ts",
           "title": "Target and input allowlists on the production host refuses an unlisted account search field in API 2.0",
           "asserts": "The account lookup rejects the roles field at the identity link action allowlist with the full archived 400 and unchanged users and audit."
+        }
+      ]
+    },
+    "ec2f0a1e4afe1f0c": {
+      "tests": [
+        {
+          "file": "packages/redbox-core/test/http/fastify/AdminUsersRolesMongo.test.ts",
+          "title": "Admin users and roles on the native host AdminUsersRolesDeferred exposes only enabled methods, default role and sanitized summaries",
+          "asserts": "The browser list accepts the configured local method and returns only local accounts. Unknown and disabled methods both return 400."
+        }
+      ]
+    },
+    "e8df6c309bcd07de": {
+      "tests": [
+        {
+          "file": "packages/redbox-core/test/http/fastify/AdminPolicyCoverageMongo.test.ts",
+          "title": "Production admin policies in API 1.0 rejects an unsupported browser user search field",
+          "asserts": "The unpaginated admin user list rejects the department search field with 400 and Invalid user search field."
+        },
+        {
+          "file": "packages/redbox-core/test/http/fastify/AdminPolicyCoverageMongo.test.ts",
+          "title": "Production admin policies in API 2.0 rejects an unsupported browser user search field",
+          "asserts": "The unpaginated admin user list rejects the department search field with 400 and Invalid user search field."
         }
       ]
     },
@@ -2259,6 +2753,9 @@
         }
       ]
     },
+    "908ccbece0ca2f2d": {
+      "outOfScope": "Formats a previously classified named-query error for the browser or API. It uses the domain status and does not evaluate caller access."
+    },
     "07265acc84fd56b5": {
       "tests": [
         {
@@ -2315,6 +2812,129 @@
         }
       ]
     },
+    "d4b89290ad2bc995": {
+      "tests": [
+        {
+          "file": "packages/redbox-core/test/http/fastify/NamedQueryEditorMongo.test.ts",
+          "title": "Named query editing on the native host uses the authenticated schema for a saved GraphQL query, execution and review",
+          "asserts": "The authenticated editor creates a saved GraphQL definition, executes it and receives a successful review with required=false for a description-only change."
+        }
+      ]
+    },
+    "e8d2c218821b0137": {
+      "tests": [
+        {
+          "file": "packages/redbox-core/test/http/fastify/QueryPolicyCoverageMongo.test.ts",
+          "title": "Production query authorization refuses review without a query provider in API 1.0",
+          "asserts": "Review of a saved query succeeds with a session and CSRF token. With the query provider absent the same request returns a no-store 403 FORBIDDEN without changing state."
+        },
+        {
+          "file": "packages/redbox-core/test/http/fastify/QueryPolicyCoverageMongo.test.ts",
+          "title": "Production query authorization refuses review without a query provider in API 2.0",
+          "asserts": "Review of a saved query succeeds with a session and CSRF token. With the query provider absent the same request returns a no-store 403 FORBIDDEN without changing state."
+        }
+      ]
+    },
+    "5543142742069f73": {
+      "tests": [
+        {
+          "file": "packages/redbox-core/test/http/fastify/QueryPolicyCoverageMongo.test.ts",
+          "title": "Production query authorization refuses review without a query provider in API 1.0",
+          "asserts": "Review of a saved query succeeds with a session and CSRF token. With the query provider absent the same request returns a no-store 403 FORBIDDEN without changing state."
+        },
+        {
+          "file": "packages/redbox-core/test/http/fastify/QueryPolicyCoverageMongo.test.ts",
+          "title": "Production query authorization refuses review without a query provider in API 2.0",
+          "asserts": "Review of a saved query succeeds with a session and CSRF token. With the query provider absent the same request returns a no-store 403 FORBIDDEN without changing state."
+        }
+      ]
+    },
+    "35c38483af21c1d3": {
+      "tests": [
+        {
+          "file": "packages/redbox-core/test/http/fastify/QueryPolicyCoverageMongo.test.ts",
+          "title": "Production query authorization refuses review without a query provider in API 1.0",
+          "asserts": "Review of a saved query succeeds with a session and CSRF token. With the query provider absent the same request returns a no-store 403 FORBIDDEN without changing state."
+        },
+        {
+          "file": "packages/redbox-core/test/http/fastify/QueryPolicyCoverageMongo.test.ts",
+          "title": "Production query authorization refuses review without a query provider in API 2.0",
+          "asserts": "Review of a saved query succeeds with a session and CSRF token. With the query provider absent the same request returns a no-store 403 FORBIDDEN without changing state."
+        },
+        {
+          "file": "packages/redbox-core/test/http/fastify/QueryPolicyCoverageMongo.test.ts",
+          "title": "Production query authorization distinguishes forbidden field guidance from an unknown stage in API 1.0",
+          "asserts": "Field discovery returns a no-store 403 FORBIDDEN when workflow access is denied for dataRecord draft. An unknown stage returns 400 INVALID_SCHEMA_TARGET before access evaluation."
+        },
+        {
+          "file": "packages/redbox-core/test/http/fastify/QueryPolicyCoverageMongo.test.ts",
+          "title": "Production query authorization distinguishes forbidden field guidance from an unknown stage in API 2.0",
+          "asserts": "Field discovery returns a no-store 403 FORBIDDEN when workflow access is denied for dataRecord draft. An unknown stage returns 400 INVALID_SCHEMA_TARGET before access evaluation."
+        }
+      ]
+    },
+    "e2d8cf5cec4c0bc4": {
+      "tests": [
+        {
+          "file": "packages/redbox-core/test/http/fastify/QueryPolicyCoverageMongo.test.ts",
+          "title": "Production query authorization refuses review without a query provider in API 1.0",
+          "asserts": "Review of a saved query succeeds with a session and CSRF token. With the query provider absent the same request returns a no-store 403 FORBIDDEN without changing state."
+        },
+        {
+          "file": "packages/redbox-core/test/http/fastify/QueryPolicyCoverageMongo.test.ts",
+          "title": "Production query authorization refuses review without a query provider in API 2.0",
+          "asserts": "Review of a saved query succeeds with a session and CSRF token. With the query provider absent the same request returns a no-store 403 FORBIDDEN without changing state."
+        },
+        {
+          "file": "packages/redbox-core/test/http/fastify/QueryPolicyCoverageMongo.test.ts",
+          "title": "Production query authorization distinguishes forbidden field guidance from an unknown stage in API 1.0",
+          "asserts": "Field discovery returns a no-store 403 FORBIDDEN when workflow access is denied for dataRecord draft. An unknown stage returns 400 INVALID_SCHEMA_TARGET before access evaluation."
+        },
+        {
+          "file": "packages/redbox-core/test/http/fastify/QueryPolicyCoverageMongo.test.ts",
+          "title": "Production query authorization distinguishes forbidden field guidance from an unknown stage in API 2.0",
+          "asserts": "Field discovery returns a no-store 403 FORBIDDEN when workflow access is denied for dataRecord draft. An unknown stage returns 400 INVALID_SCHEMA_TARGET before access evaluation."
+        }
+      ]
+    },
+    "f2b4000c463da18f": {
+      "tests": [
+        {
+          "file": "packages/redbox-core/test/http/fastify/QueryPolicyCoverageMongo.test.ts",
+          "title": "Production query authorization refuses review without a query provider in API 1.0",
+          "asserts": "Review of a saved query succeeds with a session and CSRF token. With the query provider absent the same request returns a no-store 403 FORBIDDEN without changing state."
+        },
+        {
+          "file": "packages/redbox-core/test/http/fastify/QueryPolicyCoverageMongo.test.ts",
+          "title": "Production query authorization refuses review without a query provider in API 2.0",
+          "asserts": "Review of a saved query succeeds with a session and CSRF token. With the query provider absent the same request returns a no-store 403 FORBIDDEN without changing state."
+        },
+        {
+          "file": "packages/redbox-core/test/http/fastify/QueryPolicyCoverageMongo.test.ts",
+          "title": "Production query authorization distinguishes forbidden field guidance from an unknown stage in API 1.0",
+          "asserts": "Field discovery returns a no-store 403 FORBIDDEN when workflow access is denied for dataRecord draft. An unknown stage returns 400 INVALID_SCHEMA_TARGET before access evaluation."
+        },
+        {
+          "file": "packages/redbox-core/test/http/fastify/QueryPolicyCoverageMongo.test.ts",
+          "title": "Production query authorization distinguishes forbidden field guidance from an unknown stage in API 2.0",
+          "asserts": "Field discovery returns a no-store 403 FORBIDDEN when workflow access is denied for dataRecord draft. An unknown stage returns 400 INVALID_SCHEMA_TARGET before access evaluation."
+        }
+      ]
+    },
+    "e0a6c9742f2adcec": {
+      "tests": [
+        {
+          "file": "packages/redbox-core/test/http/fastify/QueryPolicyCoverageMongo.test.ts",
+          "title": "Production query authorization distinguishes forbidden field guidance from an unknown stage in API 1.0",
+          "asserts": "Field discovery returns a no-store 403 FORBIDDEN when workflow access is denied for dataRecord draft. An unknown stage returns 400 INVALID_SCHEMA_TARGET before access evaluation."
+        },
+        {
+          "file": "packages/redbox-core/test/http/fastify/QueryPolicyCoverageMongo.test.ts",
+          "title": "Production query authorization distinguishes forbidden field guidance from an unknown stage in API 2.0",
+          "asserts": "Field discovery returns a no-store 403 FORBIDDEN when workflow access is denied for dataRecord draft. An unknown stage returns 400 INVALID_SCHEMA_TARGET before access evaluation."
+        }
+      ]
+    },
     "3f848a069951e7e5": {
       "tests": [
         {
@@ -2342,7 +2962,7 @@
         }
       ]
     },
-    "1662445d5fd7a1bc": {
+    "49fb75584059ddc3": {
       "tests": [
         {
           "file": "packages/redbox-core/test/http/fastify/ReadDifferentialMongo.test.ts",
@@ -2489,6 +3109,9 @@
         }
       ]
     },
+    "858fcd112344f8fb": {
+      "outOfScope": "Returns the public named-query error representation from the domain error mapper. No actor, role or target is evaluated in this handler."
+    },
     "3a5d598032abb003": {
       "tests": [
         {
@@ -2517,7 +3140,7 @@
         }
       ]
     },
-    "858fcd112344f8fb": {
+    "c598e2aa66ee529a": {
       "outOfScope": "Propagation of queryWritePrelude, not a new authorization condition. On its production native route mutationGuard calls that same prelude before dispatch and publishes a refusal first. The prelude itself has its own decision rows."
     },
     "a23f4bed35a8f77c": {
@@ -2969,9 +3592,6 @@
         }
       ]
     },
-    "1b9c6d9ea6deb890": {
-      "outOfScope": "Builds an ACL mutation according to declared action; empty role names and action-specific payload fields are not a permission decision."
-    },
     "d38fa4ce6d9d8c35": {
       "outOfScope": "Chooses create versus update/delete/restore at the action dispatcher; authorization below the dispatcher is inventoried separately."
     },
@@ -3073,6 +3693,75 @@
     },
     "5e4de5d455d5d547": {
       "outOfScope": "Builds an ACL mutation according to declared action; empty role names and action-specific payload fields are not a permission decision."
+    },
+    "bb0aaee8e75d88f7": {
+      "outOfScope": "Selects the object metadata payload after the common edit check. Form submission and row credentials apply to the other operation types."
+    },
+    "4ce86151f2f72b36": {
+      "tests": [
+        {
+          "file": "packages/redbox-core/test/http/fastify/FormSaveMetadataMongo.test.ts",
+          "title": "Browser partial form saves binds row edits to the signed-in editor and preserves unrendered metadata across reordered saves",
+          "asserts": "The editor receives row proofs. Another session and duplicate row references produce 400 with unchanged state. A valid reorder persists the projected edits and preserves unrendered values."
+        }
+      ]
+    },
+    "5f4f46a0ef77e181": {
+      "tests": [
+        {
+          "file": "packages/redbox-core/test/http/fastify/FormSaveMetadataMongo.test.ts",
+          "title": "Browser partial form saves binds row edits to the signed-in editor and preserves unrendered metadata across reordered saves",
+          "asserts": "The editor receives row proofs. Another session and duplicate row references produce 400 with unchanged state. A valid reorder persists the projected edits and preserves unrendered values."
+        }
+      ]
+    },
+    "30d450a8da259077": {
+      "tests": [
+        {
+          "file": "packages/redbox-core/test/http/fastify/RecordPolicyCoverageMongo.test.ts",
+          "title": "Record policies on the production host refuses row edits on revocation before form store selection in API 1.0",
+          "asserts": "A revoked session cannot select the form store. The row edit returns the session-required 403 with no effects, then succeeds with a live session."
+        },
+        {
+          "file": "packages/redbox-core/test/http/fastify/RecordPolicyCoverageMongo.test.ts",
+          "title": "Record policies on the production host refuses row edits on revocation before form store selection in API 2.0",
+          "asserts": "A revoked session cannot select the form store. The row edit returns the session-required 403 with no effects, then succeeds with a live session."
+        },
+        {
+          "file": "packages/redbox-core/test/http/fastify/RecordPolicyCoverageMongo.test.ts",
+          "title": "Record policies on the production host refuses row edits on revocation after form store selection in API 1.0",
+          "asserts": "The form store was selected once before revocation. Row key retrieval fails with the session-required 403 and no effects, then the same save succeeds with a live session."
+        },
+        {
+          "file": "packages/redbox-core/test/http/fastify/RecordPolicyCoverageMongo.test.ts",
+          "title": "Record policies on the production host refuses row edits on revocation after form store selection in API 2.0",
+          "asserts": "The form store was selected once before revocation. Row key retrieval fails with the session-required 403 and no effects, then the same save succeeds with a live session."
+        }
+      ]
+    },
+    "45080ec1810ce29a": {
+      "tests": [
+        {
+          "file": "packages/redbox-core/test/http/fastify/RecordPolicyCoverageMongo.test.ts",
+          "title": "Record policies on the production host refuses row edits on revocation before form store selection in API 1.0",
+          "asserts": "A revoked session cannot select the form store. The row edit returns the session-required 403 with no effects, then succeeds with a live session."
+        },
+        {
+          "file": "packages/redbox-core/test/http/fastify/RecordPolicyCoverageMongo.test.ts",
+          "title": "Record policies on the production host refuses row edits on revocation before form store selection in API 2.0",
+          "asserts": "A revoked session cannot select the form store. The row edit returns the session-required 403 with no effects, then succeeds with a live session."
+        },
+        {
+          "file": "packages/redbox-core/test/http/fastify/RecordPolicyCoverageMongo.test.ts",
+          "title": "Record policies on the production host refuses row edits on revocation after form store selection in API 1.0",
+          "asserts": "The form store was selected once before revocation. Row key retrieval fails with the session-required 403 and no effects, then the same save succeeds with a live session."
+        },
+        {
+          "file": "packages/redbox-core/test/http/fastify/RecordPolicyCoverageMongo.test.ts",
+          "title": "Record policies on the production host refuses row edits on revocation after form store selection in API 2.0",
+          "asserts": "The form store was selected once before revocation. Row key retrieval fails with the session-required 403 and no effects, then the same save succeeds with a live session."
+        }
+      ]
     },
     "1dea31c06d7a984a": {
       "tests": [
@@ -3228,6 +3917,20 @@
         }
       ]
     },
+    "1f5b13e8092e9122": {
+      "tests": [
+        {
+          "file": "packages/redbox-core/test/http/fastify/RecordPolicyCoverageMongo.test.ts",
+          "title": "Record policies on the production host refuses a save when the stored form is missing in API 1.0",
+          "asserts": "The edit lookup for the missing stored form in this brand yields 409 “Form definition changed.” with no observed effects."
+        },
+        {
+          "file": "packages/redbox-core/test/http/fastify/RecordPolicyCoverageMongo.test.ts",
+          "title": "Record policies on the production host refuses a save when the stored form is missing in API 2.0",
+          "asserts": "The edit lookup for the missing stored form in this brand yields 409 “Form definition changed.” with no observed effects."
+        }
+      ]
+    },
     "730ef6ba6543b8e8": {
       "tests": [
         {
@@ -3310,6 +4013,20 @@
         }
       ]
     },
+    "e94cceb105f96417": {
+      "tests": [
+        {
+          "file": "packages/redbox-core/test/http/fastify/RecordPolicyCoverageMongo.test.ts",
+          "title": "Record policies on the production host refuses a save when the stored form is missing in API 1.0",
+          "asserts": "The edit lookup for the missing stored form in this brand yields 409 “Form definition changed.” with no observed effects."
+        },
+        {
+          "file": "packages/redbox-core/test/http/fastify/RecordPolicyCoverageMongo.test.ts",
+          "title": "Record policies on the production host refuses a save when the stored form is missing in API 2.0",
+          "asserts": "The edit lookup for the missing stored form in this brand yields 409 “Form definition changed.” with no observed effects."
+        }
+      ]
+    },
     "e9671f1f9208234f": {
       "tests": [
         {
@@ -3357,7 +4074,7 @@
         }
       ]
     },
-    "c619adb588ff029c": {
+    "df61eb2c5ad4f0fe": {
       "tests": [
         {
           "file": "packages/redbox-core/test/http/fastify/RetirementAuthorizationMongo.test.ts",
@@ -3372,6 +4089,20 @@
           "file": "packages/redbox-core/test/http/fastify/RetirementAuthorizationMongo.test.ts",
           "title": "Tenant-filtered identity and monitoring results on the production host refuses the same-brand permissions representation after view access is withdrawn",
           "asserts": "An admitted administrator first reads the existing permissions. After the real persisted ACL removes view and edit access, the same route returns the exact 403 without a validator or permissions."
+        }
+      ]
+    },
+    "ad201f3f5429bd31": {
+      "tests": [
+        {
+          "file": "packages/redbox-core/test/http/fastify/RetirementRequestPolicyMongo.test.ts",
+          "title": "Target and input allowlists on the production host refuses an unsupported list filter mode in API 1.0",
+          "asserts": "The browser dashboard accepts the equal filter mode and rejects an unlisted mode with the archived 400. Its dashboard schema runs before the separate non-browser mode check."
+        },
+        {
+          "file": "packages/redbox-core/test/http/fastify/RetirementRequestPolicyMongo.test.ts",
+          "title": "Target and input allowlists on the production host refuses an unsupported list filter mode in API 2.0",
+          "asserts": "The browser dashboard accepts the equal filter mode and rejects an unlisted mode with the archived 400. Its dashboard schema runs before the separate non-browser mode check."
         }
       ]
     },
@@ -3393,17 +4124,41 @@
         }
       ]
     },
-    "eba86173ec27121f": {
+    "465294e59837f8d5": {
       "tests": [
         {
-          "file": "packages/redbox-core/test/http/fastify/RetirementRequestPolicyMongo.test.ts",
-          "title": "Target and input allowlists on the production host refuses an unsupported list filter mode in API 1.0",
-          "asserts": "An otherwise valid listing rejects the unknown filter mode with the exact archived 400."
+          "file": "packages/redbox-core/test/http/fastify/RecordPolicyCoverageMongo.test.ts",
+          "title": "Record policies on the production host rejects an unsupported deleted record filter mode in API 1.0",
+          "asserts": "An unsupported filterMode returns 400 with “Invalid filter mode.” and no observed effects."
         },
         {
-          "file": "packages/redbox-core/test/http/fastify/RetirementRequestPolicyMongo.test.ts",
-          "title": "Target and input allowlists on the production host refuses an unsupported list filter mode in API 2.0",
-          "asserts": "An otherwise valid listing rejects the unknown filter mode with the exact archived 400."
+          "file": "packages/redbox-core/test/http/fastify/RecordPolicyCoverageMongo.test.ts",
+          "title": "Record policies on the production host rejects an unsupported deleted record filter mode in API 2.0",
+          "asserts": "An unsupported filterMode returns 400 with “Invalid filter mode.” and no observed effects."
+        },
+        {
+          "file": "packages/redbox-core/test/http/fastify/RecordPolicyCoverageMongo.test.ts",
+          "title": "Record policies on the production host applies regex and equal filters to deleted records in API 1.0",
+          "asserts": "The same partial title finds the deleted record in regex mode and no rows in equal mode."
+        },
+        {
+          "file": "packages/redbox-core/test/http/fastify/RecordPolicyCoverageMongo.test.ts",
+          "title": "Record policies on the production host applies regex and equal filters to deleted records in API 2.0",
+          "asserts": "The same partial title finds the deleted record in regex mode and no rows in equal mode."
+        }
+      ]
+    },
+    "cce49a8f6a595177": {
+      "tests": [
+        {
+          "file": "packages/redbox-core/test/http/fastify/RecordPolicyCoverageMongo.test.ts",
+          "title": "Record policies on the production host requires a local Admin for the deleted record list in API 1.0",
+          "asserts": "The path admits both roles. The action refuses the Researcher with 403 Access Denied and no effects, and returns the seeded deleted record for the local Admin."
+        },
+        {
+          "file": "packages/redbox-core/test/http/fastify/RecordPolicyCoverageMongo.test.ts",
+          "title": "Record policies on the production host requires a local Admin for the deleted record list in API 2.0",
+          "asserts": "The path admits both roles. The action refuses the Researcher with 403 Access Denied and no effects, and returns the seeded deleted record for the local Admin."
         }
       ]
     },
@@ -3443,42 +4198,80 @@
         }
       ]
     },
+    "328a6f430d4d00e0": {
+      "tests": [
+        {
+          "file": "packages/redbox-core/test/http/fastify/RecordPolicyCoverageMongo.test.ts",
+          "title": "Record policies on the production host refuses related records when the admitted actor is cleared in API 1.0",
+          "asserts": "Clearing the admitted actor yields the action-specific 401 with private no-store caching, no challenge and no effects. The authenticated control returns the declared related title."
+        },
+        {
+          "file": "packages/redbox-core/test/http/fastify/RecordPolicyCoverageMongo.test.ts",
+          "title": "Record policies on the production host refuses related records when the admitted actor is cleared in API 2.0",
+          "asserts": "Clearing the admitted actor yields the action-specific 401 with private no-store caching, no challenge and no effects. The authenticated control returns the declared related title."
+        }
+      ]
+    },
+    "fe9d6be3674bc1e6": {
+      "tests": [
+        {
+          "file": "packages/redbox-core/test/http/fastify/RecordPolicyCoverageMongo.test.ts",
+          "title": "Record policies on the production host refuses related records when the admitted actor is cleared in API 1.0",
+          "asserts": "Clearing the admitted actor yields the action-specific 401 with private no-store caching, no challenge and no effects. The authenticated control returns the declared related title."
+        },
+        {
+          "file": "packages/redbox-core/test/http/fastify/RecordPolicyCoverageMongo.test.ts",
+          "title": "Record policies on the production host refuses related records when the admitted actor is cleared in API 2.0",
+          "asserts": "Clearing the admitted actor yields the action-specific 401 with private no-store caching, no challenge and no effects. The authenticated control returns the declared related title."
+        }
+      ]
+    },
     "3368ba16120dea05": {
       "tests": [
         {
-          "file": "packages/redbox-core/test/http/fastify/RetirementRequestPolicyMongo.test.ts",
-          "title": "Target and input allowlists on the production host refuses an unsupported list filter mode in API 1.0",
-          "asserts": "An otherwise valid listing rejects the unknown filter mode with the exact archived 400."
+          "file": "packages/redbox-core/test/http/fastify/RecordPolicyCoverageMongo.test.ts",
+          "title": "Record policies on the production host rejects an unsupported deleted record filter mode in API 1.0",
+          "asserts": "An unsupported filterMode returns 400 with “Invalid filter mode.” and no observed effects."
         },
         {
-          "file": "packages/redbox-core/test/http/fastify/RetirementRequestPolicyMongo.test.ts",
-          "title": "Target and input allowlists on the production host refuses an unsupported list filter mode in API 2.0",
-          "asserts": "An otherwise valid listing rejects the unknown filter mode with the exact archived 400."
+          "file": "packages/redbox-core/test/http/fastify/RecordPolicyCoverageMongo.test.ts",
+          "title": "Record policies on the production host rejects an unsupported deleted record filter mode in API 2.0",
+          "asserts": "An unsupported filterMode returns 400 with “Invalid filter mode.” and no observed effects."
+        },
+        {
+          "file": "packages/redbox-core/test/http/fastify/RecordPolicyCoverageMongo.test.ts",
+          "title": "Record policies on the production host applies regex and equal filters to deleted records in API 1.0",
+          "asserts": "The same partial title finds the deleted record in regex mode and no rows in equal mode."
+        },
+        {
+          "file": "packages/redbox-core/test/http/fastify/RecordPolicyCoverageMongo.test.ts",
+          "title": "Record policies on the production host applies regex and equal filters to deleted records in API 2.0",
+          "asserts": "The same partial title finds the deleted record in regex mode and no rows in equal mode."
         }
       ],
       "operatorTests": {
         "accept-all": [
           {
-            "file": "packages/redbox-core/test/http/fastify/RetirementRequestPolicyMongo.test.ts",
-            "title": "Target and input allowlists on the production host refuses an unsupported list filter mode in API 1.0",
-            "asserts": "An otherwise valid listing rejects the unknown filter mode with the exact archived 400."
+            "file": "packages/redbox-core/test/http/fastify/RecordPolicyCoverageMongo.test.ts",
+            "title": "Record policies on the production host rejects an unsupported deleted record filter mode in API 1.0",
+            "asserts": "An unsupported filterMode returns 400 with “Invalid filter mode.” and no observed effects."
           },
           {
-            "file": "packages/redbox-core/test/http/fastify/RetirementRequestPolicyMongo.test.ts",
-            "title": "Target and input allowlists on the production host refuses an unsupported list filter mode in API 2.0",
-            "asserts": "An otherwise valid listing rejects the unknown filter mode with the exact archived 400."
+            "file": "packages/redbox-core/test/http/fastify/RecordPolicyCoverageMongo.test.ts",
+            "title": "Record policies on the production host rejects an unsupported deleted record filter mode in API 2.0",
+            "asserts": "An unsupported filterMode returns 400 with “Invalid filter mode.” and no observed effects."
           }
         ],
         "reject-all": [
           {
-            "file": "packages/redbox-core/test/http/fastify/RetirementRequestPolicyMongo.test.ts",
-            "title": "Target and input allowlists on the production host refuses an unsupported list filter mode in API 1.0",
-            "asserts": "An otherwise valid listing rejects the unknown filter mode with the exact archived 400."
+            "file": "packages/redbox-core/test/http/fastify/RecordPolicyCoverageMongo.test.ts",
+            "title": "Record policies on the production host applies regex and equal filters to deleted records in API 1.0",
+            "asserts": "The same partial title finds the deleted record in regex mode and no rows in equal mode."
           },
           {
-            "file": "packages/redbox-core/test/http/fastify/RetirementRequestPolicyMongo.test.ts",
-            "title": "Target and input allowlists on the production host refuses an unsupported list filter mode in API 2.0",
-            "asserts": "An otherwise valid listing rejects the unknown filter mode with the exact archived 400."
+            "file": "packages/redbox-core/test/http/fastify/RecordPolicyCoverageMongo.test.ts",
+            "title": "Record policies on the production host applies regex and equal filters to deleted records in API 2.0",
+            "asserts": "The same partial title finds the deleted record in regex mode and no rows in equal mode."
           }
         ]
       }
@@ -3511,14 +4304,14 @@
     "189f924f3805b571": {
       "tests": [
         {
-          "file": "packages/redbox-core/test/http/fastify/RetirementRequestPolicyMongo.test.ts",
-          "title": "Target and input allowlists on the production host refuses an unsupported list filter mode in API 1.0",
-          "asserts": "An otherwise valid listing rejects the unknown filter mode with the exact archived 400."
+          "file": "packages/redbox-core/test/http/fastify/RecordPolicyCoverageMongo.test.ts",
+          "title": "Record policies on the production host rejects an unsupported deleted record filter mode in API 1.0",
+          "asserts": "An unsupported filterMode returns 400 with “Invalid filter mode.” and no observed effects."
         },
         {
-          "file": "packages/redbox-core/test/http/fastify/RetirementRequestPolicyMongo.test.ts",
-          "title": "Target and input allowlists on the production host refuses an unsupported list filter mode in API 2.0",
-          "asserts": "An otherwise valid listing rejects the unknown filter mode with the exact archived 400."
+          "file": "packages/redbox-core/test/http/fastify/RecordPolicyCoverageMongo.test.ts",
+          "title": "Record policies on the production host rejects an unsupported deleted record filter mode in API 2.0",
+          "asserts": "An unsupported filterMode returns 400 with “Invalid filter mode.” and no observed effects."
         }
       ]
     },
@@ -3782,6 +4575,24 @@
         }
       ]
     },
+    "60a1a274e79ed5d2": {
+      "tests": [
+        {
+          "file": "packages/redbox-core/test/http/fastify/SavedGridMongo.test.ts",
+          "title": "Record explorer browser routes renders the explorer and checks session, CSRF, scope and revision before persisting changes",
+          "asserts": "A bearer-only administrator receives the action-specific auth-required 403. A reader session also receives 403. The signed-in local administrator lists and persists grids."
+        }
+      ]
+    },
+    "aef533ff95d4acb5": {
+      "tests": [
+        {
+          "file": "packages/redbox-core/test/http/fastify/SavedGridMongo.test.ts",
+          "title": "Record explorer browser routes renders the explorer and checks session, CSRF, scope and revision before persisting changes",
+          "asserts": "A bearer-only administrator receives the action-specific auth-required 403. A reader session also receives 403. The signed-in local administrator lists and persists grids."
+        }
+      ]
+    },
     "77b5163da04f7df8": {
       "outOfScope": "Optional vocabulary item fields; checks shape, not target authorization."
     },
@@ -3797,7 +4608,7 @@
         }
       ]
     },
-    "0223a689b1cc77a3": {
+    "07fc6476d7780e01": {
       "tests": [
         {
           "file": "packages/redbox-core/test/http/fastify/RetirementTargetIsolationMongo.test.ts",
@@ -3852,6 +4663,9 @@
     "36ce48647712224f": {
       "outOfScope": "Normalize framing and representation headers for conditional/partial asset responses independently of actor, tenant and policy."
     },
+    "9585de09c068949c": {
+      "outOfScope": "Passes a header remover into the shared cache-header policy. This wrapper does not independently choose what to withhold."
+    },
     "8d6fc76e64c3ecda": {
       "tests": [
         {
@@ -3860,9 +4674,6 @@
           "asserts": "The installed before-send hook sets an upstream cookie and mutates the session. The session write persists while neither upstream nor deferred session cookie is present on the immutable response, with exact archived wire assertions."
         }
       ]
-    },
-    "9585de09c068949c": {
-      "outOfScope": "Passes a header remover into the shared cache-header policy. This wrapper does not independently choose what to withhold."
     },
     "a92619b5d34ccb8b": {
       "tests": [
@@ -4202,7 +5013,7 @@
         }
       ]
     },
-    "bce660ec4b73ce50": {
+    "90130da4fa1eb8fc": {
       "tests": [
         {
           "file": "packages/redbox-core/test/application/PortalAuthentication.test.ts",
@@ -4257,6 +5068,15 @@
         ]
       }
     },
+    "d411b47905342254": {
+      "tests": [
+        {
+          "file": "packages/redbox-core/test/http/fastify/AdminUsersRolesMongo.test.ts",
+          "title": "Admin users and roles on the native host AdminUserManagementAjax keeps legacy arrays, pages literal searches, links accounts and audits enable/disable",
+          "asserts": "Signing in through a linked alias returns the primary profile without the alias login timestamp. Only the alias receives a persisted timestamp."
+        }
+      ]
+    },
     "71ee6409d0b08fdb": {
       "outOfScope": "Provider or response format dispatch; rejects no credential or target at these selections."
     },
@@ -4291,7 +5111,7 @@
     "e4241b5f190a4995": {
       "outOfScope": "Determines whether to consider a supplied redirect or brand; actual target decisions are separate."
     },
-    "625ac81ed71480c7": {
+    "bce660ec4b73ce50": {
       "tests": [
         {
           "file": "packages/redbox-core/test/http/fastify/AuthenticationInputsMongo.test.ts",
@@ -4802,6 +5622,62 @@
     "2c031878ddba0ab8": {
       "outOfScope": "Defensive repeat under production composition: StaticOwnershipTable.hasFallback matches the same installed prefixes before invoking select. An ordinary prefix miss cannot reach this final lookup in the stock production host. The actual no-dispatch malformed and protected cases are mapped separately."
     },
+    "f8494e45bfe39655": {
+      "tests": [
+        {
+          "file": "packages/redbox-core/test/http/fastify/AdminPolicyCoverageMongo.test.ts",
+          "title": "Production admin policies in API 1.0 blocks role writes and user lookups during form preview",
+          "asserts": "Preview gives distinct no-store 403 responses for the role description update and user lookup. Outside preview the same write persists and the same search returns the reader."
+        },
+        {
+          "file": "packages/redbox-core/test/http/fastify/AdminPolicyCoverageMongo.test.ts",
+          "title": "Production admin policies in API 2.0 blocks role writes and user lookups during form preview",
+          "asserts": "Preview gives distinct no-store 403 responses for the role description update and user lookup. Outside preview the same write persists and the same search returns the reader."
+        }
+      ]
+    },
+    "5d3f92c8bfc314be": {
+      "tests": [
+        {
+          "file": "packages/redbox-core/test/http/fastify/AdminPolicyCoverageMongo.test.ts",
+          "title": "Production admin policies in API 1.0 blocks role writes and user lookups during form preview",
+          "asserts": "Preview gives distinct no-store 403 responses for the role description update and user lookup. Outside preview the same write persists and the same search returns the reader."
+        },
+        {
+          "file": "packages/redbox-core/test/http/fastify/AdminPolicyCoverageMongo.test.ts",
+          "title": "Production admin policies in API 2.0 blocks role writes and user lookups during form preview",
+          "asserts": "Preview gives distinct no-store 403 responses for the role description update and user lookup. Outside preview the same write persists and the same search returns the reader."
+        }
+      ]
+    },
+    "dc1bc1320c6a6ce7": {
+      "tests": [
+        {
+          "file": "packages/redbox-core/test/http/fastify/AdminPolicyCoverageMongo.test.ts",
+          "title": "Production admin policies in API 1.0 blocks role writes and user lookups during form preview",
+          "asserts": "Preview gives distinct no-store 403 responses for the role description update and user lookup. Outside preview the same write persists and the same search returns the reader."
+        },
+        {
+          "file": "packages/redbox-core/test/http/fastify/AdminPolicyCoverageMongo.test.ts",
+          "title": "Production admin policies in API 2.0 blocks role writes and user lookups during form preview",
+          "asserts": "Preview gives distinct no-store 403 responses for the role description update and user lookup. Outside preview the same write persists and the same search returns the reader."
+        }
+      ]
+    },
+    "7eb2c062042a2fc5": {
+      "tests": [
+        {
+          "file": "packages/redbox-core/test/http/fastify/AdminPolicyCoverageMongo.test.ts",
+          "title": "Production admin policies in API 1.0 blocks role writes and user lookups during form preview",
+          "asserts": "Preview gives distinct no-store 403 responses for the role description update and user lookup. Outside preview the same write persists and the same search returns the reader."
+        },
+        {
+          "file": "packages/redbox-core/test/http/fastify/AdminPolicyCoverageMongo.test.ts",
+          "title": "Production admin policies in API 2.0 blocks role writes and user lookups during form preview",
+          "asserts": "Preview gives distinct no-store 403 responses for the role description update and user lookup. Outside preview the same write persists and the same search returns the reader."
+        }
+      ]
+    },
     "fda60b419d6ff5e1": {
       "outOfScope": "Startup: validates the declared manifest hook options before installing the hook plan."
     },
@@ -5211,6 +6087,20 @@
         }
       ]
     },
+    "1d5c5905394b1722": {
+      "tests": [
+        {
+          "file": "packages/redbox-core/test/http/fastify/QueryPolicyCoverageMongo.test.ts",
+          "title": "Production query authorization challenges an anonymous GraphQL request",
+          "asserts": "An anonymous POST receives a Bearer challenge and a private, no-store GraphQL 401 UNAUTHENTICATED response."
+        },
+        {
+          "file": "packages/redbox-core/test/http/fastify/QueryPolicyCoverageMongo.test.ts",
+          "title": "Production query authorization rejects a GraphQL actor with only a foreign brand role before path lookup",
+          "asserts": "An authenticated actor holding only a foreign brand role receives GraphQL 403 FORBIDDEN before path lookup."
+        }
+      ]
+    },
     "08b877561e02792a": {
       "outOfScope": "Context selection, diagnostic routing, or CSRF-mode selection before the independent denial decisions."
     },
@@ -5321,6 +6211,47 @@
         }
       ]
     },
+    "80f6975f33b7349d": {
+      "tests": [
+        {
+          "file": "packages/redbox-core/test/http/fastify/FigshareAdminMongo.test.ts",
+          "title": "Figshare sync administration on the production host requires a live brand Admin session and CSRF, filters inputs and hides missing records",
+          "asserts": "The same Figshare administration route returns 404 when disabled. When enabled it requires a browser session and returns the queue to the signed-in administrator."
+        },
+        {
+          "file": "packages/redbox-core/test/http/fastify/FigshareAdminMongo.test.ts",
+          "title": "Figshare sync administration on the production host hides the disabled API before authentication",
+          "asserts": "The same Figshare administration route returns 404 when disabled. When enabled it requires a browser session and returns the queue to the signed-in administrator."
+        }
+      ]
+    },
+    "966880816a14bb47": {
+      "tests": [
+        {
+          "file": "packages/redbox-core/test/http/fastify/FigshareAdminMongo.test.ts",
+          "title": "Figshare sync administration on the production host hides the disabled API before authentication",
+          "asserts": "The disabled Figshare administration API returns 404 for anonymous, bearer and administrator-session requests."
+        }
+      ]
+    },
+    "2174532040ac237c": {
+      "tests": [
+        {
+          "file": "packages/redbox-core/test/http/fastify/FigshareAdminMongo.test.ts",
+          "title": "Figshare sync administration on the production host requires a live brand Admin session and CSRF, filters inputs and hides missing records",
+          "asserts": "With Figshare administration enabled, both anonymous and bearer-only reads return 401. The signed-in administrator receives 200 from the same route."
+        }
+      ]
+    },
+    "327b18b6a16ee72c": {
+      "tests": [
+        {
+          "file": "packages/redbox-core/test/http/fastify/FigshareAdminMongo.test.ts",
+          "title": "Figshare sync administration on the production host requires a live brand Admin session and CSRF, filters inputs and hides missing records",
+          "asserts": "With Figshare administration enabled, both anonymous and bearer-only reads return 401. The signed-in administrator receives 200 from the same route."
+        }
+      ]
+    },
     "11bdcd5702de2472": {
       "tests": [
         {
@@ -5351,6 +6282,15 @@
         }
       ]
     },
+    "0aff2b4ad02e15d4": {
+      "tests": [
+        {
+          "file": "packages/redbox-core/test/http/fastify/QueryPolicyCoverageMongo.test.ts",
+          "title": "Production query authorization challenges an anonymous GraphQL request",
+          "asserts": "An anonymous POST receives a Bearer challenge and a private, no-store GraphQL 401 UNAUTHENTICATED response."
+        }
+      ]
+    },
     "61ac4b2f8eeb7689": {
       "tests": [
         {
@@ -5378,7 +6318,7 @@
         }
       ]
     },
-    "327b18b6a16ee72c": {
+    "911c2fb8ef57413f": {
       "tests": [
         {
           "file": "packages/redbox-core/test/http/fastify/securityInventoryDifferential.test.ts",
@@ -5402,6 +6342,15 @@
           "file": "packages/redbox-core/test/http/fastify/securityInventoryDifferential.test.ts",
           "title": "FM-016 FM-002 inventory differential against production PortalHttp composition unrestricted path rules core-http-get-048790133187d5fe GET /:branding/:portal/api/recordtypes",
           "asserts": "The real brandactor route under open path rules refuses a foreign-brand bearer (empty 403) before the record type action; compares each exact archived wire response."
+        }
+      ]
+    },
+    "787bfeacf614102e": {
+      "tests": [
+        {
+          "file": "packages/redbox-core/test/http/fastify/QueryPolicyCoverageMongo.test.ts",
+          "title": "Production query authorization rejects a GraphQL actor with only a foreign brand role before path lookup",
+          "asserts": "An authenticated actor holding only a foreign brand role receives GraphQL 403 FORBIDDEN before path lookup."
         }
       ]
     },
@@ -5434,6 +6383,33 @@
           "file": "packages/redbox-core/test/http/fastify/securityInventoryDifferential.test.ts",
           "title": "FM-016 FM-002 inventory differential against production PortalHttp composition unrestricted path rules core-http-get-048790133187d5fe GET /:branding/:portal/api/recordtypes",
           "asserts": "The real brandactor route under open path rules refuses a foreign-brand bearer (empty 403) before the record type action; compares each exact archived wire response."
+        }
+      ]
+    },
+    "f68554861adf00c9": {
+      "tests": [
+        {
+          "file": "packages/redbox-core/test/http/fastify/QueryPolicyCoverageMongo.test.ts",
+          "title": "Production query authorization rejects a GraphQL actor with an empty username or a non-string role ID before path lookup",
+          "asserts": "A local session actor with an empty username or a non-string role ID receives GraphQL 401 UNAUTHENTICATED without a Bearer challenge or path lookup."
+        }
+      ]
+    },
+    "fffb6ffbec0c5c0c": {
+      "tests": [
+        {
+          "file": "packages/redbox-core/test/http/fastify/QueryPolicyCoverageMongo.test.ts",
+          "title": "Production query authorization rejects a GraphQL actor with an empty username or a non-string role ID before path lookup",
+          "asserts": "A local session actor with an empty username or a non-string role ID receives GraphQL 401 UNAUTHENTICATED without a Bearer challenge or path lookup."
+        }
+      ]
+    },
+    "3a8d59b4f9534cc8": {
+      "tests": [
+        {
+          "file": "packages/redbox-core/test/http/fastify/QueryPolicyCoverageMongo.test.ts",
+          "title": "Production query authorization allows the GraphQL record read only for a matching path rule and role",
+          "asserts": "The local Admin reads reference-record. A local reader fails the matching rule and an Admin with no matching rule is denied without calling canRead. Both denials return GraphQL 403 FORBIDDEN."
         }
       ]
     },
@@ -5556,6 +6532,15 @@
           "file": "packages/redbox-core/test/http/fastify/RetirementRequestPolicyMongo.test.ts",
           "title": "Portal and installed fallback selection on the production host returns the archived 404 for an unknown portal or brand without action dispatch",
           "asserts": "With a valid brand and unregistered portal or a valid portal and absent brand, production returns the archived empty 404 and makes no form lookup. The same request in the configured brand and portal reaches the actual forms port."
+        }
+      ]
+    },
+    "4c64d151eabe70c9": {
+      "tests": [
+        {
+          "file": "packages/redbox-core/test/http/fastify/FigshareAdminMongo.test.ts",
+          "title": "Figshare sync administration on the production host hides the disabled API before authentication",
+          "asserts": "The disabled Figshare administration API returns 404 for anonymous, bearer and administrator-session requests."
         }
       ]
     },
@@ -5704,7 +6689,7 @@
         }
       ]
     },
-    "e9a74a1321949e9f": {
+    "71d1cf906373d0be": {
       "tests": [
         {
           "file": "packages/redbox-core/test/http/fastify/RetirementSessionAdmissionMongo.test.ts",
@@ -5713,7 +6698,7 @@
         }
       ]
     },
-    "a541ebdd9c505e01": {
+    "b52db36efff59933": {
       "tests": [
         {
           "file": "packages/redbox-core/test/http/fastify/RetirementSessionAdmissionMongo.test.ts",
@@ -5791,6 +6776,62 @@
     "6902559fb60229e0": {
       "outOfScope": "Validate the secret configuration when setting up the host. No presented session credential reaches this branch."
     },
+    "6e4ec5a86e6ad3d7": {
+      "tests": [
+        {
+          "file": "packages/redbox-core/test/http/fastify/RecordPolicyCoverageMongo.test.ts",
+          "title": "Record policies on the production host refuses row edits on revocation after form store selection in API 1.0",
+          "asserts": "The form store was selected once before revocation. Row key retrieval fails with the session-required 403 and no effects, then the same save succeeds with a live session."
+        },
+        {
+          "file": "packages/redbox-core/test/http/fastify/RecordPolicyCoverageMongo.test.ts",
+          "title": "Record policies on the production host refuses row edits on revocation after form store selection in API 2.0",
+          "asserts": "The form store was selected once before revocation. Row key retrieval fails with the session-required 403 and no effects, then the same save succeeds with a live session."
+        }
+      ]
+    },
+    "4ba317ba13ee0d29": {
+      "tests": [
+        {
+          "file": "packages/redbox-core/test/http/fastify/RecordPolicyCoverageMongo.test.ts",
+          "title": "Record policies on the production host refuses row edits on revocation before form store selection in API 1.0",
+          "asserts": "A revoked session cannot select the form store. The row edit returns the session-required 403 with no effects, then succeeds with a live session."
+        },
+        {
+          "file": "packages/redbox-core/test/http/fastify/RecordPolicyCoverageMongo.test.ts",
+          "title": "Record policies on the production host refuses row edits on revocation before form store selection in API 2.0",
+          "asserts": "A revoked session cannot select the form store. The row edit returns the session-required 403 with no effects, then succeeds with a live session."
+        }
+      ]
+    },
+    "39477dcff24023ff": {
+      "tests": [
+        {
+          "file": "packages/redbox-core/test/http/fastify/RecordPolicyCoverageMongo.test.ts",
+          "title": "Record policies on the production host refuses row edits on revocation after form store selection in API 1.0",
+          "asserts": "The form store was selected once before revocation. Row key retrieval fails with the session-required 403 and no effects, then the same save succeeds with a live session."
+        },
+        {
+          "file": "packages/redbox-core/test/http/fastify/RecordPolicyCoverageMongo.test.ts",
+          "title": "Record policies on the production host refuses row edits on revocation after form store selection in API 2.0",
+          "asserts": "The form store was selected once before revocation. Row key retrieval fails with the session-required 403 and no effects, then the same save succeeds with a live session."
+        }
+      ]
+    },
+    "20fe7a7ea33c7b56": {
+      "tests": [
+        {
+          "file": "packages/redbox-core/test/http/fastify/RecordPolicyCoverageMongo.test.ts",
+          "title": "Record policies on the production host refuses row edits on revocation before form store selection in API 1.0",
+          "asserts": "A revoked session cannot select the form store. The row edit returns the session-required 403 with no effects, then succeeds with a live session."
+        },
+        {
+          "file": "packages/redbox-core/test/http/fastify/RecordPolicyCoverageMongo.test.ts",
+          "title": "Record policies on the production host refuses row edits on revocation before form store selection in API 2.0",
+          "asserts": "A revoked session cannot select the form store. The row edit returns the session-required 403 with no effects, then succeeds with a live session."
+        }
+      ]
+    },
     "ad083785426c41b2": {
       "tests": [
         {
@@ -5840,98 +6881,33 @@
     "9262e05008bb2a47": {
       "outOfScope": "Defensive library absence check: in production, the native root onRequest hook rejects an unparseable raw URL before ownership selection. The root check has its own malformed-authority witness."
     },
-    "bcbf2a214a59b431": {
+    "70116e21a923d18b": {
       "tests": [
         {
           "file": "packages/redbox-core/test/http/fastify/rawSocketMongo.test.ts",
-          "title": "FM-020 scoped raw upload and progress upgrade on the owned server enforces canonical origin for every existing polling sid and upgrade on Fastify production",
-          "asserts": "Foreign, null and missing Origin each receive 403 on polling and upgrade, before any grant or room changes. Canonical Origin grants access, authenticates, subscribes and upgrades on the same listener."
+          "title": "FM-020 scoped raw upload and progress upgrade on the owned server refuses unknown Companion transfers and foreign callback origins before provider upgrade",
+          "asserts": "The unknown transfer and the foreign-origin callback receive 403, with a drained request observer. The canonical callback and a real tracked transfer both upgrade on the owned listener. Invalid URL input receives the exact 400 before any provider work."
         }
       ]
     },
-    "6852896c1b41509e": {
-      "tests": [
-        {
-          "file": "packages/redbox-core/test/http/fastify/rawSocketMongo.test.ts",
-          "title": "FM-020 scoped raw upload and progress upgrade on the owned server enforces canonical origin for every existing polling sid and upgrade on Fastify production",
-          "asserts": "Foreign, null and missing Origin each receive 403 on polling and upgrade, before any grant or room changes. Canonical Origin grants access, authenticates, subscribes and upgrades on the same listener."
-        }
-      ],
-      "operatorTests": {
-        "accept-all": [
-          {
-            "file": "packages/redbox-core/test/http/fastify/rawSocketMongo.test.ts",
-            "title": "FM-020 scoped raw upload and progress upgrade on the owned server enforces canonical origin for every existing polling sid and upgrade on Fastify production",
-            "asserts": "Foreign, null and missing Origin each receive 403 on polling and upgrade, before any grant or room changes. Canonical Origin grants access, authenticates, subscribes and upgrades on the same listener."
-          }
-        ],
-        "reject-all": [
-          {
-            "file": "packages/redbox-core/test/http/fastify/rawSocketMongo.test.ts",
-            "title": "FM-020 scoped raw upload and progress upgrade on the owned server enforces canonical origin for every existing polling sid and upgrade on Fastify production",
-            "asserts": "Foreign, null and missing Origin each receive 403 on polling and upgrade, before any grant or room changes. Canonical Origin grants access, authenticates, subscribes and upgrades on the same listener."
-          }
-        ]
-      }
+    "fea618eb596e07d8": {
+      "outOfScope": "Chooses the canonical send-token popup output following the provider auth pipeline; it does not admit a request or select an allowed origin."
     },
-    "68105a0567a15478": {
+    "34f623c455ae7b2f": {
       "tests": [
         {
-          "file": "packages/redbox-core/test/http/fastify/rawSocketMongo.test.ts",
-          "title": "FM-020 scoped raw upload and progress upgrade on the owned server enforces canonical origin for every existing polling sid and upgrade on Fastify production",
-          "asserts": "Foreign, null and missing Origin each receive 403 on polling and upgrade, before any grant or room changes. Canonical Origin grants access, authenticates, subscribes and upgrades on the same listener."
+          "file": "packages/redbox-core/test/http/fastify/CompanionRetirementPolicyMongo.test.ts",
+          "title": "Selected Companion policy on the production host refuses the adapter before dispatch when the deployment selects a deny policy",
+          "asserts": "With a real canonical origin and bearer credential, a disabled Companion policy refuses health dispatch with an empty 403 and no observed effects."
         }
       ]
     },
-    "3c3839dfdf3a42b4": {
+    "c43c0192f77180ba": {
       "tests": [
         {
-          "file": "packages/redbox-core/test/http/fastify/rawSocketMongo.test.ts",
-          "title": "FM-020 scoped raw upload and progress upgrade on the owned server enforces canonical origin for every existing polling sid and upgrade on Fastify production",
-          "asserts": "Foreign, null and missing Origin each receive 403 on polling and upgrade, before any grant or room changes. Canonical Origin grants access, authenticates, subscribes and upgrades on the same listener."
-        }
-      ]
-    },
-    "f73f04cc8efc69ce": {
-      "tests": [
-        {
-          "file": "packages/redbox-core/test/http/fastify/rawSocketMongo.test.ts",
-          "title": "FM-020 complete multipart validation stages rejects repeated and reserved multipart field names before a record write",
-          "asserts": "Duplicate and reserved field names receive the exact 400, no ETag, unchanged metadata and empty staging. A single allowed field and attachment finalize successfully."
-        }
-      ]
-    },
-    "5c81142f1bea2bcf": {
-      "tests": [
-        {
-          "file": "packages/redbox-core/test/http/fastify/rawSocketMongo.test.ts",
-          "title": "FM-020 complete multipart validation stages rejects repeated and reserved multipart field names before a record write",
-          "asserts": "Duplicate and reserved field names receive the exact 400, no ETag, unchanged metadata and empty staging. A single allowed field and attachment finalize successfully."
-        }
-      ],
-      "operatorTests": {
-        "accept-all": [
-          {
-            "file": "packages/redbox-core/test/http/fastify/rawSocketMongo.test.ts",
-            "title": "FM-020 complete multipart validation stages rejects repeated and reserved multipart field names before a record write",
-            "asserts": "Duplicate and reserved field names receive the exact 400, no ETag, unchanged metadata and empty staging. A single allowed field and attachment finalize successfully."
-          }
-        ],
-        "reject-all": [
-          {
-            "file": "packages/redbox-core/test/http/fastify/rawSocketMongo.test.ts",
-            "title": "FM-020 complete multipart validation stages rejects repeated and reserved multipart field names before a record write",
-            "asserts": "Duplicate and reserved field names receive the exact 400, no ETag, unchanged metadata and empty staging. A single allowed field and attachment finalize successfully."
-          }
-        ]
-      }
-    },
-    "b41eb00c86664cda": {
-      "tests": [
-        {
-          "file": "packages/redbox-core/test/http/fastify/rawSocketMongo.test.ts",
-          "title": "FM-020 complete multipart validation stages rejects repeated and reserved multipart field names before a record write",
-          "asserts": "Duplicate and reserved field names receive the exact 400, no ETag, unchanged metadata and empty staging. A single allowed field and attachment finalize successfully."
+          "file": "packages/redbox-core/test/http/fastify/CompanionRetirementPolicyMongo.test.ts",
+          "title": "Selected Companion policy on the production host refuses the adapter before dispatch when the deployment selects a deny policy",
+          "asserts": "With a real canonical origin and bearer credential, a disabled Companion policy refuses health dispatch with an empty 403 and no observed effects."
         }
       ]
     },
@@ -5956,18 +6932,6 @@
     "063c5ab965256f61": {
       "outOfScope": "Constructor validates that configured origins are canonical before accepting network requests."
     },
-    "d1424a3659e82b47": {
-      "outOfScope": "After the provider publishes its result, retain a completed HTTP scope for the provider transfer lifetime; no dispatch privilege is granted here."
-    },
-    "df9935a835fb3e78": {
-      "outOfScope": "Duplicate lifecycle registration or a late registration after stop cannot retain another completion timer."
-    },
-    "df58d8acfa7863eb": {
-      "outOfScope": "Ignores malformed provider-emitter lifecycle notifications; this cannot authorize a transport or admit an HTTP request."
-    },
-    "fea618eb596e07d8": {
-      "outOfScope": "Chooses the canonical send-token popup output following the provider auth pipeline; it does not admit a request or select an allowed origin."
-    },
     "191453af906726cb": {
       "tests": [
         {
@@ -5985,6 +6949,15 @@
           "asserts": "The unknown transfer and the foreign-origin callback receive 403, with a drained request observer. The canonical callback and a real tracked transfer both upgrade on the owned listener. Invalid URL input receives the exact 400 before any provider work."
         }
       ]
+    },
+    "d1424a3659e82b47": {
+      "outOfScope": "After the provider publishes its result, retain a completed HTTP scope for the provider transfer lifetime; no dispatch privilege is granted here."
+    },
+    "df9935a835fb3e78": {
+      "outOfScope": "Duplicate lifecycle registration or a late registration after stop cannot retain another completion timer."
+    },
+    "df58d8acfa7863eb": {
+      "outOfScope": "Ignores malformed provider-emitter lifecycle notifications; this cannot authorize a transport or admit an HTTP request."
     },
     "fd8fc8a95b34c5f5": {
       "tests": [
@@ -6045,30 +7018,64 @@
         }
       ]
     },
-    "70116e21a923d18b": {
+    "f73f04cc8efc69ce": {
       "tests": [
         {
           "file": "packages/redbox-core/test/http/fastify/rawSocketMongo.test.ts",
-          "title": "FM-020 scoped raw upload and progress upgrade on the owned server refuses unknown Companion transfers and foreign callback origins before provider upgrade",
-          "asserts": "The unknown transfer and the foreign-origin callback receive 403, with a drained request observer. The canonical callback and a real tracked transfer both upgrade on the owned listener. Invalid URL input receives the exact 400 before any provider work."
+          "title": "FM-020 complete multipart validation stages rejects repeated and reserved multipart field names before a record write",
+          "asserts": "Duplicate and reserved field names receive the exact 400, no ETag, unchanged metadata and empty staging. A single allowed field and attachment finalize successfully."
         }
       ]
     },
-    "ce4b2b50640cde71": {
+    "5c81142f1bea2bcf": {
       "tests": [
         {
           "file": "packages/redbox-core/test/http/fastify/rawSocketMongo.test.ts",
-          "title": "FM-020 scoped raw upload and progress upgrade on the owned server Fastify requires grant authentication to resolve the original actor and brand",
-          "asserts": "A valid grant cannot create a namespace connection when the live actor is missing, differs from the grant subject, or has only a foreign-brand role. The unchanged grant actor can connect and subscribe."
+          "title": "FM-020 complete multipart validation stages rejects repeated and reserved multipart field names before a record write",
+          "asserts": "Duplicate and reserved field names receive the exact 400, no ETag, unchanged metadata and empty staging. A single allowed field and attachment finalize successfully."
+        }
+      ],
+      "operatorTests": {
+        "accept-all": [
+          {
+            "file": "packages/redbox-core/test/http/fastify/rawSocketMongo.test.ts",
+            "title": "FM-020 complete multipart validation stages rejects repeated and reserved multipart field names before a record write",
+            "asserts": "Duplicate and reserved field names receive the exact 400, no ETag, unchanged metadata and empty staging. A single allowed field and attachment finalize successfully."
+          }
+        ],
+        "reject-all": [
+          {
+            "file": "packages/redbox-core/test/http/fastify/rawSocketMongo.test.ts",
+            "title": "FM-020 complete multipart validation stages rejects repeated and reserved multipart field names before a record write",
+            "asserts": "Duplicate and reserved field names receive the exact 400, no ETag, unchanged metadata and empty staging. A single allowed field and attachment finalize successfully."
+          }
+        ]
+      }
+    },
+    "b41eb00c86664cda": {
+      "tests": [
+        {
+          "file": "packages/redbox-core/test/http/fastify/rawSocketMongo.test.ts",
+          "title": "FM-020 complete multipart validation stages rejects repeated and reserved multipart field names before a record write",
+          "asserts": "Duplicate and reserved field names receive the exact 400, no ETag, unchanged metadata and empty staging. A single allowed field and attachment finalize successfully."
         }
       ]
     },
-    "882712fe2a62202b": {
+    "bcbf2a214a59b431": {
       "tests": [
         {
           "file": "packages/redbox-core/test/http/fastify/rawSocketMongo.test.ts",
-          "title": "FM-020 scoped raw upload and progress upgrade on the owned server Fastify requires grant authentication to resolve the original actor and brand",
-          "asserts": "A valid grant cannot create a namespace connection when the live actor is missing, differs from the grant subject, or has only a foreign-brand role. The unchanged grant actor can connect and subscribe."
+          "title": "FM-020 scoped raw upload and progress upgrade on the owned server enforces canonical origin for every existing polling sid and upgrade on Fastify production",
+          "asserts": "Foreign, null and missing Origin each receive 403 on polling and upgrade, before any grant or room changes. Canonical Origin grants access, authenticates, subscribes and upgrades on the same listener."
+        }
+      ]
+    },
+    "68105a0567a15478": {
+      "tests": [
+        {
+          "file": "packages/redbox-core/test/http/fastify/rawSocketMongo.test.ts",
+          "title": "FM-020 scoped raw upload and progress upgrade on the owned server enforces canonical origin for every existing polling sid and upgrade on Fastify production",
+          "asserts": "Foreign, null and missing Origin each receive 403 on polling and upgrade, before any grant or room changes. Canonical Origin grants access, authenticates, subscribes and upgrades on the same listener."
         }
       ]
     },
@@ -6087,6 +7094,24 @@
           "file": "packages/redbox-core/test/http/fastify/rawSocketMongo.test.ts",
           "title": "FM-020 scoped raw upload and progress upgrade on the owned server Fastify requires an allowed origin and single-use grant; enforces record ACL and delivers progress",
           "asserts": "Unknown and already consumed grants cannot authenticate; an authorized connection subscribes to its readable record only. An ordered same-socket acknowledgement bounds the assertion that only the tenant-matched progress event arrives."
+        }
+      ]
+    },
+    "ce4b2b50640cde71": {
+      "tests": [
+        {
+          "file": "packages/redbox-core/test/http/fastify/rawSocketMongo.test.ts",
+          "title": "FM-020 scoped raw upload and progress upgrade on the owned server Fastify requires grant authentication to resolve the original actor and brand",
+          "asserts": "A valid grant cannot create a namespace connection when the live actor is missing, differs from the grant subject, or has only a foreign-brand role. The unchanged grant actor can connect and subscribe."
+        }
+      ]
+    },
+    "882712fe2a62202b": {
+      "tests": [
+        {
+          "file": "packages/redbox-core/test/http/fastify/rawSocketMongo.test.ts",
+          "title": "FM-020 scoped raw upload and progress upgrade on the owned server Fastify requires grant authentication to resolve the original actor and brand",
+          "asserts": "A valid grant cannot create a namespace connection when the live actor is missing, differs from the grant subject, or has only a foreign-brand role. The unchanged grant actor can connect and subscribe."
         }
       ]
     },
@@ -6126,21 +7151,37 @@
         }
       ]
     },
-    "34f623c455ae7b2f": {
+    "6852896c1b41509e": {
       "tests": [
         {
-          "file": "packages/redbox-core/test/http/fastify/CompanionRetirementPolicyMongo.test.ts",
-          "title": "Selected Companion policy on the production host refuses the adapter before dispatch when the deployment selects a deny policy",
-          "asserts": "With a real canonical origin and bearer credential, a disabled Companion policy refuses health dispatch with an empty 403 and no observed effects."
+          "file": "packages/redbox-core/test/http/fastify/rawSocketMongo.test.ts",
+          "title": "FM-020 scoped raw upload and progress upgrade on the owned server enforces canonical origin for every existing polling sid and upgrade on Fastify production",
+          "asserts": "Foreign, null and missing Origin each receive 403 on polling and upgrade, before any grant or room changes. Canonical Origin grants access, authenticates, subscribes and upgrades on the same listener."
         }
-      ]
+      ],
+      "operatorTests": {
+        "accept-all": [
+          {
+            "file": "packages/redbox-core/test/http/fastify/rawSocketMongo.test.ts",
+            "title": "FM-020 scoped raw upload and progress upgrade on the owned server enforces canonical origin for every existing polling sid and upgrade on Fastify production",
+            "asserts": "Foreign, null and missing Origin each receive 403 on polling and upgrade, before any grant or room changes. Canonical Origin grants access, authenticates, subscribes and upgrades on the same listener."
+          }
+        ],
+        "reject-all": [
+          {
+            "file": "packages/redbox-core/test/http/fastify/rawSocketMongo.test.ts",
+            "title": "FM-020 scoped raw upload and progress upgrade on the owned server enforces canonical origin for every existing polling sid and upgrade on Fastify production",
+            "asserts": "Foreign, null and missing Origin each receive 403 on polling and upgrade, before any grant or room changes. Canonical Origin grants access, authenticates, subscribes and upgrades on the same listener."
+          }
+        ]
+      }
     },
-    "c43c0192f77180ba": {
+    "3c3839dfdf3a42b4": {
       "tests": [
         {
-          "file": "packages/redbox-core/test/http/fastify/CompanionRetirementPolicyMongo.test.ts",
-          "title": "Selected Companion policy on the production host refuses the adapter before dispatch when the deployment selects a deny policy",
-          "asserts": "With a real canonical origin and bearer credential, a disabled Companion policy refuses health dispatch with an empty 403 and no observed effects."
+          "file": "packages/redbox-core/test/http/fastify/rawSocketMongo.test.ts",
+          "title": "FM-020 scoped raw upload and progress upgrade on the owned server enforces canonical origin for every existing polling sid and upgrade on Fastify production",
+          "asserts": "Foreign, null and missing Origin each receive 403 on polling and upgrade, before any grant or room changes. Canonical Origin grants access, authenticates, subscribes and upgrades on the same listener."
         }
       ]
     }

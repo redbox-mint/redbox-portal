@@ -273,7 +273,8 @@ describe('FM-016 FM-002 inventory differential against production PortalHttp com
           const checkAction =
             openPaths &&
             token === 'reader-token' &&
-            (adminFamilies.has(familyOf(row)) ||
+            (row.path === '/:branding/:portal/listDeletedRecords' ||
+              adminFamilies.has(familyOf(row)) ||
               (familyOf(row) === 'identityAdministration' && row.controller !== 'UserController'));
           const method = row.method === 'all' ? 'POST' : row.method.toUpperCase();
           const status = archived[index].wire.status;

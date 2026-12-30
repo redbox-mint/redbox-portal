@@ -1,3 +1,4 @@
+import { withoutSideEffects } from './noSideEffects.js';
 import assert from 'node:assert/strict';
 import { ObjectId } from 'mongodb';
 import { identityAdministrationDeclarations } from '../../../src/http/identityRoutes.js';
@@ -23,12 +24,14 @@ describe('Admin users and roles on the native host', function () {
       ...details,
     });
   const send = async (path: string, body?: unknown, status = 200) => {
-    const response = await wire(
-      base + path,
-      body === undefined ? 'GET' : 'POST',
-      { ...auth, Origin: referenceOrigin, 'X-Source': 'jsclient', 'Content-Type': 'application/json' },
-      body === undefined ? '' : JSON.stringify(body)
-    );
+    const run = () =>
+      wire(
+        base + path,
+        body === undefined ? 'GET' : 'POST',
+        { ...auth, Origin: referenceOrigin, 'X-Source': 'jsclient', 'Content-Type': 'application/json' },
+        body === undefined ? '' : JSON.stringify(body)
+      );
+    const response = status >= 400 && body !== undefined ? await withoutSideEffects(f, run) : await run();
     assert.equal(response.status, status, path + ' ' + response.text.slice(0, 250));
     return JSON.parse(response.text);
   };
@@ -99,12 +102,15 @@ describe('Admin users and roles on the native host', function () {
       JSON.stringify({ username: secondary.username, password: 'test-password', branding: 'default', portal: 'rdmp' })
     );
     assert.equal(aliasLogin.status, 200);
-    assert.equal(JSON.parse(aliasLogin.text).user.id, primary.id);
+    const profile = JSON.parse(aliasLogin.text).user;
+    assert.equal(profile.id, primary.id);
+    assert(!profile.lastLogin);
     assert((await identities().one('user', { id: secondary.id }))?.lastLogin);
     assert(!(await identities().one('user', { id: primary.id }))?.lastLogin);
     auth = await session(f);
     await send('/roles/' + reader + '/users/' + secondary.id + '/remove', {}, 400);
-    assert.equal((await send('/roles/user', { userid: secondary.id, roles: ['Admin'] })).status, false);
+    const denied = await withoutSideEffects(f, () => send('/roles/user', { userid: secondary.id, roles: ['Admin'] }));
+    assert.equal(denied.status, false);
   });
 
   it('AdminUsersRolesDeferred exposes only enabled methods, default role and sanitized summaries', async () => {
@@ -136,8 +142,8 @@ describe('Admin users and roles on the native host', function () {
         { ...headers, Origin: referenceOrigin, 'X-Source': 'jsclient', 'Content-Type': 'application/json' },
         JSON.stringify(body)
       );
-    assert.equal((await post({ Cookie: auth.Cookie })).status, 403);
-    assert.equal((await post({})).status, 401);
+    assert.equal((await withoutSideEffects(f, () => post({ Cookie: auth.Cookie }))).status, 403);
+    assert.equal((await withoutSideEffects(f, () => post({}))).status, 401);
     for (const description of ['x'.repeat(501), 'bad\u0000text', null]) await send(url, { description }, 400);
     await send(url, { ...body, name: 'unexpected' }, 400);
     await send('/roles/' + foreign + '/description', body, 400);
@@ -187,7 +193,10 @@ describe('Admin users and roles on the native host', function () {
     assert(actor);
     await createUser('disabled-admin', [admin], { loginDisabled: true });
     await send('/roles/' + admin + '/users/' + actor.id + '/remove', {}, 400);
-    const result = await send('/roles/user', { userid: actor.id, roles: ['Researcher'] });
+    // The last-Admin check runs inside updateUserRoles. Require one attempted call and unchanged membership.
+    const result = await withoutSideEffects(f, () => send('/roles/user', { userid: actor.id, roles: ['Researcher'] }), {
+      expectedCalls: { 'profile:updateUserRoles': 1 },
+    });
     assert.equal(result.status, false);
     assert.match(result.message, /last active Admin/);
     assert.equal(

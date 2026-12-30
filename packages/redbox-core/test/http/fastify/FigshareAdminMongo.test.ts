@@ -1,3 +1,4 @@
+import { withoutSideEffects } from './noSideEffects.js';
 import assert from 'node:assert/strict';
 import { figshareAdminApiRoutes } from '../../../src/api-routes/groups/figshare-admin.js';
 import { integrationProviderFixture } from './integrationProviderFixture.js';
@@ -42,12 +43,11 @@ describe('Figshare sync administration on the production host', function () {
             assert.equal(JSON.parse(read.text).errors[0].code, 'record_not_found');
             const target = base + '/sample/apply';
             const body = { previewId: 'abcdef' };
-            assert.equal(
-              (await wire(target, 'POST', { ...headers, 'X-CSRF-Token': '' }, JSON.stringify(body))).status,
-              403
-            );
-            assert.equal((await wire(target, 'POST', headers, JSON.stringify({ ...body, extra: true }))).status, 400);
-            assert.equal((await wire(target, 'POST', headers, JSON.stringify(body))).status, 404);
+            const rejected = (payload: unknown, credentials = headers) =>
+              withoutSideEffects(f, () => wire(target, 'POST', credentials, JSON.stringify(payload)));
+            assert.equal((await rejected(body, { ...headers, 'X-CSRF-Token': '' })).status, 403);
+            assert.equal((await rejected({ ...body, extra: true })).status, 400);
+            assert.equal((await rejected(body)).status, 404);
           } finally {
             await f.close();
           }

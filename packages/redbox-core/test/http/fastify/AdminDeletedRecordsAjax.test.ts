@@ -1,3 +1,4 @@
+import { withoutSideEffects } from './noSideEffects.js';
 import assert from 'node:assert/strict';
 import sinon from 'sinon';
 import { formatRecordEntityTag } from '../../../src/RecordEntityTag.js';
@@ -31,17 +32,19 @@ describe('Admin deleted-record AJAX routes', function () {
         return response;
       };
       const bulk = async (body: unknown, status = 200, headers: Record<string, string> = auth, version = '1.0') => {
-        const response = await wire(
-          base + '/admin/deletedRecords/bulk',
-          'POST',
-          {
-            ...headers,
-            Origin: referenceOrigin,
-            'Content-Type': 'application/json',
-            'X-ReDBox-API-Version': version,
-          },
-          JSON.stringify(body)
-        );
+        const run = () =>
+          wire(
+            base + '/admin/deletedRecords/bulk',
+            'POST',
+            {
+              ...headers,
+              Origin: referenceOrigin,
+              'Content-Type': 'application/json',
+              'X-ReDBox-API-Version': version,
+            },
+            JSON.stringify(body)
+          );
+        const response = status >= 400 ? await withoutSideEffects(f, run) : await run();
         assert.equal(response.status, status, response.text);
         return response.text && JSON.parse(response.text);
       };

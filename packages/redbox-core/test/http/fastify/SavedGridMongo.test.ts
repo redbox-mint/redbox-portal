@@ -1,3 +1,4 @@
+import { withoutSideEffects } from './noSideEffects.js';
 import assert from 'node:assert/strict';
 import { getReferenceRepositories } from '../../../src/persistence/reference/runtime.js';
 import { savedGridDeclarations } from '../../../src/http/integrationRoutes.js';
@@ -22,32 +23,39 @@ describe('Record explorer browser routes', function () {
       assert.equal(page.status, 200, page.text.slice(0, 300));
       assert.match(page.text, /<data-grids[^>]+can-create-named-query="true"/);
       assert.match(page.text, /\/angular\/data-grids\/browser\/main/);
+      const denied = <T>(run: () => Promise<T>) => withoutSideEffects(fixture, run, { collections: ['savedgrid'] });
       const send = async (path: string, method = 'GET', body?: unknown, status = 200) => {
-        const response = await wire(
-          base + path,
-          method,
-          {
-            ...auth,
-            Origin: referenceOrigin,
-            'Content-Type': 'application/json',
-            'X-ReDBox-Api-Version': '2.0',
-          },
-          body ? JSON.stringify(body) : ''
-        );
+        const run = () =>
+          wire(
+            base + path,
+            method,
+            {
+              ...auth,
+              Origin: referenceOrigin,
+              'Content-Type': 'application/json',
+              'X-ReDBox-Api-Version': '2.0',
+            },
+            body ? JSON.stringify(body) : ''
+          );
+        const response = status >= 400 && method !== 'GET' ? await denied(run) : await run();
         assert.equal(response.status, status, path + ' ' + response.text.slice(0, 250));
         assert.match(String(response.headers['cache-control']), /no-store/);
         const result = JSON.parse(response.text);
         return status === 200 ? result.data : result.errors[0].code;
       };
-      assert.equal((await wire(base, 'GET', { Authorization: 'Bearer pilot-api-token' })).status, 403);
+      const bearer = await wire(base, 'GET', { Authorization: 'Bearer pilot-api-token' });
+      assert.equal(bearer.status, 403, bearer.text);
+      assert.equal(JSON.parse(bearer.text).message, 'auth-required');
       assert.equal((await wire(base, 'GET', await session(fixture, 'reader'))).status, 403);
       assert.equal(
         (
-          await wire(
-            base,
-            'POST',
-            { Cookie: auth.Cookie, Origin: referenceOrigin, 'Content-Type': 'application/json' },
-            '{}'
+          await denied(() =>
+            wire(
+              base,
+              'POST',
+              { Cookie: auth.Cookie, Origin: referenceOrigin, 'Content-Type': 'application/json' },
+              '{}'
+            )
           )
         ).status,
         403
