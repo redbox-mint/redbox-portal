@@ -41,6 +41,12 @@ describe('AgendaQueueService', function () {
                   key: { name: 1, disabled: 1, lockedAt: 1, nextRunAt: 1 },
                 },
                 {
+                  name: 'agenda_pending_delivery',
+                  key: { name: 1, 'data.deliveryKey': 1 },
+                  unique: true,
+                  partialFilterExpression: { 'data.deliveryKey': { $type: 'string' }, nextRunAt: { $type: 'date' } },
+                },
+                {
                   name: 'name_-1_disabled_-1_lockedAt_-1_nextRunAt_-1',
                   key: { name: -1, disabled: -1, lockedAt: -1, nextRunAt: -1 },
                 },
@@ -83,6 +89,47 @@ describe('AgendaQueueService', function () {
     persistenceRuntime.registerPersistenceResource(owner, 'queue-' + queueNumber++, service);
     return service;
   }
+  it('retries a raced delivery as an upsert even if the winning job has already started', async () => {
+    await persistenceRuntime.initializePersistence(environment);
+    environment.config.agendaQueue = { options: { backend: 'mongodb' }, jobs: { sync: { fnName: 'fixture.noop' } } };
+    const service = createQueue();
+    sinon.stub(service as any, 'createAgendaForBackend').resolves(createAgendaStub({ stop: sinon.stub().resolves() }));
+    await service.initialize();
+    await service.activate();
+    try {
+      const duplicate = Object.assign(new Error('duplicate key agenda_pending_delivery'), { code: 11000 });
+      const updateOne = sinon.stub().rejects(duplicate);
+      updateOne.onSecondCall().resolves({ upsertedCount: 1 });
+      sinon.stub(service as any, 'mongoJobDatabase').resolves({ collection: () => ({ updateOne }) });
+      const enqueue = () => service.scheduleUnique('sync', new Date(), { oid: 'one' }, 'key');
+      await enqueue();
+      sinon.assert.calledTwice(updateOne);
+      assert.deepEqual(updateOne.secondCall.args, updateOne.firstCall.args);
+      assert.deepEqual(updateOne.secondCall.args[0], {
+        name: 'sync',
+        'data.deliveryKey': 'key',
+        nextRunAt: { $type: 'date' },
+      });
+      assert.deepEqual(updateOne.secondCall.args[2], { upsert: true });
+      await assert.rejects(enqueue(), /agenda_pending_delivery/);
+      assert.equal(updateOne.callCount, 5);
+      updateOne.rejects(Object.assign(new Error('duplicate key other_index'), { code: 11000 }));
+      await assert.rejects(enqueue(), /other_index/);
+      assert.equal(updateOne.callCount, 6);
+    } finally {
+      await stopOwner();
+    }
+  });
+
+  it('rejects an explicit SQS override for bounded Figshare deliveries', async () => {
+    environment.config.agendaQueue = {
+      options: {},
+      jobs: { 'Figshare-SyncRecord': { ...agendaQueueDefaultJobs['Figshare-SyncRecord'], backend: 'sqs' } },
+    };
+    const queue = createQueue();
+    await assert.rejects(queue.initialize(), /Figshare-SyncRecord requires/);
+    await queue.close();
+  });
   function stopOwner(owner = environment) {
     persistenceRuntime.quiescePersistence(owner);
     return persistenceRuntime.cleanupPersistence(owner);

@@ -1,6 +1,6 @@
 # Queued Figshare synchronisation
 
-Eligible record saves now commit a protected `figshareSyncIntent` with the record. The save performs local validation; it does not create, update, upload or publish remotely. A Mongo dispatcher imports ready intents into `FigshareSync`, acknowledges only the imported generation, and sends ordinary `Figshare-SyncRecord` jobs containing only OID and brand ID. Missing or duplicate deliveries are recoverable from durable state.
+Eligible record saves now commit a protected `figshareSyncIntent` with the record. The save performs local validation; it does not create, update, upload or publish remotely. A Mongo dispatcher imports ready intents into `FigshareSync`, acknowledges only the imported generation, and queues `Figshare-SyncRecord` jobs keyed by brand ID and OID. Missing or duplicate deliveries are recoverable from durable state.
 
 ```mermaid
 flowchart LR
@@ -50,7 +50,11 @@ Without an explicit `policyId`, a hook's default ID is its event, phase and func
 
 When a millisecond observation/cleanup setting is absent, the existing `queue.publishAfterUploadDelay` / `uploadedFilesCleanupDelay` supplies it. Relative numeric millisecond, second, minute, hour, day and week strings are supported. Convert other legacy phrases to explicit millisecond settings before enabling processing.
 
-The dispatcher recurs every 30 seconds on Mongo even when ordinary workers use SQS. Delays live in state, so they are not limited by SQS's delivery-delay ceiling. A short dispatch cooldown controls duplicate deliveries without consuming the obligation. Agenda history archival excludes active, unfinished and recurring jobs and rechecks that condition when deleting.
+The dispatcher runs every 30 seconds on MongoDB by default. The sync worker follows the default database queue (MongoDB or PostgreSQL). With SQS as the general queue, sync uses MongoDB unless you explicitly select PostgreSQL for that job. Startup rejects a direct SQS override for `Figshare-SyncRecord`.
+
+Before deploying, stop writers and run `node app.mjs --maintenance=indexes:ensure` with the deployment configuration. Each configured Agenda database requires the `agenda_pending_delivery` partial unique index. Legacy jobs without a delivery key remain intact. If the previous sync worker used SQS, drain its backlog before the switch.
+
+Record saves and the dispatcher share one pending delivery per brand and record. An earlier wake-up advances the deadline while preserving the original payload and lock. A running job permits a successor. The dispatcher skips leased records and rechecks eligibility at claim time. Agenda history archival excludes active, unfinished and recurring jobs and rechecks that condition when deleting.
 
 ## Identity and impersonation
 

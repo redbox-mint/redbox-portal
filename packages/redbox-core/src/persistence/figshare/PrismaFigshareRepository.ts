@@ -325,6 +325,7 @@ export function figshareRepository(documents: FigshareDocuments): FigshareSyncRe
             oid: { $nin: [...excludeOids] },
             nextActionAt: { $ne: null, $lte: now },
             dispatchUntil: { $lte: now },
+            leaseUntil: { $lte: now },
           },
           { sort: { nextActionAt: 1 }, rows: limit ? Math.abs(limit) : undefined, select: ['oid', 'brandId'] }
         )
@@ -338,10 +339,16 @@ export function figshareRepository(documents: FigshareDocuments): FigshareSyncRe
     async dispatchClaim(oid: string, cooldownMs = 10000, extend = false): Promise<boolean> {
       identity(oid);
       duration(cooldownMs);
+      const now = Date.now();
       const result = await operation(() =>
-        documents.update(extend ? { oid } : { oid, dispatchUntil: { $lte: Date.now() } }, {
-          dispatchUntil: Date.now() + cooldownMs,
-        })
+        documents.update(
+          extend
+            ? { oid }
+            : { oid, dispatchUntil: { $lte: now }, leaseUntil: { $lte: now }, nextActionAt: { $ne: null, $lte: now } },
+          {
+            dispatchUntil: now + cooldownMs,
+          }
+        )
       );
       return !!result;
     },

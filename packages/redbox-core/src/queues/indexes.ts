@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from 'node:util';
 import type { PersistenceIndexInspection } from '../persistence/indexes.js';
 import type { Db } from '@agendajs/mongo-backend';
 import { mongoDatastoreResource, mongoResourceDatabase } from '../persistence/runtime.js';
@@ -15,6 +16,16 @@ export function agendaMongoDatabase(owner: PersistenceOwner, options: AgendaQueu
     : mongoDatastoreResource(owner, 'mongodb', 'agenda', mongoOptions);
 }
 
+/** SQS cannot atomically coalesce existing deliveries. Follow the Mongo
+ * dispatcher default when the general queue is SQS, unless explicitly set. */
+export function effectiveAgendaBackend(
+  name: string,
+  override: AgendaQueueBackend | undefined,
+  fallback: AgendaQueueBackend
+) {
+  return override ?? (name === 'Figshare-SyncRecord' && fallback === 'sqs' ? 'mongodb' : fallback);
+}
+
 /** Maintenance inspects only backends selected by the effective job configuration. */
 export function selectedAgendaMongoOptions(config: AgendaQueueConfig): AgendaQueueOptions | undefined {
   return selectedAgendaBackendOptions(config, 'mongodb');
@@ -29,9 +40,11 @@ function selectedAgendaBackendOptions(
   backend: AgendaQueueBackend
 ): AgendaQueueOptions | undefined {
   const options = config.options ?? {};
-  const jobs = Object.values(config.jobs);
+  const jobs = Object.entries(config.jobs);
   const selected = options.backend ?? 'mongodb';
-  const usesBackend = jobs.length ? jobs.some(job => (job.backend ?? selected) === backend) : selected === backend;
+  const usesBackend = jobs.length
+    ? jobs.some(([name, job]) => effectiveAgendaBackend(name, job.backend, selected) === backend)
+    : selected === backend;
   return usesBackend ? options : undefined;
 }
 
@@ -41,6 +54,12 @@ const definitions = [
   {
     name: 'name_-1_disabled_-1_lockedAt_-1_nextRunAt_-1',
     keys: { name: -1, disabled: -1, lockedAt: -1, nextRunAt: -1 },
+  },
+  {
+    name: 'agenda_pending_delivery',
+    keys: { name: 1, 'data.deliveryKey': 1 },
+    unique: true,
+    partialFilterExpression: { 'data.deliveryKey': { $type: 'string' }, nextRunAt: { $type: 'date' } },
   },
 ] as const;
 
@@ -59,10 +78,13 @@ export async function inspectAgendaIndexes(
     );
     const equivalent = (index: (typeof indexes)[number]) =>
       JSON.stringify(index.key) === JSON.stringify(definition.keys) &&
-      !index.unique &&
+      !!index.unique === ('unique' in definition && definition.unique) &&
       !index.sparse &&
       !index.hidden &&
-      !index.partialFilterExpression &&
+      isDeepStrictEqual(
+        index.partialFilterExpression,
+        'partialFilterExpression' in definition ? definition.partialFilterExpression : undefined
+      ) &&
       index.expireAfterSeconds === undefined &&
       (!index.collation || index.collation.locale === 'simple');
     const index = relevant.some(index => !equivalent(index)) ? 'conflicting' : relevant.length ? 'ready' : 'missing';
@@ -87,7 +109,13 @@ export async function prepareAgendaIndexes(
     const indexBuildOptions = { socketTimeoutMS: 0, maxTimeMS: 0 };
     for (const [position, definition] of definitions.entries())
       if (before[position].index === 'missing')
-        await db.collection(collection).createIndex(definition.keys, { name: definition.name, ...indexBuildOptions });
+        await db.collection(collection).createIndex(definition.keys, {
+          name: definition.name,
+          ...indexBuildOptions,
+          ...('unique' in definition
+            ? { unique: true, partialFilterExpression: definition.partialFilterExpression }
+            : {}),
+        });
   }
   return mode === 'ensure' ? inspectAgendaIndexes(db, collection) : before;
 }

@@ -22,7 +22,7 @@ export interface FigshareWorkerInput {
   user(name: string): Promise<UserModel | null | undefined>;
   recordType(brand: BrandingModel, name: string): Promise<RecordTypeModel | null | undefined>;
   workflowStep(type: RecordTypeModel, name: string): Promise<WorkflowDefinition | null | undefined>;
-  readonly queue: Pick<AgendaQueue, 'now'>;
+  readonly queue: Pick<AgendaQueue, 'scheduleUnique'>;
   readonly configuration: ReturnType<typeof createFigshareConfiguration>['resolveFigsharePublishingConfig'];
   readonly context: ReturnType<typeof createFigshareContext>['createRunContext'];
   readonly assets: ReturnType<typeof createFigshareManagedAssets>;

@@ -1,3 +1,4 @@
+import { isCurationLocked } from '../../src/integrations/figshare/runtime.js';
 const require = createModuleRequire(import.meta.url);
 
 const collaborators: any = {};
@@ -330,6 +331,7 @@ describe('FigshareService', function () {
     environment.config.queue = { serviceName: 'queueservice' };
     environment.config.figshareDev = buildFigshareDevConfig();
     const mockQueueService = {
+      scheduleUnique: sinon.stub(),
       now: sinon.stub(),
       schedule: sinon.stub(),
     };
@@ -1512,28 +1514,21 @@ describe('FigshareService', function () {
   });
 
   it('uses only article.curationLock when checking curation lock state', function () {
-    const record: any = {
-      metaMetadata: { brandId: 'default' },
-    };
-    getConfigStub.callsFake(
-      () =>
-        buildFigsharePublishingConfig({
-          article: {
-            itemType: 'dataset',
-            publishMode: 'manual',
-            republishOnMetadataChange: true,
-            republishOnAssetChange: true,
-            curationLock: {
-              enabled: true,
-              statusField: 'status',
-              targetValue: 'public',
-            },
-          },
-        }) as any
-    );
-
-    expect((service as any).isCurationLocked(record, { status: 'public' })).to.equal(true);
-    expect((service as any).isCurationLocked(record, { status: 'draft' })).to.equal(false);
+    const config = buildFigsharePublishingConfig({
+      article: {
+        itemType: 'dataset',
+        publishMode: 'manual',
+        republishOnMetadataChange: true,
+        republishOnAssetChange: true,
+        curationLock: {
+          enabled: true,
+          statusField: 'status',
+          targetValue: 'public',
+        },
+      },
+    }) as unknown as FigsharePublishingConfigData;
+    expect(isCurationLocked(config, { id: 1, status: 'public' })).to.equal(true);
+    expect(isCurationLocked(config, { id: 1, status: 'draft' })).to.equal(false);
   });
 
   describe('syncAssetsPhase (URL-only repeat sync)', function () {

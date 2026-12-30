@@ -16,7 +16,7 @@ import type {
 } from '../config/agendaQueue.config.js';
 import type { Agenda, AgendaBackend, Job, JobParameters, JobRepository, JobsQueryOptions, JobsResult } from 'agenda';
 import type { Db } from '@agendajs/mongo-backend';
-import { agendaMongoDatabase, requireAgendaIndexes } from './indexes.js';
+import { agendaMongoDatabase, effectiveAgendaBackend, requireAgendaIndexes } from './indexes.js';
 import { PermanentAuditWriteError } from '../records/record-audit/writer.js';
 export type AgendaJobHandler = (job: Job) => Promise<void>;
 export interface AgendaQueueInput {
@@ -66,6 +66,7 @@ export class AgendaQueue implements QueueService {
   protected startupFailed = false;
   private pending = new Set<Promise<unknown>>();
   private backendResources = new Set<AgendaBackend>();
+  private postgresScheduleUnique?: (name: string, date: Date, data: unknown, priority: number) => Promise<void>;
   private postgresArchive?: (historyCutoff: Date) => Promise<void>;
   private workerContext = new AsyncLocalStorage<{ active: boolean }>();
   private workers = new Set<Promise<void>>();
@@ -376,6 +377,7 @@ export class AgendaQueue implements QueueService {
     this.queueInitialized = false;
     this.agendas = {};
     this.postgresArchive = undefined;
+    this.postgresScheduleUnique = undefined;
     this.agenda = undefined;
     this.jobBackendByName.clear();
     this.readyInitPromise = undefined;
@@ -419,6 +421,11 @@ export class AgendaQueue implements QueueService {
     this.jobBackendByName = new Map<string, AgendaQueueBackend>();
     _.each(jobs, (job: AgendaJobDefinition) => {
       const backend = this.getBackendForJob(job);
+      if (job.name === 'Figshare-SyncRecord' && backend === 'sqs') {
+        throw new AgendaQueueUnsupportedFeatureError(
+          'Figshare-SyncRecord requires a MongoDB or PostgreSQL queue to bound pending deliveries.'
+        );
+      }
       this.jobBackendByName.set(job.name, backend);
       requiredBackends.add(backend);
     });
@@ -573,11 +580,8 @@ export class AgendaQueue implements QueueService {
     return options.backend ?? 'mongodb';
   }
 
-  private getBackendForJob(job: Pick<AgendaJobDefinition, 'backend'>): AgendaQueueBackend {
-    if (job.backend === 'mongodb' || job.backend === 'postgresql' || job.backend === 'sqs') {
-      return job.backend;
-    }
-    return this.defaultBackend;
+  private getBackendForJob(job: Pick<AgendaJobDefinition, 'name' | 'backend'>): AgendaQueueBackend {
+    return effectiveAgendaBackend(job.name, job.backend, this.defaultBackend);
   }
 
   private getBackendForJobName(jobName: string): AgendaQueueBackend {
@@ -772,7 +776,7 @@ export class AgendaQueue implements QueueService {
 
     if (backendName === 'postgresql') {
       const { createPostgresqlAgenda } = await import('./postgresql.js');
-      const { backend, release, archive } = createPostgresqlAgenda(options, message =>
+      const { backend, release, archive, scheduleUnique } = createPostgresqlAgenda(options, message =>
         this.input.owner.log.warn(message)
       );
       const agenda = await own(
@@ -782,6 +786,7 @@ export class AgendaQueue implements QueueService {
         error => error instanceof Error && error.name === 'AgendaClaimLostError'
       );
       this.postgresArchive = archive;
+      this.postgresScheduleUnique = scheduleUnique;
       return agenda;
     }
 
@@ -1050,6 +1055,65 @@ export class AgendaQueue implements QueueService {
     this.accepting(true);
     this.ensureScheduleSupported(jobName, schedule, data);
     return this.track(this.getAgendaForJobName(jobName).schedule(schedule, jobName, this.toSerializableJobData(data)));
+  }
+
+  /** A delivery is a wake-up for durable work. Started jobs have a null
+   * next run time, so they never suppress a successor. */
+  public async scheduleUnique(
+    jobName: string,
+    schedule: string | Date,
+    data: Record<string, unknown>,
+    deliveryKey: string
+  ): Promise<void> {
+    this.normalAdmission(true);
+    this.accepting(true);
+    const backend = this.getBackendForJobName(jobName);
+    if (backend === 'sqs')
+      throw new AgendaQueueUnsupportedFeatureError('scheduleUnique requires a database-backed job.');
+    if (!deliveryKey) throw new Error('A pending delivery requires a non-empty key.');
+    const payload = this.toSerializableJobData({ ...data, deliveryKey });
+    const { nextRunAt, priority } = this.getAgendaForBackend(backend).create(jobName, payload).schedule(schedule).attrs;
+    if (!nextRunAt || !Number.isFinite(nextRunAt.getTime())) throw new Error('A valid delivery time is required.');
+    if (backend === 'postgresql') {
+      if (!this.postgresScheduleUnique) throw new Error('PostgreSQL job storage is unavailable.');
+      return this.track(this.postgresScheduleUnique(jobName, nextRunAt, payload, priority ?? 0));
+    }
+    return this.track(this.scheduleUniqueMongo(jobName, deliveryKey, nextRunAt, payload, priority ?? 0));
+  }
+
+  private async scheduleUniqueMongo(
+    name: string,
+    deliveryKey: string,
+    nextRunAt: Date,
+    data: unknown,
+    priority: number
+  ) {
+    const options = this.input.config.options ?? {};
+    const db = await this.mongoJobDatabase(options);
+    const jobs = db.collection(options.collection || 'agendaJobs');
+    const pending = { name, 'data.deliveryKey': deliveryKey, nextRunAt: { $type: 'date' as const } };
+    const update = { $min: { nextRunAt }, $setOnInsert: { name, data, type: 'normal', priority, disabled: false } };
+    // The winner of a raced insert can start before our retry. Retry the
+    // pending-only upsert so we either advance a pending job or create a
+    // successor, without touching the running job. Surface continued races
+    // to the caller so the durable dispatcher can recover.
+    for (let attempt = 1; ; attempt++) {
+      try {
+        await jobs.updateOne(pending, update, { upsert: true });
+        return;
+      } catch (error) {
+        if (
+          attempt >= 3 ||
+          !(
+            error instanceof Error &&
+            'code' in error &&
+            error.code === 11000 &&
+            error.message.includes('agenda_pending_delivery')
+          )
+        )
+          throw error;
+      }
+    }
   }
 
   public async now(jobName: string, data: unknown = undefined) {

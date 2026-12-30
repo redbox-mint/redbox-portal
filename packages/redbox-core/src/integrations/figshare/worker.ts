@@ -1,3 +1,4 @@
+import { scheduleFigshareDelivery } from '../../services/figshare-v2/queue.js';
 import _ from 'lodash';
 import { createHash, randomUUID } from 'node:crypto';
 import type { FigshareSyncModel, FigshareIntentKind, FigshareBinding } from '../../model/storage/FigshareSyncModel.js';
@@ -162,7 +163,7 @@ export function createFigshareWorker(input: FigshareWorkerInput) {
             await store.dispatchClaim(due.oid, PAUSED_DISPATCH_BACKOFF_MS, true);
             continue;
           }
-          await input.queue.now('Figshare-SyncRecord', { oid: due.oid, brandId: due.brandId });
+          await scheduleFigshareDelivery(input.queue, due.oid, due.brandId);
         } catch (_error) {
           input.log.error('Figshare delivery failed; durable work remains due');
         }

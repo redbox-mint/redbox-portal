@@ -160,6 +160,37 @@ describe('standalone Agenda lifecycle on MongoDB', function () {
     );
   });
 
+  it('coalesces concurrent wake-ups without overwriting a lock, payload or started job', async () => {
+    const name = 'Figshare-SyncRecord';
+    const { owner, queue, db } = await fixture({ [name]: { fnName: 'sync' } }, () => async () => {});
+    const app = new ApplicationRuntime(owner, [{ name: 'queue', create: () => queue }]);
+    apps.push(app);
+    await app.initialize();
+    await app.activate();
+    const jobs = db.collection('agendaJobs');
+    const deadline = Date.now() + 60000;
+    const request = (i: number, key = 'one') =>
+      queue.scheduleUnique(name, new Date(deadline + i * 1000), { generation: i }, key);
+    await Promise.all(Array.from({ length: 12 }, (_, i) => request(i)));
+    const pending = { name, 'data.deliveryKey': 'one', nextRunAt: { $type: 'date' as const } };
+    assert.equal(await jobs.countDocuments(pending), 1);
+    const first = await jobs.findOne(pending);
+    assert.equal(first?.nextRunAt.getTime(), deadline);
+    const lockedAt = new Date();
+    await jobs.updateOne(pending, { $set: { lockedAt } });
+    await request(-1);
+    await request(3);
+    const updated = await jobs.findOne(pending);
+    assert.deepEqual(updated?.data, first?.data);
+    assert.deepEqual(updated?.lockedAt, lockedAt);
+    assert.equal(updated?.nextRunAt.getTime(), deadline - 1000);
+    await jobs.updateOne(pending, { $set: { nextRunAt: null } });
+    await request(4);
+    await request(5, 'two');
+    assert.equal((await jobs.findOne(pending))?.data.generation, 4);
+    assert.equal(await jobs.countDocuments({ name }), 3);
+  });
+
   it('bounds backend and worker failure logs without forwarding provider secrets', async () => {
     const errors: unknown[][] = [];
     class LoggingQueue extends AgendaQueue {

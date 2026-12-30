@@ -402,7 +402,7 @@ mongoDescribe('Figshare durable worker against Mongo and controlled HTTP', funct
         }),
       },
       RolesService: { getAdminFromRoles: () => true },
-      AgendaQueueService: { now: async () => {} },
+      AgendaQueueService: { scheduleUnique: async () => {} },
       UsersService: {
         getUserWithUsername: () => ({ toPromise: async () => ({ username: 'service', type: 'local', roles: [] }) }),
       },
@@ -458,7 +458,13 @@ mongoDescribe('Figshare durable worker against Mongo and controlled HTTP', funct
       disks: {},
       crosswalk: {},
       audit: collaborators.IntegrationAuditService,
-      queue: { now: (...args: any[]) => collaborators.AgendaQueueService.now(...args), schedule: async () => {} },
+      queue: {
+        scheduleUnique: (name: string, schedule: string | Date, data: Record<string, unknown>, key: string) => {
+          assert.equal(name, 'Figshare-SyncRecord');
+          assert.equal(key, JSON.stringify([data.brandId, data.oid]));
+          return collaborators.AgendaQueueService.scheduleUnique(name, schedule, data, key);
+        },
+      },
       administrator: (roles: string[]) => collaborators.RolesService.getAdminFromRoles(roles),
       log: collaborators.environment.log,
       translate: (key: string) => key,
@@ -511,7 +517,7 @@ mongoDescribe('Figshare durable worker against Mongo and controlled HTTP', funct
     let deliveries = 0;
     setCollaborators({
       AgendaQueueService: {
-        now: async () => {
+        scheduleUnique: async () => {
           deliveries++;
           if (deliveries === 1) throw new Error('queue unavailable');
         },
@@ -689,6 +695,23 @@ mongoDescribe('Figshare durable worker against Mongo and controlled HTTP', funct
       /duplicate key/
     );
   });
+  it('checks eligibility again if work is leased or deferred between selection and dispatch', async () => {
+    await importRecordIntent(store, await seed());
+    assert.deepEqual(await store.due(), [{ oid: 'record-1', brandId: 'brand-1' }]);
+    assert.ok(await store.claim('record-1', 'brand-1', 'running', 60000));
+    assert.deepEqual(await store.due(), []);
+    assert.equal(await store.dispatchClaim('record-1'), false);
+    await store.release('record-1', 'running');
+    await store.change('record-1', (state: FigshareSyncModel) => {
+      state.work.sync.dueAt = Date.now() + 60000;
+    });
+    assert.equal(await store.dispatchClaim('record-1'), false);
+    await store.change('record-1', (state: FigshareSyncModel) => {
+      state.work.sync.dueAt = 1;
+    });
+    assert.equal(await store.dispatchClaim('record-1'), true);
+    assert.equal(await store.dispatchClaim('record-1'), false);
+  });
   it('replays imported generations idempotently after an acknowledgment crash', async () => {
     const record = await seed();
     await store.importSource('record-1', 'brand-1', record.figshareSyncIntent);
@@ -730,7 +753,7 @@ mongoDescribe('Figshare durable worker against Mongo and controlled HTTP', funct
     let deliveries = 0;
     setCollaborators({
       AgendaQueueService: {
-        now: async () => {
+        scheduleUnique: async () => {
           deliveries++;
         },
       },
@@ -775,7 +798,7 @@ mongoDescribe('Figshare durable worker against Mongo and controlled HTTP', funct
     const delivered: string[] = [];
     setCollaborators({
       AgendaQueueService: {
-        now: async (_name: string, data: { oid: string }) => {
+        scheduleUnique: async (_name: string, _schedule: string | Date, data: { oid: string }) => {
           delivered.push(data.oid);
         },
       },
@@ -803,7 +826,7 @@ mongoDescribe('Figshare durable worker against Mongo and controlled HTTP', funct
     const delivered: string[] = [];
     setCollaborators({
       AgendaQueueService: {
-        now: async (_name: string, data: { oid: string }) => {
+        scheduleUnique: async (_name: string, _schedule: string | Date, data: { oid: string }) => {
           delivered.push(data.oid);
         },
       },
@@ -832,7 +855,7 @@ mongoDescribe('Figshare durable worker against Mongo and controlled HTTP', funct
         let deliveries = 0;
         setCollaborators({
           AgendaQueueService: {
-            now: async () => {
+            scheduleUnique: async () => {
               deliveries++;
             },
           },
@@ -1069,7 +1092,7 @@ mongoDescribe('Figshare durable worker against Mongo and controlled HTTP', funct
       const mutations = requests.filter(r => r.method !== 'GET').length;
       setCollaborators({
         AgendaQueueService: {
-          now: async (name: string) => {
+          scheduleUnique: async (name: string) => {
             assert.equal(name, 'Figshare-SyncRecord');
             await run();
           },
@@ -1450,7 +1473,7 @@ mongoDescribe('Figshare durable worker against Mongo and controlled HTTP', funct
     let deliveries = 0;
     setCollaborators({
       AgendaQueueService: {
-        now: async () => {
+        scheduleUnique: async () => {
           deliveries++;
         },
       },

@@ -65,6 +65,12 @@ describe('Audit security follow-ups during drain', () => {
               key: { name: 1, disabled: 1, lockedAt: 1, nextRunAt: 1 },
             },
             {
+              name: 'agenda_pending_delivery',
+              key: { name: 1, 'data.deliveryKey': 1 },
+              unique: true,
+              partialFilterExpression: { 'data.deliveryKey': { $type: 'string' }, nextRunAt: { $type: 'date' } },
+            },
+            {
               name: 'name_-1_disabled_-1_lockedAt_-1_nextRunAt_-1',
               key: { name: -1, disabled: -1, lockedAt: -1, nextRunAt: -1 },
             },

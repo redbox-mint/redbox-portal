@@ -129,6 +129,55 @@ describe('PostgreSQL sessions and Agenda', function () {
     }
   });
 
+  it('coalesces concurrent PostgreSQL deliveries while permitting a successor after start', async () => {
+    const options = { backend: 'postgresql' as const, postgresUrl: postgresUrl! };
+    assert((await prepareAgendaPostgresqlIndexes(options, 'ensure')).every(index => index.index === 'ready'));
+    const owner = { config: {}, log };
+    const name = 'pending-' + randomUUID();
+    const queue = new AgendaQueue({
+      owner,
+      config: { options, jobs: { [name]: { fnName: 'sync' } } },
+      log,
+      handler: () => async () => {},
+    });
+    const { backend, repository } = createPostgresqlAgenda(options);
+    await initializePersistence(owner);
+    try {
+      await backend.connect();
+      await queue.initialize();
+      await queue.activate();
+      const pool = repository.getPool();
+      const pending = async () =>
+        (
+          await pool.query(
+            'SELECT data, next_run_at FROM public.agenda_jobs WHERE name=$1 AND next_run_at IS NOT NULL',
+            [name]
+          )
+        ).rows;
+      const deadline = Date.now() + 60000;
+      const request = (i: number) =>
+        queue.scheduleUnique(name, new Date(deadline + i * 1000), { generation: i }, 'one');
+      await Promise.all(Array.from({ length: 12 }, (_, i) => request(i)));
+      const first = await pending();
+      assert.equal(first.length, 1);
+      assert.equal(first[0].next_run_at.getTime(), deadline);
+      await request(-1);
+      await request(3);
+      const updated = await pending();
+      assert.deepEqual(updated[0].data, first[0].data);
+      assert.equal(updated[0].next_run_at.getTime(), deadline - 1000);
+      await pool.query('UPDATE public.agenda_jobs SET next_run_at=NULL WHERE name=$1', [name]);
+      await request(4);
+      const successor = await pending();
+      assert.equal(successor.length, 1);
+      assert.equal(successor[0].data.generation, 4);
+    } finally {
+      await queue.close();
+      await backend.disconnect();
+      await cleanupPersistence(owner);
+    }
+  });
+
   it('fences final saves and releases after a newer worker acquires an expired claim', async () => {
     const options = { postgresUrl: postgresUrl! };
     assert((await prepareAgendaPostgresqlIndexes(options, 'ensure')).every(index => index.index === 'ready'));

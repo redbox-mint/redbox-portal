@@ -37,7 +37,10 @@ export async function prepareAgendaPostgresqlIndexes(options: AgendaQueueOptions
           job jsonb NOT NULL
         );
         CREATE INDEX IF NOT EXISTS agenda_jobs_history_finished_idx
-          ON public.agenda_jobs_history (last_finished_at)
+          ON public.agenda_jobs_history (last_finished_at);
+        CREATE UNIQUE INDEX IF NOT EXISTS agenda_pending_delivery
+          ON public.agenda_jobs (name, (data->>'deliveryKey'))
+          WHERE next_run_at IS NOT NULL AND jsonb_typeof(data->'deliveryKey') = 'string'
       `);
     }
     const indexes = await pool.query<{ name: string; compatible: boolean }>(`
@@ -46,7 +49,13 @@ export async function prepareAgendaPostgresqlIndexes(options: AgendaQueueOptions
           i.indisunique AND i.indnkeyatts = 1 AND pg_get_indexdef(i.indexrelid, 1, true) = 'name'
           AND pg_get_expr(i.indpred, i.indrelid) = '((type)::text = ''single''::text)'
         )
-      )) AS compatible
+      ) AND (c.relname <> 'agenda_pending_delivery' OR (
+          i.indrelid = to_regclass('public.agenda_jobs') AND i.indisunique AND i.indnkeyatts = 2
+          AND pg_get_indexdef(i.indexrelid, 1, true) = 'name'
+          AND pg_get_indexdef(i.indexrelid, 2, true) = '(data ->> ''deliveryKey''::text)'
+          AND pg_get_expr(i.indpred, i.indrelid) =
+            '((next_run_at IS NOT NULL) AND (jsonb_typeof((data -> ''deliveryKey''::text)) = ''string''::text))'
+      ))) AS compatible
         FROM pg_catalog.pg_index i
         JOIN pg_catalog.pg_class c ON c.oid = i.indexrelid
        WHERE i.indrelid IN (
@@ -60,6 +69,7 @@ export async function prepareAgendaPostgresqlIndexes(options: AgendaQueueOptions
       'agenda_jobs_locked_at_idx',
       'agenda_jobs_next_run_at_idx',
       'agenda_jobs_history_finished_idx',
+      'agenda_pending_delivery',
     ].map(name => ({
       collection: name === 'agenda_jobs_history_finished_idx' ? 'agenda_jobs_history' : 'agenda_jobs',
       name,
@@ -169,6 +179,16 @@ export function createPostgresqlAgenda(options: AgendaQueueOptions, warn: (messa
         `UPDATE public.agenda_jobs SET next_run_at = COALESCE(next_run_at, now()), locked_at = NULL
           WHERE id = $1 AND name = $2 AND last_modified_by = $3 AND locked_at IS NOT NULL`,
         [String(claim._id), claim.name, claim.lastModifiedBy]
+      );
+    },
+    async scheduleUnique(name: string, nextRunAt: Date, data: unknown, priority: number) {
+      // Conflict resolution changes only the date, never the payload or an active lock.
+      await pool().query(
+        `INSERT INTO public.agenda_jobs (name, next_run_at, data, priority) VALUES ($1, $2, $3::jsonb, $4)
+         ON CONFLICT (name, (data->>'deliveryKey'))
+           WHERE next_run_at IS NOT NULL AND jsonb_typeof(data->'deliveryKey') = 'string'
+         DO UPDATE SET next_run_at = LEAST(agenda_jobs.next_run_at, EXCLUDED.next_run_at)`,
+        [name, nextRunAt, JSON.stringify(data), priority]
       );
     },
     async archive(historyCutoff: Date) {

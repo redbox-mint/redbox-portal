@@ -27,7 +27,7 @@ export interface FigshareProviderInput extends Pick<
   readonly disks: FigshareAssetsInput['disks'];
   readonly crosswalk: CrosswalkResolver;
   readonly audit: Pick<Audits.IntegrationAuditService, 'startAudit' | 'completeAudit' | 'failAudit'>;
-  readonly queue: Pick<AgendaQueue, 'now' | 'schedule'>;
+  readonly queue: Pick<AgendaQueue, 'scheduleUnique'>;
   readonly administrator: FigshareAdminInput['administrator'];
   readonly log: ILogger;
   translate(key: string): string;

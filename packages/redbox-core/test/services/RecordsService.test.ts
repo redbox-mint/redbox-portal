@@ -438,7 +438,8 @@ describe('RecordsService', function () {
       resolveHook: (name: string) => hookFunctions.get(name),
       prepareSourceIntent: (...args: Parameters<FigshareSourceIntents['prepareSourceIntent']>) =>
         intents.prepareSourceIntent(...args),
-      wakeFigshareRecord: (oid: string) => collaborators.FigshareService.wakeFigshareRecord(oid),
+      wakeFigshareRecord: (oid: string, brandId: string) =>
+        collaborators.FigshareService.wakeFigshareRecord(oid, brandId),
       emitSecurityEvent: (record: Record<string, any>) =>
         collaborators.SecurityEventService?.emitFromRecordAudit(record) ?? Promise.resolve(),
     });
@@ -5070,7 +5071,12 @@ describe('RecordsService', function () {
         options.figshareIntent.saveToken
       );
       sinon.assert.notCalled(mockStorageService.abandonFigshareIntent);
-      sinon.assert.callOrder(mockStorageService.create, mockStorageService.readyFigshareIntent);
+      sinon.assert.calledOnceWithExactly(collaborators.FigshareService.wakeFigshareRecord, result.oid, 'brand-1');
+      sinon.assert.callOrder(
+        mockStorageService.create,
+        mockStorageService.readyFigshareIntent,
+        collaborators.FigshareService.wakeFigshareRecord
+      );
     });
     it('abandons a persisted intent when synchronous follow-up processing fails', async function () {
       sinon.stub(RecordsService, 'runPostSaveSyncTriggers').rejects(new Error('post-save failure'));

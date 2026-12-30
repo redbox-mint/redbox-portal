@@ -1,3 +1,4 @@
+import { scheduleFigshareDelivery } from '../../services/figshare-v2/queue.js';
 import { getExportJobs } from '../../persistence/exports/runtime.js';
 import { Exports } from '../../records/Exports.js';
 import { firstValueFrom } from 'rxjs';
@@ -231,7 +232,7 @@ export function portalDataPlan(
       stagingDisk: () => disks.get().stagingDisk(),
       resolveHook: name => input.resolveHook(name),
       prepareSourceIntent: intents.prepareSourceIntent.bind(intents),
-      wakeFigshareRecord: oid => queue.get().now('Figshare-SyncRecord', { oid }),
+      wakeFigshareRecord: (oid, brandId) => scheduleFigshareDelivery(queue.get(), oid, brandId),
       emitSecurityEvent: entry => input.securityEvent(entry),
       retainFollowup: work => retainHttpRequestFollowup(owner, input.retainFollowup(work)),
       runAcceptedWork: operation => runAcceptedPersistenceWork(owner, operation),

@@ -73,7 +73,7 @@ export interface RecordPipelineInput {
   stagingDisk(): Parameters<DatastreamService['updateDatastream']>[3];
   resolveHook(name: string): unknown;
   readonly prepareSourceIntent: FigshareSourceIntents['prepareSourceIntent'];
-  wakeFigshareRecord(oid: string): Promise<unknown>;
+  wakeFigshareRecord(oid: string, brandId: string): Promise<unknown>;
   emitSecurityEvent?(record: Record<string, unknown>): Promise<unknown>;
   retainFollowup?(work: Promise<void>): Promise<void>;
   runAcceptedWork?<T>(operation: () => Promise<T>): Promise<T>;
@@ -2876,7 +2876,7 @@ export namespace Services {
 
     private readonly figshareSaveIntents = new WeakMap<
       RecordSaveTracker,
-      NonNullable<RecordStorageMutationOptions['figshareIntent']>
+      { intent: NonNullable<RecordStorageMutationOptions['figshareIntent']>; brandId: string }
     >();
 
     private prepareFigshareSaveIntent(
@@ -2891,7 +2891,10 @@ export namespace Services {
       if (!this.storageService.readyFigshareIntent || !this.storageService.abandonFigshareIntent) {
         throw new Error('Storage adapter does not support durable Figshare intents');
       }
-      this.figshareSaveIntents.set(tracker, intent);
+      this.figshareSaveIntents.set(tracker, {
+        intent,
+        brandId: String(this.recordObject(record.metaMetadata).brandId ?? '').trim(),
+      });
       return { figshareIntent: intent };
     }
 
@@ -2926,14 +2929,15 @@ export namespace Services {
     ): Promise<RecordSaveResponse> {
       const operation = this.saveHookOperations.get(tracker);
       const oid = String(tracker.result.oid ?? '').trim();
-      const intent = this.figshareSaveIntents.get(tracker);
-      if (intent && tracker.result.wasPersisted() && oid) {
+      const pending = this.figshareSaveIntents.get(tracker);
+      if (pending && tracker.result.wasPersisted() && oid) {
+        const { intent, brandId } = pending;
         this.figshareSaveIntents.delete(tracker);
         try {
           if (tracker.result.isComplete()) {
             await this.storageService.readyFigshareIntent!(oid, intent.saveToken);
             await this.input
-              .wakeFigshareRecord(oid)
+              .wakeFigshareRecord(oid, brandId)
               .catch(_error => this.logger.error('Figshare wake-up failed; dispatcher will recover'));
           } else {
             await this.storageService.abandonFigshareIntent!(oid, intent.saveToken);

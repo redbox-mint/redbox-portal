@@ -2,7 +2,7 @@ import { stubModule } from '../support/native-module-stubs.js';
 import assert from 'node:assert/strict';
 import * as sinon from 'sinon';
 import * as runtime from '../../src/persistence/runtime.js';
-import { inspectAgendaIndexes, prepareAgendaIndexes } from '../../src/queues/indexes.js';
+import { effectiveAgendaBackend, inspectAgendaIndexes, prepareAgendaIndexes } from '../../src/queues/indexes.js';
 
 describe('Agenda index option inspection', () => {
   const required = {
@@ -31,6 +31,25 @@ describe('Agenda index option inspection', () => {
     assert.deepEqual(acquire.secondCall.args[3], { socketTimeoutMS: 30000, waitQueueTimeoutMS: 1000 });
   });
 
+  it('uses an explicit database for sync or follows the default database, falling back to Mongo only for SQS', () => {
+    assert.equal(effectiveAgendaBackend('Figshare-SyncRecord', undefined, 'sqs'), 'mongodb');
+    assert.equal(effectiveAgendaBackend('Figshare-SyncRecord', undefined, 'postgresql'), 'postgresql');
+    assert.equal(effectiveAgendaBackend('Figshare-SyncRecord', 'postgresql', 'sqs'), 'postgresql');
+    assert.equal(effectiveAgendaBackend('other', undefined, 'sqs'), 'sqs');
+  });
+  it('requires unique, pending-only keys for delivery coalescing', async () => {
+    const index = {
+      name: 'agenda_pending_delivery',
+      key: { name: 1, 'data.deliveryKey': 1 },
+      unique: true,
+      partialFilterExpression: { 'data.deliveryKey': { $type: 'string' }, nextRunAt: { $type: 'date' } },
+    };
+    const status = async (change: Record<string, unknown>) =>
+      (await inspectAgendaIndexes(database([{ ...index, ...change }]))).find(row => row.name === index.name)?.index;
+    assert.equal(await status({}), 'ready');
+    assert.equal(await status({ unique: false }), 'conflicting');
+    assert.equal(await status({ partialFilterExpression: { 'data.deliveryKey': { $type: 'string' } } }), 'conflicting');
+  });
   for (const hidden of [undefined, false]) {
     it(`accepts a visible index with hidden=${hidden}`, async () => {
       assert.equal((await inspectAgendaIndexes(database([{ ...required, hidden }])))[0].index, 'ready');

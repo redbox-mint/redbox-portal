@@ -1,3 +1,4 @@
+import { scheduleFigshareDelivery } from '../services/figshare-v2/queue.js';
 import { workerClient } from '../services/figshare-v2/execution.js';
 import type { FigshareInput } from './figshare/input.js';
 import { metTriggerCondition } from '../utilities/metTriggerCondition.js';
@@ -5,10 +6,6 @@ import { getSyncState, setSyncState } from './figshare/config.js';
 import { preparePublication as preparePublicationPlan } from '../services/figshare-v2/plan.js';
 import { publishIfNeededPhase } from '../services/figshare-v2/publish.js';
 import { writeBackPhase } from '../services/figshare-v2/writeback.js';
-import {
-  isCurationLocked as isArticleCurationLocked,
-  ensureNoFileUploadInProgress as ensureNoUploadsInProgress,
-} from './figshare/runtime.js';
 import { makeFixtureClient, makeLiveClient } from '../services/figshare-v2/http.js';
 import type {
   RecordModel,
@@ -169,27 +166,6 @@ export namespace Services {
       return writeBackPhase(config, record, article, publishResult, assetSyncResult as AssetSyncResult | undefined);
     }
 
-    // Thin delegates to the figshare-v2 runtime helpers (single implementation lives
-    // there, shared with the Effect programs). Kept as instance methods so callers and
-    // tests retain a stub seam on the service.
-
-    private isCurationLocked(record: RecordModel, article: FigshareArticle): boolean {
-      const config = this.getConfig(record);
-      if (config == null) {
-        return false;
-      }
-      return isArticleCurationLocked(config, article);
-    }
-
-    private async ensureNoFileUploadInProgress(
-      config: NonNullable<ReturnType<FigshareInput['configuration']>>,
-      record: RecordModel,
-      articleId: string
-    ): Promise<void> {
-      const client = this.makeClient(config, record, undefined, 'ensureNoFileUploadInProgress');
-      await ensureNoUploadsInProgress(client, articleId);
-    }
-
     private readonly warnedDisabledBrands = new Set<string>();
     private warnDisabledProcessing(record: RecordModel): void {
       const config = this.input.configuration(record, { requireToken: false });
@@ -240,10 +216,11 @@ export namespace Services {
       await this.input.worker.importRecordIntent(store, fresh);
       const state = await store.get(oid);
       if (state?.nextActionAt != null) {
-        await this.input.queue.schedule(
-          'Figshare-SyncRecord',
-          `in ${Math.min(config.processing.coalesceMs, 900000)} milliseconds`,
-          { oid, brandId: fresh.metaMetadata.brandId }
+        await scheduleFigshareDelivery(
+          this.input.queue,
+          oid,
+          fresh.metaMetadata.brandId,
+          `in ${Math.min(config.processing.coalesceMs, 900000)} milliseconds`
         );
       }
       return record;
