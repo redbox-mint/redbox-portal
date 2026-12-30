@@ -53,7 +53,9 @@ describe('detached GraphQL named-query editor', () => {
   it('offers candidate values without choosing ownership, then copies only an explicitly fixed value', async () => {
     const candidate = { nested: [false, 0, 'current'] };
     editor.candidateValues = { search: candidate };
-    editor.tab = 'variables'; fixture.detectChanges(); await fixture.whenStable();
+    editor.tab = 'variables';
+    fixture.detectChanges();
+    await fixture.whenStable();
     expect(editor.ownership('search')).toBe('');
     expect(editor.operation.variables).toEqual({});
     expect(fixture.nativeElement.textContent).toContain('current');
@@ -65,7 +67,8 @@ describe('detached GraphQL named-query editor', () => {
     candidate.nested.push('origin changed');
     expect(JSON.stringify(editor.fixed('search'))).not.toContain('origin changed');
     const value = editor.fixed('search');
-    if (value && typeof value === 'object' && !Array.isArray(value) && Array.isArray(value['nested'])) value['nested'].push('fixed changed');
+    if (value && typeof value === 'object' && !Array.isArray(value) && Array.isArray(value['nested']))
+      value['nested'].push('fixed changed');
     expect(candidate.nested).not.toContain('fixed changed');
   });
   it('retains pending invalid default text and focus across change detection', async () => {
@@ -240,8 +243,9 @@ describe('detached GraphQL named-query editor', () => {
     const changed = spyOn(editor.draftChange, 'emit');
     editor.tab = 'variables';
     fixture.detectChanges();
-    const button = Array.from(fixture.nativeElement.querySelectorAll('button') as NodeListOf<HTMLButtonElement>)
-      .find(node => node.textContent!.includes('named-query-graphql-remove-stale'))!;
+    const button = Array.from(fixture.nativeElement.querySelectorAll('button') as NodeListOf<HTMLButtonElement>).find(
+      node => node.textContent!.includes('named-query-graphql-remove-stale')
+    )!;
     expect(button.parentElement!.textContent).toContain('$removed');
     button.click();
     fixture.detectChanges();

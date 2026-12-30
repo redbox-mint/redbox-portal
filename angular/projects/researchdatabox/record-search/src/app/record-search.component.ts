@@ -1,4 +1,12 @@
-import { Component, ElementRef, Inject, Input, OnDestroy, SecurityContext, ChangeDetectionStrategy } from '@angular/core';
+import {
+  Component,
+  ElementRef,
+  Inject,
+  Input,
+  OnDestroy,
+  SecurityContext,
+  ChangeDetectionStrategy,
+} from '@angular/core';
 import { Location, LocationStrategy, PathLocationStrategy } from '@angular/common';
 import { DomSanitizer } from '@angular/platform-browser';
 import { SubscriptionLike } from 'rxjs';

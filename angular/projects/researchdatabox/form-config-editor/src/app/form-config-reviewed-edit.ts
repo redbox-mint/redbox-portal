@@ -55,7 +55,9 @@ export abstract class FormConfigReviewedEdit {
       if (error) return this.reject(this.editor.lintMessage(error));
       this.review = proposal;
       this.editor.focusElement(this.controlId + '-review', {
-        defer: true, location: true, onFocus: () => {
+        defer: true,
+        location: true,
+        onFocus: () => {
           this.reviewFocused = true;
           this.cdr.markForCheck();
         },

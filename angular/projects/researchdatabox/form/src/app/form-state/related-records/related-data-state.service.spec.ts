@@ -6,10 +6,12 @@ describe('RelatedDataStateService', () => {
     const second = new RelatedDataStateService();
     const old = first.begin();
     const current = first.begin();
-    old(); old();
+    old();
+    old();
     expect(first.state).toBe('pending');
     expect(second.state).toBe('ready');
-    current(); old();
+    current();
+    old();
     expect(first.state).toBe('ready');
   });
 
@@ -22,8 +24,11 @@ describe('RelatedDataStateService', () => {
     const release = state.begin();
     state.result('/required', true);
     expect(state.state).toBe('pending');
-    state.result('/required', true, { status: 'resolved', records: [{ redboxOid: 'A', metadata: {},
-      metaMetadata: { type: 'activity', brandId: 'default' } }], issues: [] });
+    state.result('/required', true, {
+      status: 'resolved',
+      records: [{ redboxOid: 'A', metadata: {}, metaMetadata: { type: 'activity', brandId: 'default' } }],
+      issues: [],
+    });
     release();
     expect(state.state).toBe('ready');
     state.remove('/required');

@@ -5,8 +5,12 @@ import { UtilityService } from './utility.service';
 import { RB_HTTP_INTERCEPTOR_AUTH_CSRF } from './csrf.interceptor';
 
 class CsrfEnabledService extends HttpClientService {
-  enableCsrf(): void { this.enableCsrfHeader(); }
-  context() { return this.httpContext; }
+  enableCsrf(): void {
+    this.enableCsrfHeader();
+  }
+  context() {
+    return this.httpContext;
+  }
 }
 
 describe('HttpClientService configuration refresh', () => {
@@ -14,7 +18,12 @@ describe('HttpClientService configuration refresh', () => {
     let config = { baseUrl: '', branding: 'default', portal: 'rdmp', csrfToken: 'original' };
     const configService = { waitForInit: async () => {}, getConfig: async () => config };
     const util = { waitForDependencies: async () => {} };
-    const service = new CsrfEnabledService({} as HttpClient, '', util as unknown as UtilityService, configService as unknown as ConfigService);
+    const service = new CsrfEnabledService(
+      {} as HttpClient,
+      '',
+      util as unknown as UtilityService,
+      configService as unknown as ConfigService
+    );
     await service.waitForInit();
     service.enableCsrf();
     const context = service.context();

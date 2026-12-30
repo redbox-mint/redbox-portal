@@ -12,7 +12,10 @@ import { GenerationProvenanceStoreService } from './generation-provenance-store.
           <summary>
             <span class="rb-generation-badge__mark" aria-hidden="true">✦</span>
             <span>
-              {{ (item.displayState === 'edited' ? 'generation-provenance-edited' : 'generation-provenance-generated') | i18next }}
+              {{
+                (item.displayState === 'edited' ? 'generation-provenance-edited' : 'generation-provenance-generated')
+                  | i18next
+              }}
             </span>
             @if (item.reviewRequired) {
               <span class="badge text-bg-warning">{{ 'generation-review-required' | i18next }}</span>

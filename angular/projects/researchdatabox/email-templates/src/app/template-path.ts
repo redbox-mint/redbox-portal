@@ -1,1 +1,7 @@
-export { templateSegment, pathSegments, pathParent, templatePathTokenEnd, readTemplatePath } from '@researchdatabox/sails-ng-common';
+export {
+  templateSegment,
+  pathSegments,
+  pathParent,
+  templatePathTokenEnd,
+  readTemplatePath,
+} from '@researchdatabox/sails-ng-common';

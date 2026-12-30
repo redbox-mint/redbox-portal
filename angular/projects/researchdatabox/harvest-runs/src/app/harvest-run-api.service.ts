@@ -153,51 +153,57 @@ export class HarvestRunApiService extends HttpClientService {
 
   public async getStatistics(): Promise<HarvestRunStatistics> {
     await this.waitForInit();
-    const response = await firstValueFrom(this.http.get<MaybeWrapped<HarvestRunStatistics>>(
-      this.apiUrl('/summary'), this.getJsonRequestOptions()
-    ));
+    const response = await firstValueFrom(
+      this.http.get<MaybeWrapped<HarvestRunStatistics>>(this.apiUrl('/summary'), this.getJsonRequestOptions())
+    );
     return this.unwrap(response);
   }
 
   public async listRuns(query: HarvestRunListQuery = {}): Promise<ListApiResponse<HarvestRunSummary>> {
     await this.waitForInit();
-    const response = await firstValueFrom(this.http.get<MaybeWrapped<ListApiResponse<HarvestRunSummary>>>(
-      this.apiUrl(),
-      {
+    const response = await firstValueFrom(
+      this.http.get<MaybeWrapped<ListApiResponse<HarvestRunSummary>>>(this.apiUrl(), {
         ...this.getJsonRequestOptions(),
-        params: this.toHttpParams(query)
-      }
-    ));
+        params: this.toHttpParams(query),
+      })
+    );
     return this.normalizeList(this.unwrap(response));
   }
 
   public async getRun(id: string): Promise<HarvestRunDetail> {
     await this.waitForInit();
-    const response = await firstValueFrom(this.http.get<MaybeWrapped<HarvestRunDetail>>(
-      this.apiUrl(`/${encodeURIComponent(id)}`),
-      this.getJsonRequestOptions()
-    ));
+    const response = await firstValueFrom(
+      this.http.get<MaybeWrapped<HarvestRunDetail>>(
+        this.apiUrl(`/${encodeURIComponent(id)}`),
+        this.getJsonRequestOptions()
+      )
+    );
     return this.unwrap(response);
   }
 
-  public async listRunChunks(id: string, page: number, pageSize: number): Promise<ListApiResponse<HarvestRunChunkSummary>> {
+  public async listRunChunks(
+    id: string,
+    page: number,
+    pageSize: number
+  ): Promise<ListApiResponse<HarvestRunChunkSummary>> {
     await this.waitForInit();
-    const response = await firstValueFrom(this.http.get<MaybeWrapped<ListApiResponse<HarvestRunChunkSummary>>>(
-      this.apiUrl(`/${encodeURIComponent(id)}/chunks`),
-      { ...this.getJsonRequestOptions(), params: this.toHttpParams({ page, pageSize }) }
-    ));
+    const response = await firstValueFrom(
+      this.http.get<MaybeWrapped<ListApiResponse<HarvestRunChunkSummary>>>(
+        this.apiUrl(`/${encodeURIComponent(id)}/chunks`),
+        { ...this.getJsonRequestOptions(), params: this.toHttpParams({ page, pageSize }) }
+      )
+    );
     return this.normalizeList(this.unwrap(response));
   }
 
   public async listRunEvents(id: string, query: HarvestRunEventsQuery = {}): Promise<ListApiResponse<HarvestRunEvent>> {
     await this.waitForInit();
-    const response = await firstValueFrom(this.http.get<MaybeWrapped<ListApiResponse<HarvestRunEvent>>>(
-      this.apiUrl(`/${encodeURIComponent(id)}/events`),
-      {
+    const response = await firstValueFrom(
+      this.http.get<MaybeWrapped<ListApiResponse<HarvestRunEvent>>>(this.apiUrl(`/${encodeURIComponent(id)}/events`), {
         ...this.getJsonRequestOptions(),
-        params: this.toHttpParams(query)
-      }
-    ));
+        params: this.toHttpParams(query),
+      })
+    );
     return this.normalizeList(this.unwrap(response));
   }
 
@@ -208,7 +214,7 @@ export class HarvestRunApiService extends HttpClientService {
   private getJsonRequestOptions(): { responseType: 'json'; observe: 'body'; context: HttpContext } {
     return {
       ...(this.reqOptsJsonBodyOnly as { responseType: 'json'; observe: 'body' }),
-      context: this.httpContext
+      context: this.httpContext,
     };
   }
 
@@ -226,9 +232,9 @@ export class HarvestRunApiService extends HttpClientService {
       summary: {
         numFound: Number(response?.summary?.numFound ?? records.length),
         page: Number(response?.summary?.page ?? 1),
-        start: Number(response?.summary?.start ?? 0)
+        start: Number(response?.summary?.start ?? 0),
       },
-      records
+      records,
     };
   }
 

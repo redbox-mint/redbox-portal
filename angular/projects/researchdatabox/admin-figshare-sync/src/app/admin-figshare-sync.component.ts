@@ -7,7 +7,7 @@ import { QueueTabComponent } from './queue-tab.component';
   selector: 'admin-figshare-sync',
   standalone: true,
   imports: [I18NextPipe, QueueTabComponent],
-  templateUrl: './admin-figshare-sync.component.html'
+  templateUrl: './admin-figshare-sync.component.html',
 })
 export class AdminFigshareSyncComponent extends BaseComponent {
   private readonly translations = inject(TranslationService);

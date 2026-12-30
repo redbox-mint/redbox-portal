@@ -11,8 +11,30 @@ type ContentFormat = 'plain' | 'html';
 
 const pendingHtml = new WeakMap<Definition['component'], { source: string; rendered: string; removals: string[] }>();
 
-const proseTags = ['h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'p', 'br', 'strong', 'b', 'em', 'i', 'u', 's', 'blockquote',
-  'ul', 'ol', 'li', 'a', 'hr', 'code', 'pre'];
+const proseTags = [
+  'h1',
+  'h2',
+  'h3',
+  'h4',
+  'h5',
+  'h6',
+  'p',
+  'br',
+  'strong',
+  'b',
+  'em',
+  'i',
+  'u',
+  's',
+  'blockquote',
+  'ul',
+  'ol',
+  'li',
+  'a',
+  'hr',
+  'code',
+  'pre',
+];
 const proseAttrs = ['href', 'title'];
 const entities: Record<string, string> = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
 const escapeText = (value: string) => value.replace(/[&<>"']/g, match => entities[match]).replace(/\r?\n/g, '<br>');
@@ -21,12 +43,17 @@ function inspectHtml(raw: string) {
   const fragment = document.createElement('template');
   fragment.innerHTML = raw;
   const clean = DOMPurify.sanitize(fragment.content, {
-    ...translationHtmlSanitizerConfig, ALLOWED_TAGS: proseTags, ALLOWED_ATTR: proseAttrs,
-    ADD_TAGS: ['body'], RETURN_DOM_FRAGMENT: true,
+    ...translationHtmlSanitizerConfig,
+    ALLOWED_TAGS: proseTags,
+    ALLOWED_ATTR: proseAttrs,
+    ADD_TAGS: ['body'],
+    RETURN_DOM_FRAGMENT: true,
   });
   const removed = DOMPurify.removed.map(item =>
-    'attribute' in item ? item.attribute?.name + ' on <' + item.from.nodeName.toLowerCase() + '>' :
-      '<' + item.element.nodeName.toLowerCase() + '>');
+    'attribute' in item
+      ? item.attribute?.name + ' on <' + item.from.nodeName.toLowerCase() + '>'
+      : '<' + item.element.nodeName.toLowerCase() + '>'
+  );
   fragment.content.replaceChildren(clean ?? '');
   return { html: fragment.innerHTML, removed: [...new Set(removed)] };
 }
@@ -34,8 +61,10 @@ function inspectHtml(raw: string) {
 function plainSource(html: string): string | undefined {
   const lines = html.replaceAll('<br>', '\n');
   if (lines.includes('<')) return undefined;
-  const text = lines.replace(/&(amp|lt|gt|quot|#39);/g, entity =>
-    Object.keys(entities).find(key => entities[key] === entity) ?? entity);
+  const text = lines.replace(
+    /&(amp|lt|gt|quot|#39);/g,
+    entity => Object.keys(entities).find(key => entities[key] === entity) ?? entity
+  );
   return escapeText(text) === html ? text : undefined;
 }
 
@@ -48,9 +77,16 @@ function plainSource(html: string): string | undefined {
 export class FormConfigContentSettings extends FormConfigSettingsBase implements OnChanges {
   private readonly i18n = inject(TranslationService);
   readonly tools = [
-    ['heading', 'Heading'], ['bold', 'Bold'], ['italic', 'Italic'], ['link', 'Link'],
-    ['bulletList', 'Bulleted list'], ['orderedList', 'Numbered list'], ['blockquote', 'Quote'],
-    ['table', 'Table'], ['undo', 'Undo'], ['redo', 'Redo'],
+    ['heading', 'Heading'],
+    ['bold', 'Bold'],
+    ['italic', 'Italic'],
+    ['link', 'Link'],
+    ['bulletList', 'Bulleted list'],
+    ['orderedList', 'Numbered list'],
+    ['blockquote', 'Quote'],
+    ['table', 'Table'],
+    ['undo', 'Undo'],
+    ['redo', 'Redo'],
   ];
   format: ContentFormat = 'plain';
   source = '';
@@ -61,13 +97,21 @@ export class FormConfigContentSettings extends FormConfigSettingsBase implements
   staticReview = false;
 
   ngOnChanges(changes: SimpleChanges): void {
-    if ((!changes['node'] || changes['node'].previousValue?.definition === this.definition) &&
-        (!changes['item'] || changes['item'].previousValue === changes['item'].currentValue)) return;
+    if (
+      (!changes['node'] || changes['node'].previousValue?.definition === this.definition) &&
+      (!changes['item'] || changes['item'].previousValue === changes['item'].currentValue)
+    )
+      return;
     const stored = this.content;
     const plain = plainSource(stored);
-    this.format = this.translated ? this.config['translationContentFormat'] === 'html' ? 'html' : 'plain' :
-      plain === undefined ? 'html' : 'plain';
-    this.source = this.translated || this.format === 'html' ? stored : plain ?? '';
+    this.format = this.translated
+      ? this.config['translationContentFormat'] === 'html'
+        ? 'html'
+        : 'plain'
+      : plain === undefined
+        ? 'html'
+        : 'plain';
+    this.source = this.translated || this.format === 'html' ? stored : (plain ?? '');
     const pending = pendingHtml.get(this.definition.component);
     if (pending && !this.translated) {
       this.format = 'html';
@@ -80,10 +124,18 @@ export class FormConfigContentSettings extends FormConfigSettingsBase implements
     this.htmlApplied = false;
   }
 
-  get rich() { return this.item.componentClass === 'RichTextEditorComponent'; }
-  get translated() { return this.config['contentIsTranslationCode'] === true; }
-  get templated() { return !!this.config['template']; }
-  get content() { return typeof this.config['content'] === 'string' ? this.config['content'] : ''; }
+  get rich() {
+    return this.item.componentClass === 'RichTextEditorComponent';
+  }
+  get translated() {
+    return this.config['contentIsTranslationCode'] === true;
+  }
+  get templated() {
+    return !!this.config['template'];
+  }
+  get content() {
+    return typeof this.config['content'] === 'string' ? this.config['content'] : '';
+  }
   private get translatedText(): string {
     return this.translations[this.content] ?? this.i18n.t(this.content);
   }
@@ -92,11 +144,21 @@ export class FormConfigContentSettings extends FormConfigSettingsBase implements
     const value = this.translatedText;
     return this.format === 'plain' ? escapeText(value) : inspectHtml(value).html;
   }
-  get toolbar() { return Array.isArray(this.config['toolbar']) ? this.config['toolbar'] as string[] : this.tools.map(([key]) => key); }
-  get extraToolbar() { return this.toolbar.filter(item => !this.tools.some(([key]) => key === item)); }
-  get defaultText() { return typeof this.answer === 'string' ? this.answer : ''; }
+  get toolbar() {
+    return Array.isArray(this.config['toolbar'])
+      ? (this.config['toolbar'] as string[])
+      : this.tools.map(([key]) => key);
+  }
+  get extraToolbar() {
+    return this.toolbar.filter(item => !this.tools.some(([key]) => key === item));
+  }
+  get defaultText() {
+    return typeof this.answer === 'string' ? this.answer : '';
+  }
   get richConfig() {
-    return this.formatReview === undefined ? this.config : { ...this.config, outputFormat: this.formatReview || undefined };
+    return this.formatReview === undefined
+      ? this.config
+      : { ...this.config, outputFormat: this.formatReview || undefined };
   }
 
   setting(key: string, value: unknown): void {
@@ -123,9 +185,10 @@ export class FormConfigContentSettings extends FormConfigSettingsBase implements
     if (this.translated) this.component('translationContentFormat', mode);
     else if (mode === 'plain') {
       const html = inspectHtml(this.source).html.replace(/<br>|<\/p>/gi, '\n');
-      this.editSource(plainSource(this.source) ?? new DOMParser().parseFromString(html, 'text/html').body.textContent?.trimEnd() ?? '');
-    }
-    else this.editSource(escapeText(this.source));
+      this.editSource(
+        plainSource(this.source) ?? new DOMParser().parseFromString(html, 'text/html').body.textContent?.trimEnd() ?? ''
+      );
+    } else this.editSource(escapeText(this.source));
   }
 
   editSource(value: string): void {

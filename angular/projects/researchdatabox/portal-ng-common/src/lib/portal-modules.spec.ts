@@ -27,7 +27,7 @@ import { TranslationService } from './translation.service';
   standalone: false,
   template: `<span>{{ 'key1' | i18next }}</span>
     <input [(ngModel)]="title" />
-    <record-table [dataSource]="source" [columnConfig]="columns" [enableSort]="true" />`
+    <record-table [dataSource]="source" [columnConfig]="columns" [enableSort]="true" />`,
 })
 class LegacyHookComponent {
   title = 'Legacy form';
@@ -37,13 +37,13 @@ class LegacyHookComponent {
     getCurrentPage: () => this.page,
     gotoPage: jasmine.createSpy('gotoPage').and.resolveTo(),
     recordTableAction: jasmine.createSpy('recordTableAction').and.resolveTo(),
-    headerSortChanged: jasmine.createSpy('headerSortChanged')
+    headerSortChanged: jasmine.createSpy('headerSortChanged'),
   };
 }
 
 @Component({
   standalone: false,
-  template: `<span>{{ reportTitle }}</span>`
+  template: `<span>{{ reportTitle }}</span>`,
 })
 class CustomFormReportComponent {
   readonly reports = inject(ReportService);
@@ -56,29 +56,38 @@ class CustomFormReportComponent {
   }
 }
 
-for (const imports of [[RedboxPortalCoreServicesModule], [RedboxPortalCoreModule],
-  [RedboxPortalCoreServicesModule, RedboxPortalCoreModule]]) {
+for (const imports of [
+  [RedboxPortalCoreServicesModule],
+  [RedboxPortalCoreModule],
+  [RedboxPortalCoreServicesModule, RedboxPortalCoreModule],
+]) {
   describe(imports.map(module => module.name).join(' + '), () => {
     it('retains the EJS base URL and CSRF interceptor without blocking roots on translation bootstrap', async () => {
       let finishTranslation!: () => void;
-      const translations = { waitForInit: jasmine.createSpy('waitForInit').and.returnValue(
-        new Promise<void>(resolve => { finishTranslation = resolve; })
-      ) };
+      const translations = {
+        waitForInit: jasmine.createSpy('waitForInit').and.returnValue(
+          new Promise<void>(resolve => {
+            finishTranslation = resolve;
+          })
+        ),
+      };
       TestBed.configureTestingModule({
         imports,
         providers: [
           provideHttpClientTesting(),
           { provide: PlatformLocation, useValue: new MockPlatformLocation({ appBaseHref: '/portal/' }) },
           { provide: ConfigService, useValue: getStubConfigService() },
-          { provide: TranslationService, useValue: translations }
-        ]
+          { provide: TranslationService, useValue: translations },
+        ],
       });
       expect(TestBed.inject(APP_BASE_HREF)).toBe('/portal');
       expect(TestBed.inject(AppConfigService)).toBeTruthy();
       expect(TestBed.inject(LoggerService)).toBeTruthy();
       expect(TestBed.inject(UserService)).toBeTruthy();
       expect(TestBed.inject(UtilityService)).toBeTruthy();
-      expect(TestBed.inject(HTTP_INTERCEPTORS).filter(interceptor => interceptor instanceof CsrfInterceptor).length).toBe(1);
+      expect(
+        TestBed.inject(HTTP_INTERCEPTORS).filter(interceptor => interceptor instanceof CsrfInterceptor).length
+      ).toBe(1);
       const status = TestBed.inject(ApplicationInitStatus);
       expect(translations.waitForInit).not.toHaveBeenCalled();
       expect(status.done).toBeTrue();
@@ -86,9 +95,15 @@ for (const imports of [[RedboxPortalCoreServicesModule], [RedboxPortalCoreModule
       await status.donePromise;
       expect(status.done).toBeTrue();
 
-      TestBed.inject(HttpClient).post('/portal/save', {}, {
-        context: new HttpContext().set(RB_HTTP_INTERCEPTOR_AUTH_CSRF, 'csrf-token')
-      }).subscribe();
+      TestBed.inject(HttpClient)
+        .post(
+          '/portal/save',
+          {},
+          {
+            context: new HttpContext().set(RB_HTTP_INTERCEPTOR_AUTH_CSRF, 'csrf-token'),
+          }
+        )
+        .subscribe();
       const http = TestBed.inject(HttpTestingController);
       const request = http.expectOne('/portal/save');
       expect(request.request.headers.get('X-CSRF-Token')).toBe('csrf-token');
@@ -105,8 +120,8 @@ describe('Optional portal features', () => {
       imports: [RedboxPortalCoreServicesModule],
       providers: [
         { provide: ConfigService, useValue: getStubConfigService() },
-        { provide: TranslationService, useValue: getStubTranslationService() }
-      ]
+        { provide: TranslationService, useValue: getStubTranslationService() },
+      ],
     });
     expect(TestBed.inject(RecordService, null)).toBeNull();
   });
@@ -120,8 +135,8 @@ describe('Optional portal features', () => {
         provideHttpClientTesting(),
         { provide: PlatformLocation, useValue: new MockPlatformLocation({ appBaseHref: '/portal/' }) },
         { provide: ConfigService, useValue: getStubConfigService() },
-        { provide: TranslationService, useValue: getStubTranslationService() }
-      ]
+        { provide: TranslationService, useValue: getStubTranslationService() },
+      ],
     }).compileComponents();
     const fixture = TestBed.createComponent(CustomFormReportComponent);
     const component = fixture.componentInstance;
@@ -144,8 +159,8 @@ describe('Optional portal features', () => {
       imports: [RedboxPortalCoreServicesModule, RedboxPortalRecordsModule, RedboxPortalReportsModule],
       providers: [
         { provide: ConfigService, useValue: getStubConfigService() },
-        { provide: TranslationService, useValue: getStubTranslationService() }
-      ]
+        { provide: TranslationService, useValue: getStubTranslationService() },
+      ],
     });
     expect(TestBed.inject(RecordService)).toBeTruthy();
     expect(TestBed.inject(ReportService)).toBeTruthy();
@@ -160,8 +175,8 @@ describe('Optional portal features', () => {
       providers: [
         provideZonelessChangeDetection(),
         { provide: ConfigService, useValue: getStubConfigService() },
-        { provide: TranslationService, useValue: getStubTranslationService() }
-      ]
+        { provide: TranslationService, useValue: getStubTranslationService() },
+      ],
     }).compileComponents();
     expect(TestBed.inject(RecordService)).toBeTruthy();
     expect(TestBed.inject(ReportService)).toBeTruthy();
@@ -178,8 +193,9 @@ describe('Optional portal features', () => {
     const sort: HTMLButtonElement = fixture.nativeElement.querySelector('header-sort button');
     sort.click();
     expect(fixture.componentInstance.source.headerSortChanged).toHaveBeenCalled();
-    const secondPage: HTMLAnchorElement = [...fixture.nativeElement.querySelectorAll('pagination a')]
-      .find((link: any) => link.textContent.trim() === '2');
+    const secondPage: HTMLAnchorElement = [...fixture.nativeElement.querySelectorAll('pagination a')].find(
+      (link: any) => link.textContent.trim() === '2'
+    );
     secondPage.click();
     expect(fixture.componentInstance.source.gotoPage).toHaveBeenCalledWith(2);
   });

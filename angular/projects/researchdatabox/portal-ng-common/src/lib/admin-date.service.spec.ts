@@ -30,12 +30,18 @@ describe('Admin date display', () => {
   });
 
   it('takes display formats and matching datepicker hints from the portal translations', () => {
-    TestBed.configureTestingModule({ providers: [
-      { provide: TranslationService, useValue: getStubTranslationService({
-        'admin-date-format': 'MM/dd/yyyy', 'admin-date-time-format': 'MM/dd/yyyy HH:mm',
-        'admin-date-placeholder': 'mm/dd/yyyy'
-      }) }
-    ] });
+    TestBed.configureTestingModule({
+      providers: [
+        {
+          provide: TranslationService,
+          useValue: getStubTranslationService({
+            'admin-date-format': 'MM/dd/yyyy',
+            'admin-date-time-format': 'MM/dd/yyyy HH:mm',
+            'admin-date-placeholder': 'mm/dd/yyyy',
+          }),
+        },
+      ],
+    });
     const dates = TestBed.inject(AdminDateService);
     expect(dates.format('2026-11-05T18:36:00Z', false, 'UTC')).toBe('11/05/2026 18:36');
     expect(dates.format('2026-11-05T18:36:00Z', false, 'UTC', true)).toMatch(/^11\/05\/2026 18:36 (UTC|GMT)$/);

@@ -4,15 +4,23 @@ import { createFormAndWaitForReady, createTestbedModule } from '../helpers.spec'
 import { SimpleInputComponent } from './simple-input.component';
 import { TextAreaComponent } from './text-area.component';
 
-const config: FormConfigFrame = { name: 'native-label-state', componentDefinitions: [{
-  name: 'title', component: { class: 'SimpleInputComponent', config: { type: 'text' } },
-  model: { class: 'SimpleInputModel', config: { value: 'preserved', validators: [{ class: 'required' }] } },
-  layout: { class: 'DefaultLayout', config: { label: 'Title' } },
-}, {
-  name: 'notes', component: { class: 'TextAreaComponent', config: { rows: 1, cols: 20 } },
-  model: { class: 'TextAreaModel', config: { value: '' } },
-  layout: { class: 'InlineLayout', config: { label: 'Notes' } },
-}] };
+const config: FormConfigFrame = {
+  name: 'native-label-state',
+  componentDefinitions: [
+    {
+      name: 'title',
+      component: { class: 'SimpleInputComponent', config: { type: 'text' } },
+      model: { class: 'SimpleInputModel', config: { value: 'preserved', validators: [{ class: 'required' }] } },
+      layout: { class: 'DefaultLayout', config: { label: 'Title' } },
+    },
+    {
+      name: 'notes',
+      component: { class: 'TextAreaComponent', config: { rows: 1, cols: 20 } },
+      model: { class: 'TextAreaModel', config: { value: '' } },
+      layout: { class: 'InlineLayout', config: { label: 'Notes' } },
+    },
+  ],
+};
 
 describe('Native labels and form state', () => {
   beforeEach(async () => {
@@ -21,7 +29,9 @@ describe('Native labels and form state', () => {
 
   it('keeps label association in sync with dynamic input type', async () => {
     const { fixture, formComponent } = await createFormAndWaitForReady(structuredClone(config));
-    const field: SimpleInputComponent = fixture.debugElement.query(By.directive(SimpleInputComponent)).componentInstance;
+    const field: SimpleInputComponent = fixture.debugElement.query(
+      By.directive(SimpleInputComponent)
+    ).componentInstance;
     const root: HTMLElement = fixture.nativeElement;
     const input = root.querySelector('input')!;
     const label = root.querySelector('label')!;
@@ -72,7 +82,9 @@ describe('Native labels and form state', () => {
     const reloaded = await createFormAndWaitForReady(structuredClone(config));
     const reloadedRoot: HTMLElement = reloaded.fixture.nativeElement;
     expect(reloadedRoot.querySelector('textarea')!.id).not.toBe(id);
-    expect(reloadedRoot.querySelector<HTMLLabelElement>('.rb-form-inline-label')!.control).toBe(reloadedRoot.querySelector('textarea'));
+    expect(reloadedRoot.querySelector<HTMLLabelElement>('.rb-form-inline-label')!.control).toBe(
+      reloadedRoot.querySelector('textarea')
+    );
     expect(reloaded.formComponent.form?.getRawValue()).toEqual(value);
     expect(reloaded.formComponent.form?.pristine).toBeTrue();
     expect(reloaded.formComponent.form?.untouched).toBeTrue();
@@ -81,12 +93,15 @@ describe('Native labels and form state', () => {
   it('focuses an initially hidden input after its type becomes text', async () => {
     const hiddenConfig = structuredClone(config);
     hiddenConfig.componentDefinitions![0] = {
-      name: 'title', component: { class: 'SimpleInputComponent', config: { type: 'hidden' } },
+      name: 'title',
+      component: { class: 'SimpleInputComponent', config: { type: 'hidden' } },
       model: { class: 'SimpleInputModel', config: { value: 'preserved' } },
       layout: { class: 'InlineLayout', config: { label: 'Title' } },
     };
     const { fixture } = await createFormAndWaitForReady(hiddenConfig);
-    const field: SimpleInputComponent = fixture.debugElement.query(By.directive(SimpleInputComponent)).componentInstance;
+    const field: SimpleInputComponent = fixture.debugElement.query(
+      By.directive(SimpleInputComponent)
+    ).componentInstance;
     const root: HTMLElement = fixture.nativeElement;
     const input = root.querySelector('input')!;
     const label = root.querySelector('label')!;

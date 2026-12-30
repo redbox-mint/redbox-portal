@@ -1,7 +1,10 @@
 import { afterEveryRender, AfterRenderRef, Injector, inject } from '@angular/core';
 import { FormComponentEventBus } from './form-component-event-bus.service';
 import { createFieldUIAttributeChangedEvent } from './form-component-event.types';
-import { FormComponentEventBaseProducerConsumer, FormComponentEventBindingOptions } from './form-component-base-event-producer-consumer';
+import {
+  FormComponentEventBaseProducerConsumer,
+  FormComponentEventBindingOptions,
+} from './form-component-base-event-producer-consumer';
 
 /**
  * Snapshot of UI-bound attributes from component config.
@@ -15,7 +18,7 @@ export interface UIAttributeSnapshot {
 const DEFAULT_UI_SNAPSHOT: Readonly<UIAttributeSnapshot> = Object.freeze({
   visible: true,
   readonly: false,
-  disabled: false
+  disabled: false,
 });
 
 /**
@@ -90,13 +93,16 @@ export class FormComponentUIAttributeChangeEventProducer extends FormComponentEv
     this.previousSnapshot = this.snapshotUIAttributes();
 
     // After every render cycle, re-snapshot and publish if changed.
-    this.afterRenderRef = afterEveryRender(() => {
-      const current = this.snapshotUIAttributes();
-      if (!this.snapshotsEqual(current, this.previousSnapshot)) {
-        this.previousSnapshot = current;
-        this.publishUIAttributeChanged(current);
-      }
-    }, { injector: this.injector });
+    this.afterRenderRef = afterEveryRender(
+      () => {
+        const current = this.snapshotUIAttributes();
+        if (!this.snapshotsEqual(current, this.previousSnapshot)) {
+          this.previousSnapshot = current;
+          this.publishUIAttributeChanged(current);
+        }
+      },
+      { injector: this.injector }
+    );
   }
 
   /**
@@ -120,7 +126,7 @@ export class FormComponentUIAttributeChangeEventProducer extends FormComponentEv
     return {
       visible: config?.visible ?? true,
       readonly: config?.readonly ?? false,
-      disabled: config?.disabled ?? false
+      disabled: config?.disabled ?? false,
     };
   }
 
@@ -128,9 +134,7 @@ export class FormComponentUIAttributeChangeEventProducer extends FormComponentEv
    * Value-equality check for two snapshots.
    */
   private snapshotsEqual(a: UIAttributeSnapshot, b: UIAttributeSnapshot): boolean {
-    return a.visible === b.visible &&
-      a.readonly === b.readonly &&
-      a.disabled === b.disabled;
+    return a.visible === b.visible && a.readonly === b.readonly && a.disabled === b.disabled;
   }
 
   /**
@@ -146,14 +150,14 @@ export class FormComponentUIAttributeChangeEventProducer extends FormComponentEv
     const baseEvent = createFieldUIAttributeChangedEvent({
       fieldId,
       meta: { ...snapshot },
-      sourceId: '*'
+      sourceId: '*',
     });
     this.eventBus.publish(baseEvent);
 
     const scopedEvent = createFieldUIAttributeChangedEvent({
       fieldId,
       meta: { ...snapshot },
-      sourceId: fieldId
+      sourceId: fieldId,
     });
     this.eventBus.scoped(fieldId).publish(scopedEvent);
   }

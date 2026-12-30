@@ -3,10 +3,21 @@ import { APP_BASE_HREF } from '@angular/common';
 import { FormBuilder, ReactiveFormsModule } from '@angular/forms';
 import { HttpErrorResponse } from '@angular/common/http';
 import { LocalAuthComponent } from './local-auth.component';
-import { UtilityService, LoggerService, UserService, TranslationService, ConfigService, I18NextPipe } from '@researchdatabox/portal-ng-common';
-import { getStubConfigService, getStubTranslationService, getStubUserService } from '../../../portal-ng-common/src/lib/helper.spec';
+import {
+  UtilityService,
+  LoggerService,
+  UserService,
+  TranslationService,
+  ConfigService,
+  I18NextPipe,
+} from '@researchdatabox/portal-ng-common';
+import {
+  getStubConfigService,
+  getStubTranslationService,
+  getStubUserService,
+} from '../../../portal-ng-common/src/lib/helper.spec';
 
-let configService:any;
+let configService: any;
 let userService: any;
 let translationService: any;
 const username = 'testUser';
@@ -19,31 +30,29 @@ describe('LocalAuthComponent', () => {
     translationService = getStubTranslationService();
     userService = getStubUserService(username, password);
     await TestBed.configureTestingModule({
-      declarations: [
-        LocalAuthComponent
-      ],
+      declarations: [LocalAuthComponent],
       imports: [ReactiveFormsModule, I18NextPipe],
       providers: [
         FormBuilder,
         {
           provide: APP_BASE_HREF,
-          useValue: 'base'
+          useValue: 'base',
         },
         LoggerService,
         UtilityService,
         {
           provide: TranslationService,
-          useValue: translationService
+          useValue: translationService,
         },
         {
           provide: ConfigService,
-          useValue: configService
+          useValue: configService,
         },
         {
           provide: UserService,
-          useValue: userService
-        }
-      ]
+          useValue: userService,
+        },
+      ],
     }).compileComponents();
     TestBed.inject(FormBuilder);
     TestBed.inject(LoggerService);
@@ -60,11 +69,12 @@ describe('LocalAuthComponent', () => {
         component.form.setValue({ username, password });
         component.window = { location: { href: '' } };
         const detail = 'The login could not be completed.';
-        userService.loginLocal = jasmine.createSpy('loginLocal').and.rejectWith(new HttpErrorResponse({
-          status,
-          error: envelope === 'v1' ? { message: detail }
-            : envelope === 'v2' ? { errors: [{ detail }] } : null,
-        }));
+        userService.loginLocal = jasmine.createSpy('loginLocal').and.rejectWith(
+          new HttpErrorResponse({
+            status,
+            error: envelope === 'v1' ? { message: detail } : envelope === 'v2' ? { errors: [{ detail }] } : null,
+          })
+        );
         try {
           await component.onLogin({ preventDefault() {} });
           fixture.detectChanges();
@@ -94,23 +104,23 @@ describe('LocalAuthComponent', () => {
     expect(fixture.nativeElement.querySelector('#username')).toBeTruthy();
     expect(fixture.nativeElement.querySelector('#password')).toBeTruthy();
     // test login message
-    app.form.setValue({'username': '', 'password': ''});
+    app.form.setValue({ username: '', password: '' });
     expect(app.loginMessage).toEqual('Please provide a username.');
-    app.form.setValue({'username': username, 'password': ''});
+    app.form.setValue({ username: username, password: '' });
     expect(app.loginMessage).toEqual('Please provide a password.');
-    const event = { preventDefault: function() {}};
+    const event = { preventDefault: function () {} };
     app.window = { location: { href: '' } };
     // test login suppression
     await app.onLogin(event);
     expect(app.isLoginDisabled).toBeTruthy();
     // test invalid login
-    app.form.setValue({'username': username, 'password': 'wrong-password'});
+    app.form.setValue({ username: username, password: 'wrong-password' });
     await app.onLogin(event);
     expect(app.loginResult.user).toBeNull();
     expect(app.loginMessage).toEqual(userService.loginResult.message);
     expect(app.window.location.href).toEqual('');
     // test valid login
-    app.form.setValue({'username': username, 'password': password});
+    app.form.setValue({ username: username, password: password });
     await app.onLogin(event);
     expect(app.loginResult.user).toBeTruthy();
     expect(app.window.location.href).toEqual(userService.loginResult.url);

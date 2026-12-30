@@ -16,32 +16,68 @@ import { ValidationErrors } from '@angular/forms';
 describe('View mode editing prompts', () => {
   beforeEach(async () => {
     await createTestbedModule({
-      declarations: { ContentComponent, SimpleInputComponent, SaveButtonComponent, DeleteButtonComponent,
-        ValidationSummaryFieldComponent, SuggestedValidationSummaryFieldComponent },
+      declarations: {
+        ContentComponent,
+        SimpleInputComponent,
+        SaveButtonComponent,
+        DeleteButtonComponent,
+        ValidationSummaryFieldComponent,
+        SuggestedValidationSummaryFieldComponent,
+      },
       providers: { ConfirmationDialogService },
     });
   });
 
   for (const layout of ['DefaultLayout', 'InlineLayout'] as const) {
     it(`loads invalid records in view first with ${layout} and restores hard and suggested prompts in edit`, async () => {
-      const { fixture, formComponent } = await createFormAndWaitForReady({
-        name: 'view-first', enabledValidationGroups: ['all'],
-        validationGroups: {
-          all: { description: 'Hard validation', initialMembership: 'all' },
-          recommended: { description: 'Recommendations', initialMembership: 'none' },
+      const { fixture, formComponent } = await createFormAndWaitForReady(
+        {
+          name: 'view-first',
+          enabledValidationGroups: ['all'],
+          validationGroups: {
+            all: { description: 'Hard validation', initialMembership: 'all' },
+            recommended: { description: 'Recommendations', initialMembership: 'none' },
+          },
+          componentDefinitions: [
+            {
+              name: 'answer',
+              model: {
+                class: 'SimpleInputModel',
+                config: {
+                  value: '',
+                  validators: [{ class: 'required' }],
+                },
+              },
+              component: { class: 'SimpleInputComponent' },
+              layout: { class: layout },
+            },
+            {
+              name: 'recommended',
+              model: {
+                class: 'SimpleInputModel',
+                config: {
+                  value: '',
+                  validators: [{ class: 'required', groups: { include: ['recommended'], exclude: ['all'] } }],
+                },
+              },
+              component: { class: 'SimpleInputComponent' },
+            },
+            { name: 'summary', component: { class: 'ValidationSummaryComponent' } },
+            {
+              name: 'suggestions',
+              component: {
+                class: 'SuggestedValidationSummaryComponent',
+                config: { enabledValidationGroups: ['recommended'] },
+              },
+            },
+            {
+              name: 'save',
+              component: { class: 'SaveButtonComponent', config: { targetStep: 'next', forceSave: true } },
+            },
+          ],
         },
-        componentDefinitions: [
-          { name: 'answer', model: { class: 'SimpleInputModel', config: {
-            value: '', validators: [{ class: 'required' }],
-          } }, component: { class: 'SimpleInputComponent' }, layout: { class: layout } },
-          { name: 'recommended', model: { class: 'SimpleInputModel', config: {
-            value: '', validators: [{ class: 'required', groups: { include: ['recommended'], exclude: ['all'] } }],
-          } }, component: { class: 'SimpleInputComponent' } },
-          { name: 'summary', component: { class: 'ValidationSummaryComponent' } },
-          { name: 'suggestions', component: { class: 'SuggestedValidationSummaryComponent', config: { enabledValidationGroups: ['recommended'] } } },
-          { name: 'save', component: { class: 'SaveButtonComponent', config: { targetStep: 'next', forceSave: true } } },
-        ],
-      }, { editMode: false });
+        { editMode: false }
+      );
       const element: HTMLElement = fixture.nativeElement;
       const control = formComponent.form!.get('answer')!;
       const errors = control.errors;
@@ -77,18 +113,36 @@ describe('View mode editing prompts', () => {
     });
 
     it(`keeps custom before/after template hooks using ${layout} free of view-mode errors`, async () => {
-      TestBed.overrideComponent(SimpleInputComponent, { set: { template: `
+      TestBed.overrideComponent(SimpleInputComponent, {
+        set: {
+          template: `
         <ng-container *ngTemplateOutlet="getTemplateRef('before')"/>
         <span class="custom-answer">{{ model?.formControl?.value }}</span>
         <ng-container *ngTemplateOutlet="getTemplateRef('after')"/>
-      ` } });
-      const { fixture, formComponent } = await createFormAndWaitForReady({
-        name: 'custom-hooks', enabledValidationGroups: ['all'], componentDefinitions: [{
-          name: 'answer', model: { class: 'SimpleInputModel', config: {
-            value: 'kept', validators: [{ class: 'minLength', config: { minLength: 10 } }],
-          } }, component: { class: 'SimpleInputComponent' }, layout: { class: layout, config: { label: 'Answer' } },
-        }],
-      }, { editMode: false });
+      `,
+        },
+      });
+      const { fixture, formComponent } = await createFormAndWaitForReady(
+        {
+          name: 'custom-hooks',
+          enabledValidationGroups: ['all'],
+          componentDefinitions: [
+            {
+              name: 'answer',
+              model: {
+                class: 'SimpleInputModel',
+                config: {
+                  value: 'kept',
+                  validators: [{ class: 'minLength', config: { minLength: 10 } }],
+                },
+              },
+              component: { class: 'SimpleInputComponent' },
+              layout: { class: layout, config: { label: 'Answer' } },
+            },
+          ],
+        },
+        { editMode: false }
+      );
       const element: HTMLElement = fixture.nativeElement;
       expect(element.querySelector('.custom-answer')?.textContent).toBe('kept');
       formComponent.form!.get('answer')!.markAsTouched();
@@ -97,7 +151,8 @@ describe('View mode editing prompts', () => {
       fixture.detectChanges();
       await fixture.whenStable();
       expect(element.querySelector('redbox-field-error-summary .rb-form-field-error-summary__primary')).not.toBeNull();
-      const fieldLayout = formComponent.componentDefArr[0].layout as DefaultLayoutComponent<string> | InlineLayoutComponent<string>;
+      const fieldLayout = formComponent.componentDefArr[0].layout as
+        DefaultLayoutComponent<string> | InlineLayoutComponent<string>;
       fieldLayout.setProperty('visible', false);
       fixture.detectChanges();
       expect(element.querySelector('redbox-field-error-summary')).toBeNull();
@@ -112,16 +167,29 @@ describe('View mode editing prompts', () => {
 
     it(`retains invalid answers while hiding ${layout} errors, summary and Save in view mode`, async () => {
       const config: FormConfigFrame = {
-        name: 'mode-test', enabledValidationGroups: ['submit'],
+        name: 'mode-test',
+        enabledValidationGroups: ['submit'],
         componentDefinitions: [
-          { name: 'answer', model: { class: 'SimpleInputModel', config: {
-            value: 'retained answer', validators: [{ class: 'minLength', config: { minLength: 30 } }],
-          } }, component: { class: 'SimpleInputComponent' }, layout: { class: layout, config: { label: 'Answer' } } },
+          {
+            name: 'answer',
+            model: {
+              class: 'SimpleInputModel',
+              config: {
+                value: 'retained answer',
+                validators: [{ class: 'minLength', config: { minLength: 30 } }],
+              },
+            },
+            component: { class: 'SimpleInputComponent' },
+            layout: { class: layout, config: { label: 'Answer' } },
+          },
           { name: 'summary', component: { class: 'ValidationSummaryComponent', config: { showWhenValid: true } } },
           { name: 'save', component: { class: 'SaveButtonComponent', config: { targetStep: 'next' } } },
           { name: 'delete', component: { class: 'DeleteButtonComponent', config: { confirmationMessage: 'Delete?' } } },
           { name: 'content', component: { class: 'ContentComponent', config: { content: 'Visible content' } } },
-          { name: 'suggestions', component: { class: 'SuggestedValidationSummaryComponent', config: { showWhenValid: true } } },
+          {
+            name: 'suggestions',
+            component: { class: 'SuggestedValidationSummaryComponent', config: { showWhenValid: true } },
+          },
         ],
       };
       const { fixture, formComponent } = await createFormAndWaitForReady(config, { oid: 'mode-test', editMode: true });
@@ -144,7 +212,11 @@ describe('View mode editing prompts', () => {
       fixture.detectChanges();
       await fixture.whenStable();
       expect(element.querySelector('.rb-form-content')).toBeNull();
-      expect(element.querySelector('.validation-summary, .suggested-validation-summary, .alert-info, redbox-field-error-summary')).toBeNull();
+      expect(
+        element.querySelector(
+          '.validation-summary, .suggested-validation-summary, .alert-info, redbox-field-error-summary'
+        )
+      ).toBeNull();
       expect(element.querySelector('.rb-form-save-button')).toBeNull();
       expect(element.querySelector('.rb-form-delete-button')).not.toBeNull();
       const bus = TestBed.inject(FormComponentEventBus);
@@ -168,11 +240,21 @@ describe('View mode editing prompts', () => {
   }
 
   it('blocks Save in view mode while retaining confirmed Delete and edit-mode actions', async () => {
-    const { fixture, formComponent } = await createFormAndWaitForReady({ name: 'valid-actions', componentDefinitions: [
-      { name: 'save', component: { class: 'SaveButtonComponent', config: { targetStep: 'next' } } },
-      { name: 'delete', component: { class: 'DeleteButtonComponent', config: { confirmationMessage: 'Delete?' } } },
-      { name: 'answer', model: { class: 'SimpleInputModel', config: { value: 'valid answer' } }, component: { class: 'SimpleInputComponent' } },
-    ] }, { oid: 'valid-actions', editMode: true });
+    const { fixture, formComponent } = await createFormAndWaitForReady(
+      {
+        name: 'valid-actions',
+        componentDefinitions: [
+          { name: 'save', component: { class: 'SaveButtonComponent', config: { targetStep: 'next' } } },
+          { name: 'delete', component: { class: 'DeleteButtonComponent', config: { confirmationMessage: 'Delete?' } } },
+          {
+            name: 'answer',
+            model: { class: 'SimpleInputModel', config: { value: 'valid answer' } },
+            component: { class: 'SimpleInputComponent' },
+          },
+        ],
+      },
+      { oid: 'valid-actions', editMode: true }
+    );
     expect(formComponent.form!.valid).toBeTrue();
     expect(fixture.nativeElement.querySelectorAll('button:not([disabled])').length).toBe(2);
     const save = formComponent.componentDefArr[0].component as SaveButtonComponent;
@@ -182,7 +264,9 @@ describe('View mode editing prompts', () => {
     formComponent.editMode.set(false);
     fixture.detectChanges();
     expect(fixture.nativeElement.querySelector('.rb-form-save-button')).toBeNull();
-    expect((fixture.nativeElement.querySelector('.rb-form-delete-button button') as HTMLButtonElement | null)?.disabled).toBeFalse();
+    expect(
+      (fixture.nativeElement.querySelector('.rb-form-delete-button button') as HTMLButtonElement | null)?.disabled
+    ).toBeFalse();
     await save.save();
     expect(publish).not.toHaveBeenCalled();
     expect(confirm).not.toHaveBeenCalled();
@@ -200,17 +284,33 @@ describe('View mode editing prompts', () => {
   });
 
   it('retains an in-flight validator, dirty/touched state and answers across mode switches', async () => {
-    const { fixture, formComponent } = await createFormAndWaitForReady({
-      name: 'pending-mode', componentDefinitions: [
-        { name: 'answer', model: { class: 'SimpleInputModel', config: { value: 'answer' } }, component: { class: 'SimpleInputComponent' } },
-        { name: 'save', component: { class: 'SaveButtonComponent', config: { targetStep: 'next', forceSave: true } } },
-      ],
-    }, { editMode: true });
+    const { fixture, formComponent } = await createFormAndWaitForReady(
+      {
+        name: 'pending-mode',
+        componentDefinitions: [
+          {
+            name: 'answer',
+            model: { class: 'SimpleInputModel', config: { value: 'answer' } },
+            component: { class: 'SimpleInputComponent' },
+          },
+          {
+            name: 'save',
+            component: { class: 'SaveButtonComponent', config: { targetStep: 'next', forceSave: true } },
+          },
+        ],
+      },
+      { editMode: true }
+    );
     const control = formComponent.form!.get('answer')!;
     const save = formComponent.componentDefArr[1].component as SaveButtonComponent;
     const publish = spyOn(TestBed.inject(FormComponentEventBus), 'publish').and.callThrough();
     let resolve!: (errors: ValidationErrors | null) => void;
-    control.setAsyncValidators(() => new Promise<ValidationErrors | null>(done => { resolve = done; }));
+    control.setAsyncValidators(
+      () =>
+        new Promise<ValidationErrors | null>(done => {
+          resolve = done;
+        })
+    );
     const validator = control.asyncValidator;
     control.markAsDirty();
     control.markAsTouched();
@@ -239,30 +339,54 @@ describe('View mode editing prompts', () => {
   });
 
   it('keeps configured hidden Save and summary components hidden after returning to edit', async () => {
-    const { fixture, formComponent } = await createFormAndWaitForReady({
-      name: 'hidden-mode', componentDefinitions: [
-        { name: 'save', component: { class: 'SaveButtonComponent', config: { visible: false, targetStep: 'next' } } },
-        { name: 'summary', component: { class: 'ValidationSummaryComponent', config: { visible: false, showWhenValid: true } } },
-        { name: 'suggestions', component: { class: 'SuggestedValidationSummaryComponent', config: { visible: false, showWhenValid: true } } },
-      ],
-    }, { editMode: false });
+    const { fixture, formComponent } = await createFormAndWaitForReady(
+      {
+        name: 'hidden-mode',
+        componentDefinitions: [
+          { name: 'save', component: { class: 'SaveButtonComponent', config: { visible: false, targetStep: 'next' } } },
+          {
+            name: 'summary',
+            component: { class: 'ValidationSummaryComponent', config: { visible: false, showWhenValid: true } },
+          },
+          {
+            name: 'suggestions',
+            component: {
+              class: 'SuggestedValidationSummaryComponent',
+              config: { visible: false, showWhenValid: true },
+            },
+          },
+        ],
+      },
+      { editMode: false }
+    );
     for (const editMode of [true, false, true]) {
       formComponent.editMode.set(editMode);
       fixture.detectChanges();
       await fixture.whenStable();
       expect(fixture.nativeElement.querySelector('.rb-form-save-button')).toBeNull();
       for (const selector of ['redbox-validation-summary-field', 'redbox-suggested-validation-summary-field']) {
-        const wrapper = (fixture.nativeElement.querySelector(selector) as HTMLElement).closest('redbox-form-base-wrapper')!;
+        const wrapper = (fixture.nativeElement.querySelector(selector) as HTMLElement).closest(
+          'redbox-form-base-wrapper'
+        )!;
         expect(getComputedStyle(wrapper).display).toBe('none');
       }
     }
   });
 
   it('hides even the configured valid summary banner in view mode', async () => {
-    const { fixture, formComponent } = await createFormAndWaitForReady({ name: 'valid-view', componentDefinitions: [
-      { name: 'summary', component: { class: 'ValidationSummaryComponent', config: { showWhenValid: true } } },
-      { name: 'suggestions', component: { class: 'SuggestedValidationSummaryComponent', config: { showWhenValid: true } } },
-    ] }, { editMode: false });
+    const { fixture, formComponent } = await createFormAndWaitForReady(
+      {
+        name: 'valid-view',
+        componentDefinitions: [
+          { name: 'summary', component: { class: 'ValidationSummaryComponent', config: { showWhenValid: true } } },
+          {
+            name: 'suggestions',
+            component: { class: 'SuggestedValidationSummaryComponent', config: { showWhenValid: true } },
+          },
+        ],
+      },
+      { editMode: false }
+    );
     expect(fixture.nativeElement.querySelector('[role="alert"]')).toBeNull();
     formComponent.editMode.set(true);
     fixture.detectChanges();

@@ -1,4 +1,9 @@
-import { allowsFormMode, formVisibilityAccess, formVisibilityBinding, widensFormVisibility } from '@researchdatabox/sails-ng-common';
+import {
+  allowsFormMode,
+  formVisibilityAccess,
+  formVisibilityBinding,
+  widensFormVisibility,
+} from '@researchdatabox/sails-ng-common';
 import { containing, emptiesGroup, project, writeLists, type ListChange } from './form-config-arrangement';
 import { flatten, isObject, json, outline, type Definition, type Draft, type Node } from './form-config-draft';
 import { applyFormValidatorReferences, formValidatorReferences } from './form-config-form-validator-references';
@@ -18,8 +23,12 @@ export function standardDisplayLabel(override: unknown): string | undefined {
 }
 
 export function canKeepHiddenNumber(definition: Definition): boolean {
-  return definition.component.class === 'SimpleInputComponent' && definition.component.config?.['type'] === 'number' &&
-    definition.model?.class === 'SimpleInputModel' && !definition.expressions?.length;
+  return (
+    definition.component.class === 'SimpleInputComponent' &&
+    definition.component.config?.['type'] === 'number' &&
+    definition.model?.class === 'SimpleInputModel' &&
+    !definition.expressions?.length
+  );
 }
 
 function ancestors(node: Node): Definition[] {
@@ -33,13 +42,21 @@ function path(node: Node, definition = node.definition): string | undefined {
 }
 
 function viewAccess(node: Node, definition: Definition): string {
-  return formVisibilityAccess([...ancestors(node), definition].map(part => ({
-    ...part, constraints: { ...part.constraints, denyModes: allowsFormMode(part.constraints, 'view') ? ['edit'] : ['edit', 'view'] },
-  })));
+  return formVisibilityAccess(
+    [...ancestors(node), definition].map(part => ({
+      ...part,
+      constraints: {
+        ...part.constraints,
+        denyModes: allowsFormMode(part.constraints, 'view') ? ['edit'] : ['edit', 'view'],
+      },
+    }))
+  );
 }
 
 function belowUnsupportedContainer(node: Node): boolean {
-  return ancestors(node).some(part => ['ReusableComponent', 'QuestionTreeComponent', 'RepeatableComponent'].includes(part.component.class));
+  return ancestors(node).some(part =>
+    ['ReusableComponent', 'QuestionTreeComponent', 'RepeatableComponent'].includes(part.component.class)
+  );
 }
 
 export function repeatableModeIssue(node: Node): string | undefined {
@@ -53,9 +70,11 @@ export function repeatableModeIssue(node: Node): string | undefined {
 export function splittableField(definition: Definition): boolean {
   if (!definition.name || !definition.model || definition.overrides?.reusableFormName) return false;
   const type = definition.component.config?.['type'];
-  return definition.component.class === 'TextAreaComponent' ||
-    definition.component.class === 'SimpleInputComponent' &&
-      (type === undefined || ['text', 'number', 'email', 'tel', 'url'].includes(String(type)));
+  return (
+    definition.component.class === 'TextAreaComponent' ||
+    (definition.component.class === 'SimpleInputComponent' &&
+      (type === undefined || ['text', 'number', 'email', 'tel', 'url'].includes(String(type))))
+  );
 }
 
 export function splitModePair(node: Node, display: ViewDisplay): { edit: Definition; view: Definition } | string {
@@ -67,7 +86,10 @@ export function splitModePair(node: Node, display: ViewDisplay): { edit: Definit
     return 'Choose a saved Text input or Text area field outside shared and repeating fields.';
   if (!lineage.every(part => allowsFormMode(part.constraints, 'edit') && allowsFormMode(part.constraints, 'view')))
     return 'Splitting would add View access to a field that is unavailable in one of the two modes.';
-  if (definition.overrides?.formModeClasses?.view !== undefined || definition.overrides?.formModeClasses?.edit !== undefined)
+  if (
+    definition.overrides?.formModeClasses?.view !== undefined ||
+    definition.overrides?.formModeClasses?.edit !== undefined
+  )
     return 'This field already has a separate presentation. Review it in Advanced.';
   if (lineage.some(part => part.component.config?.['visible'] === false || part.layout?.config?.visible === false))
     return 'A separate View display could expose this hidden answer. Review visibility before splitting.';
@@ -85,9 +107,16 @@ export function splitModePair(node: Node, display: ViewDisplay): { edit: Definit
     (view.component.config ??= {})['visible'] = false;
     if (view.layout) (view.layout.config ??= {}).visible = false;
   }
-  view.overrides = { ...view.overrides, formModeClasses: { ...view.overrides?.formModeClasses,
-    view: display === 'hidden-number' ? { component: 'SimpleInputComponent' } :
-      { component: 'ContentComponent', template: viewDisplays[display].template } } };
+  view.overrides = {
+    ...view.overrides,
+    formModeClasses: {
+      ...view.overrides?.formModeClasses,
+      view:
+        display === 'hidden-number'
+          ? { component: 'SimpleInputComponent' }
+          : { component: 'ContentComponent', template: viewDisplays[display].template },
+    },
+  };
   if (widensFormVisibility(viewAccess(node, definition), viewAccess(node, view)))
     return 'The proposed View display would widen access to this answer.';
   return { edit, view };
@@ -95,13 +124,25 @@ export function splitModePair(node: Node, display: ViewDisplay): { edit: Definit
 
 export function viewRemovalSettings(definition: Definition, wholeField: boolean): string[] {
   const override = definition.overrides?.formModeClasses?.view;
-  const names: Record<string, string> = { component: 'View presentation', template: 'View template', model: 'View model', layout: 'View layout' };
-  const settings = isObject(override) ? Object.keys(override).map(key => names[key] ?? 'Additional View setting “' + key + '”') :
-    override !== undefined ? ['Unrecognised View override'] : [];
+  const names: Record<string, string> = {
+    component: 'View presentation',
+    template: 'View template',
+    model: 'View model',
+    layout: 'View layout',
+  };
+  const settings = isObject(override)
+    ? Object.keys(override).map(key => names[key] ?? 'Additional View setting “' + key + '”')
+    : override !== undefined
+      ? ['Unrecognised View override']
+      : [];
   if (wholeField) {
     const fieldNames: Record<string, string> = {
-      name: 'View field definition', component: 'View field settings', model: 'View answer and validator settings',
-      layout: 'View layout and label', constraints: 'View access restrictions', expressions: 'View Rules',
+      name: 'View field definition',
+      component: 'View field settings',
+      model: 'View answer and validator settings',
+      layout: 'View layout and label',
+      constraints: 'View access restrictions',
+      expressions: 'View Rules',
       overrides: 'Other View overrides',
     };
     for (const key of Object.keys(definition)) {
@@ -136,27 +177,41 @@ export function standardView(edit: Node, view?: Node): Definition | string {
   if (widensFormVisibility(viewAccess(view ?? edit, original), viewAccess(edit, candidate)))
     return 'The standard View could expose this answer to different roles or modes. Review visibility before switching.';
   if (!view) {
-    if (!edit.siblings || belowUnsupportedContainer(edit) || !edit.definition.overrides?.formModeClasses ||
-        !Object.hasOwn(edit.definition.overrides.formModeClasses, 'view') ||
-        !['edit', 'view'].every(mode => allowsFormMode(edit.definition.constraints, mode)))
+    if (
+      !edit.siblings ||
+      belowUnsupportedContainer(edit) ||
+      !edit.definition.overrides?.formModeClasses ||
+      !Object.hasOwn(edit.definition.overrides.formModeClasses, 'view') ||
+      !['edit', 'view'].every(mode => allowsFormMode(edit.definition.constraints, mode))
+    )
       return 'A standard View can only replace the View override on an all-mode field.';
     const override = original.overrides?.formModeClasses?.view;
-    if (!isObject(override) || !standardDisplayLabel({ component: override['component'], template: override['template'] }) ||
-      !splittableField(candidate) || edit.definition.overrides?.formModeClasses.edit !== undefined)
+    if (
+      !isObject(override) ||
+      !standardDisplayLabel({ component: override['component'], template: override['template'] }) ||
+      !splittableField(candidate) ||
+      edit.definition.overrides?.formModeClasses.edit !== undefined
+    )
       return 'This field has its own presentation. Review the display in Advanced.';
     return candidate;
   }
   if (!standardDisplayLabel(original.overrides?.formModeClasses?.view))
     return 'This View version uses a custom display. To use the standard View, change its presentation in Advanced first.';
-  if (!splittableField(candidate) || edit.siblings !== view.siblings || belowUnsupportedContainer(edit) ||
-      !path(edit, candidate) || path(edit, candidate) !== path(view) ||
-      !ancestors(edit).every(part => allowsFormMode(part.constraints, 'view')) ||
-      edit.definition.overrides?.formModeClasses?.view !== undefined)
+  if (
+    !splittableField(candidate) ||
+    edit.siblings !== view.siblings ||
+    belowUnsupportedContainer(edit) ||
+    !path(edit, candidate) ||
+    path(edit, candidate) !== path(view) ||
+    !ancestors(edit).every(part => allowsFormMode(part.constraints, 'view')) ||
+    edit.definition.overrides?.formModeClasses?.view !== undefined
+  )
     return 'The standard display may read a different answer here. Both versions must be in the same list, with the same answer path and a location visible in View.';
   // Empty settings left by the generated override are equivalent to omitted containers.
   const comparable = (definition: Definition): Definition => {
     const result = withoutMode(withoutViewOverride(definition));
-    if (result.overrides?.formModeClasses && !Object.keys(result.overrides.formModeClasses).length) delete result.overrides.formModeClasses;
+    if (result.overrides?.formModeClasses && !Object.keys(result.overrides.formModeClasses).length)
+      delete result.overrides.formModeClasses;
     if (result.overrides && !Object.keys(result.overrides).length) delete result.overrides;
     return result;
   };
@@ -180,16 +235,29 @@ export function unlinkModeIssue(edit: Node, view: Node): string | undefined {
   return undefined;
 }
 
-export function pairEdit(configuration: unknown, edit: Node, nextEdit: Definition, options: {
-  view?: Node; insert?: Definition; summary: string[]; message: string; control: string;
-  label?: (node: Node) => string; sharedFields?: FormCheck['sharedFields'];
-}): ReviewedEdit | string {
+export function pairEdit(
+  configuration: unknown,
+  edit: Node,
+  nextEdit: Definition,
+  options: {
+    view?: Node;
+    insert?: Definition;
+    summary: string[];
+    message: string;
+    control: string;
+    label?: (node: Node) => string;
+    sharedFields?: FormCheck['sharedFields'];
+  }
+): ReviewedEdit | string {
   const { view, insert, summary, message, control, label = node => node.label } = options;
-  const issue = repeatableModeIssue(edit) || view && (repeatableModeIssue(view) || unlinkModeIssue(edit, view));
+  const issue = repeatableModeIssue(edit) || (view && (repeatableModeIssue(view) || unlinkModeIssue(edit, view)));
   if (issue) return issue;
   const editLocation = containing(edit, true);
-  if (!editLocation || edit.siblings?.[edit.index] !== edit.definition ||
-      view && view.siblings?.[view.index] !== view.definition)
+  if (
+    !editLocation ||
+    edit.siblings?.[edit.index] !== edit.definition ||
+    (view && view.siblings?.[view.index] !== view.definition)
+  )
     return 'These versions are no longer in their original locations. Reopen Edit and View to continue.';
   const draft = configuration as Draft;
   const nodes = flatten(outline(draft.componentDefinitions));
@@ -198,7 +266,11 @@ export function pairEdit(configuration: unknown, edit: Node, nextEdit: Definitio
   const changes: ListChange[] = [{ location: editLocation, items: editItems }];
   if (view) {
     if (view.siblings === edit.siblings) editItems.splice(editItems.indexOf(view.definition), 1);
-    else changes.push({ location: containing(view, true)!, items: view.siblings!.filter(field => field !== view.definition) });
+    else
+      changes.push({
+        location: containing(view, true)!,
+        items: view.siblings!.filter(field => field !== view.definition),
+      });
   }
 
   const { candidate, nodes: projected, byDefinition } = project(draft, nodes, changes);
@@ -207,14 +279,23 @@ export function pairEdit(configuration: unknown, edit: Node, nextEdit: Definitio
     const next = byDefinition.get(node.definition === edit.definition ? nextEdit : node.definition);
     if (next) previous.set(next.pointer, node.pointer);
   }
-  const validatorReferences = formValidatorReferences(draft, nodes, projected,
-    pointer => previous.get(pointer), label, options.sharedFields);
+  const validatorReferences = formValidatorReferences(
+    draft,
+    nodes,
+    projected,
+    pointer => previous.get(pointer),
+    label,
+    options.sharedFields
+  );
   applyFormValidatorReferences(candidate, validatorReferences);
   const removedChecks = validatorReferences.filter(reference => !(reference.keep ?? reference.detach).rule);
   const projectedPointers = new Set(projected.map(node => node.pointer));
   return {
-    candidate, summary: [...summary, ...validatorReferences.map(reference =>
-      reference.label + '. ' + (reference.keep ?? reference.detach).text)],
+    candidate,
+    summary: [
+      ...summary,
+      ...validatorReferences.map(reference => reference.label + '. ' + (reference.keep ?? reference.detach).text),
+    ],
     previousPointer(pointer) {
       const validator = /^\/validators\/(\d+)(.*)$/.exec(pointer);
       if (validator && removedChecks.length) {
@@ -229,12 +310,20 @@ export function pairEdit(configuration: unknown, edit: Node, nextEdit: Definitio
       return before && before + pointer.slice(node.length);
     },
     edit: {
-      kind: 'Edit and View change', focus: nextEdit, undoFocus: edit.definition, undoControl: control, quietSelection: true,
-      message, undoMessage: 'Restored the previous Edit and View settings.',
+      kind: 'Edit and View change',
+      focus: nextEdit,
+      undoFocus: edit.definition,
+      undoControl: control,
+      quietSelection: true,
+      message,
+      undoMessage: 'Restored the previous Edit and View settings.',
       apply() {
         const undoLists = writeLists(draft, changes);
         const undoValidators = applyFormValidatorReferences(draft, validatorReferences);
-        return () => { undoValidators(); undoLists(); };
+        return () => {
+          undoValidators();
+          undoLists();
+        };
       },
     },
   };

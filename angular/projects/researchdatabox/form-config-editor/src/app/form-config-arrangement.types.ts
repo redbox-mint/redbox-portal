@@ -6,7 +6,18 @@ import type { Definition, Draft, Node } from './form-config-draft';
 export type ArrangementAction = 'root' | 'below' | 'inside' | 'move' | 'remove' | 'duplicate' | 'rename';
 
 export interface StructureEdit {
-  kind: 'add' | 'move' | 'removal' | 'repair' | 'choice conversion' | 'rule' | 'Required condition' | 'rename' | 'settings change' | 'Edit and View change' | 'form validator change';
+  kind:
+    | 'add'
+    | 'move'
+    | 'removal'
+    | 'repair'
+    | 'choice conversion'
+    | 'rule'
+    | 'Required condition'
+    | 'rename'
+    | 'settings change'
+    | 'Edit and View change'
+    | 'form validator change';
   apply(): () => void;
   focus?: Definition;
   undoFocus?: Definition;

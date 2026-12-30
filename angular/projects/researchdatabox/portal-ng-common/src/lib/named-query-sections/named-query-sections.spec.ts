@@ -10,7 +10,7 @@ import { NamedQueryLookupSectionComponent } from './named-query-lookup-section.c
 describe('Shared named-query sections', () => {
   it('uses one sentence-case sorting summary in both publishing workspaces', () => {
     const labels = { title: 'Title', oid: 'OID' };
-    const text = (key: string) => key.endsWith('descending') ? 'Descending' : 'Ascending';
+    const text = (key: string) => (key.endsWith('descending') ? 'Descending' : 'Ascending');
     expect(formatNamedQuerySort([{ field: 'title', direction: 'ASC' }], labels, text)).toBe('Title, ascending');
     expect(formatNamedQuerySort([{ field: 'oid', direction: 'DESC' }], labels, text)).toBe('OID, descending');
     expect(formatNamedQuerySort([null], labels, text)).toBe('');

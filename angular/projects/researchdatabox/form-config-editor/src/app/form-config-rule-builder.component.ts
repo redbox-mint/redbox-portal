@@ -1,27 +1,90 @@
-import { afterNextRender, ChangeDetectorRef, Component, inject, Injector, Input, type OnInit, type OnDestroy } from '@angular/core';
+import {
+  afterNextRender,
+  ChangeDetectorRef,
+  Component,
+  inject,
+  Injector,
+  Input,
+  type OnInit,
+  type OnDestroy,
+} from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import {
-  requiredPredicates, requiredSourceKind, requiredWhenFromRule, type RequiredWhen,
-  ruleComparisons, ruleLookup, ruleTest, ruleValueKind, type GeneratedRuleCondition, type RuleAnswer,
-  type RuleComparison, type RuleEffect, type RuleProjectionPreflight,
+  requiredPredicates,
+  requiredSourceKind,
+  requiredWhenFromRule,
+  type RequiredWhen,
+  ruleComparisons,
+  ruleLookup,
+  ruleTest,
+  ruleValueKind,
+  type GeneratedRuleCondition,
+  type RuleAnswer,
+  type RuleComparison,
+  type RuleEffect,
+  type RuleProjectionPreflight,
 } from '@researchdatabox/sails-ng-common';
 import { FormConfigFieldCombobox, type FieldOption, type FieldOptions } from './form-config-field-combobox.component';
 import { FormConfigApiService, type FormCheck } from './form-config-api.service';
 import { isObject, json, outline, readPointer, type Definition, type Node } from './form-config-draft';
 import type { FormConfigEditorComponent } from './form-config-editor.component';
 import { FormConfigRuleChoices } from './form-config-rule-choices';
-import { authoredRuleSummary, describeLegacyPredicate, legacyRulePredicates, type RuleSummary } from './form-config-rule-edit';
 import {
-  answerPath, applyPlan, calculationFormula, calculationStarter, comparisons, conditionDescription, effects, generatedRuleSummary, hasCalculationCycle, makePair, mountedModes,
-  nameSlug, permitted, recognisePair, ruleName, ruleSentence, ruleSource, sourceShape, writesTo, type GeneratedPair, type RulePlan,
+  authoredRuleSummary,
+  describeLegacyPredicate,
+  legacyRulePredicates,
+  type RuleSummary,
+} from './form-config-rule-edit';
+import {
+  answerPath,
+  applyPlan,
+  calculationFormula,
+  calculationStarter,
+  comparisons,
+  conditionDescription,
+  effects,
+  generatedRuleSummary,
+  hasCalculationCycle,
+  makePair,
+  mountedModes,
+  nameSlug,
+  permitted,
+  recognisePair,
+  ruleName,
+  ruleSentence,
+  ruleSource,
+  sourceShape,
+  writesTo,
+  type GeneratedPair,
+  type RulePlan,
 } from './form-config-rule-builder';
 
 export type BuilderKind = RuleEffect | 'calculate';
-export type BuilderEditor = Pick<FormConfigEditorComponent,
-  'allNodes' | 'answerKinds' | 'arrangementLabel' | 'catalog' | 'catalogItem' | 'choiceLabel' | 'choiceOptions' |
-  'choiceStoredCode' | 'configuration' | 'detail' | 'workbenchDisabled' | 'expressionsError' | 'mode' | 'role' |
-  'additionalRoles' | 'visibilityLocation' | 'visibilityCounterparts' | 'clearExpressionText' | 'commitStructure' |
-  'focusElement' | 'showInPreview' | 'rules'>;
+export type BuilderEditor = Pick<
+  FormConfigEditorComponent,
+  | 'allNodes'
+  | 'answerKinds'
+  | 'arrangementLabel'
+  | 'catalog'
+  | 'catalogItem'
+  | 'choiceLabel'
+  | 'choiceOptions'
+  | 'choiceStoredCode'
+  | 'configuration'
+  | 'detail'
+  | 'workbenchDisabled'
+  | 'expressionsError'
+  | 'mode'
+  | 'role'
+  | 'additionalRoles'
+  | 'visibilityLocation'
+  | 'visibilityCounterparts'
+  | 'clearExpressionText'
+  | 'commitStructure'
+  | 'focusElement'
+  | 'showInPreview'
+  | 'rules'
+>;
 
 interface Condition {
   source?: Node;
@@ -30,7 +93,12 @@ interface Condition {
   answer?: RuleAnswer;
 }
 
-interface ReviewRow { index: number; names: string[]; remove: boolean; pair?: GeneratedPair; }
+interface ReviewRow {
+  index: number;
+  names: string[];
+  remove: boolean;
+  pair?: GeneratedPair;
+}
 
 interface BuilderPatch {
   node: Node;
@@ -55,7 +123,9 @@ export class FormConfigRuleBuilder implements OnInit, OnDestroy {
   @Input() requiredIndex?: number;
   @Input() initialCondition?: RequiredWhen;
   @Input() applyCondition?: (value: RequiredWhen) => void;
-  get required(): boolean { return this.requiredIndex !== undefined; }
+  get required(): boolean {
+    return this.requiredIndex !== undefined;
+  }
   @Input() lockOnly = false;
   @Input() advanced?: (seed?: Record<string, unknown>) => void;
   @Input({ required: true }) close!: (applied: boolean, source?: Node) => void;
@@ -93,32 +163,44 @@ export class FormConfigRuleBuilder implements OnInit, OnDestroy {
     this.original = json(this.node.definition);
     if (this.required) {
       const predicates = requiredPredicates(this.initialCondition);
-      if (predicates) this.conditions = predicates.map(predicate => ({
-        source: ruleSource(this.editor.allNodes, predicate.sourcePath, 'edit', this.roles),
-        comparison: predicate.operator, answer: predicate.value,
-      }));
+      if (predicates)
+        this.conditions = predicates.map(predicate => ({
+          source: ruleSource(this.editor.allNodes, predicate.sourcePath, 'edit', this.roles),
+          comparison: predicate.operator,
+          answer: predicate.value,
+        }));
     } else if (this.kind === 'calculate') {
       const config = this.index === undefined ? undefined : this.node.definition.expressions?.[this.index]?.['config'];
       this.template = isObject(config) ? String(config['template'] ?? '') : '';
       if (this.template && !this.lockOnly) {
         const rule = this.node.definition.expressions?.[this.index!];
-        const basic = calculationStarter(rule, this.editor.allNodes.flatMap(node => {
-          const path = answerPath(node);
-          return path ? [path] : [];
-        }));
+        const basic = calculationStarter(
+          rule,
+          this.editor.allNodes.flatMap(node => {
+            const path = answerPath(node);
+            return path ? [path] : [];
+          })
+        );
         const source = basic && ruleSource(this.editor.allNodes, basic.path, this.mode, this.roles);
         this.conditions[0].source = source;
         this.starter = source ? basic!.starter : 'custom';
       }
-      this.disabled = this.node.definition.model?.config?.['disabled'] === true ||
+      this.disabled =
+        this.node.definition.model?.config?.['disabled'] === true ||
         this.node.definition.component.config?.['disabled'] === true ||
         this.node.definition.layout?.config?.['disabled'] === true;
     } else if (this.index !== undefined) {
       this.editedPair = recognisePair(this.node, this.editor.allNodes, this.index);
-      if (this.editedPair) this.conditions = this.editedPair.conditions.map(test => {
-        const source = ruleSource(this.editor.allNodes, test.path, this.mode, this.roles);
-        return { source, missing: source ? undefined : test.path.at(-1), comparison: test.comparison, answer: test.answer };
-      });
+      if (this.editedPair)
+        this.conditions = this.editedPair.conditions.map(test => {
+          const source = ruleSource(this.editor.allNodes, test.path, this.mode, this.roles);
+          return {
+            source,
+            missing: source ? undefined : test.path.at(-1),
+            comparison: test.comparison,
+            answer: test.answer,
+          };
+        });
     }
     this.changed();
     this.focus('heading');
@@ -131,21 +213,29 @@ export class FormConfigRuleBuilder implements OnInit, OnDestroy {
 
   get title(): string {
     if (this.required) return 'Required only when';
-    return this.kind === 'calculate' ? 'Calculate this field' : effects.find(effect => effect.value === this.kind)!.label;
+    return this.kind === 'calculate'
+      ? 'Calculate this field'
+      : effects.find(effect => effect.value === this.kind)!.label;
   }
 
   get mode(): 'edit' | 'view' {
     if (this.required || this.kind === 'calculate' || this.kind === 'read-only-when') return 'edit';
     const modes = mountedModes(this.node);
-    return modes.includes('edit') ? 'edit' : modes[0] ?? this.editor.mode;
+    return modes.includes('edit') ? 'edit' : (modes[0] ?? this.editor.mode);
   }
 
-  private get roles(): string[] { return [this.editor.role, ...this.editor.additionalRoles].filter(Boolean); }
+  private get roles(): string[] {
+    return [this.editor.role, ...this.editor.additionalRoles].filter(Boolean);
+  }
 
-  get idPrefix(): string { return this.required ? 'fc-required-builder-' + this.requiredIndex + '-' : 'fc-builder-'; }
+  get idPrefix(): string {
+    return this.required ? 'fc-required-builder-' + this.requiredIndex + '-' : 'fc-builder-';
+  }
 
   private focus(id: string): void {
-    afterNextRender(() => this.editor.focusElement(this.idPrefix + id, { location: true }), { injector: this.injector });
+    afterNextRender(() => this.editor.focusElement(this.idPrefix + id, { location: true }), {
+      injector: this.injector,
+    });
   }
 
   private path(condition: Condition): string[] | undefined {
@@ -170,16 +260,25 @@ export class FormConfigRuleBuilder implements OnInit, OnDestroy {
       const key = json(path);
       const available = permitted(node, mode, roles);
       if (available && path) bindings.set(key, (bindings.get(key) ?? 0) + 1);
-      const reason = node.definition === this.node.definition || (!!path && key === target) ? 'This field'
-        : node.pointer.includes('/elementTemplate') ? 'Each row has its own answer. Choose a field with a single answer.'
-        : !path ? 'Has no stored answer'
-        : this.required && !requiredSourceKind(node.definition) ? 'Unsupported or disabled stored answer'
-        : !ruleValueKind(node.definition) && this.kind !== 'calculate' ? 'Unsupported answer type'
-        : !available ? 'Unavailable in this mode or role' : '';
+      const reason =
+        node.definition === this.node.definition || (!!path && key === target)
+          ? 'This field'
+          : node.pointer.includes('/elementTemplate')
+            ? 'Each row has its own answer. Choose a field with a single answer.'
+            : !path
+              ? 'Has no stored answer'
+              : this.required && !requiredSourceKind(node.definition)
+                ? 'Unsupported or disabled stored answer'
+                : !ruleValueKind(node.definition) && this.kind !== 'calculate'
+                  ? 'Unsupported answer type'
+                  : !available
+                    ? 'Unavailable in this mode or role'
+                    : '';
       rows.set(node, { path, reason });
     }
     for (const row of rows.values()) {
-      if (!row.reason && (bindings.get(json(row.path)) ?? 0) !== 1) row.reason = 'More than one field uses this answer path';
+      if (!row.reason && (bindings.get(json(row.path)) ?? 0) !== 1)
+        row.reason = 'More than one field uses this answer path';
     }
     this.sourceCache = { nodes: allNodes, context, rows };
     return rows;
@@ -203,7 +302,8 @@ export class FormConfigRuleBuilder implements OnInit, OnDestroy {
       const labelMatch = title.toLowerCase().includes(query);
       const nameMatch = node.definition.name?.toLowerCase().includes(query);
       return labelMatch || nameMatch || section.toLowerCase().includes(query)
-        ? [{ node, title, section, labelMatch, nameMatch }] : [];
+        ? [{ node, title, section, labelMatch, nameMatch }]
+        : [];
     });
     const direct = matches.filter(match => match.labelMatch);
     const named = matches.filter(match => match.nameMatch);
@@ -211,22 +311,33 @@ export class FormConfigRuleBuilder implements OnInit, OnDestroy {
     let skipped = 0;
     for (const { node, title, section } of visible) {
       const row = rows.get(node);
-      if (!row?.path) { skipped++; continue; }
-      const modes = mountedModes(node).map(mode => mode === 'edit' ? 'Edit' : 'View').join(' and ');
+      if (!row?.path) {
+        skipped++;
+        continue;
+      }
+      const modes = mountedModes(node)
+        .map(mode => (mode === 'edit' ? 'Edit' : 'View'))
+        .join(' and ');
       const label = (counts.get(title) ?? 0) > 1 ? [title, modes].filter(Boolean).join(' · ') : title;
       const entries = groups.get(section) ?? [];
       entries.push({ name: node.pointer, label, reason: row.reason });
       groups.set(section, entries);
     }
-    return { skipped, groups: [...groups].map(([label, entries]) => {
-      const counts = new Map<string, number>();
-      for (const entry of entries) counts.set(entry.label, (counts.get(entry.label) ?? 0) + 1);
-      return { label, entries: entries.map(entry => {
-        if (counts.get(entry.label) === 1) return entry;
-        const name = this.editor.allNodes.find(node => node.pointer === entry.name)?.definition.name;
-        return name ? { ...entry, label: entry.label + ' · ' + name } : entry;
-      }) };
-    }) };
+    return {
+      skipped,
+      groups: [...groups].map(([label, entries]) => {
+        const counts = new Map<string, number>();
+        for (const entry of entries) counts.set(entry.label, (counts.get(entry.label) ?? 0) + 1);
+        return {
+          label,
+          entries: entries.map(entry => {
+            if (counts.get(entry.label) === 1) return entry;
+            const name = this.editor.allNodes.find(node => node.pointer === entry.name)?.definition.name;
+            return name ? { ...entry, label: entry.label + ' · ' + name } : entry;
+          }),
+        };
+      }),
+    };
   };
 
   selectSource(condition: Condition, pointer: string): void {
@@ -257,7 +368,9 @@ export class FormConfigRuleBuilder implements OnInit, OnDestroy {
   availableComparisons(condition: Condition): RuleComparison[] {
     const kind = ruleValueKind(condition.source?.definition);
     const comparisons = kind ? ruleComparisons(kind) : [];
-    return this.required ? comparisons.filter(comparison => comparison === 'is' || comparison === 'includes') : comparisons;
+    return this.required
+      ? comparisons.filter(comparison => comparison === 'is' || comparison === 'includes')
+      : comparisons;
   }
 
   selectComparison(condition: Condition, comparison: RuleComparison): void {
@@ -285,8 +398,14 @@ export class FormConfigRuleBuilder implements OnInit, OnDestroy {
 
   choiceStatus(condition: Condition): '' | 'loading' | 'literal' {
     const definition = condition.source?.definition;
-    if (!definition || !['CheckboxInputComponent', 'CheckboxTreeComponent', 'DropdownInputComponent', 'RadioInputComponent']
-      .includes(definition.component.class) || ruleValueKind(definition) === 'boolean') return '';
+    if (
+      !definition ||
+      !['CheckboxInputComponent', 'CheckboxTreeComponent', 'DropdownInputComponent', 'RadioInputComponent'].includes(
+        definition.component.class
+      ) ||
+      ruleValueKind(definition) === 'boolean'
+    )
+      return '';
     const choices = this.ruleChoices.vocabularyChoices(definition, this.editor);
     if (choices === 'loading') return 'loading';
     if (choices === 'unavailable' || (!choices && !this.editor.choiceOptions(definition).length)) return 'literal';
@@ -299,8 +418,10 @@ export class FormConfigRuleBuilder implements OnInit, OnDestroy {
 
   get unfinishedCondition(): string {
     if (this.conditions.some(condition => !condition.source)) return 'Choose a source field to finish this rule.';
-    if (this.conditions.some(condition => this.unavailable(condition.source!))) return 'Choose an available source field to finish this rule.';
-    if (this.conditions.some(condition => this.hasAnswer(condition) && condition.answer === undefined)) return 'Choose or enter an answer to finish this rule.';
+    if (this.conditions.some(condition => this.unavailable(condition.source!)))
+      return 'Choose an available source field to finish this rule.';
+    if (this.conditions.some(condition => this.hasAnswer(condition) && condition.answer === undefined))
+      return 'Choose or enter an answer to finish this rule.';
     return this.tests() ? '' : 'Check the comparison and answer to finish this rule.';
   }
 
@@ -309,7 +430,12 @@ export class FormConfigRuleBuilder implements OnInit, OnDestroy {
     if (unfinished) return unfinished;
     const parts = this.conditions.map(condition => {
       const choice = this.answerChoices(condition).find(option => option.code === condition.answer);
-      return conditionDescription(this.editor.arrangementLabel(condition.source!), condition.comparison, condition.answer, choice?.label);
+      return conditionDescription(
+        this.editor.arrangementLabel(condition.source!),
+        condition.comparison,
+        condition.answer,
+        choice?.label
+      );
     });
     if (this.required) return `${this.title} ${parts.join(' and ')}.`;
     return this.kind === 'calculate' ? this.title : ruleSentence(this.kind, parts.join(' and '));
@@ -321,11 +447,19 @@ export class FormConfigRuleBuilder implements OnInit, OnDestroy {
       const path = this.path(condition);
       const source = condition.source;
       const kind = ruleValueKind(source?.definition);
-      if (!source || !path || !kind || !this.availableComparisons(condition).includes(condition.comparison) ||
-        (requireUsableSources && (this.unavailable(source) || sourceShape(this.editor.allNodes, path, this.mode, this.roles) !== kind))) return;
+      if (
+        !source ||
+        !path ||
+        !kind ||
+        !this.availableComparisons(condition).includes(condition.comparison) ||
+        (requireUsableSources &&
+          (this.unavailable(source) || sourceShape(this.editor.allNodes, path, this.mode, this.roles) !== kind))
+      )
+        return;
       const answer = condition.answer;
       if (this.hasAnswer(condition)) {
-        if (answer === undefined || typeof answer !== (kind === 'boolean' || kind === 'number' ? kind : 'string')) return;
+        if (answer === undefined || typeof answer !== (kind === 'boolean' || kind === 'number' ? kind : 'string'))
+          return;
         if (kind === 'number' && !Number.isFinite(answer)) return;
         if (kind === 'date') {
           if (typeof answer !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(answer)) return;
@@ -356,13 +490,16 @@ export class FormConfigRuleBuilder implements OnInit, OnDestroy {
     return ruleValueKind(condition.source?.definition) === 'tree';
   }
 
-  get canTrim(): boolean { return ruleValueKind(this.conditions[0].source?.definition) === 'string'; }
+  get canTrim(): boolean {
+    return ruleValueKind(this.conditions[0].source?.definition) === 'string';
+  }
 
   useStarter(): void {
     const path = this.path(this.conditions[0]);
     if (!path) return;
     if (this.starter === 'trim' && !this.canTrim) this.starter = 'reference';
-    if (this.starter !== 'custom') this.template = calculationFormula(path, this.starter === 'trim' ? 'trim' : 'reference');
+    if (this.starter !== 'custom')
+      this.template = calculationFormula(path, this.starter === 'trim' ? 'trim' : 'reference');
     this.changed();
   }
 
@@ -378,15 +515,19 @@ export class FormConfigRuleBuilder implements OnInit, OnDestroy {
     const from = field.selectionStart;
     const token = ruleLookup(path);
     this.editTemplate(field.value.slice(0, from) + token + field.value.slice(field.selectionEnd));
-    afterNextRender(() => {
-      field.focus();
-      field.setSelectionRange(from + token.length, from + token.length);
-    }, { injector: this.injector });
+    afterNextRender(
+      () => {
+        field.focus();
+        field.setSelectionRange(from + token.length, from + token.length);
+      },
+      { injector: this.injector }
+    );
   }
 
   private otherVersion(): Node | undefined {
     if (mountedModes(this.node).length === 2) return this.node;
-    const binding = this.editor.visibilityCounterparts(this.node)
+    const binding = this.editor
+      .visibilityCounterparts(this.node)
       .filter(display => mountedModes(display.node).length === 1 && !mountedModes(display.node).includes(this.mode));
     return binding.length === 1 ? binding[0].node : undefined;
   }
@@ -405,18 +546,33 @@ export class FormConfigRuleBuilder implements OnInit, OnDestroy {
         if (paired >= 0) replace = paired;
       }
       const remove = rules.flatMap((rule, index) =>
-        !this.lockOnly && writesTo(rule, this.kind) && index !== replace &&
-          (this.kind === 'calculate' || index !== (replace ?? -2) + 1) ? [index] : []);
+        !this.lockOnly &&
+        writesTo(rule, this.kind) &&
+        index !== replace &&
+        (this.kind === 'calculate' || index !== (replace ?? -2) + 1)
+          ? [index]
+          : []
+      );
       return { node, replace, remove };
     });
   }
 
   private pairPatches(plans: RulePlan[], tests: GeneratedRuleCondition[], editOnly = false): BuilderPatch[] {
     if (this.kind === 'calculate') return [];
-    const occupied = plans.flatMap(plan => (plan.node.definition.expressions ?? []).filter((_rule, index) =>
-      index !== plan.replace && index !== (plan.replace ?? -2) + 1));
-    const base = this.editedPair?.name ?? [this.kind, nameSlug(this.editor.arrangementLabel(this.conditions[0].source!)),
-      ...(tests.length > 1 ? ['conditions'] : [])].filter(Boolean).join('-');
+    const occupied = plans.flatMap(plan =>
+      (plan.node.definition.expressions ?? []).filter(
+        (_rule, index) => index !== plan.replace && index !== (plan.replace ?? -2) + 1
+      )
+    );
+    const base =
+      this.editedPair?.name ??
+      [
+        this.kind,
+        nameSlug(this.editor.arrangementLabel(this.conditions[0].source!)),
+        ...(tests.length > 1 ? ['conditions'] : []),
+      ]
+        .filter(Boolean)
+        .join('-');
     const rules = makePair(this.kind, ruleName(occupied, base, true), tests, editOnly);
     return plans.map(plan => ({ node: plan.node, expressions: applyPlan(plan, rules, 2) }));
   }
@@ -426,19 +582,33 @@ export class FormConfigRuleBuilder implements OnInit, OnDestroy {
     const rule = plan.replace === undefined ? undefined : definition.expressions?.[plan.replace];
     const title = nameSlug(this.editor.arrangementLabel(this.node)) || 'field';
     const name = rule?.['name'] ?? ruleName(definition.expressions ?? [], 'calculate-' + title, false);
-    const expressions = this.lockOnly ? definition.expressions ?? [] : applyPlan(plan, [{
-      ...rule, name, config: { target: 'model.value', template: this.template, runOnFormReady: true },
-    }], 1);
+    const expressions = this.lockOnly
+      ? (definition.expressions ?? [])
+      : applyPlan(
+          plan,
+          [
+            {
+              ...rule,
+              name,
+              config: { target: 'model.value', template: this.template, runOnFormReady: true },
+            },
+          ],
+          1
+        );
     const component = { ...definition.component, config: { ...definition.component.config } };
     if (!disabled) component.config['readonly'] = true;
     const modelClass = definition.model?.class ?? this.editor.catalogItem(definition.component.class)?.modelClass;
-    const model = definition.model || (disabled && modelClass)
-      ? { class: modelClass!, config: { ...definition.model?.config } } : undefined;
+    const model =
+      definition.model || (disabled && modelClass)
+        ? { class: modelClass!, config: { ...definition.model?.config } }
+        : undefined;
     if (disabled && model) model.config['disabled'] = true;
     else if (model?.config) delete model.config['disabled'];
     if (component.config['disabled'] === true) delete component.config['disabled'];
-    const layout = definition.layout?.config?.['disabled'] === true
-      ? { ...definition.layout, config: { ...definition.layout.config } } : undefined;
+    const layout =
+      definition.layout?.config?.['disabled'] === true
+        ? { ...definition.layout, config: { ...definition.layout.config } }
+        : undefined;
     if (layout?.config) delete layout.config['disabled'];
     return { node: plan.node, expressions, component, model, layout };
   }
@@ -492,8 +662,11 @@ export class FormConfigRuleBuilder implements OnInit, OnDestroy {
         const result = await this.api.validate(form.name, candidate);
         if (generation !== this.generation) return;
         const pointer = this.node.pointer + '/model/config/validators/' + this.requiredIndex;
-        const finding = result.findings.find(item => item.pointer === pointer &&
-          (item.code === 'invalid-required-condition' || item.code === 'rule-answer-unavailable'));
+        const finding = result.findings.find(
+          item =>
+            item.pointer === pointer &&
+            (item.code === 'invalid-required-condition' || item.code === 'rule-answer-unavailable')
+        );
         this.projectionReason = finding?.message ?? '';
         this.projection = json([snapshot, roles, mode, tests]);
         this.selectedProjection = !finding;
@@ -501,20 +674,28 @@ export class FormConfigRuleBuilder implements OnInit, OnDestroy {
         const plans = this.plans(this.kind !== 'read-only-when');
         const patches = this.pairPatches(plans, tests);
         const target = plans.find(plan => mountedModes(plan.node).includes('edit'))?.node;
-        const view = this.kind === 'read-only-when' ? undefined
-          : plans.find(plan => mountedModes(plan.node).includes('view'))?.node;
+        const view =
+          this.kind === 'read-only-when'
+            ? undefined
+            : plans.find(plan => mountedModes(plan.node).includes('view'))?.node;
         const first = patches[0].expressions.find(rule => !this.node.definition.expressions?.includes(rule));
         if ((!target && !view) || typeof first?.['name'] !== 'string') return;
         const request: RuleProjectionPreflight = {
-          kind: 'rule-projection', roles, sources: tests.map(({ path, kind }) => ({ path, kind })),
+          kind: 'rule-projection',
+          roles,
+          sources: tests.map(({ path, kind }) => ({ path, kind })),
           target: { edit: target?.pointer, view: view?.pointer, name: first['name'] },
         };
         const result = await this.api.validate(form.name, this.candidate(patches), request);
         if (generation !== this.generation) return;
-        this.projectionReason = result.findings.filter(finding => finding.code !== 'rule-projection-unavailable-view' ||
-          !target || mode === 'view').map(finding => finding.message).join(' ');
+        this.projectionReason = result.findings
+          .filter(finding => finding.code !== 'rule-projection-unavailable-view' || !target || mode === 'view')
+          .map(finding => finding.message)
+          .join(' ');
         this.projection = json([snapshot, roles, mode, tests]);
-        this.selectedProjection = !result.findings.some(finding => finding.code === 'rule-projection-unavailable-' + mode);
+        this.selectedProjection = !result.findings.some(
+          finding => finding.code === 'rule-projection-unavailable-' + mode
+        );
         this.pairedProjection = !!target && !!view && !result.findings.length;
       } else {
         const patch = this.calculatedPatch(this.plans(false)[0], false);
@@ -540,15 +721,29 @@ export class FormConfigRuleBuilder implements OnInit, OnDestroy {
 
   private calculationError(candidate: unknown, result: FormCheck): string {
     const prefix = this.node.pointer + '/expressions/';
-    const missing = result.findings.find(finding => finding.code === 'rule-reference-missing' && finding.pointer.startsWith(prefix));
+    const missing = result.findings.find(
+      finding => finding.code === 'rule-reference-missing' && finding.pointer.startsWith(prefix)
+    );
     if (missing) return missing.message;
-    if (result.findings.some(finding => finding.code === 'disabled-stored-answer' && finding.pointer.startsWith(prefix)))
+    if (
+      result.findings.some(finding => finding.code === 'disabled-stored-answer' && finding.pointer.startsWith(prefix))
+    )
       return 'Use Make read-only instead on the rules that disable this answer before applying a calculation.';
     const errors = result.findings.filter(finding => finding.severity === 'error');
-    if (errors.length) return errors.find(finding => finding.pointer.startsWith(this.node.pointer + '/expressions/'))?.message ??
-      'Resolve configuration errors before applying this calculation.';
-    if (isObject(candidate) && Array.isArray(candidate['componentDefinitions']) &&
-        hasCalculationCycle(outline(candidate['componentDefinitions'] as Definition[]), result.rules?.uses ?? {}, this.node.pointer))
+    if (errors.length)
+      return (
+        errors.find(finding => finding.pointer.startsWith(this.node.pointer + '/expressions/'))?.message ??
+        'Resolve configuration errors before applying this calculation.'
+      );
+    if (
+      isObject(candidate) &&
+      Array.isArray(candidate['componentDefinitions']) &&
+      hasCalculationCycle(
+        outline(candidate['componentDefinitions'] as Definition[]),
+        result.rules?.uses ?? {},
+        this.node.pointer
+      )
+    )
       return 'This calculation refers to this field, directly or through another calculation.';
     return '';
   }
@@ -613,7 +808,8 @@ export class FormConfigRuleBuilder implements OnInit, OnDestroy {
   }
 
   writerSummary(node: Node, row: ReviewRow): RuleSummary {
-    return row.pair ? { lead: generatedRuleSummary(row.pair, node, this.editor, this.ruleChoices) }
+    return row.pair
+      ? { lead: generatedRuleSummary(row.pair, node, this.editor, this.ruleChoices) }
       : authoredRuleSummary(node.definition.expressions?.[row.index], this.editor);
   }
 
@@ -625,8 +821,14 @@ export class FormConfigRuleBuilder implements OnInit, OnDestroy {
         if (!row.remove && !row.pair) continue;
         const predicates = row.pair?.conditions ?? legacyRulePredicates(group.node.definition.expressions?.[row.index]);
         for (const predicate of predicates) {
-          if (!replacement.some(test => json(test.path) === json(predicate.path) &&
-              test.comparison === predicate.comparison && test.answer === predicate.answer)) {
+          if (
+            !replacement.some(
+              test =>
+                json(test.path) === json(predicate.path) &&
+                test.comparison === predicate.comparison &&
+                test.answer === predicate.answer
+            )
+          ) {
             dropped.add(describeLegacyPredicate(predicate, this.editor));
           }
         }
@@ -638,10 +840,16 @@ export class FormConfigRuleBuilder implements OnInit, OnDestroy {
   get reviewReason(): string {
     if (this.applying) return 'Applying the replacement…';
     if (this.checking || this.checkingProjection) return 'Wait while ReDBox checks the rule.';
-    if (this.editor.workbenchDisabled || this.editor.expressionsError) return 'Resolve the configuration errors before replacing rules.';
+    if (this.editor.workbenchDisabled || this.editor.expressionsError)
+      return 'Resolve the configuration errors before replacing rules.';
     if (this.valid && (!this.review?.both || this.canApplyBoth)) return '';
-    if (this.kind === 'calculate') return this.error || 'Return to the builder to check the calculation and review the overwrite.';
-    return this.unfinishedCondition || this.projectionReason || 'Return to the builder to check where this rule can be applied.';
+    if (this.kind === 'calculate')
+      return this.error || 'Return to the builder to check the calculation and review the overwrite.';
+    return (
+      this.unfinishedCondition ||
+      this.projectionReason ||
+      'Return to the builder to check where this rule can be applied.'
+    );
   }
 
   get conflictingCount(): number {
@@ -649,12 +857,16 @@ export class FormConfigRuleBuilder implements OnInit, OnDestroy {
   }
 
   get conflictAction(): string {
-    return this.kind === 'calculate' ? 'this field’s value'
-      : this.kind === 'read-only-when' ? 'whether this field can be edited' : 'whether this field is shown';
+    return this.kind === 'calculate'
+      ? 'this field’s value'
+      : this.kind === 'read-only-when'
+        ? 'whether this field can be edited'
+        : 'whether this field is shown';
   }
 
   private reviewRows(plan: RulePlan): ReviewRow[] {
-    const replacement = plan.replace === undefined ? [] : this.kind === 'calculate' ? [plan.replace] : [plan.replace, plan.replace + 1];
+    const replacement =
+      plan.replace === undefined ? [] : this.kind === 'calculate' ? [plan.replace] : [plan.replace, plan.replace + 1];
     const order = [...replacement, ...plan.remove].sort((a, b) => a - b);
     const rows: ReviewRow[] = [];
     for (let offset = 0; offset < order.length; offset++) {
@@ -685,16 +897,23 @@ export class FormConfigRuleBuilder implements OnInit, OnDestroy {
     if (!this.valid || this.applying) return;
     const snapshot = json(this.editor.configuration);
     const generation = this.generation;
-    const isCurrent = () => generation === this.generation && snapshot === json(this.editor.configuration) &&
+    const isCurrent = () =>
+      generation === this.generation &&
+      snapshot === json(this.editor.configuration) &&
       this.editor.allNodes.some(node => node.definition === this.node.definition);
     const tests = this.tests();
     const isCalculation = this.kind === 'calculate';
-    if (json(this.node.definition) !== this.original || !isCurrent() ||
-        (!isCalculation && snapshot !== this.snapshot) || (isCalculation && snapshot !== this.calculation)) {
+    if (
+      json(this.node.definition) !== this.original ||
+      !isCurrent() ||
+      (!isCalculation && snapshot !== this.snapshot) ||
+      (isCalculation && snapshot !== this.calculation)
+    ) {
       this.error = 'The draft changed. Reopen the builder to check the current rules.';
       return;
     }
-    const patches = isCalculation ? [this.calculatedPatch(plans[0], this.disabled && this.mayDisable)]
+    const patches = isCalculation
+      ? [this.calculatedPatch(plans[0], this.disabled && this.mayDisable)]
       : this.pairPatches(plans, tests!, this.editOnly && !both);
     if (isCalculation && this.disabled) {
       this.applying = true;
@@ -716,12 +935,13 @@ export class FormConfigRuleBuilder implements OnInit, OnDestroy {
       }
     }
     const previous = patches.map(({ node }) => ({
-      node, expressions: node.definition.expressions, component: node.definition.component, model: node.definition.model,
+      node,
+      expressions: node.definition.expressions,
+      component: node.definition.component,
+      model: node.definition.model,
       layout: node.definition.layout,
     }));
-    const write = (
-      patch: Omit<BuilderPatch, 'expressions'> & { expressions?: Definition['expressions'] },
-    ) => {
+    const write = (patch: Omit<BuilderPatch, 'expressions'> & { expressions?: Definition['expressions'] }) => {
       const { node, expressions, component, model, layout } = patch;
       const definition = node.definition;
       if (expressions) definition.expressions = expressions;
@@ -732,20 +952,40 @@ export class FormConfigRuleBuilder implements OnInit, OnDestroy {
       if (layout) definition.layout = layout;
       this.editor.clearExpressionText(definition);
     };
-    if (patches.every((patch, index) => json(patch.expressions) === json(previous[index].expressions) &&
-        (!patch.component || json(patch.component) === json(previous[index].component)) &&
-        (!patch.model || json(patch.model) === json(previous[index].model)) &&
-        (!patch.layout || json(patch.layout) === json(previous[index].layout)))) {
+    if (
+      patches.every(
+        (patch, index) =>
+          json(patch.expressions) === json(previous[index].expressions) &&
+          (!patch.component || json(patch.component) === json(previous[index].component)) &&
+          (!patch.model || json(patch.model) === json(previous[index].model)) &&
+          (!patch.layout || json(patch.layout) === json(previous[index].layout))
+      )
+    ) {
       this.close(false);
       return;
     }
-    this.editor.commitStructure({
-      kind: 'rule', focus: this.node.definition, undoFocus: this.node.definition,
-      undoControl: this.index === undefined ? 'fc-add-rule' : 'fc-rule-' + this.index,
-      message: (isCalculation ? 'Calculation applied.' : both ? 'Rule applied in Edit and View.' : this.editOnly ? 'Rule applied in Edit only.' : 'Rule applied.') + ' Undo is available.',
-      undoMessage: 'Restored the previous rules.',
-      apply: () => { patches.forEach(write); return () => previous.forEach(write); },
-    }, false);
+    this.editor.commitStructure(
+      {
+        kind: 'rule',
+        focus: this.node.definition,
+        undoFocus: this.node.definition,
+        undoControl: this.index === undefined ? 'fc-add-rule' : 'fc-rule-' + this.index,
+        message:
+          (isCalculation
+            ? 'Calculation applied.'
+            : both
+              ? 'Rule applied in Edit and View.'
+              : this.editOnly
+                ? 'Rule applied in Edit only.'
+                : 'Rule applied.') + ' Undo is available.',
+        undoMessage: 'Restored the previous rules.',
+        apply: () => {
+          patches.forEach(write);
+          return () => previous.forEach(write);
+        },
+      },
+      false
+    );
     this.close(true, this.conditions[0].source);
   }
 }

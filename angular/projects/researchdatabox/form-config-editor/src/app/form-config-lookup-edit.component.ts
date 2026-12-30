@@ -1,8 +1,14 @@
 import { ChangeDetectionStrategy, Component } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import {
-  lookupSource, typeaheadCanStoreFreeText, typeaheadMinChars, typeaheadObjectFields, typeaheadStoredLabel, vocabularyLookupIssue,
-  type LookupProvider, type TypeaheadSourceType,
+  lookupSource,
+  typeaheadCanStoreFreeText,
+  typeaheadMinChars,
+  typeaheadObjectFields,
+  typeaheadStoredLabel,
+  vocabularyLookupIssue,
+  type LookupProvider,
+  type TypeaheadSourceType,
 } from '@researchdatabox/sails-ng-common';
 import { isObject, json } from './form-config-draft';
 import { FormConfigSpecialisedEdit, patchConfig, wholeNumber } from './form-config-specialised-edit';
@@ -15,7 +21,10 @@ const sources = [
   ['service', 'Lookup service', 'DataCite DOI search'],
 ] as const;
 
-interface SavedField { key: string; path: string }
+interface SavedField {
+  key: string;
+  path: string;
+}
 
 @Component({
   selector: 'form-config-lookup-edit',
@@ -57,8 +66,14 @@ export class FormConfigLookupEdit extends FormConfigSpecialisedEdit {
     const config = this.original;
     const mapping = config['optionObjectFields'];
     this.mapping = Object.entries(typeaheadObjectFields(mapping)).map(([key, path]) => ({ key, path }));
-    this.storage = config['valueMode'] === 'optionObject' ? this.mapping.length ? 'mapped' : 'object'
-      : config['valueMode'] === undefined || config['valueMode'] === 'value' ? 'value' : 'custom';
+    this.storage =
+      config['valueMode'] === 'optionObject'
+        ? this.mapping.length
+          ? 'mapped'
+          : 'object'
+        : config['valueMode'] === undefined || config['valueMode'] === 'value'
+          ? 'value'
+          : 'custom';
   }
 
   get providers(): Array<[string, LookupProvider]> {
@@ -70,8 +85,9 @@ export class FormConfigLookupEdit extends FormConfigSpecialisedEdit {
         descriptors[slug] ?? { name, fields: { label: 'Entry label', value: 'Entry code' } },
       ]);
     }
-    return Object.entries(this.editor.catalog?.lookupProviders?.[this.source] ?? {})
-      .sort(([, left], [, right]) => left.name.localeCompare(right.name));
+    return Object.entries(this.editor.catalog?.lookupProviders?.[this.source] ?? {}).sort(([, left], [, right]) =>
+      left.name.localeCompare(right.name)
+    );
   }
 
   get provider(): LookupProvider | undefined {
@@ -83,10 +99,17 @@ export class FormConfigLookupEdit extends FormConfigSpecialisedEdit {
   }
 
   get fields(): Array<[string, string]> {
-    const fields = this.source === 'static' ? { label: 'Option label', value: 'Option code' } : this.provider?.fields ?? {};
-    return Object.entries(fields).filter(([path]) => path !== 'metadata.l_fullName' &&
-      (path !== 'metadata.oid' || !Object.hasOwn(fields, 'oid') ||
-        this.labelPath === path || this.valuePath === path || this.mapping.some(row => row.path === path)));
+    const fields =
+      this.source === 'static' ? { label: 'Option label', value: 'Option code' } : (this.provider?.fields ?? {});
+    return Object.entries(fields).filter(
+      ([path]) =>
+        path !== 'metadata.l_fullName' &&
+        (path !== 'metadata.oid' ||
+          !Object.hasOwn(fields, 'oid') ||
+          this.labelPath === path ||
+          this.valuePath === path ||
+          this.mapping.some(row => row.path === path))
+    );
   }
 
   readonly hasLabel = ([path]: [string, string]) => path === this.labelPath;
@@ -120,12 +143,21 @@ export class FormConfigLookupEdit extends FormConfigSpecialisedEdit {
   get answerExample(): string {
     const value = this.exampleValue(this.valuePath);
     if (this.storage === 'mapped') {
-      const example = this.mapping.filter(row => row.key.trim()).map(row => row.key + ' = “' + this.exampleValue(row.path) + '”');
-      return example.length ? 'For example, ReDBox saves ' + example.join(', ') + (example.length > 1 ? ' together.' : '.')
+      const example = this.mapping
+        .filter(row => row.key.trim())
+        .map(row => row.key + ' = “' + this.exampleValue(row.path) + '”');
+      return example.length
+        ? 'For example, ReDBox saves ' + example.join(', ') + (example.length > 1 ? ' together.' : '.')
         : 'Give the fields you want to save a name.';
     }
-    return this.storage === 'object' ? 'Example saved answer: label “' + this.exampleValue(this.labelPath) +
-      '”, value “' + value + '”, source type “' + this.exampleValue('sourceType') + '”.'
+    return this.storage === 'object'
+      ? 'Example saved answer: label “' +
+          this.exampleValue(this.labelPath) +
+          '”, value “' +
+          value +
+          '”, source type “' +
+          this.exampleValue('sourceType') +
+          '”.'
       : 'For example, ReDBox saves “' + value + '” as text.';
   }
 
@@ -142,25 +174,45 @@ export class FormConfigLookupEdit extends FormConfigSpecialisedEdit {
     if (field === 'orcid') return '0000-0002-1825-0097';
     if (field === 'oid') return 'record-123';
     if (field === 'lastSaveDate' || field === 'dateCreated') return '2025-04-17';
-    if (this.source === 'static') return this.options.map(option => this.optionText(option, path === 'label' ? 'label' : 'value')).find(Boolean)
-      || (path === 'label' ? 'Option A' : 'option-a');
-    if (this.source === 'vocabulary') return this.provider?.vocabularySearch?.example?.[path === 'label' ? 'label' : 'value'] ??
-      (path === 'label' ? 'Entry label' : 'Entry code');
-    if (this.source === 'service') return path === 'label' ? 'Example dataset citation'
-      : field === 'url' || this.provider?.fields['value'] === 'URL' ? 'https://doi.org/10.1234/example' : '10.1234/example';
+    if (this.source === 'static')
+      return (
+        this.options.map(option => this.optionText(option, path === 'label' ? 'label' : 'value')).find(Boolean) ||
+        (path === 'label' ? 'Option A' : 'option-a')
+      );
+    if (this.source === 'vocabulary')
+      return (
+        this.provider?.vocabularySearch?.example?.[path === 'label' ? 'label' : 'value'] ??
+        (path === 'label' ? 'Entry label' : 'Entry code')
+      );
+    if (this.source === 'service')
+      return path === 'label'
+        ? 'Example dataset citation'
+        : field === 'url' || this.provider?.fields['value'] === 'URL'
+          ? 'https://doi.org/10.1234/example'
+          : '10.1234/example';
     if (this.source === 'external') return this.sourceId === 'geonamesCountries' ? 'Australia' : 'Newcastle';
-    return this.sourceId === 'party' ? 'Alex Morgan' : this.sourceId === 'rdmp' ? 'Example research plan' : 'Example University';
+    return this.sourceId === 'party'
+      ? 'Alex Morgan'
+      : this.sourceId === 'rdmp'
+        ? 'Example research plan'
+        : 'Example University';
   }
 
   get searchGuidance(): string | undefined {
     const minimum = wholeNumber(this.minimum, 0);
-    if (minimum === undefined || !this.selection && this.canType) return undefined;
-    if (this.source === 'static' && !this.options.some(option =>
-      isObject(option) && option['disabled'] !== true && !!this.optionText(option, 'label').trim() &&
-      (this.storage !== 'value' || !!this.optionText(option, 'value').trim())))
+    if (minimum === undefined || (!this.selection && this.canType)) return undefined;
+    if (
+      this.source === 'static' &&
+      !this.options.some(
+        option =>
+          isObject(option) &&
+          option['disabled'] !== true &&
+          !!this.optionText(option, 'label').trim() &&
+          (this.storage !== 'value' || !!this.optionText(option, 'value').trim())
+      )
+    )
       return 'People cannot choose a suggestion. Add a choice with a label and code or allow free text.';
-    if (this.source === 'vocabulary')
-      return vocabularyLookupIssue(this.provider?.vocabularySearch, minimum);
+    if (this.source === 'vocabulary') return vocabularyLookupIssue(this.provider?.vocabularySearch, minimum);
     return undefined;
   }
 
@@ -170,7 +222,9 @@ export class FormConfigLookupEdit extends FormConfigSpecialisedEdit {
 
   get objectFields(): Array<[string, string]> {
     const fields = new Map([
-      ['label', 'Suggestion label'], ['value', 'Value from ' + this.resultLabel(this.valuePath)], ['sourceType', 'Source type'],
+      ['label', 'Suggestion label'],
+      ['value', 'Value from ' + this.resultLabel(this.valuePath)],
+      ['sourceType', 'Source type'],
       ...this.fields.filter(([key]) => !['label', 'value', 'sourceType'].includes(key)),
     ]);
     return [...fields];
@@ -179,7 +233,7 @@ export class FormConfigLookupEdit extends FormConfigSpecialisedEdit {
   changeSource(source: TypeaheadSourceType): void {
     this.source = source;
     const original = lookupSource(this.original);
-    this.sourceId = original.type === source ? original.id ?? '' : '';
+    this.sourceId = original.type === source ? (original.id ?? '') : '';
     this.setPaths(original.type === source);
     if (original.type === source) this.resetMapping();
     this.issue = '';
@@ -224,7 +278,8 @@ export class FormConfigLookupEdit extends FormConfigSpecialisedEdit {
   get typedNote(): string {
     const note = 'Leaving the field discards unlisted text and restores any previously selected suggestion.';
     if (!this.canType) return 'This mapping stores result fields without a text label. ' + note;
-    return this.selection ? 'Only a suggestion is stored. ' + note
+    return this.selection
+      ? 'Only a suggestion is stored. ' + note
       : 'If people leave the field without choosing a suggestion, ReDBox stores the text they typed.';
   }
 
@@ -265,23 +320,39 @@ export class FormConfigLookupEdit extends FormConfigSpecialisedEdit {
     if (this.storage === 'custom') return 'Choose how ReDBox should store the answer.';
     if (this.source !== 'static') {
       if (!this.provider || this.provider.available === false) return 'Choose an available lookup source.';
-      if (!this.fields.length || this.source === 'external' && !this.provider.resultPath)
+      if (!this.fields.length || (this.source === 'external' && !this.provider.resultPath))
         return 'This source has no declared result fields. Use Advanced for its saved settings or choose another source.';
       const { key } = lookupSource({ sourceType: this.source });
       if (key && (original.type !== this.source || this.sourceId !== original.id)) config[key] = this.sourceId;
     }
     if (original.type !== this.source) config['sourceType'] = this.source;
     if (this.mappedSource) {
-      if (!this.fields.some(([path]) => path === this.labelPath) || !this.fields.some(([path]) => path === this.valuePath))
+      if (
+        !this.fields.some(([path]) => path === this.labelPath) ||
+        !this.fields.some(([path]) => path === this.valuePath)
+      )
         return 'Choose known fields for the suggestion label and stored value.';
-      if (original.type !== this.source || original.id !== this.sourceId || this.savedPath('labelField', 'label') !== this.labelPath)
+      if (
+        original.type !== this.source ||
+        original.id !== this.sourceId ||
+        this.savedPath('labelField', 'label') !== this.labelPath
+      )
         config['labelField'] = this.labelPath;
-      if (original.type !== this.source || original.id !== this.sourceId || this.savedPath('valueField', 'value') !== this.valuePath)
+      if (
+        original.type !== this.source ||
+        original.id !== this.sourceId ||
+        this.savedPath('valueField', 'value') !== this.valuePath
+      )
         config['valueField'] = this.valuePath;
       if (this.source === 'external') {
         const resultPath = this.provider?.resultPath;
         const previousPath = this.savedPath('resultArrayProperty', '');
-        if (original.type === this.source && original.id === this.sourceId && previousPath && previousPath !== resultPath)
+        if (
+          original.type === this.source &&
+          original.id === this.sourceId &&
+          previousPath &&
+          previousPath !== resultPath
+        )
           return 'This lookup has a custom result list path. Review it in Advanced or choose another provider.';
         if (previousPath !== resultPath) config['resultArrayProperty'] = resultPath;
       }
@@ -296,21 +367,37 @@ export class FormConfigLookupEdit extends FormConfigSpecialisedEdit {
     if (mode !== (this.original['valueMode'] ?? 'value')) config['valueMode'] = mode;
     if (this.storage === 'mapped') {
       const mapping = this.fieldMapping;
-      if (!this.mapping.length || Object.keys(mapping).length !== this.mapping.length ||
-          this.mapping.some(({ key, path }) => !key.trim() || ['__proto__', 'prototype', 'constructor'].includes(key.trim()) ||
-            !this.objectFields.some(([field]) => field === path)))
+      if (
+        !this.mapping.length ||
+        Object.keys(mapping).length !== this.mapping.length ||
+        this.mapping.some(
+          ({ key, path }) =>
+            !key.trim() ||
+            ['__proto__', 'prototype', 'constructor'].includes(key.trim()) ||
+            !this.objectFields.some(([field]) => field === path)
+        )
+      )
         return 'Give each saved field a unique name and choose one of the available result fields.';
       const examples = Object.fromEntries(Object.keys(mapping).map(key => [key, 'example']));
       if (!typeaheadStoredLabel(examples, mapping, this.runtimeLabel, this.valuePath))
         return 'Include the suggestion label or selected value so the saved answer can be displayed.';
       if (json(mapping) !== json(typeaheadObjectFields(this.original['optionObjectFields'])))
         config['optionObjectFields'] = mapping;
-    } else if (this.storage === 'object' && Object.keys(typeaheadObjectFields(this.original['optionObjectFields'])).length) {
+    } else if (
+      this.storage === 'object' &&
+      Object.keys(typeaheadObjectFields(this.original['optionObjectFields'])).length
+    ) {
       patchConfig(config, 'optionObjectFields', undefined);
     }
 
-    if (this.source === 'static' && this.optionsEdited && json(this.options) !== json(this.original['staticOptions'] ?? [])) {
-      const invalid = this.options.findIndex(option => !this.optionText(option, 'label').trim() || !this.optionText(option, 'value').trim());
+    if (
+      this.source === 'static' &&
+      this.optionsEdited &&
+      json(this.options) !== json(this.original['staticOptions'] ?? [])
+    ) {
+      const invalid = this.options.findIndex(
+        option => !this.optionText(option, 'label').trim() || !this.optionText(option, 'value').trim()
+      );
       if (invalid >= 0) {
         const control = this.optionText(this.options[invalid], 'label').trim() ? 'option-value-' : 'option-';
         this.editor.focusElement(this.controlId + '-' + control + invalid, { defer: true, location: true });
@@ -319,19 +406,37 @@ export class FormConfigLookupEdit extends FormConfigSpecialisedEdit {
       config['staticOptions'] = this.options;
     }
     const source = this.provider?.name ?? 'Fixed suggestions';
-    return { config, summary: [
-      source + ' after ' + number + (number === 1 ? ' character.' : ' characters.'),
-      'Show ' + this.resultLabel(this.labelPath) + '.',
-      this.storage === 'value' ? 'Store ' + this.resultLabel(this.valuePath) + '.' : this.storage === 'object'
-        ? 'Store the suggestion label, ' + this.resultLabel(this.valuePath) + ' as the value, and the source type.'
-        : 'Store ' + this.mapping.map(row => row.key + ' from ' + (row.path === 'value'
-          ? this.resultLabel(this.valuePath) : this.objectFields.find(([path]) => path === row.path)?.[1])).join(', ') + '.',
-      ...(this.storage === 'value' ? [] : [this.answerExample]),
-      ...(this.source === 'static' ? [this.options.length + (this.options.length === 1 ? ' fixed suggestion.' : ' fixed suggestions.')] : []),
-      this.typedNote,
-      ...(this.searchGuidance ? [this.searchGuidance] : []),
-      ...((this.selection || !this.canType) && this.source !== 'static' && this.source !== 'vocabulary'
-        ? ['This source searches live results. Check that the minimum lets people find a suggestion.'] : []),
-    ] };
+    return {
+      config,
+      summary: [
+        source + ' after ' + number + (number === 1 ? ' character.' : ' characters.'),
+        'Show ' + this.resultLabel(this.labelPath) + '.',
+        this.storage === 'value'
+          ? 'Store ' + this.resultLabel(this.valuePath) + '.'
+          : this.storage === 'object'
+            ? 'Store the suggestion label, ' + this.resultLabel(this.valuePath) + ' as the value, and the source type.'
+            : 'Store ' +
+              this.mapping
+                .map(
+                  row =>
+                    row.key +
+                    ' from ' +
+                    (row.path === 'value'
+                      ? this.resultLabel(this.valuePath)
+                      : this.objectFields.find(([path]) => path === row.path)?.[1])
+                )
+                .join(', ') +
+              '.',
+        ...(this.storage === 'value' ? [] : [this.answerExample]),
+        ...(this.source === 'static'
+          ? [this.options.length + (this.options.length === 1 ? ' fixed suggestion.' : ' fixed suggestions.')]
+          : []),
+        this.typedNote,
+        ...(this.searchGuidance ? [this.searchGuidance] : []),
+        ...((this.selection || !this.canType) && this.source !== 'static' && this.source !== 'vocabulary'
+          ? ['This source searches live results. Check that the minimum lets people find a suggestion.']
+          : []),
+      ],
+    };
   }
 }

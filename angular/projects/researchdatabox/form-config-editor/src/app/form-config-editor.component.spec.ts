@@ -31,30 +31,56 @@ const groupedField = {
   },
 };
 function componentEntry(
-  componentClass: string, displayName: string, extra: Partial<ComponentCatalogItem> = {}
+  componentClass: string,
+  displayName: string,
+  extra: Partial<ComponentCatalogItem> = {}
 ): ComponentCatalogItem {
   return {
-    componentClass, displayName, category: 'Test', description: 'Test component',
-    allowedModels: [], allowedInSlots: ['root', 'componentDefinitions', 'elementTemplate'], defaultConfig: {},
-    configKeys: ['label', 'tooltip'], palette: componentCreation[componentClass], ...extra,
+    componentClass,
+    displayName,
+    category: 'Test',
+    description: 'Test component',
+    allowedModels: [],
+    allowedInSlots: ['root', 'componentDefinitions', 'elementTemplate'],
+    defaultConfig: {},
+    configKeys: ['label', 'tooltip'],
+    palette: componentCreation[componentClass],
+    ...extra,
   };
 }
 
 const componentCatalog = [
   componentEntry('SimpleInputComponent', 'Text input', {
-    modelClass: 'SimpleInputModel', allowedModels: ['SimpleInputModel'], configKeys: ['label', 'placeholder', 'type', 'tooltip'],
+    modelClass: 'SimpleInputModel',
+    allowedModels: ['SimpleInputModel'],
+    configKeys: ['label', 'placeholder', 'type', 'tooltip'],
   }),
   componentEntry('TextAreaComponent', 'Text area', {
-    modelClass: 'TextAreaModel', allowedModels: ['TextAreaModel'], configKeys: ['label', 'placeholder', 'rows', 'tooltip'],
+    modelClass: 'TextAreaModel',
+    allowedModels: ['TextAreaModel'],
+    configKeys: ['label', 'placeholder', 'rows', 'tooltip'],
   }),
-  componentEntry('GroupComponent', 'Field group', { category: 'Layout', modelClass: 'GroupModel', allowedModels: ['GroupModel'] }),
-  componentEntry('RepeatableComponent', 'Repeatable fields', { category: 'Layout', modelClass: 'RepeatableModel', allowedModels: ['RepeatableModel'] }),
+  componentEntry('GroupComponent', 'Field group', {
+    category: 'Layout',
+    modelClass: 'GroupModel',
+    allowedModels: ['GroupModel'],
+  }),
+  componentEntry('RepeatableComponent', 'Repeatable fields', {
+    category: 'Layout',
+    modelClass: 'RepeatableModel',
+    allowedModels: ['RepeatableModel'],
+  }),
   componentEntry('SaveButtonComponent', 'Save button', { category: 'Actions' }),
   componentEntry('CancelButtonComponent', 'Cancel button', { category: 'Actions' }),
   componentEntry('ContentComponent', 'Content', { description: 'Display static content.' }),
-  componentEntry('QuestionTreeComponent', 'Question tree', { defaultConfig: { componentDefinitions: [], questions: [] } }),
+  componentEntry('QuestionTreeComponent', 'Question tree', {
+    defaultConfig: { componentDefinitions: [], questions: [] },
+  }),
   componentEntry('TabContentComponent', 'Tab panel', { layoutClass: 'TabContentLayout', allowedInSlots: ['tabs'] }),
-  componentEntry('AccordionPanelComponent', 'Accordion panel', { layoutClass: 'AccordionPanelLayout', allowedInSlots: ['panels'] }),
+  componentEntry('AccordionPanelComponent', 'Accordion panel', {
+    layoutClass: 'AccordionPanelLayout',
+    allowedInSlots: ['panels'],
+  }),
 ];
 
 const sampleForm = {
@@ -137,11 +163,21 @@ describe('FormConfigEditorComponent', () => {
   const token = '9fbe96c2-c6ea-4121-8e49-de7837d1447b';
   const snapshot = { token, url: new URL('/admin/form-config/preview#draft=' + token, location.origin).href };
 
-  const frame = () => (fixture.nativeElement as HTMLElement).querySelector<HTMLIFrameElement>('.fc-record-preview-frame')!;
-  const previewMessage = (type: string, details: Record<string, unknown> = {}, suppliedToken = token,
-    origin = location.origin) => component.receiveRecordPreviewMessage(new MessageEvent('message', {
-    source: frame().contentWindow, origin, data: { channel: 'redbox-form-preview', token: suppliedToken, type, ...details },
-  }));
+  const frame = () =>
+    (fixture.nativeElement as HTMLElement).querySelector<HTMLIFrameElement>('.fc-record-preview-frame')!;
+  const previewMessage = (
+    type: string,
+    details: Record<string, unknown> = {},
+    suppliedToken = token,
+    origin = location.origin
+  ) =>
+    component.receiveRecordPreviewMessage(
+      new MessageEvent('message', {
+        source: frame().contentWindow,
+        origin,
+        data: { channel: 'redbox-form-preview', token: suppliedToken, type, ...details },
+      })
+    );
 
   async function previewReady(data: Record<string, unknown> = component.sample ?? {}) {
     await fixture.whenStable();
@@ -167,29 +203,93 @@ describe('FormConfigEditorComponent', () => {
       roles: [{ name: 'Researcher' }, { name: 'Records reviewer' }],
       expressionOperations: ['fetchMetadata'],
       validators: [
-        { class: 'required', label: 'Required value', defaultMessageKey: '@validator-error-required', synchronous: true,
-          params: { required: { type: 'boolean', default: true }, anyOfFields: { type: 'string[]', default: [], advanced: true } } },
-        { class: 'requiredTrue', label: 'Must be checked', defaultMessageKey: '@validator-true', synchronous: true, params: {} },
-        { class: 'url', label: 'Web address', defaultMessageKey: '@validator-url', synchronous: true,
-          params: { schemes: { type: 'string[]', default: ['http', 'https'], label: 'Allowed address prefixes', advanced: true } } },
-        { class: 'maxLength', label: 'Maximum length', defaultMessageKey: '@validator-max', itemsDefaultMessageKey: '@validator-max-items',
-          params: { maxLength: { type: 'integer', required: true, minimum: 0, label: 'Maximum length' } } },
-        { class: 'aggregateMaxLength', label: 'Maximum combined length', defaultMessageKey: '@validator-combined',
-          params: { valuePath: { type: 'string', advanced: true, label: 'Value within each item' } } },
-        { class: 'pattern', label: 'Text pattern', defaultMessageKey: '@validator-pattern',
-          params: { pattern: { type: 'pattern', required: true } } },
-        { class: 'any-of', label: 'Any of these validators', defaultMessageKey: '@validator-any',
-          params: { validators: { type: 'validator[]', required: true } } },
-        { class: 'email', label: 'Email address', defaultMessageKey: '@validator-email', synchronous: true,
-          params: { pattern: { type: 'pattern', advanced: true, label: 'Custom pattern' } } },
-        { class: 'jsonata-expression', label: 'JSONata expression', defaultMessageKey: '@validator-jsonata', synchronous: false,
-          params: { expression: { type: 'string', required: true, label: 'JSONata expression' } } },
-        { class: 'date-test', label: 'Date test', defaultMessageKey: '@validator-date', params: { end: { type: 'date' } } },
-        { class: 'different-values', label: 'Different values', defaultMessageKey: '@validator-different',
-          params: { controlNames: { type: 'string[]', required: true } } },
+        {
+          class: 'required',
+          label: 'Required value',
+          defaultMessageKey: '@validator-error-required',
+          synchronous: true,
+          params: {
+            required: { type: 'boolean', default: true },
+            anyOfFields: { type: 'string[]', default: [], advanced: true },
+          },
+        },
+        {
+          class: 'requiredTrue',
+          label: 'Must be checked',
+          defaultMessageKey: '@validator-true',
+          synchronous: true,
+          params: {},
+        },
+        {
+          class: 'url',
+          label: 'Web address',
+          defaultMessageKey: '@validator-url',
+          synchronous: true,
+          params: {
+            schemes: {
+              type: 'string[]',
+              default: ['http', 'https'],
+              label: 'Allowed address prefixes',
+              advanced: true,
+            },
+          },
+        },
+        {
+          class: 'maxLength',
+          label: 'Maximum length',
+          defaultMessageKey: '@validator-max',
+          itemsDefaultMessageKey: '@validator-max-items',
+          params: { maxLength: { type: 'integer', required: true, minimum: 0, label: 'Maximum length' } },
+        },
+        {
+          class: 'aggregateMaxLength',
+          label: 'Maximum combined length',
+          defaultMessageKey: '@validator-combined',
+          params: { valuePath: { type: 'string', advanced: true, label: 'Value within each item' } },
+        },
+        {
+          class: 'pattern',
+          label: 'Text pattern',
+          defaultMessageKey: '@validator-pattern',
+          params: { pattern: { type: 'pattern', required: true } },
+        },
+        {
+          class: 'any-of',
+          label: 'Any of these validators',
+          defaultMessageKey: '@validator-any',
+          params: { validators: { type: 'validator[]', required: true } },
+        },
+        {
+          class: 'email',
+          label: 'Email address',
+          defaultMessageKey: '@validator-email',
+          synchronous: true,
+          params: { pattern: { type: 'pattern', advanced: true, label: 'Custom pattern' } },
+        },
+        {
+          class: 'jsonata-expression',
+          label: 'JSONata expression',
+          defaultMessageKey: '@validator-jsonata',
+          synchronous: false,
+          params: { expression: { type: 'string', required: true, label: 'JSONata expression' } },
+        },
+        {
+          class: 'date-test',
+          label: 'Date test',
+          defaultMessageKey: '@validator-date',
+          params: { end: { type: 'date' } },
+        },
+        {
+          class: 'different-values',
+          label: 'Different values',
+          defaultMessageKey: '@validator-different',
+          params: { controlNames: { type: 'string[]', required: true } },
+        },
       ],
-      vocabularies: [{ id: 'funders-1', name: 'Funding sources', slug: 'funders', count: 24 },
-        { id: 'subjects-1', name: 'Subjects', slug: 'subjects', count: 1 }],
+      vocabularies: [
+        { id: 'funders-1', name: 'Funding sources', slug: 'funders', count: 24 },
+        { id: 'subjects-1', name: 'Subjects', slug: 'subjects', count: 1 },
+      ],
       layouts: ['DefaultLayout', 'TabContentLayout', 'AccordionPanelLayout'],
       models: ['SimpleInputModel'],
       modelConfigKeys: {
@@ -228,7 +328,9 @@ describe('FormConfigEditorComponent', () => {
 
   it('keeps the form selector aligned with successful loads, failed requests and cancelled switches', async () => {
     const forms = ['dataset', 'other', 'third'].map(name => ({
-      ...detail(), name, configuration: { ...sampleForm, name },
+      ...detail(),
+      name,
+      configuration: { ...sampleForm, name },
     }));
     component.catalog!.forms = forms;
     fixture.detectChanges();
@@ -255,7 +357,7 @@ describe('FormConfigEditorComponent', () => {
     const config = structuredClone(detail().configuration) as Draft;
     config.componentDefinitions.push(
       { ...groupedField, name: 'shared_answer', constraints: { allowModes: ['edit'] } },
-      { ...groupedField, name: 'shared_answer', constraints: { allowModes: ['view'] } },
+      { ...groupedField, name: 'shared_answer', constraints: { allowModes: ['view'] } }
     );
     component.editSource(JSON.stringify(config));
     const [edit, view] = component.allNodes.slice(-2);
@@ -270,19 +372,38 @@ describe('FormConfigEditorComponent', () => {
   it('describes an Edit visibility rule separately from the View template’s saved-content condition', async () => {
     const config = structuredClone(detail().configuration) as Draft;
     const answer: Definition = {
-      name: 'materialDetails', component: { class: 'SimpleInputComponent', config: { visible: false } },
-      model: { class: 'SimpleInputModel' }, layout: { class: 'DefaultLayout', config: { visible: false } },
+      name: 'materialDetails',
+      component: { class: 'SimpleInputComponent', config: { visible: false } },
+      model: { class: 'SimpleInputModel' },
+      layout: { class: 'DefaultLayout', config: { visible: false } },
     };
     config.componentDefinitions.push(
-      { name: 'materialSources', component: { class: 'CheckboxInputComponent', config: { label: 'Material sources' } },
-        model: { class: 'CheckboxInputModel' } },
-      { ...answer, constraints: { allowModes: ['edit'] }, expressions: [{
-        name: 'show-material-details',
-        config: { target: 'field.visible', conditionKind: 'jsonpointer', template: '"other" in formData.materialSources' },
-      }] },
-      { ...answer, constraints: { allowModes: ['view'] }, overrides: {
-        formModeClasses: { view: { component: 'ContentComponent', template: '{{#if content}}{{content}}{{/if}}' } },
-      } },
+      {
+        name: 'materialSources',
+        component: { class: 'CheckboxInputComponent', config: { label: 'Material sources' } },
+        model: { class: 'CheckboxInputModel' },
+      },
+      {
+        ...answer,
+        constraints: { allowModes: ['edit'] },
+        expressions: [
+          {
+            name: 'show-material-details',
+            config: {
+              target: 'field.visible',
+              conditionKind: 'jsonpointer',
+              template: '"other" in formData.materialSources',
+            },
+          },
+        ],
+      },
+      {
+        ...answer,
+        constraints: { allowModes: ['view'] },
+        overrides: {
+          formModeClasses: { view: { component: 'ContentComponent', template: '{{#if content}}{{content}}{{/if}}' } },
+        },
+      }
     );
     component.editSource(JSON.stringify(config));
     const [edit, view] = component.allNodes.slice(-2);
@@ -291,8 +412,9 @@ describe('FormConfigEditorComponent', () => {
       [view.pointer]: { view: { component: 'ContentComponent', template: true } },
     };
     const { inspect } = await import('./form-config-versions-inspection');
-    const [editSummary, viewSummary] = inspect({ editor: component, node: edit }).sections
-      .map(section => section.rows?.find(row => row.label === 'Access'));
+    const [editSummary, viewSummary] = inspect({ editor: component, node: edit }).sections.map(section =>
+      section.rows?.find(row => row.label === 'Access')
+    );
     expect(editSummary?.note).toBe('Shown only when Material sources includes Other.');
     expect(editSummary?.rules).toBe(edit);
     expect(viewSummary?.note).toBe('Shown only when this field has saved content.');
@@ -304,25 +426,53 @@ describe('FormConfigEditorComponent', () => {
     const config = structuredClone(detail().configuration) as Draft;
     const pointer = '/componentDefinitions/' + config.componentDefinitions.length;
     config.componentDefinitions.push({
-      name: 'contact', overrides: { reusableFormName: 'contributor' },
-      component: { class: 'ReusableComponent', config: { componentDefinitions: [{
-        name: 'person', overrides: { replaceName: 'contact' }, component: { class: 'GroupComponent' },
-        layout: { class: 'DefaultLayout', config: { label: 'Contact person', helpText: 'Enter a work address.' } },
-        model: { class: 'GroupModel', config: { defaultValue: { email: 'example@example.net' },
-          validators: [{ class: 'required', groups: { exclude: ['all'] } }] } },
-      }] } },
+      name: 'contact',
+      overrides: { reusableFormName: 'contributor' },
+      component: {
+        class: 'ReusableComponent',
+        config: {
+          componentDefinitions: [
+            {
+              name: 'person',
+              overrides: { replaceName: 'contact' },
+              component: { class: 'GroupComponent' },
+              layout: {
+                class: 'DefaultLayout',
+                config: { label: 'Contact person', helpText: 'Enter a work address.' },
+              },
+              model: {
+                class: 'GroupModel',
+                config: {
+                  defaultValue: { email: 'example@example.net' },
+                  validators: [{ class: 'required', groups: { exclude: ['all'] } }],
+                },
+              },
+            },
+          ],
+        },
+      },
     });
     api.get.and.resolveTo({
-      ...detail(), configuration: config, sharedFields: { [pointer]: {
-        inherited: [{
-          label: 'Contributor', path: ['person'],
-          children: [{ label: 'Email', path: ['person', 'email'], children: [] }],
-        }],
-        applied: [{
-          label: 'Contact person', path: ['contact'],
-          children: [{ label: 'Email', path: ['contact', 'email'], children: [] }],
-        }],
-      } },
+      ...detail(),
+      configuration: config,
+      sharedFields: {
+        [pointer]: {
+          inherited: [
+            {
+              label: 'Contributor',
+              path: ['person'],
+              children: [{ label: 'Email', path: ['person', 'email'], children: [] }],
+            },
+          ],
+          applied: [
+            {
+              label: 'Contact person',
+              path: ['contact'],
+              children: [{ label: 'Email', path: ['contact', 'email'], children: [] }],
+            },
+          ],
+        },
+      },
     });
     await component.loadForm('dataset', true);
     const node = component.allNodes.find(item => item.pointer === pointer)!;
@@ -331,13 +481,18 @@ describe('FormConfigEditorComponent', () => {
     const result = inspect({ node, editor: component });
     expect(result.note).toBe('Uses the shared definition Contributor. Updates to the definition reach this form.');
     expect(result.sections[0]).toEqual({ title: 'From the shared definition', items: ['Email'], rows: [] });
-    expect(result.sections[1]).toEqual({ title: 'Set on this form', rows: [
-      { label: 'Caption', value: 'Contact person' }, { label: 'Stored answer name', value: 'contact' },
-      { label: 'Stored path', value: 'contact' },
-      { label: 'Help text', value: 'Enter a work address.' },
-      { label: 'Default answer · Email', value: 'example@example.net' },
-      { label: 'Required', value: 'On. Not checked when the whole form is validated' },
-    ], detail: 'See Advanced for the complete local settings.' });
+    expect(result.sections[1]).toEqual({
+      title: 'Set on this form',
+      rows: [
+        { label: 'Caption', value: 'Contact person' },
+        { label: 'Stored answer name', value: 'contact' },
+        { label: 'Stored path', value: 'contact' },
+        { label: 'Help text', value: 'Enter a work address.' },
+        { label: 'Default answer · Email', value: 'example@example.net' },
+        { label: 'Required', value: 'On. Not checked when the whole form is validated' },
+      ],
+      detail: 'See Advanced for the complete local settings.',
+    });
     node.definition.component.config!.componentDefinitions = [];
     const inherited = inspect({ node, editor: component });
     expect(inherited.sections[0].rows).toEqual([{ label: 'Stored path', value: 'contact' }]);
@@ -346,8 +501,13 @@ describe('FormConfigEditorComponent', () => {
 
   it('applies one scoped JSON transaction and restores authored order and property presence with one Undo', () => {
     const config = structuredClone(detail().configuration) as Draft;
-    const entry = { name: 'registry', component: { class: 'TypeaheadInputComponent',
-      config: { sourceType: 'custom', arbitrary: [null, { z: false, a: 0 }], serviceId: '' } } };
+    const entry = {
+      name: 'registry',
+      component: {
+        class: 'TypeaheadInputComponent',
+        config: { sourceType: 'custom', arbitrary: [null, { z: false, a: 0 }], serviceId: '' },
+      },
+    };
     config.componentDefinitions.push(entry);
     component.editSource(JSON.stringify(config));
     const node = component.allNodes.at(-1)!;
@@ -371,16 +531,20 @@ describe('FormConfigEditorComponent', () => {
     config.componentDefinitions.push(
       { name: 'lookup', component: { class: 'TypeaheadInputComponent' } },
       { name: 'shared', component: { class: 'ReusableComponent' }, overrides: { reusableFormName: 'unavailable' } },
-      { name: 'upload', component: { class: 'FileUploadComponent', config: { restrictions: { maxNumberOfFiles: 0 } } } },
+      { name: 'upload', component: { class: 'FileUploadComponent', config: { restrictions: { maxNumberOfFiles: 0 } } } }
     );
     config.validators = [{ class: 'custom-rule', message: 'Check this.' }];
     config.componentDefinitions.push({
-      name: 'broken', component: { class: 'SimpleInputComponent' }, model: { class: 'SimpleInputModel' },
+      name: 'broken',
+      component: { class: 'SimpleInputComponent' },
+      model: { class: 'SimpleInputModel' },
       constraints: { allowModes: ['view'] },
     });
     const broken: Finding = {
       pointer: '/componentDefinitions/' + (config.componentDefinitions.length - 1),
-      severity: 'warning', code: 'broken-edit-view-pair', message: 'Different answers.',
+      severity: 'warning',
+      code: 'broken-edit-view-pair',
+      message: 'Different answers.',
     };
     api.get.and.resolveTo({ ...detail(), configuration: config, findings: [broken] });
     await component.loadForm('dataset', true);
@@ -403,7 +567,14 @@ describe('FormConfigEditorComponent', () => {
     await fixture.whenStable();
     expect(component.selected?.definition.name).toBe('broken');
     expect(fixture.nativeElement.querySelector('#fc-inspection-pair')?.textContent).toBe('Edit and View');
-    fixture.ngZone!.run(() => component.jump({ pointer: '/validators/0', severity: 'warning', code: 'missing-validator-field', message: 'Missing field.' }));
+    fixture.ngZone!.run(() =>
+      component.jump({
+        pointer: '/validators/0',
+        severity: 'warning',
+        code: 'missing-validator-field',
+        message: 'Missing field.',
+      })
+    );
     fixture.detectChanges();
     await fixture.whenStable();
     fixture.detectChanges();
@@ -414,10 +585,18 @@ describe('FormConfigEditorComponent', () => {
   it('names collapsed validator checks and identifies the whole-list JSON disclosure', async () => {
     const config = structuredClone(detail().configuration) as Draft;
     const presence = (field: string) =>
-      "($present := function($v) { $type($v) = 'string' ? $length($trim($v)) > 0 : false }; $present(email) or $present(" + field + '))';
-    for (const [name, label] of [['email', 'Email'], ['phone', 'Phone'], ['address', 'Address']]) {
+      "($present := function($v) { $type($v) = 'string' ? $length($trim($v)) > 0 : false }; $present(email) or $present(" +
+      field +
+      '))';
+    for (const [name, label] of [
+      ['email', 'Email'],
+      ['phone', 'Phone'],
+      ['address', 'Address'],
+    ]) {
       config.componentDefinitions.push({
-        name, component: { class: 'SimpleInputComponent', config: { label } }, model: { class: 'SimpleInputModel' },
+        name,
+        component: { class: 'SimpleInputComponent', config: { label } },
+        model: { class: 'SimpleInputModel' },
       });
     }
     config.validators = [
@@ -433,39 +612,68 @@ describe('FormConfigEditorComponent', () => {
     await fixture.whenStable();
     fixture.detectChanges();
     const page: HTMLElement = fixture.nativeElement;
-    expect([...page.querySelectorAll('summary[id^="fc-form-validator-"]')].map(summary => summary.textContent)).toEqual([
-      'At least one answer: Email or Phone (check 1)', 'At least one answer: Email or Address',
-      'At least one answer: Email or Phone (check 3)', 'Check Contact Details',
-    ]);
-    expect(page.querySelector('#fc-form-validators ~ form-config-inspection-raw summary')?.textContent)
-      .toBe('Advanced / All form-level validators as JSON');
+    expect([...page.querySelectorAll('summary[id^="fc-form-validator-"]')].map(summary => summary.textContent)).toEqual(
+      [
+        'At least one answer: Email or Phone (check 1)',
+        'At least one answer: Email or Address',
+        'At least one answer: Email or Phone (check 3)',
+        'Check Contact Details',
+      ]
+    );
+    expect(page.querySelector('#fc-form-validators ~ form-config-inspection-raw summary')?.textContent).toBe(
+      'Advanced / All form-level validators as JSON'
+    );
   });
 
   it('names both contributor answers and resolves the exact shared error location, including repeatable items', async () => {
     const config = structuredClone(detail().configuration) as Draft;
-    const chief = { name: 'contributor_ci', component: { class: 'ReusableComponent', config: { label: 'Chief investigator' } } };
+    const chief = {
+      name: 'contributor_ci',
+      component: { class: 'ReusableComponent', config: { label: 'Chief investigator' } },
+    };
     const offset = config.componentDefinitions.length;
     config.componentDefinitions.push(chief, {
-      name: 'investigators', component: { class: 'RepeatableComponent', config: { label: 'Investigators', elementTemplate: chief } },
+      name: 'investigators',
+      component: { class: 'RepeatableComponent', config: { label: 'Investigators', elementTemplate: chief } },
       model: { class: 'RepeatableModel' },
     });
-    const applied = [{ label: 'Contributor', path: ['contributor_ci'], children: ['Name', 'Email'].map(label =>
-      ({ label, path: ['contributor_ci', label.toLowerCase()], children: [] })) }];
+    const applied = [
+      {
+        label: 'Contributor',
+        path: ['contributor_ci'],
+        children: ['Name', 'Email'].map(label => ({
+          label,
+          path: ['contributor_ci', label.toLowerCase()],
+          children: [],
+        })),
+      },
+    ];
     const shared = { inherited: applied, applied };
-    const fields = (prefix: string) => ({ class: 'different-values',
-      config: { controlNames: [prefix + 'contributor_ci.name', prefix + 'contributor_ci.email'] } });
+    const fields = (prefix: string) => ({
+      class: 'different-values',
+      config: { controlNames: [prefix + 'contributor_ci.name', prefix + 'contributor_ci.email'] },
+    });
     config.validators = [
       { ...fields(''), targetField: { dataModel: ['contributor_ci', 'email'] } },
       { ...fields('investigators.0.'), targetField: { dataModel: ['investigators', 0, 'contributor_ci', 'email'] } },
       { ...fields(''), targetField: 42 },
     ];
-    const badTarget: Finding = { pointer: '/validators/2/targetField', code: 'invalid-validator-setting',
-      severity: 'warning', message: 'Choose a field for the error location.' };
+    const badTarget: Finding = {
+      pointer: '/validators/2/targetField',
+      code: 'invalid-validator-setting',
+      severity: 'warning',
+      message: 'Choose a field for the error location.',
+    };
     const badMessage: Finding = { ...badTarget, pointer: '/validators/2/message', message: 'Enter a text message.' };
-    api.get.and.resolveTo({ ...detail(), configuration: config, sharedFields: {
-      ['/componentDefinitions/' + offset]: shared,
-      ['/componentDefinitions/' + (offset + 1) + '/component/config/elementTemplate']: shared,
-    }, findings: [badMessage, badTarget] });
+    api.get.and.resolveTo({
+      ...detail(),
+      configuration: config,
+      sharedFields: {
+        ['/componentDefinitions/' + offset]: shared,
+        ['/componentDefinitions/' + (offset + 1) + '/component/config/elementTemplate']: shared,
+      },
+      findings: [badMessage, badTarget],
+    });
     await component.loadForm('dataset', true);
     component.showTab('validation');
     fixture.detectChanges();
@@ -474,7 +682,9 @@ describe('FormConfigEditorComponent', () => {
     const card = (index: number) =>
       (fixture.nativeElement as HTMLElement).querySelector('#fc-form-validator-' + index)!.parentElement!;
     for (const index of [0, 1]) {
-      expect(card(index).querySelector('summary')?.textContent).toContain('Chief investigator / Name and Chief investigator / Email');
+      expect(card(index).querySelector('summary')?.textContent).toContain(
+        'Chief investigator / Name and Chief investigator / Email'
+      );
       expect([...card(index).querySelectorAll('dd')].at(-1)?.textContent).toBe('Chief investigator / Email');
     }
     expect(card(2).textContent).toContain('Invalid setting (see Advanced)');
@@ -508,10 +718,16 @@ describe('FormConfigEditorComponent', () => {
   }
 
   function setBehaviourFields(...paths: string[]) {
-    component.rules = { sources: Object.fromEntries(component.allNodes.map((node, index) => {
-      const name = paths[index];
-      return [node.pointer, { data: [name], event: '/' + name, layout: '/' + name }];
-    })), uses: {}, unresolved: 0 };
+    component.rules = {
+      sources: Object.fromEntries(
+        component.allNodes.map((node, index) => {
+          const name = paths[index];
+          return [node.pointer, { data: [name], event: '/' + name, layout: '/' + name }];
+        })
+      ),
+      uses: {},
+      unresolved: 0,
+    };
     fixture.detectChanges();
   }
 
@@ -525,26 +741,42 @@ describe('FormConfigEditorComponent', () => {
 
   it('offers an opening setting for an Edit and View pair once and keeps answer writes in Edit', async () => {
     const field = {
-      name: 'paired', component: { class: 'SimpleInputComponent', config: { label: 'Paired answer' } },
+      name: 'paired',
+      component: { class: 'SimpleInputComponent', config: { label: 'Paired answer' } },
       model: { class: 'SimpleInputModel' },
     };
     const edit = { ...field, constraints: { allowModes: ['edit'] } };
     const view = { ...field, constraints: { allowModes: ['view'] } };
-    const panel = await openBehaviours({ ...sampleForm, componentDefinitions: [
-      view, edit,
-      { ...view, name: 'only_view' },
-      { ...edit, name: 'ambiguous' }, { ...edit, name: 'ambiguous' }, { ...view, name: 'ambiguous' },
-    ], behaviours: [{
-      name: 'Prepare answers', condition: '::form.definition.ready', conditionKind: 'jsonpointer', runOnFormReady: true,
-      actions: [{ type: 'setUIProperty', config: { fieldPath: '/only_view', target: 'field.visible', value: true } }],
-    }] });
+    const panel = await openBehaviours({
+      ...sampleForm,
+      componentDefinitions: [
+        view,
+        edit,
+        { ...view, name: 'only_view' },
+        { ...edit, name: 'ambiguous' },
+        { ...edit, name: 'ambiguous' },
+        { ...view, name: 'ambiguous' },
+      ],
+      behaviours: [
+        {
+          name: 'Prepare answers',
+          condition: '::form.definition.ready',
+          conditionKind: 'jsonpointer',
+          runOnFormReady: true,
+          actions: [
+            { type: 'setUIProperty', config: { fieldPath: '/only_view', target: 'field.visible', value: true } },
+          ],
+        },
+      ],
+    });
     setBehaviourFields('paired', 'paired', 'only_view', 'ambiguous', 'ambiguous', 'ambiguous');
     const page: HTMLElement = fixture.nativeElement;
     page.querySelector<HTMLButtonElement>('#fc-behaviour-edit-0')!.click();
     fixture.detectChanges();
     const trigger = page.querySelector('#fc-behaviour-trigger')!;
-    expect(page.querySelector('#' + trigger.getAttribute('aria-describedby'))?.textContent?.trim())
-      .toBe('Runs once when the form opens. In View, field settings can change and saved answers stay as they are.');
+    expect(page.querySelector('#' + trigger.getAttribute('aria-describedby'))?.textContent?.trim()).toBe(
+      'Runs once when the form opens. In View, field settings can change and saved answers stay as they are.'
+    );
     const pipeline = behaviourPipeline(panel);
     expect(pipeline.fieldOptions('field.visible')).toEqual([
       { name: '/paired', label: 'Paired answer · Edit and View' },
@@ -555,32 +787,65 @@ describe('FormConfigEditorComponent', () => {
     expect(panel.summary(panel.buffer!.value)).toBe('When the form opens, show Paired answer.');
     await panel.review(panel.buffer!);
     await panel.apply(panel.buffer!);
-    expect(panel.behaviours[0]).toEqual(jasmine.objectContaining({
-      actions: [{ type: 'setUIProperty', config: { fieldPath: '/paired', target: 'field.visible', value: true } }],
-    }));
+    expect(panel.behaviours[0]).toEqual(
+      jasmine.objectContaining({
+        actions: [{ type: 'setUIProperty', config: { fieldPath: '/paired', target: 'field.visible', value: true } }],
+      })
+    );
   });
 
   it('labels the locations of separate opening destinations for the same answer', async () => {
     const field = {
-      name: 'split', component: { class: 'SimpleInputComponent', config: { label: 'Split answer' } },
+      name: 'split',
+      component: { class: 'SimpleInputComponent', config: { label: 'Split answer' } },
       model: { class: 'SimpleInputModel' },
     };
-    const panel = await openBehaviours({ ...sampleForm, componentDefinitions: [
-      { ...field, constraints: { allowModes: ['edit'] } },
-      { name: 'main', component: { class: 'TabComponent', config: { tabs: [{
-        name: 'project', component: { class: 'TabContentComponent', config: {
-          label: 'Project', componentDefinitions: [{ ...field, constraints: { allowModes: ['view'] } }],
-        } },
-      }] } } },
-    ], behaviours: [{
-      name: 'Show answers', condition: '::form.definition.ready', conditionKind: 'jsonpointer', runOnFormReady: true,
-      actions: [{ type: 'setUIProperty', config: { fieldPath: '/split', target: 'field.visible', value: true } }],
-    }] });
+    const panel = await openBehaviours({
+      ...sampleForm,
+      componentDefinitions: [
+        { ...field, constraints: { allowModes: ['edit'] } },
+        {
+          name: 'main',
+          component: {
+            class: 'TabComponent',
+            config: {
+              tabs: [
+                {
+                  name: 'project',
+                  component: {
+                    class: 'TabContentComponent',
+                    config: {
+                      label: 'Project',
+                      componentDefinitions: [{ ...field, constraints: { allowModes: ['view'] } }],
+                    },
+                  },
+                },
+              ],
+            },
+          },
+        },
+      ],
+      behaviours: [
+        {
+          name: 'Show answers',
+          condition: '::form.definition.ready',
+          conditionKind: 'jsonpointer',
+          runOnFormReady: true,
+          actions: [{ type: 'setUIProperty', config: { fieldPath: '/split', target: 'field.visible', value: true } }],
+        },
+      ],
+    });
     const fields = component.allNodes.filter(node => node.definition.name === 'split');
-    component.rules = { sources: Object.fromEntries(fields.map(node => {
-      const path = node.parent ? '/main/project/split' : '/split';
-      return [node.pointer, { data: ['split'], event: path, layout: path }];
-    })), uses: {}, unresolved: 0 };
+    component.rules = {
+      sources: Object.fromEntries(
+        fields.map(node => {
+          const path = node.parent ? '/main/project/split' : '/split';
+          return [node.pointer, { data: ['split'], event: path, layout: path }];
+        })
+      ),
+      uses: {},
+      unresolved: 0,
+    };
     panel.edit(0);
     fixture.detectChanges();
     expect(behaviourPipeline(panel).fieldOptions('field.visible')).toEqual([
@@ -590,12 +855,25 @@ describe('FormConfigEditorComponent', () => {
   });
 
   it('describes the remaining locks when a behaviour removes the read-only lock', async () => {
-    const panel = await openBehaviours({ ...sampleForm, componentDefinitions: [{
-      ...groupedField, name: 'first', component: { class: 'SimpleInputComponent', config: { label: 'First answer' } },
-    }], behaviours: [{
-      name: 'Remove lock', condition: '::form.definition.ready', conditionKind: 'jsonpointer', runOnFormReady: true,
-      actions: [{ type: 'setUIProperty', config: { fieldPath: '/first', target: 'field.readonly', value: true } }],
-    }] });
+    const panel = await openBehaviours({
+      ...sampleForm,
+      componentDefinitions: [
+        {
+          ...groupedField,
+          name: 'first',
+          component: { class: 'SimpleInputComponent', config: { label: 'First answer' } },
+        },
+      ],
+      behaviours: [
+        {
+          name: 'Remove lock',
+          condition: '::form.definition.ready',
+          conditionKind: 'jsonpointer',
+          runOnFormReady: true,
+          actions: [{ type: 'setUIProperty', config: { fieldPath: '/first', target: 'field.readonly', value: true } }],
+        },
+      ],
+    });
     setBehaviourFields('first');
     const page: HTMLElement = fixture.nativeElement;
     page.querySelector<HTMLButtonElement>('#fc-behaviour-edit-0')!.click();
@@ -613,18 +891,37 @@ describe('FormConfigEditorComponent', () => {
     await panel.review(panel.buffer!);
     fixture.detectChanges();
     const review = page.querySelector('[aria-labelledby="fc-behaviour-review"]');
-    expect(review?.textContent).toContain('When the form opens, remove the behaviour read-only lock from First answer.');
+    expect(review?.textContent).toContain(
+      'When the form opens, remove the behaviour read-only lock from First answer.'
+    );
     expect(review?.textContent).toContain(notice);
   });
 
   it('cancels a pending Trigger switch when the source changes and names the new source next time', async () => {
-    const panel = await openBehaviours({ ...sampleForm, componentDefinitions: [
-      { ...groupedField, name: 'first', component: { class: 'SimpleInputComponent', config: { label: 'First answer' } } },
-      { ...groupedField, name: 'second', component: { class: 'SimpleInputComponent', config: { label: 'Second answer' } } },
-    ], behaviours: [{
-      name: 'Copy answers', condition: '/first::field.value.changed', conditionKind: 'jsonpointer', runOnFormReady: false,
-      actions: [{ type: 'setValue', config: { fieldPath: '/second' } }],
-    }] });
+    const panel = await openBehaviours({
+      ...sampleForm,
+      componentDefinitions: [
+        {
+          ...groupedField,
+          name: 'first',
+          component: { class: 'SimpleInputComponent', config: { label: 'First answer' } },
+        },
+        {
+          ...groupedField,
+          name: 'second',
+          component: { class: 'SimpleInputComponent', config: { label: 'Second answer' } },
+        },
+      ],
+      behaviours: [
+        {
+          name: 'Copy answers',
+          condition: '/first::field.value.changed',
+          conditionKind: 'jsonpointer',
+          runOnFormReady: false,
+          actions: [{ type: 'setValue', config: { fieldPath: '/second' } }],
+        },
+      ],
+    });
     setBehaviourFields('first', 'second');
     panel.edit(0);
     fixture.detectChanges();
@@ -657,7 +954,9 @@ describe('FormConfigEditorComponent', () => {
     root.style.fontSize = '10px';
     try {
       for (const legend of legends) {
-        expect(parseFloat(getComputedStyle(legend).fontSize)).withContext(legend.textContent!).toBeGreaterThanOrEqual(14);
+        expect(parseFloat(getComputedStyle(legend).fontSize))
+          .withContext(legend.textContent!)
+          .toBeGreaterThanOrEqual(14);
       }
     } finally {
       root.style.fontSize = fontSize;
@@ -665,16 +964,32 @@ describe('FormConfigEditorComponent', () => {
   }
 
   it('keeps all Behaviour section and step legends legible under the portal root font', async () => {
-    const panel = await openBehaviours({ ...sampleForm, behaviours: [{
-      name: 'Copy title', condition: '/about/title::field.value.changed',
-      processors: [{ type: 'fetchMetadata' }],
-      actions: [{ type: 'setValues', config: { values: [{ fieldPath: '/description' }] } }],
-      onError: [{ type: 'setValue', config: { fieldPath: '/description' } }],
-    }] });
+    const panel = await openBehaviours({
+      ...sampleForm,
+      behaviours: [
+        {
+          name: 'Copy title',
+          condition: '/about/title::field.value.changed',
+          processors: [{ type: 'fetchMetadata' }],
+          actions: [{ type: 'setValues', config: { values: [{ fieldPath: '/description' }] } }],
+          onError: [{ type: 'setValue', config: { fieldPath: '/description' } }],
+        },
+      ],
+    });
     panel.edit(0);
     fixture.detectChanges();
-    expectLegends('form-config-behaviours', ['When', 'Process', 'Fetch record metadata', 'Do', 'Fill several answers',
-      'Answer 1', 'On error', 'Fill one answer', 'Settings', 'Answers returned after saving']);
+    expectLegends('form-config-behaviours', [
+      'When',
+      'Process',
+      'Fetch record metadata',
+      'Do',
+      'Fill several answers',
+      'Answer 1',
+      'On error',
+      'Fill one answer',
+      'Settings',
+      'Answers returned after saving',
+    ]);
   });
 
   it('keeps the Rules legend legible and preserves an exact-caption selection in the combobox', async () => {
@@ -700,8 +1015,9 @@ describe('FormConfigEditorComponent', () => {
     expect(control.value).toBe('Project title');
     expect(control.getAttribute('aria-expanded')).toBe('false');
 
-    const addCondition = [...host.querySelectorAll<HTMLButtonElement>('form-config-rule-builder button')]
-      .find(button => button.textContent?.trim() === 'Add condition')!;
+    const addCondition = [...host.querySelectorAll<HTMLButtonElement>('form-config-rule-builder button')].find(
+      button => button.textContent?.trim() === 'Add condition'
+    )!;
     addCondition.click();
     fixture.detectChanges();
     expectLegends('form-config-rule-builder', ['All of these conditions']);
@@ -731,9 +1047,16 @@ describe('FormConfigEditorComponent', () => {
     panel.patch(revised, 'name', 'Copy the title');
     await panel.review(revised);
     await panel.apply(revised);
-    expect(panel.behaviours).toEqual([{ ...source.behaviours[0], name: 'Copy the title' }, ...source.behaviours.slice(1)]);
+    expect(panel.behaviours).toEqual([
+      { ...source.behaviours[0], name: 'Copy the title' },
+      ...source.behaviours.slice(1),
+    ]);
     expect(Object.hasOwn(panel.behaviours[0] as object, 'enabled')).toBeFalse();
-    expect(api.validate.calls.mostRecent().args[2]).toEqual({ kind: 'behaviour-compile', index: 0, roles: [component.role].filter(Boolean) });
+    expect(api.validate.calls.mostRecent().args[2]).toEqual({
+      kind: 'behaviour-compile',
+      index: 0,
+      roles: [component.role].filter(Boolean),
+    });
     component.formSettingsUndo!.restore();
     expect(panel.behaviours).toEqual(source.behaviours);
     expect(component.formSettingsUndo).toBeUndefined();
@@ -741,8 +1064,11 @@ describe('FormConfigEditorComponent', () => {
 
   it('keeps the visible trigger in agreement with Review and Apply during a proposed switch', async () => {
     const original = {
-      name: 'Copy title', condition: '/about/title::field.value.changed', conditionKind: 'jsonpointer',
-      runOnFormReady: false, actions: [{ type: 'setValue', config: { fieldPath: '/about/title' } }],
+      name: 'Copy title',
+      condition: '/about/title::field.value.changed',
+      conditionKind: 'jsonpointer',
+      runOnFormReady: false,
+      actions: [{ type: 'setValue', config: { fieldPath: '/about/title' } }],
     };
     const panel = await openBehaviours({ ...sampleForm, behaviours: [original] });
     const page: HTMLElement = fixture.nativeElement;
@@ -759,22 +1085,29 @@ describe('FormConfigEditorComponent', () => {
     expect(trigger.value).toBe('change');
     expect(page.querySelector('#fc-behaviour-trigger-confirm')?.textContent).toContain('removes the selected source');
     const buttons = () => [...page.querySelectorAll<HTMLButtonElement>('button')];
-    buttons().find(button => button.textContent?.trim() === 'Keep')!.click();
+    buttons()
+      .find(button => button.textContent?.trim() === 'Keep')!
+      .click();
     await panel.review(panel.buffer!);
     fixture.detectChanges();
     expect(panel.summary(panel.buffer!.value)).toContain('source answer changes');
     expect(trigger.value).toBe('change');
     chooseOpening();
-    buttons().find(button => button.textContent?.trim() === 'Switch')!.click();
+    buttons()
+      .find(button => button.textContent?.trim() === 'Switch')!
+      .click();
     fixture.detectChanges();
     expect(trigger.value).toBe('ready');
     expect(page.querySelector('#fc-behaviour-trigger-confirm')).toBeNull();
     await panel.review(panel.buffer!);
     expect(panel.summary(panel.buffer!.value)).toContain('When the form opens');
     await panel.apply(panel.buffer!);
-    expect(panel.behaviours[0]).toEqual(jasmine.objectContaining({
-      condition: '::form.definition.ready', runOnFormReady: true,
-    }));
+    expect(panel.behaviours[0]).toEqual(
+      jasmine.objectContaining({
+        condition: '::form.definition.ready',
+        runOnFormReady: true,
+      })
+    );
   });
 
   it('retains the Raw JSON after compile failure and refuses an Apply to a changed draft', async () => {
@@ -785,8 +1118,12 @@ describe('FormConfigEditorComponent', () => {
     const raw = JSON.stringify({ ...behaviour, actions: [{ type: 'runTemplate', config: { template: '(' } }] });
     panel.setRawMode(buffer, true);
     panel.changeRaw(buffer, raw);
-    const finding = { severity: 'error', code: 'behaviour-cannot-compile', message: 'Invalid formula',
-      pointer: '/behaviours/0/actions/0/config/template' } as const;
+    const finding = {
+      severity: 'error',
+      code: 'behaviour-cannot-compile',
+      message: 'Invalid formula',
+      pointer: '/behaviours/0/actions/0/config/template',
+    } as const;
     api.validate.and.resolveTo({ findings: [finding], translations: {} });
     await panel.review(buffer);
     expect(panel.blocksApply(buffer)).toBeTrue();
@@ -829,8 +1166,11 @@ describe('FormConfigEditorComponent', () => {
     expect(list.textContent).toContain('Paused');
     expect(panel.buffer?.value['name']).toBe('My unsaved edit');
     expect(page.querySelector('.fc-behaviour-editor .fc-guidance')?.textContent).toContain('The draft changed');
-    expect([...page.querySelectorAll<HTMLButtonElement>('.fc-behaviour-editor button')]
-      .find(element => element.textContent?.trim() === 'Review behaviour')?.disabled).toBeTrue();
+    expect(
+      [...page.querySelectorAll<HTMLButtonElement>('.fc-behaviour-editor button')].find(
+        element => element.textContent?.trim() === 'Review behaviour'
+      )?.disabled
+    ).toBeTrue();
 
     await editJson({ name: sampleForm.name });
     expect(component.draft).toBeUndefined();
@@ -863,7 +1203,12 @@ describe('FormConfigEditorComponent', () => {
   });
 
   it('changes answer sync policy explicitly, preserving diagnostic and legacy settings and property presence on Undo', async () => {
-    const legacy = { ...sampleForm, debugValue: false, editCssClasses: { legacy: true }, serverSyncOnSave: 'preserveLocalEdits' };
+    const legacy = {
+      ...sampleForm,
+      debugValue: false,
+      editCssClasses: { legacy: true },
+      serverSyncOnSave: 'preserveLocalEdits',
+    };
     const panel = await openBehaviours(legacy);
     panel.editSetting('serverSyncOnSave', undefined);
     panel.applySettings();
@@ -904,8 +1249,9 @@ describe('FormConfigEditorComponent', () => {
     fixture.detectChanges();
     await fixture.whenStable();
     fixture.detectChanges();
-    const additional = (fixture.nativeElement as HTMLElement)
-      .querySelector<HTMLInputElement>('#fc-preview-additional-roles')!;
+    const additional = (fixture.nativeElement as HTMLElement).querySelector<HTMLInputElement>(
+      '#fc-preview-additional-roles'
+    )!;
     fixture.ngZone!.run(() => {
       typeText(additional, 'Researcher');
       fixture.detectChanges();
@@ -940,17 +1286,20 @@ describe('FormConfigEditorComponent', () => {
 
   it('uses the translated Edit field label and settings when selecting its View counterpart', async () => {
     const draft = structuredClone(sampleForm) as Draft;
-    draft.componentDefinitions.push({
-      ...structuredClone(groupedField),
-      constraints: { allowModes: ['edit'] },
-    }, {
-      name: 'title-heading',
-      component: {
-        class: 'ContentComponent',
-        config: { label: 'title', content: 'title', template: '<h1>{{get formData content ""}}</h1>' },
+    draft.componentDefinitions.push(
+      {
+        ...structuredClone(groupedField),
+        constraints: { allowModes: ['edit'] },
       },
-      constraints: { allowModes: ['view'] },
-    });
+      {
+        name: 'title-heading',
+        component: {
+          class: 'ContentComponent',
+          config: { label: 'title', content: 'title', template: '<h1>{{get formData content ""}}</h1>' },
+        },
+        constraints: { allowModes: ['view'] },
+      }
+    );
     fixture.ngZone!.run(() => component.editSource(JSON.stringify(draft)));
     await fixture.whenStable();
     const host: HTMLElement = fixture.nativeElement;
@@ -979,10 +1328,12 @@ describe('FormConfigEditorComponent', () => {
 
   it('retains visibility guidance until a controlling answer changes', async () => {
     const draft = structuredClone(sampleForm) as Draft;
-    draft.componentDefinitions[1].expressions = [{
-      name: 'conditional-description',
-      config: { conditionKind: 'jsonpointer', condition: '/about/title', target: 'field.visible' },
-    }];
+    draft.componentDefinitions[1].expressions = [
+      {
+        name: 'conditional-description',
+        config: { conditionKind: 'jsonpointer', condition: '/about/title', target: 'field.visible' },
+      },
+    ];
     fixture.ngZone!.run(() => component.editSource(JSON.stringify(draft)));
     await fixture.whenStable();
     const question = component.allNodes.find(node => node.definition.name === 'description')!;
@@ -994,7 +1345,12 @@ describe('FormConfigEditorComponent', () => {
     previewMessage('ready', { data: sample });
     const request = send.calls.mostRecent().args[0];
     expect(request).toEqual(jasmine.objectContaining({ type: 'focusField', name: 'title' }));
-    previewMessage('fieldFocus', { name: request.name, pointer: request.pointer, request: request.request, found: true });
+    previewMessage('fieldFocus', {
+      name: request.name,
+      pointer: request.pointer,
+      request: request.request,
+      found: true,
+    });
     const guidance = component.previewGuidance;
     expect(guidance).toBeDefined();
     previewMessage('sampleChanged', { data: { ...sample, description: 'Unrelated' } });
@@ -1092,9 +1448,8 @@ describe('FormConfigEditorComponent', () => {
     const toolbar = host.querySelector<HTMLElement>('.fc-preview-toolbar')!;
     const row = host.querySelector('.fc-preview-selection')!;
     const toolbarHeight = () => toolbar.getBoundingClientRect().height;
-    const notifyResize = (height = toolbarHeight()) => onToolbarResize(
-      [{ contentRect: new DOMRect(0, 0, 0, height) } as ResizeObserverEntry], observer
-    );
+    const notifyResize = (height = toolbarHeight()) =>
+      onToolbarResize([{ contentRect: new DOMRect(0, 0, 0, height) } as ResizeObserverEntry], observer);
     const initialHeight = toolbarHeight();
     notifyResize(initialHeight);
     expect(row.textContent).toContain('Select a field in the preview to edit its settings.');
@@ -1181,7 +1536,9 @@ describe('FormConfigEditorComponent', () => {
 
     const reset = fixture.nativeElement.querySelector('#fc-reset-preview-sample') as HTMLButtonElement;
     expect(reset.compareDocumentPosition(frame()) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    expect(fixture.nativeElement.querySelector('#fc-preview-view-sample')?.textContent).toContain('answers hidden in Edit');
+    expect(fixture.nativeElement.querySelector('#fc-preview-view-sample')?.textContent).toContain(
+      'answers hidden in Edit'
+    );
     reset.click();
     tick(250);
     fixture.detectChanges();
@@ -1194,8 +1551,11 @@ describe('FormConfigEditorComponent', () => {
     const catalog = component.catalog!;
     component.catalog = {
       ...catalog,
-      components: catalog.components.map(item => item.componentClass === node.definition.component.class
-        ? { ...item, settings: { panel: 'text', defaultAnswer: 'string' } } : item),
+      components: catalog.components.map(item =>
+        item.componentClass === node.definition.component.class
+          ? { ...item, settings: { panel: 'text', defaultAnswer: 'string' } }
+          : item
+      ),
     };
     const key = '@dataPublication-dc:accessRights-open-val';
     node.definition.model!.config!['defaultValue'] = key;
@@ -1244,16 +1604,21 @@ describe('FormConfigEditorComponent', () => {
     fixture.detectChanges();
     previewMessage('ready', { data: {} });
     const previous = frame().src;
-    const finding: Finding = { code: 'rule-cannot-compile', severity: 'error',
+    const finding: Finding = {
+      code: 'rule-cannot-compile',
+      severity: 'error',
       pointer: '/componentDefinitions/0/component/config/componentDefinitions/0/expressions/0/config/template',
-      message: 'Rule cannot compile. “Show field” has an invalid JSONata template.' };
+      message: 'Rule cannot compile. “Show field” has an invalid JSONata template.',
+    };
     api.validate.and.resolveTo({ findings: [finding], translations: {} });
     component.settingsEdited();
     tick(350);
     fixture.detectChanges();
     expect(frame().src).toBe(previous);
     expect(frame().hasAttribute('inert')).toBeTrue();
-    expect(fixture.nativeElement.querySelector('.fc-record-preview').textContent).toContain('Showing the last valid draft.');
+    expect(fixture.nativeElement.querySelector('.fc-record-preview').textContent).toContain(
+      'Showing the last valid draft.'
+    );
     expect(api.prepareDraftPreview).toHaveBeenCalledTimes(1);
   }));
 
@@ -1304,14 +1669,24 @@ describe('FormConfigEditorComponent', () => {
     ];
     const original = JSON.stringify(node.definition.expressions);
     const middle = JSON.stringify(node.definition.expressions[1], null, 2);
-    component.jump({ code: 'rule-location', severity: 'warning', pointer: node.pointer + '/expressions/1', message: '' });
+    component.jump({
+      code: 'rule-location',
+      severity: 'warning',
+      pointer: node.pointer + '/expressions/1',
+      message: '',
+    });
     fixture.detectChanges();
     await fixture.whenStable();
     fixture.detectChanges();
     const page: HTMLElement = fixture.nativeElement;
     const panel = page.querySelector('form-config-rules-panel')!;
-    const button = (text: string) => [...panel.querySelectorAll('button')].find(button => button.textContent?.trim() === text)!;
-    expect([...panel.querySelectorAll('ol.rule-list .rule-name')].map(el => el.textContent?.trim())).toEqual(['first', 'middle', 'last']);
+    const button = (text: string) =>
+      [...panel.querySelectorAll('button')].find(button => button.textContent?.trim() === text)!;
+    expect([...panel.querySelectorAll('ol.rule-list .rule-name')].map(el => el.textContent?.trim())).toEqual([
+      'first',
+      'middle',
+      'last',
+    ]);
     expect(panel.querySelector('#fc-rule-1-result')).not.toBeNull();
     expect(panel.querySelector('#fc-rule-1-ready')).not.toBeNull();
     button('Raw JSON').click();
@@ -1326,7 +1701,9 @@ describe('FormConfigEditorComponent', () => {
       const box = action.getBoundingClientRect();
       const text = document.createRange();
       text.selectNodeContents(action);
-      expect(box.height).withContext(action.textContent ?? '').toBeLessThanOrEqual(2.5 * parseFloat(style.lineHeight) + 1);
+      expect(box.height)
+        .withContext(action.textContent ?? '')
+        .toBeLessThanOrEqual(2.5 * parseFloat(style.lineHeight) + 1);
       expect(text.getBoundingClientRect().width).toBeLessThanOrEqual(box.width);
     }
     rules.style.removeProperty('width');
@@ -1360,7 +1737,8 @@ describe('FormConfigEditorComponent', () => {
     const source = component.allNodes[1];
     const owner = component.allNodes[0];
     owner.definition.expressions = [
-      { name: 'First rule', config: { template: 'false' } }, { name: 'Incoming rule', config: { template: 'true' } },
+      { name: 'First rule', config: { template: 'false' } },
+      { name: 'Incoming rule', config: { template: 'true' } },
     ];
     component.rules = { sources: {}, uses: { [source.pointer]: [owner.pointer + '/expressions/1'] }, unresolved: 2 };
     component.jump({ code: 'rule-location', severity: 'warning', pointer: source.pointer, message: '' });
@@ -1368,8 +1746,9 @@ describe('FormConfigEditorComponent', () => {
     await fixture.whenStable();
     fixture.detectChanges();
     const page: HTMLElement = fixture.nativeElement;
-    const link = [...page.querySelectorAll('form-config-rules-panel button')]
-      .find(item => item.textContent?.includes('Show location')) as HTMLButtonElement;
+    const link = [...page.querySelectorAll('form-config-rules-panel button')].find(item =>
+      item.textContent?.includes('Show location')
+    ) as HTMLButtonElement;
     link.click();
     fixture.detectChanges();
     await fixture.whenStable();
@@ -1412,10 +1791,14 @@ describe('FormConfigEditorComponent', () => {
     const view = frame();
     const viewWindow = view.contentWindow;
     expect(view).not.toBe(edit);
-    component.findings = [{
-      pointer: '/componentDefinitions/0/overrides/formModeClasses/view/layout',
-      severity: 'error', code: 'invalid-mode-transform', message: 'Choose a component class for this transform.',
-    }];
+    component.findings = [
+      {
+        pointer: '/componentDefinitions/0/overrides/formModeClasses/view/layout',
+        severity: 'error',
+        code: 'invalid-mode-transform',
+        message: 'Choose a component class for this transform.',
+      },
+    ];
     component.selectPreviewMode('edit');
     tick(250);
     fixture.detectChanges();
@@ -1463,7 +1846,9 @@ describe('FormConfigEditorComponent', () => {
     const definition = await loadModel('SimpleInputComponent', 'TextAreaModel');
     expect(model()?.value).toContain('TextAreaModel (legacy)');
     const button = (label: string) =>
-      Array.from(page.querySelectorAll<HTMLButtonElement>('.fc-inspector button')).find(button => button.textContent?.trim() === label)!;
+      Array.from(page.querySelectorAll<HTMLButtonElement>('.fc-inspector button')).find(
+        button => button.textContent?.trim() === label
+      )!;
     button('Reset model to default').click();
     expect(definition.model).toEqual({
       class: 'SimpleInputModel',
@@ -1549,29 +1934,50 @@ describe('FormConfigEditorComponent', () => {
   });
 
   it('synchronizes both label locations and updates tab and accordion button labels', () => {
-    component.editSource(JSON.stringify({
-      name: sampleForm.name,
-      componentDefinitions: [{
-        name: 'tabs', component: { class: 'TabComponent', config: { tabs: [
-          { name: 'details', component: { class: 'TabContentComponent', config: { label: '@field-title' } } },
-        ] } },
-      }, {
-        name: 'accordion', component: { class: 'AccordionComponent', config: { panels: [
-          { name: 'settings', component: { class: 'AccordionPanelComponent' } },
-        ] } },
-      }],
-    }));
+    component.editSource(
+      JSON.stringify({
+        name: sampleForm.name,
+        componentDefinitions: [
+          {
+            name: 'tabs',
+            component: {
+              class: 'TabComponent',
+              config: {
+                tabs: [
+                  { name: 'details', component: { class: 'TabContentComponent', config: { label: '@field-title' } } },
+                ],
+              },
+            },
+          },
+          {
+            name: 'accordion',
+            component: {
+              class: 'AccordionComponent',
+              config: { panels: [{ name: 'settings', component: { class: 'AccordionPanelComponent' } }] },
+            },
+          },
+        ],
+      })
+    );
     const tab = component.allNodes[1];
-    expect(component.componentsForSlot(component.componentSlot(tab)).map(item => item.componentClass)).toEqual(['TabContentComponent']);
+    expect(component.componentsForSlot(component.componentSlot(tab)).map(item => item.componentClass)).toEqual([
+      'TabContentComponent',
+    ]);
     for (const end of Array.from({ length: '@field-title'.length }, (_, index) => '@field-title'.length - index - 1)) {
       component.editLabel(tab.definition, '@field-title'.slice(0, end));
     }
     component.editLabel(tab.definition, 'Details');
     expect(tab.definition.component.config?.label).toBe('Details');
-    expect(tab.definition.layout).toEqual({ class: 'TabContentLayout', config: { label: 'Details', buttonLabel: 'Details' } });
+    expect(tab.definition.layout).toEqual({
+      class: 'TabContentLayout',
+      config: { label: 'Details', buttonLabel: 'Details' },
+    });
     const panel = component.allNodes[3];
     component.editLabel(panel.definition, '@settings');
-    expect(panel.definition.layout).toEqual({ class: 'AccordionPanelLayout', config: { label: '@settings', buttonLabel: '@settings' } });
+    expect(panel.definition.layout).toEqual({
+      class: 'AccordionPanelLayout',
+      config: { label: '@settings', buttonLabel: '@settings' },
+    });
     expect(component.missingLabelKey(panel.definition)).toBe('@settings');
   });
 
@@ -1579,13 +1985,18 @@ describe('FormConfigEditorComponent', () => {
     const entries = [
       ['DropdownInputComponent', ['vocabRef', 'inlineVocab', 'historicalVocabMode', 'options', 'placeholder']],
       ['RadioInputComponent', ['vocabRef', 'inlineVocab', 'historicalVocabMode', 'options']],
-      ['CheckboxInputComponent', ['vocabRef', 'inlineVocab', 'historicalVocabMode', 'options', 'placeholder', 'multipleValues']],
+      [
+        'CheckboxInputComponent',
+        ['vocabRef', 'inlineVocab', 'historicalVocabMode', 'options', 'placeholder', 'multipleValues'],
+      ],
       ['CheckboxTreeComponent', ['vocabRef', 'inlineVocab', 'historicalVocabMode', 'treeData', 'leafOnly']],
       ['RichTextEditorComponent', ['placeholder', 'outputFormat']],
       ['DateInputComponent', ['placeholder', 'dateFormat']],
     ] as const;
-    component.catalog!.components = [...component.catalog!.components, ...entries.map(([name, keys]) =>
-      componentEntry(name, name, { configKeys: ['label', 'tooltip', ...keys] }))];
+    component.catalog!.components = [
+      ...component.catalog!.components,
+      ...entries.map(([name, keys]) => componentEntry(name, name, { configKeys: ['label', 'tooltip', ...keys] })),
+    ];
     const field = component.allNodes[1].definition;
     const options = [{ value: 'a', label: 'A' }];
     const vocabulary = { vocabRef: 'choices', inlineVocab: true, historicalVocabMode: 'disable' };
@@ -1601,12 +2012,18 @@ describe('FormConfigEditorComponent', () => {
     expect(component.pendingChange?.lost).toEqual(['Options']);
     component.confirmChange();
     expect(field.component.config).toEqual(vocabulary);
-    for (const target of ['SimpleInputComponent', 'TextAreaComponent', 'RichTextEditorComponent', 'DateInputComponent']) {
+    for (const target of [
+      'SimpleInputComponent',
+      'TextAreaComponent',
+      'RichTextEditorComponent',
+      'DateInputComponent',
+    ]) {
       field.component.config = { placeholder: 'Enter something', label: 'Title', tooltip: 'Help' };
       component.editComponent(field, target);
       component.confirmChange();
       expect(field.component).toEqual({
-        class: target, config: { placeholder: 'Enter something', label: 'Title', tooltip: 'Help' },
+        class: target,
+        config: { placeholder: 'Enter something', label: 'Title', tooltip: 'Help' },
       });
     }
     field.component.config!['dateFormat'] = 'YYYY-MM-DD';
@@ -1619,8 +2036,12 @@ describe('FormConfigEditorComponent', () => {
     component.select(component.allNodes[1]);
     fixture.detectChanges();
     const group = page.querySelector('#fc-field-component optgroup[label="Test"]')!;
-    expect(Array.from(group.querySelectorAll('option')).map(option => option.textContent?.trim()))
-      .toEqual(['Content', 'Question tree', 'Text area', 'Text input']);
+    expect(Array.from(group.querySelectorAll('option')).map(option => option.textContent?.trim())).toEqual([
+      'Content',
+      'Question tree',
+      'Text area',
+      'Text input',
+    ]);
     const opener = page.querySelector<HTMLButtonElement>('#fc-add-root')!;
     opener.focus();
     await component.arrange('root', { currentTarget: opener } as unknown as Event);
@@ -1641,11 +2062,14 @@ describe('FormConfigEditorComponent', () => {
     component.select(anchor);
     component.filterOutline('All', 'Project title');
     fixture.detectChanges();
-    const opener = Array.from(page.querySelectorAll<HTMLButtonElement>('.fc-arrange-actions button'))
-      .find(button => button.textContent?.trim() === 'Add below')!;
+    const opener = Array.from(page.querySelectorAll<HTMLButtonElement>('.fc-arrange-actions button')).find(
+      button => button.textContent?.trim() === 'Add below'
+    )!;
     await fixture.ngZone!.run(() => component.arrange('below', { currentTarget: opener } as unknown as Event, anchor));
     const modal = page.querySelector('dialog')!;
-    fixture.ngZone!.run(() => modal.querySelector<HTMLButtonElement>('#fc-arrange-entry-SimpleInputComponent')!.click());
+    fixture.ngZone!.run(() =>
+      modal.querySelector<HTMLButtonElement>('#fc-arrange-entry-SimpleInputComponent')!.click()
+    );
     await fixture.whenStable();
     fixture.detectChanges();
     expect(document.activeElement?.id).toBe('fc-arrange-label');
@@ -1683,7 +2107,9 @@ describe('FormConfigEditorComponent', () => {
     const opener = page.querySelector<HTMLButtonElement>('#fc-add-root')!;
     await fixture.ngZone!.run(() => component.arrange('root', { currentTarget: opener } as unknown as Event));
     const modal = page.querySelector('dialog')!;
-    fixture.ngZone!.run(() => modal.querySelector<HTMLButtonElement>('#fc-arrange-entry-SimpleInputComponent')!.click());
+    fixture.ngZone!.run(() =>
+      modal.querySelector<HTMLButtonElement>('#fc-arrange-entry-SimpleInputComponent')!.click()
+    );
     fixture.detectChanges();
     await fixture.whenStable();
     fixture.detectChanges();
@@ -1706,18 +2132,28 @@ describe('FormConfigEditorComponent', () => {
     const page: HTMLElement = fixture.nativeElement;
     const configuration = structuredClone(sampleForm) as Draft;
     const tab = (name: string, buttonLabel: string, children: Definition[] = []): Definition => ({
-      name, component: { class: 'TabContentComponent', config: { componentDefinitions: children } },
+      name,
+      component: { class: 'TabContentComponent', config: { componentDefinitions: children } },
       layout: { class: 'TabContentLayout', config: { label: 'Panel heading', buttonLabel } },
     });
     configuration.componentDefinitions.push({
-      name: 'mainTab', component: { class: 'TabComponent', config: { tabs: [
-        tab('overview', '@field-title', [{
-          name: 'field_machine_name', component: { class: 'SimpleInputComponent', config: { label: 'An answer' } },
-        }]),
-        tab('one', 'Details'),
-        tab('two', 'Details '),
-        tab('empty', 'Other details'),
-      ] } },
+      name: 'mainTab',
+      component: {
+        class: 'TabComponent',
+        config: {
+          tabs: [
+            tab('overview', '@field-title', [
+              {
+                name: 'field_machine_name',
+                component: { class: 'SimpleInputComponent', config: { label: 'An answer' } },
+              },
+            ]),
+            tab('one', 'Details'),
+            tab('two', 'Details '),
+            tab('empty', 'Other details'),
+          ],
+        },
+      },
     });
     fixture.ngZone!.run(() => component.editSource(JSON.stringify(configuration)));
     const group = component.roots[0];
@@ -1735,7 +2171,8 @@ describe('FormConfigEditorComponent', () => {
     modal.dispatchEvent(new Event('cancel', { cancelable: true }));
     modal = await open('move', field);
     const destinations = Array.from(modal.querySelectorAll('input[name=destination]'), radio =>
-      radio.parentElement!.textContent!.replace(/\s+/g, ' ').trim());
+      radio.parentElement!.textContent!.replace(/\s+/g, ' ').trim()
+    );
     expect(destinations).toContain('Top of form');
     expect(destinations).toContain('Other details');
     expect(destinations).toContain('Details (one)');
@@ -1752,7 +2189,10 @@ describe('FormConfigEditorComponent', () => {
     const configuration: Draft = { name: sampleForm.name, componentDefinitions: [] };
     const definitions = Object.entries(componentCreation).map(([componentClass, palette]) => ({
       item: componentEntry(componentClass, componentClass, { palette }),
-      definition: { name: componentClass + '-machine-name', component: { class: componentClass, config: {} } } as Definition,
+      definition: {
+        name: componentClass + '-machine-name',
+        component: { class: componentClass, config: {} },
+      } as Definition,
     }));
     component.catalog = { ...component.catalog!, components: definitions.map(({ item }) => item) };
     const byClass = new Map(definitions.map(({ definition }) => [definition.component.class, definition]));
@@ -1782,7 +2222,8 @@ describe('FormConfigEditorComponent', () => {
     await fixture.ngZone!.run(() => component.arrange('root', { currentTarget: opener } as unknown as Event));
     const modal = fixture.nativeElement.querySelector('dialog') as HTMLDialogElement;
     const recipe = () => modal.querySelector<HTMLButtonElement>('#fc-arrange-entry-CancelButtonComponent');
-    const cancel = () => Array.from(modal.querySelectorAll('button')).filter(button => button.textContent?.trim() === 'Cancel');
+    const cancel = () =>
+      Array.from(modal.querySelectorAll('button')).filter(button => button.textContent?.trim() === 'Cancel');
     expect(recipe()?.textContent).toContain('Cancel button');
     expect(modal.querySelector('#fc-arrange-entry-SaveButtonComponent')?.textContent).toContain('Save button');
     expect(cancel().length).toBe(1);
@@ -1820,30 +2261,52 @@ describe('FormConfigEditorComponent', () => {
     const documentRoot: HTMLElement = fixture.nativeElement;
     const configuration = structuredClone(sampleForm) as Draft;
     configuration.componentDefinitions[0].name = '';
-    configuration.componentDefinitions[0].component.config!.componentDefinitions!.push({ ...groupedField, name: 'subtitle' });
+    configuration.componentDefinitions[0].component.config!.componentDefinitions!.push({
+      ...groupedField,
+      name: 'subtitle',
+    });
     configuration.componentDefinitions.push({
-      name: 'tabs', component: { class: 'TabComponent', config: { tabs: [{
-        name: 'details', component: { class: 'TabContentComponent', config: { componentDefinitions: [] } },
-        layout: { class: 'TabContentLayout', config: { buttonLabel: 'Details' } },
-      }] } },
+      name: 'tabs',
+      component: {
+        class: 'TabComponent',
+        config: {
+          tabs: [
+            {
+              name: 'details',
+              component: { class: 'TabContentComponent', config: { componentDefinitions: [] } },
+              layout: { class: 'TabContentLayout', config: { buttonLabel: 'Details' } },
+            },
+          ],
+        },
+      },
     });
     fixture.ngZone!.run(() => component.editSource(JSON.stringify(configuration)));
     const node = component.allNodes.find(item => item.definition.name === 'title')!;
-    const open = () => fixture.ngZone!.run(() =>
-      component.arrange('move', { currentTarget: documentRoot } as unknown as Event, node));
+    const open = () =>
+      fixture.ngZone!.run(() => component.arrange('move', { currentTarget: documentRoot } as unknown as Event, node));
     await open();
     const modal = documentRoot.querySelector('dialog')!;
     const form = modal.querySelector('form')!;
     const search = modal.querySelector<HTMLInputElement>('input[type=search]')!;
     const move = modal.querySelector<HTMLButtonElement>('button[type=submit]')!;
     const position = modal.querySelector<HTMLSelectElement>('select')!;
-    const radio = () => Array.from(modal.querySelectorAll<HTMLInputElement>('input[type=radio]'))
-      .find(input => input.parentElement?.textContent?.includes('Details'))!;
-    const filter = (value: string) => { typeText(search, value); fixture.detectChanges(); };
+    const radio = () =>
+      Array.from(modal.querySelectorAll<HTMLInputElement>('input[type=radio]')).find(input =>
+        input.parentElement?.textContent?.includes('Details')
+      )!;
+    const filter = (value: string) => {
+      typeText(search, value);
+      fixture.detectChanges();
+    };
     const submit = () => form.dispatchEvent(new Event('submit', { cancelable: true }));
-    const enter = () => search.dispatchEvent(new KeyboardEvent('keydown', {
-      key: 'Enter', bubbles: true, cancelable: true,
-    }));
+    const enter = () =>
+      search.dispatchEvent(
+        new KeyboardEvent('keydown', {
+          key: 'Enter',
+          bubbles: true,
+          cancelable: true,
+        })
+      );
     const original = component.source;
 
     filter('Details');
@@ -1885,30 +2348,47 @@ describe('FormConfigEditorComponent', () => {
   it('explains storage, mode, role and static visibility blocks in the move picker', async () => {
     const page: HTMLElement = fixture.nativeElement;
     const section = (name: string, constraints?: Definition['constraints'], visible = true): Definition => ({
-      name, component: { class: 'TabContentComponent', config: { visible, componentDefinitions: [] } },
-      layout: { class: 'TabContentLayout', config: { buttonLabel: name } }, constraints,
+      name,
+      component: { class: 'TabContentComponent', config: { visible, componentDefinitions: [] } },
+      layout: { class: 'TabContentLayout', config: { buttonLabel: name } },
+      constraints,
     });
     const configuration: Draft = {
       name: sampleForm.name,
-      componentDefinitions: [{
-        name: 'answer', component: { class: 'SimpleInputComponent', config: { label: 'Answer' } },
-        constraints: { allowModes: ['view'], authorization: { allowRoles: ['Admin'] } },
-      }, {
-        name: 'group', component: { class: 'GroupComponent', config: { label: 'Stored group', componentDefinitions: [] } },
-      }, {
-        name: 'tabs', component: { class: 'TabComponent', config: { tabs: [
-          section('Edit section', { allowModes: ['edit'] }),
-          section('Restricted section', { authorization: { denyRoles: ['Admin'] } }),
-          section('Hidden section', undefined, false),
-        ] } },
-      }],
+      componentDefinitions: [
+        {
+          name: 'answer',
+          component: { class: 'SimpleInputComponent', config: { label: 'Answer' } },
+          constraints: { allowModes: ['view'], authorization: { allowRoles: ['Admin'] } },
+        },
+        {
+          name: 'group',
+          component: { class: 'GroupComponent', config: { label: 'Stored group', componentDefinitions: [] } },
+        },
+        {
+          name: 'tabs',
+          component: {
+            class: 'TabComponent',
+            config: {
+              tabs: [
+                section('Edit section', { allowModes: ['edit'] }),
+                section('Restricted section', { authorization: { denyRoles: ['Admin'] } }),
+                section('Hidden section', undefined, false),
+              ],
+            },
+          },
+        },
+      ],
     };
     fixture.ngZone!.run(() => component.editSource(JSON.stringify(configuration)));
-    await fixture.ngZone!.run(() => component.arrange('move', { currentTarget: page } as unknown as Event, component.roots[0]));
+    await fixture.ngZone!.run(() =>
+      component.arrange('move', { currentTarget: page } as unknown as Event, component.roots[0])
+    );
     const modal = page.querySelector('dialog')!;
     const reasonFor = (name: string) => {
-      const radio = Array.from(modal.querySelectorAll<HTMLInputElement>('input[type=radio]'))
-        .find(input => input.parentElement?.textContent?.includes(name))!;
+      const radio = Array.from(modal.querySelectorAll<HTMLInputElement>('input[type=radio]')).find(input =>
+        input.parentElement?.textContent?.includes(name)
+      )!;
       expect(radio.disabled).toBeTrue();
       return radio.parentElement?.querySelector('small')?.textContent;
     };
@@ -1916,8 +2396,12 @@ describe('FormConfigEditorComponent', () => {
       'Moving into Stored group would change where answers are stored. To use this location, remove the field and add a new one inside it. Answers already saved in records stay with the original field.'
     );
     expect(reasonFor('Edit section')).toBe('This component would be unavailable in View.');
-    expect(reasonFor('Restricted section')).toBe('Answer would be unavailable. Hidden from everyone because all allowed roles are denied.');
-    expect(reasonFor('Hidden section')).toBe('Answer would be unavailable. Hidden because the parent section “Hidden section” is hidden.');
+    expect(reasonFor('Restricted section')).toBe(
+      'Answer would be unavailable. Hidden from everyone because all allowed roles are denied.'
+    );
+    expect(reasonFor('Hidden section')).toBe(
+      'Answer would be unavailable. Hidden because the parent section “Hidden section” is hidden.'
+    );
   });
 
   it('automatically reveals the moved field while explicit Preview navigation requests focus', fakeAsync(() => {
@@ -1928,15 +2412,23 @@ describe('FormConfigEditorComponent', () => {
     fixture.detectChanges();
     const send = spyOn(frame().contentWindow!, 'postMessage');
     previewMessage('ready', { data: {} });
-    expect(send.calls.mostRecent().args[0]).toEqual(jasmine.objectContaining({
-      type: 'revealField', name: moved.definition.name, pointer: moved.pointer,
-    }));
+    expect(send.calls.mostRecent().args[0]).toEqual(
+      jasmine.objectContaining({
+        type: 'revealField',
+        name: moved.definition.name,
+        pointer: moved.pointer,
+      })
+    );
     previewMessage('fieldSelected', { pointer: moved.pointer });
     expect(component.previewSelected?.definition).toBe(moved.definition);
     component.focusRecordPreview(moved.definition.name!, moved.pointer);
-    expect(send.calls.mostRecent().args[0]).toEqual(jasmine.objectContaining({
-      type: 'focusField', name: moved.definition.name, pointer: moved.pointer,
-    }));
+    expect(send.calls.mostRecent().args[0]).toEqual(
+      jasmine.objectContaining({
+        type: 'focusField',
+        name: moved.definition.name,
+        pointer: moved.pointer,
+      })
+    );
     tick(350);
   }));
 
@@ -1946,7 +2438,9 @@ describe('FormConfigEditorComponent', () => {
     component.select(source);
     fixture.detectChanges();
     const opener = page.querySelector<HTMLButtonElement>('#fc-duplicate')!;
-    await fixture.ngZone!.run(() => component.arrange('duplicate', { currentTarget: opener } as unknown as Event, source));
+    await fixture.ngZone!.run(() =>
+      component.arrange('duplicate', { currentTarget: opener } as unknown as Event, source)
+    );
     fixture.detectChanges();
     expect(page.querySelector('form-config-arrangement-dialog')).toBeNull();
     expect(component.selected?.definition).toEqual({ ...source.definition, name: 'title_copy' });
@@ -1962,7 +2456,9 @@ describe('FormConfigEditorComponent', () => {
     const opener = page.querySelector<HTMLButtonElement>('#fc-add-root')!;
     await fixture.ngZone!.run(() => component.arrange('root', { currentTarget: opener } as unknown as Event));
     const modal = page.querySelector('dialog')!;
-    fixture.ngZone!.run(() => modal.querySelector<HTMLButtonElement>('#fc-arrange-entry-SimpleInputComponent')!.click());
+    fixture.ngZone!.run(() =>
+      modal.querySelector<HTMLButtonElement>('#fc-arrange-entry-SimpleInputComponent')!.click()
+    );
     await fixture.whenStable();
     fixture.detectChanges();
     const label = modal.querySelector<HTMLInputElement>('#fc-arrange-label')!;
@@ -1977,10 +2473,15 @@ describe('FormConfigEditorComponent', () => {
     expect(label.value).toBe('dmpt:funding-body');
     modal.dispatchEvent(new Event('cancel', { cancelable: true }));
     expect(modal.open).toBeTrue();
-    Array.from(modal.querySelectorAll('button')).find(button => button.textContent?.trim() === 'Edit field name')!.click();
+    Array.from(modal.querySelectorAll('button'))
+      .find(button => button.textContent?.trim() === 'Edit field name')!
+      .click();
     fixture.detectChanges();
     const name = modal.querySelector<HTMLInputElement>('#fc-arrange-name')!;
-    fixture.ngZone!.run(() => { typeText(name, 'my_funder'); typeText(label, 'Updated answer'); });
+    fixture.ngZone!.run(() => {
+      typeText(name, 'my_funder');
+      typeText(label, 'Updated answer');
+    });
     fixture.detectChanges();
     expect(name.value).toBe('my_funder');
     await fixture.whenStable();
@@ -1988,13 +2489,23 @@ describe('FormConfigEditorComponent', () => {
 
   it('applies a checked answer repair as one undoable draft edit', () => {
     const node = component.allNodes[1];
-    const rule = { name: 'other-source', config: { condition: '/source::field.value.changed', target: 'field.disabled', template: 'true' } };
+    const rule = {
+      name: 'other-source',
+      config: { condition: '/source::field.value.changed', target: 'field.disabled', template: 'true' },
+    };
     node.definition.expressions = [rule];
     const target = node.pointer + '/expressions/0/config/target';
     const finding = {
-      pointer: target, owner: node.pointer, code: 'disabled-stored-answer', message: 'Other source is disabled.',
-      severity: 'warning' as const, fix: 'make-read-only' as const,
-      repair: { owner: node.pointer, changes: [{ pointer: target, before: 'field.disabled', after: 'component.readonly' }] },
+      pointer: target,
+      owner: node.pointer,
+      code: 'disabled-stored-answer',
+      message: 'Other source is disabled.',
+      severity: 'warning' as const,
+      fix: 'make-read-only' as const,
+      repair: {
+        owner: node.pointer,
+        changes: [{ pointer: target, before: 'field.disabled', after: 'component.readonly' }],
+      },
     };
     component.findings = [finding];
     component.fix(finding);
@@ -2007,17 +2518,24 @@ describe('FormConfigEditorComponent', () => {
 
   it('counts grouped warning fields and repairs all disabled answers in one undo', async () => {
     const findings = component.allNodes.slice(1, 3).flatMap(node => {
-      const config = node.definition.component.config ??= {};
+      const config = (node.definition.component.config ??= {});
       config['disabled'] = true;
       const prefix = node.pointer + '/component/config';
-      const repair = { owner: node.pointer, changes: [
-        { pointer: prefix + '/disabled', before: true },
-        { pointer: prefix + '/readonly', after: true },
-      ] };
+      const repair = {
+        owner: node.pointer,
+        changes: [
+          { pointer: prefix + '/disabled', before: true },
+          { pointer: prefix + '/readonly', after: true },
+        ],
+      };
       return repair.changes.map(({ pointer }): Finding => ({
-        pointer, owner: node.pointer, code: 'disabled-stored-answer', severity: 'warning',
+        pointer,
+        owner: node.pointer,
+        code: 'disabled-stored-answer',
+        severity: 'warning',
         message: 'mainTab / machineName: This field is disabled. Its answer could be lost.',
-        fix: 'make-read-only', repair,
+        fix: 'make-read-only',
+        repair,
       }));
     });
     component.checking = false;
@@ -2031,8 +2549,9 @@ describe('FormConfigEditorComponent', () => {
     expect(rows.length).toBe(2);
     expect(rows[0].textContent).toContain('This field is disabled.');
     expect(rows[0].textContent).not.toContain('mainTab');
-    const bulk = [...page.querySelectorAll<HTMLButtonElement>('.fc-lint button')].find(button =>
-      button.textContent?.trim() === 'Make all 2 fields read-only instead')!;
+    const bulk = [...page.querySelectorAll<HTMLButtonElement>('.fc-lint button')].find(
+      button => button.textContent?.trim() === 'Make all 2 fields read-only instead'
+    )!;
     expect(bulk).toBeTruthy();
     const fields = component.allNodes.slice(1, 3).map(node => node.definition);
     fixture.ngZone!.run(() => bulk.click());
@@ -2052,19 +2571,27 @@ describe('FormConfigEditorComponent', () => {
     const page: HTMLElement = fixture.nativeElement;
     const configuration = structuredClone(sampleForm) as Draft;
     configuration.componentDefinitions.push({
-      name: 'reused', component: { class: 'ReusableComponent' }, overrides: { reusableFormName: 'shared' },
+      name: 'reused',
+      component: { class: 'ReusableComponent' },
+      overrides: { reusableFormName: 'shared' },
     });
     fixture.ngZone!.run(() => component.editSource(JSON.stringify(configuration)));
     fixture.detectChanges();
     let resolvePreflight!: (value: FormCheck) => void;
     const check = { findings: [], translations: {} };
-    api.validate.and.callFake((_form, _draft, arrangement) => arrangement
-      ? new Promise(resolve => { resolvePreflight = resolve; })
-      : Promise.resolve(check));
+    api.validate.and.callFake((_form, _draft, arrangement) =>
+      arrangement
+        ? new Promise(resolve => {
+            resolvePreflight = resolve;
+          })
+        : Promise.resolve(check)
+    );
     const opener = page.querySelector<HTMLButtonElement>('#fc-add-root')!;
     await fixture.ngZone!.run(() => component.arrange('root', { currentTarget: opener } as unknown as Event));
     const modal = page.querySelector('dialog')!;
-    fixture.ngZone!.run(() => modal.querySelector<HTMLButtonElement>('#fc-arrange-entry-SimpleInputComponent')!.click());
+    fixture.ngZone!.run(() =>
+      modal.querySelector<HTMLButtonElement>('#fc-arrange-entry-SimpleInputComponent')!.click()
+    );
     await fixture.whenStable();
     fixture.detectChanges();
     const label = modal.querySelector<HTMLInputElement>('#fc-arrange-label')!;
@@ -2090,9 +2617,17 @@ describe('FormConfigEditorComponent', () => {
     const field = source.componentDefinitions[0].component.config!.componentDefinitions[0];
     Object.assign(field, { layout: { class: 'DefaultLayout', config: { label: '@missing-key' } } });
     const pointer = '/componentDefinitions/0/component/config/componentDefinitions/0/layout/config/label';
-    api.validate.and.resolveTo({ findings: [{
-      severity: 'warning', code: 'unknown-translation', pointer, message: 'Missing key.',
-    }], translations: {} });
+    api.validate.and.resolveTo({
+      findings: [
+        {
+          severity: 'warning',
+          code: 'unknown-translation',
+          pointer,
+          message: 'Missing key.',
+        },
+      ],
+      translations: {},
+    });
     fixture.ngZone!.run(() => component.editSource(JSON.stringify(source)));
     component.select(component.allNodes[1]);
     fixture.detectChanges();
@@ -2101,8 +2636,9 @@ describe('FormConfigEditorComponent', () => {
     const page: HTMLElement = fixture.nativeElement;
     expect(page.querySelector('#fc-label-mismatch')?.textContent).toContain('Component and layout labels differ');
     expect(page.querySelector('#fc-feedback-label')?.textContent).toContain('Missing key.');
-    const sync = Array.from(page.querySelectorAll<HTMLButtonElement>('.fc-inspector button'))
-      .find(button => button.textContent?.trim() === 'Use this label for both')!;
+    const sync = Array.from(page.querySelectorAll<HTMLButtonElement>('.fc-inspector button')).find(
+      button => button.textContent?.trim() === 'Use this label for both'
+    )!;
     sync.click();
     fixture.detectChanges();
     expect(component.selected!.definition.component.config?.label).toBe('@missing-key');
@@ -2220,23 +2756,31 @@ describe('FormConfigEditorComponent', () => {
     const labels = [
       ['@dmpt-foaf:fundedBy_foaf:Agent', 'fundedBy_foaf.Agent', 'Funding source', 'Funding source'],
       ['@dmpt-foaf:fundedBy_vivo:Grant', 'fundedBy_vivo.Grant', 'Grant number', 'Grant numbers'],
-      ['@dmpt-vivo:Dataset_dc:source_backups', 'Dataset_dc.source_backups', 'backed up', 'Describe how the data will be backed up'],
+      [
+        '@dmpt-vivo:Dataset_dc:source_backups',
+        'Dataset_dc.source_backups',
+        'backed up',
+        'Describe how the data will be backed up',
+      ],
     ];
     const browserTranslations = new Map(labels.map(([key, , , translated]) => [key, translated]));
     spyOn(i18n, 't').and.callFake((key, fallback) => browserTranslations.get(key) ?? fallback);
-    component.editSource(JSON.stringify({
-      name: sampleForm.name,
-      componentDefinitions: labels.map(([key], index) => ({
-        name: 'field' + index,
-        component: { class: 'SimpleInputComponent', config: { label: key } },
-      })),
-    }));
+    component.editSource(
+      JSON.stringify({
+        name: sampleForm.name,
+        componentDefinitions: labels.map(([key], index) => ({
+          name: 'field' + index,
+          component: { class: 'SimpleInputComponent', config: { label: key } },
+        })),
+      })
+    );
     component.translations = Object.fromEntries(labels.map(([key, mangled]) => [key, mangled]));
     const page: HTMLElement = fixture.nativeElement;
     const filter = page.querySelector<HTMLInputElement>('[aria-label="Filter fields"]')!;
     expect(filter.placeholder).toBe('Filter fields');
-    expect(document.getElementById(filter.getAttribute('aria-describedby')!)?.textContent)
-      .toBe('Search by translated label, field name, component type or @translation-key.');
+    expect(document.getElementById(filter.getAttribute('aria-describedby')!)?.textContent).toBe(
+      'Search by translated label, field name, component type or @translation-key.'
+    );
     for (const [, , search, translated] of labels) {
       typeText(filter, search);
       fixture.detectChanges();
@@ -2412,8 +2956,9 @@ describe('FormConfigEditorComponent', () => {
     page.querySelector<HTMLButtonElement>('#fc-source-drawer button')!.click();
     fixture.detectChanges();
     const opener = page.querySelector<HTMLButtonElement>('#fc-panel-structure .fc-paused button')!;
-    const goToLine = [...page.querySelectorAll<HTMLButtonElement>('#fc-source-drawer button')]
-      .find(button => button.textContent?.trim() === 'Go to line 202')!;
+    const goToLine = [...page.querySelectorAll<HTMLButtonElement>('#fc-source-drawer button')].find(
+      button => button.textContent?.trim() === 'Go to line 202'
+    )!;
     for (const trigger of [opener, goToLine]) {
       editor.setSelectionRange(0, 0);
       editor.scrollTop = 0;
@@ -2599,9 +3144,16 @@ describe('FormConfigEditorComponent', () => {
     const page: HTMLElement = fixture.nativeElement;
     const row = page.querySelector('.fc-matrix-scroll tbody tr')!;
     expect(row.querySelector('th button')?.textContent?.trim()).toContain('Project title');
-    expect([...row.querySelectorAll('th .fc-field-identifier')].map(element => element.textContent)).toEqual(['Field group 1', 'title']);
-    expect(row.querySelector('td input[aria-label^="submit for "]')?.getAttribute('aria-label')).toBe('submit for Project title, Required value (rule 1), Field group 1, title');
-    expect(row.querySelector('td input[aria-label^="submit for "] + .fc-matrix-group[aria-hidden="true"]')?.textContent).toBe('submit');
+    expect([...row.querySelectorAll('th .fc-field-identifier')].map(element => element.textContent)).toEqual([
+      'Field group 1',
+      'title',
+    ]);
+    expect(row.querySelector('td input[aria-label^="submit for "]')?.getAttribute('aria-label')).toBe(
+      'submit for Project title, Required value (rule 1), Field group 1, title'
+    );
+    expect(
+      row.querySelector('td input[aria-label^="submit for "] + .fc-matrix-group[aria-hidden="true"]')?.textContent
+    ).toBe('submit');
   });
 
   it('keeps the focused matrix cell in view and corrects page scroll only for sticky headings', async () => {
@@ -2638,7 +3190,9 @@ describe('FormConfigEditorComponent', () => {
     const row = page.querySelector('#fc-diff tbody tr')!;
     expect(page.querySelector('#fc-diff')?.getAttribute('aria-label')).toBe('Configuration diff');
     expect(row.querySelector('th')?.textContent).toContain('Project title › Label or localization key');
-    expect(row.querySelector('th small code')?.textContent).toBe('/componentDefinitions/0/component/config/componentDefinitions/0/component/config/label');
+    expect(row.querySelector('th small code')?.textContent).toBe(
+      '/componentDefinitions/0/component/config/componentDefinitions/0/component/config/label'
+    );
     expect(row.querySelector('td pre')?.textContent).toBe('"@field-title"');
     expect(row.querySelector('td:last-child .fc-muted')?.textContent).toBe('(not set)');
   });
@@ -2675,7 +3229,10 @@ describe('FormConfigEditorComponent', () => {
     fixture.detectChanges();
     expect(matrix().length).toBe(1);
     expect(matrix()[0].textContent).toContain('Maximum length');
-    typeText(page.querySelector<HTMLInputElement>('#fc-matrix-heading ~ input, #fc-panel-validation input[type=search]')!, '');
+    typeText(
+      page.querySelector<HTMLInputElement>('#fc-matrix-heading ~ input, #fc-panel-validation input[type=search]')!,
+      ''
+    );
     component.matrixFilter = 'without';
     fixture.detectChanges();
     expect(matrix().length).toBe(1);
@@ -2701,7 +3258,9 @@ describe('FormConfigEditorComponent', () => {
     expect(lint.querySelector('strong')?.textContent).toBe('Field group 1 / Project title');
     expect(lint.querySelector('details code')?.textContent).toBe(finding.pointer);
     expect(lint.querySelector('details')?.open).toBeFalse();
-    expect(lint.querySelector('button')?.textContent?.replace(/\s+/g, ' ').trim()).toBe('Show location for Field group 1 / Project title');
+    expect(lint.querySelector('button')?.textContent?.replace(/\s+/g, ' ').trim()).toBe(
+      'Show location for Field group 1 / Project title'
+    );
     component.search = 'unrelated';
     component.showTab('validation');
     component.jump(finding);
@@ -2763,10 +3322,14 @@ describe('FormConfigEditorComponent', () => {
         { code: 'error', severity: 'error', message: 'A validator could not be configured.' },
         { code: 'info', severity: 'info', message: 'An informational diagnostic.' },
       ],
-      blockingErrors: [{
-        field: 'vivo:Dataset_dc:source_backups', class: 'required', message: 'validator-error-required',
-        lineagePaths: { dataModel: ['vivo:Dataset_dc:source_backups'] },
-      }],
+      blockingErrors: [
+        {
+          field: 'vivo:Dataset_dc:source_backups',
+          class: 'required',
+          message: 'validator-error-required',
+          lineagePaths: { dataModel: ['vivo:Dataset_dc:source_backups'] },
+        },
+      ],
       advisoryErrors: [{ field: 'title', code: 'required', message: 'Add a description.' }],
       effectiveGroups: ['submit'],
       advisoryGroups: ['advisory'],
@@ -2792,7 +3355,9 @@ describe('FormConfigEditorComponent', () => {
     fixture.detectChanges();
     const page: HTMLElement = fixture.nativeElement;
     const results = Array.from(page.querySelectorAll('.fc-test-results .fc-result'));
-    expect(results[0].textContent).toBe('1 required field is missing. The server is reporting these checks without blocking saves. 1 suggestion.');
+    expect(results[0].textContent).toBe(
+      '1 required field is missing. The server is reporting these checks without blocking saves. 1 suggestion.'
+    );
     expect(results[1].textContent).toContain('Validation checks reported by the server');
     expect(results[1].querySelectorAll('li').length).toBe(1);
     expect(page.querySelector('.fc-test-results')?.hasAttribute('aria-live')).toBeFalse();
@@ -2804,7 +3369,9 @@ describe('FormConfigEditorComponent', () => {
     const previewLabel = 'Dataset source backups';
     const previewJump = results[1].querySelector<HTMLButtonElement>('li button.fc-finding-field')!;
     expect(previewJump.textContent).toBe(previewLabel);
-    expect(previewJump.closest('li')?.textContent?.replace(/\s+/g, ' ')).toContain(previewLabel + ' This field requires a value.');
+    expect(previewJump.closest('li')?.textContent?.replace(/\s+/g, ' ')).toContain(
+      previewLabel + ' This field requires a value.'
+    );
     expect(results[1].querySelector('li small.fc-muted')).toBeNull();
     expect(results[1].textContent).toContain('This field requires a value.');
     expect(results[2].textContent).toContain('A validator could not be configured.');
@@ -2821,9 +3388,13 @@ describe('FormConfigEditorComponent', () => {
     expect(previewJump.tabIndex).toBe(0);
     const send = spyOn(frame().contentWindow!, 'postMessage');
     previewJump.click();
-    expect(send.calls.mostRecent().args as unknown[]).toEqual([jasmine.objectContaining({
-      type: 'focusField', name: 'vivo:Dataset_dc:source_backups',
-    }), location.origin]);
+    expect(send.calls.mostRecent().args as unknown[]).toEqual([
+      jasmine.objectContaining({
+        type: 'focusField',
+        name: 'vivo:Dataset_dc:source_backups',
+      }),
+      location.origin,
+    ]);
     expect(component.testResult).toBe(response);
 
     api.test.and.resolveTo({ ...response, blockingErrors: [] });
@@ -2852,8 +3423,14 @@ describe('FormConfigEditorComponent', () => {
       message: 'validator-error-required',
     };
     api.test.and.resolveTo({
-      status: 'resolved', mode: 'enforce', shouldBlock: true, diagnostics: [],
-      blockingErrors: [issue], advisoryErrors: [], effectiveGroups: ['all'], advisoryGroups: [],
+      status: 'resolved',
+      mode: 'enforce',
+      shouldBlock: true,
+      diagnostics: [],
+      blockingErrors: [issue],
+      advisoryErrors: [],
+      effectiveGroups: ['all'],
+      advisoryGroups: [],
     });
     const page: HTMLElement = fixture.nativeElement;
     fixture.ngZone!.run(() => component.showTab('preview'));
@@ -2871,19 +3448,26 @@ describe('FormConfigEditorComponent', () => {
 
   it('announces retired and unchecked answers alongside missing fields and suggestions', async () => {
     const retired = {
-      field: 'title', class: 'required', reason: 'retired-choice' as const,
+      field: 'title',
+      class: 'required',
+      reason: 'retired-choice' as const,
       message: 'This answer is retired. Choose an available option.',
     };
     const result: ValidationTest = {
-      status: 'resolved', mode: 'enforce', shouldBlock: true, diagnostics: [],
+      status: 'resolved',
+      mode: 'enforce',
+      shouldBlock: true,
+      diagnostics: [],
       blockingErrors: [
-        retired, retired,
+        retired,
+        retired,
         { field: 'confirmed', class: 'requiredTrue', message: 'This checkbox must be checked.' },
         { field: 'description', class: 'required', message: 'This field requires a value.' },
         { field: 'email', class: 'email', params: { required: true }, message: 'Enter a valid email.' },
       ],
       advisoryErrors: [{ field: 'notes', class: 'required', message: 'Add notes.' }],
-      effectiveGroups: [], advisoryGroups: [],
+      effectiveGroups: [],
+      advisoryGroups: [],
     };
     api.test.and.resolveTo(result);
     fixture.ngZone!.run(() => component.showTab('preview'));
@@ -2895,24 +3479,33 @@ describe('FormConfigEditorComponent', () => {
     const summary = page.querySelector('.fc-test-results .fc-result')?.textContent;
     expect(summary).toBe(
       'Project title — This answer is retired. Choose an available option. ' +
-      'Confirmed — This checkbox must be checked. 1 required field is missing. ' +
-      '1 validation check failed. The server would block this operation. 1 suggestion.'
+        'Confirmed — This checkbox must be checked. 1 required field is missing. ' +
+        '1 validation check failed. The server would block this operation. 1 suggestion.'
     );
     expect(page.querySelector('[aria-live="polite"][aria-atomic="true"]')?.textContent).toBe(summary);
-    expect(component.simulationSummary({ ...result, shouldBlock: false, blockingErrors: [], advisoryErrors: [retired] }))
-      .toBe('The server would allow this operation. 1 suggestion. Project title — This answer is retired. Choose an available option.');
+    expect(
+      component.simulationSummary({ ...result, shouldBlock: false, blockingErrors: [], advisoryErrors: [retired] })
+    ).toBe(
+      'The server would allow this operation. 1 suggestion. Project title — This answer is retired. Choose an available option.'
+    );
     api.test.and.resolveTo({ ...result, shouldBlock: false, blockingErrors: [], advisoryErrors: [] });
     await component.runTest();
     fixture.detectChanges();
-    expect(page.querySelector('.fc-test-results .fc-result')?.textContent)
-      .toBe('The server would allow this operation.');
+    expect(page.querySelector('.fc-test-results .fc-result')?.textContent).toBe(
+      'The server would allow this operation.'
+    );
   });
 
   it('shows and announces the View fallback until the next tree selection', async () => {
     api.test.and.resolveTo({
-      status: 'resolved', mode: 'enforce', shouldBlock: true, diagnostics: [],
+      status: 'resolved',
+      mode: 'enforce',
+      shouldBlock: true,
+      diagnostics: [],
       blockingErrors: [{ field: 'title', message: 'validator-error-required' }],
-      advisoryErrors: [], effectiveGroups: ['all'], advisoryGroups: [],
+      advisoryErrors: [],
+      effectiveGroups: ['all'],
+      advisoryGroups: [],
     });
     component.mode = 'view';
     fixture.ngZone!.run(() => component.showTab('preview'));
@@ -2960,8 +3553,14 @@ describe('FormConfigEditorComponent', () => {
   it('restores the default sample in the open drawer and sends it for validation', async () => {
     const sample = { title: 'Default title' };
     api.test.and.resolveTo({
-      status: 'resolved', mode: 'shadow', shouldBlock: false, diagnostics: [],
-      blockingErrors: [], advisoryErrors: [], effectiveGroups: [], advisoryGroups: [],
+      status: 'resolved',
+      mode: 'shadow',
+      shouldBlock: false,
+      diagnostics: [],
+      blockingErrors: [],
+      advisoryErrors: [],
+      effectiveGroups: [],
+      advisoryGroups: [],
     });
     const page: HTMLElement = fixture.nativeElement;
     fixture.ngZone!.run(() => component.showTab('preview'));
@@ -2969,7 +3568,9 @@ describe('FormConfigEditorComponent', () => {
     await fixture.whenStable();
     fixture.detectChanges();
     const toggle = page.querySelector<HTMLButtonElement>('#fc-toggle-sample')!;
-    const reset = [...page.querySelectorAll('button')].find(button => button.textContent?.trim() === 'Reset sample answers')!;
+    const reset = [...page.querySelectorAll('button')].find(
+      button => button.textContent?.trim() === 'Reset sample answers'
+    )!;
     const editor = page.querySelector<HTMLTextAreaElement>('#fc-sample-input')!;
     toggle.click();
     fixture.detectChanges();
@@ -3093,7 +3694,9 @@ describe('FormConfigEditorComponent', () => {
     await writing;
     expect(document.activeElement?.id).toBe('fc-save-notice');
     expect(api.save).toHaveBeenCalledWith(
-      'dataset', 'revision', jasmine.objectContaining({
+      'dataset',
+      'revision',
+      jasmine.objectContaining({
         componentDefinitions: jasmine.arrayContaining([jasmine.objectContaining({ name: 'project details' })]),
       })
     );
@@ -3106,7 +3709,14 @@ describe('FormConfigEditorComponent', () => {
     const input = page.querySelector<HTMLInputElement>('#fc-field-name')!;
     api.validate.and.resolveTo({
       translations: {},
-      findings: [{ severity: 'error', code: 'invalid-config', pointer: '/componentDefinitions/1/name', message: 'Enter a field name.' }],
+      findings: [
+        {
+          severity: 'error',
+          code: 'invalid-config',
+          pointer: '/componentDefinitions/1/name',
+          message: 'Enter a field name.',
+        },
+      ],
     });
     typeText(input, '');
     fixture.detectChanges();
@@ -3116,10 +3726,14 @@ describe('FormConfigEditorComponent', () => {
     fixture.detectChanges();
     expect(api.save).not.toHaveBeenCalled();
     expect(input.getAttribute('aria-invalid')).toBe('true');
-    expect(page.querySelector('#' + input.getAttribute('aria-describedby'))?.textContent).toContain('Enter a field name.');
+    expect(page.querySelector('#' + input.getAttribute('aria-describedby'))?.textContent).toContain(
+      'Enter a field name.'
+    );
     expect(document.activeElement?.id).toBe('fc-save-reason');
     expect(save.disabled).toBeTrue();
-    expect(page.querySelector('#' + save.getAttribute('aria-describedby'))?.textContent).toContain('Resolve the lint errors');
+    expect(page.querySelector('#' + save.getAttribute('aria-describedby'))?.textContent).toContain(
+      'Resolve the lint errors'
+    );
     const scroll = spyOn(input.closest('label')!, 'scrollIntoView');
     fixture.ngZone!.run(() => page.querySelector<HTMLButtonElement>('.fc-lint-list button')!.click());
     await new Promise(resolve => setTimeout(resolve));
@@ -3174,8 +3788,9 @@ describe('FormConfigEditorComponent', () => {
     const [jumpOperation, jumpGroup] = Array.from(page.querySelectorAll<HTMLButtonElement>('.fc-lint-list button'));
     expect(jumpOperation.textContent).toContain('for Operation submit');
     expect(jumpGroup.textContent).toContain('for Validation group submit');
-    expect(component.lintLocation('/validationGroups/with~1slash~0tilde/description'))
-      .toBe('Validation group with/slash~tilde');
+    expect(component.lintLocation('/validationGroups/with~1slash~0tilde/description')).toBe(
+      'Validation group with/slash~tilde'
+    );
     fixture.ngZone!.run(() => jumpOperation.click());
     fixture.detectChanges();
     await fixture.whenStable();
@@ -3183,9 +3798,13 @@ describe('FormConfigEditorComponent', () => {
     expect(operation.open).toBeTrue();
     expect(document.activeElement).toBe(operationInput);
     expect(operationInput.getAttribute('aria-invalid')).toBe('true');
-    expect(operationInput.getAttribute('aria-describedby')!.split(' ')
-      .map(id => document.getElementById(id)?.textContent).join(' '))
-      .toContain('Declare this group first.');
+    expect(
+      operationInput
+        .getAttribute('aria-describedby')!
+        .split(' ')
+        .map(id => document.getElementById(id)?.textContent)
+        .join(' ')
+    ).toContain('Declare this group first.');
     fixture.ngZone!.run(() => jumpGroup.click());
     await fixture.whenStable();
     const groupInput = document.getElementById(component.policyControlId(groupPointer))!;
@@ -3194,7 +3813,8 @@ describe('FormConfigEditorComponent', () => {
   });
 
   it('wraps a deep lint pointer and fits Show location in a narrow editor', async () => {
-    const pointer = '/componentDefinitions/1' + '/component/config/componentDefinitions/0'.repeat(12) + '/constraints/allowModes';
+    const pointer =
+      '/componentDefinitions/1' + '/component/config/componentDefinitions/0'.repeat(12) + '/constraints/allowModes';
     api.validate.and.resolveTo({
       translations: {},
       findings: [{ severity: 'error', code: 'invalid-config', pointer, message: 'Use the edit and view form modes.' }],
@@ -3289,8 +3909,12 @@ describe('FormConfigEditorComponent', () => {
     fixture.detectChanges();
     expect(questions.getAttribute('aria-invalid')).toBe('true');
     expect(expressions.getAttribute('aria-invalid')).toBe('true');
-    expect(page.querySelector('#fc-feedback-questions [role="alert"]')?.textContent).toMatch(/^Invalid JSON at line 2, column 3: /);
-    expect(page.querySelector('#fc-feedback-expressions [role="alert"]')?.textContent).toMatch(/^Invalid JSON at line 2, column 5: /);
+    expect(page.querySelector('#fc-feedback-questions [role="alert"]')?.textContent).toMatch(
+      /^Invalid JSON at line 2, column 3: /
+    );
+    expect(page.querySelector('#fc-feedback-expressions [role="alert"]')?.textContent).toMatch(
+      /^Invalid JSON at line 2, column 5: /
+    );
     typeText(questions, '{}');
     typeText(expressions, '[false]');
     fixture.detectChanges();
@@ -3355,7 +3979,11 @@ describe('FormConfigEditorComponent', () => {
     fixture.detectChanges();
     expect(dialog.open).toBeTrue();
     expect(document.activeElement).toBe(name);
-    for (const [value, message] of [['bad name', 'Start with a letter'], ['submit', 'already in use'], ['submission', 'Choose which']]) {
+    for (const [value, message] of [
+      ['bad name', 'Start with a letter'],
+      ['submit', 'already in use'],
+      ['submission', 'Choose which'],
+    ]) {
       typeText(name, value);
       create.click();
       fixture.detectChanges();
@@ -3370,7 +3998,8 @@ describe('FormConfigEditorComponent', () => {
     expect(dialog.open).toBeFalse();
     expect(document.activeElement).toBe(opener);
     expect(component.draft!.validationGroups!['submission']).toEqual({
-      description: 'Required before submission', initialMembership: 'none',
+      description: 'Required before submission',
+      initialMembership: 'none',
     });
   });
 
@@ -3413,13 +4042,16 @@ describe('FormConfigEditorComponent', () => {
       picker.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
       fixture.detectChanges();
       expect(picker.getAttribute('aria-expanded')).toBe('false');
-      expect(picker.closest('form-config-chip-picker')?.querySelector('[role="status"]')?.textContent)
-        .toContain('Added Records reviewer');
+      expect(picker.closest('form-config-chip-picker')?.querySelector('[role="status"]')?.textContent).toContain(
+        'Added Records reviewer'
+      );
     }
-    expect(field.constraints.authorization).toEqual({ allowRoles: ['Records reviewer'], denyRoles: ['Records reviewer'] });
+    expect(field.constraints.authorization).toEqual({
+      allowRoles: ['Records reviewer'],
+      denyRoles: ['Records reviewer'],
+    });
     expect(page.textContent).toContain('Denied takes precedence for Records reviewer.');
     expect(page.textContent).toContain('Hidden from everyone because all allowed roles are denied.');
-
   });
 
   it('uses record-type targets, writes browser groups independently, and focuses operation settings', async () => {
@@ -3427,7 +4059,8 @@ describe('FormConfigEditorComponent', () => {
     data.workflowStages.push({ name: 'other', label: 'Other', recordType: 'other-type' });
     const draft = data.configuration as Draft;
     draft.componentDefinitions.push({
-      name: 'save', component: { class: 'SaveButtonComponent', config: { operation: 'submit', targetStep: 'legacy' } },
+      name: 'save',
+      component: { class: 'SaveButtonComponent', config: { operation: 'submit', targetStep: 'legacy' } },
     });
     api.get.and.resolveTo(data);
     await component.loadForm(data.name, true);
@@ -3436,8 +4069,11 @@ describe('FormConfigEditorComponent', () => {
     await fixture.whenStable();
     const page: HTMLElement = fixture.nativeElement;
     const target = page.querySelector<HTMLSelectElement>('#fc-field-target')!;
-    expect(Array.from(target.options, option => option.textContent?.trim()))
-      .toEqual(['No stage change', 'Review (review)', 'legacy (unavailable for this form)']);
+    expect(Array.from(target.options, option => option.textContent?.trim())).toEqual([
+      'No stage change',
+      'Review (review)',
+      'legacy (unavailable for this form)',
+    ]);
     const config = component.selected!.definition.component.config!;
     const changeTarget = (value: string) => {
       target.value = value;
@@ -3463,8 +4099,11 @@ describe('FormConfigEditorComponent', () => {
     fixture.detectChanges();
     expect(config.enabledValidationGroups).toEqual(['none']);
     expect(component.saveBlockedReason).toContain('Select a browser validation group');
-    const selectGroup = (name: string) => Array.from(groups.querySelectorAll('label'))
-      .find(label => label.textContent?.trim() === name)!.querySelector('input')!.click();
+    const selectGroup = (name: string) =>
+      Array.from(groups.querySelectorAll('label'))
+        .find(label => label.textContent?.trim() === name)!
+        .querySelector('input')!
+        .click();
     selectGroup('Everything');
     fixture.detectChanges();
     expect(config.enabledValidationGroups).toEqual(['all']);
@@ -3489,31 +4128,39 @@ describe('FormConfigEditorComponent', () => {
 
   it('combines ancestor mode, allow and deny rules through sections, tabs and repeatables', () => {
     const field: Definition = {
-      name: 'title', component: { class: 'SimpleInputComponent' },
+      name: 'title',
+      component: { class: 'SimpleInputComponent' },
       constraints: { authorization: { allowRoles: ['Researcher', 'Former role'] } },
     };
     const repeatable: Definition = {
-      name: 'authors', component: { class: 'RepeatableComponent', config: { label: 'Authors', elementTemplate: field } },
+      name: 'authors',
+      component: { class: 'RepeatableComponent', config: { label: 'Authors', elementTemplate: field } },
       constraints: { authorization: { denyRoles: ['Former role'] } },
     };
     const tab: Definition = {
-      name: 'Details', component: { class: 'TabContentComponent', config: { label: 'Details', componentDefinitions: [repeatable] } },
+      name: 'Details',
+      component: { class: 'TabContentComponent', config: { label: 'Details', componentDefinitions: [repeatable] } },
       constraints: { authorization: { allowRoles: ['Admin'] } },
     };
     const section: Definition = {
-      name: 'Project', component: { class: 'TabGroupComponent', config: { tabs: [tab] } },
+      name: 'Project',
+      component: { class: 'TabGroupComponent', config: { tabs: [tab] } },
       constraints: { allowModes: ['edit'] },
     };
     const node = outline([section])[0].children[0].children[0].children[0];
     expect(component.accessSummary(node)).toBe(
       'Visible only to people who have both Researcher and Admin, in edit mode. ' +
-      'Hidden from anyone with Former role.'
+        'Hidden from anyone with Former role.'
     );
     field.constraints!.allowModes = ['view'];
-    expect(component.accessSummary(node)).toBe('Hidden because the parent section “Project” is only shown in edit mode.');
+    expect(component.accessSummary(node)).toBe(
+      'Hidden because the parent section “Project” is only shown in edit mode.'
+    );
     delete field.constraints!.allowModes;
     repeatable.constraints!.authorization!.denyRoles!.push('Admin');
-    expect(component.accessSummary(node)).toBe('Hidden from everyone because all roles required by “Details” are denied.');
+    expect(component.accessSummary(node)).toBe(
+      'Hidden from everyone because all roles required by “Details” are denied.'
+    );
   });
 
   it('uses stages shared by the form record types independently of the preview selection', () => {
@@ -3532,7 +4179,8 @@ describe('FormConfigEditorComponent', () => {
     const draft = structuredClone(sampleForm) as Draft;
     draft.enabledValidationGroups = ['none'];
     draft.componentDefinitions.push({
-      name: 'save', component: { class: 'SaveButtonComponent', config: { operation: 'submit', targetStep: 'review' } },
+      name: 'save',
+      component: { class: 'SaveButtonComponent', config: { operation: 'submit', targetStep: 'review' } },
     });
     component.editSource(JSON.stringify(draft));
     component.select(component.allNodes.at(-1)!);
@@ -3548,8 +4196,12 @@ describe('FormConfigEditorComponent', () => {
     await fixture.whenStable();
     fixture.detectChanges();
     const page: HTMLElement = fixture.nativeElement;
-    expect(page.querySelector('#fc-field-target')?.getAttribute('aria-describedby')).toContain('fc-save-stage-conflict');
-    expect(page.querySelector('#fc-save-stage-conflict')?.textContent).toContain('does not allow a move to “Review (review)”');
+    expect(page.querySelector('#fc-field-target')?.getAttribute('aria-describedby')).toContain(
+      'fc-save-stage-conflict'
+    );
+    expect(page.querySelector('#fc-save-stage-conflict')?.textContent).toContain(
+      'does not allow a move to “Review (review)”'
+    );
     const target = page.querySelector<HTMLSelectElement>('#fc-field-target')!;
     expect(target.options[0].disabled).toBeFalse();
     expect(target.options[1].disabled).toBeTrue();
@@ -3586,7 +4238,9 @@ describe('FormConfigEditorComponent', () => {
     required.click();
     fixture.detectChanges();
     expect(component.validators(node.definition).map(item => item.class)).toEqual(['maxLength']);
-    const undo = [...page.querySelectorAll('button')].find(button => button.textContent?.trim() === 'Undo validator removal')!;
+    const undo = [...page.querySelectorAll('button')].find(
+      button => button.textContent?.trim() === 'Undo validator removal'
+    )!;
     undo.click();
     fixture.detectChanges();
     expect(component.validators(node.definition).map(item => item.class)).toEqual(['required', 'maxLength']);
@@ -3633,7 +4287,9 @@ describe('FormConfigEditorComponent', () => {
     expect(rule.querySelector('[role=status]')?.textContent).toBe('Matches the pattern.');
     const nested = page.querySelector<HTMLElement>('#fc-validator-3')!;
     const picker = nested.querySelector('select')!;
-    const add = [...nested.querySelectorAll('button')].find(button => button.textContent?.trim() === 'Add nested validator')!;
+    const add = [...nested.querySelectorAll('button')].find(
+      button => button.textContent?.trim() === 'Add nested validator'
+    )!;
     expect(add.disabled).toBeTrue();
     expect([...picker.options].some(option => option.value === 'jsonata-expression')).toBeFalse();
     picker.value = 'required';
@@ -3674,8 +4330,9 @@ describe('FormConfigEditorComponent', () => {
     expect(page.querySelector('#fc-validator-0-anyOfFields')).toBeNull();
     typeText(message, '@validator-error-required');
     fixture.detectChanges();
-    const fix = [...page.querySelectorAll<HTMLButtonElement>('#fc-validator-1 button')]
-      .find(button => button.textContent?.trim() === 'Use the default message for Maximum length')!;
+    const fix = [...page.querySelectorAll<HTMLButtonElement>('#fc-validator-1 button')].find(
+      button => button.textContent?.trim() === 'Use the default message for Maximum length'
+    )!;
     expect(fix).toBeTruthy();
     fix.click();
     fixture.detectChanges();
@@ -3685,7 +4342,8 @@ describe('FormConfigEditorComponent', () => {
     expect(preview.textContent).toContain('at most 5 characters');
     expect(preview.textContent).not.toContain('{{');
     const test = [...page.querySelectorAll<HTMLLabelElement>('#fc-validator-2 label')]
-      .find(label => label.textContent?.trim() === 'Test value')!.querySelector('input')!;
+      .find(label => label.textContent?.trim() === 'Test value')!
+      .querySelector('input')!;
     typeText(test, 'invalid');
     await import('./form-config-email-pattern');
     await fixture.whenStable();
@@ -3700,21 +4358,46 @@ describe('FormConfigEditorComponent', () => {
     const page: HTMLElement = fixture.nativeElement;
     const draft = structuredClone(sampleForm) as Draft;
     draft.componentDefinitions.push({
-      name: 'tree', component: { class: 'CheckboxTreeComponent', config: {
-        treeData: [{ id: 'root', label: '@field-title', value: 'root',
-          children: [{ id: 'child', label: 'Child', value: '' }] }],
-      } },
+      name: 'tree',
+      component: {
+        class: 'CheckboxTreeComponent',
+        config: {
+          treeData: [
+            {
+              id: 'root',
+              label: '@field-title',
+              value: 'root',
+              children: [{ id: 'child', label: 'Child', value: '' }],
+            },
+          ],
+        },
+      },
     });
     const field = draft.componentDefinitions[0].component.config!.componentDefinitions![0];
-    field.model!.config!.validators!.push({ class: 'any-of', config: { validators: [
-      { class: 'jsonata-expression', config: { expression: 'invalid (' } },
-    ] } });
+    field.model!.config!.validators!.push({
+      class: 'any-of',
+      config: { validators: [{ class: 'jsonata-expression', config: { expression: 'invalid (' } }] },
+    });
     const pointer = '/componentDefinitions/0/component/config/componentDefinitions/0/model/config/validators/';
     const findings = [
-      { severity: 'error' as const, code: 'invalid-validator-parameter', pointer: pointer + '1/config/maxLength', message: 'Enter a maximum length.' },
-      { severity: 'error' as const, code: 'invalid-nested-validator', pointer: pointer + '2/config/validators/0', message: 'Remove the async rule.' },
-      { severity: 'error' as const, code: 'empty-option-value',
-        pointer: '/componentDefinitions/2/component/config/treeData/0/children/0/value', message: 'Option 1.1 needs a stored value.' },
+      {
+        severity: 'error' as const,
+        code: 'invalid-validator-parameter',
+        pointer: pointer + '1/config/maxLength',
+        message: 'Enter a maximum length.',
+      },
+      {
+        severity: 'error' as const,
+        code: 'invalid-nested-validator',
+        pointer: pointer + '2/config/validators/0',
+        message: 'Remove the async rule.',
+      },
+      {
+        severity: 'error' as const,
+        code: 'empty-option-value',
+        pointer: '/componentDefinitions/2/component/config/treeData/0/children/0/value',
+        message: 'Option 1.1 needs a stored value.',
+      },
     ];
     api.validate.and.resolveTo({ findings, translations: {} });
     fixture.ngZone!.run(() => component.editSource(JSON.stringify(draft)));
@@ -3749,12 +4432,18 @@ describe('FormConfigEditorComponent', () => {
     group.model = { class: 'GroupModel', config: { validators: [{ class: 'required' }] } };
     const child = group.component.config!.componentDefinitions![0];
     child.model!.config!.validators!.push({ class: 'required', groups: { exclude: ['all'] } });
-    draft.componentDefinitions.push({
-      name: 'display', component: { class: 'TextAreaComponent' }, constraints: { allowModes: ['view'] },
-      model: { class: 'TextAreaModel', config: { validators: [{ class: 'required' }] } },
-    }, {
-      name: 'conditional', component: { class: 'SimpleInputComponent', config: { visible: false } },
-    });
+    draft.componentDefinitions.push(
+      {
+        name: 'display',
+        component: { class: 'TextAreaComponent' },
+        constraints: { allowModes: ['view'] },
+        model: { class: 'TextAreaModel', config: { validators: [{ class: 'required' }] } },
+      },
+      {
+        name: 'conditional',
+        component: { class: 'SimpleInputComponent', config: { visible: false } },
+      }
+    );
     component.editSource(JSON.stringify(draft));
     const [view, conditional] = component.allNodes.slice(-2);
     component.addValidator(view.definition, 'maxLength');
@@ -3764,12 +4453,23 @@ describe('FormConfigEditorComponent', () => {
     component.matrixFilter = 'with';
     component.showTab('validation');
     fixture.detectChanges();
-    expect(component.matrix.map(row => row.node.definition.name)).toEqual(['about', 'title', 'title', 'title', 'display', 'conditional']);
+    expect(component.matrix.map(row => row.node.definition.name)).toEqual([
+      'about',
+      'title',
+      'title',
+      'title',
+      'display',
+      'conditional',
+    ]);
     const table = page.querySelector('.fc-matrix-scroll')!;
     expect(table.textContent).toContain('Field group');
     expect(table.textContent).toContain('View only');
     expect(table.textContent).toContain('Hidden initially');
-    const duplicates = [...table.querySelectorAll<HTMLInputElement>('input[aria-label*="Project title, Required value"][aria-label^="Everything"]')];
+    const duplicates = [
+      ...table.querySelectorAll<HTMLInputElement>(
+        'input[aria-label*="Project title, Required value"][aria-label^="Everything"]'
+      ),
+    ];
     expect(duplicates.map(input => input.checked)).toEqual([true, false]);
     expect(new Set(duplicates.map(input => input.getAttribute('aria-label'))).size).toBe(2);
     const rule = component.matrix[3].validator!;
@@ -3790,16 +4490,31 @@ describe('FormConfigEditorComponent', () => {
     group.component.config!.componentDefinitions!.push({ name: 'other', component: { class: 'TextAreaComponent' } });
     group.component.config!.componentDefinitions![0].model!.config!.validators!.push({ class: 'requiredTrue' });
     draft.componentDefinitions.push({
-      name: 'items', component: { class: 'RepeatableComponent', config: { elementTemplate: {
-        name: null, component: { class: 'GroupComponent', config: { componentDefinitions: [
-          { name: 'title', component: { class: 'SimpleInputComponent', config: { label: '@field-title' } } },
-        ] } },
-      } } }, model: { class: 'RepeatableModel', config: { validators: [
-        { class: 'aggregateMaxLength', config: { valuePath: 'obsolete' } },
-      ] } },
+      name: 'items',
+      component: {
+        class: 'RepeatableComponent',
+        config: {
+          elementTemplate: {
+            name: null,
+            component: {
+              class: 'GroupComponent',
+              config: {
+                componentDefinitions: [
+                  { name: 'title', component: { class: 'SimpleInputComponent', config: { label: '@field-title' } } },
+                ],
+              },
+            },
+          },
+        },
+      },
+      model: {
+        class: 'RepeatableModel',
+        config: { validators: [{ class: 'aggregateMaxLength', config: { valuePath: 'obsolete' } }] },
+      },
     });
     component.editSource(JSON.stringify(draft));
-    const options = () => [...page.querySelector<HTMLSelectElement>('#fc-validator-type')!.options].map(option => option.value);
+    const options = () =>
+      [...page.querySelector<HTMLSelectElement>('#fc-validator-type')!.options].map(option => option.value);
     component.select(component.allNodes[1]);
     fixture.detectChanges();
     expect(options()).not.toContain('requiredTrue');
@@ -3866,12 +4581,18 @@ describe('FormConfigEditorComponent', () => {
     component.select(node);
     fixture.detectChanges();
     const editor = page.querySelector<HTMLElement>('#fc-field-choices')!;
-    for (const [index, label, value] of [[1, '@field-title', 'project'], [2, 'Industry', 'industry']] as const) {
+    for (const [index, label, value] of [
+      [1, '@field-title', 'project'],
+      [2, 'Industry', 'industry'],
+    ] as const) {
       editor.querySelector<HTMLButtonElement>('#fc-option-add')!.click();
       fixture.detectChanges();
       await fixture.whenStable();
       typeText(editor.querySelector<HTMLInputElement>(`[aria-label="Label for Option ${index}"]`)!, label);
-      changeChoiceCode(editor.querySelector<HTMLInputElement>(`[aria-label="Stored value for Option ${index}"]`)!, value);
+      changeChoiceCode(
+        editor.querySelector<HTMLInputElement>(`[aria-label="Stored value for Option ${index}"]`)!,
+        value
+      );
     }
     editor.querySelector<HTMLInputElement>('[aria-label="Disabled for Option 1"]')!.click();
     editor.querySelector<HTMLButtonElement>('[aria-label="Up: Option 2"]')!.click();
@@ -3909,11 +4630,16 @@ describe('FormConfigEditorComponent', () => {
     const draft = loaded.configuration as Draft;
     const options = [{ label: 'University', value: 'university' }, null];
     const pointer = `/componentDefinitions/${draft.componentDefinitions.length}/component/config/options/1`;
-    draft.componentDefinitions.push({ name: 'partner', component: { class: 'RadioInputComponent', config: { options } } });
+    draft.componentDefinitions.push({
+      name: 'partner',
+      component: { class: 'RadioInputComponent', config: { options } },
+    });
     api.get.and.resolveTo(loaded);
     await component.loadForm(loaded.name, true);
     component.select(component.allNodes.at(-1)!);
-    component.findings = [{ severity: 'error', code: 'invalid-option-entry', pointer, message: 'Remove the empty choice.' }];
+    component.findings = [
+      { severity: 'error', code: 'invalid-option-entry', pointer, message: 'Remove the empty choice.' },
+    ];
     fixture.detectChanges();
     await fixture.whenStable();
     fixture.detectChanges();
@@ -3932,10 +4658,16 @@ describe('FormConfigEditorComponent', () => {
     it(`reserves stored and previously entered codes for ${componentClass}`, async () => {
       const loaded = detail();
       (loaded.configuration as Draft).componentDefinitions.push({
-        name: 'partner', component: { class: componentClass, config: { options: [
-          { label: 'University', value: 'option-1' },
-          { label: 'Retired', value: 'option-2', disabled: true },
-        ] } },
+        name: 'partner',
+        component: {
+          class: componentClass,
+          config: {
+            options: [
+              { label: 'University', value: 'option-1' },
+              { label: 'Retired', value: 'option-2', disabled: true },
+            ],
+          },
+        },
       });
       api.get.and.resolveTo(loaded);
       await component.loadForm(loaded.name, true);
@@ -3954,7 +4686,9 @@ describe('FormConfigEditorComponent', () => {
       changeChoiceCode(input, 'option-1');
       fixture.detectChanges();
       expect(input.getAttribute('aria-describedby')).toContain('fc-option-1-value-reuse');
-      expect(page.querySelector('#fc-option-1-value-reuse')?.textContent).toContain('change the meaning of existing answers');
+      expect(page.querySelector('#fc-option-1-value-reuse')?.textContent).toContain(
+        'change the meaning of existing answers'
+      );
       changeChoiceCode(input, 'option-2');
       fixture.detectChanges();
       expect(page.querySelector('#fc-option-1-value-reuse')).not.toBeNull();
@@ -3973,10 +4707,22 @@ describe('FormConfigEditorComponent', () => {
   it('reserves stored codes and aliases from a removed checkbox tree branch', async () => {
     const loaded = detail();
     (loaded.configuration as Draft).componentDefinitions.push({
-      name: 'partner', component: { class: 'CheckboxTreeComponent', config: { treeData: [{
-        id: 'parent', label: 'Parent', value: 'option-1',
-        children: [{ id: 'child', label: 'Child', value: 'child', notation: 'https://example.org/choice/option-2' }],
-      }] } },
+      name: 'partner',
+      component: {
+        class: 'CheckboxTreeComponent',
+        config: {
+          treeData: [
+            {
+              id: 'parent',
+              label: 'Parent',
+              value: 'option-1',
+              children: [
+                { id: 'child', label: 'Child', value: 'child', notation: 'https://example.org/choice/option-2' },
+              ],
+            },
+          ],
+        },
+      },
     });
     api.get.and.resolveTo(loaded);
     await component.loadForm(loaded.name, true);
@@ -4005,9 +4751,20 @@ describe('FormConfigEditorComponent', () => {
     const page: HTMLElement = fixture.nativeElement;
     const draft = structuredClone(sampleForm) as Draft;
     draft.componentDefinitions.push(
-      { name: 'tree', component: { class: 'CheckboxTreeComponent', config: { leafOnly: false, maxDepth: 3,
-        treeData: [{ id: 'root', label: 'Root', value: 'root', children: [{ id: 'leaf', label: 'Leaf', value: 'leaf' }] }] } } },
-      { name: 'checks', component: { class: 'CheckboxInputComponent' } },
+      {
+        name: 'tree',
+        component: {
+          class: 'CheckboxTreeComponent',
+          config: {
+            leafOnly: false,
+            maxDepth: 3,
+            treeData: [
+              { id: 'root', label: 'Root', value: 'root', children: [{ id: 'leaf', label: 'Leaf', value: 'leaf' }] },
+            ],
+          },
+        },
+      },
+      { name: 'checks', component: { class: 'CheckboxInputComponent' } }
     );
     component.editSource(JSON.stringify(draft));
     const [tree, checks] = component.allNodes.slice(-2);
@@ -4021,7 +4778,9 @@ describe('FormConfigEditorComponent', () => {
     expect(component.choiceOptions(tree.definition)[0].children?.[0].id).toBe('leaf');
     component.select(checks);
     fixture.detectChanges();
-    const [boolean, multiple] = Array.from(page.querySelectorAll<HTMLInputElement>('#fc-field-choices input[type=checkbox]'));
+    const [boolean, multiple] = Array.from(
+      page.querySelectorAll<HTMLInputElement>('#fc-field-choices input[type=checkbox]')
+    );
     expect(multiple.checked).toBeTrue();
     expect(boolean.disabled).toBeFalse();
     multiple.click();
@@ -4043,15 +4802,23 @@ describe('FormConfigEditorComponent', () => {
   it('shows the legacy yes/no finding once and explains when vocabulary prevents that mode', async () => {
     const draft = structuredClone(sampleForm) as Draft;
     draft.componentDefinitions.push({
-      name: 'confirmed', component: {
-        class: 'CheckboxInputComponent', config: { booleanMode: true, vocabRef: 'funders' },
+      name: 'confirmed',
+      component: {
+        class: 'CheckboxInputComponent',
+        config: { booleanMode: true, vocabRef: 'funders' },
       },
     });
-    api.validate.and.resolveTo({ findings: [{
-      severity: 'warning', code: 'checkbox-boolean-mode-conflict',
-      pointer: '/componentDefinitions/2/component/config/booleanMode',
-      message: 'Yes/no mode uses a single checkbox.',
-    }], translations: {} });
+    api.validate.and.resolveTo({
+      findings: [
+        {
+          severity: 'warning',
+          code: 'checkbox-boolean-mode-conflict',
+          pointer: '/componentDefinitions/2/component/config/booleanMode',
+          message: 'Yes/no mode uses a single checkbox.',
+        },
+      ],
+      translations: {},
+    });
     fixture.ngZone!.run(() => component.editSource(JSON.stringify(draft)));
     component.select(component.allNodes.at(-1)!);
     fixture.detectChanges();
@@ -4079,17 +4846,28 @@ describe('FormConfigEditorComponent', () => {
     await component.runTest();
     expect(api.test).not.toHaveBeenCalled();
     const result: ValidationTest = {
-      status: 'resolved', mode: 'shadow', shouldBlock: false, diagnostics: [],
+      status: 'resolved',
+      mode: 'shadow',
+      shouldBlock: false,
+      diagnostics: [],
       blockingErrors: [
         { class: 'required', message: 'missing', lineagePaths: { dataModel: ['items', 0, 'name'] } },
         { class: 'required', message: 'missing', lineagePaths: { dataModel: ['items', 0, 'name'] } },
         { class: 'required', message: 'missing', lineagePaths: { dataModel: ['items', 1, 'name'] } },
       ],
-      advisoryErrors: [], effectiveGroups: [], advisoryGroups: [],
+      advisoryErrors: [],
+      effectiveGroups: [],
+      advisoryGroups: [],
     };
-    expect((await import('./form-config-preview-interaction')).simulationSummary(result, component)).toContain('2 required fields are missing.');
-    expect((await import('./form-config-preview-interaction')).simulationSummary({ ...result, status: 'unresolved', blockingErrors: [] }, component))
-      .toBe('The test could not complete validation.');
+    expect((await import('./form-config-preview-interaction')).simulationSummary(result, component)).toContain(
+      '2 required fields are missing.'
+    );
+    expect(
+      (await import('./form-config-preview-interaction')).simulationSummary(
+        { ...result, status: 'unresolved', blockingErrors: [] },
+        component
+      )
+    ).toBe('The test could not complete validation.');
   });
 
   it('shows legacy reserved validator membership only when it can be removed', () => {
@@ -4100,7 +4878,9 @@ describe('FormConfigEditorComponent', () => {
     fixture.detectChanges();
     const page: HTMLElement = fixture.nativeElement;
     const definitions = page.querySelector('#fc-field-validation-groups')!;
-    const legacy = Array.from(definitions.querySelectorAll('label')).find(label => label.textContent?.trim() === 'No validators (reserved)')!;
+    const legacy = Array.from(definitions.querySelectorAll('label')).find(
+      label => label.textContent?.trim() === 'No validators (reserved)'
+    )!;
     expect(legacy.querySelector('input')?.checked).toBeTrue();
     legacy.querySelector('input')!.click();
     fixture.detectChanges();
@@ -4120,7 +4900,9 @@ describe('FormConfigEditorComponent', () => {
     page.querySelector<HTMLButtonElement>('#fc-toggle-diff')!.click();
     fixture.detectChanges();
     expect(page.querySelector('.fc-operation summary')?.textContent).toContain('Project title');
-    expect(page.querySelector('.fc-operation [id$="-pending"]')?.textContent).toContain('choose a different blocking mode');
+    expect(page.querySelector('.fc-operation [id$="-pending"]')?.textContent).toContain(
+      'choose a different blocking mode'
+    );
     expect(page.querySelector('#fc-diff')?.textContent).toContain('The diff shows the last complete policy.');
     expect(component.saveUnavailable).toBeTrue();
   });
@@ -4130,15 +4912,18 @@ describe('FormConfigEditorComponent', () => {
     value.validationGroups!['whole'] = { description: 'Whole form', initialMembership: 'all' };
     value.validationGroups!['hints'] = { description: 'Hints', initialMembership: 'none' };
     value.componentDefinitions.push({
-      name: 'suggestions', component: { class: 'SuggestedValidationSummaryComponent', config: { enabledValidationGroups: ['whole'] } },
+      name: 'suggestions',
+      component: { class: 'SuggestedValidationSummaryComponent', config: { enabledValidationGroups: ['whole'] } },
     });
     component.editSource(JSON.stringify(value));
     component.select(component.allNodes.at(-1)!);
     fixture.detectChanges();
     const page: HTMLElement = fixture.nativeElement;
     const inspector = page.querySelector('#fc-field-advisory')!;
-    const checkbox = (group: Element, name: string) => Array.from(group.querySelectorAll('label'))
-      .find(label => label.textContent?.trim().startsWith(name))?.querySelector<HTMLInputElement>('input');
+    const checkbox = (group: Element, name: string) =>
+      Array.from(group.querySelectorAll('label'))
+        .find(label => label.textContent?.trim().startsWith(name))
+        ?.querySelector<HTMLInputElement>('input');
     expect(inspector.textContent).toContain('whole (unavailable for suggestions)');
     checkbox(inspector, 'whole')!.click();
     fixture.detectChanges();
@@ -4153,7 +4938,9 @@ describe('FormConfigEditorComponent', () => {
     checkbox(summary, 'submit')!.click();
     fixture.detectChanges();
     expect(checkbox(inspector, 'submit')?.checked).toBeTrue();
-    const blocking = document.getElementById(component.policyControlId('/validationOperations/submit/enabledValidationGroups'))!;
+    const blocking = document.getElementById(
+      component.policyControlId('/validationOperations/submit/enabledValidationGroups')
+    )!;
     expect(blocking.textContent).toContain('submit (also used for suggestions)');
     expect(blocking.textContent).toContain('run as blocking checks for this operation');
     expect(component.selected?.definition.component.config?.enabledValidationGroups).toEqual(['hints', 'submit']);
@@ -4190,19 +4977,28 @@ describe('FormConfigEditorComponent', () => {
     component.operationText(policy, 'label', 'Publish dataset');
     component.operationText(policy, 'description', 'Send for review');
     expect(policy).toEqual({
-      enabledValidationGroups: [], roles: ['Researcher'], allowedTargetSteps: ['review'],
-      label: 'Publish dataset', description: 'Send for review',
+      enabledValidationGroups: [],
+      roles: ['Researcher'],
+      allowedTargetSteps: ['review'],
+      label: 'Publish dataset',
+      description: 'Send for review',
     });
     component.setOperationChoices(policy, 'allowedTargetSteps', []);
     component.setOperationChoices(policy, 'roles', []);
-    expect(component.operationRestrictionSummary(policy, 'roles')).toBe('No roles allowed. Add a role or clear the role restriction.');
-    expect(component.operationRestrictionSummary(policy, 'allowedTargetSteps')).toContain('No stage transitions allowed.');
+    expect(component.operationRestrictionSummary(policy, 'roles')).toBe(
+      'No roles allowed. Add a role or clear the role restriction.'
+    );
+    expect(component.operationRestrictionSummary(policy, 'allowedTargetSteps')).toContain(
+      'No stage transitions allowed.'
+    );
     component.setOperationChoices(policy, 'allowedTargetSteps');
     component.setOperationChoices(policy, 'roles');
     expect(policy.roles).toBeUndefined();
     expect(policy.allowedTargetSteps).toBeUndefined();
     expect(component.operationRestrictionSummary(policy, 'roles')).toBe('Any role can use this operation.');
-    expect(component.operationRestrictionSummary(policy, 'allowedTargetSteps')).toContain('Any workflow stage is allowed');
+    expect(component.operationRestrictionSummary(policy, 'allowedTargetSteps')).toContain(
+      'Any workflow stage is allowed'
+    );
   });
 
   it('opens Advanced and focuses the invalid operation key after submission', async () => {
@@ -4213,8 +5009,11 @@ describe('FormConfigEditorComponent', () => {
     const page: HTMLElement = fixture.nativeElement;
     const key = page.querySelector<HTMLInputElement>('#fc-operation-key')!;
     expect(key.closest('details')?.open).toBeFalse();
-    fixture.ngZone!.run(() => page.querySelector('#fc-operation-name')!
-      .dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })));
+    fixture.ngZone!.run(() =>
+      page
+        .querySelector('#fc-operation-name')!
+        .dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }))
+    );
     fixture.detectChanges();
     await fixture.whenStable();
     expect(key.closest('details')?.open).toBeTrue();
@@ -4223,17 +5022,21 @@ describe('FormConfigEditorComponent', () => {
   });
   it('prunes redundant inherited roles and names the parent that hides a field', () => {
     const child: Definition = {
-      name: 'description', component: { class: 'TextAreaComponent' },
+      name: 'description',
+      component: { class: 'TextAreaComponent' },
       constraints: { allowModes: ['edit'], authorization: { allowRoles: ['Admin'] } },
     };
     const section: Definition = {
-      name: 'project', component: { class: 'GroupComponent', config: { label: 'Project', componentDefinitions: [child] } },
+      name: 'project',
+      component: { class: 'GroupComponent', config: { label: 'Project', componentDefinitions: [child] } },
       constraints: { authorization: { allowRoles: ['Admin', 'Researcher'] } },
     };
     const node = outline([section])[0].children[0];
     expect(component.accessSummary(node)).toBe('Visible only to people who have Admin, in edit mode.');
     section.constraints!.allowModes = ['view'];
-    expect(component.accessSummary(node)).toBe('Hidden because the parent section “Project” is only shown in view mode.');
+    expect(component.accessSummary(node)).toBe(
+      'Hidden because the parent section “Project” is only shown in view mode.'
+    );
     delete section.constraints!.allowModes;
     section.component.config!['visible'] = false;
     expect(component.accessSummary(node)).toBe('Hidden because the parent section “Project” is hidden.');
@@ -4251,13 +5054,15 @@ describe('FormConfigEditorComponent', () => {
     const draft = structuredClone(sampleForm) as Draft;
     draft.componentDefinitions = [
       {
-        name: 'description', component: { class: 'TextAreaComponent', config: { label: 'Description display' } },
+        name: 'description',
+        component: { class: 'TextAreaComponent', config: { label: 'Description display' } },
         model: { class: 'TextAreaModel' },
         overrides: { formModeClasses: { view: { component: 'ContentComponent' } } },
         constraints: { allowModes: ['view'] },
       },
       {
-        name: 'description', component: { class: 'TextAreaComponent', config: { label: 'Edit description' } },
+        name: 'description',
+        component: { class: 'TextAreaComponent', config: { label: 'Edit description' } },
         model: { class: 'TextAreaModel' },
         constraints: { allowModes: ['edit'], authorization: { allowRoles: ['Admin'] } },
       },
@@ -4270,13 +5075,17 @@ describe('FormConfigEditorComponent', () => {
     const page: HTMLElement = fixture.nativeElement;
     const panel = page.querySelector('.fc-visibility-counterpart')!;
     const projection = () => page.querySelector('#fc-apply-visibility-effects');
-    const apply = () => [...page.querySelectorAll('button')]
-      .find(item => item.textContent?.includes('Apply these rules to all 2 displays'));
+    const apply = () =>
+      [...page.querySelectorAll('button')].find(item =>
+        item.textContent?.includes('Apply these rules to all 2 displays')
+      );
     expect(page.querySelector('#fc-field-modes')?.textContent).toContain('Edit only');
     expect(page.querySelector('#fc-field-modes input')).toBeNull();
     expect(page.querySelector('#fc-field-modes legend')?.textContent).toBe('Allowed modes for this version');
     expect(page.querySelector('form-config-visibility-displays [aria-live]')).toBeNull();
-    expect(page.querySelector('form-config-visibility-displays')?.textContent).toContain('Visible only to people who have Admin, in edit mode.');
+    expect(page.querySelector('form-config-visibility-displays')?.textContent).toContain(
+      'Visible only to people who have Admin, in edit mode.'
+    );
     expect(panel.textContent).toContain('Description display');
     expect(panel.textContent).toContain('Visible to everyone only in view mode.');
     expect(panel.textContent).toContain('This version has different visibility rules from the selected field.');
@@ -4312,60 +5121,98 @@ describe('FormConfigEditorComponent', () => {
 
   it('leads with deny-only restrictions in current and projected visibility, including inherited rules', () => {
     const edit: Definition = {
-      name: 'description', component: { class: 'TextAreaComponent' },
+      name: 'description',
+      component: { class: 'TextAreaComponent' },
       constraints: { allowModes: ['edit'], authorization: { denyRoles: ['Researcher'] } },
     };
     const view: Definition = {
-      name: 'description', component: { class: 'TextAreaComponent' },
+      name: 'description',
+      component: { class: 'TextAreaComponent' },
       constraints: { allowModes: ['view'] },
     };
     const parent: Definition = {
-      name: 'project', component: { class: 'GroupComponent', config: { componentDefinitions: [view] } },
+      name: 'project',
+      component: { class: 'GroupComponent', config: { componentDefinitions: [view] } },
       constraints: { authorization: { denyRoles: ['Reviewer'] } },
     };
     const [editNode, parentNode] = outline([edit, parent]);
     const [viewNode] = parentNode.children;
-    expect(component.accessSummary(editNode)).toBe('Hidden from anyone with Researcher. Visible to everyone else in edit mode.');
-    expect(component.accessSummary(viewNode)).toBe('Hidden from anyone with Reviewer. Visible to everyone else in view mode.');
-    expect(component.projectedAccessSummary(editNode, viewNode))
-      .toBe('Hidden from anyone with Researcher or Reviewer. Visible to everyone else in view mode.');
+    expect(component.accessSummary(editNode)).toBe(
+      'Hidden from anyone with Researcher. Visible to everyone else in edit mode.'
+    );
+    expect(component.accessSummary(viewNode)).toBe(
+      'Hidden from anyone with Reviewer. Visible to everyone else in view mode.'
+    );
+    expect(component.projectedAccessSummary(editNode, viewNode)).toBe(
+      'Hidden from anyone with Researcher or Reviewer. Visible to everyone else in view mode.'
+    );
   });
 
   it('warns about all displays of a shared answer and applies or restores their rules together', async () => {
     const draft = structuredClone(sampleForm) as Draft;
     const answer = (label: string): Definition => ({
-      name: 'description', component: { class: 'TextAreaComponent', config: { label } },
+      name: 'description',
+      component: { class: 'TextAreaComponent', config: { label } },
       model: { class: 'TextAreaModel' },
     });
-    draft.componentDefinitions = [{
-      name: 'main', component: { class: 'TabComponent', config: { label: 'Main', tabs: [{
-        name: 'project', component: { class: 'TabContentComponent', config: {
-          label: 'Project', componentDefinitions: [answer('Project description')],
-        } },
-      }] } },
-    }, answer('Description'), {
-      ...answer('Related description'), name: 'old_description', overrides: { replaceName: 'description' },
-      constraints: { authorization: { denyRoles: ['Reviewer'] } },
-    }];
+    draft.componentDefinitions = [
+      {
+        name: 'main',
+        component: {
+          class: 'TabComponent',
+          config: {
+            label: 'Main',
+            tabs: [
+              {
+                name: 'project',
+                component: {
+                  class: 'TabContentComponent',
+                  config: {
+                    label: 'Project',
+                    componentDefinitions: [answer('Project description')],
+                  },
+                },
+              },
+            ],
+          },
+        },
+      },
+      answer('Description'),
+      {
+        ...answer('Related description'),
+        name: 'old_description',
+        overrides: { replaceName: 'description' },
+        constraints: { authorization: { denyRoles: ['Reviewer'] } },
+      },
+    ];
     component.editSource(JSON.stringify(draft));
     component.select(component.allNodes[2]);
     fixture.detectChanges();
     await fixture.whenStable();
     fixture.detectChanges();
     const page: HTMLElement = fixture.nativeElement;
-    expect(page.querySelector('form-config-visibility-displays')?.textContent).toContain('Related description (Form root) can still read this answer there under different access rules.');
+    expect(page.querySelector('form-config-visibility-displays')?.textContent).toContain(
+      'Related description (Form root) can still read this answer there under different access rules.'
+    );
     const selected = component.selected!;
     component.editModes(selected.definition, 'edit');
     component.editRoles(selected.definition, 'allowRoles', ['Admin']);
     fixture.detectChanges();
     const displays = () => [...page.querySelectorAll('.fc-visibility-counterpart')];
     expect(displays().length).toBe(2);
-    expect(displays()[0].textContent).toContain('Description (Form root) can still read this answer there under different access rules.');
+    expect(displays()[0].textContent).toContain(
+      'Description (Form root) can still read this answer there under different access rules.'
+    );
     expect(displays()[0].textContent).toContain('Visible to everyone in edit and view modes.');
-    expect(component.lintMessage({
-      severity: 'warning', code: 'shared-visibility-conflict', pointer: selected.pointer + '/constraints',
-      message: 'Server wording', counterpart: { pointer: selected.pointer, mode: 'all', distinguish: false },
-    })).toContain('Main / Project / Project description');
+    expect(
+      component.lintMessage({
+        severity: 'warning',
+        code: 'shared-visibility-conflict',
+        pointer: selected.pointer + '/constraints',
+        message: 'Server wording',
+        counterpart: { pointer: selected.pointer, mode: 'all', distinguish: false },
+      })
+    ).toContain('Main / Project / Project description');
 
     const apply = () => page.querySelector<HTMLButtonElement>('#fc-apply-visibility')!;
     expect(apply().textContent).toContain('Apply Project description rules to all 3 displays');
@@ -4385,7 +5232,8 @@ describe('FormConfigEditorComponent', () => {
     expect(document.activeElement).toBe(apply());
     expect(component.announcement).toBe('Restored the previous visibility rules.');
     expect(component.allNodes.slice(3).map(item => item.definition.constraints)).toEqual([
-      undefined, { authorization: { denyRoles: ['Reviewer'] } },
+      undefined,
+      { authorization: { denyRoles: ['Reviewer'] } },
     ]);
     expect(component.selected?.definition.constraints?.denyModes).toEqual(['view']);
     fixture.ngZone!.run(() => (displays()[0].querySelector('a') as HTMLAnchorElement).click());
@@ -4398,14 +5246,25 @@ describe('FormConfigEditorComponent', () => {
   it('names both directions of sharing rules and opens the more restrictive display from lint', async () => {
     const draft = structuredClone(sampleForm) as Draft;
     const make = (label: string): Definition => ({
-      name: 'description', model: { class: 'TextAreaModel' }, component: { class: 'TextAreaComponent', config: { label } },
+      name: 'description',
+      model: { class: 'TextAreaModel' },
+      component: { class: 'TextAreaComponent', config: { label } },
     });
     const restricted = { ...make('Project description'), constraints: { authorization: { allowRoles: ['Admin'] } } };
-    draft.componentDefinitions = [make('Description'), { ...restricted, name: 'projectDescription', overrides: { replaceName: 'description' } }];
+    draft.componentDefinitions = [
+      make('Description'),
+      { ...restricted, name: 'projectDescription', overrides: { replaceName: 'description' } },
+    ];
     component.editSource(JSON.stringify(draft));
     const [open, stricter] = component.allNodes;
-    const finding: Finding = { severity: 'warning', code: 'shared-visibility-conflict', pointer: open.pointer + '/constraints',
-      location: stricter.pointer, message: 'Different display', counterpart: { pointer: stricter.pointer, mode: 'all', distinguish: false } };
+    const finding: Finding = {
+      severity: 'warning',
+      code: 'shared-visibility-conflict',
+      pointer: open.pointer + '/constraints',
+      location: stricter.pointer,
+      message: 'Different display',
+      counterpart: { pointer: stricter.pointer, mode: 'all', distinguish: false },
+    };
     component.jump(finding);
     expect(component.selected?.pointer).toBe(stricter.pointer);
     component.select(open);
@@ -4414,8 +5273,9 @@ describe('FormConfigEditorComponent', () => {
     fixture.detectChanges();
     const page: HTMLElement = fixture.nativeElement;
     expect(page.querySelector('#fc-apply-visibility-effects')?.textContent).toContain('This would widen access');
-    const apply = [...page.querySelectorAll('button')]
-      .find(button => button.textContent?.trim() === 'Apply Project description rules to Description')!;
+    const apply = [...page.querySelectorAll('button')].find(
+      button => button.textContent?.trim() === 'Apply Project description rules to Description'
+    )!;
     const announce = spyOn(component, 'announce').and.callThrough();
     apply.click();
     fixture.detectChanges();
@@ -4428,16 +5288,23 @@ describe('FormConfigEditorComponent', () => {
     const draft = structuredClone(sampleForm) as Draft;
     draft.componentDefinitions = [
       {
-        name: 'description', component: { class: 'TextAreaComponent' }, model: { class: 'TextAreaModel' },
+        name: 'description',
+        component: { class: 'TextAreaComponent' },
+        model: { class: 'TextAreaModel' },
         constraints: { allowModes: ['edit'], authorization: { denyRoles: ['Researcher'] } },
       },
       {
-        name: 'description', component: { class: 'TextAreaComponent' }, model: { class: 'TextAreaModel' },
+        name: 'description',
+        component: { class: 'TextAreaComponent' },
+        model: { class: 'TextAreaModel' },
         constraints: { allowModes: ['view'] },
       },
       {
         name: 'ContentComponent-fields-0',
-        component: { class: 'ContentComponent', config: { content: 'description', template: '{{get formData content}}' } },
+        component: {
+          class: 'ContentComponent',
+          config: { content: 'description', template: '{{get formData content}}' },
+        },
         constraints: { allowModes: ['view'] },
       },
     ];
@@ -4447,20 +5314,30 @@ describe('FormConfigEditorComponent', () => {
     await fixture.whenStable();
     fixture.detectChanges();
     const page: HTMLElement = fixture.nativeElement;
-    expect([...page.querySelectorAll('.fc-visibility-counterpart a')].map(link => link.textContent))
-      .toEqual(['Go to field Text area 2 in Form root', 'Go to field Instructions 1 (view display) in Form root']);
-    expect(component.lintMessage({
-      severity: 'warning', code: 'paired-visibility-conflict', pointer: '/componentDefinitions/0/constraints',
-      message: 'Server wording',
-      counterpart: { pointer: '/componentDefinitions/2', mode: 'view', distinguish: false },
-    })).toBe('Visibility rules differ from the View-mode version “Instructions 1 (view display)”. Review all versions or apply the same rules across versions.');
-    expect(page.querySelector('[aria-describedby="fc-apply-visibility-effects"]')?.textContent?.trim())
-      .toBe('Apply these rules to all 3 displays');
+    expect([...page.querySelectorAll('.fc-visibility-counterpart a')].map(link => link.textContent)).toEqual([
+      'Go to field Text area 2 in Form root',
+      'Go to field Instructions 1 (view display) in Form root',
+    ]);
+    expect(
+      component.lintMessage({
+        severity: 'warning',
+        code: 'paired-visibility-conflict',
+        pointer: '/componentDefinitions/0/constraints',
+        message: 'Server wording',
+        counterpart: { pointer: '/componentDefinitions/2', mode: 'view', distinguish: false },
+      })
+    ).toBe(
+      'Visibility rules differ from the View-mode version “Instructions 1 (view display)”. Review all versions or apply the same rules across versions.'
+    );
+    expect(page.querySelector('[aria-describedby="fc-apply-visibility-effects"]')?.textContent?.trim()).toBe(
+      'Apply these rules to all 3 displays'
+    );
   });
 
   it('derives a standalone definition’s mode from its allow and deny lists', () => {
     const definition: Definition = {
-      name: 'description', component: { class: 'TextAreaComponent' },
+      name: 'description',
+      component: { class: 'TextAreaComponent' },
       constraints: { allowModes: ['view'], denyModes: ['edit'] },
     };
     expect(component.visibilityMode(definition)).toBe('view');
@@ -4480,11 +5357,22 @@ describe('FormConfigEditorComponent', () => {
     };
     const nodePath = '/componentDefinitions/2/component/config/';
     data.findings = [
-      { severity: 'warning', pointer: nodePath + 'operation', code: 'operation-role-conflict', message: 'Duplicate role message' },
-      { severity: 'warning', pointer: nodePath + 'targetStep', code: 'operation-target-conflict', message: 'Duplicate stage message' },
+      {
+        severity: 'warning',
+        pointer: nodePath + 'operation',
+        code: 'operation-role-conflict',
+        message: 'Duplicate role message',
+      },
+      {
+        severity: 'warning',
+        pointer: nodePath + 'targetStep',
+        code: 'operation-target-conflict',
+        message: 'Duplicate stage message',
+      },
     ];
     draft.componentDefinitions.push({
-      name: 'save', component: { class: 'SaveButtonComponent', config: { operation: 'submit', targetStep: 'review' } },
+      name: 'save',
+      component: { class: 'SaveButtonComponent', config: { operation: 'submit', targetStep: 'review' } },
     });
     api.get.and.resolveTo(data);
     await component.loadForm(data.name, true);
@@ -4493,21 +5381,31 @@ describe('FormConfigEditorComponent', () => {
     const page: HTMLElement = fixture.nativeElement;
     const operation = page.querySelector<HTMLSelectElement>('#fc-field-operation')!;
     expect([...operation.options].map(option => option.text.trim())).toEqual([
-      'Default validation', 'Project title (submit)', 'Project title (duplicate)',
+      'Default validation',
+      'Project title (submit)',
+      'Project title (duplicate)',
     ]);
-    expect(page.querySelector('#fc-save-role-conflict')?.textContent).toContain('“Project title (submit)” allows no roles');
+    expect(page.querySelector('#fc-save-role-conflict')?.textContent).toContain(
+      '“Project title (submit)” allows no roles'
+    );
     expect(operation.getAttribute('aria-describedby')).toContain('fc-save-role-conflict');
     expect(page.querySelector('#fc-save-stage-conflict')?.textContent).toContain('Allowed stages: Draft (draft).');
-    expect(page.querySelector('#fc-save-group-conflict')?.textContent).toContain('Project title (submit)” (blocking: submit)');
-    const browserPolicy = (label: string) => [...page.querySelectorAll<HTMLInputElement>('#fc-field-save-groups input')]
-      .find(input => input.nextElementSibling?.textContent === label)!;
+    expect(page.querySelector('#fc-save-group-conflict')?.textContent).toContain(
+      'Project title (submit)” (blocking: submit)'
+    );
+    const browserPolicy = (label: string) =>
+      [...page.querySelectorAll<HTMLInputElement>('#fc-field-save-groups input')].find(
+        input => input.nextElementSibling?.textContent === label
+      )!;
     browserPolicy('Selected groups').click();
     fixture.detectChanges();
     expect(page.querySelector('#fc-save-group-conflict')?.textContent?.trim()).toBe('');
     browserPolicy('Current form groups').click();
     expect(page.querySelector('#fc-feedback-operation')?.textContent).not.toContain('Duplicate role message');
     expect(page.querySelector('#fc-feedback-target')?.textContent).not.toContain('Duplicate stage message');
-    const test = [...page.querySelectorAll('button')].find(button => button.textContent?.trim() === 'Test this button')!;
+    const test = [...page.querySelectorAll('button')].find(
+      button => button.textContent?.trim() === 'Test this button'
+    )!;
     fixture.ngZone!.run(() => test.click());
     fixture.detectChanges();
     await fixture.whenStable();
@@ -4516,23 +5414,41 @@ describe('FormConfigEditorComponent', () => {
     expect(component.targetStep).toBe('review');
     expect(document.activeElement?.id).toBe('fc-button-test-context');
     const simulator = page.querySelector('.fc-preview-sheet')!;
-    expect([...simulator.querySelectorAll('p[tabindex], .fc-sample-actions select, .fc-sample-actions button')]
-      .slice(0, 3).map(control => control.id)).toEqual(['fc-button-test-context', 'fc-test-operation', 'fc-run-test']);
+    expect(
+      [...simulator.querySelectorAll('p[tabindex], .fc-sample-actions select, .fc-sample-actions button')]
+        .slice(0, 3)
+        .map(control => control.id)
+    ).toEqual(['fc-button-test-context', 'fc-test-operation', 'fc-run-test']);
     expect(page.querySelector('#fc-run-test')?.getAttribute('aria-describedby')).toContain('fc-button-test-context');
-    expect(page.querySelector('.fc-sample-actions select option[value="submit"]')?.textContent).toContain('Project title · Used by: “Save button 1” button');
-    expect(simulatorDiagnostic(component, {
-      code: 'record-validation-operation-target-unauthorized', message: '', severity: 'error',
-    })).toContain('“Project title (submit)” does not allow a move to “Review (review)”');
+    expect(page.querySelector('.fc-sample-actions select option[value="submit"]')?.textContent).toContain(
+      'Project title · Used by: “Save button 1” button'
+    );
+    expect(
+      simulatorDiagnostic(component, {
+        code: 'record-validation-operation-target-unauthorized',
+        message: '',
+        severity: 'error',
+      })
+    ).toContain('“Project title (submit)” does not allow a move to “Review (review)”');
     const roleIssue = {
-      code: 'record-validation-operation-role-unauthorized', message: '', severity: 'error',
+      code: 'record-validation-operation-role-unauthorized',
+      message: '',
+      severity: 'error',
     } as const;
-    expect(simulatorDiagnostic(component, roleIssue)).toContain('allows no roles. Add an allowed role or choose Clear role restriction');
+    expect(simulatorDiagnostic(component, roleIssue)).toContain(
+      'allows no roles. Add an allowed role or choose Clear role restriction'
+    );
     component.operations[0][1].roles = ['Admin'];
     expect(simulatorDiagnostic(component, roleIssue)).toContain('(Researcher)');
     component.operations[0][1].roles = [];
     api.test.and.resolveTo({
-      status: 'unresolved', mode: 'shadow', shouldBlock: true, blockingErrors: [], advisoryErrors: [],
-      effectiveGroups: [], advisoryGroups: [],
+      status: 'unresolved',
+      mode: 'shadow',
+      shouldBlock: true,
+      blockingErrors: [],
+      advisoryErrors: [],
+      effectiveGroups: [],
+      advisoryGroups: [],
       diagnostics: [{ code: 'record-validation-operation-target-unauthorized', message: '', severity: 'error' }],
     });
     await previewReady();
@@ -4562,47 +5478,67 @@ describe('FormConfigEditorComponent', () => {
       'No stage transitions allowed. This rule applies only to stage changes. Add a target stage or clear the stage restriction.',
     ]);
     expect(component.lintLocation('/validationOperations/submit/roles')).toBe('Operation Project title (submit)');
-    expect([...page.querySelectorAll('button')].some(button => button.textContent?.trim() === 'Remove Project title (submit)')).toBeTrue();
+    expect(
+      [...page.querySelectorAll('button')].some(
+        button => button.textContent?.trim() === 'Remove Project title (submit)'
+      )
+    ).toBeTrue();
   });
 
   for (const settings of ['lookup settings', 'file settings', 'PDF history settings', 'shared reference']) {
     for (const preview of [false, true]) {
-      it('announces applying and undoing ' + settings + ' once ' + (preview ? 'after Preview' : 'in Structure & Fields'), async () => {
-        const node = component.allNodes.at(-1)!;
-        const { definition } = node;
-        component.select(node);
-        fixture.detectChanges();
-        const page: HTMLElement = fixture.nativeElement;
-        const announcements = () => [...page.querySelectorAll('[aria-live="polite"]')]
-          .filter(region => !region.closest('[hidden]'))
-          .map(region => region.textContent?.trim()).filter(Boolean);
-        const applied = 'Applied ' + settings;
-        const restored = 'Restored ' + settings;
-        component.commitStructure({
-          kind: settings === 'shared reference' ? 'add' : 'settings change',
-          focus: definition, undoFocus: definition, quietSelection: true, undoControl: 'fc-inspector-heading',
-          apply: () => () => {},
-          message: applied, undoMessage: restored,
-        }, false);
-        fixture.detectChanges();
-        expect(announcements()).toEqual([applied]);
-        if (preview) {
-          component.showTab('preview');
+      it(
+        'announces applying and undoing ' + settings + ' once ' + (preview ? 'after Preview' : 'in Structure & Fields'),
+        async () => {
+          const node = component.allNodes.at(-1)!;
+          const { definition } = node;
+          component.select(node);
           fixture.detectChanges();
-          component.showTab('structure');
+          const page: HTMLElement = fixture.nativeElement;
+          const announcements = () =>
+            [...page.querySelectorAll('[aria-live="polite"]')]
+              .filter(region => !region.closest('[hidden]'))
+              .map(region => region.textContent?.trim())
+              .filter(Boolean);
+          const applied = 'Applied ' + settings;
+          const restored = 'Restored ' + settings;
+          component.commitStructure(
+            {
+              kind: settings === 'shared reference' ? 'add' : 'settings change',
+              focus: definition,
+              undoFocus: definition,
+              quietSelection: true,
+              undoControl: 'fc-inspector-heading',
+              apply: () => () => {},
+              message: applied,
+              undoMessage: restored,
+            },
+            false
+          );
           fixture.detectChanges();
+          expect(announcements()).toEqual([applied]);
+          if (preview) {
+            component.showTab('preview');
+            fixture.detectChanges();
+            component.showTab('structure');
+            fixture.detectChanges();
+          }
+          component.undoStructure();
+          fixture.detectChanges();
+          expect(announcements()).toEqual([restored]);
         }
-        component.undoStructure();
-        fixture.detectChanges();
-        expect(announcements()).toEqual([restored]);
-      });
+      );
     }
   }
 
   it('withholds position-based findings throughout insert and move revalidation', async () => {
     const data = detail();
-    const finding: Finding = { severity: 'warning', code: 'disabled-stored-answer',
-      pointer: '/componentDefinitions/1/model', message: 'Check the description.' };
+    const finding: Finding = {
+      severity: 'warning',
+      code: 'disabled-stored-answer',
+      pointer: '/componentDefinitions/1/model',
+      message: 'Check the description.',
+    };
     data.findings = [finding];
     api.get.and.resolveTo(data);
     await component.loadForm(data.name, true);
@@ -4610,13 +5546,22 @@ describe('FormConfigEditorComponent', () => {
 
     const added: Definition = { name: 'reference', component: { class: 'ReusableComponent' } };
     const list = component.draft!.componentDefinitions;
-    component.commitStructure({
-      kind: 'add', focus: added, quietSelection: true, message: 'Added reference', undoMessage: 'Removed reference',
-      apply: () => {
-        list.splice(1, 0, added);
-        return () => { list.splice(1, 1); };
+    component.commitStructure(
+      {
+        kind: 'add',
+        focus: added,
+        quietSelection: true,
+        message: 'Added reference',
+        undoMessage: 'Removed reference',
+        apply: () => {
+          list.splice(1, 0, added);
+          return () => {
+            list.splice(1, 1);
+          };
+        },
       },
-    }, false);
+      false
+    );
     expect(component.displayFindings).toEqual([]);
     expect(component.outlineFindings(component.selected!)).toEqual([]);
 
@@ -4628,13 +5573,17 @@ describe('FormConfigEditorComponent', () => {
     expect(component.displayFindings).toEqual([]);
     expect(component.outlineFindings(component.selected!)).toEqual([]);
   });
-
 });
 
 @Component({
   standalone: false,
-  template: `<form-config-chip-picker controlId="test-picker" label="Roles" [options]="options"
-    [selected]="selected()" (selectionChange)="selected.set($event)"></form-config-chip-picker>`,
+  template: `<form-config-chip-picker
+    controlId="test-picker"
+    label="Roles"
+    [options]="options"
+    [selected]="selected()"
+    (selectionChange)="selected.set($event)"
+  ></form-config-chip-picker>`,
 })
 class ChipPickerHost {
   readonly options = [{ name: 'Admin' }, { name: 'Reviewer' }, { name: 'Researcher' }];
@@ -4644,9 +5593,13 @@ class ChipPickerHost {
 describe('FormConfigChipPickerComponent', () => {
   it('styles the active option with forced-color system colors', () => {
     const rules = Array.from(document.styleSheets).flatMap(sheet => Array.from(sheet.cssRules));
-    const forced = rules.find(rule => rule instanceof CSSMediaRule && rule.conditionText === '(forced-colors: active)') as CSSMediaRule;
-    const active = Array.from(forced.cssRules).find(rule =>
-      rule instanceof CSSStyleRule && rule.selectorText.includes('.fc-chip-list [role="option"][aria-selected="true"]')
+    const forced = rules.find(
+      rule => rule instanceof CSSMediaRule && rule.conditionText === '(forced-colors: active)'
+    ) as CSSMediaRule;
+    const active = Array.from(forced.cssRules).find(
+      rule =>
+        rule instanceof CSSStyleRule &&
+        rule.selectorText.includes('.fc-chip-list [role="option"][aria-selected="true"]')
     ) as CSSStyleRule;
     expect(active.style.backgroundColor.toLowerCase()).toBe('highlight');
     expect(active.style.color.toLowerCase()).toBe('highlighttext');
@@ -4680,7 +5633,9 @@ describe('FormConfigChipPickerComponent', () => {
     press('Backspace');
     expect(host.selected()).toEqual(['Admin', 'Reviewer']);
     input.value = '';
-    input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Backspace', repeat: true, bubbles: true, cancelable: true }));
+    input.dispatchEvent(
+      new KeyboardEvent('keydown', { key: 'Backspace', repeat: true, bubbles: true, cancelable: true })
+    );
     expect(host.selected()).toEqual(['Admin', 'Reviewer']);
     press('Backspace');
     expect(host.selected()).toEqual(['Admin']);

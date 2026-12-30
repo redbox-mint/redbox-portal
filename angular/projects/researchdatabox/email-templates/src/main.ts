@@ -3,5 +3,6 @@ import { importProvidersFrom, provideZonelessChangeDetection } from '@angular/co
 import { EmailTemplatesModule } from './app/email-templates.module';
 import { EmailTemplatesComponent } from './app/email-templates.component';
 
-bootstrapApplication(EmailTemplatesComponent, { providers: [importProvidersFrom(EmailTemplatesModule), provideZonelessChangeDetection()] })
-  .catch(err => console.error(err));
+bootstrapApplication(EmailTemplatesComponent, {
+  providers: [importProvidersFrom(EmailTemplatesModule), provideZonelessChangeDetection()],
+}).catch(err => console.error(err));

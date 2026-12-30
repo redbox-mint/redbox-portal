@@ -1,7 +1,7 @@
 /*
-* Series of helper functions to simplify testing.
-*/
-import { merge as _merge, isEmpty as _isEmpty } from "lodash-es";
+ * Series of helper functions to simplify testing.
+ */
+import { merge as _merge, isEmpty as _isEmpty } from 'lodash-es';
 import { InitOptions, TOptions } from 'i18next';
 import { defer } from 'rxjs';
 /**
@@ -28,16 +28,14 @@ export function getStubConfigService(configBlock: any = null) {
         fallbackLng: 'en',
         debug: true,
         returnEmptyString: false,
-        ns: [
-          'translation'
-        ],
+        ns: ['translation'],
         // provide inline resources to avoid relying on XHR backend in unit tests
         resources: {
           en: {
             translation: {
-              key1: 'value1'
-            }
-          }
+              key1: 'value1',
+            },
+          },
         },
         // lang detection plugin options
         detection: {
@@ -50,8 +48,8 @@ export function getStubConfigService(configBlock: any = null) {
           // optional expire and domain for set cookie
           cookieMinutes: 10080, // 7 days
           // cookieDomain: I18NEXT_LANG_COOKIE_DOMAIN
-        }
-      }
+        },
+      },
     };
   }
 
@@ -64,8 +62,7 @@ export function getStubConfigService(configBlock: any = null) {
       return configBlock;
     },
 
-    configUrl: `${configBlock.rootContext}/dynamic/apiClientConfig?v=${new Date().getTime()}`
-
+    configUrl: `${configBlock.rootContext}/dynamic/apiClientConfig?v=${new Date().getTime()}`,
   };
 }
 /**
@@ -79,15 +76,11 @@ export function getStubConfigService(configBlock: any = null) {
 export function getStubTranslationService(translationMap: any = null) {
   if (_isEmpty(translationMap)) {
     translationMap = {
-      "key1": "value1"
-    }
+      key1: 'value1',
+    };
   }
 
-  function applyInterpolation(
-    template: string,
-    defaultValueOrOptions?: string | TOptions,
-    options?: TOptions
-  ) {
+  function applyInterpolation(template: string, defaultValueOrOptions?: string | TOptions, options?: TOptions) {
     const interpolationOptions = typeof defaultValueOrOptions === 'string' ? options : defaultValueOrOptions;
     if (_isEmpty(interpolationOptions)) {
       return template;
@@ -103,7 +96,15 @@ export function getStubTranslationService(translationMap: any = null) {
 
   return {
     translationMap: translationMap,
-    translationChanges$: { pipe: () => ({ subscribe: () => ({ unsubscribe() {/* noop */ } }) }) },
+    translationChanges$: {
+      pipe: () => ({
+        subscribe: () => ({
+          unsubscribe() {
+            /* noop */
+          },
+        }),
+      }),
+    },
     waitForInit: function () {
       return true;
     },
@@ -122,7 +123,7 @@ export function getStubTranslationService(translationMap: any = null) {
       }
 
       return options?.defaultValue ?? defaultValueOrOptions?.defaultValue ?? key;
-    }
+    },
   };
 }
 /**
@@ -133,8 +134,13 @@ export function getStubTranslationService(translationMap: any = null) {
  * @param loginResult
  * @returns
  */
-export function getStubUserService(username: string = '', password: string = '', loginResult: any = { url: '#greatsuccess', user: null }, userData: any = {}, rolesData: any = {}) {
-
+export function getStubUserService(
+  username: string = '',
+  password: string = '',
+  loginResult: any = { url: '#greatsuccess', user: null },
+  userData: any = {},
+  rolesData: any = {}
+) {
   return {
     waitForInit: function () {
       return true;
@@ -153,63 +159,97 @@ export function getStubUserService(username: string = '', password: string = '',
         this.loginResult.message = 'Invalid username/password';
       }
       return this.loginResult;
-    }, getUserOptions() {
+    },
+    getUserOptions() {
       return Promise.resolve({ signInMethods: ['local', 'aaf', 'oidc'] });
-    }, updateRoleDescription() { return Promise.resolve({ status: true });
-    }, removeRoleMember() { return Promise.resolve({ status: true, roles: [] });
-    }, getBrandRoles() {
+    },
+    updateRoleDescription() {
+      return Promise.resolve({ status: true });
+    },
+    removeRoleMember() {
+      return Promise.resolve({ status: true, roles: [] });
+    },
+    getBrandRoles() {
       return rolesData;
-    }, getUsers(_options?: any) {
+    },
+    getUsers(_options?: any) {
       return userData;
-    }, getUserPage$(options: any = {}) {
+    },
+    getUserPage$(options: any = {}) {
       return defer(() => this.getUserPage(options));
-    }, async getUserPage(options: any = {}) {
-      const rows = await this.getUsers({ includeDisabled: !!options.includeDisabled, ...(options.signIn ? { signIn: options.signIn } : {}) });
+    },
+    async getUserPage(options: any = {}) {
+      const rows = await this.getUsers({
+        includeDisabled: !!options.includeDisabled,
+        ...(options.signIn ? { signIn: options.signIn } : {}),
+      });
       const roleCounts: any = {};
-      for (const user of rows) for (const role of user.roles || []) {
-        const count = roleCounts[role.name] ||= { active: 0, disabled: 0, removableActive: 0 };
-        if (user.effectiveLoginDisabled) ++count.disabled;
-        else { ++count.active; if (user.accountLinkState !== 'linked-alias') ++count.removableActive; }
-      }
-      const filtered = rows.filter((user: any) =>
-        (options.includeDisabled || !user.effectiveLoginDisabled) &&
-        (!options.role || user.roles.some((role: any) => role.name === options.role)) &&
-        (!options.excludeRole || !user.roles.some((role: any) => role.name === options.excludeRole)) &&
-        (!options.candidates || (!user.effectiveLoginDisabled && user.accountLinkState !== 'linked-alias')) &&
-        (!options.query || [user.name, user.username, user.email].some(value => (value || '').toLowerCase().includes(options.query.toLowerCase())))
+      for (const user of rows)
+        for (const role of user.roles || []) {
+          const count = (roleCounts[role.name] ||= { active: 0, disabled: 0, removableActive: 0 });
+          if (user.effectiveLoginDisabled) ++count.disabled;
+          else {
+            ++count.active;
+            if (user.accountLinkState !== 'linked-alias') ++count.removableActive;
+          }
+        }
+      const filtered = rows.filter(
+        (user: any) =>
+          (options.includeDisabled || !user.effectiveLoginDisabled) &&
+          (!options.role || user.roles.some((role: any) => role.name === options.role)) &&
+          (!options.excludeRole || !user.roles.some((role: any) => role.name === options.excludeRole)) &&
+          (!options.candidates || (!user.effectiveLoginDisabled && user.accountLinkState !== 'linked-alias')) &&
+          (!options.query ||
+            [user.name, user.username, user.email].some(value =>
+              (value || '').toLowerCase().includes(options.query.toLowerCase())
+            ))
       );
       const pageSize = options.pageSize || 25;
       const page = Math.min(options.page || 1, Math.max(1, Math.ceil(filtered.length / pageSize)));
       const start = (page - 1) * pageSize;
-      return { records: filtered.slice(start, start + pageSize), summary: { page, start, numFound: filtered.length }, roleCounts };
-    }, updateUserDetails() {
+      return {
+        records: filtered.slice(start, start + pageSize),
+        summary: { page, start, numFound: filtered.length },
+        roleCounts,
+      };
+    },
+    updateUserDetails() {
       return { status: 'OK' };
-    }, addLocalUser() {
+    },
+    addLocalUser() {
       return { status: 'OK' };
-    }, updateUserRoles() {
+    },
+    updateUserRoles() {
       return { status: 'OK' };
-    }, genKey() {
+    },
+    genKey() {
       return { status: true, message: 'generated-token' };
-    }, revokeKey() {
+    },
+    revokeKey() {
       return { status: true, message: 'revoked' };
-    }, searchLinkCandidates() {
+    },
+    searchLinkCandidates() {
       return [];
-    }, getUserLinks() {
+    },
+    getUserLinks() {
       return { primary: userData[0] || null, linkedAccounts: [] };
-    }, getUserAudit() {
+    },
+    getUserAudit() {
       return { user: userData[0] || null, records: [], summary: { returnedCount: 0, truncated: false } };
-    }, linkAccounts() {
+    },
+    linkAccounts() {
       return { primary: userData[0] || null, linkedAccounts: [], impact: { recordsRewritten: 0, rolesMerged: 0 } };
-    }, disableUser() {
+    },
+    disableUser() {
       return { status: true, message: 'disabled' };
-    }, enableUser() {
+    },
+    enableUser() {
       return { status: true, message: 'enabled' };
-    }
+    },
   };
 }
 
 export function getStubRecordService(recordData: any = {}) {
-
   return {
     baseUrl: 'base',
     brandingAndPortalUrl: 'base/default/rdmp',
@@ -221,20 +261,26 @@ export function getStubRecordService(recordData: any = {}) {
     },
     getAllTypes: function () {
       return recordData['types'];
-    }, getDashboardType: function () {
+    },
+    getDashboardType: function () {
       return recordData['dashboardType'];
-    }, getDashboardView: function () {
+    },
+    getDashboardView: function () {
       return recordData['dashboardView'];
-    }, getWorkflowSteps: function () {
+    },
+    getWorkflowSteps: function () {
       return recordData['step'];
-    }, getRecords: function () {
+    },
+    getRecords: function () {
       return recordData['records'];
-    }, getRelatedRecords: function () {
+    },
+    getRelatedRecords: function () {
       return recordData['relatedRecords'];
-    }, getDeletedRecords: function () {
+    },
+    getDeletedRecords: function () {
       return recordData['deletedRecords'];
-    }
-  }
+    },
+  };
 }
 
 export const localeId = 'cimode';
@@ -246,7 +292,6 @@ export function appInit(translationService: { waitForInit: () => Promise<any> | 
 }
 
 export function getStubReportService(reportData: any = {}) {
-
   return {
     baseUrl: 'base',
     brandingAndPortalUrl: 'base/default/rdmp',
@@ -261,6 +306,6 @@ export function getStubReportService(reportData: any = {}) {
     },
     getReportConfig: function (name: string) {
       return reportData.reportConfig;
-    }
+    },
   };
 }

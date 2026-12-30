@@ -1,9 +1,21 @@
 import {
-  formArrangementPath, formVisibilityBinding, validFormFieldName,
-  type ArrangementPreflight, type ArrangementSlot,
+  formArrangementPath,
+  formVisibilityBinding,
+  validFormFieldName,
+  type ArrangementPreflight,
+  type ArrangementSlot,
 } from '@researchdatabox/sails-ng-common';
 import type { ComponentCatalogItem, RuleIndex } from './form-config-api.service';
-import { flatten, isObject, outline, pointerKey, readPointer, type Definition, type Draft, type Node } from './form-config-draft';
+import {
+  flatten,
+  isObject,
+  outline,
+  pointerKey,
+  readPointer,
+  type Definition,
+  type Draft,
+  type Node,
+} from './form-config-draft';
 
 export interface Location {
   slot: ArrangementSlot;
@@ -31,7 +43,9 @@ export function lineage(node?: Node): Node[] {
 }
 
 function editable(node?: Node): boolean {
-  return lineage(node).every(item => !['ReusableComponent', 'QuestionTreeComponent'].includes(item.definition.component.class));
+  return lineage(node).every(
+    item => !['ReusableComponent', 'QuestionTreeComponent'].includes(item.definition.component.class)
+  );
 }
 
 export function inside(node: Node): Location | undefined {
@@ -41,10 +55,12 @@ export function inside(node: Node): Location | undefined {
 }
 
 export function containing(node: Node, removal = false): Location | undefined {
-  if (!node.siblings || !removal && !editable(node.parent)) return undefined;
+  if (!node.siblings || (!removal && !editable(node.parent))) return undefined;
   if (!node.parent) return { slot: 'root' };
   const slot = node.pointer.split('/').at(-2);
-  return slot === 'tabs' || slot === 'panels' || slot === 'componentDefinitions' ? { slot, owner: node.parent } : undefined;
+  return slot === 'tabs' || slot === 'panels' || slot === 'componentDefinitions'
+    ? { slot, owner: node.parent }
+    : undefined;
 }
 
 export function siblings(draft: Draft, location: Location): Definition[] {
@@ -53,7 +69,9 @@ export function siblings(draft: Draft, location: Location): Definition[] {
 }
 
 export function paths(
-  nodes: Node[], catalog: readonly ComponentCatalogItem[], rename?: { definition: Definition; name: string }
+  nodes: Node[],
+  catalog: readonly ComponentCatalogItem[],
+  rename?: { definition: Definition; name: string }
 ): Map<Node, { path: string | undefined; modes: string[] }> {
   const defaults = new Map(catalog.map(item => [item.componentClass, item.modelClass]));
   const results = new Map<Node, { path: string | undefined; modes: string[] }>();
@@ -61,16 +79,32 @@ export function paths(
   for (const node of nodes) {
     const definition = node.definition;
     const model = definition.model ?? defaults.get(definition.component.class);
-    const next = formArrangementPath(segments.get(node.parent) ?? [], {
-      ...definition, model, name: definition.overrides?.replaceName ?? (rename?.definition === definition ? rename.name : definition.name),
-    }, node.pointer.endsWith('/elementTemplate'));
+    const next = formArrangementPath(
+      segments.get(node.parent) ?? [],
+      {
+        ...definition,
+        model,
+        name: definition.overrides?.replaceName ?? (rename?.definition === definition ? rename.name : definition.name),
+      },
+      node.pointer.endsWith('/elementTemplate')
+    );
     segments.set(node, next);
     const { allowModes, denyModes } = definition.constraints ?? {};
-    const modes = (node.parent ? results.get(node.parent)?.modes ?? [] : ['edit', 'view'])
-      .filter(mode => (!allowModes?.length || allowModes.includes(mode)) && !denyModes?.includes(mode));
-    const display = !model && formVisibilityBinding(definition, lineage(node.parent).map(item => item.definition));
-    const path = model || definition.name && definition.component.class === 'GroupComponent'
-      ? JSON.stringify(next) : display ? display.key : undefined;
+    const modes = (node.parent ? (results.get(node.parent)?.modes ?? []) : ['edit', 'view']).filter(
+      mode => (!allowModes?.length || allowModes.includes(mode)) && !denyModes?.includes(mode)
+    );
+    const display =
+      !model &&
+      formVisibilityBinding(
+        definition,
+        lineage(node.parent).map(item => item.definition)
+      );
+    const path =
+      model || (definition.name && definition.component.class === 'GroupComponent')
+        ? JSON.stringify(next)
+        : display
+          ? display.key
+          : undefined;
     results.set(node, { path, modes });
   }
   return results;
@@ -78,28 +112,52 @@ export function paths(
 
 export function nameBase(label: string, translated: string): string {
   const text = label.startsWith('@') ? translated || label.slice(1).split(/[:.]/).at(-1) || '' : label;
-  const name = text.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase().match(/[\p{L}\p{N}]+/gu)?.join('_');
+  const name = text
+    .normalize('NFD')
+    .replace(/\p{M}/gu, '')
+    .toLowerCase()
+    .match(/[\p{L}\p{N}]+/gu)
+    ?.join('_');
   return validFormFieldName(name) ? name : 'field';
 }
 
-export function bindingCollision(draft: Draft, nodes: Node[], location: Location, definition: Definition, catalog: readonly ComponentCatalogItem[]): boolean {
+export function bindingCollision(
+  draft: Draft,
+  nodes: Node[],
+  location: Location,
+  definition: Definition,
+  catalog: readonly ComponentCatalogItem[]
+): boolean {
   if (!definition.model) return false;
-  const { nodes: proposed } = project(draft, nodes, [{
-    location, items: [...siblings(draft, location), definition],
-  }]);
+  const { nodes: proposed } = project(draft, nodes, [
+    {
+      location,
+      items: [...siblings(draft, location), definition],
+    },
+  ]);
   const bindings = paths(proposed, catalog);
   const added = proposed.find(node => node.definition === definition)!;
   const binding = bindings.get(added)!;
-  return [...bindings].some(([node, other]) => node !== added && binding.path && binding.path === other.path &&
-    binding.modes.some(mode => other.modes.includes(mode)));
+  return [...bindings].some(
+    ([node, other]) =>
+      node !== added &&
+      binding.path &&
+      binding.path === other.path &&
+      binding.modes.some(mode => other.modes.includes(mode))
+  );
 }
 
 export function moveChanges(
-  draft: Draft, sources: Node[], destination: Location, before?: Definition
+  draft: Draft,
+  sources: Node[],
+  destination: Location,
+  before?: Definition
 ): ListChange[] | undefined {
   const changes: ListChange[] = [];
   const at = (location: Location) => {
-    const prior = changes.find(change => change.location.owner === location.owner && change.location.slot === location.slot);
+    const prior = changes.find(
+      change => change.location.owner === location.owner && change.location.slot === location.slot
+    );
     if (prior) return prior.items;
     const items = [...siblings(draft, location)];
     changes.push({ location, items });
@@ -160,17 +218,23 @@ export const answerPathChange = 'Changes where answers are stored.';
 
 export function changedAnswerPath(before?: string, after?: string): string | undefined {
   if (!before || !after || before === after) return undefined;
-  const display = (path: string) => (JSON.parse(path) as Array<string | null>).map(part => part ?? '[item]').join(' / ');
+  const display = (path: string) =>
+    (JSON.parse(path) as Array<string | null>).map(part => part ?? '[item]').join(' / ');
   return display(before) + ' → ' + display(after);
 }
 
 export function emptiesGroup(changes: readonly ListChange[]): boolean {
-  return changes.some(({ location, items }) => location.owner?.definition.component.class === 'GroupComponent' && !items.length);
+  return changes.some(
+    ({ location, items }) => location.owner?.definition.component.class === 'GroupComponent' && !items.length
+  );
 }
 
 export function checkMove(
-  nodes: Node[], affected: Node[], projection: ReturnType<typeof project>, catalog: readonly ComponentCatalogItem[],
-  allowPathChange = false,
+  nodes: Node[],
+  affected: Node[],
+  projection: ReturnType<typeof project>,
+  catalog: readonly ComponentCatalogItem[],
+  allowPathChange = false
 ): string | undefined {
   const previous = paths(nodes, catalog);
   const current = paths(projection.nodes, catalog);
@@ -190,19 +254,31 @@ export function checkMove(
     const moved = projection.byDefinition.get(source.definition)!;
     const old = previous.get(source)!;
     const next = current.get(moved)!;
-    if (old.path !== next.path && (!allowPathChange || !old.path || !next.path ||
-        source.pointer.includes('/elementTemplate') || moved.pointer.includes('/elementTemplate'))) return answerPathChange;
+    if (
+      old.path !== next.path &&
+      (!allowPathChange ||
+        !old.path ||
+        !next.path ||
+        source.pointer.includes('/elementTemplate') ||
+        moved.pointer.includes('/elementTemplate'))
+    )
+      return answerPathChange;
     for (const [definition, other] of projection.byDefinition) {
       if (other === moved || !overlap(next.modes, current.get(other)!.modes)) continue;
       const oldOther = original.get(definition);
       const oldBinding = oldOther && previous.get(oldOther);
-      const sameName = !!moved.siblings && other.definition.name === moved.definition.name && other.siblings === moved.siblings;
+      const sameName =
+        !!moved.siblings && other.definition.name === moved.definition.name && other.siblings === moved.siblings;
       const sameBinding = next.path !== undefined && next.path === current.get(other)!.path;
       if (!sameName && !sameBinding) continue;
-      if (sameName && oldOther?.siblings !== source.siblings ||
-        sameBinding && oldBinding?.path !== old.path ||
-        !oldBinding || !overlap(old.modes, oldBinding.modes)) {
-        return sameName ? 'A field with this name already appears here in the same form mode.'
+      if (
+        (sameName && oldOther?.siblings !== source.siblings) ||
+        (sameBinding && oldBinding?.path !== old.path) ||
+        !oldBinding ||
+        !overlap(old.modes, oldBinding.modes)
+      ) {
+        return sameName
+          ? 'A field with this name already appears here in the same form mode.'
           : 'An existing field already uses this answer path in the same form mode.';
       }
     }
@@ -211,12 +287,19 @@ export function checkMove(
 }
 
 export function serverPreflightNeeded(nodes: Node[]): boolean {
-  return nodes.some(({ definition }) =>
-    definition.component.class === 'ReusableComponent' || definition.overrides?.reusableFormName !== undefined ||
-    definition.overrides?.replaceName !== undefined || definition.overrides?.formModeClasses !== undefined);
+  return nodes.some(
+    ({ definition }) =>
+      definition.component.class === 'ReusableComponent' ||
+      definition.overrides?.reusableFormName !== undefined ||
+      definition.overrides?.replaceName !== undefined ||
+      definition.overrides?.formModeClasses !== undefined
+  );
 }
 
-export function preflight(projection: ReturnType<typeof project>, affected: Array<{ definition: Definition; pointer?: string }>): ArrangementPreflight {
+export function preflight(
+  projection: ReturnType<typeof project>,
+  affected: Array<{ definition: Definition; pointer?: string }>
+): ArrangementPreflight {
   return {
     candidate: projection.candidate,
     affected: affected.map(({ definition, pointer }) => ({
@@ -227,12 +310,18 @@ export function preflight(projection: ReturnType<typeof project>, affected: Arra
 }
 
 export function behaviourRelocations(
-  draft: Draft, rules: RuleIndex | undefined, nodes: Node[], moved: Node[],
-  destination: (node: Node) => string, remove = false,
+  draft: Draft,
+  rules: RuleIndex | undefined,
+  nodes: Node[],
+  moved: Node[],
+  destination: (node: Node) => string,
+  remove = false
 ): Array<{ text: string; behaviour: true; update?: () => () => void }> {
   const result = new Map<string, { text: string; behaviour: true; update?: () => () => void }>();
-  const unique = (path: string) => Object.values(rules?.sources ?? {}).filter(source =>
-    !source.repeatable && (source.event === path || source.layout === path)).length === 1;
+  const unique = (path: string) =>
+    Object.values(rules?.sources ?? {}).filter(
+      source => !source.repeatable && (source.event === path || source.layout === path)
+    ).length === 1;
   const projectedCounts = new Map<string, number>();
   for (const node of nodes) {
     const path = destination(node);
@@ -248,7 +337,13 @@ export function behaviourRelocations(
       const key = reference.pointer.slice(last + 1);
       const value = isObject(owner) ? owner[key] : undefined;
       let replacement: string | undefined;
-      if (!remove && next && projectedCounts.get(next) === 1 && typeof value === 'string' && reference.relation !== 'Reads answer') {
+      if (
+        !remove &&
+        next &&
+        projectedCounts.get(next) === 1 &&
+        typeof value === 'string' &&
+        reference.relation !== 'Reads answer'
+      ) {
         const [path, suffix] = value.split('::');
         if ((path === source.event || path === source.layout) && unique(path)) {
           const replacementPath = path === source.layout ? next + '-layout' : next;
@@ -256,10 +351,15 @@ export function behaviourRelocations(
         }
       }
       const after = replacement;
-      const update = after && isObject(owner) ? () => {
-        owner[key] = after;
-        return () => { owner[key] = value; };
-      } : undefined;
+      const update =
+        after && isObject(owner)
+          ? () => {
+              owner[key] = after;
+              return () => {
+                owner[key] = value;
+              };
+            }
+          : undefined;
       result.set(reference.pointer, {
         text: reference.name + ' · ' + reference.relation,
         behaviour: true,
@@ -272,21 +372,39 @@ export function behaviourRelocations(
 
 export function behaviourComponentPath(node: Node, rename?: { definition: Definition; name: string }): string {
   if (node.pointer.includes('/elementTemplate')) return '';
-  return '/' + lineage(node).flatMap(({ definition }) => {
-    const name = definition.overrides?.replaceName ?? (rename && definition === rename.definition ? rename.name : definition.name);
-    return name ? [pointerKey(name)] : [];
-  }).join('/');
+  return (
+    '/' +
+    lineage(node)
+      .flatMap(({ definition }) => {
+        const name =
+          definition.overrides?.replaceName ??
+          (rename && definition === rename.definition ? rename.name : definition.name);
+        return name ? [pointerKey(name)] : [];
+      })
+      .join('/')
+  );
 }
 
 export function references(draft: Draft, nodes: Node[], affected: Node[], label: (node: Node) => string): string[] {
-  const affectedPaths = new Set(affected.map(node =>
-    '/' + lineage(node).flatMap(item => item.definition.name ? [pointerKey(item.definition.name)] : []).join('/')));
+  const affectedPaths = new Set(
+    affected.map(
+      node =>
+        '/' +
+        lineage(node)
+          .flatMap(item => (item.definition.name ? [pointerKey(item.definition.name)] : []))
+          .join('/')
+    )
+  );
   const found = new Set<string>();
   function scan(value: unknown, description: string): void {
     if (!isObject(value) && !Array.isArray(value)) return;
     for (const [key, child] of Object.entries(value)) {
-      if (typeof child === 'string' && ['condition', 'source', 'target', 'path', 'field'].includes(key) &&
-        affectedPaths.has(child.split('::')[0])) found.add(description);
+      if (
+        typeof child === 'string' &&
+        ['condition', 'source', 'target', 'path', 'field'].includes(key) &&
+        affectedPaths.has(child.split('::')[0])
+      )
+        found.add(description);
       else if (typeof child === 'object') scan(child, description);
     }
   }

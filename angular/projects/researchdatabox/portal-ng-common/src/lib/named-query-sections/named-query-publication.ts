@@ -95,25 +95,24 @@ export function initializePublish(
         const variable: ValueNode = { kind: Kind.VARIABLE, name: { kind: Kind.NAME, value: name } };
         return {
           ...node,
-          fields: node.fields.map(
-            (field): ObjectFieldNode =>
-              field.name.value !== operator
-                ? field
-                : {
-                    ...field,
-                    value: scalarKey
-                      ? {
-                          kind: Kind.OBJECT,
-                          fields: [
-                            {
-                              kind: Kind.OBJECT_FIELD,
-                              name: { kind: Kind.NAME, value: scalarKey },
-                              value: variable,
-                            },
-                          ],
-                        }
-                      : variable,
-                  }
+          fields: node.fields.map((field): ObjectFieldNode =>
+            field.name.value !== operator
+              ? field
+              : {
+                  ...field,
+                  value: scalarKey
+                    ? {
+                        kind: Kind.OBJECT,
+                        fields: [
+                          {
+                            kind: Kind.OBJECT_FIELD,
+                            name: { kind: Kind.NAME, value: scalarKey },
+                            value: variable,
+                          },
+                        ],
+                      }
+                    : variable,
+                }
           ),
         };
       }
@@ -132,11 +131,10 @@ export function initializePublish(
           text('op-' + operator).replace(/^./, c => c.toLocaleLowerCase());
         return {
           ...node,
-          fields: node.fields.map(
-            (field): ObjectFieldNode =>
-              field.name.value !== operator
-                ? field
-                : { ...field, value: { kind: Kind.VARIABLE, name: { kind: Kind.NAME, value: name } } }
+          fields: node.fields.map((field): ObjectFieldNode =>
+            field.name.value !== operator
+              ? field
+              : { ...field, value: { kind: Kind.VARIABLE, name: { kind: Kind.NAME, value: name } } }
           ),
         };
       }
@@ -152,9 +150,8 @@ export function initializePublish(
             ? root
             : {
                 ...root,
-                arguments: root.arguments?.map(
-                  (arg): ArgumentNode =>
-                    arg.name.value === 'filters' ? { ...arg, value: { kind: Kind.LIST, values: inputs } } : arg
+                arguments: root.arguments?.map((arg): ArgumentNode =>
+                  arg.name.value === 'filters' ? { ...arg, value: { kind: Kind.LIST, values: inputs } } : arg
                 ),
               }
         ),

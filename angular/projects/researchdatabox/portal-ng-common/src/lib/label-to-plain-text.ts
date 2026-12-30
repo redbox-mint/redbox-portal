@@ -18,7 +18,10 @@ export function labelToPlainText(label: string): string {
   body.querySelectorAll('script, style, template').forEach(element => element.remove());
   // textContent alone joins adjacent paragraphs and drops line breaks entirely.
   // Keep inline boundaries intact (e.g. re<strong>search</strong>).
-  body.querySelectorAll('br, hr, p, div, li, ul, ol, dl, dt, dd, section, article, header, footer, blockquote, pre, h1, h2, h3, h4, h5, h6, tr, td, th')
+  body
+    .querySelectorAll(
+      'br, hr, p, div, li, ul, ol, dl, dt, dd, section, article, header, footer, blockquote, pre, h1, h2, h3, h4, h5, h6, tr, td, th'
+    )
     .forEach(element => {
       element.before(parsed.createTextNode(' '));
       element.after(parsed.createTextNode(' '));

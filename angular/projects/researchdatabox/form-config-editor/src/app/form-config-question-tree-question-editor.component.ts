@@ -1,6 +1,12 @@
 import { KeyValuePipe } from '@angular/common';
 import { ChangeDetectorRef, Component, ElementRef, EventEmitter, inject, Input, Output } from '@angular/core';
-import { newTreeValue, moveTreeItem, shortTreeAnswer, type QuestionTreeDraft, type TreeRule } from './form-config-question-tree-edit';
+import {
+  newTreeValue,
+  moveTreeItem,
+  shortTreeAnswer,
+  type QuestionTreeDraft,
+  type TreeRule,
+} from './form-config-question-tree-edit';
 import { followUpRule } from './form-config-question-tree-rule';
 import { FormConfigQuestionTreeRuleEditor } from './form-config-question-tree-rule-editor.component';
 import { issueCount, type TreeInspection, type TreeQuestion } from './form-config-question-tree';
@@ -55,8 +61,12 @@ export class FormConfigQuestionTreeQuestionEditor {
     this.followAnswers.clear();
   }
 
-  get current() { return this.copy.questions[this.question.index]; }
-  get metadata() { return Object.entries(this.copy.metadata); }
+  get current() {
+    return this.copy.questions[this.question.index];
+  }
+  get metadata() {
+    return Object.entries(this.copy.metadata);
+  }
 
   get rangeIssue(): string {
     const { answersMin: min, answersMax: max, answers } = this.current;
@@ -66,8 +76,12 @@ export class FormConfigQuestionTreeQuestionEditor {
   }
 
   get singleWarning(): boolean {
-    return this.current.answersMax === 1 && this.tree.edges.some(edge =>
-      edge.source === this.question.index && edge.rule.op === 'only' && edge.rule.a.length > 1);
+    return (
+      this.current.answersMax === 1 &&
+      this.tree.edges.some(
+        edge => edge.source === this.question.index && edge.rule.op === 'only' && edge.rule.a.length > 1
+      )
+    );
   }
 
   focus(id: string): void {
@@ -81,7 +95,8 @@ export class FormConfigQuestionTreeQuestionEditor {
   }
 
   suggestId(): void {
-    if (this.copy.suggestId(this.question.index)) this.edited.emit({ message: 'Question ID suggested from the prompt.' });
+    if (this.copy.suggestId(this.question.index))
+      this.edited.emit({ message: 'Question ID suggested from the prompt.' });
   }
 
   reveal(event: FocusEvent): void {
@@ -105,7 +120,10 @@ export class FormConfigQuestionTreeQuestionEditor {
   rename(id: string): void {
     const current = this.current.id;
     this.idIssue = this.copy.renameQuestion(this.question.index, id) ? '' : 'Enter a unique question ID.';
-    this.edited.emit({ invalid: this.invalid, message: this.idIssue || (id !== current ? 'Question ID updated in the draft.' : undefined) });
+    this.edited.emit({
+      invalid: this.invalid,
+      message: this.idIssue || (id !== current ? 'Question ID updated in the draft.' : undefined),
+    });
   }
 
   mode(multi: boolean): void {
@@ -127,16 +145,30 @@ export class FormConfigQuestionTreeQuestionEditor {
     return this.tree.tagLabel(group, value);
   }
 
-  outcomeExists(value: string): boolean { return this.copy.outcomes.some(outcome => outcome.value === value); }
-  tagExists(group: Record<string, string | null>, value: string): boolean { return Object.hasOwn(group, value); }
-
-  answerFollowUps(value: string): string {
-    return [...new Set(this.tree.edges.filter(edge =>
-      edge.source === this.question.index && (edge.rule.op === 'notin' ? !edge.rule.a.includes(value) : edge.rule.a.includes(value)))
-      .map(edge => 'Q' + (edge.target + 1)))].join(', ');
+  outcomeExists(value: string): boolean {
+    return this.copy.outcomes.some(outcome => outcome.value === value);
+  }
+  tagExists(group: Record<string, string | null>, value: string): boolean {
+    return Object.hasOwn(group, value);
   }
 
-  get invalid(): boolean { return !!this.idIssue || !!this.answerIssues.size; }
+  answerFollowUps(value: string): string {
+    return [
+      ...new Set(
+        this.tree.edges
+          .filter(
+            edge =>
+              edge.source === this.question.index &&
+              (edge.rule.op === 'notin' ? !edge.rule.a.includes(value) : edge.rule.a.includes(value))
+          )
+          .map(edge => 'Q' + (edge.target + 1))
+      ),
+    ].join(', ');
+  }
+
+  get invalid(): boolean {
+    return !!this.idIssue || !!this.answerIssues.size;
+  }
 
   renameAnswer(row: number, value: string): void {
     const before = this.current.answers[row].value;
@@ -147,8 +179,15 @@ export class FormConfigQuestionTreeQuestionEditor {
       return;
     }
     this.answerIssues.delete(row);
-    this.edited.emit(before === value ? { invalid: this.invalid } : { invalid: this.invalid, message: 'Stored value updated in the draft.',
-      choice: { question: this.question.index, before, after: value } });
+    this.edited.emit(
+      before === value
+        ? { invalid: this.invalid }
+        : {
+            invalid: this.invalid,
+            message: 'Stored value updated in the draft.',
+            choice: { question: this.question.index, before, after: value },
+          }
+    );
   }
 
   setAnswerLabel(row: number, value?: string): void {
@@ -175,14 +214,21 @@ export class FormConfigQuestionTreeQuestionEditor {
     this.answerRows.add(row);
     const summary = details.querySelector('summary');
     const panel = details.closest('.qt-editor-scroll');
-    if (document.activeElement === summary && panel && details.getBoundingClientRect().bottom > panel.getBoundingClientRect().bottom) {
+    if (
+      document.activeElement === summary &&
+      panel &&
+      details.getBoundingClientRect().bottom > panel.getBoundingClientRect().bottom
+    ) {
       panel.scrollBy(0, details.getBoundingClientRect().top - panel.getBoundingClientRect().top - 8);
     }
   }
 
   addAnswer(): void {
     const answers = this.current.answers;
-    const value = newTreeValue('answer', answers.map(answer => answer.value));
+    const value = newTreeValue(
+      'answer',
+      answers.map(answer => answer.value)
+    );
     answers.push({ value, label: 'New answer' });
     this.answerRows.add(answers.length - 1);
     this.edited.emit({ message: 'Answer added.' });
@@ -205,10 +251,19 @@ export class FormConfigQuestionTreeQuestionEditor {
     }
     this.copy.deleteAnswer(this.question.index, row, this.question.answers[row].label);
     this.answerIssues.clear();
-    this.answerRows = new Set([...this.answerRows].flatMap(index => index === row ? [] : [index > row ? index - 1 : index]));
-    this.edited.emit({ message: 'Answer removed. Review changes to see affected rules.', invalid: this.invalid,
-      choice: { question: this.question.index, before } });
-    this.focus(this.current.answers.length ? 'qt-answer-summary-' + Math.min(row, this.current.answers.length - 1) : 'qt-add-answer');
+    this.answerRows = new Set(
+      [...this.answerRows].flatMap(index => (index === row ? [] : [index > row ? index - 1 : index]))
+    );
+    this.edited.emit({
+      message: 'Answer removed. Review changes to see affected rules.',
+      invalid: this.invalid,
+      choice: { question: this.question.index, before },
+    });
+    this.focus(
+      this.current.answers.length
+        ? 'qt-answer-summary-' + Math.min(row, this.current.answers.length - 1)
+        : 'qt-add-answer'
+    );
   }
 
   openFollowUp(): void {

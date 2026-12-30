@@ -1,9 +1,6 @@
 import { Injectable } from '@angular/core';
 import { AbstractControl, FormControl, FormGroup } from '@angular/forms';
-import {
-  GenerationCandidatePatch,
-  GenerationRuntimeInitialValue,
-} from '@researchdatabox/sails-ng-common';
+import { GenerationCandidatePatch, GenerationRuntimeInitialValue } from '@researchdatabox/sails-ng-common';
 import { isEqual } from 'lodash-es';
 import { FormComponentEventBus } from '../form-state/events/form-component-event-bus.service';
 import {
@@ -19,8 +16,11 @@ export interface GenerationPatchApplicationResult {
 
 function pointerParts(pointer: string): string[] {
   if (!pointer.startsWith('/')) return [];
-  const parts = pointer.slice(1).split('/').map((part) => part.replaceAll('~1', '/').replaceAll('~0', '~'));
-  if (parts.some((part) => part === '__proto__' || part === 'constructor' || part === 'prototype')) return [];
+  const parts = pointer
+    .slice(1)
+    .split('/')
+    .map(part => part.replaceAll('~1', '/').replaceAll('~0', '~'));
+  if (parts.some(part => part === '__proto__' || part === 'constructor' || part === 'prototype')) return [];
   return parts;
 }
 
@@ -34,9 +34,10 @@ function valueAt(value: unknown, pointer: string): unknown {
 }
 
 function withNestedValue(value: unknown, parts: string[], nextValue: unknown): Record<string, unknown> {
-  const root = value !== null && typeof value === 'object' && !Array.isArray(value)
-    ? structuredClone(value as Record<string, unknown>)
-    : {};
+  const root =
+    value !== null && typeof value === 'object' && !Array.isArray(value)
+      ? structuredClone(value as Record<string, unknown>)
+      : {};
   let current = root;
   for (const [index, part] of parts.entries()) {
     if (index === parts.length - 1) {
@@ -44,9 +45,8 @@ function withNestedValue(value: unknown, parts: string[], nextValue: unknown): R
       break;
     }
     const child = current[part];
-    const next = child !== null && typeof child === 'object' && !Array.isArray(child)
-      ? child as Record<string, unknown>
-      : {};
+    const next =
+      child !== null && typeof child === 'object' && !Array.isArray(child) ? (child as Record<string, unknown>) : {};
     current[part] = next;
     current = next;
   }
@@ -78,7 +78,7 @@ export class GenerationPatchApplierService {
     values: GenerationRuntimeInitialValue[],
     form: FormGroup,
     eventBus: FormComponentEventBus,
-    correlationId: string,
+    correlationId: string
   ): void {
     for (const item of values) {
       const change = this.resolveInitialValueChange(form, item);
@@ -86,14 +86,16 @@ export class GenerationPatchApplierService {
       change.control.setValue(structuredClone(change.nextValue), { emitEvent: false });
       change.control.markAsDirty({ onlySelf: true });
       change.control.markAsUntouched({ onlySelf: true });
-      eventBus.publish(createFieldValueChangedEvent({
-        fieldId: change.fieldId,
-        value: structuredClone(change.nextValue),
-        previousValue: structuredClone(change.previousValue),
-        sourceId: change.fieldId,
-        origin: 'system',
-        correlationId,
-      }));
+      eventBus.publish(
+        createFieldValueChangedEvent({
+          fieldId: change.fieldId,
+          value: structuredClone(change.nextValue),
+          previousValue: structuredClone(change.previousValue),
+          sourceId: change.fieldId,
+          origin: 'system',
+          correlationId,
+        })
+      );
     }
     form.updateValueAndValidity({ emitEvent: false });
   }
@@ -103,7 +105,7 @@ export class GenerationPatchApplierService {
     form: FormGroup,
     executionSnapshot: Record<string, unknown>,
     eventBus: FormComponentEventBus,
-    completionValues: GenerationRuntimeInitialValue[] = [],
+    completionValues: GenerationRuntimeInitialValue[] = []
   ): GenerationPatchApplicationResult {
     const changedFieldIds: string[] = [];
     const conflictFieldIds: string[] = [];
@@ -116,13 +118,13 @@ export class GenerationPatchApplierService {
     }> = [];
 
     const items = [
-      ...candidate.items.map((item) => ({
+      ...candidate.items.map(item => ({
         fieldId: item.fieldId,
         metadataPointer: item.metadataPointer,
         value: item.value,
         origin: 'generation' as const,
       })),
-      ...completionValues.map((item) => ({
+      ...completionValues.map(item => ({
         fieldId: this.fieldId(item.metadataPointer),
         metadataPointer: item.metadataPointer,
         value: item.value,
@@ -132,8 +134,12 @@ export class GenerationPatchApplierService {
 
     for (const item of items) {
       const target = this.resolvePatchTarget(form, executionSnapshot, item.metadataPointer);
-      if (!target || target.control.disabled || !isEqual(target.control.value, target.expectedValue) ||
-        (item.origin === 'generation' && !isEmptyFillTarget(target.control.value))) {
+      if (
+        !target ||
+        target.control.disabled ||
+        !isEqual(target.control.value, target.expectedValue) ||
+        (item.origin === 'generation' && !isEmptyFillTarget(target.control.value))
+      ) {
         conflictFieldIds.push(item.fieldId);
         continue;
       }
@@ -159,30 +165,34 @@ export class GenerationPatchApplierService {
     form.markAsDirty();
 
     for (const change of changes) {
-      eventBus.publish(createFieldValueChangedEvent({
-        fieldId: change.fieldId,
-        value: change.value,
-        previousValue: change.previousValue,
-        sourceId: change.fieldId,
-        origin: change.origin,
-        correlationId: candidate.runId,
-      }));
+      eventBus.publish(
+        createFieldValueChangedEvent({
+          fieldId: change.fieldId,
+          value: change.value,
+          previousValue: change.previousValue,
+          sourceId: change.fieldId,
+          origin: change.origin,
+          correlationId: candidate.runId,
+        })
+      );
     }
-    eventBus.publish(createGenerationPatchAppliedEvent({
-      runId: candidate.runId,
-      changedFieldIds,
-      conflictFieldIds,
-      sourceId: 'generation',
-      origin: 'generation',
-      correlationId: candidate.runId,
-    }));
+    eventBus.publish(
+      createGenerationPatchAppliedEvent({
+        runId: candidate.runId,
+        changedFieldIds,
+        conflictFieldIds,
+        sourceId: 'generation',
+        origin: 'generation',
+        correlationId: candidate.runId,
+      })
+    );
     return { changedFieldIds, conflictFieldIds };
   }
 
   private resolvePatchTarget(
     form: FormGroup,
     executionSnapshot: Record<string, unknown>,
-    pointer: string,
+    pointer: string
   ): PatchTarget | null {
     const parts = pointerParts(pointer);
     if (!parts.length) return null;
@@ -197,10 +207,7 @@ export class GenerationPatchApplierService {
     return null;
   }
 
-  private resolveInitialValueChange(
-    form: FormGroup,
-    item: GenerationRuntimeInitialValue,
-  ): InitialValueChange | null {
+  private resolveInitialValueChange(form: FormGroup, item: GenerationRuntimeInitialValue): InitialValueChange | null {
     const parts = pointerParts(item.metadataPointer);
     if (!parts.length) return null;
 

@@ -1,4 +1,9 @@
-import { formVisibilityBinding, handlebarsInstance, pdfVersionAccess, pdfVersionSourceKind } from '@researchdatabox/sails-ng-common';
+import {
+  formVisibilityBinding,
+  handlebarsInstance,
+  pdfVersionAccess,
+  pdfVersionSourceKind,
+} from '@researchdatabox/sails-ng-common';
 import { outline, type Definition } from './form-config-draft';
 import { pairEdit, splitModePair, standardView, viewDisplays, viewRemovalSettings } from './form-config-mode-pair';
 
@@ -14,19 +19,30 @@ const field = (): Definition => ({
 describe('Edit and View authoring', () => {
   it('preserves a grouped binding and blocks split and unlink for repeats and their templates', () => {
     const original = field();
-    const group: Definition = { name: 'contact', component: { class: 'GroupComponent', config: { componentDefinitions: [original] } } };
+    const group: Definition = {
+      name: 'contact',
+      component: { class: 'GroupComponent', config: { componentDefinitions: [original] } },
+    };
     const grouped = outline([group])[0].children[0];
     const split = splitModePair(grouped, 'text');
     if (typeof split === 'string') throw Error(split);
     expect(formVisibilityBinding(split.edit, [group])?.key).toBe('["contact","reference"]');
     expect(formVisibilityBinding(split.view, [group])?.key).toBe('["contact","reference"]');
-    const repeatable: Definition = { name: 'people', component: { class: 'RepeatableComponent', config: { elementTemplate: group } } };
+    const repeatable: Definition = {
+      name: 'people',
+      component: { class: 'RepeatableComponent', config: { elementTemplate: group } },
+    };
     const [list] = outline([repeatable]);
     expect(splitModePair(list, 'text')).toMatch(/unavailable for repeating fields/);
     const descendant = list.children[0].children[0];
     expect(splitModePair(descendant, 'text')).toMatch(/Each row uses the same item template/);
-    expect(pairEdit({ componentDefinitions: [repeatable] }, descendant, original,
-      { summary: [], message: '', control: 'test' })).toMatch(/unavailable inside a repeating field/);
+    expect(
+      pairEdit({ componentDefinitions: [repeatable] }, descendant, original, {
+        summary: [],
+        message: '',
+        control: 'test',
+      })
+    ).toMatch(/unavailable inside a repeating field/);
   });
 
   it('splits with one binding, preserved Rules and validators, and one lossless Undo', () => {
@@ -43,7 +59,10 @@ describe('Edit and View authoring', () => {
     expect(formVisibilityBinding(split.edit, [])?.key).toBe(formVisibilityBinding(split.view, [])?.key);
     expect(formVisibilityBinding(split.view, [])?.mode).toBe('view');
     const proposal = pairEdit(draft, node, split.edit, {
-      insert: split.view, summary: [], message: '', control: 'test',
+      insert: split.view,
+      summary: [],
+      message: '',
+      control: 'test',
     });
     if (typeof proposal === 'string') throw Error(proposal);
     expect(proposal.previousPointer?.('/componentDefinitions/2/name')).toBe('/componentDefinitions/1/name');
@@ -76,17 +95,22 @@ describe('Edit and View authoring', () => {
     const original = field();
     const split = splitModePair(outline([original])[0], 'text');
     if (typeof split === 'string') throw Error(split);
-    const tab: Definition = { name: 'project', component: {
-      class: 'TabContentComponent', config: { componentDefinitions: [split.edit, field()] },
-    } };
+    const tab: Definition = {
+      name: 'project',
+      component: {
+        class: 'TabContentComponent',
+        config: { componentDefinitions: [split.edit, field()] },
+      },
+    };
     const draft = { name: 'draft', componentDefinitions: [split.view, tab] };
     const [view, project] = outline(draft.componentDefinitions);
     const edit = project.children[0];
     expect(standardView(edit, view)).toMatch(/different answer/);
     const proposal = pairEdit(draft, edit, split.edit, { view, summary: [], message: '', control: 'test' });
     if (typeof proposal === 'string') throw Error(proposal);
-    expect(proposal.previousPointer?.('/componentDefinitions/0/component/config/componentDefinitions/0/name'))
-      .toBe(edit.pointer + '/name');
+    expect(proposal.previousPointer?.('/componentDefinitions/0/component/config/componentDefinitions/0/name')).toBe(
+      edit.pointer + '/name'
+    );
     const restore = proposal.edit.apply();
     expect(draft.componentDefinitions).toEqual([tab]);
     expect(tab.component.config!.componentDefinitions![0]).toBe(split.edit);
@@ -114,11 +138,18 @@ describe('Edit and View authoring', () => {
 
   it('unlinks only the single View override and lists custom settings explicitly', () => {
     const original = field();
-    original.overrides = { replaceName: 'other', formModeClasses: {
-      view: { component: 'ContentComponent', template: '<p>{{content}}</p>', unknown: true },
-    } };
+    original.overrides = {
+      replaceName: 'other',
+      formModeClasses: {
+        view: { component: 'ContentComponent', template: '<p>{{content}}</p>', unknown: true },
+      },
+    };
     const node = outline([original])[0];
-    expect(viewRemovalSettings(original, false)).toEqual(['View presentation', 'View template', 'Additional View setting “unknown”']);
+    expect(viewRemovalSettings(original, false)).toEqual([
+      'View presentation',
+      'View template',
+      'Additional View setting “unknown”',
+    ]);
     expect(standardView(node)).toEqual({ ...original, overrides: { replaceName: 'other', formModeClasses: {} } });
   });
 

@@ -1404,7 +1404,6 @@ export class NamedQueryEditorComponent extends BaseComponent implements OnDestro
     return { name: '', source: 'graphql', graphql: { document: '', variables: {}, resultPath: [], mappings: {} } };
   }
 
-
   private setMessage(text: string, durationMs = 5000): void {
     this.message = text;
     if (this.messageTimer) {

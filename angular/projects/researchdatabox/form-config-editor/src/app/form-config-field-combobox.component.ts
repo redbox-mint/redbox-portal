@@ -95,13 +95,19 @@ export class FormConfigFieldCombobox {
       this.show(input);
       const entries = this.results.groups.flatMap(group => group.entries);
       const current = entries.findIndex(entry => entry.name === this.active);
-      const index = event.key === 'ArrowDown' ? Math.min(current + 1, entries.length - 1)
-        : current < 0 ? entries.length - 1 : Math.max(0, current - 1);
+      const index =
+        event.key === 'ArrowDown'
+          ? Math.min(current + 1, entries.length - 1)
+          : current < 0
+            ? entries.length - 1
+            : Math.max(0, current - 1);
       this.active = entries[index]?.name;
       if (this.active) {
         const id = this.optionId(this.active);
-        afterNextRender(() => input.ownerDocument.getElementById(id)?.scrollIntoView({ block: 'nearest', inline: 'nearest' }),
-          { injector: this.injector });
+        afterNextRender(
+          () => input.ownerDocument.getElementById(id)?.scrollIntoView({ block: 'nearest', inline: 'nearest' }),
+          { injector: this.injector }
+        );
       }
     } else if (event.key === 'Enter' && this.open) {
       event.preventDefault();

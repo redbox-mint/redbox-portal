@@ -1,5 +1,9 @@
 import { TestBed } from '@angular/core/testing';
-import { DynamicScriptResponse, FormConfigFrame, SaveButtonFieldComponentConfigFrame } from '@researchdatabox/sails-ng-common';
+import {
+  DynamicScriptResponse,
+  FormConfigFrame,
+  SaveButtonFieldComponentConfigFrame,
+} from '@researchdatabox/sails-ng-common';
 import { HttpTestingController } from '@angular/common/http/testing';
 import { Store } from '@ngrx/store';
 import { Actions } from '@ngrx/effects';
@@ -11,28 +15,55 @@ import { FormComponentEventBus } from '../form-state/events';
 import * as FormActions from '../form-state/state/form.actions';
 
 const props: FormComponentProps = {
-  oid: 'confirmation-test', recordType: 'rdmp', editMode: true,
-  formName: 'confirmation-test', downloadAndCreateOnInit: false,
+  oid: 'confirmation-test',
+  recordType: 'rdmp',
+  editMode: true,
+  formName: 'confirmation-test',
+  downloadAndCreateOnInit: false,
 };
 
-function formConfig(message: string | undefined = 'Move this record?', overrides: Partial<SaveButtonFieldComponentConfigFrame> = {}): FormConfigFrame {
-  return { name: 'confirmation-test', enabledValidationGroups: ['all'], componentDefinitions: [
-    { name: 'answer', component: { class: 'SimpleInputComponent' },
-      model: { class: 'SimpleInputModel', config: { value: 'retained answer', validators: [{ class: 'required' }] } } },
-    { name: 'confirmActive', component: { class: 'SaveButtonComponent', config: {
-      label: 'Activate', targetStep: 'active', operation: 'activate', closeOnSave: true,
-      enabledValidationGroups: ['all'], redirectDelaySeconds: 5,
-      confirmationTitle: 'Activate RDMP?', confirmationMessage: message,
-      confirmButtonMessage: 'Activate now', cancelButtonMessage: 'Keep editing',
-      ...overrides,
-    } } },
-  ] };
+function formConfig(
+  message: string | undefined = 'Move this record?',
+  overrides: Partial<SaveButtonFieldComponentConfigFrame> = {}
+): FormConfigFrame {
+  return {
+    name: 'confirmation-test',
+    enabledValidationGroups: ['all'],
+    componentDefinitions: [
+      {
+        name: 'answer',
+        component: { class: 'SimpleInputComponent' },
+        model: { class: 'SimpleInputModel', config: { value: 'retained answer', validators: [{ class: 'required' }] } },
+      },
+      {
+        name: 'confirmActive',
+        component: {
+          class: 'SaveButtonComponent',
+          config: {
+            label: 'Activate',
+            targetStep: 'active',
+            operation: 'activate',
+            closeOnSave: true,
+            enabledValidationGroups: ['all'],
+            redirectDelaySeconds: 5,
+            confirmationTitle: 'Activate RDMP?',
+            confirmationMessage: message,
+            confirmButtonMessage: 'Activate now',
+            cancelButtonMessage: 'Keep editing',
+            ...overrides,
+          },
+        },
+      },
+    ],
+  };
 }
 
 describe('SaveButton native confirmation', () => {
   let translationMap: Record<string, string>;
   beforeEach(async () => {
-    const { translationService } = await createTestbedModule({ declarations: { SimpleInputComponent, SaveButtonComponent } });
+    const { translationService } = await createTestbedModule({
+      declarations: { SimpleInputComponent, SaveButtonComponent },
+    });
     translationMap = translationService.translationMap;
   });
 
@@ -68,12 +99,23 @@ describe('SaveButton native confirmation', () => {
     expect(confirm.textContent).toContain('Activate now');
     confirm.click();
     await fixture.whenStable();
-    const requests = publish.calls.allArgs().map(args => args[0]).filter(event => event.type === 'form.save.requested');
+    const requests = publish.calls
+      .allArgs()
+      .map(args => args[0])
+      .filter(event => event.type === 'form.save.requested');
     expect(requests.length).toBe(1);
-    expect(requests[0]).toEqual(jasmine.objectContaining({
-      type: 'form.save.requested', sourceId: 'confirmActive', targetStep: 'active', operation: 'activate',
-      force: true, closeOnSave: true, redirectDelaySeconds: 5, enabledValidationGroups: ['all'],
-    }));
+    expect(requests[0]).toEqual(
+      jasmine.objectContaining({
+        type: 'form.save.requested',
+        sourceId: 'confirmActive',
+        targetStep: 'active',
+        operation: 'activate',
+        force: true,
+        closeOnSave: true,
+        redirectDelaySeconds: 5,
+        enabledValidationGroups: ['all'],
+      })
+    );
     expect(save).toHaveBeenCalledTimes(1);
     expect(dialog.dialog()).toBeNull();
   });
@@ -118,14 +160,20 @@ describe('SaveButton native confirmation', () => {
 
   for (const pendingStage of ['confirmation', 'redirect']) {
     it(`does not apply an old button's workflow action to a replacement record after ${pendingStage}`, async () => {
-      const { fixture, formComponent } = await createFormAndWaitForReady(formConfig(
-        pendingStage === 'confirmation' ? 'Move old record?' : '',
-        { redirectLocation: pendingStage === 'redirect' ? '/record/{{oid}}' : undefined },
-      ), props);
+      const { fixture, formComponent } = await createFormAndWaitForReady(
+        formConfig(pendingStage === 'confirmation' ? 'Move old record?' : '', {
+          redirectLocation: pendingStage === 'redirect' ? '/record/{{oid}}' : undefined,
+        }),
+        props
+      );
       let confirm!: (accepted: boolean) => void;
       let templates!: (response: DynamicScriptResponse) => void;
-      const confirmation = new Promise<boolean>(resolve => { confirm = resolve; });
-      const compiled = new Promise<DynamicScriptResponse>(resolve => { templates = resolve; });
+      const confirmation = new Promise<boolean>(resolve => {
+        confirm = resolve;
+      });
+      const compiled = new Promise<DynamicScriptResponse>(resolve => {
+        templates = resolve;
+      });
       const confirmSpy = spyOn(TestBed.inject(ConfirmationDialogService), 'confirm').and.returnValue(confirmation);
       const compileSpy = spyOn(formComponent, 'getRecordCompiledItems').and.returnValue(compiled);
       const save = spyOn(formComponent, 'saveForm').and.stub();
@@ -147,13 +195,20 @@ describe('SaveButton native confirmation', () => {
 
   it('renders translated title, message, Yes/No labels and configured button styling in the real dialog', async () => {
     Object.assign(translationMap, {
-      '@confirm-title': 'Activate RDMP?', '@confirm-message': 'Move this record?',
-      '@confirm-yes': 'Yes', '@confirm-no': 'No',
+      '@confirm-title': 'Activate RDMP?',
+      '@confirm-message': 'Move this record?',
+      '@confirm-yes': 'Yes',
+      '@confirm-no': 'No',
     });
-    const { fixture, formComponent } = await createFormAndWaitForReady(formConfig('  @confirm-message  ', {
-      confirmationTitle: '@confirm-title', confirmButtonMessage: '@confirm-yes', cancelButtonMessage: '@confirm-no',
-      buttonCssClasses: '  btn-warning   workflow-action  ',
-    }), { editMode: true });
+    const { fixture, formComponent } = await createFormAndWaitForReady(
+      formConfig('  @confirm-message  ', {
+        confirmationTitle: '@confirm-title',
+        confirmButtonMessage: '@confirm-yes',
+        cancelButtonMessage: '@confirm-no',
+        buttonCssClasses: '  btn-warning   workflow-action  ',
+      }),
+      { editMode: true }
+    );
     const save = spyOn(formComponent, 'saveForm');
     const pending = (formComponent.getComponentDefByName('confirmActive')!.component as SaveButtonComponent).save();
     fixture.detectChanges();
@@ -170,9 +225,12 @@ describe('SaveButton native confirmation', () => {
   });
 
   it('cancels before redirect lookup, Save events, actions or HTTP while preserving answers and validation state', async () => {
-    const { fixture, formComponent } = await createFormAndWaitForReady(formConfig('Move this record?', {
-      redirectLocation: '/record/{{oid}}',
-    }), { editMode: true });
+    const { fixture, formComponent } = await createFormAndWaitForReady(
+      formConfig('Move this record?', {
+        redirectLocation: '/record/{{oid}}',
+      }),
+      { editMode: true }
+    );
     const save = spyOn(formComponent, 'saveForm');
     const templates = spyOn(formComponent, 'getRecordCompiledItems');
     const bus = TestBed.inject(FormComponentEventBus);
@@ -218,9 +276,13 @@ describe('SaveButton native confirmation', () => {
 
   for (const state of ['view', 'disabled', 'pending', 'invalid', 'saving'] as const) {
     it(`blocks an accepted confirmation when the form becomes ${state}, before redirect resolution`, async () => {
-      const { fixture, formComponent } = await createFormAndWaitForReady(formConfig('Move this record?', {
-        redirectLocation: '/record/{{oid}}', forceSave: true,
-      }), { editMode: true });
+      const { fixture, formComponent } = await createFormAndWaitForReady(
+        formConfig('Move this record?', {
+          redirectLocation: '/record/{{oid}}',
+          forceSave: true,
+        }),
+        { editMode: true }
+      );
       const button = formComponent.getComponentDefByName('confirmActive')!.component as SaveButtonComponent;
       const save = spyOn(formComponent, 'saveForm');
       const templates = spyOn(formComponent, 'getRecordCompiledItems');
@@ -240,8 +302,12 @@ describe('SaveButton native confirmation', () => {
       const events: string[] = [];
       const actions: string[] = [];
       const subscriptions = [
-        TestBed.inject(FormComponentEventBus).select$('form.save.requested').subscribe(event => events.push(event.type)),
-        TestBed.inject(FormComponentEventBus).select$('form.save.execute').subscribe(event => events.push(event.type)),
+        TestBed.inject(FormComponentEventBus)
+          .select$('form.save.requested')
+          .subscribe(event => events.push(event.type)),
+        TestBed.inject(FormComponentEventBus)
+          .select$('form.save.execute')
+          .subscribe(event => events.push(event.type)),
         TestBed.inject(Actions).subscribe(action => {
           if (action.type === FormActions.submitForm.type) actions.push(action.type);
         }),
@@ -263,7 +329,9 @@ describe('SaveButton native confirmation', () => {
   }
 
   it('blocks a standard Save that becomes pristine while confirmation is open', async () => {
-    const { fixture, formComponent } = await createFormAndWaitForReady(formConfig('Save?', { targetStep: undefined }), { editMode: true });
+    const { fixture, formComponent } = await createFormAndWaitForReady(formConfig('Save?', { targetStep: undefined }), {
+      editMode: true,
+    });
     const save = spyOn(formComponent, 'saveForm');
     const button = formComponent.getComponentDefByName('confirmActive')!.component as SaveButtonComponent;
     formComponent.form!.markAsDirty();
@@ -280,21 +348,35 @@ describe('SaveButton native confirmation', () => {
 
   for (const switchToView of [false, true]) {
     it(`preserves the confirmed Save pipeline and post-redirect guard (${switchToView ? 'switches to view' : 'edit'})`, async () => {
-      const { fixture, formComponent } = await createFormAndWaitForReady(formConfig('Move this record?', {
-        redirectLocation: '/record/{{oid}}',
-      }), { editMode: true });
+      const { fixture, formComponent } = await createFormAndWaitForReady(
+        formConfig('Move this record?', {
+          redirectLocation: '/record/{{oid}}',
+        }),
+        { editMode: true }
+      );
       const button = formComponent.getComponentDefByName('confirmActive')!.component as SaveButtonComponent;
       const save = spyOn(formComponent, 'saveForm');
       let resolve!: (items: DynamicScriptResponse) => void;
-      const items = new Promise<DynamicScriptResponse>(done => { resolve = done; });
+      const items = new Promise<DynamicScriptResponse>(done => {
+        resolve = done;
+      });
       let started!: () => void;
-      const redirectStarted = new Promise<void>(done => { started = done; });
-      const templates = spyOn(formComponent, 'getRecordCompiledItems').and.callFake(() => { started(); return items; });
+      const redirectStarted = new Promise<void>(done => {
+        started = done;
+      });
+      const templates = spyOn(formComponent, 'getRecordCompiledItems').and.callFake(() => {
+        started();
+        return items;
+      });
       const events: string[] = [];
       const actions: string[] = [];
       const subscriptions = [
-        TestBed.inject(FormComponentEventBus).select$('form.save.requested').subscribe(event => events.push(event.type)),
-        TestBed.inject(FormComponentEventBus).select$('form.save.execute').subscribe(event => events.push(event.type)),
+        TestBed.inject(FormComponentEventBus)
+          .select$('form.save.requested')
+          .subscribe(event => events.push(event.type)),
+        TestBed.inject(FormComponentEventBus)
+          .select$('form.save.execute')
+          .subscribe(event => events.push(event.type)),
         TestBed.inject(Actions).subscribe(action => {
           if (action.type === FormActions.submitForm.type) actions.push(action.type);
         }),
@@ -320,8 +402,13 @@ describe('SaveButton native confirmation', () => {
           expect(events).toEqual(jasmine.arrayWithExactContents(['form.save.requested', 'form.save.execute']));
           expect(actions).toEqual([FormActions.submitForm.type]);
           expect(save).toHaveBeenCalledOnceWith({
-            force: true, operation: 'activate', targetStep: 'active', closeOnSave: true,
-            redirectLocation: '/record/resolved', redirectDelaySeconds: 5, enabledValidationGroups: ['all'],
+            force: true,
+            operation: 'activate',
+            targetStep: 'active',
+            closeOnSave: true,
+            redirectLocation: '/record/resolved',
+            redirectDelaySeconds: 5,
+            enabledValidationGroups: ['all'],
           });
         }
       } finally {
@@ -333,25 +420,37 @@ describe('SaveButton native confirmation', () => {
   for (const differentButton of [false, true]) {
     it(`replaces an unresolved confirmation from ${differentButton ? 'another' : 'the same'} Save button`, async () => {
       const config = formConfig();
-      if (differentButton) config.componentDefinitions!.push({ name: 'otherSave', component: {
-        class: 'SaveButtonComponent', config: { targetStep: 'review', operation: 'review', confirmationMessage: 'Review instead?' },
-      } });
+      if (differentButton)
+        config.componentDefinitions!.push({
+          name: 'otherSave',
+          component: {
+            class: 'SaveButtonComponent',
+            config: { targetStep: 'review', operation: 'review', confirmationMessage: 'Review instead?' },
+          },
+        });
       const { fixture, formComponent } = await createFormAndWaitForReady(config, { editMode: true });
       const save = spyOn(formComponent, 'saveForm');
       const first = formComponent.getComponentDefByName('confirmActive')!.component as SaveButtonComponent;
-      const latest = differentButton ? formComponent.getComponentDefByName('otherSave')!.component as SaveButtonComponent : first;
+      const latest = differentButton
+        ? (formComponent.getComponentDefByName('otherSave')!.component as SaveButtonComponent)
+        : first;
       const pendingFirst = first.save();
       const pendingLatest = latest.save();
       await pendingFirst;
       expect(save).not.toHaveBeenCalled();
-      expect(TestBed.inject(ConfirmationDialogService).dialog()?.message).toBe(differentButton ? 'Review instead?' : 'Move this record?');
+      expect(TestBed.inject(ConfirmationDialogService).dialog()?.message).toBe(
+        differentButton ? 'Review instead?' : 'Move this record?'
+      );
       TestBed.inject(ConfirmationDialogService).resolve(true);
       await pendingLatest;
       await fixture.whenStable();
       expect(save).toHaveBeenCalledTimes(1);
-      expect(save).toHaveBeenCalledWith(jasmine.objectContaining({
-        operation: differentButton ? 'review' : 'activate', targetStep: differentButton ? 'review' : 'active',
-      }));
+      expect(save).toHaveBeenCalledWith(
+        jasmine.objectContaining({
+          operation: differentButton ? 'review' : 'activate',
+          targetStep: differentButton ? 'review' : 'active',
+        })
+      );
     });
   }
 });

@@ -5,7 +5,10 @@ import { getStubTranslationService } from './helper.spec';
 
 describe('AdminPagerComponent', () => {
   it('keeps both ends reachable across a long list and labels the current page', () => {
-    TestBed.configureTestingModule({ imports: [AdminPagerComponent], providers: [{ provide: TranslationService, useValue: getStubTranslationService() }] });
+    TestBed.configureTestingModule({
+      imports: [AdminPagerComponent],
+      providers: [{ provide: TranslationService, useValue: getStubTranslationService() }],
+    });
     const fixture = TestBed.createComponent(AdminPagerComponent);
     const pager = fixture.componentInstance;
     pager.totalPages = 72;

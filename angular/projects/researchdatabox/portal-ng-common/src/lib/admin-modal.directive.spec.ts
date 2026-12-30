@@ -8,13 +8,17 @@ describe('AdminModalDirective', () => {
   let directive: AdminModalDirective;
   beforeEach(() => {
     host = document.createElement('div');
-    host.innerHTML = '<header><button>Trigger</button></header><main><section>Background</section><div role="dialog"><button>Cancel</button></div></main><footer inert>Footer</footer>';
+    host.innerHTML =
+      '<header><button>Trigger</button></header><main><section>Background</section><div role="dialog"><button>Cancel</button></div></main><footer inert>Footer</footer>';
     document.body.append(host);
     host.querySelector('button')!.focus();
     dialog = host.querySelector('[role="dialog"]')!;
     directive = new AdminModalDirective(new ElementRef(dialog));
   });
-  afterEach(() => { directive.ngOnDestroy(); host.remove(); });
+  afterEach(() => {
+    directive.ngOnDestroy();
+    host.remove();
+  });
 
   it('makes the whole background inert and restores the trigger and original inert state', fakeAsync(() => {
     const anchor = document.createElement('span');
@@ -63,9 +67,9 @@ describe('AdminModalDirective', () => {
     directive.ngAfterViewInit();
     const cancel = dialog.querySelector('button')!;
     cancel.focus();
-    directive.ngOnDestroy(); tick();
+    directive.ngOnDestroy();
+    tick();
     expect(host.querySelector('header')!.inert).toBeFalse();
     expect(document.activeElement).toBe(cancel);
   }));
-
 });

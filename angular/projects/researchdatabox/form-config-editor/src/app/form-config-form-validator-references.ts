@@ -1,6 +1,12 @@
 import {
-  formValidatorHeading, formValidatorTemplateExpression, inspectFormValidator, recogniseFormValidatorTemplate, resolveValidatorField,
-  validatorAnswerMatches, validatorTargetMatches, validatorTargetPaths,
+  formValidatorHeading,
+  formValidatorTemplateExpression,
+  inspectFormValidator,
+  recogniseFormValidatorTemplate,
+  resolveValidatorField,
+  validatorAnswerMatches,
+  validatorTargetMatches,
+  validatorTargetPaths,
 } from '@researchdatabox/sails-ng-common';
 import { isObject, json, type Draft, type Node } from './form-config-draft';
 import { validatorFields } from './form-config-validator-target';
@@ -18,15 +24,21 @@ export interface FormValidatorReference {
 }
 
 export function formValidatorReferences(
-  draft: Draft, before: Node[], after: Node[], previousPointer: (pointer: string) => string | undefined,
-  label: (node: Node) => string, sharedFields?: SharedFields,
+  draft: Draft,
+  before: Node[],
+  after: Node[],
+  previousPointer: (pointer: string) => string | undefined,
+  label: (node: Node) => string,
+  sharedFields?: SharedFields
 ): FormValidatorReference[] {
   if (!Array.isArray(draft.validators) || !draft.validators.length) return [];
   const oldFields = [...validatorFields(before, sharedFields)];
-  const shared = Object.fromEntries(after.flatMap(node => {
-    const previous = previousPointer(node.pointer);
-    return previous && sharedFields?.[previous] ? [[node.pointer, sharedFields[previous]]] : [];
-  }));
+  const shared = Object.fromEntries(
+    after.flatMap(node => {
+      const previous = previousPointer(node.pointer);
+      return previous && sharedFields?.[previous] ? [[node.pointer, sharedFields[previous]]] : [];
+    })
+  );
   const newFields = [...validatorFields(after, shared)];
   const previousByNode = new Map(after.map(node => [node, previousPointer(node.pointer)]));
   const originalField = (field: Field): Field | undefined => {
@@ -35,8 +47,11 @@ export function formValidatorReferences(
     const local = oldFields.find(prior => prior.node === field.node && prior.paths.formConfig);
     const suffix = field.paths.dataModel?.slice(local?.paths.dataModel?.length ?? 0);
     const nextLocal = candidates.find(next => next.paths.formConfig)?.paths.dataModel;
-    return suffix && nextLocal ? candidates.find(next => !next.paths.formConfig &&
-      json(next.paths.dataModel) === json([...nextLocal, ...suffix])) : undefined;
+    return suffix && nextLocal
+      ? candidates.find(
+          next => !next.paths.formConfig && json(next.paths.dataModel) === json([...nextLocal, ...suffix])
+        )
+      : undefined;
   };
   return draft.validators.flatMap((rule, index): FormValidatorReference[] => {
     if (!isObject(rule)) return [];
@@ -45,27 +60,39 @@ export function formValidatorReferences(
     const target = validatorTargetPaths(rule['targetField']);
     const checked = inspected.fields.map(path => ({
       path,
-      before: resolveValidatorField(rule, path, requested => oldFields.find(field =>
-        field.answer && field.paths.dataModel && validatorAnswerMatches(requested, field.paths.dataModel))),
+      before: resolveValidatorField(rule, path, requested =>
+        oldFields.find(
+          field => field.answer && field.paths.dataModel && validatorAnswerMatches(requested, field.paths.dataModel)
+        )
+      ),
     }));
     const moved = new Map<string, readonly string[] | undefined>();
     for (const { path, before } of checked) {
       if (!before) continue;
       const next = originalField(before)?.paths.dataModel;
       const prior = before.paths.dataModel!;
-      if (next && json(next) === json(prior) || !next && newFields.some(field =>
-        field.answer && field.paths.dataModel && validatorAnswerMatches(path, field.paths.dataModel))) continue;
+      if (
+        (next && json(next) === json(prior)) ||
+        (!next &&
+          newFields.some(
+            field => field.answer && field.paths.dataModel && validatorAnswerMatches(path, field.paths.dataModel)
+          ))
+      )
+        continue;
       moved.set(json(path), next?.every((part): part is string => part !== null) ? next : undefined);
     }
     const linked = oldFields.filter(field => validatorTargetMatches(target, field.paths));
-    const linkStillWorks = linked.some(field => newFields.some(next => previousByNode.get(next.node) === field.node.pointer &&
-      validatorTargetMatches(target, next.paths)));
+    const linkStillWorks = linked.some(field =>
+      newFields.some(
+        next => previousByNode.get(next.node) === field.node.pointer && validatorTargetMatches(target, next.paths)
+      )
+    );
     const lostLink = linked.length > 0 && !linkStillWorks;
     const shouldRelocateLink = lostLink && linked.length === 1;
     const linkDestination = shouldRelocateLink ? originalField(linked[0]) : undefined;
-    const remappedTarget = linkDestination && Object.fromEntries(Object.keys(target).map(key => [
-      key, linkDestination.paths[key as keyof FieldPaths],
-    ]));
+    const remappedTarget =
+      linkDestination &&
+      Object.fromEntries(Object.keys(target).map(key => [key, linkDestination.paths[key as keyof FieldPaths]]));
     if (!moved.size && !lostLink) return [];
 
     const nextFields = checked.flatMap(({ path }) => {
@@ -75,33 +102,58 @@ export function formValidatorReferences(
     });
     const remaining = checked.filter(({ path }) => !moved.has(json(path))).map(({ path }) => path);
     const { targetField: _target, ...withoutLink } = rule;
-    const template = rule['class'] === 'jsonata-expression' && config &&
+    const template =
+      rule['class'] === 'jsonata-expression' &&
+      config &&
       // Legacy checks can be recognised for inspection without being generated templates.
       recogniseFormValidatorTemplate(config['expression']);
     const build = (fields: readonly (readonly string[])[], link: unknown) => ({
       ...withoutLink,
       ...(link !== undefined && { targetField: link }),
-      ...(moved.size && template && { config: { ...config, expression: formValidatorTemplateExpression(template.kind, fields) } }),
+      ...(moved.size &&
+        template && { config: { ...config, expression: formValidatorTemplateExpression(template.kind, fields) } }),
     });
 
-    const keep = (!moved.size || template && nextFields.length === checked.length &&
-      new Set(nextFields.map(json)).size === nextFields.length) &&
-      (!lostLink || remappedTarget && Object.values(remappedTarget).every(Boolean))
-      ? { text: 'Update the field reference in this check.', rule: build(nextFields, remappedTarget ?? rule['targetField']) }
-      : undefined;
-    const detachLink = lostLink && (!moved.size || !remappedTarget) || checked.some(({ path, before }) =>
-      moved.has(json(path)) && !!before && linked.includes(before));
-    const detach = moved.size && (!template || remaining.length < 2)
-      ? { text: remaining.length < 2 ? 'Remove this check. It needs at least two fields.' : 'Remove this check with its saved expression.' }
-      : {
-        text: moved.size ? 'Remove the affected answers from this check.' + (detachLink ? ' Show errors in the form summary.' : '') :
-          'Show errors in the form summary.',
-        rule: build(remaining, detachLink ? undefined : remappedTarget ?? rule['targetField']),
-      };
-    return [{
-      index, label: formValidatorHeading(inspected.name, checked.map(({ before }) => before ? label(before.node) : 'Missing field')),
-      keep, detach, detachSelected: false,
-    }];
+    const keep =
+      (!moved.size ||
+        (template &&
+          nextFields.length === checked.length &&
+          new Set(nextFields.map(json)).size === nextFields.length)) &&
+      (!lostLink || (remappedTarget && Object.values(remappedTarget).every(Boolean)))
+        ? {
+            text: 'Update the field reference in this check.',
+            rule: build(nextFields, remappedTarget ?? rule['targetField']),
+          }
+        : undefined;
+    const detachLink =
+      (lostLink && (!moved.size || !remappedTarget)) ||
+      checked.some(({ path, before }) => moved.has(json(path)) && !!before && linked.includes(before));
+    const detach =
+      moved.size && (!template || remaining.length < 2)
+        ? {
+            text:
+              remaining.length < 2
+                ? 'Remove this check. It needs at least two fields.'
+                : 'Remove this check with its saved expression.',
+          }
+        : {
+            text: moved.size
+              ? 'Remove the affected answers from this check.' + (detachLink ? ' Show errors in the form summary.' : '')
+              : 'Show errors in the form summary.',
+            rule: build(remaining, detachLink ? undefined : (remappedTarget ?? rule['targetField'])),
+          };
+    return [
+      {
+        index,
+        label: formValidatorHeading(
+          inspected.name,
+          checked.map(({ before }) => (before ? label(before.node) : 'Missing field'))
+        ),
+        keep,
+        detach,
+        detachSelected: false,
+      },
+    ];
   });
 }
 
@@ -115,5 +167,7 @@ export function applyFormValidatorReferences(draft: Draft, references: FormValid
     const next = !reference.detachSelected && reference.keep ? reference.keep : reference.detach;
     return next.rule ? [next.rule] : [];
   });
-  return () => { draft.validators = before; };
+  return () => {
+    draft.validators = before;
+  };
 }

@@ -137,7 +137,11 @@ describe('template completion', () => {
   it('renders the root-qualified completion inside #each', () => {
     const text = '{{#each record.metadata.authors}}{{@root.record.workflow.sta}}{{/each}}';
     const query = completionQuery(text, text.indexOf('sta}}') + 3, source.helpers)!;
-    const edit = completionEdit(text, query, completionItems(query, source).find(i => i.label === 'stage')!);
+    const edit = completionEdit(
+      text,
+      query,
+      completionItems(query, source).find(i => i.label === 'stage')!
+    );
     const result = text.slice(0, edit.start) + edit.text + text.slice(edit.end);
     expect(compile(result)({ record: { workflow: { stage: 'draft' }, metadata: { authors: [{ name: 'Jo' }] } } })).toBe(
       'draft'

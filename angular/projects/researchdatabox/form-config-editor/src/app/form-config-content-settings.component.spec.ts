@@ -43,7 +43,9 @@ describe('FormConfigContentSettings', () => {
     fixture.detectChanges();
     expect(panel.removals).toEqual(['onclick on <p>', '<iframe>']);
     expect(definition.component.config?.['content']).toBeUndefined();
-    const apply = [...root.querySelectorAll<HTMLButtonElement>('button')].find(button => button.textContent?.trim() === 'Use cleaned HTML')!;
+    const apply = [...root.querySelectorAll<HTMLButtonElement>('button')].find(
+      button => button.textContent?.trim() === 'Use cleaned HTML'
+    )!;
     apply.focus();
     apply.click();
     fixture.detectChanges();

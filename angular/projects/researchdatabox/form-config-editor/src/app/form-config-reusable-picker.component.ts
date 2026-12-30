@@ -1,10 +1,33 @@
 import {
-  ChangeDetectionStrategy, ChangeDetectorRef, Component, DestroyRef, ElementRef, EventEmitter, Input, Output, afterNextRender, inject,
+  ChangeDetectionStrategy,
+  ChangeDetectorRef,
+  Component,
+  DestroyRef,
+  ElementRef,
+  EventEmitter,
+  Input,
+  Output,
+  afterNextRender,
+  inject,
 } from '@angular/core';
 import { FormsModule } from '@angular/forms';
-import { formArrangementPath, validFormFieldName, validatorSharedFields, type SharedField } from '@researchdatabox/sails-ng-common';
+import {
+  formArrangementPath,
+  validFormFieldName,
+  validatorSharedFields,
+  type SharedField,
+} from '@researchdatabox/sails-ng-common';
 import { FormConfigApiService } from './form-config-api.service';
-import { lineage, nameBase, preflight, project, siblings, writeLists, type ListChange, type Location } from './form-config-arrangement';
+import {
+  lineage,
+  nameBase,
+  preflight,
+  project,
+  siblings,
+  writeLists,
+  type ListChange,
+  type Location,
+} from './form-config-arrangement';
 import type { ArrangementContext } from './form-config-arrangement.types';
 import type { Definition } from './form-config-draft';
 import { addedDraftError } from './form-config-specialised-edit';
@@ -75,31 +98,47 @@ export class FormConfigReusablePicker {
   }
 
   private get definitions(): Array<{ id: string; label: string; caption: string }> {
-    return Object.entries(this.context.reusableFields ?? {}).map(([id, fields]) => {
-      const labels = fields.map(field => this.context.translate(field.label) || field.label)
-        .filter((label): label is string => !!label && !label.startsWith('@'));
-      const fallback = (fields[0]?.name || id).replace(/[-_]/g, ' ').replace(/^./, first => first.toUpperCase());
-      const caption = labels.slice(0, 2).join(' / ') || fallback;
-      const prefix = 'standard-contributor-';
-      const purpose = id.startsWith(prefix) && contributorPurposes[id.slice(prefix.length)];
-      const relatedPrefix = 'related-objects-';
-      const related = id.startsWith(relatedPrefix) ? relatedObjectPurposes[id.slice(relatedPrefix.length)] : undefined;
-      return { id, label: purpose ? purpose + ' · Standard contributor' : uonContributorPurposes[id] ?? related ?? caption, caption };
-    }).sort((left, right) => left.label.localeCompare(right.label));
+    return Object.entries(this.context.reusableFields ?? {})
+      .map(([id, fields]) => {
+        const labels = fields
+          .map(field => this.context.translate(field.label) || field.label)
+          .filter((label): label is string => !!label && !label.startsWith('@'));
+        const fallback = (fields[0]?.name || id).replace(/[-_]/g, ' ').replace(/^./, first => first.toUpperCase());
+        const caption = labels.slice(0, 2).join(' / ') || fallback;
+        const prefix = 'standard-contributor-';
+        const purpose = id.startsWith(prefix) && contributorPurposes[id.slice(prefix.length)];
+        const relatedPrefix = 'related-objects-';
+        const related = id.startsWith(relatedPrefix)
+          ? relatedObjectPurposes[id.slice(relatedPrefix.length)]
+          : undefined;
+        return {
+          id,
+          label: purpose ? purpose + ' · Standard contributor' : (uonContributorPurposes[id] ?? related ?? caption),
+          caption,
+        };
+      })
+      .sort((left, right) => left.label.localeCompare(right.label));
   }
 
   get options() {
     const query = this.query.trim().toLowerCase();
-    return this.definitions.filter(({ id, label }) => id === this.selected || (label + ' ' + id).toLowerCase().includes(query));
+    return this.definitions.filter(
+      ({ id, label }) => id === this.selected || (label + ' ' + id).toLowerCase().includes(query)
+    );
   }
 
   get inherited(): SharedField[] {
-    return this.selected ? this.context.reusableFields?.[this.selected] ?? [] : [];
+    return this.selected ? (this.context.reusableFields?.[this.selected] ?? []) : [];
   }
 
   get group(): SharedField | undefined {
     const [field] = this.inherited;
-    if (this.inherited.length === 1 && field.componentClass === 'GroupComponent' && field.name && field.path.length === 1)
+    if (
+      this.inherited.length === 1 &&
+      field.componentClass === 'GroupComponent' &&
+      field.name &&
+      field.path.length === 1
+    )
       return field;
     return undefined;
   }
@@ -126,10 +165,19 @@ export class FormConfigReusablePicker {
 
   private get basePath(): (string | null)[] {
     const defaults = new Map(this.context.catalog.map(item => [item.componentClass, item.modelClass]));
-    return lineage(this.location.owner).reduce<(string | null)[]>((path, node) => formArrangementPath(path, {
-      ...node.definition, model: node.definition.model ?? defaults.get(node.definition.component.class),
-      name: node.definition.overrides?.replaceName ?? node.definition.name,
-    }, node.pointer.endsWith('/elementTemplate')), []);
+    return lineage(this.location.owner).reduce<(string | null)[]>(
+      (path, node) =>
+        formArrangementPath(
+          path,
+          {
+            ...node.definition,
+            model: node.definition.model ?? defaults.get(node.definition.component.class),
+            name: node.definition.overrides?.replaceName ?? node.definition.name,
+          },
+          node.pointer.endsWith('/elementTemplate')
+        ),
+      []
+    );
   }
 
   paths(fields: SharedField[], rename = false): Array<{ path: string; label: string }> {
@@ -137,7 +185,7 @@ export class FormConfigReusablePicker {
     return [...validatorSharedFields(parent, fields)].map(({ dataModel, labels }) => {
       const segments = [...dataModel];
       if (rename && this.group && this.groupName.trim()) segments[parent.length] = this.groupName.trim();
-      const path = segments.map(part => part === null ? '[row]' : part).join(' / ');
+      const path = segments.map(part => (part === null ? '[row]' : part)).join(' / ');
       if (rename && this.group && this.caption.trim()) labels = [this.caption.trim(), ...labels.slice(1)];
       return { path, label: labels.map(label => this.context.translate(label) || label).join(' / ') };
     });
@@ -151,13 +199,18 @@ export class FormConfigReusablePicker {
         name: group.name!,
         component: { class: 'GroupComponent' },
         ...(name !== group.path[0] && { overrides: { replaceName: name } }),
-        ...(this.caption.trim() !== group.label &&
-          { layout: { class: group.layoutClass ?? 'DefaultLayout', config: { label: this.caption.trim() } } }),
+        ...(this.caption.trim() !== group.label && {
+          layout: { class: group.layoutClass ?? 'DefaultLayout', config: { label: this.caption.trim() } },
+        }),
       });
     }
     return {
-      name, overrides: { reusableFormName: this.selected },
-      component: { class: 'ReusableComponent', config: { label: this.caption.trim(), componentDefinitions: overrides } },
+      name,
+      overrides: { reusableFormName: this.selected },
+      component: {
+        class: 'ReusableComponent',
+        config: { label: this.caption.trim(), componentDefinitions: overrides },
+      },
     };
   }
 
@@ -178,9 +231,11 @@ export class FormConfigReusablePicker {
     }
     const group = this.group;
     let name = this.groupName.trim();
-    if (!this.caption.trim() || group && !validFormFieldName(name)) {
+    if (!this.caption.trim() || (group && !validFormFieldName(name))) {
       this.issueControl = this.caption.trim() ? 'name' : 'caption';
-      this.issue = this.caption.trim() ? 'Enter a valid stored group name, such as contributor_ci.' : 'Enter a caption.';
+      this.issue = this.caption.trim()
+        ? 'Enter a valid stored group name, such as contributor_ci.'
+        : 'Enter a caption.';
       this.focus(this.issueControl);
       return;
     }
@@ -189,7 +244,10 @@ export class FormConfigReusablePicker {
     if (existing) {
       const field = nodes.find(node => node.definition === existing);
       this.issueControl = 'name';
-      this.issue = '“' + (field ? this.context.label(field) : name) + '” already uses this stored group name. Enter a unique name.';
+      this.issue =
+        '“' +
+        (field ? this.context.label(field) : name) +
+        '” already uses this stored group name. Enter a unique name.';
       this.focus('name');
       return;
     }
@@ -219,8 +277,10 @@ export class FormConfigReusablePicker {
       }
       if (next.findings.some(finding => finding.severity === 'error')) {
         const previous = await this.api.validate(this.context.formName, draft);
-        const pointers = nodes.map(node => [projection.byDefinition.get(node.definition)?.pointer, node.pointer] as const)
-          .filter((pair): pair is readonly [string, string] => !!pair[0]).sort(([a], [b]) => b.length - a.length);
+        const pointers = nodes
+          .map(node => [projection.byDefinition.get(node.definition)?.pointer, node.pointer] as const)
+          .filter((pair): pair is readonly [string, string] => !!pair[0])
+          .sort(([a], [b]) => b.length - a.length);
         const error = addedDraftError(next, previous, location => {
           const match = pointers.find(([pointer]) => location === pointer || location.startsWith(pointer + '/'));
           return match ? match[1] + location.slice(match[0].length) : location;
@@ -231,7 +291,7 @@ export class FormConfigReusablePicker {
         }
       }
       const fields = next.sharedFields?.[pointer]?.applied;
-      if (!fields?.length || group && fields[0].path[0] !== name) {
+      if (!fields?.length || (group && fields[0].path[0] !== name)) {
         this.issue = 'ReDBox could not resolve the shared fields with these settings.';
         return;
       }
@@ -257,7 +317,8 @@ export class FormConfigReusablePicker {
       return;
     }
     this.context.commit({
-      kind: 'add', focus: review.definition,
+      kind: 'add',
+      focus: review.definition,
       undoFocus: this.location.after ?? this.location.owner?.definition,
       apply: () => writeLists(current.draft, [review.change]),
       quietSelection: true,

@@ -7,15 +7,19 @@ describe('Form configuration translation search', () => {
       '@empty': '',
       'field.caption': 'Flat spelling',
       field: { caption: 'Nested spelling', ignored: 123 },
-      ...Object.fromEntries(Array.from({ length: 10_000 }, (_, index) => [`@record-${index}`, `Funding source ${index}`])),
+      ...Object.fromEntries(
+        Array.from({ length: 10_000 }, (_, index) => [`@record-${index}`, `Funding source ${index}`])
+      ),
     };
     const i18n = {
       translationResources: () => ({
         scope: 'brand/portal',
         languages: ['fr', 'en'],
-        resource: (locale: string) => locale === 'fr' ? current : { 'fallback-key': 'Funding example' },
+        resource: (locale: string) => (locale === 'fr' ? current : { 'fallback-key': 'Funding example' }),
       }),
-      loadTranslationResource: async () => { throw new Error("Resource already loaded"); },
+      loadTranslationResource: async () => {
+        throw new Error('Resource already loaded');
+      },
     };
     const index = await translationIndex(i18n);
     expect(searchTranslations(index, 'funding body').entries[0].token).toBe('@dmpt:funding-body');

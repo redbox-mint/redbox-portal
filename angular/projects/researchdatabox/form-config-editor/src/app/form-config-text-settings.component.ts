@@ -27,8 +27,10 @@ export class FormConfigTextSettings extends FormConfigSettingsBase implements On
   private lastReference?: string;
 
   ngOnChanges(changes: SimpleChanges): void {
-    if ((changes['node'] && changes['node'].previousValue?.definition !== this.definition) ||
-        this.reference !== this.lastReference) {
+    if (
+      (changes['node'] && changes['node'].previousValue?.definition !== this.definition) ||
+      this.reference !== this.lastReference
+    ) {
       this.lastReference = this.reference;
       this.terms = undefined;
       this.loading = this.failed = false;
@@ -36,36 +38,69 @@ export class FormConfigTextSettings extends FormConfigSettingsBase implements On
     }
   }
 
-  get choice() { return this.item.settings?.defaultAnswer === 'choice' || this.tree; }
-  get tree() { return this.item.settings?.defaultAnswer === 'tree'; }
-  get boolean() { return this.item.componentClass === 'CheckboxInputComponent' && !!this.config.booleanMode; }
-  get multiple() { return this.tree || (this.item.componentClass === 'CheckboxInputComponent' && !!this.config.multipleValues); }
-  get dropdown() { return this.item.componentClass === 'DropdownInputComponent'; }
-  get reference() { return this.config.vocabRef; }
+  get choice() {
+    return this.item.settings?.defaultAnswer === 'choice' || this.tree;
+  }
+  get tree() {
+    return this.item.settings?.defaultAnswer === 'tree';
+  }
+  get boolean() {
+    return this.item.componentClass === 'CheckboxInputComponent' && !!this.config.booleanMode;
+  }
+  get multiple() {
+    return this.tree || (this.item.componentClass === 'CheckboxInputComponent' && !!this.config.multipleValues);
+  }
+  get dropdown() {
+    return this.item.componentClass === 'DropdownInputComponent';
+  }
+  get reference() {
+    return this.config.vocabRef;
+  }
   get runtimeChoices() {
-    return (this.tree && !!this.config['labelTemplate']) ||
-      this.definition.expressions?.some(rule => /(?:component|field)\.(?:options|treeData|vocabRef)\b/.test(JSON.stringify(rule)));
+    return (
+      (this.tree && !!this.config['labelTemplate']) ||
+      this.definition.expressions?.some(rule =>
+        /(?:component|field)\.(?:options|treeData|vocabRef)\b/.test(JSON.stringify(rule))
+      )
+    );
   }
   get inputType() {
     const type = this.config['type'];
     return typeof type === 'string' && ['email', 'tel', 'number', 'url'].includes(type) ? type : 'text';
   }
-  get password() { return this.item.componentClass === 'SimpleInputComponent' && this.config['type'] === 'password'; }
+  get password() {
+    return this.item.componentClass === 'SimpleInputComponent' && this.config['type'] === 'password';
+  }
 
   get rows(): DefaultChoice[] {
     if (this.runtimeChoices || (this.reference && !this.terms)) return [];
     const fixed = this.config[this.tree ? 'treeData' : 'options'];
-    const options = this.terms ?? (Array.isArray(fixed) ? fixed as ChoiceOption[] : []);
+    const options = this.terms ?? (Array.isArray(fixed) ? (fixed as ChoiceOption[]) : []);
     const max = this.config['maxDepth'];
-    const visit = (rows: Array<ChoiceOption | VocabTreeApiNode>, ancestors: string[] = []): DefaultChoice[] => rows.flatMap(row => {
-      const code = this.tree ? checkboxTreeStoredCode(row) : String(row.value ?? '');
-      const label = translateLabel(String(row.label ?? ''), this.translations, this.i18n) || code;
-      const hasChildren = !!row.children?.length || ('hasChildren' in row && row.hasChildren);
-      const disabled = row.disabled || (this.tree && this.config['leafOnly'] !== false && hasChildren);
-      const children = this.tree && typeof max === 'number' && max > 0 && ancestors.length + 1 >= max ? [] :
-        visit(row.children ?? [], [...ancestors, code].filter(Boolean));
-      return code ? [{ code, label, disabled, value: this.tree ? { notation: code, label, name: label ? code + ' - ' + label : code, genealogy: ancestors } : code }, ...children] : children;
-    });
+    const visit = (rows: Array<ChoiceOption | VocabTreeApiNode>, ancestors: string[] = []): DefaultChoice[] =>
+      rows.flatMap(row => {
+        const code = this.tree ? checkboxTreeStoredCode(row) : String(row.value ?? '');
+        const label = translateLabel(String(row.label ?? ''), this.translations, this.i18n) || code;
+        const hasChildren = !!row.children?.length || ('hasChildren' in row && row.hasChildren);
+        const disabled = row.disabled || (this.tree && this.config['leafOnly'] !== false && hasChildren);
+        const children =
+          this.tree && typeof max === 'number' && max > 0 && ancestors.length + 1 >= max
+            ? []
+            : visit(row.children ?? [], [...ancestors, code].filter(Boolean));
+        return code
+          ? [
+              {
+                code,
+                label,
+                disabled,
+                value: this.tree
+                  ? { notation: code, label, name: label ? code + ' - ' + label : code, genealogy: ancestors }
+                  : code,
+              },
+              ...children,
+            ]
+          : children;
+      });
     return visit(options);
   }
 
@@ -75,12 +110,17 @@ export class FormConfigTextSettings extends FormConfigSettingsBase implements On
     if (!this.choice) return typeof this.answer !== 'string';
     if (this.reference && !this.terms) return false;
     if (this.multiple && !Array.isArray(this.answer)) return true;
-    return (Array.isArray(this.answer) ? this.answer : [this.answer]).some(value =>
-      !this.rows.some(row => !row.disabled && this.matches(value, row.code)));
+    return (Array.isArray(this.answer) ? this.answer : [this.answer]).some(
+      value => !this.rows.some(row => !row.disabled && this.matches(value, row.code))
+    );
   }
 
-  get text() { return typeof this.answer === 'string' ? this.answer : ''; }
-  get defaultIsTranslationKey() { return translationToken.test(this.text); }
+  get text() {
+    return typeof this.answer === 'string' ? this.answer : '';
+  }
+  get defaultIsTranslationKey() {
+    return translationToken.test(this.text);
+  }
 
   async loadTerms(): Promise<void> {
     const reference = this.reference;
@@ -111,8 +151,11 @@ export class FormConfigTextSettings extends FormConfigSettingsBase implements On
   }
 
   private matches(value: unknown, code: string): boolean {
-    return this.tree ? checkboxTreeSelectionKeys(isObject(value) ? checkboxTreeStoredCode(value) : value).some(key =>
-      checkboxTreeSelectionKeys(code).includes(key)) : value === code;
+    return this.tree
+      ? checkboxTreeSelectionKeys(isObject(value) ? checkboxTreeStoredCode(value) : value).some(key =>
+          checkboxTreeSelectionKeys(code).includes(key)
+        )
+      : value === code;
   }
 
   hasSelection(code: string): boolean {
@@ -131,7 +174,10 @@ export class FormConfigTextSettings extends FormConfigSettingsBase implements On
 
   editText(input: HTMLInputElement | HTMLTextAreaElement): void {
     if (input.validity.badInput || !input.validity.valid) {
-      this.validation.emit({ key: 'default-answer', message: 'Enter a valid ' + this.inputType + ' answer for this input type.' });
+      this.validation.emit({
+        key: 'default-answer',
+        message: 'Enter a valid ' + this.inputType + ' answer for this input type.',
+      });
       return;
     }
     this.setAnswer(input.value);
@@ -143,11 +189,18 @@ export class FormConfigTextSettings extends FormConfigSettingsBase implements On
       const input = document.createElement('input');
       input.type = this.inputType;
       input.value = this.text;
-      const invalid = !this.password && this.text && (!input.validity.valid || (input.type === 'number' && input.value === ''));
-      if (invalid) this.validation.emit({ key: 'default-answer', message: 'The saved default does not match the selected input type. Replace or clear it.' });
+      const invalid =
+        !this.password && this.text && (!input.validity.valid || (input.type === 'number' && input.value === ''));
+      if (invalid)
+        this.validation.emit({
+          key: 'default-answer',
+          message: 'The saved default does not match the selected input type. Replace or clear it.',
+        });
       else this.validation.emit({ key: 'default-answer', message: '' });
     }
   }
 
-  stored(value: unknown): string { return JSON.stringify(value) ?? ''; }
+  stored(value: unknown): string {
+    return JSON.stringify(value) ?? '';
+  }
 }

@@ -128,9 +128,13 @@ export function completionItems(query: CompletionQuery, source: CompletionSource
         items.push({ kind: 'root', label: root, value: scope + root, type: 'any', container: false });
     }
     if (query.head && !scope) {
-      const helpers = source.helpers.map(
-        (name): CompletionItem => ({ kind: 'helper', label: name, value: name, type: 'helper', container: false })
-      );
+      const helpers = source.helpers.map((name): CompletionItem => ({
+        kind: 'helper',
+        label: name,
+        value: name,
+        type: 'helper',
+        container: false,
+      }));
       items.splice(query.block ? 0 : items.length, 0, ...helpers);
     }
   }

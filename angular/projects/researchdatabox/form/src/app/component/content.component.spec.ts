@@ -5,41 +5,58 @@ import { withExpressionValueNotifications } from '../form-state/control-value-no
 import { FormComponentEventBus } from '../form-state/events/form-component-event-bus.service';
 import { createFieldValueChangedEvent } from '../form-state/events/form-component-event.types';
 import { By } from '@angular/platform-browser';
-import {FormConfigFrame, FormFieldComponentStatus, handlebarsCompile, handlebarsPrecompile, handlebarsTemplate, loadMarkdownParser} from '@researchdatabox/sails-ng-common';
+import {
+  FormConfigFrame,
+  FormFieldComponentStatus,
+  handlebarsCompile,
+  handlebarsPrecompile,
+  handlebarsTemplate,
+  loadMarkdownParser,
+} from '@researchdatabox/sails-ng-common';
 import { PublishDataLocationRefreshComponent } from './publish-data-location-refresh.component';
-import {ContentComponent} from "./content.component";
-import { FormService } from "../form.service";
-import {SimpleInputComponent} from "./simple-input.component";
-import {createFormAndWaitForReady, createTestbedModule, DynamicAssetOptions, setUpDynamicAssets} from "../helpers.spec";
-import {TestBed, fakeAsync, flushMicrotasks, tick} from "@angular/core/testing";
-import { UtilityService, HandlebarsTemplateService, TranslationService } from "@researchdatabox/portal-ng-common";
+import { ContentComponent } from './content.component';
+import { FormService } from '../form.service';
+import { SimpleInputComponent } from './simple-input.component';
+import {
+  createFormAndWaitForReady,
+  createTestbedModule,
+  DynamicAssetOptions,
+  setUpDynamicAssets,
+} from '../helpers.spec';
+import { TestBed, fakeAsync, flushMicrotasks, tick } from '@angular/core/testing';
+import { UtilityService, HandlebarsTemplateService, TranslationService } from '@researchdatabox/portal-ng-common';
 import { FormControl, FormGroup } from '@angular/forms';
-
-
 
 describe('ContentComponent', () => {
   let utilityService: UtilityService;
   let translationService: any;
-  let lastTemplateContext: {
-    content?: unknown;
-    outputFormat?: string;
-    translationService?: Pick<TranslationService, 't'>;
-    runtimeContext?: { record?: { hasEditAccess?: boolean } };
-  } | undefined;
-  let dynamicAssetOptions: DynamicAssetOptions
+  let lastTemplateContext:
+    | {
+        content?: unknown;
+        outputFormat?: string;
+        translationService?: Pick<TranslationService, 't'>;
+        runtimeContext?: { record?: { hasEditAccess?: boolean } };
+      }
+    | undefined;
+  let dynamicAssetOptions: DynamicAssetOptions;
   let mockHandlebarsTemplateService: jasmine.SpyObj<HandlebarsTemplateService>;
 
   beforeEach(async () => {
     lastTemplateContext = undefined;
     mockHandlebarsTemplateService = jasmine.createSpyObj('HandlebarsTemplateService', ['prepareTemplates']);
     mockHandlebarsTemplateService.prepareTemplates.and.callFake(templates =>
-      HandlebarsTemplateService.prototype.prepareTemplates.call({ loadMarkdownParser } as any, templates));
+      HandlebarsTemplateService.prototype.prepareTemplates.call({ loadMarkdownParser } as any, templates)
+    );
     await createTestbedModule({
-      declarations: {"ContentComponent": ContentComponent, "SimpleInputComponent": SimpleInputComponent, PublishDataLocationRefreshComponent},
+      declarations: {
+        ContentComponent: ContentComponent,
+        SimpleInputComponent: SimpleInputComponent,
+        PublishDataLocationRefreshComponent,
+      },
       providers: {
-        "UtilityService": null,
-        "HandlebarsTemplateService": {provide: HandlebarsTemplateService, useValue: mockHandlebarsTemplateService}
-      }
+        UtilityService: null,
+        HandlebarsTemplateService: { provide: HandlebarsTemplateService, useValue: mockHandlebarsTemplateService },
+      },
     });
     utilityService = TestBed.inject(UtilityService);
     translationService = TestBed.inject(TranslationService as any);
@@ -49,28 +66,32 @@ describe('ContentComponent', () => {
     spyOn(translationService, 't').and.callFake((key: string) => translationService.translationMap[key] ?? key);
 
     dynamicAssetOptions = {
-      entries: [{
-        urlKeyStart: "http://localhost/default/rdmp/dynamicAsset/formCompiledItems/rdmp/oid-generated-",
-        callable: function (keyStr: string, key: (string | number)[], context: any, extra?: any) {
-          lastTemplateContext = context;
-          switch (keyStr) {
-            case "componentDefinitions__0__component__config__template":
-              if (context?.content === 'USE_TRANSLATION_TEMPLATE') {
-                return context?.translationService?.t?.('@dmpt-project-title') ?? '';
-              }
-              if (context?.content === 'USE_MISSING_TRANSLATION_TEMPLATE') {
-                return context?.translationService?.t?.('@missing.translation.key') ?? '';
-              }
-              if (context?.outputFormat === 'markdown') {
-                const spec = new Function('return ' + handlebarsPrecompile('{{{markdownToHtml content outputFormat}}}'))();
-                return extra?.libraries?.handlebars?.(spec)(context);
-              }
-              return handlebarsCompile('<h3>{{content}}</h3>')(context);
-            default:
-              throw new Error(`Unknown key: ${keyStr}`);
-          }
-        }
-      }]
+      entries: [
+        {
+          urlKeyStart: 'http://localhost/default/rdmp/dynamicAsset/formCompiledItems/rdmp/oid-generated-',
+          callable: function (keyStr: string, key: (string | number)[], context: any, extra?: any) {
+            lastTemplateContext = context;
+            switch (keyStr) {
+              case 'componentDefinitions__0__component__config__template':
+                if (context?.content === 'USE_TRANSLATION_TEMPLATE') {
+                  return context?.translationService?.t?.('@dmpt-project-title') ?? '';
+                }
+                if (context?.content === 'USE_MISSING_TRANSLATION_TEMPLATE') {
+                  return context?.translationService?.t?.('@missing.translation.key') ?? '';
+                }
+                if (context?.outputFormat === 'markdown') {
+                  const spec = new Function(
+                    'return ' + handlebarsPrecompile('{{{markdownToHtml content outputFormat}}}')
+                  )();
+                  return extra?.libraries?.handlebars?.(spec)(context);
+                }
+                return handlebarsCompile('<h3>{{content}}</h3>')(context);
+              default:
+                throw new Error(`Unknown key: ${keyStr}`);
+            }
+          },
+        },
+      ],
     };
   });
 
@@ -78,26 +99,43 @@ describe('ContentComponent', () => {
     it(`renders the authoritative record-edit context (${hasEditAccess}) without changing view mode`, async () => {
       const template = '{{#if runtimeContext.record.hasEditAccess}}<a href="/record/edit/{{oid}}">Edit</a>{{/if}}';
       const formConfig: FormConfigFrame = {
-        name: 'testing', componentDefinitions: [
-          { name: 'edit_link', component: { class: 'ContentComponent', config: { content: {}, template } } }
-        ]
+        name: 'testing',
+        componentDefinitions: [
+          { name: 'edit_link', component: { class: 'ContentComponent', config: { content: {}, template } } },
+        ],
       };
       // Supply API metadata before child components render, as a real form load does.
       const service = TestBed.inject(FormService);
       const createMap = service.createFormComponentsMap.bind(service);
       spyOn(service, 'createFormComponentsMap').and.callFake((config, paths, meta, mode, concurrency) =>
-        createMap(config, paths, {
-          ...meta,
-          runtimeContext: { user: { roles: ['Researcher', 'Admin'] }, record: { hasEditAccess } }
-        }, mode, concurrency));
-      const assets: DynamicAssetOptions = { entries: [{
-        urlKeyStart: 'http://localhost/default/rdmp/dynamicAsset/formCompiledItems/rdmp/oid-generated-',
-        callable: (_keyString, _key, context) => {
-          lastTemplateContext = context;
-          return handlebarsCompile(template)(context);
-        }
-      }] };
-      const { fixture, formComponent } = await createFormAndWaitForReady(formConfig, { editMode: false }, undefined, assets);
+        createMap(
+          config,
+          paths,
+          {
+            ...meta,
+            runtimeContext: { user: { roles: ['Researcher', 'Admin'] }, record: { hasEditAccess } },
+          },
+          mode,
+          concurrency
+        )
+      );
+      const assets: DynamicAssetOptions = {
+        entries: [
+          {
+            urlKeyStart: 'http://localhost/default/rdmp/dynamicAsset/formCompiledItems/rdmp/oid-generated-',
+            callable: (_keyString, _key, context) => {
+              lastTemplateContext = context;
+              return handlebarsCompile(template)(context);
+            },
+          },
+        ],
+      };
+      const { fixture, formComponent } = await createFormAndWaitForReady(
+        formConfig,
+        { editMode: false },
+        undefined,
+        assets
+      );
       const link = (fixture.nativeElement as HTMLElement).querySelector('a');
       expect(lastTemplateContext?.runtimeContext?.record?.hasEditAccess).toBe(hasEditAccess);
       expect(!!link).toBe(hasEditAccess === true);
@@ -109,33 +147,58 @@ describe('ContentComponent', () => {
   async function createPeopleSummary(refreshValue?: Promise<string>) {
     const template = '{{formData.person}}';
     let contentReady!: () => void;
-    const ready = new Promise<void>(resolve => { contentReady = resolve; });
+    const ready = new Promise<void>(resolve => {
+      contentReady = resolve;
+    });
     const render = jasmine.createSpy('render').and.callFake((_key, path, context) => {
       if (path[0] === 'behaviours') return refreshValue;
       const output = handlebarsCompile(template)(context);
       if (context.formData?.person === 'before') contentReady();
       return output;
     });
-    const config: FormConfigFrame = { name: 'testing', behaviours: refreshValue ? [{
-      name: 'refresh-person', condition: '/refresh::field.value.changed', conditionKind: 'jsonpointer', runOnFormReady: false,
-      processors: [{ type: 'jsonataTransform', config: { hasTemplate: true } }],
-      actions: [
-        { type: 'setValue', config: { fieldPath: '/person' } },
-        { type: 'emitEvent', config: { eventType: 'field.value.changed', fieldId: '/person', sourceId: '*' } }
-      ]
-    }] : [], componentDefinitions: [
-      { name: 'refresh', component: { class: 'PublishDataLocationRefreshComponent' } },
-      { name: 'summary', component: { class: 'ContentComponent', config: { content: {}, template } } },
-      { name: 'person', component: { class: 'SimpleInputComponent', config: { type: 'hidden' } },
-        model: { class: 'SimpleInputModel', config: { value: 'before' } } }
-    ] };
-    const assets: DynamicAssetOptions = { entries: [{
-      urlKeyStart: 'http://localhost/default/rdmp/dynamicAsset/formCompiledItems/rdmp/oid-generated-', callable: render
-    }] };
+    const config: FormConfigFrame = {
+      name: 'testing',
+      behaviours: refreshValue
+        ? [
+            {
+              name: 'refresh-person',
+              condition: '/refresh::field.value.changed',
+              conditionKind: 'jsonpointer',
+              runOnFormReady: false,
+              processors: [{ type: 'jsonataTransform', config: { hasTemplate: true } }],
+              actions: [
+                { type: 'setValue', config: { fieldPath: '/person' } },
+                { type: 'emitEvent', config: { eventType: 'field.value.changed', fieldId: '/person', sourceId: '*' } },
+              ],
+            },
+          ]
+        : [],
+      componentDefinitions: [
+        { name: 'refresh', component: { class: 'PublishDataLocationRefreshComponent' } },
+        { name: 'summary', component: { class: 'ContentComponent', config: { content: {}, template } } },
+        {
+          name: 'person',
+          component: { class: 'SimpleInputComponent', config: { type: 'hidden' } },
+          model: { class: 'SimpleInputModel', config: { value: 'before' } },
+        },
+      ],
+    };
+    const assets: DynamicAssetOptions = {
+      entries: [
+        {
+          urlKeyStart: 'http://localhost/default/rdmp/dynamicAsset/formCompiledItems/rdmp/oid-generated-',
+          callable: render,
+        },
+      ],
+    };
     const result = await createFormAndWaitForReady(config, undefined, undefined, assets);
     await ready;
-    return { ...result, render, control: result.formComponent.form!.get('person')!,
-      content: result.fixture.debugElement.query(By.directive(ContentComponent)).componentInstance as ContentComponent };
+    return {
+      ...result,
+      render,
+      control: result.formComponent.form!.get('person')!,
+      content: result.fixture.debugElement.query(By.directive(ContentComponent)).componentInstance as ContentComponent,
+    };
   }
 
   it('refreshes asynchronously populated content without requiring a root value-change event', async () => {
@@ -163,19 +226,32 @@ describe('ContentComponent', () => {
       const rootChanged = jasmine.createSpy('rootChanged');
       const sub = formComponent.form!.valueChanges.subscribe(rootChanged);
       const context: BehaviourActionExecutionContext = {
-        behaviourIndex: 0, behaviourChain: [0], actionIndex: 0, listName: 'actions',
-        eventBus: TestBed.inject(FormComponentEventBus), logger: TestBed.inject(LoggerService),
-        fieldResolverContext: { formComponent }, getLogicalFieldEntry: () => undefined
+        behaviourIndex: 0,
+        behaviourChain: [0],
+        actionIndex: 0,
+        listName: 'actions',
+        eventBus: TestBed.inject(FormComponentEventBus),
+        logger: TestBed.inject(LoggerService),
+        fieldResolverContext: { formComponent },
+        getLogicalFieldEntry: () => undefined,
       };
       const pipeline: BehaviourPipelineContext = {
-        value: 'behaviour <value>', event: undefined, formData: {}, requestParams: {}, runtimeContext: {}
+        value: 'behaviour <value>',
+        event: undefined,
+        formData: {},
+        requestParams: {},
+        runtimeContext: {},
       };
       void executeBehaviourAction({ type: 'setValue', config: { fieldPath: '/person' } }, pipeline, context);
       flushMicrotasks();
       expect(formComponent.form!.get('person')!.value).toBe('behaviour <value>');
       expect(content.content).toBe('before');
       expect(rootChanged).not.toHaveBeenCalled();
-      void executeBehaviourAction({ type: 'emitEvent', config: { eventType: 'field.value.changed', fieldId: '/person', sourceId: '*' } }, pipeline, context);
+      void executeBehaviourAction(
+        { type: 'emitEvent', config: { eventType: 'field.value.changed', fieldId: '/person', sourceId: '*' } },
+        pipeline,
+        context
+      );
       flushMicrotasks();
       tick(0);
       fixture.detectChanges();
@@ -211,10 +287,15 @@ describe('ContentComponent', () => {
       control.setValue('silent value', { emitEvent: false, onlySelf: true });
       // Custom publishers must identify their owning form; field IDs alone are not unique.
       bus.publish(createFieldValueChangedEvent({ fieldId: '/person', sourceId: '*', value: control.value }));
-      bus.publish(createFieldValueChangedEvent({
-        fieldId: '/person', sourceId: '*', value: control.value,
-        formScopeId: formComponent.eventScopeId, isCurrent: () => false
-      }));
+      bus.publish(
+        createFieldValueChangedEvent({
+          fieldId: '/person',
+          sourceId: '*',
+          value: control.value,
+          formScopeId: formComponent.eventScopeId,
+          isCurrent: () => false,
+        })
+      );
       tick(0);
       expect(render).not.toHaveBeenCalled();
       expect(content.content).toBe('before');
@@ -223,9 +304,12 @@ describe('ContentComponent', () => {
 
   it('refreshes content after an asynchronous refresh behaviour finishes its silent write', async () => {
     let complete!: (value: string) => void;
-    const value = new Promise<string>(resolve => { complete = resolve; });
+    const value = new Promise<string>(resolve => {
+      complete = resolve;
+    });
     const { fixture, formComponent, content } = await createPeopleSummary(value);
-    const refresh = fixture.debugElement.query(By.directive(PublishDataLocationRefreshComponent)).componentInstance as PublishDataLocationRefreshComponent;
+    const refresh = fixture.debugElement.query(By.directive(PublishDataLocationRefreshComponent))
+      .componentInstance as PublishDataLocationRefreshComponent;
     fakeAsync(() => {
       const rootChanged = jasmine.createSpy('rootChanged');
       const sub = formComponent.form!.valueChanges.subscribe(rootChanged);
@@ -246,9 +330,15 @@ describe('ContentComponent', () => {
     const { fixture, formComponent, control, content, render } = await createPeopleSummary();
     fakeAsync(() => {
       const bus = TestBed.inject(FormComponentEventBus);
-      const publish = (formScopeId: string) => bus.publish(createFieldValueChangedEvent({
-        fieldId: '/person', sourceId: '*', value: control.value, formScopeId
-      }));
+      const publish = (formScopeId: string) =>
+        bus.publish(
+          createFieldValueChangedEvent({
+            fieldId: '/person',
+            sourceId: '*',
+            value: control.value,
+            formScopeId,
+          })
+        );
       render.calls.reset();
       control.setValue('after', { emitEvent: false, onlySelf: true });
       publish('another-form');
@@ -270,12 +360,23 @@ describe('ContentComponent', () => {
   });
 
   it('awaits explicit content refresh without a form control change', async () => {
-    const config: FormConfigFrame = { name: 'testing', componentDefinitions: [{ name: 'content',
-      component: { class: 'ContentComponent', config: { content: 'before', template: '{{content}}' } } }] };
-    const assets: DynamicAssetOptions = { entries: [{
-      urlKeyStart: 'http://localhost/default/rdmp/dynamicAsset/formCompiledItems/rdmp/oid-generated-',
-      callable: (_key, _path, context) => handlebarsCompile('{{content}}')(context),
-    }] };
+    const config: FormConfigFrame = {
+      name: 'testing',
+      componentDefinitions: [
+        {
+          name: 'content',
+          component: { class: 'ContentComponent', config: { content: 'before', template: '{{content}}' } },
+        },
+      ],
+    };
+    const assets: DynamicAssetOptions = {
+      entries: [
+        {
+          urlKeyStart: 'http://localhost/default/rdmp/dynamicAsset/formCompiledItems/rdmp/oid-generated-',
+          callable: (_key, _path, context) => handlebarsCompile('{{content}}')(context),
+        },
+      ],
+    };
     const { fixture } = await createFormAndWaitForReady(config, undefined, undefined, assets);
     const component = fixture.debugElement.query(By.directive(ContentComponent)).componentInstance as ContentComponent;
     (component.componentDefinition!.config as { content: string }).content = 'after';
@@ -299,16 +400,25 @@ describe('ContentComponent', () => {
   function createMarkdownContent(template = '{{{markdownToHtml content outputFormat}}}') {
     const fixture = TestBed.createComponent(ContentComponent);
     const component = fixture.componentInstance;
-    component.componentDefinition = { class: 'ContentComponent', config: {
-      content: '**first**', outputFormat: 'markdown', template,
-    } };
+    component.componentDefinition = {
+      class: 'ContentComponent',
+      config: {
+        content: '**first**',
+        outputFormat: 'markdown',
+        template,
+      },
+    };
     const spec = new Function('return ' + handlebarsPrecompile(template))();
-    const evaluate = jasmine.createSpy('evaluate').and.callFake((_key, context, extra) =>
-      extra.libraries.handlebars(spec)(context));
+    const evaluate = jasmine
+      .createSpy('evaluate')
+      .and.callFake((_key, context, extra) => extra.libraries.handlebars(spec)(context));
     const form = new FormGroup({ description: new FormControl('**initial**') });
     const formComponent = {
-      getRecordCompiledItems: async () => ({ evaluate }), form, formConfigMeta: {},
-      getExpressionRuntimeContext: () => ({}), requestParams: () => ({}),
+      getRecordCompiledItems: async () => ({ evaluate }),
+      form,
+      formConfigMeta: {},
+      getExpressionRuntimeContext: () => ({}),
+      requestParams: () => ({}),
       trimmedParams: { oid: () => 'oid', branding: () => 'default', portal: () => 'rdmp' },
     };
     Object.defineProperty(component, 'getFormComponent', { get: () => formComponent });
@@ -318,7 +428,7 @@ describe('ContentComponent', () => {
 
   it('keeps initial content blank and busy until the parser is ready, then renders HTML', async () => {
     let ready!: () => void;
-    mockHandlebarsTemplateService.prepareTemplates.and.returnValue(new Promise<void>(resolve => ready = resolve));
+    mockHandlebarsTemplateService.prepareTemplates.and.returnValue(new Promise<void>(resolve => (ready = resolve)));
     const { component, evaluate, fixture } = createMarkdownContent();
     const initialisation = (component as any).initData();
     expect(component.isContentLoading()).toBeTrue();
@@ -359,7 +469,7 @@ describe('ContentComponent', () => {
 
   it('does not render or subscribe after destruction during a pending parser load', async () => {
     let ready!: () => void;
-    mockHandlebarsTemplateService.prepareTemplates.and.returnValue(new Promise<void>(resolve => ready = resolve));
+    mockHandlebarsTemplateService.prepareTemplates.and.returnValue(new Promise<void>(resolve => (ready = resolve)));
     const { component, fixture, evaluate } = createMarkdownContent();
     const initialisation = (component as any).initData();
     fixture.destroy();
@@ -371,7 +481,7 @@ describe('ContentComponent', () => {
 
   it('does not replace newer content when an older preparation completes later', async () => {
     let ready!: () => void;
-    mockHandlebarsTemplateService.prepareTemplates.and.returnValue(new Promise<void>(resolve => ready = resolve));
+    mockHandlebarsTemplateService.prepareTemplates.and.returnValue(new Promise<void>(resolve => (ready = resolve)));
     const { component, evaluate } = createMarkdownContent();
     const olderInitialisation = (component as any).initData();
     component.componentDefinition = { class: 'ContentComponent', config: { content: 'Newer content' } };
@@ -390,7 +500,7 @@ describe('ContentComponent', () => {
       defaultComponentConfig: {
         defaultComponentCssClasses: 'row',
       },
-      editCssClasses: "redbox-form form",
+      editCssClasses: 'redbox-form form',
       componentDefinitions: [
         {
           name: 'text_1_event',
@@ -398,16 +508,20 @@ describe('ContentComponent', () => {
             class: 'ContentComponent',
             config: {
               content: 'My first text block component!!!',
-              template: '<h3>{{content}}</h3>'
-            }
-          }
-        }
-      ]
+              template: '<h3>{{content}}</h3>',
+            },
+          },
+        },
+      ],
     };
 
     // act
-    const {fixture, formComponent} = await createFormAndWaitForReady(
-      formConfig, undefined, undefined, dynamicAssetOptions);
+    const { fixture, formComponent } = await createFormAndWaitForReady(
+      formConfig,
+      undefined,
+      undefined,
+      dynamicAssetOptions
+    );
 
     // assert
     expect(utilityService.getDynamicImport).toHaveBeenCalled();
@@ -429,15 +543,14 @@ describe('ContentComponent', () => {
               class: 'ContentComponent',
               config: {
                 content,
-                template: '<h3>{{content}}</h3>'
-              }
-            }
-          }
-        ]
+                template: '<h3>{{content}}</h3>',
+              },
+            },
+          },
+        ],
       };
 
-      const {fixture} = await createFormAndWaitForReady(
-        formConfig, undefined, undefined, dynamicAssetOptions);
+      const { fixture } = await createFormAndWaitForReady(formConfig, undefined, undefined, dynamicAssetOptions);
 
       expect(lastTemplateContext?.content).toBe(content);
       expect(fixture.nativeElement.querySelector('h3')?.textContent).toBe(String(content));
@@ -451,24 +564,24 @@ describe('ContentComponent', () => {
       defaultComponentConfig: {
         defaultComponentCssClasses: 'row',
       },
-      editCssClasses: "redbox-form form",
+      editCssClasses: 'redbox-form form',
       componentDefinitions: [
         {
           name: 'markdown_content',
           component: {
             class: 'ContentComponent',
             config: {
-              content: '## Hi **How does this render**\n\n| a | b | c |\n| --- | --- | --- |\n| and | not | something |',
+              content:
+                '## Hi **How does this render**\n\n| a | b | c |\n| --- | --- | --- |\n| and | not | something |',
               outputFormat: 'markdown',
-              template: '{{{markdownToHtml content outputFormat}}}'
-            }
-          }
-        }
-      ]
+              template: '{{{markdownToHtml content outputFormat}}}',
+            },
+          },
+        },
+      ],
     };
 
-    const {fixture} = await createFormAndWaitForReady(
-      formConfig, undefined, undefined, dynamicAssetOptions);
+    const { fixture } = await createFormAndWaitForReady(formConfig, undefined, undefined, dynamicAssetOptions);
 
     const compiled = fixture.nativeElement as HTMLElement;
     expect(lastTemplateContext?.outputFormat).toEqual('markdown');
@@ -485,7 +598,7 @@ describe('ContentComponent', () => {
       defaultComponentConfig: {
         defaultComponentCssClasses: 'row',
       },
-      editCssClasses: "redbox-form form",
+      editCssClasses: 'redbox-form form',
       componentDefinitions: [
         {
           name: 'text_1_event',
@@ -493,16 +606,20 @@ describe('ContentComponent', () => {
             class: 'ContentComponent',
             config: {
               content: '@dmpt-project-title',
-              contentIsTranslationCode: false
-            } as any
-          }
-        }
-      ]
+              contentIsTranslationCode: false,
+            } as any,
+          },
+        },
+      ],
     };
 
     // act
-    const {fixture} = await createFormAndWaitForReady(
-      formConfig, { editMode: true } as any, undefined, dynamicAssetOptions);
+    const { fixture } = await createFormAndWaitForReady(
+      formConfig,
+      { editMode: true } as any,
+      undefined,
+      dynamicAssetOptions
+    );
 
     // assert
     const compiled = fixture.nativeElement as HTMLElement;
@@ -518,7 +635,7 @@ describe('ContentComponent', () => {
       defaultComponentConfig: {
         defaultComponentCssClasses: 'row',
       },
-      editCssClasses: "redbox-form form",
+      editCssClasses: 'redbox-form form',
       componentDefinitions: [
         {
           name: 'text_1_event',
@@ -526,16 +643,15 @@ describe('ContentComponent', () => {
             class: 'ContentComponent',
             config: {
               content: '@dmpt-project-title',
-              contentIsTranslationCode: true
-            } as any
-          }
-        }
-      ]
+              contentIsTranslationCode: true,
+            } as any,
+          },
+        },
+      ],
     };
 
     // act
-    const {fixture} = await createFormAndWaitForReady(
-      formConfig, undefined, undefined, dynamicAssetOptions);
+    const { fixture } = await createFormAndWaitForReady(formConfig, undefined, undefined, dynamicAssetOptions);
 
     // assert
     const compiled = fixture.nativeElement as HTMLElement;
@@ -550,7 +666,7 @@ describe('ContentComponent', () => {
       defaultComponentConfig: {
         defaultComponentCssClasses: 'row',
       },
-      editCssClasses: "redbox-form form",
+      editCssClasses: 'redbox-form form',
       componentDefinitions: [
         {
           name: 'text_1_event',
@@ -559,14 +675,14 @@ describe('ContentComponent', () => {
             config: {
               content: '@html-like-plain',
               contentIsTranslationCode: true,
-              translationContentFormat: 'plain'
-            } as any
-          }
-        }
-      ]
+              translationContentFormat: 'plain',
+            } as any,
+          },
+        },
+      ],
     };
 
-    const {fixture} = await createFormAndWaitForReady(formConfig);
+    const { fixture } = await createFormAndWaitForReady(formConfig);
 
     const compiled = fixture.nativeElement as HTMLElement;
     const element = compiled.querySelector('span') as HTMLSpanElement;
@@ -581,7 +697,7 @@ describe('ContentComponent', () => {
       defaultComponentConfig: {
         defaultComponentCssClasses: 'row',
       },
-      editCssClasses: "redbox-form form",
+      editCssClasses: 'redbox-form form',
       componentDefinitions: [
         {
           name: 'text_1_event',
@@ -590,14 +706,14 @@ describe('ContentComponent', () => {
             config: {
               content: '@html-content',
               contentIsTranslationCode: true,
-              translationContentFormat: 'html'
-            } as any
-          }
-        }
-      ]
+              translationContentFormat: 'html',
+            } as any,
+          },
+        },
+      ],
     };
 
-    const {fixture} = await createFormAndWaitForReady(formConfig);
+    const { fixture } = await createFormAndWaitForReady(formConfig);
 
     const compiled = fixture.nativeElement as HTMLElement;
     const element = compiled.querySelector('span') as HTMLSpanElement;
@@ -612,7 +728,7 @@ describe('ContentComponent', () => {
       defaultComponentConfig: {
         defaultComponentCssClasses: 'row',
       },
-      editCssClasses: "redbox-form form",
+      editCssClasses: 'redbox-form form',
       componentDefinitions: [
         {
           name: 'text_1_event',
@@ -620,15 +736,14 @@ describe('ContentComponent', () => {
             class: 'ContentComponent',
             config: {
               content: 'USE_TRANSLATION_TEMPLATE',
-              template: '{{t "@dmpt-project-title"}}'
-            }
-          }
-        }
-      ]
+              template: '{{t "@dmpt-project-title"}}',
+            },
+          },
+        },
+      ],
     };
 
-    const {fixture} = await createFormAndWaitForReady(
-      formConfig, undefined, undefined, dynamicAssetOptions);
+    const { fixture } = await createFormAndWaitForReady(formConfig, undefined, undefined, dynamicAssetOptions);
     const compiled = fixture.nativeElement as HTMLElement;
     const element = compiled.querySelector('span');
     expect((element as HTMLSpanElement)?.textContent).toEqual('Project name');
@@ -643,7 +758,7 @@ describe('ContentComponent', () => {
       defaultComponentConfig: {
         defaultComponentCssClasses: 'row',
       },
-      editCssClasses: "redbox-form form",
+      editCssClasses: 'redbox-form form',
       componentDefinitions: [
         {
           name: 'text_1_event',
@@ -651,18 +766,16 @@ describe('ContentComponent', () => {
             class: 'ContentComponent',
             config: {
               content: 'USE_MISSING_TRANSLATION_TEMPLATE',
-              template: '{{t "@missing.translation.key"}}'
-            }
-          }
-        }
-      ]
+              template: '{{t "@missing.translation.key"}}',
+            },
+          },
+        },
+      ],
     };
 
-    const {fixture} = await createFormAndWaitForReady(
-      formConfig, undefined, undefined, dynamicAssetOptions);
+    const { fixture } = await createFormAndWaitForReady(formConfig, undefined, undefined, dynamicAssetOptions);
     const compiled = fixture.nativeElement as HTMLElement;
     const element = compiled.querySelector('span');
     expect((element as HTMLSpanElement)?.textContent).toEqual('@missing.translation.key');
   });
-
 });

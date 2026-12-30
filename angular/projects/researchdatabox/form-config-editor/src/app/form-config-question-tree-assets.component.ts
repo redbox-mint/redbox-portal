@@ -37,17 +37,32 @@ export class FormConfigQuestionTreeAssets {
   newLabel = '';
   problem = '';
 
-  get groups(): string[] { return Object.keys(this.copy.metadata); }
-  get selectedGroup(): string | undefined { return this.group ?? this.groups[0]; }
-  get allTags() { return Object.entries(this.copy.metadata[this.selectedGroup ?? ''] ?? {}); }
+  get groups(): string[] {
+    return Object.keys(this.copy.metadata);
+  }
+  get selectedGroup(): string | undefined {
+    return this.group ?? this.groups[0];
+  }
+  get allTags() {
+    return Object.entries(this.copy.metadata[this.selectedGroup ?? ''] ?? {});
+  }
   get tags() {
     const query = this.search.trim().toLocaleLowerCase();
-    return this.allTags.filter(([value, label]) =>
-      !query || [value, label ?? '', this.tree.tagLabel(this.selectedGroup!, value)].some(text => text.toLocaleLowerCase().includes(query)));
+    return this.allTags.filter(
+      ([value, label]) =>
+        !query ||
+        [value, label ?? '', this.tree.tagLabel(this.selectedGroup!, value)].some(text =>
+          text.toLocaleLowerCase().includes(query)
+        )
+    );
   }
 
-  uses(value: string, group?: string) { return treeUsage(this.copy.config, group, value); }
-  expanded(value: string, group?: string) { return this.using?.value === value && this.using.group === group; }
+  uses(value: string, group?: string) {
+    return treeUsage(this.copy.config, group, value);
+  }
+  expanded(value: string, group?: string) {
+    return this.using?.value === value && this.using.group === group;
+  }
 
   toggleUse(value: string, group?: string): void {
     this.using = this.expanded(value, group) ? undefined : { value, group };
@@ -56,7 +71,9 @@ export class FormConfigQuestionTreeAssets {
   move(index: number, delta: number): void {
     const outcome = this.copy.outcomes[index];
     if (!moveTreeItem(this.copy.outcomes, index, index + delta)) return;
-    this.edited.emit(this.tree.outcomeLabel(outcome.value, outcome.label) + ' moved to position ' + (index + delta + 1) + '.');
+    this.edited.emit(
+      this.tree.outcomeLabel(outcome.value, outcome.label) + ' moved to position ' + (index + delta + 1) + '.'
+    );
     this.focus('qt-outcome-' + (index + delta) + (delta < 0 ? '-up' : '-down'));
   }
 
@@ -80,8 +97,10 @@ export class FormConfigQuestionTreeAssets {
     if (!this.editing) return;
     const edit = this.editing;
     this.editing = undefined;
-    const row = edit.group === undefined ? this.copy.outcomes.findIndex(item => item.value === edit.value) :
-      this.tags.findIndex(tag => tag[0] === edit.value);
+    const row =
+      edit.group === undefined
+        ? this.copy.outcomes.findIndex(item => item.value === edit.value)
+        : this.tags.findIndex(tag => tag[0] === edit.value);
     this.focus((edit.group === undefined ? 'qt-outcome-rename-' : 'qt-tag-rename-') + row);
   }
 
@@ -116,9 +135,13 @@ export class FormConfigQuestionTreeAssets {
     const group = this.selectedGroup;
     const value = this.newValue.trim();
     const label = this.newLabel;
-    const existing = kind === 'outcome' ? this.copy.outcomes.map(item => item.value) :
-      kind === 'group' ? this.groups : this.allTags.map(tag => tag[0]);
-    if (!value || existing.includes(value) || kind === 'tag' && !group) {
+    const existing =
+      kind === 'outcome'
+        ? this.copy.outcomes.map(item => item.value)
+        : kind === 'group'
+          ? this.groups
+          : this.allTags.map(tag => tag[0]);
+    if (!value || existing.includes(value) || (kind === 'tag' && !group)) {
       this.problem = 'Enter a unique stored value.';
       return;
     }
@@ -126,13 +149,17 @@ export class FormConfigQuestionTreeAssets {
       (this.copy.config.availableOutcomes ??= []).push({ value, ...(label.trim() ? { label } : {}) });
       this.edited.emit('Outcome added at the highest priority.');
     } else if (kind === 'group') {
-      const metadata = this.copy.config.availableMeta ??= {};
+      const metadata = (this.copy.config.availableMeta ??= {});
       Object.defineProperty(metadata, value, { value: {}, enumerable: true, configurable: true, writable: true });
       this.group = value;
       this.edited.emit('Metadata group added.');
     } else {
-      Object.defineProperty(this.copy.metadata[group!], value,
-        { value: label.trim() ? label : null, enumerable: true, configurable: true, writable: true });
+      Object.defineProperty(this.copy.metadata[group!], value, {
+        value: label.trim() ? label : null,
+        enumerable: true,
+        configurable: true,
+        writable: true,
+      });
       this.search = '';
       this.edited.emit('Tag added.');
     }

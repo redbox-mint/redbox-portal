@@ -8,8 +8,13 @@ describe('AppConfigService integration connection test', () => {
     const result = { ok: true, status: 'ok', latencyMs: 230, message: 'Connection OK' };
     const post = jasmine.createSpy('post').and.returnValue(of(result));
     const service = new AppConfigService(
-      { post } as unknown as HttpClient, '', { waitForDependencies: async () => {} } as any,
-      { waitForInit: async () => {}, getConfig: async () => ({ baseUrl: '', branding: 'test-brand', portal: 'rdmp', csrfToken: 'session-csrf' }) } as any,
+      { post } as unknown as HttpClient,
+      '',
+      { waitForDependencies: async () => {} } as any,
+      {
+        waitForInit: async () => {},
+        getConfig: async () => ({ baseUrl: '', branding: 'test-brand', portal: 'rdmp', csrfToken: 'session-csrf' }),
+      } as any,
       {} as any
     );
     await service.waitForInit();

@@ -9,14 +9,20 @@ describe('AdminOverflowDirective', () => {
   let directive: AdminOverflowDirective;
   beforeEach(() => {
     host = document.createElement('div');
-    host.innerHTML = '<details open><summary>Actions</summary><div><button><span>Delete</span></button></div></details>';
+    host.innerHTML =
+      '<details open><summary>Actions</summary><div><button><span>Delete</span></button></div></details>';
     document.body.append(host);
     menu = host.querySelector('details')!;
     directive = new AdminOverflowDirective(new ElementRef(menu));
     directive.ngOnInit();
-    menu.addEventListener('keydown', event => { if (event.key === 'Escape') directive.onEscape(event); });
+    menu.addEventListener('keydown', event => {
+      if (event.key === 'Escape') directive.onEscape(event);
+    });
   });
-  afterEach(() => { directive.ngOnDestroy(); host.remove(); });
+  afterEach(() => {
+    directive.ngOnDestroy();
+    host.remove();
+  });
 
   it('closes on Escape, returns focus to the summary and consumes the event', () => {
     menu.querySelector('button')!.focus();
@@ -44,7 +50,9 @@ describe('AdminOverflowDirective', () => {
     menu.querySelector('button')!.focus();
     menu.querySelector('span')!.click();
     expect(menu.open).toBeFalse();
-    modal.ngOnDestroy(); dialog.remove(); tick();
+    modal.ngOnDestroy();
+    dialog.remove();
+    tick();
     expect(document.activeElement).toBe(menu.querySelector('summary'));
   }));
 

@@ -34,7 +34,10 @@ describe('applyExpressionTarget', () => {
         formControl: new FormControl<unknown>('initial'),
         setDisabled: jasmine.createSpy('setDisabled'),
       },
-      component: { setProperty: jasmine.createSpy('componentSetProperty'), setRuntimeReadonly: jasmine.createSpy('setRuntimeReadonly') },
+      component: {
+        setProperty: jasmine.createSpy('componentSetProperty'),
+        setRuntimeReadonly: jasmine.createSpy('setRuntimeReadonly'),
+      },
       layout: { setProperty: jasmine.createSpy('layoutSetProperty') },
     } as any;
   });
@@ -50,8 +53,12 @@ describe('applyExpressionTarget', () => {
   it('prevents a superseded asynchronous custom setter from overwriting a newer value', async () => {
     let current = true;
     let release!: () => void;
-    const gate = new Promise<void>(resolve => { release = resolve; });
-    const control = host.model.formControl as FormControl & { setCustomValue?: (value: unknown, options?: any) => Promise<void> };
+    const gate = new Promise<void>(resolve => {
+      release = resolve;
+    });
+    const control = host.model.formControl as FormControl & {
+      setCustomValue?: (value: unknown, options?: any) => Promise<void>;
+    };
     control.setCustomValue = async (value, options) => {
       await gate;
       control.setValue(value, options);
@@ -88,8 +95,11 @@ describe('applyExpressionTarget', () => {
 
   it('does not restart asynchronous validation to notify dependants', async () => {
     let completeValidation!: (errors: null) => void;
-    const validate = jasmine.createSpy('async validator').and.callFake(() =>
-      new Promise<null>(resolve => { completeValidation = resolve; })
+    const validate = jasmine.createSpy('async validator').and.callFake(
+      () =>
+        new Promise<null>(resolve => {
+          completeValidation = resolve;
+        })
     );
     const parent = new FormGroup({ field: host.model.formControl });
     const statuses: string[] = [];
@@ -192,12 +202,7 @@ describe('applyExpressionTarget', () => {
   });
 
   it('publishes a validation-groups change request for valid values', async () => {
-    await applyExpressionTarget(
-      'form.enabledValidationGroups',
-      { groups: { include: ['minimal'] } },
-      host,
-      ctx
-    );
+    await applyExpressionTarget('form.enabledValidationGroups', { groups: { include: ['minimal'] } }, host, ctx);
 
     expect(eventBus.publish).toHaveBeenCalledWith(
       jasmine.objectContaining({

@@ -12,7 +12,7 @@ import { FormComponentEventBaseConsumer } from './form-component-base-event-cons
 import { FormComponentEventBindingOptions } from './form-component-base-event-producer-consumer';
 import { FormExpressionsConfigFrame } from '@researchdatabox/sails-ng-common';
 import { setControlValue } from '../custom-set-value.control';
-import {FormFieldModel} from "@researchdatabox/portal-ng-common";
+import { FormFieldModel } from '@researchdatabox/portal-ng-common';
 
 /**
  * Consumes `field.item.selected` events from the `FormComponentEventBus`.
@@ -65,18 +65,24 @@ export class FormComponentItemSelectEventConsumer extends FormComponentEventBase
     }
 
     // Model is optional for some components
-    const model:  FormFieldModel<unknown> | undefined = options.definition?.model ?? options.component?.model;
+    const model: FormFieldModel<unknown> | undefined = options.definition?.model ?? options.component?.model;
     if (!model || !model?.formControl) {
-      this.logDebug(`FormComponentItemSelectEventConsumer: No model or no form control found for component '${options.component?.formFieldConfigName()}'. Item select may or may not be properly consumed.`, options.definition);
+      this.logDebug(
+        `FormComponentItemSelectEventConsumer: No model or no form control found for component '${options.component?.formFieldConfigName()}'. Item select may or may not be properly consumed.`,
+        options.definition
+      );
     } else {
       this.model = model;
       // A reset can occur after the silent write but before its awaited setter
       // completes. Loaded values must retain their pristine/untouched state.
-      this.subscriptions.set('model.reset', model.formControl.events.subscribe(event => {
-        if (event instanceof FormResetEvent) {
-          this.selectionRevision += 1;
-        }
-      }));
+      this.subscriptions.set(
+        'model.reset',
+        model.formControl.events.subscribe(event => {
+          if (event instanceof FormResetEvent) {
+            this.selectionRevision += 1;
+          }
+        })
+      );
     }
 
     const sub = this.eventBus

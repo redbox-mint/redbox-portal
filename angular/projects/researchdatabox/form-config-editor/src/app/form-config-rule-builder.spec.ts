@@ -15,10 +15,15 @@ describe('calculation dependencies', () => {
       component: { class: 'SimpleInputComponent' },
       expressions: [{ name: 'calculate-' + name, config: { target: 'model.value' } }],
     });
-    const nodes = outline([{
-      name: 'section',
-      component: { class: 'TabContentComponent', config: { componentDefinitions: [calculated('one'), calculated('two')] } },
-    }]);
+    const nodes = outline([
+      {
+        name: 'section',
+        component: {
+          class: 'TabContentComponent',
+          config: { componentDefinitions: [calculated('one'), calculated('two')] },
+        },
+      },
+    ]);
     const [one, two] = nodes[0].children.map(node => node.pointer);
     const reader = (pointer: string) => `${pointer}/expressions/0`;
 
@@ -34,17 +39,30 @@ describe('Required condition reuse', () => {
       { name: 'source', component: { class: 'SimpleInputComponent' }, model: { class: 'SimpleInputModel' } },
       { name: 'target', component: { class: 'SimpleInputComponent' } },
     ]);
-    TestBed.configureTestingModule({ providers: [
-      { provide: FormConfigRuleChoices, useValue: { choices: () => [], vocabularyChoices: () => undefined } },
-    ] });
+    TestBed.configureTestingModule({
+      providers: [
+        { provide: FormConfigRuleChoices, useValue: { choices: () => [], vocabularyChoices: () => undefined } },
+      ],
+    });
     const control = TestBed.runInInjectionContext(() => new FormConfigRequiredCondition());
-    control.editor = { allNodes: nodes, mode: 'edit', role: 'Admin', additionalRoles: [], arrangementLabel: (node: typeof nodes[number]) => node.definition.name ?? '' } as unknown as typeof control.editor;
+    control.editor = {
+      allNodes: nodes,
+      mode: 'edit',
+      role: 'Admin',
+      additionalRoles: [],
+      arrangementLabel: (node: (typeof nodes)[number]) => node.definition.name ?? '',
+    } as unknown as typeof control.editor;
     control.node = nodes[1];
     control.rule = { class: 'required' };
     control.node.definition.expressions = generatedRulePair('hide-when', 'hide-when-source', [
       { path: ['source'], kind: 'string', comparison: 'is-not', answer: 'other' },
     ]).map(rule => ({ ...rule }));
-    expect(control.copy?.condition).toEqual({ sourcePath: ['source'], valueKind: 'string', operator: 'is', value: 'other' });
+    expect(control.copy?.condition).toEqual({
+      sourcePath: ['source'],
+      valueKind: 'string',
+      operator: 'is',
+      value: 'other',
+    });
     control.rule.requiredWhen = control.copy?.condition;
     expect(control.description).toBe('Required only when source is “other”.');
     expect(control.copy).toBeUndefined();
@@ -64,10 +82,21 @@ describe('legacy conditions', () => {
       { name: 'uon:physicalMaterialSources', component: { class: 'CheckboxInputComponent' } },
     ]);
     const captions = ['Involves physical materials', 'Physical material sources'];
-    const editor = { allNodes: nodes, arrangementLabel: (node: typeof nodes[number]) => captions[node.index], rules: undefined };
-    const formula = 'formData.`uon:involvesPhysicalMaterials` = "yes" and "other" in formData.`uon:physicalMaterialSources`';
-    const rule = { name: 'visibility', config: { target: 'field.visible', template: formula,
-      condition: '/mainTab/storage/uon:involvesPhysicalMaterials::field.value.changed' } };
+    const editor = {
+      allNodes: nodes,
+      arrangementLabel: (node: (typeof nodes)[number]) => captions[node.index],
+      rules: undefined,
+    };
+    const formula =
+      'formData.`uon:involvesPhysicalMaterials` = "yes" and "other" in formData.`uon:physicalMaterialSources`';
+    const rule = {
+      name: 'visibility',
+      config: {
+        target: 'field.visible',
+        template: formula,
+        condition: '/mainTab/storage/uon:involvesPhysicalMaterials::field.value.changed',
+      },
+    };
     expect(authoredRuleSummary(rule, editor).lead).toBe(
       'Show this field when Involves physical materials is Yes and Physical material sources includes Other. Otherwise, hide it.'
     );
@@ -77,21 +106,29 @@ describe('legacy conditions', () => {
 
 describe('rule builder carry-overs', () => {
   const source = (name: string, mode: 'edit' | 'view' = 'edit'): Definition => ({
-    name, component: { class: 'SimpleInputComponent', config: { label: 'Funding body' } },
-    model: { class: 'SimpleInputModel' }, constraints: { allowModes: [mode] },
+    name,
+    component: { class: 'SimpleInputComponent', config: { label: 'Funding body' } },
+    model: { class: 'SimpleInputModel' },
+    constraints: { allowModes: [mode] },
   });
 
   function builder(definitions: Definition[]) {
-    TestBed.configureTestingModule({ providers: [
-      { provide: FormConfigApiService, useValue: {} },
-      { provide: FormConfigRuleChoices, useValue: { choices: () => [], vocabularyChoices: () => undefined } },
-    ] });
+    TestBed.configureTestingModule({
+      providers: [
+        { provide: FormConfigApiService, useValue: {} },
+        { provide: FormConfigRuleChoices, useValue: { choices: () => [], vocabularyChoices: () => undefined } },
+      ],
+    });
     const fixture = TestBed.createComponent(FormConfigRuleBuilder);
     const component = fixture.componentInstance;
     const allNodes = outline(definitions);
     component.editor = {
-      allNodes, mode: 'edit', role: 'Researcher', additionalRoles: [],
-      arrangementLabel: (node: typeof allNodes[number]) => node.definition.component.config?.label ?? node.definition.name ?? '',
+      allNodes,
+      mode: 'edit',
+      role: 'Researcher',
+      additionalRoles: [],
+      arrangementLabel: (node: (typeof allNodes)[number]) =>
+        node.definition.component.config?.label ?? node.definition.name ?? '',
       visibilityLocation: () => 'Financial details / Funding body',
       visibilityCounterparts: () => [{ node: allNodes[1], mode: 'view', rules: '' }],
     } as unknown as typeof component.editor;
@@ -103,8 +140,9 @@ describe('rule builder carry-overs', () => {
   it('omits an unavailable View-only row while retaining an already selected source and reason', () => {
     const { component, allNodes } = builder([source('editFunding'), source('viewFunding', 'view'), source('target')]);
     component.conditions = [{ source: allNodes[1], comparison: 'is', answer: 'ARC' }];
-    expect(component.sourceOptions('funding body').groups.flatMap(group => group.entries.map(entry => entry.name)))
-      .not.toContain(allNodes[1].pointer);
+    expect(
+      component.sourceOptions('funding body').groups.flatMap(group => group.entries.map(entry => entry.name))
+    ).not.toContain(allNodes[1].pointer);
     expect(component.conditions[0].source).toBe(allNodes[1]);
     expect(component.unavailable(allNodes[1])).toBe('Unavailable in this mode or role');
   });
@@ -123,7 +161,8 @@ describe('rule builder carry-overs', () => {
       ruleTest({ path: ['second'], kind: 'string', comparison: 'is-not', answer: '02' }),
     ].join(' and ');
     expect(advance).toHaveBeenCalledOnceWith({
-      name: '', config: { conditionKind: 'jsonata', target: 'field.visible', condition, template: 'true', runOnFormReady: true },
+      name: '',
+      config: { conditionKind: 'jsonata', target: 'field.visible', condition, template: 'true', runOnFormReady: true },
     });
   });
 
@@ -131,7 +170,8 @@ describe('rule builder carry-overs', () => {
     const { component, allNodes } = builder([source('funding'), source('funding', 'view')]);
     component.node = allNodes[0];
     expect(component.pairedWriteLocations).toEqual([
-      'Financial details / Funding body (Edit version)', 'Financial details / Funding body (View version)',
+      'Financial details / Funding body (Edit version)',
+      'Financial details / Funding body (View version)',
     ]);
   });
 });

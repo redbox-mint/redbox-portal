@@ -1,7 +1,17 @@
 import { Component, Input, OnChanges } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import type { Node } from './form-config-draft';
-import { canKeepHiddenNumber, pairEdit, repeatableModeIssue, splitModePair, standardView, unlinkModeIssue, viewDisplays, viewRemovalSettings, type ViewDisplay } from './form-config-mode-pair';
+import {
+  canKeepHiddenNumber,
+  pairEdit,
+  repeatableModeIssue,
+  splitModePair,
+  standardView,
+  unlinkModeIssue,
+  viewDisplays,
+  viewRemovalSettings,
+  type ViewDisplay,
+} from './form-config-mode-pair';
 import { FormConfigReviewedEdit } from './form-config-reviewed-edit';
 
 @Component({
@@ -14,7 +24,10 @@ import { FormConfigReviewedEdit } from './form-config-reviewed-edit';
 export class FormConfigModePair extends FormConfigReviewedEdit implements OnChanges {
   @Input({ required: true }) node!: Node;
   get displays(): [ViewDisplay, string][] {
-    const options = Object.entries(viewDisplays).map(([key, display]): [ViewDisplay, string] => [key as ViewDisplay, display.label]);
+    const options = Object.entries(viewDisplays).map(([key, display]): [ViewDisplay, string] => [
+      key as ViewDisplay,
+      display.label,
+    ]);
     if (canKeepHiddenNumber(this.node.definition)) options.push(['hidden-number', 'Hidden number for PDF history']);
     return options;
   }
@@ -37,8 +50,10 @@ export class FormConfigModePair extends FormConfigReviewedEdit implements OnChan
   }
 
   get customView(): boolean {
-    return this.editor.visibilityMode(this.node.definition, this.node) === 'all' &&
-      this.node.definition.overrides?.formModeClasses?.view !== undefined;
+    return (
+      this.editor.visibilityMode(this.node.definition, this.node) === 'all' &&
+      this.node.definition.overrides?.formModeClasses?.view !== undefined
+    );
   }
   get canSplit(): boolean {
     const mode = this.editor.visibilityMode(this.node.definition, this.node);
@@ -47,15 +62,23 @@ export class FormConfigModePair extends FormConfigReviewedEdit implements OnChan
 
   inspectView(event: Event): void {
     const view = this.pair?.view ?? this.node;
-    const pointer = view.definition.overrides?.formModeClasses?.view !== undefined
-      ? view.pointer + '/overrides/formModeClasses/view' : view.pointer;
+    const pointer =
+      view.definition.overrides?.formModeClasses?.view !== undefined
+        ? view.pointer + '/overrides/formModeClasses/view'
+        : view.pointer;
     this.editor.openFormValue(pointer, event.currentTarget as HTMLButtonElement);
   }
   get repeatableIssue(): string | undefined {
     const pair = this.pair;
-    return repeatableModeIssue(this.node) || pair && (repeatableModeIssue(pair.edit) || repeatableModeIssue(pair.view) || unlinkModeIssue(pair.edit, pair.view));
+    return (
+      repeatableModeIssue(this.node) ||
+      (pair &&
+        (repeatableModeIssue(pair.edit) || repeatableModeIssue(pair.view) || unlinkModeIssue(pair.edit, pair.view)))
+    );
   }
-  get modeOverride(): boolean { return this.node.definition.overrides?.formModeClasses?.edit !== undefined; }
+  get modeOverride(): boolean {
+    return this.node.definition.overrides?.formModeClasses?.edit !== undefined;
+  }
   get standardIssue(): string {
     const pair = this.pair;
     const result = standardView(pair?.edit ?? this.node, pair?.view);
@@ -91,29 +114,46 @@ export class FormConfigModePair extends FormConfigReviewedEdit implements OnChan
   reviewSplit(): Promise<void> {
     const result = splitModePair(this.node, this.display);
     const project = (definition: Node['definition']) => this.editor.accessSummary({ ...this.node, definition });
-    return this.check(typeof result === 'string' ? result : pairEdit(this.editor.configuration, this.node, result.edit, {
-      insert: result.view, label: node => this.editor.arrangementLabel(node), sharedFields: this.editor.sharedFields, control: this.controlId, message: 'Split the field into Edit and View.',
-      summary: [
-        'Edit keeps the current field, its Rules and its field validators.',
-        this.display === 'hidden-number' ?
-          'View keeps the number hidden and available to PDF history. The field’s validators run in Edit only.' :
-          'View shows the same stored answer as ' + viewDisplays[this.display].label.toLowerCase() +
-            '. View keeps the field’s applicable visibility Rules.',
-        'Both versions keep the same answer path and role restrictions.',
-        'Edit. ' + project(result.edit),
-        ...(this.display === 'hidden-number' ? [] : ['View. ' + project(result.view)]),
-      ],
-    }));
+    return this.check(
+      typeof result === 'string'
+        ? result
+        : pairEdit(this.editor.configuration, this.node, result.edit, {
+            insert: result.view,
+            label: node => this.editor.arrangementLabel(node),
+            sharedFields: this.editor.sharedFields,
+            control: this.controlId,
+            message: 'Split the field into Edit and View.',
+            summary: [
+              'Edit keeps the current field, its Rules and its field validators.',
+              this.display === 'hidden-number'
+                ? 'View keeps the number hidden and available to PDF history. The field’s validators run in Edit only.'
+                : 'View shows the same stored answer as ' +
+                  viewDisplays[this.display].label.toLowerCase() +
+                  '. View keeps the field’s applicable visibility Rules.',
+              'Both versions keep the same answer path and role restrictions.',
+              'Edit. ' + project(result.edit),
+              ...(this.display === 'hidden-number' ? [] : ['View. ' + project(result.view)]),
+            ],
+          })
+    );
   }
 
   reviewUnlink(): Promise<void> {
     const pair = this.pair;
     const edit = pair?.edit ?? this.node;
     const next = this.after === 'standard' || !pair ? standardView(edit, pair?.view) : edit.definition;
-    return this.check(typeof next === 'string' ? next : pairEdit(this.editor.configuration, edit, next, {
-      view: pair?.view, label: node => this.editor.arrangementLabel(node), sharedFields: this.editor.sharedFields, control: this.controlId, message: 'Unlinked the separate View display.',
-      summary: [this.unlinkConsequence],
-    }));
+    return this.check(
+      typeof next === 'string'
+        ? next
+        : pairEdit(this.editor.configuration, edit, next, {
+            view: pair?.view,
+            label: node => this.editor.arrangementLabel(node),
+            sharedFields: this.editor.sharedFields,
+            control: this.controlId,
+            message: 'Unlinked the separate View display.',
+            summary: [this.unlinkConsequence],
+          })
+    );
   }
 
   protected afterApply(): void {}

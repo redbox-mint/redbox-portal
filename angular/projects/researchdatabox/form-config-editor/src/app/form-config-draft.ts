@@ -11,9 +11,16 @@ export interface Validator {
 export interface Definition {
   name: string | null;
   component: { class: string; config?: ComponentConfig };
-  layout?: { class?: string; config?: Record<string, unknown> & { label?: string; buttonLabel?: string; visible?: boolean } };
+  layout?: {
+    class?: string;
+    config?: Record<string, unknown> & { label?: string; buttonLabel?: string; visible?: boolean };
+  };
   model?: { class: string; config?: Record<string, unknown> & { validators?: Validator[] } };
-  constraints?: { allowModes?: string[]; denyModes?: string[]; authorization?: { allowRoles?: string[]; denyRoles?: string[] } };
+  constraints?: {
+    allowModes?: string[];
+    denyModes?: string[];
+    authorization?: { allowRoles?: string[]; denyRoles?: string[] };
+  };
   expressions?: Record<string, unknown>[];
   overrides?: { reusableFormName?: string; replaceName?: string; formModeClasses?: { edit?: unknown; view?: unknown } };
 }
@@ -158,7 +165,8 @@ export function parseDraft(value: unknown): Draft | undefined {
       validRecord(
         value['constraints'],
         constraints =>
-          list(constraints['allowModes']) && list(constraints['denyModes']) &&
+          list(constraints['allowModes']) &&
+          list(constraints['denyModes']) &&
           validRecord(constraints['authorization'], auth => list(auth['allowRoles']) && list(auth['denyRoles']))
       ) &&
       validRecord(
@@ -191,8 +199,10 @@ export function outline(definitions: Definition[]): Node[] {
       siblings,
       depth: (parent?.depth ?? 0) + 1,
       children: [],
-      label: (parent?.definition.component.class === 'ReusableComponent' ? definition.overrides?.replaceName : undefined)
-        || definition.name || (siblings ? '(Unnamed field)' : 'Repeatable item'),
+      label:
+        (parent?.definition.component.class === 'ReusableComponent' ? definition.overrides?.replaceName : undefined) ||
+        definition.name ||
+        (siblings ? '(Unnamed field)' : 'Repeatable item'),
     };
     const config = definition.component.config;
     const base = pointer + '/component/config/';
@@ -240,8 +250,8 @@ export function validationGroupReference(draft: Draft, name: string): string | u
   const quotes = ['"', "'", '`'];
   const mentionsGroup = (text: unknown) =>
     typeof text === 'string' && quotes.some(quote => text.includes(quote + name + quote));
-  const includesGroup = (change: unknown) => isObject(change) &&
-    [change['include'], change['exclude']].some(list => Array.isArray(list) && list.includes(name));
+  const includesGroup = (change: unknown) =>
+    isObject(change) && [change['include'], change['exclude']].some(list => Array.isArray(list) && list.includes(name));
   function find(value: unknown, at: string): string | undefined {
     if (!isObject(value) && !Array.isArray(value)) return undefined;
     for (const [key, child] of Object.entries(value)) {
@@ -249,8 +259,12 @@ export function validationGroupReference(draft: Draft, name: string): string | u
       if (path === '/validationGroups') continue;
       if (key === 'enabledValidationGroups' && Array.isArray(child) && child.includes(name)) return path;
       if (key === 'groups' && includesGroup(child)) return path;
-      if (isObject(child) && child['target'] === 'form.enabledValidationGroups' &&
-          (includesGroup(child['value']) || [child['template'], child['condition'], child['valueTemplate']].some(mentionsGroup)))
+      if (
+        isObject(child) &&
+        child['target'] === 'form.enabledValidationGroups' &&
+        (includesGroup(child['value']) ||
+          [child['template'], child['condition'], child['valueTemplate']].some(mentionsGroup))
+      )
         return path;
       const reference = find(child, path);
       if (reference) return reference;

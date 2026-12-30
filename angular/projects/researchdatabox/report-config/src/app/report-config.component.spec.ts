@@ -168,7 +168,10 @@ describe('Report configuration workspace', () => {
     await Promise.resolve();
     await Promise.resolve();
   };
-  const render = () => { fixture.detectChanges(); fixture.debugElement.injector.get(ChangeDetectorRef).detectChanges(); };
+  const render = () => {
+    fixture.detectChanges();
+    fixture.debugElement.injector.get(ChangeDetectorRef).detectChanges();
+  };
   const query = (selector: string) => fixture.nativeElement.querySelector(selector) as HTMLElement;
   const text = () => fixture.nativeElement.textContent as string;
   const edit = async (value = report()) => {

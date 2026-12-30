@@ -22,7 +22,8 @@ describe('Versioned PDF download', () => {
     const originalSave = jasmine.createSpy('save');
     const saveDisabled = signal(false);
     const saveAction = Object.assign(Object.create(SaveButtonComponent.prototype), {
-      save: originalSave, disabled: saveDisabled,
+      save: originalSave,
+      disabled: saveDisabled,
     });
     TestBed.configureTestingModule({
       imports: [VersionedPdfDownloadComponent],
@@ -30,24 +31,42 @@ describe('Versioned PDF download', () => {
         { provide: RecordService, useValue: { getVersionedPdfStatus: read, brandingAndPortalUrl: '/default/rdmp' } },
         { provide: FormComponentEventBus, useValue: { selectSignal: () => saved } },
         { provide: FormStateFacade, useValue: { isSaving: signal(false) } },
-        { provide: TranslationService, useValue: { isInitializing: () => false, t: (key: string) => key, getCurrentLanguage: () => 'en-AU', translationChanges$: NEVER } },
+        {
+          provide: TranslationService,
+          useValue: {
+            isInitializing: () => false,
+            t: (key: string) => key,
+            getCurrentLanguage: () => 'en-AU',
+            translationChanges$: NEVER,
+          },
+        },
       ],
     });
     const fixture = TestBed.createComponent(VersionedPdfDownloadComponent);
     fixture.componentRef.setInput('form', {
-      trimmedParams: { oid }, recordBaseline: baseline,
-      reopenedCreateRevision: createRevision, eventScopeId: scope,
+      trimmedParams: { oid },
+      recordBaseline: baseline,
+      reopenedCreateRevision: createRevision,
+      eventScopeId: scope,
       formGroupStatus: () => ({ dirty: dirty() }),
       componentsLoaded: signal(true),
-      getComponentDefByName: (name: string) => name === 'save-action' ? { component: saveAction } : undefined,
+      getComponentDefByName: (name: string) => (name === 'save-action' ? { component: saveAction } : undefined),
     } as unknown as FormComponent);
-    fixture.componentRef.setInput('config', { prefix: 'rdmp-pdf', downloadLabel: 'Download RDMP', saveButton: 'save-action' });
+    fixture.componentRef.setInput('config', {
+      prefix: 'rdmp-pdf',
+      downloadLabel: 'Download RDMP',
+      saveButton: 'save-action',
+    });
     const save = (savedRevision: number, projectedRevision = savedRevision) => {
       oid.set('plan');
       baseline.set({ oid: 'plan', revision: projectedRevision });
-      saved.set(createFormSaveSuccessEvent({
-        oid: 'plan', formScopeId: scope, response: { concurrency: { revision: projectedRevision, savedRevision } },
-      }));
+      saved.set(
+        createFormSaveSuccessEvent({
+          oid: 'plan',
+          formScopeId: scope,
+          response: { concurrency: { revision: projectedRevision, savedRevision } },
+        })
+      );
       fixture.detectChanges();
     };
     const contents = () => fixture.nativeElement.textContent as string;
@@ -170,7 +189,10 @@ describe('Versioned PDF download', () => {
 
   it('rechecks status without saving and cancels polling on destruction', fakeAsync(() => {
     const { fixture, read, oid, baseline, createRevision, contents } = setup();
-    read.and.returnValues(throwError(() => new Error('offline')), of({ status: 'ready', file }));
+    read.and.returnValues(
+      throwError(() => new Error('offline')),
+      of({ status: 'ready', file })
+    );
     oid.set('plan');
     baseline.set({ oid: 'plan', revision: 2 });
     createRevision.set(1);

@@ -8,19 +8,52 @@ import { I18NextPipe } from './i18next.pipe';
   imports: [I18NextPipe],
   template: `
     @if (totalPages > 1) {
-      <nav [attr.aria-label]="'admin-pagination' | i18next"><ul class="pagination">
-        <li class="page-item" [class.disabled]="disabled || page <= 1"><button type="button" class="page-link" [disabled]="disabled || page <= 1" [attr.aria-label]="'admin-vocabulary-pagination-previous' | i18next" (click)="go(page - 1)">‹</button></li>
-        @for (item of items; track $index) {
-          @if (item === null) {
-            <li class="page-item disabled"><span class="page-link" aria-hidden="true">…</span></li>
-          } @else {
-            <li class="page-item" [class.active]="page === item"><button type="button" class="page-link" [disabled]="disabled" [attr.aria-current]="page === item ? 'page' : null" [attr.aria-label]="'admin-pagination-page' | i18next: { page: item }" (click)="go(item)">{{ item }}</button></li>
+      <nav [attr.aria-label]="'admin-pagination' | i18next">
+        <ul class="pagination">
+          <li class="page-item" [class.disabled]="disabled || page <= 1">
+            <button
+              type="button"
+              class="page-link"
+              [disabled]="disabled || page <= 1"
+              [attr.aria-label]="'admin-vocabulary-pagination-previous' | i18next"
+              (click)="go(page - 1)"
+            >
+              ‹
+            </button>
+          </li>
+          @for (item of items; track $index) {
+            @if (item === null) {
+              <li class="page-item disabled"><span class="page-link" aria-hidden="true">…</span></li>
+            } @else {
+              <li class="page-item" [class.active]="page === item">
+                <button
+                  type="button"
+                  class="page-link"
+                  [disabled]="disabled"
+                  [attr.aria-current]="page === item ? 'page' : null"
+                  [attr.aria-label]="'admin-pagination-page' | i18next: { page: item }"
+                  (click)="go(item)"
+                >
+                  {{ item }}
+                </button>
+              </li>
+            }
           }
-        }
-        <li class="page-item" [class.disabled]="disabled || page >= totalPages"><button type="button" class="page-link" [disabled]="disabled || page >= totalPages" [attr.aria-label]="'admin-vocabulary-pagination-next' | i18next" (click)="go(page + 1)">›</button></li>
-      </ul></nav>
+          <li class="page-item" [class.disabled]="disabled || page >= totalPages">
+            <button
+              type="button"
+              class="page-link"
+              [disabled]="disabled || page >= totalPages"
+              [attr.aria-label]="'admin-vocabulary-pagination-next' | i18next"
+              (click)="go(page + 1)"
+            >
+              ›
+            </button>
+          </li>
+        </ul>
+      </nav>
     }
-  `
+  `,
 })
 export class AdminPagerComponent {
   @Input() page = 1;

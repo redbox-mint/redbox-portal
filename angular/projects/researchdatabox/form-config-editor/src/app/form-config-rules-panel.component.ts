@@ -1,4 +1,13 @@
-import { ChangeDetectionStrategy, afterNextRender, Component, ElementRef, inject, Injector, Input, type OnChanges } from '@angular/core';
+import {
+  ChangeDetectionStrategy,
+  afterNextRender,
+  Component,
+  ElementRef,
+  inject,
+  Injector,
+  Input,
+  type OnChanges,
+} from '@angular/core';
 import { NgTemplateOutlet } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { RecordMetadataFetchExpressionOperation } from '@researchdatabox/sails-ng-common';
@@ -7,15 +16,43 @@ import { isObject, json, type Definition, type Node } from './form-config-draft'
 import type { FormConfigEditorComponent } from './form-config-editor.component';
 import { FormConfigExpressionSource } from './form-config-expression-source.component';
 import { FormConfigRuleBuilder, type BuilderEditor, type BuilderKind } from './form-config-rule-builder.component';
-import { answerPath, calculatedWriter, calculationStarter, effects, generatedRuleSummary, mountedModes, recognisePair, ruleSource, type GeneratedPair } from './form-config-rule-builder';
+import {
+  answerPath,
+  calculatedWriter,
+  calculationStarter,
+  effects,
+  generatedRuleSummary,
+  mountedModes,
+  recognisePair,
+  ruleSource,
+  type GeneratedPair,
+} from './form-config-rule-builder';
 import { FormConfigRuleChoices } from './form-config-rule-choices';
-import { authoredRuleSummary, isRule, parseRawRule, propertyName, ruleDataReference, ruleEditError, targetName, type RuleSummary } from './form-config-rule-edit';
+import {
+  authoredRuleSummary,
+  isRule,
+  parseRawRule,
+  propertyName,
+  ruleDataReference,
+  ruleEditError,
+  targetName,
+  type RuleSummary,
+} from './form-config-rule-edit';
 
 type Source = RuleIndex['sources'][string];
-const targets = ['', 'field.visible', 'field.readonly', 'model.value', 'form.enabledValidationGroups', 'component.', 'layout.'];
+const targets = [
+  '',
+  'field.visible',
+  'field.readonly',
+  'model.value',
+  'form.enabledValidationGroups',
+  'component.',
+  'layout.',
+];
 const commonProperties = ['visible', 'label', 'tooltip', 'readonly'];
 const eventTypes: Record<string, string> = {
-  'field.value.changed': 'Value changes', 'field.ui-attribute.changed': 'Appearance changes',
+  'field.value.changed': 'Value changes',
+  'field.ui-attribute.changed': 'Appearance changes',
   'field.item.selected': 'An item is selected',
 };
 const conditionChoices = [
@@ -47,11 +84,38 @@ interface RuleDraft {
   styleUrl: './form-config-rules-panel.component.scss',
 })
 export class FormConfigRulesPanel implements OnChanges {
-  @Input({ required: true }) editor!: Pick<FormConfigEditorComponent,
-    'rules' | 'roots' | 'allNodes' | 'arrangementLabel' | 'visibilityLocation' | 'modeBadge' | 'catalog' |
-    'catalogItem' | 'nodeFindings' | 'showBehaviourLocation' | 'jump' | 'focusElement' | 'commitStructure' | 'structureUndo' | 'undoStructure' |
-    'clearExpressionText' | 'expressionsError' | 'workbenchDisabled' |
-    'fix' | 'checking' | 'checkFailed' | 'quietLint' | 'lintMessage' | 'inspectorFindings' | 'hasErrors' | 'textValue' | 'json' | 'inspectorJson'> & BuilderEditor;
+  @Input({ required: true }) editor!: Pick<
+    FormConfigEditorComponent,
+    | 'rules'
+    | 'roots'
+    | 'allNodes'
+    | 'arrangementLabel'
+    | 'visibilityLocation'
+    | 'modeBadge'
+    | 'catalog'
+    | 'catalogItem'
+    | 'nodeFindings'
+    | 'showBehaviourLocation'
+    | 'jump'
+    | 'focusElement'
+    | 'commitStructure'
+    | 'structureUndo'
+    | 'undoStructure'
+    | 'clearExpressionText'
+    | 'expressionsError'
+    | 'workbenchDisabled'
+    | 'fix'
+    | 'checking'
+    | 'checkFailed'
+    | 'quietLint'
+    | 'lintMessage'
+    | 'inspectorFindings'
+    | 'hasErrors'
+    | 'textValue'
+    | 'json'
+    | 'inspectorJson'
+  > &
+    BuilderEditor;
   @Input({ required: true }) node!: Node;
   @Input() location?: { pointer: string };
 
@@ -80,7 +144,8 @@ export class FormConfigRulesPanel implements OnChanges {
 
   get entries() {
     const rules = this.newRule ? [...this.rules, {}] : this.rules;
-    const entries: Array<{ rule: Record<string, unknown>; index: number; pair?: ReturnType<typeof recognisePair> }> = [];
+    const entries: Array<{ rule: Record<string, unknown>; index: number; pair?: ReturnType<typeof recognisePair> }> =
+      [];
     for (let index = 0; index < rules.length; index++) {
       const pair = this.pairAt(index);
       entries.push({ rule: rules[index], index, pair });
@@ -95,8 +160,12 @@ export class FormConfigRulesPanel implements OnChanges {
 
   get canCalculate(): boolean {
     const item = this.editor.catalogItem(this.node.definition.component.class);
-    return !!(this.node.definition.model || item?.modelClass) && !this.node.children.length &&
-      mountedModes(this.node).includes('edit') && item?.settings?.readOnly === true;
+    return (
+      !!(this.node.definition.model || item?.modelClass) &&
+      !this.node.children.length &&
+      mountedModes(this.node).includes('edit') &&
+      item?.settings?.readOnly === true
+    );
   }
 
   get calculatedIndex(): number {
@@ -124,8 +193,8 @@ export class FormConfigRulesPanel implements OnChanges {
 
   openBuilder(kind: BuilderKind, index?: number, lockOnly?: boolean): void {
     this.ruleMenuOpen = false;
-    this.builderOpener = index !== undefined
-      ? (lockOnly ? 'fc-calculated-settings' : 'fc-rule-' + index) : 'fc-add-rule';
+    this.builderOpener =
+      index !== undefined ? (lockOnly ? 'fc-calculated-settings' : 'fc-rule-' + index) : 'fc-add-rule';
     this.builder = { kind, index, lockOnly };
   }
 
@@ -135,8 +204,14 @@ export class FormConfigRulesPanel implements OnChanges {
   };
 
   missingSources(pair: GeneratedPair): string[] {
-    return pair.conditions.filter(condition => !ruleSource(this.editor.allNodes, condition.path,
-      this.editor.mode, [this.editor.role, ...this.editor.additionalRoles]))
+    return pair.conditions
+      .filter(
+        condition =>
+          !ruleSource(this.editor.allNodes, condition.path, this.editor.mode, [
+            this.editor.role,
+            ...this.editor.additionalRoles,
+          ])
+      )
       .map(condition => condition.path.at(-1) ?? '');
   }
 
@@ -153,13 +228,23 @@ export class FormConfigRulesPanel implements OnChanges {
       if (!rule || seen.has(location)) return [];
       seen.add(location);
       const pair = recognisePair(node, this.editor.allNodes, first);
-      return [{ node, rule, pointer: location, sentence: pair && generatedRuleSummary(pair, node, this.editor, this.ruleChoices) }];
+      return [
+        {
+          node,
+          rule,
+          pointer: location,
+          sentence: pair && generatedRuleSummary(pair, node, this.editor, this.ruleChoices),
+        },
+      ];
     });
   }
 
   get operations(): string[] {
     return this.node.definition.component.class === 'RecordMetadataRetrieverComponent'
-      ? (this.editor.catalog?.expressionOperations ?? []).filter(value => value === RecordMetadataFetchExpressionOperation) : [];
+      ? (this.editor.catalog?.expressionOperations ?? []).filter(
+          value => value === RecordMetadataFetchExpressionOperation
+        )
+      : [];
   }
 
   get disabledAnswerWarnings(): Array<{ message: string; names: string[]; repair?: Finding }> {
@@ -170,7 +255,7 @@ export class FormConfigRulesPanel implements OnChanges {
       const index = Number(finding.pointer.slice(prefix.length).split('/')[0]);
       const message = this.editor.lintMessage(finding);
       let group = warnings.get(message);
-      if (!group) warnings.set(message, group = { message, names: [] });
+      if (!group) warnings.set(message, (group = { message, names: [] }));
       const name = this.name(this.rules[index], index);
       if (!group.names.includes(name)) group.names.push(name);
       if (finding.fix === 'make-read-only') group.repair ??= finding;
@@ -206,7 +291,10 @@ export class FormConfigRulesPanel implements OnChanges {
       this.open(index);
       const property = suffix.split('/').at(-1) ?? '';
       const input = this.buffer(index).rawMode ? 'raw' : property;
-      this.focus(['raw', 'condition', 'template', 'target'].includes(input) ? `fc-rule-${index}-${input}` : '', `fc-rule-${index}`);
+      this.focus(
+        ['raw', 'condition', 'template', 'target'].includes(input) ? `fc-rule-${index}-${input}` : '',
+        `fc-rule-${index}`
+      );
     }
   }
 
@@ -216,11 +304,13 @@ export class FormConfigRulesPanel implements OnChanges {
 
   private get openCards(): Set<number> {
     let cards = this.opened.get(this.node.definition);
-    if (!cards) this.opened.set(this.node.definition, cards = new Set());
+    if (!cards) this.opened.set(this.node.definition, (cards = new Set()));
     return cards;
   }
 
-  isOpen(index: number): boolean { return this.openCards.has(index); }
+  isOpen(index: number): boolean {
+    return this.openCards.has(index);
+  }
 
   open(index: number): void {
     this.openCards.add(index);
@@ -253,15 +343,26 @@ export class FormConfigRulesPanel implements OnChanges {
   buffer(index: number): RuleDraft {
     const definition = this.node.definition;
     let buffers = this.buffers.get(definition);
-    if (!buffers) this.buffers.set(definition, buffers = new Map());
+    if (!buffers) this.buffers.set(definition, (buffers = new Map()));
     const actual = this.rules[index];
     const snapshot = json(actual);
     let buffer = buffers.get(index);
     if (!buffer || buffer.before !== snapshot) {
-      const value = isObject(actual) ? structuredClone(actual)
-        : !snapshot ? { name: '', config: { template: '' } } : {};
-      buffer = { before: snapshot, value, raw: snapshot || json(value), error: '',
-        rawMode: !!snapshot && !isRule(actual), rawDirty: false, referenceType: 'event', eventType: '' };
+      const value = isObject(actual)
+        ? structuredClone(actual)
+        : !snapshot
+          ? { name: '', config: { template: '' } }
+          : {};
+      buffer = {
+        before: snapshot,
+        value,
+        raw: snapshot || json(value),
+        error: '',
+        rawMode: !!snapshot && !isRule(actual),
+        rawDirty: false,
+        referenceType: 'event',
+        eventType: '',
+      };
       buffers.set(index, buffer);
     }
     return buffer;
@@ -314,7 +415,11 @@ export class FormConfigRulesPanel implements OnChanges {
 
   changeAction(draft: RuleDraft, action: string): void {
     this.change(draft, 'template', action === 'operation' ? undefined : this.value(draft, 'template'));
-    this.change(draft, 'operation', action === 'template' ? undefined : this.value(draft, 'operation') || this.operations[0]);
+    this.change(
+      draft,
+      'operation',
+      action === 'template' ? undefined : this.value(draft, 'operation') || this.operations[0]
+    );
   }
 
   targetKind(draft: RuleDraft): string {
@@ -330,14 +435,39 @@ export class FormConfigRulesPanel implements OnChanges {
   pathProperties(draft: RuleDraft): string[] {
     const layer = this.targetKind(draft);
     const config = layer === 'layout.' ? this.node.definition.layout?.config : this.node.definition.component.config;
-    const choices = layer === 'layout.' ? [] : (this.editor.catalogItem(this.node.definition.component.class)?.settings?.controls ?? [])
-      .map(control => control.key);
-    const layerKeys = layer === 'layout.' ? ['buttonLabel'] :
-      (this.editor.catalogItem(this.node.definition.component.class)?.configKeys ?? [])
-        .filter(key => ['options', 'treeData', 'placeholder', 'description', 'content'].includes(key));
+    const choices =
+      layer === 'layout.'
+        ? []
+        : (this.editor.catalogItem(this.node.definition.component.class)?.settings?.controls ?? []).map(
+            control => control.key
+          );
+    const layerKeys =
+      layer === 'layout.'
+        ? ['buttonLabel']
+        : (this.editor.catalogItem(this.node.definition.component.class)?.configKeys ?? []).filter(key =>
+            ['options', 'treeData', 'placeholder', 'description', 'content'].includes(key)
+          );
     const current = this.value(draft, 'target').slice(layer.length);
-    return [...new Set([...commonProperties, ...choices, ...layerKeys, ...Object.keys(config ?? {}), ...(current ? [current] : [])])]
-      .filter(key => !['componentDefinitions', 'tabs', 'panels', 'elementTemplate', '__proto__', 'constructor', 'prototype'].includes(key));
+    return [
+      ...new Set([
+        ...commonProperties,
+        ...choices,
+        ...layerKeys,
+        ...Object.keys(config ?? {}),
+        ...(current ? [current] : []),
+      ]),
+    ].filter(
+      key =>
+        ![
+          'componentDefinitions',
+          'tabs',
+          'panels',
+          'elementTemplate',
+          '__proto__',
+          'constructor',
+          'prototype',
+        ].includes(key)
+    );
   }
 
   changeTarget(draft: RuleDraft, target: string): void {
@@ -346,13 +476,20 @@ export class FormConfigRulesPanel implements OnChanges {
 
   summary(rule: unknown, owner?: Node): RuleSummary {
     if (calculatedWriter(rule)) {
-      const calculation = calculationStarter(rule, this.editor.allNodes.flatMap(node => {
-        const path = answerPath(node);
-        return path ? [path] : [];
-      }));
+      const calculation = calculationStarter(
+        rule,
+        this.editor.allNodes.flatMap(node => {
+          const path = answerPath(node);
+          return path ? [path] : [];
+        })
+      );
       const source = calculation && ruleSource(this.editor.allNodes, calculation.path, 'edit', [this.editor.role]);
-      if (source) return { lead: 'Calculated from ', source: this.editor.arrangementLabel(source),
-        end: calculation?.starter === 'trim' ? ' (leading and trailing spaces removed).' : '.' };
+      if (source)
+        return {
+          lead: 'Calculated from ',
+          source: this.editor.arrangementLabel(source),
+          end: calculation?.starter === 'trim' ? ' (leading and trailing spaces removed).' : '.',
+        };
     }
     return authoredRuleSummary(rule, this.editor, owner);
   }
@@ -363,9 +500,15 @@ export class FormConfigRulesPanel implements OnChanges {
 
   findings(index: number, property?: string): Finding[] {
     const base = this.node.pointer + '/expressions/' + index;
-    return this.editor.nodeFindings(this.node).filter(finding => finding.code !== 'disabled-stored-answer' && (property
-      ? finding.pointer === base + '/config/' + property
-      : finding.pointer === base || finding.pointer.startsWith(base + '/')));
+    return this.editor
+      .nodeFindings(this.node)
+      .filter(
+        finding =>
+          finding.code !== 'disabled-stored-answer' &&
+          (property
+            ? finding.pointer === base + '/config/' + property
+            : finding.pointer === base || finding.pointer.startsWith(base + '/'))
+      );
   }
 
   hasCompileError(index: number, property?: string): boolean {
@@ -379,9 +522,17 @@ export class FormConfigRulesPanel implements OnChanges {
     this.focus('fc-add-rule');
   }
 
-  source(node: Node): Source | undefined { return this.editor.rules?.sources[node.pointer]; }
+  source(node: Node): Source | undefined {
+    return this.editor.rules?.sources[node.pointer];
+  }
 
-  insert(draft: RuleDraft, node: Node, kind: 'event' | 'layout' | 'data', eventType: string, template?: HTMLTextAreaElement): void {
+  insert(
+    draft: RuleDraft,
+    node: Node,
+    kind: 'event' | 'layout' | 'data',
+    eventType: string,
+    template?: HTMLTextAreaElement
+  ): void {
     const source = this.source(node);
     if (!source) return;
     if (kind !== 'data') {
@@ -390,11 +541,18 @@ export class FormConfigRulesPanel implements OnChanges {
     } else if (source.data && template) {
       const from = template.selectionStart;
       const token = ruleDataReference(source.data);
-      this.change(draft, 'template', template.value.slice(0, from) + token + template.value.slice(template.selectionEnd));
-      afterNextRender(() => {
-        template.focus();
-        template.setSelectionRange(from + token.length, from + token.length);
-      }, { injector: this.injector });
+      this.change(
+        draft,
+        'template',
+        template.value.slice(0, from) + token + template.value.slice(template.selectionEnd)
+      );
+      afterNextRender(
+        () => {
+          template.focus();
+          template.setSelectionRange(from + token.length, from + token.length);
+        },
+        { injector: this.injector }
+      );
     }
   }
 
@@ -403,7 +561,9 @@ export class FormConfigRulesPanel implements OnChanges {
     this.editor.jump({ code: 'rule-location', severity: 'warning', pointer, message: '' });
   }
 
-  get canReturn(): boolean { return !!this.origin && this.origin !== this.node.pointer; }
+  get canReturn(): boolean {
+    return !!this.origin && this.origin !== this.node.pointer;
+  }
 
   goBack(): void {
     const origin = this.origin;
@@ -422,8 +582,12 @@ export class FormConfigRulesPanel implements OnChanges {
 
   discard(index: number): void {
     const draft = this.buffer(index);
-    if (draft.appliedUndo && this.editor.structureUndo === draft.appliedUndo &&
-        this.findings(index).some(finding => finding.code === 'rule-cannot-compile')) this.editor.undoStructure();
+    if (
+      draft.appliedUndo &&
+      this.editor.structureUndo === draft.appliedUndo &&
+      this.findings(index).some(finding => finding.code === 'rule-cannot-compile')
+    )
+      this.editor.undoStructure();
     draft.raw = draft.before || json(draft.value);
     draft.rawDirty = false;
     draft.error = '';
@@ -433,8 +597,13 @@ export class FormConfigRulesPanel implements OnChanges {
   private applyRule(index: number, expected: string, rule: Record<string, unknown>): boolean {
     const { definition } = this.node;
     const previous = definition.expressions;
-    if (this.editor.workbenchDisabled || (previous !== undefined && !Array.isArray(previous)) ||
-      json(previous?.[index]) !== expected || this.editor.expressionsError) return false;
+    if (
+      this.editor.workbenchDisabled ||
+      (previous !== undefined && !Array.isArray(previous)) ||
+      json(previous?.[index]) !== expected ||
+      this.editor.expressionsError
+    )
+      return false;
     if (json(rule) === expected) return true;
     const next = [...(previous ?? [])];
     next[index] = structuredClone(rule);
@@ -443,10 +612,21 @@ export class FormConfigRulesPanel implements OnChanges {
       else delete definition.expressions;
       this.editor.clearExpressionText(definition);
     };
-    this.editor.commitStructure({ kind: 'rule', focus: definition, undoFocus: definition, undoControl: index === (previous?.length ?? 0) ? 'fc-add-rule' : 'fc-rule-' + index,
-      apply: () => { write(next); return () => write(previous); },
-      message: 'Rule applied. Undo is available.', undoMessage: 'Restored the previous rule.',
-    }, false);
+    this.editor.commitStructure(
+      {
+        kind: 'rule',
+        focus: definition,
+        undoFocus: definition,
+        undoControl: index === (previous?.length ?? 0) ? 'fc-add-rule' : 'fc-rule-' + index,
+        apply: () => {
+          write(next);
+          return () => write(previous);
+        },
+        message: 'Rule applied. Undo is available.',
+        undoMessage: 'Restored the previous rule.',
+      },
+      false
+    );
     return true;
   }
 
@@ -456,8 +636,10 @@ export class FormConfigRulesPanel implements OnChanges {
     try {
       if (raw) value = parseRawRule(draft.raw);
     } catch (error) {
-      draft.error = error instanceof SyntaxError && error.message.startsWith('Duplicate key')
-        ? error.message : 'Enter valid JSON for this rule.';
+      draft.error =
+        error instanceof SyntaxError && error.message.startsWith('Duplicate key')
+          ? error.message
+          : 'Enter valid JSON for this rule.';
       return;
     }
     const error = ruleEditError(value, this.rules, index);

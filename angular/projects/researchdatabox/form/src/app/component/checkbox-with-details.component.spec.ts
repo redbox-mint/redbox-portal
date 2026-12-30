@@ -164,7 +164,9 @@ describe('CheckboxWithDetailsComponent', () => {
     const form = formComponent.form!;
     const model = formComponent.getComponentDefByName('formats')!.model!;
     const control = model.formControl!;
-    const checkboxes = (fixture.nativeElement as HTMLElement).querySelectorAll<HTMLInputElement>('input[type=checkbox]');
+    const checkboxes = (fixture.nativeElement as HTMLElement).querySelectorAll<HTMLInputElement>(
+      'input[type=checkbox]'
+    );
     const table = checkboxes[0];
 
     table.click();
@@ -205,7 +207,10 @@ describe('CheckboxWithDetailsComponent', () => {
   it('hydrates deferred vocabulary without reassigning saved rows and shows a removed choice', async () => {
     const fieldDefinition = field('formats', [
       { value: 'removed', details: { volume: '1 TB', retiredMemo: 'Original notes' } },
-      { value: 'other./~', details: { volume: '3 TB', description: 'Instrument exports', oldNote: 'Original measurement' } },
+      {
+        value: 'other./~',
+        details: { volume: '3 TB', description: 'Instrument exports', oldNote: 'Original measurement' },
+      },
       { value: 'historical', details: { volume: '2 TB' } },
     ]);
     delete fieldDefinition.component.config!.options;
@@ -245,7 +250,8 @@ describe('CheckboxWithDetailsComponent', () => {
     const other = rows.find(row => row.querySelector('label')?.textContent?.trim() === 'Other')!;
     expect(other.querySelector('dd')?.textContent).toBe('Original measurement');
     for (const label of ['removed', 'Retired format']) {
-      const checkbox = rows.find(row => row.querySelector('label')?.textContent?.trim() === label)!
+      const checkbox = rows
+        .find(row => row.querySelector('label')?.textContent?.trim() === label)!
         .querySelector<HTMLInputElement>('input[type=checkbox]')!;
       expect(checkbox.checked).toBeTrue();
       checkbox.click();
@@ -277,20 +283,27 @@ describe('CheckboxWithDetailsComponent', () => {
     confirmed.component.config!.historicalVocabMode = 'disable';
     let reject!: (reason: Error) => void;
     let resolve!: (options: TypeaheadOption[]) => void;
-    const initialLookup = new Promise<TypeaheadOption[]>((_, rejectRequest) => { reject = rejectRequest; });
-    const retryLookup = new Promise<TypeaheadOption[]>(resolveRequest => { resolve = resolveRequest; });
+    const initialLookup = new Promise<TypeaheadOption[]>((_, rejectRequest) => {
+      reject = rejectRequest;
+    });
+    const retryLookup = new Promise<TypeaheadOption[]>(resolveRequest => {
+      resolve = resolveRequest;
+    });
     let attempts = 0;
     spyOn(TestBed.inject(TypeaheadDataService), 'searchVocabularyEntries').and.callFake(ref =>
       ref === 'formats' && ++attempts > 1 ? retryLookup : initialLookup
     );
     const { fixture, formComponent } = await createFormAndWaitForReady(
-      config([editable, readOnly, historicalLocked, disabled, confirmed]), { editMode: true }
+      config([editable, readOnly, historicalLocked, disabled, confirmed]),
+      { editMode: true }
     );
     const root: HTMLElement = fixture.nativeElement;
-    const [editableSection, readOnlySection, historicalSection, disabledSection, confirmedSection] =
-      Array.from(root.querySelectorAll('redbox-checkbox-with-details'));
-    const [first, second, third, locked] =
-      Array.from(editableSection.querySelectorAll<HTMLInputElement>('input[type=checkbox]'));
+    const [editableSection, readOnlySection, historicalSection, disabledSection, confirmedSection] = Array.from(
+      root.querySelectorAll('redbox-checkbox-with-details')
+    );
+    const [first, second, third, locked] = Array.from(
+      editableSection.querySelectorAll<HTMLInputElement>('input[type=checkbox]')
+    );
     const selection = formComponent.form!.get('formats')!;
 
     expect(editableSection.querySelector('dl')?.textContent).toContain('1 TB');
@@ -331,8 +344,11 @@ describe('CheckboxWithDetailsComponent', () => {
     expect(selection.value).toEqual(stored.slice(3));
     expect(formComponent.form!.get('readonlyFormats')!.getRawValue()).toEqual([stored[0]]);
     expect(formComponent.form!.get('retiredFormats')!.getRawValue()).toEqual([]);
-    expect(Array.from(editableSection.querySelectorAll<HTMLInputElement>('input[type=checkbox]'))
-      .map(option => option.checked)).toEqual([false, false, false, true]);
+    expect(
+      Array.from(editableSection.querySelectorAll<HTMLInputElement>('input[type=checkbox]')).map(
+        option => option.checked
+      )
+    ).toEqual([false, false, false, true]);
     const deleted = editableSection.querySelectorAll<HTMLInputElement>('input[type=checkbox]')[3];
     expect(deleted.disabled).toBeFalse();
     deleted.click();
@@ -348,10 +364,12 @@ describe('CheckboxWithDetailsComponent', () => {
       delete definition.component.config!.options;
       definition.component.config!.vocabRef = 'formats';
       let resolve!: (options: TypeaheadOption[]) => void;
-      const lookup = new Promise<TypeaheadOption[]>(done => { resolve = done; });
+      const lookup = new Promise<TypeaheadOption[]>(done => {
+        resolve = done;
+      });
       const service = TestBed.inject(TypeaheadDataService);
       const search = jasmine.isSpy(service.searchVocabularyEntries)
-        ? service.searchVocabularyEntries as jasmine.Spy
+        ? (service.searchVocabularyEntries as jasmine.Spy)
         : spyOn(service, 'searchVocabularyEntries');
       search.and.returnValue(lookup);
       const { fixture, formComponent } = await createFormAndWaitForReady(config([definition]), { editMode: true });
@@ -385,15 +403,20 @@ describe('CheckboxWithDetailsComponent', () => {
     let reject!: (reason: Error) => void;
     let resolve!: (options: TypeaheadOption[]) => void;
     const vocabulary = spyOn(TestBed.inject(TypeaheadDataService), 'searchVocabularyEntries').and.returnValues(
-      new Promise((_, rejectRequest) => { reject = rejectRequest; }),
-      new Promise(resolveRequest => { resolve = resolveRequest; })
+      new Promise((_, rejectRequest) => {
+        reject = rejectRequest;
+      }),
+      new Promise(resolveRequest => {
+        resolve = resolveRequest;
+      })
     );
     const { fixture, formComponent } = await createFormAndWaitForReady(formConfig, { editMode: true });
     const form = formComponent.form!;
     const selection = form.get('formats')!;
-    const changeGroups = (group: string) => TestBed.inject(FormComponentEventBus).publish(
-      createFormValidationGroupsChangeRequestEvent({ initial: 'none', groups: { include: [group] } })
-    );
+    const changeGroups = (group: string) =>
+      TestBed.inject(FormComponentEventBus).publish(
+        createFormValidationGroupsChangeRequestEvent({ initial: 'none', groups: { include: [group] } })
+      );
     const root: HTMLElement = fixture.nativeElement;
     expect(root.querySelector('fieldset')?.getAttribute('aria-busy')).toBe('true');
     expect(form.valid).toBeTrue();

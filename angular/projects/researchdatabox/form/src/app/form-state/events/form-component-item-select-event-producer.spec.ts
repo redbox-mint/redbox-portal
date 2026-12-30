@@ -15,7 +15,7 @@ describe('FormComponentItemSelectEventProducer', () => {
 
   beforeEach(() => {
     TestBed.configureTestingModule({
-      providers: [LoggerService]
+      providers: [LoggerService],
     });
 
     injector = TestBed.inject(Injector);
@@ -33,12 +33,15 @@ describe('FormComponentItemSelectEventProducer', () => {
     const lineagePaths = { ...buildLineagePaths(), angularComponentsJsonPointer: fieldId ?? undefined };
 
     return {
-      component: Object.assign(jasmine.createSpyObj<FormFieldBaseComponent<unknown>>('Component', ['formFieldConfigName']), { selectedItem: selectedItemSignal }),
+      component: Object.assign(
+        jasmine.createSpyObj<FormFieldBaseComponent<unknown>>('Component', ['formFieldConfigName']),
+        { selectedItem: selectedItemSignal }
+      ),
       definition: {
         compConfigJson: { name: 'lookup', component: { class: 'TypeaheadInputComponent' } },
-        lineagePaths
+        lineagePaths,
       },
-      injector: withInjector ? injector : undefined
+      injector: withInjector ? injector : undefined,
     };
   }
 
@@ -184,7 +187,9 @@ describe('FormComponentItemSelectEventProducer', () => {
     replacement.set({ id: 'new' });
     tick();
     expect(eventBus.publish).toHaveBeenCalledTimes(1);
-    expect(eventBus.publish).toHaveBeenCalledWith(jasmine.objectContaining({ fieldId: '/people/new/name', selectedItem: { id: 'new' } }));
+    expect(eventBus.publish).toHaveBeenCalledWith(
+      jasmine.objectContaining({ fieldId: '/people/new/name', selectedItem: { id: 'new' } })
+    );
     producer.destroy();
   }));
 });

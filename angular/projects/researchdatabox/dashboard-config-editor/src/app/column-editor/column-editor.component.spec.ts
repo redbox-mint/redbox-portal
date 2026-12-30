@@ -8,12 +8,21 @@ import { FormsModule } from '@angular/forms';
 import { A11yModule } from '@angular/cdk/a11y';
 
 @Pipe({ name: 'i18next', standalone: false })
-class TestTranslationPipe { transform(key: string) { return key; } }
+class TestTranslationPipe {
+  transform(key: string) {
+    return key;
+  }
+}
 
 describe('Dashboard columns and field chooser', () => {
   it('reorders complete column objects, retaining templates and extra settings', () => {
     const editor = new ColumnEditorComponent();
-    const title = { title: 'Title', variable: 'metadata.title', template: '{{metadata.title}}', extension: { untouched: true } };
+    const title = {
+      title: 'Title',
+      variable: 'metadata.title',
+      template: '{{metadata.title}}',
+      extension: { untouched: true },
+    };
     const actions = { title: 'Actions', variable: '', template: '<a>Open</a>' };
     editor.columns = [title, actions];
     const changed = jasmine.createSpy('changed');
@@ -38,10 +47,15 @@ describe('Dashboard columns and field chooser', () => {
 
   it('allows keyboard selection from the field catalogue and retains manual paths', () => {
     const picker = new FieldPickerComponent();
-    picker.catalogue = { status: 'complete', recordType: 'rdmp', openPrefixes: [], fields: [
-      { path: 'metadata.title', label: 'Title', type: 'string', repeated: false, source: 'schema' },
-      { path: 'metadata.person', label: 'Person', type: 'object', repeated: false, source: 'schema' }
-    ] };
+    picker.catalogue = {
+      status: 'complete',
+      recordType: 'rdmp',
+      openPrefixes: [],
+      fields: [
+        { path: 'metadata.title', label: 'Title', type: 'string', repeated: false, source: 'schema' },
+        { path: 'metadata.person', label: 'Person', type: 'object', repeated: false, source: 'schema' },
+      ],
+    };
     picker.filter = 'scalar';
     picker.onChange('title');
     picker.onKeydown(new KeyboardEvent('keydown', { key: 'ArrowDown' }));
@@ -61,13 +75,12 @@ describe('Dashboard columns and field chooser', () => {
   });
 });
 
-
 describe('Dashboard column interaction accessibility', () => {
   beforeEach(async () => {
     await TestBed.configureTestingModule({
       declarations: [ColumnEditorComponent, ColumnDetailComponent, FieldPickerComponent, TestTranslationPipe],
       imports: [FormsModule, A11yModule, AdminModalDirective],
-      schemas: [NO_ERRORS_SCHEMA]
+      schemas: [NO_ERRORS_SCHEMA],
     }).compileComponents();
   });
 
@@ -79,7 +92,9 @@ describe('Dashboard column interaction accessibility', () => {
     const code: HTMLElement = fixture.nativeElement.querySelector('.dc-columns-table code');
     expect(code.textContent).toBe(path);
     expect(code.title).toBe(path);
-    expect(Array.from(code.querySelectorAll('wbr')).every(node => node.previousSibling?.textContent?.endsWith('.'))).toBeTrue();
+    expect(
+      Array.from(code.querySelectorAll('wbr')).every(node => node.previousSibling?.textContent?.endsWith('.'))
+    ).toBeTrue();
     fixture.destroy();
   });
 
@@ -92,7 +107,8 @@ describe('Dashboard column interaction accessibility', () => {
     expect(edit.textContent).toContain('admin-dashboard-edit');
     expect(edit.getAttribute('aria-label')).toBe('admin-dashboard-edit-column');
     expect(edit.nextElementSibling.classList.contains('btn-outline-danger')).toBeTrue();
-    edit.click(); fixture.detectChanges();
+    edit.click();
+    fixture.detectChanges();
     expect(fixture.componentInstance.selectedColumn).toBe(fixture.componentInstance.columns[0]);
     expect(document.activeElement).toBe(fixture.nativeElement.querySelector('h4[tabindex="-1"]'));
   });

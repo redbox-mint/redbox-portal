@@ -54,7 +54,9 @@ describe('QueryParamEditorComponent', () => {
   });
 
   it('ignores change if same reference as last emitted', () => {
-    const params: QueryParamEditorComponent['queryParams'] = { p1: { type: 'string', path: 'a', whenUndefined: 'ignore' } };
+    const params: QueryParamEditorComponent['queryParams'] = {
+      p1: { type: 'string', path: 'a', whenUndefined: 'ignore' },
+    };
     component.queryParams = params;
     component.ngOnChanges({
       queryParams: { currentValue: params, previousValue: undefined, firstChange: true, isFirstChange: () => true },
@@ -182,8 +184,18 @@ describe('QueryParamEditorComponent', () => {
     expect(component.expandedParam).toBe('p2');
   });
   it('provides button disclosures with separate removal and uniquely labelled fields', () => {
-    component.queryParams = { one: { type: 'string', path: 'a', whenUndefined: 'ignore' }, two: { type: 'date', path: 'b', whenUndefined: 'defaultValue' } };
-    component.ngOnChanges({ queryParams: { currentValue: component.queryParams, previousValue: undefined, firstChange: true, isFirstChange: () => true } });
+    component.queryParams = {
+      one: { type: 'string', path: 'a', whenUndefined: 'ignore' },
+      two: { type: 'date', path: 'b', whenUndefined: 'defaultValue' },
+    };
+    component.ngOnChanges({
+      queryParams: {
+        currentValue: component.queryParams,
+        previousValue: undefined,
+        firstChange: true,
+        isFirstChange: () => true,
+      },
+    });
     fixture.detectChanges();
     const buttons = fixture.nativeElement.querySelectorAll('button[aria-expanded]') as NodeListOf<HTMLButtonElement>;
     expect(buttons.length).toBe(2);
@@ -199,5 +211,4 @@ describe('QueryParamEditorComponent', () => {
       expect(control.labels?.length).toBeGreaterThan(0);
     }
   });
-
 });

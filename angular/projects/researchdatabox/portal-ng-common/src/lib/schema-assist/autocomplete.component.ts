@@ -1,4 +1,14 @@
-import { ChangeDetectionStrategy, ChangeDetectorRef, inject, Component, Inject, Input, OnChanges, OnDestroy, SimpleChanges } from '@angular/core';
+import {
+  ChangeDetectionStrategy,
+  ChangeDetectorRef,
+  inject,
+  Component,
+  Inject,
+  Input,
+  OnChanges,
+  OnDestroy,
+  SimpleChanges,
+} from '@angular/core';
 import { I18NextPipe } from '../i18next.pipe';
 import { TranslationService } from '../translation.service';
 import { caretCoordinates } from './caret-coordinates';

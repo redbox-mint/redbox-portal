@@ -21,16 +21,27 @@ import { describeConditions, recognisePair, writesTo } from './form-config-rule-
           {{ rule.requiredWhen === undefined ? 'Required only when…' : 'Edit condition' }}
         </button>
         @if (copy; as offer) {
-          <button type="button" (click)="start(offer.condition)" [disabled]="editor.workbenchDisabled">{{ offer.label }}</button>
+          <button type="button" (click)="start(offer.condition)" [disabled]="editor.workbenchDisabled">
+            {{ offer.label }}
+          </button>
         }
         @if (rule.requiredWhen !== undefined) {
-          <button type="button" (click)="apply(undefined)" [disabled]="editor.workbenchDisabled">Remove condition</button>
+          <button type="button" (click)="apply(undefined)" [disabled]="editor.workbenchDisabled">
+            Remove condition
+          </button>
         }
       </div>
     } @else {
       @defer (when open) {
-        <form-config-rule-builder [editor]="editor" [node]="node" kind="show-when" [requiredIndex]="index"
-          [initialCondition]="initial" [applyCondition]="apply" [close]="close"></form-config-rule-builder>
+        <form-config-rule-builder
+          [editor]="editor"
+          [node]="node"
+          kind="show-when"
+          [requiredIndex]="index"
+          [initialCondition]="initial"
+          [applyCondition]="apply"
+          [close]="close"
+        ></form-config-rule-builder>
       }
     }
   `,
@@ -48,7 +59,9 @@ export class FormConfigRequiredCondition implements OnChanges {
   initial?: RequiredWhen;
   private lastReview?: RequiredWhen;
 
-  get controlId(): string { return 'fc-required-condition-' + this.index; }
+  get controlId(): string {
+    return 'fc-required-condition-' + this.index;
+  }
 
   ngOnChanges(): void {
     if (this.review !== this.lastReview && this.review !== undefined) this.start(this.review);
@@ -56,32 +69,51 @@ export class FormConfigRequiredCondition implements OnChanges {
   }
 
   get otherStrict(): boolean {
-    return this.node.definition.model?.config?.validators?.some(rule =>
-      rule !== this.rule && rule.class === 'required' && rule.requiredWhen === undefined &&
-      (rule.config as { required?: unknown } | undefined)?.required !== false) ?? false;
+    return (
+      this.node.definition.model?.config?.validators?.some(
+        rule =>
+          rule !== this.rule &&
+          rule.class === 'required' &&
+          rule.requiredWhen === undefined &&
+          (rule.config as { required?: unknown } | undefined)?.required !== false
+      ) ?? false
+    );
   }
 
   get description(): string {
     if (this.rule.requiredWhen === undefined) return 'Always required in its validation groups';
     const predicates = requiredPredicates(this.rule.requiredWhen);
     if (!predicates) return 'Required condition needs review.';
-    return 'Required only when ' + describeConditions(predicates.map(predicate => ({
-      path: predicate.sourcePath, comparison: predicate.operator, answer: predicate.value,
-    })), this.node, this.editor, this.choices) + '.';
+    return (
+      'Required only when ' +
+      describeConditions(
+        predicates.map(predicate => ({
+          path: predicate.sourcePath,
+          comparison: predicate.operator,
+          answer: predicate.value,
+        })),
+        this.node,
+        this.editor,
+        this.choices
+      ) +
+      '.'
+    );
   }
 
   get copy(): { condition: RequiredWhen; label: string } | undefined {
     const rules = this.node.definition.expressions ?? [];
-    const writers = rules.flatMap((rule, i) => writesTo(rule, 'show-when') ? [i] : []);
+    const writers = rules.flatMap((rule, i) => (writesTo(rule, 'show-when') ? [i] : []));
     if (writers.length !== 2 || writers[1] !== writers[0] + 1) return;
     const pair = recognisePair(this.node, this.editor.allNodes, writers[0]);
     if (pair?.effect === 'show-when') {
       const condition = requiredWhenFromRule(pair.conditions);
-      if (condition && JSON.stringify(condition) !== JSON.stringify(this.rule.requiredWhen)) return { condition, label: 'Use the same condition as Show when' };
+      if (condition && JSON.stringify(condition) !== JSON.stringify(this.rule.requiredWhen))
+        return { condition, label: 'Use the same condition as Show when' };
     }
     if (pair?.effect === 'hide-when' && pair.conditions.length === 1 && pair.conditions[0].comparison === 'is-not') {
       const condition = requiredWhenFromRule([{ ...pair.conditions[0], comparison: 'is' }]);
-      if (condition && JSON.stringify(condition) !== JSON.stringify(this.rule.requiredWhen)) return { condition, label: 'Use the condition that shows this field' };
+      if (condition && JSON.stringify(condition) !== JSON.stringify(this.rule.requiredWhen))
+        return { condition, label: 'Use the condition that shows this field' };
     }
     return undefined;
   }
@@ -101,22 +133,25 @@ export class FormConfigRequiredCondition implements OnChanges {
     const rule = this.rule;
     const before = rule.requiredWhen;
     if (JSON.stringify(before) !== JSON.stringify(value)) {
-      this.editor.commitStructure({
-        kind: 'Required condition',
-        undoControl: this.controlId,
-        focus: this.node.definition,
-        undoFocus: this.node.definition,
-        message: value === undefined ? 'Removed Required condition.' : 'Applied Required condition.',
-        undoMessage: 'Required condition change undone.',
-        apply: () => {
-          if (value === undefined) delete rule.requiredWhen;
-          else rule.requiredWhen = value;
-          return () => {
-            if (before === undefined) delete rule.requiredWhen;
-            else rule.requiredWhen = before;
-          };
+      this.editor.commitStructure(
+        {
+          kind: 'Required condition',
+          undoControl: this.controlId,
+          focus: this.node.definition,
+          undoFocus: this.node.definition,
+          message: value === undefined ? 'Removed Required condition.' : 'Applied Required condition.',
+          undoMessage: 'Required condition change undone.',
+          apply: () => {
+            if (value === undefined) delete rule.requiredWhen;
+            else rule.requiredWhen = value;
+            return () => {
+              if (before === undefined) delete rule.requiredWhen;
+              else rule.requiredWhen = before;
+            };
+          },
         },
-      }, false);
+        false
+      );
     }
     this.close();
   };

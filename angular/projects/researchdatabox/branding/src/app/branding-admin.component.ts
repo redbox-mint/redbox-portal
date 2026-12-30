@@ -4,7 +4,15 @@ import { DomSanitizer, SafeResourceUrl } from '@angular/platform-browser';
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { A11yModule } from '@angular/cdk/a11y';
-import { AdminModalDirective, AdminTabsDirective, AdminDatePipe, BaseComponent, I18NextPipe, LoggerService, TranslationService } from '@researchdatabox/portal-ng-common';
+import {
+  AdminModalDirective,
+  AdminTabsDirective,
+  AdminDatePipe,
+  BaseComponent,
+  I18NextPipe,
+  LoggerService,
+  TranslationService,
+} from '@researchdatabox/portal-ng-common';
 import { BrandingAdminService } from './branding-admin.service';
 import {
   BRANDING_TYPEFACE_SLOTS,
@@ -47,7 +55,16 @@ interface TypefaceSlotCard {
   templateUrl: './branding-admin.component.html',
   styleUrls: ['./branding-admin.component.scss'],
   standalone: true,
-  imports: [AdminModalDirective, AdminTabsDirective, CommonModule, FormsModule, A11yModule, BrandingPreviewComponent, I18NextPipe, AdminDatePipe],
+  imports: [
+    AdminModalDirective,
+    AdminTabsDirective,
+    CommonModule,
+    FormsModule,
+    A11yModule,
+    BrandingPreviewComponent,
+    I18NextPipe,
+    AdminDatePipe,
+  ],
   providers: [BrandingAdminService],
 })
 export class BrandingAdminComponent extends BaseComponent {
@@ -73,8 +90,12 @@ export class BrandingAdminComponent extends BaseComponent {
   sampleText = '';
   /** Stale-write conflict flag with reload UX (local sample text is preserved). */
   private readonly conflictState = signal(false);
-  get conflict(): boolean { return this.conflictState(); }
-  set conflict(value: boolean) { this.conflictState.set(value); }
+  get conflict(): boolean {
+    return this.conflictState();
+  }
+  set conflict(value: boolean) {
+    this.conflictState.set(value);
+  }
   /** Two-step restore confirmation target (retained version row ID). */
   pendingRestoreId: string | null = null;
   /** In-flight mutation keys (slot or action) to disable only affected controls. */
@@ -117,7 +138,12 @@ export class BrandingAdminComponent extends BaseComponent {
           this.normaliseHex(this.getColourValue(variable)) !==
           this.normaliseHex(this.getColourValue(variable, this.state!.active.variables))
       ).length;
-    return colours + Number(this.state.draft.dirty.typeface) + Number(!!this.state.draft.dirty.logo) + Number(!!this.state.draft.dirty.favicon);
+    return (
+      colours +
+      Number(this.state.draft.dirty.typeface) +
+      Number(!!this.state.draft.dirty.logo) +
+      Number(!!this.state.draft.dirty.favicon)
+    );
   }
 
   get hasDraft(): boolean {
@@ -778,8 +804,10 @@ export class BrandingAdminComponent extends BaseComponent {
     });
     if (preview) {
       this.previewKind = 'draft';
-      this.previewLogoUrl = preview.images?.logo || `${this.brandingAndPortalUrl}/app/branding/draft/images/logo?default=true`;
-      this.previewFaviconUrl = preview.images?.favicon || `${this.brandingAndPortalUrl}/app/branding/draft/images/favicon?default=true`;
+      this.previewLogoUrl =
+        preview.images?.logo || `${this.brandingAndPortalUrl}/app/branding/draft/images/logo?default=true`;
+      this.previewFaviconUrl =
+        preview.images?.favicon || `${this.brandingAndPortalUrl}/app/branding/draft/images/favicon?default=true`;
       const base = this.brandingService.getBrandingAndPortalUrl();
       this.previewBaseCssUrl = `${base}/styles/style.min.css`;
       this.previewCssUrl = `${base}/preview/${preview.token}.css`;
@@ -793,8 +821,10 @@ export class BrandingAdminComponent extends BaseComponent {
     );
     if (preview) {
       this.previewKind = 'version';
-      this.previewLogoUrl = preview.images?.logo || `${this.brandingAndPortalUrl}/app/branding/draft/images/logo?default=true`;
-      this.previewFaviconUrl = preview.images?.favicon || `${this.brandingAndPortalUrl}/app/branding/draft/images/favicon?default=true`;
+      this.previewLogoUrl =
+        preview.images?.logo || `${this.brandingAndPortalUrl}/app/branding/draft/images/logo?default=true`;
+      this.previewFaviconUrl =
+        preview.images?.favicon || `${this.brandingAndPortalUrl}/app/branding/draft/images/favicon?default=true`;
       const base = this.brandingService.getBrandingAndPortalUrl();
       this.previewBaseCssUrl = `${base}/styles/style.min.css`;
       this.previewCssUrl = `${base}/preview/${preview.token}.css`;
@@ -965,7 +995,8 @@ export class BrandingAdminComponent extends BaseComponent {
 
   async resetDraft() {
     const state = await this.runMutation('reset-draft', 'branding-failed-reset-draft', () =>
-      this.brandingService.resetDraft(this.activeVersion, this.draftRevision));
+      this.brandingService.resetDraft(this.activeVersion, this.draftRevision)
+    );
     if (state) {
       this.replaceState(state);
       this.clearPreview();

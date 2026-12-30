@@ -179,9 +179,12 @@ describe('report display context contract', () => {
     expect(context.recordTableMeta.val).toBeUndefined();
     expect(context.metadata.team).toEqual([{ name: 'Ada' }]);
     const arrayFields = reportDisplayTemplateFields(
-      queryResultFields('record', flattenContextFields({
-        properties: { team: { type: 'array', items: { type: 'object', properties: { name: { type: 'string' } } } } },
-      })),
+      queryResultFields(
+        'record',
+        flattenContextFields({
+          properties: { team: { type: 'array', items: { type: 'object', properties: { name: { type: 'string' } } } } },
+        })
+      ),
       'metadata.team',
       false
     );

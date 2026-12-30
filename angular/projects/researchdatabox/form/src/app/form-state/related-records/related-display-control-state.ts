@@ -8,8 +8,10 @@ import { get, unset } from 'lodash-es';
 const serverAbsent = new WeakSet<AbstractControl>();
 export function relatedDisplayEmptyValue(control: AbstractControl): unknown {
   if (control instanceof FormArray) return [];
-  if (control instanceof FormGroup) return Object.fromEntries(
-    Object.entries(control.controls).map(([name, child]) => [name, relatedDisplayEmptyValue(child)]));
+  if (control instanceof FormGroup)
+    return Object.fromEntries(
+      Object.entries(control.controls).map(([name, child]) => [name, relatedDisplayEmptyValue(child)])
+    );
   return null;
 }
 
@@ -21,13 +23,18 @@ export function setRelatedDisplayAbsent(control: AbstractControl, absent: boolea
 /** Omit untouched server-absent targets; an explicit dirty edit (even null)
  * restores ordinary local presence. Raw control values remain expression data. */
 export function omitAbsentRelatedDisplayValues(
-  value: Record<string, unknown>, form: FormGroup, contract: RelatedFormDescriptors
+  value: Record<string, unknown>,
+  form: FormGroup,
+  contract: RelatedFormDescriptors
 ): Record<string, unknown> {
   for (const target of contract.displayTargets) {
     const path = relatedDisplayPointerTokens(target.metadataPointer);
     const control = form.get(path);
     if (!control || !serverAbsent.has(control)) continue;
-    if (control.dirty) { serverAbsent.delete(control); continue; }
+    if (control.dirty) {
+      serverAbsent.delete(control);
+      continue;
+    }
     unset(value, path);
     for (let depth = path.length - 1; depth > 0; depth -= 1) {
       const child = get(value, path.slice(0, depth));

@@ -228,7 +228,10 @@ export function queryFor(grid: GridDefinition, scope: GridScope, after: string |
     filters: grid.filters.map(filter => ({
       fieldId: filter.fieldId,
       operator: filter.operator,
-      value: filterValue(filter, scope.fields.find(field => field.id === filter.fieldId)!),
+      value: filterValue(
+        filter,
+        scope.fields.find(field => field.id === filter.fieldId)!
+      ),
     })),
   };
 }

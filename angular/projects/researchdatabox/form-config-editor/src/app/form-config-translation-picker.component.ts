@@ -1,11 +1,29 @@
 import {
-  afterNextRender, ChangeDetectorRef, Component, ElementRef, inject, Injector, Input, Output, EventEmitter,
-  AfterViewInit, OnChanges, OnDestroy, SimpleChanges, ViewChild,
+  afterNextRender,
+  ChangeDetectorRef,
+  Component,
+  ElementRef,
+  inject,
+  Injector,
+  Input,
+  Output,
+  EventEmitter,
+  AfterViewInit,
+  OnChanges,
+  OnDestroy,
+  SimpleChanges,
+  ViewChild,
 } from '@angular/core';
 import { TranslationService } from '@researchdatabox/portal-ng-common';
 import {
-  exactTranslationKey, invalidateTranslationIndex, searchTranslations, translationIndex, translationInResource, translationToken,
-  visibleTranslation, type TranslationIndex,
+  exactTranslationKey,
+  invalidateTranslationIndex,
+  searchTranslations,
+  translationIndex,
+  translationInResource,
+  translationToken,
+  visibleTranslation,
+  type TranslationIndex,
 } from './form-config-translation-index';
 
 @Component({
@@ -57,11 +75,16 @@ export class FormConfigTranslationPicker implements AfterViewInit, OnChanges, On
   replacedKey?: string;
   restoredKey?: string;
   get replacingKey() {
-    return translationToken.test(this.committedValue) && !!this.buffer.trim() && !translationToken.test(this.bufferValue())
-      ? this.committedValue : undefined;
+    return translationToken.test(this.committedValue) &&
+      !!this.buffer.trim() &&
+      !translationToken.test(this.bufferValue())
+      ? this.committedValue
+      : undefined;
   }
 
-  private get committedValue() { return this.appliedBuffer ?? this.value; }
+  private get committedValue() {
+    return this.appliedBuffer ?? this.value;
+  }
   get exactKey() {
     return this.editedBuffer ? this.results.exact?.token : undefined;
   }
@@ -110,8 +133,9 @@ export class FormConfigTranslationPicker implements AfterViewInit, OnChanges, On
   get translationsAdminLink(): string | undefined {
     const document = this.searchHost.nativeElement.ownerDocument;
     const url = new URL(this.i18n.brandingAndPortalUrl + '/admin/translation', document.baseURI);
-    return Array.from(document.querySelectorAll<HTMLAnchorElement>('.admin-sidebar a'))
-      .find(link => link.href === url.href)?.href;
+    return Array.from(document.querySelectorAll<HTMLAnchorElement>('.admin-sidebar a')).find(
+      link => link.href === url.href
+    )?.href;
   }
 
   get missing(): boolean {
@@ -213,16 +237,27 @@ export class FormConfigTranslationPicker implements AfterViewInit, OnChanges, On
     const activeToken = preserveActive ? this.results.entries[this.active]?.token : undefined;
     const activeLiteral = preserveActive && this.active === this.results.entries.length && !!this.literal;
     this.results = searchTranslations(this.index, this.buffer);
-    this.active = activeLiteral ? this.results.entries.length :
-      activeToken ? this.results.entries.findIndex(entry => entry.token === activeToken) :
-        this.exactKey ? 0 : -1;
+    this.active = activeLiteral
+      ? this.results.entries.length
+      : activeToken
+        ? this.results.entries.findIndex(entry => entry.token === activeToken)
+        : this.exactKey
+          ? 0
+          : -1;
     this.refreshOtherLanguages();
     clearTimeout(this.announceTimer);
     this.announceTimer = setTimeout(() => {
       const count = this.results.count;
-      this.announcement = !this.open ? '' : this.failed ? 'Translations unavailable.' : this.loading ? 'Loading translations…' :
-        !this.buffer.trim() ? '' : `${count} matching ${count === 1 ? 'key' : 'keys'}.` +
-          (count > 20 ? ' Showing the first 20. Refine your search for more specific results.' : '');
+      this.announcement = !this.open
+        ? ''
+        : this.failed
+          ? 'Translations unavailable.'
+          : this.loading
+            ? 'Loading translations…'
+            : !this.buffer.trim()
+              ? ''
+              : `${count} matching ${count === 1 ? 'key' : 'keys'}.` +
+                (count > 20 ? ' Showing the first 20. Refine your search for more specific results.' : '');
       this.cdr.markForCheck();
     }, 180);
   }
@@ -246,7 +281,10 @@ export class FormConfigTranslationPicker implements AfterViewInit, OnChanges, On
     if (!this.suggestion.observed) return;
     const entry = this.open ? this.results.entries[this.active] : undefined;
     const token = entry?.token ?? this.bufferValue(label);
-    this.suggestion.emit({ label: token, text: entry?.text ?? (translationToken.test(token) ? this.resolve(token)?.text ?? '' : token) });
+    this.suggestion.emit({
+      label: token,
+      text: entry?.text ?? (translationToken.test(token) ? (this.resolve(token)?.text ?? '') : token),
+    });
   }
 
   private bufferValue(value = this.buffer): string {
@@ -260,9 +298,13 @@ export class FormConfigTranslationPicker implements AfterViewInit, OnChanges, On
 
   commitBuffer(): void {
     const value = this.bufferValue();
-    this.apply(this.editedBuffer && value.trim() && !translationToken.test(value)
-      ? this.exactKey ?? (!this.index ? exactTranslationKey(this.i18n, value, this.translations) : undefined) ?? value
-      : value);
+    this.apply(
+      this.editedBuffer && value.trim() && !translationToken.test(value)
+        ? (this.exactKey ??
+            (!this.index ? exactTranslationKey(this.i18n, value, this.translations) : undefined) ??
+            value)
+        : value
+    );
   }
 
   close(notify = true, restore = true): void {
@@ -281,15 +323,21 @@ export class FormConfigTranslationPicker implements AfterViewInit, OnChanges, On
   }
 
   focusOut(event: FocusEvent): void {
-    if (!(event.relatedTarget instanceof Node) ||
-        !(event.currentTarget instanceof Node) ||
-        !event.currentTarget.contains(event.relatedTarget)) this.commitBuffer();
+    if (
+      !(event.relatedTarget instanceof Node) ||
+      !(event.currentTarget instanceof Node) ||
+      !event.currentTarget.contains(event.relatedTarget)
+    )
+      this.commitBuffer();
   }
 
   commit(value: string): void {
     this.apply(value);
     if (!this.multiline) this.search?.nativeElement.focus();
-    else afterNextRender(() => this.searchHost.nativeElement.querySelector<HTMLElement>('textarea')?.focus(), { injector: this.injector });
+    else
+      afterNextRender(() => this.searchHost.nativeElement.querySelector<HTMLElement>('textarea')?.focus(), {
+        injector: this.injector,
+      });
   }
 
   private apply(value: string): void {
@@ -316,10 +364,15 @@ export class FormConfigTranslationPicker implements AfterViewInit, OnChanges, On
     if (!this.open && this.buffer === this.committedValue) return;
     event.preventDefault();
     event.stopPropagation();
-    const restoreTextareaFocus = this.multiline && this.open &&
+    const restoreTextareaFocus =
+      this.multiline &&
+      this.open &&
       this.searchHost.nativeElement.ownerDocument.activeElement === this.search?.nativeElement;
     this.close(true, !this.open);
-    if (restoreTextareaFocus) afterNextRender(() => this.searchHost.nativeElement.querySelector('textarea')?.focus(), { injector: this.injector });
+    if (restoreTextareaFocus)
+      afterNextRender(() => this.searchHost.nativeElement.querySelector('textarea')?.focus(), {
+        injector: this.injector,
+      });
   }
 
   key(event: KeyboardEvent, multiline = false): void {
@@ -331,23 +384,29 @@ export class FormConfigTranslationPicker implements AfterViewInit, OnChanges, On
       const length = this.results.entries.length + Number(this.literal !== undefined);
       if (!length) return;
       const down = event.key === 'ArrowDown';
-      this.active = (this.active < 0 ? (down ? 0 : length - 1) : (this.active + (down ? 1 : -1) + length) % length);
+      this.active = this.active < 0 ? (down ? 0 : length - 1) : (this.active + (down ? 1 : -1) + length) % length;
       this.refreshOtherLanguages();
       this.suggest();
-      afterNextRender(() => {
-        const id = this.activeId;
-        if (!id) return;
-        const option = this.searchHost.nativeElement.ownerDocument.getElementById(id);
-        if (!option?.parentElement) return;
-        const list = option.parentElement;
-        const bounds = list.getBoundingClientRect();
-        const row = option.getBoundingClientRect();
-        const distance = row.top < bounds.top ? row.top - bounds.top : Math.max(0, row.bottom - bounds.bottom);
-        list.scrollBy({ top: distance, behavior: 'instant' });
-        list.parentElement?.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'instant' });
-      }, { injector: this.injector });
-    } else if (event.key === 'Enter' && !event.shiftKey &&
-      (this.multiline ? this.open && this.active >= 0 : this.open || this.editedBuffer)) {
+      afterNextRender(
+        () => {
+          const id = this.activeId;
+          if (!id) return;
+          const option = this.searchHost.nativeElement.ownerDocument.getElementById(id);
+          if (!option?.parentElement) return;
+          const list = option.parentElement;
+          const bounds = list.getBoundingClientRect();
+          const row = option.getBoundingClientRect();
+          const distance = row.top < bounds.top ? row.top - bounds.top : Math.max(0, row.bottom - bounds.bottom);
+          list.scrollBy({ top: distance, behavior: 'instant' });
+          list.parentElement?.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'instant' });
+        },
+        { injector: this.injector }
+      );
+    } else if (
+      event.key === 'Enter' &&
+      !event.shiftKey &&
+      (this.multiline ? this.open && this.active >= 0 : this.open || this.editedBuffer)
+    ) {
       const entry = this.results.entries[this.active];
       event.preventDefault();
       if (this.open && this.active >= 0) this.commit(entry?.token ?? this.buffer);
@@ -365,10 +424,17 @@ export class FormConfigTranslationPicker implements AfterViewInit, OnChanges, On
     try {
       const source = this.i18n.translationResources();
       const languages = await this.i18n.listLanguages();
-      const other = await Promise.all(languages.filter(({ code }) => code !== source.languages[0]).map(async ({ code, displayName }) => {
-        const text = translationInResource(source.resource(code) ?? await this.i18n.loadTranslationResource(code), token);
-        return { code, name: displayName, text: text === undefined ? undefined : visibleTranslation(text) };
-      }));
+      const other = await Promise.all(
+        languages
+          .filter(({ code }) => code !== source.languages[0])
+          .map(async ({ code, displayName }) => {
+            const text = translationInResource(
+              source.resource(code) ?? (await this.i18n.loadTranslationResource(code)),
+              token
+            );
+            return { code, name: displayName, text: text === undefined ? undefined : visibleTranslation(text) };
+          })
+      );
       if (generation === this.otherGeneration) this.other = other;
     } catch {
       if (generation === this.otherGeneration) this.otherFailed = true;

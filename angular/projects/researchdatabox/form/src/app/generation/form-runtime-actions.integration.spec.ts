@@ -1,4 +1,12 @@
-import { ChangeDetectionStrategy, Component, computed, NO_ERRORS_SCHEMA, Pipe, PipeTransform, signal } from '@angular/core';
+import {
+  ChangeDetectionStrategy,
+  Component,
+  computed,
+  NO_ERRORS_SCHEMA,
+  Pipe,
+  PipeTransform,
+  signal,
+} from '@angular/core';
 import { TestBed } from '@angular/core/testing';
 import { FormGroup } from '@angular/forms';
 import { Store } from '@ngrx/store';
@@ -12,13 +20,18 @@ import { launchFailed, launchStarted } from './state/generation.actions';
 
 @Pipe({ name: 'i18next', standalone: false })
 class TranslationPipe implements PipeTransform {
-  transform(value: string): string { return value; }
+  transform(value: string): string {
+    return value;
+  }
 }
 
 // Exercise the production shell template with the real action component while
 // unrelated shell components remain outside this focused integration boundary.
 @Component({
-  changeDetection: ChangeDetectionStrategy.Eager, templateUrl: '../form.component.html', standalone: false })
+  changeDetection: ChangeDetectionStrategy.Eager,
+  templateUrl: '../form.component.html',
+  standalone: false,
+})
 class FormShell {
   runtimeActions: FormRuntimeAction[] = [];
   readonly conflictState = signal(null);
@@ -34,8 +47,11 @@ class FormShell {
   readonly debugState = { isDebugEnabled: signal(false) };
   readonly componentDefArr: unknown[] = [];
   readonly trimmedParams = {
-    oid: signal('source-1'), branding: signal('default'), portal: signal('rdmp'),
-    recordType: signal('activity'), formName: signal('view'),
+    oid: signal('source-1'),
+    branding: signal('default'),
+    portal: signal('rdmp'),
+    recordType: signal('activity'),
+    formName: signal('view'),
   };
   readonly viewAuditRoles = signal<string[]>([]);
   readonly generationSession = null;
@@ -50,8 +66,12 @@ class FormShell {
 
 describe('Form shell runtime actions', () => {
   const action: FormRuntimeAction = {
-    id: 'draft-rdmp', kind: 'generation.launch', bindingKey: 'rdmp-from-activity',
-    labelKey: 'Draft RDMP', sourceOid: 'source-1', order: 10,
+    id: 'draft-rdmp',
+    kind: 'generation.launch',
+    bindingKey: 'rdmp-from-activity',
+    labelKey: 'Draft RDMP',
+    sourceOid: 'source-1',
+    order: 10,
   };
 
   it('renders a server-authorized source action in the production form shell and publishes its invocation', async () => {
@@ -76,17 +96,27 @@ describe('Form shell runtime actions', () => {
     expect(button).not.toBeNull();
     expect(button?.textContent).toContain('Draft RDMP');
     button?.click();
-    expect(eventBus.publish).toHaveBeenCalledOnceWith(jasmine.objectContaining({
-      type: 'form.runtime-action.invoked', action, origin: 'user',
-    }));
+    expect(eventBus.publish).toHaveBeenCalledOnceWith(
+      jasmine.objectContaining({
+        type: 'form.runtime-action.invoked',
+        action,
+        origin: 'user',
+      })
+    );
     fixture.destroy();
   });
-  for (const messageKey of ['generation-error-generation-rate-limited', 'generation-error-generation-target-forbidden']) {
+  for (const messageKey of [
+    'generation-error-generation-rate-limited',
+    'generation-error-generation-target-forbidden',
+  ]) {
     it(`shows an accessible launch failure and clears it on the next attempt: ${messageKey}`, async () => {
       const state = signal(generationInitialState);
       const eventBus = jasmine.createSpyObj<FormComponentEventBus>('FormComponentEventBus', ['publish']);
       const store = jasmine.createSpyObj<Store>('Store', ['selectSignal', 'select']);
-      store.selectSignal.and.returnValues(computed(() => state().busy), computed(() => state().error));
+      store.selectSignal.and.returnValues(
+        computed(() => state().busy),
+        computed(() => state().error)
+      );
       store.select.and.returnValue(of(generationInitialState));
       await TestBed.configureTestingModule({
         declarations: [FormShell, FormRuntimeActionsComponent, TranslationPipe],
@@ -111,5 +141,4 @@ describe('Form shell runtime actions', () => {
       fixture.destroy();
     });
   }
-
 });

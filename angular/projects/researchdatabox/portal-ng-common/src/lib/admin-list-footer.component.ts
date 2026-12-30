@@ -10,10 +10,12 @@ import { I18NextPipe } from './i18next.pipe';
     @if (total > 0) {
       <div class="card-footer">
         <span>{{ 'admin-vocabulary-pagination-range' | i18next: { start: start, end: end, total: total } }}</span>
-        @if (pageCount > 1) { <ng-content></ng-content> }
+        @if (pageCount > 1) {
+          <ng-content></ng-content>
+        }
       </div>
     }
-  `
+  `,
 })
 export class AdminListFooterComponent {
   @Input() total = 0;

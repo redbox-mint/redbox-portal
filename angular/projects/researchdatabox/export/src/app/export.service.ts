@@ -26,7 +26,7 @@ export class ExportService extends HttpClientService {
     const response = await firstValueFrom(
       this.http.get<{ data: ExportJobDto[] }>(`${this.brandingAndPortalUrl}/export/jobs`, {
         context: this.httpContext,
-        headers: { 'X-ReDBox-Api-Version': '2.0' }
+        headers: { 'X-ReDBox-Api-Version': '2.0' },
       })
     );
     return response.data;
@@ -36,7 +36,7 @@ export class ExportService extends HttpClientService {
     const response = await firstValueFrom(
       this.http.post<{ data: ExportJobDto }>(`${this.brandingAndPortalUrl}/export/jobs`, request, {
         context: this.httpContext,
-        headers: { 'X-ReDBox-Api-Version': '2.0' }
+        headers: { 'X-ReDBox-Api-Version': '2.0' },
       })
     );
     return response.data;
@@ -46,7 +46,7 @@ export class ExportService extends HttpClientService {
     const response = await firstValueFrom(
       this.http.get<{ data: ExportJobDto }>(`${this.brandingAndPortalUrl}/export/jobs/${encodeURIComponent(id)}`, {
         context: this.httpContext,
-        headers: { 'X-ReDBox-Api-Version': '2.0' }
+        headers: { 'X-ReDBox-Api-Version': '2.0' },
       })
     );
     return response.data;
@@ -54,10 +54,14 @@ export class ExportService extends HttpClientService {
 
   public async cancel(id: string): Promise<ExportJobDto> {
     const response = await firstValueFrom(
-      this.http.post<{ data: ExportJobDto }>(`${this.brandingAndPortalUrl}/export/jobs/${encodeURIComponent(id)}/cancel`, {}, {
-        context: this.httpContext,
-        headers: { 'X-ReDBox-Api-Version': '2.0' }
-      })
+      this.http.post<{ data: ExportJobDto }>(
+        `${this.brandingAndPortalUrl}/export/jobs/${encodeURIComponent(id)}/cancel`,
+        {},
+        {
+          context: this.httpContext,
+          headers: { 'X-ReDBox-Api-Version': '2.0' },
+        }
+      )
     );
     return response.data;
   }
@@ -66,7 +70,7 @@ export class ExportService extends HttpClientService {
     await firstValueFrom(
       this.http.delete<void>(`${this.brandingAndPortalUrl}/export/jobs/${encodeURIComponent(id)}`, {
         context: this.httpContext,
-        headers: { 'X-ReDBox-Api-Version': '2.0' }
+        headers: { 'X-ReDBox-Api-Version': '2.0' },
       })
     );
   }

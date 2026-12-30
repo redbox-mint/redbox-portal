@@ -48,7 +48,7 @@ export { trimLastSlashFromUrl } from './portal-core-services.module';
     PlainTextLabelPipe,
     AdminDatePipe,
     AdminCountPipe,
-    PaginationModule
+    PaginationModule,
   ],
   exports: [
     AdminSaveShortcutComponent,
@@ -67,6 +67,6 @@ export { trimLastSlashFromUrl } from './portal-core-services.module';
     PaginationModule,
     RedboxPortalCoreServicesModule,
     RedboxPortalRecordTableModule,
-  ]
+  ],
 })
 export class RedboxPortalCoreModule {}

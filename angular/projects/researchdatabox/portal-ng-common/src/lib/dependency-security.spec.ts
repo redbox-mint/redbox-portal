@@ -15,7 +15,7 @@ describe('Shared browser dependency security', () => {
     const handlebars = handlebarsInstance();
     const ast = handlebars.parse('{{#if ok}}yes{{/if}}');
     Object.defineProperty(Reflect.get(ast.body[0], 'program'), 'blockParams', {
-      value: { length: '(window.__redboxDependencyInjected = true)' }
+      value: { length: '(window.__redboxDependencyInjected = true)' },
     });
     expect(() => handlebars.precompile(ast)).toThrow();
     expect(() => handlebars.compile(ast)({ ok: true })).toThrow();
@@ -29,7 +29,7 @@ describe('Shared browser dependency security', () => {
       request: (_options, url, _payload, callback) => {
         urls.push(String(url));
         callback(null, { status: 200, data: '{"title":"Record"}' });
-      }
+      },
     });
     const i18n = createInstance();
     await i18n.use(backend).init({ lng: 'en', fallbackLng: false, ns: ['translation'] });
@@ -47,9 +47,11 @@ describe('Shared browser dependency security', () => {
       request: (_options, url, _payload, callback) => {
         urls.push(String(url));
         callback(null, { status: 200, data: '{}' });
-      }
+      },
     });
-    await createInstance().use(backend).init({ lng: 'en', fallbackLng: false, ns: ['translation'] });
+    await createInstance()
+      .use(backend)
+      .init({ lng: 'en', fallbackLng: false, ns: ['translation'] });
     const error = await new Promise(resolve => backend.read('en&admin=true', 'translation', resolve));
     expect(error).toBeTruthy();
     expect(urls.length).toBe(1);

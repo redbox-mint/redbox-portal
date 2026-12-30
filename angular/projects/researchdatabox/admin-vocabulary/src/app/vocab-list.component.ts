@@ -1,4 +1,14 @@
-import { Component, EventEmitter, Input, OnChanges, OnDestroy, Output, SimpleChanges, inject, ChangeDetectionStrategy } from '@angular/core';
+import {
+  Component,
+  EventEmitter,
+  Input,
+  OnChanges,
+  OnDestroy,
+  Output,
+  SimpleChanges,
+  inject,
+  ChangeDetectionStrategy,
+} from '@angular/core';
 import { AdminDateService } from '@researchdatabox/portal-ng-common';
 
 import { VocabularySummary } from './vocabulary-api.service';
@@ -16,7 +26,7 @@ type VocabularyListQueryState = {
   templateUrl: './vocab-list.component.html',
   styleUrls: ['./vocab-list.component.scss'],
   changeDetection: ChangeDetectionStrategy.OnPush,
-  standalone: false
+  standalone: false,
 })
 export class VocabListComponent implements OnChanges, OnDestroy {
   readonly adminDates = inject(AdminDateService);
@@ -29,7 +39,7 @@ export class VocabListComponent implements OnChanges, OnDestroy {
   @Input() query: VocabularyListQueryState = {
     searchTerm: '',
     sourceFilter: 'all',
-    typeFilter: 'all'
+    typeFilter: 'all',
   };
 
   @Output() selected = new EventEmitter<string>();
@@ -90,7 +100,10 @@ export class VocabListComponent implements OnChanges, OnDestroy {
   }
 
   displayName(vocabulary: VocabularySummary): string {
-    return vocabulary.name.replace(/^Australian and New Zealand Standard Research Classification 2020:\s*/, 'ANZSRC 2020: ');
+    return vocabulary.name.replace(
+      /^Australian and New Zealand Standard Research Classification 2020:\s*/,
+      'ANZSRC 2020: '
+    );
   }
 
   open(id: string): void {
@@ -129,7 +142,10 @@ export class VocabListComponent implements OnChanges, OnDestroy {
   }
 
   clearFilters(): void {
-    if (this.searchDebounceTimer) { clearTimeout(this.searchDebounceTimer); this.searchDebounceTimer = null; }
+    if (this.searchDebounceTimer) {
+      clearTimeout(this.searchDebounceTimer);
+      this.searchDebounceTimer = null;
+    }
     this.searchTerm = '';
     this.sourceFilter = 'all';
     this.typeFilter = 'all';
@@ -166,7 +182,7 @@ export class VocabListComponent implements OnChanges, OnDestroy {
     this.queryChanged.emit({
       searchTerm: this.searchTerm,
       sourceFilter: this.sourceFilter,
-      typeFilter: this.typeFilter
+      typeFilter: this.typeFilter,
     });
   }
 }

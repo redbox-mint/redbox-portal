@@ -79,12 +79,18 @@ describe('Explorer columns panel', () => {
     const fixture = TestBed.createComponent(ColumnsPanelComponent);
     fixture.componentRef.setInput('fields', scope.fields);
     fixture.componentRef.setInput('selected', ['title', 'budget', 'start']);
-    fixture.detectChanges(); tick();
-    for (const [id, next] of [['title', 'budget'], ['start', 'budget'], ['budget', null]]) {
-      const remove = fixture.nativeElement.querySelector(
-        `[data-column-id="${id}"] + button`
-      ) as HTMLButtonElement;
-      remove.focus(); remove.click(); fixture.detectChanges(); tick();
+    fixture.detectChanges();
+    tick();
+    for (const [id, next] of [
+      ['title', 'budget'],
+      ['start', 'budget'],
+      ['budget', null],
+    ]) {
+      const remove = fixture.nativeElement.querySelector(`[data-column-id="${id}"] + button`) as HTMLButtonElement;
+      remove.focus();
+      remove.click();
+      fixture.detectChanges();
+      tick();
       const expected = fixture.nativeElement.querySelector(next ? `[data-column-id="${next}"]` : '#field-search');
       expect(document.activeElement).toBe(expected);
       expect(fixture.nativeElement.querySelector('[role="dialog"]').contains(document.activeElement)).toBeTrue();
@@ -93,7 +99,8 @@ describe('Explorer columns panel', () => {
   }));
 
   it('puts ungrouped fields last under Other fields when other fields are grouped, and uses the shared record ID label', () => {
-    const fixture = TestBed.createComponent(ColumnsPanelComponent), c = fixture.componentInstance;
+    const fixture = TestBed.createComponent(ColumnsPanelComponent),
+      c = fixture.componentInstance;
     fixture.componentRef.setInput('fields', [
       { id: 'record:oid', label: 'OID', type: 'text', selectable: true },
       { id: 'title', label: 'Title', type: 'text', selectable: true },
@@ -114,7 +121,8 @@ describe('Explorer columns panel', () => {
   });
 
   it('lists fields flat without a heading when none are grouped', () => {
-    const fixture = TestBed.createComponent(ColumnsPanelComponent), c = fixture.componentInstance;
+    const fixture = TestBed.createComponent(ColumnsPanelComponent),
+      c = fixture.componentInstance;
     fixture.componentRef.setInput('fields', [
       { id: 'title', label: 'Title', type: 'text', selectable: true },
       { id: 'legacy', label: 'Legacy', type: 'text', selectable: true, groupPath: ['Metadata'] },
@@ -126,5 +134,4 @@ describe('Explorer columns panel', () => {
     expect(flat.querySelector('summary')).toBeNull();
     fixture.destroy();
   });
-
 });

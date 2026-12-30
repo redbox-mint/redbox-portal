@@ -1,11 +1,31 @@
 import { FigshareAdminPanelComponent } from '@researchdatabox/portal-ng-common/figshare-admin';
 import { HttpErrorResponse } from '@angular/common/http';
 import {
-  afterNextRender, ChangeDetectorRef, Component, ElementRef, HostListener, inject, Injector, OnDestroy, OnInit, signal, viewChild, viewChildren
+  afterNextRender,
+  ChangeDetectorRef,
+  Component,
+  ElementRef,
+  HostListener,
+  inject,
+  Injector,
+  OnDestroy,
+  OnInit,
+  signal,
+  viewChild,
+  viewChildren,
 } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { FormsModule } from '@angular/forms';
-import { AdminAutoFilterDirective, AdminCountPipe, AdminDatePipe, FigshareAdminStatusBadgeComponent, FigshareQueueFilters, FigshareQueuePage, FigshareQueueRow, I18NextPipe } from '@researchdatabox/portal-ng-common';
+import {
+  AdminAutoFilterDirective,
+  AdminCountPipe,
+  AdminDatePipe,
+  FigshareAdminStatusBadgeComponent,
+  FigshareQueueFilters,
+  FigshareQueuePage,
+  FigshareQueueRow,
+  I18NextPipe,
+} from '@researchdatabox/portal-ng-common';
 import { FigshareAdminApiService, figshareAdminError } from '@researchdatabox/portal-ng-common/figshare-admin';
 import { Subscription } from 'rxjs';
 
@@ -19,10 +39,12 @@ function queueFailure(error: unknown, paged: boolean) {
   const { key, correlationId } = figshareAdminError(error);
   const status = error instanceof HttpErrorResponse ? error.status : 0;
   if (status === 404) return { key: 'figshare-admin-queue-unavailable', correlationId, restart: false };
-  if (status === 400) return {
-    key: paged ? 'figshare-admin-queue-invalid-page' : 'figshare-admin-queue-invalid-filter',
-    correlationId, restart: paged
-  };
+  if (status === 400)
+    return {
+      key: paged ? 'figshare-admin-queue-invalid-page' : 'figshare-admin-queue-invalid-filter',
+      correlationId,
+      restart: paged,
+    };
   return { key, correlationId, restart: false };
 }
 
@@ -34,10 +56,17 @@ function linkedOid() {
 @Component({
   selector: 'rb-figshare-queue',
   standalone: true,
-  imports: [FormsModule, AdminAutoFilterDirective, AdminCountPipe, AdminDatePipe, I18NextPipe,
-    FigshareAdminPanelComponent, FigshareAdminStatusBadgeComponent],
+  imports: [
+    FormsModule,
+    AdminAutoFilterDirective,
+    AdminCountPipe,
+    AdminDatePipe,
+    I18NextPipe,
+    FigshareAdminPanelComponent,
+    FigshareAdminStatusBadgeComponent,
+  ],
   templateUrl: './queue-tab.component.html',
-  styleUrl: './queue-tab.component.scss'
+  styleUrl: './queue-tab.component.scss',
 })
 export class QueueTabComponent implements OnInit, OnDestroy {
   private readonly api = inject(FigshareAdminApiService);
@@ -68,10 +97,19 @@ export class QueueTabComponent implements OnInit, OnDestroy {
     { key: 'all', status: '', icon: 'list' },
     { key: 'needsRepair', status: 'needs_repair', icon: 'exclamation-triangle' },
     { key: 'waiting', status: 'waiting', icon: 'clock' },
-    { key: 'synced', status: 'synced', icon: 'check-circle' }
+    { key: 'synced', status: 'synced', icon: 'check-circle' },
   ] as const;
-  protected readonly statuses = ['needs_repair', 'failed', 'configuration_error', 'waiting', 'retrying',
-    'queued', 'running', 'synced', 'cancelled'];
+  protected readonly statuses = [
+    'needs_repair',
+    'failed',
+    'configuration_error',
+    'waiting',
+    'retrying',
+    'queued',
+    'running',
+    'synced',
+    'cancelled',
+  ];
   protected readonly operations = ['publication', 'metadata', 'files', 'binding'];
   protected readonly publications = ['private', 'pending', 'published', 'unknown'];
   protected readonly categories = ['repair', 'configuration', 'provider', 'permissions'];
@@ -203,32 +241,41 @@ export class QueueTabComponent implements OnInit, OnDestroy {
           if (status !== origin.status) this.changedStatus = status;
         }
         const active = document.activeElement;
-        const rowRemoved = this.openButtons().some(button => button.nativeElement === active &&
-          !page.rows.some(row => row.oid === button.nativeElement.value));
+        const rowRemoved = this.openButtons().some(
+          button => button.nativeElement === active && !page.rows.some(row => row.oid === button.nativeElement.value)
+        );
         this.page.set(page);
         this.busy.set(false);
         this.refreshed = reason === 'refresh';
-        afterNextRender(() => {
-          if (origin && active === document.activeElement && active instanceof HTMLButtonElement && active.value === origin.oid) {
-            this.revealButton(active);
-          }
-          if (document.activeElement !== document.body) return;
-          if (reason === 'page' || rowRemoved || (focused instanceof HTMLButtonElement && !focused.isConnected)) {
-            this.heading()?.nativeElement.focus();
-          } else if (focused instanceof HTMLSelectElement) {
-            // NgModel re-enables the select in a microtask after rendering.
-            queueMicrotask(() => {
-              if (document.activeElement === document.body) focused.focus();
-            });
-          }
-        }, { injector: this.injector });
+        afterNextRender(
+          () => {
+            if (
+              origin &&
+              active === document.activeElement &&
+              active instanceof HTMLButtonElement &&
+              active.value === origin.oid
+            ) {
+              this.revealButton(active);
+            }
+            if (document.activeElement !== document.body) return;
+            if (reason === 'page' || rowRemoved || (focused instanceof HTMLButtonElement && !focused.isConnected)) {
+              this.heading()?.nativeElement.focus();
+            } else if (focused instanceof HTMLSelectElement) {
+              // NgModel re-enables the select in a microtask after rendering.
+              queueMicrotask(() => {
+                if (document.activeElement === document.body) focused.focus();
+              });
+            }
+          },
+          { injector: this.injector }
+        );
       },
       error: error => {
         this.busy.set(false);
         this.page.set(null);
         this.error.set(queueFailure(error, this.cursors.length > 0));
         afterNextRender(() => this.failureAlert()?.nativeElement.focus(), { injector: this.injector });
-      }
+      },
     });
   }
 
@@ -290,23 +337,26 @@ export class QueueTabComponent implements OnInit, OnDestroy {
     this.origin = undefined;
     this.select(null);
     this.load('refresh', origin?.oid);
-    afterNextRender(() => {
-      const button = this.openButtons().find(ref => ref.nativeElement.value === origin?.oid);
-      const target = button?.nativeElement ?? this.search()?.nativeElement;
-      target?.focus({ preventScroll: !!origin });
-      if (origin) {
-        const table = this.table()?.nativeElement;
-        if (table) table.scrollLeft = origin.left;
-        // A smooth keyboard scroll to Back can still be finishing during
-        // popstate. Restore on the next frame, unless focus has moved on.
-        requestAnimationFrame(() => {
-          if (!target?.isConnected || document.activeElement !== target) return;
-          if (button) {
-            window.scrollTo({ top: origin.top, behavior: 'instant' });
-            this.revealButton(button.nativeElement);
-          } else target.scrollIntoView({ block: 'nearest', behavior: 'instant' });
-        });
-      }
-    }, { injector: this.injector });
+    afterNextRender(
+      () => {
+        const button = this.openButtons().find(ref => ref.nativeElement.value === origin?.oid);
+        const target = button?.nativeElement ?? this.search()?.nativeElement;
+        target?.focus({ preventScroll: !!origin });
+        if (origin) {
+          const table = this.table()?.nativeElement;
+          if (table) table.scrollLeft = origin.left;
+          // A smooth keyboard scroll to Back can still be finishing during
+          // popstate. Restore on the next frame, unless focus has moved on.
+          requestAnimationFrame(() => {
+            if (!target?.isConnected || document.activeElement !== target) return;
+            if (button) {
+              window.scrollTo({ top: origin.top, behavior: 'instant' });
+              this.revealButton(button.nativeElement);
+            } else target.scrollIntoView({ block: 'nearest', behavior: 'instant' });
+          });
+        }
+      },
+      { injector: this.injector }
+    );
   }
 }

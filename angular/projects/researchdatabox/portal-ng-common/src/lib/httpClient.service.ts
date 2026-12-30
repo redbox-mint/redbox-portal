@@ -27,7 +27,6 @@ import { ConfigService } from './config.service';
 import { UtilityService } from './utility.service';
 import { RB_HTTP_INTERCEPTOR_AUTH_CSRF } from './csrf.interceptor';
 
-
 /**
  * Convenience base class for services that use HTTP client.
  *
@@ -59,11 +58,11 @@ export class HttpClientService implements Service {
   ) {
     this.initSubject = new Subject();
     if (_isEmpty(this.rootContext)) {
-      this.rootContext = ""
+      this.rootContext = '';
     }
-    this.baseUrl = "";
-    this.brandingAndPortalUrl = "";
-    this.baseUrlWithContext = "";
+    this.baseUrl = '';
+    this.brandingAndPortalUrl = '';
+    this.baseUrlWithContext = '';
   }
 
   /**

@@ -23,7 +23,7 @@ export const formReducer = createReducer(
   formInitialState,
 
   // Load actions
-  on(FormActions.loadInitialData, (state) => ({
+  on(FormActions.loadInitialData, state => ({
     ...state,
     status: FormStatus.INIT,
     initialDataLoaded: false,
@@ -49,7 +49,7 @@ export const formReducer = createReducer(
   })),
 
   // Submit actions (R4.5: increment submissionAttempt)
-  on(FormActions.submitForm, FormActions.submitFormStarted, FormActions.beginFormSubmit, (state) => {
+  on(FormActions.submitForm, FormActions.submitFormStarted, FormActions.beginFormSubmit, state => {
     if (isBusyStatus(state.status)) {
       return state;
     }
@@ -81,7 +81,7 @@ export const formReducer = createReducer(
     pendingActions: state.pendingActions.filter(a => a !== 'submitForm'),
   })),
 
-  on(FormActions.deleteRecord, (state) => {
+  on(FormActions.deleteRecord, state => {
     if (isBusyStatus(state.status)) {
       return state;
     }
@@ -93,7 +93,7 @@ export const formReducer = createReducer(
     };
   }),
 
-  on(FormActions.deleteRecordSuccess, (state) => ({
+  on(FormActions.deleteRecordSuccess, state => ({
     ...state,
     status: FormStatus.READY,
     ...clearError,
@@ -109,7 +109,7 @@ export const formReducer = createReducer(
   })),
 
   // Reset actions (R3.4, R2.10: increment resetToken, ignore if SAVING/DELETING)
-  on(FormActions.resetAllFields, (state) => {
+  on(FormActions.resetAllFields, state => {
     if (isBusyStatus(state.status)) {
       return state; // R2.10: Ignore reset during save
     }
@@ -120,7 +120,7 @@ export const formReducer = createReducer(
     };
   }),
 
-  on(FormActions.resetAllFieldsComplete, (state) => ({
+  on(FormActions.resetAllFieldsComplete, state => ({
     ...state,
     status: FormStatus.READY,
     isDirty: false,
@@ -129,22 +129,22 @@ export const formReducer = createReducer(
   })),
 
   // Dirty tracking (R4.3: explicit actions)
-  on(FormActions.markDirty, (state) => ({ ...state, isDirty: true })),
-  on(FormActions.markPristine, (state) => ({ ...state, isDirty: false })),
+  on(FormActions.markDirty, state => ({ ...state, isDirty: true })),
+  on(FormActions.markPristine, state => ({ ...state, isDirty: false })),
 
   // Validation actions (R2.14, R4.6: ignore during SAVING/DELETING)
-  on(FormActions.formValidationPending, (state) => {
+  on(FormActions.formValidationPending, state => {
     if (isBusyStatus(state.status)) {
       return state; // R2.14, R4.6: Suppress during save
     }
     return {
       ...state,
       status: FormStatus.VALIDATION_PENDING,
-      pendingActions: [...state.pendingActions, 'formValidationPending']
+      pendingActions: [...state.pendingActions, 'formValidationPending'],
     };
   }),
 
-  on(FormActions.formValidationSuccess, (state) => {
+  on(FormActions.formValidationSuccess, state => {
     if (isBusyStatus(state.status)) {
       return state; // R2.14, R4.6: Suppress during save
     }
@@ -153,7 +153,7 @@ export const formReducer = createReducer(
         ...state,
         status: FormStatus.READY,
         error: state.errorSource === 'save' ? state.error : null,
-        pendingActions: state.pendingActions.filter(a => a !== 'formValidationPending')
+        pendingActions: state.pendingActions.filter(a => a !== 'formValidationPending'),
       };
     }
     return state;
@@ -167,11 +167,11 @@ export const formReducer = createReducer(
       ...state,
       status: FormStatus.VALIDATION_ERROR,
       error: state.errorSource === 'save' ? state.error : error,
-      pendingActions: state.pendingActions.filter(a => a !== 'formValidationPending')
+      pendingActions: state.pendingActions.filter(a => a !== 'formValidationPending'),
     };
   }),
 
   // Utility actions
-  on(FormActions.ackError, (state) => ({ ...state, status: FormStatus.READY, ...clearError })),
-  on(FormActions.syncModelSnapshot, (state, { snapshot }) => ({ ...state, modelSnapshot: snapshot })),
+  on(FormActions.ackError, state => ({ ...state, status: FormStatus.READY, ...clearError })),
+  on(FormActions.syncModelSnapshot, (state, { snapshot }) => ({ ...state, modelSnapshot: snapshot }))
 );

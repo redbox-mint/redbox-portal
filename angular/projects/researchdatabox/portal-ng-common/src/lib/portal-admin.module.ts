@@ -11,7 +11,19 @@ import { AdminTabsDirective } from './admin-tabs.directive';
 import { AdminCountPipe } from './admin-count.pipe';
 import { AdminDatePipe } from './admin-date.pipe';
 
-const adminComponents = [A11yModule, AdminSaveShortcutComponent, AdminPagerComponent, AdminListFooterComponent, AdminDiscardDialogComponent, AdminOverflowDirective, AdminModalDirective, AdminAutoFilterDirective, AdminTabsDirective, AdminCountPipe, AdminDatePipe];
+const adminComponents = [
+  A11yModule,
+  AdminSaveShortcutComponent,
+  AdminPagerComponent,
+  AdminListFooterComponent,
+  AdminDiscardDialogComponent,
+  AdminOverflowDirective,
+  AdminModalDirective,
+  AdminAutoFilterDirective,
+  AdminTabsDirective,
+  AdminCountPipe,
+  AdminDatePipe,
+];
 
 @NgModule({ imports: adminComponents, exports: adminComponents })
 export class RedboxPortalAdminModule {}

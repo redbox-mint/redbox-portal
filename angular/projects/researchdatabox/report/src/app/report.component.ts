@@ -20,9 +20,22 @@
 import { Component, Inject, ElementRef, inject, ChangeDetectionStrategy, signal } from '@angular/core';
 import { AdminDateService } from '@researchdatabox/portal-ng-common';
 
-import { ConfigService, LoggerService, TranslationService, ReportService, BaseComponent, HandlebarsTemplateService } from '@researchdatabox/portal-ng-common';
+import {
+  ConfigService,
+  LoggerService,
+  TranslationService,
+  ReportService,
+  BaseComponent,
+  HandlebarsTemplateService,
+} from '@researchdatabox/portal-ng-common';
 import { RecordSource } from '@researchdatabox/portal-ng-common';
-import {  RecordPropViewMetaDto, ReportDto, ReportResultDto, RecordPageDto, ReportFilterDto } from '@researchdatabox/sails-ng-common';
+import {
+  RecordPropViewMetaDto,
+  ReportDto,
+  ReportResultDto,
+  RecordPageDto,
+  ReportFilterDto,
+} from '@researchdatabox/sails-ng-common';
 import { isEmpty as _isEmpty, set as _set } from 'lodash-es';
 import { DateTime } from 'luxon';
 /**
@@ -31,11 +44,11 @@ import { DateTime } from 'luxon';
  * Author: <a href='https://github.com/shilob' target='_blank'>Shilo B</a>
  */
 @Component({
-    selector: 'report',
-    templateUrl: './report.component.html',
-    styleUrls: ['./report.component.scss'],
-    changeDetection: ChangeDetectionStrategy.OnPush,
-    standalone: false
+  selector: 'report',
+  templateUrl: './report.component.html',
+  styleUrls: ['./report.component.scss'],
+  changeDetection: ChangeDetectionStrategy.OnPush,
+  standalone: false,
 })
 export class ReportComponent extends BaseComponent implements RecordSource {
   readonly adminDates = inject(AdminDateService);
@@ -52,7 +65,11 @@ export class ReportComponent extends BaseComponent implements RecordSource {
     return this.report?.querySource === 'graphql';
   }
   get queryUrl(): string {
-    return this.brandingAndPortalUrl + '/admin/named-query#query=' + encodeURIComponent(this.report?.databaseQuery?.queryName || '');
+    return (
+      this.brandingAndPortalUrl +
+      '/admin/named-query#query=' +
+      encodeURIComponent(this.report?.databaseQuery?.queryName || '')
+    );
   }
   get sourceLabelKey(): string {
     return this.graphqlReport ? 'report-graphql-source' : 'report-source-' + (this.report?.reportSource || 'database');
@@ -110,8 +127,7 @@ export class ReportComponent extends BaseComponent implements RecordSource {
         }
       }
       const response = payload as
-        | { data?: { message?: string }; message?: string; errors?: Array<{ code?: string }> }
-        | undefined;
+        { data?: { message?: string }; message?: string; errors?: Array<{ code?: string }> } | undefined;
       const code = response?.errors?.[0]?.code ?? response?.data?.message ?? response?.message;
       const key = code ? 'report-graphql-error-' + code : 'report-request-failed';
       const message = String(this.translationService.t(key));
@@ -129,11 +145,15 @@ export class ReportComponent extends BaseComponent implements RecordSource {
   appliedFilterParams: Record<string, string> = {};
   private sortState: { variable: string; sort: string } | null = null;
   private readonly results = signal<ReportResultDto>(null as any);
-  get reportResult(): ReportResultDto { return this.results(); }
-  set reportResult(value: ReportResultDto) { this.results.set(value); }
+  get reportResult(): ReportResultDto {
+    return this.results();
+  }
+  set reportResult(value: ReportResultDto) {
+    this.results.set(value);
+  }
   tableHeaders: RecordPropViewMetaDto[] = null as any;
-  appName:string = 'report';
-  optTemplateData:any = {};
+  appName: string = 'report';
+  optTemplateData: any = {};
   reportName: string = '';
   reportParams: any = {};
   recordsPerPage: number = 10;
@@ -163,7 +183,11 @@ export class ReportComponent extends BaseComponent implements RecordSource {
     return this.reportResult;
   }
 
-  async gotoPage(pageNum: number, params = this.getParams(), cursorRequest?: {index:number;token?:string}): Promise<RecordPageDto> {
+  async gotoPage(
+    pageNum: number,
+    params = this.getParams(),
+    cursorRequest?: { index: number; token?: string }
+  ): Promise<RecordPageDto> {
     if (params === null || this.pageLoadPending) {
       return this.reportResult;
     }
@@ -172,8 +196,13 @@ export class ReportComponent extends BaseComponent implements RecordSource {
     this.loadError = '';
     try {
       const result = this.graphqlReport
-        ? await this.reportService.getReportCursorPage(this.reportName,params,25,cursorRequest?.token)
-        : await this.reportService.getReportResult(this.reportName, pageNum, this.withSort(params), this.recordsPerPage);
+        ? await this.reportService.getReportCursorPage(this.reportName, params, 25, cursorRequest?.token)
+        : await this.reportService.getReportResult(
+            this.reportName,
+            pageNum,
+            this.withSort(params),
+            this.recordsPerPage
+          );
       if (!this.pendingFilter) {
         this.reportResult = result;
         if (this.graphqlReport) {
@@ -190,7 +219,6 @@ export class ReportComponent extends BaseComponent implements RecordSource {
       }
       if (!this.pendingFilter) {
         this.showLoadError(error, () => this.gotoPage(pageNum, params, cursorRequest));
-
       }
     } finally {
       this.pageLoadPending = false;
@@ -207,7 +235,9 @@ export class ReportComponent extends BaseComponent implements RecordSource {
 
   protected override showLoadError(error: unknown, retry: () => Promise<unknown>): void {
     super.showLoadError(error, retry);
-    const response = error as { error?: { message?: string; data?: { message?: string }; errors?: Array<{code?: string}> } };
+    const response = error as {
+      error?: { message?: string; data?: { message?: string }; errors?: Array<{ code?: string }> };
+    };
     const code = response.error?.errors?.[0]?.code ?? response.error?.data?.message ?? response.error?.message;
     if (!code) return;
     const key = 'report-graphql-error-' + code;
@@ -219,15 +249,35 @@ export class ReportComponent extends BaseComponent implements RecordSource {
     const sysConfig = await this.configService.getConfig();
     const defaultDatePickerOpts = { dateInputFormat: 'DD/MM/YYYY', containerClass: 'theme-dark-blue' };
     const defaultDatePickerPlaceHolder = 'dd/mm/yyyy';
-    this.datePickerOpts = ConfigService._getAppConfigProperty(sysConfig, this.appName, 'datePickerOpts', defaultDatePickerOpts);
+    this.datePickerOpts = ConfigService._getAppConfigProperty(
+      sysConfig,
+      this.appName,
+      'datePickerOpts',
+      defaultDatePickerOpts
+    );
     this.datePickerOpts = { ...this.datePickerOpts, dateInputFormat: this.adminDates.pickerFormat };
     this.datePickerPlaceHolder = this.adminDates.placeholder;
     this.brandingAndPortalUrl = this.reportService.brandingAndPortalUrl;
     _set(this.optTemplateData, 'brandingAndPortalUrl', this.brandingAndPortalUrl);
-    this.recordsPerPage = ConfigService._getAppConfigProperty(sysConfig, this.appName, 'recordsPerPage', this.recordsPerPage);
+    this.recordsPerPage = ConfigService._getAppConfigProperty(
+      sysConfig,
+      this.appName,
+      'recordsPerPage',
+      this.recordsPerPage
+    );
     this.dateParamTz = ConfigService._getAppConfigProperty(sysConfig, this.appName, 'dateParamTz', this.dateParamTz);
-    this.dateParamTzByFilter = ConfigService._getAppConfigProperty(sysConfig, this.appName, 'dateParamTzByFilter', this.dateParamTzByFilter);
-    this.paginationMaxSize = ConfigService._getAppConfigProperty(sysConfig, this.appName, 'paginationMaxSize', this.paginationMaxSize);
+    this.dateParamTzByFilter = ConfigService._getAppConfigProperty(
+      sysConfig,
+      this.appName,
+      'dateParamTzByFilter',
+      this.dateParamTzByFilter
+    );
+    this.paginationMaxSize = ConfigService._getAppConfigProperty(
+      sysConfig,
+      this.appName,
+      'paginationMaxSize',
+      this.paginationMaxSize
+    );
 
     // Extract branding and portal from the URL for template loading
     this.branding = sysConfig.branding || '';
@@ -279,7 +329,7 @@ export class ReportComponent extends BaseComponent implements RecordSource {
     } else if (mode == 'ceil') {
       date.setHours(23, 59, 59, 999);
     }
-    return DateTime.fromJSDate(date, {zone: tz});
+    return DateTime.fromJSDate(date, { zone: tz });
   }
 
   private getDateRangeBound(srcDate: Date, filter: ReportFilterDto, mode: 'floor' | 'ceil') {
@@ -289,9 +339,14 @@ export class ReportComponent extends BaseComponent implements RecordSource {
     }
     // Datepickers represent a selected calendar day with browser-local fields.
     // Build that day in the configured zone, then serialize UTC for query comparisons.
-    const date = DateTime.fromObject({
-      year: srcDate.getFullYear(), month: srcDate.getMonth() + 1, day: srcDate.getDate(),
-    }, { zone });
+    const date = DateTime.fromObject(
+      {
+        year: srcDate.getFullYear(),
+        month: srcDate.getMonth() + 1,
+        day: srcDate.getDate(),
+      },
+      { zone }
+    );
     return (mode === 'floor' ? date.startOf('day') : date.endOf('day')).toUTC();
   }
 
@@ -303,23 +358,30 @@ export class ReportComponent extends BaseComponent implements RecordSource {
       const from = this.filterParams[filter.paramName + '_fromDate'];
       const to = this.filterParams[filter.paramName + '_toDate'];
       const hasBound = (value: unknown) => value !== null && value !== undefined && value !== '';
-      if ([from, to].some(value => hasBound(value) &&
-        (!(value instanceof Date) || !Number.isFinite(value.getTime())))) {
-        return this.translationService.t('report-filter-invalid-date',
+      if (
+        [from, to].some(value => hasBound(value) && (!(value instanceof Date) || !Number.isFinite(value.getTime())))
+      ) {
+        return this.translationService.t(
+          'report-filter-invalid-date',
           '{{filter}}: enter valid dates in dd/mm/yyyy format before filtering or downloading.',
-          { filter: this.translationService.t(filter.message) });
+          { filter: this.translationService.t(filter.message) }
+        );
       }
       const fromBound = hasBound(from) ? this.getDateRangeBound(from, filter, 'floor') : null;
       const toBound = hasBound(to) ? this.getDateRangeBound(to, filter, 'ceil') : null;
       if ((fromBound && !fromBound.isValid) || (toBound && !toBound.isValid)) {
-        return this.translationService.t('report-filter-invalid-timezone',
+        return this.translationService.t(
+          'report-filter-invalid-timezone',
           '{{filter}}: the date filter time zone is not configured correctly. Contact your administrator before filtering or downloading.',
-          { filter: this.translationService.t(filter.message) });
+          { filter: this.translationService.t(filter.message) }
+        );
       }
       if (fromBound && toBound && fromBound.toMillis() > toBound.toMillis()) {
-        return this.translationService.t('report-filter-reversed-date-range',
+        return this.translationService.t(
+          'report-filter-reversed-date-range',
           '{{filter}}: the From date must be on or before the To date before filtering or downloading.',
-          { filter: this.translationService.t(filter.message) });
+          { filter: this.translationService.t(filter.message) }
+        );
       }
     }
     return null;
@@ -329,24 +391,24 @@ export class ReportComponent extends BaseComponent implements RecordSource {
     if (this.dateRangeError) {
       return null;
     }
-    var params:any = {};
-    for(let filter of this.report?.filter ?? []) {
+    var params: any = {};
+    for (let filter of this.report?.filter ?? []) {
       if (filter.type == 'date-range') {
-        const fromDateJs = this.filterParams[filter.paramName + "_fromDate"];
-        const toDateJs = this.filterParams[filter.paramName + "_toDate"];
+        const fromDateJs = this.filterParams[filter.paramName + '_fromDate'];
+        const toDateJs = this.filterParams[filter.paramName + '_toDate'];
         var fromDate = fromDateJs ? this.getDateRangeBound(fromDateJs, filter, 'floor') : null;
         var toDate = toDateJs ? this.getDateRangeBound(toDateJs, filter, 'ceil') : null;
 
         if (fromDate != null) {
-          params[filter.paramName + "_fromDate"] = fromDate.toISO();
+          params[filter.paramName + '_fromDate'] = fromDate.toISO();
         }
         if (toDate != null) {
-          params[filter.paramName + "_toDate"] = toDate.toISO();
+          params[filter.paramName + '_toDate'] = toDate.toISO();
         }
       } else {
         let paramValue = this.filterParams[filter.paramName];
-        if(!_isEmpty(paramValue)) {
-         params[filter.paramName] = paramValue;
+        if (!_isEmpty(paramValue)) {
+          params[filter.paramName] = paramValue;
         }
       }
     }
@@ -358,23 +420,34 @@ export class ReportComponent extends BaseComponent implements RecordSource {
     const defaults: Record<string, string> = {
       'Filter by title': 'title',
       'Filter by date modified': 'modified',
-      'Filter by date created': 'created'
+      'Filter by date created': 'created',
     };
     const standard = defaults[message];
-    if (standard === 'title' && filter.type === 'text') return this.translationService.t('admin-report-title-contains', 'Title contains');
+    if (standard === 'title' && filter.type === 'text')
+      return this.translationService.t('admin-report-title-contains', 'Title contains');
     if (standard && bound && filter.type === 'date-range') {
       const direction = bound === 'fromDate' ? 'from' : 'to';
       return this.translationService.t(`admin-report-${standard}-${direction}`);
     }
     const label = this.translationService.t(message);
-    return bound ? `${label} ${this.translationService.t(bound === 'fromDate' ? 'report-filter-date-from' : 'report-filter-date-to')}` : label;
+    return bound
+      ? `${label} ${this.translationService.t(bound === 'fromDate' ? 'report-filter-date-from' : 'report-filter-date-to')}`
+      : label;
   }
 
   public get activeFilters(): { key: string; label: string; value: string }[] {
     return Object.entries(this.appliedFilterParams).map(([key, value]) => {
-      const filter = this.report.filter.find(item => key === item.paramName ||
-        (item.type === 'date-range' && [item.paramName + '_fromDate', item.paramName + '_toDate'].includes(key)));
-      let label = filter ? this.filterLabel(filter, filter.type === 'date-range' ? (key.endsWith('_fromDate') ? 'fromDate' : 'toDate') : undefined) : key;
+      const filter = this.report.filter.find(
+        item =>
+          key === item.paramName ||
+          (item.type === 'date-range' && [item.paramName + '_fromDate', item.paramName + '_toDate'].includes(key))
+      );
+      let label = filter
+        ? this.filterLabel(
+            filter,
+            filter.type === 'date-range' ? (key.endsWith('_fromDate') ? 'fromDate' : 'toDate') : undefined
+          )
+        : key;
       let display = value;
       if (filter?.type === 'date-range') {
         // Use the same configured calendar format as the datepicker, preserving the selected day.
@@ -386,7 +459,10 @@ export class ReportComponent extends BaseComponent implements RecordSource {
   }
 
   get hasFilters(): boolean {
-    return this.activeFilters.length > 0 || Object.values(this.filterParams).some(value => value != null && String(value).trim() !== '');
+    return (
+      this.activeFilters.length > 0 ||
+      Object.values(this.filterParams).some(value => value != null && String(value).trim() !== '')
+    );
   }
 
   public async clearFilters(): Promise<void> {
@@ -398,8 +474,10 @@ export class ReportComponent extends BaseComponent implements RecordSource {
     // Chips represent the applied query. Restore it before removing one so unfinished edits aren't submitted.
     this.filterParams = {};
     for (const chip of this.activeFilters) {
-      const filter = this.report.filter.find(item => item.type === 'date-range' &&
-        [item.paramName + '_fromDate', item.paramName + '_toDate'].includes(chip.key));
+      const filter = this.report.filter.find(
+        item =>
+          item.type === 'date-range' && [item.paramName + '_fromDate', item.paramName + '_toDate'].includes(chip.key)
+      );
       if (filter) {
         const zone = this.dateParamTzByFilter[this.reportName]?.[filter.paramName];
         const date = DateTime.fromISO(this.appliedFilterParams[chip.key], { zone: zone || 'local' });
@@ -412,15 +490,20 @@ export class ReportComponent extends BaseComponent implements RecordSource {
     await this.filter();
   }
 
-  public async recordTableAction(event: any, data: any, actionName: string) { }
+  public async recordTableAction(event: any, data: any, actionName: string) {}
 
   private withSort(params: Record<string, string>): Record<string, string> {
-    return this.sortState ? { ...params, sortField: this.sortState.variable, sortDirection: this.sortState.sort } : params;
+    return this.sortState
+      ? { ...params, sortField: this.sortState.variable, sortDirection: this.sortState.sort }
+      : params;
   }
 
   public async headerSortChanged(event: { variable: string; sort: string }, data: any) {
-    if (!this.report.columns.some(column => column.property === event.variable && column.sortable === true) ||
-      !['asc', 'desc'].includes(event.sort)) return;
+    if (
+      !this.report.columns.some(column => column.property === event.variable && column.sortable === true) ||
+      !['asc', 'desc'].includes(event.sort)
+    )
+      return;
     this.sortState = event;
     // Sorting preserves applied filters, including while another page request is in flight.
     const params = { ...this.appliedFilterParams };

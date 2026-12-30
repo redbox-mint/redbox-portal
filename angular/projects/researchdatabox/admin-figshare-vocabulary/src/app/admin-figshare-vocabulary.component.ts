@@ -53,11 +53,16 @@ export class AdminFigshareVocabularyComponent extends BaseComponent {
   pendingSourceAction?: () => void;
   private allowSourceLeave = false;
 
-  get sourceDirty(): boolean { return !!this.editingSource && !isEqual(this.sourceDraft, this.originalSourceDraft); }
+  get sourceDirty(): boolean {
+    return !!this.editingSource && !isEqual(this.sourceDraft, this.originalSourceDraft);
+  }
 
   private canLeaveSource(action: () => void): boolean {
     if (this.sourceSaving) return false;
-    if (this.sourceDirty) { this.pendingSourceAction = action; return false; }
+    if (this.sourceDirty) {
+      this.pendingSourceAction = action;
+      return false;
+    }
     this.editingSource = null;
     return true;
   }
@@ -77,35 +82,67 @@ export class AdminFigshareVocabularyComponent extends BaseComponent {
 
   @HostListener('window:beforeunload', ['$event'])
   beforeUnload(event: BeforeUnloadEvent): void {
-    if ((this.sourceDirty || this.sourceSaving) && !this.allowSourceLeave) { event.preventDefault(); event.returnValue = ''; }
+    if ((this.sourceDirty || this.sourceSaving) && !this.allowSourceLeave) {
+      event.preventDefault();
+      event.returnValue = '';
+    }
   }
 
   @HostListener('document:click', ['$event'])
   confirmNavigation(event: MouseEvent): void {
-    if (this.allowSourceLeave || (!this.sourceDirty && !this.sourceSaving) || event.defaultPrevented || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey || event.button !== 0) return;
+    if (
+      this.allowSourceLeave ||
+      (!this.sourceDirty && !this.sourceSaving) ||
+      event.defaultPrevented ||
+      event.ctrlKey ||
+      event.metaKey ||
+      event.shiftKey ||
+      event.altKey ||
+      event.button !== 0
+    )
+      return;
     const anchor = (event.target as Element)?.closest?.('a[href]') as HTMLAnchorElement | null;
-    if (!anchor || anchor.target === '_blank' || anchor.hasAttribute('download') || anchor.getAttribute('href')?.startsWith('#')) return;
+    if (
+      !anchor ||
+      anchor.target === '_blank' ||
+      anchor.hasAttribute('download') ||
+      anchor.getAttribute('href')?.startsWith('#')
+    )
+      return;
     event.preventDefault();
-    this.canLeaveSource(() => { this.allowSourceLeave = true; window.location.assign(anchor.href); });
+    this.canLeaveSource(() => {
+      this.allowSourceLeave = true;
+      window.location.assign(anchor.href);
+    });
   }
 
   editSource(source: FigshareSourceSummary): void {
     if (!this.canLeaveSource(() => this.editSource(source))) return;
     this.editingSource = source;
     this.sourceEditError = '';
-    this.sourceDraft = { expectedRevision: source.settingsRevision ?? 0, displayName: source.displayName, scope: source.scope, archived: source.archived, syncSchedule: source.syncSchedule ?? 'manual' };
+    this.sourceDraft = {
+      expectedRevision: source.settingsRevision ?? 0,
+      displayName: source.displayName,
+      scope: source.scope,
+      archived: source.archived,
+      syncSchedule: source.syncSchedule ?? 'manual',
+    };
     this.originalSourceDraft = { ...this.sourceDraft };
   }
   async saveSource(): Promise<void> {
     if (!this.editingSource || this.sourceSaving) return;
-    this.sourceSaving = true; this.sourceEditError = '';
+    this.sourceSaving = true;
+    this.sourceEditError = '';
     try {
       await this.api.updateSource(this.editingSource.id, this.sourceDraft);
       this.editingSource = null;
       await this.loadSources();
       this.message = this.translationService.t('figshare-vocab-source-saved');
-    } catch (error) { this.sourceEditError = this.errorText('figshare-vocab-source-save-error', error); }
-    finally { this.sourceSaving = false; }
+    } catch (error) {
+      this.sourceEditError = this.errorText('figshare-vocab-source-save-error', error);
+    } finally {
+      this.sourceSaving = false;
+    }
   }
 
   public crosswalks: FigshareCrosswalkSummary[] = [];
@@ -120,7 +157,9 @@ export class AdminFigshareVocabularyComponent extends BaseComponent {
 
   get filteredSyncRuns(): FigshareSyncRunSummary[] {
     const q = this.historySearch.trim().toLowerCase();
-    return this.syncRuns.filter(run => `${run.state} ${run.scope} ${run.taxonomyId} ${run.requestedBy}`.toLowerCase().includes(q));
+    return this.syncRuns.filter(run =>
+      `${run.state} ${run.scope} ${run.taxonomyId} ${run.requestedBy}`.toLowerCase().includes(q)
+    );
   }
 
   async filterHistorySource(sourceId: string): Promise<void> {
@@ -174,8 +213,14 @@ export class AdminFigshareVocabularyComponent extends BaseComponent {
   }
 
   get showStatistics(): boolean {
-    return !!(this.totalSources || this.approvedCrosswalkCount || this.syncWarningCount ||
-      this.sources.length || this.crosswalks.length || this.syncRuns.length);
+    return !!(
+      this.totalSources ||
+      this.approvedCrosswalkCount ||
+      this.syncWarningCount ||
+      this.sources.length ||
+      this.crosswalks.length ||
+      this.syncRuns.length
+    );
   }
 
   get totalSources(): number {
@@ -193,7 +238,12 @@ export class AdminFigshareVocabularyComponent extends BaseComponent {
   // ── Navigation ────────────────────────────────────────────────────
 
   async showTab(view: FigshareView): Promise<void> {
-    if (!this.canLeaveSource(() => { void this.showTab(view); })) return;
+    if (
+      !this.canLeaveSource(() => {
+        void this.showTab(view);
+      })
+    )
+      return;
     this.view = view;
     this.message = '';
     this.error = '';
@@ -207,7 +257,12 @@ export class AdminFigshareVocabularyComponent extends BaseComponent {
   }
 
   async startImport(): Promise<void> {
-    if (!this.canLeaveSource(() => { void this.startImport(); })) return;
+    if (
+      !this.canLeaveSource(() => {
+        void this.startImport();
+      })
+    )
+      return;
     this.wizardError = '';
     this.taxonomies = [];
     this.view = 'import';
@@ -244,7 +299,12 @@ export class AdminFigshareVocabularyComponent extends BaseComponent {
   }
 
   async resyncSource(source: FigshareSourceSummary): Promise<void> {
-    if (!this.canLeaveSource(() => { void this.resyncSource(source); })) return;
+    if (
+      !this.canLeaveSource(() => {
+        void this.resyncSource(source);
+      })
+    )
+      return;
     this.clearAlerts();
     this.previewError = '';
     this.applying = false;
@@ -261,7 +321,12 @@ export class AdminFigshareVocabularyComponent extends BaseComponent {
   }
 
   async cloneSource(source: FigshareSourceSummary): Promise<void> {
-    if (!this.canLeaveSource(() => { void this.cloneSource(source); })) return;
+    if (
+      !this.canLeaveSource(() => {
+        void this.cloneSource(source);
+      })
+    )
+      return;
     this.clearAlerts();
     const name = this.t('figshare-vocab-clone-name-suffix', '{{name}} (local copy)', { name: source.displayName });
     this.busySourceId = source.id;
@@ -281,7 +346,12 @@ export class AdminFigshareVocabularyComponent extends BaseComponent {
   }
 
   async showHistoryFor(source: FigshareSourceSummary): Promise<void> {
-    if (!this.canLeaveSource(() => { void this.showHistoryFor(source); })) return;
+    if (
+      !this.canLeaveSource(() => {
+        void this.showHistoryFor(source);
+      })
+    )
+      return;
     this.historySourceId = source.id;
     this.view = 'history';
     await this.loadSyncRuns();
@@ -576,7 +646,9 @@ export class AdminFigshareVocabularyComponent extends BaseComponent {
 
   /** Source/crosswalk catalogues are small configuration lists. Read their existing
    * pages so stats and local filters describe the whole catalogue, not page one. */
-  private async loadCatalogue<T>(page: (offset: number) => Promise<{ records: T[]; total: number }>): Promise<{ records: T[]; total: number }> {
+  private async loadCatalogue<T>(
+    page: (offset: number) => Promise<{ records: T[]; total: number }>
+  ): Promise<{ records: T[]; total: number }> {
     const records: T[] = [];
     let total = 0;
     do {

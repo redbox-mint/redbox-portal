@@ -14,8 +14,12 @@ import { FormConfigLayoutSettings } from './form-config-layout-settings.componen
   selector: 'form-config-common-settings',
   standalone: true,
   imports: [
-    NgTemplateOutlet, FormConfigTranslationPicker, FormConfigTextSettings, FormConfigDateSettings,
-    FormConfigContentSettings, FormConfigLayoutSettings,
+    NgTemplateOutlet,
+    FormConfigTranslationPicker,
+    FormConfigTextSettings,
+    FormConfigDateSettings,
+    FormConfigContentSettings,
+    FormConfigLayoutSettings,
   ],
   templateUrl: './form-config-common-settings.component.html',
   styles: ':host { display: grid; min-width: 0; gap: 8px; }',
@@ -36,7 +40,9 @@ export class FormConfigCommonSettings extends FormConfigSettingsBase implements 
   @Input() active = false;
   @Input() label = '';
 
-  get dropdown(): boolean { return this.item?.componentClass === 'DropdownInputComponent'; }
+  get dropdown(): boolean {
+    return this.item?.componentClass === 'DropdownInputComponent';
+  }
   @Input() labelDescription = '';
   @Input() labelInvalid = false;
   @Input() labelsDiffer = false;
@@ -55,65 +61,123 @@ export class FormConfigCommonSettings extends FormConfigSettingsBase implements 
     }
   }
 
-  get settings() { return this.item.settings; }
+  get settings() {
+    return this.item.settings;
+  }
   get canReadOnly() {
     return this.answerKind !== undefined || !!(this.settings?.readOnly && this.item.modelClass);
   }
   get conditionalReadonly() {
-    return this.definition.expressions?.some(rule =>
-      isObject(rule['config']) && (rule['config']['target'] === 'component.readonly' || rule['config']['target'] === 'field.readonly'));
+    return this.definition.expressions?.some(
+      rule =>
+        isObject(rule['config']) &&
+        (rule['config']['target'] === 'component.readonly' || rule['config']['target'] === 'field.readonly')
+    );
   }
-  get layout() { return this.definition.layout?.config; }
-  get action() { return this.settings?.caption === 'component'; }
-  get layoutDefault() { return this.template ? 'RepeatableElementLayout' : this.item.layoutClass ?? 'DefaultLayout'; }
-  get effectiveLayout() { return this.definition.layout?.class ?? this.layoutDefault; }
-  get layoutName() { return this.layouts.find(item => item.class === this.effectiveLayout)?.label ?? this.effectiveLayout; }
-  get defaultLayoutName() { return this.layouts.find(item => item.class === this.layoutDefault)?.label ?? this.layoutDefault; }
-  get template() { return !!this.node.parent && !this.node.siblings; }
+  get layout() {
+    return this.definition.layout?.config;
+  }
+  get action() {
+    return this.settings?.caption === 'component';
+  }
+  get layoutDefault() {
+    return this.template ? 'RepeatableElementLayout' : (this.item.layoutClass ?? 'DefaultLayout');
+  }
+  get effectiveLayout() {
+    return this.definition.layout?.class ?? this.layoutDefault;
+  }
+  get layoutName() {
+    return this.layouts.find(item => item.class === this.effectiveLayout)?.label ?? this.effectiveLayout;
+  }
+  get defaultLayoutName() {
+    return this.layouts.find(item => item.class === this.layoutDefault)?.label ?? this.layoutDefault;
+  }
+  get template() {
+    return !!this.node.parent && !this.node.siblings;
+  }
   get caption() {
     return this.layouts.some(layout => layout.class === this.effectiveLayout && layout.caption);
   }
   get layoutChoices() {
     if (this.template) return [];
-    return this.layouts.filter(layout => this.settings?.layouts?.includes(layout.class) &&
-      (layout.class !== 'ActionRowLayout' || this.effectiveLayout === layout.class ||
-        (this.node.children.length > 0 && this.node.children.every(child =>
-          ['SaveButtonComponent', 'CancelButtonComponent', 'DeleteButtonComponent', 'TabNavButtonComponent']
-            .includes(child.definition.component.class)))));
+    return this.layouts.filter(
+      layout =>
+        this.settings?.layouts?.includes(layout.class) &&
+        (layout.class !== 'ActionRowLayout' ||
+          this.effectiveLayout === layout.class ||
+          (this.node.children.length > 0 &&
+            this.node.children.every(child =>
+              [
+                'SaveButtonComponent',
+                'CancelButtonComponent',
+                'DeleteButtonComponent',
+                'TabNavButtonComponent',
+              ].includes(child.definition.component.class)
+            )))
+    );
   }
   get canUseDefaultLayout() {
-    return this.layoutChoices.some(item => item.class === this.layoutDefault) && this.supportsLayout(this.effectiveLayout);
+    return (
+      this.layoutChoices.some(item => item.class === this.layoutDefault) && this.supportsLayout(this.effectiveLayout)
+    );
   }
   get canHelp() {
-    return this.caption && (!this.action || !!this.layout?.label || this.layout?.['helpText'] !== undefined) &&
-      (this.effectiveLayout !== 'InlineLayout' || !!this.layout?.label);
+    return (
+      this.caption &&
+      (!this.action || !!this.layout?.label || this.layout?.['helpText'] !== undefined) &&
+      (this.effectiveLayout !== 'InlineLayout' || !!this.layout?.label)
+    );
   }
-  get layoutTooltip() { return this.caption && !!this.layout?.label; }
-  get componentTooltip() { return this.settings?.tooltip && !this.config.booleanMode; }
-  get tooltip() { return this.string((this.componentTooltip && this.config['tooltip']) || (this.layoutTooltip && this.layout?.['tooltip'])); }
+  get layoutTooltip() {
+    return this.caption && !!this.layout?.label;
+  }
+  get componentTooltip() {
+    return this.settings?.tooltip && !this.config.booleanMode;
+  }
+  get tooltip() {
+    return this.string(
+      (this.componentTooltip && this.config['tooltip']) || (this.layoutTooltip && this.layout?.['tooltip'])
+    );
+  }
   get tooltipMismatch() {
-    return this.layoutTooltip && this.componentTooltip &&
-      this.config['tooltip'] !== undefined && this.layout?.['tooltip'] !== undefined && this.config['tooltip'] !== this.layout?.['tooltip'];
+    return (
+      this.layoutTooltip &&
+      this.componentTooltip &&
+      this.config['tooltip'] !== undefined &&
+      this.layout?.['tooltip'] !== undefined &&
+      this.config['tooltip'] !== this.layout?.['tooltip']
+    );
   }
-  get showField() { return this.config['visible'] !== false && this.layout?.visible !== false; }
+  get showField() {
+    return this.config['visible'] !== false && this.layout?.visible !== false;
+  }
   get inheritedHidden() {
     for (let parent = this.node.parent; parent; parent = parent.parent) {
-      if (parent.definition.component.config?.['visible'] === false || parent.definition.layout?.config?.visible === false) return true;
+      if (
+        parent.definition.component.config?.['visible'] === false ||
+        parent.definition.layout?.config?.visible === false
+      )
+        return true;
     }
     return false;
   }
   get expressionVisibility() {
     for (let field: typeof this.node | undefined = this.node; field; field = field.parent) {
-      if (field.definition.expressions?.some(rule => /(?:field|component|layout)\.visible\b/.test(JSON.stringify(rule)))) return true;
+      if (
+        field.definition.expressions?.some(rule => /(?:field|component|layout)\.visible\b/.test(JSON.stringify(rule)))
+      )
+        return true;
     }
     return false;
   }
 
-  string(value: unknown): string { return typeof value === 'string' ? value : ''; }
+  string(value: unknown): string {
+    return typeof value === 'string' ? value : '';
+  }
 
   private layoutSetting(key: string, value: unknown): boolean {
     if (value === undefined && !this.definition.layout) return false;
-    return this.write(this.definition.layout ??= {}, key, value);
+    return this.write((this.definition.layout ??= {}), key, value);
   }
 
   help(value: string): void {
@@ -133,9 +197,11 @@ export class FormConfigCommonSettings extends FormConfigSettingsBase implements 
 
   setVisible(visible: boolean): void {
     const component = this.definition.component;
-    const configChanged = (!visible || this.config['visible'] === false) &&
-      this.write(component, 'visible', visible ? undefined : false);
-    const layoutChanged = this.settings?.visible && (!visible || this.layout?.visible === false) &&
+    const configChanged =
+      (!visible || this.config['visible'] === false) && this.write(component, 'visible', visible ? undefined : false);
+    const layoutChanged =
+      this.settings?.visible &&
+      (!visible || this.layout?.visible === false) &&
       this.layoutSetting('visible', visible ? undefined : false);
     if (configChanged || layoutChanged) this.changed.emit();
   }

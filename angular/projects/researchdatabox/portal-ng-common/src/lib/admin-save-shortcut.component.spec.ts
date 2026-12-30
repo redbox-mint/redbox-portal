@@ -9,10 +9,14 @@ describe('AdminSaveShortcutComponent', () => {
   let observer: jasmine.SpyObj<IntersectionObserver>;
   beforeEach(() => {
     observer = jasmine.createSpyObj('IntersectionObserver', ['observe', 'disconnect']);
-    spyOn(window, 'IntersectionObserver').and.callFake(function(callback) { notify = callback; return observer; });
-    TestBed.configureTestingModule({ imports: [AdminSaveShortcutComponent], providers: [
-      { provide: TranslationService, useValue: getStubTranslationService() }
-    ] });
+    spyOn(window, 'IntersectionObserver').and.callFake(function (callback) {
+      notify = callback;
+      return observer;
+    });
+    TestBed.configureTestingModule({
+      imports: [AdminSaveShortcutComponent],
+      providers: [{ provide: TranslationService, useValue: getStubTranslationService() }],
+    });
   });
 
   it('shows only for dirty offscreen bars, emits save and respects disabled state', () => {
@@ -23,14 +27,17 @@ describe('AdminSaveShortcutComponent', () => {
     notify([{ isIntersecting: false } as IntersectionObserverEntry], observer);
     fixture.detectChanges();
     expect(fixture.nativeElement.querySelector('button')).toBeNull();
-    fixture.componentRef.setInput('dirty', true); fixture.detectChanges();
+    fixture.componentRef.setInput('dirty', true);
+    fixture.detectChanges();
     const save = spyOn(fixture.componentInstance.save, 'emit');
     fixture.nativeElement.querySelector('button').click();
     expect(save).toHaveBeenCalledTimes(1);
-    fixture.componentRef.setInput('disabled', true); fixture.detectChanges();
+    fixture.componentRef.setInput('disabled', true);
+    fixture.detectChanges();
     fixture.nativeElement.querySelector('button').click();
     expect(save).toHaveBeenCalledTimes(1);
-    notify([{ isIntersecting: true } as IntersectionObserverEntry], observer); fixture.detectChanges();
+    notify([{ isIntersecting: true } as IntersectionObserverEntry], observer);
+    fixture.detectChanges();
     expect(fixture.nativeElement.querySelector('button')).toBeNull();
     fixture.destroy();
     expect(observer.disconnect).toHaveBeenCalled();
@@ -38,9 +45,13 @@ describe('AdminSaveShortcutComponent', () => {
 
   it('scrolls an obscured focused field above the pill, leaving clear fields in place', () => {
     const fixture = TestBed.createComponent(AdminSaveShortcutComponent);
-    fixture.componentRef.setInput('dirty', true); fixture.detectChanges();
-    fixture.componentInstance.offscreen = true; fixture.detectChanges();
-    const input = document.createElement('input'); document.body.append(input); input.focus();
+    fixture.componentRef.setInput('dirty', true);
+    fixture.detectChanges();
+    fixture.componentInstance.offscreen = true;
+    fixture.detectChanges();
+    const input = document.createElement('input');
+    document.body.append(input);
+    input.focus();
     const pill = fixture.nativeElement.querySelector('.rb-admin-save-shortcut');
     spyOn(pill, 'getBoundingClientRect').and.returnValue({ left: 700, right: 950, top: 700, bottom: 760 });
     spyOn(input, 'getBoundingClientRect').and.returnValue({ left: 300, right: 900, top: 680, bottom: 730 } as DOMRect);
@@ -52,7 +63,12 @@ describe('AdminSaveShortcutComponent', () => {
     fixture.componentInstance.keepFocusedFieldVisible();
     expect(scroll).not.toHaveBeenCalled();
     input.remove();
-    spyOn(document.body, 'getBoundingClientRect').and.returnValue({ left: 0, right: 1200, top: 0, bottom: 3000 } as DOMRect);
+    spyOn(document.body, 'getBoundingClientRect').and.returnValue({
+      left: 0,
+      right: 1200,
+      top: 0,
+      bottom: 3000,
+    } as DOMRect);
     fixture.componentInstance.keepFocusedFieldVisible();
     expect(scroll).not.toHaveBeenCalled();
     fixture.destroy();
@@ -62,11 +78,14 @@ describe('AdminSaveShortcutComponent', () => {
     const fixture = TestBed.createComponent(AdminSaveShortcutComponent);
     const first = new ElementRef(document.createElement('div'));
     const second = new ElementRef(document.createElement('div'));
-    fixture.componentRef.setInput('bar', first); fixture.detectChanges();
-    fixture.componentRef.setInput('bar', second); fixture.detectChanges();
+    fixture.componentRef.setInput('bar', first);
+    fixture.detectChanges();
+    fixture.componentRef.setInput('bar', second);
+    fixture.detectChanges();
     expect(observer.disconnect).toHaveBeenCalled();
     expect(observer.observe).toHaveBeenCalledWith(second.nativeElement);
-    fixture.componentRef.setInput('bar', undefined); fixture.detectChanges();
+    fixture.componentRef.setInput('bar', undefined);
+    fixture.detectChanges();
     expect(fixture.componentInstance.offscreen).toBeFalse();
   });
 });

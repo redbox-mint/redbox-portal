@@ -1,5 +1,10 @@
 import { ChangeDetectionStrategy, Component, Input, type OnChanges } from '@angular/core';
-import { formVisibilityAccess, formVisibilityConflict, oppositeVisibilityVersions, widensFormVisibility } from '@researchdatabox/sails-ng-common';
+import {
+  formVisibilityAccess,
+  formVisibilityConflict,
+  oppositeVisibilityVersions,
+  widensFormVisibility,
+} from '@researchdatabox/sails-ng-common';
 import type { Node } from './form-config-draft';
 import type { FormConfigEditorComponent, VisibilityDisplay } from './form-config-editor.component';
 
@@ -24,10 +29,23 @@ interface Display {
 })
 export class FormConfigVisibilityDisplays implements OnChanges {
   @Input({ required: true }) node!: Node;
-  @Input({ required: true }) editor!: Pick<FormConfigEditorComponent,
-    'accessSummary' | 'arrangementLabel' | 'effectiveModes' | 'projectedAccessSummary' | 'projectedVisibility' |
-    'selectVisibilityCounterpart' | 'staticHidden' | 'structureUndo' | 'syncVisibility' | 'undoStructure' |
-    'visibilityCounterparts' | 'visibilityDisplay' | 'visibilityLocation' | 'visibilityVersionLabel'>;
+  @Input({ required: true }) editor!: Pick<
+    FormConfigEditorComponent,
+    | 'accessSummary'
+    | 'arrangementLabel'
+    | 'effectiveModes'
+    | 'projectedAccessSummary'
+    | 'projectedVisibility'
+    | 'selectVisibilityCounterpart'
+    | 'staticHidden'
+    | 'structureUndo'
+    | 'syncVisibility'
+    | 'undoStructure'
+    | 'visibilityCounterparts'
+    | 'visibilityDisplay'
+    | 'visibilityLocation'
+    | 'visibilityVersionLabel'
+  >;
 
   displays: Display[] = [];
   inherited: string[] = [];
@@ -39,8 +57,13 @@ export class FormConfigVisibilityDisplays implements OnChanges {
     for (let parent = node.parent; parent; parent = parent.parent) {
       const constraints = parent.definition.constraints;
       const auth = constraints?.authorization;
-      if (editor.staticHidden(parent) || editor.effectiveModes(constraints).length < 2 ||
-          auth?.allowRoles?.length || auth?.denyRoles?.length) this.inherited.unshift(editor.arrangementLabel(parent));
+      if (
+        editor.staticHidden(parent) ||
+        editor.effectiveModes(constraints).length < 2 ||
+        auth?.allowRoles?.length ||
+        auth?.denyRoles?.length
+      )
+        this.inherited.unshift(editor.arrangementLabel(parent));
     }
     this.counterparts = editor.visibilityCounterparts(node);
     const source = editor.visibilityDisplay(node);
@@ -50,13 +73,18 @@ export class FormConfigVisibilityDisplays implements OnChanges {
     }
     const access = (display: Node, from?: Node) => {
       const path = [];
-      for (let current: Node | undefined = display; current; current = current.parent) path.push(current === display && from
-        ? { ...current.definition, constraints: editor.projectedVisibility(from, current) } : current.definition);
+      for (let current: Node | undefined = display; current; current = current.parent)
+        path.push(
+          current === display && from
+            ? { ...current.definition, constraints: editor.projectedVisibility(from, current) }
+            : current.definition
+        );
       return formVisibilityAccess(path);
     };
     const selected = { ...source, access: access(node) };
     this.displays = this.counterparts.map(other => ({
-      node: other.node, label: editor.visibilityVersionLabel(other.node, other.mode),
+      node: other.node,
+      label: editor.visibilityVersionLabel(other.node, other.mode),
       version: oppositeVisibilityVersions(source.mode, other.mode) ? other.mode : undefined,
       location: editor.visibilityLocation(other.node.parent),
       access: editor.accessSummary(other.node),

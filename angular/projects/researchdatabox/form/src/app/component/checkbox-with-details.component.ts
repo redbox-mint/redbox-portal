@@ -45,7 +45,9 @@ function createRowControl(value: string, details: Record<string, FormControl<str
 }
 
 function savedDetailControls(row?: CheckboxWithDetailsRow): Record<string, FormControl<string | null>> {
-  return Object.fromEntries(Object.entries(row?.details ?? {}).map(([name, answer]) => [name, new FormControl(answer)]));
+  return Object.fromEntries(
+    Object.entries(row?.details ?? {}).map(([name, answer]) => [name, new FormControl(answer)])
+  );
 }
 
 class CheckboxWithDetailsFormArray extends FormArray<AbstractControl<unknown>> implements CustomSetValueControl {
@@ -58,7 +60,10 @@ class CheckboxWithDetailsFormArray extends FormArray<AbstractControl<unknown>> i
     if (this.replaceSelection) {
       this.replaceSelection(rows, options);
     } else {
-      this.replaceRows(rows.map(row => createRowControl(row.value, savedDetailControls(row))), options);
+      this.replaceRows(
+        rows.map(row => createRowControl(row.value, savedDetailControls(row))),
+        options
+      );
     }
   }
 
@@ -214,7 +219,11 @@ export class CheckboxWithDetailsComponent extends FormFieldBaseComponent<unknown
     };
     this.replaceSelection(readCheckboxWithDetailsRows(this.array.getRawValue()), { emitEvent: false });
     if (config.vocabRef && config.options === undefined) {
-      this.formService.updateValidators(this.formFieldCompMapEntry!, this.root.enabledValidationGroups, this.root.validationGroups);
+      this.formService.updateValidators(
+        this.formFieldCompMapEntry!,
+        this.root.enabledValidationGroups,
+        this.root.validationGroups
+      );
       void this.loadOptions();
     }
   }
@@ -235,7 +244,9 @@ export class CheckboxWithDetailsComponent extends FormFieldBaseComponent<unknown
       }
       const unmatched = checkCheckboxWithDetailsOptions({ ...config, options });
       if (unmatched.length) {
-        this.loggerService.warn(`${this.logName}: '${this.name}' vocabulary '${config.vocabRef}' has no entries for detail mappings ${JSON.stringify(unmatched)}.`);
+        this.loggerService.warn(
+          `${this.logName}: '${this.name}' vocabulary '${config.vocabRef}' has no entries for detail mappings ${JSON.stringify(unmatched)}.`
+        );
       }
       const selected = readCheckboxWithDetailsRows(this.array.getRawValue());
       config.options = options;
@@ -256,8 +267,8 @@ export class CheckboxWithDetailsComponent extends FormFieldBaseComponent<unknown
     validationGroups: FormValidationGroups,
     hasEnabledParentValidator: boolean
   ): FormValidatorFn {
-    const validateChoices = hasEnabledParentValidator ||
-      this.formService.isValidatorEnabled(optionsReadyRule, groups, validationGroups);
+    const validateChoices =
+      hasEnabledParentValidator || this.formService.isValidatorEnabled(optionsReadyRule, groups, validationGroups);
     return control => {
       const state = this.loadState();
       if (state === 'ready') return null;
@@ -265,10 +276,17 @@ export class CheckboxWithDetailsComponent extends FormFieldBaseComponent<unknown
       // with child rules disabled can still save those rows as received.
       if (!validateChoices) {
         const rows = readCheckboxWithDetailsRows(control.value);
-        const validateDetails = rows.some(row => checkboxDetailFields(this.config, row.value).some(field =>
-          !field.model?.config?.disabled && !field.component.config?.disabled && !field.layout?.config?.disabled &&
-          field.model?.config?.validators?.some(rule => this.formService.isValidatorEnabled(rule, groups, validationGroups))
-        ));
+        const validateDetails = rows.some(row =>
+          checkboxDetailFields(this.config, row.value).some(
+            field =>
+              !field.model?.config?.disabled &&
+              !field.component.config?.disabled &&
+              !field.layout?.config?.disabled &&
+              field.model?.config?.validators?.some(rule =>
+                this.formService.isValidatorEnabled(rule, groups, validationGroups)
+              )
+          )
+        );
         if (!validateDetails) return null;
       }
       return {
@@ -300,7 +318,9 @@ export class CheckboxWithDetailsComponent extends FormFieldBaseComponent<unknown
   }
 
   protected get selectionLocked(): boolean {
-    return this.isReadonly || this.isDisabled || this.formFieldCompMapEntry?.compConfigJson.layout?.config?.disabled === true;
+    return (
+      this.isReadonly || this.isDisabled || this.formFieldCompMapEntry?.compConfigJson.layout?.config?.disabled === true
+    );
   }
 
   protected optionDisabled(option: EditorOption): boolean {
@@ -310,7 +330,8 @@ export class CheckboxWithDetailsComponent extends FormFieldBaseComponent<unknown
     const enabled = this.config.enabledOptionValues;
     return (
       this.loadState() !== 'ready' ||
-      (option.historical === true && (this.config.historicalVocabMode === 'disable' || !this.selectedRow(option.value))) ||
+      (option.historical === true &&
+        (this.config.historicalVocabMode === 'disable' || !this.selectedRow(option.value))) ||
       (Array.isArray(enabled) && !enabled.includes(option.value))
     );
   }
@@ -345,8 +366,9 @@ export class CheckboxWithDetailsComponent extends FormFieldBaseComponent<unknown
 
   protected archiveDetails(row: EditorRow) {
     const rendered = new Set(row.fields.map(field => field.compConfigJson.name));
-    return checkboxDetailsDisplayFields(this.config, row.control.getRawValue())
-      .filter(detail => !rendered.has(detail.name));
+    return checkboxDetailsDisplayFields(this.config, row.control.getRawValue()).filter(
+      detail => !rendered.has(detail.name)
+    );
   }
 
   private createRow(value: string, rowIndex: number, saved?: CheckboxWithDetailsRow): EditorRow {
@@ -404,9 +426,7 @@ export class CheckboxWithDetailsComponent extends FormFieldBaseComponent<unknown
     options: ControlSetValueOptions = {},
     hydrate = false
   ): void {
-    const deselected = hydrate
-      ? [...this.rows.values()].filter(row => !this.array.controls.includes(row.control))
-      : [];
+    const deselected = hydrate ? [...this.rows.values()].filter(row => !this.array.controls.includes(row.control)) : [];
     this.rows.clear();
     if (!hydrate) this.initiallySelected.clear();
     const selected = values.map((value, index) => {

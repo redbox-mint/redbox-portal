@@ -1,14 +1,16 @@
 import { FormConfigFrame } from '@researchdatabox/sails-ng-common';
 import { By } from '@angular/platform-browser';
-import { RadioInputComponent } from "./radio-input.component";
-import { createFormAndWaitForReady, createTestbedModule } from "../helpers.spec";
-import { TestBed } from "@angular/core/testing";
+import { RadioInputComponent } from './radio-input.component';
+import { createFormAndWaitForReady, createTestbedModule } from '../helpers.spec';
+import { TestBed } from '@angular/core/testing';
 
 describe('RadioInputComponent', () => {
   let translationService: any;
 
   beforeEach(async () => {
-    ({ translationService } = await createTestbedModule({ declarations: { "RadioInputComponent": RadioInputComponent } }));
+    ({ translationService } = await createTestbedModule({
+      declarations: { RadioInputComponent: RadioInputComponent },
+    }));
     translationService.getCurrentLanguage = jasmine.createSpy('getCurrentLanguage').and.returnValue('en');
   });
 
@@ -23,10 +25,15 @@ describe('RadioInputComponent', () => {
       name: 'radio-blur-validation',
       componentDefinitions: ['target', 'sibling'].map(name => ({
         name,
-        component: { class: 'RadioInputComponent', config: { options: [
-          { label: 'Option 1', value: 'option1' },
-          { label: 'Option 2', value: 'option2' },
-        ] } },
+        component: {
+          class: 'RadioInputComponent',
+          config: {
+            options: [
+              { label: 'Option 1', value: 'option1' },
+              { label: 'Option 2', value: 'option2' },
+            ],
+          },
+        },
         model: { class: 'RadioInputModel', config: { value: null, validators: [{ class: 'required' }] } },
         layout: { class: 'DefaultLayout', config: { label: name } },
       })),
@@ -66,15 +73,15 @@ describe('RadioInputComponent', () => {
       defaultComponentConfig: {
         defaultComponentCssClasses: 'row',
       },
-      editCssClasses: "redbox-form form",
+      editCssClasses: 'redbox-form form',
       componentDefinitions: [
         {
           name: 'radio_test',
           model: {
             class: 'RadioInputModel',
             config: {
-              value: 'option1'
-            }
+              value: 'option1',
+            },
           },
           component: {
             class: 'RadioInputComponent',
@@ -82,12 +89,12 @@ describe('RadioInputComponent', () => {
               options: [
                 { label: 'Option 1', value: 'option1' },
                 { label: 'Option 2', value: 'option2' },
-                { label: 'Option 3', value: 'option3' }
-              ]
-            }
-          }
-        }
-      ]
+                { label: 'Option 3', value: 'option3' },
+              ],
+            },
+          },
+        },
+      ],
     };
 
     const { fixture, formComponent } = await createFormAndWaitForReady(formConfig);
@@ -119,26 +126,24 @@ describe('RadioInputComponent', () => {
       defaultComponentConfig: {
         defaultComponentCssClasses: 'row',
       },
-      editCssClasses: "redbox-form form",
+      editCssClasses: 'redbox-form form',
       componentDefinitions: [
         {
           name: 'radio_lang_test',
           model: {
             class: 'RadioInputModel',
             config: {
-              value: 'option1'
-            }
+              value: 'option1',
+            },
           },
           component: {
             class: 'RadioInputComponent',
             config: {
-              options: [
-                { label: '@radio-language-label', value: 'option1' }
-              ]
-            }
-          }
-        }
-      ]
+              options: [{ label: '@radio-language-label', value: 'option1' }],
+            },
+          },
+        },
+      ],
     };
 
     const { fixture } = await createFormAndWaitForReady(formConfig);
@@ -157,20 +162,20 @@ describe('RadioInputComponent', () => {
           model: {
             class: 'RadioInputModel',
             config: {
-              value: 'legacy'
-            }
+              value: 'legacy',
+            },
           },
           component: {
             class: 'RadioInputComponent',
             config: {
               options: [
                 { label: 'Active', value: 'active' },
-                { label: 'Legacy', value: 'legacy', disabled: true }
-              ]
-            }
-          }
-        }
-      ]
+                { label: 'Legacy', value: 'legacy', disabled: true },
+              ],
+            },
+          },
+        },
+      ],
     };
 
     const { fixture, formComponent } = await createFormAndWaitForReady(formConfig);
@@ -215,24 +220,25 @@ describe('RadioInputComponent', () => {
           model: {
             class: 'RadioInputModel',
             config: {
-              value: 'legacy'
-            }
+              value: 'legacy',
+            },
           },
           component: {
             class: 'RadioInputComponent',
             config: {
               options: [
                 { label: 'Active', value: 'active' },
-                { label: 'Legacy', value: 'legacy' }
-              ]
-            }
-          }
-        }
-      ]
+                { label: 'Legacy', value: 'legacy' },
+              ],
+            },
+          },
+        },
+      ],
     };
 
     const { fixture, formComponent } = await createFormAndWaitForReady(formConfig);
-    const component = fixture.debugElement.query(By.directive(RadioInputComponent)).componentInstance as RadioInputComponent;
+    const component = fixture.debugElement.query(By.directive(RadioInputComponent))
+      .componentInstance as RadioInputComponent;
     const compiled = fixture.nativeElement as HTMLElement;
     const activeInput = compiled.querySelector<HTMLInputElement>('#radio_field_disabled_test-active');
     const legacyInput = compiled.querySelector<HTMLInputElement>('#radio_field_disabled_test-legacy');
@@ -262,24 +268,25 @@ describe('RadioInputComponent', () => {
           model: {
             class: 'RadioInputModel',
             config: {
-              value: 'legacy'
-            }
+              value: 'legacy',
+            },
           },
           component: {
             class: 'RadioInputComponent',
             config: {
               options: [
                 { label: 'Active', value: 'active' },
-                { label: 'Legacy', value: 'legacy' }
-              ]
-            }
-          }
-        }
-      ]
+                { label: 'Legacy', value: 'legacy' },
+              ],
+            },
+          },
+        },
+      ],
     };
 
     const { fixture, formComponent } = await createFormAndWaitForReady(formConfig);
-    const component = fixture.debugElement.query(By.directive(RadioInputComponent)).componentInstance as RadioInputComponent;
+    const component = fixture.debugElement.query(By.directive(RadioInputComponent))
+      .componentInstance as RadioInputComponent;
     const compiled = fixture.nativeElement as HTMLElement;
     const activeInput = compiled.querySelector<HTMLInputElement>('#radio_field_set_test-active');
     const legacyInput = compiled.querySelector<HTMLInputElement>('#radio_field_set_test-legacy');
@@ -310,22 +317,23 @@ describe('RadioInputComponent', () => {
           model: {
             class: 'RadioInputModel',
             config: {
-              validators: []
-            }
+              validators: [],
+            },
           },
           component: {
             class: 'RadioInputComponent',
             config: {
               options: [],
-              tooltip: 'original tooltip'
-            }
-          }
-        }
-      ]
+              tooltip: 'original tooltip',
+            },
+          },
+        },
+      ],
     };
 
     const { fixture } = await createFormAndWaitForReady(formConfig);
-    const component = fixture.debugElement.query(By.directive(RadioInputComponent)).componentInstance as RadioInputComponent;
+    const component = fixture.debugElement.query(By.directive(RadioInputComponent))
+      .componentInstance as RadioInputComponent;
 
     component.setProperty('options', [
       { label: 'Chief investigator', value: 'Chief investigator' },
@@ -337,10 +345,7 @@ describe('RadioInputComponent', () => {
 
     const compiled = fixture.nativeElement as HTMLElement;
     const labels = compiled.querySelectorAll<HTMLLabelElement>('label');
-    expect(Array.from(labels).map(label => label.textContent?.trim())).toEqual([
-      'Chief investigator',
-      'Supervisor',
-    ]);
+    expect(Array.from(labels).map(label => label.textContent?.trim())).toEqual(['Chief investigator', 'Supervisor']);
     const radioInputs = compiled.querySelectorAll<HTMLInputElement>('input[type="radio"]');
     expect(radioInputs[0].title).toEqual('updated tooltip');
   });

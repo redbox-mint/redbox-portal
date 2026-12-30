@@ -12,7 +12,12 @@ import {
   GenerationProvenanceResponse,
   GenerationRunView,
 } from '@researchdatabox/sails-ng-common';
-import { ConfigService, HttpClientService, UtilityService, RB_HTTP_INTERCEPTOR_SKIP_JSON_CONTENT_TYPE } from '@researchdatabox/portal-ng-common';
+import {
+  ConfigService,
+  HttpClientService,
+  UtilityService,
+  RB_HTTP_INTERCEPTOR_SKIP_JSON_CONTENT_TYPE,
+} from '@researchdatabox/portal-ng-common';
 import { firstValueFrom, Observable } from 'rxjs';
 
 type WrappedResponse<T> = { data: T };
@@ -23,7 +28,7 @@ export class GenerationApiService extends HttpClientService {
     @Inject(HttpClient) protected override http: HttpClient,
     @Inject(APP_BASE_HREF) public override rootContext: string,
     @Inject(UtilityService) protected override utilService: UtilityService,
-    @Inject(ConfigService) protected override configService: ConfigService,
+    @Inject(ConfigService) protected override configService: ConfigService
   ) {
     super(http, rootContext, utilService, configService);
   }
@@ -35,18 +40,22 @@ export class GenerationApiService extends HttpClientService {
   }
 
   public async launch(request: GenerationLaunchRequest): Promise<GenerationLaunchResult> {
-    return this.request(this.http.post<WrappedResponse<GenerationLaunchResult>>(
-      `${await this.generationBaseUrl()}/generation/launch`,
-      request,
-      this.options(),
-    ));
+    return this.request(
+      this.http.post<WrappedResponse<GenerationLaunchResult>>(
+        `${await this.generationBaseUrl()}/generation/launch`,
+        request,
+        this.options()
+      )
+    );
   }
 
   public async getRun(runId: string): Promise<GenerationRunView> {
-    return this.request(this.http.get<WrappedResponse<GenerationRunView>>(
-      `${await this.generationBaseUrl()}/generation/runs/${encodeURIComponent(runId)}`,
-      this.options(),
-    ));
+    return this.request(
+      this.http.get<WrappedResponse<GenerationRunView>>(
+        `${await this.generationBaseUrl()}/generation/runs/${encodeURIComponent(runId)}`,
+        this.options()
+      )
+    );
   }
 
   public async addDocument(runId: string, file: File): Promise<GenerationRunView> {
@@ -58,55 +67,70 @@ export class GenerationApiService extends HttpClientService {
     const uploadContext = new HttpContext();
     for (const token of context.keys()) uploadContext.set(token, context.get(token));
     uploadContext.set(RB_HTTP_INTERCEPTOR_SKIP_JSON_CONTENT_TYPE, true);
-    return this.request(this.http.post<WrappedResponse<GenerationRunView>>(url, body, {
-      headers: { 'X-ReDBox-Api-Version': '2.0' }, context: uploadContext,
-    }));
+    return this.request(
+      this.http.post<WrappedResponse<GenerationRunView>>(url, body, {
+        headers: { 'X-ReDBox-Api-Version': '2.0' },
+        context: uploadContext,
+      })
+    );
   }
 
   public async removeDocument(runId: string, documentId: string): Promise<GenerationRunView> {
-    return this.request(this.http.delete<WrappedResponse<GenerationRunView>>(
-      `${await this.generationBaseUrl()}/generation/runs/${encodeURIComponent(runId)}/documents/${encodeURIComponent(documentId)}`,
-      this.options(),
-    ));
+    return this.request(
+      this.http.delete<WrappedResponse<GenerationRunView>>(
+        `${await this.generationBaseUrl()}/generation/runs/${encodeURIComponent(runId)}/documents/${encodeURIComponent(documentId)}`,
+        this.options()
+      )
+    );
   }
 
   public async execute(runId: string, request: GenerationExecuteRequest): Promise<GenerationRunView> {
-    return this.request(this.http.post<WrappedResponse<GenerationRunView>>(
-      `${await this.generationBaseUrl()}/generation/runs/${encodeURIComponent(runId)}/execute`,
-      request,
-      this.options(),
-    ));
+    return this.request(
+      this.http.post<WrappedResponse<GenerationRunView>>(
+        `${await this.generationBaseUrl()}/generation/runs/${encodeURIComponent(runId)}/execute`,
+        request,
+        this.options()
+      )
+    );
   }
 
   public async cancel(runId: string): Promise<GenerationRunView> {
-    return this.request(this.http.post<WrappedResponse<GenerationRunView>>(
-      `${await this.generationBaseUrl()}/generation/runs/${encodeURIComponent(runId)}/cancel`,
-      {},
-      this.options(),
-    ));
+    return this.request(
+      this.http.post<WrappedResponse<GenerationRunView>>(
+        `${await this.generationBaseUrl()}/generation/runs/${encodeURIComponent(runId)}/cancel`,
+        {},
+        this.options()
+      )
+    );
   }
 
   public async commit(runId: string, request: GenerationCommitRequest): Promise<GenerationCommitResult> {
-    return this.request(this.http.post<WrappedResponse<GenerationCommitResult>>(
-      `${await this.generationBaseUrl()}/generation/runs/${encodeURIComponent(runId)}/commit`,
-      request,
-      this.options(),
-    ));
+    return this.request(
+      this.http.post<WrappedResponse<GenerationCommitResult>>(
+        `${await this.generationBaseUrl()}/generation/runs/${encodeURIComponent(runId)}/commit`,
+        request,
+        this.options()
+      )
+    );
   }
 
   public async provenance(oid: string): Promise<GenerationProvenanceResponse> {
-    return this.request(this.http.get<WrappedResponse<GenerationProvenanceResponse>>(
-      `${await this.generationBaseUrl()}/record/${encodeURIComponent(oid)}/generation-provenance`,
-      this.options(),
-    ));
+    return this.request(
+      this.http.get<WrappedResponse<GenerationProvenanceResponse>>(
+        `${await this.generationBaseUrl()}/record/${encodeURIComponent(oid)}/generation-provenance`,
+        this.options()
+      )
+    );
   }
 
   public async review(provenanceId: string): Promise<GenerationFieldProvenanceView> {
-    return this.request(this.http.post<WrappedResponse<GenerationFieldProvenanceView>>(
-      `${await this.generationBaseUrl()}/generation/provenance/${encodeURIComponent(provenanceId)}/review`,
-      {},
-      this.options(),
-    ));
+    return this.request(
+      this.http.post<WrappedResponse<GenerationFieldProvenanceView>>(
+        `${await this.generationBaseUrl()}/generation/provenance/${encodeURIComponent(provenanceId)}/review`,
+        {},
+        this.options()
+      )
+    );
   }
 
   private async generationBaseUrl(): Promise<string> {
@@ -128,7 +152,8 @@ export class GenerationApiService extends HttpClientService {
       return response.data;
     } catch (error) {
       if (error instanceof HttpErrorResponse) {
-        const body = error.error as { errors?: Array<{ detail?: string; title?: string }>; error?: { messageKey?: string } } | undefined;
+        const body = error.error as
+          { errors?: Array<{ detail?: string; title?: string }>; error?: { messageKey?: string } } | undefined;
         const messageKey = body?.errors?.[0]?.detail ?? body?.errors?.[0]?.title ?? body?.error?.messageKey;
         if (messageKey) throw new Error(messageKey);
       }

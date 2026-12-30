@@ -146,24 +146,29 @@ describe('BrandingAdminComponent typography experience', () => {
   it('uses roving tabs and supports wrapping, Home and End with focus following selection', async () => {
     await initWith(adminState());
     component.activeTab = 'colours';
-    fixture.detectChanges(); fixture.debugElement.injector.get(ChangeDetectorRef).detectChanges();
+    fixture.detectChanges();
+    fixture.debugElement.injector.get(ChangeDetectorRef).detectChanges();
     const tabs: HTMLButtonElement[] = Array.from(fixture.nativeElement.querySelectorAll('[role="tab"]'));
     expect(tabs.length).toBe(4);
     expect(tabs.map(tab => tab.tabIndex)).toEqual([0, -1, -1, -1]);
     tabs[0].focus();
     tabs[0].dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true, cancelable: true }));
-    fixture.detectChanges(); fixture.debugElement.injector.get(ChangeDetectorRef).detectChanges();
+    fixture.detectChanges();
+    fixture.debugElement.injector.get(ChangeDetectorRef).detectChanges();
     expect(component.activeTab).toBe('history');
     expect(document.activeElement).toBe(tabs[3]);
     expect(tabs[3].getAttribute('aria-selected')).toBe('true');
     tabs[3].dispatchEvent(new KeyboardEvent('keydown', { key: 'Home', bubbles: true }));
-    fixture.detectChanges(); fixture.debugElement.injector.get(ChangeDetectorRef).detectChanges();
+    fixture.detectChanges();
+    fixture.debugElement.injector.get(ChangeDetectorRef).detectChanges();
     expect(component.activeTab).toBe('colours');
     tabs[0].dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }));
-    fixture.detectChanges(); fixture.debugElement.injector.get(ChangeDetectorRef).detectChanges();
+    fixture.detectChanges();
+    fixture.debugElement.injector.get(ChangeDetectorRef).detectChanges();
     expect(component.activeTab).toBe('assets');
     tabs[1].dispatchEvent(new KeyboardEvent('keydown', { key: 'End', bubbles: true }));
-    fixture.detectChanges(); fixture.debugElement.injector.get(ChangeDetectorRef).detectChanges();
+    fixture.detectChanges();
+    fixture.debugElement.injector.get(ChangeDetectorRef).detectChanges();
     expect(component.activeTab).toBe('history');
     expect(tabs.map(tab => tab.tabIndex)).toEqual([-1, -1, -1, 0]);
   });
@@ -196,7 +201,8 @@ describe('BrandingAdminComponent typography experience', () => {
       await initWith(adminState());
       component.activeTab = 'colours';
       component.selectedGroup = component.colourGroups.findIndex(group => group.name === 'admin-branding-group-menu');
-      fixture.detectChanges(); fixture.debugElement.injector.get(ChangeDetectorRef).detectChanges();
+      fixture.detectChanges();
+      fixture.debugElement.injector.get(ChangeDetectorRef).detectChanges();
       const field = component.colourGroups[component.selectedGroup].variables.find(variable => variable.key === key)!;
       expect(field.label).toBe(`branding-${key}-label`);
       expect(field.help).toBe(`branding-${key}-help`);
@@ -207,7 +213,8 @@ describe('BrandingAdminComponent typography experience', () => {
       for (const value of ['red', '#12345', '#fff; color:red']) {
         input.value = value;
         input.dispatchEvent(new Event('input'));
-        fixture.detectChanges(); fixture.debugElement.injector.get(ChangeDetectorRef).detectChanges();
+        fixture.detectChanges();
+        fixture.debugElement.injector.get(ChangeDetectorRef).detectChanges();
         expect(component.invalidColours).toBeTrue();
         expect(input.getAttribute('aria-invalid')).toBe('true');
         expect(fixture.nativeElement.querySelector('.branding-generate').disabled).toBeTrue();
@@ -219,7 +226,8 @@ describe('BrandingAdminComponent typography experience', () => {
       ]) {
         input.value = value;
         input.dispatchEvent(new Event('input'));
-        fixture.detectChanges(); fixture.debugElement.injector.get(ChangeDetectorRef).detectChanges();
+        fixture.detectChanges();
+        fixture.debugElement.injector.get(ChangeDetectorRef).detectChanges();
         expect(component.invalidColours).toBeFalse();
         expect(component.colour(key)).toBe(normalized);
         expect(input.getAttribute('aria-invalid')).toBe('false');
@@ -265,7 +273,8 @@ describe('BrandingAdminComponent typography experience', () => {
     await initWith(adminState());
     component.activeTab = 'colours';
     component.selectedGroup = 2;
-    fixture.detectChanges(); fixture.debugElement.injector.get(ChangeDetectorRef).detectChanges();
+    fixture.detectChanges();
+    fixture.debugElement.injector.get(ChangeDetectorRef).detectChanges();
     // The focus pair comes first, followed by the existing active/inactive and hover pairs.
     expect(component.contrastChecks.length).toBe(9);
     expect(component.contrastChecks[0].ratio!).toBeGreaterThan(7);
@@ -273,13 +282,15 @@ describe('BrandingAdminComponent typography experience', () => {
     const input = fixture.nativeElement.querySelector(`#${key}-hex`) as HTMLInputElement;
     input.value = '#f1f3f4';
     input.dispatchEvent(new Event('input'));
-    fixture.detectChanges(); fixture.debugElement.injector.get(ChangeDetectorRef).detectChanges();
+    fixture.detectChanges();
+    fixture.debugElement.injector.get(ChangeDetectorRef).detectChanges();
     expect(component.contrastChecks[0].ratio!).toBeLessThan(1.2);
     expect(fixture.nativeElement.querySelector('.branding-contrast-check .rb-admin-badge-warning')).toBeTruthy();
     const text = fixture.nativeElement.querySelector('#main-menu-selected-item-color-hex') as HTMLInputElement;
     text.value = '#333333';
     text.dispatchEvent(new Event('input'));
-    fixture.detectChanges(); fixture.debugElement.injector.get(ChangeDetectorRef).detectChanges();
+    fixture.detectChanges();
+    fixture.debugElement.injector.get(ChangeDetectorRef).detectChanges();
     expect(component.contrastChecks[0].ratio!).toBeGreaterThan(11);
     expect(fixture.nativeElement.querySelector('.branding-contrast-check .rb-admin-badge-success')).toBeTruthy();
   });
@@ -463,7 +474,8 @@ describe('BrandingAdminComponent typography experience', () => {
     await settled();
 
     component.selectedGroup = 6;
-    fixture.detectChanges(); fixture.debugElement.injector.get(ChangeDetectorRef).detectChanges();
+    fixture.detectChanges();
+    fixture.debugElement.injector.get(ChangeDetectorRef).detectChanges();
     const picker: HTMLInputElement = fixture.nativeElement.querySelector('#admin-sidebar-text-color');
     const text: HTMLInputElement = picker.parentElement!.querySelector('input[type="text"]')!;
     const sidebarInputs = () => {
@@ -501,7 +513,8 @@ describe('BrandingAdminComponent typography experience', () => {
     expect(sidebarInputs().text.value).toBe('#123456');
 
     component.updateVariable('panel-branding-background-color', { target: { value: '#654321' } } as unknown as Event);
-    fixture.detectChanges(); fixture.debugElement.injector.get(ChangeDetectorRef).detectChanges();
+    fixture.detectChanges();
+    fixture.debugElement.injector.get(ChangeDetectorRef).detectChanges();
     expect(picker.value).toBe('#654321');
     expect(text.value).toBe('#654321');
   });
@@ -754,13 +767,15 @@ describe('BrandingAdminComponent typography experience', () => {
     await initWith(adminState());
     component.activeTab = 'colours';
     component.selectedGroup = 1;
-    fixture.detectChanges(); fixture.debugElement.injector.get(ChangeDetectorRef).detectChanges();
+    fixture.detectChanges();
+    fixture.debugElement.injector.get(ChangeDetectorRef).detectChanges();
     expect(fixture.nativeElement.querySelector('#site-branding-area-background-color')).toBeTruthy();
     expect(fixture.nativeElement.querySelector('#primary')).toBeNull();
     const input = fixture.nativeElement.querySelector('#logo-heading-text-color-hex') as HTMLInputElement;
     input.value = '#b1101a';
     input.dispatchEvent(new Event('input'));
-    fixture.detectChanges(); fixture.debugElement.injector.get(ChangeDetectorRef).detectChanges();
+    fixture.detectChanges();
+    fixture.debugElement.injector.get(ChangeDetectorRef).detectChanges();
     expect(component.contrastChecks[0].ratio).toBe(1);
     expect(component.localChangeCount).toBe(1);
     expect(component.draftChangeCount).toBe(1);
@@ -779,13 +794,17 @@ describe('BrandingAdminComponent typography experience', () => {
     expect(component.hasDraft).toBeTrue();
     const reset = spyOn(serviceStub, 'resetDraft').and.resolveTo(adminState());
     component.pendingAction = 'reset';
-    fixture.detectChanges(); fixture.debugElement.injector.get(ChangeDetectorRef).detectChanges();
-    expect(fixture.nativeElement.querySelector('[role="alertdialog"]').textContent).toContain('admin-branding-reset-all-help');
+    fixture.detectChanges();
+    fixture.debugElement.injector.get(ChangeDetectorRef).detectChanges();
+    expect(fixture.nativeElement.querySelector('[role="alertdialog"]').textContent).toContain(
+      'admin-branding-reset-all-help'
+    );
     expect(reset).not.toHaveBeenCalled();
     await component.confirmAction();
     expect(reset).toHaveBeenCalledWith(state.active.version, state.draft.revision);
     expect(component.hasDraft).toBeFalse();
-    serviceStub.createPreview = () => Promise.resolve({ token: 'snapshot', images: { logo: 'data:image/png;base64,bG9nbw==', favicon: null } });
+    serviceStub.createPreview = () =>
+      Promise.resolve({ token: 'snapshot', images: { logo: 'data:image/png;base64,bG9nbw==', favicon: null } });
     await component.createPreview();
     expect(component.previewLogoUrl).toBe('data:image/png;base64,bG9nbw==');
   });
@@ -796,7 +815,9 @@ describe('BrandingAdminComponent typography experience', () => {
     component.draftConfig['site-branding-area-background-color'] = '#000000';
     component.draftConfig['body-text-color'] = '#123456';
     fixture.detectChanges();
-    const reset: HTMLButtonElement = fixture.nativeElement.querySelector('.branding-colour-layout section .card-footer button');
+    const reset: HTMLButtonElement = fixture.nativeElement.querySelector(
+      '.branding-colour-layout section .card-footer button'
+    );
     expect(reset.classList.contains('btn-outline-secondary')).toBeTrue();
     reset.click();
     expect(component.colour('site-branding-area-background-color')).toBe('#b1101a');
@@ -823,7 +844,8 @@ describe('BrandingAdminComponent typography experience', () => {
   it('marks invalid hex and disables save, generate and publish', async () => {
     await initWith(adminState());
     component.draftConfig['primary'] = '#oops';
-    fixture.detectChanges(); fixture.debugElement.injector.get(ChangeDetectorRef).detectChanges();
+    fixture.detectChanges();
+    fixture.debugElement.injector.get(ChangeDetectorRef).detectChanges();
     expect(component.invalidColours).toBeTrue();
     expect(fixture.nativeElement.querySelector('.branding-publish').disabled).toBeTrue();
     expect(fixture.nativeElement.querySelector('.branding-generate').disabled).toBeTrue();

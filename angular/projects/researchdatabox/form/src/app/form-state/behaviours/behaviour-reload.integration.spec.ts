@@ -9,24 +9,45 @@ import { createFieldValueChangedEvent } from '../events/form-component-event.typ
 function deferred<T>() {
   let resolve!: (value: T) => void;
   let reject!: (error: Error) => void;
-  const promise = new Promise<T>((done, fail) => { resolve = done; reject = fail; });
+  const promise = new Promise<T>((done, fail) => {
+    resolve = done;
+    reject = fail;
+  });
   return { promise, resolve, reject };
 }
 
 function config(value: string, behaviour?: FormBehaviourConfigFrame): FormConfigFrame {
-  return { name: value, behaviours: behaviour ? [behaviour] : [], componentDefinitions: [
-    { name: 'source', model: { class: 'SimpleInputModel' }, component: { class: 'SimpleInputComponent' } },
-    { name: 'title', model: { class: 'SimpleInputModel', config: { value } }, component: { class: 'SimpleInputComponent' } },
-  ] };
+  return {
+    name: value,
+    behaviours: behaviour ? [behaviour] : [],
+    componentDefinitions: [
+      { name: 'source', model: { class: 'SimpleInputModel' }, component: { class: 'SimpleInputComponent' } },
+      {
+        name: 'title',
+        model: { class: 'SimpleInputModel', config: { value } },
+        component: { class: 'SimpleInputComponent' },
+      },
+    ],
+  };
 }
 
 const setTitle: FormBehaviourActionConfig = { type: 'setValue', config: { fieldPath: '/title' } };
-const emitObsolete: FormBehaviourActionConfig = { type: 'emitEvent', config: {
-  eventType: 'field.value.changed', fieldId: '/obsolete', sourceId: '*',
-} };
+const emitObsolete: FormBehaviourActionConfig = {
+  type: 'emitEvent',
+  config: {
+    eventType: 'field.value.changed',
+    fieldId: '/obsolete',
+    sourceId: '*',
+  },
+};
 const behaviour = (overrides: Partial<FormBehaviourConfigFrame> = {}): FormBehaviourConfigFrame => ({
-  name: 'related-record', condition: '/source::field.value.changed', conditionKind: 'jsonpointer', runOnFormReady: false,
-  actions: [setTitle, emitObsolete], onError: [setTitle, emitObsolete], ...overrides,
+  name: 'related-record',
+  condition: '/source::field.value.changed',
+  conditionKind: 'jsonpointer',
+  runOnFormReady: false,
+  actions: [setTitle, emitObsolete],
+  onError: [setTitle, emitObsolete],
+  ...overrides,
 });
 function trigger(eventBus: FormComponentEventBus) {
   eventBus.publish(createFieldValueChangedEvent({ fieldId: '/source', sourceId: '*', value: 'related-old' }));
@@ -45,9 +66,19 @@ describe('Behaviour lifecycle across record reloads', () => {
           return lookup.promise;
         });
         const lookupBehaviour = behaviour({ processors: [{ type: 'fetchMetadata' }] });
-        const { fixture, formComponent } = await createFormAndWaitForReady(config('Older', lookupBehaviour), { oid: 'older-oid' }, undefined, { entries: [{
-          urlKeyStart: 'http://localhost/default/rdmp/dynamicAsset/formCompiledItems/rdmp/', callable: () => false,
-        }] });
+        const { fixture, formComponent } = await createFormAndWaitForReady(
+          config('Older', lookupBehaviour),
+          { oid: 'older-oid' },
+          undefined,
+          {
+            entries: [
+              {
+                urlKeyStart: 'http://localhost/default/rdmp/dynamicAsset/formCompiledItems/rdmp/',
+                callable: () => false,
+              },
+            ],
+          }
+        );
         const eventBus = TestBed.inject(FormComponentEventBus);
         const obsoleteEvents: unknown[] = [];
         const subscription = eventBus.select$('field.value.changed').subscribe(event => {
@@ -85,31 +116,79 @@ describe('Behaviour lifecycle across record reloads', () => {
 
   const stages: { name: string; setup: Partial<FormBehaviourConfigFrame>; result: unknown }[] = [
     { name: 'condition', setup: { condition: 'compiled condition', conditionKind: 'jsonata' }, result: true },
-    { name: 'processor', setup: { processors: [{ type: 'jsonataTransform', config: { hasTemplate: true } }] }, result: 'Stale processor' },
-    { name: 'field path', setup: { actions: [{ type: 'setValue', config: { fieldPath: 'compiled path', fieldPathKind: 'jsonata', hasFieldPathTemplate: true } }, emitObsolete] }, result: '/title' },
-    { name: 'value template', setup: { actions: [{ type: 'setValue', config: { fieldPath: '/title', hasValueTemplate: true } }, emitObsolete] }, result: 'Stale value' },
-    { name: 'event template', setup: { actions: [{ ...emitObsolete, config: { ...emitObsolete.config, hasValueTemplate: true } }] }, result: 'Stale event' },
-    { name: 'instruction template', setup: { actions: [{ type: 'runTemplate', config: { hasTemplate: true, applyResults: true } }, emitObsolete] }, result: [
-      { fieldPath: '/title', value: 'Stale instruction' }, { target: 'form.enabledValidationGroups', value: { groups: { include: ['stale'] } } },
-    ] },
-    { name: 'UI template', setup: { actions: [{ type: 'setUIProperty', config: { fieldPath: '/title', target: 'field.disabled', hasValueTemplate: true } }, emitObsolete] }, result: true },
+    {
+      name: 'processor',
+      setup: { processors: [{ type: 'jsonataTransform', config: { hasTemplate: true } }] },
+      result: 'Stale processor',
+    },
+    {
+      name: 'field path',
+      setup: {
+        actions: [
+          {
+            type: 'setValue',
+            config: { fieldPath: 'compiled path', fieldPathKind: 'jsonata', hasFieldPathTemplate: true },
+          },
+          emitObsolete,
+        ],
+      },
+      result: '/title',
+    },
+    {
+      name: 'value template',
+      setup: { actions: [{ type: 'setValue', config: { fieldPath: '/title', hasValueTemplate: true } }, emitObsolete] },
+      result: 'Stale value',
+    },
+    {
+      name: 'event template',
+      setup: { actions: [{ ...emitObsolete, config: { ...emitObsolete.config, hasValueTemplate: true } }] },
+      result: 'Stale event',
+    },
+    {
+      name: 'instruction template',
+      setup: { actions: [{ type: 'runTemplate', config: { hasTemplate: true, applyResults: true } }, emitObsolete] },
+      result: [
+        { fieldPath: '/title', value: 'Stale instruction' },
+        { target: 'form.enabledValidationGroups', value: { groups: { include: ['stale'] } } },
+      ],
+    },
+    {
+      name: 'UI template',
+      setup: {
+        actions: [
+          { type: 'setUIProperty', config: { fieldPath: '/title', target: 'field.disabled', hasValueTemplate: true } },
+          emitObsolete,
+        ],
+      },
+      result: true,
+    },
   ];
   for (const stage of stages) {
     it(`discards a delayed ${stage.name} after the next record loads`, async () => {
       const pending = deferred<unknown>();
       const started = deferred<void>();
-      const { fixture, formComponent } = await createFormAndWaitForReady(config('Older', behaviour(stage.setup)), { oid: 'older-oid' }, undefined, { entries: [{
-        urlKeyStart: 'http://localhost/default/rdmp/dynamicAsset/formCompiledItems/rdmp/',
-        callable: (_key, _path, context) => {
-          if (context.event?.sourceId !== '*') return false;
-          started.resolve();
-          return pending.promise;
-        },
-      }] });
+      const { fixture, formComponent } = await createFormAndWaitForReady(
+        config('Older', behaviour(stage.setup)),
+        { oid: 'older-oid' },
+        undefined,
+        {
+          entries: [
+            {
+              urlKeyStart: 'http://localhost/default/rdmp/dynamicAsset/formCompiledItems/rdmp/',
+              callable: (_key, _path, context) => {
+                if (context.event?.sourceId !== '*') return false;
+                started.resolve();
+                return pending.promise;
+              },
+            },
+          ],
+        }
+      );
       const eventBus = TestBed.inject(FormComponentEventBus);
       const staleEvents: unknown[] = [];
       const subscription = eventBus.selectAll$().subscribe(event => {
-        if (event.type === 'form.validation.change.request' || ('fieldId' in event && event.fieldId === '/obsolete')) staleEvents.push(event);
+        if (event.type === 'form.validation.change.request' || ('fieldId' in event && event.fieldId === '/obsolete'))
+          staleEvents.push(event);
       });
       trigger(eventBus);
       await started.promise;

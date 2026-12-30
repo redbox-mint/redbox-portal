@@ -7,16 +7,21 @@ import { AdminAutoFilterDirective } from './admin-auto-filter.directive';
   standalone: true,
   imports: [FormsModule, AdminAutoFilterDirective],
   template: `<form rbAdminAutoFilter (rbAdminFilter)="apply()" (ngSubmit)="apply()">
-    <input name="query" type="search" [(ngModel)]="query">
-    <select name="status" [(ngModel)]="status"><option value="">All</option><option value="active">Active</option></select>
+    <input name="query" type="search" [(ngModel)]="query" />
+    <select name="status" [(ngModel)]="status">
+      <option value="">All</option>
+      <option value="active">Active</option>
+    </select>
     <button type="button" (click)="query = ''; apply()">Clear</button>
-  </form>`
+  </form>`,
 })
 class Filters {
   query = '';
   status = '';
   queries: string[] = [];
-  apply() { this.queries.push(this.query + ':' + this.status); }
+  apply() {
+    this.queries.push(this.query + ':' + this.status);
+  }
 }
 
 describe('AdminAutoFilterDirective', () => {
@@ -37,15 +42,18 @@ describe('AdminAutoFilterDirective', () => {
 
   it('debounces typing and applies the latest model value once', fakeAsync(() => {
     tick();
-    type('old'); tick(300);
-    type('latest'); tick(399);
+    type('old');
+    tick(300);
+    type('latest');
+    tick(399);
     expect(fixture.componentInstance.queries).toEqual([]);
     tick(1);
     expect(fixture.componentInstance.queries).toEqual(['latest:']);
   }));
 
   it('applies Enter immediately without submitting a second request', fakeAsync(() => {
-    tick(); type('instant');
+    tick();
+    type('instant');
     const event = new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true });
     input.dispatchEvent(event);
     expect(event.defaultPrevented).toBeTrue();
@@ -54,7 +62,8 @@ describe('AdminAutoFilterDirective', () => {
   }));
 
   it('applies selects immediately and cancels pending text', fakeAsync(() => {
-    tick(); type('search');
+    tick();
+    type('search');
     const select: HTMLSelectElement = fixture.nativeElement.querySelector('select');
     select.value = 'active';
     select.dispatchEvent(new Event('change', { bubbles: true }));
@@ -64,12 +73,14 @@ describe('AdminAutoFilterDirective', () => {
   }));
 
   it('does not apply an abandoned debounce after Clear or destruction', fakeAsync(() => {
-    tick(); type('abandoned');
+    tick();
+    type('abandoned');
     fixture.nativeElement.querySelector('button').click();
     tick(400);
     expect(fixture.componentInstance.queries).toEqual([':']);
     type('destroyed');
-    fixture.destroy(); tick(400);
+    fixture.destroy();
+    tick(400);
     expect(fixture.componentInstance.queries).toEqual([':']);
   }));
 });

@@ -7,10 +7,26 @@ import { FormsModule } from '@angular/forms';
   imports: [FormsModule],
   template: `
     <label [for]="controlId">{{ label }}</label>
-    <textarea [id]="controlId" [rows]="rows" spellcheck="false" [ngModel]="value" (ngModelChange)="valueChange.emit($event)"
-      [readOnly]="readOnly" [attr.aria-invalid]="invalid ? 'true' : null" [attr.aria-describedby]="description"></textarea>
+    <textarea
+      [id]="controlId"
+      [rows]="rows"
+      spellcheck="false"
+      [ngModel]="value"
+      (ngModelChange)="valueChange.emit($event)"
+      [readOnly]="readOnly"
+      [attr.aria-invalid]="invalid ? 'true' : null"
+      [attr.aria-describedby]="description"
+    ></textarea>
   `,
-  styles: [`:host { display: grid; gap: .25rem; min-width: 0; }`],
+  styles: [
+    `
+      :host {
+        display: grid;
+        gap: 0.25rem;
+        min-width: 0;
+      }
+    `,
+  ],
 })
 export class FormConfigRawJson {
   @Input({ required: true }) controlId!: string;

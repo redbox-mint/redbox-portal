@@ -22,7 +22,13 @@ import { AdminDateService } from '@researchdatabox/portal-ng-common';
 
 import { DOCUMENT } from '@angular/common';
 import { BsDatepickerConfig } from 'ngx-bootstrap/datepicker';
-import { ConfigService, LoggerService, TranslationService, RecordService, BaseComponent } from '@researchdatabox/portal-ng-common';
+import {
+  ConfigService,
+  LoggerService,
+  TranslationService,
+  RecordService,
+  BaseComponent,
+} from '@researchdatabox/portal-ng-common';
 import { ExportJobDto, ExportJobRequest, ExportJobStatus } from '@researchdatabox/sails-ng-common/runtime';
 import { ExportService } from './export.service';
 
@@ -37,7 +43,7 @@ interface ExportFormatOption {
   templateUrl: './export.component.html',
   styleUrls: ['./export.component.scss'],
   changeDetection: ChangeDetectionStrategy.OnPush,
-  standalone: false
+  standalone: false,
 })
 export class ExportComponent extends BaseComponent {
   readonly adminDates = inject(AdminDateService);
@@ -65,7 +71,12 @@ export class ExportComponent extends BaseComponent {
   deleteErrorKey = '';
 
   private static readonly statusTones: Record<ExportJobStatus, string> = {
-    queued: 'info', running: 'info', ready: 'success', failed: 'danger', expired: 'warning', cancelled: 'secondary'
+    queued: 'info',
+    running: 'info',
+    ready: 'success',
+    failed: 'danger',
+    expired: 'warning',
+    cancelled: 'secondary',
   };
   private readonly pollIntervalMs = 3000;
   private refreshPromise: Promise<void> | null = null;
@@ -91,12 +102,14 @@ export class ExportComponent extends BaseComponent {
     this.brandingAndPortalUrl = this.recordService.brandingAndPortalUrl;
     const appName = 'export';
     this.datePickerOpts = ConfigService._getAppConfigProperty(sysConfig, appName, 'datePickerOpts', {
-      dateInputFormat: 'DD/MM/YYYY', containerClass: 'theme-dark-blue'
+      dateInputFormat: 'DD/MM/YYYY',
+      containerClass: 'theme-dark-blue',
     });
     this.datePickerOpts = { ...this.datePickerOpts, dateInputFormat: this.adminDates.pickerFormat };
     this.datePickerPlaceHolder = this.adminDates.placeholder;
     this.exportFormatTypes = ConfigService._getAppConfigProperty(sysConfig, appName, 'exportFormatTypes', [
-      { name: 'CSV', id: 'csv', checked: 'true' }, { name: 'JSON', id: 'json', checked: null }
+      { name: 'CSV', id: 'csv', checked: 'true' },
+      { name: 'JSON', id: 'json', checked: null },
     ]);
     this.export_format = this.exportFormatTypes[0]?.id ?? 'csv';
     const typeConfs: { name: string }[] = await this.recordService.getAllTypes();
@@ -119,7 +132,11 @@ export class ExportComponent extends BaseComponent {
       await this.prepareExport(request);
       return;
     }
-    const query = new URLSearchParams({ before: request.before ?? '', after: request.after ?? '', recType: request.recType });
+    const query = new URLSearchParams({
+      before: request.before ?? '',
+      after: request.after ?? '',
+      recType: request.recType,
+    });
     const url = `${this.recordService.brandingAndPortalUrl}/export/record/download/${encodeURIComponent(this.export_format)}?${query}`;
     this.window?.open(url, '_blank');
   }
@@ -129,7 +146,7 @@ export class ExportComponent extends BaseComponent {
       format: 'csv',
       recType: job.recordType,
       ...(job.modifiedBefore ? { before: job.modifiedBefore } : {}),
-      ...(job.modifiedAfter ? { after: job.modifiedAfter } : {})
+      ...(job.modifiedAfter ? { after: job.modifiedAfter } : {}),
     });
   }
 
@@ -171,30 +188,38 @@ export class ExportComponent extends BaseComponent {
   }
 
   requestCancel(job: ExportJobDto): void {
-    if (this.mutationPending || !this.canCancel(job)) { return; }
+    if (this.mutationPending || !this.canCancel(job)) {
+      return;
+    }
     this.modalTrigger = document.activeElement as HTMLElement;
     this.cancelErrorKey = '';
     this.pendingCancel = job;
   }
 
   dismissCancel(): void {
-    if (this.mutationPending) { return; }
+    if (this.mutationPending) {
+      return;
+    }
     this.pendingCancel = null;
     this.restoreDeleteFocus();
   }
 
   async cancelJob(job: ExportJobDto): Promise<void> {
-    if (this.disposed || this.mutationPending || !this.canCancel(job)) { return; }
+    if (this.disposed || this.mutationPending || !this.canCancel(job)) {
+      return;
+    }
     this.cancelPendingId = job.id;
     this.cancelErrorKey = '';
     this.clearRefreshTimer();
     try {
       // Drain an older list request so it cannot overwrite the cancellation response.
       await this.refreshPromise;
-      if (this.disposed) { return; }
+      if (this.disposed) {
+        return;
+      }
       const cancelled = await this.exportService.cancel(job.id);
       if (!this.disposed) {
-        this.jobs = this.jobs.map(existing => existing.id === job.id ? cancelled : existing);
+        this.jobs = this.jobs.map(existing => (existing.id === job.id ? cancelled : existing));
         this.pendingCancel = null;
         this.restoreDeleteFocus();
         this.pollingBlocked = false;
@@ -206,12 +231,16 @@ export class ExportComponent extends BaseComponent {
     } finally {
       this.cancelPendingId = null;
       // Refresh immediately, including when completion won the race and cancellation returned 409.
-      if (!this.disposed) { await this.refreshJobs(); }
+      if (!this.disposed) {
+        await this.refreshJobs();
+      }
     }
   }
 
   requestDelete(job: ExportJobDto): void {
-    if (this.mutationPending || !this.canDelete(job)) { return; }
+    if (this.mutationPending || !this.canDelete(job)) {
+      return;
+    }
     const trigger = document.activeElement as HTMLElement;
     this.modalTrigger = trigger?.closest('details')?.querySelector('summary') ?? trigger;
     this.deleteErrorKey = '';
@@ -219,7 +248,9 @@ export class ExportComponent extends BaseComponent {
   }
 
   cancelDelete(): void {
-    if (this.mutationPending) { return; }
+    if (this.mutationPending) {
+      return;
+    }
     this.pendingDelete = null;
     this.restoreDeleteFocus();
   }
@@ -228,8 +259,12 @@ export class ExportComponent extends BaseComponent {
     const trigger = this.modalTrigger;
     this.modalTrigger = null;
     setTimeout(() => {
-      if (this.disposed) { return; }
-      const target = trigger?.isConnected ? trigger : document.querySelector<HTMLElement>('.export-app button[type="submit"]');
+      if (this.disposed) {
+        return;
+      }
+      const target = trigger?.isConnected
+        ? trigger
+        : document.querySelector<HTMLElement>('.export-app button[type="submit"]');
       target?.focus();
     }, 0);
   }
@@ -304,7 +339,9 @@ export class ExportComponent extends BaseComponent {
   }
 
   getSelectedFormatName(): string {
-    return this.exportFormatTypes.find(format => format.id === this.export_format)?.name ?? this.export_format.toUpperCase();
+    return (
+      this.exportFormatTypes.find(format => format.id === this.export_format)?.name ?? this.export_format.toUpperCase()
+    );
   }
 
   setRecordType(recType: string, event?: Event): void {
@@ -386,7 +423,7 @@ export class ExportComponent extends BaseComponent {
       format: 'csv',
       recType: this.record_type,
       ...(before ? { before: before.toISOString() } : {}),
-      ...(after ? { after: after.toISOString() } : {})
+      ...(after ? { after: after.toISOString() } : {}),
     };
   }
 
@@ -412,8 +449,10 @@ export class ExportComponent extends BaseComponent {
     if (this.hasActiveJobs()) {
       delay = this.pollIntervalMs;
     } else {
-      const expiries = this.jobs.filter(job => this.getStatus(job) === 'ready' && job.expiresAt)
-        .map(job => Date.parse(job.expiresAt!)).filter(Number.isFinite);
+      const expiries = this.jobs
+        .filter(job => this.getStatus(job) === 'ready' && job.expiresAt)
+        .map(job => Date.parse(job.expiresAt!))
+        .filter(Number.isFinite);
       if (!expiries.length) {
         return;
       }
@@ -436,6 +475,8 @@ export class ExportComponent extends BaseComponent {
   }
 
   private isAccessError(error: unknown): boolean {
-    return typeof error === 'object' && error !== null && 'status' in error && (error.status === 401 || error.status === 403);
+    return (
+      typeof error === 'object' && error !== null && 'status' in error && (error.status === 401 || error.status === 403)
+    );
   }
 }

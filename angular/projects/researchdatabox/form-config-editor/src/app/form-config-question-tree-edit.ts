@@ -1,6 +1,10 @@
 import {
-  questionTreeTextKey, type QuestionTreeMeta, type QuestionTreeOutcome,
-  type QuestionTreeQuestion, type QuestionTreeQuestionAnswer, type QuestionTreeQuestionRules,
+  questionTreeTextKey,
+  type QuestionTreeMeta,
+  type QuestionTreeOutcome,
+  type QuestionTreeQuestion,
+  type QuestionTreeQuestionAnswer,
+  type QuestionTreeQuestionRules,
 } from '@researchdatabox/sails-ng-common';
 import { isObject, json } from './form-config-draft';
 import { readableLabel } from './form-config-labels';
@@ -38,15 +42,27 @@ export function editableTreeRule(rule: unknown, depth = 1): boolean {
   if (rule['op'] === 'true') return keys.length === 1;
   if (treeAnyCondition(rule)) return true;
   if (rule['op'] === 'and' || rule['op'] === 'or') {
-    return depth <= 3 && keys.length === 2 && Array.isArray(rule['args']) &&
-      rule['args'].every(child => editableTreeRule(child, depth + 1));
+    return (
+      depth <= 3 &&
+      keys.length === 2 &&
+      Array.isArray(rule['args']) &&
+      rule['args'].every(child => editableTreeRule(child, depth + 1))
+    );
   }
-  return keys.length === 3 && ['in', 'notin', 'only'].includes(String(rule['op'])) &&
-    typeof rule['q'] === 'string' && Array.isArray(rule['a']) && rule['a'].every(value => typeof value === 'string');
+  return (
+    keys.length === 3 &&
+    ['in', 'notin', 'only'].includes(String(rule['op'])) &&
+    typeof rule['q'] === 'string' &&
+    Array.isArray(rule['a']) &&
+    rule['a'].every(value => typeof value === 'string')
+  );
 }
 
 /** Rewrite leaves with structural sharing. An undefined result represents false, including inside nested groups. */
-export function rewriteTreeRule(rule: TreeRule, replace: (condition: TreeCondition) => TreeRule | undefined): TreeRule | undefined {
+export function rewriteTreeRule(
+  rule: TreeRule,
+  replace: (condition: TreeCondition) => TreeRule | undefined
+): TreeRule | undefined {
   if ('q' in rule) return replace(rule);
   if (!('args' in rule)) return rule;
 
@@ -78,14 +94,20 @@ function flattenInherited(rule: TreeRule): TreeRule {
   return rule;
 }
 
-export function deleteTreeAnswer(config: TreeConfig, tree: TreeInspection, index: number, row: number, choice: FollowUpChoice) {
+export function deleteTreeAnswer(
+  config: TreeConfig,
+  tree: TreeInspection,
+  index: number,
+  row: number,
+  choice: FollowUpChoice
+) {
   const source = config.questions!;
   const parent = source[index];
   const answers = parent.answers.filter((_, position) => position !== row);
   const value = parent.answers[row].value;
   const rewritten = new Set<number>();
   const inherited = new Set<number>();
-  const parentRule = Object.keys(parent.rules).length ? parent.rules : { op: 'true' } as const;
+  const parentRule = Object.keys(parent.rules).length ? parent.rules : ({ op: 'true' } as const);
   const questions = source.map((question, position) => {
     if (position === index) return { ...parent, answers };
     if (answers.some(answer => answer.value === value)) return question;
@@ -118,7 +140,7 @@ export function deleteTreeAnswer(config: TreeConfig, tree: TreeInspection, index
     for (const edge of tree.edges) {
       if (edge.source !== position || dependent.has(edge.target)) continue;
       const child = deletedQuestions[edge.target];
-      const rules = rewriteTreeRule(child.rules, condition => condition.q === id ? undefined : condition);
+      const rules = rewriteTreeRule(child.rules, condition => (condition.q === id ? undefined : condition));
       if (!rules) dependent.add(edge.target);
       else if (rules !== child.rules) {
         deletedQuestions[edge.target] = { ...child, rules: flattenInherited(rules) };
@@ -131,12 +153,10 @@ export function deleteTreeAnswer(config: TreeConfig, tree: TreeInspection, index
   return { config: { ...config, questions: result }, removed, rewritten, dependent, inherited };
 }
 
-export function deleteTreeQuestion(
-  config: TreeConfig, tree: TreeInspection, index: number, choice: FollowUpChoice,
-) {
+export function deleteTreeQuestion(config: TreeConfig, tree: TreeInspection, index: number, choice: FollowUpChoice) {
   const source = config.questions!;
   const deleted = source[index];
-  const inherited = Object.keys(deleted.rules).length ? deleted.rules : { op: 'true' } as const;
+  const inherited = Object.keys(deleted.rules).length ? deleted.rules : ({ op: 'true' } as const);
   const removed = choice === 'delete' ? treeReachable(index, tree.edges, 'descendants') : new Set<number>();
   removed.add(index);
   const rewritten = new Set<number>();
@@ -161,7 +181,8 @@ export function shortTreeAnswer(label: string): string {
 export function treeUsage(config: TreeConfig, group: string | undefined, value: string) {
   return (config.questions ?? []).flatMap((question, index) => {
     const answers = question.answers.flatMap((answer, answerIndex) =>
-      (group === undefined ? answer.outcome : answer.meta?.[group]) === value ? [answerIndex] : []);
+      (group === undefined ? answer.outcome : answer.meta?.[group]) === value ? [answerIndex] : []
+    );
     return answers.length ? [{ index, answers }] : [];
   });
 }
@@ -196,12 +217,22 @@ export function questionTreeWarnings(tree: TreeInspection): TreeReviewItem[] {
     return reachable.get(id)!;
   }
   return [
-    ...tree.questions.flatMap(question => questionReachable(question.definition.id) ? [] : [
-      { text: `${questionLabel(question)} has an impossible visibility rule.`, question: question.index, warning: true },
-    ]),
-    ...tree.outcomes.flatMap(outcome => outcome.uses.some(use => questionReachable(use.question.definition.id)) ? [] : [
-      { text: `No reachable answers trigger “${outcome.name}”.`, warning: true },
-    ]),
+    ...tree.questions.flatMap(question =>
+      questionReachable(question.definition.id)
+        ? []
+        : [
+            {
+              text: `${questionLabel(question)} has an impossible visibility rule.`,
+              question: question.index,
+              warning: true,
+            },
+          ]
+    ),
+    ...tree.outcomes.flatMap(outcome =>
+      outcome.uses.some(use => questionReachable(use.question.definition.id))
+        ? []
+        : [{ text: `No reachable answers trigger “${outcome.name}”.`, warning: true }]
+    ),
   ];
 }
 
@@ -209,8 +240,9 @@ export function ruleAudience(rule: string, number: string): string {
   if (rule === 'Always shown') return 'Everyone will be asked this question';
   const gate = rule.replace(/^Shown when /, '');
   const single = /^Q(\d+) includes (“[^”]+”)$/.exec(gate);
-  return single ? `Everyone choosing ${single[2]} in Q${single[1]} will see ${number}` :
-    `Everyone who meets the rule will see ${number}`;
+  return single
+    ? `Everyone choosing ${single[2]} in Q${single[1]} will see ${number}`
+    : `Everyone who meets the rule will see ${number}`;
 }
 
 export function visibleStoredValue(value: string): string {
@@ -228,26 +260,40 @@ export class QuestionTreeDraft {
   private readonly originalAnswers = new WeakMap<QuestionTreeQuestionAnswer, QuestionTreeQuestionAnswer>();
   private readonly pendingRules = new WeakMap<QuestionTreeQuestion, TreeRule>();
   private readonly generatedIds = new WeakSet<QuestionTreeQuestion>();
-  private readonly answerNotes = new Map<QuestionTreeQuestionAnswer, { question: QuestionTreeQuestion; label: string }>();
+  private readonly answerNotes = new Map<
+    QuestionTreeQuestionAnswer,
+    { question: QuestionTreeQuestion; label: string }
+  >();
 
   constructor(
-    readonly source: TreeConfig, readonly name: string, readonly translate: (key: string, fallback: string) => string,
+    readonly source: TreeConfig,
+    readonly name: string,
+    readonly translate: (key: string, fallback: string) => string
   ) {
     this.config = structuredClone(source);
     this.questions.forEach((question, index) => {
       if (!isObject(question)) return;
       const original = source.questions![index];
       this.originalQuestions.set(question, original);
-      if (Array.isArray(question.answers)) question.answers.forEach((answer, row) => {
-        if (isObject(answer)) this.originalAnswers.set(answer, original.answers[row]);
-      });
+      if (Array.isArray(question.answers))
+        question.answers.forEach((answer, row) => {
+          if (isObject(answer)) this.originalAnswers.set(answer, original.answers[row]);
+        });
     });
   }
 
-  get changed(): boolean { return json(this.source) !== json(this.config); }
-  get questions(): QuestionTreeQuestion[] { return Array.isArray(this.config.questions) ? this.config.questions : []; }
-  get outcomes(): QuestionTreeOutcome[] { return Array.isArray(this.config.availableOutcomes) ? this.config.availableOutcomes : []; }
-  get metadata(): QuestionTreeMeta { return isObject(this.config.availableMeta) ? this.config.availableMeta : {}; }
+  get changed(): boolean {
+    return json(this.source) !== json(this.config);
+  }
+  get questions(): QuestionTreeQuestion[] {
+    return Array.isArray(this.config.questions) ? this.config.questions : [];
+  }
+  get outcomes(): QuestionTreeOutcome[] {
+    return Array.isArray(this.config.availableOutcomes) ? this.config.availableOutcomes : [];
+  }
+  get metadata(): QuestionTreeMeta {
+    return isObject(this.config.availableMeta) ? this.config.availableMeta : {};
+  }
 
   inspect(config = this.config): TreeInspection {
     const tree = inspectQuestionTree(config, this.name, this.translate);
@@ -271,8 +317,11 @@ export class QuestionTreeDraft {
   setRule(question: QuestionTreeQuestion, rule: TreeRule, advanced = false): void {
     const compiled = advanced ? rule : compileEditedRule(rule);
     const previous = this.pendingRules.get(question);
-    if (compiled && (!previous || compileEditedRule(previous) ||
-        json(compileEditedRule(question.rules)) !== json(compiled))) question.rules = compiled;
+    if (
+      compiled &&
+      (!previous || compileEditedRule(previous) || json(compileEditedRule(question.rules)) !== json(compiled))
+    )
+      question.rules = compiled;
     // Keep the group controls editable even when compilation flattens a singleton.
     if (!advanced && compiled !== rule) this.pendingRules.set(question, rule);
     else this.pendingRules.delete(question);
@@ -292,16 +341,21 @@ export class QuestionTreeDraft {
   suggestId(index: number): boolean {
     const question = this.questions[index];
     if (!this.generatedIds.delete(question)) return false;
-    const slug = question.label?.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
+    const slug = question.label
+      ?.toLowerCase()
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/^-|-$/g, '');
     if (!slug || slug === 'new-question') return false;
     const ids = this.questions.map(item => item.id);
     const next = ids.includes(slug) ? newTreeValue(slug, ids) : slug;
-    this.rewriteRules(condition => condition.q === question.id ? { ...condition, q: next } : condition);
+    this.rewriteRules(condition => (condition.q === question.id ? { ...condition, q: next } : condition));
     question.id = next;
     return true;
   }
 
-  originalId(question: QuestionTreeQuestion): string | undefined { return this.originalQuestions.get(question)?.id; }
+  originalId(question: QuestionTreeQuestion): string | undefined {
+    return this.originalQuestions.get(question)?.id;
+  }
 
   deletedAnswerChange(index: number, row: number) {
     const question = this.questions[index];
@@ -317,10 +371,21 @@ export class QuestionTreeDraft {
       if (!original) return [];
       return original.answers.flatMap(before => {
         const after = question.answers.find(answer => this.originalAnswers.get(answer) === before);
-        if (before.value === after?.value || !after && question.answers.some(answer => answer.value === before.value)) return [];
-        const trimCollision = !!after && (question.answers.some(other => other !== after && trimAnswer(other.value) === trimAnswer(after.value)) ||
-          original.answers.some(other => other !== before && trimAnswer(other.value) === trimAnswer(before.value)));
-        return [{ kind: 'answer' as const, question: original.id, oldValue: before.value, newValue: after?.value, trimCollision }];
+        if (before.value === after?.value || (!after && question.answers.some(answer => answer.value === before.value)))
+          return [];
+        const trimCollision =
+          !!after &&
+          (question.answers.some(other => other !== after && trimAnswer(other.value) === trimAnswer(after.value)) ||
+            original.answers.some(other => other !== before && trimAnswer(other.value) === trimAnswer(before.value)));
+        return [
+          {
+            kind: 'answer' as const,
+            question: original.id,
+            oldValue: before.value,
+            newValue: after?.value,
+            trimCollision,
+          },
+        ];
       });
     });
   }
@@ -333,17 +398,30 @@ export class QuestionTreeDraft {
   }
 
   addQuestion(rule: TreeRule = { op: 'true' }): number {
-    const questions = this.config.questions ??= [];
+    const questions = (this.config.questions ??= []);
     questions.push({
-      id: newTreeValue('question', questions.map(question => question.id)), label: 'New question',
-      answersMin: 1, answersMax: 1, answers: [{ value: 'yes', label: 'Yes' }, { value: 'no', label: 'No' }], rules: rule,
+      id: newTreeValue(
+        'question',
+        questions.map(question => question.id)
+      ),
+      label: 'New question',
+      answersMin: 1,
+      answersMax: 1,
+      answers: [
+        { value: 'yes', label: 'Yes' },
+        { value: 'no', label: 'No' },
+      ],
+      rules: rule,
     });
     this.generatedIds.add(questions.at(-1)!);
     return questions.length - 1;
   }
 
   private retainKey<T extends { labelKey?: string; label?: string | null }>(
-    target: T, original: T | undefined, initialKey: string, nextKey: string,
+    target: T,
+    original: T | undefined,
+    initialKey: string,
+    nextKey: string
   ): void {
     if (original && Object.hasOwn(original, 'labelKey')) target.labelKey = original.labelKey;
     else if (target.label?.startsWith('@') || initialKey === nextKey) delete target.labelKey;
@@ -366,30 +444,44 @@ export class QuestionTreeDraft {
     const before = question.id;
     const original = this.originalQuestions.get(question);
     const oldId = original?.id ?? before;
-    this.retainKey(question, original, questionTreeTextKey(this.name, oldId, 'label'),
-      questionTreeTextKey(this.name, id, 'label'));
+    this.retainKey(
+      question,
+      original,
+      questionTreeTextKey(this.name, oldId, 'label'),
+      questionTreeTextKey(this.name, id, 'label')
+    );
     if (original && Object.hasOwn(original, 'helpKey')) question.helpKey = original.helpKey;
     else if (oldId === id) delete question.helpKey;
     else question.helpKey = questionTreeTextKey(this.name, oldId, 'help');
     for (const answer of question.answers) {
       const prior = this.originalAnswers.get(answer);
-      this.retainKey(answer, prior, questionTreeTextKey(this.name, oldId, 'label', prior?.value ?? answer.value),
-        questionTreeTextKey(this.name, id, 'label', answer.value));
+      this.retainKey(
+        answer,
+        prior,
+        questionTreeTextKey(this.name, oldId, 'label', prior?.value ?? answer.value),
+        questionTreeTextKey(this.name, id, 'label', answer.value)
+      );
     }
     question.id = id;
-    this.rewriteRules(condition => condition.q === before ? { ...condition, q: id } : condition);
+    this.rewriteRules(condition => (condition.q === before ? { ...condition, q: id } : condition));
     return true;
   }
 
   private setLabel<T extends { label?: string | null; labelKey?: string }>(
-    target: T, original: T | undefined, label: string | undefined, key: string, fallback: string,
+    target: T,
+    original: T | undefined,
+    label: string | undefined,
+    key: string,
+    fallback: string
   ): void {
     const originalLabel = original?.label;
     const inline = originalLabel?.trim() && !originalLabel.startsWith('@');
-    const initial = inline ? originalLabel : this.translate(originalLabel?.startsWith('@') ? originalLabel : key, fallback);
+    const initial = inline
+      ? originalLabel
+      : this.translate(originalLabel?.startsWith('@') ? originalLabel : key, fallback);
     if (label === initial && original && Object.hasOwn(original, 'label')) target.label = original.label;
     else if (label === undefined && original?.label?.startsWith('@')) target.label = original.label;
-    else if (label === undefined || label === initial && original) delete target.label;
+    else if (label === undefined || (label === initial && original)) delete target.label;
     else target.label = label;
     if (label !== undefined && original?.label?.startsWith('@') && target.label !== original.label) {
       target.labelKey = original.label;
@@ -402,7 +494,13 @@ export class QuestionTreeDraft {
   setPrompt(index: number, value: string | undefined, tree: TreeInspection): void {
     const question = this.questions[index];
     const original = this.originalQuestions.get(question);
-    this.setLabel(question, original, value, tree.questions[index].promptKey, readableLabel(original?.id ?? question.id));
+    this.setLabel(
+      question,
+      original,
+      value,
+      tree.questions[index].promptKey,
+      readableLabel(original?.id ?? question.id)
+    );
   }
 
   setHelp(index: number, value: string | undefined, tree: TreeInspection): void {
@@ -425,16 +523,23 @@ export class QuestionTreeDraft {
   renameAnswer(index: number, row: number, value: string): boolean {
     const question = this.questions[index];
     const answer = question.answers[row];
-    if (!value.trim() || question.answers.some((other, position) => position !== row && other.value === value)) return false;
+    if (!value.trim() || question.answers.some((other, position) => position !== row && other.value === value))
+      return false;
     const before = answer.value;
     if (before === value) return true;
     const original = this.originalAnswers.get(answer);
-    this.retainKey(answer, original,
+    this.retainKey(
+      answer,
+      original,
       questionTreeTextKey(this.name, this.originalId(question) ?? question.id, 'label', original?.value ?? before),
-      questionTreeTextKey(this.name, question.id, 'label', value));
+      questionTreeTextKey(this.name, question.id, 'label', value)
+    );
     answer.value = value;
-    this.rewriteRules(condition => condition.q === question.id && condition.a.includes(before)
-      ? { ...condition, a: condition.a.map(stored => stored === before ? value : stored) } : condition);
+    this.rewriteRules(condition =>
+      condition.q === question.id && condition.a.includes(before)
+        ? { ...condition, a: condition.a.map(stored => (stored === before ? value : stored)) }
+        : condition
+    );
     return true;
   }
 
@@ -457,7 +562,13 @@ export class QuestionTreeDraft {
   }
 
   setTag(answer: QuestionTreeQuestionAnswer, group: string, value: string): void {
-    if (value) Object.defineProperty(answer.meta ??= {}, group, { value, writable: true, enumerable: true, configurable: true });
+    if (value)
+      Object.defineProperty((answer.meta ??= {}), group, {
+        value,
+        writable: true,
+        enumerable: true,
+        configurable: true,
+      });
     else if (answer.meta) {
       delete answer.meta[group];
       if (!Object.keys(answer.meta).length && !this.originalAnswers.get(answer)?.meta) delete answer.meta;
@@ -477,13 +588,13 @@ export class QuestionTreeDraft {
     if (!this.changed) return [];
     const result: TreeReviewItem[] = [];
     const renames = this.answerChanges().filter(change => change.newValue !== undefined);
-    const follows = new Map<typeof renames[number], string[]>();
+    const follows = new Map<(typeof renames)[number], string[]>();
     const automatic = new Set<number>();
     for (const { index } of tree.questions) {
       const current = this.questions[index];
       const original = this.originalQuestions.get(current);
       if (!original || skipRules.has(index) || !renames.length) continue;
-      const used = new Set<typeof renames[number]>();
+      const used = new Set<(typeof renames)[number]>();
       const updated = rewriteTreeRule(original.rules, condition => {
         const a = condition.a.map(value => {
           const change = renames.find(item => item.question === condition.q && item.oldValue === value);
@@ -504,8 +615,16 @@ export class QuestionTreeDraft {
       const add = (text: string, warning = false) => result.push({ text, question: question.index, warning });
       const number = 'Q' + (question.index + 1);
       if (!original) {
-        const answers = question.answers.map(answer => '“' + answer.label + '” → ' + (answer.outcomeLabel ?? 'No outcome'));
-        add(endTreeSentence('Add ' + questionLabel(question)) + ' ' + answers.join(', ') + '. ' + endTreeSentence(question.rule));
+        const answers = question.answers.map(
+          answer => '“' + answer.label + '” → ' + (answer.outcomeLabel ?? 'No outcome')
+        );
+        add(
+          endTreeSentence('Add ' + questionLabel(question)) +
+            ' ' +
+            answers.join(', ') +
+            '. ' +
+            endTreeSentence(question.rule)
+        );
         continue;
       }
       if (original.id !== current.id) add(`Rename ${number} from “${original.id}” to “${current.id}”.`);
@@ -514,15 +633,28 @@ export class QuestionTreeDraft {
       if (current.answersMin !== original.answersMin || current.answersMax !== original.answersMax) {
         add(`Change selection for ${number} to ${question.selection}.`);
       }
-      if (!skipRules.has(question.index) && !automatic.has(question.index) && json(current.rules) !== json(original.rules)) {
+      if (
+        !skipRules.has(question.index) &&
+        !automatic.has(question.index) &&
+        json(current.rules) !== json(original.rules)
+      ) {
         const prior = original.rules;
         const currentRule = current.rules;
-        const removedRequirement = prior.op === 'and' && prior.args.length > 1 &&
+        const removedRequirement =
+          prior.op === 'and' &&
+          prior.args.length > 1 &&
           (currentRule.op === 'and' ? currentRule.args : [currentRule]).every(child =>
-            prior.args.some(before => json(before) === json(child))) &&
+            prior.args.some(before => json(before) === json(child))
+          ) &&
           (currentRule.op !== 'and' || currentRule.args.length < prior.args.length);
-        add(endTreeSentence(`Change the rule for ${number}. ${question.rule === 'Always shown' ? number + ' now always shows' : question.rule}`) +
-          (removedRequirement || question.rule === 'Always shown' ? ' ' + ruleAudience(question.rule, number) + '.' : ''));
+        add(
+          endTreeSentence(
+            `Change the rule for ${number}. ${question.rule === 'Always shown' ? number + ' now always shows' : question.rule}`
+          ) +
+            (removedRequirement || question.rule === 'Always shown'
+              ? ' ' + ruleAudience(question.rule, number) + '.'
+              : '')
+        );
       }
       for (const [row, answer] of current.answers.entries()) {
         const before = this.originalAnswers.get(answer);
@@ -531,12 +663,24 @@ export class QuestionTreeDraft {
         else if (answer.value !== before.value) {
           const change = renames.find(item => item.question === original.id && item.oldValue === before.value);
           const targets = change && follows.get(change);
-          add(`Change the stored value for ${number} answer “${label}” from “${visibleStoredValue(before.value)}” to “${visibleStoredValue(answer.value)}”.` +
-            (targets ? ' Rules for ' + targets.join(', ') + ' follow the new value.' : ''));
+          add(
+            `Change the stored value for ${number} answer “${label}” from “${visibleStoredValue(before.value)}” to “${visibleStoredValue(answer.value)}”.` +
+              (targets ? ' Rules for ' + targets.join(', ') + ' follow the new value.' : '')
+          );
         }
-        if (before && (answer.label !== before.label || answer.outcome !== before.outcome || json(answer.meta) !== json(before.meta))) {
-          const settings = [answer.label !== before.label && 'label', answer.outcome !== before.outcome && 'outcome',
-            json(answer.meta) !== json(before.meta) && 'tags'].filter(Boolean).join(', ');
+        if (
+          before &&
+          (answer.label !== before.label ||
+            answer.outcome !== before.outcome ||
+            json(answer.meta) !== json(before.meta))
+        ) {
+          const settings = [
+            answer.label !== before.label && 'label',
+            answer.outcome !== before.outcome && 'outcome',
+            json(answer.meta) !== json(before.meta) && 'tags',
+          ]
+            .filter(Boolean)
+            .join(', ');
           add(`Change ${settings} for ${number} answer “${label}”.`);
         }
       }
@@ -544,27 +688,44 @@ export class QuestionTreeDraft {
         const source = this.originalAnswers.get(answer);
         return source ? [original.answers.indexOf(source)] : [];
       });
-      if (priorOrder.some((value, index) => index > 0 && priorOrder[index - 1] > value)) add(`Reorder answers for ${number}.`);
+      if (priorOrder.some((value, index) => index > 0 && priorOrder[index - 1] > value))
+        add(`Reorder answers for ${number}.`);
     }
     for (const note of this.answerNotes.values()) {
       const index = this.questions.indexOf(note.question);
       if (index < 0) continue;
-      result.push({ text: `Delete answer “${shortTreeAnswer(note.label)}” from Q${index + 1}.`, destructive: true, question: index });
+      result.push({
+        text: `Delete answer “${shortTreeAnswer(note.label)}” from Q${index + 1}.`,
+        destructive: true,
+        question: index,
+      });
     }
     const order = this.questions.flatMap(question => {
       const original = this.originalQuestions.get(question);
       return original ? [this.source.questions!.indexOf(original)] : [];
     });
-    if (order.some((row, index) => index > 0 && order[index - 1] > row)) result.push({ text: 'Change the question order.' });
+    if (order.some((row, index) => index > 0 && order[index - 1] > row))
+      result.push({ text: 'Change the question order.' });
     if (json(this.config.availableOutcomes) !== json(this.source.availableOutcomes)) {
       const order = this.source.availableOutcomes?.map(outcome => outcome.value) ?? [];
-      const moved = this.outcomes.flatMap((high, index) => this.outcomes.slice(0, index).flatMap((low, lower) =>
-        order.includes(high.value) && order.indexOf(high.value) < order.indexOf(low.value)
-          ? [tree.outcomes[index].name + ' now ranks above ' + tree.outcomes[lower].name + '.'] : []));
-      result.push({ text: [...moved, 'Outcome ladder (lowest to highest) ' +
-        tree.outcomes.map(outcome => outcome.name).join(', ') + '.'].join(' ') });
+      const moved = this.outcomes.flatMap((high, index) =>
+        this.outcomes
+          .slice(0, index)
+          .flatMap((low, lower) =>
+            order.includes(high.value) && order.indexOf(high.value) < order.indexOf(low.value)
+              ? [tree.outcomes[index].name + ' now ranks above ' + tree.outcomes[lower].name + '.']
+              : []
+          )
+      );
+      result.push({
+        text: [
+          ...moved,
+          'Outcome ladder (lowest to highest) ' + tree.outcomes.map(outcome => outcome.name).join(', ') + '.',
+        ].join(' '),
+      });
     }
-    if (json(this.config.availableMeta) !== json(this.source.availableMeta)) result.push({ text: 'Change the metadata groups and tags.' });
+    if (json(this.config.availableMeta) !== json(this.source.availableMeta))
+      result.push({ text: 'Change the metadata groups and tags.' });
     return groupTreeChanges(result);
   }
 }

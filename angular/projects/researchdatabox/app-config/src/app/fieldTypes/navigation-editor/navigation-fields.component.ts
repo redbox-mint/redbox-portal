@@ -21,15 +21,27 @@ export class NavigationFieldsComponent {
     { css: 'fa fa-database fa-3x', labelKey: 'admin-navigation-icon-database' },
   ];
   get fields(): string[] {
-    return this.kind === 'header' ? ['titleKey', 'iconClass'] : this.kind === 'panel' ? ['id', 'titleKey', 'iconClass', 'columnClass'] : this.kind === 'section' ? ['id', 'titleKey'] : ['id', 'labelKey', 'href'];
+    return this.kind === 'header'
+      ? ['titleKey', 'iconClass']
+      : this.kind === 'panel'
+        ? ['id', 'titleKey', 'iconClass', 'columnClass']
+        : this.kind === 'section'
+          ? ['id', 'titleKey']
+          : ['id', 'labelKey', 'href'];
   }
-  get roles(): string[] { return [...new Set(['Admin', 'Librarians', 'Researcher', 'Guest', ...(this.item.requiredRoles || [])])]; }
-  change(field: string, value: any): void { this.fieldChange.emit({ field, value }); }
+  get roles(): string[] {
+    return [...new Set(['Admin', 'Librarians', 'Researcher', 'Guest', ...(this.item.requiredRoles || [])])];
+  }
+  change(field: string, value: any): void {
+    this.fieldChange.emit({ field, value });
+  }
   audience(value: string): void {
     this.change('requiresAuth', value === 'in');
     this.change('hideWhenAuth', value === 'out');
   }
-  get audienceValue(): string { return this.item.hideWhenAuth ? 'out' : this.item.requiresAuth !== false ? 'in' : 'all'; }
+  get audienceValue(): string {
+    return this.item.hideWhenAuth ? 'out' : this.item.requiresAuth !== false ? 'in' : 'all';
+  }
   toggleRole(role: string): void {
     const roles = new Set<string>(this.item.requiredRoles || []);
     roles.has(role) ? roles.delete(role) : roles.add(role);

@@ -1,5 +1,16 @@
 import {
-  afterNextRender, ChangeDetectorRef, Component, EventEmitter, inject, Injector, Input, OnChanges, OnDestroy, OnInit, Output, SimpleChanges,
+  afterNextRender,
+  ChangeDetectorRef,
+  Component,
+  EventEmitter,
+  inject,
+  Injector,
+  Input,
+  OnChanges,
+  OnDestroy,
+  OnInit,
+  Output,
+  SimpleChanges,
 } from '@angular/core';
 
 interface Choice {
@@ -55,8 +66,9 @@ export class FormConfigChipPickerComponent implements OnChanges, OnDestroy, OnIn
 
   get matches(): readonly Choice[] {
     const term = this.search.trim().toLowerCase();
-    return this.options.filter(option => !this.selected.includes(option.name) &&
-      (option.label ?? option.name).toLowerCase().includes(term));
+    return this.options.filter(
+      option => !this.selected.includes(option.name) && (option.label ?? option.name).toLowerCase().includes(term)
+    );
   }
 
   choice(name: string): Choice | undefined {
@@ -96,11 +108,17 @@ export class FormConfigChipPickerComponent implements OnChanges, OnDestroy, OnIn
       event.preventDefault();
       const count = this.matches.length;
       this.open = true;
-      this.active = count === 0 ? -1 : event.key === 'ArrowDown'
-        ? Math.min(this.active + 1, count - 1)
-        : this.active < 0 ? count - 1 : Math.max(0, this.active - 1);
-      afterNextRender(() => list.children[this.active]?.scrollIntoView({ block: 'nearest', inline: 'nearest' }),
-        { injector: this.injector });
+      this.active =
+        count === 0
+          ? -1
+          : event.key === 'ArrowDown'
+            ? Math.min(this.active + 1, count - 1)
+            : this.active < 0
+              ? count - 1
+              : Math.max(0, this.active - 1);
+      afterNextRender(() => list.children[this.active]?.scrollIntoView({ block: 'nearest', inline: 'nearest' }), {
+        injector: this.injector,
+      });
     } else if (event.key === 'Enter' && this.open) {
       event.preventDefault();
       const option = this.matches[this.active];

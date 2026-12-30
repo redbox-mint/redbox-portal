@@ -7,7 +7,12 @@ import { createFormAndWaitForReady, createTestbedModule } from './helpers.spec';
 import { SimpleInputComponent } from './component/simple-input.component';
 import { SaveButtonComponent } from './component/save-button.component';
 import { FormComponentEventBus } from './form-state/events';
-import { DynamicScriptResponse, FormConfigFrame, isTypeFieldDefinitionName, SaveButtonFieldComponentDefinitionFrame } from '@researchdatabox/sails-ng-common';
+import {
+  DynamicScriptResponse,
+  FormConfigFrame,
+  isTypeFieldDefinitionName,
+  SaveButtonFieldComponentDefinitionFrame,
+} from '@researchdatabox/sails-ng-common';
 
 /**
  * Task 16: End-to-end integration test for the save orchestration flow
@@ -20,8 +25,8 @@ describe('Form Save Flow Integration', () => {
   beforeEach(async () => {
     await createTestbedModule({
       declarations: {
-        'SimpleInputComponent': SimpleInputComponent,
-        'SaveButtonComponent': SaveButtonComponent,
+        SimpleInputComponent: SimpleInputComponent,
+        SaveButtonComponent: SaveButtonComponent,
       },
     });
 
@@ -33,7 +38,7 @@ describe('Form Save Flow Integration', () => {
         defaultComponentCssClasses: 'row',
       },
       editCssClasses: 'redbox-form form',
-      enabledValidationGroups: ["none"],
+      enabledValidationGroups: ['none'],
       componentDefinitions: [
         {
           name: 'text_input',
@@ -65,18 +70,55 @@ describe('Form Save Flow Integration', () => {
   });
 
   it('enables an OID-guarded workflow button after first Save while preserving a stage lock', async () => {
-    const config: FormConfigFrame = { name: 'new-workflow-context', enabledValidationGroups: ['none'],
+    const config: FormConfigFrame = {
+      name: 'new-workflow-context',
+      enabledValidationGroups: ['none'],
       componentDefinitions: [
-        { name: 'title', model: { class: 'SimpleInputModel', config: { value: 'Complete plan' } }, component: { class: 'SimpleInputComponent' } },
-        { name: 'submit', component: { class: 'SaveButtonComponent', config: { disabled: true, targetStep: 'submitted' } } },
-        { name: 'restricted', component: { class: 'SaveButtonComponent', config: { disabled: true, targetStep: 'active' } } },
-      ], behaviours: [{ name: 'saved-oid', conditionKind: 'jsonpointer', condition: '::form.save.success', runOnFormReady: false,
-        actions: [{ type: 'setUIProperties', config: { properties: [{ fieldPath: '/submit', target: 'field.disabled',
-          hasValueTemplate: true, valueTemplate: 'runtimeContext.oid = ""' }] } }] }],
+        {
+          name: 'title',
+          model: { class: 'SimpleInputModel', config: { value: 'Complete plan' } },
+          component: { class: 'SimpleInputComponent' },
+        },
+        {
+          name: 'submit',
+          component: { class: 'SaveButtonComponent', config: { disabled: true, targetStep: 'submitted' } },
+        },
+        {
+          name: 'restricted',
+          component: { class: 'SaveButtonComponent', config: { disabled: true, targetStep: 'active' } },
+        },
+      ],
+      behaviours: [
+        {
+          name: 'saved-oid',
+          conditionKind: 'jsonpointer',
+          condition: '::form.save.success',
+          runOnFormReady: false,
+          actions: [
+            {
+              type: 'setUIProperties',
+              config: {
+                properties: [
+                  {
+                    fieldPath: '/submit',
+                    target: 'field.disabled',
+                    hasValueTemplate: true,
+                    valueTemplate: 'runtimeContext.oid = ""',
+                  },
+                ],
+              },
+            },
+          ],
+        },
+      ],
     };
     const { fixture, formComponent } = await createFormAndWaitForReady(config, { oid: '', editMode: true }, undefined, {
-      entries: [{ urlKeyStart: 'http://localhost/default/rdmp/dynamicAsset/formCompiledItems/rdmp/',
-        callable: (_string, _key, context) => !(context as any).runtimeContext.oid }],
+      entries: [
+        {
+          urlKeyStart: 'http://localhost/default/rdmp/dynamicAsset/formCompiledItems/rdmp/',
+          callable: (_string, _key, context) => !(context as any).runtimeContext.oid,
+        },
+      ],
     });
     const submit = formComponent.componentDefArr[1].component as SaveButtonComponent;
     const restricted = formComponent.componentDefArr[2].component as SaveButtonComponent;
@@ -87,7 +129,8 @@ describe('Form Save Flow Integration', () => {
     spyOn(TestBed.inject(Location), 'replaceState').and.stub();
     await formComponent.saveForm({ force: true });
     await new Promise<void>(resolve => setTimeout(resolve, 20));
-    await fixture.whenStable(); fixture.detectChanges();
+    await fixture.whenStable();
+    fixture.detectChanges();
     expect(formComponent.trimmedParams.oid()).toBe('created-oid');
     expect(submit.disabled()).toBeFalse();
     expect(restricted.disabled()).toBeTrue();
@@ -108,9 +151,13 @@ describe('Form Save Flow Integration', () => {
       const saveForm = spyOn(formComponent, 'saveForm');
       const evaluate = jasmine.createSpy('evaluate').and.returnValue('/record/resolved');
       let resolve!: (items: DynamicScriptResponse) => void;
-      const compiledItems = new Promise<DynamicScriptResponse>(done => { resolve = done; });
+      const compiledItems = new Promise<DynamicScriptResponse>(done => {
+        resolve = done;
+      });
       let resolvingRedirect!: () => void;
-      const redirectStarted = new Promise<void>(done => { resolvingRedirect = done; });
+      const redirectStarted = new Promise<void>(done => {
+        resolvingRedirect = done;
+      });
       const getCompiledItems = spyOn(formComponent, 'getRecordCompiledItems').and.callFake(() => {
         resolvingRedirect();
         return compiledItems;
@@ -153,10 +200,15 @@ describe('Form Save Flow Integration', () => {
         expect(submitted).toEqual([FormActions.submitForm.type]);
         expect(executed).toEqual(['form.save.execute']);
         expect(saveForm).toHaveBeenCalledTimes(1);
-        expect(saveForm).toHaveBeenCalledWith(jasmine.objectContaining({
-          force: true, operation: 'submit-for-review', targetStep: 'next_step',
-          redirectLocation: '/record/resolved', enabledValidationGroups: ['all', 'review-submit'],
-        }));
+        expect(saveForm).toHaveBeenCalledWith(
+          jasmine.objectContaining({
+            force: true,
+            operation: 'submit-for-review',
+            targetStep: 'next_step',
+            redirectLocation: '/record/resolved',
+            enabledValidationGroups: ['all', 'review-submit'],
+          })
+        );
       } finally {
         subscriptions.forEach(subscription => subscription.unsubscribe());
       }
@@ -222,8 +274,7 @@ describe('Form Save Flow Integration', () => {
       // Assert: 2) NgRx submitForm action observed (promotion by adapter effect)
       const sawSubmitForm = observedActions.some(a => a.type === FormActions.submitForm.type);
       expect(sawSubmitForm).toBeTrue();
-      expect(observedActions.find(a => a.type === FormActions.submitForm.type)?.operation)
-        .toBe('submit-for-review');
+      expect(observedActions.find(a => a.type === FormActions.submitForm.type)?.operation).toBe('submit-for-review');
 
       // Assert: 3) execute event published by FormEffects
       expect(executeEvents.length).toBe(1);
@@ -232,9 +283,13 @@ describe('Form Save Flow Integration', () => {
 
       // Assert: 4) FormComponent.saveForm invoked with expected args
       expect(formComponent.saveForm).toHaveBeenCalledWith({
-        force: true, operation: 'submit-for-review', targetStep: 'next_step',
+        force: true,
+        operation: 'submit-for-review',
+        targetStep: 'next_step',
         enabledValidationGroups: ['all', 'review-submit'],
-        closeOnSave: undefined, redirectLocation: undefined, redirectDelaySeconds: undefined,
+        closeOnSave: undefined,
+        redirectLocation: undefined,
+        redirectDelaySeconds: undefined,
       });
     } finally {
       requestedSub.unsubscribe();

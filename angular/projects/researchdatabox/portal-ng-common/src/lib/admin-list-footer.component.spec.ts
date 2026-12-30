@@ -7,13 +7,21 @@ import { getStubTranslationService } from './helper.spec';
 @Component({
   standalone: true,
   imports: [AdminListFooterComponent],
-  template: `<rb-admin-list-footer [total]="total()" [end]="total()" [pageCount]="pages()"><nav>Pager</nav></rb-admin-list-footer>`
+  template: `<rb-admin-list-footer [total]="total()" [end]="total()" [pageCount]="pages()"
+    ><nav>Pager</nav></rb-admin-list-footer
+  >`,
 })
-class Host { total = signal(0); pages = signal(1); }
+class Host {
+  total = signal(0);
+  pages = signal(1);
+}
 
 describe('AdminListFooterComponent', () => {
   it('hides empty footers and single-page pagers, retaining counts and multi-page navigation', () => {
-    TestBed.configureTestingModule({ imports: [Host], providers: [{ provide: TranslationService, useValue: getStubTranslationService() }] });
+    TestBed.configureTestingModule({
+      imports: [Host],
+      providers: [{ provide: TranslationService, useValue: getStubTranslationService() }],
+    });
     const fixture = TestBed.createComponent(Host);
     fixture.detectChanges();
     expect(fixture.nativeElement.querySelector('.card-footer')).toBeNull();

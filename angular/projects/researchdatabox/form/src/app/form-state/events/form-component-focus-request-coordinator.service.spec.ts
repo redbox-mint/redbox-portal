@@ -6,27 +6,55 @@ import { FormComponentFocusRequestCoordinator } from './form-component-focus-req
 
 describe('FormComponentFocusRequestCoordinator checkbox detail focus', () => {
   it('resolves the selected option lineage when detail names repeat across rows', () => {
-    TestBed.configureTestingModule({ providers: [
-      FormComponentFocusRequestCoordinator,
-      { provide: LoggerService, useValue: { warn: jasmine.createSpy('warn') } },
-      { provide: FormComponentEventBus, useValue: { select$: () => EMPTY } },
-    ] });
+    TestBed.configureTestingModule({
+      providers: [
+        FormComponentFocusRequestCoordinator,
+        { provide: LoggerService, useValue: { warn: jasmine.createSpy('warn') } },
+        { provide: FormComponentEventBus, useValue: { select$: () => EMPTY } },
+      ],
+    });
     const coordinator = TestBed.inject(FormComponentFocusRequestCoordinator);
     const input = document.createElement('input');
     document.body.appendChild(input);
     const parent = ['sections', 'formats', 'digitalFormatEstimates'];
     const otherPath = [...parent, 'option:other', 'volume'];
     const firstFocus = jasmine.createSpy('firstFocus').and.returnValue(true);
-    const otherFocus = jasmine.createSpy('otherFocus').and.callFake(() => { input.focus(); return true; });
+    const otherFocus = jasmine.createSpy('otherFocus').and.callFake(() => {
+      input.focus();
+      return true;
+    });
     const details = [
-      { compConfigJson: { name: 'volume' }, lineagePaths: { angularComponents: [...parent, 'option:tabulated', 'volume'] }, component: { requestFocus: firstFocus } },
-      { compConfigJson: { name: 'volume' }, lineagePaths: { angularComponents: otherPath }, component: { requestFocus: otherFocus } },
+      {
+        compConfigJson: { name: 'volume' },
+        lineagePaths: { angularComponents: [...parent, 'option:tabulated', 'volume'] },
+        component: { requestFocus: firstFocus },
+      },
+      {
+        compConfigJson: { name: 'volume' },
+        lineagePaths: { angularComponents: otherPath },
+        component: { requestFocus: otherFocus },
+      },
     ];
-    const entries = [{ compConfigJson: { name: 'sections' }, component: { formFieldCompMapEntries: [
-      { compConfigJson: { name: 'formats' }, component: { formFieldCompMapEntries: [
-        { compConfigJson: { name: 'digitalFormatEstimates' }, component: { formFieldCompMapEntries: details } },
-      ] } },
-    ] } }] as unknown as FormFieldCompMapEntry[];
+    const entries = [
+      {
+        compConfigJson: { name: 'sections' },
+        component: {
+          formFieldCompMapEntries: [
+            {
+              compConfigJson: { name: 'formats' },
+              component: {
+                formFieldCompMapEntries: [
+                  {
+                    compConfigJson: { name: 'digitalFormatEstimates' },
+                    component: { formFieldCompMapEntries: details },
+                  },
+                ],
+              },
+            },
+          ],
+        },
+      },
+    ] as unknown as FormFieldCompMapEntry[];
     try {
       (coordinator as any).formComponent = { componentDefArr: entries };
       expect((coordinator as any).tryFocus({ lineagePath: otherPath })).toBeTrue();

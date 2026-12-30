@@ -10,14 +10,27 @@ import { SimpleInputComponent } from './component/simple-input.component';
 import { TabComponent, TabContentComponent } from './component/tab.component';
 import { TypeaheadInputComponent } from './component/typeahead-input.component';
 import { ValidationSummaryFieldComponent } from './component/validation-summary.component';
-import { createFormValidationGroupsChangeRequestEvent, FormComponentEventBus, FormComponentEventType } from './form-state';
+import {
+  createFormValidationGroupsChangeRequestEvent,
+  FormComponentEventBus,
+  FormComponentEventType,
+} from './form-state';
 
 describe('Root form validation', () => {
   beforeEach(async () => {
-    await createTestbedModule({ declarations: {
-      GroupFieldComponent, RepeatableComponent, RepeatableElementLayoutComponent,
-      SimpleInputComponent, TabComponent, TabContentComponent, TypeaheadInputComponent, ValidationSummaryFieldComponent,
-    }, imports: { TypeaheadModule: TypeaheadModule } });
+    await createTestbedModule({
+      declarations: {
+        GroupFieldComponent,
+        RepeatableComponent,
+        RepeatableElementLayoutComponent,
+        SimpleInputComponent,
+        TabComponent,
+        TabContentComponent,
+        TypeaheadInputComponent,
+        ValidationSummaryFieldComponent,
+      },
+      imports: { TypeaheadModule: TypeaheadModule },
+    });
   });
 
   const alice = { name: 'Alice Staffer', email: 'alice.staff@example.edu' };
@@ -37,9 +50,14 @@ describe('Root form validation', () => {
       {
         name: 'name',
         model: { class: 'TypeaheadInputModel' as const },
-        component: { class: 'TypeaheadInputComponent' as const, config: {
-          sourceType: 'static' as const, requireSelection: true, staticOptions: [aliceOption],
-        } },
+        component: {
+          class: 'TypeaheadInputComponent' as const,
+          config: {
+            sourceType: 'static' as const,
+            requireSelection: true,
+            staticOptions: [aliceOption],
+          },
+        },
       },
       {
         name: 'email',
@@ -56,38 +74,54 @@ describe('Root form validation', () => {
         draft: { description: 'Draft validation', initialMembership: 'none' },
       },
       validators: [staffMessage, distinctMessage].map((message, index) => ({
-        class: 'jsonata-expression', message, targetField, config: { expression: expressions[index] },
+        class: 'jsonata-expression',
+        message,
+        targetField,
+        config: { expression: expressions[index] },
       })),
       componentDefinitions: [
         {
           name: 'tabs',
           layout: { class: 'TabLayout' },
-          component: { class: 'TabComponent', config: { tabs: [
-            {
-              name: 'people',
-              layout: { class: 'TabContentLayout', config: { buttonLabel: 'People' } },
-              component: { class: 'TabContentComponent', config: { componentDefinitions: [
+          component: {
+            class: 'TabComponent',
+            config: {
+              tabs: [
                 {
-                  name: 'contributor_ci',
-                  model: { class: 'GroupModel', config: { value: alice } },
-                  component: { class: 'GroupComponent', config: { componentDefinitions: personFields } },
-                  layout: { class: 'DefaultLayout' },
-                },
-                {
-                  name: 'contributor_dmp_administrators',
-                  model: { class: 'RepeatableModel', config: { value: [alice, bob] } },
-                  component: { class: 'RepeatableComponent', config: {
-                    elementTemplate: {
-                      name: '',
-                      model: { class: 'GroupModel' },
-                      component: { class: 'GroupComponent', config: { componentDefinitions: personFields } },
-                      layout: { class: 'RepeatableElementLayout' },
+                  name: 'people',
+                  layout: { class: 'TabContentLayout', config: { buttonLabel: 'People' } },
+                  component: {
+                    class: 'TabContentComponent',
+                    config: {
+                      componentDefinitions: [
+                        {
+                          name: 'contributor_ci',
+                          model: { class: 'GroupModel', config: { value: alice } },
+                          component: { class: 'GroupComponent', config: { componentDefinitions: personFields } },
+                          layout: { class: 'DefaultLayout' },
+                        },
+                        {
+                          name: 'contributor_dmp_administrators',
+                          model: { class: 'RepeatableModel', config: { value: [alice, bob] } },
+                          component: {
+                            class: 'RepeatableComponent',
+                            config: {
+                              elementTemplate: {
+                                name: '',
+                                model: { class: 'GroupModel' },
+                                component: { class: 'GroupComponent', config: { componentDefinitions: personFields } },
+                                layout: { class: 'RepeatableElementLayout' },
+                              },
+                            },
+                          },
+                        },
+                      ],
                     },
-                  } },
+                  },
                 },
-              ] } },
+              ],
             },
-          ] } },
+          },
         },
         {
           name: 'unrelated_required',
@@ -98,14 +132,18 @@ describe('Root form validation', () => {
       ],
     };
 
-    const evaluate = jasmine.createSpy('compiled validator').and.callFake(
-      (_key: string, path: (number | string)[], value: unknown) => jsonataEvaluateFunc(expressions[Number(path[1])])(value),
-    );
+    const evaluate = jasmine
+      .createSpy('compiled validator')
+      .and.callFake((_key: string, path: (number | string)[], value: unknown) =>
+        jsonataEvaluateFunc(expressions[Number(path[1])])(value)
+      );
     const { fixture, formComponent } = await createFormAndWaitForReady(config, { editMode: true }, undefined, {
-      entries: [{
-        urlKeyStart: 'http://localhost/default/rdmp/dynamicAsset/formCompiledItems/rdmp',
-        callable: evaluate,
-      }],
+      entries: [
+        {
+          urlKeyStart: 'http://localhost/default/rdmp/dynamicAsset/formCompiledItems/rdmp',
+          callable: evaluate,
+        },
+      ],
     });
     const form = formComponent.form!;
     const root: HTMLElement = fixture.nativeElement;
@@ -114,9 +152,12 @@ describe('Root form validation', () => {
       // Selection effects can start another validation when they fill a sibling field.
       await fixture.whenStable();
       if (formComponent.dataStatus.pending) {
-        await firstValueFrom(bus.select$(FormComponentEventType.FORM_VALIDATION_BROADCAST).pipe(
-          filter(event => event.status?.pending === false && !formComponent.dataStatus.pending), timeout({ first: 2000 }),
-        ));
+        await firstValueFrom(
+          bus.select$(FormComponentEventType.FORM_VALIDATION_BROADCAST).pipe(
+            filter(event => event.status?.pending === false && !formComponent.dataStatus.pending),
+            timeout({ first: 2000 })
+          )
+        );
       }
       await fixture.whenStable();
     };
@@ -133,9 +174,10 @@ describe('Root form validation', () => {
     expect(form.value.contributor_dmp_administrators).toEqual([alice, bob]);
     expect(form.get('unrelated_required')!.hasError('required')).toBeTrue();
     expect(evaluate).toHaveBeenCalledWith(
-      'validators__1__config__expression', ['validators', '1', 'config', 'expression'],
+      'validators__1__config__expression',
+      ['validators', '1', 'config', 'expression'],
       jasmine.objectContaining({ contributor_ci: alice, contributor_dmp_administrators: [alice, bob] }),
-      jasmine.anything(),
+      jasmine.anything()
     );
     expect(rootMessages()).toEqual([distinctMessage]);
     expect(root.querySelector('.rb-form-field-error-summary')).toBeNull();
@@ -244,9 +286,12 @@ describe('Root form validation', () => {
     expect(summary()).not.toContain(distinctMessage);
 
     const administrators = form.get('contributor_dmp_administrators')!;
-    const added = firstValueFrom(administrators.valueChanges.pipe(
-      filter(value => value.length === 2), timeout({ first: 2000 }),
-    ));
+    const added = firstValueFrom(
+      administrators.valueChanges.pipe(
+        filter(value => value.length === 2),
+        timeout({ first: 2000 })
+      )
+    );
     root.querySelector<HTMLButtonElement>('.rb-form-repeatable__add')!.click();
     await added;
     await waitForValidation();

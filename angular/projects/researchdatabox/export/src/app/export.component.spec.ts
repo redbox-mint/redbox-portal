@@ -5,14 +5,24 @@ import { CommonModule } from '@angular/common';
 import { Directive, Input, Pipe, PipeTransform } from '@angular/core';
 import { ComponentFixture, TestBed, fakeAsync, flushMicrotasks, tick } from '@angular/core/testing';
 import { FormsModule } from '@angular/forms';
-import { AdminDatePipe, ConfigService, LoggerService, RecordService, TranslationService, getStubConfigService, getStubTranslationService } from '@researchdatabox/portal-ng-common';
+import {
+  AdminDatePipe,
+  ConfigService,
+  LoggerService,
+  RecordService,
+  TranslationService,
+  getStubConfigService,
+  getStubTranslationService,
+} from '@researchdatabox/portal-ng-common';
 import { ExportJobDto } from '@researchdatabox/sails-ng-common';
 import { ExportComponent } from './export.component';
 import { ExportService } from './export.service';
 
 @Pipe({ name: 'i18next', standalone: false })
 class MockTranslationPipe implements PipeTransform {
-  transform(key: string): string { return key; }
+  transform(key: string): string {
+    return key;
+  }
 }
 
 @Directive({ selector: '[bsDatepicker]', standalone: false })
@@ -22,16 +32,30 @@ class MockDatepickerDirective {
 
 function job(overrides: Partial<ExportJobDto> = {}): ExportJobDto {
   return {
-    id: 'export-1', recordType: 'rdmp', format: 'csv', modifiedBefore: null, modifiedAfter: null,
-    status: 'queued', createdAt: '2026-10-30T00:00:00.000Z', startedAt: null, completedAt: null,
-    expiresAt: null, filename: 'Plan - Exported Records.csv', byteLength: null, downloadUrl: null,
-    errorCode: null, errorMessage: null, ...overrides
+    id: 'export-1',
+    recordType: 'rdmp',
+    format: 'csv',
+    modifiedBefore: null,
+    modifiedAfter: null,
+    status: 'queued',
+    createdAt: '2026-10-30T00:00:00.000Z',
+    startedAt: null,
+    completedAt: null,
+    expiresAt: null,
+    filename: 'Plan - Exported Records.csv',
+    byteLength: null,
+    downloadUrl: null,
+    errorCode: null,
+    errorMessage: null,
+    ...overrides,
   };
 }
 
 function deferred<T>(): { promise: Promise<T>; resolve: (value: T) => void } {
   let resolve!: (value: T) => void;
-  const promise = new Promise<T>(complete => { resolve = complete; });
+  const promise = new Promise<T>(complete => {
+    resolve = complete;
+  });
   return { promise, resolve };
 }
 
@@ -48,15 +72,26 @@ describe('ExportComponent', () => {
     records = {
       brandingAndPortalUrl: baseUrl,
       waitForInit: async () => undefined,
-      getAllTypes: jasmine.createSpy('getAllTypes').and.resolveTo([{ name: 'rdmp' }, { name: 'dataRecord' }])
+      getAllTypes: jasmine.createSpy('getAllTypes').and.resolveTo([{ name: 'rdmp' }, { name: 'dataRecord' }]),
     };
-    service = jasmine.createSpyObj<ExportService>('ExportService', ['waitForInit', 'list', 'create', 'get', 'remove', 'cancel', 'downloadUrl']);
+    service = jasmine.createSpyObj<ExportService>('ExportService', [
+      'waitForInit',
+      'list',
+      'create',
+      'get',
+      'remove',
+      'cancel',
+      'downloadUrl',
+    ]);
     service.waitForInit.and.resolveTo(service);
     service.list.and.resolveTo([]);
     service.create.and.resolveTo(job());
     service.remove.and.resolveTo();
-    service.downloadUrl.and.callFake(item => item.status === 'ready' && item.downloadUrl && Date.parse(item.expiresAt ?? '') > Date.now()
-      ? `${baseUrl}/export/jobs/${encodeURIComponent(item.id)}/download` : null);
+    service.downloadUrl.and.callFake(item =>
+      item.status === 'ready' && item.downloadUrl && Date.parse(item.expiresAt ?? '') > Date.now()
+        ? `${baseUrl}/export/jobs/${encodeURIComponent(item.id)}/download`
+        : null
+    );
     await TestBed.configureTestingModule({
       declarations: [ExportComponent, MockTranslationPipe, MockDatepickerDirective],
       imports: [AdminModalDirective, AdminCountPipe, CommonModule, FormsModule, A11yModule, AdminDatePipe],
@@ -65,8 +100,8 @@ describe('ExportComponent', () => {
         { provide: RecordService, useValue: records },
         { provide: TranslationService, useValue: getStubTranslationService() },
         { provide: LoggerService, useValue: { debug: () => undefined } },
-        { provide: ExportService, useValue: service }
-      ]
+        { provide: ExportService, useValue: service },
+      ],
     }).compileComponents();
     fixture = TestBed.createComponent(ExportComponent);
     component = fixture.componentInstance;
@@ -82,23 +117,32 @@ describe('ExportComponent', () => {
 
   it('confirms cancellation, shows the terminal badge, and enables deletion immediately', fakeAsync(() => {
     service.list.and.resolveTo([job({ status: 'running' })]);
-    initialize(); component.isAdmin = true; fixture.debugElement.injector.get(ChangeDetectorRef).detectChanges();
+    initialize();
+    component.isAdmin = true;
+    fixture.debugElement.injector.get(ChangeDetectorRef).detectChanges();
     service.cancel.and.resolveTo(job({ status: 'cancelled' }));
-    const cancel = Array.from(fixture.nativeElement.querySelectorAll('button') as NodeListOf<HTMLButtonElement>).find((b) => b.textContent?.trim() === 'export-cancel') as HTMLButtonElement;
-    cancel.click(); fixture.detectChanges();
+    const cancel = Array.from(fixture.nativeElement.querySelectorAll('button') as NodeListOf<HTMLButtonElement>).find(
+      b => b.textContent?.trim() === 'export-cancel'
+    ) as HTMLButtonElement;
+    cancel.click();
+    fixture.detectChanges();
     expect(service.cancel).not.toHaveBeenCalled();
     const background: HTMLElement = fixture.nativeElement.querySelector('nav.rb-admin-crumbs').parentElement;
     expect(background.inert).toBeTrue();
     expect(fixture.nativeElement.querySelector('[role="dialog"]').closest('[inert]')).toBeNull();
     expect(fixture.nativeElement.querySelector('[role="dialog"]').textContent).toContain('export-cancel-confirm');
     service.list.and.resolveTo([job({ status: 'cancelled' })]);
-    fixture.nativeElement.querySelector('.rb-admin-danger-confirm').click(); flushMicrotasks(); tick(0); fixture.detectChanges();
+    fixture.nativeElement.querySelector('.rb-admin-danger-confirm').click();
+    flushMicrotasks();
+    tick(0);
+    fixture.detectChanges();
     expect(service.cancel).toHaveBeenCalledOnceWith('export-1');
     expect(fixture.nativeElement.querySelector('[role="dialog"]')).toBeNull();
     expect(background.inert).toBeFalse();
     expect(fixture.nativeElement.textContent).toContain('export-status-cancelled');
     expect(component.canDelete(component.jobs[0])).toBeTrue();
-    expect(component.hasActiveJobs()).toBeFalse(); fixture.destroy();
+    expect(component.hasActiveJobs()).toBeFalse();
+    fixture.destroy();
   }));
 
   it('limits cancellation to Admin and active jobs and dismisses without mutating', fakeAsync(() => {
@@ -109,33 +153,52 @@ describe('ExportComponent', () => {
     for (const status of ['ready', 'failed', 'expired', 'cancelled'] as const) {
       expect(component.canCancel(job({ status }))).toBeFalse();
     }
-    component.requestCancel(job()); component.dismissCancel(); tick(0);
-    expect(component.pendingCancel).toBeNull(); expect(service.cancel).not.toHaveBeenCalled(); fixture.destroy();
+    component.requestCancel(job());
+    component.dismissCancel();
+    tick(0);
+    expect(component.pendingCancel).toBeNull();
+    expect(service.cancel).not.toHaveBeenCalled();
+    fixture.destroy();
   }));
 
   it('refreshes after a completion race and keeps a visible cancellation error', fakeAsync(() => {
-    service.list.and.resolveTo([job()]); initialize(); component.isAdmin = true;
+    service.list.and.resolveTo([job()]);
+    initialize();
+    component.isAdmin = true;
     component.requestCancel(component.jobs[0]);
     service.cancel.and.rejectWith({ status: 409 });
     service.list.and.resolveTo([job({ status: 'ready' })]);
-    void component.cancelJob(component.jobs[0]); flushMicrotasks(); fixture.detectChanges();
+    void component.cancelJob(component.jobs[0]);
+    flushMicrotasks();
+    fixture.detectChanges();
     expect(component.jobs[0].status).toBe('ready');
     expect(component.cancelErrorKey).toBe('export-cancel-error');
-    expect(component.mutationPending).toBeFalse(); fixture.destroy();
+    expect(component.mutationPending).toBeFalse();
+    fixture.destroy();
   }));
 
   it('drains stale polling and prevents duplicate cancellation requests', fakeAsync(() => {
-    service.list.and.resolveTo([job()]); initialize(); component.isAdmin = true;
-    const old = deferred<ExportJobDto[]>(); service.list.and.returnValue(old.promise);
+    service.list.and.resolveTo([job()]);
+    initialize();
+    component.isAdmin = true;
+    const old = deferred<ExportJobDto[]>();
+    service.list.and.returnValue(old.promise);
     void component.refreshJobs();
-    const cancellation = deferred<ExportJobDto>(); service.cancel.and.returnValue(cancellation.promise);
-    void component.cancelJob(component.jobs[0]); void component.cancelJob(component.jobs[0]); flushMicrotasks();
+    const cancellation = deferred<ExportJobDto>();
+    service.cancel.and.returnValue(cancellation.promise);
+    void component.cancelJob(component.jobs[0]);
+    void component.cancelJob(component.jobs[0]);
+    flushMicrotasks();
     expect(service.cancel).not.toHaveBeenCalled();
-    old.resolve([job({ status: 'running' })]); flushMicrotasks();
+    old.resolve([job({ status: 'running' })]);
+    flushMicrotasks();
     expect(service.cancel).toHaveBeenCalledTimes(1);
     service.list.and.resolveTo([job({ status: 'cancelled' })]);
-    cancellation.resolve(job({ status: 'cancelled' })); flushMicrotasks(); tick(0);
-    expect(component.jobs[0].status).toBe('cancelled'); fixture.destroy();
+    cancellation.resolve(job({ status: 'cancelled' }));
+    flushMicrotasks();
+    tick(0);
+    expect(component.jobs[0].status).toBe('cancelled');
+    fixture.destroy();
   }));
 
   it('restores recent jobs and prepares CSV instead of opening a download request', fakeAsync(() => {
@@ -156,12 +219,20 @@ describe('ExportComponent', () => {
     initialize();
     const after = new Date(2026, 0, 20, 12, 15, 30);
     const before = new Date(2026, 0, 21, 9, 20, 10);
-    const expectedAfter = new Date(after); expectedAfter.setHours(0, 0, 0, 0);
-    const expectedBefore = new Date(before); expectedBefore.setHours(23, 59, 59, 999);
+    const expectedAfter = new Date(after);
+    expectedAfter.setHours(0, 0, 0, 0);
+    const expectedBefore = new Date(before);
+    expectedBefore.setHours(23, 59, 59, 999);
     component.modAfter = after;
     component.modBefore = before;
-    void component.download(); flushMicrotasks();
-    expect(service.create).toHaveBeenCalledWith({ format: 'csv', recType: 'rdmp', after: expectedAfter.toISOString(), before: expectedBefore.toISOString() });
+    void component.download();
+    flushMicrotasks();
+    expect(service.create).toHaveBeenCalledWith({
+      format: 'csv',
+      recType: 'rdmp',
+      after: expectedAfter.toISOString(),
+      before: expectedBefore.toISOString(),
+    });
     expect(component.modAfter).toBe(after);
     expect(component.modBefore).toBe(before);
     expect(after.getHours()).toBe(12);
@@ -172,14 +243,17 @@ describe('ExportComponent', () => {
   it('rejects invalid and reversed bounds before submitting or opening a window', fakeAsync(() => {
     initialize();
     component.modAfter = new Date(NaN);
-    void component.download(); flushMicrotasks();
+    void component.download();
+    flushMicrotasks();
     expect(component.submissionErrorKey).toBe('export-invalid-date');
     component.modAfter = '31/02/2026';
-    void component.download(); flushMicrotasks();
+    void component.download();
+    flushMicrotasks();
     expect(component.submissionErrorKey).toBe('export-invalid-date');
     component.modAfter = new Date(2026, 5, 2);
     component.modBefore = new Date(2026, 5, 1);
-    void component.download(); flushMicrotasks();
+    void component.download();
+    flushMicrotasks();
     expect(component.submissionErrorKey).toBe('export-invalid-date-order');
     expect(service.create).not.toHaveBeenCalled();
     fixture.destroy();
@@ -192,7 +266,8 @@ describe('ExportComponent', () => {
     component.setExportFormat('json');
     component.record_type = 'record & + # Ω';
     component.modAfter = new Date(2026, 0, 20);
-    void component.download(); flushMicrotasks();
+    void component.download();
+    flushMicrotasks();
     const url = new URL(open.calls.mostRecent().args[0], 'https://portal.example');
     expect(url.pathname).toBe(`${baseUrl}/export/record/download/json`);
     expect(url.searchParams.get('recType')).toBe('record & + # Ω');
@@ -207,14 +282,17 @@ describe('ExportComponent', () => {
     initialize();
     const accepted = deferred<ExportJobDto>();
     service.create.and.returnValue(accepted.promise);
-    void component.download(); flushMicrotasks();
-    void component.download(); flushMicrotasks();
+    void component.download();
+    flushMicrotasks();
+    void component.download();
+    flushMicrotasks();
     fixture.detectChanges();
     expect(component.createPending).toBeTrue();
     expect(service.create).toHaveBeenCalledTimes(1);
     const button: HTMLButtonElement = fixture.nativeElement.querySelector('button.btn-primary');
     expect(button.disabled).toBeTrue();
-    accepted.resolve(job()); flushMicrotasks();
+    accepted.resolve(job());
+    flushMicrotasks();
     expect(component.createPending).toBeFalse();
     fixture.destroy();
   }));
@@ -227,9 +305,11 @@ describe('ExportComponent', () => {
     tick(3000);
     expect(service.list).toHaveBeenCalledTimes(2);
     tick(15000);
-    void component.refreshJobs(); flushMicrotasks();
+    void component.refreshJobs();
+    flushMicrotasks();
     expect(service.list).toHaveBeenCalledTimes(2);
-    pending.resolve([job({ status: 'failed' })]); flushMicrotasks();
+    pending.resolve([job({ status: 'failed' })]);
+    flushMicrotasks();
     tick(15000);
     expect(service.list).toHaveBeenCalledTimes(2);
     fixture.destroy();
@@ -237,7 +317,9 @@ describe('ExportComponent', () => {
 
   it('shows a normal ready-file link and wakes at expiry to remove it', fakeAsync(() => {
     const expiry = new Date(Date.now() + 10000).toISOString();
-    service.list.and.resolveTo([job({ status: 'ready', downloadUrl: 'export/jobs/export-1/download', expiresAt: expiry })]);
+    service.list.and.resolveTo([
+      job({ status: 'ready', downloadUrl: 'export/jobs/export-1/download', expiresAt: expiry }),
+    ]);
     initialize();
     const link: HTMLAnchorElement = fixture.nativeElement.querySelector('a[download]');
     expect(link.getAttribute('href')).toBe(`${baseUrl}/export/jobs/export-1/download`);
@@ -245,7 +327,9 @@ describe('ExportComponent', () => {
     tick(3000);
     expect(service.list).toHaveBeenCalledTimes(1);
     service.list.and.resolveTo([job({ status: 'expired', expiresAt: expiry })]);
-    tick(7001); flushMicrotasks(); fixture.detectChanges();
+    tick(7001);
+    flushMicrotasks();
+    fixture.detectChanges();
     expect(fixture.nativeElement.querySelector('a[download]')).toBeNull();
     expect(fixture.nativeElement.textContent).toContain('export-status-expired');
     fixture.destroy();
@@ -255,7 +339,9 @@ describe('ExportComponent', () => {
     const expiry = new Date(Date.now() + 10000).toISOString();
     service.list.and.resolveTo([job({ status: 'ready', downloadUrl: 'download', expiresAt: expiry })]);
     initialize();
-    tick(10001); flushMicrotasks(); fixture.detectChanges();
+    tick(10001);
+    flushMicrotasks();
+    fixture.detectChanges();
     expect(service.list).toHaveBeenCalledTimes(2);
     expect(fixture.nativeElement.querySelector('a[download]')).toBeNull();
     expect(fixture.nativeElement.textContent).toContain('export-status-expired');
@@ -267,12 +353,13 @@ describe('ExportComponent', () => {
   it('ignores already expired jobs when scheduling the next ready export expiry', fakeAsync(() => {
     service.list.and.resolveTo([
       job({ id: 'expired', status: 'ready', expiresAt: new Date(Date.now() - 10000).toISOString() }),
-      job({ id: 'ready', status: 'ready', expiresAt: new Date(Date.now() + 10000).toISOString() })
+      job({ id: 'ready', status: 'ready', expiresAt: new Date(Date.now() + 10000).toISOString() }),
     ]);
     initialize();
     tick(9999);
     expect(service.list).toHaveBeenCalledTimes(1);
-    tick(2); flushMicrotasks();
+    tick(2);
+    flushMicrotasks();
     expect(service.list).toHaveBeenCalledTimes(2);
     tick(15000);
     expect(service.list).toHaveBeenCalledTimes(2);
@@ -283,13 +370,15 @@ describe('ExportComponent', () => {
     service.list.and.resolveTo([job({ status: 'running' })]);
     initialize();
     service.list.and.rejectWith({ status: 503 });
-    tick(3000); flushMicrotasks();
+    tick(3000);
+    flushMicrotasks();
     expect(component.jobsErrorKey).toBe('export-load-error');
     expect(component.jobs[0].status).toBe('running');
     fixture.detectChanges();
     expect(fixture.nativeElement.querySelector('.ex-auto-refresh')).not.toBeNull();
     service.list.and.resolveTo([job({ status: 'failed' })]);
-    tick(3000); flushMicrotasks();
+    tick(3000);
+    flushMicrotasks();
     expect(component.jobsErrorKey).toBe('');
     expect(component.jobs[0].status).toBe('failed');
     expect(service.create).not.toHaveBeenCalled();
@@ -301,13 +390,17 @@ describe('ExportComponent', () => {
     initialize();
     expect(fixture.nativeElement.querySelector('.ex-auto-refresh')).not.toBeNull();
     service.list.and.rejectWith({ status: 403 });
-    tick(3000); flushMicrotasks(); fixture.detectChanges();
+    tick(3000);
+    flushMicrotasks();
+    fixture.detectChanges();
     expect(component.jobsErrorKey).toBe('export-session-error');
     expect(fixture.nativeElement.querySelector('.ex-auto-refresh')).toBeNull();
     tick(9000);
     expect(service.list).toHaveBeenCalledTimes(2);
     service.list.and.resolveTo([job({ status: 'running' })]);
-    void component.refreshJobs(); flushMicrotasks(); fixture.detectChanges();
+    void component.refreshJobs();
+    flushMicrotasks();
+    fixture.detectChanges();
     expect(component.jobsErrorKey).toBe('');
     expect(fixture.nativeElement.querySelector('.ex-auto-refresh')).not.toBeNull();
     expect(service.list).toHaveBeenCalledTimes(3);
@@ -323,7 +416,9 @@ describe('ExportComponent', () => {
     expect(fixture.nativeElement.querySelector('table')).toBeNull();
     expect(fixture.nativeElement.querySelector('button[type="submit"]').disabled).toBeFalse();
     service.list.and.resolveTo([job({ status: 'failed' })]);
-    void component.refreshJobs(); flushMicrotasks(); fixture.detectChanges();
+    void component.refreshJobs();
+    flushMicrotasks();
+    fixture.detectChanges();
     expect(fixture.nativeElement.querySelector('.alert-warning')).toBeNull();
     expect(fixture.nativeElement.querySelector('table')).not.toBeNull();
     fixture.destroy();
@@ -342,11 +437,13 @@ describe('ExportComponent', () => {
   it('warns about an ambiguous submission failure and recovers the accepted job by refreshing', fakeAsync(() => {
     initialize();
     service.create.and.rejectWith({ status: 0 });
-    void component.download(); flushMicrotasks();
+    void component.download();
+    flushMicrotasks();
     expect(component.submissionErrorKey).toBe('export-submit-error');
     expect(component.createPending).toBeFalse();
     service.list.and.resolveTo([job({ status: 'failed' })]);
-    void component.refreshJobs(); flushMicrotasks();
+    void component.refreshJobs();
+    flushMicrotasks();
     expect(component.jobs[0].id).toBe('export-1');
     expect(service.create).toHaveBeenCalledTimes(1);
     fixture.destroy();
@@ -357,9 +454,11 @@ describe('ExportComponent', () => {
     const olderRead = deferred<ExportJobDto[]>();
     service.list.and.returnValue(olderRead.promise);
     void component.refreshJobs();
-    void component.download(); flushMicrotasks();
+    void component.download();
+    flushMicrotasks();
     expect(service.create).not.toHaveBeenCalled();
-    olderRead.resolve([]); flushMicrotasks();
+    olderRead.resolve([]);
+    flushMicrotasks();
     expect(service.create).toHaveBeenCalledTimes(1);
     expect(component.jobs[0].id).toBe('export-1');
     fixture.destroy();
@@ -368,9 +467,11 @@ describe('ExportComponent', () => {
   it('offers deletion only for ready, failed and expired exports', fakeAsync(() => {
     const expiry = new Date(Date.now() + 10000).toISOString();
     service.list.and.resolveTo([
-      job({ id: 'queued' }), job({ id: 'running', status: 'running' }),
+      job({ id: 'queued' }),
+      job({ id: 'running', status: 'running' }),
       job({ id: 'ready', status: 'ready', expiresAt: expiry, downloadUrl: 'download' }),
-      job({ id: 'failed', status: 'failed' }), job({ id: 'expired', status: 'expired' })
+      job({ id: 'failed', status: 'failed' }),
+      job({ id: 'expired', status: 'expired' }),
     ]);
     initialize();
     const rows: HTMLTableRowElement[] = Array.from(fixture.nativeElement.querySelectorAll('tbody tr'));
@@ -383,14 +484,20 @@ describe('ExportComponent', () => {
   }));
 
   it('disables conflicting actions while deleting and removes only the selected export', fakeAsync(() => {
-    service.list.and.resolveTo([job({ status: 'ready', expiresAt: new Date(Date.now() + 10000).toISOString(), downloadUrl: 'download' }), job({ id: 'other', status: 'failed' })]);
+    service.list.and.resolveTo([
+      job({ status: 'ready', expiresAt: new Date(Date.now() + 10000).toISOString(), downloadUrl: 'download' }),
+      job({ id: 'other', status: 'failed' }),
+    ]);
     initialize();
     const deleted = deferred<void>();
     service.remove.and.returnValue(deleted.promise);
     const selected = component.jobs[0];
     const button: HTMLButtonElement = fixture.nativeElement.querySelector('button.btn-outline-danger');
-    button.click(); fixture.detectChanges();
-    (fixture.nativeElement.querySelector('.rb-admin-danger-confirm') as HTMLButtonElement).click(); flushMicrotasks(); fixture.detectChanges();
+    button.click();
+    fixture.detectChanges();
+    (fixture.nativeElement.querySelector('.rb-admin-danger-confirm') as HTMLButtonElement).click();
+    flushMicrotasks();
+    fixture.detectChanges();
     expect(service.remove).toHaveBeenCalledOnceWith('export-1');
     expect(button.disabled).toBeTrue();
     expect(fixture.nativeElement.querySelector('.rb-admin-danger-confirm').textContent).toContain('export-deleting');
@@ -402,11 +509,14 @@ describe('ExportComponent', () => {
     void component.download();
     void component.prepareAgain(component.jobs[1]);
     void component.refreshJobs();
-    tick(15000); flushMicrotasks();
+    tick(15000);
+    flushMicrotasks();
     expect(service.remove).toHaveBeenCalledTimes(1);
     expect(service.create).not.toHaveBeenCalled();
     expect(service.list).toHaveBeenCalledTimes(1);
-    deleted.resolve(); flushMicrotasks(); fixture.detectChanges();
+    deleted.resolve();
+    flushMicrotasks();
+    fixture.detectChanges();
     expect(component.jobs.map(item => item.id)).toEqual(['other']);
     expect(component.deletePendingId).toBeNull();
     expect(prepare.disabled).toBeFalse();
@@ -418,15 +528,20 @@ describe('ExportComponent', () => {
     service.list.and.resolveTo([job({ status: 'failed' })]);
     initialize();
     service.remove.and.rejectWith({ status: 503 });
-    void component.deleteJob(component.jobs[0]); flushMicrotasks(); fixture.detectChanges();
+    void component.deleteJob(component.jobs[0]);
+    flushMicrotasks();
+    fixture.detectChanges();
     expect(component.jobs.length).toBe(1);
     expect(component.deletePendingId).toBeNull();
     expect(fixture.nativeElement.querySelector('.alert-danger').textContent).toContain('export-delete-error');
     service.remove.and.resolveTo();
     const button: HTMLButtonElement = fixture.nativeElement.querySelector('button.btn-outline-danger');
     expect(button.disabled).toBeFalse();
-    button.click(); fixture.detectChanges();
-    (fixture.nativeElement.querySelector('.rb-admin-danger-confirm') as HTMLButtonElement).click(); flushMicrotasks(); fixture.detectChanges();
+    button.click();
+    fixture.detectChanges();
+    (fixture.nativeElement.querySelector('.rb-admin-danger-confirm') as HTMLButtonElement).click();
+    flushMicrotasks();
+    fixture.detectChanges();
     expect(component.jobs).toEqual([]);
     expect(component.deleteErrorKey).toBe('');
     expect(fixture.nativeElement.querySelector('.alert-danger')).toBeNull();
@@ -437,7 +552,9 @@ describe('ExportComponent', () => {
     service.list.and.resolveTo([job({ status: 'failed' })]);
     initialize();
     service.remove.and.rejectWith({ status: 403 });
-    void component.deleteJob(component.jobs[0]); flushMicrotasks(); fixture.detectChanges();
+    void component.deleteJob(component.jobs[0]);
+    flushMicrotasks();
+    fixture.detectChanges();
     expect(component.deleteErrorKey).toBe('export-session-error');
     expect(component.jobs.length).toBe(1);
     fixture.destroy();
@@ -450,9 +567,11 @@ describe('ExportComponent', () => {
     const olderRead = deferred<ExportJobDto[]>();
     service.list.and.returnValue(olderRead.promise);
     void component.refreshJobs();
-    void component.deleteJob(selected); flushMicrotasks();
+    void component.deleteJob(selected);
+    flushMicrotasks();
     expect(service.remove).not.toHaveBeenCalled();
-    olderRead.resolve([selected, job({ id: 'other', status: 'failed' })]); flushMicrotasks();
+    olderRead.resolve([selected, job({ id: 'other', status: 'failed' })]);
+    flushMicrotasks();
     expect(service.remove).toHaveBeenCalledOnceWith(selected.id);
     expect(component.jobs.map(item => item.id)).toEqual(['other']);
     fixture.destroy();
@@ -465,9 +584,12 @@ describe('ExportComponent', () => {
     const olderRead = deferred<ExportJobDto[]>();
     service.list.and.returnValue(olderRead.promise);
     void component.refreshJobs();
-    void component.deleteJob(selected); flushMicrotasks();
+    void component.deleteJob(selected);
+    flushMicrotasks();
     fixture.destroy();
-    olderRead.resolve([]); flushMicrotasks(); tick(15000);
+    olderRead.resolve([]);
+    flushMicrotasks();
+    tick(15000);
     expect(service.remove).not.toHaveBeenCalled();
     expect(component.jobs).toEqual([selected]);
     expect(service.list).toHaveBeenCalledTimes(2);
@@ -479,10 +601,13 @@ describe('ExportComponent', () => {
     initialize();
     const deleted = deferred<void>();
     service.remove.and.returnValue(deleted.promise);
-    void component.deleteJob(selected); flushMicrotasks();
+    void component.deleteJob(selected);
+    flushMicrotasks();
     expect(service.remove).toHaveBeenCalledTimes(1);
     fixture.destroy();
-    deleted.resolve(); flushMicrotasks(); tick(15000);
+    deleted.resolve();
+    flushMicrotasks();
+    tick(15000);
     expect(component.jobs.map(item => item.id)).toEqual(['export-1', 'active']);
     expect(service.list).toHaveBeenCalledTimes(1);
   }));
@@ -494,7 +619,8 @@ describe('ExportComponent', () => {
     service.list.and.returnValue(pending.promise);
     tick(3000);
     fixture.destroy();
-    pending.resolve([job({ status: 'failed' })]); flushMicrotasks();
+    pending.resolve([job({ status: 'failed' })]);
+    flushMicrotasks();
     tick(9000);
     expect(component.jobs[0].status).toBe('queued');
     expect(service.list).toHaveBeenCalledTimes(2);
@@ -503,12 +629,14 @@ describe('ExportComponent', () => {
   it('keeps the initial load retry path when record types cannot be read', fakeAsync(() => {
     records.getAllTypes.and.rejectWith({ status: 403 });
     const waiting = expectAsync(component.waitForInit()).toBeRejected();
-    fixture.detectChanges(); flushMicrotasks();
+    fixture.detectChanges();
+    flushMicrotasks();
     void waiting;
     expect(component.loadPending).toBeFalse();
     expect(component.loadError).toContain('Sign in again');
     records.getAllTypes.and.resolveTo([{ name: 'rdmp' }]);
-    void component.retryLoad(); flushMicrotasks();
+    void component.retryLoad();
+    flushMicrotasks();
     expect(component.loadError).toBe('');
     expect(configService.refreshConfig).toHaveBeenCalled();
     fixture.destroy();
@@ -517,15 +645,19 @@ describe('ExportComponent', () => {
     service.list.and.resolveTo([job({ status: 'failed' })]);
     initialize();
     const remove = () => fixture.nativeElement.querySelector('button.btn-outline-danger') as HTMLButtonElement;
-    remove().click(); fixture.detectChanges();
+    remove().click();
+    fixture.detectChanges();
     expect(service.remove).not.toHaveBeenCalled();
     expect(fixture.nativeElement.querySelector('[aria-modal="true"]')).not.toBeNull();
-    component.cancelDelete(); fixture.detectChanges();
+    component.cancelDelete();
+    fixture.detectChanges();
     expect(component.jobs.length).toBe(1);
     expect(service.remove).not.toHaveBeenCalled();
-    remove().click(); fixture.detectChanges();
+    remove().click();
+    fixture.detectChanges();
     (fixture.nativeElement.querySelector('.rb-admin-danger-confirm') as HTMLButtonElement).click();
-    flushMicrotasks(); fixture.detectChanges();
+    flushMicrotasks();
+    fixture.detectChanges();
     expect(service.remove).toHaveBeenCalledOnceWith('export-1');
     expect(component.pendingDelete).toBeNull();
     expect(component.jobs).toEqual([]);
@@ -542,7 +674,7 @@ describe('ExportComponent', () => {
     const badges: HTMLElement[] = Array.from(fixture.nativeElement.querySelectorAll('tbody .badge'));
     expect(badges.map(badge => badge.className)).toEqual([
       jasmine.stringContaining('rb-admin-badge-info'),
-      jasmine.stringContaining('rb-admin-badge-danger')
+      jasmine.stringContaining('rb-admin-badge-danger'),
     ]);
     expect(badges[0].querySelector('.fa-spin')).not.toBeNull();
     expect(fixture.nativeElement.querySelector('.rb-admin-empty')).toBeNull();
@@ -565,7 +697,9 @@ describe('ExportComponent', () => {
   });
 
   it('hides the format choice when only one format is configured', fakeAsync(() => {
-    configService.getConfig = jasmine.createSpy('getConfig').and.resolveTo({ app: { export: { exportFormatTypes: [{ name: 'CSV', id: 'csv' }] } } });
+    configService.getConfig = jasmine
+      .createSpy('getConfig')
+      .and.resolveTo({ app: { export: { exportFormatTypes: [{ name: 'CSV', id: 'csv' }] } } });
     initialize();
     expect(fixture.nativeElement.querySelector('input[name="export-format-radio"]')).toBeNull();
     expect(component.getSelectedFormatName()).toBe('CSV');
@@ -575,7 +709,8 @@ describe('ExportComponent', () => {
     initialize();
     component.modAfter = undefined;
     component.modBefore = undefined;
-    void component.download(); flushMicrotasks();
+    void component.download();
+    flushMicrotasks();
     expect(component.submissionErrorKey).toBe('');
     expect(service.create).toHaveBeenCalledWith({ format: 'csv', recType: 'rdmp' });
     fixture.destroy();

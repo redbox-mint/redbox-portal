@@ -1,4 +1,3 @@
-
 import { CdkTrapFocus } from '@angular/cdk/a11y';
 import {
   Component,
@@ -58,8 +57,8 @@ import { DATA_GRID_SOURCE, DataGridSource } from './data-grid-source';
     NamedQueryBasicsSectionComponent,
     NamedQueryParametersSectionComponent,
     NamedQueryLookupSectionComponent,
-    NamedQueryPreviewSectionComponent
-],
+    NamedQueryPreviewSectionComponent,
+  ],
   templateUrl: './explorer-named-query.component.html',
   changeDetection: ChangeDetectionStrategy.OnPush,
 })

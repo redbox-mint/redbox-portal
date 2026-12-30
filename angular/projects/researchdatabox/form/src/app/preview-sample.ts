@@ -12,8 +12,10 @@ export class PreviewSample {
   read(form: FormGroup, include: (name: string) => boolean): Record<string, unknown> {
     const edits = Object.entries(form.controls)
       .filter(([name]) => include(name))
-      .map(([name, control]) =>
-        [name, this.readControl(control, Object.hasOwn(this.initial, name) ? this.initial[name] : undefined)]);
+      .map(([name, control]) => [
+        name,
+        this.readControl(control, Object.hasOwn(this.initial, name) ? this.initial[name] : undefined),
+      ]);
     return { ...this.initial, ...Object.fromEntries(edits) };
   }
 
@@ -29,8 +31,10 @@ export class PreviewSample {
     }
     if (control instanceof FormGroup) {
       const base = original && typeof original === 'object' && !Array.isArray(original) ? original : {};
-      const edited = Object.entries(control.controls).map(([name, child]) =>
-        [name, this.readControl(child, Object.hasOwn(base, name) ? Reflect.get(base, name) : undefined)]);
+      const edited = Object.entries(control.controls).map(([name, child]) => [
+        name,
+        this.readControl(child, Object.hasOwn(base, name) ? Reflect.get(base, name) : undefined),
+      ]);
       return { ...base, ...Object.fromEntries(edited) };
     }
     return control.getRawValue() ?? null;

@@ -1,6 +1,13 @@
-import { Component, Input, Output, EventEmitter, OnChanges, SimpleChanges, ChangeDetectionStrategy } from '@angular/core';
+import {
+  Component,
+  Input,
+  Output,
+  EventEmitter,
+  OnChanges,
+  SimpleChanges,
+  ChangeDetectionStrategy,
+} from '@angular/core';
 import type { ContextSchemaField, EditorDiagnostic } from '@researchdatabox/sails-ng-common';
-
 
 interface QueryEntry {
   id: number;
@@ -94,9 +101,15 @@ export class MongoQueryEditorComponent implements OnChanges {
       existing.type = this.newType;
       existing.value = this.newValue;
     } else {
-      this.entries = [...this.entries, {
-        id: this.nextEntryId++, path: this.newPath, type: this.newType, value: this.newValue,
-      }];
+      this.entries = [
+        ...this.entries,
+        {
+          id: this.nextEntryId++,
+          path: this.newPath,
+          type: this.newType,
+          value: this.newValue,
+        },
+      ];
     }
     this.emitFromEntries();
     this.newPath = '';

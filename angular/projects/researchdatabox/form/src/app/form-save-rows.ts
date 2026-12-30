@@ -71,8 +71,8 @@ export class FormSaveRows {
         const rows = this.readOnlyRows.get(control);
         if (rows) {
           // Only a list initialized with tracked rows can later submit an intentional empty list.
-          rows.loaded = control.length > 0 && control.length === loadedProofs?.length &&
-            this.matchesRenderedRows(control, rows);
+          rows.loaded =
+            control.length > 0 && control.length === loadedProofs?.length && this.matchesRenderedRows(control, rows);
         }
       }
     };
@@ -81,7 +81,8 @@ export class FormSaveRows {
 
   private bindSavedReplacement(control: AbstractControl, path: Path, proofs: FormRowProofs): void {
     if (control instanceof FormGroup) {
-      for (const [key, child] of Object.entries(control.controls)) this.bindSavedReplacement(child, [...path, key], proofs);
+      for (const [key, child] of Object.entries(control.controls))
+        this.bindSavedReplacement(child, [...path, key], proofs);
     } else if (control instanceof FormArray) {
       const listProofs = proofs[JSON.stringify(path)];
       if (!listProofs || listProofs.length !== control.length) return;
@@ -115,16 +116,17 @@ export class FormSaveRows {
   hasPendingImport(control: AbstractControl): boolean {
     if (control instanceof FormArray) {
       const imported = this.imported.get(control);
-      return (imported !== undefined && !imported()) ||
-        control.controls.some(row => this.hasPendingImport(row));
+      return (imported !== undefined && !imported()) || control.controls.some(row => this.hasPendingImport(row));
     }
-    return control instanceof FormGroup &&
-      Object.values(control.controls).some(child => this.hasPendingImport(child));
+    return control instanceof FormGroup && Object.values(control.controls).some(child => this.hasPendingImport(child));
   }
 
   snapshot(
-    form: FormGroup | undefined, included: (control: AbstractControl) => boolean,
-    proofs?: FormRowProofs, updating = !!proofs, editableRowPaths?: string[]
+    form: FormGroup | undefined,
+    included: (control: AbstractControl) => boolean,
+    proofs?: FormRowProofs,
+    updating = !!proofs,
+    editableRowPaths?: string[]
   ) {
     const trackRows = !!proofs;
     const allowedLists = editableRowPaths && new Set(editableRowPaths);
@@ -139,17 +141,28 @@ export class FormSaveRows {
     }[] = [];
 
     const omitted = Symbol();
-    const visit = (control: AbstractControl, path: Path, fromStorage: boolean, trackBranch: boolean, root = false): unknown => {
-      if (!root && (!included(control) || (control.disabled && !(trackRows &&
-        (control instanceof FormGroup || control instanceof FormArray))))) {
+    const visit = (
+      control: AbstractControl,
+      path: Path,
+      fromStorage: boolean,
+      trackBranch: boolean,
+      root = false
+    ): unknown => {
+      if (
+        !root &&
+        (!included(control) ||
+          (control.disabled && !(trackRows && (control instanceof FormGroup || control instanceof FormArray))))
+      ) {
         return omitted;
       }
       const unconfirmed = this.unconfirmed.get(control);
       if (unconfirmed) {
         // A hook may have saved a different list. Omit the old display when saving other fields.
-        const changedRows = control instanceof FormArray && (this.imported.has(control) ||
-          unconfirmed.controls?.length !== control.length ||
-          unconfirmed.controls?.some((row, index) => row !== control.at(index)));
+        const changedRows =
+          control instanceof FormArray &&
+          (this.imported.has(control) ||
+            unconfirmed.controls?.length !== control.length ||
+            unconfirmed.controls?.some((row, index) => row !== control.at(index)));
         if (updating && (changedRows || !isEqual(unconfirmed.value, control.getRawValue()))) {
           throw new Error('Reload the form before saving changes to a list the server could not confirm.');
         }
@@ -165,7 +178,7 @@ export class FormSaveRows {
         return control.disabled && !children.length && !root ? omitted : Object.fromEntries(children);
       }
       const key = JSON.stringify(path);
-      const schemaPath = JSON.stringify(path.map(part => typeof part === 'number' ? null : part));
+      const schemaPath = JSON.stringify(path.map(part => (typeof part === 'number' ? null : part)));
       if (!(control instanceof FormArray)) {
         const value = control.value;
         if (trackBranch && (Array.isArray(value) || (value === null && allowedLists?.has(schemaPath)))) {
@@ -180,7 +193,8 @@ export class FormSaveRows {
       const trackArray = trackBranch && !this.rebuilt.has(control);
       const readOnlyRows = this.readOnlyRows.has(control);
       if (readOnlyRows && (!trackArray || !fromStorage || !this.hasTrackedReadOnlyRows(control))) return omitted;
-      const incompleteImport = () => new Error('Some imported repeatable rows cannot be saved. Reload the form and retry.');
+      const incompleteImport = () =>
+        new Error('Some imported repeatable rows cannot be saved. Reload the form and retry.');
       if (updating && imported && !imported()) throw incompleteImport();
       const edits: FormRowEdit[] = [];
       const values: unknown[] = [];
@@ -202,14 +216,19 @@ export class FormSaveRows {
         }
 
         rows.push(row);
-        edits.push(origin?.proof ? { source: origin.index, proof: origin.proof, ...(retain ? { retain: true } : {}) } : null);
+        edits.push(
+          origin?.proof ? { source: origin.index, proof: origin.proof, ...(retain ? { retain: true } : {}) } : null
+        );
         values.push(retain ? null : value);
       }
       if (trackArray) rowEdits[key] = edits;
       // The outer list's confirmation covers descendants that use the ordinary merge.
       if (trackBranch) {
         lists.push({
-          key, control, rows: trackArray ? rows : undefined, imported,
+          key,
+          control,
+          rows: trackArray ? rows : undefined,
+          imported,
           submitted: { controls: [...control.controls], value: structuredClone(control.getRawValue()) },
         });
       }
@@ -233,8 +252,11 @@ export class FormSaveRows {
           if (!(control instanceof FormArray) || !proofs) continue;
           if (!rows) {
             const savedControls = submitted.controls;
-            if (savedProofs && savedControls?.length === control.length &&
-                savedControls.every((row, index) => control.at(index) === row)) {
+            if (
+              savedProofs &&
+              savedControls?.length === control.length &&
+              savedControls.every((row, index) => control.at(index) === row)
+            ) {
               this.bindSavedReplacement(control, JSON.parse(key) as Path, savedProofs);
             }
             continue;

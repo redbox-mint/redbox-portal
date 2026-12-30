@@ -1,13 +1,33 @@
 import { jsonataEvaluateFunc } from '@researchdatabox/sails-ng-common';
-import { changeSuffix, newStep, readLiteral, readMapping, structuredBehaviour, triggerKind, writeMapping } from './form-config-behaviour-pipeline';
+import {
+  changeSuffix,
+  newStep,
+  readLiteral,
+  readMapping,
+  structuredBehaviour,
+  triggerKind,
+  writeMapping,
+} from './form-config-behaviour-pipeline';
 
 describe('Structured behaviour authoring', () => {
   it('round trips typed choice mappings and the explicit default', () => {
-    const table = { entries: [{ code: 'arc', value: '001' }, { code: 'nhmrc', value: 'NH-002' }], fallback: '' };
+    const table = {
+      entries: [
+        { code: 'arc', value: '001' },
+        { code: 'nhmrc', value: 'NH-002' },
+      ],
+      fallback: '',
+    };
     const source = 'value = "arc" ? "001" : value = "nhmrc" ? "NH-002" : ""';
     expect(writeMapping(table)).toBe(source);
     expect(readMapping(source)).toEqual(table);
-    const lists = { entries: [{ code: true, value: ['a', 'b'] }, { code: false, value: [] }], fallback: ['c'] };
+    const lists = {
+      entries: [
+        { code: true, value: ['a', 'b'] },
+        { code: false, value: [] },
+      ],
+      fallback: ['c'],
+    };
     expect(readMapping(writeMapping(lists))).toEqual(lists);
     expect(readMapping(source + ' + 1')).toBeUndefined();
     expect(readLiteral('"001"')).toBe('001');
@@ -17,15 +37,20 @@ describe('Structured behaviour authoring', () => {
 
   describe('checkbox-list mapping', () => {
     const table = {
-      entries: [{ code: 'arc', value: 'ARC-001' }, { code: 'nhmrc', value: 'NH-002' }],
+      entries: [
+        { code: 'arc', value: 'ARC-001' },
+        { code: 'nhmrc', value: 'NH-002' },
+      ],
       fallback: '',
       multiple: true as const,
     };
     const formula = writeMapping(table);
 
     it('round trips the guarded membership formula and leaves scalar formulas intact', () => {
-      expect(formula).toBe('($type(value) = "array" and "arc" in value) ? "ARC-001" : ' +
-        '($type(value) = "array" and "nhmrc" in value) ? "NH-002" : ""');
+      expect(formula).toBe(
+        '($type(value) = "array" and "arc" in value) ? "ARC-001" : ' +
+          '($type(value) = "array" and "nhmrc" in value) ? "NH-002" : ""'
+      );
       expect(readMapping(formula)).toEqual(table);
       const legacy = writeMapping({ entries: table.entries, fallback: table.fallback });
       expect(writeMapping(readMapping(legacy)!)).toBe(legacy);
@@ -63,7 +88,9 @@ describe('Structured behaviour authoring', () => {
     const behaviour = (config: unknown) => ({ actions: [{ type: 'setUIProperties', config }] });
     expect(structuredBehaviour(behaviour({ properties: [entry] }))).toBeTrue();
     expect(structuredBehaviour(behaviour({ properties: [{ ...entry, extension: true }] }))).toBeFalse();
-    expect(structuredBehaviour(behaviour({ fieldPath: '/field', properties: [{ target: 'field.visible', value: true }] }))).toBeFalse();
+    expect(
+      structuredBehaviour(behaviour({ fieldPath: '/field', properties: [{ target: 'field.visible', value: true }] }))
+    ).toBeFalse();
     expect(structuredBehaviour({ processors: [newStep('fetchMetadata')], extra: false })).toBeFalse();
   });
 });

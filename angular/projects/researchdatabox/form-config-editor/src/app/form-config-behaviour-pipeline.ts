@@ -7,7 +7,8 @@ export type AnswerValue = string | number | boolean | string[];
 export type ValueMode = 'literal' | 'mapping' | 'pipeline' | 'formula';
 
 export const readyCondition = '::form.definition.ready';
-export const openingHelp = 'Runs once when the form opens. In View, field settings can change and saved answers stay as they are.';
+export const openingHelp =
+  'Runs once when the form opens. In View, field settings can change and saved answers stay as they are.';
 export const readonlyUnlockHelp = 'View mode and Read-only in Field settings still keep the field locked.';
 export const changeSuffix = '::field.value.changed';
 export const componentPointer = 'componentJsonPointer';
@@ -41,7 +42,7 @@ export const settings = [
 const exactKeys = (value: BehaviourObject, keys: string): boolean =>
   Object.keys(value).every(key => keys.split(' ').includes(key));
 const knownString = (value: unknown): value is string => typeof value === 'string';
-export const objectList = (value: unknown): BehaviourObject[] => Array.isArray(value) ? value.filter(isObject) : [];
+export const objectList = (value: unknown): BehaviourObject[] => (Array.isArray(value) ? value.filter(isObject) : []);
 export const removesReadonlyLock = (row: BehaviourObject): boolean =>
   row['target'] === 'field.readonly' && row['value'] === false;
 
@@ -66,8 +67,12 @@ export function readLiteral(source: unknown): AnswerValue | undefined {
   if (typeof source !== 'string') return;
   try {
     const value: unknown = JSON.parse(source);
-    if (['string', 'boolean'].includes(typeof value) || (typeof value === 'number' && Number.isFinite(value)) ||
-        (Array.isArray(value) && value.every(knownString))) return value as AnswerValue;
+    if (
+      ['string', 'boolean'].includes(typeof value) ||
+      (typeof value === 'number' && Number.isFinite(value)) ||
+      (Array.isArray(value) && value.every(knownString))
+    )
+      return value as AnswerValue;
   } catch {
     // Only literal JSON is recognised by the typed editor.
   }
@@ -85,10 +90,16 @@ const arrayMappingPrefix = '($type(value) = "array" and ';
 const scalarMappingPrefix = 'value = ';
 
 export function writeMapping({ entries, fallback, multiple }: ChoiceMapping): string {
-  return entries.map(({ code, value }) => {
-    const test = multiple ? arrayMappingPrefix + JSON.stringify(code) + ' in value)' : scalarMappingPrefix + JSON.stringify(code);
-    return test + ' ? ' + JSON.stringify(value) + ' : ';
-  }).join('') + JSON.stringify(fallback);
+  return (
+    entries
+      .map(({ code, value }) => {
+        const test = multiple
+          ? arrayMappingPrefix + JSON.stringify(code) + ' in value)'
+          : scalarMappingPrefix + JSON.stringify(code);
+        return test + ' ? ' + JSON.stringify(value) + ' : ';
+      })
+      .join('') + JSON.stringify(fallback)
+  );
 }
 
 export function readMapping(source: unknown): ChoiceMapping | undefined {
@@ -139,19 +150,31 @@ export function readMapping(source: unknown): ChoiceMapping | undefined {
 }
 
 export function triggerKind(value: BehaviourObject): 'change' | 'ready' | 'advanced' {
-  if (value['conditionKind'] === 'jsonpointer' && value['runOnFormReady'] === true &&
-      value['condition'] === readyCondition && !value['debounceMs']) return 'ready';
-  if (value['conditionKind'] === 'jsonpointer' && value['runOnFormReady'] === false &&
-      typeof value['condition'] === 'string' && /^\/(?:[^:]|:(?!:))+::field\.value\.changed$/.test(value['condition']))
+  if (
+    value['conditionKind'] === 'jsonpointer' &&
+    value['runOnFormReady'] === true &&
+    value['condition'] === readyCondition &&
+    !value['debounceMs']
+  )
+    return 'ready';
+  if (
+    value['conditionKind'] === 'jsonpointer' &&
+    value['runOnFormReady'] === false &&
+    typeof value['condition'] === 'string' &&
+    /^\/(?:[^:]|:(?!:))+::field\.value\.changed$/.test(value['condition'])
+  )
     return 'change';
   return 'advanced';
 }
 
 function authoredField(row: BehaviourObject): boolean {
   const pointer = row['fieldPath'];
-  return typeof pointer === 'string' && /^\/(?:[^~]|~[01])+$/.test(pointer) &&
+  return (
+    typeof pointer === 'string' &&
+    /^\/(?:[^~]|~[01])+$/.test(pointer) &&
     !/\/\d+(?:\/|$)/.test(pointer) &&
-    (row['fieldPathKind'] === undefined || row['fieldPathKind'] === componentPointer);
+    (row['fieldPathKind'] === undefined || row['fieldPathKind'] === componentPointer)
+  );
 }
 
 function valueFormula(row: BehaviourObject): boolean {
@@ -159,63 +182,113 @@ function valueFormula(row: BehaviourObject): boolean {
 }
 
 function answerRow(row: unknown): boolean {
-  return isObject(row) && exactKeys(row, 'fieldPath fieldPathKind valueTemplate') && authoredField(row) && valueFormula(row);
+  return (
+    isObject(row) && exactKeys(row, 'fieldPath fieldPathKind valueTemplate') && authoredField(row) && valueFormula(row)
+  );
 }
 
 function uiRow(row: unknown): boolean {
   if (!isObject(row) || !exactKeys(row, 'fieldPath fieldPathKind target value')) return false;
   if (row['target'] === 'form.enabledValidationGroups') {
     const value = row['value'];
-    if (row['fieldPath'] !== undefined || row['fieldPathKind'] !== undefined || !isObject(value) ||
-        !exactKeys(value, 'groups') || !isObject(value['groups']) || !exactKeys(value['groups'], 'include exclude')) return false;
+    if (
+      row['fieldPath'] !== undefined ||
+      row['fieldPathKind'] !== undefined ||
+      !isObject(value) ||
+      !exactKeys(value, 'groups') ||
+      !isObject(value['groups']) ||
+      !exactKeys(value['groups'], 'include exclude')
+    )
+      return false;
     return Object.values(value['groups']).every(group => Array.isArray(group) && group.every(knownString));
   }
-  return settings.some(setting => setting.key === row['target']) && authoredField(row) && typeof row['value'] === 'boolean';
+  return (
+    settings.some(setting => setting.key === row['target']) && authoredField(row) && typeof row['value'] === 'boolean'
+  );
 }
 
 export function knownStep(step: unknown, list: StepList): boolean {
   if (!isObject(step) || !exactKeys(step, 'type config')) return false;
   const config = step['config'];
   if (list === 'processors') {
-    if (step['type'] === 'fetchMetadata') return config === undefined || (isObject(config) && !Object.keys(config).length);
-    return step['type'] === 'jsonataTransform' && isObject(config) &&
-      exactKeys(config, 'template') && knownString(config['template']);
+    if (step['type'] === 'fetchMetadata')
+      return config === undefined || (isObject(config) && !Object.keys(config).length);
+    return (
+      step['type'] === 'jsonataTransform' &&
+      isObject(config) &&
+      exactKeys(config, 'template') &&
+      knownString(config['template'])
+    );
   }
   if (!isObject(config)) return false;
   switch (step['type']) {
-    case 'setValue': return answerRow(config);
-    case 'setValues': return exactKeys(config, 'values') && Array.isArray(config['values']) && config['values'].every(answerRow);
-    case 'emitEvent': return exactKeys(config, 'fieldId eventType sourceId valueTemplate') &&
-      config['eventType'] === 'field.value.changed' && config['sourceId'] === '*' &&
-      authoredField({ fieldPath: config['fieldId'] }) && valueFormula(config);
-    case 'runTemplate': return exactKeys(config, 'template resultKey') && knownString(config['template']) &&
-      (config['resultKey'] === undefined || knownString(config['resultKey']));
-    case 'setUIProperty': return uiRow(config);
-    case 'setUIProperties': return exactKeys(config, 'properties') && Array.isArray(config['properties']) && config['properties'].every(uiRow);
-    default: return false;
+    case 'setValue':
+      return answerRow(config);
+    case 'setValues':
+      return exactKeys(config, 'values') && Array.isArray(config['values']) && config['values'].every(answerRow);
+    case 'emitEvent':
+      return (
+        exactKeys(config, 'fieldId eventType sourceId valueTemplate') &&
+        config['eventType'] === 'field.value.changed' &&
+        config['sourceId'] === '*' &&
+        authoredField({ fieldPath: config['fieldId'] }) &&
+        valueFormula(config)
+      );
+    case 'runTemplate':
+      return (
+        exactKeys(config, 'template resultKey') &&
+        knownString(config['template']) &&
+        (config['resultKey'] === undefined || knownString(config['resultKey']))
+      );
+    case 'setUIProperty':
+      return uiRow(config);
+    case 'setUIProperties':
+      return (
+        exactKeys(config, 'properties') && Array.isArray(config['properties']) && config['properties'].every(uiRow)
+      );
+    default:
+      return false;
   }
 }
 
 export function structuredBehaviour(value: BehaviourObject): boolean {
-  return exactKeys(value, 'name description enabled condition conditionKind runOnFormReady debounceMs processors actions onError') &&
+  return (
+    exactKeys(
+      value,
+      'name description enabled condition conditionKind runOnFormReady debounceMs processors actions onError'
+    ) &&
     (value['description'] === undefined || knownString(value['description'])) &&
     (value['enabled'] === undefined || typeof value['enabled'] === 'boolean') &&
-    (value['debounceMs'] === undefined || (Number.isSafeInteger(value['debounceMs']) && Number(value['debounceMs']) >= 0)) &&
-    sections.every(({ key }) => value[key] === undefined ||
-      (Array.isArray(value[key]) && (value[key] as unknown[]).every(step => knownStep(step, key))));
+    (value['debounceMs'] === undefined ||
+      (Number.isSafeInteger(value['debounceMs']) && Number(value['debounceMs']) >= 0)) &&
+    sections.every(
+      ({ key }) =>
+        value[key] === undefined ||
+        (Array.isArray(value[key]) && (value[key] as unknown[]).every(step => knownStep(step, key)))
+    )
+  );
 }
 
 export function newStep(type: string): BehaviourObject {
   switch (type) {
-    case 'fetchMetadata': return { type };
-    case 'jsonataTransform': return { type, config: { template: trimFormula } };
-    case 'setValue': return { type, config: { fieldPath: '', fieldPathKind: componentPointer } };
-    case 'setValues': return { type, config: { values: [{ fieldPath: '', fieldPathKind: componentPointer }] } };
-    case 'emitEvent': return { type, config: { fieldId: '', eventType: 'field.value.changed', sourceId: '*' } };
-    case 'runTemplate': return { type, config: { template: '' } };
-    case 'setUIProperty': return { type, config: newSetting() };
-    case 'setUIProperties': return { type, config: { properties: [newSetting()] } };
-    default: throw new Error('Unknown behaviour step');
+    case 'fetchMetadata':
+      return { type };
+    case 'jsonataTransform':
+      return { type, config: { template: trimFormula } };
+    case 'setValue':
+      return { type, config: { fieldPath: '', fieldPathKind: componentPointer } };
+    case 'setValues':
+      return { type, config: { values: [{ fieldPath: '', fieldPathKind: componentPointer }] } };
+    case 'emitEvent':
+      return { type, config: { fieldId: '', eventType: 'field.value.changed', sourceId: '*' } };
+    case 'runTemplate':
+      return { type, config: { template: '' } };
+    case 'setUIProperty':
+      return { type, config: newSetting() };
+    case 'setUIProperties':
+      return { type, config: { properties: [newSetting()] } };
+    default:
+      throw new Error('Unknown behaviour step');
   }
 }
 

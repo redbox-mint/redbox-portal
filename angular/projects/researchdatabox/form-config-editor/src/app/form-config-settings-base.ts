@@ -15,9 +15,15 @@ export abstract class FormConfigSettingsBase {
   @Output() readonly changed = new EventEmitter<void>();
   @Output() readonly validation = new EventEmitter<SettingsError>();
 
-  get definition(): Definition { return this.node.definition; }
-  get config() { return this.definition.component.config ?? {}; }
-  get controls() { return this.item.settings?.controls ?? []; }
+  get definition(): Definition {
+    return this.node.definition;
+  }
+  get config() {
+    return this.definition.component.config ?? {};
+  }
+  get controls() {
+    return this.item.settings?.controls ?? [];
+  }
 
   component(key: string, value: unknown): void {
     this.validation.emit({ key, message: '' });
@@ -32,8 +38,11 @@ export abstract class FormConfigSettingsBase {
   }
 
   get defaultKey(): 'defaultValue' | 'newEntryValue' | undefined {
-    if (!this.item.settings?.defaultAnswer ||
-        (this.definition.model && this.definition.model.class !== this.item.modelClass)) return undefined;
+    if (
+      !this.item.settings?.defaultAnswer ||
+      (this.definition.model && this.definition.model.class !== this.item.modelClass)
+    )
+      return undefined;
     if (this.node.parent && !this.node.siblings) return 'newEntryValue';
     for (let parent = this.node.parent; parent; parent = parent.parent) {
       if (parent.parent && !parent.siblings) return undefined;
@@ -50,7 +59,7 @@ export abstract class FormConfigSettingsBase {
     this.validation.emit({ key: 'default-answer', message: '' });
     if (!key || !this.item.modelClass) return;
     if (value === undefined && !this.definition.model) return;
-    const model = this.definition.model ??= { class: this.item.modelClass };
+    const model = (this.definition.model ??= { class: this.item.modelClass });
     if (this.write(model, key, value)) {
       if (key === 'defaultValue') this.defaultChanged.emit();
       this.changed.emit();

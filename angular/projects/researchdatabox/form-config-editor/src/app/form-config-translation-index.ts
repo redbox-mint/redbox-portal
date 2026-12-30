@@ -4,8 +4,11 @@ export const translationToken = /^@[\w.:-]+$/;
 
 export function visibleTranslation(text: string): string {
   const textOnly = text.replace(/<\/?[a-z][^>]*>|<!--[\s\S]*?-->/gi, ' ').replace(/</g, '&lt;');
-  return (textOnly.includes('&') ? new DOMParser().parseFromString(textOnly, 'text/html').body.textContent ?? '' : textOnly)
-    .replace(/\s+/g, ' ').trim();
+  return (
+    textOnly.includes('&') ? (new DOMParser().parseFromString(textOnly, 'text/html').body.textContent ?? '') : textOnly
+  )
+    .replace(/\s+/g, ' ')
+    .trim();
 }
 
 const fold = (value: string) => value.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
@@ -26,7 +29,11 @@ function leaf(resource: Resource | undefined, key: string): string | undefined {
   return parent && typeof parent === 'object' ? leaf(parent as Resource, parts.slice(1).join('.')) : undefined;
 }
 
-export function translationInResource(resource: Resource | undefined, token: string, exact = false): string | undefined {
+export function translationInResource(
+  resource: Resource | undefined,
+  token: string,
+  exact = false
+): string | undefined {
   return leaf(resource, token) ?? (exact ? undefined : leaf(resource, token.slice(1)));
 }
 
@@ -69,10 +76,12 @@ export function translationIndex(i18n: IndexSource): Promise<TranslationIndex> {
   if (cached && cached.expires > Date.now()) return cached.value;
 
   const value = (async () => {
-    const resources = await Promise.all(source.languages.map(async language => ({
-      language,
-      resource: (!cached ? source.resource(language) : undefined) ?? await i18n.loadTranslationResource(language),
-    })));
+    const resources = await Promise.all(
+      source.languages.map(async language => ({
+        language,
+        resource: (!cached ? source.resource(language) : undefined) ?? (await i18n.loadTranslationResource(language)),
+      }))
+    );
     const byToken = new Map<string, Entry>();
     const prefixed = new Set<string>();
     for (const { language, resource } of resources) {
@@ -112,7 +121,11 @@ export function searchTranslations(index: TranslationIndex | undefined, input: s
   }
   const exact = groups[0].find(entry => entry.language === index.language) ?? groups[0][0];
   if (exact) groups[0] = [exact, ...groups[0].filter(entry => entry !== exact)];
-  return { count: groups.reduce((total, group) => total + group.length, 0), entries: groups.flat().slice(0, 20), exact };
+  return {
+    count: groups.reduce((total, group) => total + group.length, 0),
+    entries: groups.flat().slice(0, 20),
+    exact,
+  };
 }
 
 /** A commit can occur before the lazily loaded search index finishes building. */
@@ -125,7 +138,8 @@ export function exactTranslationKey(i18n: IndexSource, input: string, fallback: 
     for (const key of leaves(resource)) {
       const token = key.startsWith('@') ? key : '@' + key;
       const value = translationInResource(resource, token);
-      if (translationToken.test(token) && value !== undefined && exactText(visibleTranslation(value)) === query) return token;
+      if (translationToken.test(token) && value !== undefined && exactText(visibleTranslation(value)) === query)
+        return token;
     }
   }
   return undefined;

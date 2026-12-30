@@ -12,20 +12,48 @@ import { FieldArrayType } from '@ngx-formly/core';
         @for (child of field.fieldGroup; track child; let i = $index) {
           <span class="rb-admin-chip" [class.app-config-invalid-chip]="child.formControl?.invalid">
             {{ child.formControl?.value }}
-            <button #removeButton type="button" [disabled]="props.disabled" [attr.aria-label]="'admin-config-remove-chip' | i18next: { value: child.formControl?.value }" (click)="remove(i)">×</button>
+            <button
+              #removeButton
+              type="button"
+              [disabled]="props.disabled"
+              [attr.aria-label]="'admin-config-remove-chip' | i18next: { value: child.formControl?.value }"
+              (click)="remove(i)"
+            >
+              ×
+            </button>
           </span>
         }
-        <input #entry type="text" [id]="id + '-add'" [disabled]="!!props.disabled" [attr.aria-invalid]="showError || invalidChip || hasInvalidChildren" [attr.aria-describedby]="id + '-hint' + (showError || hasInvalidChildren ? ' ' + id + '-errors' : '')" [placeholder]="'admin-config-chip-placeholder' | i18next" (input)="draftChanged(entry)" (keydown.enter)="commit($event, entry)" (keydown.comma)="commit($event, entry)" (blur)="commit($event, entry)">
+        <input
+          #entry
+          type="text"
+          [id]="id + '-add'"
+          [disabled]="!!props.disabled"
+          [attr.aria-invalid]="showError || invalidChip || hasInvalidChildren"
+          [attr.aria-describedby]="id + '-hint' + (showError || hasInvalidChildren ? ' ' + id + '-errors' : '')"
+          [placeholder]="'admin-config-chip-placeholder' | i18next"
+          (input)="draftChanged(entry)"
+          (keydown.enter)="commit($event, entry)"
+          (keydown.comma)="commit($event, entry)"
+          (blur)="commit($event, entry)"
+        />
       </div>
-      <p class="rb-admin-hint" [id]="id + '-hint'">{{ (invalidChip ? 'admin-config-chip-invalid' : 'admin-config-chip-hint') | i18next }}</p>
+      <p class="rb-admin-hint" [id]="id + '-hint'">
+        {{ (invalidChip ? 'admin-config-chip-invalid' : 'admin-config-chip-hint') | i18next }}
+      </p>
       <div [id]="id + '-errors'">
-      @if (showError) { <div class="invalid-feedback d-block"><formly-validation-message [field]="field"></formly-validation-message></div> }
-      @for (child of field.fieldGroup; track child) {
-        @if (child.formControl?.invalid) { <div class="text-danger"><formly-validation-message [field]="child"></formly-validation-message></div> }
-      }
+        @if (showError) {
+          <div class="invalid-feedback d-block">
+            <formly-validation-message [field]="field"></formly-validation-message>
+          </div>
+        }
+        @for (child of field.fieldGroup; track child) {
+          @if (child.formControl?.invalid) {
+            <div class="text-danger"><formly-validation-message [field]="child"></formly-validation-message></div>
+          }
+        }
       </div>
     </div>
-  `
+  `,
 })
 export class ChipsTypeComponent extends FieldArrayType implements OnInit, OnDestroy {
   @ViewChild('entry') entry?: ElementRef<HTMLInputElement>;
@@ -53,13 +81,18 @@ export class ChipsTypeComponent extends FieldArrayType implements OnInit, OnDest
 
   draftChanged(input: HTMLInputElement): void {
     const drafts = this.options?.formState?.chipDrafts;
-    if (input.value) drafts?.add(this.field); else drafts?.delete(this.field);
+    if (input.value) drafts?.add(this.field);
+    else drafts?.delete(this.field);
     if (!input.value.trim() && this.invalidChip) this.formControl.updateValueAndValidity();
   }
 
-  get hasInvalidChildren(): boolean { return !!this.field.fieldGroup?.some(child => child.formControl?.invalid); }
+  get hasInvalidChildren(): boolean {
+    return !!this.field.fieldGroup?.some(child => child.formControl?.invalid);
+  }
 
-  get invalidChip(): boolean { return !!this.formControl.errors?.['chip']; }
+  get invalidChip(): boolean {
+    return !!this.formControl.errors?.['chip'];
+  }
 
   commit(event: Event, input: HTMLInputElement): void {
     if (event.type === 'keydown') event.preventDefault();

@@ -17,15 +17,20 @@ describe('Layout help text visibility', () => {
   });
 
   async function render(layout: LayoutClass, config: FieldLayoutConfigFrame) {
-    const { fixture } = await createFormAndWaitForReady({
-      name: 'help-text',
-      componentDefinitions: [{
-        name: 'title',
-        component: { class: 'SimpleInputComponent' },
-        model: { class: 'SimpleInputModel' },
-        layout: { class: layout, config: { label: 'Title', ...config } },
-      }],
-    }, { editMode: true });
+    const { fixture } = await createFormAndWaitForReady(
+      {
+        name: 'help-text',
+        componentDefinitions: [
+          {
+            name: 'title',
+            component: { class: 'SimpleInputComponent' },
+            model: { class: 'SimpleInputModel' },
+            layout: { class: layout, config: { label: 'Title', ...config } },
+          },
+        ],
+      },
+      { editMode: true }
+    );
     // Fails with ExpressionChangedAfterItHasBeenChecked if the initial state is set too late.
     fixture.detectChanges();
     fixture.checkNoChanges();

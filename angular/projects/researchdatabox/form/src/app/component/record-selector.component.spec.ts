@@ -18,7 +18,13 @@ describe('RecordSelectorComponent', () => {
         { oid: 'rec-2', title: 'Beta record' },
       ],
     });
-    recordService.getType.and.resolveTo({ name: 'rdmp', packageType: 'rdmp', searchFilters: [], searchable: true, relatedTo: [] });
+    recordService.getType.and.resolveTo({
+      name: 'rdmp',
+      packageType: 'rdmp',
+      searchFilters: [],
+      searchable: true,
+      relatedTo: [],
+    });
 
     const testBed = await createTestbedModule({
       declarations: {
@@ -48,7 +54,8 @@ describe('RecordSelectorComponent', () => {
     };
     spyOn(translationService, 't').and.callFake((key: string, defaultOrOptions?: any, maybeOptions?: any) => {
       const raw = translationService.translationMap[key] ?? key;
-      const options = maybeOptions ?? (defaultOrOptions && typeof defaultOrOptions === 'object' ? defaultOrOptions : undefined);
+      const options =
+        maybeOptions ?? (defaultOrOptions && typeof defaultOrOptions === 'object' ? defaultOrOptions : undefined);
       if (!options || typeof raw !== 'string') {
         return raw;
       }

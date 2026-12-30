@@ -1,6 +1,19 @@
 import { DecimalPipe, NgTemplateOutlet } from '@angular/common';
-import { afterNextRender, Component, computed, ElementRef, inject, Injector, input, NgZone, OnDestroy, OnInit,
-  output, signal, viewChild } from '@angular/core';
+import {
+  afterNextRender,
+  Component,
+  computed,
+  ElementRef,
+  inject,
+  Injector,
+  input,
+  NgZone,
+  OnDestroy,
+  OnInit,
+  output,
+  signal,
+  viewChild,
+} from '@angular/core';
 import { Subscription, take } from 'rxjs';
 import { AdminDatePipe } from '@researchdatabox/portal-ng-common';
 import { AdminDiscardDialogComponent } from '@researchdatabox/portal-ng-common';
@@ -9,8 +22,15 @@ import { I18NextPipe } from '@researchdatabox/portal-ng-common';
 import { FigshareAdminApiService, figshareAdminError } from './figshare-admin-api.service';
 import { CorrectionDetails, fileSize } from './figshare-admin-actions';
 import { FigshareAdminPendingService, PendingCorrection } from './figshare-admin-pending.service';
-import { FigshareAcknowledgement, FigshareApplied, FigshareArgument, FigshareInspection, FigshareOutcome,
-  FigsharePreview, FigsharePreviewInput } from '@researchdatabox/portal-ng-common';
+import {
+  FigshareAcknowledgement,
+  FigshareApplied,
+  FigshareArgument,
+  FigshareInspection,
+  FigshareOutcome,
+  FigsharePreview,
+  FigsharePreviewInput,
+} from '@researchdatabox/portal-ng-common';
 
 type Failure = ReturnType<typeof figshareAdminError>;
 type Phase = 'details' | 'previewing' | 'review' | 'applying' | 'checking' | 'pending';
@@ -20,7 +40,7 @@ type Phase = 'details' | 'previewing' | 'review' | 'applying' | 'checking' | 'pe
   standalone: true,
   imports: [DecimalPipe, NgTemplateOutlet, AdminDatePipe, AdminDiscardDialogComponent, I18NextPipe],
   templateUrl: './figshare-admin-review.component.html',
-  styleUrl: './figshare-admin-review.component.scss'
+  styleUrl: './figshare-admin-review.component.scss',
 })
 export class FigshareAdminReviewComponent implements OnInit, OnDestroy {
   readonly portal = input.required<string>();
@@ -102,11 +122,12 @@ export class FigshareAdminReviewComponent implements OnInit, OnDestroy {
   }
 
   protected get missingItems() {
-    const items: string[] = this.missingArguments.map(key => key === 'articleId' ? 'article' : 'owner');
+    const items: string[] = this.missingArguments.map(key => (key === 'articleId' ? 'article' : 'owner'));
     if (this.missingAcknowledgement) items.push('ack');
     if (!this.validReason) items.push('reason');
-    return new Intl.ListFormat(this.translations.getCurrentLanguage?.() || 'en')
-      .format(items.map(item => String(this.translations.t('figshare-admin-review-input-' + item))));
+    return new Intl.ListFormat(this.translations.getCurrentLanguage?.() || 'en').format(
+      items.map(item => String(this.translations.t('figshare-admin-review-input-' + item)))
+    );
   }
 
   protected get missingAcknowledgement() {
@@ -122,7 +143,9 @@ export class FigshareAdminReviewComponent implements OnInit, OnDestroy {
   }
 
   protected get needsInput() {
-    return this.refreshRequired() || !this.validReason || this.missingArguments.length > 0 || this.missingAcknowledgement;
+    return (
+      this.refreshRequired() || !this.validReason || this.missingArguments.length > 0 || this.missingAcknowledgement
+    );
   }
 
   protected get ready() {
@@ -139,7 +162,12 @@ export class FigshareAdminReviewComponent implements OnInit, OnDestroy {
   }
 
   hasDraft() {
-    return !!this.review() || !!this.reason || Object.values(this.fields).some(Boolean) || !!Object.keys(this.confirmations).length;
+    return (
+      !!this.review() ||
+      !!this.reason ||
+      Object.values(this.fields).some(Boolean) ||
+      !!Object.keys(this.confirmations).length
+    );
   }
 
   confirmDiscard(leave: () => void) {
@@ -160,26 +188,30 @@ export class FigshareAdminReviewComponent implements OnInit, OnDestroy {
     this.failure.set(null);
     this.previewing.emit();
     this.phase.set('previewing');
-    this.previewRequest = this.api.preview(data.summary.oid, this.details(), {
-      snapshot: data.snapshot, reason: this.reason.trim(),
-      arguments: file ? { receiptRef: file.receiptRef, fileId: file.fileId } : { ...this.fields },
-      acknowledgements: { ...this.confirmations }
-    }).pipe(take(1)).subscribe({
-      next: result => {
-        this.review.set(result);
-        this.phase.set('review');
-        this.focus();
-        this.watchExpiry(Date.parse(result.expiresAt));
-      },
-      error: err => {
-        const failure = figshareAdminError(err, undefined, this.details().action);
-        if (failure.invalidate) return this.refused.emit({ ...failure, refused: false });
-        this.phase.set('details');
-        this.markField(failure);
-        this.failure.set(failure);
-        this.focus(true);
-      }
-    });
+    this.previewRequest = this.api
+      .preview(data.summary.oid, this.details(), {
+        snapshot: data.snapshot,
+        reason: this.reason.trim(),
+        arguments: file ? { receiptRef: file.receiptRef, fileId: file.fileId } : { ...this.fields },
+        acknowledgements: { ...this.confirmations },
+      })
+      .pipe(take(1))
+      .subscribe({
+        next: result => {
+          this.review.set(result);
+          this.phase.set('review');
+          this.focus();
+          this.watchExpiry(Date.parse(result.expiresAt));
+        },
+        error: err => {
+          const failure = figshareAdminError(err, undefined, this.details().action);
+          if (failure.invalidate) return this.refused.emit({ ...failure, refused: false });
+          this.phase.set('details');
+          this.markField(failure);
+          this.failure.set(failure);
+          this.focus(true);
+        },
+      });
     this.requests.add(this.previewRequest);
   }
 
@@ -188,8 +220,10 @@ export class FigshareAdminReviewComponent implements OnInit, OnDestroy {
     if (!Number.isFinite(left) || left <= 0) return this.refused.emit(figshareAdminError(null, 'preview_expired'));
     this.expiresSoon.set(left <= 120000);
     this.zone.runOutsideAngular(() => {
-      this.timer = setTimeout(() => this.zone.run(() => this.watchExpiry(expires)),
-        this.expiresSoon() ? left : left - 120000);
+      this.timer = setTimeout(
+        () => this.zone.run(() => this.watchExpiry(expires)),
+        this.expiresSoon() ? left : left - 120000
+      );
     });
   }
 
@@ -207,46 +241,67 @@ export class FigshareAdminReviewComponent implements OnInit, OnDestroy {
     const review = this.review();
     if (this.dirty() || this.phase() !== 'review' || this.discard() || !review) return;
     clearTimeout(this.timer);
-    if (Date.now() >= Date.parse(review.expiresAt)) return this.refused.emit(figshareAdminError(null, 'preview_expired'));
+    if (Date.now() >= Date.parse(review.expiresAt))
+      return this.refused.emit(figshareAdminError(null, 'preview_expired'));
     // Consume the review synchronously, before any request. Only outcome lookup may reuse the ID.
     this.submission = { actor: review.actor, action: review.action, previewId: review.previewId };
     this.pending.remember(this.portal(), review.target.oid, this.submission);
     this.review.set(null);
     this.phase.set('applying');
-    this.requests.add(this.api.apply(review.target.oid, review.previewId, this.details()).pipe(take(1)).subscribe({
-      next: result => this.resolve(result),
-      error: err => {
-        const failure = figshareAdminError(err, undefined, this.details().action);
-        if (failure.refused) {
-          this.finish();
-          // Apply returns unresolved if access is lost during recovery after a possible write.
-          if (failure.status === 403 && err.error?.errors?.[0]?.code === 'forbidden_role') {
-            failure.key = 'figshare-admin-apply-forbidden';
-          }
-          this.reject(failure);
-        } else this.checkOutcome();
-      }
-    }));
+    this.requests.add(
+      this.api
+        .apply(review.target.oid, review.previewId, this.details())
+        .pipe(take(1))
+        .subscribe({
+          next: result => this.resolve(result),
+          error: err => {
+            const failure = figshareAdminError(err, undefined, this.details().action);
+            if (failure.refused) {
+              this.finish();
+              // Apply returns unresolved if access is lost during recovery after a possible write.
+              if (failure.status === 403 && err.error?.errors?.[0]?.code === 'forbidden_role') {
+                failure.key = 'figshare-admin-apply-forbidden';
+              }
+              this.reject(failure);
+            } else this.checkOutcome();
+          },
+        })
+    );
   }
 
   protected checkOutcome() {
     if (!this.submission || this.requests.closed || this.phase() === 'checking') return;
     this.phase.set('checking');
     this.failure.set(null);
-    this.requests.add(this.api.outcome(this.inspection().summary.oid, this.submission.previewId, this.details()).pipe(take(1)).subscribe({
-      next: result => this.resolve(result),
-      // A failed lookup says nothing about the write. Keep its reference private until access is verified.
-      error: () => this.unresolved()
-    }));
+    this.requests.add(
+      this.api
+        .outcome(this.inspection().summary.oid, this.submission.previewId, this.details())
+        .pipe(take(1))
+        .subscribe({
+          next: result => this.resolve(result),
+          // A failed lookup says nothing about the write. Keep its reference private until access is verified.
+          error: () => this.unresolved(),
+        })
+    );
   }
 
   fieldForError(key: string) {
     const fields = this.details().fields;
-    if (fields.includes('ownerId') && ['figshare-admin-error-owner-account', 'figshare-admin-block-owner-required'].includes(key)) {
+    if (
+      fields.includes('ownerId') &&
+      ['figshare-admin-error-owner-account', 'figshare-admin-block-owner-required'].includes(key)
+    ) {
       return 'ownerId';
     }
-    if (fields.includes('articleId') && ['figshare-admin-block-duplicate-binding', 'figshare-admin-error-same-article',
-      'figshare-admin-binding-inaccessible'].includes(key)) return 'articleId';
+    if (
+      fields.includes('articleId') &&
+      [
+        'figshare-admin-block-duplicate-binding',
+        'figshare-admin-error-same-article',
+        'figshare-admin-binding-inaccessible',
+      ].includes(key)
+    )
+      return 'articleId';
     return null;
   }
 
@@ -272,7 +327,12 @@ export class FigshareAdminReviewComponent implements OnInit, OnDestroy {
   }
 
   private unresolved(correlationId: string | null = null) {
-    this.refused.emit({ ...figshareAdminError(null), key: 'figshare-admin-review-unresolved', invalidate: true, correlationId });
+    this.refused.emit({
+      ...figshareAdminError(null),
+      key: 'figshare-admin-review-unresolved',
+      invalidate: true,
+      correlationId,
+    });
   }
 
   private finish() {
@@ -283,10 +343,14 @@ export class FigshareAdminReviewComponent implements OnInit, OnDestroy {
   private resolve(result: FigshareOutcome) {
     if (result.state !== 'pending' && result.state !== 'unresolved') this.finish();
     switch (result.state) {
-      case 'applied': return this.applied.emit(result);
-      case 'expired': return this.refused.emit(figshareAdminError(null, 'preview_expired'));
-      case 'rejected': return this.reject(figshareAdminError(null, result.code, this.details().action));
-      case 'unresolved': return this.unresolved(this.submission?.previewId);
+      case 'applied':
+        return this.applied.emit(result);
+      case 'expired':
+        return this.refused.emit(figshareAdminError(null, 'preview_expired'));
+      case 'rejected':
+        return this.reject(figshareAdminError(null, result.code, this.details().action));
+      case 'unresolved':
+        return this.unresolved(this.submission?.previewId);
       case 'pending':
         this.phase.set('pending');
         this.focus(true);

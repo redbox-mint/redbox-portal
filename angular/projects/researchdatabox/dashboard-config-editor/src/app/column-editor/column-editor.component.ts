@@ -29,23 +29,28 @@ import { DashboardFieldCatalogue, DashboardRowConfig } from '../dashboard-config
           <div class="rb-admin-form-section-body">
             <div class="rb-admin-form-grid">
               <div>
-                <label [for]="pickerId">{{ 'admin-dashboard-record-field' | i18next }}</label
-                ><dashboard-field-picker
+                <label [for]="pickerId">{{ 'admin-dashboard-record-field' | i18next }}</label><dashboard-field-picker
                   [inputId]="pickerId"
                   [catalogue]="catalogue"
                   [(value)]="newField"
                 ></dashboard-field-picker>
               </div>
               <div>
-                <label [for]="pickerId + '-title'">{{ 'admin-dashboard-heading' | i18next }}</label
-                ><input [id]="pickerId + '-title'" class="form-control" [(ngModel)]="newTitle" />
+                <label [for]="pickerId + '-title'">{{ 'admin-dashboard-heading' | i18next }}</label><input
+                  [id]="pickerId + '-title'"
+                  class="form-control"
+                  [(ngModel)]="newTitle"
+                />
               </div>
             </div>
             <p class="rb-admin-hint">{{ 'admin-dashboard-add-help' | i18next }}</p>
             <div class="rb-admin-page-actions">
               <button type="button" class="btn btn-outline-secondary btn-sm" (click)="adding = false">
-                {{ 'admin-dashboard-cancel' | i18next }}</button
-              ><button type="button" class="btn btn-primary btn-sm" (click)="addColumn()">
+                {{ 'admin-dashboard-cancel' | i18next }}</button><button
+                type="button"
+                class="btn btn-primary btn-sm"
+                (click)="addColumn()"
+              >
                 {{ 'admin-dashboard-add-column' | i18next }}
               </button>
             </div>
@@ -108,7 +113,14 @@ import { DashboardFieldCatalogue, DashboardRowConfig } from '../dashboard-config
                     </button>
                   </td>
                   <td>
-                    <code [title]="col.variable || ''">@for (part of (col.variable || '—').split('.'); track $index) {@if ($index) {.<wbr />}{{ part }}}</code>
+                    <code [title]="col.variable || ''">
+                      @for (part of (col.variable || '—').split('.'); track $index) {
+                        @if ($index) {
+                          .<wbr />
+                        }
+                        {{ part }}
+                      }
+                    </code>
                   </td>
                   <td>
                     {{ col.initialSort || '—' }}
@@ -129,8 +141,7 @@ import { DashboardFieldCatalogue, DashboardRowConfig } from '../dashboard-config
                         [attr.aria-expanded]="selectedColumn === col"
                         (click)="selectColumn(col)"
                       >
-                        {{ 'admin-dashboard-edit' | i18next }}</button
-                      ><button
+                        {{ 'admin-dashboard-edit' | i18next }}</button><button
                         type="button"
                         class="btn btn-outline-danger btn-sm rb-admin-row-action"
                         [title]="

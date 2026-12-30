@@ -6,7 +6,8 @@ describe('AdminTabsDirective', () => {
   let directive: AdminTabsDirective;
   beforeEach(() => {
     host = document.createElement('div');
-    host.innerHTML = '<button role="tab">One</button><button role="tab" disabled>Disabled</button><button role="tab"><span>Three</span></button>';
+    host.innerHTML =
+      '<button role="tab">One</button><button role="tab" disabled>Disabled</button><button role="tab"><span>Three</span></button>';
     document.body.append(host);
     directive = new AdminTabsDirective(new ElementRef(host));
     host.addEventListener('keydown', event => directive.onKeydown(event));

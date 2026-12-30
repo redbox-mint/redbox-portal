@@ -10,10 +10,18 @@ import type { Definition } from './form-config-draft';
   templateUrl: './form-config-layout-settings.component.html',
 })
 export class FormConfigLayoutSettings extends FormConfigSettingsBase {
-  get tabs() { return this.config.tabs?.filter(tab => tab.component.class === 'TabContentComponent') ?? []; }
-  get selectedTabs() { return this.tabs.filter(tab => tab.component.config?.['selected'] === true); }
-  get selectedTab() { return this.selectedTabs.at(-1); }
-  get repeatable() { return this.item.componentClass === 'RepeatableComponent'; }
+  get tabs() {
+    return this.config.tabs?.filter(tab => tab.component.class === 'TabContentComponent') ?? [];
+  }
+  get selectedTabs() {
+    return this.tabs.filter(tab => tab.component.config?.['selected'] === true);
+  }
+  get selectedTab() {
+    return this.selectedTabs.at(-1);
+  }
+  get repeatable() {
+    return this.item.componentClass === 'RepeatableComponent';
+  }
 
   selectTab(value: string): void {
     const selected = value ? this.tabs[Number(value) - 1] : undefined;
@@ -25,7 +33,12 @@ export class FormConfigLayoutSettings extends FormConfigSettingsBase {
   }
 
   tabLabel(tab: Definition, index: number): string {
-    const token = tab.layout?.config?.buttonLabel ?? tab.layout?.config?.label ?? tab.component.config?.label ?? tab.name ?? 'Tab ' + (index + 1);
+    const token =
+      tab.layout?.config?.buttonLabel ??
+      tab.layout?.config?.label ??
+      tab.component.config?.label ??
+      tab.name ??
+      'Tab ' + (index + 1);
     return this.translations[token] ?? token;
   }
 }

@@ -1,15 +1,41 @@
-import { candidatesForRule, deleteTreeAnswer, deleteTreeQuestion, editableTreeRule, moveTreeItem, QuestionTreeDraft, rewriteTreeRule,
-  type TreeRule } from './form-config-question-tree-edit';
-import { applyTreeConfiguration, defaultTreeReferenceAction, treeReferences } from './form-config-question-tree-references';
+import {
+  candidatesForRule,
+  deleteTreeAnswer,
+  deleteTreeQuestion,
+  editableTreeRule,
+  moveTreeItem,
+  QuestionTreeDraft,
+  rewriteTreeRule,
+  type TreeRule,
+} from './form-config-question-tree-edit';
+import {
+  applyTreeConfiguration,
+  defaultTreeReferenceAction,
+  treeReferences,
+} from './form-config-question-tree-references';
 import { TestBed } from '@angular/core/testing';
 import { FormConfigQuestionTreeDialog } from './form-config-question-tree-dialog.component';
 import {
-  calculateQuestionTreeOutcomeInfo, isQuestionTreeQuestionActivated, nothingLogger, QuestionTreeHelper,
+  calculateQuestionTreeOutcomeInfo,
+  isQuestionTreeQuestionActivated,
+  nothingLogger,
+  QuestionTreeHelper,
   type QuestionTreeQuestion,
 } from '@researchdatabox/sails-ng-common';
-import { inspectQuestionTree, questionTreeBindings, simulateQuestionTree, type QuestionTreeAnswer } from './form-config-question-tree';
+import {
+  inspectQuestionTree,
+  questionTreeBindings,
+  simulateQuestionTree,
+  type QuestionTreeAnswer,
+} from './form-config-question-tree';
 import { layoutQuestionTree, treeBranches, treeNodeHeight, treeNodeWidth } from './form-config-question-tree-layout';
-import { compileTreeCondition, followUpRule, endTreeSentence, treeAnyCondition, treeConditionSentence } from './form-config-question-tree-rule';
+import {
+  compileTreeCondition,
+  followUpRule,
+  endTreeSentence,
+  treeAnyCondition,
+  treeConditionSentence,
+} from './form-config-question-tree-rule';
 import { outline, type Definition } from './form-config-draft';
 import jcu from './question-tree-jcu.fixture.json';
 
@@ -18,22 +44,35 @@ const question = (index: number, rules: QuestionTreeQuestion['rules'] = { op: 't
   label: 'Prompt ' + index,
   answersMin: 1,
   answersMax: index === 1 || index === 9 ? 2 : 1,
-  answers: [{ value: 'yes', label: 'Yes' }, { value: 'no', label: 'No' }],
+  answers: [
+    { value: 'yes', label: 'Yes' },
+    { value: 'no', label: 'No' },
+  ],
   rules,
 });
 
 function sample() {
-  const questions = Array.from({ length: 32 }, (_, index) => question(index,
-    index === 0 ? { op: 'true' } : {
-      op: 'in', q: 'question-' + (index < 10 ? index - 1 : 9 + Math.floor((index - 10) / 8)),
-      a: [index < 10 || index % 2 ? 'yes' : 'no'],
-    }));
+  const questions = Array.from({ length: 32 }, (_, index) =>
+    question(
+      index,
+      index === 0
+        ? { op: 'true' }
+        : {
+            op: 'in',
+            q: 'question-' + (index < 10 ? index - 1 : 9 + Math.floor((index - 10) / 8)),
+            a: [index < 10 || index % 2 ? 'yes' : 'no'],
+          }
+    )
+  );
   questions[0].answers[1].outcome = 'none';
   questions[0].answers[1].meta = { tag: 'unsensitive' };
   questions[12].answers[0].outcome = 'sensitive';
   return {
     questions,
-    availableOutcomes: [{ value: 'none', label: 'No classification' }, { value: 'sensitive', label: 'Sensitive' }],
+    availableOutcomes: [
+      { value: 'none', label: 'No classification' },
+      { value: 'sensitive', label: 'Sensitive' },
+    ],
     availableMeta: { tag: { unsensitive: 'No sensitivity' } },
   };
 }
@@ -43,18 +82,36 @@ describe('Question-tree inspection', () => {
     const config = sample();
     delete config.questions[0].label;
     const tree = inspectQuestionTree(config, 'classification', (key, fallback) =>
-      key === '@classification-item-question-0-label' ? 'Translated prompt' : fallback);
+      key === '@classification-item-question-0-label' ? 'Translated prompt' : fallback
+    );
     expect(tree.questions[0].prompt).toBe('Translated prompt');
     expect(tree.questions[1].prompt).toBe('Prompt 1');
     const definition = (name: string, expressions?: Definition['expressions']): Definition => ({
-      name, expressions, component: { class: 'SimpleInputComponent' },
+      name,
+      expressions,
+      component: { class: 'SimpleInputComponent' },
     });
-    const [node] = outline([definition('classification'), definition('result', [{
-      name: 'Outcome', config: { template: 'formData.classification.`questiontree-outcome-info`.outcome' },
-    }])]);
-    const bindings = questionTreeBindings(node, [{ class: 'jsonata-expression', config: {
-      expression: '($blank := ""; $.`classification`.`question-1`)',
-    } }], tree);
+    const [node] = outline([
+      definition('classification'),
+      definition('result', [
+        {
+          name: 'Outcome',
+          config: { template: 'formData.classification.`questiontree-outcome-info`.outcome' },
+        },
+      ]),
+    ]);
+    const bindings = questionTreeBindings(
+      node,
+      [
+        {
+          class: 'jsonata-expression',
+          config: {
+            expression: '($blank := ""; $.`classification`.`question-1`)',
+          },
+        },
+      ],
+      tree
+    );
     expect(bindings.map(binding => binding.matches)).toEqual([['questiontree-outcome-info'], ['question-1']]);
   });
 
@@ -68,9 +125,15 @@ describe('Question-tree inspection', () => {
     config.questions.push(question(31));
     const shared = new QuestionTreeHelper(nothingLogger);
     const aggregate = shared.validateQuestions(config.questions);
-    const expected = config.questions.flatMap((item, index) => shared.validateQuestion(
-      item, index, config.availableOutcomes.map(value => value.value), config.availableMeta, aggregate.questionAnswerValuesMap,
-    ));
+    const expected = config.questions.flatMap((item, index) =>
+      shared.validateQuestion(
+        item,
+        index,
+        config.availableOutcomes.map(value => value.value),
+        config.availableMeta,
+        aggregate.questionAnswerValuesMap
+      )
+    );
     const tree = inspectQuestionTree(config, 'classification', (_, fallback) => fallback);
     expect(tree.errors.length).toBe(aggregate.errors.length + expected.length);
     expect(tree.questions[0].issues[0]).toContain('loop');
@@ -89,8 +152,14 @@ describe('Question-tree inspection', () => {
         expect(result).toEqual(layoutQuestionTree(tree.questions, tree.edges, direction));
         expect(result.nodes.length).toBe(32);
         for (const [index, position] of result.nodes.entries()) {
-          expect(result.nodes.slice(index + 1).some(other =>
-            Math.abs(position.x - other.x) < treeNodeWidth && Math.abs(position.y - other.y) < treeNodeHeight)).toBeFalse();
+          expect(
+            result.nodes
+              .slice(index + 1)
+              .some(
+                other =>
+                  Math.abs(position.x - other.x) < treeNodeWidth && Math.abs(position.y - other.y) < treeNodeHeight
+              )
+          ).toBeFalse();
         }
       }
     };
@@ -110,14 +179,22 @@ describe('Question-tree inspection', () => {
   it('matches runtime activation and payload for a parallel branch and clears answers from deactivated questions', () => {
     const config = sample();
     const tree = inspectQuestionTree(config, 'classification', (_, fallback) => fallback);
-    const answers = new Map<number, QuestionTreeAnswer>([[0, 'yes'], [1, ['yes', 'no']]]);
+    const answers = new Map<number, QuestionTreeAnswer>([
+      [0, 'yes'],
+      [1, ['yes', 'no']],
+    ]);
     for (let index = 2; index < 9; index++) answers.set(index, 'yes');
     answers.set(9, ['yes', 'no']);
     answers.set(12, 'yes');
     const data = Object.fromEntries([...answers].map(([index, value]) => [config.questions[index].id, value]));
     const current = simulateQuestionTree(tree, answers);
-    expect(current.active).toEqual(new Set(config.questions.flatMap(({ id }, index) =>
-      isQuestionTreeQuestionActivated(id, config.questions, data) ? [index] : [])));
+    expect(current.active).toEqual(
+      new Set(
+        config.questions.flatMap(({ id }, index) =>
+          isQuestionTreeQuestionActivated(id, config.questions, data) ? [index] : []
+        )
+      )
+    );
     expect(current.outcome).toEqual(calculateQuestionTreeOutcomeInfo(config, data));
     expect(current.outcome?.outcome.value).toBe('sensitive');
     answers.set(0, 'no');
@@ -140,8 +217,12 @@ describe('Question-tree flow builder', () => {
   });
 
   const jcuTree = inspectQuestionTree(jcu, 'jcu-rdmp-data-classification', (key, fallback) =>
-    key.endsWith('-published-or-public-data-yes-label') ? 'Public' :
-      key.endsWith('-published-or-public-data-no-label') ? 'Non Public' : fallback);
+    key.endsWith('-published-or-public-data-yes-label')
+      ? 'Public'
+      : key.endsWith('-published-or-public-data-no-label')
+        ? 'Non Public'
+        : fallback
+  );
 
   function openDialog(selected?: number, tree = jcuTree, tab: 'flow' | 'simulate' = 'flow') {
     TestBed.configureTestingModule({ imports: [FormConfigQuestionTreeDialog] });
@@ -150,8 +231,11 @@ describe('Question-tree flow builder', () => {
     dialog.show(tree, 'JCU classification', tab, selected, () => {});
     const modal = fixture.nativeElement.querySelector('dialog') as HTMLDialogElement;
     const live = modal.querySelector('[role="status"]')!;
-    const button = (name: string) => [...modal.querySelectorAll('button')].find(element =>
-      !element.closest('[hidden]') && (element.getAttribute('aria-label') || element.textContent?.trim()) === name)!;
+    const button = (name: string) =>
+      [...modal.querySelectorAll('button')].find(
+        element =>
+          !element.closest('[hidden]') && (element.getAttribute('aria-label') || element.textContent?.trim()) === name
+      )!;
     return { fixture, dialog, modal, live, button };
   }
 
@@ -178,7 +262,8 @@ describe('Question-tree flow builder', () => {
       observer.observe(live, { childList: true, subtree: true, characterData: true });
       for (let repeat = 0; repeat < 2; repeat++) {
         button(name).click();
-        const scale = modal.querySelector('[aria-label="Diagram zoom"] span')?.textContent?.trim().replace('%', '') ?? '';
+        const scale =
+          modal.querySelector('[aria-label="Diagram zoom"] span')?.textContent?.trim().replace('%', '') ?? '';
         expect(live.textContent).toBe(message.replace('%', scale));
         fixture.detectChanges();
         expect(observer.takeRecords().length).toBe(1);
@@ -197,7 +282,9 @@ describe('Question-tree flow builder', () => {
       const last = open ? [...details.querySelectorAll('button')].at(-1)! : details.querySelector('summary')!;
       const first = button('Close builder');
       first.focus();
-      first.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', shiftKey: true, bubbles: true, cancelable: true }));
+      first.dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'Tab', shiftKey: true, bubbles: true, cancelable: true })
+      );
       expect(document.activeElement).toBe(last);
       last.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true }));
       expect(document.activeElement).toBe(first);
@@ -248,16 +335,81 @@ describe('Question-tree flow builder', () => {
   const domainValues = jcuTree.questions[9].answers.slice(0, 8).map(answer => answer.value);
   const jcuPaths: Array<{ name: string; answers: Array<[number, QuestionTreeAnswer]>; count?: number }> = [
     { name: 'no classification', answers: [[1, 'no']], count: 1 },
-    { name: 'Public', answers: [[1, 'yes'], [2, ['yes']]] },
-    { name: 'Public release', answers: [[1, 'yes'], [2, ['yes']], [3, 'no'], [9, 'yes']] },
-    { name: 'Public personal information', answers: [[1, 'yes'], [2, ['yes']], [3, 'yes'], [4, 'yes'], [5, 'no']] },
-    { name: 'Non Public', answers: [[1, 'yes'], [2, ['no']]] },
-    { name: 'both Q2 choices', answers: [[1, 'yes'], [2, ['yes', 'no']]], count: 4 },
-    { name: 'ecology, sanctions and SSBA', answers: [[1, 'yes'], [2, ['yes', 'no']],
-      [10, [domainValues[2], domainValues[3], domainValues[5]]], [20, 'no'], [21, 'yes'], [22, 'yes'], [29, 'no']] },
-    { name: 'all eight Q10 domains', answers: [[1, 'yes'], [2, ['no']], [10, domainValues]] },
-    { name: 'the 14-question review path', count: 14, answers: [[1, 'yes'], [2, ['yes']], [3, 'no'], [9, 'yes'],
-      [2, ['no']], [10, domainValues], [11, 'yes'], [12, 'yes']] },
+    {
+      name: 'Public',
+      answers: [
+        [1, 'yes'],
+        [2, ['yes']],
+      ],
+    },
+    {
+      name: 'Public release',
+      answers: [
+        [1, 'yes'],
+        [2, ['yes']],
+        [3, 'no'],
+        [9, 'yes'],
+      ],
+    },
+    {
+      name: 'Public personal information',
+      answers: [
+        [1, 'yes'],
+        [2, ['yes']],
+        [3, 'yes'],
+        [4, 'yes'],
+        [5, 'no'],
+      ],
+    },
+    {
+      name: 'Non Public',
+      answers: [
+        [1, 'yes'],
+        [2, ['no']],
+      ],
+    },
+    {
+      name: 'both Q2 choices',
+      answers: [
+        [1, 'yes'],
+        [2, ['yes', 'no']],
+      ],
+      count: 4,
+    },
+    {
+      name: 'ecology, sanctions and SSBA',
+      answers: [
+        [1, 'yes'],
+        [2, ['yes', 'no']],
+        [10, [domainValues[2], domainValues[3], domainValues[5]]],
+        [20, 'no'],
+        [21, 'yes'],
+        [22, 'yes'],
+        [29, 'no'],
+      ],
+    },
+    {
+      name: 'all eight Q10 domains',
+      answers: [
+        [1, 'yes'],
+        [2, ['no']],
+        [10, domainValues],
+      ],
+    },
+    {
+      name: 'the 14-question review path',
+      count: 14,
+      answers: [
+        [1, 'yes'],
+        [2, ['yes']],
+        [3, 'no'],
+        [9, 'yes'],
+        [2, ['no']],
+        [10, domainValues],
+        [11, 'yes'],
+        [12, 'yes'],
+      ],
+    },
   ];
 
   for (const { name, answers, count } of jcuPaths) {
@@ -269,8 +421,10 @@ describe('Question-tree flow builder', () => {
       dialog.orient('right');
       dialog.branchFocus(0);
       dialog.chooseTab('simulate');
-      const rendered = (selector: string) => [...fixture.nativeElement.querySelectorAll(selector)]
-        .map(node => Number((node as Element).id.replace('qt-node-', ''))).sort((a, b) => a - b);
+      const rendered = (selector: string) =>
+        [...fixture.nativeElement.querySelectorAll(selector)]
+          .map(node => Number((node as Element).id.replace('qt-node-', '')))
+          .sort((a, b) => a - b);
       const data: Record<string, QuestionTreeAnswer> = {};
       for (const [number, selections] of answers) {
         const question = jcuTree.questions[number - 1];
@@ -278,8 +432,9 @@ describe('Question-tree flow builder', () => {
         const previous = data[question.definition.id];
         data[question.definition.id] = Array.isArray(selections) ? [previous ?? [], selections].flat() : selections;
       }
-      const active = jcuTree.questions.filter(question =>
-        isQuestionTreeQuestionActivated(question.definition.id, jcuTree.runtime.questions!, data)).map(question => question.index);
+      const active = jcuTree.questions
+        .filter(question => isQuestionTreeQuestionActivated(question.definition.id, jcuTree.runtime.questions!, data))
+        .map(question => question.index);
       if (count !== undefined) expect(active.length).toBe(count);
       expect([...dialog.simulation.active]).toEqual(active);
       expect(dialog.simulation.outcome).toEqual(calculateQuestionTreeOutcomeInfo(jcuTree.runtime, data));
@@ -305,24 +460,34 @@ describe('Question-tree flow builder', () => {
 });
 
 describe('Question-tree draft editing', () => {
-  const resolve = (key: string, fallback: string) => key.endsWith('question-0-label') ? 'Translated prompt' : fallback;
+  const resolve = (key: string, fallback: string) =>
+    key.endsWith('question-0-label') ? 'Translated prompt' : fallback;
 
   it('inherits the deleted parent’s activation rule in every reference while keeping the other conditions', () => {
     const root = { ...question(0), answersMax: 2 };
     const parent = question(1, { op: 'in', q: root.id, a: ['yes'] });
-    const child = question(2, { op: 'and', args: [
-      { op: 'in', q: parent.id, a: ['yes'] },
-      { op: 'or', args: [{ op: 'notin', q: parent.id, a: ['no'] }, { op: 'only', q: root.id, a: ['no'] }] },
-    ] });
+    const child = question(2, {
+      op: 'and',
+      args: [
+        { op: 'in', q: parent.id, a: ['yes'] },
+        {
+          op: 'or',
+          args: [
+            { op: 'notin', q: parent.id, a: ['no'] },
+            { op: 'only', q: root.id, a: ['no'] },
+          ],
+        },
+      ],
+    });
     const grandchild = question(3, { op: 'in', q: child.id, a: ['yes'] });
     const source = { questions: [root, parent, child, grandchild] };
     const copy = new QuestionTreeDraft(source, 'tree', resolve);
     const inherited = deleteTreeQuestion(copy.config, copy.inspect(), 1, 'keep');
     expect(inherited.rewritten).toEqual(new Set([2]));
-    expect(inherited.config.questions?.[1].rules).toEqual({ op: 'and', args: [
-      parent.rules,
-      { op: 'or', args: [parent.rules, { op: 'only', q: root.id, a: ['no'] }] },
-    ] });
+    expect(inherited.config.questions?.[1].rules).toEqual({
+      op: 'and',
+      args: [parent.rules, { op: 'or', args: [parent.rules, { op: 'only', q: root.id, a: ['no'] }] }],
+    });
     expect(isQuestionTreeQuestionActivated(child.id, inherited.config.questions!, { [root.id]: ['yes'] })).toBeTrue();
     expect(isQuestionTreeQuestionActivated(child.id, inherited.config.questions!, { [root.id]: ['no'] })).toBeFalse();
     expect(copy.config).toEqual(source);
@@ -345,19 +510,34 @@ describe('Question-tree draft editing', () => {
     expect(copy.questions[0].labelKey).toBe('@tree-name-item-question-0-label');
     const definitions: Definition[] = [
       { name: 'tree-name', component: { class: 'QuestionTreeComponent', config: copy.source } },
-      { name: 'result', component: { class: 'SimpleInputComponent' },
-        expressions: [{ name: 'Read response', config: { template: 'formData.`tree-name`.`question-0`' } }] },
+      {
+        name: 'result',
+        component: { class: 'SimpleInputComponent' },
+        expressions: [{ name: 'Read response', config: { template: 'formData.`tree-name`.`question-0`' } }],
+      },
     ];
     const safe = '($answer := $trim($string($.`tree-name`.`question-0` ?: "")); $answer = "yes")';
     const uncertain = '$lookup($.`tree-name`, "question-0")';
-    const form = { name: 'sample', componentDefinitions: definitions, validators: [
-      { class: 'jsonata-expression', config: { expression: safe }, targetField: { dataModel: ['tree-name', 'question-0'] } },
-      { class: 'jsonata-expression', config: { expression: uncertain } },
-    ] };
+    const form = {
+      name: 'sample',
+      componentDefinitions: definitions,
+      validators: [
+        {
+          class: 'jsonata-expression',
+          config: { expression: safe },
+          targetField: { dataModel: ['tree-name', 'question-0'] },
+        },
+        { class: 'jsonata-expression', config: { expression: uncertain } },
+      ],
+    };
     const original = structuredClone(form);
     const [node] = outline(definitions);
     const references = treeReferences(form, node, copy.questionChanges(), location => location.label);
-    expect(references.map(reference => [!!reference.updated, reference.warning])).toEqual([[true, false], [false, true], [true, false]]);
+    expect(references.map(reference => [!!reference.updated, reference.warning])).toEqual([
+      [true, false],
+      [false, true],
+      [true, false],
+    ]);
     const undo = applyTreeConfiguration(form, definitions[0], copy.config, references, new Map());
     expect(form.validators[0].config.expression).toBe(safe.replace('question-0', 'first'));
     expect(form.validators[0].targetField?.dataModel).toEqual(['tree-name', 'first']);
@@ -368,14 +548,24 @@ describe('Question-tree draft editing', () => {
   });
 
   it('requires an explicit remove or keep choice for every deleted validator reference', () => {
-    const definition: Definition = { name: 'tree-name', component: { class: 'QuestionTreeComponent', config: { questions: [] } } };
+    const definition: Definition = {
+      name: 'tree-name',
+      component: { class: 'QuestionTreeComponent', config: { questions: [] } },
+    };
     const config = { questions: [question(0)] };
-    const form = { name: 'sample', componentDefinitions: [definition], validators: [
-      { class: 'jsonata-expression', message: '@validator-error-jcu-missing-ethics-information',
-        config: { expression: '($data := $.`tree-name`.`question-0`; $data = "yes")' } },
-      { class: 'jsonata-expression', config: { expression: '$.`tree-name`.`question-0` = "no"' } },
-      { class: 'jsonata-expression', config: { expression: '$lookup($.`tree-name`, "question-0")' } },
-    ] };
+    const form = {
+      name: 'sample',
+      componentDefinitions: [definition],
+      validators: [
+        {
+          class: 'jsonata-expression',
+          message: '@validator-error-jcu-missing-ethics-information',
+          config: { expression: '($data := $.`tree-name`.`question-0`; $data = "yes")' },
+        },
+        { class: 'jsonata-expression', config: { expression: '$.`tree-name`.`question-0` = "no"' } },
+        { class: 'jsonata-expression', config: { expression: '$lookup($.`tree-name`, "question-0")' } },
+      ],
+    };
     const original = structuredClone(form);
     const [node] = outline([definition]);
     const refs = treeReferences(form, node, [{ oldValue: 'question-0' }], location => location.label);
@@ -383,16 +573,43 @@ describe('Question-tree draft editing', () => {
     expect(refs.map(reference => reference.updated)).toEqual([undefined, undefined, undefined]);
     expect(refs[0].label).toBe('Missing ethics information');
     expect(refs[1].label).toBe('Custom validator 2');
-    expect(() => applyTreeConfiguration(form, definition, config, refs, new Map([
-      ['/validators/0', 'update'], ['/validators/1', 'remove'], ['/validators/2', 'keep'],
-    ]))).toThrowError(/Choose Remove check or Keep check/);
-    expect(() => applyTreeConfiguration(form, definition, config, refs, new Map([
-      ['/validators/0', 'keep'], ['/validators/1', 'remove'],
-    ]))).toThrowError(/Choose Remove check or Keep check/);
+    expect(() =>
+      applyTreeConfiguration(
+        form,
+        definition,
+        config,
+        refs,
+        new Map([
+          ['/validators/0', 'update'],
+          ['/validators/1', 'remove'],
+          ['/validators/2', 'keep'],
+        ])
+      )
+    ).toThrowError(/Choose Remove check or Keep check/);
+    expect(() =>
+      applyTreeConfiguration(
+        form,
+        definition,
+        config,
+        refs,
+        new Map([
+          ['/validators/0', 'keep'],
+          ['/validators/1', 'remove'],
+        ])
+      )
+    ).toThrowError(/Choose Remove check or Keep check/);
     expect(form).toEqual(original);
-    const undo = applyTreeConfiguration(form, definition, config, refs, new Map([
-      ['/validators/0', 'keep'], ['/validators/1', 'remove'], ['/validators/2', 'keep'],
-    ]));
+    const undo = applyTreeConfiguration(
+      form,
+      definition,
+      config,
+      refs,
+      new Map([
+        ['/validators/0', 'keep'],
+        ['/validators/1', 'remove'],
+        ['/validators/2', 'keep'],
+      ])
+    );
     expect(form.validators).toEqual([original.validators[0], original.validators[2]]);
     undo();
     expect(form).toEqual(original);
@@ -409,11 +626,10 @@ describe('Question-tree draft editing', () => {
 
   it('keeps all six rule operations and authored extras, and presents deeper groups in Advanced', () => {
     const leaf = (op: 'in' | 'notin' | 'only') => ({ op, q: 'question-0', a: ['yes'] });
-    const nested: TreeRule = { op: 'or', args: [
-      leaf('in'), { op: 'and', args: [
-        leaf('notin'), { op: 'or', args: [{ op: 'true' }, leaf('only')] },
-      ] },
-    ] };
+    const nested: TreeRule = {
+      op: 'or',
+      args: [leaf('in'), { op: 'and', args: [leaf('notin'), { op: 'or', args: [{ op: 'true' }, leaf('only')] }] }],
+    };
     expect(editableTreeRule(nested)).toBeTrue();
     expect(editableTreeRule({ op: 'and', args: [nested] })).toBeFalse();
     expect(editableTreeRule({ ...nested, custom: true })).toBeFalse();
@@ -425,15 +641,19 @@ describe('Question-tree draft editing', () => {
     const any = { op: 'any', q: 'question-0', a: ['no', 'yes'] } as const;
     const display = { ...any, a: [...any.a] };
     const compiled = compileTreeCondition(display);
-    expect(compiled).toEqual({ op: 'or', args: [
-      { op: 'in', q: 'question-0', a: ['no'] },
-      { op: 'in', q: 'question-0', a: ['yes'] },
-    ] });
+    expect(compiled).toEqual({
+      op: 'or',
+      args: [
+        { op: 'in', q: 'question-0', a: ['no'] },
+        { op: 'in', q: 'question-0', a: ['yes'] },
+      ],
+    });
     expect(treeAnyCondition(compiled)).toEqual(display);
     expect(compileTreeCondition(treeAnyCondition(compiled)!)).toEqual(compiled);
-    const nested: TreeRule = { op: 'and', args: [{ op: 'or', args: [
-      { op: 'only', q: 'question-1', a: ['yes'] }, compiled,
-    ] }] };
+    const nested: TreeRule = {
+      op: 'and',
+      args: [{ op: 'or', args: [{ op: 'only', q: 'question-1', a: ['yes'] }, compiled] }],
+    };
     expect(editableTreeRule(nested)).toBeTrue();
     const config = { questions: [question(0), question(1), question(2, nested)] };
     const copy = new QuestionTreeDraft(config, 'tree', resolve);
@@ -455,20 +675,30 @@ describe('Question-tree draft editing', () => {
 
   it('updates only the Non Public comparison in both JCU checks and restores the entire draft in one Undo', () => {
     const validators = [
-      { message: '@validator-error-jcu-missing-ethics-information', config: { expression:
-        '($ethicalConsid := $trim($string($.`agls:policy_skos:note` ?: ""));' +
-        '$dataIndivPublic := $trim($string($.`jcu-rdmp-data-classification`.`data-from-or-about-individuals` ?: ""));' +
-        '$dataIndivNonPublic := $trim($string($.`jcu-rdmp-data-classification`.`data-about-individuals` ?: ""));' +
-        '$dataIndiv := $dataIndivPublic = "yes" or $dataIndivNonPublic = "yes";' +
-        '$not($length($ethicalConsid) = 0 and $dataIndiv);' +
-        ')' } },
-      { message: '@validator-error-jcu-missing-privacy-data-information', config: { expression:
-        '($privacyInfo := $trim($string($.`agls:protectiveMarking_skos:note` ?: ""));' +
-        '$dataIndivPublic := $trim($string($.`jcu-rdmp-data-classification`.`data-from-or-about-individuals` ?: ""));' +
-        '$dataIndivNonPublic := $trim($string($.`jcu-rdmp-data-classification`.`data-about-individuals` ?: ""));' +
-        '$dataIndiv := $dataIndivPublic = "yes" or $dataIndivNonPublic = "yes";' +
-        '$not($length($privacyInfo) = 0 and $dataIndiv);' +
-        ')' } },
+      {
+        message: '@validator-error-jcu-missing-ethics-information',
+        config: {
+          expression:
+            '($ethicalConsid := $trim($string($.`agls:policy_skos:note` ?: ""));' +
+            '$dataIndivPublic := $trim($string($.`jcu-rdmp-data-classification`.`data-from-or-about-individuals` ?: ""));' +
+            '$dataIndivNonPublic := $trim($string($.`jcu-rdmp-data-classification`.`data-about-individuals` ?: ""));' +
+            '$dataIndiv := $dataIndivPublic = "yes" or $dataIndivNonPublic = "yes";' +
+            '$not($length($ethicalConsid) = 0 and $dataIndiv);' +
+            ')',
+        },
+      },
+      {
+        message: '@validator-error-jcu-missing-privacy-data-information',
+        config: {
+          expression:
+            '($privacyInfo := $trim($string($.`agls:protectiveMarking_skos:note` ?: ""));' +
+            '$dataIndivPublic := $trim($string($.`jcu-rdmp-data-classification`.`data-from-or-about-individuals` ?: ""));' +
+            '$dataIndivNonPublic := $trim($string($.`jcu-rdmp-data-classification`.`data-about-individuals` ?: ""));' +
+            '$dataIndiv := $dataIndivPublic = "yes" or $dataIndivNonPublic = "yes";' +
+            '$not($length($privacyInfo) = 0 and $dataIndiv);' +
+            ')',
+        },
+      },
     ];
     const name = 'jcu-rdmp-data-classification';
     const copy = new QuestionTreeDraft(jcu as unknown as { questions: QuestionTreeQuestion[] }, name, resolve);
@@ -481,8 +711,14 @@ describe('Question-tree draft editing', () => {
     expect(refs.map(defaultTreeReferenceAction)).toEqual(['update', 'update']);
     const undo = applyTreeConfiguration(form, definition, copy.config, refs, new Map());
     expect(JSON.stringify(copy.questions[11].rules)).toContain('verified');
-    form.validators.forEach((item, index) => expect(item.config.expression).toBe(
-      before.validators[index].config.expression.replace('$dataIndivNonPublic = "yes"', '$dataIndivNonPublic = "verified"')));
+    form.validators.forEach((item, index) =>
+      expect(item.config.expression).toBe(
+        before.validators[index].config.expression.replace(
+          '$dataIndivNonPublic = "yes"',
+          '$dataIndivNonPublic = "verified"'
+        )
+      )
+    );
     undo();
     expect(form).toEqual(before);
     copy.deleteAnswer(10, 0, 'Yes');
@@ -494,10 +730,19 @@ describe('Question-tree draft editing', () => {
   it('scopes answer edits to the field and question, and requires a choice for ambiguous bindings', () => {
     const copy = new QuestionTreeDraft(sample(), 'tree', resolve);
     const definition: Definition = { name: 'tree', component: { class: 'QuestionTreeComponent', config: copy.source } };
-    const expressions = ['$.tree.`question-0` = "yes"', '$.other.`question-0` = "yes"',
-      '$.tree.`question-1` = "yes"', '$lookup($.tree, "question-0") = "yes"'].map(template => ({ config: { template } }));
-    const form = { name: 'sample', componentDefinitions: [definition, { name: 'sibling', expressions,
-      component: { class: 'SimpleInputComponent' } }] };
+    const expressions = [
+      '$.tree.`question-0` = "yes"',
+      '$.other.`question-0` = "yes"',
+      '$.tree.`question-1` = "yes"',
+      '$lookup($.tree, "question-0") = "yes"',
+    ].map(template => ({ config: { template } }));
+    const form = {
+      name: 'sample',
+      componentDefinitions: [
+        definition,
+        { name: 'sibling', expressions, component: { class: 'SimpleInputComponent' } },
+      ],
+    };
     const original = structuredClone(form);
     copy.renameAnswer(0, 0, 'confirmed');
     copy.renameQuestion(0, 'renamed');
@@ -516,12 +761,17 @@ describe('Question-tree draft editing', () => {
       const child = question(1, followUpRule(parent.id, ['yes', 'no']));
       expect(child.rules.op).toBe('or');
       for (const answer of ['yes', 'no']) {
-        expect(isQuestionTreeQuestionActivated(child.id, [parent, child], { [parent.id]: max === 1 ? answer : [answer] })).toBeTrue();
+        expect(
+          isQuestionTreeQuestionActivated(child.id, [parent, child], { [parent.id]: max === 1 ? answer : [answer] })
+        ).toBeTrue();
       }
       expect(followUpRule(parent.id, ['yes'])).toEqual({ op: 'in', q: parent.id, a: ['yes'] });
     }
-    const questions = [question(0), question(1, { op: 'in', q: 'question-0', a: ['yes', 'no'] }),
-      question(2, { op: 'in', q: 'question-0', a: [] })];
+    const questions = [
+      question(0),
+      question(1, { op: 'in', q: 'question-0', a: ['yes', 'no'] }),
+      question(2, { op: 'in', q: 'question-0', a: [] }),
+    ];
     const tree = inspectQuestionTree({ questions }, 'tree', resolve);
     expect(tree.issues.length).toBe(2);
     expect(tree.errors.length).toBe(0);
@@ -533,21 +783,36 @@ describe('Question-tree draft editing', () => {
     const keep = deleteTreeAnswer(copy.config, copy.inspect(), 9, 2, 'keep');
     expect([...keep.dependent]).toEqual([19, 20]);
     expect(keep.config.questions[19].rules).toEqual({ op: 'in', q: copy.questions[1].id, a: ['no'] });
-    expect(isQuestionTreeQuestionActivated(copy.questions[19].id, keep.config.questions, { [copy.questions[0].id]: 'no' })).toBeFalse();
+    expect(
+      isQuestionTreeQuestionActivated(copy.questions[19].id, keep.config.questions, { [copy.questions[0].id]: 'no' })
+    ).toBeFalse();
     const drop = deleteTreeAnswer(copy.config, copy.inspect(), 9, 2, 'delete');
     expect(drop.config.questions.length).toBe(30);
-    copy.questions[19].rules = followUpRule(copy.questions[9].id, copy.questions[9].answers.slice(1, 3).map(a => a.value));
+    copy.questions[19].rules = followUpRule(
+      copy.questions[9].id,
+      copy.questions[9].answers.slice(1, 3).map(a => a.value)
+    );
     const alternative = deleteTreeAnswer(copy.config, copy.inspect(), 9, 2, 'keep');
     expect(alternative.dependent.size).toBe(0);
-    expect(alternative.config.questions[19].rules).toEqual({ op: 'in', q: copy.questions[9].id, a: ['data-culturally-sensitive'] });
+    expect(alternative.config.questions[19].rules).toEqual({
+      op: 'in',
+      q: copy.questions[9].id,
+      a: ['data-culturally-sensitive'],
+    });
   });
 
   it('propagates a lost required answer through ALL but preserves independent ANY alternatives', () => {
     const a: TreeRule = { op: 'in', q: 'question-0', a: ['yes'] };
     const b: TreeRule = { op: 'in', q: 'question-1', a: ['no'] };
-    const questions = [question(0), question(1), question(2, { op: 'and', args: [a, b] }),
-      question(3, { op: 'or', args: [a, b] }), question(4, { op: 'or', args: [a, { ...b, q: 'question-2' }] }),
-      question(5, { ...b, a: ['yes', 'no'] }), question(6, { ...b, op: 'only', a: ['yes', 'no'] })];
+    const questions = [
+      question(0),
+      question(1),
+      question(2, { op: 'and', args: [a, b] }),
+      question(3, { op: 'or', args: [a, b] }),
+      question(4, { op: 'or', args: [a, { ...b, q: 'question-2' }] }),
+      question(5, { ...b, a: ['yes', 'no'] }),
+      question(6, { ...b, op: 'only', a: ['yes', 'no'] }),
+    ];
     const copy = new QuestionTreeDraft({ questions }, 'tree', resolve);
     const keep = deleteTreeAnswer(copy.config, copy.inspect(), 1, 1, 'keep');
     expect([...keep.dependent]).toEqual([2, 5, 6]);
@@ -566,9 +831,16 @@ describe('Question-tree draft editing', () => {
       const eco: TreeRule = { op: 'in', q: domain.id, a: [domain.answers[2].value] };
       child.rules = { op: 'and', args: [yes, nested ? { op: 'or', args: [eco] } : eco] };
       const kept = deleteTreeAnswer(copy.config, copy.inspect(), 9, 2, 'keep');
-      expect(kept.config.questions[19].rules).toEqual({ op: 'and', args: [yes, { op: 'in', q: copy.questions[1].id, a: ['no'] }] });
+      expect(kept.config.questions[19].rules).toEqual({
+        op: 'and',
+        args: [yes, { op: 'in', q: copy.questions[1].id, a: ['no'] }],
+      });
       const tree = copy.inspect(kept.config);
-      const answers = new Map<number, QuestionTreeAnswer>([[0, 'yes'], [1, ['yes', 'no']], [2, 'no']]);
+      const answers = new Map<number, QuestionTreeAnswer>([
+        [0, 'yes'],
+        [1, ['yes', 'no']],
+        [2, 'no'],
+      ]);
       expect(simulateQuestionTree(tree, answers).active.has(19)).toBeFalse();
       answers.set(2, 'yes');
       expect(simulateQuestionTree(tree, answers).active.has(19)).toBeTrue();
@@ -578,8 +850,13 @@ describe('Question-tree draft editing', () => {
   it('requires a decision on the last Cultural alternative in the nested JCU rule', () => {
     const copy = new QuestionTreeDraft(jcu as unknown as { questions: QuestionTreeQuestion[] }, 'tree', resolve);
     const [gate, domain, child] = [copy.questions[1], copy.questions[9], copy.questions[10]];
-    child.rules = { op: 'and', args: [{ op: 'in', q: gate.id, a: ['no'] },
-      { op: 'or', args: [{ op: 'in', q: domain.id, a: [domain.answers[1].value] }] }] };
+    child.rules = {
+      op: 'and',
+      args: [
+        { op: 'in', q: gate.id, a: ['no'] },
+        { op: 'or', args: [{ op: 'in', q: domain.id, a: [domain.answers[1].value] }] },
+      ],
+    };
     const keep = deleteTreeAnswer(copy.config, copy.inspect(), 9, 1, 'keep');
     expect(keep.dependent.has(10)).toBeTrue();
     expect(keep.config.questions[10].rules).toEqual({ op: 'in', q: gate.id, a: ['no'] });
@@ -594,10 +871,14 @@ describe('Question-tree draft editing', () => {
       if (value === 'confirmed') source.questions[0].answers[1].value = ' confirmed';
       const copy = new QuestionTreeDraft(source, 'tree', resolve);
       const definition = { name: 'tree', component: { class: 'QuestionTreeComponent', config: source } };
-      const form = { name: 'sample', componentDefinitions: [definition], validators: [
-        { config: { expression: '($v := $trim($string($.tree.`question-0` ?: "")); $v = "yes")' } },
-        { config: { expression: '$.tree.`question-0` = "yes"' } },
-      ] };
+      const form = {
+        name: 'sample',
+        componentDefinitions: [definition],
+        validators: [
+          { config: { expression: '($v := $trim($string($.tree.`question-0` ?: "")); $v = "yes")' } },
+          { config: { expression: '$.tree.`question-0` = "yes"' } },
+        ],
+      };
       copy.renameAnswer(0, 0, value);
       const refs = treeReferences(form, outline([definition])[0], copy.answerChanges(), item => item.label);
       expect(refs.map(defaultTreeReferenceAction)).toEqual([undefined, 'update']);
@@ -634,8 +915,12 @@ describe('Question-tree draft editing', () => {
   it('names incompatible ALL requirements and ignores alternative or negative conditions', () => {
     const yes: TreeRule = { op: 'in', q: 'question-0', a: ['yes'] };
     const no: TreeRule = { ...yes, a: ['no'] };
-    const questions = [question(0), question(1, { op: 'and', args: [yes, no] }),
-      question(2, { op: 'or', args: [yes, no] }), question(3, { op: 'and', args: [yes, { ...no, op: 'notin' }] })];
+    const questions = [
+      question(0),
+      question(1, { op: 'and', args: [yes, no] }),
+      question(2, { op: 'or', args: [yes, no] }),
+      question(3, { op: 'and', args: [yes, { ...no, op: 'notin' }] }),
+    ];
     const tree = inspectQuestionTree({ questions }, 'tree', resolve);
     expect(tree.errors).toEqual([]);
     expect(tree.issues.length).toBe(1);
@@ -645,8 +930,13 @@ describe('Question-tree draft editing', () => {
   it('requires an explicit decision for a binding that reads a deleted question', () => {
     const definition = { name: 'tree', component: { class: 'QuestionTreeComponent', config: sample() } };
     const expressions = [{ config: { template: '$.tree.`question-0` = "yes"' } }];
-    const form = { name: 'sample', componentDefinitions: [definition, { name: 'sibling', expressions,
-      component: { class: 'SimpleInputComponent' } }] };
+    const form = {
+      name: 'sample',
+      componentDefinitions: [
+        definition,
+        { name: 'sibling', expressions, component: { class: 'SimpleInputComponent' } },
+      ],
+    };
     const refs = treeReferences(form, outline([definition])[0], [{ oldValue: 'question-0' }], item => item.label);
     expect(refs.map(defaultTreeReferenceAction)).toEqual([undefined]);
     expect(refs[0].manualKeys).toEqual(['template']);
@@ -696,7 +986,10 @@ describe('Question-tree draft editing', () => {
     config.questions[0].answers[0].outcome = 'none';
     config.questions[1].answers[0].outcome = 'sensitive';
     const copy = new QuestionTreeDraft(config, 'tree', resolve);
-    const answers = new Map<number, QuestionTreeAnswer>([[0, 'yes'], [1, ['yes']]]);
+    const answers = new Map<number, QuestionTreeAnswer>([
+      [0, 'yes'],
+      [1, ['yes']],
+    ]);
     expect(simulateQuestionTree(copy.inspect(), answers).outcome?.outcome.value).toBe('sensitive');
     moveTreeItem(copy.outcomes, 0, 1);
     expect(simulateQuestionTree(copy.inspect(), answers).outcome?.outcome.value).toBe('none');
@@ -704,8 +997,14 @@ describe('Question-tree draft editing', () => {
 
   it('preserves authored defaults, label keys and unknown settings through a no-op round trip', () => {
     const config = {
-      questions: [{ ...question(0), label: '@tree-item-question-0-label', legacy: { enabled: false },
-        answers: [{ value: 'yes', label: '@yes', meta: {}, outcome: '' }, { value: 'no' }] }],
+      questions: [
+        {
+          ...question(0),
+          label: '@tree-item-question-0-label',
+          legacy: { enabled: false },
+          answers: [{ value: 'yes', label: '@yes', meta: {}, outcome: '' }, { value: 'no' }],
+        },
+      ],
       availableMeta: { group: { tag: null } },
     };
     const copy = new QuestionTreeDraft(config, 'tree', resolve);

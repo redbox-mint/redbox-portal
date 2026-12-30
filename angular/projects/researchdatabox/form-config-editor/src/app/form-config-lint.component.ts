@@ -39,12 +39,18 @@ export class FormConfigLint {
     const errors = this.groups.length - warnings.length;
     const sources = warnings.reduce((count, group) => count + group.findings.length, 0);
     const owners = new Set(warnings.map(group => group.owner));
-    const warningUnit = !owners.has(undefined) && owners.size === warnings.length
-      ? (warnings.length === 1 ? 'field with warnings' : 'fields with warnings')
-      : (warnings.length === 1 ? 'warning group' : 'warning groups');
+    const warningUnit =
+      !owners.has(undefined) && owners.size === warnings.length
+        ? warnings.length === 1
+          ? 'field with warnings'
+          : 'fields with warnings'
+        : warnings.length === 1
+          ? 'warning group'
+          : 'warning groups';
     const totals = [];
     if (errors) totals.push(errors === 1 ? '1 error' : errors + ' errors');
-    if (warnings.length) totals.push(`${warnings.length} ${warningUnit} (${sources} ${sources === 1 ? 'source' : 'sources'})`);
+    if (warnings.length)
+      totals.push(`${warnings.length} ${warningUnit} (${sources} ${sources === 1 ? 'source' : 'sources'})`);
     return totals.join(' · ');
   }
 

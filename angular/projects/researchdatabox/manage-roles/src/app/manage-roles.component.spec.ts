@@ -3,59 +3,71 @@ import { ChangeDetectorRef } from '@angular/core';
 import { createInstance } from 'i18next';
 import { CommonModule } from '@angular/common';
 import { A11yModule } from '@angular/cdk/a11y';
-import { AdminPagerComponent, AdminDiscardDialogComponent, AdminModalDirective, AdminCountPipe } from '@researchdatabox/portal-ng-common';
+import {
+  AdminPagerComponent,
+  AdminDiscardDialogComponent,
+  AdminModalDirective,
+  AdminCountPipe,
+} from '@researchdatabox/portal-ng-common';
 import { By } from '@angular/platform-browser';
 import { TestBed } from '@angular/core/testing';
 import { ManageRolesComponent } from './manage-roles.component';
 import { APP_BASE_HREF } from '@angular/common';
 import { ModalDirective, ModalModule } from 'ngx-bootstrap/modal';
-import { FormsModule } from "@angular/forms";
-import { ConfigService, I18NextPipe, LoggerService, TranslationService, UserService, UtilityService } from '@researchdatabox/portal-ng-common';
+import { FormsModule } from '@angular/forms';
+import {
+  ConfigService,
+  I18NextPipe,
+  LoggerService,
+  TranslationService,
+  UserService,
+  UtilityService,
+} from '@researchdatabox/portal-ng-common';
 import { getStubConfigService, getStubTranslationService, getStubUserService } from '@researchdatabox/portal-ng-common';
 
-let configService:any;
+let configService: any;
 let userService: any;
 let translationService: any;
 const username = 'testUser';
 const password = 'very-scary-password';
 
 let rolesData = [
-        {
-          name: "Admin",
-          id: "123"
-        }
-    ];
+  {
+    name: 'Admin',
+    id: '123',
+  },
+];
 
 let usersData = [
-        {
-          name: "Local Admin",
-          username: "admin",
-          type: "local",
-          userid: "ABC123",
-          email: '',
-          id: '',
-          password: '',
-          token: '',
-          passwords: { password: '', confirmPassword: '' },
-          roles: [
-                   {
-                     name: "Admin",
-                     id: "123",
-                     users: [],
-                     hasRole: true
-                   }
-                ],
-          newRoles: [
-            {
-              name: "Researcher",
-              id: "456",
-              users: [],
-              hasRole: true
-            }
-         ],
-         roleStr: 'Admin, Researcher'
-        }
-   ];
+  {
+    name: 'Local Admin',
+    username: 'admin',
+    type: 'local',
+    userid: 'ABC123',
+    email: '',
+    id: '',
+    password: '',
+    token: '',
+    passwords: { password: '', confirmPassword: '' },
+    roles: [
+      {
+        name: 'Admin',
+        id: '123',
+        users: [],
+        hasRole: true,
+      },
+    ],
+    newRoles: [
+      {
+        name: 'Researcher',
+        id: '456',
+        users: [],
+        hasRole: true,
+      },
+    ],
+    roleStr: 'Admin, Researcher',
+  },
+];
 
 describe('AppComponent', () => {
   beforeEach(async () => {
@@ -63,34 +75,38 @@ describe('AppComponent', () => {
     translationService = getStubTranslationService({ 'admin-retry': 'Retry' });
     userService = getStubUserService(username, password, {}, usersData, rolesData);
     const testModule = TestBed.configureTestingModule({
-      declarations: [
-        ManageRolesComponent
-      ],
-      imports: [AdminPagerComponent, AdminDiscardDialogComponent, AdminModalDirective, CommonModule, A11yModule, AdminCountPipe,
+      declarations: [ManageRolesComponent],
+      imports: [
+        AdminPagerComponent,
+        AdminDiscardDialogComponent,
+        AdminModalDirective,
+        CommonModule,
+        A11yModule,
+        AdminCountPipe,
         FormsModule,
         ModalModule,
-        I18NextPipe
+        I18NextPipe,
       ],
       providers: [
         {
           provide: APP_BASE_HREF,
-          useValue: 'base'
+          useValue: 'base',
         },
         LoggerService,
         UtilityService,
         {
           provide: TranslationService,
-          useValue: translationService
+          useValue: translationService,
         },
         {
           provide: ConfigService,
-          useValue: configService
+          useValue: configService,
         },
         {
           provide: UserService,
-          useValue: userService
-        }
-      ]
+          useValue: userService,
+        },
+      ],
     });
 
     TestBed.inject(UserService);
@@ -100,17 +116,22 @@ describe('AppComponent', () => {
   it('switches unchanged descriptions and asks before discarding a dirty description', async () => {
     const fixture = TestBed.createComponent(ManageRolesComponent);
     const app = fixture.componentInstance;
-    fixture.detectChanges(); await app.waitForInit();
+    fixture.detectChanges();
+    await app.waitForInit();
     const first = app.selectedRole!;
     const second = { ...first, id: 'other', name: 'Other', description: 'Saved' };
-    app.startDescriptionEdit(); app.selectRole(second);
+    app.startDescriptionEdit();
+    app.selectRole(second);
     expect(app.selectedRole).toBe(second);
-    app.startDescriptionEdit(); app.descriptionDraft = 'Changed'; app.selectRole(first);
+    app.startDescriptionEdit();
+    app.descriptionDraft = 'Changed';
+    app.selectRole(first);
     expect(app.selectedRole).toBe(second);
     expect(app.pendingRole).toBe(first);
     app.pendingRole = null;
     expect(app.descriptionDraft).toBe('Changed');
-    app.selectRole(first); app.discardDescription();
+    app.selectRole(first);
+    app.discardDescription();
     expect(app.selectedRole).toBe(first);
     expect(app.editingDescription).toBeFalse();
     fixture.destroy();
@@ -181,23 +202,34 @@ describe('AppComponent', () => {
 
   it('omits the zero-disabled clause in the header and accessible badge text', async () => {
     const translator = createInstance();
-    await translator.init({ lng: 'en', resources: { en: { translation: {
-      'admin-roles-member-count_active_one': '{{count}} member',
-      'admin-roles-member-count_active_other': '{{count}} members',
-      'admin-roles-member-count_disabled_one': '{{count}} member, {{disabled}} disabled',
-      'admin-roles-member-count_disabled_other': '{{count}} members, {{disabled}} disabled'
-    } } } });
+    await translator.init({
+      lng: 'en',
+      resources: {
+        en: {
+          translation: {
+            'admin-roles-member-count_active_one': '{{count}} member',
+            'admin-roles-member-count_active_other': '{{count}} members',
+            'admin-roles-member-count_disabled_one': '{{count}} member, {{disabled}} disabled',
+            'admin-roles-member-count_disabled_other': '{{count}} members, {{disabled}} disabled',
+          },
+        },
+      },
+    });
     const original = translationService.t.bind(translationService);
     spyOn(translationService, 't').and.callFake((key: string, options: any) =>
-      key === 'admin-roles-member-count' ? translator.t(key, options) : original(key, options));
+      key === 'admin-roles-member-count' ? translator.t(key, options) : original(key, options)
+    );
     const { fixture, app } = await createComponent();
     const badge = fixture.nativeElement.querySelector('.people-role-rail .badge');
     expect(badge.title).toBe('1 member');
     expect(badge.querySelector('.visually-hidden').textContent).toBe('1 member');
     expect(fixture.nativeElement.querySelector('.people-role-heading [role="status"]').textContent).toBe('1 member');
     app.users.push({ ...app.users[0], id: 'disabled', effectiveLoginDisabled: true });
-    app.roleCounts['Admin'].disabled = 1; fixture.debugElement.injector.get(ChangeDetectorRef).markForCheck();
-    fixture.detectChanges(); fixture.debugElement.injector.get(ChangeDetectorRef).detectChanges(); expect(badge.title).toBe('1 member, 1 disabled');
+    app.roleCounts['Admin'].disabled = 1;
+    fixture.debugElement.injector.get(ChangeDetectorRef).markForCheck();
+    fixture.detectChanges();
+    fixture.debugElement.injector.get(ChangeDetectorRef).detectChanges();
+    expect(badge.title).toBe('1 member, 1 disabled');
     fixture.destroy();
   });
 
@@ -205,14 +237,21 @@ describe('AppComponent', () => {
     translationService.translationMap['admin-roles-member-count'] = '{{count}} member, {{disabled}} disabled';
     const { fixture, app } = await createComponent();
     app.users.push({ ...app.users[0], id: 'disabled', username: 'disabled', effectiveLoginDisabled: true });
-    fixture.detectChanges(); fixture.debugElement.injector.get(ChangeDetectorRef).detectChanges();
-    app.roleCounts['Admin'].disabled = 1; fixture.debugElement.injector.get(ChangeDetectorRef).markForCheck(); fixture.detectChanges(); fixture.debugElement.injector.get(ChangeDetectorRef).detectChanges();
-    expect(app.activeMemberCount()).toBe(1); expect(app.disabledMemberCount()).toBe(1);
+    fixture.detectChanges();
+    fixture.debugElement.injector.get(ChangeDetectorRef).detectChanges();
+    app.roleCounts['Admin'].disabled = 1;
+    fixture.debugElement.injector.get(ChangeDetectorRef).markForCheck();
+    fixture.detectChanges();
+    fixture.debugElement.injector.get(ChangeDetectorRef).detectChanges();
+    expect(app.activeMemberCount()).toBe(1);
+    expect(app.disabledMemberCount()).toBe(1);
     expect(app.members().length).toBe(2);
     const badge = fixture.nativeElement.querySelector('.people-role-rail .badge');
     expect(badge.querySelector('[aria-hidden="true"]').textContent).toBe('1');
     expect(badge.title).toBe('1 member, 1 disabled');
-    expect(fixture.nativeElement.querySelector('.people-role-heading [role="status"]').textContent).toContain('1 member, 1 disabled');
+    expect(fixture.nativeElement.querySelector('.people-role-heading [role="status"]').textContent).toContain(
+      '1 member, 1 disabled'
+    );
     fixture.destroy();
   });
 
@@ -229,7 +268,13 @@ describe('AppComponent', () => {
   it('preserves other roles when adding and removing a member', async () => {
     const { fixture, app } = await createComponent();
     const researcher = { id: 'r', name: 'Researcher', users: [], hasRole: true };
-    const user = { ...app.users[0], id: 'candidate', username: 'candidate', email: 'candidate@example.test', roles: [researcher] };
+    const user = {
+      ...app.users[0],
+      id: 'candidate',
+      username: 'candidate',
+      email: 'candidate@example.test',
+      roles: [researcher],
+    };
     app.users.push(user);
     app.memberSearch = 'EXAMPLE.TEST';
     app.candidates = [user];
@@ -268,7 +313,11 @@ describe('AppComponent', () => {
   it('excludes existing members, disabled users and aliases from add search', async () => {
     const { fixture, app } = await createComponent();
     const base = { ...app.users[0], roles: [], email: 'person@example.test' };
-    app.users.push({ ...base, id: 'eligible' }, { ...base, id: 'disabled', effectiveLoginDisabled: true }, { ...base, id: 'alias', accountLinkState: 'linked-alias' });
+    app.users.push(
+      { ...base, id: 'eligible' },
+      { ...base, id: 'disabled', effectiveLoginDisabled: true },
+      { ...base, id: 'alias', accountLinkState: 'linked-alias' }
+    );
     app.memberSearch = 'person@';
     spyOn(userService, 'getUsers').and.resolveTo(app.users);
     await app.searchMembers();
@@ -278,7 +327,7 @@ describe('AppComponent', () => {
 
   it('leaves membership unchanged when saving fails and permits retry', async () => {
     const { fixture, app } = await createComponent();
-    const user: typeof app.users[number] = { ...app.users[0], id: 'candidate', roles: [] };
+    const user: (typeof app.users)[number] = { ...app.users[0], id: 'candidate', roles: [] };
     app.users.push(user);
     app.memberSearch = 'Local';
     app.candidates = [user];
@@ -293,9 +342,7 @@ describe('AppComponent', () => {
     save.and.resolveTo({ status: true, message: '' });
     await app.addMember();
     expect(user.roles.map(role => role.name)).toEqual(['Admin']);
-    expect(logError.calls.allArgs()).toEqual([
-      ['Failed to update role membership', failure],
-    ]);
+    expect(logError.calls.allArgs()).toEqual([['Failed to update role membership', failure]]);
     expect(logError.calls.argsFor(0)[1]).toBe(failure);
     fixture.destroy();
   });
@@ -304,16 +351,25 @@ describe('AppComponent', () => {
     const { fixture } = await createComponent();
     fixture.detectChanges();
     expect(fixture.nativeElement.querySelector('.rb-admin-crumbs a').getAttribute('href')).toBe('/default/rdmp/admin');
-    expect(fixture.nativeElement.querySelector('.rb-admin-page-actions a').getAttribute('href')).toBe('/default/rdmp/admin/users');
+    expect(fixture.nativeElement.querySelector('.rb-admin-page-actions a').getAttribute('href')).toBe(
+      '/default/rdmp/admin/users'
+    );
     fixture.destroy();
   });
 
   it('marks the configured default and replaces the only non-default role in one request', async () => {
     const { fixture, app } = await createComponent();
-    const researcher = { id: 'r', name: 'Researcher', users: [], hasRole: true, descriptionKey: 'admin-roles-description-researcher' };
+    const researcher = {
+      id: 'r',
+      name: 'Researcher',
+      users: [],
+      hasRole: true,
+      descriptionKey: 'admin-roles-description-researcher',
+    };
     const guest = { id: 'g', name: 'Guest', users: [], hasRole: true, isDefault: true };
-    app.roles = [researcher, guest]; app.selectedRole = researcher;
-    const user: typeof app.users[number] = { ...app.users[0], id: 'only-role', roles: [researcher] };
+    app.roles = [researcher, guest];
+    app.selectedRole = researcher;
+    const user: (typeof app.users)[number] = { ...app.users[0], id: 'only-role', roles: [researcher] };
     app.users = [user];
     app.requestRemoval(user);
     expect(app.pendingRemoval).toBe(user);
@@ -331,7 +387,8 @@ describe('AppComponent', () => {
     expect(remove).toHaveBeenCalledOnceWith('r', 'only-role');
     expect(user.roles).toEqual([guest]);
     app.selectedRole = guest;
-    app.requestRemoval(user); fixture.detectChanges();
+    app.requestRemoval(user);
+    fixture.detectChanges();
     fixture.debugElement.injector.get(ChangeDetectorRef).detectChanges();
     const blocked = fixture.debugElement.query(By.directive(ModalDirective)).injector.get(ModalDirective);
     await new Promise<void>(resolve => blocked.onShown.subscribe(() => resolve()));
@@ -347,11 +404,15 @@ describe('AppComponent', () => {
   it('edits, cancels and saves descriptions without changing the role name', async () => {
     const { fixture, app } = await createComponent();
     app.selectedRole!.description = 'Original';
-    app.startDescriptionEdit(); app.descriptionDraft = 'Draft'; app.editingDescription = false;
+    app.startDescriptionEdit();
+    app.descriptionDraft = 'Draft';
+    app.editingDescription = false;
     expect(app.selectedRole!.description).toBe('Original');
-    app.startDescriptionEdit(); app.descriptionDraft = 'Edited description';
+    app.startDescriptionEdit();
+    app.descriptionDraft = 'Edited description';
     const save = spyOn(userService, 'updateRoleDescription').and.resolveTo({ status: true });
-    await app.saveDescription(); fixture.detectChanges();
+    await app.saveDescription();
+    fixture.detectChanges();
     expect(save).toHaveBeenCalledOnceWith(app.selectedRole!.id, 'Edited description');
     expect(app.selectedRole!.description).toBe('Edited description');
     expect(app.editingDescription).toBeFalse();
@@ -361,11 +422,14 @@ describe('AppComponent', () => {
 
   it('retains the draft when the description save fails', async () => {
     const { fixture, app } = await createComponent();
-    app.startDescriptionEdit(); app.descriptionDraft = 'Retry this';
+    app.startDescriptionEdit();
+    app.descriptionDraft = 'Retry this';
     spyOn(userService, 'updateRoleDescription').and.rejectWith(new Error('Unavailable'));
     await app.saveDescription();
-    expect(app.descriptionDraft).toBe('Retry this'); expect(app.editingDescription).toBeTrue();
-    expect(app.saveError).toBeTruthy(); expect(app.saving).toBeFalse();
+    expect(app.descriptionDraft).toBe('Retry this');
+    expect(app.editingDescription).toBeTrue();
+    expect(app.saveError).toBeTruthy();
+    expect(app.saving).toBeFalse();
     fixture.destroy();
   });
 
@@ -385,9 +449,11 @@ describe('AppComponent', () => {
   it('does not assign a role when Enter is pressed in search, even with a selected candidate', async () => {
     const { fixture, app } = await createComponent();
     app.selectedRole = { id: 'r', name: 'Researcher' } as any;
-    app.users[0].id = 'admin'; app.memberSearch = 'Local';
+    app.users[0].id = 'admin';
+    app.memberSearch = 'Local';
     spyOn(userService, 'getUsers').and.resolveTo(app.users);
-    await app.searchMembers(); app.selectedCandidateId = 'admin';
+    await app.searchMembers();
+    app.selectedCandidateId = 'admin';
     fixture.detectChanges();
     const save = spyOn(userService, 'updateUserRoles').and.resolveTo({ status: true });
     const input = fixture.nativeElement.querySelector('#role-member-search');
@@ -399,7 +465,11 @@ describe('AppComponent', () => {
   });
   it('pages members and rejects stale candidate searches after switching roles', async () => {
     const { fixture, app } = await createComponent();
-    const result = { records: [], summary: { numFound: 140, page: 2, start: 25 }, roleCounts: { Researcher: { active: 130, disabled: 10, removableActive: 130 } } };
+    const result = {
+      records: [],
+      summary: { numFound: 140, page: 2, start: 25 },
+      roleCounts: { Researcher: { active: 130, disabled: 10, removableActive: 130 } },
+    };
     const read = spyOn(userService, 'getUserPage').and.resolveTo(result);
     app.selectedRole = { id: 'r', name: 'Researcher' } as any;
     await app.loadMembers(2);
@@ -407,7 +477,7 @@ describe('AppComponent', () => {
     expect(app.totalPages).toBe(6);
     expect(app.activeMemberCount()).toBe(130);
     let resolve!: (value: any) => void;
-    read.and.returnValue(new Promise(done => resolve = done));
+    read.and.returnValue(new Promise(done => (resolve = done)));
     app.memberSearch = 'someone';
     const pending = app.searchMembers();
     const oldResolve = resolve;
@@ -419,7 +489,6 @@ describe('AppComponent', () => {
     fixture.destroy();
   });
 
-
   for (const status of [0, 400, 403, 500]) {
     for (const shape of ['message', 'errors', 'fallback']) {
       it(`preserves changes after a rejected save (${status}, ${shape})`, async () => {
@@ -427,11 +496,18 @@ describe('AppComponent', () => {
         const expected = shape === 'fallback' ? translationService.t('admin-roles-save-error') : detail;
         const failure = new HttpErrorResponse({
           status,
-          error: shape === 'message' ? { message: detail } : shape === 'errors' ? { errors: [{ detail }] } : status === 0 ? new ProgressEvent('error') : null
+          error:
+            shape === 'message'
+              ? { message: detail }
+              : shape === 'errors'
+                ? { errors: [{ detail }] }
+                : status === 0
+                  ? new ProgressEvent('error')
+                  : null,
         });
         const { fixture, app } = await createComponent();
         try {
-          const user: typeof app.users[number] = { ...app.users[0], roles: [] };
+          const user: (typeof app.users)[number] = { ...app.users[0], roles: [] };
           app.candidates = [user];
           app.selectedCandidateId = user.id;
           const logError = spyOn(TestBed.inject(LoggerService), 'error');
@@ -490,9 +566,7 @@ describe('AppComponent', () => {
           expect(hide).toHaveBeenCalledTimes(1);
           expect(member.roles).toEqual([roles[1]]);
           expect(app.saving).toBeFalse();
-          expect(logError.calls.allArgs()).toEqual([
-            ['Failed to update role membership', failure],
-          ]);
+          expect(logError.calls.allArgs()).toEqual([['Failed to update role membership', failure]]);
           expect(logError.calls.argsFor(0)[1]).toBe(failure);
         } finally {
           fixture.destroy();

@@ -30,7 +30,11 @@ function scrollToLine(field: HTMLTextAreaElement, caret: number, line: number): 
   const lineStart = field.value.lastIndexOf('\n', caret - 1) + 1;
   const measure = field.ownerDocument.createElement('span');
   Object.assign(measure.style, {
-    position: 'absolute', visibility: 'hidden', whiteSpace: 'pre', font: style.font, tabSize: style.tabSize,
+    position: 'absolute',
+    visibility: 'hidden',
+    whiteSpace: 'pre',
+    font: style.font,
+    tabSize: style.tabSize,
   });
   measure.textContent = field.value.slice(lineStart, caret);
   field.after(measure);

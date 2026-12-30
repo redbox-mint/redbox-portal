@@ -2,7 +2,13 @@ import { Component, EventEmitter, Input, OnInit, Output } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { formValidatorTemplateNames, type FormValidatorTemplate } from '@researchdatabox/sails-ng-common';
 import { isObject, json } from './form-config-draft';
-import { checkFields, draftValidator, editableFormValidator, operationScope, type FormCheckField } from './form-config-form-validator-edit';
+import {
+  checkFields,
+  draftValidator,
+  editableFormValidator,
+  operationScope,
+  type FormCheckField,
+} from './form-config-form-validator-edit';
 import { FormConfigReviewedEdit } from './form-config-reviewed-edit';
 import { FormConfigTranslationPicker } from './form-config-translation-picker.component';
 
@@ -56,17 +62,25 @@ export class FormConfigValidatorEdit extends FormConfigReviewedEdit implements O
     return this.selections.flatMap(key => this.choices.find(choice => this.key(choice) === key) ?? []);
   }
 
-  hasChoice(key: string): boolean { return this.choices.some(choice => this.key(choice) === key); }
+  hasChoice(key: string): boolean {
+    return this.choices.some(choice => this.key(choice) === key);
+  }
 
-  get targets(): FormCheckField[] { return this.selected.filter(choice => choice.link); }
+  get targets(): FormCheckField[] {
+    return this.selected.filter(choice => choice.link);
+  }
   get scopeIssue(): string {
     if (this.operation === '@current') return '';
     const scope = operationScope(this.editor, this.operation);
     return typeof scope === 'string' ? scope : '';
   }
 
-  get editing(): boolean { return this.index !== undefined; }
-  key(choice: FormCheckField): string { return JSON.stringify(choice.path); }
+  get editing(): boolean {
+    return this.index !== undefined;
+  }
+  key(choice: FormCheckField): string {
+    return JSON.stringify(choice.path);
+  }
 
   optionLabel(label: string): string {
     return label.length > 80 ? label.slice(0, 77).trimEnd() + '…' : label;
@@ -90,13 +104,19 @@ export class FormConfigValidatorEdit extends FormConfigReviewedEdit implements O
 
   addSelection(): void {
     this.selections.push('');
-    this.editor.focusElement(this.controlId + '-field-' + (this.selections.length - 1), { defer: true, location: true });
+    this.editor.focusElement(this.controlId + '-field-' + (this.selections.length - 1), {
+      defer: true,
+      location: true,
+    });
   }
 
   removeSelection(index: number): void {
     this.selections.splice(index, 1);
     if (this.target && !this.targets.some(field => this.key(field) === this.target)) this.target = '';
-    this.editor.focusElement(this.controlId + '-field-' + Math.min(index, this.selections.length - 1), { defer: true, location: true });
+    this.editor.focusElement(this.controlId + '-field-' + Math.min(index, this.selections.length - 1), {
+      defer: true,
+      location: true,
+    });
   }
 
   reviewSettings(): Promise<void> {
@@ -105,32 +125,52 @@ export class FormConfigValidatorEdit extends FormConfigReviewedEdit implements O
       return this.check('Choose a different compatible field for each answer.');
     if (!this.message.trim()) return this.check('Enter a message or choose a translation for this check.');
     const target = this.targets.find(field => this.key(field) === this.target);
-    if (this.target && !target) return this.check('Choose an available field link or send the message to the form summary.');
+    if (this.target && !target)
+      return this.check('Choose an available field link or send the message to the form summary.');
     const scope = this.operation === '@current' ? undefined : { groups: operationScope(this.editor, this.operation) };
     if (typeof scope?.groups === 'string') return this.check(scope.groups);
-    const rule = draftValidator(this.kind, fields, this.message, target, this.previous, scope && { groups: scope.groups });
+    const rule = draftValidator(
+      this.kind,
+      fields,
+      this.message,
+      target,
+      this.previous,
+      scope && { groups: scope.groups }
+    );
     if (this.previous && json(rule) === json(this.previous)) return this.check('There are no changes to review.');
     const names = fields.map(field => field.label);
-    const checked = this.kind === 'date-order' ? names[1] + ' must be later than ' + names[0] + '.' :
-      (this.kind === 'presence-all' ? 'Require all of ' : 'Require at least one of ') + new Intl.ListFormat('en').format(names) + '.';
+    const checked =
+      this.kind === 'date-order'
+        ? names[1] + ' must be later than ' + names[0] + '.'
+        : (this.kind === 'presence-all' ? 'Require all of ' : 'Require at least one of ') +
+          new Intl.ListFormat('en').format(names) +
+          '.';
     return this.reviewDraft(rule, [
       checked,
-      target ? 'Show the error in the summary with a link to ' + target.label + '.' : 'Show the error in the form summary.',
+      target
+        ? 'Show the error in the summary with a link to ' + target.label + '.'
+        : 'Show the error in the form summary.',
       'Message: ' + this.editor.translate(this.message),
-      this.operation === '@current' ? 'Keep this check’s current validation groups.' :
-      this.operation ? 'Blocks ' + this.editor.operationCaption(this.operation) + ' among the configured save operations. Default validation also runs this check.' :
-          'Runs with the default validation groups and in save operations that include them.',
+      this.operation === '@current'
+        ? 'Keep this check’s current validation groups.'
+        : this.operation
+          ? 'Blocks ' +
+            this.editor.operationCaption(this.operation) +
+            ' among the configured save operations. Default validation also runs this check.'
+          : 'Runs with the default validation groups and in save operations that include them.',
     ]);
   }
 
   reviewRemoval(): Promise<void> {
-    return this.reviewDraft(undefined, ['Remove this check. The other form and field validators keep their current order and settings.']);
+    return this.reviewDraft(undefined, [
+      'Remove this check. The other form and field validators keep their current order and settings.',
+    ]);
   }
 
   private reviewDraft(rule: Record<string, unknown> | undefined, summary: string[]): Promise<void> {
     const draft = this.editor.draft;
     const configuration = this.editor.configuration;
-    if (!draft || !isObject(configuration) || draft.validators != null && !Array.isArray(draft.validators))
+    if (!draft || !isObject(configuration) || (draft.validators != null && !Array.isArray(draft.validators)))
       return this.check('Open Advanced to repair the form’s validator list first.');
     const before = draft.validators;
     const validators: unknown[] = Array.isArray(before) ? [...before] : [];
@@ -150,8 +190,14 @@ export class FormConfigValidatorEdit extends FormConfigReviewedEdit implements O
         return !rule && position >= index ? '/validators/' + (position + 1) + match[2] : pointer;
       },
       edit: {
-        kind: 'form validator change', undoControl: 'fc-form-validators', quietSelection: true,
-        message: rule ? this.editing ? 'Updated the form validator.' : 'Added the form validator.' : 'Removed the form validator.',
+        kind: 'form validator change',
+        undoControl: 'fc-form-validators',
+        quietSelection: true,
+        message: rule
+          ? this.editing
+            ? 'Updated the form validator.'
+            : 'Added the form validator.'
+          : 'Removed the form validator.',
         undoMessage: 'Restored the previous form validators.',
         apply() {
           draft.validators = validators;
@@ -166,7 +212,10 @@ export class FormConfigValidatorEdit extends FormConfigReviewedEdit implements O
 
   cancel(): void {
     this.closed.emit();
-    this.editor.focusElement(this.editing ? 'fc-form-validator-edit-' + this.index : 'fc-form-validator-add', { defer: true, location: true });
+    this.editor.focusElement(this.editing ? 'fc-form-validator-edit-' + this.index : 'fc-form-validator-add', {
+      defer: true,
+      location: true,
+    });
   }
 
   protected afterApply(): void {

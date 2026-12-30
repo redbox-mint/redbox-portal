@@ -73,15 +73,7 @@ export const AUTOSAVE_DEBOUNCE_MS = 1500;
 
 export type EditorTab = 'edit' | 'history';
 export type EditorDialog =
-  | 'publish'
-  | 'reset'
-  | 'discard'
-  | 'change-record'
-  | 'from-default'
-  | 'restore'
-  | 'view'
-  | 'conflict'
-  | 'sample';
+  'publish' | 'reset' | 'discard' | 'change-record' | 'from-default' | 'restore' | 'view' | 'conflict' | 'sample';
 
 interface Message {
   key: string;

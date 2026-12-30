@@ -144,27 +144,41 @@ describe('Explorer publishing workspace', () => {
     expect(window.location.href).toBe(url);
     expect(source.save).not.toHaveBeenCalled();
   });
-  for (const [name, reason] of [['active research plans', 'spaces'], ['collections', 'reserved'], ['a'.repeat(121), 'long'], ['', 'required']]) {
+  for (const [name, reason] of [
+    ['active research plans', 'spaces'],
+    ['collections', 'reserved'],
+    ['a'.repeat(121), 'long'],
+    ['', 'required'],
+  ]) {
     it(`explains ${reason}, focuses Name on publish and applies a valid suggestion`, async () => {
-      const child = await open(); child.draft.name = name; child.changed(); await render();
+      const child = await open();
+      child.draft.name = name;
+      child.changed();
+      await render();
       const input: HTMLInputElement = fixture.nativeElement.querySelector('[data-named-query-name]');
       if (!name) expect(input.getAttribute('aria-invalid')).toBeNull();
       expect(child.saveButton!.nativeElement.disabled).toBeFalse();
-      child.saveButton!.nativeElement.click(); await render();
+      child.saveButton!.nativeElement.click();
+      await render();
       expect(input.getAttribute('aria-invalid')).toBe('true');
       expect(document.activeElement).toBe(input);
       expect(fixture.nativeElement.querySelector('.invalid-feedback').textContent).toContain(reason);
       expect(api.create).not.toHaveBeenCalled();
       if (name) {
-        fixture.nativeElement.querySelector('rb-named-query-name button').click(); await render();
+        fixture.nativeElement.querySelector('rb-named-query-name button').click();
+        await render();
         expect(child.draft.name).not.toBe(name);
         expect(input.getAttribute('aria-invalid')).toBeNull();
       }
     });
   }
   it('keeps name errors local instead of issuing another GraphQL description request', async () => {
-    const child = await open(); api.describe.calls.reset(); child.draft.name = 'has spaces'; child.changed();
-    await new Promise(resolve => setTimeout(resolve, 300)); await render();
+    const child = await open();
+    api.describe.calls.reset();
+    child.draft.name = 'has spaces';
+    child.changed();
+    await new Promise(resolve => setTimeout(resolve, 300));
+    await render();
     expect(api.describe).not.toHaveBeenCalled();
     expect(child.saveBlockReason).toBe('named-query-error-name-spaces');
   });

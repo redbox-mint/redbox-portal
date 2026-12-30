@@ -21,12 +21,19 @@ export class FormConfigPreviewResults {
     const target = issue.targetField;
     if (!target) return issue.lineagePaths?.formConfig?.length === 0 ? undefined : issue;
     const matches = [...validatorFields(this.editor.allNodes, this.editor.sharedFields)].filter(field =>
-      validatorTargetMatches(target, field.paths));
+      validatorTargetMatches(target, field.paths)
+    );
     if (matches.length !== 1) return;
     const { node, paths } = matches[0];
-    return { ...issue, field: node.definition.name ?? undefined, pointer: node.pointer,
-      lineagePaths: { formConfig: paths.formConfig && [...paths.formConfig],
-        dataModel: paths.dataModel?.filter((part): part is string => part !== null) } };
+    return {
+      ...issue,
+      field: node.definition.name ?? undefined,
+      pointer: node.pointer,
+      lineagePaths: {
+        formConfig: paths.formConfig && [...paths.formConfig],
+        dataModel: paths.dataModel?.filter((part): part is string => part !== null),
+      },
+    };
   }
 
   readonly diagnosticSeverities = [

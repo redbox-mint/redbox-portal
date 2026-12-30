@@ -20,14 +20,20 @@ export class FormConfigComponentControls {
   @Output() readonly validation = new EventEmitter<SettingsError>();
 
   readonly legacy = isLegacySetting;
-  get ordinary() { return this.controls.filter(setting => !setting.advanced); }
-  get advanced() { return this.controls.filter(setting => setting.advanced); }
+  get ordinary() {
+    return this.controls.filter(setting => !setting.advanced);
+  }
+  get advanced() {
+    return this.controls.filter(setting => setting.advanced);
+  }
 
   advancedType(key: string, option: string): boolean {
     return key === 'type' && (option === 'password' || option === 'hidden');
   }
 
-  string(value: unknown): string { return typeof value === 'string' ? value : ''; }
+  string(value: unknown): string {
+    return typeof value === 'string' ? value : '';
+  }
 
   change(key: string, value: unknown): void {
     this.changed.emit({ key, value });
@@ -45,7 +51,10 @@ export class FormConfigComponentControls {
 
   path(key: string, value: string): void {
     if (value && !portalRelativePath(value)) {
-      this.validation.emit({ key, message: 'Enter a same-origin path beginning with a single slash, or clear the override.' });
+      this.validation.emit({
+        key,
+        message: 'Enter a same-origin path beginning with a single slash, or clear the override.',
+      });
       return;
     }
     this.change(key, value || undefined);

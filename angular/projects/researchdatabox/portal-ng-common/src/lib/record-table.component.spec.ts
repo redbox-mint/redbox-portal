@@ -39,17 +39,26 @@ describe('RecordTableComponent template readiness', () => {
 
   function create() {
     const fixture = TestBed.createComponent(RecordTableComponent);
-    fixture.componentInstance.columnConfig = [{ property: 'content', label: 'Content', hide: false, multivalue: false,
-      template: '{{{markdownToHtml content "markdown"}}}' }];
+    fixture.componentInstance.columnConfig = [
+      {
+        property: 'content',
+        label: 'Content',
+        hide: false,
+        multivalue: false,
+        template: '{{{markdownToHtml content "markdown"}}}',
+      },
+    ];
     fixture.componentInstance.reportName = 'report';
-    fixture.componentInstance.dataSource = { getCurrentPage: () => ({ records: [{ content: '**raw**' }], total: 0 }) } as any;
+    fixture.componentInstance.dataSource = {
+      getCurrentPage: () => ({ records: [{ content: '**raw**' }], total: 0 }),
+    } as any;
     fixture.autoDetectChanges();
     return fixture;
   }
 
   it('keeps report cells hidden until Markdown preparation completes', async () => {
     let ready!: () => void;
-    templates.prepareTemplates.and.returnValue(new Promise<void>(resolve => ready = resolve));
+    templates.prepareTemplates.and.returnValue(new Promise<void>(resolve => (ready = resolve)));
     const fixture = create();
     for (let i = 0; i < 10 && !templates.prepareTemplates.calls.count(); i++) await Promise.resolve();
     expect(templates.prepareTemplates).toHaveBeenCalled();
@@ -90,8 +99,11 @@ describe('RecordTableComponent', () => {
         { provide: UtilityService, useValue: {} },
         { provide: ConfigService, useValue: { refreshConfig: refresh } },
         { provide: TranslationService, useValue: getStubTranslationService() },
-        { provide: HandlebarsTemplateService, useValue: { prepareTemplates: () => Promise.resolve(), compileAndRunTemplate: renderTemplate } }
-      ]
+        {
+          provide: HandlebarsTemplateService,
+          useValue: { prepareTemplates: () => Promise.resolve(), compileAndRunTemplate: renderTemplate },
+        },
+      ],
     }).compileComponents();
     fixture = TestBed.createComponent(RecordTableComponent);
     component = fixture.componentInstance;
@@ -103,7 +115,7 @@ describe('RecordTableComponent', () => {
         return currentPage;
       }),
       recordTableAction: jasmine.createSpy('recordTableAction').and.resolveTo(),
-      headerSortChanged: jasmine.createSpy('headerSortChanged').and.resolveTo()
+      headerSortChanged: jasmine.createSpy('headerSortChanged').and.resolveTo(),
     };
     component.dataSource = source;
     component.columnConfig = [{ property: 'title', label: 'Title' }] as RecordPropViewMetaDto[];
@@ -132,8 +144,9 @@ describe('RecordTableComponent', () => {
   }
 
   function pageLink(page: number): HTMLAnchorElement {
-    return Array.from(fixture.nativeElement.querySelectorAll('pagination .pagination-page a') as NodeListOf<HTMLAnchorElement>)
-      .find(link => link.textContent?.trim() === String(page))!;
+    return Array.from(
+      fixture.nativeElement.querySelectorAll('pagination .pagination-page a') as NodeListOf<HTMLAnchorElement>
+    ).find(link => link.textContent?.trim() === String(page))!;
   }
 
   function activePage() {
@@ -189,7 +202,11 @@ describe('RecordTableComponent', () => {
     // Consumers report their own load errors and retain their last successful page.
     // Resolve with that retained page, as Report and Deleted Records do on failure.
     const goto = source.gotoPage as jasmine.Spy;
-    goto.and.returnValue(new Promise<RecordPageDto>(resolve => { finish = resolve; }));
+    goto.and.returnValue(
+      new Promise<RecordPageDto>(resolve => {
+        finish = resolve;
+      })
+    );
     pageLink(2).click();
     fixture.detectChanges();
     expect(component.paginationPending).toBeTrue();
@@ -245,7 +262,9 @@ describe('RecordTableComponent', () => {
 
   it('propagates missing datasource bootstrap failure and initializes after configuration refresh and corrected input', async () => {
     component.dataSource = null as any;
-    const waiting = expectAsync(component.waitForInit()).toBeRejectedWithError('RecordTableComponent is missing a datasource parameter!');
+    const waiting = expectAsync(component.waitForInit()).toBeRejectedWithError(
+      'RecordTableComponent is missing a datasource parameter!'
+    );
     fixture.detectChanges();
     await waiting;
     expect(component.loadError).toContain('Unable to load');
@@ -262,15 +281,22 @@ describe('RecordTableComponent', () => {
   it('requires a report name for templates and renders the configured template with row and optional data after retry', async () => {
     component.columnConfig = [{ property: 'title', label: 'Title', template: '{{title}}' }] as RecordPropViewMetaDto[];
     component.optTemplateData = { context: 'Report' };
-    const waiting = expectAsync(component.waitForInit()).toBeRejectedWithError('RecordTableComponent requires reportName when using Handlebars templates!');
+    const waiting = expectAsync(component.waitForInit()).toBeRejectedWithError(
+      'RecordTableComponent requires reportName when using Handlebars templates!'
+    );
     fixture.detectChanges();
     await waiting;
     component.reportName = 'my-report';
     await component.retryLoad();
     await settle();
-    expect(renderTemplate).toHaveBeenCalledWith('{{title}}', jasmine.objectContaining({
-      title: 'Page one', optTemplateData: { context: 'Report' }
-    }), ['my-report', 'columns', '0', 'render']);
+    expect(renderTemplate).toHaveBeenCalledWith(
+      '{{title}}',
+      jasmine.objectContaining({
+        title: 'Page one',
+        optTemplateData: { context: 'Report' },
+      }),
+      ['my-report', 'columns', '0', 'render']
+    );
     expect(fixture.nativeElement.querySelector('td strong').textContent).toBe('Rendered title');
   });
 
@@ -291,7 +317,7 @@ describe('RecordTableComponent', () => {
     currentPage.records = [{ title: 'First', tags: ['One', 'Two'] }];
     component.columnConfig = [
       { property: 'title', label: 'Title' },
-      { property: 'tags', label: 'Tags', multivalue: true, template: '{{recordTableMeta.val}}' }
+      { property: 'tags', label: 'Tags', multivalue: true, template: '{{recordTableMeta.val}}' },
     ] as RecordPropViewMetaDto[];
     component.reportName = 'tags-report';
     renderTemplate.and.callFake((_template: string, data: any) => `<span>${data.recordTableMeta.val}</span>`);
@@ -312,7 +338,10 @@ describe('RecordTableComponent', () => {
     await settle();
     expect(headers[0].closest('th').getAttribute('aria-sort')).toBeNull();
     expect(headers[1].closest('th').getAttribute('aria-sort')).toBe('ascending');
-    expect(source.headerSortChanged).toHaveBeenCalledWith(jasmine.objectContaining({ variable: 'tags', sort: 'asc' }), component.columnConfig[1]);
+    expect(source.headerSortChanged).toHaveBeenCalledWith(
+      jasmine.objectContaining({ variable: 'tags', sort: 'asc' }),
+      component.columnConfig[1]
+    );
   });
   it('omits empty admin tables while preserving ordinary portal table headers', async () => {
     currentPage = { records: [], total: 0, pageNum: 1 };
@@ -323,7 +352,6 @@ describe('RecordTableComponent', () => {
     await settle();
     expect(fixture.nativeElement.querySelector('thead')).toBeTruthy();
   });
-
 });
 
 describe('RecordTableComponent multivalue columns', () => {
@@ -353,8 +381,9 @@ describe('RecordTableComponent multivalue columns', () => {
 
   it('renders each array item with its template context', () => {
     spyOn(component, 'getEntryValue').and.callFake((_row, _col, value) => `${value.title}; `);
-    expect(component.getColValue({ metadata: { funders: [{ title: 'ARC' }, { title: 'NHMRC' }] } }, column))
-      .toBe('ARC; NHMRC; ');
+    expect(component.getColValue({ metadata: { funders: [{ title: 'ARC' }, { title: 'NHMRC' }] } }, column)).toBe(
+      'ARC; NHMRC; '
+    );
   });
 
   it('preserves legacy character iteration for string values', () => {
@@ -362,7 +391,8 @@ describe('RecordTableComponent multivalue columns', () => {
     expect(component.getColValue({ metadata: { funders: 'AB' } }, column)).toBe('[A][B]');
   });
   it('formats a single value once when the multiple-values option is enabled', () => {
-    expect(component.getColValue({ metadata: { funders: '2025-03-01' } },
-      { ...column, format: 'date' })).toBe('1 Mar 2025');
+    expect(component.getColValue({ metadata: { funders: '2025-03-01' } }, { ...column, format: 'date' })).toBe(
+      '1 Mar 2025'
+    );
   });
 });

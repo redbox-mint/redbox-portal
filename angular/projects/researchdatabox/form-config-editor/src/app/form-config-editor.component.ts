@@ -2,17 +2,39 @@ import type { PreviewLimitations } from './form-config-api.service';
 import { CommonModule, DOCUMENT } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import {
-  afterNextRender, AfterViewInit, ChangeDetectionStrategy, ChangeDetectorRef, Component, ElementRef, HostListener, Inject, Injector,
-  NgZone, OnDestroy, OnInit, ViewChild, ViewChildren, ViewContainerRef,
+  afterNextRender,
+  AfterViewInit,
+  ChangeDetectionStrategy,
+  ChangeDetectorRef,
+  Component,
+  ElementRef,
+  HostListener,
+  Inject,
+  Injector,
+  NgZone,
+  OnDestroy,
+  OnInit,
+  ViewChild,
+  ViewChildren,
+  ViewContainerRef,
   type QueryList,
 } from '@angular/core';
 import { HttpErrorResponse } from '@angular/common/http';
 import { DomSanitizer, type SafeResourceUrl } from '@angular/platform-browser';
 import { TranslationService, type ITranslationOptions } from '@researchdatabox/portal-ng-common';
 import {
-  formVisibilityBinding, isEditViewPair, formVisibilityRules, splitFormVisibility, validatorApplicability,
-  validatorEditableDefinition, comparableValidatorChildren, listLengthLabel, validatorBrowserStateWarning,
-  checkboxTreeSelectionKeys, checkboxTreeStoredCode, requiredChoiceWithoutChoices,
+  formVisibilityBinding,
+  isEditViewPair,
+  formVisibilityRules,
+  splitFormVisibility,
+  validatorApplicability,
+  validatorEditableDefinition,
+  comparableValidatorChildren,
+  listLengthLabel,
+  validatorBrowserStateWarning,
+  checkboxTreeSelectionKeys,
+  checkboxTreeStoredCode,
+  requiredChoiceWithoutChoices,
 } from '@researchdatabox/sails-ng-common';
 import type { Subscription } from 'rxjs';
 import {
@@ -62,9 +84,20 @@ import { FormConfigFormValidators } from './form-config-form-validators.componen
 import { FormConfigQuestionTree } from './form-config-question-tree.component';
 import { FormConfigPreviewToolbar } from './form-config-preview-toolbar.component';
 import { FormConfigChipPickerComponent } from './form-config-chip-picker.component';
-import { arrangementLabelToken, isSectionWrapper, previewFieldLabel, translateLabel, translation } from './form-config-labels';
+import {
+  arrangementLabelToken,
+  isSectionWrapper,
+  previewFieldLabel,
+  translateLabel,
+  translation,
+} from './form-config-labels';
 
-const choiceClasses = new Set(['DropdownInputComponent', 'RadioInputComponent', 'CheckboxInputComponent', 'CheckboxTreeComponent']);
+const choiceClasses = new Set([
+  'DropdownInputComponent',
+  'RadioInputComponent',
+  'CheckboxInputComponent',
+  'CheckboxTreeComponent',
+]);
 
 const panelTabs = [
   { id: 'structure', label: 'Structure & Fields' },
@@ -87,7 +120,10 @@ const inspectorControls = {
   name: { label: 'Field name', paths: ['/name'] },
   component: { label: 'Component class', paths: ['/component', '/component/class'] },
   model: { label: 'Model class', paths: ['/model', '/model/class'] },
-  label: { label: 'Label or localization key', paths: ['/component/config/label', '/layout/config/label', '/layout/config/buttonLabel'] },
+  label: {
+    label: 'Label or localization key',
+    paths: ['/component/config/label', '/layout/config/label', '/layout/config/buttonLabel'],
+  },
   'help-text': { label: 'Help text', paths: ['/layout/config/helpText'] },
   placeholder: { label: 'Placeholder', paths: ['/component/config/placeholder'] },
   tooltip: { label: 'Tooltip', paths: ['/component/config/tooltip', '/layout/config/tooltip'] },
@@ -100,7 +136,15 @@ const inspectorControls = {
   'deny-roles': { label: 'Denied roles', paths: ['/constraints/authorization/denyRoles'] },
   advisory: { label: 'Advisory groups', paths: ['/component/config/enabledValidationGroups'] },
   'validation-groups': { label: 'Validators', paths: ['/model/config/validators'] },
-  choices: { label: 'Choices', paths: ['/component/config/options', '/component/config/treeData', '/component/config/vocabRef', '/component/config/booleanMode'] },
+  choices: {
+    label: 'Choices',
+    paths: [
+      '/component/config/options',
+      '/component/config/treeData',
+      '/component/config/vocabRef',
+      '/component/config/booleanMode',
+    ],
+  },
   expressions: { label: 'JSONata expressions (JSON)', paths: ['/expressions'] },
 } as const;
 type InspectorControl = keyof typeof inspectorControls;
@@ -116,16 +160,23 @@ function settingName(key: string): string {
     inlineVocab: 'Inline vocabulary',
     treeData: 'Tree options',
   };
-  return Object.hasOwn(labels, key) ? labels[key] :
-    key.charAt(0).toUpperCase() + key.slice(1).replace(/([a-z0-9])([A-Z])/g, '$1 $2').toLowerCase();
+  return Object.hasOwn(labels, key)
+    ? labels[key]
+    : key.charAt(0).toUpperCase() +
+        key
+          .slice(1)
+          .replace(/([a-z0-9])([A-Z])/g, '$1 $2')
+          .toLowerCase();
 }
 
 function keepSettings(settings: Record<string, unknown>, supported: readonly string[], lost: string[]) {
-  return Object.fromEntries(Object.entries(settings).filter(([key]) => {
-    if (supported.includes(key)) return true;
-    lost.push(settingName(key));
-    return false;
-  }));
+  return Object.fromEntries(
+    Object.entries(settings).filter(([key]) => {
+      if (supported.includes(key)) return true;
+      lost.push(settingName(key));
+      return false;
+    })
+  );
 }
 
 type SourceDiagnostic = { message: string; offset?: number; line?: number };
@@ -134,7 +185,15 @@ let jsonScanner: typeof import('jsonc-parser').visit | undefined;
 function scanJsonOffset(text: string): number | undefined {
   let offset: number | undefined;
   try {
-    jsonScanner?.(text, { onError: (_, at) => { offset ??= at; } }, { disallowComments: true });
+    jsonScanner?.(
+      text,
+      {
+        onError: (_, at) => {
+          offset ??= at;
+        },
+      },
+      { disallowComments: true }
+    );
   } catch {
     // Retain the native diagnostic when the document exceeds the parser's stack.
   }
@@ -143,7 +202,11 @@ function scanJsonOffset(text: string): number | undefined {
 
 function sourceDiagnostic(text: string, error: SyntaxError): SourceDiagnostic {
   const position = / at position (\d+)(?: \(line \d+ column \d+\))?$/.exec(error.message);
-  const offset = position ? Number(position[1]) : error.message === 'Unexpected end of JSON input' ? text.length : scanJsonOffset(text);
+  const offset = position
+    ? Number(position[1])
+    : error.message === 'Unexpected end of JSON input'
+      ? text.length
+      : scanJsonOffset(text);
   const message = position ? error.message.slice(0, position.index) : error.message;
   if (offset === undefined) return { message: `Invalid JSON: ${message}` };
   const lines = text.slice(0, offset).split(/\r\n|\r|\n/);
@@ -158,14 +221,35 @@ function sourceDiagnostic(text: string, error: SyntaxError): SourceDiagnostic {
   selector: 'form-config-editor',
   standalone: true,
   changeDetection: ChangeDetectionStrategy.Eager,
-  imports: [CommonModule, FormsModule, FormConfigDiffTable, FormConfigChipPickerComponent, FormConfigPreviewToolbar, FormConfigQuestionTree, FormConfigSpecialisedInspection, FormConfigFormValidators, FormConfigFieldCombobox, FormConfigCommonSettings, FormConfigValidationPanel, FormConfigLint, FormConfigBehaviours, FormConfigVisibilityDisplays, FormConfigRulesPanel, FormConfigRequiredCondition],
+  imports: [
+    CommonModule,
+    FormsModule,
+    FormConfigDiffTable,
+    FormConfigChipPickerComponent,
+    FormConfigPreviewToolbar,
+    FormConfigQuestionTree,
+    FormConfigSpecialisedInspection,
+    FormConfigFormValidators,
+    FormConfigFieldCombobox,
+    FormConfigCommonSettings,
+    FormConfigValidationPanel,
+    FormConfigLint,
+    FormConfigBehaviours,
+    FormConfigVisibilityDisplays,
+    FormConfigRulesPanel,
+    FormConfigRequiredCondition,
+  ],
   templateUrl: './form-config-editor.component.html',
 })
 export class FormConfigEditorComponent implements OnInit, AfterViewInit, OnDestroy {
   @ViewChildren('scrollTable') private scrollTables!: QueryList<ElementRef<HTMLElement>>;
   @ViewChildren('recordPreview') private recordPreviews!: QueryList<ElementRef<HTMLIFrameElement>>;
-  private get recordPreview() { return this.recordPreviews?.find(frame => !frame.nativeElement.hidden); }
-  @ViewChild('previewToolbar', { read: ElementRef }) private set previewToolbar(ref: ElementRef<HTMLElement> | undefined) {
+  private get recordPreview() {
+    return this.recordPreviews?.find(frame => !frame.nativeElement.hidden);
+  }
+  @ViewChild('previewToolbar', { read: ElementRef }) private set previewToolbar(
+    ref: ElementRef<HTMLElement> | undefined
+  ) {
     const toolbar = ref?.nativeElement;
     // Angular can refresh the view query as guidance changes without replacing the toolbar.
     if (toolbar === this.observedPreviewToolbar) return;
@@ -284,7 +368,11 @@ export class FormConfigEditorComponent implements OnInit, AfterViewInit, OnDestr
   private arrangementPending?: HTMLElement;
   arrangementRetry?: () => void;
   quietLint = false;
-  structureUndo?: { kind: StructureEdit['kind'] | 'visibility' | 'JSON change'; restore: () => void; definition?: Definition };
+  structureUndo?: {
+    kind: StructureEdit['kind'] | 'visibility' | 'JSON change';
+    restore: () => void;
+    definition?: Definition;
+  };
   private structurePreview?: Definition;
   sharedFields?: FormCheck['sharedFields'];
   private outlinePairs = new Map<Node, Node>();
@@ -325,8 +413,9 @@ export class FormConfigEditorComponent implements OnInit, AfterViewInit, OnDestr
   presentations?: FormCheck['presentations'];
   private browserConstructionFailure?: { version: number; finding: Finding };
   get previewBrokenRules(): Finding[] {
-    return this.findings.filter(({ brokenVisibility }) =>
-      brokenVisibility && (!brokenVisibility.editOnly || this.mode === 'edit'));
+    return this.findings.filter(
+      ({ brokenVisibility }) => brokenVisibility && (!brokenVisibility.editOnly || this.mode === 'edit')
+    );
   }
 
   get previewRuleError(): Finding | undefined {
@@ -334,10 +423,15 @@ export class FormConfigEditorComponent implements OnInit, AfterViewInit, OnDestr
   }
 
   private get previewBlockingFinding(): Finding | undefined {
-    return this.findings.find(finding => finding.severity === 'error' && finding.code !== requiredChoiceWithoutChoices &&
-      (!finding.mode || finding.mode === this.mode) &&
-      (finding.code !== 'invalid-mode-transform' || !/\/formModeClasses\/(edit|view)(\/|$)/.test(finding.pointer) ||
-        finding.pointer.includes('/formModeClasses/' + this.mode)));
+    return this.findings.find(
+      finding =>
+        finding.severity === 'error' &&
+        finding.code !== requiredChoiceWithoutChoices &&
+        (!finding.mode || finding.mode === this.mode) &&
+        (finding.code !== 'invalid-mode-transform' ||
+          !/\/formModeClasses\/(edit|view)(\/|$)/.test(finding.pointer) ||
+          finding.pointer.includes('/formModeClasses/' + this.mode))
+    );
   }
   sample?: Record<string, unknown>;
   sampleSource = '{}';
@@ -360,9 +454,16 @@ export class FormConfigEditorComponent implements OnInit, AfterViewInit, OnDestr
   private findingsByNode = new Map<Node, Finding[]>();
   private textDrafts = new WeakMap<object, Map<string, string>>();
   private jsonErrors = new Map<Definition, Partial<Record<InspectorJson, string>>>();
-  pendingChange?: { definition: Definition; component?: Definition['component']; model?: Definition['model']; lost: string[] };
+  pendingChange?: {
+    definition: Definition;
+    component?: Definition['component'];
+    model?: Definition['model'];
+    lost: string[];
+  };
   private version = 0;
-  get draftGeneration(): number { return this.version; }
+  get draftGeneration(): number {
+    return this.version;
+  }
   readonly behaviourHost = this;
   behaviourSettingsRequest = 0;
   behaviourLocation?: { index: number; pointer: string; generation: number; origin?: { pointer: string; id: string } };
@@ -400,9 +501,10 @@ export class FormConfigEditorComponent implements OnInit, AfterViewInit, OnDestr
   get skippedBehaviourNote(): string {
     const skipped = this.skippedPreviewBehaviour;
     if (!skipped) return '';
-    const reason = skipped.reason === 'record-lookup'
-      ? 'Fetch record metadata needs a real linked record.'
-      : 'A process step is unavailable in Preview.';
+    const reason =
+      skipped.reason === 'record-lookup'
+        ? 'Fetch record metadata needs a real linked record.'
+        : 'A process step is unavailable in Preview.';
     return 'Preview skipped “' + skipped.name + '”. ' + reason + ' Use the sample form to test the other behaviours.';
   }
 
@@ -451,17 +553,26 @@ export class FormConfigEditorComponent implements OnInit, AfterViewInit, OnDestr
     const behaviourChanged = Object.hasOwn(updates, 'behaviours');
     const label = behaviourChanged ? 'behaviour change' : 'form settings change';
     this.quietLint = true;
-    this.formSettingsUndo = { label, restore: () => {
-      if (this.version !== version || this.draft !== draft || this.workbenchDisabled) return;
-      for (const [key, value] of previous) write(key, value);
-      this.edited();
-      this.quietLint = true;
-      this.announce(behaviourChanged ? 'Restored the previous behaviours.' : 'Restored the previous form settings.');
-      if (typeof behaviour === 'string') this.showBehaviourLocation(behaviour);
-      else this.focusElement(behaviourChanged
-        ? (behaviour !== undefined && behaviour < (draft.behaviours?.length ?? 0) ? 'fc-behaviour-edit-' + behaviour : 'fc-behaviour-add')
-        : 'fc-form-settings-heading', { defer: true, location: true });
-    } };
+    this.formSettingsUndo = {
+      label,
+      restore: () => {
+        if (this.version !== version || this.draft !== draft || this.workbenchDisabled) return;
+        for (const [key, value] of previous) write(key, value);
+        this.edited();
+        this.quietLint = true;
+        this.announce(behaviourChanged ? 'Restored the previous behaviours.' : 'Restored the previous form settings.');
+        if (typeof behaviour === 'string') this.showBehaviourLocation(behaviour);
+        else
+          this.focusElement(
+            behaviourChanged
+              ? behaviour !== undefined && behaviour < (draft.behaviours?.length ?? 0)
+                ? 'fc-behaviour-edit-' + behaviour
+                : 'fc-behaviour-add'
+              : 'fc-form-settings-heading',
+            { defer: true, location: true }
+          );
+      },
+    };
     this.announce(message + ' Undo is available.');
   }
 
@@ -475,7 +586,8 @@ export class FormConfigEditorComponent implements OnInit, AfterViewInit, OnDestr
     this.sourceOpen = true;
     this.diff = undefined;
     void import('./form-config-json-location').then(({ selectJsonValue }) => {
-      if (this.sourceOpen) this.focusElement('fc-source', { location: true, onFocus: element => selectJsonValue(element, pointer) });
+      if (this.sourceOpen)
+        this.focusElement('fc-source', { location: true, onFocus: element => selectJsonValue(element, pointer) });
     });
   }
 
@@ -566,15 +678,23 @@ export class FormConfigEditorComponent implements OnInit, AfterViewInit, OnDestr
   }
 
   get dirty(): boolean {
-    return !!this.detail && (!!this.sourceError || this.jsonErrors.size > 0 || this.hasPendingBlocking || this.hasPendingBrowserGroups || this.hasPendingVocabulary ||
-      json(this.configuration) !== json(this.detail.configuration));
+    return (
+      !!this.detail &&
+      (!!this.sourceError ||
+        this.jsonErrors.size > 0 ||
+        this.hasPendingBlocking ||
+        this.hasPendingBrowserGroups ||
+        this.hasPendingVocabulary ||
+        json(this.configuration) !== json(this.detail.configuration))
+    );
   }
   get saveBlockedReason(): string {
     if (!this.dirty) return '';
     if (this.fieldSettingErrors.size) return 'Correct invalid field settings before saving.';
     if (this.sourceError) return 'Correct the invalid form JSON to save.';
     if (this.jsonErrors.size) return 'Correct the invalid questions or expressions JSON to save.';
-    if (this.hasPendingBrowserGroups) return 'Select a browser validation group or choose a different browser policy to save.';
+    if (this.hasPendingBrowserGroups)
+      return 'Select a browser validation group or choose a different browser policy to save.';
     if (this.hasPendingBlocking) return 'Select a blocking group or choose a different blocking mode to save.';
     if (this.hasPendingVocabulary) return 'Choose a vocabulary or switch the field back to Fixed options.';
     if (this.errors && !this.checking && !this.checkFailed) return 'Resolve the lint errors to save.';
@@ -595,12 +715,19 @@ export class FormConfigEditorComponent implements OnInit, AfterViewInit, OnDestr
   get sampleBlockedReason(): string {
     if (this.sampleError) return 'Correct the invalid sample metadata in Sample JSON to run validation.';
     const policy = this.draft?.validationOperations?.[this.operation];
-    if (policy && this.pendingBlocking.has(policy)) return 'Finish choosing the operation’s blocking groups before testing.';
+    if (policy && this.pendingBlocking.has(policy))
+      return 'Finish choosing the operation’s blocking groups before testing.';
     return '';
   }
   get testUnavailable(): boolean {
-    return !this.recordType || !!this.sourceError || this.previewBlocked || this.checking ||
-      !!this.sampleBlockedReason || this.waitingForSample;
+    return (
+      !this.recordType ||
+      !!this.sourceError ||
+      this.previewBlocked ||
+      this.checking ||
+      !!this.sampleBlockedReason ||
+      this.waitingForSample
+    );
   }
   get waitingForSample(): boolean {
     return this.previewLoading;
@@ -623,14 +750,29 @@ export class FormConfigEditorComponent implements OnInit, AfterViewInit, OnDestr
     const groups = new Map<string, LintGroup>();
     for (const finding of findings) {
       const node = this.findNode(finding.owner ?? finding.pointer);
-      const owner = finding.code.startsWith('rule-') ? finding.pointer : node?.pointer ?? (finding.checkLabel || finding.pointer);
-      const key = JSON.stringify([/^(invalid-validator-setting|invalid-mode-transform)$/.test(finding.code)
-        ? finding.pointer : owner, finding.code, finding.severity]);
+      const owner = finding.code.startsWith('rule-')
+        ? finding.pointer
+        : (node?.pointer ?? (finding.checkLabel || finding.pointer));
+      const key = JSON.stringify([
+        /^(invalid-validator-setting|invalid-mode-transform)$/.test(finding.code) ? finding.pointer : owner,
+        finding.code,
+        finding.severity,
+      ]);
       const existing = groups.get(key);
       if (existing) existing.findings.push(finding);
-      else groups.set(key, { key, owner: node?.pointer, location: node
-        ? finding.code === 'duplicate-projected-field-name' ? this.duplicateLocation(node) : this.visibilityLocation(node)
-        : finding.checkLabel ? 'Form-level validators / ' + finding.checkLabel : this.lintLocation(finding.pointer), findings: [finding] });
+      else
+        groups.set(key, {
+          key,
+          owner: node?.pointer,
+          location: node
+            ? finding.code === 'duplicate-projected-field-name'
+              ? this.duplicateLocation(node)
+              : this.visibilityLocation(node)
+            : finding.checkLabel
+              ? 'Form-level validators / ' + finding.checkLabel
+              : this.lintLocation(finding.pointer),
+          findings: [finding],
+        });
     }
     return [...groups.values()];
   }
@@ -643,10 +785,10 @@ export class FormConfigEditorComponent implements OnInit, AfterViewInit, OnDestr
     return this.nodesByPointer.get(this.selectedPointer);
   }
   get questionsError(): string {
-    return this.selected ? this.jsonErrors.get(this.selected.definition)?.questions ?? '' : '';
+    return this.selected ? (this.jsonErrors.get(this.selected.definition)?.questions ?? '') : '';
   }
   get expressionsError(): string {
-    return this.selected ? this.jsonErrors.get(this.selected.definition)?.expressions ?? '' : '';
+    return this.selected ? (this.jsonErrors.get(this.selected.definition)?.expressions ?? '') : '';
   }
   get filtering(): boolean {
     return !!this.search.trim() || this.filter !== 'All';
@@ -671,8 +813,12 @@ export class FormConfigEditorComponent implements OnInit, AfterViewInit, OnDestr
     const stages = this.detail?.workflowStages ?? [];
     // The draft applies to every record type that uses the form. Lint requires
     // configured targets to exist in every applicable workflow.
-    return stages.filter(stage => stage.recordType === types[0] &&
-      types.every(type => stages.some(other => other.recordType === type && other.name === stage.name)))
+    return stages
+      .filter(
+        stage =>
+          stage.recordType === types[0] &&
+          types.every(type => stages.some(other => other.recordType === type && other.name === stage.name))
+      )
       .map(stage => ({ name: stage.name, label: this.translate(stage.label, stage.name) + ' (' + stage.name + ')' }));
   }
   targetAvailable(name: string): boolean {
@@ -688,20 +834,39 @@ export class FormConfigEditorComponent implements OnInit, AfterViewInit, OnDestr
     return this.operations.some(([, operation]) => this.pendingBlocking.has(operation));
   }
   private get hasPendingVocabulary(): boolean {
-    return this.allNodes.some(node => this.supportsChoices(node.definition) && this.pendingVocabulary.has(node.definition));
+    return this.allNodes.some(
+      node => this.supportsChoices(node.definition) && this.pendingVocabulary.has(node.definition)
+    );
   }
   get matrix(): Array<{ node: Node; validator?: Validator; index?: number; id: string }> {
     const query = this.matrixSearch.trim().toLowerCase();
     return this.allNodes.flatMap<{ node: Node; validator?: Validator; index?: number; id: string }>(node => {
       const validators = this.validators(node.definition);
-      if (!validators.length && (!this.editableValidatorInput(node.definition) || !this.acceptsValidators(node))) return [];
-      if ((this.matrixFilter === 'with' && !validators.length) || (this.matrixFilter === 'without' && validators.length)) return [];
-      const matches = !query || [this.arrangementLabel(node), this.matrixFieldPath(node), node.definition.name ?? '',
-        node.definition.component.class, ...this.matrixFieldTags(node)].some(value => value.toLowerCase().includes(query));
+      if (!validators.length && (!this.editableValidatorInput(node.definition) || !this.acceptsValidators(node)))
+        return [];
+      if (
+        (this.matrixFilter === 'with' && !validators.length) ||
+        (this.matrixFilter === 'without' && validators.length)
+      )
+        return [];
+      const matches =
+        !query ||
+        [
+          this.arrangementLabel(node),
+          this.matrixFieldPath(node),
+          node.definition.name ?? '',
+          node.definition.component.class,
+          ...this.matrixFieldTags(node),
+        ].some(value => value.toLowerCase().includes(query));
       if (!validators.length) return matches ? [{ node, id: node.pointer }] : [];
       return validators.flatMap((validator, index) =>
-        matches || [validator.class, this.validatorRuleName(validator, index, node.definition)].some(value => value.toLowerCase().includes(query))
-          ? [{ node, validator, index, id: `${node.pointer}/${index}` }] : []);
+        matches ||
+        [validator.class, this.validatorRuleName(validator, index, node.definition)].some(value =>
+          value.toLowerCase().includes(query)
+        )
+          ? [{ node, validator, index, id: `${node.pointer}/${index}` }]
+          : []
+      );
     });
   }
 
@@ -720,7 +885,11 @@ export class FormConfigEditorComponent implements OnInit, AfterViewInit, OnDestr
   }
 
   matrixFieldPath(node: Node): string {
-    return this.lineage(node).slice(1).reverse().map(parent => this.arrangementLabel(parent)).join(' / ');
+    return this.lineage(node)
+      .slice(1)
+      .reverse()
+      .map(parent => this.arrangementLabel(parent))
+      .join(' / ');
   }
 
   matrixCount(rows: readonly { node: Node }[]): string {
@@ -742,8 +911,11 @@ export class FormConfigEditorComponent implements OnInit, AfterViewInit, OnDestr
       const label = this.fieldLabel(node.definition);
       const componentClass = node.definition.component.class;
       const displayName = this.catalogItem(componentClass)?.displayName ?? '';
-      const matchesTerm = !term || [node.label, label, this.translate(label), this.arrangementLabel(node), componentClass, displayName]
-        .some(item => item.toLowerCase().includes(term));
+      const matchesTerm =
+        !term ||
+        [node.label, label, this.translate(label), this.arrangementLabel(node), componentClass, displayName].some(
+          item => item.toLowerCase().includes(term)
+        );
       return matchesFilter && matchesTerm;
     };
     const visit = (node: Node): void => {
@@ -751,7 +923,7 @@ export class FormConfigEditorComponent implements OnInit, AfterViewInit, OnDestr
       const index = visible.length;
       if (filtering || !this.collapsed.has(node.pointer)) this.outlineChildren(node).forEach(visit);
       const pair = this.outlinePairs.get(node);
-      if (matches(node) || pair && matches(pair) || visible.length > index) visible.splice(index, 0, node);
+      if (matches(node) || (pair && matches(pair)) || visible.length > index) visible.splice(index, 0, node);
     };
     this.roots.forEach(visit);
     return visible;
@@ -768,8 +940,9 @@ export class FormConfigEditorComponent implements OnInit, AfterViewInit, OnDestr
   }
 
   outlinePosition(node: Node): number[] {
-    const siblings = (node.parent ? this.outlineChildren(this.outlineRow(node.parent)) : this.roots)
-      .filter(item => this.outlineRow(item) === item);
+    const siblings = (node.parent ? this.outlineChildren(this.outlineRow(node.parent)) : this.roots).filter(
+      item => this.outlineRow(item) === item
+    );
     return [siblings.indexOf(node) + 1, siblings.length];
   }
 
@@ -783,9 +956,13 @@ export class FormConfigEditorComponent implements OnInit, AfterViewInit, OnDestr
     const component = node.definition.component.class;
     const title = Object.hasOwn(titles, component) ? titles[component] : undefined;
     const modes = node.definition.overrides?.formModeClasses;
-    const versions = this.inspectionVersions(node).length || modes?.view || modes?.edit ||
-      component === 'RepeatableComponent' || node.pointer.includes('/elementTemplate') ||
-      node.definition.model && ['SimpleInputComponent', 'TextAreaComponent'].includes(component) ||
+    const versions =
+      this.inspectionVersions(node).length ||
+      modes?.view ||
+      modes?.edit ||
+      component === 'RepeatableComponent' ||
+      node.pointer.includes('/elementTemplate') ||
+      (node.definition.model && ['SimpleInputComponent', 'TextAreaComponent'].includes(component)) ||
       this.nodeFindings(node).some(finding => finding.code === 'broken-edit-view-pair');
     return [...(title ? [title] : []), ...(versions ? ['Edit and View'] : [])];
   }
@@ -799,8 +976,13 @@ export class FormConfigEditorComponent implements OnInit, AfterViewInit, OnDestr
     const split = pointer.lastIndexOf('/');
     const parent = readPointer(this.draft, pointer.slice(0, split));
     const key = decodePointerKey(pointer.slice(split + 1));
-    if (this.workbenchDisabled || (!isObject(parent) && !Array.isArray(parent)) || !Object.hasOwn(parent, key) ||
-        Reflect.get(parent, key) !== previous) return 'The draft changed. Close Raw JSON and reopen the current settings.';
+    if (
+      this.workbenchDisabled ||
+      (!isObject(parent) && !Array.isArray(parent)) ||
+      !Object.hasOwn(parent, key) ||
+      Reflect.get(parent, key) !== previous
+    )
+      return 'The draft changed. Close Raw JSON and reopen the current settings.';
     if (json(value) === json(previous)) {
       this.announce('JSON is unchanged.');
       return '';
@@ -812,14 +994,17 @@ export class FormConfigEditorComponent implements OnInit, AfterViewInit, OnDestr
     }
     this.edited();
     this.quietLint = true;
-    this.structureUndo = { kind: 'JSON change', restore: () => {
-      Reflect.set(parent, key, previous);
-      this.edited();
-      this.quietLint = true;
-      this.announce('Restored the previous JSON.');
-      this.focusInspection(pointer, location);
-      void this.checkNow();
-    } };
+    this.structureUndo = {
+      kind: 'JSON change',
+      restore: () => {
+        Reflect.set(parent, key, previous);
+        this.edited();
+        this.quietLint = true;
+        this.announce('Restored the previous JSON.');
+        this.focusInspection(pointer, location);
+        void this.checkNow();
+      },
+    };
     this.announce('Applied JSON to the draft. Undo is available.');
     this.focusInspection(pointer, location);
     void this.checkNow();
@@ -835,10 +1020,14 @@ export class FormConfigEditorComponent implements OnInit, AfterViewInit, OnDestr
       this.showTab('validation');
       this.formValidatorLocation = { pointer };
     } else {
-      this.focusElement(location, { location: true, fallback: 'fc-inspector-heading', onFocus: element => {
-        const details = element.parentElement;
-        if (details instanceof HTMLDetailsElement) details.open = true;
-      } });
+      this.focusElement(location, {
+        location: true,
+        fallback: 'fc-inspector-heading',
+        onFocus: element => {
+          const details = element.parentElement;
+          if (details instanceof HTMLDetailsElement) details.open = true;
+        },
+      });
     }
   }
 
@@ -850,7 +1039,9 @@ export class FormConfigEditorComponent implements OnInit, AfterViewInit, OnDestr
       const roles = this.catalog.roles;
       if (!roles.some(role => role.name === this.role))
         this.role = roles.find(role => role.name === 'Researcher')?.name ?? roles[0]?.name ?? '';
-      this.additionalRoles = this.additionalRoles.filter(name => name !== this.role && roles.some(role => role.name === name));
+      this.additionalRoles = this.additionalRoles.filter(
+        name => name !== this.role && roles.some(role => role.name === name)
+      );
       if (this.catalog.forms.length) await this.loadForm(this.formName || this.catalog.forms[0].name, true);
     } catch (error) {
       this.error = this.message(error, 'Could not load form configurations.');
@@ -861,12 +1052,16 @@ export class FormConfigEditorComponent implements OnInit, AfterViewInit, OnDestr
   }
 
   async switchForm(select: HTMLSelectElement): Promise<void> {
-    if (!await this.loadForm(select.value)) select.value = this.formName;
+    if (!(await this.loadForm(select.value))) select.value = this.formName;
   }
 
   async loadForm(name: string, skipConfirmation = false): Promise<boolean> {
-    if (!name || this.saving || (!skipConfirmation && this.dirty &&
-        !window.confirm('Discard unsaved changes to this form?'))) return false;
+    if (
+      !name ||
+      this.saving ||
+      (!skipConfirmation && this.dirty && !window.confirm('Discard unsaved changes to this form?'))
+    )
+      return false;
     this.cancelArrangement();
     this.loading = true;
     this.error = '';
@@ -966,7 +1161,9 @@ export class FormConfigEditorComponent implements OnInit, AfterViewInit, OnDestr
       if (group.length < 2) continue;
       const split = splitFormVisibility(group.map(item => item.mode));
       const displays = group.map(({ node, mode }) => ({
-        node, mode, rules: JSON.stringify(formVisibilityRules(node.definition, split)),
+        node,
+        mode,
+        rules: JSON.stringify(formVisibilityRules(node.definition, split)),
       }));
       for (const { node } of displays) this.visibilityBindings.set(node.definition, displays);
       if (isEditViewPair(group) && group[0].node.siblings && group[0].node.siblings === group[1].node.siblings) {
@@ -1002,14 +1199,22 @@ export class FormConfigEditorComponent implements OnInit, AfterViewInit, OnDestr
     const componentClass = definition.component.class;
     if (!siblings && parent?.definition.component.class === 'RepeatableComponent') {
       const caption = definition.component.config?.label || label;
-      const item = caption.trim() ? translateLabel(caption, this.translations, this.i18n) : this.arrangementLabel(parent) + ' item';
-      const denied = new Set([definition, ...this.lineage(parent).map(part => part.definition)]
-        .flatMap(part => formVisibilityRules(part, false).denyModes));
+      const item = caption.trim()
+        ? translateLabel(caption, this.translations, this.i18n)
+        : this.arrangementLabel(parent) + ' item';
+      const denied = new Set(
+        [definition, ...this.lineage(parent).map(part => part.definition)].flatMap(
+          part => formVisibilityRules(part, false).denyModes
+        )
+      );
       if (denied.has('view') && !denied.has('edit')) return item + ' (Edit)';
       if (denied.has('edit') && !denied.has('view')) return item + ' (View)';
       return item;
     }
-    if (!label.trim() || componentClass === 'ContentComponent' && label === definition.component.config?.['content']) {
+    if (
+      !label.trim() ||
+      (componentClass === 'ContentComponent' && label === definition.component.config?.['content'])
+    ) {
       const versions = this.visibilityBindings.get(definition) ?? [];
       const edit = isEditViewPair(versions) && versions.find(version => version.mode === 'edit');
       if (edit && versions.find(version => version.mode === 'view')?.node.definition === definition)
@@ -1036,7 +1241,8 @@ export class FormConfigEditorComponent implements OnInit, AfterViewInit, OnDestr
       const [, section, name] = pointer.split('/');
       if (name && section === 'behaviours') return 'Behaviours';
       if (section === 'validators') return 'Form-level validators';
-      if (name && section === 'validationOperations') return 'Operation ' + this.operationDisplayName(decodePointerKey(name));
+      if (name && section === 'validationOperations')
+        return 'Operation ' + this.operationDisplayName(decodePointerKey(name));
       if (name && section === 'validationGroups') return 'Validation group ' + decodePointerKey(name);
       return 'Form configuration';
     }
@@ -1076,20 +1282,29 @@ export class FormConfigEditorComponent implements OnInit, AfterViewInit, OnDestr
 
   private locateValidationField(issue: SimulationFinding, usePreview: boolean): void {
     const configPath = issue.lineagePaths?.formConfig;
-    const pointer = configPath?.length ? '/' + configPath.map(part => pointerKey(String(part))).join('/') : issue.pointer;
-    const node = (pointer ? this.findNode(pointer) : undefined)
-      ?? this.allNodes.find(item => item.definition.name === issue.field && !!issue.field);
+    const pointer = configPath?.length
+      ? '/' + configPath.map(part => pointerKey(String(part))).join('/')
+      : issue.pointer;
+    const node =
+      (pointer ? this.findNode(pointer) : undefined) ??
+      this.allNodes.find(item => item.definition.name === issue.field && !!issue.field);
     const field = node?.definition.name || issue.field || (node && issue.lineagePaths?.dataModel?.map(String).at(-1));
     if (usePreview && field && this.focusRecordPreview(field, node?.pointer, issue.lineagePaths?.dataModel)) {
       this.previewValidationTarget = issue;
       return;
     }
     this.showTab('structure');
-    this.jump({ severity: 'error', code: issue.code ?? '', pointer: node?.pointer ?? pointer ?? '', message: issue.message });
+    this.jump({
+      severity: 'error',
+      code: issue.code ?? '',
+      pointer: node?.pointer ?? pointer ?? '',
+      message: issue.message,
+    });
     if (node) {
-      this.viewFallbackNotice = this.mode === 'view'
-        ? `${this.arrangementLabel(node)} is not shown in View mode. Opened it in Structure & Fields.`
-        : `${this.arrangementLabel(node)} is unavailable in this sample. Opened it in Structure & Fields.`;
+      this.viewFallbackNotice =
+        this.mode === 'view'
+          ? `${this.arrangementLabel(node)} is not shown in View mode. Opened it in Structure & Fields.`
+          : `${this.arrangementLabel(node)} is unavailable in this sample. Opened it in Structure & Fields.`;
       this.announce(this.viewFallbackNotice);
     }
   }
@@ -1119,11 +1334,11 @@ export class FormConfigEditorComponent implements OnInit, AfterViewInit, OnDestr
       this.validateTimer = undefined;
       this.checkPromise = undefined;
       this.checking = false;
-      const problem = this.sourceProblem = this.jsonDiagnostic(text, error, result => {
+      const problem = (this.sourceProblem = this.jsonDiagnostic(text, error, result => {
         if (this.sourceProblem !== problem) return;
         this.sourceProblem = result;
         if (this.pendingSourceFocus === problem) this.focusSourceError();
-      });
+      }));
       this.queuePreview();
       this.clearTest();
       return;
@@ -1159,8 +1374,12 @@ export class FormConfigEditorComponent implements OnInit, AfterViewInit, OnDestr
   private fieldSettingsOpen = false;
 
   get repairUndoInInspector(): boolean {
-    return this.structureUndo?.kind === 'repair' && this.fieldSettingsOpen &&
-      !!this.selected && !!this.catalogItem(this.selected.definition.component.class);
+    return (
+      this.structureUndo?.kind === 'repair' &&
+      this.fieldSettingsOpen &&
+      !!this.selected &&
+      !!this.catalogItem(this.selected.definition.component.class)
+    );
   }
 
   settingsDisclosureChanged(event: Event): void {
@@ -1265,10 +1484,7 @@ export class FormConfigEditorComponent implements OnInit, AfterViewInit, OnDestr
     try {
       if ((this.checking || this.checkFailed) && !(await this.checkNow())) return;
       if (this.saveBlockedReason || !this.dirty) return;
-      await this.persist(
-        () => this.api.save(this.formName, revision, this.configuration),
-        'Form configuration saved.'
-      );
+      await this.persist(() => this.api.save(this.formName, revision, this.configuration), 'Form configuration saved.');
     } finally {
       this.saving = false;
       if (this.saveUnavailable) {
@@ -1280,7 +1496,10 @@ export class FormConfigEditorComponent implements OnInit, AfterViewInit, OnDestr
 
   async reset(): Promise<void> {
     if (!this.detail || this.resetBlockedReason || this.saving || this.loading) return;
-    if (!window.confirm('Reset to the registered default? This replaces the saved override and discards unsaved changes.')) return;
+    if (
+      !window.confirm('Reset to the registered default? This replaces the saved override and discards unsaved changes.')
+    )
+      return;
     const { revision } = this.detail;
     this.structureUndo = undefined;
     this.saving = true;
@@ -1401,8 +1620,16 @@ export class FormConfigEditorComponent implements OnInit, AfterViewInit, OnDestr
     }
     const sampleVisible = this.tab === 'preview' && this.sampleOpen && !this.sourceError;
     const inSample = this.document.activeElement?.closest('#fc-sample, #fc-toggle-sample');
-    const drawer = sampleVisible && inSample ? 'sample' :
-      this.sourceOpen ? 'source' : this.diff ? 'diff' : sampleVisible ? 'sample' : undefined;
+    const drawer =
+      sampleVisible && inSample
+        ? 'sample'
+        : this.sourceOpen
+          ? 'source'
+          : this.diff
+            ? 'diff'
+            : sampleVisible
+              ? 'sample'
+              : undefined;
     if (drawer) {
       event.preventDefault();
       this.closeDrawer(drawer);
@@ -1434,7 +1661,8 @@ export class FormConfigEditorComponent implements OnInit, AfterViewInit, OnDestr
     if (selection) {
       this.search = '';
       this.filter = 'All';
-      for (let parent = selection.parent; parent; parent = parent.parent) this.collapsed.delete(this.outlineRow(parent).pointer);
+      for (let parent = selection.parent; parent; parent = parent.parent)
+        this.collapsed.delete(this.outlineRow(parent).pointer);
       this.selectInspectorNode(selection);
     }
     if (tab !== 'preview') {
@@ -1598,9 +1826,11 @@ export class FormConfigEditorComponent implements OnInit, AfterViewInit, OnDestr
   }
 
   inspectorFindings(node: Node, control: InspectorControl): Finding[] {
-    return this.groupedFindings(this.nodeFindings(node).filter(finding =>
-      this.matchesInspectorControl(finding.pointer.slice(node.pointer.length), control)
-    ));
+    return this.groupedFindings(
+      this.nodeFindings(node).filter(finding =>
+        this.matchesInspectorControl(finding.pointer.slice(node.pointer.length), control)
+      )
+    );
   }
 
   withoutFinding(issues: readonly Finding[], ...codes: string[]): Finding[] {
@@ -1608,16 +1838,19 @@ export class FormConfigEditorComponent implements OnInit, AfterViewInit, OnDestr
   }
 
   private matchesInspectorControl(path: string, control: InspectorControl): boolean {
-    return inspectorControls[control].paths.some(at =>
-      path === at ||
-      (['questions', 'expressions', 'allow-roles', 'deny-roles', 'validation-groups', 'choices'].includes(control) && path.startsWith(at + '/'))
+    return inspectorControls[control].paths.some(
+      at =>
+        path === at ||
+        (['questions', 'expressions', 'allow-roles', 'deny-roles', 'validation-groups', 'choices'].includes(control) &&
+          path.startsWith(at + '/'))
     );
   }
 
   private inspectorControl(path: string, node: Node): InspectorControl | undefined {
-    return (Object.keys(inspectorControls) as InspectorControl[]).find(key =>
-      (key !== 'save-groups' || node.definition.component.class === 'SaveButtonComponent') &&
-      this.matchesInspectorControl(path, key)
+    return (Object.keys(inspectorControls) as InspectorControl[]).find(
+      key =>
+        (key !== 'save-groups' || node.definition.component.class === 'SaveButtonComponent') &&
+        this.matchesInspectorControl(path, key)
     );
   }
 
@@ -1665,15 +1898,29 @@ export class FormConfigEditorComponent implements OnInit, AfterViewInit, OnDestr
     this.showTab('structure');
     this.search = '';
     this.filter = 'All';
-    for (let parent = node.parent; parent; parent = parent.parent) this.collapsed.delete(this.outlineRow(parent).pointer);
+    for (let parent = node.parent; parent; parent = parent.parent)
+      this.collapsed.delete(this.outlineRow(parent).pointer);
     this.select(node);
-    const lookup = node.definition.component.class === 'TypeaheadInputComponent' &&
-      /^(required-choice-without-choices|invalid-lookup-(option|options|mapping)|empty-option-value|lookup-(suggestions-unreachable|search-unverified))$/.test(finding.code);
-    if (lookup || shared || /^(missing-lookup-source|missing-shared-definition|broken-edit-view-pair|invalid-mode-transform|lookup-shape-view-template|invalid-file-limit|invalid-pdf-version-source|unlisted-file-upload)$/.test(finding.code)) {
+    const lookup =
+      node.definition.component.class === 'TypeaheadInputComponent' &&
+      /^(required-choice-without-choices|invalid-lookup-(option|options|mapping)|empty-option-value|lookup-(suggestions-unreachable|search-unverified))$/.test(
+        finding.code
+      );
+    if (
+      lookup ||
+      shared ||
+      /^(missing-lookup-source|missing-shared-definition|broken-edit-view-pair|invalid-mode-transform|lookup-shape-view-template|invalid-file-limit|invalid-pdf-version-source|unlisted-file-upload)$/.test(
+        finding.code
+      )
+    ) {
       const pair = /^(broken-edit-view-pair|invalid-mode-transform|lookup-shape-view-template)$/.test(finding.code);
-      this.inspectionJump = lookup || /^(unlisted-file-upload|invalid-pdf-version-source)$/.test(finding.code) ||
-        (shared && finding.pointer.endsWith('/replaceName')) || pair && finding.code !== 'broken-edit-view-pair'
-        ? { ...finding } : undefined;
+      this.inspectionJump =
+        lookup ||
+        /^(unlisted-file-upload|invalid-pdf-version-source)$/.test(finding.code) ||
+        (shared && finding.pointer.endsWith('/replaceName')) ||
+        (pair && finding.code !== 'broken-edit-view-pair')
+          ? { ...finding }
+          : undefined;
       this.focusInspection(finding.pointer, pair ? 'fc-inspection-pair' : undefined);
       return;
     }
@@ -1694,8 +1941,13 @@ export class FormConfigEditorComponent implements OnInit, AfterViewInit, OnDestr
     const control = this.inspectorControl(path, node);
     const input = this.findingInput(path);
     const section = control && 'fc-field-' + control;
-    if (control && ['name', 'component', 'model', 'questions', 'operation', 'target', 'save-groups'].includes(control)) {
-      const id = ['operation', 'target', 'save-groups'].includes(control) ? 'fc-inspector-field-settings' : 'fc-inspector-advanced';
+    if (
+      control &&
+      ['name', 'component', 'model', 'questions', 'operation', 'target', 'save-groups'].includes(control)
+    ) {
+      const id = ['operation', 'target', 'save-groups'].includes(control)
+        ? 'fc-inspector-field-settings'
+        : 'fc-inspector-advanced';
       const details = this.document.getElementById(id) as HTMLDetailsElement | null;
       if (details) details.open = true;
     }
@@ -1714,8 +1966,11 @@ export class FormConfigEditorComponent implements OnInit, AfterViewInit, OnDestr
     if (validators) {
       let id = 'fc-validator-' + validators[1];
       let rest = validators[2];
-      for (let nested = /^\/config\/validators\/(\d+)(.*)$/.exec(rest); nested;
-           nested = /^\/config\/validators\/(\d+)(.*)$/.exec(rest)) {
+      for (
+        let nested = /^\/config\/validators\/(\d+)(.*)$/.exec(rest);
+        nested;
+        nested = /^\/config\/validators\/(\d+)(.*)$/.exec(rest)
+      ) {
         id += '-validators-nested-' + nested[1];
         rest = nested[2];
         if (!rest) return id + '-remove';
@@ -1725,21 +1980,29 @@ export class FormConfigEditorComponent implements OnInit, AfterViewInit, OnDestr
       const param = /^\/config\/([^/]+)$/.exec(rest);
       return param ? id + '-' + decodePointerKey(param[1]) : id;
     }
-    const choice = /^\/component\/config\/(options|treeData)\/(\d+)((?:\/children\/\d+)*)\/(label|value|disabled)$/.exec(path);
+    const choice =
+      /^\/component\/config\/(options|treeData)\/(\d+)((?:\/children\/\d+)*)\/(label|value|disabled)$/.exec(path);
     if (choice) return 'fc-option-' + choice[2] + choice[3].replaceAll('/children/', '-child-') + '-' + choice[4];
-    return ({
-      '/component/config/options': 'fc-field-choices',
-      '/component/config/treeData': 'fc-field-choices',
-      '/component/config/vocabRef': 'fc-vocabulary',
-      '/component/config/booleanMode': 'fc-checkbox-mode',
-      '/component/config/placeholder': 'fc-field-placeholder',
-    } as Record<string, string>)[path];
+    return (
+      {
+        '/component/config/options': 'fc-field-choices',
+        '/component/config/treeData': 'fc-field-choices',
+        '/component/config/vocabRef': 'fc-vocabulary',
+        '/component/config/booleanMode': 'fc-checkbox-mode',
+        '/component/config/placeholder': 'fc-field-placeholder',
+      } as Record<string, string>
+    )[path];
   }
 
   inputFindings(id: string): Finding[] {
     const node = this.selected;
-    return node ? this.nodeFindings(node).filter(finding =>
-      finding.code !== requiredChoiceWithoutChoices && this.findingInput(finding.pointer.slice(node.pointer.length)) === id) : [];
+    return node
+      ? this.nodeFindings(node).filter(
+          finding =>
+            finding.code !== requiredChoiceWithoutChoices &&
+            this.findingInput(finding.pointer.slice(node.pointer.length)) === id
+        )
+      : [];
   }
 
   choiceBranchOpen(option: ChoiceOption): boolean {
@@ -1756,30 +2019,35 @@ export class FormConfigEditorComponent implements OnInit, AfterViewInit, OnDestr
     const boolean = definition.component.config?.booleanMode === true;
     const legacyBoolean = boolean && !this.canUseBooleanMode(definition);
     const source = this.choiceSource(definition);
-    return this.withoutFinding(this.inspectorFindings(node, 'choices'), 'checkbox-boolean-mode-conflict', requiredChoiceWithoutChoices)
-      .filter(finding => {
-        const id = this.findingInput(finding.pointer.slice(node.pointer.length));
-        if (id === 'fc-checkbox-mode') return false;
-        if (id === 'fc-vocabulary') return source !== 'vocabulary' || (boolean && !legacyBoolean);
-        const option = /^fc-option-((?:\d+-child-)*\d+)-(label|value)$/.exec(id ?? '');
-        if (!option) return true;
-        if (boolean && !legacyBoolean) return id !== 'fc-option-0-label';
-        if (source !== 'fixed' && !(legacyBoolean && this.choiceOptions(definition).length)) return true;
-        let rows = this.choiceOptions(definition);
-        const indexes = option[1].split('-child-').map(Number);
-        for (const index of indexes.slice(0, -1)) {
-          const branch = rows[index];
-          if (!branch || !this.openChoiceBranches.has(branch)) return true;
-          rows = branch.children ?? [];
-        }
-        return !rows[indexes[indexes.length - 1]];
-      });
+    return this.withoutFinding(
+      this.inspectorFindings(node, 'choices'),
+      'checkbox-boolean-mode-conflict',
+      requiredChoiceWithoutChoices
+    ).filter(finding => {
+      const id = this.findingInput(finding.pointer.slice(node.pointer.length));
+      if (id === 'fc-checkbox-mode') return false;
+      if (id === 'fc-vocabulary') return source !== 'vocabulary' || (boolean && !legacyBoolean);
+      const option = /^fc-option-((?:\d+-child-)*\d+)-(label|value)$/.exec(id ?? '');
+      if (!option) return true;
+      if (boolean && !legacyBoolean) return id !== 'fc-option-0-label';
+      if (source !== 'fixed' && !(legacyBoolean && this.choiceOptions(definition).length)) return true;
+      let rows = this.choiceOptions(definition);
+      const indexes = option[1].split('-child-').map(Number);
+      for (const index of indexes.slice(0, -1)) {
+        const branch = rows[index];
+        if (!branch || !this.openChoiceBranches.has(branch)) return true;
+        rows = branch.children ?? [];
+      }
+      return !rows[indexes[indexes.length - 1]];
+    });
   }
 
   focusFindingInput(finding: Finding): void {
     const node = this.selected;
-    const target = finding.code === requiredChoiceWithoutChoices ? 'fc-field-choices'
-      : node && this.findingInput(finding.pointer.slice(node.pointer.length));
+    const target =
+      finding.code === requiredChoiceWithoutChoices
+        ? 'fc-field-choices'
+        : node && this.findingInput(finding.pointer.slice(node.pointer.length));
     if (target) this.focusElement(target, { location: true });
   }
 
@@ -1841,16 +2109,26 @@ export class FormConfigEditorComponent implements OnInit, AfterViewInit, OnDestr
 
   focusElement(
     id: string,
-    { fallback, location = false, defer = false, onFocus }:
-      { fallback?: string; location?: boolean; defer?: boolean; onFocus?: (element: HTMLElement) => void } = {}
+    {
+      fallback,
+      location = false,
+      defer = false,
+      onFocus,
+    }: { fallback?: string; location?: boolean; defer?: boolean; onFocus?: (element: HTMLElement) => void } = {}
   ): void {
     clearTimeout(this.focusTimer);
     this.chipPickerFocus = undefined;
-    if (!this.document.getElementById(id) && /(?:-allow-roles|-deny-roles|-controlNames|-anyOfFields|-valuePath)$/.test(id)) {
+    if (
+      !this.document.getElementById(id) &&
+      /(?:-allow-roles|-deny-roles|-controlNames|-anyOfFields|-valuePath)$/.test(id)
+    ) {
       this.chipPickerFocus = { id, node: this.selected?.definition };
     }
-    if (this.tab === 'validation' && (id.startsWith('fc-policy-') || id === 'fc-validation-heading') &&
-        !this.document.getElementById('fc-validation-heading')) {
+    if (
+      this.tab === 'validation' &&
+      (id.startsWith('fc-policy-') || id === 'fc-validation-heading') &&
+      !this.document.getElementById('fc-validation-heading')
+    ) {
       this.validationFocus = () => this.focusElement(id, { fallback, location, defer, onFocus });
       return;
     }
@@ -1861,7 +2139,8 @@ export class FormConfigEditorComponent implements OnInit, AfterViewInit, OnDestr
           if (parent instanceof HTMLDetailsElement) parent.open = true;
         }
       }
-      if (!element?.matches(':enabled, summary, [tabindex]:not(:disabled)') || !element.getClientRects().length) return false;
+      if (!element?.matches(':enabled, summary, [tabindex]:not(:disabled)') || !element.getClientRects().length)
+        return false;
       element.focus({ preventScroll: location });
       if (location) {
         const field = element.closest('label, .fc-field') ?? element;
@@ -1913,13 +2192,19 @@ export class FormConfigEditorComponent implements OnInit, AfterViewInit, OnDestr
   private answerEditingResize?: ResizeObserver;
 
   private showAnswerEditing(node: Node, repaired = false): void {
-    this.answerEditingFocus = { definition: node.definition, id: repaired ? 'fc-field-readonly' : 'fc-answer-disable-warning' };
-    afterNextRender(() => {
-      if (this.selected?.definition !== node.definition) return;
-      const details = this.document.getElementById('fc-inspector-field-settings') as HTMLDetailsElement | null;
-      if (details) details.open = true;
-      this.focusAnswerEditing();
-    }, { injector: this.injector });
+    this.answerEditingFocus = {
+      definition: node.definition,
+      id: repaired ? 'fc-field-readonly' : 'fc-answer-disable-warning',
+    };
+    afterNextRender(
+      () => {
+        if (this.selected?.definition !== node.definition) return;
+        const details = this.document.getElementById('fc-inspector-field-settings') as HTMLDetailsElement | null;
+        if (details) details.open = true;
+        this.focusAnswerEditing();
+      },
+      { injector: this.injector }
+    );
   }
 
   focusAnswerEditing(): void {
@@ -1938,19 +2223,23 @@ export class FormConfigEditorComponent implements OnInit, AfterViewInit, OnDestr
     const actions = element.closest('.fc-readonly-actions');
     const inspector = element.closest('.fc-inspector');
     if (!actions || !inspector) return;
-    const observer = this.answerEditingResize = new ResizeObserver(() => {
+    const observer = (this.answerEditingResize = new ResizeObserver(() => {
       if (this.document.activeElement !== element) return observer.disconnect();
       const bounds = actions.getBoundingClientRect();
       if (bounds.top < 0 || bounds.bottom > this.document.documentElement.clientHeight) {
         actions.scrollIntoView({ block: 'center', inline: 'nearest', behavior: 'instant' });
       }
-    });
+    }));
     observer.observe(inspector);
     element.addEventListener('blur', () => observer.disconnect(), { once: true });
   }
 
   answerWarning(node: Node): Finding | undefined {
-    for (let field: Node | undefined = node; field; field = this.answerKinds?.[node.pointer] === 'stored' ? field.parent : undefined) {
+    for (
+      let field: Node | undefined = node;
+      field;
+      field = this.answerKinds?.[node.pointer] === 'stored' ? field.parent : undefined
+    ) {
       const finding = this.nodeFindings(field).find(item => item.code === 'disabled-stored-answer');
       if (finding) return finding;
     }
@@ -1965,13 +2254,23 @@ export class FormConfigEditorComponent implements OnInit, AfterViewInit, OnDestr
       const node = this.findNode(finding.pointer);
       const config = node?.definition.component.config;
       const choices: unknown = config?.options;
-      if (!node || !config || !Array.isArray(choices) || !choices.every(choice => typeof choice === 'string' && choice.trim())) return;
+      if (
+        !node ||
+        !config ||
+        !Array.isArray(choices) ||
+        !choices.every(choice => typeof choice === 'string' && choice.trim())
+      )
+        return;
       this.showTab('structure');
       this.commitStructure({
-        kind: 'choice conversion', focus: node.definition, undoFocus: node.definition,
+        kind: 'choice conversion',
+        focus: node.definition,
+        undoFocus: node.definition,
         apply: () => {
           config.options = choices.map(label => ({ label, value: label }));
-          return () => { config.options = choices; };
+          return () => {
+            config.options = choices;
+          };
         },
         message: 'Converted the choices to labels and stored values.',
         undoMessage: 'Restored the original choices.',
@@ -2000,9 +2299,13 @@ export class FormConfigEditorComponent implements OnInit, AfterViewInit, OnDestr
   }
 
   repairAnswers(findings: Finding[], focusRule = false): void {
-    if (this.sourceError || this.loading || this.saving || this.checking || this.checkFailed || !findings.length) return;
+    if (this.sourceError || this.loading || this.saving || this.checking || this.checkFailed || !findings.length)
+      return;
     const nodes = new Set<Node>();
-    const writes = new Map<string, { owner: Record<string, unknown>; key: string; before?: unknown; after?: unknown }>();
+    const writes = new Map<
+      string,
+      { owner: Record<string, unknown>; key: string; before?: unknown; after?: unknown }
+    >();
     for (const finding of findings) {
       const repair = finding.repair;
       const node = repair && this.findNode(repair.owner);
@@ -2013,9 +2316,13 @@ export class FormConfigEditorComponent implements OnInit, AfterViewInit, OnDestr
         const owner = readPointer(this.configuration, pointer.slice(0, index));
         const key = decodePointerKey(pointer.slice(index + 1));
         const previous = writes.get(pointer);
-        if (!isObject(owner) || ['__proto__', 'prototype', 'constructor'].includes(key) ||
-            changes(before, readPointer(this.configuration, pointer)).length ||
-            (previous && changes(previous.after, after).length)) return this.staleRepair(finding);
+        if (
+          !isObject(owner) ||
+          ['__proto__', 'prototype', 'constructor'].includes(key) ||
+          changes(before, readPointer(this.configuration, pointer)).length ||
+          (previous && changes(previous.after, after).length)
+        )
+          return this.staleRepair(finding);
         writes.set(pointer, { owner, key, before, after });
       }
     }
@@ -2041,22 +2348,33 @@ export class FormConfigEditorComponent implements OnInit, AfterViewInit, OnDestr
       for (const { definition } of nodes) this.clearExpressionText(definition);
     };
     const node = nodes.values().next().value!;
-    const readonlyRule = [...writes].some(([pointer, write]) =>
-      pointer.endsWith('/target') && write.before !== write.after);
+    const readonlyRule = [...writes].some(
+      ([pointer, write]) => pointer.endsWith('/target') && write.before !== write.after
+    );
     const ruleIndex = /^\/expressions\/(\d+)/.exec(findings[0].pointer.slice(node.pointer.length))?.[1];
     const ruleControl = focusRule && ruleIndex !== undefined ? 'fc-rule-' + ruleIndex : undefined;
     this.showTab('structure');
-    this.commitStructure({
-      kind: 'repair', focus: node.definition, undoFocus: node.definition,
-      undoControl: ruleControl ?? 'fc-field-readonly',
-      apply: () => { apply('after'); return () => apply('before'); },
-      message: (nodes.size === 1
-        ? this.arrangementLabel(node) + (readonlyRule ? ' uses read-only rules.' : ' is read-only.') +
-          ' Its answer is included when the form saves.'
-        : `${nodes.size} fields now use read-only settings. Their answers are included when the form saves.`) +
-        ' Undo repair is available.',
-      undoMessage: 'Restored the previous answer editing settings.',
-    }, false);
+    this.commitStructure(
+      {
+        kind: 'repair',
+        focus: node.definition,
+        undoFocus: node.definition,
+        undoControl: ruleControl ?? 'fc-field-readonly',
+        apply: () => {
+          apply('after');
+          return () => apply('before');
+        },
+        message:
+          (nodes.size === 1
+            ? this.arrangementLabel(node) +
+              (readonlyRule ? ' uses read-only rules.' : ' is read-only.') +
+              ' Its answer is included when the form saves.'
+            : `${nodes.size} fields now use read-only settings. Their answers are included when the form saves.`) +
+          ' Undo repair is available.',
+        undoMessage: 'Restored the previous answer editing settings.',
+      },
+      false
+    );
     if (ruleControl) this.focusElement(ruleControl, { defer: true, location: true, fallback: 'fc-add-rule' });
     else this.showAnswerEditing(node, true);
   }
@@ -2078,12 +2396,20 @@ export class FormConfigEditorComponent implements OnInit, AfterViewInit, OnDestr
       [list[node.index], list[destination]] = [list[destination], list[node.index]];
     };
     const label = this.arrangementLabel(node);
-    this.commitStructure({
-      kind: 'move', focus: node.definition, undoFocus: node.definition,
-      apply: () => { swap(); return swap; },
-      message: `Moved ${label} ${delta < 0 ? 'up' : 'down'} to position ${destination + 1}.`,
-      undoMessage: `Moved ${label} back to position ${node.index + 1}.`,
-    }, fromTree);
+    this.commitStructure(
+      {
+        kind: 'move',
+        focus: node.definition,
+        undoFocus: node.definition,
+        apply: () => {
+          swap();
+          return swap;
+        },
+        message: `Moved ${label} ${delta < 0 ? 'up' : 'down'} to position ${destination + 1}.`,
+        undoMessage: `Moved ${label} back to position ${node.index + 1}.`,
+      },
+      fromTree
+    );
     if (!fromTree && this.selected) {
       const focusDelta = this.canMove(this.selected, delta) ? delta : -delta;
       this.focusElement(focusDelta < 0 ? 'fc-move-up' : 'fc-move-down');
@@ -2097,8 +2423,12 @@ export class FormConfigEditorComponent implements OnInit, AfterViewInit, OnDestr
   }
 
   canAddInside(node: Node): boolean {
-    return this.isContainer(node.definition) &&
-      this.lineage(node).every(item => !['ReusableComponent', 'QuestionTreeComponent'].includes(item.definition.component.class));
+    return (
+      this.isContainer(node.definition) &&
+      this.lineage(node).every(
+        item => !['ReusableComponent', 'QuestionTreeComponent'].includes(item.definition.component.class)
+      )
+    );
   }
 
   canArrangeList(node: Node): boolean {
@@ -2117,29 +2447,45 @@ export class FormConfigEditorComponent implements OnInit, AfterViewInit, OnDestr
     return this.openArrangement(action, event.currentTarget as HTMLElement, node);
   }
 
-  private async openArrangement(action: ArrangementAction, opener: HTMLElement, node?: Node, name?: string): Promise<void> {
+  private async openArrangement(
+    action: ArrangementAction,
+    opener: HTMLElement,
+    node?: Node,
+    name?: string
+  ): Promise<void> {
     const request = ++this.arrangementSequence;
     this.arrangementPending = opener;
     this.arrangementRetry = undefined;
     const reopen = () => void this.openArrangement(action, opener, node, name);
-    const current = () => request === this.arrangementSequence && !this.workbenchDisabled && this.draft
-      ? { draft: this.draft, nodes: this.allNodes, generation: this.version } : undefined;
+    const current = () =>
+      request === this.arrangementSequence && !this.workbenchDisabled && this.draft
+        ? { draft: this.draft, nodes: this.allNodes, generation: this.version }
+        : undefined;
     if (!this.arrangementModule) this.announce('Loading arrangement tools…');
     try {
-      const { FormConfigArrangementDialog } = await (this.arrangementModule ??= import('./form-config-arrangement-dialog.component'));
+      const { FormConfigArrangementDialog } = await (this.arrangementModule ??=
+        import('./form-config-arrangement-dialog.component'));
       if (!current()) return;
       this.arrangementPending = undefined;
       if (['remove', 'rename', 'duplicate'].includes(action) && this.checking) await this.checkNow();
       if (!current()) return;
       this.arrangementHost.createComponent(FormConfigArrangementDialog).instance.start({
-        action, name, ruleEditor: this, source: node?.definition, catalog: this.catalog?.components ?? [],
-        sharedFields: this.sharedFields, reusableFields: this.catalog?.reusableFields, formName: this.formName, current,
+        action,
+        name,
+        ruleEditor: this,
+        source: node?.definition,
+        catalog: this.catalog?.components ?? [],
+        sharedFields: this.sharedFields,
+        reusableFields: this.catalog?.reusableFields,
+        formName: this.formName,
+        current,
         label: item => this.arrangementLabel(item),
         translate: text => this.translate(text, ''),
         access: item => this.accessSummary(item),
         linkedVersions: item => this.inspectionVersions(item),
         counterparts: item => this.visibilityVersions(item),
-        preflight: async arrangement => (await this.api.validate(this.formName, this.configuration, arrangement)).findings[0],
+        preflight: async arrangement =>
+          (await this.api.validate(this.formName, this.configuration, arrangement)).findings[0],
         commit: edit => {
           if (!current()) return;
           this.cancelArrangement();
@@ -2173,11 +2519,15 @@ export class FormConfigEditorComponent implements OnInit, AfterViewInit, OnDestr
         this.quietLint = quiet;
         this.search = search;
         this.filter = filter;
-        this.collapsed = new Set(this.allNodes.filter(node => collapse.includes(node.definition)).map(node => node.pointer));
+        this.collapsed = new Set(
+          this.allNodes.filter(node => collapse.includes(node.definition)).map(node => node.pointer)
+        );
         this.landStructure(edit.undoFocus, !edit.undoControl, edit.undoMessage, true);
-        if (edit.undoControl) this.focusElement(edit.undoControl, {
-          defer: true, fallback: this.selected ? 'fc-node-' + this.selected.pointer : undefined,
-        });
+        if (edit.undoControl)
+          this.focusElement(edit.undoControl, {
+            defer: true,
+            fallback: this.selected ? 'fc-node-' + this.selected.pointer : undefined,
+          });
       },
     };
     this.landStructure(edit.focus, focus, edit.message);
@@ -2194,7 +2544,8 @@ export class FormConfigEditorComponent implements OnInit, AfterViewInit, OnDestr
       while (node?.parent && !this.visibleNodes.includes(node)) node = node.parent;
     }
     if (node) {
-      for (let parent = node.parent; parent; parent = parent.parent) this.collapsed.delete(this.outlineRow(parent).pointer);
+      for (let parent = node.parent; parent; parent = parent.parent)
+        this.collapsed.delete(this.outlineRow(parent).pointer);
       if (!this.visibleNodes.includes(this.outlineRow(node))) {
         this.search = '';
         this.filter = 'All';
@@ -2207,8 +2558,15 @@ export class FormConfigEditorComponent implements OnInit, AfterViewInit, OnDestr
   }
 
   private isContainer(definition: Definition): boolean {
-    return ['TabComponent', 'AccordionComponent', 'GroupComponent', 'TabContentComponent',
-      'AccordionPanelComponent', 'QuestionTreeComponent', 'ReusableComponent'].includes(definition.component.class);
+    return [
+      'TabComponent',
+      'AccordionComponent',
+      'GroupComponent',
+      'TabContentComponent',
+      'AccordionPanelComponent',
+      'QuestionTreeComponent',
+      'ReusableComponent',
+    ].includes(definition.component.class);
   }
 
   componentsForSlot(slot: ComponentSlot): ComponentCatalogItem[] {
@@ -2222,9 +2580,10 @@ export class FormConfigEditorComponent implements OnInit, AfterViewInit, OnDestr
       if (category) category.push(item);
       else categories.set(item.category, [item]);
     }
-    return [...categories].map(([category, items]) =>
-      [category, items.sort((a, b) => a.displayName.localeCompare(b.displayName))]
-    );
+    return [...categories].map(([category, items]) => [
+      category,
+      items.sort((a, b) => a.displayName.localeCompare(b.displayName)),
+    ]);
   }
 
   componentSlot(node: Node): ComponentSlot {
@@ -2239,12 +2598,19 @@ export class FormConfigEditorComponent implements OnInit, AfterViewInit, OnDestr
   }
 
   hasRuleDependants(node: Node): boolean {
-    return [...Object.keys(this.rules?.uses ?? {}), ...Object.keys(this.rules?.behaviours?.uses ?? {})].some(pointer => (pointer + '/').startsWith(node.pointer + '/'));
+    return [...Object.keys(this.rules?.uses ?? {}), ...Object.keys(this.rules?.behaviours?.uses ?? {})].some(pointer =>
+      (pointer + '/').startsWith(node.pointer + '/')
+    );
   }
 
   reviewName(node: Node): boolean {
-    return this.inspectionVersions(node).length > 0 || node.definition.component.class === 'GroupComponent' || node.parent?.definition.component.class === 'GroupComponent' ||
-      this.hasRuleDependants(node) || (Array.isArray(this.draft?.validators) && this.draft.validators.length > 0);
+    return (
+      this.inspectionVersions(node).length > 0 ||
+      node.definition.component.class === 'GroupComponent' ||
+      node.parent?.definition.component.class === 'GroupComponent' ||
+      this.hasRuleDependants(node) ||
+      (Array.isArray(this.draft?.validators) && this.draft.validators.length > 0)
+    );
   }
 
   editName(definition: Definition, value: string): void {
@@ -2262,25 +2628,36 @@ export class FormConfigEditorComponent implements OnInit, AfterViewInit, OnDestr
   fieldLabel(definition: Definition): string {
     const { component, layout } = definition;
     const caption = this.catalogItem(component.class)?.settings?.caption;
-    if (caption === 'component' || ['SaveButtonComponent', 'CancelButtonComponent', 'DeleteButtonComponent', 'TabNavButtonComponent'].includes(component.class))
+    if (
+      caption === 'component' ||
+      ['SaveButtonComponent', 'CancelButtonComponent', 'DeleteButtonComponent', 'TabNavButtonComponent'].includes(
+        component.class
+      )
+    )
       return component.config?.label ?? '';
-    if (caption === 'section') return layout?.config?.buttonLabel ?? layout?.config?.label ?? component.config?.label ?? '';
+    if (caption === 'section')
+      return layout?.config?.buttonLabel ?? layout?.config?.label ?? component.config?.label ?? '';
     return layout?.config?.label ?? component.config?.label ?? layout?.config?.buttonLabel ?? '';
   }
 
   editLabel(definition: Definition, value: string): void {
     const component = this.catalogItem(definition.component.class);
-    const config = definition.component.config ??= {};
+    const config = (definition.component.config ??= {});
     if (value) config.label = value;
     else delete config.label;
-    const ownCaption = component?.settings?.caption === 'component' ||
-      ['SaveButtonComponent', 'CancelButtonComponent', 'DeleteButtonComponent', 'TabNavButtonComponent'].includes(definition.component.class);
+    const ownCaption =
+      component?.settings?.caption === 'component' ||
+      ['SaveButtonComponent', 'CancelButtonComponent', 'DeleteButtonComponent', 'TabNavButtonComponent'].includes(
+        definition.component.class
+      );
     if (!ownCaption && (value || definition.layout?.config)) {
       const layoutConfig = ((definition.layout ??= { class: component?.layoutClass ?? 'DefaultLayout' }).config ??= {});
       if (value) layoutConfig.label = value;
       else delete layoutConfig.label;
-      if (layoutConfig.buttonLabel !== undefined ||
-          ['TabContentComponent', 'AccordionPanelComponent'].includes(definition.component.class)) {
+      if (
+        layoutConfig.buttonLabel !== undefined ||
+        ['TabContentComponent', 'AccordionPanelComponent'].includes(definition.component.class)
+      ) {
         if (value) layoutConfig.buttonLabel = value;
         else delete layoutConfig.buttonLabel;
       }
@@ -2289,7 +2666,11 @@ export class FormConfigEditorComponent implements OnInit, AfterViewInit, OnDestr
   }
 
   labelsDiffer(definition: Definition): boolean {
-    const labels = [definition.component.config?.label, definition.layout?.config?.label, definition.layout?.config?.buttonLabel];
+    const labels = [
+      definition.component.config?.label,
+      definition.layout?.config?.label,
+      definition.layout?.config?.buttonLabel,
+    ];
     return new Set(labels.filter(label => label !== undefined)).size > 1;
   }
 
@@ -2317,19 +2698,27 @@ export class FormConfigEditorComponent implements OnInit, AfterViewInit, OnDestr
       ...structuredClone(target.defaultConfig),
       ...keepSettings(definition.component.config ?? {}, target.configKeys, lost),
     };
-    const model = this.migrateModel(definition.model,
-      definition.model && target.allowedModels.includes(definition.model.class) ? definition.model.class : target.modelClass,
-      lost);
+    const model = this.migrateModel(
+      definition.model,
+      definition.model && target.allowedModels.includes(definition.model.class)
+        ? definition.model.class
+        : target.modelClass,
+      lost
+    );
     if (definition.component.class === 'ReusableComponent' && definition.overrides?.reusableFormName)
       lost.push('Reusable definition');
     if (this.jsonErrors.get(definition)?.questions && !target.configKeys.includes('questions')) lost.push('Questions');
     this.pendingChange = { definition, component: { class: value, config }, model, lost: [...new Set(lost)] };
-    this.announce(`${target.displayName} selected. Use Change component to apply.${lost.length ? ' Review the settings that will be removed.' : ''}`);
+    this.announce(
+      `${target.displayName} selected. Use Change component to apply.${lost.length ? ' Review the settings that will be removed.' : ''}`
+    );
   }
 
   private migrateModel(current: Definition['model'], target: string | undefined, lost: string[]): Definition['model'] {
     if (target && current?.class === target) return current;
-    const config = current?.config && keepSettings(current.config, target ? this.catalog?.modelConfigKeys[target] ?? [] : [], lost);
+    const config =
+      current?.config &&
+      keepSettings(current.config, target ? (this.catalog?.modelConfigKeys[target] ?? []) : [], lost);
     if (!target) return undefined;
     return { class: target, ...(config && Object.keys(config).length ? { config } : {}) };
   }
@@ -2348,14 +2737,18 @@ export class FormConfigEditorComponent implements OnInit, AfterViewInit, OnDestr
     const { definition, component, model } = pending;
     this.fieldSettingErrors.delete(definition);
     if (component) {
-      if (definition.component.class === 'ReusableComponent' && definition.overrides) delete definition.overrides.reusableFormName;
+      if (definition.component.class === 'ReusableComponent' && definition.overrides)
+        delete definition.overrides.reusableFormName;
       definition.component = component;
       if (component.class !== 'QuestionTreeComponent') this.setJsonError(definition, 'questions', '');
     }
     if (model) definition.model = model;
     else delete definition.model;
     this.edited();
-    this.focusElement(component ? 'fc-field-component' : 'fc-field-model', { fallback: 'fc-field-component', location: true });
+    this.focusElement(component ? 'fc-field-component' : 'fc-field-model', {
+      fallback: 'fc-field-component',
+      location: true,
+    });
   }
 
   editModel(definition: Definition, value: string): void {
@@ -2373,9 +2766,10 @@ export class FormConfigEditorComponent implements OnInit, AfterViewInit, OnDestr
   }
   visibilityMode(definition: Definition, version?: Node): VisibilityMode | '' {
     const lineage = version ? this.lineage(version) : [];
-    const modes = this.effectiveModes(definition.constraints).filter(mode => lineage.every(node =>
-      this.effectiveModes(node.definition.constraints).includes(mode)));
-    return modes.length === 2 ? 'all' : modes[0] ?? '';
+    const modes = this.effectiveModes(definition.constraints).filter(mode =>
+      lineage.every(node => this.effectiveModes(node.definition.constraints).includes(mode))
+    );
+    return modes.length === 2 ? 'all' : (modes[0] ?? '');
   }
 
   editModes(definition: Definition, mode: VisibilityMode): void {
@@ -2421,7 +2815,13 @@ export class FormConfigEditorComponent implements OnInit, AfterViewInit, OnDestr
   }
 
   private nodeBinding(node: Node) {
-    return formVisibilityBinding(node.definition, this.lineage(node).slice(1).reverse().map(item => item.definition));
+    return formVisibilityBinding(
+      node.definition,
+      this.lineage(node)
+        .slice(1)
+        .reverse()
+        .map(item => item.definition)
+    );
   }
 
   visibilityDisplay(node: Node): VisibilityDisplay | undefined {
@@ -2437,8 +2837,7 @@ export class FormConfigEditorComponent implements OnInit, AfterViewInit, OnDestr
   }
 
   private visibilityVersions(node: Node): VisibilityDisplay[] {
-    return this.modeBadge(node)
-      ? this.visibilityCounterparts(node).filter(item => item.mode !== 'all') : [];
+    return this.modeBadge(node) ? this.visibilityCounterparts(node).filter(item => item.mode !== 'all') : [];
   }
 
   private sharedReference(node?: Node): Node | undefined {
@@ -2447,22 +2846,42 @@ export class FormConfigEditorComponent implements OnInit, AfterViewInit, OnDestr
 
   private duplicateLocation(node: Node): string {
     const row = this.sharedReference(node) ?? node;
-    const position = this.lineage(row).reverse().map(part => part.index + 1).join('.');
+    const position = this.lineage(row)
+      .reverse()
+      .map(part => part.index + 1)
+      .join('.');
     const mode = this.visibilityMode(row.definition);
-    return this.visibilityLocation(row) + ' (position ' + position + ', ' +
-      (mode === 'edit' ? 'Edit only' : mode === 'view' ? 'View only' : 'Edit and View') + ')';
+    return (
+      this.visibilityLocation(row) +
+      ' (position ' +
+      position +
+      ', ' +
+      (mode === 'edit' ? 'Edit only' : mode === 'view' ? 'View only' : 'Edit and View') +
+      ')'
+    );
   }
 
   visibilityLocation(node?: Node): string {
-    return node ? this.lineage(node).reverse()
-      .filter(part => part === node || !isSectionWrapper(part.definition.component.class) || !!arrangementLabelToken(part.definition).trim())
-      .map(part => this.arrangementLabel(part)).join(' / ') : 'Form root';
+    return node
+      ? this.lineage(node)
+          .reverse()
+          .filter(
+            part =>
+              part === node ||
+              !isSectionWrapper(part.definition.component.class) ||
+              !!arrangementLabelToken(part.definition).trim()
+          )
+          .map(part => this.arrangementLabel(part))
+          .join(' / ')
+      : 'Form root';
   }
 
   visibilityVersionLabel(node: Node, mode: string): string {
     const { component, model } = node.definition;
     const label = this.arrangementLabel(node);
-    return mode === 'view' && component.class === 'ContentComponent' && !model && !label.endsWith(' (View)') ? label + ' (view display)' : label;
+    return mode === 'view' && component.class === 'ContentComponent' && !model && !label.endsWith(' (View)')
+      ? label + ' (view display)'
+      : label;
   }
 
   selectVisibilityCounterpart(node: Node): void {
@@ -2496,15 +2915,19 @@ export class FormConfigEditorComponent implements OnInit, AfterViewInit, OnDestr
 
   syncVisibility(node: Node, counterparts: ReadonlyArray<VisibilityDisplay>, selected = node): void {
     const rules = this.visibilityDisplay(node)?.rules;
-    const previous = counterparts.filter(other => other.rules !== rules).map(({ node: entry }) => ({
-      definition: entry.definition, constraints: entry.definition.constraints,
-      projected: this.projectedVisibility(node, entry),
-    }));
+    const previous = counterparts
+      .filter(other => other.rules !== rules)
+      .map(({ node: entry }) => ({
+        definition: entry.definition,
+        constraints: entry.definition.constraints,
+        projected: this.projectedVisibility(node, entry),
+      }));
     if (!previous.length) return;
     for (const { definition, projected } of previous) definition.constraints = projected;
     this.edited();
     this.structureUndo = {
-      kind: 'visibility', definition: selected.definition,
+      kind: 'visibility',
+      definition: selected.definition,
       restore: () => {
         for (const { definition, constraints } of previous) {
           if (constraints) definition.constraints = constraints;
@@ -2521,29 +2944,44 @@ export class FormConfigEditorComponent implements OnInit, AfterViewInit, OnDestr
 
   staticHidden(node: Node): boolean {
     const { component, layout } = node.definition;
-    return component.config?.['visible'] === false || layout?.config?.visible === false || component.config?.['type'] === 'hidden';
+    return (
+      component.config?.['visible'] === false ||
+      layout?.config?.visible === false ||
+      component.config?.['type'] === 'hidden'
+    );
   }
 
   effectiveModes(constraints: Definition['constraints']): Array<'edit' | 'view'> {
     const { allowModes, denyModes } = constraints ?? {};
-    return (['edit', 'view'] as const).filter(mode => (!allowModes?.length || allowModes.includes(mode)) && !denyModes?.includes(mode));
+    return (['edit', 'view'] as const).filter(
+      mode => (!allowModes?.length || allowModes.includes(mode)) && !denyModes?.includes(mode)
+    );
   }
 
-  accessSummary(node: Node, ownConstraints = node.definition.constraints,
-    visibility?: { component: boolean; layout: boolean; conditional: boolean }): string {
+  accessSummary(
+    node: Node,
+    ownConstraints = node.definition.constraints,
+    visibility?: { component: boolean; layout: boolean; conditional: boolean }
+  ): string {
     const path = this.lineage(node);
-    const rules = (current: Node) => current === node ? ownConstraints : current.definition.constraints;
+    const rules = (current: Node) => (current === node ? ownConstraints : current.definition.constraints);
     const modesFor = (current: Node) => this.effectiveModes(rules(current));
     const startsHidden = (current: Node) => {
       if (current !== node || !visibility) return this.staticHidden(current);
       const { component, layout } = current.definition;
-      return component.config?.['type'] === 'hidden' || (!visibility.component && component.config?.['visible'] === false) ||
-        (!visibility.layout && layout?.config?.visible === false);
+      return (
+        component.config?.['type'] === 'hidden' ||
+        (!visibility.component && component.config?.['visible'] === false) ||
+        (!visibility.layout && layout?.config?.visible === false)
+      );
     };
     const hidden = path.find(current => startsHidden(current) || modesFor(current).length === 0);
-    if (hidden) return hidden === node
-      ? startsHidden(hidden) ? 'Hidden by this field’s visibility settings.' : 'This field will never show in this version’s mode.'
-      : `Hidden because the parent section “${this.arrangementLabel(hidden)}” is hidden.`;
+    if (hidden)
+      return hidden === node
+        ? startsHidden(hidden)
+          ? 'Hidden by this field’s visibility settings.'
+          : 'This field will never show in this version’s mode.'
+        : `Hidden because the parent section “${this.arrangementLabel(hidden)}” is hidden.`;
 
     const ownModes = modesFor(node);
     const modeBlock = path.slice(1).find(parent => !modesFor(parent).some(mode => ownModes.includes(mode)));
@@ -2558,24 +2996,32 @@ export class FormConfigEditorComponent implements OnInit, AfterViewInit, OnDestr
       return allowed?.length ? [{ current, roles: [...new Set(allowed.filter(role => !denied.has(role)))] }] : [];
     });
     const impossible = requirements.find(item => !item.roles.length);
-    if (impossible) return impossible.current === node
-      ? 'Hidden from everyone because all allowed roles are denied.'
-      : `Hidden from everyone because all roles required by “${this.arrangementLabel(impossible.current)}” are denied.`;
-    const required = requirements.filter(({ roles }, index) => !requirements.some((other, otherIndex) =>
-      (other.roles.length < roles.length || (other.roles.length === roles.length && otherIndex < index)) &&
-      other.roles.every(role => roles.includes(role))
-    ));
+    if (impossible)
+      return impossible.current === node
+        ? 'Hidden from everyone because all allowed roles are denied.'
+        : `Hidden from everyone because all roles required by “${this.arrangementLabel(impossible.current)}” are denied.`;
+    const required = requirements.filter(
+      ({ roles }, index) =>
+        !requirements.some(
+          (other, otherIndex) =>
+            (other.roles.length < roles.length || (other.roles.length === roles.length && otherIndex < index)) &&
+            other.roles.every(role => roles.includes(role))
+        )
+    );
 
     const and = new Intl.ListFormat('en', { type: 'conjunction' });
     const or = new Intl.ListFormat('en', { type: 'disjunction' });
-    const when = (modes.length === 2 ? 'in edit and view modes' : `in ${modes[0]} mode`) +
+    const when =
+      (modes.length === 2 ? 'in edit and view modes' : `in ${modes[0]} mode`) +
       (visibility?.conditional ? ' when shown' : '');
     if (!required.length && denied.size) {
       return `Hidden from anyone with ${or.format(denied)}. Visible to everyone else ${when}.`;
     }
-    const parts = required.map(({ roles, current }) => roles.length === 1
-      ? roles[0]
-      : `at least one of ${or.format(roles)}${required.length > 1 ? ` (required by ${this.arrangementLabel(current)})` : ''}`);
+    const parts = required.map(({ roles, current }) =>
+      roles.length === 1
+        ? roles[0]
+        : `at least one of ${or.format(roles)}${required.length > 1 ? ` (required by ${this.arrangementLabel(current)})` : ''}`
+    );
     const both = parts.length === 2 && required.every(item => item.roles.length === 1) ? 'both ' : '';
     const visible = parts.length
       ? `Visible only to people who have ${both}${and.format(parts)}, ${when}.`
@@ -2583,15 +3029,23 @@ export class FormConfigEditorComponent implements OnInit, AfterViewInit, OnDestr
     return visible + (denied.size ? ` Hidden from anyone with ${or.format(denied)}.` : '');
   }
 
-  private jsonDiagnostic(text: string, error: SyntaxError, resolved: (result: SourceDiagnostic) => void): SourceDiagnostic {
+  private jsonDiagnostic(
+    text: string,
+    error: SyntaxError,
+    resolved: (result: SourceDiagnostic) => void
+  ): SourceDiagnostic {
     const initial = sourceDiagnostic(text, error);
     if (initial.offset === undefined && !jsonScanner) {
-      void import('jsonc-parser').then(({ visit }) => {
-        jsonScanner = visit;
-        const result = sourceDiagnostic(text, error);
-        if (result.offset !== undefined) resolved(result);
-        this.cdr.markForCheck();
-      }).catch(() => { /* The browser's diagnostic remains available. */ });
+      void import('jsonc-parser')
+        .then(({ visit }) => {
+          jsonScanner = visit;
+          const result = sourceDiagnostic(text, error);
+          if (result.offset !== undefined) resolved(result);
+          this.cdr.markForCheck();
+        })
+        .catch(() => {
+          /* The browser's diagnostic remains available. */
+        });
     }
     return initial;
   }
@@ -2606,11 +3060,13 @@ export class FormConfigEditorComponent implements OnInit, AfterViewInit, OnDestr
       this.setJsonError(definition, kind, '');
       this.edited();
     } catch (error) {
-      const message = error instanceof SyntaxError
-        ? this.jsonDiagnostic(value, error, result => {
-          if (this.textDrafts.get(definition)?.get(kind) === value) this.setJsonError(definition, kind, result.message);
-        }).message
-        : 'Enter a JSON array of objects.';
+      const message =
+        error instanceof SyntaxError
+          ? this.jsonDiagnostic(value, error, result => {
+              if (this.textDrafts.get(definition)?.get(kind) === value)
+                this.setJsonError(definition, kind, result.message);
+            }).message
+          : 'Enter a JSON array of objects.';
       this.setJsonError(definition, kind, message);
     }
   }
@@ -2658,12 +3114,15 @@ export class FormConfigEditorComponent implements OnInit, AfterViewInit, OnDestr
 
   operationRestrictionSummary(operation: Operation, property: 'roles' | 'allowedTargetSteps'): string {
     const restriction = operation[property];
-    if (restriction === undefined) return property === 'roles'
-      ? 'Any role can use this operation.' : 'Any workflow stage is allowed by this operation.';
+    if (restriction === undefined)
+      return property === 'roles'
+        ? 'Any role can use this operation.'
+        : 'Any workflow stage is allowed by this operation.';
     if (!Array.isArray(restriction)) return '';
-    if (!restriction.length) return property === 'roles'
-      ? 'No roles allowed. Add a role or clear the role restriction.'
-      : 'No stage transitions allowed. This rule applies only to stage changes. Add a target stage or clear the stage restriction.';
+    if (!restriction.length)
+      return property === 'roles'
+        ? 'No roles allowed. Add a role or clear the role restriction.'
+        : 'No stage transitions allowed. This rule applies only to stage changes. Add a target stage or clear the stage restriction.';
     return property === 'roles'
       ? 'A user needs at least one of these roles to use this operation.'
       : 'This operation allows transitions only to these stages. This restriction only applies when a save requests a stage change.';
@@ -2724,11 +3183,18 @@ export class FormConfigEditorComponent implements OnInit, AfterViewInit, OnDestr
   }
 
   get suggestedOperationKey(): string {
-    const words = this.operationName.normalize('NFKD').replace(/\p{M}/gu, '').match(/[A-Za-z0-9]+/g) ?? [];
+    const words =
+      this.operationName
+        .normalize('NFKD')
+        .replace(/\p{M}/gu, '')
+        .match(/[A-Za-z0-9]+/g) ?? [];
     const [first = 'operation', ...rest] = words;
-    const generated = first[0].toLowerCase() + first.slice(1) + rest.map(word => word[0].toUpperCase() + word.slice(1)).join('');
-    const base = /^[a-z]/.test(generated) && !['constructor', 'prototype'].includes(generated)
-      ? generated.slice(0, 64) : ('operation' + generated).slice(0, 64);
+    const generated =
+      first[0].toLowerCase() + first.slice(1) + rest.map(word => word[0].toUpperCase() + word.slice(1)).join('');
+    const base =
+      /^[a-z]/.test(generated) && !['constructor', 'prototype'].includes(generated)
+        ? generated.slice(0, 64)
+        : ('operation' + generated).slice(0, 64);
     let key = base;
     let suffix = 2;
     while (Object.hasOwn(this.draft?.validationOperations ?? {}, key)) {
@@ -2744,15 +3210,25 @@ export class FormConfigEditorComponent implements OnInit, AfterViewInit, OnDestr
   }
 
   operationButtons(name: string): string[] {
-    return [...new Set(this.allNodes.filter(({ definition }) =>
-      definition.component.class === 'SaveButtonComponent' && definition.component.config?.operation === name)
-      .map(node => this.translate(this.fieldLabel(node.definition)) || this.arrangementLabel(node)))];
+    return [
+      ...new Set(
+        this.allNodes
+          .filter(
+            ({ definition }) =>
+              definition.component.class === 'SaveButtonComponent' && definition.component.config?.operation === name
+          )
+          .map(node => this.translate(this.fieldLabel(node.definition)) || this.arrangementLabel(node))
+      ),
+    ];
   }
 
   operationUsage(name: string): string {
     const buttons = this.operationButtons(name);
-    return buttons.length ? 'Used by: ' + new Intl.ListFormat('en').format(buttons.map(button => '“' + button + '”')) +
-      (buttons.length === 1 ? ' button' : ' buttons') : '';
+    return buttons.length
+      ? 'Used by: ' +
+          new Intl.ListFormat('en').format(buttons.map(button => '“' + button + '”')) +
+          (buttons.length === 1 ? ' button' : ' buttons')
+      : '';
   }
 
   operationCaption(name: string, policy = this.draft?.validationOperations?.[name]): string {
@@ -2764,7 +3240,9 @@ export class FormConfigEditorComponent implements OnInit, AfterViewInit, OnDestr
   validatorGroupCaption(group: string): string {
     const description = this.draft?.validationGroups?.[group]?.description;
     if (typeof description === 'string' && description.trim()) return this.translate(description);
-    const operations = this.operations.filter(([, operation]) => this.listValues(operation.enabledValidationGroups).includes(group));
+    const operations = this.operations.filter(([, operation]) =>
+      this.listValues(operation.enabledValidationGroups).includes(group)
+    );
     const buttons = [...new Set(operations.flatMap(([name]) => this.operationButtons(name)))];
     return buttons.length === 1 ? buttons[0] : settingName(group);
   }
@@ -2774,8 +3252,9 @@ export class FormConfigEditorComponent implements OnInit, AfterViewInit, OnDestr
     const name = this.operationKey.trim() || this.suggestedOperationKey;
     if (!this.draft) return;
     this.operationErrorOnMode = false;
-    this.operationError = !label ? 'Enter an operation name.' :
-      this.newNameError(name, Object.hasOwn(this.draft.validationOperations ?? {}, name));
+    this.operationError = !label
+      ? 'Enter an operation name.'
+      : this.newNameError(name, Object.hasOwn(this.draft.validationOperations ?? {}, name));
     if (this.operationError) {
       if (label) this.focusElement('fc-operation-key', { location: true });
       else this.focusElement('fc-operation-name');
@@ -2783,8 +3262,10 @@ export class FormConfigEditorComponent implements OnInit, AfterViewInit, OnDestr
     }
     if (this.newOperation.enabledValidationGroups === undefined || this.pendingBlocking.has(this.newOperation)) {
       this.operationErrorOnMode = true;
-      this.operationError = this.blockingMode(this.newOperation) === 'selected'
-        ? 'Choose at least one blocking group.' : 'Choose a blocking mode.';
+      this.operationError =
+        this.blockingMode(this.newOperation) === 'selected'
+          ? 'Choose at least one blocking group.'
+          : 'Choose a blocking mode.';
       this.focusElement('fc-new-blocking');
       return;
     }
@@ -2799,16 +3280,21 @@ export class FormConfigEditorComponent implements OnInit, AfterViewInit, OnDestr
   removeOperation(name: string): void {
     const operations = this.draft?.validationOperations;
     if (!operations || !Object.hasOwn(operations, name)) return;
-    const usage = this.allNodes.find(node =>
-      node.definition.component.class === 'SaveButtonComponent' && node.definition.component.config?.operation === name
+    const usage = this.allNodes.find(
+      node =>
+        node.definition.component.class === 'SaveButtonComponent' &&
+        node.definition.component.config?.operation === name
     );
     if (usage) {
       const reference = usage.pointer + '/component/config/operation';
       this.operationDeleteError = {
-        operation: name, reference,
+        operation: name,
+        reference,
         message: `Remove references to “${this.operationDisplayName(name)}” before deleting it. It is used by ${this.arrangementLabel(usage)}.`,
       };
-      this.focusElement(this.policyControlId('/validationOperations/' + pointerKey(name)) + '-delete-error', { location: true });
+      this.focusElement(this.policyControlId('/validationOperations/' + pointerKey(name)) + '-delete-error', {
+        location: true,
+      });
       return;
     }
     if (!window.confirm(`Delete validation operation “${this.operationDisplayName(name)}” from this draft?`)) return;
@@ -2833,7 +3319,8 @@ export class FormConfigEditorComponent implements OnInit, AfterViewInit, OnDestr
     const node = this.findNode(reference);
     const location = this.lintLocation(reference);
     const validatorIndex = /\/model\/config\/validators\/(\d+)\/groups$/.exec(reference)?.[1];
-    const validator = node && validatorIndex !== undefined ? this.validators(node.definition)[Number(validatorIndex)] : undefined;
+    const validator =
+      node && validatorIndex !== undefined ? this.validators(node.definition)[Number(validatorIndex)] : undefined;
     if (!validator) return location;
     const name = this.catalog?.validators.find(item => item.class === validator.class)?.label ?? validator.class;
     return `${location} (${name} validator)`;
@@ -2849,7 +3336,9 @@ export class FormConfigEditorComponent implements OnInit, AfterViewInit, OnDestr
 
   keepGroupDialogFocus(event: KeyboardEvent, dialog: HTMLDialogElement): void {
     if (event.key !== 'Tab') return;
-    const controls = Array.from(dialog.querySelectorAll<HTMLElement>('input:enabled, select:enabled, textarea:enabled, button:enabled'));
+    const controls = Array.from(
+      dialog.querySelectorAll<HTMLElement>('input:enabled, select:enabled, textarea:enabled, button:enabled')
+    );
     const first = controls[0];
     const last = controls.at(-1);
     const current = this.document.activeElement;
@@ -2874,7 +3363,8 @@ export class FormConfigEditorComponent implements OnInit, AfterViewInit, OnDestr
       return;
     }
     (this.draft.validationGroups ??= {})[name] = {
-      description: this.groupDescriptionDraft.trim(), initialMembership: this.groupInitialMembership || 'none',
+      description: this.groupDescriptionDraft.trim(),
+      initialMembership: this.groupInitialMembership || 'none',
     };
     dialog?.close();
     this.groupName = '';
@@ -2906,7 +3396,9 @@ export class FormConfigEditorComponent implements OnInit, AfterViewInit, OnDestr
         reference,
         message: `Remove references to “${name}” before deleting it. It is used in ${this.groupReferenceLocation(reference)}.`,
       };
-      this.focusElement(this.policyControlId('/validationGroups/' + pointerKey(name)) + '-delete-error', { location: true });
+      this.focusElement(this.policyControlId('/validationGroups/' + pointerKey(name)) + '-delete-error', {
+        location: true,
+      });
       return;
     }
     if (!window.confirm(`Delete validation group “${name}” from this draft?`)) return;
@@ -2983,8 +3475,10 @@ export class FormConfigEditorComponent implements OnInit, AfterViewInit, OnDestr
   readonly stageTargetMatches = (stage: { name: string }): boolean => stage.name === this.targetStep;
 
   targetStageLabel(key: string): string {
-    return this.targetChoices.find(stage => stage.name === key)?.label ??
-      this.translate(this.targets.find(stage => stage.name === key)?.label ?? key, key);
+    return (
+      this.targetChoices.find(stage => stage.name === key)?.label ??
+      this.translate(this.targets.find(stage => stage.name === key)?.label ?? key, key)
+    );
   }
 
   saveRoleConflictMessage(definition: Definition): string {
@@ -3023,8 +3517,10 @@ export class FormConfigEditorComponent implements OnInit, AfterViewInit, OnDestr
 
   saveGroupConflictMessage(definition: Definition): string {
     if (!this.saveGroupConflict(definition)) return '';
-    const browser = definition.component.config?.enabledValidationGroups === undefined
-      ? 'The starting form groups differ' : 'The browser policy differs';
+    const browser =
+      definition.component.config?.enabledValidationGroups === undefined
+        ? 'The starting form groups differ'
+        : 'The browser policy differs';
     const operation = this.saveOperation(definition);
     const groups = this.listValues(operation?.enabledValidationGroups);
     const server = operation
@@ -3112,16 +3608,23 @@ export class FormConfigEditorComponent implements OnInit, AfterViewInit, OnDestr
   private editableValidatorInput(definition: { component?: unknown }): boolean {
     const className = isObject(definition.component) ? definition.component['class'] : undefined;
     const component = typeof className === 'string' ? this.catalogItem(className) : undefined;
-    return component?.editableInput ?? (!!component?.allowedModels.length &&
-      !['Layout', 'Display', 'Actions'].includes(component.category) && className !== 'PDFListComponent');
+    return (
+      component?.editableInput ??
+      (!!component?.allowedModels.length &&
+        !['Layout', 'Display', 'Actions'].includes(component.category) &&
+        className !== 'PDFListComponent')
+    );
   }
 
   acceptsValidators(node: Node): boolean {
     const { definition } = node;
     const component = this.catalogItem(definition.component.class);
     const container = ['GroupComponent', 'RepeatableComponent'].includes(definition.component.class);
-    return !!component?.modelClass && (container || this.editableValidatorInput(definition)) &&
-      this.lineage(node).every(item => validatorEditableDefinition(item.definition));
+    return (
+      !!component?.modelClass &&
+      (container || this.editableValidatorInput(definition)) &&
+      this.lineage(node).every(item => validatorEditableDefinition(item.definition))
+    );
   }
 
   private mayAddValidator(definition: Definition): boolean {
@@ -3131,16 +3634,22 @@ export class FormConfigEditorComponent implements OnInit, AfterViewInit, OnDestr
 
   validatorLabel(validator: Validator | string, definition = this.selected?.definition): string {
     const kind = typeof validator === 'string' ? validator : validator.class;
-    return listLengthLabel(kind, definition) ??
-      this.catalog?.validators.find(item => item.class === kind)?.label ?? settingName(kind);
+    return (
+      listLengthLabel(kind, definition) ??
+      this.catalog?.validators.find(item => item.class === kind)?.label ??
+      settingName(kind)
+    );
   }
 
   validatorRuleName(validator: Validator, index?: number, definition = this.selected?.definition): string {
     const threshold = ['min', 'max', 'minLength', 'maxLength', 'aggregateMaxLength'].includes(validator.class)
-      ? this.validatorSetting(validator, validator.class === 'aggregateMaxLength' ? 'maxLength' : validator.class) : undefined;
+      ? this.validatorSetting(validator, validator.class === 'aggregateMaxLength' ? 'maxLength' : validator.class)
+      : undefined;
     const caption = this.validatorLabel(validator, definition);
-    return (typeof threshold === 'number' ? caption + ': ' + threshold : caption) +
-      (index === undefined ? '' : ' (rule ' + (index + 1) + ')');
+    return (
+      (typeof threshold === 'number' ? caption + ': ' + threshold : caption) +
+      (index === undefined ? '' : ' (rule ' + (index + 1) + ')')
+    );
   }
 
   browserStateWarning(node: Node): string | undefined {
@@ -3148,21 +3657,35 @@ export class FormConfigEditorComponent implements OnInit, AfterViewInit, OnDestr
   }
 
   validatorStateWarning(node: Node, validator: Validator): string | undefined {
-    if (((validator.class === 'required' || validator.class === 'requiredTrue') &&
-        this.validatorSetting(validator, validator.class, true) === false) || this.isSuggestionOnly(validator)) return;
+    if (
+      ((validator.class === 'required' || validator.class === 'requiredTrue') &&
+        this.validatorSetting(validator, validator.class, true) === false) ||
+      this.isSuggestionOnly(validator)
+    )
+      return;
     if (validator.requiredWhen && !this.checking && !this.checkFailed) {
       const index = this.validators(node.definition).indexOf(validator);
       const pointer = node.pointer + '/model/config/validators/' + index;
-      if (!this.findings.some(finding => finding.pointer === pointer &&
-          ['browser-state-validator', 'required-field-can-be-hidden', 'invalid-required-condition'].includes(finding.code))) return;
+      if (
+        !this.findings.some(
+          finding =>
+            finding.pointer === pointer &&
+            ['browser-state-validator', 'required-field-can-be-hidden', 'invalid-required-condition'].includes(
+              finding.code
+            )
+        )
+      )
+        return;
     }
     return this.browserStateWarning(node);
   }
 
   requiredWarningIds(node: Node): string {
-    return this.validators(node.definition).flatMap((rule, index) =>
-      this.activeRequired(rule) && this.validatorStateWarning(node, rule) ? ['fc-validator-' + index + '-state'] : []
-    ).join(' ');
+    return this.validators(node.definition)
+      .flatMap((rule, index) =>
+        this.activeRequired(rule) && this.validatorStateWarning(node, rule) ? ['fc-validator-' + index + '-state'] : []
+      )
+      .join(' ');
   }
 
   isSuggestionOnly(rule: Validator): boolean {
@@ -3171,8 +3694,10 @@ export class FormConfigEditorComponent implements OnInit, AfterViewInit, OnDestr
   }
 
   validatorScope(rule: Validator): string {
-    if (rule.class === 'required' && !this.activeRequired(rule) ||
-        rule.class === 'requiredTrue' && this.validatorSetting(rule, 'requiredTrue', true) === false) {
+    if (
+      (rule.class === 'required' && !this.activeRequired(rule)) ||
+      (rule.class === 'requiredTrue' && this.validatorSetting(rule, 'requiredTrue', true) === false)
+    ) {
       return 'This rule is turned off.';
     }
     if (this.isSuggestionOnly(rule)) return 'Reported as a suggestion.';
@@ -3183,11 +3708,14 @@ export class FormConfigEditorComponent implements OnInit, AfterViewInit, OnDestr
 
   validatorSaveActions(rule: Validator): string {
     if (this.isSuggestionOnly(rule) || !this.operations.length) return '';
-    const names = this.operations.filter(([, policy]) => {
-      const groups = this.listValues(policy.enabledValidationGroups);
-      return !groups.length || groups.some(group => group !== 'none' && this.validatorMembership(rule, group));
-    }).map(([name]) => this.operationDisplayName(name));
-    return names.length ? 'Named save actions that check this rule: ' + new Intl.ListFormat('en').format(names) + '.'
+    const names = this.operations
+      .filter(([, policy]) => {
+        const groups = this.listValues(policy.enabledValidationGroups);
+        return !groups.length || groups.some(group => group !== 'none' && this.validatorMembership(rule, group));
+      })
+      .map(([name]) => this.operationDisplayName(name));
+    return names.length
+      ? 'Named save actions that check this rule: ' + new Intl.ListFormat('en').format(names) + '.'
       : 'No named save action checks this rule.';
   }
 
@@ -3197,20 +3725,26 @@ export class FormConfigEditorComponent implements OnInit, AfterViewInit, OnDestr
     const previousGroups = rule.groups;
     const validationGroups = draft.validationGroups;
     let removeNewGroup: (() => void) | undefined;
-    const blockingGroups = new Set([...this.formStartingGroups,
+    const blockingGroups = new Set([
+      ...this.formStartingGroups,
       ...this.operations.flatMap(([, policy]) => this.listValues(policy.enabledValidationGroups)),
-      ...this.allNodes.filter(node => node.definition.component.class === 'SaveButtonComponent')
-        .flatMap(node => node.definition.component.config?.enabledValidationGroups ?? [])]);
+      ...this.allNodes
+        .filter(node => node.definition.component.class === 'SaveButtonComponent')
+        .flatMap(node => node.definition.component.config?.enabledValidationGroups ?? []),
+    ]);
     let group = this.advisoryGroups.find(name => this.isSuggestionGroup(name) && !blockingGroups.has(name));
     if (!group) {
       group = 'suggestions';
       for (let index = 2; this.groups.includes(group); index++) group = 'suggestions-' + index;
-      (draft.validationGroups ??= {})[group] = { description: 'Suggestions for improving records', initialMembership: 'none' };
+      (draft.validationGroups ??= {})[group] = {
+        description: 'Suggestions for improving records',
+        initialMembership: 'none',
+      };
       const addedGroup = group;
       let restoreSummary: () => void;
       const summary = this.advisorySummaries[0];
       if (summary) {
-        const config = summary.definition.component.config ??= {};
+        const config = (summary.definition.component.config ??= {});
         const prior = config.enabledValidationGroups;
         config.enabledValidationGroups = [...(prior ?? []), group];
         restoreSummary = () => {
@@ -3219,9 +3753,11 @@ export class FormConfigEditorComponent implements OnInit, AfterViewInit, OnDestr
         };
       } else {
         let name = 'validationSuggestions';
-        for (let index = 2; this.allNodes.some(node => node.definition.name === name); index++) name = 'validationSuggestions' + index;
+        for (let index = 2; this.allNodes.some(node => node.definition.name === name); index++)
+          name = 'validationSuggestions' + index;
         const added: Definition = {
-          name, component: { class: 'SuggestedValidationSummaryComponent', config: { enabledValidationGroups: [group] } },
+          name,
+          component: { class: 'SuggestedValidationSummaryComponent', config: { enabledValidationGroups: [group] } },
           layout: { class: 'DefaultLayout' },
         };
         draft.componentDefinitions.push(added);
@@ -3239,11 +3775,14 @@ export class FormConfigEditorComponent implements OnInit, AfterViewInit, OnDestr
     rule.groups = { include: [group], exclude: this.membershipGroups.filter(name => this.startsAll(name)) };
     this.edited();
     this.focusElement(id, { defer: true });
-    this.suggestionUndo = { rule, restore: () => {
-      if (previousGroups === undefined) delete rule.groups;
-      else rule.groups = previousGroups;
-      removeNewGroup?.();
-    } };
+    this.suggestionUndo = {
+      rule,
+      restore: () => {
+        if (previousGroups === undefined) delete rule.groups;
+        else rule.groups = previousGroups;
+        removeNewGroup?.();
+      },
+    };
     this.announce('This rule now runs as a suggestion only. Undo is available.');
   }
 
@@ -3256,17 +3795,27 @@ export class FormConfigEditorComponent implements OnInit, AfterViewInit, OnDestr
   }
 
   previewAnswerPointer(node: Node): string {
-    return '/' + this.lineage(node).reverse()
-      .map(part => part.definition)
-      .filter(part => part.model || part.component.class === 'GroupComponent')
-      .map(part => part.overrides?.replaceName ?? part.name)
-      .flatMap(name => name ? [pointerKey(name)] : []).join('/');
+    return (
+      '/' +
+      this.lineage(node)
+        .reverse()
+        .map(part => part.definition)
+        .filter(part => part.model || part.component.class === 'GroupComponent')
+        .map(part => part.overrides?.replaceName ?? part.name)
+        .flatMap(name => (name ? [pointerKey(name)] : []))
+        .join('/')
+    );
   }
 
   hasPreviewTrigger(node: Node): boolean {
-    return this.lineage(node).some(part => part.definition.expressions?.some(({ config }) =>
-      isObject(config) && typeof config['condition'] === 'string' &&
-      (!config['conditionKind'] || config['conditionKind'] === 'jsonpointer')));
+    return this.lineage(node).some(part =>
+      part.definition.expressions?.some(
+        ({ config }) =>
+          isObject(config) &&
+          typeof config['condition'] === 'string' &&
+          (!config['conditionKind'] || config['conditionKind'] === 'jsonpointer')
+      )
+    );
   }
 
   @ViewChild('previewResultsHost', { read: ViewContainerRef }) private previewResultsHost?: ViewContainerRef;
@@ -3274,10 +3823,12 @@ export class FormConfigEditorComponent implements OnInit, AfterViewInit, OnDestr
   private previewInteraction?: Promise<typeof import('./form-config-preview-interaction')>;
 
   private loadPreviewInteraction() {
-    return this.previewInteraction ??= import('./form-config-preview-interaction').then(tools => this.previewTools = tools).catch(error => {
-      this.previewInteraction = undefined;
-      throw error;
-    });
+    return (this.previewInteraction ??= import('./form-config-preview-interaction')
+      .then(tools => (this.previewTools = tools))
+      .catch(error => {
+        this.previewInteraction = undefined;
+        throw error;
+      }));
   }
 
   async tryPreviewTrigger(question: Node): Promise<void> {
@@ -3310,24 +3861,31 @@ export class FormConfigEditorComponent implements OnInit, AfterViewInit, OnDestr
 
   availableValidators(definition: Definition | undefined, nested = false) {
     if (!definition) return [];
-    return this.catalog?.validators.filter(item => (!nested || item.synchronous === true) &&
-      !this.validatorAvailability(definition, item.class)) ?? [];
+    return (
+      this.catalog?.validators.filter(
+        item => (!nested || item.synchronous === true) && !this.validatorAvailability(definition, item.class)
+      ) ?? []
+    );
   }
 
   validatorDescription(validator: Validator | string): string | undefined {
     const name = typeof validator === 'string' ? validator : validator.class;
-    if (listLengthLabel(name, this.selected?.definition)) return name === 'minLength'
-      ? 'An empty list is allowed unless Required is on.'
-      : 'People can still add items past the maximum. The form reports the error and blocks saves that enforce this check until the extra items are removed.';
+    if (listLengthLabel(name, this.selected?.definition))
+      return name === 'minLength'
+        ? 'An empty list is allowed unless Required is on.'
+        : 'People can still add items past the maximum. The form reports the error and blocks saves that enforce this check until the extra items are removed.';
     return this.catalog?.validators.find(item => item.class === name)?.description;
   }
 
   validatorParameters(validator: Validator, advanced: boolean) {
-    return Object.entries(this.catalog?.validators.find(item => item.class === validator.class)?.params ?? {})
-      .filter(([key, schema]) => !!schema.advanced === advanced &&
+    return Object.entries(this.catalog?.validators.find(item => item.class === validator.class)?.params ?? {}).filter(
+      ([key, schema]) =>
+        !!schema.advanced === advanced &&
         (!['required', 'requiredTrue'].includes(key) || this.validatorSetting(validator, key, true) !== true) &&
-        (!['anyOfFields', 'valuePath'].includes(key) || this.validatorChildChoices(key).length ||
-          this.validatorSetting(validator, key) !== undefined));
+        (!['anyOfFields', 'valuePath'].includes(key) ||
+          this.validatorChildChoices(key).length ||
+          this.validatorSetting(validator, key) !== undefined)
+    );
   }
 
   validatorSetting(validator: Validator, key: string, fallback?: unknown): unknown {
@@ -3353,10 +3911,16 @@ export class FormConfigEditorComponent implements OnInit, AfterViewInit, OnDestr
     if (key !== 'valuePath' && className !== 'GroupComponent') return [];
     if (key === 'controlNames') {
       const choices: Array<{ name: string; label: string }> = [];
-      comparableValidatorChildren(node.definition, child => this.editableValidatorInput(child), (_, name, lineage) => {
-        const label = lineage.map(definition => this.arrangementLabel(this.allNodes.find(item => item.definition === definition)!)).join(' / ');
-        choices.push({ name, label: label + ' (' + name + ')' });
-      });
+      comparableValidatorChildren(
+        node.definition,
+        child => this.editableValidatorInput(child),
+        (_, name, lineage) => {
+          const label = lineage
+            .map(definition => this.arrangementLabel(this.allNodes.find(item => item.definition === definition)!))
+            .join(' / ');
+          choices.push({ name, label: label + ' (' + name + ')' });
+        }
+      );
       return choices;
     }
     const scope = key === 'valuePath' && className === 'RepeatableComponent' ? node.children[0] : node;
@@ -3373,8 +3937,7 @@ export class FormConfigEditorComponent implements OnInit, AfterViewInit, OnDestr
           const value = valuePath.join('.');
           choices.set(value, { name: value, label: `${childLabels.join(' / ')} (${value})` });
         }
-        if (key !== 'anyOfFields' && childClass !== 'RepeatableComponent')
-          visit(child, childPath, childLabels);
+        if (key !== 'anyOfFields' && childClass !== 'RepeatableComponent') visit(child, childPath, childLabels);
       }
     };
     if (scope) visit(scope);
@@ -3385,12 +3948,16 @@ export class FormConfigEditorComponent implements OnInit, AfterViewInit, OnDestr
     const choices = this.validatorChildChoices(key);
     const current = this.validatorSetting(validator, key);
     return typeof current === 'string' && current && !choices.some(item => item.name === current)
-      ? [...choices, { name: current, label: current + ' (existing value)' }] : choices;
+      ? [...choices, { name: current, label: current + ' (existing value)' }]
+      : choices;
   }
 
   validatorParameterLabel(validator: Validator, key: string, schema: ValidatorParameter): string {
-    return (validator.class === key ? listLengthLabel(key, this.selected?.definition) : undefined) ??
-      schema.label ?? settingName(key);
+    return (
+      (validator.class === key ? listLengthLabel(key, this.selected?.definition) : undefined) ??
+      schema.label ??
+      settingName(key)
+    );
   }
 
   usesCustomValidatorMessage(validator: Validator): boolean {
@@ -3417,14 +3984,22 @@ export class FormConfigEditorComponent implements OnInit, AfterViewInit, OnDestr
   }
 
   customWebSchemes(validator: Validator, schemes: readonly string[]): string {
-    return this.textValue(validator, 'schemes', schemes.filter(scheme => scheme !== 'http' && scheme !== 'https').join(', '));
+    return this.textValue(
+      validator,
+      'schemes',
+      schemes.filter(scheme => scheme !== 'http' && scheme !== 'https').join(', ')
+    );
   }
 
   setCustomWebSchemes(validator: Validator, text: string): void {
     this.rememberText(validator, 'schemes', text);
-    const standard = this.validatorListSetting(validator, 'schemes', ['http', 'https'])
-      .filter(item => item === 'http' || item === 'https');
-    const custom = text.split(/[,\s]+/).map(item => item.toLowerCase().replace(/:(?:\/\/)?$/, '')).filter(Boolean);
+    const standard = this.validatorListSetting(validator, 'schemes', ['http', 'https']).filter(
+      item => item === 'http' || item === 'https'
+    );
+    const custom = text
+      .split(/[,\s]+/)
+      .map(item => item.toLowerCase().replace(/:(?:\/\/)?$/, ''))
+      .filter(Boolean);
     this.updateValidatorSetting(validator, 'schemes', [...new Set([...standard, ...custom])]);
   }
 
@@ -3440,8 +4015,11 @@ export class FormConfigEditorComponent implements OnInit, AfterViewInit, OnDestr
 
   validatorDefaultMessage(validator: Validator): string {
     const entry = this.catalog?.validators.find(item => item.class === validator.class);
-    return (listLengthLabel(validator.class, this.selected?.definition) ? entry?.itemsDefaultMessageKey : undefined) ??
-      entry?.defaultMessageKey ?? '';
+    return (
+      (listLengthLabel(validator.class, this.selected?.definition) ? entry?.itemsDefaultMessageKey : undefined) ??
+      entry?.defaultMessageKey ??
+      ''
+    );
   }
 
   validatorMessageMismatch(validator: Validator): string {
@@ -3454,8 +4032,11 @@ export class FormConfigEditorComponent implements OnInit, AfterViewInit, OnDestr
   incompleteComparison(validator: Validator): boolean {
     const selected = this.validatorListSetting(validator, 'controlNames');
     const available = this.validatorChildChoices('controlNames');
-    return selected.length < 2 || new Set(selected).size !== selected.length ||
-      selected.some(name => !available.some(choice => choice.name === name));
+    return (
+      selected.length < 2 ||
+      new Set(selected).size !== selected.length ||
+      selected.some(name => !available.some(choice => choice.name === name))
+    );
   }
 
   validatorMessagePreview(validator: Validator): string {
@@ -3467,15 +4048,18 @@ export class FormConfigEditorComponent implements OnInit, AfterViewInit, OnDestr
     const threshold = this.validatorSetting(validator, validator.class === 'min' ? 'min' : 'max');
     const example: Record<string, string | number> = {
       requiredLength: validLength ?? 'the configured limit',
-      actualLength: validLength === undefined ? 'sample length' :
-        Math.max(0, validLength + (validator.class === 'minLength' ? -1 : 1)),
+      actualLength:
+        validLength === undefined
+          ? 'sample length'
+          : Math.max(0, validLength + (validator.class === 'minLength' ? -1 : 1)),
       controlCount: this.validatorListSetting(validator, 'controlNames').length,
       requiredThreshold: typeof threshold === 'number' ? threshold : 'the configured limit',
       actual: 'sample value',
       required: 'yes',
     };
     return this.translate(message, 'Translation unavailable.').replace(/{{\s*([^{}]+?)\s*}}/g, (_, key: string) =>
-      String(Object.hasOwn(example, key) ? example[key] : settingName(key).toLowerCase()));
+      String(Object.hasOwn(example, key) ? example[key] : settingName(key).toLowerCase())
+    );
   }
 
   patternSample(validator: Validator): string {
@@ -3485,10 +4069,12 @@ export class FormConfigEditorComponent implements OnInit, AfterViewInit, OnDestr
   testPattern(validator: Validator, value: string): void {
     this.patternSamples.set(validator, value);
     if (value && validator.class === 'email' && !this.emailPattern) {
-      void import('./form-config-email-pattern').then(({ emailPattern }) => {
-        this.emailPattern = emailPattern;
-        this.cdr.markForCheck();
-      }).catch(() => this.announce('The email test could not load. Try entering the test value again.'));
+      void import('./form-config-email-pattern')
+        .then(({ emailPattern }) => {
+          this.emailPattern = emailPattern;
+          this.cdr.markForCheck();
+        })
+        .catch(() => this.announce('The email test could not load. Try entering the test value again.'));
     }
   }
 
@@ -3497,11 +4083,17 @@ export class FormConfigEditorComponent implements OnInit, AfterViewInit, OnDestr
     const sample = this.patternSample(validator);
     if (!sample) return '';
     if (validator.class === 'email' && !value)
-      return this.emailPattern ? this.emailPattern.test(sample) ? 'Valid email address.' : 'Enter a valid email address.' : '';
+      return this.emailPattern
+        ? this.emailPattern.test(sample)
+          ? 'Valid email address.'
+          : 'Enter a valid email address.'
+        : '';
     if (typeof value !== 'string' || !value) return '';
     try {
-      const regex = validator.class === 'pattern'
-        ? (value.startsWith('^') ? '' : '^') + value + (value.endsWith('$') ? '' : '$') : value;
+      const regex =
+        validator.class === 'pattern'
+          ? (value.startsWith('^') ? '' : '^') + value + (value.endsWith('$') ? '' : '$')
+          : value;
       return new RegExp(regex).test(sample) ? 'Matches the pattern.' : 'Does not match the pattern.';
     } catch {
       return 'Enter a valid regular expression to test it.';
@@ -3509,13 +4101,21 @@ export class FormConfigEditorComponent implements OnInit, AfterViewInit, OnDestr
   }
 
   showsYesNoAnswers(definition: Definition): boolean {
-    return this.isRequired(definition) && !this.validators(definition).some(rule =>
-      rule.class === 'requiredTrue' && this.validatorSetting(rule, 'requiredTrue', true) !== false &&
-      !this.isSuggestionOnly(rule));
+    return (
+      this.isRequired(definition) &&
+      !this.validators(definition).some(
+        rule =>
+          rule.class === 'requiredTrue' &&
+          this.validatorSetting(rule, 'requiredTrue', true) !== false &&
+          !this.isSuggestionOnly(rule)
+      )
+    );
   }
 
   hasMustBeChecked(definition: Definition): boolean {
-    return this.validators(definition).some(rule => rule.class === 'requiredTrue' && this.validatorSetting(rule, 'requiredTrue', true) !== false);
+    return this.validators(definition).some(
+      rule => rule.class === 'requiredTrue' && this.validatorSetting(rule, 'requiredTrue', true) !== false
+    );
   }
 
   requiredSuggestionOnly(definition: Definition): boolean {
@@ -3524,10 +4124,18 @@ export class FormConfigEditorComponent implements OnInit, AfterViewInit, OnDestr
   }
 
   focusRequired(definition: Definition): void {
-    const rule = this.validators(definition).findIndex(rule => rule.class === 'requiredTrue' &&
-      this.validatorSetting(rule, 'requiredTrue', true) !== false && !this.isSuggestionOnly(rule));
-    this.focusElement(rule >= 0 && (!this.isRequired(definition) || this.requiredSuggestionOnly(definition))
-      ? 'fc-validator-' + rule : 'fc-required', { location: true });
+    const rule = this.validators(definition).findIndex(
+      rule =>
+        rule.class === 'requiredTrue' &&
+        this.validatorSetting(rule, 'requiredTrue', true) !== false &&
+        !this.isSuggestionOnly(rule)
+    );
+    this.focusElement(
+      rule >= 0 && (!this.isRequired(definition) || this.requiredSuggestionOnly(definition))
+        ? 'fc-validator-' + rule
+        : 'fc-required',
+      { location: true }
+    );
   }
 
   isRequired(definition: Definition): boolean {
@@ -3542,7 +4150,10 @@ export class FormConfigEditorComponent implements OnInit, AfterViewInit, OnDestr
     if (!this.mayAddValidator(definition)) return;
     if (checked) {
       const removal = this.removedValidators;
-      if (removal?.definition === definition && removal.entries.every(({ validator }) => this.activeRequired(validator))) {
+      if (
+        removal?.definition === definition &&
+        removal.entries.every(({ validator }) => this.activeRequired(validator))
+      ) {
         this.undoValidatorRemoval('fc-required');
         return;
       }
@@ -3558,17 +4169,27 @@ export class FormConfigEditorComponent implements OnInit, AfterViewInit, OnDestr
 
   addValidator(definition: Definition, validatorClass: string, focus = true): void {
     const component = this.catalogItem(definition.component.class);
-    if (!this.mayAddValidator(definition) || !component?.modelClass ||
-        !this.availableValidators(definition).some(item => item.class === validatorClass)) return;
-    const model = definition.model ??= { class: component.modelClass };
-    const validators = (model.config ??= {}).validators ??= [];
+    if (
+      !this.mayAddValidator(definition) ||
+      !component?.modelClass ||
+      !this.availableValidators(definition).some(item => item.class === validatorClass)
+    )
+      return;
+    const model = (definition.model ??= { class: component.modelClass });
+    const validators = ((model.config ??= {}).validators ??= []);
     validators.push({ class: validatorClass });
     this.validatorClass = '';
     this.edited();
     if (focus) this.focusElement(`fc-validator-${validators.length - 1}`);
     const rule = validators[validators.length - 1];
-    this.announce([`Added ${this.validatorRuleName(rule, validators.length - 1)}.`,
-      focus ? undefined : this.newRuleWarning(definition, rule)].filter(Boolean).join(' '));
+    this.announce(
+      [
+        `Added ${this.validatorRuleName(rule, validators.length - 1)}.`,
+        focus ? undefined : this.newRuleWarning(definition, rule),
+      ]
+        .filter(Boolean)
+        .join(' ')
+    );
   }
 
   private newRuleWarning(definition: Definition, rule: Validator): string | undefined {
@@ -3583,40 +4204,58 @@ export class FormConfigEditorComponent implements OnInit, AfterViewInit, OnDestr
 
   removeValidator(definition: Definition, validator: Validator): void {
     const index = this.validators(definition).indexOf(validator);
-    this.removeValidators(definition, item => item === validator, this.validatorRuleName(validator, index), `fc-validator-${index}`);
+    this.removeValidators(
+      definition,
+      item => item === validator,
+      this.validatorRuleName(validator, index),
+      `fc-validator-${index}`
+    );
   }
 
-  private removeValidators(definition: Definition, matches: (validator: Validator) => boolean, label: string, focus: string): void {
+  private removeValidators(
+    definition: Definition,
+    matches: (validator: Validator) => boolean,
+    label: string,
+    focus: string
+  ): void {
     const config = definition.model?.config;
     if (!config?.validators) return;
-    const entries = config.validators.flatMap((validator, index) => matches(validator) ? [{ validator, index }] : []);
+    const entries = config.validators.flatMap((validator, index) => (matches(validator) ? [{ validator, index }] : []));
     if (!entries.length) return;
     const remaining = config.validators.filter(validator => !matches(validator));
     if (remaining.length) config.validators = remaining;
     else delete config.validators;
     this.removedValidators = { definition, entries };
     this.edited();
-    this.focusElement(focus, { defer: true, fallback: remaining.length ? `fc-validator-${remaining.length - 1}` :
-      this.mayAddValidator(definition) ? 'fc-validator-type' : 'fc-field-validation-groups' });
+    this.focusElement(focus, {
+      defer: true,
+      fallback: remaining.length
+        ? `fc-validator-${remaining.length - 1}`
+        : this.mayAddValidator(definition)
+          ? 'fc-validator-type'
+          : 'fc-field-validation-groups',
+    });
     this.announce(`Removed ${label}. Undo removal is available.`);
   }
 
   undoValidatorRemoval(focus?: string): void {
     const removal = this.removedValidators;
     if (!removal || this.selected?.definition !== removal.definition || !removal.definition.model) return;
-    const validators = (removal.definition.model.config ??= {}).validators ??= [];
+    const validators = ((removal.definition.model.config ??= {}).validators ??= []);
     for (const { index, validator } of removal.entries) validators.splice(index, 0, validator);
     this.removedValidators = undefined;
     this.edited();
     this.focusElement(focus ?? `fc-validator-${removal.entries[0].index}`, { defer: true });
-    this.announce(removal.entries.length === 1
-      ? `Restored ${this.validatorRuleName(removal.entries[0].validator, removal.entries[0].index)}.`
-      : 'Validator removal undone.');
+    this.announce(
+      removal.entries.length === 1
+        ? `Restored ${this.validatorRuleName(removal.entries[0].validator, removal.entries[0].index)}.`
+        : 'Validator removal undone.'
+    );
   }
 
   nestedValidators(validator: Validator): Validator[] {
     const nested = this.validatorSetting(validator, 'validators');
-    return Array.isArray(nested) ? nested as Validator[] : [];
+    return Array.isArray(nested) ? (nested as Validator[]) : [];
   }
 
   validNestedValidator(validator: unknown): validator is Validator {
@@ -3624,8 +4263,11 @@ export class FormConfigEditorComponent implements OnInit, AfterViewInit, OnDestr
   }
 
   addNestedValidator(parent: Validator, validatorClass: string, select: HTMLSelectElement, id: string): void {
-    if (!this.selected || !this.availableValidators(this.selected.definition, true)
-      .some(item => item.class === validatorClass)) return;
+    if (
+      !this.selected ||
+      !this.availableValidators(this.selected.definition, true).some(item => item.class === validatorClass)
+    )
+      return;
     const nested = this.nestedValidators(parent);
     this.updateValidatorSetting(parent, 'validators', [...nested, { class: validatorClass }]);
     select.value = '';
@@ -3638,7 +4280,11 @@ export class FormConfigEditorComponent implements OnInit, AfterViewInit, OnDestr
     const [nested] = remaining.splice(index, 1);
     this.updateValidatorSetting(parent, 'validators', remaining);
     this.focusElement(id + '-select');
-    this.announce(this.validNestedValidator(nested) ? `Removed nested ${this.validatorLabel(nested)} validator.` : 'Removed incomplete nested validator.');
+    this.announce(
+      this.validNestedValidator(nested)
+        ? `Removed nested ${this.validatorLabel(nested)} validator.`
+        : 'Removed incomplete nested validator.'
+    );
   }
 
   validatorGroups(validator: Validator): string[] {
@@ -3647,9 +4293,11 @@ export class FormConfigEditorComponent implements OnInit, AfterViewInit, OnDestr
 
   openMatrixField(node: Node, validator?: Validator): void {
     this.jump({ severity: 'warning', code: '', pointer: node.pointer + '/model/config/validators', message: '' });
-    if (validator) this.focusElement(`fc-validator-${this.validators(node.definition).indexOf(validator)}`, {
-      fallback: 'fc-field-validation-groups', location: true,
-    });
+    if (validator)
+      this.focusElement(`fc-validator-${this.validators(node.definition).indexOf(validator)}`, {
+        fallback: 'fc-field-validation-groups',
+        location: true,
+      });
   }
 
   supportsChoices(definition: Definition): boolean {
@@ -3679,8 +4327,9 @@ export class FormConfigEditorComponent implements OnInit, AfterViewInit, OnDestr
 
   get vocabularyMatches() {
     const term = this.vocabularySearch.trim().toLowerCase();
-    return (this.catalog?.vocabularies ?? []).filter(item =>
-      !term || [item.slug, item.name].some(text => text.toLowerCase().includes(term)));
+    return (this.catalog?.vocabularies ?? []).filter(
+      item => !term || [item.slug, item.name].some(text => text.toLowerCase().includes(term))
+    );
   }
 
   get vocabularyChoices() {
@@ -3697,7 +4346,7 @@ export class FormConfigEditorComponent implements OnInit, AfterViewInit, OnDestr
   pickVocabulary(definition: Definition, slug: string): void {
     const vocabulary = this.catalog?.vocabularies.find(item => item.slug === slug || item.id === slug);
     if (!vocabulary || definition.component.config?.booleanMode) return;
-    const config = definition.component.config ??= {};
+    const config = (definition.component.config ??= {});
     if (!config.vocabRef) this.fixedChoices.set(definition, this.choiceOptions(definition));
     const same = config.vocabRef === slug;
     config.vocabRef = slug;
@@ -3778,16 +4427,20 @@ export class FormConfigEditorComponent implements OnInit, AfterViewInit, OnDestr
     const value = tree ? input.value.trim() : input.value;
     if (tree) input.value = value;
     if (previous === value) return;
-    if (tree && previous &&
-        !window.confirm(`Change the stored value “${previous}”? Existing records may still use this code.`)) {
+    if (
+      tree &&
+      previous &&
+      !window.confirm(`Change the stored value “${previous}”? Existing records may still use this code.`)
+    ) {
       input.value = previous;
       return;
     }
     const used = this.choiceCodesByDefinition.get(definition);
     const codes = tree ? checkboxTreeSelectionKeys(value) : [value.trim()];
     const previousCode = typeof previous === 'string' ? previous.trim() : undefined;
-    const reused = codes.some(code => code && used?.has(code) &&
-      (code !== previousCode || this.reusedChoiceCodes.has(option)));
+    const reused = codes.some(
+      code => code && used?.has(code) && (code !== previousCode || this.reusedChoiceCodes.has(option))
+    );
     if (reused) this.reusedChoiceCodes.set(option, value);
     else this.reusedChoiceCodes.delete(option);
     if (tree) delete option.notation;
@@ -3804,15 +4457,20 @@ export class FormConfigEditorComponent implements OnInit, AfterViewInit, OnDestr
 
   repairBooleanMode(definition: Definition): void {
     this.setCheckboxMode(definition, 'booleanMode', false);
-    this.focusElement(this.choiceSource(definition) === 'vocabulary' ? 'fc-vocabulary' : 'fc-option-0-label', { defer: true });
+    this.focusElement(this.choiceSource(definition) === 'vocabulary' ? 'fc-vocabulary' : 'fc-option-0-label', {
+      defer: true,
+    });
     this.announce('Yes/no mode turned off. The configured choice source was kept.');
   }
 
   editChoice(option: ChoiceOption, key: 'label' | 'disabled', value: string | boolean): void {
     Object.assign(option, { [key]: value });
     if (key === 'label' && typeof value === 'string' && value.trim()) {
-      this.findings = this.findings.filter(finding => finding.code !== 'empty-option-label' ||
-        readPointer(this.configuration, finding.pointer.slice(0, -'/label'.length)) !== option);
+      this.findings = this.findings.filter(
+        finding =>
+          finding.code !== 'empty-option-label' ||
+          readPointer(this.configuration, finding.pointer.slice(0, -'/label'.length)) !== option
+      );
     }
     this.edited();
   }
@@ -3840,10 +4498,9 @@ export class FormConfigEditorComponent implements OnInit, AfterViewInit, OnDestr
     return this.choiceSource(definition) === 'fixed' && this.choiceOptions(definition).length <= 1;
   }
 
-
   setCheckboxMode(definition: Definition, key: 'booleanMode' | 'multipleValues', checked: boolean): void {
     if (key === 'booleanMode' && checked && !this.canUseBooleanMode(definition)) return;
-    const config = definition.component.config ??= {};
+    const config = (definition.component.config ??= {});
     config[key] = checked;
     if (key === 'booleanMode' && checked && !this.choiceOptions(definition).length) {
       config.options = [{ label: '', value: 'true' }];
@@ -3867,15 +4524,19 @@ export class FormConfigEditorComponent implements OnInit, AfterViewInit, OnDestr
 
   validatorMembership(validator: Validator, group: string): boolean {
     if (group === 'none') return validator.groups?.include?.includes(group) === true;
-    return !validator.groups?.exclude?.includes(group) && (this.startsAll(group) || validator.groups?.include?.includes(group) === true);
+    return (
+      !validator.groups?.exclude?.includes(group) &&
+      (this.startsAll(group) || validator.groups?.include?.includes(group) === true)
+    );
   }
 
   setValidatorMembership(validator: Validator, group: string, checked: boolean): void {
     if (group === 'none' && checked) return;
     const startsAll = group !== 'none' && this.startsAll(group);
-    const groups = validator.groups ??= {};
+    const groups = (validator.groups ??= {});
     const include = this.toggleGroup(groups.include ?? [], group, checked && !startsAll);
-    const exclude = group === 'none' ? groups.exclude ?? [] : this.toggleGroup(groups.exclude ?? [], group, !checked && startsAll);
+    const exclude =
+      group === 'none' ? (groups.exclude ?? []) : this.toggleGroup(groups.exclude ?? [], group, !checked && startsAll);
     if (include.length) groups.include = include;
     else delete groups.include;
     if (exclude.length) groups.exclude = exclude;
@@ -3936,11 +4597,12 @@ export class FormConfigEditorComponent implements OnInit, AfterViewInit, OnDestr
       this.queuePreview(true, false);
     } catch (error) {
       const hadError = !!this.sampleError;
-      this.sampleError = error instanceof SyntaxError
-        ? this.jsonDiagnostic(value, error, result => {
-          if (this.sampleSource === value) this.sampleError = result.message;
-        }).message
-        : 'Enter sample record metadata as a JSON object.';
+      this.sampleError =
+        error instanceof SyntaxError
+          ? this.jsonDiagnostic(value, error, result => {
+              if (this.sampleSource === value) this.sampleError = result.message;
+            }).message
+          : 'Enter sample record metadata as a JSON object.';
       this.queuePreview(true, false);
       if (!hadError) this.announce(this.previewText('invalid-sample') + ' ' + this.sampleError);
     }
@@ -3971,10 +4633,13 @@ export class FormConfigEditorComponent implements OnInit, AfterViewInit, OnDestr
 
   showInPreview(node: Node): void {
     if (!node.definition.name) return;
-    const permits = (mode: 'edit' | 'view') => this.lineage(node).every(item => {
-      const allowed = item.definition.constraints?.allowModes;
-      return (!allowed?.length || allowed.includes(mode)) && !formVisibilityRules(item.definition).denyModes.includes(mode);
-    });
+    const permits = (mode: 'edit' | 'view') =>
+      this.lineage(node).every(item => {
+        const allowed = item.definition.constraints?.allowModes;
+        return (
+          (!allowed?.length || allowed.includes(mode)) && !formVisibilityRules(item.definition).denyModes.includes(mode)
+        );
+      });
     const alternate = this.mode === 'edit' ? 'view' : 'edit';
     if (!permits(this.mode) && permits(alternate)) this.selectPreviewMode(alternate);
     this.showTab('preview');
@@ -4014,8 +4679,15 @@ export class FormConfigEditorComponent implements OnInit, AfterViewInit, OnDestr
     }
     this.previewLoading = false;
     this.previewError = '';
-    if (this.tab === 'preview' && this.recordPreviewUrl && this.previewRuleError &&
-        this.recordPreviewForm === this.formName && !this.sourceError && !this.sampleError) return;
+    if (
+      this.tab === 'preview' &&
+      this.recordPreviewUrl &&
+      this.previewRuleError &&
+      this.recordPreviewForm === this.formName &&
+      !this.sourceError &&
+      !this.sampleError
+    )
+      return;
     this.previewLimitations = undefined;
     if (this.tab !== 'preview' || !this.detail || this.sourceError || this.sampleError || this.previewBlocked) {
       this.recordPreviewToken = '';
@@ -4029,12 +4701,22 @@ export class FormConfigEditorComponent implements OnInit, AfterViewInit, OnDestr
         this.recordPreviewToken = '';
         this.previewDraftVersion = this.version;
         const { token, url, limitations } = await this.api.prepareDraftPreview(
-          this.formName, this.configuration, this.role, this.mode, this.sample, this.additionalRoles, version
+          this.formName,
+          this.configuration,
+          this.role,
+          this.mode,
+          this.sample,
+          this.additionalRoles,
+          version
         );
         if (version !== this.previewVersion) return;
         const location = new URL(url);
-        if (!/^[a-f0-9-]{36}$/.test(token) || location.origin !== this.document.location.origin ||
-          !location.pathname.endsWith('/admin/form-config/preview') || new URLSearchParams(location.hash.slice(1)).get('draft') !== token)
+        if (
+          !/^[a-f0-9-]{36}$/.test(token) ||
+          location.origin !== this.document.location.origin ||
+          !location.pathname.endsWith('/admin/form-config/preview') ||
+          new URLSearchParams(location.hash.slice(1)).get('draft') !== token
+        )
           throw new Error('Unexpected preview URL.');
         this.recordPreviewToken = token;
         this.recordPreviewForm = this.formName;
@@ -4048,11 +4730,16 @@ export class FormConfigEditorComponent implements OnInit, AfterViewInit, OnDestr
         );
       } catch (error) {
         if (version === this.previewVersion) {
-          const findings: Finding[] | undefined = error instanceof HttpErrorResponse ? error.error?.meta?.findings : undefined;
+          const findings: Finding[] | undefined =
+            error instanceof HttpErrorResponse ? error.error?.meta?.findings : undefined;
           const rules = findings?.filter(finding => finding.severity === 'error');
           if (rules?.length) {
-            this.findings = [...this.findings.filter(current =>
-              !rules.some(rule => rule.code === current.code && rule.pointer === current.pointer)), ...rules];
+            this.findings = [
+              ...this.findings.filter(
+                current => !rules.some(rule => rule.code === current.code && rule.pointer === current.pointer)
+              ),
+              ...rules,
+            ];
             this.indexFindings();
             this.previewLoading = false;
             this.announce(rules[0].message);
@@ -4089,7 +4776,9 @@ export class FormConfigEditorComponent implements OnInit, AfterViewInit, OnDestr
   }
 
   focusRecordPreview(name?: string, pointer?: string, dataLineage?: Array<string | number>, reveal = false): boolean {
-    const field = name ? { name, pointer, dataPath: dataLineage && JSON.stringify(dataLineage.map(String)) } : undefined;
+    const field = name
+      ? { name, pointer, dataPath: dataLineage && JSON.stringify(dataLineage.map(String)) }
+      : undefined;
     if (this.tab !== 'preview' || this.sampleError || this.previewBlocked || this.sourceError) return false;
     if (this.previewLoading && field) {
       this.previewPendingField = { ...field, reveal };
@@ -4098,12 +4787,17 @@ export class FormConfigEditorComponent implements OnInit, AfterViewInit, OnDestr
     const frame = this.recordPreview?.nativeElement;
     if (!frame?.contentWindow || !this.recordPreviewToken || this.previewLoading) return false;
     frame.removeAttribute('inert');
-    frame.contentWindow.postMessage({
-      channel: 'redbox-form-preview', token: this.recordPreviewToken,
-      type: reveal ? 'revealField' : field ? 'focusField' : 'focusForm', ...field,
-      shared: !!pointer && this.nodesByPointer.get(pointer)?.definition.component.class === 'ReusableComponent',
-      request: ++this.previewFieldRequest,
-    }, this.document.location.origin);
+    frame.contentWindow.postMessage(
+      {
+        channel: 'redbox-form-preview',
+        token: this.recordPreviewToken,
+        type: reveal ? 'revealField' : field ? 'focusField' : 'focusForm',
+        ...field,
+        shared: !!pointer && this.nodesByPointer.get(pointer)?.definition.component.class === 'ReusableComponent',
+        request: ++this.previewFieldRequest,
+      },
+      this.document.location.origin
+    );
     return true;
   }
 
@@ -4128,28 +4822,52 @@ export class FormConfigEditorComponent implements OnInit, AfterViewInit, OnDestr
     const view = this.document.defaultView;
     if (!view) return;
     // Let the toolbar render and its ResizeObserver finish adjusting the frame position.
-    afterNextRender(() => view.requestAnimationFrame(() => view.requestAnimationFrame(callback)),
-      { injector: this.injector });
+    afterNextRender(() => view.requestAnimationFrame(() => view.requestAnimationFrame(callback)), {
+      injector: this.injector,
+    });
   }
 
-  private async finishPreviewFieldFocus(request: number, target: HTMLElement, field: PreviewField, guidance?: PreviewGuidance): Promise<void> {
+  private async finishPreviewFieldFocus(
+    request: number,
+    target: HTMLElement,
+    field: PreviewField,
+    guidance?: PreviewGuidance
+  ): Promise<void> {
     const version = this.previewVersion;
-    const current = () => version === this.previewVersion && request === this.previewFieldRequest &&
-      this.tab === 'preview' && (!guidance || guidance === this.previewGuidance);
+    const current = () =>
+      version === this.previewVersion &&
+      request === this.previewFieldRequest &&
+      this.tab === 'preview' &&
+      (!guidance || guidance === this.previewGuidance);
     try {
       const interaction = await this.loadPreviewInteraction();
       if (!current()) return;
       this.afterPreviewLayout(() => {
         const frame = this.recordPreview?.nativeElement;
-        if (!current() || !frame?.contentWindow || target.ownerDocument !== frame.contentDocument ||
-            !target.getClientRects().length) return;
-        if (guidance && interaction.revealGuidedTarget(frame, target, guidance, field, current, () => this.cdr.markForCheck())) return;
+        if (
+          !current() ||
+          !frame?.contentWindow ||
+          target.ownerDocument !== frame.contentDocument ||
+          !target.getClientRects().length
+        )
+          return;
+        if (
+          guidance &&
+          interaction.revealGuidedTarget(frame, target, guidance, field, current, () => this.cdr.markForCheck())
+        )
+          return;
         if (!guidance) interaction.revealClippedPreviewFocus(frame, target);
         target.focus({ preventScroll: true });
         if (this.document.activeElement === frame && frame.contentDocument?.activeElement === target) {
-          frame.contentWindow.postMessage({
-            channel: 'redbox-form-preview', token: this.recordPreviewToken, type: 'confirmFieldFocus', request,
-          }, this.document.location.origin);
+          frame.contentWindow.postMessage(
+            {
+              channel: 'redbox-form-preview',
+              token: this.recordPreviewToken,
+              type: 'confirmFieldFocus',
+              request,
+            },
+            this.document.location.origin
+          );
         }
       });
     } catch {
@@ -4160,11 +4878,20 @@ export class FormConfigEditorComponent implements OnInit, AfterViewInit, OnDestr
   @HostListener('window:message', ['$event'])
   receiveRecordPreviewMessage(event: MessageEvent): void {
     const message: unknown = event.data;
-    if (!this.recordPreview?.nativeElement.contentWindow ||
-        event.source !== this.recordPreview.nativeElement.contentWindow ||
-        event.origin !== this.document.location.origin || !isObject(message) ||
-        message['channel'] !== 'redbox-form-preview' || message['token'] !== this.recordPreviewToken ||
-        !this.recordPreviewToken || this.tab !== 'preview' || this.sampleError || this.previewBlocked || this.sourceError) return;
+    if (
+      !this.recordPreview?.nativeElement.contentWindow ||
+      event.source !== this.recordPreview.nativeElement.contentWindow ||
+      event.origin !== this.document.location.origin ||
+      !isObject(message) ||
+      message['channel'] !== 'redbox-form-preview' ||
+      message['token'] !== this.recordPreviewToken ||
+      !this.recordPreviewToken ||
+      this.tab !== 'preview' ||
+      this.sampleError ||
+      this.previewBlocked ||
+      this.sourceError
+    )
+      return;
     const { type, data, name } = message;
     if (type === 'ready' && this.previewLoading && isObject(data)) {
       clearTimeout(this.recordPreviewReadyTimer);
@@ -4174,7 +4901,11 @@ export class FormConfigEditorComponent implements OnInit, AfterViewInit, OnDestr
       this.restoreRecordPreview();
       this.updatePreviewSample(data);
       if (!this.sampleError) this.sampleSource = json(data);
-      this.announce(this.skippedBehaviourNote || (this.behaviourPreview?.reload && this.behaviourPreviewNote) || this.previewText('ready'));
+      this.announce(
+        this.skippedBehaviourNote ||
+          (this.behaviourPreview?.reload && this.behaviourPreviewNote) ||
+          this.previewText('ready')
+      );
       const field = this.previewPendingField;
       const trigger = this.previewTrigger?.controls[0];
       const definition = this.previewDraftVersion === this.version ? this.structurePreview : undefined;
@@ -4185,7 +4916,12 @@ export class FormConfigEditorComponent implements OnInit, AfterViewInit, OnDestr
           this.focusElement('fc-preview-behaviour-note', { defer: true, location: true, fallback: 'fc-tab-preview' });
       } else if (field) {
         if (this.behaviourPreview?.reload) this.behaviourPreview.quietSelection = field.pointer;
-        this.focusRecordPreview(field.name, field.pointer, field.dataPath ? JSON.parse(field.dataPath) : undefined, field.reveal);
+        this.focusRecordPreview(
+          field.name,
+          field.pointer,
+          field.dataPath ? JSON.parse(field.dataPath) : undefined,
+          field.reveal
+        );
       } else if (trigger?.definition.name) this.focusRecordPreview(trigger.definition.name, trigger.pointer);
       else if (definition?.name) {
         const node = this.allNodes.find(item => item.definition === definition);
@@ -4200,9 +4936,15 @@ export class FormConfigEditorComponent implements OnInit, AfterViewInit, OnDestr
         const node = this.findNode(pointer)!;
         const template = message['template'] === true;
         const field = this.arrangementLabel(node);
-        const finding: Finding = { severity: 'error', code: template ? 'preview-template-failed' : 'form-construction-failed',
-          pointer, mode: this.mode, message: template ? `The template in “${field}” could not display its content with the current sample answers.`
-            : `“${field}” could not load. Check its settings.` };
+        const finding: Finding = {
+          severity: 'error',
+          code: template ? 'preview-template-failed' : 'form-construction-failed',
+          pointer,
+          mode: this.mode,
+          message: template
+            ? `The template in “${field}” could not display its content with the current sample answers.`
+            : `“${field}” could not load. Check its settings.`,
+        };
         this.browserConstructionFailure = { version: this.version, finding };
         this.findings = [...this.findings, finding];
         this.indexFindings();
@@ -4243,13 +4985,22 @@ export class FormConfigEditorComponent implements OnInit, AfterViewInit, OnDestr
         const version = this.previewVersion;
         if (target && this.document.activeElement === frame) {
           this.afterPreviewLayout(() => {
-            if (version === this.previewVersion && this.document.activeElement === frame &&
-                frame.contentDocument?.activeElement === target) this.previewTools?.revealClippedPreviewFocus(frame, target);
+            if (
+              version === this.previewVersion &&
+              this.document.activeElement === frame &&
+              frame.contentDocument?.activeElement === target
+            )
+              this.previewTools?.revealClippedPreviewFocus(frame, target);
           });
         }
       }
-    } else if (type === 'fieldFocus' && message['request'] === this.previewFieldRequest &&
-        !this.previewLoading && typeof name === 'string' && typeof message['found'] === 'boolean') {
+    } else if (
+      type === 'fieldFocus' &&
+      message['request'] === this.previewFieldRequest &&
+      !this.previewLoading &&
+      typeof name === 'string' &&
+      typeof message['found'] === 'boolean'
+    ) {
       const trigger = this.previewTrigger;
       const validationTarget = this.previewValidationTarget;
       this.previewTrigger = undefined;
@@ -4261,7 +5012,9 @@ export class FormConfigEditorComponent implements OnInit, AfterViewInit, OnDestr
       if (trigger && message['found']) {
         const node = typeof message['pointer'] === 'string' ? this.nodesByPointer.get(message['pointer']) : undefined;
         this.previewGuidance = trigger.guidance(
-          node ? this.arrangementLabel(node) : name, this.sample, control => this.previewAnswerPointer(control),
+          node ? this.arrangementLabel(node) : name,
+          this.sample,
+          control => this.previewAnswerPointer(control),
           params => this.previewText('visibility-trigger', params)
         );
         this.announce(this.previewGuidance.text);
@@ -4272,11 +5025,17 @@ export class FormConfigEditorComponent implements OnInit, AfterViewInit, OnDestr
       }
       if (message['found']) {
         const target = this.recordPreview.nativeElement.contentDocument?.querySelector<HTMLElement>(
-          `[data-preview-focus-target="${this.previewFieldRequest}"]`);
+          `[data-preview-focus-target="${this.previewFieldRequest}"]`
+        );
         if (target) {
           target.removeAttribute('data-preview-focus-target');
           const pointer = typeof message['pointer'] === 'string' ? message['pointer'] : undefined;
-          this.finishPreviewFieldFocus(this.previewFieldRequest, target, { name, pointer }, trigger && this.previewGuidance);
+          this.finishPreviewFieldFocus(
+            this.previewFieldRequest,
+            target,
+            { name, pointer },
+            trigger && this.previewGuidance
+          );
         }
       }
     }
@@ -4301,16 +5060,20 @@ export class FormConfigEditorComponent implements OnInit, AfterViewInit, OnDestr
     this.testError = '';
     this.testResult = undefined;
     try {
-      const [result, , { FormConfigPreviewResults }] = await Promise.all([this.api.test(this.formName, {
-        configuration: this.configuration,
-        metadata: this.sample ?? {},
-        recordType: this.recordType,
-        stage: this.stage || undefined,
-        targetStep: this.targetStep || undefined,
-        operation: this.operation || undefined,
-        role: this.role,
-        additionalRoles: this.additionalRoles,
-      }), this.loadPreviewInteraction(), import('./form-config-preview-results.component')]);
+      const [result, , { FormConfigPreviewResults }] = await Promise.all([
+        this.api.test(this.formName, {
+          configuration: this.configuration,
+          metadata: this.sample ?? {},
+          recordType: this.recordType,
+          stage: this.stage || undefined,
+          targetStep: this.targetStep || undefined,
+          operation: this.operation || undefined,
+          role: this.role,
+          additionalRoles: this.additionalRoles,
+        }),
+        this.loadPreviewInteraction(),
+        import('./form-config-preview-results.component'),
+      ]);
       if (version === this.testVersion) {
         const host = this.previewResultsHost;
         if (host && !host.length) host.createComponent(FormConfigPreviewResults).setInput('editor', this);

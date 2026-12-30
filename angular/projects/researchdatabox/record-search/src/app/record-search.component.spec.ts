@@ -5,7 +5,13 @@ import { FormsModule } from '@angular/forms';
 import { APP_BASE_HREF, Location } from '@angular/common';
 import { SpyLocation } from '@angular/common/testing';
 import { RouterTestingModule } from '@angular/router/testing';
-import { ConfigService, I18NextPipe, LoggerService, TranslationService, UtilityService } from '@researchdatabox/portal-ng-common';
+import {
+  ConfigService,
+  I18NextPipe,
+  LoggerService,
+  TranslationService,
+  UtilityService,
+} from '@researchdatabox/portal-ng-common';
 import { getStubConfigService, getStubTranslationService } from '@researchdatabox/portal-ng-common';
 import { RecordSearchComponent } from './record-search.component';
 import { RecordSearchRefinerComponent } from './record-search-refiner/record-search-refiner.component';
@@ -204,9 +210,16 @@ describe('RecordSearchComponent', () => {
     let resolveSecondPage!: (value: any) => void;
     const search = jasmine.createSpy('search').and.callFake((params: RecordSearchParams) => {
       if (params.currentPage === 1) {
-        return Promise.resolve({ records: [{ storage_id: 'first', title: 'First page' }], totalItems: 12, page: 1, facets: [] });
+        return Promise.resolve({
+          records: [{ storage_id: 'first', title: 'First page' }],
+          totalItems: 12,
+          page: 1,
+          facets: [],
+        });
       }
-      return new Promise(resolve => { resolveSecondPage = resolve; });
+      return new Promise(resolve => {
+        resolveSecondPage = resolve;
+      });
     });
     searchService.search = search;
     const fixture = TestBed.createComponent(RecordSearchComponent);
@@ -219,13 +232,19 @@ describe('RecordSearchComponent', () => {
 
     const pagination = fixture.nativeElement.querySelector('pagination');
     const pageChanged = spyOn(component, 'pageChanged').and.callThrough();
-    const secondPage = Array.from(pagination.querySelectorAll('a') as NodeListOf<HTMLAnchorElement>)
-      .find(link => link.textContent?.trim() === '2')!;
+    const secondPage = Array.from(pagination.querySelectorAll('a') as NodeListOf<HTMLAnchorElement>).find(
+      link => link.textContent?.trim() === '2'
+    )!;
     secondPage.click();
     await fixture.whenStable();
     expect(fixture.nativeElement.querySelector('pagination')).toBe(pagination);
 
-    resolveSecondPage({ records: [{ storage_id: 'second', title: 'Second page' }], totalItems: 12, page: 2, facets: [] });
+    resolveSecondPage({
+      records: [{ storage_id: 'second', title: 'Second page' }],
+      totalItems: 12,
+      page: 2,
+      facets: [],
+    });
     await pageChanged.calls.mostRecent().returnValue;
     await fixture.whenStable();
     expect(search).toHaveBeenCalledTimes(2);
@@ -239,10 +258,13 @@ describe('RecordSearchComponent', () => {
       providers: [provideZonelessChangeDetection()],
     }).compileComponents();
     TestBed.overrideComponent(RecordSearchComponent, {
-      set: {providers: [{provide: Location, useClass: SpyLocation}]},
+      set: { providers: [{ provide: Location, useClass: SpyLocation }] },
     });
     searchService.search = async () => ({
-      records: [{storage_id: 'first', title: 'History result'}], totalItems: 1, page: 1, facets: [],
+      records: [{ storage_id: 'first', title: 'History result' }],
+      totalItems: 1,
+      page: 1,
+      facets: [],
     });
     const fixture = TestBed.createComponent(RecordSearchComponent);
     fixture.autoDetectChanges();

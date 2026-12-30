@@ -322,7 +322,10 @@ describe('Schema-assisted named query workspace behaviours', () => {
     const mapping = fixture.debugElement.query(By.directive(QueryMappingValueComponent))
       .componentInstance as QueryMappingValueComponent;
     mapping.template = true;
-    fixture.debugElement.query(By.directive(QueryMappingValueComponent)).injector.get(ChangeDetectorRef).detectChanges();
+    fixture.debugElement
+      .query(By.directive(QueryMappingValueComponent))
+      .injector.get(ChangeDetectorRef)
+      .detectChanges();
     const editor = fixture.debugElement.query(By.directive(CodeEditorComponent))
       .componentInstance as CodeEditorComponent;
     expect(editor.completions?.roots).toEqual(['record']);

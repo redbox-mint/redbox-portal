@@ -14,8 +14,16 @@ import { AdminAiProfilesComponent } from './admin-ai-profiles.component';
   providers: [
     // Keep the translated server header until client translations are ready.
     provideAppInitializer(() => inject(TranslationService).waitForInit()),
-    ConfigService, TranslationService, LoggerService, UtilityService,
+    ConfigService,
+    TranslationService,
+    LoggerService,
+    UtilityService,
     { provide: HTTP_INTERCEPTORS, useClass: CsrfInterceptor, multi: true },
-    { provide: APP_BASE_HREF, useFactory: (s: PlatformLocation) => s.getBaseHrefFromDOM().replace(/\/$/, ''), deps: [PlatformLocation] }],
+    {
+      provide: APP_BASE_HREF,
+      useFactory: (s: PlatformLocation) => s.getBaseHrefFromDOM().replace(/\/$/, ''),
+      deps: [PlatformLocation],
+    },
+  ],
 })
 export class AdminAiProfilesModule {}

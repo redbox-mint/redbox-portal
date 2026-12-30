@@ -5,7 +5,7 @@ import { FigshareCrosswalkSummary } from '../services/figshare-vocabulary-api.se
   selector: 'figshare-crosswalk-list',
   templateUrl: './figshare-crosswalk-list.component.html',
   changeDetection: ChangeDetectionStrategy.OnPush,
-  standalone: false
+  standalone: false,
 })
 export class FigshareCrosswalkListComponent {
   @Input() crosswalks: FigshareCrosswalkSummary[] = [];
@@ -17,7 +17,11 @@ export class FigshareCrosswalkListComponent {
   @Output() addRequested = new EventEmitter<void>();
   get filteredItems() {
     const q = this.search.trim().toLowerCase();
-    return this.crosswalks.filter(item => (!this.statusFilter || item.status === this.statusFilter) && `${item.name} ${item.localVocabularyName} ${item.figshareSourceName}`.toLowerCase().includes(q));
+    return this.crosswalks.filter(
+      item =>
+        (!this.statusFilter || item.status === this.statusFilter) &&
+        `${item.name} ${item.localVocabularyName} ${item.figshareSourceName}`.toLowerCase().includes(q)
+    );
   }
 
   @Output() statusFilterChanged = new EventEmitter<string>();
@@ -37,14 +41,18 @@ export class FigshareCrosswalkListComponent {
   cancelDelete(): void {
     this.pendingDelete = null;
     const trigger = this.deleteTrigger;
-    setTimeout(() => { if (trigger?.isConnected) trigger.focus(); }, 0);
+    setTimeout(() => {
+      if (trigger?.isConnected) trigger.focus();
+    }, 0);
   }
 
   confirmDelete(): void {
     const crosswalk = this.pendingDelete;
     this.pendingDelete = null;
     const trigger = this.deleteTrigger;
-    setTimeout(() => { if (trigger?.isConnected) trigger.focus(); }, 0);
+    setTimeout(() => {
+      if (trigger?.isConnected) trigger.focus();
+    }, 0);
     if (crosswalk) {
       this.deleteRequested.emit(crosswalk);
     }

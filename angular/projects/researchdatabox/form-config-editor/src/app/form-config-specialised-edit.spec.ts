@@ -16,43 +16,89 @@ describe('Structured specialised settings', () => {
   const catalog = {
     vocabularies: [{ id: 'subject-id', slug: 'subjects', name: 'Subjects', count: 4 }],
     lookupProviders: {
-      vocabulary: { subjects: { name: 'Subjects', fields: { label: 'Entry label', value: 'Entry code' },
-        vocabularySearch: { maxLabelLength: 24, example: { label: 'Microbiology', value: 'BIO' } } } },
-      namedQuery: { ror: { name: 'ROR', fields: { display_name: 'Organisation name' } },
-        party: { name: 'Party records', fields: { 'metadata.fullName': 'Full name', 'metadata.email': 'Email address' } } },
+      vocabulary: {
+        subjects: {
+          name: 'Subjects',
+          fields: { label: 'Entry label', value: 'Entry code' },
+          vocabularySearch: { maxLabelLength: 24, example: { label: 'Microbiology', value: 'BIO' } },
+        },
+      },
+      namedQuery: {
+        ror: { name: 'ROR', fields: { display_name: 'Organisation name' } },
+        party: {
+          name: 'Party records',
+          fields: { 'metadata.fullName': 'Full name', 'metadata.email': 'Email address' },
+        },
+      },
       external: {
-        geonamesCountries: { name: 'GeoNames Countries', fields: { utf8_name: 'Country name' }, resultPath: 'response.docs' },
+        geonamesCountries: {
+          name: 'GeoNames Countries',
+          fields: { utf8_name: 'Country name' },
+          resultPath: 'response.docs',
+        },
         custom: { name: 'Custom endpoint', fields: {} },
       },
-      service: { dataciteDois: { name: 'DataCite', fields: { label: 'Citation', value: 'DOI', 'attributes.titles[0].title': 'Title' } } },
+      service: {
+        dataciteDois: {
+          name: 'DataCite',
+          fields: { label: 'Citation', value: 'DOI', 'attributes.titles[0].title': 'Title' },
+        },
+      },
     },
   } as Pick<FormCatalog, 'lookupProviders' | 'vocabularies'>;
 
   beforeEach(() => {
     validates = jasmine.createSpy('validate').and.resolveTo({ findings: [], translations: {} });
     commit = jasmine.createSpy('commitStructure');
-    TestBed.configureTestingModule({ providers: [{ provide: FormConfigApiService, useValue: { validate: validates } },
-      { provide: TranslationService, useValue: { t: (key: string, fallback: string) => fallback ?? key } }] });
+    TestBed.configureTestingModule({
+      providers: [
+        { provide: FormConfigApiService, useValue: { validate: validates } },
+        { provide: TranslationService, useValue: { t: (key: string, fallback: string) => fallback ?? key } },
+      ],
+    });
   });
 
   function setup<T extends FormConfigLookupEdit | FormConfigFilesEdit>(
-    create: new () => T, className: string, config?: Record<string, unknown>, fields: Definition[] = [{
-      name: 'planVersion', component: { class: 'SimpleInputComponent', config: { type: 'number' } },
-      model: { class: 'SimpleInputModel' }, constraints: { allowModes: ['view'] },
-    }],
+    create: new () => T,
+    className: string,
+    config?: Record<string, unknown>,
+    fields: Definition[] = [
+      {
+        name: 'planVersion',
+        component: { class: 'SimpleInputComponent', config: { type: 'number' } },
+        model: { class: 'SimpleInputModel' },
+        constraints: { allowModes: ['view'] },
+      },
+    ]
   ): T {
-    draft = { name: 'draft', attachmentFields: ['answer'], componentDefinitions: [
-      { name: 'answer', component: { class: className, ...(config && { config }) },
-        ...(className === 'PDFListComponent' && { constraints: { allowModes: ['view'] } }) },
-      ...fields,
-    ] };
+    draft = {
+      name: 'draft',
+      attachmentFields: ['answer'],
+      componentDefinitions: [
+        {
+          name: 'answer',
+          component: { class: className, ...(config && { config }) },
+          ...(className === 'PDFListComponent' && { constraints: { allowModes: ['view'] } }),
+        },
+        ...fields,
+      ],
+    };
     const allNodes = flatten(outline(draft.componentDefinitions));
     const [node] = allNodes;
     const fixture = TestBed.createComponent(create);
     const editor = {
-      catalog, draft, allNodes, configuration: draft, formName: 'draft', draftGeneration: 1, workbenchDisabled: false, findings: [],
-      arrangementLabel: (entry: typeof node) => entry.label === 'planVersion' ? 'Plan version' : entry.label,
-      focusElement: jasmine.createSpy('focusElement'), commitStructure: commit, lintMessage: (entry: { message: string }) => entry.message,
+      catalog,
+      draft,
+      allNodes,
+      configuration: draft,
+      formName: 'draft',
+      draftGeneration: 1,
+      workbenchDisabled: false,
+      findings: [],
+      arrangementLabel: (entry: typeof node) => (entry.label === 'planVersion' ? 'Plan version' : entry.label),
+      focusElement: jasmine.createSpy('focusElement'),
+      commitStructure: commit,
+      lintMessage: (entry: { message: string }) => entry.message,
       lineage: () => [node],
     } as unknown as FormConfigEditorComponent;
     fixture.componentRef.setInput('editor', editor);
@@ -65,7 +111,16 @@ describe('Structured specialised settings', () => {
   for (const [source, id, settings] of [
     ['vocabulary', 'subjects', { vocabRef: 'subjects' }],
     ['namedQuery', 'ror', { queryId: 'ror', labelField: 'display_name', valueField: 'display_name' }],
-    ['external', 'geonamesCountries', { provider: 'geonamesCountries', resultArrayProperty: 'response.docs', labelField: 'utf8_name', valueField: 'utf8_name' }],
+    [
+      'external',
+      'geonamesCountries',
+      {
+        provider: 'geonamesCountries',
+        resultArrayProperty: 'response.docs',
+        labelField: 'utf8_name',
+        valueField: 'utf8_name',
+      },
+    ],
     ['service', 'dataciteDois', { serviceId: 'dataciteDois' }],
   ] as const) {
     it('checks the candidate when choosing ' + source, async () => {
@@ -80,31 +135,58 @@ describe('Structured specialised settings', () => {
   }
 
   it('explains code-only object storage and preserves explicit false and custom keys', async () => {
-    const editor = setup(FormConfigLookupEdit, 'TypeaheadInputComponent',
-      { sourceType: 'service', serviceId: 'dataciteDois', requireSelection: false, minChars: 2, placeholder: 'Search' });
+    const editor = setup(FormConfigLookupEdit, 'TypeaheadInputComponent', {
+      sourceType: 'service',
+      serviceId: 'dataciteDois',
+      requireSelection: false,
+      minChars: 2,
+      placeholder: 'Search',
+    });
     editor.changeStorage('mapped');
-    editor.mapping = [{ key: 'doi', path: 'value' }, { key: 'title', path: 'attributes.titles[0].title' }];
+    editor.mapping = [
+      { key: 'doi', path: 'value' },
+      { key: 'title', path: 'attributes.titles[0].title' },
+    ];
     expect(editor.typedNote).toContain('restores any previously selected suggestion');
     await editor.check();
     expect(editor.review?.config).toEqual({
-      sourceType: 'service', serviceId: 'dataciteDois', requireSelection: false, minChars: 2, placeholder: 'Search',
-      valueMode: 'optionObject', optionObjectFields: { doi: 'value', title: 'attributes.titles[0].title' },
+      sourceType: 'service',
+      serviceId: 'dataciteDois',
+      requireSelection: false,
+      minChars: 2,
+      placeholder: 'Search',
+      valueMode: 'optionObject',
+      optionObjectFields: { doi: 'value', title: 'attributes.titles[0].title' },
     });
   });
 
   it('keeps untouched option data and reports the authority’s required lookup error before Apply', async () => {
     const config = { staticOptions: [{ label: 'Alpha', value: 'A', disabled: false, raw: { extra: true } }] };
     const editor = setup(FormConfigLookupEdit, 'TypeaheadInputComponent', config);
-    validates.and.returnValues(Promise.resolve({ findings: [{
-      code: 'required-choice-without-choices', severity: 'error', message: 'Shorten it so people can find an answer.',
-      pointer: '/componentDefinitions/0/component/config/minChars',
-    }], translations: {} }), Promise.resolve({ findings: [], translations: {} }));
+    validates.and.returnValues(
+      Promise.resolve({
+        findings: [
+          {
+            code: 'required-choice-without-choices',
+            severity: 'error',
+            message: 'Shorten it so people can find an answer.',
+            pointer: '/componentDefinitions/0/component/config/minChars',
+          },
+        ],
+        translations: {},
+      }),
+      Promise.resolve({ findings: [], translations: {} })
+    );
     editor.minimum = '99';
     editor.selection = true;
     await editor.check();
     expect(editor.issue).toContain('Shorten it');
     expect(editor.review).toBeUndefined();
-    expect(validates.calls.first().args[1].componentDefinitions[0].component.config).toEqual({ ...config, minChars: 99, requireSelection: true });
+    expect(validates.calls.first().args[1].componentDefinitions[0].component.config).toEqual({
+      ...config,
+      minChars: 99,
+      requireSelection: true,
+    });
     expect(commit).not.toHaveBeenCalled();
   });
 
@@ -149,7 +231,10 @@ describe('Structured specialised settings', () => {
   it('merges file restriction settings, preserves source order and undoes one Apply', async () => {
     const config = {
       restrictions: { allowedFileTypes: ['.local', 'application/pdf'], maxFileSize: null, minNumberOfFiles: 1 },
-      enabledSources: ['onedrive', 'dropbox'], companionUrl: '/companion', allowUploadWithoutSave: false, keep: 8,
+      enabledSources: ['onedrive', 'dropbox'],
+      companionUrl: '/companion',
+      allowUploadWithoutSave: false,
+      keep: 8,
     };
     const editor = setup(FormConfigFilesEdit, 'FileUploadComponent', config);
     editor.toggleType('CSV', ['.csv'], true);
@@ -157,8 +242,15 @@ describe('Structured specialised settings', () => {
     editor.count = '5';
     expect(editor.listed).toBeTrue();
     await editor.check();
-    const expected = { ...config, enabledSources: ['onedrive', 'dropbox', 'googleDrive'],
-      restrictions: { ...config.restrictions, allowedFileTypes: ['.local', 'application/pdf', '.csv'], maxNumberOfFiles: 5 } };
+    const expected = {
+      ...config,
+      enabledSources: ['onedrive', 'dropbox', 'googleDrive'],
+      restrictions: {
+        ...config.restrictions,
+        allowedFileTypes: ['.local', 'application/pdf', '.csv'],
+        maxNumberOfFiles: 5,
+      },
+    };
     expect(editor.review?.config).toEqual(expected);
     editor.apply();
     const edit: StructureEdit = commit.calls.mostRecent().args[0];
@@ -206,7 +298,9 @@ describe('Structured specialised settings', () => {
     expect(edit.quietSelection).toBeTrue();
     const undo = edit.apply();
     expect(draft.componentDefinitions[0].component.config).toEqual({
-      startsWith: 'publication-pdf', versionColumnValueField: 'planVersion', showVersionColumn: true,
+      startsWith: 'publication-pdf',
+      versionColumnValueField: 'planVersion',
+      showVersionColumn: true,
     });
     undo();
     expect(draft.componentDefinitions[0].component.config).toBeUndefined();
@@ -214,18 +308,30 @@ describe('Structured specialised settings', () => {
 
   it('offers numeric answers and scalar lists that have controls in the PDF mode', () => {
     const input = (name: string | null, type: string): Definition => ({
-      name, component: { class: 'SimpleInputComponent', config: { type } }, constraints: { allowModes: ['view'] },
+      name,
+      component: { class: 'SimpleInputComponent', config: { type } },
+      constraints: { allowModes: ['view'] },
     });
     const list = (name: string, elementTemplate: Definition): Definition => ({
-      name, component: { class: 'RepeatableComponent', config: { elementTemplate } }, constraints: { allowModes: ['view'] },
+      name,
+      component: { class: 'RepeatableComponent', config: { elementTemplate } },
+      constraints: { allowModes: ['view'] },
     });
     const editor = setup(FormConfigFilesEdit, 'PDFListComponent', {}, [
-      input('title', 'text'), input('version', 'number'), list('versions', input(null, 'text')),
+      input('title', 'text'),
+      input('version', 'number'),
+      list('versions', input(null, 'text')),
       { name: 'date', component: { class: 'DateInputComponent' } },
       { ...input('editOnly', 'number'), constraints: { allowModes: ['edit'] } },
       { ...input('viewAsContent', 'number'), constraints: undefined },
-      list('contributors', { name: null, component: { class: 'GroupComponent', config: { componentDefinitions: [input('number', 'number')] } } }),
-      { name: 'group', component: { class: 'GroupComponent', config: { componentDefinitions: [input('version', 'number')] } } },
+      list('contributors', {
+        name: null,
+        component: { class: 'GroupComponent', config: { componentDefinitions: [input('number', 'number')] } },
+      }),
+      {
+        name: 'group',
+        component: { class: 'GroupComponent', config: { componentDefinitions: [input('version', 'number')] } },
+      },
     ]);
     expect([...editor.versionSources.entries()]).toEqual([
       ['version', { label: 'version', kind: 'Number' }],
@@ -235,11 +341,23 @@ describe('Structured specialised settings', () => {
 
   it('shows the lint warning when reviewing other edits to an incompatible saved source', async () => {
     const message = 'Choose a number or list of versions.';
-    validates.and.resolveTo({ findings: [{ code: 'invalid-pdf-version-source', severity: 'warning',
-      pointer: '/componentDefinitions/0/component/config/versionColumnValueField', message }], translations: {} });
-    const editor = setup(FormConfigFilesEdit, 'PDFListComponent', { versionColumnValueField: 'title', showVersionColumn: true }, [
-      { name: 'title', component: { class: 'SimpleInputComponent', config: { type: 'text' } } },
-    ]);
+    validates.and.resolveTo({
+      findings: [
+        {
+          code: 'invalid-pdf-version-source',
+          severity: 'warning',
+          pointer: '/componentDefinitions/0/component/config/versionColumnValueField',
+          message,
+        },
+      ],
+      translations: {},
+    });
+    const editor = setup(
+      FormConfigFilesEdit,
+      'PDFListComponent',
+      { versionColumnValueField: 'title', showVersionColumn: true },
+      [{ name: 'title', component: { class: 'SimpleInputComponent', config: { type: 'text' } } }]
+    );
     expect(editor.versionSources.size).toBe(0);
     editor.version = false;
     await editor.check();
@@ -248,11 +366,19 @@ describe('Structured specialised settings', () => {
   });
 
   it('excludes a restricted number, names it in the legacy selection, and clears it by choosing None', async () => {
-    const editor = setup(FormConfigFilesEdit, 'PDFListComponent',
-      { versionColumnValueField: 'planVersion', showVersionColumn: true }, [{
-        name: 'planVersion', component: { class: 'SimpleInputComponent', config: { type: 'number' } },
-        model: { class: 'SimpleInputModel' }, constraints: { allowModes: ['view'], authorization: { allowRoles: ['Admin'] } },
-      }]);
+    const editor = setup(
+      FormConfigFilesEdit,
+      'PDFListComponent',
+      { versionColumnValueField: 'planVersion', showVersionColumn: true },
+      [
+        {
+          name: 'planVersion',
+          component: { class: 'SimpleInputComponent', config: { type: 'number' } },
+          model: { class: 'SimpleInputModel' },
+          constraints: { allowModes: ['view'], authorization: { allowRoles: ['Admin'] } },
+        },
+      ]
+    );
     expect(editor.versionSources.has('planVersion')).toBeFalse();
     expect(editor.unavailableVersionLabel).toBe('Plan version');
     expect(editor.versionHelp).toContain('some roles that can see the PDF list in View');
@@ -264,15 +390,19 @@ describe('Structured specialised settings', () => {
 
   it('guides an all-modes number to a hidden View control and hides the list hint for a number', () => {
     const number: Definition = {
-      name: 'planVersion', component: { class: 'SimpleInputComponent', config: { type: 'number' } },
+      name: 'planVersion',
+      component: { class: 'SimpleInputComponent', config: { type: 'number' } },
       model: { class: 'SimpleInputModel' },
     };
     const unavailable = setup(FormConfigFilesEdit, 'PDFListComponent', {}, [number]);
     expect(unavailable.versionHelp).toContain('split the field');
     expect(unavailable.versionHelp).toContain('Hidden number for PDF history');
-    const available = setup(FormConfigFilesEdit, 'PDFListComponent', {}, [{
-      ...number, constraints: { allowModes: ['view'] },
-    }]);
+    const available = setup(FormConfigFilesEdit, 'PDFListComponent', {}, [
+      {
+        ...number,
+        constraints: { allowModes: ['view'] },
+      },
+    ]);
     available.chooseVersionSource('planVersion');
     expect(available.versionHelp).toBe('');
   });
@@ -293,17 +423,35 @@ describe('Structured specialised settings', () => {
   });
 
   it('rejects a shared name collision and inserts only the reference and local overrides', async () => {
-    const shared: SharedField[] = [{ name: 'person', componentClass: 'GroupComponent', layoutClass: 'DefaultLayout',
-      label: 'Person', path: ['person'], children: [{ label: 'Email', path: ['person', 'email'], children: [] }] }];
-    draft = { name: 'draft', componentDefinitions: [
-      { name: 'contact', component: { class: 'GroupComponent' } },
-      { name: 'title', component: { class: 'SimpleInputComponent' } },
-    ] };
+    const shared: SharedField[] = [
+      {
+        name: 'person',
+        componentClass: 'GroupComponent',
+        layoutClass: 'DefaultLayout',
+        label: 'Person',
+        path: ['person'],
+        children: [{ label: 'Email', path: ['person', 'email'], children: [] }],
+      },
+    ];
+    draft = {
+      name: 'draft',
+      componentDefinitions: [
+        { name: 'contact', component: { class: 'GroupComponent' } },
+        { name: 'title', component: { class: 'SimpleInputComponent' } },
+      ],
+    };
     const nodes = outline(draft.componentDefinitions);
     const operation = jasmine.createSpy('preflight').and.resolveTo(undefined);
     const context = {
-      action: 'below', formName: 'draft', reusableFields: { person: shared }, catalog: [],
-      current: () => ({ draft, nodes, generation: 1 }), translate: (value: string) => value, label: (node: { definition: { name: string } }) => node.definition.name, commit, preflight: operation,
+      action: 'below',
+      formName: 'draft',
+      reusableFields: { person: shared },
+      catalog: [],
+      current: () => ({ draft, nodes, generation: 1 }),
+      translate: (value: string) => value,
+      label: (node: { definition: { name: string } }) => node.definition.name,
+      commit,
+      preflight: operation,
     } as unknown as ArrangementContext;
     const fixture = TestBed.createComponent(FormConfigReusablePicker);
     fixture.componentRef.setInput('context', context);
@@ -324,20 +472,44 @@ describe('Structured specialised settings', () => {
 
     editor.groupName = 'supervisor';
     editor.caption = 'Supervisor';
-    validates.and.resolveTo({ findings: [], translations: {}, sharedFields: { '/componentDefinitions/1': {
-      applied: [{ ...shared[0], label: 'Supervisor', path: ['supervisor'], children: [{ label: 'Email', path: ['supervisor', 'email'], children: [] }] }],
-    } } });
+    validates.and.resolveTo({
+      findings: [],
+      translations: {},
+      sharedFields: {
+        '/componentDefinitions/1': {
+          applied: [
+            {
+              ...shared[0],
+              label: 'Supervisor',
+              path: ['supervisor'],
+              children: [{ label: 'Email', path: ['supervisor', 'email'], children: [] }],
+            },
+          ],
+        },
+      },
+    });
     await editor.check();
     expect(operation).toHaveBeenCalledTimes(1);
     expect(editor.paths(editor.review!.fields).at(-1)?.path).toBe('supervisor / email');
     editor.apply();
     const undo = (commit.calls.mostRecent().args[0] as StructureEdit).apply();
     expect(draft.componentDefinitions[1]).toEqual({
-      name: 'supervisor', overrides: { reusableFormName: 'person' },
-      component: { class: 'ReusableComponent', config: { label: 'Supervisor', componentDefinitions: [{
-        name: 'person', component: { class: 'GroupComponent' }, overrides: { replaceName: 'supervisor' },
-        layout: { class: 'DefaultLayout', config: { label: 'Supervisor' } },
-      }] } },
+      name: 'supervisor',
+      overrides: { reusableFormName: 'person' },
+      component: {
+        class: 'ReusableComponent',
+        config: {
+          label: 'Supervisor',
+          componentDefinitions: [
+            {
+              name: 'person',
+              component: { class: 'GroupComponent' },
+              overrides: { replaceName: 'supervisor' },
+              layout: { class: 'DefaultLayout', config: { label: 'Supervisor' } },
+            },
+          ],
+        },
+      },
     });
     undo();
     expect(draft.componentDefinitions.map(row => row.name)).toEqual(['contact', 'title']);

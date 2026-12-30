@@ -23,16 +23,24 @@ import { FieldArrayType } from '@ngx-formly/core';
         <div class="app-config-array-item d-flex gap-2 align-items-start mb-3">
           <formly-field class="flex-grow-1" [field]="field"></formly-field>
           <div class="text-end">
-            <button #removeButton type="button" (click)="remove(i)"
-            class="btn btn-sm btn-outline-danger" [attr.aria-label]="'admin-config-remove-item' | i18next: { number: i + 1 }">×</button>
+            <button
+              #removeButton
+              type="button"
+              (click)="remove(i)"
+              class="btn btn-sm btn-outline-danger"
+              [attr.aria-label]="'admin-config-remove-item' | i18next: { number: i + 1 }"
+            >
+              ×
+            </button>
           </div>
         </div>
       }
 
       <div class="row">
         <span class="col-xs-12">
-          <button #addButton type='button' (click)="add()"
-          class="btn btn-sm btn-outline-secondary">+ {{ 'admin-config-add-item' | i18next }}</button>
+          <button #addButton type="button" (click)="add()" class="btn btn-sm btn-outline-secondary">
+            + {{ 'admin-config-add-item' | i18next }}
+          </button>
         </span>
       </div>
     </div>

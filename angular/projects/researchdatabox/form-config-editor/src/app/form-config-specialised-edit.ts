@@ -1,4 +1,13 @@
-import { ChangeDetectorRef, DestroyRef, Directive, EventEmitter, Input, Output, inject, type OnInit } from '@angular/core';
+import {
+  ChangeDetectorRef,
+  DestroyRef,
+  Directive,
+  EventEmitter,
+  Input,
+  Output,
+  inject,
+  type OnInit,
+} from '@angular/core';
 import { FormConfigApiService, type Finding, type FormCheck } from './form-config-api.service';
 import { isObject, json, readPointer, type Definition, type Node } from './form-config-draft';
 import type { FormConfigEditorComponent } from './form-config-editor.component';
@@ -11,11 +20,22 @@ interface ProposedSettings {
 }
 
 export function addedDraftError(
-  next: FormCheck, previous: FormCheck, previousPointer: (pointer: string) => string | undefined = pointer => pointer,
+  next: FormCheck,
+  previous: FormCheck,
+  previousPointer: (pointer: string) => string | undefined = pointer => pointer
 ): Finding | undefined {
-  return next.findings.find(finding => finding.severity === 'error' && !previous.findings.some(existing =>
-    existing.severity === 'error' && existing.pointer === previousPointer(finding.pointer) &&
-    existing.code === finding.code && existing.mode === finding.mode && existing.message === finding.message));
+  return next.findings.find(
+    finding =>
+      finding.severity === 'error' &&
+      !previous.findings.some(
+        existing =>
+          existing.severity === 'error' &&
+          existing.pointer === previousPointer(finding.pointer) &&
+          existing.code === finding.code &&
+          existing.mode === finding.mode &&
+          existing.message === finding.message
+      )
+  );
 }
 
 @Directive()
@@ -45,7 +65,9 @@ export abstract class FormConfigSpecialisedEdit implements OnInit {
   protected abstract initialise(): void;
   protected abstract proposed(): ProposedSettings | string;
   protected abstract get settingLabel(): string;
-  protected get initialFocus(): string { return 'source'; }
+  protected get initialFocus(): string {
+    return 'source';
+  }
 
   get stale(): boolean {
     return this.generation !== this.editor.draftGeneration;
@@ -83,7 +105,8 @@ export abstract class FormConfigSpecialisedEdit implements OnInit {
       const next = await this.api.validate(this.editor.formName, candidate);
       if (this.destroy.destroyed) return;
       const baseline = next.findings.some(finding => finding.severity === 'error')
-        ? await this.api.validate(this.editor.formName, this.editor.configuration) : { findings: [], translations: {} };
+        ? await this.api.validate(this.editor.formName, this.editor.configuration)
+        : { findings: [], translations: {} };
       if (this.destroy.destroyed) return;
       if (this.stale) {
         this.issue = 'The draft changed during the check. Close these settings and reopen them to continue.';
@@ -95,8 +118,12 @@ export abstract class FormConfigSpecialisedEdit implements OnInit {
         this.issueFinding = error;
         return;
       }
-      const warnings = next.findings.filter(finding => finding.code === 'invalid-pdf-version-source' &&
-        finding.pointer.startsWith(this.node.pointer + '/')).map(finding => this.editor.lintMessage(finding));
+      const warnings = next.findings
+        .filter(
+          finding =>
+            finding.code === 'invalid-pdf-version-source' && finding.pointer.startsWith(this.node.pointer + '/')
+        )
+        .map(finding => this.editor.lintMessage(finding));
       this.review = { ...result, warnings };
       this.editor.focusElement(this.controlId + '-review', { defer: true, location: true });
     } catch {
@@ -104,7 +131,8 @@ export abstract class FormConfigSpecialisedEdit implements OnInit {
     } finally {
       this.working = false;
       this.cdr.markForCheck();
-      if (!this.destroy.destroyed && this.issue) this.editor.focusElement(this.controlId + '-issue', { defer: true, location: true });
+      if (!this.destroy.destroyed && this.issue)
+        this.editor.focusElement(this.controlId + '-issue', { defer: true, location: true });
     }
   }
 
@@ -117,30 +145,37 @@ export abstract class FormConfigSpecialisedEdit implements OnInit {
     const draft = this.editor.draft!;
     const attachments = draft.attachmentFields;
     const { attachmentFields } = this.review;
-    this.editor.commitStructure({
-      kind: 'settings change', focus: definition, undoFocus: definition, undoControl: this.controlId,
-      quietSelection: true,
-      apply: () => {
-        if (changedConfig) definition.component.config = config;
-        if (attachmentFields) {
-          draft.attachmentFields = attachmentFields;
-          this.editor.findings = this.editor.findings.filter(finding =>
-            finding.code !== 'unlisted-file-upload' || finding.pointer !== this.node.pointer + '/name');
-        }
-        return () => {
-          if (changedConfig) {
-            if (before === undefined) delete definition.component.config;
-            else definition.component.config = before;
-          }
+    this.editor.commitStructure(
+      {
+        kind: 'settings change',
+        focus: definition,
+        undoFocus: definition,
+        undoControl: this.controlId,
+        quietSelection: true,
+        apply: () => {
+          if (changedConfig) definition.component.config = config;
           if (attachmentFields) {
-            if (attachments === undefined) delete draft.attachmentFields;
-            else draft.attachmentFields = attachments;
+            draft.attachmentFields = attachmentFields;
+            this.editor.findings = this.editor.findings.filter(
+              finding => finding.code !== 'unlisted-file-upload' || finding.pointer !== this.node.pointer + '/name'
+            );
           }
-        };
+          return () => {
+            if (changedConfig) {
+              if (before === undefined) delete definition.component.config;
+              else definition.component.config = before;
+            }
+            if (attachmentFields) {
+              if (attachments === undefined) delete draft.attachmentFields;
+              else draft.attachmentFields = attachments;
+            }
+          };
+        },
+        message: 'Applied ' + this.settingLabel + ' to the draft.',
+        undoMessage: 'Restored the previous ' + this.settingLabel + '.',
       },
-      message: 'Applied ' + this.settingLabel + ' to the draft.',
-      undoMessage: 'Restored the previous ' + this.settingLabel + '.',
-    }, false);
+      false
+    );
     this.closed.emit();
   }
 

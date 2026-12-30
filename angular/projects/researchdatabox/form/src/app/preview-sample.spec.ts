@@ -21,14 +21,20 @@ describe('PreviewSample', () => {
     group.controls.shared.disable();
     expect(read()).toEqual({
       group: {
-        hidden: 'group only', shared: 'visible',
-        rows: [{ hidden: 'second only', shared: 'two' }, { hidden: 'first only', shared: null }],
+        hidden: 'group only',
+        shared: 'visible',
+        rows: [
+          { hidden: 'second only', shared: 'two' },
+          { hidden: 'first only', shared: null },
+        ],
       },
       other: 'untouched',
     });
     rows.removeAt(0);
     rows.push(new FormGroup({ shared: new FormControl('new') }));
-    expect((read()['group'] as { rows: unknown[] }).rows)
-      .toEqual([{ hidden: 'first only', shared: null }, { shared: 'new' }]);
+    expect((read()['group'] as { rows: unknown[] }).rows).toEqual([
+      { hidden: 'first only', shared: null },
+      { shared: 'new' },
+    ]);
   });
 });

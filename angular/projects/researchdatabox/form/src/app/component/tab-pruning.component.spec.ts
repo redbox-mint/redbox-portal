@@ -1,4 +1,9 @@
-import { FormConfigFrame, FormFieldComponentStatus, TabContentFormComponentDefinitionFrame, handlebarsCompile } from '@researchdatabox/sails-ng-common';
+import {
+  FormConfigFrame,
+  FormFieldComponentStatus,
+  TabContentFormComponentDefinitionFrame,
+  handlebarsCompile,
+} from '@researchdatabox/sails-ng-common';
 import { get } from 'lodash-es';
 import { createFormAndWaitForReady, createTestbedModule } from '../helpers.spec';
 import { ContentComponent } from './content.component';
@@ -9,25 +14,47 @@ import { TabComponent, TabComponentLayout, TabContentComponent, TabSelectionErro
 function tabFixture(removed: number[], selected: number[] = []): FormConfigFrame {
   return {
     name: 'pruned-tabs',
-    componentDefinitions: [{
-      name: 'main_tab', layout: { class: 'TabLayout' },
-      component: { class: 'TabComponent', config: { tabs: [0, 1, 2].map(index => {
-        const tab: TabContentFormComponentDefinitionFrame = {
-          name: `tab${index}`, layout: { class: 'TabContentLayout', config: { buttonLabel: `Tab ${index}` } },
-          component: { class: 'TabContentComponent', config: {
-            selected: selected.includes(index),
-            componentDefinitions: [
-              { name: `field${index}`, model: { class: 'SimpleInputModel', config: { value: `value${index}` } }, component: { class: 'SimpleInputComponent' } },
-              { name: `content${index}`, component: { class: 'ContentComponent', config: { content: {}, template: `<p>Compiled original tab ${index}</p>` } } },
-            ],
-          } },
-        };
-        if (removed.includes(index)) {
-          Object.keys(tab).forEach(key => Reflect.deleteProperty(tab, key));
-        }
-        return tab;
-      }) } },
-    }],
+    componentDefinitions: [
+      {
+        name: 'main_tab',
+        layout: { class: 'TabLayout' },
+        component: {
+          class: 'TabComponent',
+          config: {
+            tabs: [0, 1, 2].map(index => {
+              const tab: TabContentFormComponentDefinitionFrame = {
+                name: `tab${index}`,
+                layout: { class: 'TabContentLayout', config: { buttonLabel: `Tab ${index}` } },
+                component: {
+                  class: 'TabContentComponent',
+                  config: {
+                    selected: selected.includes(index),
+                    componentDefinitions: [
+                      {
+                        name: `field${index}`,
+                        model: { class: 'SimpleInputModel', config: { value: `value${index}` } },
+                        component: { class: 'SimpleInputComponent' },
+                      },
+                      {
+                        name: `content${index}`,
+                        component: {
+                          class: 'ContentComponent',
+                          config: { content: {}, template: `<p>Compiled original tab ${index}</p>` },
+                        },
+                      },
+                    ],
+                  },
+                },
+              };
+              if (removed.includes(index)) {
+                Object.keys(tab).forEach(key => Reflect.deleteProperty(tab, key));
+              }
+              return tab;
+            }),
+          },
+        },
+      },
+    ],
   };
 }
 
@@ -48,15 +75,19 @@ async function render(removed: number[], selected: number[] = [], configure?: (c
   configure?.(config);
   const compiledConfig = tabFixture([]);
   const compiledKeys: string[] = [];
-  const result = await createFormAndWaitForReady(config, undefined, undefined, { entries: [{
-    urlKeyStart: 'http://localhost/default/rdmp/dynamicAsset/formCompiledItems/rdmp/oid-generated-',
-    callable: (keyString, key, context) => {
-      compiledKeys.push(keyString);
-      const template = get(compiledConfig, key);
-      if (typeof template !== 'string') throw new Error(`No original compiled template at ${keyString}`);
-      return handlebarsCompile(template)(context);
-    },
-  }] });
+  const result = await createFormAndWaitForReady(config, undefined, undefined, {
+    entries: [
+      {
+        urlKeyStart: 'http://localhost/default/rdmp/dynamicAsset/formCompiledItems/rdmp/oid-generated-',
+        callable: (keyString, key, context) => {
+          compiledKeys.push(keyString);
+          const template = get(compiledConfig, key);
+          if (typeof template !== 'string') throw new Error(`No original compiled template at ${keyString}`);
+          return handlebarsCompile(template)(context);
+        },
+      },
+    ],
+  });
   const mainTab = result.formComponent.getComponentDefByName('main_tab')?.component;
   if (!(mainTab instanceof TabComponent)) throw new Error('Expected runtime tab component');
   expect(mainTab.status()).toBe(FormFieldComponentStatus.READY);
@@ -65,8 +96,12 @@ async function render(removed: number[], selected: number[] = [], configure?: (c
 
 describe('Authorization-pruned tabs', () => {
   beforeEach(async () => {
-    const url = new URL(window.location.href); url.search = ''; window.history.replaceState({}, '', url);
-    await createTestbedModule({ declarations: { SimpleInputComponent, ContentComponent, TabComponent, TabContentComponent, TabComponentLayout } });
+    const url = new URL(window.location.href);
+    url.search = '';
+    window.history.replaceState({}, '', url);
+    await createTestbedModule({
+      declarations: { SimpleInputComponent, ContentComponent, TabComponent, TabContentComponent, TabComponentLayout },
+    });
   });
 
   afterEach(() => {
@@ -87,9 +122,15 @@ describe('Authorization-pruned tabs', () => {
       });
       expect(mainTab.tabs.map(tab => tab.name)).toEqual(['1', '2']);
       expect(mainTab.activeTabId).toBe(focus ?? '1');
-      expect(element.querySelector('[role="tab"].active')?.getAttribute('aria-controls')).toBe(`${focus ?? '1'}-tab-content`);
-      expect(element.querySelector(`[id="${focus ?? '1'}-tab-content"]`)?.textContent).toContain(`Compiled original tab ${focus ?? '1'}`);
-      expect(compiledKeys).toContain('componentDefinitions__0__component__config__tabs__2__component__config__componentDefinitions__1__component__config__template');
+      expect(element.querySelector('[role="tab"].active')?.getAttribute('aria-controls')).toBe(
+        `${focus ?? '1'}-tab-content`
+      );
+      expect(element.querySelector(`[id="${focus ?? '1'}-tab-content"]`)?.textContent).toContain(
+        `Compiled original tab ${focus ?? '1'}`
+      );
+      expect(compiledKeys).toContain(
+        'componentDefinitions__0__component__config__tabs__2__component__config__componentDefinitions__1__component__config__template'
+      );
       fixture.destroy();
     });
   }
@@ -125,7 +166,9 @@ describe('Authorization-pruned tabs', () => {
     expect(element.querySelectorAll('redbox-form-tab-content').length).toBe(2);
     expect(Object.keys(formComponent.form?.controls ?? {})).toEqual(['field2']);
     expect(element.querySelector('#tab2-tab-content')?.textContent).toContain('Compiled original tab 2');
-    expect(compiledKeys).toEqual(['componentDefinitions__0__component__config__tabs__2__component__config__componentDefinitions__1__component__config__template']);
+    expect(compiledKeys).toEqual([
+      'componentDefinitions__0__component__config__tabs__2__component__config__componentDefinitions__1__component__config__template',
+    ]);
     fixture.destroy();
   });
 
@@ -168,19 +211,33 @@ describe('Authorization-pruned tabs', () => {
         const pane = element.querySelector<HTMLElement>(`#${button.getAttribute('aria-controls')}`)!;
         expect(pane.textContent).toContain(`Compiled original tab ${index}`);
         expect(formComponent.form!.get(`field${index}`)!.value).toBe(`value${index}`);
-        expect(compiledKeys).toContain(`componentDefinitions__0__component__config__tabs__${index}__component__config__componentDefinitions__1__component__config__template`);
-        button.click(); fixture.detectChanges(); await fixture.whenStable();
+        expect(compiledKeys).toContain(
+          `componentDefinitions__0__component__config__tabs__${index}__component__config__componentDefinitions__1__component__config__template`
+        );
+        button.click();
+        fixture.detectChanges();
+        await fixture.whenStable();
         expect(mainTab.activeTabId).toBe(`tab${index}`);
         expect(button.getAttribute('aria-selected')).toBe('true');
-        expect(mainTab.wrapperRefs.filter(ref => ref.instance.hostBindingCssClasses?.includes('active')).length).toBe(1);
-        expect(mainTab.wrapperRefs.find(ref => ref.instance.hostBindingCssClasses?.includes('active'))!.location.nativeElement.contains(pane)).toBeTrue();
+        expect(mainTab.wrapperRefs.filter(ref => ref.instance.hostBindingCssClasses?.includes('active')).length).toBe(
+          1
+        );
+        expect(
+          mainTab.wrapperRefs
+            .find(ref => ref.instance.hostBindingCssClasses?.includes('active'))!
+            .location.nativeElement.contains(pane)
+        ).toBeTrue();
       }
       expect(mainTab.selectTab(`tab${removed[0]}`).errorType).toBe(TabSelectionErrorType.INVALID_TAB);
       fixture.destroy();
     });
   }
 
-  for (const [focus, expected] of [[undefined, 'tab2'], ['tab1', 'tab1'], ['tab0', 'tab2']] as const) {
+  for (const [focus, expected] of [
+    [undefined, 'tab2'],
+    ['tab1', 'tab1'],
+    ['tab0', 'tab2'],
+  ] as const) {
     it(`selects ${expected} with last surviving configured selection and focusTabId=${focus}`, async () => {
       const url = new URL(window.location.href);
       url.search = focus ? `?focusTabId=${focus}` : '';
@@ -190,7 +247,6 @@ describe('Authorization-pruned tabs', () => {
       result.fixture.destroy();
     });
   }
-
 
   it('recreates runtime tabs and controls when the same form receives a differently pruned response', async () => {
     const { fixture, formComponent, element, mainTab } = await render([0]);
@@ -209,7 +265,9 @@ describe('Authorization-pruned tabs', () => {
       expect(element.querySelectorAll('[role="tab"]').length).toBe(remaining.length);
       expect(Object.keys(formComponent.form?.controls ?? {}).sort()).toEqual(remaining.map(index => `field${index}`));
       for (const index of remaining) {
-        expect(element.querySelector(`#tab${index}-tab-content`)?.textContent).toContain(`Compiled original tab ${index}`);
+        expect(element.querySelector(`#tab${index}-tab-content`)?.textContent).toContain(
+          `Compiled original tab ${index}`
+        );
       }
       previousTab = currentTab;
     }
@@ -218,13 +276,17 @@ describe('Authorization-pruned tabs', () => {
 
   it('recomputes the surviving default after a page/form recreation with a different pruned response', async () => {
     let result = await render([0], [0]);
-    expect(result.mainTab.activeTabId).toBe('tab1'); result.fixture.destroy();
+    expect(result.mainTab.activeTabId).toBe('tab1');
+    result.fixture.destroy();
     result = await render([1], [1]);
     expect(result.mainTab.activeTabId).toBe('tab0');
-    expect(result.element.querySelectorAll('[role="tab"]').length).toBe(2); result.fixture.destroy();
+    expect(result.element.querySelectorAll('[role="tab"]').length).toBe(2);
+    result.fixture.destroy();
     result = await render([0, 1, 2]);
-    expect(result.element.querySelectorAll('[role="tab"]').length).toBe(0); result.fixture.destroy();
+    expect(result.element.querySelectorAll('[role="tab"]').length).toBe(0);
+    result.fixture.destroy();
     result = await render([2], [1]);
-    expect(result.mainTab.activeTabId).toBe('tab1'); result.fixture.destroy();
+    expect(result.mainTab.activeTabId).toBe('tab1');
+    result.fixture.destroy();
   });
 });

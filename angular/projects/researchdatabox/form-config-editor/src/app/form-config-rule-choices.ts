@@ -14,7 +14,10 @@ interface AnswerChoice {
   disabled?: boolean;
 }
 
-interface ChoiceEntry extends ChoiceOption { historical?: boolean; identifier?: string; }
+interface ChoiceEntry extends ChoiceOption {
+  historical?: boolean;
+  identifier?: string;
+}
 
 @Injectable()
 export class FormConfigRuleChoices {
@@ -29,10 +32,12 @@ export class FormConfigRuleChoices {
     try {
       await this.api.waitForInit();
       const id = editor.catalog?.vocabularies.find(item => [item.id, item.slug].includes(reference))?.id ?? reference;
-      const response = await firstValueFrom(this.http.get<{ data: { entries: ChoiceEntry[] } }>(
-        this.api.brandingAndPortalUrl + '/api/vocabulary/' + encodeURIComponent(id),
-        { headers: new HttpHeaders({ 'X-ReDBox-Api-Version': '2.0' }) }
-      ));
+      const response = await firstValueFrom(
+        this.http.get<{ data: { entries: ChoiceEntry[] } }>(
+          this.api.brandingAndPortalUrl + '/api/vocabulary/' + encodeURIComponent(id),
+          { headers: new HttpHeaders({ 'X-ReDBox-Api-Version': '2.0' }) }
+        )
+      );
       entries = response.data.entries;
     } catch {
       // The builder can still accept a literal stored code.
@@ -41,7 +46,10 @@ export class FormConfigRuleChoices {
     this.updated.update(count => count + 1);
   }
 
-  vocabularyChoices(definition: Definition, editor: ChoiceEditor): ChoiceEntry[] | 'loading' | 'unavailable' | undefined {
+  vocabularyChoices(
+    definition: Definition,
+    editor: ChoiceEditor
+  ): ChoiceEntry[] | 'loading' | 'unavailable' | undefined {
     const reference = definition.component.config?.vocabRef;
     if (!reference) return;
     this.updated();
@@ -51,9 +59,17 @@ export class FormConfigRuleChoices {
 
   choices(definition: Definition | undefined, editor: ChoiceEditor, answer?: RuleAnswer): AnswerChoice[] {
     if (!definition) return [];
-    if (ruleValueKind(definition) === 'boolean') return [{ label: 'Yes', code: true }, { label: 'No', code: false }];
-    if (!['CheckboxInputComponent', 'CheckboxTreeComponent', 'DropdownInputComponent', 'RadioInputComponent']
-      .includes(definition.component.class)) return [];
+    if (ruleValueKind(definition) === 'boolean')
+      return [
+        { label: 'Yes', code: true },
+        { label: 'No', code: false },
+      ];
+    if (
+      !['CheckboxInputComponent', 'CheckboxTreeComponent', 'DropdownInputComponent', 'RadioInputComponent'].includes(
+        definition.component.class
+      )
+    )
+      return [];
     const reference = definition.component.config?.vocabRef;
     const choices = reference ? this.vocabularyChoices(definition, editor) : editor.choiceOptions(definition);
     if (!Array.isArray(choices)) return [];
@@ -65,11 +81,18 @@ export class FormConfigRuleChoices {
       for (const option of options) {
         const label = editor.choiceLabel(option, String(option.value ?? ''));
         const inactive = disabled || option.disabled === true || option.historical === true;
-        const code = tree && reference ? option.identifier?.trim() || option.notation || option.value.trim() : editor.choiceStoredCode(option, definition);
+        const code =
+          tree && reference
+            ? option.identifier?.trim() || option.notation || option.value.trim()
+            : editor.choiceStoredCode(option, definition);
         const children = option.children ?? [];
         const folders = parents.length + 1 < maxDepth && children.length;
         if (typeof code === 'string' && (!tree || !leafOnly || !folders || code === answer)) {
-          result.push({ label: [...parents, label].join(' / ') + (inactive ? ' (disabled or retired)' : ''), code, disabled: inactive });
+          result.push({
+            label: [...parents, label].join(' / ') + (inactive ? ' (disabled or retired)' : ''),
+            code,
+            disabled: inactive,
+          });
         }
         if (folders) collect(children, [...parents, label], inactive);
       }

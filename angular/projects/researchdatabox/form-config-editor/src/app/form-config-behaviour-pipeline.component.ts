@@ -10,13 +10,46 @@ import type { FormConfigEditorComponent } from './form-config-editor.component';
 import { ruleDataReference } from './form-config-rule-edit';
 import { permitted } from './form-config-rule-builder';
 import {
-  actions, behaviourFieldVersions, changeSuffix, componentPointer, newSetting, newStep, objectList, openingHelp, processors, readyCondition,
-  readonlyUnlockHelp, removesReadonlyLock, sections, settings, triggerKind, trimFormula, type BehaviourObject, type StepList,
+  actions,
+  behaviourFieldVersions,
+  changeSuffix,
+  componentPointer,
+  newSetting,
+  newStep,
+  objectList,
+  openingHelp,
+  processors,
+  readyCondition,
+  readonlyUnlockHelp,
+  removesReadonlyLock,
+  sections,
+  settings,
+  triggerKind,
+  trimFormula,
+  type BehaviourObject,
+  type StepList,
 } from './form-config-behaviour-pipeline';
 
-type Editor = Pick<FormConfigEditorComponent, 'allNodes' | 'rules' | 'catalog' | 'arrangementLabel' | 'visibilityLocation' | 'visibilityCounterparts' |
-  'role' | 'additionalRoles' | 'answerKinds' | 'groups' | 'groupLabel' | 'choiceOptions' | 'choiceLabel' | 'choiceStoredCode' |
-  'announce' | 'focusElement' | 'behaviourFieldCaptions'>;
+type Editor = Pick<
+  FormConfigEditorComponent,
+  | 'allNodes'
+  | 'rules'
+  | 'catalog'
+  | 'arrangementLabel'
+  | 'visibilityLocation'
+  | 'visibilityCounterparts'
+  | 'role'
+  | 'additionalRoles'
+  | 'answerKinds'
+  | 'groups'
+  | 'groupLabel'
+  | 'choiceOptions'
+  | 'choiceLabel'
+  | 'choiceStoredCode'
+  | 'announce'
+  | 'focusElement'
+  | 'behaviourFieldCaptions'
+>;
 
 const triggerLabels = { change: 'An answer changes', ready: 'The form opens', advanced: 'Advanced condition' };
 type Trigger = keyof typeof triggerLabels;
@@ -24,7 +57,13 @@ type Trigger = keyof typeof triggerLabels;
 @Component({
   selector: 'form-config-behaviour-pipeline',
   standalone: true,
-  imports: [FormsModule, NgTemplateOutlet, FormConfigChipPickerComponent, FormConfigBehaviourValue, FormConfigFieldCombobox],
+  imports: [
+    FormsModule,
+    NgTemplateOutlet,
+    FormConfigChipPickerComponent,
+    FormConfigBehaviourValue,
+    FormConfigFieldCombobox,
+  ],
   templateUrl: './form-config-behaviour-pipeline.component.html',
   styleUrl: './form-config-behaviour-pipeline.component.scss',
 })
@@ -57,15 +96,28 @@ export class FormConfigBehaviourPipeline implements OnChanges {
 
   get trigger() {
     if (this.advancedTrigger === this.value) return 'advanced';
-    return this.value['condition'] === '' && this.value['conditionKind'] === 'jsonpointer' &&
-      this.value['runOnFormReady'] === false ? 'change' : triggerKind(this.value);
+    return this.value['condition'] === '' &&
+      this.value['conditionKind'] === 'jsonpointer' &&
+      this.value['runOnFormReady'] === false
+      ? 'change'
+      : triggerKind(this.value);
   }
-  invalid(id: string): boolean { return this.invalidControls.includes(id); }
-  errorHelp(id: string): string | null { return this.invalid(id) ? 'fc-behaviour-errors' : null; }
+  invalid(id: string): boolean {
+    return this.invalidControls.includes(id);
+  }
+  errorHelp(id: string): string | null {
+    return this.invalid(id) ? 'fc-behaviour-errors' : null;
+  }
 
-  get sourcePath(): string { return this.trigger === 'change' ? this.text(this.value, 'condition').slice(0, -changeSuffix.length) : ''; }
-  get source(): Node | undefined { return this.field(this.sourcePath); }
-  get labels() { return Object.fromEntries([...actions, ...processors].map(item => [item.type, item.label])); }
+  get sourcePath(): string {
+    return this.trigger === 'change' ? this.text(this.value, 'condition').slice(0, -changeSuffix.length) : '';
+  }
+  get source(): Node | undefined {
+    return this.field(this.sourcePath);
+  }
+  get labels() {
+    return Object.fromEntries([...actions, ...processors].map(item => [item.type, item.label]));
+  }
 
   private fieldRows(): Array<{ path: string; node: Node }> {
     const sources = this.editor.rules?.sources;
@@ -80,8 +132,10 @@ export class FormConfigBehaviourPipeline implements OnChanges {
   field(path: string): Node | undefined {
     if (!path) return;
     const matches = this.fieldRows().filter(row => row.path === path);
-    return matches.find(row => permitted(row.node, 'edit', [this.editor.role, ...this.editor.additionalRoles]))?.node ??
-      matches[0]?.node;
+    return (
+      matches.find(row => permitted(row.node, 'edit', [this.editor.role, ...this.editor.additionalRoles]))?.node ??
+      matches[0]?.node
+    );
   }
 
   fieldOptions(usage: string): Array<{ name: string; label: string }> {
@@ -98,12 +152,22 @@ export class FormConfigBehaviourPipeline implements OnChanges {
       const { node, edit, view } = versions;
       const answerKind = this.editor.answerKinds?.[node.pointer];
       if (usage === 'source' && (!ruleValueKind(node.definition) || answerKind === 'calculated')) return [];
-      if (usage === 'field.disabled' && matches.some(node =>
-        (permitted(node, 'edit', roles) || includeView && permitted(node, 'view', roles)) &&
-        this.editor.answerKinds?.[node.pointer] !== 'calculated')) return [];
-      const splitLocation = includeView && edit !== view && !node.parent &&
-        this.editor.visibilityCounterparts(node).some(({ node: other }) =>
-          other.parent && this.editor.rules?.sources[other.pointer]?.event !== path);
+      if (
+        usage === 'field.disabled' &&
+        matches.some(
+          node =>
+            (permitted(node, 'edit', roles) || (includeView && permitted(node, 'view', roles))) &&
+            this.editor.answerKinds?.[node.pointer] !== 'calculated'
+        )
+      )
+        return [];
+      const splitLocation =
+        includeView &&
+        edit !== view &&
+        !node.parent &&
+        this.editor
+          .visibilityCounterparts(node)
+          .some(({ node: other }) => other.parent && this.editor.rules?.sources[other.pointer]?.event !== path);
       const section = node.parent || splitLocation ? this.editor.visibilityLocation(node.parent) : '';
       const modes = edit && view ? 'Edit and View' : edit ? 'Edit' : 'View';
       return [{ name: path, label: [this.editor.arrangementLabel(node), section, modes].filter(Boolean).join(' · ') }];
@@ -129,9 +193,12 @@ export class FormConfigBehaviourPipeline implements OnChanges {
     const token = ruleDataReference(path);
     const start = field.selectionStart;
     this.write(this.value, 'condition', field.value.slice(0, start) + token + field.value.slice(field.selectionEnd));
-    this.editor.focusElement('fc-behaviour-advanced-condition', { defer: true, onFocus: element => {
-      (element as HTMLTextAreaElement).setSelectionRange(start + token.length, start + token.length);
-    } });
+    this.editor.focusElement('fc-behaviour-advanced-condition', {
+      defer: true,
+      onFocus: element => {
+        (element as HTMLTextAreaElement).setSelectionRange(start + token.length, start + token.length);
+      },
+    });
   }
 
   triggerKey(event: KeyboardEvent, select: HTMLSelectElement): void {
@@ -144,8 +211,12 @@ export class FormConfigBehaviourPipeline implements OnChanges {
     if (event.key === 'Enter' && this.browsingTrigger && select.value !== this.trigger) {
       event.preventDefault();
       this.commitTrigger(select);
-    } else if (!event.altKey && !event.ctrlKey && !event.metaKey &&
-        /^(?:Arrow(?:Up|Down|Left|Right)|Home|End|PageUp|PageDown|\w)$/.test(event.key)) {
+    } else if (
+      !event.altKey &&
+      !event.ctrlKey &&
+      !event.metaKey &&
+      /^(?:Arrow(?:Up|Down|Left|Right)|Home|End|PageUp|PageDown|\w)$/.test(event.key)
+    ) {
       this.browsingTrigger = true;
     }
   }
@@ -162,14 +233,27 @@ export class FormConfigBehaviourPipeline implements OnChanges {
   chooseTrigger(select: HTMLSelectElement): void {
     const kind = select.value as Trigger;
     if (kind === this.trigger) return;
-    if ((kind === 'change' || kind === 'ready') && this.text(this.value, 'condition') &&
-        triggerKind(this.value) !== 'ready' && triggerKind(this.value) !== kind) {
+    if (
+      (kind === 'change' || kind === 'ready') &&
+      this.text(this.value, 'condition') &&
+      triggerKind(this.value) !== 'ready' &&
+      triggerKind(this.value) !== kind
+    ) {
       if (this.browsingTrigger) return;
-      const removes = this.trigger === 'change'
-        ? 'the ' + (this.unavailableCaption(this.text(this.value, 'condition').slice(0, -changeSuffix.length)) || 'selected') + ' source'
-        : 'the advanced condition';
-      const message = 'Switching to “' + triggerLabels[kind] + '” removes ' + removes + '. Trigger stays on “' +
-        triggerLabels[this.trigger] + '” until you choose Switch. Choose Switch or Keep.';
+      const removes =
+        this.trigger === 'change'
+          ? 'the ' +
+            (this.unavailableCaption(this.text(this.value, 'condition').slice(0, -changeSuffix.length)) || 'selected') +
+            ' source'
+          : 'the advanced condition';
+      const message =
+        'Switching to “' +
+        triggerLabels[kind] +
+        '” removes ' +
+        removes +
+        '. Trigger stays on “' +
+        triggerLabels[this.trigger] +
+        '” until you choose Switch. Choose Switch or Keep.';
       this.pendingTrigger = { kind, message };
       select.value = this.trigger;
       this.editor.announce(message);
@@ -185,8 +269,11 @@ export class FormConfigBehaviourPipeline implements OnChanges {
     if (!pending) return;
     if (switchTrigger) this.setTrigger(pending.kind);
     this.editor.focusElement('fc-behaviour-trigger');
-    this.editor.announce(switchTrigger ? 'Trigger changed to ' + triggerLabels[this.trigger] + '.' :
-      'Kept the trigger “' + triggerLabels[this.trigger] + '”.');
+    this.editor.announce(
+      switchTrigger
+        ? 'Trigger changed to ' + triggerLabels[this.trigger] + '.'
+        : 'Kept the trigger “' + triggerLabels[this.trigger] + '”.'
+    );
   }
 
   private setTrigger(trigger: Trigger): void {
@@ -207,8 +294,7 @@ export class FormConfigBehaviourPipeline implements OnChanges {
 
   disabledAnswer(path: string): string {
     const field = this.field(path);
-    return field && this.editor.answerKinds?.[field.pointer] === 'stored'
-      ? this.editor.arrangementLabel(field) : '';
+    return field && this.editor.answerKinds?.[field.pointer] === 'stored' ? this.editor.arrangementLabel(field) : '';
   }
 
   setSource(path: string | undefined): void {
@@ -221,18 +307,33 @@ export class FormConfigBehaviourPipeline implements OnChanges {
 
   focusCheckedMapping(id: string): void {
     this.editor.focusElement(id + '-choice-0', { defer: true, fallback: id });
-    this.editor.announce('Converted to checked-choice mapping. If several are checked, the first listed match is used. Review and apply to keep it.');
+    this.editor.announce(
+      'Converted to checked-choice mapping. If several are checked, the first listed match is used. Review and apply to keep it.'
+    );
   }
 
-  steps(list: StepList): BehaviourObject[] { return objectList(this.value[list]); }
-  config(row: BehaviourObject): BehaviourObject { return isObject(row['config']) ? row['config'] : {}; }
-  text(row: BehaviourObject, key: string): string { return typeof row[key] === 'string' ? row[key] : ''; }
+  steps(list: StepList): BehaviourObject[] {
+    return objectList(this.value[list]);
+  }
+  config(row: BehaviourObject): BehaviourObject {
+    return isObject(row['config']) ? row['config'] : {};
+  }
+  text(row: BehaviourObject, key: string): string {
+    return typeof row[key] === 'string' ? row[key] : '';
+  }
   write(row: BehaviourObject, key: string, value: unknown): void {
-    if (this.pendingTrigger && row === this.value && row[key] !== value &&
-        (key === 'condition' || key === 'conditionKind' || key === 'runOnFormReady')) {
+    if (
+      this.pendingTrigger &&
+      row === this.value &&
+      row[key] !== value &&
+      (key === 'condition' || key === 'conditionKind' || key === 'runOnFormReady')
+    ) {
       this.pendingTrigger = undefined;
-      this.editor.announce(this.trigger === 'change' ? 'Trigger switch canceled because the source changed.'
-        : 'Trigger switch canceled because the condition changed.');
+      this.editor.announce(
+        this.trigger === 'change'
+          ? 'Trigger switch canceled because the source changed.'
+          : 'Trigger switch canceled because the condition changed.'
+      );
     }
     if (value === undefined) delete row[key];
     else row[key] = value;
@@ -258,7 +359,11 @@ export class FormConfigBehaviourPipeline implements OnChanges {
 
   remove(owner: BehaviourObject, key: string, index: number, focus: string): void {
     const remaining = objectList(owner[key]).filter((_row, position) => position !== index);
-    this.write(owner, key, remaining.length || key === 'actions' || key === 'values' || key === 'properties' ? remaining : undefined);
+    this.write(
+      owner,
+      key,
+      remaining.length || key === 'actions' || key === 'values' || key === 'properties' ? remaining : undefined
+    );
     this.editor.focusElement(focus, { location: true, defer: true });
   }
 
@@ -284,21 +389,28 @@ export class FormConfigBehaviourPipeline implements OnChanges {
 
   groups(row: BehaviourObject, key: string): string[] {
     const value = row['value'];
-    return isObject(value) && isObject(value['groups']) && Array.isArray(value['groups'][key]) ? value['groups'][key] : [];
+    return isObject(value) && isObject(value['groups']) && Array.isArray(value['groups'][key])
+      ? value['groups'][key]
+      : [];
   }
 
   setGroups(row: BehaviourObject, key: string, groups: string[]): void {
-    this.write(row, 'value', { groups: { include: this.groups(row, 'include'), exclude: this.groups(row, 'exclude'), [key]: groups } });
+    this.write(row, 'value', {
+      groups: { include: this.groups(row, 'include'), exclude: this.groups(row, 'exclude'), [key]: groups },
+    });
   }
 
-  get groupOptions() { return this.editor.groups.map(name => ({ name, label: this.editor.groupLabel(name) })); }
+  get groupOptions() {
+    return this.editor.groups.map(name => ({ name, label: this.editor.groupLabel(name) }));
+  }
 
   outputKind(list: StepList, position: number): RuleValueKind | undefined {
     let kind = ruleValueKind(this.source?.definition);
-    if (list === 'actions') for (const processor of this.steps('processors')) {
-      const trimmed = processor['type'] === 'jsonataTransform' && this.config(processor)['template'] === trimFormula;
-      kind = trimmed && kind === 'string' ? 'string' : undefined;
-    }
+    if (list === 'actions')
+      for (const processor of this.steps('processors')) {
+        const trimmed = processor['type'] === 'jsonataTransform' && this.config(processor)['template'] === trimFormula;
+        kind = trimmed && kind === 'string' ? 'string' : undefined;
+      }
     for (const step of this.steps(list).slice(0, position)) {
       if (step['type'] === 'runTemplate' && !this.config(step)['resultKey']) kind = undefined;
     }

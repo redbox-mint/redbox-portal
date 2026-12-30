@@ -1,4 +1,7 @@
-import { CheckboxDetailFieldDirective, CheckboxWithDetailsComponent } from './component/checkbox-with-details.component';
+import {
+  CheckboxDetailFieldDirective,
+  CheckboxWithDetailsComponent,
+} from './component/checkbox-with-details.component';
 // Copyright (c) 2023 Queensland Cyber Infrastructure Foundation (http://www.qcif.edu.au/)
 //
 // GNU GENERAL PUBLIC LICENSE

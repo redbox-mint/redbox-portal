@@ -52,10 +52,13 @@ describe('ConfigService testing', () => {
       providers: [
         {
           provide: APP_BASE_HREF,
-          useValue: ''
+          useValue: '',
         },
-        ConfigService, ReportService, UtilityService, LoggerService
-      ]
+        ConfigService,
+        ReportService,
+        UtilityService,
+        LoggerService,
+      ],
     });
     httpClient = TestBed.inject(HttpClient);
     httpTestingController = TestBed.inject(HttpTestingController);
@@ -63,28 +66,32 @@ describe('ConfigService testing', () => {
     await testModule.compileComponents();
   });
 
-  it('should have a valid config object', function (done:any) {
+  it('should have a valid config object', function (done: any) {
     const mockCsrfData = { _csrf: 'testCsrfValue' };
     const mockConfigData = {
-      baseUrl: '', branding: 'default', portal: 'rdmp',
+      baseUrl: '',
+      branding: 'default',
+      portal: 'rdmp',
       csrfToken: mockCsrfData._csrf,
       rootContext: '',
       someRandomKey: 'someRandomValue',
       app: {
         sample: {
           block: {
-            present: 'yes'
-          }
-        }
-      }
+            present: 'yes',
+          },
+        },
+      },
     };
     expect(configService.isInitializing()).toEqual(true);
     const obs = from(configService.waitForInit());
-    obs.subscribe((config:any) => {
+    obs.subscribe((config: any) => {
       expect(config).toEqual(mockConfigData);
       const defaultVal = 'defaultSpecificVal';
       expect(ConfigService._getAppConfig(config, 'sample')).toEqual(mockConfigData.app.sample);
-      expect(ConfigService._getAppConfigProperty(config, 'sample', 'block.present', defaultVal)).toEqual(mockConfigData.app.sample.block.present);
+      expect(ConfigService._getAppConfigProperty(config, 'sample', 'block.present', defaultVal)).toEqual(
+        mockConfigData.app.sample.block.present
+      );
       expect(ConfigService._getAppConfigProperty(config, 'sample', 'missingProperty', defaultVal)).toEqual(defaultVal);
       done();
     });
@@ -96,7 +103,6 @@ describe('ConfigService testing', () => {
     const configReq = httpTestingController.expectOne(configService.configUrl);
     expect(configReq.request.method).toEqual('GET');
     configReq.flush(mockConfigData);
-
   });
 
   for (const endpoint of ['csrf', 'config']) {
@@ -107,13 +113,17 @@ describe('ConfigService testing', () => {
         csrf.error(new ProgressEvent('error'));
       } else {
         csrf.flush({ _csrf: 'old' });
-        httpTestingController.expectOne(configService.configUrl).flush('denied', { status: 403, statusText: 'Forbidden' });
+        httpTestingController
+          .expectOne(configService.configUrl)
+          .flush('denied', { status: 403, statusText: 'Forbidden' });
       }
       await waiting;
       await expectAsync(configService.waitForInit()).toBeRejected();
       const recovered = configService.refreshConfig();
       httpTestingController.expectOne(configService.csrfTokenUrl).flush({ _csrf: 'rotated' });
-      httpTestingController.expectOne(configService.configUrl).flush({ baseUrl: '', branding: 'default', portal: 'rdmp' });
+      httpTestingController
+        .expectOne(configService.configUrl)
+        .flush({ baseUrl: '', branding: 'default', portal: 'rdmp' });
       expect((await recovered).csrfToken).toBe('rotated');
       expect((await configService.waitForInit()).csrfToken).toBe('rotated');
     });
@@ -122,22 +132,36 @@ describe('ConfigService testing', () => {
   it('loads and refreshes configuration when Sails returns an empty token with CSRF disabled', async () => {
     const waiting = configService.waitForInit();
     httpTestingController.expectOne(configService.csrfTokenUrl).flush({ _csrf: '' });
-    httpTestingController.expectOne(configService.configUrl).flush({ baseUrl: '', branding: 'default', portal: 'rdmp' });
+    httpTestingController
+      .expectOne(configService.configUrl)
+      .flush({ baseUrl: '', branding: 'default', portal: 'rdmp' });
     expect((await waiting).csrfToken).toBe('');
 
     const enabled = configService.refreshConfig();
     httpTestingController.expectOne(configService.csrfTokenUrl).flush({ _csrf: 'enabled' });
-    httpTestingController.expectOne(configService.configUrl).flush({ baseUrl: '', branding: 'default', portal: 'rdmp' });
+    httpTestingController
+      .expectOne(configService.configUrl)
+      .flush({ baseUrl: '', branding: 'default', portal: 'rdmp' });
     expect((await enabled).csrfToken).toBe('enabled');
 
     const disabled = configService.refreshConfig();
     httpTestingController.expectOne(configService.csrfTokenUrl).flush({ _csrf: '' });
-    httpTestingController.expectOne(configService.configUrl).flush({ baseUrl: '', branding: 'default', portal: 'rdmp' });
+    httpTestingController
+      .expectOne(configService.configUrl)
+      .flush({ baseUrl: '', branding: 'default', portal: 'rdmp' });
     expect((await disabled).csrfToken).toBe('');
     expect(configService.csrfToken).toBe('');
   });
 
-  for (const response of ['<html>Sign in</html>', null, [], {}, { _csrf: null }, { _csrf: 123 }, { message: 'Sign in' }]) {
+  for (const response of [
+    '<html>Sign in</html>',
+    null,
+    [],
+    {},
+    { _csrf: null },
+    { _csrf: 123 },
+    { message: 'Sign in' },
+  ]) {
     it(`rejects malformed CSRF response ${JSON.stringify(response)} and permits explicit recovery`, async () => {
       const waiting = expectAsync(configService.waitForInit()).toBeRejected();
       httpTestingController.expectOne(configService.csrfTokenUrl).flush(response);
@@ -147,19 +171,30 @@ describe('ConfigService testing', () => {
 
       const retry = configService.refreshConfig();
       httpTestingController.expectOne(configService.csrfTokenUrl).flush({ _csrf: 'recovered' });
-      httpTestingController.expectOne(configService.configUrl).flush({ baseUrl: '', branding: 'default', portal: 'rdmp' });
+      httpTestingController
+        .expectOne(configService.configUrl)
+        .flush({ baseUrl: '', branding: 'default', portal: 'rdmp' });
       expect((await retry).csrfToken).toBe('recovered');
     });
   }
 
-  for (const response of ['<html>Sign in</html>', null, [], {}, { message: 'Sign in' },
-    { baseUrl: '', branding: 'default' }, { baseUrl: '', portal: 'rdmp' },
+  for (const response of [
+    '<html>Sign in</html>',
+    null,
+    [],
+    {},
+    { message: 'Sign in' },
+    { baseUrl: '', branding: 'default' },
+    { baseUrl: '', portal: 'rdmp' },
     { branding: 'default', portal: 'rdmp' },
     { baseUrl: null, branding: 'default', portal: 'rdmp' },
     { baseUrl: '', branding: '', portal: 'rdmp' },
-    { baseUrl: '', branding: 'default', portal: '  ' }]) {
+    { baseUrl: '', branding: 'default', portal: '  ' },
+  ]) {
     it(`rejects malformed configuration ${JSON.stringify(response)} and recovers with a fresh session token`, async () => {
-      const waiting = expectAsync(configService.waitForInit()).toBeRejectedWithError('Invalid configuration response. Sign in again and retry.');
+      const waiting = expectAsync(configService.waitForInit()).toBeRejectedWithError(
+        'Invalid configuration response. Sign in again and retry.'
+      );
       httpTestingController.expectOne(configService.csrfTokenUrl).flush({ _csrf: 'old' });
       httpTestingController.expectOne(configService.configUrl).flush(response);
       await waiting;
@@ -168,7 +203,9 @@ describe('ConfigService testing', () => {
 
       const retry = configService.refreshConfig();
       httpTestingController.expectOne(configService.csrfTokenUrl).flush({ _csrf: 'new-session' });
-      httpTestingController.expectOne(configService.configUrl).flush({ baseUrl: '', branding: 'default', portal: 'rdmp' });
+      httpTestingController
+        .expectOne(configService.configUrl)
+        .flush({ baseUrl: '', branding: 'default', portal: 'rdmp' });
       expect((await retry).csrfToken).toBe('new-session');
       expect(configService.isInitializing()).toBeFalse();
     });
@@ -187,7 +224,9 @@ describe('ConfigService testing', () => {
     const refresh = configService.refreshConfig();
     const dependent = report.waitForInit();
     httpTestingController.expectOne(configService.csrfTokenUrl).flush({ _csrf: '' });
-    httpTestingController.expectOne(configService.configUrl).flush({ baseUrl: '', branding: 'default', portal: 'rdmp' });
+    httpTestingController
+      .expectOne(configService.configUrl)
+      .flush({ baseUrl: '', branding: 'default', portal: 'rdmp' });
     await Promise.all([refresh, dependent]);
     expect(report.brandingAndPortalUrl).toBe('/default/rdmp');
     expect(report.baseUrlWithContext).toBe('');
@@ -210,7 +249,9 @@ describe('ConfigService testing', () => {
     const concurrent = configService.refreshConfig();
     const another = configService.refreshConfig();
     httpTestingController.expectOne(configService.csrfTokenUrl).flush({ _csrf: 'shared-session' });
-    httpTestingController.expectOne(configService.configUrl).flush({ baseUrl: '', branding: 'default', portal: 'rdmp' });
+    httpTestingController
+      .expectOne(configService.configUrl)
+      .flush({ baseUrl: '', branding: 'default', portal: 'rdmp' });
     const configs = await Promise.all([waiting, concurrent, another]);
     expect(configs.every(config => config === configs[0])).toBeTrue();
     expect(configs[0].csrfToken).toBe('shared-session');
@@ -222,7 +263,6 @@ describe('ConfigService testing', () => {
   });
 });
 
-
 describe('ConfigService page token bootstrap', () => {
   let http: HttpTestingController;
   let page: Document;
@@ -230,7 +270,11 @@ describe('ConfigService page token bootstrap', () => {
     page = document.implementation.createHTMLDocument();
     TestBed.configureTestingModule({
       imports: [HttpClientTestingModule],
-      providers: [ConfigService, { provide: APP_BASE_HREF, useValue: '/portal' }, { provide: DOCUMENT, useValue: page }]
+      providers: [
+        ConfigService,
+        { provide: APP_BASE_HREF, useValue: '/portal' },
+        { provide: DOCUMENT, useValue: page },
+      ],
     });
     http = TestBed.inject(HttpTestingController);
   });
@@ -239,7 +283,9 @@ describe('ConfigService page token bootstrap', () => {
   for (const token of ['page-session-token', '']) {
     it(`reuses the page token ${JSON.stringify(token)} once and refreshes from the session on retry`, async () => {
       const meta = page.createElement('meta');
-      meta.name = 'rb-csrf-token'; meta.content = token; page.head.appendChild(meta);
+      meta.name = 'rb-csrf-token';
+      meta.content = token;
+      page.head.appendChild(meta);
       const service = TestBed.inject(ConfigService);
       const waiting = service.waitForInit();
       http.expectNone(service.csrfTokenUrl);
@@ -268,7 +314,6 @@ describe('ConfigService page token bootstrap', () => {
   });
 });
 
-
 describe('ConfigService page configuration bootstrap', () => {
   let http: HttpTestingController;
   let page: Document;
@@ -277,7 +322,11 @@ describe('ConfigService page configuration bootstrap', () => {
     page.head.innerHTML = '<meta name="rb-csrf-token" content="page-token">';
     TestBed.configureTestingModule({
       imports: [HttpClientTestingModule],
-      providers: [ConfigService, { provide: APP_BASE_HREF, useValue: '/portal' }, { provide: DOCUMENT, useValue: page }]
+      providers: [
+        ConfigService,
+        { provide: APP_BASE_HREF, useValue: '/portal' },
+        { provide: DOCUMENT, useValue: page },
+      ],
     });
     http = TestBed.inject(HttpTestingController);
   });
@@ -285,21 +334,33 @@ describe('ConfigService page configuration bootstrap', () => {
 
   function snapshot(content: string) {
     const meta = page.createElement('meta');
-    meta.name = 'rb-client-config'; meta.content = content; page.head.appendChild(meta);
+    meta.name = 'rb-client-config';
+    meta.content = content;
+    page.head.appendChild(meta);
   }
 
   it('initializes without requests and bypasses both page snapshots on explicit refresh', async () => {
-    snapshot(JSON.stringify({ baseUrl: '', branding: 'custom', portal: 'records', app: { test: { title: '<quoted "value">' } } }));
+    snapshot(
+      JSON.stringify({
+        baseUrl: '',
+        branding: 'custom',
+        portal: 'records',
+        app: { test: { title: '<quoted "value">' } },
+      })
+    );
     const service = TestBed.inject(ConfigService);
-    http.expectNone(service.configUrl); http.expectNone(service.csrfTokenUrl);
+    http.expectNone(service.configUrl);
+    http.expectNone(service.csrfTokenUrl);
     const config = await service.waitForInit();
     expect(config.branding).toBe('custom');
     expect(config.app.test.title).toBe('<quoted "value">');
-    expect(config.csrfToken).toBe('page-token'); expect(config.rootContext).toBe('/portal');
+    expect(config.csrfToken).toBe('page-token');
+    expect(config.rootContext).toBe('/portal');
     const retry = service.refreshConfig();
     http.expectOne(service.csrfTokenUrl).flush({ _csrf: 'fresh-token' });
     http.expectOne(service.configUrl).flush({ baseUrl: '', branding: 'new', portal: 'records' });
-    expect((await retry).branding).toBe('new'); expect((await retry).csrfToken).toBe('fresh-token');
+    expect((await retry).branding).toBe('new');
+    expect((await retry).csrfToken).toBe('fresh-token');
   });
 
   for (const content of ['{', 'null', '[]', '{}', '{"baseUrl":"","branding":"custom"}']) {

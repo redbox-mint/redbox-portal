@@ -1,4 +1,19 @@
-import { ChangeDetectionStrategy, ChangeDetectorRef, inject, afterNextRender, Component, ElementRef, EventEmitter, Inject, Injector, Input, OnDestroy, OnInit, Output, ViewChild } from '@angular/core';
+import {
+  ChangeDetectionStrategy,
+  ChangeDetectorRef,
+  inject,
+  afterNextRender,
+  Component,
+  ElementRef,
+  EventEmitter,
+  Inject,
+  Injector,
+  Input,
+  OnDestroy,
+  OnInit,
+  Output,
+  ViewChild,
+} from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { I18NextPipe, LoggerService } from '@researchdatabox/portal-ng-common';
 import { EmailTemplateAdminService } from './email-template-admin.service';
@@ -53,7 +68,9 @@ export class CatalogueComponent implements OnInit, OnDestroy {
     void this.load();
   }
 
-  ngOnDestroy(): void { this.destroyed = true; }
+  ngOnDestroy(): void {
+    this.destroyed = true;
+  }
 
   async load(): Promise<void> {
     this.loading = true;
@@ -66,14 +83,20 @@ export class CatalogueComponent implements OnInit, OnDestroy {
     } finally {
       this.changeDetectorRef.markForCheck();
       this.loading = false;
-      afterNextRender(() => {
-        if (this.destroyed || !this.returnFocus) return;
-        const row = Array.from(this.host.nativeElement.querySelectorAll<HTMLElement>('[data-template-id]'))
-          .find(item => item.dataset['templateId'] === this.returnFocus!.templateId);
-        const actions = Array.from(row?.querySelectorAll<HTMLButtonElement>('[data-template-action]') ?? []);
-        (actions.find(button => button.dataset['templateAction'] === this.returnFocus!.action) ??
-          actions.find(button => button.dataset['templateAction'] === 'open'))?.focus();
-      }, { injector: this.injector });
+      afterNextRender(
+        () => {
+          if (this.destroyed || !this.returnFocus) return;
+          const row = Array.from(this.host.nativeElement.querySelectorAll<HTMLElement>('[data-template-id]')).find(
+            item => item.dataset['templateId'] === this.returnFocus!.templateId
+          );
+          const actions = Array.from(row?.querySelectorAll<HTMLButtonElement>('[data-template-action]') ?? []);
+          (
+            actions.find(button => button.dataset['templateAction'] === this.returnFocus!.action) ??
+            actions.find(button => button.dataset['templateAction'] === 'open')
+          )?.focus();
+        },
+        { injector: this.injector }
+      );
     }
   }
 
@@ -92,7 +115,10 @@ export class CatalogueComponent implements OnInit, OnDestroy {
     return this.entries.filter(
       entry =>
         FILTERS[this.filter](entry) &&
-        (!query || entry.templateId.toLowerCase().includes(query) || (entry.description ?? '').toLowerCase().includes(query) || entry.subject.toLowerCase().includes(query))
+        (!query ||
+          entry.templateId.toLowerCase().includes(query) ||
+          (entry.description ?? '').toLowerCase().includes(query) ||
+          entry.subject.toLowerCase().includes(query))
     );
   }
 

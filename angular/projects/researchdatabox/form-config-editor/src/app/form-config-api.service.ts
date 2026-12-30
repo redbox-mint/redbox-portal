@@ -1,6 +1,18 @@
-import type { FormAnswerKind, FormAnswerRepair, LookupProviders, RequiredConditionResult, RequiredWhen } from '@researchdatabox/sails-ng-common';
+import type {
+  FormAnswerKind,
+  FormAnswerRepair,
+  LookupProviders,
+  RequiredConditionResult,
+  RequiredWhen,
+} from '@researchdatabox/sails-ng-common';
 import type { SharedField } from '@researchdatabox/sails-ng-common';
-import type { ArrangementPreflight, ComponentCreation, FormEditorSettings, FormEditorLayout, RuleProjectionPreflight } from '@researchdatabox/sails-ng-common';
+import type {
+  ArrangementPreflight,
+  ComponentCreation,
+  FormEditorSettings,
+  FormEditorLayout,
+  RuleProjectionPreflight,
+} from '@researchdatabox/sails-ng-common';
 import { APP_BASE_HREF } from '@angular/common';
 import { HttpClient, HttpHeaders } from '@angular/common/http';
 import { Inject, Injectable } from '@angular/core';
@@ -184,8 +196,16 @@ export class FormConfigApiService extends HttpClientService {
     return this.request('GET', '/' + encodeURIComponent(name));
   }
 
-  validate(name: string, configuration: unknown, arrangement?: ArrangementPreflight | RuleProjectionPreflight | { kind: 'behaviour-compile'; index: number; roles?: string[] }): Promise<FormCheck> {
-    return this.request('POST', '/' + encodeURIComponent(name) + '/validate', { configuration, ...(arrangement && { arrangement }) });
+  validate(
+    name: string,
+    configuration: unknown,
+    arrangement?:
+      ArrangementPreflight | RuleProjectionPreflight | { kind: 'behaviour-compile'; index: number; roles?: string[] }
+  ): Promise<FormCheck> {
+    return this.request('POST', '/' + encodeURIComponent(name) + '/validate', {
+      configuration,
+      ...(arrangement && { arrangement }),
+    });
   }
 
   save(name: string, expectedRevision: string, configuration: unknown): Promise<FormDetail> {
@@ -206,10 +226,16 @@ export class FormConfigApiService extends HttpClientService {
     version: number
   ): Promise<{ token: string; url: string; limitations?: PreviewLimitations }> {
     const { token, limitations } = await this.request<{ token: string; limitations?: PreviewLimitations }>(
-      'POST', '/' + encodeURIComponent(name) + '/draft-preview', { configuration, mode, role, sample, additionalRoles }
+      'POST',
+      '/' + encodeURIComponent(name) + '/draft-preview',
+      { configuration, mode, role, sample, additionalRoles }
     );
     const url = new URL(`${this.brandingAndPortalUrl}/admin/form-config/preview`);
-    url.search = new URLSearchParams({ mode, revision: String(version), lng: document.documentElement.lang || 'en' }).toString();
+    url.search = new URLSearchParams({
+      mode,
+      revision: String(version),
+      lng: document.documentElement.lang || 'en',
+    }).toString();
     url.hash = new URLSearchParams({ draft: token }).toString();
     return { token, url: url.href, limitations };
   }

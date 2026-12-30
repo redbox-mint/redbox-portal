@@ -14,7 +14,7 @@ import { I18NextPipe } from './i18next.pipe';
 import { PlainTextLabelPipe } from './plain-text-label.pipe';
 
 export function trimLastSlashFromUrl(baseUrl: string) {
-  if (!_isEmpty(baseUrl) && (baseUrl[baseUrl.length - 1] == '/')) {
+  if (!_isEmpty(baseUrl) && baseUrl[baseUrl.length - 1] == '/') {
     var trimmedUrl = baseUrl.substring(0, baseUrl.length - 1);
     return trimmedUrl;
   }
@@ -27,7 +27,7 @@ export function trimLastSlashFromUrl(baseUrl: string) {
     {
       provide: APP_BASE_HREF,
       useFactory: (s: PlatformLocation) => trimLastSlashFromUrl(s.getBaseHrefFromDOM()),
-      deps: [PlatformLocation]
+      deps: [PlatformLocation],
     },
     ConfigService,
     TranslationService,
@@ -37,19 +37,12 @@ export function trimLastSlashFromUrl(baseUrl: string) {
     {
       provide: HTTP_INTERCEPTORS,
       useClass: CsrfInterceptor,
-      multi: true
+      multi: true,
     },
     // Roots await translation themselves so failed bootstrap can render Retry.
-    UserService
+    UserService,
   ],
-  imports: [
-    HttpClientModule,
-    I18NextPipe,
-    PlainTextLabelPipe
-  ],
-  exports: [
-    I18NextPipe,
-    PlainTextLabelPipe,
-  ]
+  imports: [HttpClientModule, I18NextPipe, PlainTextLabelPipe],
+  exports: [I18NextPipe, PlainTextLabelPipe],
 })
-export class RedboxPortalCoreServicesModule { }
+export class RedboxPortalCoreServicesModule {}

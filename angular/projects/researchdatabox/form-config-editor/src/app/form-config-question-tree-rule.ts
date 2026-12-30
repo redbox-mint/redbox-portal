@@ -13,15 +13,31 @@ export const treeOperators = {
 } as const;
 
 export function treeAnyCondition(rule: unknown): Extract<DisplayCondition, { op: 'any' }> | undefined {
-  if (!isObject(rule) || rule['op'] !== 'or' || Object.keys(rule).length !== 2 ||
-      !Array.isArray(rule['args']) || !rule['args'].length) return undefined;
+  if (
+    !isObject(rule) ||
+    rule['op'] !== 'or' ||
+    Object.keys(rule).length !== 2 ||
+    !Array.isArray(rule['args']) ||
+    !rule['args'].length
+  )
+    return undefined;
   const args = rule['args'];
   const first = args[0];
   if (!isObject(first) || typeof first['q'] !== 'string') return undefined;
   const q = first['q'];
-  if (!args.every(item => isObject(item) && Object.keys(item).length === 3 &&
-      item['op'] === 'in' && item['q'] === q && Array.isArray(item['a']) &&
-      item['a'].length === 1 && typeof item['a'][0] === 'string')) return undefined;
+  if (
+    !args.every(
+      item =>
+        isObject(item) &&
+        Object.keys(item).length === 3 &&
+        item['op'] === 'in' &&
+        item['q'] === q &&
+        Array.isArray(item['a']) &&
+        item['a'].length === 1 &&
+        typeof item['a'][0] === 'string'
+    )
+  )
+    return undefined;
   return { op: 'any', q, a: args.map(item => item.a[0]) };
 }
 
@@ -31,7 +47,8 @@ export function compileTreeCondition(condition: DisplayCondition): Rule {
 }
 
 export function treeConditionSentence(condition: DisplayCondition, labels: string[]): string {
-  const operator = (condition.op === 'in' || condition.op === 'any') && labels.length === 1 ? 'includes' : treeOperators[condition.op];
+  const operator =
+    (condition.op === 'in' || condition.op === 'any') && labels.length === 1 ? 'includes' : treeOperators[condition.op];
   if (!labels.length) return operator + ' an empty answer set';
   const disjunction = condition.op === 'any' || condition.op === 'notin';
   const list = new Intl.ListFormat('en', { type: disjunction ? 'disjunction' : 'conjunction' });

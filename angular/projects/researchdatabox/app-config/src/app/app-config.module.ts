@@ -32,44 +32,62 @@ import { FigshareCrosswalkApiService } from './services/figshare-crosswalk-api.s
 
 @NgModule({
   declarations: [
-    AppConfigComponent, DictionaryTypeComponent, JsonTypeComponent, NavigationRowComponent, NavigationFieldsComponent, NavigationLinkDialogComponent, SectionTypeComponent, SecretTypeComponent, ChipsTypeComponent, ArrayTypeComponent, ObjectTypeComponent, TextAreaComponent, CheckboxTypeComponent, MenuEditorTypeComponent, AdminSidebarEditorTypeComponent, HomePanelsEditorTypeComponent, ValueBindingEditorTypeComponent, FigshareCategoryMappingEditorTypeComponent
+    AppConfigComponent,
+    DictionaryTypeComponent,
+    JsonTypeComponent,
+    NavigationRowComponent,
+    NavigationFieldsComponent,
+    NavigationLinkDialogComponent,
+    SectionTypeComponent,
+    SecretTypeComponent,
+    ChipsTypeComponent,
+    ArrayTypeComponent,
+    ObjectTypeComponent,
+    TextAreaComponent,
+    CheckboxTypeComponent,
+    MenuEditorTypeComponent,
+    AdminSidebarEditorTypeComponent,
+    HomePanelsEditorTypeComponent,
+    ValueBindingEditorTypeComponent,
+    FigshareCategoryMappingEditorTypeComponent,
   ],
-  imports: [RedboxPortalAdminModule,
+  imports: [
+    RedboxPortalAdminModule,
     BrowserModule,
     A11yModule,
     ReactiveFormsModule,
     FormsModule,
     RouterModule,
     RedboxPortalCoreServicesModule,
-   FormlyModule.forRoot({
-    types: [
-      { name: 'app-config-section', component: SectionTypeComponent },
-      { name: 'app-config-dictionary', component: DictionaryTypeComponent },
-      { name: 'app-config-json', component: JsonTypeComponent },
-      { name: 'app-config-secret', component: SecretTypeComponent },
-      { name: 'app-config-chips', component: ChipsTypeComponent },
-      { name: 'array', component: ArrayTypeComponent },
-      { name: 'object', component: ObjectTypeComponent },
-      { name: 'textarea', component: FormlyFieldTextArea },
-      { name: 'app-config-checkbox', component: CheckboxTypeComponent },
-      { name: 'menu-editor', component: MenuEditorTypeComponent },
-      { name: 'admin-sidebar-editor', component: AdminSidebarEditorTypeComponent },
-      { name: 'home-panels-editor', component: HomePanelsEditorTypeComponent },
-      { name: 'value-binding-editor', component: ValueBindingEditorTypeComponent },
-      { name: 'figshare-category-mapping-editor', component: FigshareCategoryMappingEditorTypeComponent }
-    ],
-  }),
+    FormlyModule.forRoot({
+      types: [
+        { name: 'app-config-section', component: SectionTypeComponent },
+        { name: 'app-config-dictionary', component: DictionaryTypeComponent },
+        { name: 'app-config-json', component: JsonTypeComponent },
+        { name: 'app-config-secret', component: SecretTypeComponent },
+        { name: 'app-config-chips', component: ChipsTypeComponent },
+        { name: 'array', component: ArrayTypeComponent },
+        { name: 'object', component: ObjectTypeComponent },
+        { name: 'textarea', component: FormlyFieldTextArea },
+        { name: 'app-config-checkbox', component: CheckboxTypeComponent },
+        { name: 'menu-editor', component: MenuEditorTypeComponent },
+        { name: 'admin-sidebar-editor', component: AdminSidebarEditorTypeComponent },
+        { name: 'home-panels-editor', component: HomePanelsEditorTypeComponent },
+        { name: 'value-binding-editor', component: ValueBindingEditorTypeComponent },
+        { name: 'figshare-category-mapping-editor', component: FigshareCategoryMappingEditorTypeComponent },
+      ],
+    }),
     FormlyBootstrapModule,
-    FormlyModule.forChild({ wrappers: [{ name: 'form-field', component: FormlyFieldWrapperComponent }] })
+    FormlyModule.forChild({ wrappers: [{ name: 'form-field', component: FormlyFieldWrapperComponent }] }),
   ],
   providers: [
     FigshareCrosswalkApiService,
     {
       provide: APP_BASE_HREF,
       useFactory: (s: PlatformLocation) => trimLastSlashFromUrl(s.getBaseHrefFromDOM()),
-      deps: [PlatformLocation]
-    }
+      deps: [PlatformLocation],
+    },
   ],
-  bootstrap: [AppConfigComponent]
+  bootstrap: [AppConfigComponent],
 })
-export class AppConfigModule { }
+export class AppConfigModule {}

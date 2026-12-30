@@ -6,7 +6,8 @@ describe('FormConfigDateSettings', () => {
   it('keeps stored seconds on date changes and clears them on a minute edit', () => {
     const saved = '2026-02-25T09:30:45.123';
     const definition: Definition = {
-      name: 'when', component: { class: 'DateInputComponent', config: { enableTimePicker: true } },
+      name: 'when',
+      component: { class: 'DateInputComponent', config: { enableTimePicker: true } },
       model: { class: 'DateInputModel', config: { defaultValue: saved } },
     };
     const fixture = TestBed.createComponent(FormConfigDateSettings);

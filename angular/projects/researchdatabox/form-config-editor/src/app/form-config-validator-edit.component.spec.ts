@@ -8,7 +8,9 @@ import { FormConfigValidatorEdit } from './form-config-validator-edit.component'
 
 describe('Form validator authoring', () => {
   const text = (name: string): Definition => ({
-    name, component: { class: 'SimpleInputComponent' }, model: { class: 'SimpleInputModel' },
+    name,
+    component: { class: 'SimpleInputComponent' },
+    model: { class: 'SimpleInputModel' },
   });
   const unknown = { class: 'custom-legacy', message: '@legacy', config: { untouched: [2, 1] } };
   const path = (name: string) => JSON.stringify([name]);
@@ -18,9 +20,15 @@ describe('Form validator authoring', () => {
   beforeEach(() => {
     validate = jasmine.createSpy('validate').and.resolveTo({ findings: [], translations: {} });
     draft = {
-      name: 'draft', componentDefinitions: [text('title'), text('description'), {
-        ...text('private'), constraints: { authorization: { allowRoles: ['Admin'] } },
-      }],
+      name: 'draft',
+      componentDefinitions: [
+        text('title'),
+        text('description'),
+        {
+          ...text('private'),
+          constraints: { authorization: { allowRoles: ['Admin'] } },
+        },
+      ],
       validators: [unknown],
       validationGroups: { submit: { initialMembership: 'none' } },
       validationOperations: {
@@ -28,22 +36,30 @@ describe('Form validator authoring', () => {
         save: { enabledValidationGroups: ['all'] },
       },
     };
-    TestBed.configureTestingModule({ providers: [
-      { provide: FormConfigApiService, useValue: { validate } },
-      { provide: TranslationService, useValue: { t: (value: string) => value } },
-    ] });
+    TestBed.configureTestingModule({
+      providers: [
+        { provide: FormConfigApiService, useValue: { validate } },
+        { provide: TranslationService, useValue: { t: (value: string) => value } },
+      ],
+    });
   });
 
   function open(index?: number) {
     const allNodes = flatten(outline(draft.componentDefinitions));
     let restore: () => void;
     const editor = {
-      allNodes, draft, configuration: draft, formName: 'draft', draftGeneration: 1, workbenchDisabled: false,
-      focusElement: jasmine.createSpy('focus'), membershipGroups: ['all', 'submit'],
+      allNodes,
+      draft,
+      configuration: draft,
+      formName: 'draft',
+      draftGeneration: 1,
+      workbenchDisabled: false,
+      focusElement: jasmine.createSpy('focus'),
+      membershipGroups: ['all', 'submit'],
       operations: Object.entries(draft.validationOperations ?? {}),
-      listValues: (value: unknown) => Array.isArray(value) ? value : [],
-      arrangementLabel: (node: typeof allNodes[number]) => node.label,
-      lineage: (node: typeof allNodes[number]) => {
+      listValues: (value: unknown) => (Array.isArray(value) ? value : []),
+      arrangementLabel: (node: (typeof allNodes)[number]) => node.label,
+      lineage: (node: (typeof allNodes)[number]) => {
         const result = [node];
         for (let parent = node.parent; parent; parent = parent.parent) result.push(parent);
         return result;
@@ -52,8 +68,10 @@ describe('Form validator authoring', () => {
       translate: (value: string) => value,
       operationCaption: (value: string) => value,
       operationUsage: () => 'Used by: “Submit for review” button',
-      operationButtons: (value: string) => value === 'submit' ? ['Submit for review'] : [],
-      commitStructure: (change: { apply: () => () => void }) => { restore = change.apply(); },
+      operationButtons: (value: string) => (value === 'submit' ? ['Submit for review'] : []),
+      commitStructure: (change: { apply: () => () => void }) => {
+        restore = change.apply();
+      },
     } as unknown as FormConfigEditorComponent;
     const fixture = TestBed.createComponent(FormConfigValidatorEdit);
     fixture.componentRef.setInput('editor', editor);
@@ -76,10 +94,14 @@ describe('Form validator authoring', () => {
     expect(validate.calls.count()).toBe(1);
     const candidate = validate.calls.mostRecent().args[1];
     expect(candidate.validators[0]).toBe(unknown);
-    expect(candidate.validators[1]).toEqual(jasmine.objectContaining({
-      class: 'jsonata-expression', message: '@validator-error-title',
-      groups: { include: ['submit'], exclude: ['all'] }, targetField: { dataModel: ['title'] },
-    }));
+    expect(candidate.validators[1]).toEqual(
+      jasmine.objectContaining({
+        class: 'jsonata-expression',
+        message: '@validator-error-title',
+        groups: { include: ['submit'], exclude: ['all'] },
+        targetField: { dataModel: ['title'] },
+      })
+    );
     expect(draft.validators).toEqual([unknown]);
     panel.apply();
     expect(draft.validators).toEqual(candidate.validators);
@@ -88,13 +110,18 @@ describe('Form validator authoring', () => {
   });
 
   it('offers a single grouped answer and excludes the row templates of a repeatable', async () => {
-    draft.componentDefinitions.push({
-      name: 'contact', component: { class: 'GroupComponent', config: { componentDefinitions: [text('name')] } },
-      model: { class: 'GroupModel' },
-    }, {
-      name: 'names', component: { class: 'RepeatableComponent', config: { elementTemplate: text('') } },
-      model: { class: 'RepeatableModel' },
-    });
+    draft.componentDefinitions.push(
+      {
+        name: 'contact',
+        component: { class: 'GroupComponent', config: { componentDefinitions: [text('name')] } },
+        model: { class: 'GroupModel' },
+      },
+      {
+        name: 'names',
+        component: { class: 'RepeatableComponent', config: { elementTemplate: text('') } },
+        model: { class: 'RepeatableModel' },
+      }
+    );
     const { panel } = open();
     panel.changeKind('presence-all');
     expect(panel.choices.map(option => option.path)).toEqual([['title'], ['description'], ['contact', 'name']]);
@@ -107,10 +134,17 @@ describe('Form validator authoring', () => {
   });
 
   it('edits and removes only the selected generated check and restores its exact settings', async () => {
-    const original = { class: 'jsonata-expression', name: 'authored name',
-      message: 'Add both answers.', groups: { include: ['submit'], exclude: ['all'] },
-      config: { expression: formValidatorTemplateExpression('presence-all', [['title'], ['description']]),
-        description: 'Original description', additional: true } };
+    const original = {
+      class: 'jsonata-expression',
+      name: 'authored name',
+      message: 'Add both answers.',
+      groups: { include: ['submit'], exclude: ['all'] },
+      config: {
+        expression: formValidatorTemplateExpression('presence-all', [['title'], ['description']]),
+        description: 'Original description',
+        additional: true,
+      },
+    };
     const before = [unknown, original, unknown];
     draft.validators = before;
     const { panel, undo } = open(1);
@@ -132,9 +166,20 @@ describe('Form validator authoring', () => {
     panel.changeKind('presence-all');
     panel.choose(0, path('title'));
     panel.choose(1, path('description'));
-    validate.and.returnValues(Promise.resolve({ translations: {}, findings: [{
-      severity: 'error', code: 'construction', pointer: '/validators/1', message: 'The template could not compile.',
-    }] }), Promise.resolve({ translations: {}, findings: [] }));
+    validate.and.returnValues(
+      Promise.resolve({
+        translations: {},
+        findings: [
+          {
+            severity: 'error',
+            code: 'construction',
+            pointer: '/validators/1',
+            message: 'The template could not compile.',
+          },
+        ],
+      }),
+      Promise.resolve({ translations: {}, findings: [] })
+    );
     await panel.reviewSettings();
     expect(panel.issue).toBe('The template could not compile.');
     expect(panel.review).toBeUndefined();

@@ -19,10 +19,12 @@ describe('GraphQL schema assistance', () => {
   beforeEach(async () => {
     await TestBed.configureTestingModule({
       imports: [GraphqlSchemaComponent],
-      providers: [{
-        provide: TranslationService,
-        useValue: { t: (key: string) => key, isInitializing: () => false, translationChanges$: of(undefined) },
-      }],
+      providers: [
+        {
+          provide: TranslationService,
+          useValue: { t: (key: string) => key, isInitializing: () => false, translationChanges$: of(undefined) },
+        },
+      ],
     }).compileComponents();
     fixture = TestBed.createComponent(GraphqlSchemaComponent);
     fixture.componentRef.setInput('sdl', sdl);
@@ -32,7 +34,9 @@ describe('GraphQL schema assistance', () => {
 
   it('renders field descriptions, argument signatures and friendly type names without introspection types', () => {
     const element: HTMLElement = fixture.nativeElement;
-    expect(element.querySelector('ul')!.textContent).toContain('records(first: Int, filter: PlanFilter): [R_researchPlan_abcdef]');
+    expect(element.querySelector('ul')!.textContent).toContain(
+      'records(first: Int, filter: PlanFilter): [R_researchPlan_abcdef]'
+    );
     expect(element.querySelector('ul')!.textContent).toContain('Find research plans');
     expect(element.querySelector('ul')!.textContent).toContain('health: String');
     const names = Array.from(element.querySelectorAll('option')).map(option => option.textContent!.trim());
@@ -68,8 +72,11 @@ describe('GraphQL schema assistance', () => {
     select.dispatchEvent(new Event('change'));
     await fixture.whenStable();
     fixture.detectChanges();
-    expect(Array.from(fixture.nativeElement.querySelectorAll('li code') as NodeListOf<HTMLElement>).map(node => node.textContent))
-      .toEqual(['ACTIVE: ', 'DRAFT: ']);
+    expect(
+      Array.from(fixture.nativeElement.querySelectorAll('li code') as NodeListOf<HTMLElement>).map(
+        node => node.textContent
+      )
+    ).toEqual(['ACTIVE: ', 'DRAFT: ']);
     expect(fixture.nativeElement.querySelector('ul').textContent).toContain('Ready to use');
   });
 

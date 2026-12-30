@@ -1,6 +1,15 @@
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { By } from '@angular/platform-browser';
-import { UserService, I18NextPipe, ConfigService, getStubConfigService, TranslationService, getStubTranslationService, RecordAuditModule, RedboxPortalCoreModule } from '@researchdatabox/portal-ng-common';
+import {
+  UserService,
+  I18NextPipe,
+  ConfigService,
+  getStubConfigService,
+  TranslationService,
+  getStubTranslationService,
+  RecordAuditModule,
+  RedboxPortalCoreModule,
+} from '@researchdatabox/portal-ng-common';
 import { RecordAuditLauncherComponent } from './record-audit-launcher.component';
 import { Component } from '@angular/core';
 import { A11yModule } from '@angular/cdk/a11y';
@@ -11,11 +20,7 @@ describe('RecordAuditLauncherComponent', () => {
   let userService: jasmine.SpyObj<UserService>;
 
   beforeEach(async () => {
-    userService = jasmine.createSpyObj<UserService>('UserService', [
-      'waitForInit',
-      'getInfo',
-      'isInitializing',
-    ]);
+    userService = jasmine.createSpyObj<UserService>('UserService', ['waitForInit', 'getInfo', 'isInitializing']);
     userService.waitForInit.and.resolveTo(userService);
     userService.isInitializing.and.returnValue(false);
 

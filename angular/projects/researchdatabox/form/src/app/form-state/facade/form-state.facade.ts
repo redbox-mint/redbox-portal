@@ -13,7 +13,7 @@ import * as FormActions from '../state/form.actions';
 import * as FormSelectors from '../state/form.selectors';
 import { map } from 'rxjs/operators';
 import { Observable } from 'rxjs';
-import {DeleteEventConfig, SaveOperationEventConfig} from "../events";
+import { DeleteEventConfig, SaveOperationEventConfig } from '../events';
 
 /**
  * FormStateFacade
@@ -36,8 +36,7 @@ export class FormStateFacade {
   // Convert store selectors to signals using toSignal
 
   /** Current form status (INIT, READY, SAVING, etc.) */
-  readonly status: Signal<FormStatus> =
-    this.store.selectSignal(FormSelectors.selectStatus);
+  readonly status: Signal<FormStatus> = this.store.selectSignal(FormSelectors.selectStatus);
 
   /** Whether form has unsaved changes */
   readonly isDirty: Signal<boolean> = this.store.selectSignal(FormSelectors.selectIsDirty);
@@ -171,9 +170,6 @@ export class FormStateFacade {
     if (status === undefined) {
       return this.store.select(FormSelectors.selectStatus);
     }
-    return this.store.select(FormSelectors.selectStatus).pipe(
-      map(currentStatus => currentStatus === status)
-    );
+    return this.store.select(FormSelectors.selectStatus).pipe(map(currentStatus => currentStatus === status));
   }
-
 }

@@ -6,18 +6,26 @@ describe('FormConfigTranslationPicker', () => {
   function setup(value = '', multiline = false) {
     TestBed.configureTestingModule({
       imports: [FormConfigTranslationPicker],
-      providers: [{
-        provide: TranslationService,
-        useValue: {
-          getCurrentLanguage: () => 'en',
-          listLanguages: async () => [{ code: 'en', displayName: 'English' }, { code: 'fr', displayName: 'French' }],
-          translationResources: () => ({
-            scope: 'test', languages: ['en'], resource: (code: string) => code === 'fr'
-              ? { '@dmpt-project-title': 'Nom du projet', '@second-project': 'Deuxième projet' }
-              : { '@dmpt-project-title': 'Project name', '@second-project': 'Second project' },
-          }),
+      providers: [
+        {
+          provide: TranslationService,
+          useValue: {
+            getCurrentLanguage: () => 'en',
+            listLanguages: async () => [
+              { code: 'en', displayName: 'English' },
+              { code: 'fr', displayName: 'French' },
+            ],
+            translationResources: () => ({
+              scope: 'test',
+              languages: ['en'],
+              resource: (code: string) =>
+                code === 'fr'
+                  ? { '@dmpt-project-title': 'Nom du projet', '@second-project': 'Deuxième projet' }
+                  : { '@dmpt-project-title': 'Project name', '@second-project': 'Second project' },
+            }),
+          },
         },
-      }],
+      ],
     });
     const fixture = TestBed.createComponent(FormConfigTranslationPicker);
     fixture.componentRef.setInput('controlId', 'test-label');
@@ -73,7 +81,9 @@ describe('FormConfigTranslationPicker', () => {
     await fixture.whenStable();
     fixture.detectChanges();
     expect(fixture.nativeElement.textContent).toContain('Will use translation @dmpt-project-title');
-    expect(fixture.nativeElement.querySelector('[role="option"][aria-selected="true"]').textContent).toContain('@dmpt-project-title');
+    expect(fixture.nativeElement.querySelector('[role="option"][aria-selected="true"]').textContent).toContain(
+      '@dmpt-project-title'
+    );
     press('Enter');
     expect(committed).toHaveBeenCalledOnceWith('@dmpt-project-title');
   });
@@ -144,20 +154,26 @@ describe('FormConfigTranslationPicker', () => {
     leave();
     fixture.componentRef.setInput('value', 'New answer');
     fixture.detectChanges();
-    expect([...fixture.nativeElement.querySelectorAll('[role="status"]')].some(status =>
-      status.textContent.includes('Replaced the translation @dmpt-project-title with text.'))).toBeTrue();
+    expect(
+      [...fixture.nativeElement.querySelectorAll('[role="status"]')].some(status =>
+        status.textContent.includes('Replaced the translation @dmpt-project-title with text.')
+      )
+    ).toBeTrue();
     press('Escape');
     expect(control().value).toBe('New answer');
     expect(committed).toHaveBeenCalledTimes(1);
-    const undo = [...fixture.nativeElement.querySelectorAll('button')].find(button => button.textContent.includes('Undo'));
+    const undo = [...fixture.nativeElement.querySelectorAll('button')].find(button =>
+      button.textContent.includes('Undo')
+    );
     undo.click();
     fixture.detectChanges();
     fixture.componentRef.setInput('value', '@dmpt-project-title');
     fixture.detectChanges();
     expect(committed.calls.allArgs()).toEqual([['New answer'], ['@dmpt-project-title']]);
     expect(control().value).toBe('@dmpt-project-title');
-    expect(fixture.nativeElement.querySelector('[role="status"]').textContent)
-      .toContain('Restored the translation @dmpt-project-title.');
+    expect(fixture.nativeElement.querySelector('[role="status"]').textContent).toContain(
+      'Restored the translation @dmpt-project-title.'
+    );
   });
 
   it('announces a translation cleared on blur and restores it with Undo', () => {
@@ -166,9 +182,12 @@ describe('FormConfigTranslationPicker', () => {
     leave();
     fixture.componentRef.setInput('value', '');
     fixture.detectChanges();
-    expect(fixture.nativeElement.querySelector('[role="status"]').textContent)
-      .toContain('Removed the translation @dmpt-project-title.');
-    const undo = [...fixture.nativeElement.querySelectorAll('button')].find(button => button.textContent.includes('Undo'));
+    expect(fixture.nativeElement.querySelector('[role="status"]').textContent).toContain(
+      'Removed the translation @dmpt-project-title.'
+    );
+    const undo = [...fixture.nativeElement.querySelectorAll('button')].find(button =>
+      button.textContent.includes('Undo')
+    );
     expect(undo.textContent).toContain('label translation removal');
     undo.click();
     fixture.detectChanges();

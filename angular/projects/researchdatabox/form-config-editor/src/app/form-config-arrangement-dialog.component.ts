@@ -1,22 +1,65 @@
 import { FormConfigTranslationPicker } from './form-config-translation-picker.component';
 import { NgTemplateOutlet } from '@angular/common';
-import { ChangeDetectionStrategy, ChangeDetectorRef, Component, ElementRef, ViewChild, inject, type OnDestroy } from '@angular/core';
-import { createFormDefinition, formVisibilityBinding, requiredPredicates, type RequiredWhen, validFormFieldName } from '@researchdatabox/sails-ng-common';
+import {
+  ChangeDetectionStrategy,
+  ChangeDetectorRef,
+  Component,
+  ElementRef,
+  ViewChild,
+  inject,
+  type OnDestroy,
+} from '@angular/core';
+import {
+  createFormDefinition,
+  formVisibilityBinding,
+  requiredPredicates,
+  type RequiredWhen,
+  validFormFieldName,
+} from '@researchdatabox/sails-ng-common';
 import type { ComponentCatalogItem, Finding } from './form-config-api.service';
 import {
-  answerPathChange, behaviourComponentPath, behaviourRelocations, bindingCollision, changedAnswerPath, checkMove, containing, emptiesGroup, inside, lineage, moveChanges,
-  nameBase, paths, preflight, project, references, serverPreflightNeeded, siblings, writeLists,
+  answerPathChange,
+  behaviourComponentPath,
+  behaviourRelocations,
+  bindingCollision,
+  changedAnswerPath,
+  checkMove,
+  containing,
+  emptiesGroup,
+  inside,
+  lineage,
+  moveChanges,
+  nameBase,
+  paths,
+  preflight,
+  project,
+  references,
+  serverPreflightNeeded,
+  siblings,
+  writeLists,
   type Location,
 } from './form-config-arrangement';
 import type { ArrangementContext, StructureEdit } from './form-config-arrangement.types';
 import { flatten, isObject, json, type Definition, type Node } from './form-config-draft';
 import { arrangementLabelToken, isSectionWrapper, readableLabel } from './form-config-labels';
 
-import { answerPath, calculationFormula, calculationStarter, describeConditions, generatedRuleSummary, makePair, recognisePair } from './form-config-rule-builder';
+import {
+  answerPath,
+  calculationFormula,
+  calculationStarter,
+  describeConditions,
+  generatedRuleSummary,
+  makePair,
+  recognisePair,
+} from './form-config-rule-builder';
 import { FormConfigRuleChoices } from './form-config-rule-choices';
 import { authoredRuleSummary } from './form-config-rule-edit';
 import { FormConfigReusablePicker } from './form-config-reusable-picker.component';
-import { applyFormValidatorReferences, formValidatorReferences, type FormValidatorReference } from './form-config-form-validator-references';
+import {
+  applyFormValidatorReferences,
+  formValidatorReferences,
+  type FormValidatorReference,
+} from './form-config-form-validator-references';
 
 interface RuleReference {
   text: string;
@@ -25,8 +68,10 @@ interface RuleReference {
 }
 
 const topOfForm = 'Top of form';
-const lastGroupField = 'A field group needs at least one child to open in the record form. Add another component first, or remove the whole group.';
-const storedAnswersStay = 'Existing records keep their answers under the old location. Those answers will no longer appear in the moved field.';
+const lastGroupField =
+  'A field group needs at least one child to open in the record form. Add another component first, or remove the whole group.';
+const storedAnswersStay =
+  'Existing records keep their answers under the old location. Those answers will no longer appear in the moved field.';
 
 function hasAccess(summary: string): boolean {
   return summary.startsWith('Visible ') || summary.startsWith('Hidden from anyone with ');
@@ -108,33 +153,57 @@ export class FormConfigArrangementDialog implements OnDestroy {
       const name = context.name ?? '';
       const before = paths(current.nodes, context.catalog);
       const projection = project(current.draft, current.nodes, []);
-      for (const version of this.renameTogether) this.renameDefinition(projection.byDefinition.get(version.definition)!.definition, name);
+      for (const version of this.renameTogether)
+        this.renameDefinition(projection.byDefinition.get(version.definition)!.definition, name);
       if (this.renameTogether.length > 1) this.checkRenamedPair(projection);
       const after = paths(projection.nodes, context.catalog);
       const projected = (node: Node) => projection.byDefinition.get(node.definition)!;
       const renamed = new Set(this.renameTogether.map(node => node.definition));
       const affected = new Set(fields.map(projected));
-      this.renameConflict ||= !validFormFieldName(name) || this.renameTogether.some(node =>
-        node.siblings?.some(item => !renamed.has(item) && item.name === name)) ||
+      this.renameConflict ||=
+        !validFormFieldName(name) ||
+        this.renameTogether.some(node => node.siblings?.some(item => !renamed.has(item) && item.name === name)) ||
         fields.some(node => {
           const entry = after.get(projected(node));
-          return entry?.path && entry.path !== before.get(node)?.path &&
+          return (
+            entry?.path &&
+            entry.path !== before.get(node)?.path &&
             projection.nodes.some(next => {
               const other = after.get(next);
-              return !affected.has(next) && other && other.path === entry.path && other.modes.some(mode => entry.modes.includes(mode));
-            });
+              return (
+                !affected.has(next) &&
+                other &&
+                other.path === entry.path &&
+                other.modes.some(mode => entry.modes.includes(mode))
+              );
+            })
+          );
         });
-      this.pathNotes = [...new Set(fields.flatMap(node => changedAnswerPath(before.get(node)?.path, after.get(projected(node))?.path) ?? []))];
+      this.pathNotes = [
+        ...new Set(
+          fields.flatMap(node => changedAnswerPath(before.get(node)?.path, after.get(projected(node))?.path) ?? [])
+        ),
+      ];
       this.ruleReferences = [
         ...this.referencesTo(fields, false),
-        ...behaviourRelocations(current.draft, context.ruleEditor.rules, current.nodes, fields,
-          node => behaviourComponentPath(projected(node))),
+        ...behaviourRelocations(current.draft, context.ruleEditor.rules, current.nodes, fields, node =>
+          behaviourComponentPath(projected(node))
+        ),
       ];
       this.reviewValidatorReferences(current, projection);
-      if (this.renameTogether.length === 1 && !this.renameConflict &&
-          !this.ruleReferences.length && !this.pathNotes.length && !this.validatorReferences.length) return this.rename();
+      if (
+        this.renameTogether.length === 1 &&
+        !this.renameConflict &&
+        !this.ruleReferences.length &&
+        !this.pathNotes.length &&
+        !this.validatorReferences.length
+      )
+        return this.rename();
       this.step = 'rename';
-      this.title = this.renameTogether.length > 1 ? 'Rename both Edit and View versions?' : 'Rename ' + context.label(source) + '?';
+      this.title =
+        this.renameTogether.length > 1
+          ? 'Rename both Edit and View versions?'
+          : 'Rename ' + context.label(source) + '?';
       this.locationText = 'New field name: ' + name;
     } else if (context.action === 'remove' && source) {
       this.step = 'remove';
@@ -143,7 +212,9 @@ export class FormConfigArrangementDialog implements OnDestroy {
       this.descendants = flatten(source.children);
       this.children = source.children.map(node => ({ node, count: flatten(node.children).length }));
       const origin = containing(source, true);
-      this.removalBlocked = !!origin && emptiesGroup([{ location: origin, items: source.siblings!.filter(item => item !== source.definition) }]);
+      this.removalBlocked =
+        !!origin &&
+        emptiesGroup([{ location: origin, items: source.siblings!.filter(item => item !== source.definition) }]);
       const removed = [source, ...this.descendants];
       this.ruleReferences = [
         ...this.referencesTo(removed, true),
@@ -151,14 +222,23 @@ export class FormConfigArrangementDialog implements OnDestroy {
       ];
       if (this.removalBlocked) this.error = lastGroupField;
       else if (origin) {
-        this.reviewValidatorReferences(current, project(current.draft, current.nodes, [{
-          location: origin, items: source.siblings!.filter(item => item !== source.definition),
-        }]));
-        if (!source.children.length && !this.ruleReferences.length && !this.validatorReferences.length) return this.remove();
+        this.reviewValidatorReferences(
+          current,
+          project(current.draft, current.nodes, [
+            {
+              location: origin,
+              items: source.siblings!.filter(item => item !== source.definition),
+            },
+          ])
+        );
+        if (!source.children.length && !this.ruleReferences.length && !this.validatorReferences.length)
+          return this.remove();
       }
       this.notes = [
         ...this.relatedNotes(removed),
-        ...references(current.draft, current.nodes, removed, context.label).map(item => item + ' may refer to a removed component.'),
+        ...references(current.draft, current.nodes, removed, context.label).map(
+          item => item + ' may refer to a removed component.'
+        ),
       ];
     } else if (context.action === 'move' && source) {
       this.step = 'move';
@@ -166,17 +246,24 @@ export class FormConfigArrangementDialog implements OnDestroy {
       this.locationText = 'Current location: ' + this.breadcrumb(source.parent);
       const counterparts = context.counterparts(source);
       const parents = new Set(counterparts.map(({ node }) => node.parent));
-      const locations = this.withDestinationDetails([...parents].map(owner => ({
-        location: { owner, slot: owner ? 'componentDefinitions' : 'root' }, name: this.breadcrumb(owner),
-      })));
+      const locations = this.withDestinationDetails(
+        [...parents].map(owner => ({
+          location: { owner, slot: owner ? 'componentDefinitions' : 'root' },
+          name: this.breadcrumb(owner),
+        }))
+      );
       this.counterparts = counterparts.map(({ node, mode }) => {
         const location = locations.find(item => item.location.owner === node.parent)!;
         const version = mode === 'edit' ? 'Edit version' : 'View version';
-        return { node, mode, caption: version + ' in ' + this.destinationLabel(location) + ', position ' + (node.index + 1) };
+        return {
+          node,
+          mode,
+          caption: version + ' in ' + this.destinationLabel(location) + ', position ' + (node.index + 1),
+        };
       });
       this.moveTogether = this.counterparts.length === 1;
       this.refreshDestinations();
-    } else if (context.action === 'root' || source && (context.action === 'inside' || context.action === 'below')) {
+    } else if (context.action === 'root' || (source && (context.action === 'inside' || context.action === 'below'))) {
       this.title = 'Add component';
       const location = this.addLocation();
       if (!location) return context.close();
@@ -199,7 +286,13 @@ export class FormConfigArrangementDialog implements OnDestroy {
       };
     }
     modal.showModal();
-    this.focus(this.step === 'move' ? 'destination-search' : this.step === 'remove' || this.step === 'rename' ? 'remove-cancel' : 'search');
+    this.focus(
+      this.step === 'move'
+        ? 'destination-search'
+        : this.step === 'remove' || this.step === 'rename'
+          ? 'remove-cancel'
+          : 'search'
+    );
   }
 
   ngOnDestroy(): void {
@@ -216,7 +309,8 @@ export class FormConfigArrangementDialog implements OnDestroy {
     const sharedFields = this.context.sharedFields;
     for (const [index, sibling] of siblings.entries()) {
       const pointer = source.pointer.slice(0, source.pointer.lastIndexOf('/') + 1) + index;
-      for (const field of sharedFields?.[pointer]?.applied ?? []) names.add(field.path[0] ?? field.name ?? sibling.name);
+      for (const field of sharedFields?.[pointer]?.applied ?? [])
+        names.add(field.path[0] ?? field.name ?? sibling.name);
     }
     const uniqueCopy = (name: string | null, reserved = names) => {
       const base = name + '_copy';
@@ -225,13 +319,17 @@ export class FormConfigArrangementDialog implements OnDestroy {
       reserved.add(result);
       return result;
     };
-    copy.name = uniqueCopy(copy.name, copy.component.class === 'ReusableComponent' || copy.overrides?.replaceName ? authoredNames
-      : new Set([...authoredNames, ...names]));
+    copy.name = uniqueCopy(
+      copy.name,
+      copy.component.class === 'ReusableComponent' || copy.overrides?.replaceName
+        ? authoredNames
+        : new Set([...authoredNames, ...names])
+    );
     if (copy.overrides?.replaceName) copy.overrides.replaceName = uniqueCopy(copy.overrides.replaceName);
     const fields = sharedFields?.[source.pointer];
     if (copy.component.class === 'ReusableComponent' && fields) {
-      const config = copy.component.config ??= {};
-      const overrides = config.componentDefinitions ??= [];
+      const config = (copy.component.config ??= {});
+      const overrides = (config.componentDefinitions ??= []);
       for (const [index, field] of fields.inherited.entries()) {
         if (!field.name || !field.componentClass) continue;
         let override = overrides.find(item => item.name === field.name);
@@ -248,11 +346,18 @@ export class FormConfigArrangementDialog implements OnDestroy {
     const draft = this.context.current()?.draft;
     const attachments = draft?.attachmentFields;
     const attachmentCopy = copy.overrides?.replaceName ?? copy.name;
-    const updatedAttachments = definition.component.class === 'FileUploadComponent' && stored &&
-      attachmentCopy && attachments?.includes(stored) && !attachments.includes(attachmentCopy)
-      ? [...attachments, attachmentCopy] : undefined;
+    const updatedAttachments =
+      definition.component.class === 'FileUploadComponent' &&
+      stored &&
+      attachmentCopy &&
+      attachments?.includes(stored) &&
+      !attachments.includes(attachmentCopy)
+        ? [...attachments, attachmentCopy]
+        : undefined;
     this.commit({
-      kind: 'add', focus: copy, undoFocus: definition,
+      kind: 'add',
+      focus: copy,
+      undoFocus: definition,
       apply: () => {
         siblings.splice(index + 1, 0, copy);
         if (draft && updatedAttachments) draft.attachmentFields = updatedAttachments;
@@ -271,12 +376,25 @@ export class FormConfigArrangementDialog implements OnDestroy {
   }
 
   private breadcrumb(node?: Node): string {
-    return node ? lineage(node).filter(item => {
-      const componentClass = item.definition.component.class;
-      return item === node || !isSectionWrapper(componentClass) || !!arrangementLabelToken(item.definition).trim() ||
-        !!item.siblings?.some(sibling => sibling !== item.definition && sibling.component.class === componentClass &&
-          !arrangementLabelToken(sibling).trim());
-    }).map(this.context.label).join(' / ') : topOfForm;
+    return node
+      ? lineage(node)
+          .filter(item => {
+            const componentClass = item.definition.component.class;
+            return (
+              item === node ||
+              !isSectionWrapper(componentClass) ||
+              !!arrangementLabelToken(item.definition).trim() ||
+              !!item.siblings?.some(
+                sibling =>
+                  sibling !== item.definition &&
+                  sibling.component.class === componentClass &&
+                  !arrangementLabelToken(sibling).trim()
+              )
+            );
+          })
+          .map(this.context.label)
+          .join(' / ')
+      : topOfForm;
   }
 
   private addLocation(): Location | undefined {
@@ -291,15 +409,19 @@ export class FormConfigArrangementDialog implements OnDestroy {
     if (!source) return undefined;
     if (this.context.action === 'inside') return inside(source);
     const location = containing(source);
-    const after = this.context.counterparts(source).reduce((last, { node }) =>
-      node.siblings === source.siblings && node.index > last.index ? node : last, source);
+    const after = this.context
+      .counterparts(source)
+      .reduce((last, { node }) => (node.siblings === source.siblings && node.index > last.index ? node : last), source);
     return location && { ...location, after: after.definition };
   }
 
   get reusableLocation(): Location | undefined {
     const location = this.addLocation();
-    return this.context.action !== 'root' && (location?.slot === 'root' || location?.slot === 'componentDefinitions') &&
-      Object.keys(this.context.reusableFields ?? {}).length ? location : undefined;
+    return this.context.action !== 'root' &&
+      (location?.slot === 'root' || location?.slot === 'componentDefinitions') &&
+      Object.keys(this.context.reusableFields ?? {}).length
+      ? location
+      : undefined;
   }
 
   openReuse(): void {
@@ -315,17 +437,23 @@ export class FormConfigArrangementDialog implements OnDestroy {
 
   private updatePalette(location: Location): void {
     const name = this.breadcrumb(location.owner);
-    this.locationText = location.after && this.source
-      ? 'After ' + this.context.label(this.source) + (location.owner ? ' in ' + name : ' at the top of form')
-      : location.owner ? 'Inside ' + name : name;
-    this.entries = this.context.catalog.filter(entry => entry.palette?.slots.includes(location.slot))
+    this.locationText =
+      location.after && this.source
+        ? 'After ' + this.context.label(this.source) + (location.owner ? ' in ' + name : ' at the top of form')
+        : location.owner
+          ? 'Inside ' + name
+          : name;
+    this.entries = this.context.catalog
+      .filter(entry => entry.palette?.slots.includes(location.slot))
       .sort((a, b) => a.palette!.order - b.palette!.order);
   }
 
   private get matches(): ComponentCatalogItem[] {
     const words = this.query.trim().toLowerCase().split(/\s+/u);
     return this.entries.filter(({ palette }) => {
-      const searchable = [palette!.name, palette!.group, palette!.description, palette!.keywords].join(' ').toLowerCase();
+      const searchable = [palette!.name, palette!.group, palette!.description, palette!.keywords]
+        .join(' ')
+        .toLowerCase();
       return words.every(word => searchable.includes(word));
     });
   }
@@ -403,16 +531,29 @@ export class FormConfigArrangementDialog implements OnDestroy {
     const suggestion = this.availableName(conflicts);
     if (!this.editingName) this.name = suggestion;
     this.nameError = !validFormFieldName(this.name)
-      ? 'Use letters, numbers, underscores, hyphens, colons, dollar signs, or periods between parts. Try “' + suggestion + '”.'
-      : this.editingName && conflicts(this.name) ? 'This name is already used. Try “' + suggestion + '”.' : '';
+      ? 'Use letters, numbers, underscores, hyphens, colons, dollar signs, or periods between parts. Try “' +
+        suggestion +
+        '”.'
+      : this.editingName && conflicts(this.name)
+        ? 'This name is already used. Try “' + suggestion + '”.'
+        : '';
   }
 
   private nameConflicts(
-    current: NonNullable<ReturnType<ArrangementContext['current']>>, location: Location, name: string
+    current: NonNullable<ReturnType<ArrangementContext['current']>>,
+    location: Location,
+    name: string
   ): boolean {
-    return siblings(current.draft, location).some(item => item.name === name) ||
-      bindingCollision(current.draft, current.nodes, location,
-        createFormDefinition(this.context.catalog, this.item!, name, this.label), this.context.catalog);
+    return (
+      siblings(current.draft, location).some(item => item.name === name) ||
+      bindingCollision(
+        current.draft,
+        current.nodes,
+        location,
+        createFormDefinition(this.context.catalog, this.item!, name, this.label),
+        this.context.catalog
+      )
+    );
   }
 
   private availableName(conflicts: (name: string) => boolean): string {
@@ -426,7 +567,7 @@ export class FormConfigArrangementDialog implements OnDestroy {
 
   chooseAnotherLocation(): void {
     this.locations = this.withDestinationDetails(
-      this.availableLocations().filter(({ location }) => this.item?.palette?.slots.includes(location.slot)),
+      this.availableLocations().filter(({ location }) => this.item?.palette?.slots.includes(location.slot))
     );
     this.retargeting = true;
     this.focus('new-location');
@@ -473,8 +614,13 @@ export class FormConfigArrangementDialog implements OnDestroy {
     const create = () => {
       const definition = createFormDefinition(this.context.catalog, item, this.name, this.label, this.instructions);
       if (item.componentClass === 'GroupComponent') {
-        const starter = this.context.catalog.find(entry => entry.componentClass === 'SimpleInputComponent' && entry.palette);
-        if (starter) definition.component.config['componentDefinitions'] = [createFormDefinition(this.context.catalog, starter, 'answer', 'Answer')];
+        const starter = this.context.catalog.find(
+          entry => entry.componentClass === 'SimpleInputComponent' && entry.palette
+        );
+        if (starter)
+          definition.component.config['componentDefinitions'] = [
+            createFormDefinition(this.context.catalog, starter, 'answer', 'Answer'),
+          ];
       }
       return definition;
     };
@@ -483,10 +629,12 @@ export class FormConfigArrangementDialog implements OnDestroy {
     const changes = [{ location, items }];
     if (definition.model && serverPreflightNeeded(nodes)) {
       const rejected = new Set<string>();
-      while (!await this.validate(project(draft, nodes, changes), [{ definition }], generation)) {
+      while (!(await this.validate(project(draft, nodes, changes), [{ definition }], generation))) {
         if (this.bindingFinding?.code !== 'arrangement-answer-collision') return;
         rejected.add(this.name);
-        const suggestion = this.availableName(name => rejected.has(name) || this.nameConflicts(current, location, name));
+        const suggestion = this.availableName(
+          name => rejected.has(name) || this.nameConflicts(current, location, name)
+        );
         if (this.editingName) {
           this.nameError = 'An existing field uses this answer path. Try “' + suggestion + '”.';
           return this.focus('name');
@@ -498,7 +646,8 @@ export class FormConfigArrangementDialog implements OnDestroy {
     }
     const label = this.context.translate(this.label) || readableLabel(this.label.slice(1));
     this.commit({
-      kind: 'add', focus: definition,
+      kind: 'add',
+      focus: definition,
       undoFocus: location.after ?? location.owner?.definition,
       apply: () => writeLists(draft, changes),
       message: 'Added ' + label + ' at position ' + (at + 1) + '.',
@@ -509,11 +658,15 @@ export class FormConfigArrangementDialog implements OnDestroy {
   private availableLocations(): Destination[] {
     const nodes = this.context.current()?.nodes ?? [];
     const bindings = paths(nodes, this.context.catalog);
-    return [{ location: { slot: 'root' }, name: topOfForm },
+    return [
+      { location: { slot: 'root' }, name: topOfForm },
       ...nodes.flatMap(node => {
         const location = inside(node);
-        return location ? [{ location, name: this.breadcrumb(node), version: this.version(bindings.get(node)?.modes) }] : [];
-      })];
+        return location
+          ? [{ location, name: this.breadcrumb(node), version: this.version(bindings.get(node)?.modes) }]
+          : [];
+      }),
+    ];
   }
 
   private withDestinationDetails(destinations: Destination[]): Destination[] {
@@ -529,8 +682,12 @@ export class FormConfigArrangementDialog implements OnDestroy {
       const paths = group.map(({ location }) => lineage(location.owner));
       group.forEach((item, index) => {
         const path = paths[index];
-        const distinct = [...path].reverse().find(({ definition: { name } }) =>
-          name && paths.every((other, i) => index === i || other.every(node => node.definition.name !== name)));
+        const distinct = [...path]
+          .reverse()
+          .find(
+            ({ definition: { name } }) =>
+              name && paths.every((other, i) => index === i || other.every(node => node.definition.name !== name))
+          );
         const storedName = distinct?.definition.name ?? item.location.owner?.definition.name;
         const shared = group.some((other, i) => i !== index && other.location.owner?.definition.name === storedName);
         item.detail = storedName ? storedName + (shared ? ', location ' + (index + 1) : '') : 'Location ' + (index + 1);
@@ -545,17 +702,21 @@ export class FormConfigArrangementDialog implements OnDestroy {
   }
 
   private version(modes?: string[]): string | undefined {
-    return modes?.length === 1 ? modes[0] === 'edit' ? 'Edit version' : 'View version' : undefined;
+    return modes?.length === 1 ? (modes[0] === 'edit' ? 'Edit version' : 'View version') : undefined;
   }
 
   private get sources(): Node[] {
     const source = this.source;
     if (!source) return [];
-    const counterpart = this.moveTogether && this.counterparts.length === 1
-      ? this.context.current()?.nodes.find(node => node.definition === this.counterparts[0].node.definition)
-      : undefined;
+    const counterpart =
+      this.moveTogether && this.counterparts.length === 1
+        ? this.context.current()?.nodes.find(node => node.definition === this.counterparts[0].node.definition)
+        : undefined;
     if (!counterpart) return [source];
-    const sourceFirst = source.siblings === counterpart.siblings ? source.index < counterpart.index : this.counterparts[0].mode === 'view';
+    const sourceFirst =
+      source.siblings === counterpart.siblings
+        ? source.index < counterpart.index
+        : this.counterparts[0].mode === 'view';
     return sourceFirst ? [source, counterpart] : [counterpart, source];
   }
 
@@ -581,19 +742,24 @@ export class FormConfigArrangementDialog implements OnDestroy {
     }
     const { draft, nodes } = current;
     const affected = sources.flatMap(node => [node, ...flatten(node.children)]);
-    this.destinations = this.withDestinationDetails(this.availableLocations().flatMap(destination => {
-      const { location } = destination;
-      if (sources.every(node => {
-        const origin = containing(node);
-        return origin?.slot === location.slot && origin.owner === location.owner;
-      })) return [];
-      if (sources.some(node => !this.fits(node, location.slot) || lineage(location.owner).includes(node))) return [];
-      const changes = moveChanges(draft, sources, location);
-      if (!changes) return [{ ...destination, reason: 'This structure cannot be rearranged.' }];
-      if (emptiesGroup(changes)) return [{ ...destination, reason: lastGroupField }];
-      const projection = project(draft, nodes, changes);
-      return [{ ...destination, reason: this.blockedMove(nodes, affected, projection, location) }];
-    }));
+    this.destinations = this.withDestinationDetails(
+      this.availableLocations().flatMap(destination => {
+        const { location } = destination;
+        if (
+          sources.every(node => {
+            const origin = containing(node);
+            return origin?.slot === location.slot && origin.owner === location.owner;
+          })
+        )
+          return [];
+        if (sources.some(node => !this.fits(node, location.slot) || lineage(location.owner).includes(node))) return [];
+        const changes = moveChanges(draft, sources, location);
+        if (!changes) return [{ ...destination, reason: 'This structure cannot be rearranged.' }];
+        if (emptiesGroup(changes)) return [{ ...destination, reason: lastGroupField }];
+        const projection = project(draft, nodes, changes);
+        return [{ ...destination, reason: this.blockedMove(nodes, affected, projection, location) }];
+      })
+    );
   }
 
   get movingLastGroupField(): boolean {
@@ -604,16 +770,28 @@ export class FormConfigArrangementDialog implements OnDestroy {
     return item.reason === lastGroupField ? undefined : item.reason;
   }
 
-  private blockedMove(nodes: Node[], affected: Node[], projection: ReturnType<typeof project>, location: Location): string | undefined {
-    const groupMove = this.sources.every(node => node.definition.component.class === 'GroupComponent' ||
-      node.parent?.definition.component.class === 'GroupComponent');
+  private blockedMove(
+    nodes: Node[],
+    affected: Node[],
+    projection: ReturnType<typeof project>,
+    location: Location
+  ): string | undefined {
+    const groupMove = this.sources.every(
+      node =>
+        node.definition.component.class === 'GroupComponent' ||
+        node.parent?.definition.component.class === 'GroupComponent'
+    );
     const reason = checkMove(nodes, affected, projection, this.context.catalog, groupMove);
     if (reason) return this.moveReason(reason, location);
     for (const node of affected) {
       const moved = projection.byDefinition.get(node.definition)!;
-      const hasRestriction = lineage(moved).some(({ definition: { component, layout, constraints } }) =>
-        component.config?.['visible'] === false || component.config?.['type'] === 'hidden' ||
-        layout?.config?.visible === false || constraints?.authorization?.denyRoles?.length);
+      const hasRestriction = lineage(moved).some(
+        ({ definition: { component, layout, constraints } }) =>
+          component.config?.['visible'] === false ||
+          component.config?.['type'] === 'hidden' ||
+          layout?.config?.visible === false ||
+          constraints?.authorization?.denyRoles?.length
+      );
       if (!hasRestriction) continue;
       const access = this.context.access(moved);
       if (!hasAccess(access) && hasAccess(this.context.access(node))) {
@@ -627,8 +805,13 @@ export class FormConfigArrangementDialog implements OnDestroy {
     if (reason !== answerPathChange) return reason;
     const target = location.owner ? 'into ' + this.context.label(location.owner) : 'to the top of the form';
     const replacement = location.owner ? 'inside it' : 'at the top of the form';
-    return 'Moving ' + target + ' would change where answers are stored. To use this location, remove the field and add a new one ' +
-      replacement + '. Answers already saved in records stay with the original field.';
+    return (
+      'Moving ' +
+      target +
+      ' would change where answers are stored. To use this location, remove the field and add a new one ' +
+      replacement +
+      '. Answers already saved in records stay with the original field.'
+    );
   }
 
   private fits(node: Node, slot: Location['slot']): boolean {
@@ -662,14 +845,18 @@ export class FormConfigArrangementDialog implements OnDestroy {
     const nodes = this.context.current()?.nodes ?? [];
     const bindings = paths(nodes, this.context.catalog);
     const moving = new Set(this.sources.map(node => node.definition));
-    const options = nodes.filter(node =>
-      !moving.has(node.definition) && containing(node)?.slot === slot && node.parent === owner).map(node => {
-      const version = this.version(bindings.get(node)?.modes);
-      const label = this.context.label(node).trim().replace(/\s+/g, ' ');
-      return { node, label: version ? label + ' (' + version + ')' : label };
-    });
-    this.positions = options.map(option => options.some(other => other !== option && other.label === option.label)
-      ? { ...option, label: option.label + ', position ' + (option.node.index + 1) } : option);
+    const options = nodes
+      .filter(node => !moving.has(node.definition) && containing(node)?.slot === slot && node.parent === owner)
+      .map(node => {
+        const version = this.version(bindings.get(node)?.modes);
+        const label = this.context.label(node).trim().replace(/\s+/g, ' ');
+        return { node, label: version ? label + ' (' + version + ')' : label };
+      });
+    this.positions = options.map(option =>
+      options.some(other => other !== option && other.label === option.label)
+        ? { ...option, label: option.label + ', position ' + (option.node.index + 1) }
+        : option
+    );
     this.position = 'end';
     this.error = '';
   }
@@ -677,7 +864,14 @@ export class FormConfigArrangementDialog implements OnDestroy {
   async move(event: Event): Promise<void> {
     event.preventDefault();
     const destination = this.destination;
-    if (!destination || this.waiting || !this.position || destination.reason || !this.matchingDestinations.includes(destination)) return;
+    if (
+      !destination ||
+      this.waiting ||
+      !this.position ||
+      destination.reason ||
+      !this.matchingDestinations.includes(destination)
+    )
+      return;
     const current = this.context.current();
     const source = this.source;
     const sources = this.sources;
@@ -685,7 +879,11 @@ export class FormConfigArrangementDialog implements OnDestroy {
     const owner = originalOwner && current?.nodes.find(node => node.definition === originalOwner.definition);
     const location = owner ? inside(owner) : originalOwner ? undefined : { slot: 'root' as const };
     const before = this.positions.find(({ node }) => node.pointer === this.position)?.node.definition;
-    const changes = current && location && sources.every(node => this.fits(node, location.slot)) && (this.position === 'end' || before) &&
+    const changes =
+      current &&
+      location &&
+      sources.every(node => this.fits(node, location.slot)) &&
+      (this.position === 'end' || before) &&
       moveChanges(current.draft, sources, location, before);
     if (!current || !source || !changes || !location) {
       this.error = 'The source, destination or position is no longer available. Choose another destination.';
@@ -718,32 +916,56 @@ export class FormConfigArrangementDialog implements OnDestroy {
       const next = this.context.access(moved);
       if (previous !== next) notes.push(this.context.label(node) + '. Before: ' + previous + ' After: ' + next);
     }
-    notes.push(...references(draft, nodes, affected, this.context.label).map(item => item + ' may refer to the old location.'));
+    notes.push(
+      ...references(draft, nodes, affected, this.context.label).map(item => item + ' may refer to the old location.')
+    );
     const behaviours = behaviourRelocations(draft, this.context.ruleEditor.rules, nodes, affected, node => {
       const projected = projection.byDefinition.get(node.definition);
       return projected ? behaviourComponentPath(projected) : '';
     });
-    notes.push(...behaviours.map(reference => reference.text + (reference.update ? ' · Update field reference' : ' · Review field reference')));
+    notes.push(
+      ...behaviours.map(
+        reference => reference.text + (reference.update ? ' · Update field reference' : ' · Review field reference')
+      )
+    );
     const ruleChanges = pathsToUpdate.size ? this.referencesTo(affected, false) : [];
     this.reviewValidatorReferences(current, projection);
     const validatorReferences = this.validatorReferences;
     applyFormValidatorReferences(projection.candidate, validatorReferences);
     if (movedPointers.size) notes.push(storedAnswersStay);
-    notes.push(...ruleChanges.map(reference => reference.text + (reference.update ? ' · Update field reference' : ' · Review field reference')));
-    if (serverPreflightNeeded(nodes) && !await this.validate(projection, affected.map(node => ({
-      definition: node.definition, pointer: movedPointers.has(node.pointer) ? undefined : node.pointer,
-    })), generation)) return;
+    notes.push(
+      ...ruleChanges.map(
+        reference => reference.text + (reference.update ? ' · Update field reference' : ' · Review field reference')
+      )
+    );
+    if (
+      serverPreflightNeeded(nodes) &&
+      !(await this.validate(
+        projection,
+        affected.map(node => ({
+          definition: node.definition,
+          pointer: movedPointers.has(node.pointer) ? undefined : node.pointer,
+        })),
+        generation
+      ))
+    )
+      return;
     if (this.destination !== destination) return;
     const moved = projection.byDefinition.get(source.definition)!;
     const label = this.context.label(source);
     const edit: StructureEdit = {
-      kind: 'move', focus: source.definition, undoFocus: source.definition,
+      kind: 'move',
+      focus: source.definition,
+      undoFocus: source.definition,
       apply: () => {
         const undoLists = writeLists(draft, changes);
-        const undo = behaviours.flatMap(reference => reference.update ? [reference.update()] : []);
-        undo.push(...ruleChanges.flatMap(reference => reference.update ? [reference.update(pathsToUpdate)] : []));
+        const undo = behaviours.flatMap(reference => (reference.update ? [reference.update()] : []));
+        undo.push(...ruleChanges.flatMap(reference => (reference.update ? [reference.update(pathsToUpdate)] : [])));
         undo.push(applyFormValidatorReferences(draft, validatorReferences));
-        return () => { undo.forEach(restore => restore()); undoLists(); };
+        return () => {
+          undo.forEach(restore => restore());
+          undoLists();
+        };
       },
       message: 'Moved ' + label + ' to ' + this.breadcrumb(location.owner) + ', position ' + (moved.index + 1) + '.',
       undoMessage: 'Moved ' + label + ' back to ' + this.locationOf(source) + ', position ' + (source.index + 1) + '.',
@@ -787,7 +1009,12 @@ export class FormConfigArrangementDialog implements OnDestroy {
         const included = definitions.has(counterpart.node.definition);
         const label = this.context.label(counterpart.node) + ' (' + counterpart.mode + ')';
         if (this.context.action === 'remove') {
-          notes.push(label + (included ? ' will also be removed from ' : ' remains in ') + this.locationOf(counterpart.node) + '.');
+          notes.push(
+            label +
+              (included ? ' will also be removed from ' : ' remains in ') +
+              this.locationOf(counterpart.node) +
+              '.'
+          );
         } else if (!included && node !== this.source) {
           notes.push(label + ' remains in ' + this.locationOf(counterpart.node) + '.');
         }
@@ -797,13 +1024,16 @@ export class FormConfigArrangementDialog implements OnDestroy {
   }
 
   get descendantCount(): string {
-    const fields = this.descendants.filter(node => this.context.catalog.find(item =>
-      item.componentClass === node.definition.component.class)?.editableInput).length;
+    const fields = this.descendants.filter(
+      node => this.context.catalog.find(item => item.componentClass === node.definition.component.class)?.editableInput
+    ).length;
     const other = this.descendants.length - fields;
     return [
       fields ? fields + (fields === 1 ? ' field' : ' fields') : '',
       other ? other + (fields ? ' other' : '') + (other === 1 ? ' component' : ' components') : '',
-    ].filter(Boolean).join(' and ');
+    ]
+      .filter(Boolean)
+      .join(' and ');
   }
 
   get removeInstance(): boolean {
@@ -834,11 +1064,21 @@ export class FormConfigArrangementDialog implements OnDestroy {
           references.push({
             text: location + ' · ' + generatedRuleSummary(pair, node, editor, this.choices),
             update: paths => {
-              const next = makePair(pair.effect, pair.name, pair.conditions.map(condition =>
-                ({ ...condition, path: paths.get(json(condition.path)) ?? condition.path })), pair.editOnly);
+              const next = makePair(
+                pair.effect,
+                pair.name,
+                pair.conditions.map(condition => ({
+                  ...condition,
+                  path: paths.get(json(condition.path)) ?? condition.path,
+                })),
+                pair.editOnly
+              );
               const previous = rules.splice(start, 2, ...next);
               editor.clearExpressionText(definition);
-              return () => { rules.splice(start, 2, ...previous); editor.clearExpressionText(definition); };
+              return () => {
+                rules.splice(start, 2, ...previous);
+                editor.clearExpressionText(definition);
+              };
             },
           });
           continue;
@@ -850,14 +1090,22 @@ export class FormConfigArrangementDialog implements OnDestroy {
           references.push({
             text: location + ' · Calculated from ' + (calculation.path.at(-1) ?? 'the renamed field'),
             update: paths => {
-              config['template'] = calculationFormula(paths.get(json(calculation.path)) ?? calculation.path, calculation.starter);
+              config['template'] = calculationFormula(
+                paths.get(json(calculation.path)) ?? calculation.path,
+                calculation.starter
+              );
               editor.clearExpressionText(definition);
-              return () => { config['template'] = before; editor.clearExpressionText(definition); };
+              return () => {
+                config['template'] = before;
+                editor.clearExpressionText(definition);
+              };
             },
           });
         } else if (uses.has(node.pointer + '/expressions/' + index)) {
           const summary = authoredRuleSummary(rule, editor, node);
-          references.push({ text: [summary.lead, summary.source, summary.end].join('').trim() + ' · ' + String(rule['name']) });
+          references.push({
+            text: [summary.lead, summary.source, summary.end].join('').trim() + ' · ' + String(rule['name']),
+          });
         }
       }
       for (const validator of definition.model?.config?.validators ?? []) {
@@ -865,15 +1113,30 @@ export class FormConfigArrangementDialog implements OnDestroy {
         const predicates = requiredPredicates(before);
         if (!predicates?.some(predicate => keys.has(json(predicate.sourcePath)))) continue;
         references.push({
-          text: location + ' · Required only when ' + describeConditions(predicates.map(predicate => ({
-            path: predicate.sourcePath, comparison: predicate.operator, answer: predicate.value,
-          })), node, editor, this.choices),
+          text:
+            location +
+            ' · Required only when ' +
+            describeConditions(
+              predicates.map(predicate => ({
+                path: predicate.sourcePath,
+                comparison: predicate.operator,
+                answer: predicate.value,
+              })),
+              node,
+              editor,
+              this.choices
+            ),
           update: paths => {
             const next = predicates.map(predicate => ({
-              ...predicate, sourcePath: paths.get(json(predicate.sourcePath)) ?? predicate.sourcePath,
+              ...predicate,
+              sourcePath: paths.get(json(predicate.sourcePath)) ?? predicate.sourcePath,
             }));
-            validator.requiredWhen = (predicates.length === 1 && before && !('all' in before) ? next[0] : { all: next }) as RequiredWhen;
-            return () => { validator.requiredWhen = before; };
+            validator.requiredWhen = (
+              predicates.length === 1 && before && !('all' in before) ? next[0] : { all: next }
+            ) as RequiredWhen;
+            return () => {
+              validator.requiredWhen = before;
+            };
           },
         });
       }
@@ -881,10 +1144,21 @@ export class FormConfigArrangementDialog implements OnDestroy {
     return references;
   }
 
-  private reviewValidatorReferences(current: NonNullable<ReturnType<ArrangementContext['current']>>, projection: ReturnType<typeof project>): void {
-    const previous = new Map(current.nodes.map(node => [projection.byDefinition.get(node.definition)?.pointer, node.pointer]));
-    this.validatorReferences = formValidatorReferences(current.draft, current.nodes, projection.nodes,
-      pointer => previous.get(pointer), this.context.label, this.context.sharedFields);
+  private reviewValidatorReferences(
+    current: NonNullable<ReturnType<ArrangementContext['current']>>,
+    projection: ReturnType<typeof project>
+  ): void {
+    const previous = new Map(
+      current.nodes.map(node => [projection.byDefinition.get(node.definition)?.pointer, node.pointer])
+    );
+    this.validatorReferences = formValidatorReferences(
+      current.draft,
+      current.nodes,
+      projection.nodes,
+      pointer => previous.get(pointer),
+      this.context.label,
+      this.context.sharedFields
+    );
   }
 
   get hasBehaviourReferences(): boolean {
@@ -893,7 +1167,10 @@ export class FormConfigArrangementDialog implements OnDestroy {
 
   private checkRenamedPair(projection: ReturnType<typeof project>): void {
     const bindingFor = (version: Node) =>
-      formVisibilityBinding(version.definition, lineage(version.parent).map(item => item.definition));
+      formVisibilityBinding(
+        version.definition,
+        lineage(version.parent).map(item => item.definition)
+      );
     const versions = this.renameTogether.map(node => projection.byDefinition.get(node.definition)!);
     const edit = versions.find(version => bindingFor(version)?.mode === 'edit');
     const view = versions.find(version => bindingFor(version)?.mode === 'view');
@@ -903,7 +1180,8 @@ export class FormConfigArrangementDialog implements OnDestroy {
       const path: string[] = JSON.parse(key);
       // The renderer's get helper accepts a Lodash path. Lookup accepts one literal key.
       const template = config['template'];
-      const literal = typeof template === 'string' && /(?:\{\{\{?~?\s*|\(\s*)lookup\s+formData\s+content(?=\s|[}~)])/u.test(template);
+      const literal =
+        typeof template === 'string' && /(?:\{\{\{?~?\s*|\(\s*)lookup\s+formData\s+content(?=\s|[}~)])/u.test(template);
       const value = literal ? path[0] : path.map(part => '[' + JSON.stringify(part) + ']').join('');
       config['content'] = value;
       this.renameContent = { definition: this.renameTogether[versions.indexOf(view)].definition, value };
@@ -930,10 +1208,15 @@ export class FormConfigArrangementDialog implements OnDestroy {
     const definition = source.definition;
     const fields = this.renameTogether.flatMap(node => [node, ...flatten(node.children)]);
     const previous = this.renameTogether.map(({ definition }) => ({
-      definition, name: definition.name, replaceName: definition.overrides?.replaceName,
+      definition,
+      name: definition.name,
+      replaceName: definition.overrides?.replaceName,
     }));
     this.commit({
-      kind: 'rename', focus: definition, undoFocus: definition, undoControl: 'fc-field-name',
+      kind: 'rename',
+      focus: definition,
+      undoFocus: definition,
+      undoControl: 'fc-field-name',
       apply: () => {
         const oldPaths = fields.map(answerPath);
         for (const { definition } of previous) this.renameDefinition(definition, name);
@@ -945,7 +1228,7 @@ export class FormConfigArrangementDialog implements OnDestroy {
           const path = answerPath(node);
           if (oldPaths[index] && path) paths.set(json(oldPaths[index]), path);
         });
-        const undo = this.ruleReferences.flatMap(rule => rule.update ? [rule.update(paths)] : []);
+        const undo = this.ruleReferences.flatMap(rule => (rule.update ? [rule.update(paths)] : []));
         undo.push(applyFormValidatorReferences(current.draft, this.validatorReferences));
         return () => {
           if (viewConfig) viewConfig['content'] = previousContent;
@@ -956,7 +1239,15 @@ export class FormConfigArrangementDialog implements OnDestroy {
           undo.forEach(restore => restore());
         };
       },
-      message: (previous.length > 1 ? 'Renamed both Edit and View versions to ' : 'Renamed field to ') + name + '.' + (this.ruleReferences.some(rule => rule.update) ? (this.hasBehaviourReferences ? ' Updated its references.' : ' Updated its rule references.') : ''),
+      message:
+        (previous.length > 1 ? 'Renamed both Edit and View versions to ' : 'Renamed field to ') +
+        name +
+        '.' +
+        (this.ruleReferences.some(rule => rule.update)
+          ? this.hasBehaviourReferences
+            ? ' Updated its references.'
+            : ' Updated its rule references.'
+          : ''),
       undoMessage: 'Restored the field name and its references.',
     });
   }
@@ -980,11 +1271,16 @@ export class FormConfigArrangementDialog implements OnDestroy {
     const label = this.context.label(source);
     const count = this.descendantCount;
     this.commit({
-      kind: 'removal', focus: fallback, undoFocus: source.definition,
+      kind: 'removal',
+      focus: fallback,
+      undoFocus: source.definition,
       apply: () => {
         const undoLists = writeLists(current.draft, [{ location, items }]);
         const undoValidators = applyFormValidatorReferences(current.draft, this.validatorReferences);
-        return () => { undoValidators(); undoLists(); };
+        return () => {
+          undoValidators();
+          undoLists();
+        };
       },
       message: ['Removed ' + label + '.', ...notes].join(' '),
       undoMessage: 'Restored ' + label + (count ? ' (' + count + ')' : '') + '.',
@@ -992,7 +1288,9 @@ export class FormConfigArrangementDialog implements OnDestroy {
   }
 
   private async validate(
-    projection: ReturnType<typeof project>, affected: Array<{ definition: Definition; pointer?: string }>, generation: number
+    projection: ReturnType<typeof project>,
+    affected: Array<{ definition: Definition; pointer?: string }>,
+    generation: number
   ): Promise<boolean> {
     this.waiting = true;
     this.error = '';
@@ -1037,12 +1335,17 @@ export class FormConfigArrangementDialog implements OnDestroy {
 
   wrapTab(event: KeyboardEvent): void {
     if (event.key !== 'Tab') return;
-    const controls = Array.from(this.modal.nativeElement.querySelectorAll<HTMLElement>(
-      'button:enabled, input:enabled, select:enabled, textarea:enabled, summary, a[href], [tabindex="0"]',
-    )).filter(control => {
+    const controls = Array.from(
+      this.modal.nativeElement.querySelectorAll<HTMLElement>(
+        'button:enabled, input:enabled, select:enabled, textarea:enabled, summary, a[href], [tabindex="0"]'
+      )
+    ).filter(control => {
       const disclosure = control.closest('details:not([open])');
-      return control.tabIndex >= 0 && control.getClientRects().length > 0 &&
-        (!disclosure || control === disclosure.querySelector(':scope > summary'));
+      return (
+        control.tabIndex >= 0 &&
+        control.getClientRects().length > 0 &&
+        (!disclosure || control === disclosure.querySelector(':scope > summary'))
+      );
     });
     const boundary = event.shiftKey ? controls[0] : controls.at(-1);
     if (event.target === boundary || !controls.includes(event.target as HTMLElement)) {

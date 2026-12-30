@@ -5,7 +5,13 @@ import { ruleValueKind, type RuleValueKind } from '@researchdatabox/sails-ng-com
 import type { Node } from './form-config-draft';
 import type { FormConfigEditorComponent } from './form-config-editor.component';
 import { FormConfigRuleChoices } from './form-config-rule-choices';
-import { readLiteral, readMapping, writeMapping, type AnswerValue, type ValueMode } from './form-config-behaviour-pipeline';
+import {
+  readLiteral,
+  readMapping,
+  writeMapping,
+  type AnswerValue,
+  type ValueMode,
+} from './form-config-behaviour-pipeline';
 
 type Editor = Pick<FormConfigEditorComponent, 'catalog' | 'choiceOptions' | 'choiceLabel' | 'choiceStoredCode'>;
 
@@ -31,7 +37,9 @@ export class FormConfigBehaviourValue {
   @Output() mappingConverted = new EventEmitter<void>();
   private readonly choices = inject(FormConfigRuleChoices);
 
-  get kind(): RuleValueKind | undefined { return ruleValueKind(this.field?.definition); }
+  get kind(): RuleValueKind | undefined {
+    return ruleValueKind(this.field?.definition);
+  }
   get mode(): ValueMode {
     if (this.formula === undefined) return 'pipeline';
     if (readLiteral(this.formula) !== undefined) return 'literal';
@@ -39,53 +47,84 @@ export class FormConfigBehaviourValue {
   }
   get inputType(): string {
     switch (this.kind) {
-      case 'number': return 'number';
-      case 'date': return 'date';
-      default: return 'text';
+      case 'number':
+        return 'number';
+      case 'date':
+        return 'date';
+      default:
+        return 'text';
     }
   }
   get defaultValue(): AnswerValue {
     switch (this.kind) {
-      case 'boolean': return false;
-      case 'number': return 0;
-      case 'code-list': return [];
-      default: return '';
+      case 'boolean':
+        return false;
+      case 'number':
+        return 0;
+      case 'code-list':
+        return [];
+      default:
+        return '';
     }
   }
-  get answer(): AnswerValue | undefined { return readLiteral(this.formula); }
-  get mapping() { return readMapping(this.formula); }
-  get sourceKind() { return ruleValueKind(this.source?.definition); }
+  get answer(): AnswerValue | undefined {
+    return readLiteral(this.formula);
+  }
+  get mapping() {
+    return readMapping(this.formula);
+  }
+  get sourceKind() {
+    return ruleValueKind(this.source?.definition);
+  }
 
   get canMap(): boolean {
-    return !!this.source && this.sourceKind !== 'tree' && this.pipelineKind === this.sourceKind &&
-      this.sourceChoices.length > 0;
+    return (
+      !!this.source &&
+      this.sourceKind !== 'tree' &&
+      this.pipelineKind === this.sourceKind &&
+      this.sourceChoices.length > 0
+    );
   }
   get sourceChoices() {
     return this.choices.choices(this.source?.definition, this.editor).filter(choice => !choice.disabled);
   }
-  get literalAllowed(): boolean { return !!this.kind && this.kind !== 'tree'; }
-  get canPass(): boolean { return !this.pipelineKind || this.kind === this.pipelineKind; }
+  get literalAllowed(): boolean {
+    return !!this.kind && this.kind !== 'tree';
+  }
+  get canPass(): boolean {
+    return !this.pipelineKind || this.kind === this.pipelineKind;
+  }
 
   options(value?: AnswerValue) {
-    const options = this.choices.choices(this.field?.definition, this.editor, typeof value === 'string' && value !== '' ? value : undefined);
+    const options = this.choices.choices(
+      this.field?.definition,
+      this.editor,
+      typeof value === 'string' && value !== '' ? value : undefined
+    );
     if (!Array.isArray(value)) return options;
     const retired = value.filter(code => !options.some(option => option.code === code));
     return [...options, ...retired.map(code => ({ code, label: code + ' (previously authored)', disabled: true }))];
   }
 
   choiceName(code: string | boolean | number): string {
-    return this.choices.choices(this.source?.definition, this.editor, code).find(choice => choice.code === code)?.label ?? String(code) + ' (previously authored)';
+    return (
+      this.choices.choices(this.source?.definition, this.editor, code).find(choice => choice.code === code)?.label ??
+      String(code) + ' (previously authored)'
+    );
   }
 
   changeMode(mode: ValueMode): void {
     if (mode === 'pipeline') this.formulaChange.emit(undefined);
     if (mode === 'literal') this.changeLiteral(this.defaultValue);
     if (mode === 'formula') this.formulaChange.emit('value');
-    if (mode === 'mapping' && this.canMap) this.formulaChange.emit(writeMapping({
-      entries: this.sourceChoices.map(({ code }) => ({ code, value: this.defaultValue })),
-      fallback: this.defaultValue,
-      ...(this.sourceKind === 'code-list' && { multiple: true }),
-    }));
+    if (mode === 'mapping' && this.canMap)
+      this.formulaChange.emit(
+        writeMapping({
+          entries: this.sourceChoices.map(({ code }) => ({ code, value: this.defaultValue })),
+          fallback: this.defaultValue,
+          ...(this.sourceKind === 'code-list' && { multiple: true }),
+        })
+      );
   }
 
   useCheckedChoices(): void {

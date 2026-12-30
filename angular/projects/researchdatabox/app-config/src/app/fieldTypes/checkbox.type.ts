@@ -7,12 +7,19 @@ import { FieldType, FieldTypeConfig } from '@ngx-formly/core';
     <div class="app-config-checkbox form-check" [class.form-switch]="props['switch']">
       <label [attr.for]="id" class="app-config-checkbox-label">
         <input
-          type="checkbox" class="form-check-input" [attr.role]="props['switch'] ? 'switch' : null"
+          type="checkbox"
+          class="form-check-input"
+          [attr.role]="props['switch'] ? 'switch' : null"
           [id]="id"
           [attr.aria-label]="props['switch'] ? switchLabel : null"
           [formControl]="formControl"
-          [formlyAttributes]="field">
-        <span>{{ props['switch'] ? ((formControl.value ? 'admin-config-on' : 'admin-config-off') | i18next) : (props.label || field.key) }}</span>
+          [formlyAttributes]="field"
+        />
+        <span>{{
+          props['switch']
+            ? ((formControl.value ? 'admin-config-on' : 'admin-config-off') | i18next)
+            : props.label || field.key
+        }}</span>
         @if (props.required && !props['switch']) {
           <span class="app-config-checkbox-required">*</span>
         }
@@ -43,6 +50,8 @@ export class CheckboxTypeComponent extends FieldType<FieldTypeConfig> {
     }
     // Array templates are decorated before Formly gives their rows concrete indices.
     return String(this.props['switchLabel'] || this.props.label || this.field.key)
-      .replace(/\*/g, () => String(positions.shift() ?? '')).replace(/\s+/g, ' ').trim();
+      .replace(/\*/g, () => String(positions.shift() ?? ''))
+      .replace(/\s+/g, ' ')
+      .trim();
   }
 }

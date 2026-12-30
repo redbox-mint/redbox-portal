@@ -15,6 +15,8 @@ describe('Figshare crosswalk delete focus', () => {
       component.cancelDelete();
       tick();
       expect(document.activeElement).toBe(menu.querySelector('summary'));
-    } finally { menu.remove(); }
+    } finally {
+      menu.remove();
+    }
   }));
 });

@@ -5,16 +5,18 @@ describe('form config drafts', () => {
     const original: Draft = {
       name: 'dataset',
       componentDefinitions: [{ name: 'title', component: { class: 'SimpleInputComponent' } }],
-      behaviours: [{
-        name: 'fill-title',
-        enabled: false,
-        runOnFormReady: true,
-        debounceMs: 125,
-        condition: '/parent::field.value.changed',
-        processors: [{ type: 'jsonataTransform', config: { template: 'value' } }],
-        actions: [{ type: 'setValue', config: { fieldPath: '/title' } }],
-        onError: [{ type: 'setValue', config: { fieldPath: '/title', valueTemplate: '""' } }],
-      }],
+      behaviours: [
+        {
+          name: 'fill-title',
+          enabled: false,
+          runOnFormReady: true,
+          debounceMs: 125,
+          condition: '/parent::field.value.changed',
+          processors: [{ type: 'jsonataTransform', config: { template: 'value' } }],
+          actions: [{ type: 'setValue', config: { fieldPath: '/title' } }],
+          onError: [{ type: 'setValue', config: { fieldPath: '/title', valueTemplate: '""' } }],
+        },
+      ],
       serverSyncOnSave: 'preserveLocalEdits',
       debugValue: false,
     };
@@ -31,20 +33,34 @@ describe('form config drafts', () => {
     const draft = parseDraft({
       name: 'dataset',
       validationOperations: { submit: { enabledValidationGroups: ['submit'] } },
-      behaviours: [{
-        name: 'set-groups',
-        condition: '/parent::field.value.changed',
-        actions: [{ type: 'setUIProperty', config: { target: 'form.enabledValidationGroups', value: { include: ['pending'] } } }],
-      }],
-      componentDefinitions: [{
-        name: 'title',
-        component: { class: 'SimpleInputComponent' },
-        model: { class: 'SimpleInputModel', config: { validators: [{ class: 'required', groups: { exclude: ['optional'] } }] } },
-        expressions: [{ config: { target: 'form.enabledValidationGroups', template: '{ "include": ["ready"] }' } }],
-      }],
+      behaviours: [
+        {
+          name: 'set-groups',
+          condition: '/parent::field.value.changed',
+          actions: [
+            {
+              type: 'setUIProperty',
+              config: { target: 'form.enabledValidationGroups', value: { include: ['pending'] } },
+            },
+          ],
+        },
+      ],
+      componentDefinitions: [
+        {
+          name: 'title',
+          component: { class: 'SimpleInputComponent' },
+          model: {
+            class: 'SimpleInputModel',
+            config: { validators: [{ class: 'required', groups: { exclude: ['optional'] } }] },
+          },
+          expressions: [{ config: { target: 'form.enabledValidationGroups', template: '{ "include": ["ready"] }' } }],
+        },
+      ],
     })!;
     expect(validationGroupReference(draft, 'submit')).toBe('/validationOperations/submit/enabledValidationGroups');
-    expect(validationGroupReference(draft, 'optional')).toBe('/componentDefinitions/0/model/config/validators/0/groups');
+    expect(validationGroupReference(draft, 'optional')).toBe(
+      '/componentDefinitions/0/model/config/validators/0/groups'
+    );
     expect(validationGroupReference(draft, 'ready')).toBe('/componentDefinitions/0/expressions/0/config');
     expect(validationGroupReference(draft, 'pending')).toBe('/behaviours/0/actions/0/config');
     expect(validationGroupReference(draft, 'unused')).toBeUndefined();

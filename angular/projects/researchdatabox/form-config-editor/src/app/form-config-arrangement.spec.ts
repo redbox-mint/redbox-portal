@@ -1,14 +1,33 @@
 import { componentCreation, createFormDefinition, validFormFieldName } from '@researchdatabox/sails-ng-common';
 import type { ComponentCatalogItem } from './form-config-api.service';
 import {
-  behaviourComponentPath, behaviourRelocations, bindingCollision, changedAnswerPath, checkMove, emptiesGroup, inside, moveChanges, nameBase, paths, project, writeLists,
+  behaviourComponentPath,
+  behaviourRelocations,
+  bindingCollision,
+  changedAnswerPath,
+  checkMove,
+  emptiesGroup,
+  inside,
+  moveChanges,
+  nameBase,
+  paths,
+  project,
+  writeLists,
 } from './form-config-arrangement';
 import { flatten, outline, type Definition, type Draft } from './form-config-draft';
 
 function catalogItem(componentClass: string, modelClass?: string, layoutClass?: string): ComponentCatalogItem {
   return {
-    componentClass, modelClass, layoutClass, palette: componentCreation[componentClass],
-    category: '', configKeys: [], description: '', displayName: '', defaultConfig: {}, allowedInSlots: [],
+    componentClass,
+    modelClass,
+    layoutClass,
+    palette: componentCreation[componentClass],
+    category: '',
+    configKeys: [],
+    description: '',
+    displayName: '',
+    defaultConfig: {},
+    allowedInSlots: [],
     allowedModels: [],
   };
 }
@@ -20,10 +39,15 @@ const accordion = catalogItem('AccordionComponent', undefined, 'AccordionLayout'
 const panel = catalogItem('AccordionPanelComponent', undefined, 'AccordionPanelLayout');
 const content = catalogItem('ContentComponent');
 const catalog = [text, tabs, tab, accordion, panel, content];
-const field = (name: string, more: Partial<Definition> = {}): Definition =>
-  ({ name, component: { class: text.componentClass }, ...more });
-const container = (name: string, componentClass: string, children: Definition[]): Definition =>
-  ({ name, component: { class: componentClass, config: { componentDefinitions: children } } });
+const field = (name: string, more: Partial<Definition> = {}): Definition => ({
+  name,
+  component: { class: text.componentClass },
+  ...more,
+});
+const container = (name: string, componentClass: string, children: Definition[]): Definition => ({
+  name,
+  component: { class: componentClass, config: { componentDefinitions: children } },
+});
 
 describe('form arrangement', () => {
   it('reports changed group paths, rejects collisions and detects an emptied group', () => {
@@ -58,20 +82,34 @@ describe('form arrangement', () => {
 
   it('updates a proven behaviour reference with the same arrangement Undo and preserves opaque formulas', () => {
     const draft: Draft = {
-      name: 'test', componentDefinitions: [field('source')],
+      name: 'test',
+      componentDefinitions: [field('source')],
       behaviours: [{ name: 'Use source', condition: '/source::field.value.changed', actions: [] }],
     };
     const nodes = outline(draft.componentDefinitions);
     const [source] = nodes;
     const index = {
       sources: { [source.pointer]: { event: '/source', layout: '/source-layout' } },
-      uses: {}, unresolved: 0,
-      behaviours: { unresolved: true, uses: { [source.pointer]: [{
-        pointer: '/behaviours/0/condition', relation: 'Starts here', name: 'Use source', paused: false, fallback: false,
-      }] } },
+      uses: {},
+      unresolved: 0,
+      behaviours: {
+        unresolved: true,
+        uses: {
+          [source.pointer]: [
+            {
+              pointer: '/behaviours/0/condition',
+              relation: 'Starts here',
+              name: 'Use source',
+              paused: false,
+              fallback: false,
+            },
+          ],
+        },
+      },
     };
-    const [reference] = behaviourRelocations(draft, index, nodes, nodes,
-      node => behaviourComponentPath(node, { definition: source.definition, name: 'renamed' }));
+    const [reference] = behaviourRelocations(draft, index, nodes, nodes, node =>
+      behaviourComponentPath(node, { definition: source.definition, name: 'renamed' })
+    );
     const undo = reference.update!();
     expect(draft.behaviours![0].condition).toBe('/renamed::field.value.changed');
     undo();
@@ -80,7 +118,10 @@ describe('form arrangement', () => {
   });
 
   it('uses separate starter objects and escapes instruction text before rendering', () => {
-    for (const [parent, child, slot] of [[tabs, tab, 'tabs'], [accordion, panel, 'panels']] as const) {
+    for (const [parent, child, slot] of [
+      [tabs, tab, 'tabs'],
+      [accordion, panel, 'panels'],
+    ] as const) {
       const definition = createFormDefinition(catalog, parent, 'parent', '@section-label');
       const children = definition.component.config[slot] as Definition[];
       expect(children[0]).toEqual({
@@ -90,8 +131,9 @@ describe('form arrangement', () => {
       });
       expect(createFormDefinition(catalog, parent, 'another', 'Label').component.config[slot]).not.toBe(children);
     }
-    expect(createFormDefinition(catalog, content, 'help', 'Instructions', '<b>Plain & safe</b>').component.config['content'])
-      .toBe('&lt;b&gt;Plain &amp; safe&lt;/b&gt;');
+    expect(
+      createFormDefinition(catalog, content, 'help', 'Instructions', '<b>Plain & safe</b>').component.config['content']
+    ).toBe('&lt;b&gt;Plain &amp; safe&lt;/b&gt;');
   });
 
   it('preserves a same-answer pair across layout lists and undoes the whole operation in the original arrays', () => {
@@ -126,7 +168,8 @@ describe('form arrangement', () => {
     const group = container('group', 'GroupComponent', []);
     const item = container('', 'GroupComponent', []);
     const repeatable: Definition = {
-      name: 'list', component: { class: 'RepeatableComponent', config: { elementTemplate: item } },
+      name: 'list',
+      component: { class: 'RepeatableComponent', config: { elementTemplate: item } },
       model: { class: 'RepeatableModel' },
     };
     const draft: Draft = { name: 'form', componentDefinitions: [source, target, group, repeatable] };
@@ -136,7 +179,9 @@ describe('form arrangement', () => {
     expect(bindingCollision(draft, nodes, inside(nodes[3])!, existing, catalog)).toBeFalse();
     for (const node of [nodes[3], nodes[5]]) {
       const changes = moveChanges(draft, [nodes[0]], inside(node)!)!;
-      expect(checkMove(nodes, [nodes[0]], project(draft, nodes, changes), catalog)).toContain('Changes where answers are stored');
+      expect(checkMove(nodes, [nodes[0]], project(draft, nodes, changes), catalog)).toContain(
+        'Changes where answers are stored'
+      );
     }
     expect(moveChanges(draft, [nodes[3]], inside(nodes[3])!)).toBeUndefined();
     expect(draft.componentDefinitions[0]).toBe(source);
@@ -151,15 +196,18 @@ describe('form arrangement', () => {
     const moved = project(draft, nodes, moveChanges(draft, [nodes[0]], inside(nodes[1])!)!);
     expect(checkMove(nodes, [nodes[0]], moved, catalog)).toBe('This component would be unavailable in View.');
     delete group.constraints;
-    expect(checkMove(nodes, [nodes[0]], project(draft, nodes, moveChanges(draft, [nodes[0]], inside(nodes[1])!)!), catalog))
-      .toBe('Changes where answers are stored.');
+    expect(
+      checkMove(nodes, [nodes[0]], project(draft, nodes, moveChanges(draft, [nodes[0]], inside(nodes[1])!)!), catalog)
+    ).toBe('Changes where answers are stored.');
   });
 
   it('distinguishes sibling-name collisions from overlapping answer paths', () => {
     const source = field('answer');
     const matching = field('answer');
     const target = container('target', 'TabContentComponent', [matching]);
-    const elsewhere = container('elsewhere', 'TabContentComponent', [field('different', { overrides: { replaceName: 'answer' } })]);
+    const elsewhere = container('elsewhere', 'TabContentComponent', [
+      field('different', { overrides: { replaceName: 'answer' } }),
+    ]);
     const draft: Draft = { name: 'form', componentDefinitions: [source, target, elsewhere] };
     const check = () => {
       const nodes = flatten(outline(draft.componentDefinitions));
@@ -179,7 +227,8 @@ describe('form arrangement', () => {
     delete target.constraints;
     const nodes = flatten(outline(draft.componentDefinitions));
     const changes = moveChanges(draft, [nodes[1]], inside(nodes[2])!)!;
-    expect(checkMove(nodes, [nodes[1]], project(draft, nodes, changes), catalog))
-      .toBe('An existing field already uses this answer path in the same form mode.');
+    expect(checkMove(nodes, [nodes[1]], project(draft, nodes, changes), catalog)).toBe(
+      'An existing field already uses this answer path in the same form mode.'
+    );
   });
 });

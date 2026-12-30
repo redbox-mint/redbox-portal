@@ -172,18 +172,33 @@ describe('NqListComponent', () => {
     component.brandingAndPortalUrl = '/brand/portal';
     const graphql = { source: 'graphql' as const, graphql: { document: '{ health }', variables: {}, resultPath: [] } };
     const linked = {
-      id: 'a'.repeat(24), name: 'Research plans', revision: 3, publishedRevision: 2, mode: 'visual' as const,
-      missing: false, changedSincePublished: true, recordType: 'rdmp', recordTypeLabel: null, updatedAt: null, updatedBy: null,
+      id: 'a'.repeat(24),
+      name: 'Research plans',
+      revision: 3,
+      publishedRevision: 2,
+      mode: 'visual' as const,
+      missing: false,
+      changedSincePublished: true,
+      recordType: 'rdmp',
+      recordTypeLabel: null,
+      updatedAt: null,
+      updatedBy: null,
     };
     component.queries = [
       { ...graphql, name: 'linked', sourceSavedQuery: linked },
-      { ...graphql, name: 'missing', sourceSavedQuery: { ...linked, missing: true, name: null, changedSincePublished: false } },
+      {
+        ...graphql,
+        name: 'missing',
+        sourceSavedQuery: { ...linked, missing: true, name: null, changedSincePublished: false },
+      },
       { ...graphql, name: 'handwritten' },
       { name: 'database', collectionName: 'user', mongoQuery: {}, queryParams: {}, resultObjectMapping: {} },
     ];
     fixture.detectChanges();
     const rows = fixture.nativeElement.querySelectorAll('tbody tr') as NodeListOf<HTMLTableRowElement>;
-    expect(rows[0].cells[2].querySelector('a')!.getAttribute('href')).toBe('/brand/portal/admin/data-grids#grid=' + linked.id);
+    expect(rows[0].cells[2].querySelector('a')!.getAttribute('href')).toBe(
+      '/brand/portal/admin/data-grids#grid=' + linked.id
+    );
     expect(rows[0].cells[2].textContent).toContain('Research plans');
     expect(rows[0].cells[2].textContent).toContain('nq-ux-source-changed');
     expect(rows[1].cells[2].querySelector('a')).toBeNull();
@@ -194,13 +209,23 @@ describe('NqListComponent', () => {
   });
 
   it('counts only caller bindings and configured mappings on GraphQL queries', () => {
-    component.queries = [{
-      name: 'graphql', source: 'graphql', graphql: {
-        document: 'query Q($term:String){ health }', resultPath: [], mappings: { title: ['title'] },
-        variables: { term: { ownership: 'consumer', parameter: 'search', inputType: 'String', required: false },
-          type: { ownership: 'fixed', value: 'rdmp' }, skipped: { ownership: 'omitted' } },
+    component.queries = [
+      {
+        name: 'graphql',
+        source: 'graphql',
+        graphql: {
+          document: 'query Q($term:String){ health }',
+          resultPath: [],
+          mappings: { title: ['title'] },
+          variables: {
+            term: { ownership: 'consumer', parameter: 'search', inputType: 'String', required: false },
+            type: { ownership: 'fixed', value: 'rdmp' },
+            skipped: { ownership: 'omitted' },
+          },
+        },
       },
-    }, { name: 'bare', source: 'graphql', graphql: { document: '{ health }', variables: {}, resultPath: [] } }];
+      { name: 'bare', source: 'graphql', graphql: { document: '{ health }', variables: {}, resultPath: [] } },
+    ];
     fixture.detectChanges();
     const rows = fixture.nativeElement.querySelectorAll('tbody tr') as NodeListOf<HTMLTableRowElement>;
     expect(rows[0].cells[4].textContent!.trim()).toBe('1');

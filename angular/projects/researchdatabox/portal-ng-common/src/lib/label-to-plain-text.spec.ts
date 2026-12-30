@@ -3,20 +3,20 @@ import { PlainTextLabelPipe } from './plain-text-label.pipe';
 
 describe('labelToPlainText', () => {
   it('extracts link text without exposing markup or link attributes', () => {
-    expect(labelToPlainText('See the <a href="https://example.org" target="_blank" rel="noopener">DFAT</a> website?'))
-      .toBe('See the DFAT website?');
+    expect(
+      labelToPlainText('See the <a href="https://example.org" target="_blank" rel="noopener">DFAT</a> website?')
+    ).toBe('See the DFAT website?');
   });
 
   it('decodes entities once, including numeric and non-breaking spaces', () => {
-    expect(labelToPlainText('Research &amp; Australia&#39;s&nbsp;partners &#x2013; &lt; 5'))
-      .toBe("Research & Australia's partners – < 5");
-    expect(labelToPlainText('&lt;a href=&quot;example&quot;&gt;'))
-      .toBe('<a href="example">');
+    expect(labelToPlainText('Research &amp; Australia&#39;s&nbsp;partners &#x2013; &lt; 5')).toBe(
+      "Research & Australia's partners – < 5"
+    );
+    expect(labelToPlainText('&lt;a href=&quot;example&quot;&gt;')).toBe('<a href="example">');
   });
 
   it('collapses HTML whitespace and separates block elements and line breaks', () => {
-    expect(labelToPlainText('<p>First\n  line</p><div>Second<br>line</div>'))
-      .toBe('First line Second line');
+    expect(labelToPlainText('<p>First\n  line</p><div>Second<br>line</div>')).toBe('First line Second line');
     expect(labelToPlainText('re<strong>search</strong>')).toBe('research');
   });
 
@@ -27,8 +27,11 @@ describe('labelToPlainText', () => {
   });
 
   it('omits comments and non-visible script/style content without executing it', () => {
-    expect(labelToPlainText('Safe<!-- comment --><script>throw new Error("bad")</script><style>p { color: red }</style> label'))
-      .toBe('Safe label');
+    expect(
+      labelToPlainText(
+        'Safe<!-- comment --><script>throw new Error("bad")</script><style>p { color: red }</style> label'
+      )
+    ).toBe('Safe label');
   });
 
   it('guards environments without a DOM parser', () => {
@@ -42,7 +45,6 @@ describe('labelToPlainText', () => {
   });
 
   it('shares conversion with the template pipe', () => {
-    expect(new PlainTextLabelPipe().transform('<b>Research &amp; development</b>'))
-      .toBe('Research & development');
+    expect(new PlainTextLabelPipe().transform('<b>Research &amp; development</b>')).toBe('Research & development');
   });
 });

@@ -40,7 +40,9 @@ import { WhenPipe } from './when.pipe';
                 <td class="text-nowrap">
                   <span class="et-version fw-semibold">v{{ entry.version }}</span>
                   @if (entry.live) {
-                    <span class="badge rb-admin-badge-success et-badge et-badge-live ms-1">{{ 'email-templates-badge-live' | i18next }}</span>
+                    <span class="badge rb-admin-badge-success et-badge et-badge-live ms-1">{{
+                      'email-templates-badge-live' | i18next
+                    }}</span>
                   }
                   @if (!entry.applied) {
                     <span class="badge rb-admin-badge-danger et-badge et-badge-invalid ms-1">{{
@@ -63,26 +65,35 @@ import { WhenPipe } from './when.pipe';
                 </td>
                 <td>{{ entry.actorDisplayName || ('email-templates-unknown-actor' | i18next) }}</td>
                 <td class="text-nowrap">{{ entry.createdAt | emailWhen }}</td>
-                <td class="rb-admin-actions-col"><div class="rb-admin-row-actions">
-                  <button type="button" class="btn btn-sm btn-outline-secondary" (click)="view.emit(entry)">
-                    {{ 'email-templates-action-view' | i18next }}
-                    <span class="visually-hidden">v{{ entry.version }}</span>
-                  </button>
-                  @if (entry.event !== 'reset') {
-                    <details rbAdminOverflow class="rb-admin-overflow">
-                      <summary class="btn btn-sm rb-admin-ghost" [attr.aria-label]="'admin-more-actions' | i18next: { name: 'v' + entry.version }">⋯</summary>
-                      <div><button
-                        type="button"
-                        class="btn btn-sm btn-outline-secondary"
-                        [disabled]="!entry.applied || busy"
-                        (click)="restore.emit(entry)"
-                      >
-                        {{ 'email-templates-action-restore' | i18next }}
-                        <span class="visually-hidden">v{{ entry.version }}</span>
-                      </button></div>
-                    </details>
-                  }
-                </div></td>
+                <td class="rb-admin-actions-col">
+                  <div class="rb-admin-row-actions">
+                    <button type="button" class="btn btn-sm btn-outline-secondary" (click)="view.emit(entry)">
+                      {{ 'email-templates-action-view' | i18next }}
+                      <span class="visually-hidden">v{{ entry.version }}</span>
+                    </button>
+                    @if (entry.event !== 'reset') {
+                      <details rbAdminOverflow class="rb-admin-overflow">
+                        <summary
+                          class="btn btn-sm rb-admin-ghost"
+                          [attr.aria-label]="'admin-more-actions' | i18next: { name: 'v' + entry.version }"
+                        >
+                          ⋯
+                        </summary>
+                        <div>
+                          <button
+                            type="button"
+                            class="btn btn-sm btn-outline-secondary"
+                            [disabled]="!entry.applied || busy"
+                            (click)="restore.emit(entry)"
+                          >
+                            {{ 'email-templates-action-restore' | i18next }}
+                            <span class="visually-hidden">v{{ entry.version }}</span>
+                          </button>
+                        </div>
+                      </details>
+                    }
+                  </div>
+                </td>
               </tr>
             } @empty {
               <tr>
