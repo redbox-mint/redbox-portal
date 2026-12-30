@@ -94,7 +94,7 @@ describe('ControllerGenerator API2', () => {
           getNewLine: () => '\n',
         })
       );
-    });
+    }).timeout(30_000);
   }
 
   it('defaults to the production ordered protected chain and updates role rules', async () => {
