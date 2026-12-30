@@ -788,7 +788,7 @@ describe('Report authoring assistance', () => {
     assert.equal(query.callCount, 2);
     for (const { args } of query.getCalls()) {
       assert.equal(args[5], caller.user);
-      assert.deepEqual(args[0], { ...saved, sort: [{ 'metadata.title': 'ASC' }] });
+      assert.deepEqual(args[0], Object.assign({}, saved, { sort: [{ 'metadata.title': 'ASC' }] }));
     }
     assert.deepEqual(saved.sort, []);
   });

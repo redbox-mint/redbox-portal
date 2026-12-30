@@ -118,15 +118,17 @@ describe('GraphQL renderer and query bounds', () => {
         matrix: [['yes', null], null, ['last']],
       },
     });
+    const byPath = (left: readonly (string | number)[] | undefined, right: readonly (string | number)[] | undefined) =>
+      JSON.stringify(left ?? []).localeCompare(JSON.stringify(right ?? []));
     assert.deepEqual(
-      result.errors?.map(error => error.path).sort(),
+      result.errors?.map(error => error.path).toSorted(byPath),
       [
         ['metadata', 'tags', 1],
         ['metadata', 'rows', 0, 'details'],
         ['metadata', 'rows', 1],
         ['metadata', 'matrix', 0, 1],
         ['metadata', 'matrix', 1],
-      ].sort()
+      ].toSorted(byPath)
     );
     assert.ok(result.errors?.every(error => error.extensions.code === 'HISTORICAL_VALUE_TYPE'));
     assert.ok(result.errors?.every(error => error.message === 'Stored value does not match the current field type.'));

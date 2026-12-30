@@ -1,3 +1,4 @@
+import { BrandingModel } from '../../src/model/storage/BrandingModel.js';
 import assert from 'node:assert/strict';
 import sinon from 'sinon';
 import { of } from 'rxjs';
@@ -379,7 +380,10 @@ describe('GraphQL named query execution boundary', () => {
       await assert.rejects(run(definition(), {}, 0, 25, scope), code('GRAPHQL_CONTEXT_REQUIRED'));
     }
     await assert.rejects(
-      run(definition(), {}, 0, 25, { ...gridCaller, brand: { ...gridCaller.brand, name: 'foreign' } }),
+      run(definition(), {}, 0, 25, {
+        ...gridCaller,
+        brand: Object.assign(new BrandingModel(), gridCaller.brand, { name: 'foreign' }),
+      }),
       code('GRAPHQL_CONTEXT_REQUIRED')
     );
     const query = namedQueryFixture({ recordGraphql: { ...engine, getBootstrapReadSchema: sinon.stub() } });

@@ -1,3 +1,4 @@
+import { BrandingModel } from '../../src/model/storage/BrandingModel.js';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { GraphQLError } from 'graphql';
@@ -28,11 +29,10 @@ for (const [backend, url] of [
     const brandId = randomUUID();
     const caller = {
       ...gridCaller,
-      brand: {
-        ...gridCaller.brand,
+      brand: Object.assign(new BrandingModel(), gridCaller.brand, {
         id: brandId,
         roles: [role('first', 'Editor'), role('second', 'Editor'), role('third', '7')],
-      },
+      }),
       roles: [{ id: 'first' }, { id: 'third' }],
     };
     const contracts = gridContracts().map(contract => {

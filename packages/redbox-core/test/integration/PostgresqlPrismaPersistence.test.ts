@@ -126,7 +126,7 @@ describe('Prisma PostgreSQL persistence', function () {
       });
       const change = (name: string) =>
         records.where({ id, revision: 1 }).updateAndCount({ revision: 2, metadata: { name } });
-      const results = (await Promise.all([change('first'), change('second')])).sort();
+      const results = (await Promise.all([change('first'), change('second')])).toSorted((a, b) => a - b);
       assert.deepEqual(results, [0, 1]);
       const stored = await records.where({ redboxOid: oid }).first();
       assert.equal(stored?.revision, 2);
@@ -330,7 +330,9 @@ describe('Prisma PostgreSQL persistence', function () {
       log: nothingLogger,
       getBrand: () => brand,
       getBrandById: () => brand,
-      reloadResources: id => { reloads.push(id); },
+      reloadResources: id => {
+        reloads.push(id);
+      },
     });
     const target = [brand, 'zz', 'translation'] as const;
     try {
@@ -339,7 +341,9 @@ describe('Prisma PostgreSQL persistence', function () {
       assert.equal(before.length, 2);
       reloads.length = 0;
       assert.deepEqual(await entries.updateDisplayName(...target, 'Renamed'), {
-        locale: 'zz', namespace: 'translation', displayName: 'Renamed',
+        locale: 'zz',
+        namespace: 'translation',
+        displayName: 'Renamed',
       });
       assert.deepEqual(await entries.listEntries(...target), before);
       assert.deepEqual(reloads, []);
@@ -353,7 +357,10 @@ describe('Prisma PostgreSQL persistence', function () {
       assert.deepEqual(await entries.exportBundle(...target), { label: 'Changed', 'label.help': 'Help' });
       await assert.rejects(entries.applyImport(...target, json, false, preview.previewToken), { status: 409 });
       assert(await entries.revertEntry(...target, 'menu-admin'));
-      assert.equal((await entries.editorEntries(...target))?.find(row => row.key === 'menu-admin')?.provenance, 'default');
+      assert.equal(
+        (await entries.editorEntries(...target))?.find(row => row.key === 'menu-admin')?.provenance,
+        'default'
+      );
       assert.equal((await entries.getBundle(...target))?.displayName, 'Renamed');
     } finally {
       const pool = postgresqlDatabase(app, url!);
@@ -379,7 +386,10 @@ describe('Prisma PostgreSQL persistence', function () {
         dashboards.compareAndSwap(brand, 0, { revision: 1, configData }),
         dashboards.compareAndSwap(brand, 0, { revision: 1, configData }),
       ]);
-      assert.deepEqual(contenders.sort(), [false, true]);
+      assert.deepEqual(
+        contenders.toSorted((a, b) => Number(a) - Number(b)),
+        [false, true]
+      );
 
       await translations.addEntries([
         { branding: brand, locale: 'en', key: 'test[.a', value: 'A' },
@@ -482,14 +492,15 @@ describe('Prisma PostgreSQL persistence', function () {
     }
   });
 
-  it('scopes and atomically claims Figshare reviews in PostgreSQL',async()=>{
+  it('scopes and atomically claims Figshare reviews in PostgreSQL', async () => {
     await initializeFigsharePersistence(app);
-    const oid=randomUUID();
-    const pool=postgresqlDatabase(app,url!);
-    try{ await verifyFigshareReview(getFigshareSyncRepository(app),oid,'brand-1'); }
-    finally {
-      await pool.query('DELETE FROM redbox.figshareadminpreview WHERE oid = $1',[oid]);
-      await pool.query('DELETE FROM redbox.figsharesync WHERE oid = $1',[oid]);
+    const oid = randomUUID();
+    const pool = postgresqlDatabase(app, url!);
+    try {
+      await verifyFigshareReview(getFigshareSyncRepository(app), oid, 'brand-1');
+    } finally {
+      await pool.query('DELETE FROM redbox.figshareadminpreview WHERE oid = $1', [oid]);
+      await pool.query('DELETE FROM redbox.figsharesync WHERE oid = $1', [oid]);
     }
   });
   it('qualifies PostgreSQL harvest counters, SIEM leases and Figshare revision fences', async () => {

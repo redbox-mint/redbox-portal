@@ -44,11 +44,11 @@ describe('FM-025 production identity/administration scope and bindings', () => {
     });
     const factories = Object.values(controllers).filter(value => typeof value === 'object' && 'actions' in value);
     assert.deepEqual(
-      [...selected].sort(),
+      [...selected].toSorted((a: string, b: string) => a.localeCompare(b)),
       [
         ...rows.map((row: { name: string }) => row.name),
         ...added.map(route => coreRouteName(route.method, route.path)),
-      ].sort()
+      ].toSorted((a: string, b: string) => a.localeCompare(b))
     );
     for (const route of adminUsersApiRoutes) {
       assert(identityAdministrationDeclarations.includes(route));

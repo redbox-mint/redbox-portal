@@ -1,3 +1,6 @@
+import { UserModel } from '../../src/model/storage/UserModel.js';
+import { RoleModel } from '../../src/model/storage/RoleModel.js';
+import { BrandingModel } from '../../src/model/storage/BrandingModel.js';
 import { expect } from 'chai';
 import sinon from 'sinon';
 import {
@@ -53,7 +56,9 @@ describe('Reporting authorization and validation', () => {
     );
     expect(recordSolrAuthorization(brand, 'alice', [role])).to.include('authorization_viewRoles:("Reporter")');
     expect(recordRoleNames(brand, [{ id: 'foreign-role', name: 'Reporter' }])).to.deep.equal([]);
-    const duplicate = { ...brand, roles: [role, { ...role, id: 'duplicate-reporter' }] };
+    const duplicate = Object.assign(new BrandingModel(), brand, {
+      roles: [role, Object.assign(new RoleModel(), role, { id: 'duplicate-reporter' })],
+    });
     expect(recordRoleNames(duplicate, [{ id: 'duplicate-reporter', name: 'Reporter' }])).to.deep.equal([]);
   });
   it('requires a valid principal at the pipeline boundary and puts branding/record authorization first', async () => {
@@ -71,10 +76,17 @@ describe('Reporting authorization and validation', () => {
         ),
       'AUTHENTICATION_REQUIRED'
     );
-    await bad(() => registry({ ...principal, user: { ...user, loginDisabled: true } }), 'AUTHENTICATION_REQUIRED');
+    await bad(
+      () => registry({ ...principal, user: Object.assign(new UserModel(), user, { loginDisabled: true }) }),
+      'AUTHENTICATION_REQUIRED'
+    );
     await bad(() => registry({ ...principal, roles: [brand.roles[1]] }), 'AUTHENTICATION_REQUIRED');
     await bad(
-      () => registry({ ...principal, user: { ...user, username: { $ne: null } } } as unknown as typeof principal),
+      () =>
+        registry({
+          ...principal,
+          user: Object.assign(new UserModel(), user, { username: { $ne: null } }),
+        } as unknown as typeof principal),
       'AUTHENTICATION_REQUIRED'
     );
   });
@@ -122,7 +134,7 @@ describe('Reporting authorization and validation', () => {
         { operation: 'count', recordType: 'rdmp', filters: [{ field: 'faculty', operator: 'eq', value: '$where' }] },
         fields
       )
-    ).to.be.ok;
+    ).to.have.property('operation', 'count');
   });
   it('rejects invalid/reversed/overlong dates and supports explicit timezone instants', async () => {
     const fields = await registry();

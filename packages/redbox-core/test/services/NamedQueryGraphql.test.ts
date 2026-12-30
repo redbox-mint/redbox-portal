@@ -330,7 +330,9 @@ describe('GraphQL named query validation and binding', () => {
     const types = buildSchema('type Query { x(a: [[Int!]!]): Int }').getQueryType()!.getFields().x.args[0].type;
     assert.deepEqual(convertGraphqlInput(types, [['0', '2']], 'value'), [[0, 2]]);
     assert.throws(() => convertGraphqlInput(types, [[null]], 'value'), GraphqlNamedQueryInputError);
-    assert.throws(() => convertGraphqlInput(types, [new Array(1)], 'value'), GraphqlNamedQueryInputError);
+    const sparse: unknown[] = [];
+    sparse.length = 1;
+    assert.throws(() => convertGraphqlInput(types, [sparse], 'value'), GraphqlNamedQueryInputError);
     const nullable = buildSchema('type Query { x(a: [Int]): Int }').getQueryType()!.getFields().x.args[0].type;
     assert.deepEqual(convertGraphqlInput(nullable, [null, '0'], 'value'), [null, 0]);
   });

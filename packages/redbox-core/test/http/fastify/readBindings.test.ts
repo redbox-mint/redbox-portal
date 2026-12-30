@@ -8,7 +8,13 @@ import { sourceDirectory } from '../../support/source-paths.js';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
-import { editorReadRoutes, pdfStatusRoute, recordQueryReadDeclarations, recordReadRoutes, queryReadRoutes } from '../../../src/http/readRoutes.js';
+import {
+  editorReadRoutes,
+  pdfStatusRoute,
+  recordQueryReadDeclarations,
+  recordReadRoutes,
+  queryReadRoutes,
+} from '../../../src/http/readRoutes.js';
 import * as controllers from '../../../src/http/controllers/ReadControllers.js';
 import { apiRouteRegistrations, composeRoutes, coreRouteName } from '../../../src/http/fastify/routes.js';
 import { coreRoutePrecedence } from '../../../src/http/fastify/precedence.js';
@@ -35,8 +41,17 @@ describe('FM-024 production read scope and bindings', () => {
       { path: '/:branding/:portal/api/harvest-runs/summary', action: 'getStatistics' },
       { path: '/:branding/:portal/api/harvest-runs/:id/chunks', action: 'listRunChunks' },
     ];
-    const native = [pdfStatusRoute, ...reportingApiRoutes, ...recordGraphqlApiRoutes, ...relatedRecordsApiRoutes, ...editorReadRoutes];
-    assert.equal(recordQueryReadDeclarations.length, rows.length + additions.length + exportJobRoutes.length + native.length);
+    const native = [
+      pdfStatusRoute,
+      ...reportingApiRoutes,
+      ...recordGraphqlApiRoutes,
+      ...relatedRecordsApiRoutes,
+      ...editorReadRoutes,
+    ];
+    assert.equal(
+      recordQueryReadDeclarations.length,
+      rows.length + additions.length + exportJobRoutes.length + native.length
+    );
     assert.equal(recordReadRoutes.length, 21 + recordGraphqlApiRoutes.length + relatedRecordsApiRoutes.length);
     assert.equal(queryReadRoutes.length, 25 + additions.length);
     const registrations = apiRouteRegistrations({
@@ -51,21 +66,28 @@ describe('FM-024 production read scope and bindings', () => {
       legacyOrder: true,
       precedence: coreRoutePrecedence.filter(item => selected.has(item.winner) && selected.has(item.over)),
     });
-    const factories = [apiReportingController, apiRecordGraphqlController, ...Object.values(controllers)].filter(value => typeof value === 'object' && 'actions' in value);
+    const factories = [apiReportingController, apiRecordGraphqlController, ...Object.values(controllers)].filter(
+      value => typeof value === 'object' && 'actions' in value
+    );
     assert.deepEqual(
-      [...selected].sort(),
+      [...selected].toSorted((a: string, b: string) => a.localeCompare(b)),
       [
         ...rows.map((row: { name: string }) => row.name),
         ...additions.map(row => coreRouteName('get', row.path)),
         ...native.map(route => coreRouteName(route.method, route.path)),
         ...exportJobRoutes.map(job => coreRouteName(job.method, job.path)),
-      ].sort()
+      ].toSorted((a: string, b: string) => a.localeCompare(b))
     );
     for (const route of native) {
       const matches = plan.routes.filter(item => item.declaration.name === coreRouteName(route.method, route.path));
       assert.equal(matches.length, 1, route.path);
       assert.equal(matches[0].declaration.action, route.action);
-      assert.equal(factories.filter(item => item.name === route.controller && item.actions.some(action => action === route.action)).length, 1, route.path);
+      assert.equal(
+        factories.filter(item => item.name === route.controller && item.actions.some(action => action === route.action))
+          .length,
+        1,
+        route.path
+      );
     }
     for (const job of exportJobRoutes) {
       const matches = plan.routes.filter(item => item.declaration.name === coreRouteName(job.method, job.path));

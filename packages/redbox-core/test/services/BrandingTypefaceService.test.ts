@@ -348,30 +348,25 @@ describe('BrandingTypefaceService', function () {
 
   it('rechecks references before delete and counts failures', async function () {
     const orphanBytes = buildWoff2(staticTables());
-    const orphanSha = require('crypto').createHash('sha256').update(orphanBytes).digest('hex');
-    const orphanKey = `branding-fonts/brand-1/${orphanSha}.woff2`;
+    const racedFace = await service.inspectAndStoreFace({ brandingId: 'brand-1', slot: 'regular', bytes: orphanBytes });
+    const orphanKey = service.storageKey('brand-1', racedFace.sha256);
     const oldAge = new Date(Date.now() - 48 * 60 * 60 * 1000);
     disk.objects.set(orphanKey, { bytes: orphanBytes, lastModified: oldAge });
-    repositoryFixtures.BrandingConfig = { find: async () => [], findOne: async () => null };
-    repositoryFixtures.BrandingConfigHistory = { find: async () => [] };
-    // Race: the key becomes referenced between scan and delete.
-    const racedFace = {
-      slot: 'regular',
-      sha256: orphanSha,
-      originalFilename: 'r.woff2',
-      sizeBytes: 1,
-      uploadedAt: '',
-      inspection: {},
-      warnings: [],
+    // The scan sees no references, but a fresh lookup before deletion sees the new face.
+    repositoryFixtures.BrandingConfig = {
+      find: async () => [],
+      findOne: async () => ({
+        id: 'brand-1',
+        typeface: { mode: 'custom', faces: { regular: racedFace } },
+        draftTypeface: null,
+      }),
     };
-    (service as unknown as { isKeyReferenced: () => Promise<boolean> }).isKeyReferenced = async () => true;
+    repositoryFixtures.BrandingConfigHistory = { find: async () => [] };
     const raced = await service.reconcileAssets({ graceMs: 1 });
     expect(raced.deleted).to.equal(0);
     expect(disk.objects.has(orphanKey)).to.equal(true);
-    void racedFace;
     // Failure: metadata read explodes for an unreferenced key.
-    (service as unknown as { isKeyReferenced: (b: string, s: string) => Promise<boolean> }).isKeyReferenced =
-      async () => false;
+    repositoryFixtures.BrandingConfig = { find: async () => [], findOne: async () => null };
     const originalMeta = disk.getMetaData.bind(disk);
     disk.getMetaData = async () => {
       throw new Error('meta-down');

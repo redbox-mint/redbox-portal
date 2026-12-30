@@ -63,7 +63,7 @@ describe('Record audit views through owned HTTP and domain composition', functio
     const { views, brand, reviewer, getMeta, getStatusSummaryWithOutcomes, figshareStatus } = integrationViews();
     getMeta.resolves({ redboxOid: 'oid-1', metaMetadata: { brandId: brand.id, type: 'dataset' } });
     const user = new UserModel();
-    user.roles = [{ ...reviewer, id: 'foreign-reviewer' }];
+    user.roles = [Object.assign(new RoleModel(), reviewer, { id: 'foreign-reviewer' })];
     const filters = { integrationName: 'figshare', integrationAction: 'other-action' };
     await assert.rejects(views.integrationStatus(brand, user, 'oid-1', filters), { status: 403 });
     sinon.assert.notCalled(getStatusSummaryWithOutcomes);

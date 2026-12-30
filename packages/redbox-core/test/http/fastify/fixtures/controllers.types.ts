@@ -32,12 +32,11 @@ class GreetingController {
     const formal: boolean | undefined = request.query.formal;
     const title: string = request.body.title;
     // @ts-expect-error Params preserve their declared field types.
-    const numericName: number = request.params.name;
+    const _numericName: number = request.params.name;
     // @ts-expect-error Unknown input fields are not silently accepted.
     request.body.undeclared;
     // @ts-expect-error Fastify replies do not expose Express response methods.
     reply.json({ name });
-    void numericName;
     return reply
       .code(200)
       .send({ text: this.input.prefix + (await this.input.greeting(formal ? title + name : name)) });
@@ -51,9 +50,9 @@ const greeting = defineController({
   actions: ['greet'],
   create: (input: GreetingInput) => new GreetingController(input),
 });
-const checkedGreeting: ControllerAction<GreetingRoute> = GreetingController.prototype.greet;
-const originalFactory: ControllerFactory<GreetingInput, GreetingController> = greeting;
-const greetingBinding: () => GreetingController = bindControllerFactory(greeting, {
+const _checkedGreeting: ControllerAction<GreetingRoute> = GreetingController.prototype.greet;
+const _originalFactory: ControllerFactory<GreetingInput, GreetingController> = greeting;
+const _greetingBinding: () => GreetingController = bindControllerFactory(greeting, {
   greeting: async name => name.toUpperCase(),
   prefix: 'Hello ',
 });
@@ -79,17 +78,17 @@ const statusReplacement = defineController({
 });
 declare const coreInput: ApplicationStatusControllerInput;
 declare const replacementInput: ExtendedStatusInput;
-const coreBinding = bindControllerFactory(applicationStatusController, coreInput);
-const replacementBinding = bindControllerFactory(statusReplacement, replacementInput);
+const _coreBinding = bindControllerFactory(applicationStatusController, coreInput);
+const _replacementBinding = bindControllerFactory(statusReplacement, replacementInput);
 // @ts-expect-error A subclass's extra dependencies must be bound explicitly.
 bindControllerFactory(statusReplacement, coreInput);
 // @ts-expect-error Inputs from unrelated controllers cannot be interchanged.
 bindControllerFactory(greeting, replacementInput);
 // @ts-expect-error Named core input exports retain the concrete domain operation signature.
-const invalidCoreInput: ApplicationStatusControllerInput = { application: { status: () => 'ready' } };
+const _invalidCoreInput: ApplicationStatusControllerInput = { application: { status: () => 'ready' } };
 
-const declarations: readonly ControllerRegistration[] = [applicationStatusController, statusReplacement, greeting];
-const extension: RedboxExtensionV2 = {
+const _declarations: readonly ControllerRegistration[] = [applicationStatusController, statusReplacement, greeting];
+const _extension: RedboxExtensionV2 = {
   apiVersion: 2,
   controllers: [statusReplacement, greeting],
   routes: [
@@ -114,59 +113,43 @@ const extension: RedboxExtensionV2 = {
   views: ['views'],
   assets: ['assets'],
 };
-const legacyVersion: RedboxExtensionV2 = {
+const _legacyVersion: RedboxExtensionV2 = {
   // @ts-expect-error API1 declarations require explicit conversion.
   apiVersion: 1,
 };
-const legacyHandlers: RedboxExtensionV2 = {
+const _legacyHandlers: RedboxExtensionV2 = {
   apiVersion: 2,
   // @ts-expect-error API2 never accepts Express handler factories.
   handlers: [],
 };
-void [extension, legacyVersion, legacyHandlers];
-const invalidProperty = defineController({
+const _invalidProperty = defineController({
   name: 'Property',
   // @ts-expect-error Non-callable fields cannot appear in an allowlist.
   actions: ['label'],
   create: (input: GreetingInput) => new GreetingController(input),
 });
-const invalidMissing = defineController({
+const _invalidMissing = defineController({
   name: 'Missing',
   // @ts-expect-error A method must exist on the constructed controller.
   actions: ['missing'],
   create: (input: GreetingInput) => new GreetingController(input),
 });
-const invalidConstructor = defineController({
+const _invalidConstructor = defineController({
   name: 'Internals',
   // @ts-expect-error Constructors are never actions.
   actions: ['constructor'],
   create: (input: GreetingInput) => new GreetingController(input),
 });
 // @ts-expect-error Object prototype internals are never action names.
-const forbiddenName: ControllerMethodName<GreetingController> = 'toString';
+const _forbiddenName: ControllerMethodName<GreetingController> = 'toString';
 // @ts-expect-error A typed action cannot take an unrelated request shape.
-const wrongRequest: ControllerAction<GreetingRoute> = (request: { params: { name: number } }, _reply: FastifyReply) =>
+const _wrongRequest: ControllerAction<GreetingRoute> = (request: { params: { name: number } }, _reply: FastifyReply) =>
   request.params.name;
 // @ts-expect-error Express request/response handlers do not satisfy the native action contract.
-const expressAction: ControllerAction<GreetingRoute> = (
+const _expressAction: ControllerAction<GreetingRoute> = (
   _request: { params: { legacy: string } },
   response: { json(value: unknown): void }
 ) => response.json({});
-void [
-  checkedGreeting,
-  originalFactory,
-  greetingBinding,
-  coreBinding,
-  replacementBinding,
-  declarations,
-  invalidCoreInput,
-  invalidProperty,
-  invalidMissing,
-  invalidConstructor,
-  forbiddenName,
-  wrongRequest,
-  expressAction,
-];
 
 // The native production assembly accepts the same hydrated portal as the executable.
 import { createPortalFastifyApplication, createPortalFastifyHost } from '@researchdatabox/redbox-core/portal';

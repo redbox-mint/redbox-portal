@@ -289,7 +289,7 @@ describe('Exports', function () {
     expect(disk.putStream.firstCall.args[2]).to.deep.equal({ visibility: 'private', contentType: 'text/csv' });
     expect(records.exportAllPlans.firstCall.args.slice(0, 4)).to.deep.equal([
       user.username,
-      [{ ...user.roles[0], branding: brand.id }],
+      [Object.assign({}, user.roles[0], { branding: brand.id })],
       brand,
       'csv',
     ]);
@@ -328,8 +328,11 @@ describe('Exports', function () {
   it('enforces owner, brand, portal, disabled account, and authorization changes', async function () {
     const id = await prepare();
     await error(service.getJob({ ...context, portal: 'other' }, id), 404);
-    await error(service.getJob({ ...context, brand: { ...brand, id: 'brand-2' } }, id), 403);
-    const second = Object.assign(new UserModel(), { ...user, id: 'user-2' });
+    await error(
+      service.getJob({ ...context, brand: Object.assign(new BrandingModel(), brand, { id: 'brand-2' }) }, id),
+      403
+    );
+    const second = Object.assign(new UserModel(), user, { id: 'user-2' });
     users.getEffectiveUser.returns(of(second));
     await error(service.getJob({ ...context, user: second }, id), 404);
     users.getEffectiveUser.returns(of(user));
@@ -351,8 +354,7 @@ describe('Exports', function () {
   it('uses fresh brand roles for record visibility and honors path-rule overrides', async function () {
     const dto = await service.createJob(context, request, filename);
     const rules = [{ role: { id: 'custom-role' }, branding: brand, can_read: true }];
-    const custom = Object.assign(new UserModel(), {
-      ...user,
+    const custom = Object.assign(new UserModel(), user, {
       roles: [Object.assign(new RoleModel(), { id: 'custom-role', name: 'CustomExport', branding: brand })],
     });
     users.getEffectiveUser.returns(of(custom));
@@ -462,7 +464,10 @@ describe('Exports', function () {
     await error(service.cancelJob(context, dto.id), 403);
     makeAdmin();
     await error(service.cancelJob({ ...context, portal: 'other' }, dto.id), 404);
-    await error(service.cancelJob({ ...context, brand: { ...brand, id: 'other' } }, dto.id), 403);
+    await error(
+      service.cancelJob({ ...context, brand: Object.assign(new BrandingModel(), brand, { id: 'other' }) }, dto.id),
+      403
+    );
     user.id = 'other-user';
     await error(service.cancelJob(context, dto.id), 404);
     user.id = 'user-1';
@@ -680,8 +685,11 @@ describe('Exports', function () {
   it('rechecks deletion ownership, portal, brand and current export permission', async function () {
     const id = await prepare();
     await error(service.deleteJob({ ...context, portal: 'other' }, id), 404);
-    await error(service.deleteJob({ ...context, brand: { ...brand, id: 'brand-2' } }, id), 403);
-    const second = Object.assign(new UserModel(), { ...user, id: 'user-2' });
+    await error(
+      service.deleteJob({ ...context, brand: Object.assign(new BrandingModel(), brand, { id: 'brand-2' }) }, id),
+      403
+    );
+    const second = Object.assign(new UserModel(), user, { id: 'user-2' });
     users.getEffectiveUser.returns(of(second));
     await error(service.deleteJob({ ...context, user: second }, id), 404);
     users.getEffectiveUser.returns(of(user));

@@ -1,3 +1,4 @@
+import { BrandingModel } from '../../src/model/storage/BrandingModel.js';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import * as sinon from 'sinon';
@@ -186,10 +187,9 @@ describe('GraphQL report query versions', () => {
     assert.equal(graphqlQueryVersion(query), version);
   });
   it('excludes derived storage keys and descriptive source links', () => {
-    const query: GraphqlNamedQueryDefinition & { branding: string; key: string } = {
-      ...resolved(),
+    const query: GraphqlNamedQueryDefinition & { branding: string; key: string } = Object.assign(resolved(), {
       sourceSavedQuery: null,
-    };
+    });
     const version = graphqlQueryVersion(query);
     query.key = 'derived-key';
     query.sourceSavedQuery = {
@@ -660,7 +660,7 @@ describe('GraphQL reports security and bounded export', () => {
   for (const caller of [
     undefined,
     { ...gridCaller, portal: '' },
-    { ...gridCaller, brand: { ...gridCaller.brand, id: 'other' } },
+    { ...gridCaller, brand: Object.assign(new BrandingModel(), gridCaller.brand, { id: 'other' }) },
     { ...gridCaller, user: {} },
   ])
     it('fails closed without a complete trusted matching viewer context', async () => {
@@ -889,8 +889,8 @@ describe('GraphQL reports security and bounded export', () => {
     );
     await assert.rejects(service.createConfig(gridCaller.brand, draft()), code('REPORT_QUERY_CHANGED'));
     await assert.rejects(service.updateConfig(gridCaller.brand, report.name, draft()), code('REPORT_QUERY_CHANGED'));
-    sinon.assert.notCalled(input.reports.createDefinition as sinon.SinonStub);
-    sinon.assert.notCalled(input.reports.reviseDefinition as sinon.SinonStub);
+    assert.equal((input.reports.createDefinition as sinon.SinonStub).callCount, 0);
+    assert.equal((input.reports.reviseDefinition as sinon.SinonStub).callCount, 0);
     assert.equal(execute.callCount, 0);
   });
 

@@ -1,7 +1,6 @@
 import assert from 'node:assert/strict';
 import sinon from 'sinon';
 import lodash from 'lodash';
-const { cloneDeep } = lodash;
 import { createRelatedRecordsFixtures } from '../fixtures/related-records.fixtures.js';
 import {
   resolveRelatedMetadata,
@@ -65,7 +64,7 @@ describe('shared related metadata resolver', () => {
     })) as RecordRelation[];
     getMeta = sinon
       .stub()
-      .callsFake(async oid => cloneDeep(fixture.activeRecords.find(record => record.redboxOid === oid)));
+      .callsFake(async oid => lodash.cloneDeep(fixture.activeRecords.find(record => record.redboxOid === oid)));
     dependencies = {
       storage: { getMeta },
       relations: async () => relations,
@@ -75,10 +74,10 @@ describe('shared related metadata resolver', () => {
     };
   });
   it('uses unsaved candidate references, returns detached minimal envelopes and does not mutate or save', async () => {
-    const candidate = cloneDeep(fixture.root);
+    const candidate = lodash.cloneDeep(fixture.root);
     candidate.metadata.primaryActivity = fixture.ids.activityB;
     Object.assign(candidate, { relatedMetadata: { stale: { metadata: 'untrusted' } } });
-    const before = cloneDeep(candidate);
+    const before = lodash.cloneDeep(candidate);
     const result = await run(candidate);
     assert.equal(result['primary-activity'].records[0].metadata.title, 'Activity B');
     assert.deepEqual(candidate, before);

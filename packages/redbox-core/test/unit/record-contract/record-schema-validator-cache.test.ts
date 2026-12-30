@@ -58,7 +58,7 @@ describe('RecordSchemaValidatorCache', function () {
     expect(cache.has(first.digest)).to.equal(true);
     expect(cache.has(second.digest)).to.equal(false);
     expect(cache.has(third.digest)).to.equal(true);
-    expect(cache.get(second.digest)).to.be.undefined;
+    expect(cache.get(second.digest)).to.equal(undefined);
     expect(cache.statistics()).to.deep.equal({ hits: 1, misses: 1, evictions: 1, size: 2, maxEntries: 2 });
     expect(Object.isFrozen(cache.statistics())).to.equal(true);
   });

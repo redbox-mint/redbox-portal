@@ -22,20 +22,16 @@ const lookup = '/admin/users/get?searchBy=username&query=reader';
 // The host freezes the resolved tenant. Model a lost portal only on a detached
 // action input, retaining the admitted actor, brand and registered contract.
 function prepareExportContext() {
-  const cancel = ExportReadController.prototype.cancelJob;
-  const wrapper = sinon.stub(ExportReadController.prototype, 'cancelJob').callsFake(function (
-    this: ExportReadController,
-    request,
-    reply
-  ) {
-    if (request.headers['x-fm043-omit-portal'] !== '1') return cancel.call(this, request, reply);
+  const wrapper = sinon.stub(ExportReadController.prototype, 'cancelJob');
+  wrapper.callsFake(function (this: ExportReadController, request, reply) {
+    if (request.headers['x-fm043-omit-portal'] !== '1') return wrapper.wrappedMethod.call(this, request, reply);
     const { brand, actor, portal } = requestContext(request);
     assert.equal(portal, 'rdmp');
     assert(actor && actor.id === adminId);
     const detached = Object.create(request);
     resolveRequestBrand(detached, brand, '');
     resolveRequestActor(detached, actor);
-    return cancel.call(this, detached, reply);
+    return wrapper.wrappedMethod.call(this, detached, reply);
   });
   return () => wrapper.restore();
 }

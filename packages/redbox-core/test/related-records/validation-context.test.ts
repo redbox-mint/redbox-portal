@@ -1,6 +1,5 @@
 import assert from 'node:assert/strict';
 import lodash from 'lodash';
-const { cloneDeep } = lodash;
 import { formValidatorsSharedDefinitions } from '@researchdatabox/sails-ng-common';
 import type { RelatedMetadataRequest } from '@researchdatabox/sails-ng-common';
 import { RecordValidation, type RecordValidationServiceDependencies } from '../../src/forms/RecordValidation.js';
@@ -29,7 +28,10 @@ describe('validation operation related context', () => {
   beforeEach(() => {
     policy = { mode: 'enforce', timeoutMs: 5000 };
   });
-  const createValidation = (dependencies: Omit<RecordValidationServiceDependencies, 'constructForm'> & Partial<Pick<RecordValidationServiceDependencies,'constructForm'>>) =>
+  const createValidation = (
+    dependencies: Omit<RecordValidationServiceDependencies, 'constructForm'> &
+      Partial<Pick<RecordValidationServiceDependencies, 'constructForm'>>
+  ) =>
     new RecordValidation(
       {
         log: nothingLogger,
@@ -49,7 +51,10 @@ describe('validation operation related context', () => {
         submit: { enabledValidationGroups: ['submit'], relatedMetadata: selection(required) },
       },
     });
-    const validation = createRecordValidationFixture({ form, candidate: { metadata: cloneDeep(data.root.metadata) } });
+    const validation = createRecordValidationFixture({
+      form,
+      candidate: { metadata: lodash.cloneDeep(data.root.metadata) },
+    });
     const context: RelatedRecordReadContext = {
       brand: { id: 'brand-1' } as never,
       user: data.users.reader as never,
@@ -67,7 +72,7 @@ describe('validation operation related context', () => {
             const record = data.activeRecords.find(item => item.redboxOid === oid);
             return record
               ? ({
-                  ...cloneDeep(record),
+                  ...lodash.cloneDeep(record),
                   metaMetadata: { ...record.metaMetadata, brandId: record === data.crossTenant ? 'other' : 'brand-1' },
                 } as unknown as RecordModel)
               : (null as never);
@@ -154,9 +159,19 @@ describe('validation operation related context', () => {
       );
       return {
         summaries: [
-          { id: 'local', message: '@local', lineagePaths:{
-formConfig:['componentDefinitions',0],dataModel:['local'],angularComponents:['local'],angularComponentsJsonPointer:'/local',layout:['local'],layoutJsonPointer:'/local'
-}, errors: [{ class: 'required', message: '@validator-error-required', params: {} }] },
+          {
+            id: 'local',
+            message: '@local',
+            lineagePaths: {
+              formConfig: ['componentDefinitions', 0],
+              dataModel: ['local'],
+              angularComponents: ['local'],
+              angularComponentsJsonPointer: '/local',
+              layout: ['local'],
+              layoutJsonPointer: '/local',
+            },
+            errors: [{ class: 'required', message: '@validator-error-required', params: {} }],
+          },
         ],
         transformations: [],
       };
@@ -190,7 +205,8 @@ formConfig:['componentDefinitions',0],dataModel:['local'],angularComponents:['lo
     resolved(await service.resolve({ ...f.request, validationOperation: undefined }));
     resolved(await service.resolve({ ...f.request, evaluateFormValidators: false }));
     const legacy = createRecordValidationFixture();
-    legacy.dependencies.resolveRelatedMetadata = f.dependencies.resolveRelatedMetadata;
+    assert.ok(typeof f.dependencies.resolveRelatedMetadata === 'function');
+    legacy.dependencies.resolveRelatedMetadata = f.dependencies.resolveRelatedMetadata.bind(f.dependencies);
     resolved(await createValidation(legacy.dependencies).resolve({ ...legacy.request, validationOperation: 'submit' }));
     f.dependencies.loadForm = async () =>
       ({
@@ -268,7 +284,7 @@ formConfig:['componentDefinitions',0],dataModel:['local'],angularComponents:['lo
       ],
     });
     f.dependencies.loadForm = async () => ({ name: form.name, branding: 'brand-1', configuration: form }) as never;
-    const { constructForm: _construct, executeValidators: _execute, ...production } = f.dependencies;
+    const production = lodash.omit(f.dependencies, ['constructForm', 'executeValidators']);
     const service = createValidation(production);
     assert.equal(resolved(await service.resolve(f.request)).shouldBlock, false);
     const failure = resolved(
@@ -285,7 +301,10 @@ formConfig:['componentDefinitions',0],dataModel:['local'],angularComponents:['lo
     const f = fixture();
     const form = validationForm({
       validationOperations: { submit: { enabledValidationGroups: ['submit'], relatedMetadata: selection() } },
-      validationGroups: { ...validationForm().validationGroups, advisory: { initialMembership: 'none', description:'Advisory' } },
+      validationGroups: {
+        ...validationForm().validationGroups,
+        advisory: { initialMembership: 'none', description: 'Advisory' },
+      },
       componentDefinitions: [
         {
           name: 'suggestions',
@@ -343,7 +362,7 @@ formConfig:['componentDefinitions',0],dataModel:['local'],angularComponents:['lo
     };
     const options = {
       candidate,
-      original: cloneDeep(candidate),
+      original: lodash.cloneDeep(candidate),
       user: f.context.user,
       brand: f.context.brand,
       recordType: {},
@@ -391,7 +410,7 @@ formConfig:['componentDefinitions',0],dataModel:['local'],angularComponents:['lo
         normalizeDisplayWrites({
           metadata: value.metadata,
           stored: candidate.metadata,
-          input: cloneDeep(value.metadata),
+          input: lodash.cloneDeep(value.metadata),
           contract,
         });
         return undefined;
@@ -417,7 +436,7 @@ formConfig:['componentDefinitions',0],dataModel:['local'],angularComponents:['lo
     });
     const options = {
       candidate,
-      original: cloneDeep(candidate),
+      original: lodash.cloneDeep(candidate),
       user,
       brand,
       writeKind: 'update',

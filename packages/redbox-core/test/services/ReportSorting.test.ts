@@ -63,23 +63,41 @@ describe('Report server sorting', () => {
     searchAdvanced = sinon.stub();
     NamedQueryService = {
       getNamedQueryConfig: sinon.stub().resolves(named),
-      performNamedQueryFromConfig: sinon.stub().resolves({ summary: { numFound: 2, page: 2 }, records: [{ title: 'A' }, { title: 'Z' }] }),
+      performNamedQueryFromConfig: sinon
+        .stub()
+        .resolves({ summary: { numFound: 2, page: 2 }, records: [{ title: 'A' }, { title: 'Z' }] }),
     };
   });
-  const serviceForReport = () => new Services.Reports({
-    reports: { findByKey: async () => stored }, namedQueries: NamedQueryService, search: { searchAdvanced },
-    config: { solr: { cores: { default: { schema } } } }, log: console, portalUrl: () => 'http://portal',
-  } as unknown as import('../../src/queries/Reports.js').ReportsInput);
+  const serviceForReport = () =>
+    new Services.Reports({
+      reports: { findByKey: async () => stored },
+      namedQueries: NamedQueryService,
+      search: { searchAdvanced },
+      config: { solr: { cores: { default: { schema } } } },
+      log: console,
+      portalUrl: () => 'http://portal',
+    } as unknown as import('../../src/queries/Reports.js').ReportsInput);
   afterEach(() => sinon.restore());
 
   for (const directory of ['bootstrap-data', 'support/resources/development/bootstrap-data']) {
     it(`maps the stock RDMP modified date and sorts before paging and CSV (${directory})`, async () => {
       const root = resolve(process.cwd(), '../..', directory);
-      const report: ReportConfig = Object.assign(new ReportConfig(), JSON.parse(readFileSync(resolve(root, 'reports/rdmpRecords.json'), 'utf8')), { name: 'rdmpRecords' });
-      const query = new NamedQueryConfig(JSON.parse(readFileSync(resolve(root, 'namedqueries/listRDMPRecords.json'), 'utf8')));
+      const report: ReportConfig = Object.assign(
+        new ReportConfig(),
+        JSON.parse(readFileSync(resolve(root, 'reports/rdmpRecords.json'), 'utf8')),
+        { name: 'rdmpRecords' }
+      );
+      const query = new NamedQueryConfig(
+        JSON.parse(readFileSync(resolve(root, 'namedqueries/listRDMPRecords.json'), 'utf8'))
+      );
       const modified = report.columns.find(c => c.label === 'Date Modified')!;
-      const row = new NamedQueryResponseRecord({ oid: 'record-1', title: 'RDMP', metadata: {},
-        lastSaveDate: '2026-11-05T12:00:00.000Z', dateCreated: '2026-11-01T12:00:00.000Z' });
+      const row = new NamedQueryResponseRecord({
+        oid: 'record-1',
+        title: 'RDMP',
+        metadata: {},
+        lastSaveDate: '2026-11-05T12:00:00.000Z',
+        dateCreated: '2026-11-01T12:00:00.000Z',
+      });
       assert.equal((row as any)[modified.property], row.lastSaveDate);
       assert.equal(reportSortFields(report, query).get(modified.property), 'lastSaveDate');
       stored = report;
@@ -170,8 +188,7 @@ describe('Report server sorting', () => {
         assert.equal(requestedReportSort(request(params), fields), undefined);
       }
     }
-    const hidden = Object.assign(new ReportConfig(), {
-      ...db,
+    const hidden = Object.assign(new ReportConfig(), db, {
       columns: [column('title', { hide: true }), column('metadata.alias', { multivalue: true })],
     });
     assert.equal(reportSortFields(hidden, named).size, 0);

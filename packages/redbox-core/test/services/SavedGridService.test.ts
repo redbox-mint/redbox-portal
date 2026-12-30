@@ -213,7 +213,7 @@ describe('Saved grid contracts', () => {
         }));
       },
     }).savedGrids;
-    input.repository.list = repository.list;
+    input.repository.list = repository.list.bind(repository);
     const service = new SavedGrids(input);
     const page = await service.list(scope, id, { q: ' A[B] ', mode: 'visual' });
     assert.equal(page.grids.length, 100);

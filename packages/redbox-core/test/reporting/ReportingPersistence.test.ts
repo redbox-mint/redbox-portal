@@ -1,3 +1,4 @@
+import { BrandingModel } from '../../src/model/storage/BrandingModel.js';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { nothingLogger } from '@researchdatabox/sails-ng-common';
@@ -18,7 +19,10 @@ for (const [backend, url] of [
   (url ? describe : describe.skip)(`Portal reporting with ${backend} storage`, function () {
     this.timeout(30000);
     const scope = randomUUID();
-    const actor = reportingPrincipal({ ...principal.brand, id: scope }, principal.user);
+    const actor = reportingPrincipal(
+      Object.assign(new BrandingModel(), principal.brand, { id: scope }),
+      principal.user
+    );
     const database = 'reporting_' + scope.replaceAll('-', '');
     const datastores =
       backend === 'Mongo' ? { redboxStorage: { url, database } } : { postgresql: { url, groups: ['record'] } };
@@ -97,7 +101,7 @@ for (const [backend, url] of [
             await db.identity.deleteOne({ redboxOid });
           }
         };
-        for (const { id, ...row } of records.values()) {
+        for (const { id: _id, ...row } of records.values()) {
           await db.identity.insertOne({ redboxOid: row.redboxOid });
           await db.active.insertOne(row);
         }

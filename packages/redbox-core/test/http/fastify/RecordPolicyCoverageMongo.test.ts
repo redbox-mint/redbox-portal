@@ -229,11 +229,11 @@ describe('Record policies on the production host', function () {
         try {
           const store = NativeSessionStore.prototype;
           const selected = sandbox.spy(store, 'routeForms');
-          const isRevoked = store.isRevoked;
           // Revoke only the request-local native session, leaving login and CSRF intact.
-          sandbox.stub(store, 'isRevoked').callsFake(function (this: NativeSessionStore, current) {
+          const isRevoked = sandbox.stub(store, 'isRevoked');
+          isRevoked.callsFake(function (this: NativeSessionStore, current) {
             if (phase === 'before' || selected.called) this.revoke(current);
-            return isRevoked.call(this, current);
+            return isRevoked.wrappedMethod.call(this, current);
           });
           await refused(save, 403, 'A session is required to edit repeatable rows.');
           assert.equal(selected.callCount, phase === 'before' ? 0 : 1);

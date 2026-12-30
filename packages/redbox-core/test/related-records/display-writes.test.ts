@@ -1,6 +1,5 @@
 import { expect } from 'chai';
 import lodash from 'lodash';
-const { cloneDeep } = lodash;
 import {
   normalizeDisplayWrites,
   RelatedDisplayWriteError,
@@ -35,8 +34,9 @@ describe('transient display write normalization', () => {
     it(`preserves stored scalar, group child, repeatable, null and absence under active ${mode}`, () => {
       const original = stored();
       const input = { primaryActivity: 'source', group: { localAnswer: 'new local' }, localNotes: 'new' };
-      const metadata = mode === 'merge' ? { ...cloneDeep(original), ...cloneDeep(input) } : cloneDeep(input);
-      normalizeDisplayWrites({ metadata, stored: original, input: cloneDeep(input), contract });
+      const metadata =
+        mode === 'merge' ? { ...lodash.cloneDeep(original), ...lodash.cloneDeep(input) } : lodash.cloneDeep(input);
+      normalizeDisplayWrites({ metadata, stored: original, input: lodash.cloneDeep(input), contract });
       expect(metadata).to.include({ retainedActivityTitle: original.retainedActivityTitle, null: null });
       expect(metadata).not.to.have.property('absent');
       expect(metadata.group).to.deep.equal({ localAnswer: 'new local', activityTitle: 'Old nested copy' });
@@ -46,7 +46,8 @@ describe('transient display write normalization', () => {
     it(`clears omitted legacy copies on unlink under ${mode}`, () => {
       const original = stored();
       const input = { primaryActivity: null, group: { localAnswer: 'new local' } };
-      const metadata = mode === 'merge' ? { ...cloneDeep(original), ...cloneDeep(input) } : cloneDeep(input);
+      const metadata =
+        mode === 'merge' ? { ...lodash.cloneDeep(original), ...lodash.cloneDeep(input) } : lodash.cloneDeep(input);
       normalizeDisplayWrites({ metadata, stored: original, input, contract });
       expect(metadata).not.to.have.property('retainedActivityTitle');
       expect(metadata).not.to.have.property('null');
@@ -56,8 +57,8 @@ describe('transient display write normalization', () => {
   }
   it('discards harmless legacy echoes, including explicit null', () => {
     const original = stored(),
-      input = cloneDeep(original),
-      metadata = cloneDeep(original);
+      input = lodash.cloneDeep(original),
+      metadata = lodash.cloneDeep(original);
     normalizeDisplayWrites({ metadata, stored: original, input, contract });
     expect(input).not.to.have.property('retainedActivityTitle');
     expect(input).not.to.have.property('null');
@@ -89,8 +90,8 @@ describe('transient display write normalization', () => {
       rows: [],
       null: null,
     };
-    const metadata = { ...cloneDeep(original), ...input };
-    normalizeDisplayWrites({ metadata, stored: original, input: cloneDeep(input), contract });
+    const metadata = { ...lodash.cloneDeep(original), ...input };
+    normalizeDisplayWrites({ metadata, stored: original, input: lodash.cloneDeep(input), contract });
     expect(metadata.retainedActivityTitle).to.equal(original.retainedActivityTitle);
     expect(metadata.rows).to.deep.equal([]);
     expect(metadata.null).to.equal(null);
@@ -98,11 +99,11 @@ describe('transient display write normalization', () => {
   });
   it('does not let a hook restore an omitted local target after unlink', () => {
     const original = stored(),
-      metadata = { ...cloneDeep(original), primaryActivity: null };
+      metadata = { ...lodash.cloneDeep(original), primaryActivity: null };
     normalizeDisplayWrites({
       metadata,
       stored: original,
-      input: cloneDeep(metadata),
+      input: lodash.cloneDeep(metadata),
       localInput: { primaryActivity: null },
       contract,
     });
@@ -110,13 +111,18 @@ describe('transient display write normalization', () => {
   });
   it('leaves ordinary unlinked fields and arrays untouched', () => {
     const metadata = { primaryActivity: null, rows: [{ answer: 1 }], null: false };
-    const before = cloneDeep(metadata);
-    normalizeDisplayWrites({ metadata, stored: { primaryActivity: null }, input: cloneDeep(metadata), contract });
+    const before = lodash.cloneDeep(metadata);
+    normalizeDisplayWrites({
+      metadata,
+      stored: { primaryActivity: null },
+      input: lodash.cloneDeep(metadata),
+      contract,
+    });
     expect(metadata).to.deep.equal(before);
   });
   it('create with selected reference persists no target; submitted targets fail', () => {
     const metadata = { primaryActivity: 'source', localNotes: 'local' };
-    normalizeDisplayWrites({ metadata, input: cloneDeep(metadata), contract });
+    normalizeDisplayWrites({ metadata, input: lodash.cloneDeep(metadata), contract });
     expect(metadata).to.deep.equal({ primaryActivity: 'source', localNotes: 'local' });
     expect(() => normalizeDisplayWrites({ metadata, input: { rows: [] }, contract })).to.throw(
       RelatedDisplayWriteError
@@ -207,7 +213,7 @@ describe('transient display write normalization', () => {
   });
   it('does no work without declarations', () => {
     const metadata = { rows: [1, 2], primaryActivity: {} },
-      input = cloneDeep(metadata);
+      input = lodash.cloneDeep(metadata);
     normalizeDisplayWrites({ metadata, input });
     expect(metadata).to.deep.equal(input);
   });

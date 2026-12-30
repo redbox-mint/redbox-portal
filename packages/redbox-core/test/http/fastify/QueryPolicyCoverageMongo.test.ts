@@ -87,11 +87,10 @@ describe('Production query authorization', function () {
 
   it('rejects a GraphQL actor with an empty username or a non-string role ID before path lookup', async () => {
     const lookup = sandbox.spy(f.data.reference.pathRules, 'getRulesFromPath');
-    const resolve = HttpIdentity.prototype.session;
     const identity = sandbox.stub(HttpIdentity.prototype, 'session');
     for (const missingName of [true, false]) {
       identity.callsFake(async function (this: HttpIdentity, id) {
-        const actor = await resolve.call(this, id);
+        const actor = await identity.wrappedMethod.call(this, id);
         assert(actor && actor.username && actor.roles.length);
         if (missingName) return { ...actor, username: '' };
         // Simulate an identity provider violating the runtime role contract.

@@ -12,11 +12,11 @@ const ajv = new Ajv({ strict: false, allErrors: true });
 function covered(schema: any, value: any, path = ''): void {
   if (schema && Object.keys(schema).length === 0) return; // Explicit arbitrary JSON editor.
   if (value === null || typeof value !== 'object') {
-    expect(schema?.type || schema?.allOf || Object.keys(schema || {}).length === 0, path).to.be.ok;
+    expect(Boolean(schema?.type || schema?.allOf || Object.keys(schema || {}).length === 0), path).to.equal(true);
     return;
   }
   if (Array.isArray(value)) {
-    expect(schema.items, path).to.exist;
+    expect(schema.items != null, path).to.equal(true);
     value.forEach((item, index) => covered(schema.items, item, `${path}/${index}`));
   } else {
     for (const [key, item] of Object.entries(value)) {
@@ -31,7 +31,7 @@ function covered(schema: any, value: any, path = ''): void {
 }
 
 describe('Integration dictionary schemas', () => {
-  const raidDefaults = { ...new RaidPublishing(), types: raid.types, mapping: raid.mapping };
+  const raidDefaults = Object.assign(new RaidPublishing(), { types: raid.types, mapping: raid.mapping });
   const defaults: [string, any, any][] = [
     ['oniPublishing', ONI_PUBLISHING_SCHEMA, new OniPublishing()],
     ['raidPublishing', RAID_PUBLISHING_SCHEMA, raidDefaults],

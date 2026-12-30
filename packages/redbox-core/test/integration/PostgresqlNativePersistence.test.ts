@@ -108,7 +108,8 @@ describe('PostgreSQL sessions and Agenda', function () {
         processed.resolve(job.attrs._id);
       },
     });
-    const { backend, repository, archive } = createPostgresqlAgenda(options);
+    const agenda = createPostgresqlAgenda(options);
+    const { backend, repository } = agenda;
     await initializePersistence(owner);
     try {
       await backend.connect();
@@ -117,7 +118,7 @@ describe('PostgreSQL sessions and Agenda', function () {
       const job = await queue.now(name, { value: 42 });
       assert.equal(await processed.promise, job.attrs._id);
       await queue.close();
-      await archive(new Date(0));
+      await agenda.archive(new Date(0));
       const archived = await repository
         .getPool()
         .query('SELECT job FROM public.agenda_jobs_history WHERE id = $1', [job.attrs._id]);
@@ -181,7 +182,8 @@ describe('PostgreSQL sessions and Agenda', function () {
   it('fences final saves and releases after a newer worker acquires an expired claim', async () => {
     const options = { postgresUrl: postgresUrl! };
     assert((await prepareAgendaPostgresqlIndexes(options, 'ensure')).every(index => index.index === 'ready'));
-    const { backend, repository, release } = createPostgresqlAgenda(options);
+    const agenda = createPostgresqlAgenda(options);
+    const { backend, repository } = agenda;
     try {
       await backend.connect();
       const now = new Date();
@@ -196,10 +198,10 @@ describe('PostgreSQL sessions and Agenda', function () {
       await assert.rejects(repository.saveJobState(first, { lastModifiedBy: 'first' }), {
         name: 'AgendaClaimLostError',
       });
-      await release(first);
+      await agenda.release(first);
       assert.equal((await repository.getJobById(String(job._id)))?.lastModifiedBy, 'second');
       assert((await repository.getJobById(String(job._id)))?.lockedAt);
-      await release(second);
+      await agenda.release(second);
       assert.equal((await repository.getJobById(String(job._id)))?.lockedAt, undefined);
       await repository.removeJobs({ name: job.name });
     } finally {

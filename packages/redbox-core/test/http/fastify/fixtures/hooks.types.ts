@@ -15,9 +15,9 @@ const observation: HttpHookContribution = {
   stage: 'onError',
   scope: { kind: 'application' },
   async observe(request, error) {
-    const correlation: string = error.requestId;
-    const code: string = error.code;
-    const status: number = error.statusCode;
+    const _correlation: string = error.requestId;
+    const _code: string = error.code;
+    const _status: number = error.statusCode;
     // @ts-expect-error Observations never receive response/transport capabilities.
     request.raw.end();
     // @ts-expect-error Observations never receive a mutable session.
@@ -26,7 +26,6 @@ const observation: HttpHookContribution = {
     request.method = 'POST';
     // @ts-expect-error Provider diagnostics are absent.
     error.message;
-    void [correlation, code, status];
   },
 };
 const fallback: HttpFallbackContribution = {
@@ -38,5 +37,4 @@ const fallback: HttpFallbackContribution = {
   csrf: true,
   context: { branding: 'institution', portal: 'research' },
 };
-const extension: RedboxExtensionV2 = { apiVersion: 2, hooks: [requestHook, observation], fallbacks: [fallback] };
-void extension;
+const _extension: RedboxExtensionV2 = { apiVersion: 2, hooks: [requestHook, observation], fallbacks: [fallback] };

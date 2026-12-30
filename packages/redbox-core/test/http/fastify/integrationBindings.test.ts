@@ -79,7 +79,7 @@ describe('FM-027 declaration-derived production integration bindings', () => {
     const factories = Object.values(controllers).filter(value => typeof value === 'object' && 'actions' in value);
     const update = coreRouteName('put', updateFigshareSourceRoute.path);
     assert.deepEqual(
-      [...names].sort(),
+      [...names].toSorted((a: string, b: string) => a.localeCompare(b)),
       [
         ...rows.map((r: { name: string }) => r.name),
         update,
@@ -90,7 +90,7 @@ describe('FM-027 declaration-derived production integration bindings', () => {
         ...emailTemplateDeclarations.map(route => coreRouteName(route.method, route.path)),
         ...figshareAdminApiRoutes.map(route => coreRouteName(route.method, route.path)),
         ...partyImportApiRoutes.map(route => coreRouteName('post', route.path)),
-      ].sort()
+      ].toSorted((a: string, b: string) => a.localeCompare(b))
     );
     assert.equal(plan.routes.find(r => r.declaration.name === update)?.declaration.action, 'updateSource');
     assert(controllers.apiFigshareVocabularyController.actions.some(a => a === 'updateSource'));

@@ -245,7 +245,7 @@ describe('FormVocabularyService', function () {
       );
       for (const term of ['Australia & Zealand', 'SCU " : & no-place', 'a+b?c*d\\e', 'café Δ']) {
         const url = new URL(interpolate({ query: term }));
-        const escaped = term.replace(/[+\-&|!(){}\[\]^"~*?:\\]/g, '\\$&');
+        const escaped = term.replace(/[+\-&|!(){}[\]^"~*?:\\]/g, '\\$&');
         expect(url.searchParams.get('q')).to.equal(`basic_name:(${escaped}*)`);
         expect([...url.searchParams.keys()]).to.deep.equal(['q', 'rows']);
       }

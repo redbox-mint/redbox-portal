@@ -810,7 +810,7 @@ describe('FigshareService', function () {
       assert.equal((client.updateArticle as sinon.SinonStub).firstCall.args[0], '34989604');
       assert.equal(article.id, '34989604');
       assert.equal(source.metadata.figshare_article_id, '34989604');
-      sinon.assert.notCalled(client.createArticle as sinon.SinonStub);
+      assert.equal((client.createArticle as sinon.SinonStub).callCount, 0);
     });
 
     for (const allowUnmapped of [false, true]) {
@@ -866,8 +866,8 @@ describe('FigshareService', function () {
         }),
         /Category catalogue unavailable/
       );
-      sinon.assert.notCalled(client.updateArticle as sinon.SinonStub);
-      sinon.assert.notCalled(client.createArticle as sinon.SinonStub);
+      assert.equal((client.updateArticle as sinon.SinonStub).callCount, 0);
+      assert.equal((client.createArticle as sinon.SinonStub).callCount, 0);
     });
 
     it('documents the local-preview limitation: without a client, legacy IDs have no selectability metadata', async function () {

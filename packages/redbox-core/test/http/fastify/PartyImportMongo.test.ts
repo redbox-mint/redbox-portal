@@ -102,7 +102,7 @@ describe('Party CSV import on the production host', function () {
       assert.equal((await post('apply', { ...payload, csv: csv + '\nOther,other@example.org' })).status, 409);
       const simultaneous = await Promise.all([post('apply', payload), post('apply', payload)]);
       assert.deepEqual(
-        simultaneous.map(r => r.status).sort(),
+        simultaneous.map(r => r.status).toSorted((a, b) => a - b),
         [200, 409],
         JSON.stringify(simultaneous.map(r => r.text))
       );

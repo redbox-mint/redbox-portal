@@ -59,7 +59,9 @@ describe('Generation model Admin adapter settings', () => {
         },
         new AbortController().signal
       );
-      const body = JSON.parse(String(fetchStub.firstCall.args[1]?.body));
+      const requestBody = fetchStub.firstCall.args[1]?.body;
+      assert.ok(typeof requestBody === 'string');
+      const body = JSON.parse(requestBody);
       for (const [name, value] of Object.entries({
         temperature: 0.3,
         max_tokens: 200,
@@ -112,7 +114,9 @@ describe('Generation model Admin adapter settings', () => {
       new AbortController().signal
     );
     assert.equal(result.content, 'Plain answer');
-    assert.equal(JSON.parse(String(fetchStub.firstCall.args[1]?.body)).response_format, undefined);
+    const requestBody = fetchStub.firstCall.args[1]?.body;
+    assert.ok(typeof requestBody === 'string');
+    assert.equal(JSON.parse(requestBody).response_format, undefined);
   });
   it('checks connections without requiring saved model deployments', async () => {
     for (const [provider, endpoint] of [

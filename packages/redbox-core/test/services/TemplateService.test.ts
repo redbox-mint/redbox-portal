@@ -1,3 +1,4 @@
+import { runInNewContext } from 'node:vm';
 import { sourcePath } from '../support/source-paths.js';
 import { readFile } from 'node:fs/promises';
 import ejs from 'ejs';
@@ -85,7 +86,7 @@ describe('TemplateService', function () {
 
       expect(compiled).to.be.a('string');
       expect(compiled).not.to.match(/<\/script/i);
-      const specification = new Function(`return (${compiled})`)();
+      const specification = runInNewContext(`(${compiled})`, {}, { timeout: 1000 });
       expect(handlebarsTemplate(specification)({})).to.equal(source);
     });
 

@@ -541,7 +541,7 @@ describe('FM-018 scoped hooks and named unmatched fallback', function () {
   for (const stage of ['onResponse', 'onError'] as const)
     it(`isolates ${stage} mutation, throws/rejections and return values using detached snapshots and redacting logs`, async () => {
       const seen: unknown[] = [];
-      let caught = 0;
+      const writes: boolean[] = [];
       const make = (name: string, observe: (...args: any[]) => Promise<void>) =>
         reg({ name, stage, scope: { kind: 'routes' as const, names: ['read'] }, observe } as HttpHookContribution);
       const f = await fixture(
@@ -558,11 +558,7 @@ describe('FM-018 scoped hooks and named unmatched fallback', function () {
                 ['statusCode', 201],
                 ['raw', {}],
               ] as const) {
-                try {
-                  Reflect.set(request, key, value);
-                } catch {
-                  caught++;
-                }
+                writes.push(Reflect.set(request, key, value));
                 assert.notEqual(request[key], value);
               }
               if (error) {
@@ -605,7 +601,7 @@ describe('FM-018 scoped hooks and named unmatched fallback', function () {
       assert.equal(f.logs.filter((record: any) => record.code === 'HTTP_OBSERVATION_FAILED').length, 2);
       assert(!JSON.stringify({ seen, logs: f.logs, result }).includes('secret'));
       assert.deepEqual(f.trace, ['action']);
-      void caught;
+      assert.deepEqual(writes, [false, false, false]);
     });
   const badFallbacks: [string, HttpFallbackContribution[], RegExp][] = [
     ['missing target', [fallback({ replaces: true })], /no target/],

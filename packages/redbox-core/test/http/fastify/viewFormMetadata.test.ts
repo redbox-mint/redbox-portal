@@ -106,7 +106,7 @@ describe('Browser metadata for view forms', () => {
 
   for (const retain of [true, false]) {
     for (const roles of [['Researcher'], ['Admin']]) {
-      it(`returns the same permitted values for ${roles} in the view context and metadata response, retain=${retain}`, async () => {
+      it(`returns the same permitted values for ${roles.join(',')} in the view context and metadata response, retain=${retain}`, async () => {
         const fixture = nestedViewFixture(retain);
         const { projected, serialized } = await view(fixture, roles);
         assert.deepEqual(projected, fixture.expected(roles));
@@ -167,7 +167,7 @@ describe('Browser metadata for view forms', () => {
     ['Admin', 'Librarians', 'Researcher', 'Guest'],
   ]) {
     for (const scenario of ['leaf', 'rows', 'malformed-top', 'malformed-nested', 'fallback']) {
-      it(`preserves typeahead objects alongside filtered ${scenario} values for ${roles}`, async () => {
+      it(`preserves typeahead objects alongside filtered ${scenario} values for ${roles.join(',')}`, async () => {
         const fixture = nestedViewFixture(scenario.startsWith('malformed'));
         const saved = fixture.metadata;
         const steward = { name: 'School of Testing', code: 'TEST', extra: { saved: true } };

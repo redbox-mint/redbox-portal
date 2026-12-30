@@ -1,5 +1,10 @@
 import { viewMetadataSource } from '@researchdatabox/sails-ng-common';
-import { type ViewFixtureNode, buildNestedViewForm, nestedViewFixture, questionTreeViewFixture } from '../fixtures/nested-view-metadata.fixtures.js';
+import {
+  type ViewFixtureNode,
+  buildNestedViewForm,
+  nestedViewFixture,
+  questionTreeViewFixture,
+} from '../fixtures/nested-view-metadata.fixtures.js';
 import { createRequire } from 'node:module';
 import { createSinonStubLogger } from '../logger.test.js';
 
@@ -119,7 +124,7 @@ describe('FormRecordConsistencyService', function () {
   describe('metadataForViewForm authorization', function () {
     for (const retain of [true, false]) {
       for (const roles of [['Researcher'], ['Admin']]) {
-        it(`keeps authorized question tree answers for ${roles}, retained containers=${retain}`, async function () {
+        it(`keeps authorized question tree answers for ${roles.join(',')}, retained containers=${retain}`, async function () {
           const { data, metadata, beforeClient } = questionTreeViewFixture(retain);
           const form = await buildNestedViewForm(data, 'view', roles, metadata, beforeClient);
 
@@ -185,7 +190,7 @@ describe('FormRecordConsistencyService', function () {
 
     for (const retain of [true, false]) {
       for (const roles of [['Researcher'], ['Admin']]) {
-        it(`projects nested view metadata for ${roles}, retained containers=${retain}`, async function () {
+        it(`projects nested view metadata for ${roles.join(',')}, retained containers=${retain}`, async function () {
           const { data, metadata, expected } = nestedViewFixture(retain);
           const form = await buildNestedViewForm(data, 'view', roles, metadata);
           expect(form.componentDefinitions[0].component.class).to.equal(retain ? 'GroupComponent' : 'ContentComponent');
@@ -335,7 +340,7 @@ describe('FormRecordConsistencyService', function () {
       ['Researcher', 'Guest'],
       ['Admin', 'Librarians', 'Researcher', 'Guest'],
     ]) {
-      it(`restores the whole Typeahead leaf object for ${roles}`, async function () {
+      it(`restores the whole Typeahead leaf object for ${roles.join(',')}`, async function () {
         const data = {
           name: 'school',
           componentDefinitions: [
@@ -405,7 +410,7 @@ describe('FormRecordConsistencyService', function () {
     }
 
     for (const roles of [['Researcher'], ['Admin']]) {
-      it(`selects only role and mode permitted view fields for ${roles}`, async function () {
+      it(`selects only role and mode permitted view fields for ${roles.join(',')}`, async function () {
         const form = await viewForm(roles);
         const result = FormRecordConsistencyService.metadataForViewForm(
           { public: 'visible', restricted: 'secret', editOnly: 'edit secret', serverOnly: 'server secret' },

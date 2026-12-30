@@ -610,12 +610,9 @@ describe('Reporting runtime form and identity boundaries', () => {
         },
       ],
     };
-    const start = ClientFormConfigVisitor.prototype.start;
-    sinon.stub(ClientFormConfigVisitor.prototype, 'start').callsFake(async function (
-      this: ClientFormConfigVisitor,
-      options
-    ) {
-      const client = await start.call(this, options);
+    const start = sinon.stub(ClientFormConfigVisitor.prototype, 'start');
+    start.callsFake(async function (this: ClientFormConfigVisitor, options) {
+      const client = await start.wrappedMethod.call(this, options);
       const [tree, ...children] = client.componentDefinitions;
       if (tree.component.class !== 'QuestionTreeComponent' || !tree.component.config?.componentDefinitions)
         throw new Error('Expected a retained question tree');

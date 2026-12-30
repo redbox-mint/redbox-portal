@@ -301,6 +301,8 @@ describe('BrandingService lifecycle', function () {
     expect(brands[0].variables).to.deep.equal({ primary: '#ffffff' });
     const missing = await conflictOf(service.saveDraft({ branding: 'default', variables: {} }));
     expect(missing.code).to.equal('branding-conflict');
+    expect(brandWrites).to.equal(1);
+    expect(historyWrites).to.equal(0);
   });
 
   it('previews and publishes the focus colours and reloads the normalized stored value', async function () {
