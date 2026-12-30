@@ -363,6 +363,7 @@ export async function dashboardMutationPayload(f: Fixture, action: string) {
 // Only adjust those captured projections, preserving persisted account timestamps.
 export function mutationAuditExpectation(capture: unknown) {
   const expected = structuredClone(capture) as {
+    wire: Wire;
     state: { recordaudit: { user?: { username?: string; lastLogin?: string } }[] };
   };
   for (const { user } of expected.state.recordaudit) {

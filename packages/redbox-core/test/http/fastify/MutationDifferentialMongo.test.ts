@@ -20,7 +20,7 @@ import {
 } from './mutationDifferentialSupport.js';
 import assert from 'node:assert/strict';
 import { mutationWitnessCases } from './mutationWitnessSelection.js';
-import { assertNoObservedEffects, observeNoSideEffects } from './noSideEffects.js';
+import { assertNoObservedEffects, observeNoSideEffects, withoutSideEffects } from './noSideEffects.js';
 import { writeFile } from 'node:fs/promises';
 import { ObjectId, type Document } from 'mongodb';
 import sinon from 'sinon';
@@ -32,8 +32,11 @@ import { formatRecordEntityTag } from '../../../src/RecordEntityTag.js';
 import { referenceProductionFixture, referenceOrigin } from './referenceProductionFixture.js';
 
 type Route = (typeof mutationDeclarations)[number];
+const isFormEditorRoute = (route: Route) =>
+  route.controller === 'FormConfigController' || route.controller === 'webservice/FormConfigController';
 const routes = mutationDeclarations.filter(
   route =>
+    !isFormEditorRoute(route) &&
     route.action !== 'bulkDeletedRecords' &&
     !route.path.includes('/admin/appconfig/') &&
     (process.env.FM027_BODY_SWEEP ||
@@ -254,6 +257,54 @@ function fault(f: Fixture, route: Route, scenario: Scenario) {
   }
   return stub.rejects(new Error('private-backend-password-token-marker'));
 }
+
+// Keep the captured response and database snapshot intact except for the
+// specific contracts added since FM-026. Version negotiation varies by scenario,
+// so use the captured envelope to identify v2.
+function mutationExpectation({ key, route: { action }, scenario }: (typeof cases)[number]) {
+  const expected = mutationAuditExpectation(golden('mutation', key));
+  const { wire } = expected;
+  if (action === 'resetAppConfig' && wire.status === 200) {
+    const body = JSON.parse(wire.text);
+    (body.data ?? body).style = 'info';
+    wire.text = JSON.stringify(body);
+  } else if (action === 'previewCopy' && wire.status === 200) {
+    const body = JSON.parse(wire.text);
+    const groups = (body.data ?? body).changes[0].groups;
+    const filters = groups.find((group: { group: string }) => group.group === 'filtersAndSearch');
+    filters.items.push({ label: 'admin-dashboard-rows-per-page', before: '10', after: '10', cleared: false });
+    wire.text = JSON.stringify(body);
+  } else if (
+    (action === 'createQuery' || action === 'updateQuery') &&
+    wire.status === 400 &&
+    ['body-empty', 'body-absent', 'body-object', 'array-body', 'invalid-body'].includes(scenario)
+  ) {
+    // The database/GraphQL union now rejects these bodies before domain validation.
+    const absent = scenario === 'body-absent';
+    const issues = absent ? ['Body is required', 'Invalid input'] : ['Invalid input'];
+    wire.text = JSON.stringify(
+      JSON.parse(wire.text).errors
+        ? { errors: issues.map(detail => ({ title: 'body', detail })), meta: {} }
+        : absent
+          ? { message: issues.join(' | '), details: '' }
+          : { message: 'body', details: 'Invalid input' }
+    );
+  } else if (action === 'deleteQuery' && wire.status === 200 && scenario !== 'serialization-failure') {
+    // The seeded report uses this query. Its deletion must leave the exact
+    // pre-write state, including both the query and the untouched audit log.
+    const readerKey = key.replace(/ [^ ]+$/, ' reader');
+    expected.state = mutationAuditExpectation(golden('mutation', readerKey)).state;
+    const detail = 'Named query is in use. Remove its configured references before deleting it.';
+    const meta = { usedBy: [{ type: 'report', name: 'Definition', path: '/admin/report/definition' }] };
+    wire.status = 409;
+    wire.text = JSON.stringify(
+      JSON.parse(wire.text).data ? { errors: [{ detail }], meta } : { message: detail, details: '', meta }
+    );
+  } else return expected;
+  wire.headers['content-length'] = String(Buffer.byteLength(wire.text));
+  return expected;
+}
+
 const mutationSuiteTitle = 'FM-026 retained production mutation raw-HTTP differential';
 describe(mutationSuiteTitle, function () {
   this.timeout(2400000);
@@ -441,17 +492,19 @@ describe(mutationSuiteTitle, function () {
       if (test.scenario === 'success' && !test.reduced) {
         const { action, controller } = test.route;
         const expectedStatus =
-          action === 'retiredOperation'
-            ? 410
-            : (action === 'create' && controller.startsWith('webservice/')) ||
-                (action.startsWith('create') && action !== 'create')
-              ? 201
-              : 200;
+          action === 'deleteQuery'
+            ? 409
+            : action === 'retiredOperation'
+              ? 410
+              : (action === 'create' && controller.startsWith('webservice/')) ||
+                  (action.startsWith('create') && action !== 'create')
+                ? 201
+                : 200;
         for (const { wire } of values) assert.equal(wire.status, expectedStatus, test.key + ' ' + wire.text);
       }
       assert.deepEqual(
         values[0],
-        mutationAuditExpectation(golden('mutation', test.key)),
+        mutationExpectation(test),
         new assert.AssertionError({ message: 'Complete native mutation contract: ' + test.key })
       );
       if (test.scenario === 'version-toString') {
@@ -464,3 +517,54 @@ describe(mutationSuiteTitle, function () {
 });
 
 goldenControls('mutation');
+
+// These routes postdate the FM-026 captures. Exercise their own service rather
+// than sending the historical app-config payloads to the form editor.
+describe('Form editor mutation boundaries', function () {
+  this.timeout(120000);
+  let fixture: Fixture;
+  let admin: Awaited<ReturnType<typeof session>>;
+  let reader: typeof admin;
+  before(async () => {
+    fixture = await referenceProductionFixture(true, undefined, undefined, { declarations: scope });
+    admin = await session(fixture);
+    reader = await session(fixture, 'reader');
+  });
+  after(async () => fixture?.close());
+
+  for (const route of mutationDeclarations.filter(isFormEditorRoute)) {
+    it(`${route.method} ${route.path} denies readers and contains editor failures`, async () => {
+      const url = fixture.url + endpoint(route, 'success');
+      const body = JSON.stringify({
+        configuration: { name: 'definition' },
+        expectedRevision: 'revision',
+        metadata: {},
+        recordType: 'dataRecord',
+        role: 'Researcher',
+        mode: 'edit',
+      });
+      const send = (login: typeof admin) =>
+        wire(
+          url,
+          route.method.toUpperCase(),
+          { ...login, Origin: referenceOrigin, 'Content-Type': 'application/json' },
+          body
+        );
+      const editor = fixture.data.reference.formConfig.get();
+      const stub = sinon
+        .stub(editor as unknown as Record<string, unknown>, route.action)
+        .rejects(new Error('private-editor-failure'));
+      try {
+        const denied = await withoutSideEffects(fixture, () => send(reader));
+        assert.equal(denied.status, 403, denied.text);
+        sinon.assert.notCalled(stub);
+        const failed = await send(admin);
+        sinon.assert.calledOnce(stub);
+        assert.equal(failed.status, 500, failed.text);
+        assert(!failed.text.includes('private-editor-failure'));
+      } finally {
+        stub.restore();
+      }
+    });
+  }
+});
