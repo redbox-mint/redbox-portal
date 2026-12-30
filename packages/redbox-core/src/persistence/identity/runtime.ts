@@ -1,7 +1,6 @@
 import type { IdentityRepositories } from './IdentityRepositories.js';
 import { definePersistenceGroup } from '../groupRuntime.js';
 import { prismaDatabase } from '../runtime.js';
-import { postgresqlRepositoryUrl } from '../prisma/postgresqlSelection.js';
 import type { PersistenceOwner } from '../owner.js';
 
 export interface IdentityPersistenceInput {
@@ -21,6 +20,7 @@ const group = definePersistenceGroup<IdentityRepositories>('identity', async app
     const { getBrandingRepository } = await import('../branding/runtime.js');
     return getBrandingRepository(app).getBrand({ id });
   };
+  const { postgresqlRepositoryUrl } = await import('../prisma/postgresqlSelection.js');
   const url = postgresqlRepositoryUrl(app, 'identity');
   if (url) {
     const { postgresqlPrismaDatabase } = await import('../postgresqlRuntime.js');

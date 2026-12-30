@@ -1,13 +1,13 @@
 import type { BrandingRepository } from './BrandingRepository.js';
 import { definePersistenceGroup } from '../groupRuntime.js';
 import { prismaDatabase } from '../runtime.js';
-import { postgresqlRepositoryUrl } from '../prisma/postgresqlSelection.js';
 
 const group = definePersistenceGroup<BrandingRepository>('branding', async app => {
   const { inspectBrandingPersistence } = await import('./preflight.js');
   const { requirePersistenceIndex } = await import('../indexes.js');
   (await inspectBrandingPersistence(app)).forEach(requirePersistenceIndex);
   const { prismaBrandingRepository, brandingRepository } = await import('./PrismaBrandingRepository.js');
+  const { postgresqlRepositoryUrl } = await import('../prisma/postgresqlSelection.js');
   const url = postgresqlRepositoryUrl(app, 'branding');
   if (url) {
     const { postgresqlPrismaDatabase } = await import('../postgresqlRuntime.js');

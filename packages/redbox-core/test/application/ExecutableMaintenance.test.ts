@@ -66,7 +66,14 @@ describe('portal CLI modes', () => {
 
 describe('executable maintenance backend selection', () => {
   for (const mode of ['inspect', 'ensure'] as const) {
-    for (const selection of ['sqs-only', 'mongo-override', 'empty-mongo', 'empty-sqs', 'implicit-mongo']) {
+    for (const selection of [
+      'sqs-only',
+      'mongo-override',
+      'empty-mongo',
+      'empty-sqs',
+      'implicit-mongo',
+      'postgresql',
+    ]) {
       it(`${mode} selects Agenda Mongo only when required (${selection})`, async () => {
         const agendaQueue: AgendaQueueConfig = {
           options: {
@@ -77,6 +84,10 @@ describe('executable maintenance backend selection', () => {
             ? {}
             : { custom: { fnName: 'configured.job', backend: selection === 'mongo-override' ? 'mongodb' : 'sqs' } },
         };
+        if (selection === 'postgresql') {
+          agendaQueue.options = { backend: 'postgresql', postgresUrl: 'postgresql://localhost/redbox' };
+          agendaQueue.jobs = { custom: { fnName: 'configured.job' } };
+        }
         if (selection === 'implicit-mongo') {
           delete agendaQueue.options;
           agendaQueue.jobs = { custom: { fnName: 'configured.job' } };
@@ -139,6 +150,7 @@ describe('executable maintenance backend selection', () => {
                 : selection === 'mongo-override' || selection === 'empty-mongo'
                   ? agendaQueue.options
                   : undefined,
+            ...(selection === 'postgresql' ? { agendaPostgresql: agendaQueue.options } : {}),
             session,
           });
           sinon.assert.calledOnceWithExactly(cleanup, owner as Parameters<typeof cleanup>[0]);

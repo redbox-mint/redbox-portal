@@ -1,7 +1,6 @@
 import type { ConfigurationRepositories } from './ConfigurationRepositories.js';
 import { definePersistenceGroup } from '../groupRuntime.js';
 import { prismaDatabase } from '../runtime.js';
-import { postgresqlRepositoryUrl } from '../prisma/postgresqlSelection.js';
 
 const group = definePersistenceGroup<ConfigurationRepositories>('configuration', async app => {
   const { inspectConfigurationPersistence } = await import('./preflight.js');
@@ -9,6 +8,7 @@ const group = definePersistenceGroup<ConfigurationRepositories>('configuration',
   (await inspectConfigurationPersistence(app)).forEach(requirePersistenceIndex);
   const { prismaConfigurationRepositories, configurationRepositories } =
     await import('./PrismaConfigurationRepositories.js');
+  const { postgresqlRepositoryUrl } = await import('../prisma/postgresqlSelection.js');
   const url = postgresqlRepositoryUrl(app, 'configuration');
   if (url) {
     const { postgresqlPrismaDatabase } = await import('../postgresqlRuntime.js');

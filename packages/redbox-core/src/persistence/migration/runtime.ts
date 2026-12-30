@@ -1,12 +1,12 @@
 import type { MigrationLedgerRepository } from './MigrationLedgerRepository.js';
 import { definePersistenceGroup } from '../groupRuntime.js';
 import { prismaDatabase } from '../runtime.js';
-import { postgresqlRepositoryUrl } from '../prisma/postgresqlSelection.js';
 
 const group = definePersistenceGroup<MigrationLedgerRepository>('migration', async app => {
   const { inspectMigrationPersistence } = await import('./preflight.js');
   const { requirePersistenceIndex } = await import('../indexes.js');
   requirePersistenceIndex(await inspectMigrationPersistence(app));
+  const { postgresqlRepositoryUrl } = await import('../prisma/postgresqlSelection.js');
   const url = postgresqlRepositoryUrl(app, 'migration');
   if (url) {
     const { postgresqlPrismaDatabase } = await import('../postgresqlRuntime.js');

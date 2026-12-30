@@ -93,13 +93,14 @@ async function startPortal(options: PortalApplicationOptions, logger: Logger, mo
 
     if (mode === '--maintenance=indexes:inspect' || mode === '--maintenance=indexes:ensure') {
       try {
+        const agendaPostgresql = selectedAgendaPostgresqlOptions(portal.config.agendaQueue);
         const report = await prepareSelectedPersistenceIndexes(
           portal.owner,
           mode === '--maintenance=indexes:ensure' ? 'ensure' : 'inspect',
           {
             storage: portal.preflight,
             agenda: selectedAgendaMongoOptions(portal.config.agendaQueue),
-            agendaPostgresql: selectedAgendaPostgresqlOptions(portal.config.agendaQueue),
+            ...(agendaPostgresql ? { agendaPostgresql } : {}),
             session: portal.config.redboxSession,
           }
         );

@@ -20,6 +20,7 @@ describe('standalone maintenance configuration selection', () => {
       'BrandingTypefaceService-ReconcileAssets': { backend: 'postgresql' },
       'HarvestRunService-PruneHistory': { backend: 'postgresql' },
       'ExportService-Maintenance': { backend: 'postgresql' },
+      'RecordsService-DispatchSavedRevisionHooks': { backend: 'postgresql' },
     };
     const config = await loadPortalConfiguration({
       env: {

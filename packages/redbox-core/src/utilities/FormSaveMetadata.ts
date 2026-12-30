@@ -6,6 +6,7 @@ import { hydratedName, selectionPropertyNames } from './FormEditProjection.js';
 type Metadata = Record<string, unknown>;
 
 interface FieldSchema {
+  type?: string;
   properties?: Record<string, FieldSchema>;
   optionalProperties?: Record<string, FieldSchema>;
   elements?: FieldSchema;

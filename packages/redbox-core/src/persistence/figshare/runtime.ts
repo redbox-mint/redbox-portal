@@ -2,9 +2,9 @@ import type { PersistenceOwner } from '../owner.js';
 import type { FigshareSyncRepository } from './FigshareSyncRepository.js';
 import { definePersistenceGroup } from '../groupRuntime.js';
 import { prismaDatabase } from '../runtime.js';
-import { postgresqlRepositoryUrl } from '../prisma/postgresqlSelection.js';
 
 export async function figsharePersistenceAdapter(app: PersistenceOwner): Promise<FigshareSyncRepository> {
+  const { postgresqlRepositoryUrl } = await import('../prisma/postgresqlSelection.js');
   const url = postgresqlRepositoryUrl(app, 'figshare');
   if (url) {
     const { postgresqlPrismaDatabase } = await import('../postgresqlRuntime.js');
