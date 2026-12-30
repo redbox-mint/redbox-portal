@@ -107,7 +107,9 @@ export async function installedPilot(options: { integrated?: boolean; observeCom
         overrides: { ...dependencies, 'engine.io': pilotPins['engine.io'] },
       })
     );
-    run('npm', ['install', '--ignore-scripts', '--prefer-offline', '--no-audit', '--no-fund', '--package-lock=false']);
+    // This consumer has no lockfile. Revalidate registry metadata so a stale
+    // cache cannot hide an exact version required by a packed dependency.
+    run('npm', ['install', '--ignore-scripts', '--prefer-online', '--no-audit', '--no-fund', '--package-lock=false']);
     const source = await readFile(
       path.join(sourceDirectory(import.meta.dirname), 'fixtures/api2-pilot/index.ts'),
       'utf8'
