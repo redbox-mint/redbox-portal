@@ -84,17 +84,35 @@ describe('Dashboard column interaction accessibility', () => {
     }).compileComponents();
   });
 
+  function expectFieldPath(code: HTMLElement, path: string) {
+    expect(code.textContent).toBe(path);
+    expect(code.title).toBe(path);
+    const breaks = Array.from(code.querySelectorAll('wbr'));
+    expect(breaks.length).toBe(path.split('.').length - 1);
+    for (const node of breaks) expect(node.previousSibling?.textContent?.endsWith('.')).toBeTrue();
+  }
+
   it('preserves complete field names and titles while allowing breaks only between path segments', () => {
     const fixture = TestBed.createComponent(ColumnEditorComponent);
     const path = 'metadata.contributor_ci.text_full_name';
     fixture.componentInstance.columns = [{ title: 'Name', variable: path, template: '' }];
     fixture.detectChanges();
-    const code: HTMLElement = fixture.nativeElement.querySelector('.dc-columns-table code');
-    expect(code.textContent).toBe(path);
-    expect(code.title).toBe(path);
-    expect(
-      Array.from(code.querySelectorAll('wbr')).every(node => node.previousSibling?.textContent?.endsWith('.'))
-    ).toBeTrue();
+    expectFieldPath(fixture.nativeElement.querySelector('.dc-columns-table code'), path);
+    fixture.destroy();
+  });
+
+  it('preserves copyable field paths in picker suggestions', () => {
+    const fixture = TestBed.createComponent(FieldPickerComponent);
+    const path = 'metadata.contributor_ci.text_full_name';
+    fixture.componentInstance.catalogue = {
+      status: 'complete',
+      recordType: 'rdmp',
+      openPrefixes: [],
+      fields: [{ path, label: 'Name', type: 'string', repeated: false, source: 'schema' }],
+    };
+    fixture.componentInstance.open = true;
+    fixture.detectChanges();
+    expectFieldPath(fixture.nativeElement.querySelector('[role="option"] code'), path);
     fixture.destroy();
   });
 

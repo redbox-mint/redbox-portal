@@ -115,10 +115,10 @@ import { DashboardFieldCatalogue, DashboardRowConfig } from '../dashboard-config
                   <td>
                     <code [title]="col.variable || ''">
                       @for (part of (col.variable || '—').split('.'); track $index) {
-                        @if ($index) {
-                          .<wbr />
+                        <span>{{ part }}{{ $last ? '' : '.' }}</span>
+                        @if (!$last) {
+                          <wbr />
                         }
-                        {{ part }}
                       }
                     </code>
                   </td>
