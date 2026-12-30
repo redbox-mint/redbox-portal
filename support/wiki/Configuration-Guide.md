@@ -278,6 +278,21 @@ you need to preserve all historical detail. For [background exports](Admin-CSV-E
 mount the same private export directory on all workers and portal instances
 or choose a shared private disk.
 
+Before starting the updated portal against an existing PostgreSQL database,
+check which SQL files have already run. Apply each outstanding file in filename
+order through `032-record-renditions.sql`. The loop above is for a fresh
+database and will fail if it tries to add an existing column or table. The
+filenames go directly from 021 to 023.
+
+| Migration | PostgreSQL changes |
+| --- | --- |
+| 021 | Email templates, drafts, revisions and history |
+| 023–027 | Figshare vocabulary schedules, branding images, role descriptions, deletion actors and saved grids |
+| 028–029 | Generation data and Figshare administration |
+| 030 | Named query descriptions, sources and GraphQL text. Queries with no source still use the database. |
+| 031 | Record type permissions and definition settings, plus refresh flags for record types, workflow steps and forms |
+| 032 | Saved revision hook state on records and the record rendition job queue |
+
 For an existing deployment, copy its migration history before selecting the
 `migration` group. The selected ledger controls which migrations the portal
 runs. The `record` group selects active records, deleted records and their
