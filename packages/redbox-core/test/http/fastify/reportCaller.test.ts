@@ -93,7 +93,7 @@ describe('unsaved report preview filters', () => {
     assert(valid.valid);
     const reports = sinon.createStubInstance(Reports.Reports);
     await assist({ editor: sinon.createStubInstance(NamedQueryEditor), reports }, request, valid, 'previewConfig');
-    sinon.assert.calledOnce(reports.previewConfig);
+    assert.equal(reports.previewConfig.callCount, 1);
     const [, config, parameters] = reports.previewConfig.firstCall.args;
     assert.equal(config.title, 'Report title');
     return parameters;
