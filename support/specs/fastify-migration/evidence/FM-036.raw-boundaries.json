@@ -1,5 +1,5 @@
 {
-  "expandedSha256": "ab68cada56bae623917002b445fa5fb573391eef3ae22a3db7e6ec743ed44bd8",
+  "expandedSha256": "be2b81188b390ce2ffbdb2fe1391e5361be684c90c2f6899bc7ca0d2aed99d00",
   "schema": 5,
   "scope": "Structural stream/emitter discovery in all core src/http/** and src/storage/**; supplemental canonical transport/timer discovery throughout core src; package tsconfig; no operation allowlist or callee suppression",
   "discoveryContract": {
@@ -1585,10 +1585,10 @@
     "packages/redbox-core/src/http/index.ts": "f46089a384852cb4abd5f68046bba3600fb44ebe888e59906a607d44e23fe09c",
     "packages/redbox-core/src/http/integrationRoutes.ts": "79db9dbfa91de4264a79201f8f6d689c9740bf9d11aa12d8c522aa6efcc5de32",
     "packages/redbox-core/src/http/integrations/companion/actions.ts": "f5c79553b539ecfced03f74fc32350fe7d85a6bb8a00d89db9c54aff9d336064",
-    "packages/redbox-core/src/http/integrations/companion/companionLogging.ts": "e2a7925ecdc6f701c8072ea386207eb16d8abadb480db99e7d2f478a1f2a925d",
+    "packages/redbox-core/src/http/integrations/companion/companionLogging.ts": "3b25d61bc30d02debcccf2009ebedaf42663c6fc384e2be3cec7685cc7bc8be3",
     "packages/redbox-core/src/http/integrations/companion/companionSendToken.ts": "b5c45e3ccae28a18b62fec00cd951543f84c36540c8456252afcd6dfd73bc9bb",
     "packages/redbox-core/src/http/integrations/companion/fastify.ts": "b01a5e80b5d97b2e0ba542a619e15c65fde6a19ce68437172e874da6a06ad86f",
-    "packages/redbox-core/src/http/integrations/companion/uploads.ts": "d5c0643a3be7edb5f94794268e80dc01a10166bf61e53516a87e374782171ca4",
+    "packages/redbox-core/src/http/integrations/companion/uploads.ts": "c3e522e3e3fa7adbd9f50d00a9481bb84c2e7e5bd9f57ae1e986908705a61842",
     "packages/redbox-core/src/http/integrations/multipart.ts": "03a79f80417eb43a07d3fe691252a8c70eaa11666755d887e792906e0880140e",
     "packages/redbox-core/src/http/integrations/progressSockets.ts": "7e7edcf31c5f4118640b067dbb4ebb0226be88c356e9afa4b8be98f1e06a8a6f",
     "packages/redbox-core/src/http/integrations/upgrades.ts": "93d2aecaae7c7f34d225e7317353a217884aa31bf3494289fbeb00871e19fa07",
@@ -12310,13 +12310,13 @@
         "packages/redbox-core/test/http/fastify/RawShutdownMongo.test.ts"
       ],
       "sites": [
-        {"kind":"typed-call","line":29,"call":"createHash('sha256') .update(await readFile(new URL(logger))) .digest('hex')","scopes":["loadCompanionWithSafeLogging"],"iterations":[],"syntaxSha256":"11c5d167351db9262565d052416c1fa40db1d22ef63d21eec85a2444013eff4e","operation":"digest","receiverType":"Hash","receiver":"createHash('sha256')\n      .update(await readFile(new URL(logger)))"},
-        {"kind":"typed-reference","line":29,"call":"createHash('sha256') .update(await readFile(new URL(logger))) .digest","scopes":["loadCompanionWithSafeLogging"],"iterations":[],"syntaxSha256":"8915fb73d976a8758d952723b12cfbff3c98100ed8b93fa03f408e0e495a51bb","operation":"digest","receiverType":"Hash","receiver":"createHash('sha256')\n      .update(await readFile(new URL(logger)))"},
-        {"kind":"typed-call","line":29,"call":"createHash('sha256') .update(await readFile(new URL(logger)))","scopes":["loadCompanionWithSafeLogging"],"iterations":[],"syntaxSha256":"2a8c883941c701256a57d767b88ad00afb3640188225c58d2c30c20092b6e81b","operation":"update","receiverType":"Hash","receiver":"createHash('sha256')"},
-        {"kind":"typed-handoff","line":29,"call":"createHash('sha256') .update(await readFile(new URL(logger)))","scopes":["loadCompanionWithSafeLogging"],"iterations":[],"syntaxSha256":"2a8c883941c701256a57d767b88ad00afb3640188225c58d2c30c20092b6e81b","operation":"update","receiverType":"NonSharedBuffer","receiver":"await readFile(new URL(logger))","argumentIndex":0},
-        {"kind":"typed-reference","line":29,"call":"createHash('sha256') .update","scopes":["loadCompanionWithSafeLogging"],"iterations":[],"syntaxSha256":"29810ef09a836057c1bfeaecc4f600c244f8a1d5dc18bd9909b52ffc9cffab23","operation":"update","receiverType":"Hash","receiver":"createHash('sha256')"},
-        {"kind":"typed-construction","line":29,"call":"createHash('sha256')","scopes":["loadCompanionWithSafeLogging"],"iterations":[],"syntaxSha256":"6380f9409bc5e53a82d43f6ae9c4a37868e462328e01405d7c5b78789fd28c7b","operation":"createHash"},
-        {"kind":"typed-construction","line":30,"call":"readFile(new URL(logger))","scopes":["loadCompanionWithSafeLogging"],"iterations":[],"syntaxSha256":"a85739048da755be565d5127921cf2d7b32b4597f150e41d0fafdcf164ee2c19","operation":"readFile"}
+        {"kind":"typed-call","line":30,"call":"createHash('sha256') .update(await readFile(new URL(logger))) .digest('hex')","scopes":["loadCompanionWithSafeLogging"],"iterations":[],"syntaxSha256":"11c5d167351db9262565d052416c1fa40db1d22ef63d21eec85a2444013eff4e","operation":"digest","receiverType":"Hash","receiver":"createHash('sha256')\n      .update(await readFile(new URL(logger)))"},
+        {"kind":"typed-reference","line":30,"call":"createHash('sha256') .update(await readFile(new URL(logger))) .digest","scopes":["loadCompanionWithSafeLogging"],"iterations":[],"syntaxSha256":"8915fb73d976a8758d952723b12cfbff3c98100ed8b93fa03f408e0e495a51bb","operation":"digest","receiverType":"Hash","receiver":"createHash('sha256')\n      .update(await readFile(new URL(logger)))"},
+        {"kind":"typed-call","line":30,"call":"createHash('sha256') .update(await readFile(new URL(logger)))","scopes":["loadCompanionWithSafeLogging"],"iterations":[],"syntaxSha256":"2a8c883941c701256a57d767b88ad00afb3640188225c58d2c30c20092b6e81b","operation":"update","receiverType":"Hash","receiver":"createHash('sha256')"},
+        {"kind":"typed-handoff","line":30,"call":"createHash('sha256') .update(await readFile(new URL(logger)))","scopes":["loadCompanionWithSafeLogging"],"iterations":[],"syntaxSha256":"2a8c883941c701256a57d767b88ad00afb3640188225c58d2c30c20092b6e81b","operation":"update","receiverType":"NonSharedBuffer","receiver":"await readFile(new URL(logger))","argumentIndex":0},
+        {"kind":"typed-reference","line":30,"call":"createHash('sha256') .update","scopes":["loadCompanionWithSafeLogging"],"iterations":[],"syntaxSha256":"29810ef09a836057c1bfeaecc4f600c244f8a1d5dc18bd9909b52ffc9cffab23","operation":"update","receiverType":"Hash","receiver":"createHash('sha256')"},
+        {"kind":"typed-construction","line":30,"call":"createHash('sha256')","scopes":["loadCompanionWithSafeLogging"],"iterations":[],"syntaxSha256":"6380f9409bc5e53a82d43f6ae9c4a37868e462328e01405d7c5b78789fd28c7b","operation":"createHash"},
+        {"kind":"typed-construction","line":31,"call":"readFile(new URL(logger))","scopes":["loadCompanionWithSafeLogging"],"iterations":[],"syntaxSha256":"a85739048da755be565d5127921cf2d7b32b4597f150e41d0fafdcf164ee2c19","operation":"readFile"}
       ]
     },
     {
@@ -16903,7 +16903,7 @@
       ]
     },
     "packages/redbox-core/test/http/CompanionLifecycleProbe.test.ts": {
-      "sha256": "d8396e9f63686f16344d9a3f63b513675012f08ded73cd281b5fe3a196c4c917",
+      "sha256": "07ef34f5bfb59e9dee623717cd1d4439b0c8c50410bacc3e50d6050297618cc8",
       "cases": [
         {"line":9,"title":"'constructs during initialize, attaches once, refuses a second app and detaches its event bridge'"},
         {"line":19,"title":"'refuses a provider imported before the owned logging boundary'"}

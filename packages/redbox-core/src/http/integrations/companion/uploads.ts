@@ -78,7 +78,7 @@ export class CompanionUploads {
       throw new TypeError('Companion requires a secret of at least 32 characters and canonical origins.');
     if (!input.options.uploadUrls?.length)
       throw new TypeError('Companion requires an explicit nonempty upload destination allowlist.');
-    // These optional process-wide services expose no public close handle in 7.1.1.
+    // These optional process-wide services expose no public close handle in 7.3.0.
     if (
       Reflect.get(options, 'redisUrl') ||
       Reflect.get(options, 'redisOptions') ||
@@ -107,13 +107,13 @@ export class CompanionUploads {
       throw new Error(
         'Only one Companion app() is supported per process. Start a separate process for another application.'
       );
-    // Never reset this guard: the provider keeps shared emitter/cron state after close.
+    // Never reset this guard: the provider keeps shared emitter and cleanup timer after close.
     Reflect.set(globalThis, processOwner, this);
     const companion = await loadCompanionWithSafeLogging();
     if (this.closing) throw new Error('Companion stopped during initialization.');
     this.provider = companion.app({ ...this.input.options, corsOrigins: [...this.input.origins] });
     this.provider.emitter.on('upload-start', this.started);
-    // Companion 7.1.1/socket and ws 8 use only the server event API here.
+    // Companion 7.3.0/socket and ws 8 use only the server event API here.
     // Forward only admitted upgrades; no second HTTP Server/parser/listener.
     this.bridge = new EventEmitter();
     companion.socket(this.bridge as Server, this.input.options);

@@ -79,10 +79,10 @@
     "packages/redbox-core/src/http/fastify/targetNames.ts": "ee8bebee4ae25cfc433dd1bd53d7fea0dc0212f63cf96599061374e3b2b615ad",
     "packages/redbox-core/src/http/fastify/validation.ts": "a9e2f8176bae4f806a33c499a10f1d75378854b23f213006f0f3f1213541132d",
     "packages/redbox-core/src/http/integrations/companion/actions.ts": "f5c79553b539ecfced03f74fc32350fe7d85a6bb8a00d89db9c54aff9d336064",
-    "packages/redbox-core/src/http/integrations/companion/companionLogging.ts": "e2a7925ecdc6f701c8072ea386207eb16d8abadb480db99e7d2f478a1f2a925d",
+    "packages/redbox-core/src/http/integrations/companion/companionLogging.ts": "3b25d61bc30d02debcccf2009ebedaf42663c6fc384e2be3cec7685cc7bc8be3",
     "packages/redbox-core/src/http/integrations/companion/companionSendToken.ts": "b5c45e3ccae28a18b62fec00cd951543f84c36540c8456252afcd6dfd73bc9bb",
     "packages/redbox-core/src/http/integrations/companion/fastify.ts": "b01a5e80b5d97b2e0ba542a619e15c65fde6a19ce68437172e874da6a06ad86f",
-    "packages/redbox-core/src/http/integrations/companion/uploads.ts": "d5c0643a3be7edb5f94794268e80dc01a10166bf61e53516a87e374782171ca4",
+    "packages/redbox-core/src/http/integrations/companion/uploads.ts": "c3e522e3e3fa7adbd9f50d00a9481bb84c2e7e5bd9f57ae1e986908705a61842",
     "packages/redbox-core/src/http/integrations/multipart.ts": "03a79f80417eb43a07d3fe691252a8c70eaa11666755d887e792906e0880140e",
     "packages/redbox-core/src/http/integrations/progressSockets.ts": "7e7edcf31c5f4118640b067dbb4ebb0226be88c356e9afa4b8be98f1e06a8a6f",
     "packages/redbox-core/src/http/integrations/upgrades.ts": "93d2aecaae7c7f34d225e7317353a217884aa31bf3494289fbeb00871e19fa07"

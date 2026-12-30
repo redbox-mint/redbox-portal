@@ -5,12 +5,13 @@ import { registerHooks } from 'node:module';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 
-// Companion 7.1.1 has no logger injection API. Its native logger serializes tus
-// errors (including Authorization/Cookie headers) and prints transfer grants.
+// Companion 7.3.0 limits message length, but still prints provider-supplied text.
+// Keep the portal's fixed events independent of provider messages and grants.
 // Replace only that pinned module, using Node's loader API without modifying
 // installed files or the process console. Refuse changed/already-loaded code.
-const loggerDigest = '8afdbec41f6bb264380bb99eae2bbd66fabaf29c3a4c699c58a753da9de70de7';
+const loggerDigest = '723f9b6dc0368c920e7a98666140abdef8417094e54c5de8ca293fa97a27eab6';
 const boundedLogger = `
+export const MAX_LOG_MESSAGE_LENGTH = 10_000;
 export function setMaskables() {}
 export function setProcessName() {}
 export function debug() {}
@@ -25,7 +26,7 @@ export async function loadCompanionWithSafeLogging(): Promise<typeof import('@up
   const installed = JSON.parse(await readFile(manifest, 'utf8')) as { version: string };
   const logger = pathToFileURL(path.join(path.dirname(manifest), 'dist/server/logger.js')).href;
   if (
-    installed.version !== '7.1.1' ||
+    installed.version !== '7.3.0' ||
     createHash('sha256')
       .update(await readFile(new URL(logger)))
       .digest('hex') !== loggerDigest
