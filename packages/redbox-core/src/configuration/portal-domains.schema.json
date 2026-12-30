@@ -1780,6 +1780,9 @@
       "type": "object",
       "properties": {
         "jsonldFilename": { "type": "string" },
+        "writeLegacyJsonld": { "type": "boolean" },
+        "htmlPreviewFilename": { "type": "string" },
+        "datapubFilename": { "type": "string" },
         "organization": { "$ref": "#/definitions/OniOrganizationConfig" },
         "defaultIriPrefs": { "$ref": "#/definitions/OniDefaultIriPrefs" }
       },
@@ -1816,6 +1819,10 @@
         "metadataOnlyPath": { "type": "string" },
         "selectedFlagPath": { "type": "string" },
         "attachmentMode": { "enum": ["all", "selectedOnly"], "type": "string" },
+        "allowUnclassified": {
+          "description": "Opt in only for forms that do not collect information security classifications.",
+          "type": "boolean"
+        },
         "logicalPathTemplate": { "type": "string" }
       },
       "required": [
