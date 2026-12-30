@@ -11,8 +11,9 @@ const directory = path.resolve(
   sourceDirectory(import.meta.dirname),
   '../../../../../support/specs/fastify-migration/evidence'
 );
-const { inventory, profiles } = require(path.join(directory, 'reconcile-FM-036.cjs'));
-const evidence = () => JSON.parse(readFileSync(path.join(directory, 'FM-036.raw-boundaries.json'), 'utf8'));
+const { inventory, profiles, parseInventory, serialize } = require(path.join(directory, 'reconcile-FM-036.cjs'));
+const baseline = () => readFileSync(path.join(directory, 'FM-036.raw-boundaries.json'), 'utf8');
+const evidence = () => parseInventory(baseline());
 // Cache the inventory for the assertions. Build each TypeScript program in a
 // child process so its compiler heap is released before the next control.
 let suiteInventory: ReturnType<typeof inventory> | undefined;
@@ -43,6 +44,8 @@ describe('FM-036 type-checked raw boundaries', function () {
   it('reconciles every typed site with evidence and resolves the canonical declaration symbols', () => {
     const result = currentInventory();
     assert.deepEqual(result, evidence());
+    assert.equal(serialize(result), baseline());
+    assert(!baseline().includes(path.resolve(directory, '../../../..').replaceAll('\\', '/') + '/'));
     assert.equal(result.canonicalTypes.length, 24);
     for (const type of result.canonicalTypes) assert(type.declarations.length, type.type);
     assert.deepEqual(result.discoveryContract.structuralScope, [
@@ -74,6 +77,21 @@ describe('FM-036 type-checked raw boundaries', function () {
         type
       );
     }
+  });
+  it('rejects missing, duplicated, reordered and modified sites and changed ownership', () => {
+    const text = baseline();
+    for (const mutate of [
+      (group: any) => group.sites.pop(),
+      (group: any) => group.sites.push(group.sites[0]),
+      (group: any) => (group.sites = group.sites.toReversed()),
+      (group: any) => (group.sites[0].operation = 'changed'),
+      (group: any) => (group.owner = 'changed'),
+    ]) {
+      const packed = JSON.parse(text);
+      mutate(packed.boundaries.find((group: any) => group.sites.length > 1));
+      assert.throws(() => parseInventory(JSON.stringify(packed)), /Invalid FM-036 raw inventory checksum/);
+    }
+    assert.throws(() => parseInventory(text + '\n'), /Noncanonical FM-036 raw inventory/);
   });
   const fixtureFiles = evidence().scannerFixtures;
   for (const [file, fixture] of Object.entries(fixtureFiles) as [string, { cases: any[] }][]) {
@@ -144,13 +162,13 @@ describe('FM-036 type-checked raw boundaries', function () {
       ['storage/GridFSDriver.ts', 152, 'typed-return', 'arrow-return', 'this.openStream(key)', 'GridFSDriver'],
       [
         'services/oni-v2/flydriveOcflStore.ts',
-        220,
+        261,
         'typed-return',
         'return',
         'this.ioDisk.getStream(this.keyFor(filePath))',
         'oni-v2/flydriveOcflStore',
       ],
-      ['services/oni-v2/flydriveOcflStore.ts', 300, 'typed-handoff', 'fromWeb', 'data', 'oni-v2/flydriveOcflStore'],
+      ['services/oni-v2/flydriveOcflStore.ts', 342, 'typed-handoff', 'fromWeb', 'data', 'oni-v2/flydriveOcflStore'],
     ] as const) {
       const row = result.boundaries.find(
         (site: any) =>
@@ -171,15 +189,23 @@ describe('FM-036 type-checked raw boundaries', function () {
     const rows = result.boundaries;
     for (const [file, line, profile] of [
       ['http/integrations/multipart.ts', 144, 'multipart'],
-      ['http/fastify/parsers.ts', 84, 'parser'],
-      ['storage/TusStorageManagerDataStore.ts', 279, 'tus'],
-      ['storage/TusStorageManagerDataStore.ts', 318, 'tus'],
+      ['http/fastify/parsers.ts', 99, 'parser'],
+      ['storage/TusStorageManagerDataStore.ts', 115, 'tus'],
+      ['storage/TusStorageManagerDataStore.ts', 133, 'tus'],
+      ['storage/TusStorageManagerDataStore.ts', 369, 'tus'],
+      ['storage/TusStorageManagerDataStore.ts', 421, 'tus'],
       ['storage/StandardDatastream.ts', 585, 'service'],
       ['storage/StandardDatastream.ts', 882, 'service'],
       ['storage/writeGridFSStream.ts', 15, 'service'],
-      ['integrations/figshare/managed-assets.ts', 97, 'service'],
-      ['integrations/figshare/managed-assets.ts', 192, 'service'],
-      ['integrations/figshare/managed-assets.ts', 344, 'service'],
+      ['integrations/figshare/assets.ts', 259, 'service'],
+      ['integrations/figshare/managed-assets.ts', 134, 'service'],
+      ['integrations/figshare/managed-assets.ts', 236, 'service'],
+      ['integrations/figshare/managed-assets.ts', 243, 'service'],
+      ['integrations/figshare/managed-assets.ts', 408, 'service'],
+      ['persistence/storage/recordCollection.ts', 31, 'service'],
+      ['persistence/storage/recordPreview.ts', 53, 'service'],
+      ['persistence/storage/reporting.ts', 28, 'service'],
+      ['records/PartyImport.ts', 40, 'service'],
     ] as const) {
       const row = rows.find(
         (site: any) =>
@@ -191,6 +217,67 @@ describe('FM-036 type-checked raw boundaries', function () {
       assert(row, `${file}:${line}`);
       assert.equal(row.profile, profile);
       assert(row.owner && row.tests.length && row.tests.every((proof: string) => result.proofs[proof]?.cases.length));
+    }
+  });
+  it('distinguishes native replies from stream and multipart handoffs and outbound provider reads', () => {
+    const result = currentInventory();
+    for (const [file, operation, kind, profile, proof, call] of [
+      ['application/portal/mcp.ts', 'send', 'typed-call', 'native', 'reporting/McpPortal'],
+      ['http/controllers/GenerationControllers.ts', 'send', 'typed-call', 'native', 'services/GenerationNative'],
+      [
+        'http/controllers/GenerationControllers.ts',
+        'receiveMultipart',
+        'typed-handoff',
+        'multipart',
+        'services/GenerationNative',
+      ],
+      ['http/actions/exportJobs.ts', 'safeParse', 'typed-call', 'native', 'http/fastify/exportJobs'],
+      ['http/actions/exportJobs.ts', 'destroy', 'typed-call', 'stream', 'http/fastify/exportJobs'],
+      [
+        'http/fastify/composition.ts',
+        'finish',
+        'typed-handoff',
+        'multipart',
+        'http/fastify/UploadDifferentialMongo',
+        'multipart.finish(request, reply)',
+      ],
+      ['http/fastify/resumableUploads.ts', 'hijack', 'typed-call', 'tus', 'http/fastify/UploadDifferentialMongo'],
+      [
+        'http/fastify/resumableUploads.ts',
+        'httpReplySubmitted',
+        'typed-handoff',
+        'native',
+        'http/fastify/UploadDifferentialMongo',
+      ],
+      ['http/fastify/responseCompression.ts', 'getHeader', 'typed-call', 'native', 'http/fastify/responseCompression'],
+      [
+        'http/fastify/responseCompression.ts',
+        'createGzip',
+        'typed-construction',
+        'stream',
+        'http/fastify/responseCompression',
+      ],
+      ['http/fastify/assets.ts', 'compose', 'typed-handoff', 'stream', 'http/fastify/responseCompression'],
+      [
+        'generation/providers/read-bounded-response.ts',
+        'cancel',
+        'typed-call',
+        'service',
+        'services/GenerationProviderResponseLimits',
+      ],
+    ] as const) {
+      const rows = result.boundaries.filter(
+        (site: any) =>
+          site.file.endsWith('/src/' + file) &&
+          site.operation === operation &&
+          site.kind === kind &&
+          (!call || site.call === call)
+      );
+      assert(rows.length, file + ' ' + operation);
+      for (const row of rows) {
+        assert.equal(row.profile, profile, row.call);
+        assert(row.tests.includes('packages/redbox-core/test/' + proof + '.test.ts'), proof);
+      }
     }
   });
   it('owns all nine interface-typed review sites with their actual operation and executable proof', () => {
@@ -240,7 +327,7 @@ describe('FM-036 type-checked raw boundaries', function () {
       ['http/integrations/progressSockets.ts', 332, 'disconnectSockets'],
       ['http/integrations/progressSockets.ts', 333, 'close'],
       ['http/integrations/progressSockets.ts', 334, 'close'],
-      ['http/fastify/routes.ts', 980, 'cancel'],
+      ['http/fastify/routes.ts', 996, 'cancel'],
       ['http/integrations/progressSockets.ts', 148, 'call'],
       ['http/integrations/progressSockets.ts', 167, 'prependListener'],
       ['http/integrations/progressSockets.ts', 195, 'on'],
@@ -251,8 +338,8 @@ describe('FM-036 type-checked raw boundaries', function () {
       ['http/integrations/multipart.ts', 83, 'resume'],
       ['http/integrations/multipart.ts', 84, 'destroy'],
       ['http/integrations/multipart.ts', 85, 'destroy'],
-      ['http/fastify/parsers.ts', 63, 'destroy'],
-      ['http/fastify/parsers.ts', 117, 'destroy'],
+      ['http/fastify/parsers.ts', 78, 'destroy'],
+      ['http/fastify/parsers.ts', 132, 'destroy'],
       ['http/fastify/readStreams.ts', 53, 'destroy'],
       ['http/fastify/readStreams.ts', 54, 'destroy'],
       ['http/fastify/readStreams.ts', 74, 'pipe'],

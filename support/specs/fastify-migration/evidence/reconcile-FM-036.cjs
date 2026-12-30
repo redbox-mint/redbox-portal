@@ -4,6 +4,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
 const root = path.resolve(__dirname, '../../../..');
+const importRoot = 'import("' + root.replaceAll('\\', '/') + '/';
 const ts = require(path.join(root, 'node_modules/typescript'));
 const base = 'packages/redbox-core/';
 const sha = value => crypto.createHash('sha256').update(value).digest('hex');
@@ -537,7 +538,11 @@ function typedProject(sources) {
         syntaxSha256: sha(node.getText(ast)),
         operation: member(ts.isCallExpression(node) || ts.isNewExpression(node) ? node.expression : node).name,
         ...(receiver
-          ? { receiverType: checker.typeToString(checker.getTypeAtLocation(receiver)), receiver: receiver.getText(ast) }
+          ? {
+              // Namespace types can embed an absolute import in the display name.
+              receiverType: checker.typeToString(checker.getTypeAtLocation(receiver)).replaceAll(importRoot, 'import("'),
+              receiver: receiver.getText(ast),
+            }
           : {}),
         ...detail,
       });
@@ -876,7 +881,10 @@ for (const file of [
   'services/siem/SiemAdapters.ts',
 ])
   assignments[file] = 'service';
-const serviceProofs = {
+const fileProofs = {
+  'http/fastify/assets.ts': [test('fastify/AssetDifferentialMongo.test.ts'), test('fastify/responseCompression.test.ts')],
+  'http/fastify/composition.ts': uploadTests,
+  'http/fastify/resumableUploads.ts': uploadTests,
   'branding/BrandingLogo.ts': [
     'packages/redbox-core/test/services/BrandingLogoService.test.ts',
     'packages/redbox-core/test/services/BrandingLogoGridFS.test.ts',
@@ -907,6 +915,70 @@ const serviceProofs = {
   ],
   'storage/writeGridFSStream.ts': ['packages/redbox-core/test/services/writeGridFSStream.test.ts'],
 };
+// These additional proofs cover the application operation as well as the
+// existing lifecycle checks for the assigned profile. Keep file names explicit
+// so a new controller, provider or service still fails discovery until reviewed.
+const generation = 'services/GenerationNative';
+const providerLimits = 'services/GenerationProviderResponseLimits';
+const providerSettings = 'services/GenerationModelAdapterSettings';
+const routeForm = ['http/fastify/session', 'http/fastify/formDeliveryContext'];
+for (const [file, profile, ...proofs] of [
+  ['RecordRouteForm.ts', 'service', ...routeForm],
+  ['application/portal/mcp.ts', 'native', 'reporting/McpPortal'],
+  ['authentication/Accounts.ts', 'service', 'services/UsersService'],
+  ['generation/GenerationCryptoService.ts', 'service', generation],
+  ['generation/GenerationModelService.ts', 'service', generation, providerSettings],
+  ['generation/GenerationWorkerService.ts', 'service', generation],
+  ['generation/bounded-document-parser.ts', 'service', generation],
+  ['generation/document-extractor.ts', 'service', generation],
+  ['generation/providers/BedrockGenerationProvider.ts', 'service', providerLimits, providerSettings],
+  ['generation/providers/FakeGenerationProvider.ts', 'service', generation],
+  ['generation/providers/OpenRouterGenerationProvider.ts', 'service', providerLimits, providerSettings],
+  ['generation/providers/read-bounded-response.ts', 'service', providerLimits],
+  ['http/actions/deletedRecords.ts', 'native', 'http/fastify/AdminDeletedRecordsAjax'],
+  ['http/actions/exportJobs.ts', 'native', 'http/fastify/exportJobs', 'records/Exports'],
+  ['http/actions/savedGrids.ts', 'native', 'http/fastify/SavedGridMongo'],
+  ['http/controllers/EmailTemplateAdminController.ts', 'native', 'http/fastify/EmailTemplateAdminMongo'],
+  ['http/controllers/FigshareAdminController.ts', 'native', 'http/fastify/FigshareAdminMongo'],
+  ['http/controllers/GenerationControllers.ts', 'native', generation],
+  ['http/controllers/PartyImportController.ts', 'native', 'http/fastify/PartyImportMongo'],
+  ['http/controllers/SavedGridController.ts', 'native', 'http/fastify/SavedGridMongo'],
+  ['http/controllers/TranslationAdminController.ts', 'native', 'http/fastify/TranslationAdminApi'],
+  ['http/controllers/webservice/RecordGraphqlController.ts', 'native', 'unit/record-graphql/registration'],
+  ['http/controllers/webservice/ReportingController.ts', 'native', 'reporting/ReportingRest'],
+  ['http/fastify/recordGraphqlResponse.ts', 'native', 'unit/record-graphql/registration'],
+  ['http/fastify/responseCompression.ts', 'native', 'http/fastify/responseCompression', 'http/fastify/AssetDifferentialMongo'],
+  ['http/fastify/routeFormSession.ts', 'native', ...routeForm],
+  ['integrations/EmailTemplatePolicy.ts', 'service', 'services/EmailTemplates'],
+  ['integrations/IntegrationConnectionTest.ts', 'service', 'services/IntegrationConnectionTest'],
+  ['integrations/figshare/admin-inspection.ts', 'service', 'http/fastify/FigshareAdminMongo'],
+  ['integrations/figshare/admin-queue.ts', 'service', 'http/fastify/FigshareAdminMongo', 'services/figshare-queued'],
+  ['integrations/figshare/admin-record.ts', 'service', 'http/fastify/FigshareAdminMongo'],
+  ['model/generation/canonical.ts', 'service', generation],
+  ['persistence/reference/DefinitionRefresh.ts', 'service', 'integration/ConfiguredDefinitions'],
+  ['persistence/storage/recordCollection.ts', 'service', 'integration/RecordCollectionStorage', 'unit/record-graphql/mongo'],
+  ['persistence/storage/recordPreview.ts', 'service', 'unit/storage-preview-deadlines', 'integration/StoragePreviewDeadlines'],
+  ['persistence/storage/reporting.ts', 'service', 'reporting/ReportingPersistence', 'reporting/ReportingMongo'],
+  ['record-graphql/RecordGraphql.ts', 'service', 'unit/record-graphql/registration', 'unit/record-graphql/grid'],
+  ['record-graphql/collection.ts', 'service', 'unit/record-graphql/grid'],
+  ['record-graphql/mongo.ts', 'service', 'unit/record-graphql/mongo'],
+  ['record-graphql/renderer.ts', 'service', 'unit/record-graphql/schema'],
+  ['records/Exports.ts', 'service', 'records/Exports', 'integration/ExportJobs'],
+  ['records/PartyImport.ts', 'service', 'services/PartyImportService'],
+  ['records/record-audit/writer.ts', 'service', 'services/record-audit-writer'],
+  ['related-records/resolver.ts', 'service', 'related-records/resolver'],
+  ['reporting/catalogue.ts', 'service', 'reporting/ReportingCatalogue'],
+  ['services/figshare-v2/admin-preview-store.ts', 'service', 'http/fastify/FigshareAdminMongo'],
+  ['services/named-query/update-review.ts', 'service', 'services/NamedQueryUpdateReview'],
+  ['services/reports/graphql.ts', 'service', 'services/GraphqlReports'],
+  ['translations/I18nEntries.ts', 'service', 'services/I18nEntriesService'],
+  ['utilities/EmailPreviewFrame.ts', 'service', 'services/EmailTemplates'],
+  ['utilities/FormSaveMetadata.ts', 'service', 'unit/form-save-metadata'],
+  ['utilities/NamedQueryPreview.ts', 'service', 'services/NamedQueryExecution', 'unit/storage-preview-deadlines'],
+]) {
+  assignments[file] = profile;
+  fileProofs[file] = proofs.map(proof => base + 'test/' + proof + '.test.ts');
+}
 for (const file of [
   'application/portal/installation.ts',
   'application/portal/integrationHttpPlan.ts',
@@ -1000,6 +1072,19 @@ profiles.socketError = {
   },
 };
 function profileFor(relative, site) {
+  if (relative === 'http/fastify/composition.ts' && site.call.startsWith('multipart.finish(')) return 'multipart';
+  // Before hijack a TUS denial waits for the ordinary JSON send to finish.
+  if (relative === 'http/fastify/resumableUploads.ts' && ['sent', 'httpReplySubmitted'].includes(site.operation))
+    return 'native';
+  // The onSend hook handles buffers only. Static files compose the encoder
+  // into the source handed to sendReadStream, which keeps the stream lease.
+  if (relative === 'http/fastify/responseCompression.ts' && site.scopes.includes('staticAssetEncoder')) return 'stream';
+  if (relative === 'http/actions/exportJobs.ts' && site.call.includes('artifact.stream')) return 'stream';
+  if (
+    relative === 'http/controllers/GenerationControllers.ts' &&
+    (site.operation === 'authorizeUpload' || site.call.includes('receiveMultipart(') || site.call.includes('upload.'))
+  )
+    return 'multipart';
   if (relative === 'http/integrations/companion/uploads.ts') {
     if (site.iterations.includes('this.requests.values()')) return 'companionHttpCancellation';
     if (
@@ -1089,12 +1174,8 @@ function inventory(options = {}) {
         ...site,
         profile,
         ...contract,
-        ...(profile === 'service'
-          ? {
-              owner: relative + '; ' + contract.owner,
-              tests: [...new Set([...contract.tests, ...(serviceProofs[relative] ?? [])])],
-            }
-          : {}),
+        ...(profile === 'service' ? { owner: relative + '; ' + contract.owner } : {}),
+        ...(fileProofs[relative] ? { tests: [...new Set([...contract.tests, ...fileProofs[relative]])] } : {}),
       };
       boundaries.push(row);
     }
@@ -1135,16 +1216,55 @@ function inventory(options = {}) {
   cachedInventory = { key, value: result };
   return result;
 }
-const serialize = value => JSON.stringify(value, null, 2) + '\n';
+// Keep the reviewed ownership text with each consecutive run of sites. The
+// reader never consults today's profiles, proof files or scanner to expand it.
+function compactInventory(value) {
+  const boundaries = [];
+  let previous;
+  for (const { file, profile, owner, bypassed, restoration, tests, ...site } of value.boundaries) {
+    const contract = { file, profile, owner, bypassed, restoration, tests };
+    const key = JSON.stringify(contract);
+    if (key !== previous) boundaries.push({ ...contract, sites: [] });
+    boundaries.at(-1).sites.push(site);
+    previous = key;
+  }
+  return { expandedSha256: sha(JSON.stringify(value)), ...value, boundaries };
+}
+
+// One source, fixture case, proof case or boundary site per line. Keep the
+// contract fields on separate lines so changes to ownership are easy to review.
+function render(value, key = '', indent = '') {
+  if (!value || typeof value !== 'object') return JSON.stringify(value);
+  const array = Array.isArray(value);
+  const next = indent + '  ';
+  const entries = array
+    ? value.map(row => (key === 'boundaries' ? render(row, '', next) : JSON.stringify(row)))
+    : Object.entries(value).map(([name, item]) => JSON.stringify(name) + ': ' + render(item, name, next));
+  if (!entries.length) return array ? '[]' : '{}';
+  return (array ? '[' : '{') + '\n' + next + entries.join(',\n' + next) + '\n' + indent + (array ? ']' : '}');
+}
+const serialize = value => render(compactInventory(value)) + '\n';
+function parseInventory(text) {
+  const { expandedSha256, ...value } = JSON.parse(text);
+  value.boundaries = value.boundaries.flatMap(({ file, sites, ...contract }) =>
+    sites.map(site => ({ file, ...site, ...contract }))
+  );
+  if (sha(JSON.stringify(value)) !== expandedSha256) throw new Error('Invalid FM-036 raw inventory checksum');
+  if (serialize(value) !== text) throw new Error('Noncanonical FM-036 raw inventory');
+  return value;
+}
 function checkInventory(expected, ...args) {
   if (serialize(inventory(...args)) !== expected) throw new Error('FM-036 raw inventory drift');
 }
 if (require.main === module) {
   const output = path.join(__dirname, 'FM-036.raw-boundaries.json');
-  const serialized = serialize(inventory());
   if (process.argv.includes('--check')) {
     checkInventory(fs.existsSync(output) ? fs.readFileSync(output, 'utf8') : '');
-  } else fs.writeFileSync(output, serialized);
+  } else {
+    const serialized = serialize(inventory());
+    parseInventory(serialized);
+    fs.writeFileSync(output, serialized);
+  }
   console.log('FM-036 source-derived raw boundary inventory verified');
 }
-module.exports = { inventory, profiles, checkInventory };
+module.exports = { inventory, profiles, checkInventory, parseInventory, serialize };
