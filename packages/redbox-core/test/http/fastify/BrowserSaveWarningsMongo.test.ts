@@ -4,8 +4,14 @@ import { formatRecordEntityTag } from '../../../src/RecordEntityTag.js';
 import type { RecordSaveResponse } from '../../../src/RecordSaveResponse.js';
 import { mutationDeclarations } from '../../../src/http/mutationRoutes.js';
 import { referenceProductionFixture, referenceOrigin } from './referenceProductionFixture.js';
-import { normalizeMutation, session, settleMutationWork, wire } from './mutationDifferentialSupport.js';
-import { assertGolden, goldenControls } from './goldenContracts.js';
+import {
+  mutationAuditExpectation,
+  normalizeMutation,
+  session,
+  settleMutationWork,
+  wire,
+} from './mutationDifferentialSupport.js';
+import { golden, goldenControls } from './goldenContracts.js';
 
 describe('Committed browser record save warnings', function () {
   this.timeout(120000);
@@ -93,7 +99,10 @@ describe('Committed browser record save warnings', function () {
           if (failure === 'read') assert.equal(data, null);
           else assert.equal(data.metadata.title, title);
           const { wire: envelope, state } = await normalizeMutation(f, response);
-          assertGolden('browserSaveWarnings', action + '/' + failure, { wire: envelope, state, faultCalls });
+          assert.deepEqual(
+            { wire: envelope, state, faultCalls },
+            mutationAuditExpectation(golden('browserSaveWarnings', action + '/' + failure))
+          );
         } finally {
           sandbox.restore();
           await f.close();
