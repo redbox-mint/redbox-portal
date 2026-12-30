@@ -15,7 +15,16 @@ headers {
 }
 
 body:multipart-form {
+  expectedDraftRevision: {{image_revision}}
   logo: @file(attachment.png)
+}
+
+script:pre-request {
+  const axios = require('axios');
+  const state = await axios.get(bru.interpolate('{{host}}/default/rdmp/api/branding/config'), {
+    headers: { Authorization: bru.interpolate('Bearer {{token}}') }
+  });
+  bru.setVar('image_revision', state.data.draft.revision);
 }
 
 tests {
@@ -26,5 +35,6 @@ tests {
     var raw = res.getBody();
     var body = typeof raw === 'string' ? JSON.parse(raw) : raw;
     expect(body).to.have.property('hash');
+    expect(body.hash).to.match(/^[a-f0-9]{64}$/);
   });
 }

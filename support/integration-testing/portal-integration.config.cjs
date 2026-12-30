@@ -5,7 +5,19 @@ const fixtures = require('./integration-fixtures.cjs');
 const profile = process.env.RBPORTAL_TEST_PROFILE || 'general';
 if (!['general', 'oidc', 's3', 'mocha'].includes(profile)) throw new Error('Unknown integration profile: ' + profile);
 const s3 = profile === 's3';
+const bruno = profile === 'general' && process.env.RBPORTAL_BRUNO_GENERAL === 'true';
+const lookups = bruno ? require('../../test/resources/config/named-query-lookups.json') : {};
 module.exports = {
+  ...(bruno
+    ? {
+        recordGraphql: lookups.recordGraphql,
+        generation: {
+          enabled: true,
+          adapters: ['fake'],
+          artifacts: { encryptionKeyRef: 'env:BRUNO_GENERATION_KEY', diagnosticRetentionDays: 0 },
+        },
+      }
+    : {}),
   server: { hostname: '0.0.0.0', port: 1500, publicUrl: 'http://redboxportal:1500' },
   datastores: {
     mongodb: { url: 'mongodb://mongodb:27017/redbox-portal' },
@@ -45,6 +57,7 @@ module.exports = {
   },
   companion: fixtures.companion,
   vocab: {
+    ...lookups.vocab,
     bootstrapRvaImports: false,
     ...(process.env.BRUNO_DATACITE_BASE_URL
       ? { services: { dataciteDois: { options: { baseUrl: process.env.BRUNO_DATACITE_BASE_URL } } } }

@@ -1,0 +1,48 @@
+meta {
+  name: AI Generation 6 - Read result
+  type: http
+  seq: 67
+}
+
+get {
+  url: {{host}}/default/rdmp/generation/runs/{{generationRunId}}
+  body: none
+  auth: none
+}
+
+headers {
+  Origin: {{host}}
+  X-Source: jsclient
+  X-ReDBox-Api-Version: 2.0
+}
+
+script:pre-request {
+  const bruHelper = require("./bruno-helpers.js");
+  bruHelper.setCookies({bru, req});
+  // The worker runs asynchronously. Stop polling on completion or failure,
+  // leaving the actual request below to assert the final response.
+  const deadline = Date.now() + 30000;
+  while (Date.now() < deadline) {
+    const response = await bru.sendRequest({
+      method: "GET",
+      url: bru.interpolate(req.getUrl()),
+      headers: { Cookie: req.getHeader("Cookie"), "X-ReDBox-Api-Version": "2.0" }
+    });
+    if (!["queued", "running", "validating"].includes(response.data?.data?.status)) break;
+    await new Promise((resolve) => setTimeout(resolve, 500));
+  }
+}
+
+tests {
+  test("Returns a validated candidate", function () {
+    expect(res.getStatus()).to.equal(200);
+    const data = res.getBody().data;
+    expect(data.status).to.equal("completed");
+    expect(data.result.items).to.have.length(9);
+    // sharingAccess falls back to guidance text; the four "May suggest" fields are always marked for review.
+    expect(data.result.items.filter((item) => item.reviewRequired).map((item) => item.fieldId).sort()).to.deep.equal(
+      ["ethicsStatement", "retentionDisposal", "sensitivityClassification", "sharingAccess", "storageApproach"]);
+    bru.setEnvVar("generationCandidateDigest", data.result.candidateDigest);
+    bru.setEnvVar("generationAppliedFieldIds", JSON.stringify(data.result.items.map((item) => item.fieldId)));
+  });
+}

@@ -1,4 +1,15 @@
 module.exports = {
+  /** Retain the session across CSRF token refreshes and login rotation. */
+  saveCookies({ bru, res, bruCookieVar }) {
+    const issued = res.headers['set-cookie'] || [];
+    const stored = (bru.getVar(bruCookieVar) || '').split(/;\s*/).filter(Boolean);
+    const merged = new Map(stored.map(value => [value.slice(0, value.indexOf('=')), value]));
+    for (const raw of Array.isArray(issued) ? issued : [issued]) {
+      const value = raw.split(';')[0];
+      merged.set(value.slice(0, value.indexOf('=')), value);
+    }
+    bru.setVar(bruCookieVar, [...merged.values()].join('; '));
+  },
   /** v6 browser writes use a session-bound token, including before login. */
   csrf: async function csrf({ bru, req }) {
     const method = req.getMethod().toUpperCase();

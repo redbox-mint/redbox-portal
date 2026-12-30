@@ -3,6 +3,10 @@ networks:
   main:
 
 services:
+  bruno-stubs:
+    extends:
+      file: docker-compose.bruno.general.yml
+      service: bruno-stubs
   bruno:
     image: node:26.12.1-bookworm@sha256:5c4012d11d9857c42713ba511fbc19645cac1706bb710d51d42b0d301dff7f88
     pull_policy: 'missing'
@@ -21,7 +25,7 @@ services:
       /bin/sh -lc "cd /opt/bruno-tests &&
       npm ci --ignore-scripts &&
       node_modules/.bin/bru run
-      --env int-test
+      --disable-cookies --env int-test --sandbox developer
       --format junit
       --output /opt/junit/backend-bruno/backend-bruno.xml
       --bail"
@@ -35,6 +39,7 @@ services:
     volumes:
        - "../..:/opt/redbox-portal"
        - "../../.tmp/attachments:/attachments"
+       - "../resources/development/bootstrap-data:/opt/redbox-portal/bootstrap-data:ro"
     healthcheck:
       test: ["CMD-SHELL", "curl -fsS --max-time 4 http://localhost:1500/readyz"]
       interval: '10s'
@@ -42,6 +47,8 @@ services:
       retries: 10
       start_period: '180s'
     depends_on:
+      bruno-stubs:
+        condition: service_healthy
       keycloak:
         condition: 'service_healthy'
       mongodb:
@@ -55,6 +62,9 @@ services:
     environment:
       - NODE_ENV=integrationtest
       - RBPORTAL_TEST_PROFILE=general
+      - RBPORTAL_BRUNO_GENERAL=true
+      - BRUNO_DATACITE_BASE_URL=http://bruno-stubs:8787
+      - BRUNO_GENERATION_KEY=ExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExM=
       - REDBOX_APPLICATION_CONFIG=/opt/redbox-portal/support/integration-testing/portal-integration.config.cjs
       - REDBOX_SESSION_SECRET=integrationtest-only-v6-session-secret-at-least-32
       - PORT=1500

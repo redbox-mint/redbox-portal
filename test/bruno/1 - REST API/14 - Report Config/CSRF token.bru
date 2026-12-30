@@ -1,0 +1,31 @@
+meta {
+  name: Report config - CSRF token
+  type: http
+  seq: 5
+}
+
+get {
+  url: {{host}}/csrfToken?branding=default&portal=rdmp
+  body: none
+  auth: none
+}
+
+headers {
+  X-Source: jsclient
+  Content-Type: application/json
+  Accept: application/json
+  X-CSRF-Token: {{reportEditorCsrf}}
+}
+
+script:pre-request {
+  require("./bruno-helpers.js").setCookies({ bru, req, bruCookieVar: "reportEditorCookie" });
+}
+
+tests {
+  test("CSRF token endpoint succeeds", () => {
+    expect(res.getStatus()).to.equal(200);
+    expect(res.getBody()._csrf).to.be.a("string").and.not.empty;
+    bru.setVar("reportEditorCsrf", res.getBody()._csrf);
+    require("./bruno-helpers.js").saveCookies({ bru, res, bruCookieVar: "reportEditorCookie" });
+  });
+}
